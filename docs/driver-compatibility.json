@@ -5950,11 +5950,13 @@
       "UART"
     ],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "Legacy serial port for kernel console output.",
+    "scope": "Legacy COM1 kernel console output. In six QEMU boots with slow serial reads, the first deliberate application crash left the checked log lines intact. Physical UART behavior remains untested.",
     "source": "kernel/src/drivers/serial.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/compat/serial_crash.py"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",

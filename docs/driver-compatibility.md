@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 11 · VM 53 · Host 77 · Unknown 167
+Hardware 11 · VM 54 · Host 77 · Unknown 166
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -2772,7 +2772,7 @@ Suspend to RAM if the firmware offers it and every active device supports it, ot
 | Driver | Basis | Bus | Present | In image | Redistribution | Tested | Stable |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [FTDI USB serial adapters](#driver-free-uftdi) | anyOS | USB | No | No | Yes | unknown | Unknown |
-| [PC serial console](#driver-serial-uart) | anyOS | PLATFORM | Yes | Yes | Yes | unknown | Unknown |
+| [PC serial console](#driver-serial-uart) | anyOS | PLATFORM | Yes | Yes | Yes | vm | Unknown |
 | [Prolific USB serial adapters](#driver-free-uplcom) | anyOS | USB | No | No | Yes | unknown | Unknown |
 | [QEMU PCI 16550A](#driver-serial-16550) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
 | [Silicon Labs CP210x USB serial adapters](#driver-free-uslcom) | anyOS | USB | No | No | Yes | unknown | Unknown |
@@ -2790,11 +2790,12 @@ Serial port. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-serial-uart"></a>
 ### PC serial console
 
-Legacy serial port for kernel console output.
+Legacy COM1 kernel console output. In six QEMU boots with slow serial reads, the first deliberate application crash left the checked log lines intact. Physical UART behavior remains untested.
 
 - **Models** `COM1`, `UART`
 - **License** MIT
 - **Source** [kernel/src/drivers/serial.rs](../kernel/src/drivers/serial.rs)
+- **Evidence** [tests/compat/serial_crash.py](../tests/compat/serial_crash.py)
 
 <a id="driver-free-uplcom"></a>
 ### Prolific USB serial adapters
