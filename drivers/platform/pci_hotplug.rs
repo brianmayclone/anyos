@@ -21,6 +21,7 @@ struct Slot {
     /// Bus behind it
     bus: u8,
     present: bool,
+    awaiting_status: bool,
     /// Switched off on request, the device is still in place
     released: bool,
     pending: Vec<usb::xhci::hotplug::Request>,
@@ -34,23 +35,17 @@ impl Slot {
     fn read(&self, offset: u8, width: u8) -> u32 {
         self.access(self.capability + offset, width, None)
     }
-    /// Something is in the slot, and its link works if the port tells.
-    fn occupied(&self) -> bool {
+    // A failed configuration read says nothing about occupancy or events.
+    fn status(&self) -> Option<u32> {
         let status = self.read(0x1a, 2);
-        status != 0xffff && status & 0x40 != 0
+        (status < 0xffff).then_some(status)
+    }
+    fn occupied(&self) -> Option<bool> {
+        self.status().map(|status| status & 0x40 != 0)
     }
     fn linked(&self) -> bool {
         let reports = self.read(0x0c, 4) & 1 << 20 != 0;
         !reports || self.read(0x12, 2) & 0x2000 != 0
-    }
-    /// The button at the slot, which asks to release the device
-    fn pressed(&self) -> bool {
-        let status = self.read(0x1a, 2);
-        let pressed = status != 0xffff && status & 1 != 0;
-        if pressed {
-            self.access(self.capability + 0x1a, 2, Some(1));
-        }
-        pressed
     }
     fn power(&self, on: bool) {
         // Slot control: power controller, and the light that shows it
@@ -63,7 +58,8 @@ impl Slot {
     }
     /// Events are read by polling. Clear the recorded ones.
     fn forget_events(&self) {
-        let events = self.read(0x1a, 2) & 0x011f;
+        let Some(status) = self.status() else { return };
+        let events = status & 0x011f;
         self.access(self.capability + 0x1a, 2, Some(events));
     }
 }
@@ -92,6 +88,7 @@ fn slots() -> Vec<Slot> {
                         capability: next,
                         bus,
                         present: pci::devices().iter().any(|d| d.bus == bus),
+                        awaiting_status: false,
                         released: false,
                         pending: Vec::new(),
                         retiring: false,
@@ -231,7 +228,7 @@ fn unbind(p: &PciDevice) {
 
 /// A busy USB controller delays only its own slot. Keep PCI resources
 /// assigned until every function has stopped using them.
-fn ready(slot: &mut Slot) -> bool {
+fn collect_replies(slot: &mut Slot) {
     let lost = slot.missed_removal;
     slot.pending.retain(|request| {
         let Some(handled) = request.result() else { return true };
@@ -248,6 +245,10 @@ fn ready(slot: &mut Slot) -> bool {
         }
         false
     });
+}
+
+fn ready(slot: &mut Slot) -> bool {
+    collect_replies(slot);
     if !slot.pending.is_empty() {
         return false;
     }
@@ -280,21 +281,29 @@ fn pause(ms: u32) {
 }
 
 static SLOTS: Spinlock<Vec<Slot>> = Spinlock::new(Vec::new());
+// A boot device on a bridge that never reports presence must be left
+// alone. If the first read failed, retry before trusting a removal or button.
+fn prepare(slot: &mut Slot) -> bool {
+    let Some(status) = slot.status() else {
+        slot.awaiting_status = true;
+        return true;
+    };
+    if slot.present && status & 0x40 == 0 {
+        return false;
+    }
+    slot.access(slot.capability + 0x1a, 2, Some(status & 0x011f));
+    slot.awaiting_status = false;
+    true
+}
+
 /// Called once after the devices of the start have their drivers.
 pub(crate) fn start() {
     let mut found = slots();
-    // Some slots do not tell that they hold a device. It works, so leave it
-    // alone instead of taking it for removed.
-    found.retain(|slot| slot.occupied() || !slot.present);
+    found.retain_mut(prepare);
     if found.is_empty() {
         return;
     }
     crate::serial_println!("PCI: {} slot(s) with hot-plug support", found.len());
-    // The firmware leaves what happened before the start, often a press of the
-    // button. Taken for a new one, it would switch the device off.
-    for slot in &found {
-        slot.forget_events();
-    }
     *SLOTS.lock() = found;
     scheduler::spawn_worker(watch, 40, "pci_hotplug");
 }
@@ -308,11 +317,24 @@ extern "C" fn watch() {
 
 fn scan(slots: &mut [Slot]) {
     for slot in slots {
+        if slot.awaiting_status {
+            prepare(slot);
+            continue;
+        }
+        let Some(status) = slot.status() else {
+            // Completed removals need no access to the slot. Power control
+            // and new bindings must wait for a valid sample.
+            if slot.retiring {
+                collect_replies(slot);
+            }
+            continue;
+        };
+        let now = status & 0x40 != 0;
         // A release can be followed by a physical replacement before the
         // USB worker replies. Remember an empty slot even while still busy.
-        if slot.present && !slot.pending.is_empty() && !slot.missed_removal && !slot.occupied() {
+        if slot.present && !slot.pending.is_empty() && !slot.missed_removal && !now {
             pause(200);
-            slot.missed_removal = !slot.occupied();
+            slot.missed_removal = slot.occupied() == Some(false);
             if slot.missed_removal {
                 for request in &slot.pending {
                     request.cancel_insertion();
@@ -331,17 +353,20 @@ fn scan(slots: &mut [Slot]) {
             slot.released = false;
             continue;
         }
-        let now = slot.occupied();
-        if slot.pressed() && now && slot.present && !slot.released {
-            removed(slot);
-            slot.released = true;
+        // Acknowledge only the button observed in this occupancy sample.
+        if status & 1 != 0 {
+            slot.access(slot.capability + 0x1a, 2, Some(1));
+            if now && slot.present && !slot.released {
+                removed(slot);
+                slot.released = true;
+            }
         }
         if now == slot.present {
             continue;
         }
         // Contacts bounce.
         pause(200);
-        if slot.occupied() != now {
+        if slot.occupied() != Some(now) {
             continue;
         }
         slot.present = now;

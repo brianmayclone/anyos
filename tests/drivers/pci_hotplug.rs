@@ -18,6 +18,8 @@ use Event::*;
 #[derive(Default)]
 struct Model {
     status: [u32; 4],
+    after_pause: Option<u32>,
+    acknowledgements: usize,
     devices: Vec<PciDevice>,
     events: Vec<Event>,
 }
@@ -43,7 +45,13 @@ mod sync {
 }
 mod task {
     pub mod scheduler {
-        pub fn sleep_until(_: u32) {}
+        pub fn sleep_until(_: u32) {
+            crate::MODEL.with_borrow_mut(|m| {
+                if let Some(status) = m.after_pause.take() {
+                    m.status[1] = status;
+                }
+            });
+        }
         pub fn spawn_worker(_: extern "C" fn(), _: u32, _: &str) {}
     }
 }
@@ -86,6 +94,12 @@ mod drivers {
             if bus != 0 {
                 return Some(if offset == 0 { 0x1234 } else { 0 });
             }
+            if offset == 0x5a
+                && write.is_none()
+                && MODEL.with_borrow(|m| m.status[dev as usize] == u32::MAX)
+            {
+                return None;
+            }
             Some(MODEL.with_borrow_mut(|m| match (offset, write) {
                 (6, _) => 0x10,
                 (0x19, _) => dev.into(),
@@ -97,6 +111,9 @@ mod drivers {
                     0
                 }
                 (0x5a, v) => {
+                    if v.is_some() {
+                        m.acknowledgements += 1;
+                    }
                     m.status[dev as usize] &= !v.unwrap_or(0);
                     m.status[dev as usize]
                 }
@@ -206,6 +223,94 @@ mod hotplug {
         }
         fn events() -> Vec<Event> {
             MODEL.with_borrow_mut(|m| std::mem::take(&mut m.events))
+        }
+
+        #[test]
+        fn unknown_boot_status_retries_and_discards_firmware_button() {
+            bridges(1);
+            pci::add(1, 0, 0);
+            MODEL.with_borrow_mut(|m| m.status[1] = 0xffff);
+            super::start();
+            let mut ports = std::mem::take(&mut *super::SLOTS.lock());
+            assert_eq!(ports.len(), 1);
+            MODEL.with_borrow_mut(|m| m.status[1] = 0x41);
+            scan(&mut ports);
+            scan(&mut ports);
+            assert!(events().is_empty());
+            MODEL.with_borrow_mut(|m| m.status[1] = 0);
+            scan(&mut ports);
+            assert_eq!(events(), [Request(1, 0, false)]);
+        }
+
+        #[test]
+        fn missing_status_defers_power_but_not_completed_removal() {
+            bridges(1);
+            pci::add(1, 0, 0);
+            let mut ports = slots();
+            MODEL.with_borrow_mut(|m| m.status[1] = 0x41);
+            scan(&mut ports);
+            assert_eq!(events(), [Request(1, 0, false)]);
+            service(|_, inserted| !inserted);
+            MODEL.with_borrow_mut(|m| m.status[1] = 0xffff);
+            scan(&mut ports);
+            assert_eq!(events(), [Removed(1, 0)]);
+            MODEL.with_borrow_mut(|m| m.status[1] = 0x40);
+            scan(&mut ports);
+            assert_eq!(events(), [Power(1, false)]);
+        }
+
+        #[test]
+        fn unknown_status_cannot_remove_an_active_function() {
+            bridges(1);
+            pci::add(1, 0, 0);
+            let mut ports = slots();
+            for status in [0xffff, u32::MAX, 0x40] {
+                MODEL.with_borrow_mut(|m| m.status[1] = status);
+                scan(&mut ports);
+                assert!(events().is_empty());
+                assert!(ports[0].present);
+            }
+            MODEL.with_borrow(|m| assert_eq!(m.acknowledgements, 0));
+            MODEL.with_borrow_mut(|m| m.status[1] = 0);
+            scan(&mut ports);
+            assert_eq!(events(), [Request(1, 0, false)]);
+        }
+
+        #[test]
+        fn failed_access_cannot_insert_or_acknowledge_events() {
+            bridges(1);
+            let mut ports = slots();
+            MODEL.with_borrow_mut(|m| m.status[1] = u32::MAX);
+            scan(&mut ports);
+            ports[0].forget_events();
+            assert!(events().is_empty());
+            MODEL.with_borrow(|m| assert_eq!(m.acknowledgements, 0));
+            MODEL.with_borrow_mut(|m| m.status[1] = 0x40);
+            scan(&mut ports);
+            assert_eq!(events(), [Power(1, true), Request(1, 0, true)]);
+        }
+
+        #[test]
+        fn unreadable_second_sample_cannot_cancel_queued_probe() {
+            bridges(1);
+            let mut ports = slots();
+            MODEL.with_borrow_mut(|m| m.status[1] = 0x40);
+            scan(&mut ports);
+            assert_eq!(events(), [Power(1, true), Request(1, 0, true)]);
+            MODEL.with_borrow_mut(|m| {
+                m.status[1] = 0;
+                m.after_pause = Some(0xffff);
+            });
+            scan(&mut ports);
+            let mut started = false;
+            service(|_, inserted| {
+                started = inserted;
+                true
+            });
+            assert!(started);
+            MODEL.with_borrow_mut(|m| m.status[1] = 0x40);
+            scan(&mut ports);
+            assert!(events().is_empty());
         }
 
         #[test]
