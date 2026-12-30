@@ -56,7 +56,7 @@ pub(super) fn cards(
             PkgStatus::Installed => t("Installed"),
             _ => "",
         };
-        let recommended = pos == 0;
+        let recommended = crate::grouping::recommend(pos, pkg.level());
         let hint = if recommended {
             t("Recommended")
         } else {

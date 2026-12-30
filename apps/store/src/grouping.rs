@@ -17,10 +17,26 @@ pub struct Offer<'a> {
 }
 
 pub struct Group {
-    /// All versions, recommended first, regardless of tab or query.
+    /// All versions, highest ranked first, regardless of tab or query.
     pub variants: Vec<usize>,
     /// Best version for the current tab (e.g. an installed version).
     pub selected: usize,
+}
+
+/// A default choice can be untested. A recommendation needs a task test.
+pub fn recommend(position: usize, level: Option<u8>) -> bool {
+    position == 0 && matches!(level, Some(2 | 3))
+}
+
+#[test]
+fn ranking_alone_is_not_a_recommendation() {
+    for level in [None, Some(0), Some(1)] {
+        assert!(!recommend(0, level));
+    }
+    for level in [Some(2), Some(3)] {
+        assert!(recommend(0, level));
+        assert!(!recommend(1, level));
+    }
 }
 
 /// Search thousands of package summaries without allocating two Strings per row.

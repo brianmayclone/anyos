@@ -12,7 +12,7 @@ Matching display names alone cannot join editions. A search for a known product
 such as Firefox shows the product and omits add-ons and mentions in descriptions.
 Use a more specific query such as Firefox Klar to find a different product.
 
-Choose **Get** to review the recommended edition. Use **Choose a version** to select
+Choose **Get** to review the highest-ranked edition. Only editions with at least limited task testing can carry the **Recommended** badge. Use **Choose a version** to select
 another one. The recommendation uses the strongest recorded test for that
 edition. For equal results the order is anyOS, Linux, Windows, Mac, Android.
 An app that only started ranks below one with a tested task. An untested app
