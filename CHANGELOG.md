@@ -2,6 +2,14 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
+## Next version
+
+### Linux programs
+
+- You can start a detached `tmux` session and read its output from another client. When a Terminal tab closes, programs that received its terminal descriptor can detect the hangup.
+- Linux programs can tell an open pipe from a closed descriptor when they ask for terminal settings.
+- LXE now rejects unknown `madvise` requests and reports that clearing memory in a child process with `MADV_WIPEONFORK` is unsupported.
+
 ## 0.6.9436 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).
