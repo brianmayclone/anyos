@@ -12,6 +12,7 @@ import windows_visual_studio as vs
 
 def result(name, tid):
     return (f"wxe spawn: '{vs.DRIVE}{name}' -> T{tid} (pe32, test)\n"
+            f"lxe exit: tid={tid} parent=2 code=0 waiter=2 children_killed=0\n"
             f"wxe run: process {tid} exited with 0\n").encode()
 
 

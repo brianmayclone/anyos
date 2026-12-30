@@ -17,7 +17,13 @@ def check_setup(block, path, *, report_spins=False):
     starts = list(re.finditer(spawn, block))
     check(len(starts) == 1, "expected exactly one installer process")
     setup = starts[0]
-    exits = list(re.finditer(rb"wxe run: process (\d+) exited with (\d+)\b", block))
+    exits = list(re.finditer(rb"wxe run: process (\d+) exited with ([^\r\n]*)", block))
     check(len(exits) == 1 and exits[0].start() >= setup.end()
           and exits[0].groups() == (setup[1], b"0"), "expected successful exit of installer")
+    # The kernel can log the PE exit on either side of the WXE status.
+    # Guest.command returns through the shell child's code, mid-line.
+    kernel = list(re.finditer(rb"lxe exit: tid=" + setup[1] + rb"\b([^\r\n]*)", block))
+    check(len(kernel) == 1 and kernel[0].start() >= setup.end()
+          and re.match(rb" parent=\d+ code=0 ", kernel[0][1]),
+          "missing or conflicting installer kernel exit")
     print(path, int(setup[1]), "exit 0", flush=True)
