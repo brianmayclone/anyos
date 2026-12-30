@@ -14,7 +14,13 @@ __declspec(dllexport) unsigned __stdcall SetFlag(unsigned session) {
     unsigned n = 4;
     if (MsiGetPropertyW(session, L"Seed", seed, &n) || n != 1 || seed[0] != '3')
         return 1603;
+#ifdef WXE_TEST_CANCEL_AFTER_SET
+    // The client must see the property even when Continue hides cancellation.
+    if (MsiSetPropertyW(session, L"Flag", L"7")) return 1603;
+    return 1602;
+#else
     return MsiSetPropertyW(session, L"Flag", L"7");
+#endif
 }
 __declspec(dllexport) unsigned __stdcall CancelAction(unsigned session) {
     (void)session;

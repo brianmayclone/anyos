@@ -65,7 +65,7 @@ IMPORT int FlsFree(unsigned);
 IMPORT void *FlsGetValue(unsigned);
 IMPORT int FlsSetValue(unsigned, void *);
 static unsigned action_slot = UINT32_MAX;
-static unsigned call_custom_action(unsigned (API *action)(unsigned), unsigned session) {
+static unsigned call_custom_action(unsigned (API *action)(unsigned), unsigned session, int ignore_result) {
     unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
     if (slot == UINT32_MAX) {
         unsigned fresh = FlsAlloc(NULL);
@@ -82,7 +82,7 @@ static unsigned call_custom_action(unsigned (API *action)(unsigned), unsigned se
         return 8;
     unsigned result = action(session);
     FlsSetValue(slot, previous);
-    return result;
+    return ignore_result ? 0 : result;
 }
 
 unsigned API MsiSetExternalUIRecord(InstallRecordHandler handler, unsigned filter, void *context,

@@ -325,7 +325,20 @@ such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.
 Type 307 combines type 51 with FirstSequence. WXE plans the execute
 sequence alone, so the assignment runs once at its scheduled position
 when its condition holds. An explicit `MsiDoActionW` call evaluates the
-assignment directly. Other flag combinations remain unsupported.
+assignment directly.
+
+Type 321 runs an immediate DLL action with FirstSequence and Continue.
+The session retains property changes when the DLL returns an error.
+Failure to load the DLL, resolve its entry point or prepare its thread
+state still fails the action. The 32-bit helper applies Continue before
+returning changed properties to a 64-bit caller.
+
+Build the direct-call fixture with
+`bash tests/compat/build-pe-msi-action.sh OUT x86 --first-continue`.
+Place its `probe.msi` at `C:\probe.msi` and run both `action32.exe`
+and `action.exe`. Repeat with the x64 package and its `action.exe`.
+Each client checks that SetFlag writes 7 despite returning 1602 and that
+a separate action without Continue still reports 1602.
 
 Calling `MsiDoActionW(session, L"AppSearch")` uses the same lookup engine
 as package installation. The caller handles read-only folder queries and

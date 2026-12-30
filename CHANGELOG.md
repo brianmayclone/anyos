@@ -31,7 +31,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
-- Windows Installer supports property assignments marked FirstSequence in the execute sequence (#7).
+- Windows Installer supports FirstSequence property assignments and keeps property changes from FirstSequence DLL actions marked Continue (#7).
 
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.

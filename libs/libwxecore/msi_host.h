@@ -4,7 +4,7 @@
 // sent. Wire fields never contain pointers, native paths or commands. The
 // child reads a large package from the open file of its parent instead, which
 // waits and always sets the position before it reads.
-enum { HOST_MODE = 63, HOST_FILE = 64, PACKAGE_STREAM = 2, MAX_PLACES = 4 * LIMIT };
+enum { HOST_MODE = 63, HOST_FILE = 64, HOST_CONTINUE = 128, PACKAGE_STREAM = 2, MAX_PLACES = 4 * LIMIT };
 // Sizes of what follows: package, name of the function, property changes,
 // resolved folders and entries of the cost plan. All of it comes from the same
 // version of this library, so a plan has the same layout on both sides.
@@ -170,7 +170,7 @@ unsigned API WxeMsiActionHost(void) {
         typedef unsigned(API *Callback)(unsigned);
         Callback action = module ? (Callback)GetProcAddress(module, entry) : NULL;
         invoked = action != NULL;
-        status = action ? call_custom_action(action, session) : 1603;
+        status = action ? call_custom_action(action, session, !script && (header.mode & HOST_CONTINUE)) : 1603;
     }
     // An action of the script reports its result only.
     struct PropertyBlock result = {0};
@@ -193,7 +193,7 @@ IMPORT void Sleep(unsigned);
 IMPORT int CreateDirectoryW(const Unit *, const void *);
 IMPORT int RemoveDirectoryW(const Unit *);
 
-static unsigned exchange_action(unsigned session, const Unit *host, const char *entry) {
+static unsigned exchange_action(unsigned session, const Unit *host, const char *entry, int ignore_result) {
     struct PropertyBlock props = {0};
     unsigned status = snapshot_changes(session, &props);
     if (status)
@@ -229,6 +229,7 @@ static unsigned exchange_action(unsigned session, const Unit *host, const char *
     const struct CostPlan *plan = state->cost;
     struct HostHeader header = {db->size, n, props.units, state->script_mode | (db->backed ? HOST_FILE : 0u),
                                 0, plan ? plan->count : 0};
+    if (ignore_result) header.mode |= HOST_CONTINUE;
     for (struct Override *p = state->props->directories; p; p = p->next)
         header.places += p->units;
     int sent = tid && header.places <= MAX_PLACES &&

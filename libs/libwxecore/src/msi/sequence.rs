@@ -67,7 +67,7 @@ pub(super) fn identifier(s: &str) -> bool {
 /// DLL actions that run at their place in the sequence: type 1, also with
 /// Continue (64), Async (128) or FirstSequence (256).
 pub(super) fn immediate_dll(kind: usize) -> bool {
-    matches!(kind, 1 | 65 | 193 | 257)
+    matches!(kind, 1 | 65 | 193 | 257 | 321)
 }
 
 type Props<'a> = BTreeMap<&'a str, Cow<'a, str>>;
