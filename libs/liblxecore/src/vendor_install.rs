@@ -255,14 +255,14 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
             .join(", "),
         pre_depends: String::new(),
     };
-    package::mark_installed(
+    let recorded = package::mark_installed(
         config,
         &info,
         &config.rootfs,
         payload.len() as u32,
         &manifest,
     );
-    if !package::package_installed(config, name, &config.rootfs) {
+    if !recorded || !package::package_installed(config, name, &config.rootfs) {
         return Err("could not record installation");
     }
     // The record above names the files that are checked. Removing the

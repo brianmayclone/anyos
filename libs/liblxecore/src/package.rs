@@ -1643,7 +1643,11 @@ fn finish_package(
         if info.package == "podman" {
             crate::rootfs::containers::defaults(rootfs);
         }
-        mark_installed(config, info, rootfs, files, manifest);
+        if !mark_installed(config, info, rootfs, files, manifest) {
+            progress.finish();
+            println!("lxe apt: could not record the installation of {}", info.package);
+            return false;
+        }
         progress.package_done(files);
         if progress.verbose() {
             println!(
@@ -2043,13 +2047,14 @@ fn append_manifest_path(manifest: &mut String, rel: &str) {
     manifest.push('\n');
 }
 
+/// False if the record is not on the disk. Then nothing else names the package.
 pub(crate) fn mark_installed(
     config: &LxeConfig,
     info: &PackageInfo,
     rootfs: &str,
     files: u32,
     manifest: &str,
-) {
+) -> bool {
     let db_dir = installed_db_dir(config, rootfs);
     ensure_dir(&db_dir);
     let path = installed_package_path(config, &info.package, rootfs);
@@ -2065,9 +2070,12 @@ pub(crate) fn mark_installed(
         manifest
     );
     // The others are made from this one again if they get lost.
-    let _ = write_bytes_atomic(&path, body.as_bytes());
+    if !write_bytes_atomic(&path, body.as_bytes()) {
+        return false;
+    }
     update_dpkg_status_from_marker(config, rootfs, &body);
     write_dpkg_info_list(rootfs, &body);
+    true
 }
 
 /// Forgets a package whose files are deleted.
