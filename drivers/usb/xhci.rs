@@ -410,7 +410,7 @@ struct XhciController {
     port_base: u8,
     base: u64,
     bar: u64,
-    bdf: [u8; 3],
+    pci: PciDevice,
     op_base: u64,
     rt_base: u64,
     db_base: u64,
@@ -446,12 +446,18 @@ struct XhciController {
     /// When somebody last looked whether it still runs
     looked: u64,
     asleep: bool,
+    restart_blocked: bool,
     lost: recover::Lost,
     streams: bool,
 }
 
 impl XhciController {
+    fn bdf(&self) -> [u8; 3] {
+        [self.pci.bus, self.pci.device, self.pci.function]
+    }
+
     fn new(
+        pci: &PciDevice,
         op_base: u64,
         rt_base: u64,
         db_base: u64,
@@ -486,7 +492,7 @@ impl XhciController {
             port_base: 0,
             base: 0,
             bar: 0,
-            bdf: [0; 3],
+            pci: pci.clone(),
             n_ports: n_ports.min(32),
             ctx_size,
             cmd: Ring::new()?,
@@ -513,6 +519,7 @@ impl XhciController {
             halted: false,
             looked: 0,
             asleep: false,
+            restart_blocked: false,
             lost: Default::default(),
             streams,
         })
@@ -630,7 +637,7 @@ impl XhciController {
                 settle_ms(2);
                 super::ohci::wait(200, || rd32(op, OP_USBCMD) & CMD_HCRST == 0)
             },
-            || super::cut_off(self.bdf),
+            || super::cut_off(self.bdf()),
         );
         crate::serial_println!("  xHCI: {}, controller switched off: {:?}", reason, how);
     }
@@ -1121,7 +1128,7 @@ pub fn hid_control_transfer(
 /// registry. Suppress ambiguous or out-of-range firmware associations.
 pub(crate) fn connector_base(bdf: [u8; 3], ports: &[u8]) -> u8 {
     let registry = XHCI_CTRL.lock();
-    let Some(ctrl) = registry.hosts.iter().find(|c| c.bdf == bdf && !c.halted) else {
+    let Some(ctrl) = registry.hosts.iter().find(|c| c.bdf() == bdf && !c.halted) else {
         return 0;
     };
     if ports.iter().any(|&port| port > ctrl.n_ports) {
@@ -1363,8 +1370,8 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     // PCI probes are serialized during boot. A repeated HAL probe must
     // never reset an active controller with live DMA contexts.
     let bdf = [pci.bus, pci.device, pci.function];
-    if let Some(old) = XHCI_CTRL.lock().hosts.iter().find(|c| c.bar == phys_base || c.bdf == bdf) {
-        return old.bar == phys_base && old.bdf == bdf;
+    if let Some(old) = XHCI_CTRL.lock().hosts.iter().find(|c| c.bar == phys_base || c.bdf() == bdf) {
+        return old.bar == phys_base && old.bdf() == bdf;
     }
     // Enable bus mastering + memory space
     let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
@@ -1440,7 +1447,8 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     if !reset(op_base) {
         return false;
     }
-    let mut ctrl = match XhciController::new(
+    let ctrl = match XhciController::new(
+        pci,
         op_base,
         rt_base,
         db_base,
@@ -1455,13 +1463,12 @@ pub fn init_controller(pci: &PciDevice) -> bool {
             return false;
         }
     };
-    if !ctrl.run(max_slots, hccparams1) {
+    let Ok(mut ctrl) = hotplug::start(pci, ctrl, |c| c.run(max_slots, hccparams1)) else {
         return false;
-    }
+    };
     ctrl.base = mmio_base;
     ctrl.super_speed = super_speed_ports(mmio_base, hccparams1);
     ctrl.bar = phys_base;
-    ctrl.bdf = [pci.bus, pci.device, pci.function];
     ctrl.port_base = port_base;
     let index = {
         let mut registry = XHCI_CTRL.lock();

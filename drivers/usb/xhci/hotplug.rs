@@ -7,6 +7,7 @@ use crate::sync::mutex::Mutex;
 
 mod changes;
 mod dma;
+pub(super) use dma::{start, StartError};
 use dma::stop_dma;
 pub(crate) use changes::Request;
 
@@ -45,7 +46,7 @@ fn remove(pci: &PciDevice) -> bool {
     let (ctrl, quiet) = {
         let _topology = TOPOLOGY.lock();
         let mut guard = XHCI_CTRL.lock();
-        let Some(index) = guard.hosts.iter().position(|c| c.bdf == bdf) else {
+        let Some(index) = guard.hosts.iter().position(|c| c.bdf() == bdf) else {
             return false;
         };
         // A release button can request removal while the device is live.

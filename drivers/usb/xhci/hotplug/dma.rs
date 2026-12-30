@@ -21,3 +21,27 @@ pub(super) fn stop_dma(pci: &PciDevice) -> bool {
         && pci::pci_config_read32(pci.bus, pci.device, pci.function, 4) & 4 == 0
         && pci::revalidate(pci).is_some()
 }
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum StartError {
+    Retry,
+    Unconfirmed,
+}
+
+// CMD_RUN exposes the rings to hardware before the first status read.
+// Keep ownership across that read and the entire failure cleanup.
+pub(crate) fn start<T>(
+    pci: &PciDevice,
+    mut controller: T,
+    run: impl FnOnce(&mut T) -> bool,
+) -> Result<T, StartError> {
+    if run(&mut controller) {
+        return Ok(controller);
+    }
+    if !stop_dma(pci) {
+        crate::serial_println!("  xHCI: PCI DMA stop unconfirmed after start failure, keeping controller memory");
+        core::mem::forget(controller);
+        return Err(StartError::Unconfirmed);
+    }
+    Err(StartError::Retry)
+}

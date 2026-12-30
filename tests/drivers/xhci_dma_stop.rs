@@ -124,3 +124,69 @@ fn missing_or_truncated_express_capability_is_not_confirmation() {
     check_status(true, 0x403, true, None, 0, false);
     check_status(true, 0x403, true, Some(0xfc), 0, false);
 }
+
+#[macro_export]
+macro_rules! serial_println {
+    ($($arg:tt)*) => {};
+}
+
+const DEVICE: drivers::pci::PciDevice = drivers::pci::PciDevice {
+    bus: 3,
+    device: 5,
+    function: 1,
+};
+
+// Stand in for a controller owning DMA pages. Record the number of PCI
+// shutdown writes seen by the destructor, including a premature drop.
+struct Pages<'a>(&'a std::cell::Cell<Option<usize>>);
+
+impl Drop for Pages<'_> {
+    fn drop(&mut self) {
+        self.0.set(Some(MODEL.with_borrow(|m| m.writes)));
+    }
+}
+
+#[test]
+fn failed_start_releases_pages_only_after_confirmed_stop() {
+    for (before, after, status, expected) in [
+        (true, true, 0, Some(1)),
+        (true, true, 0x20, None),
+        (true, false, 0, None),
+        (false, true, 0, None),
+    ] {
+        MODEL.with_borrow_mut(|m| {
+            *m = Model {
+                before,
+                after,
+                status,
+                express: Some(0x80),
+                ..Model::default()
+            }
+        });
+        let dropped = std::cell::Cell::new(None);
+        let error = dma::start(&DEVICE, Pages(&dropped), |_| false).err();
+        let reason = if expected.is_some() {
+            dma::StartError::Retry
+        } else {
+            dma::StartError::Unconfirmed
+        };
+        assert_eq!(error, Some(reason));
+        assert_eq!(dropped.get(), expected);
+        MODEL.with_borrow(|m| assert_eq!(m.writes, usize::from(before)));
+    }
+}
+
+#[test]
+fn successful_start_transfers_ownership_without_stopping_dma() {
+    MODEL.with_borrow_mut(|m| {
+        *m = Model {
+            before: true,
+            ..Model::default()
+        }
+    });
+    let dropped = std::cell::Cell::new(None);
+    let active = dma::start(&DEVICE, Pages(&dropped), |_| true).unwrap();
+    assert_eq!(dropped.get(), None);
+    drop(active);
+    assert_eq!(dropped.get(), Some(0));
+}
