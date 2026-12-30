@@ -76,6 +76,28 @@ class CopyTest(unittest.TestCase):
 
 
 class ReplacementTest(unittest.TestCase):
+    def test_private_overlay_without_global_snapshot(self):
+        with tempfile.TemporaryDirectory() as output:
+            args = usb_unplug_vm.parser().parse_args(["--output", output])
+            with tempfile.TemporaryDirectory(dir=output) as work:
+                disk = Path(work) / "vm.qcow2"
+                disk.write_bytes(b"QFI\xfb")
+                old, new = Path(work) / "old.img", Path(work) / "new.img"
+                old.touch()
+                new.touch()
+                # Stop the real command builder before it launches QEMU.
+                with patch("common_base.check_baseline"), patch("linux_gui.vm_process",
+                        side_effect=RuntimeError("stop before boot")) as launch:
+                    with self.assertRaisesRegex(RuntimeError, "stop before boot"):
+                        usb_unplug_vm.run_guest(args, disk, old, new)
+                cmd, = launch.call_args.args
+                self.assertNotIn("-snapshot", cmd)
+                self.assertEqual(cmd[-4:], usb_unplug_vm.drives(old, new))
+                system, = [arg for arg in cmd if ",id=os," in arg]
+                self.assertIn(f"file={disk.resolve()}", system.split(","))
+                self.assertIn("format=qcow2", system.split(","))
+            self.assertTrue((Path(output) / "verify.log").is_file())
+
     def test_two_writable_raw_drives(self):
         with tempfile.TemporaryDirectory() as work:
             old, new = Path(work).resolve() / "old.img", Path(work).resolve() / "new.img"

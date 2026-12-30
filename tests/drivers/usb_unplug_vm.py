@@ -7,6 +7,7 @@
 
 Only the two synthetic sticks outlive the guest long enough for host checks.
 """
+from copy import copy
 import json
 import os
 from pathlib import Path
@@ -56,6 +57,26 @@ def exercise(guest, old):
     print(f"Removed disk {disk}, copied on replacement disk {replacement}", flush=True)
 
 
+def run_guest(args, disk, old, new):
+    # The private system overlay is already disposable. Avoid a global
+    # -snapshot so the host can observe writes to the two raw sticks.
+    run = copy(args)
+    run.output = disk.parent
+    run.persistent_overlay = True
+    run.usb_hotplug = True
+    extra = ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"] + drives(old, new)
+    run.adjust_qemu = lambda cmd: cmd + extra
+    log = run.output / "verify.log"
+    try:
+        with boot(run, disk, fresh=True, cpus=2) as guest:
+            exercise(guest, old)
+        errors = guest_diagnostics(log.read_bytes())
+        check(not errors, f"guest diagnostics: {errors}")
+    finally:
+        if log.exists():
+            log.replace(args.output / log.name)
+
+
 def main():
     cli = parser()
     cli.description = __doc__
@@ -69,18 +90,12 @@ def main():
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Drivers/USB storage removal during copy")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
-    args.usb_hotplug = True
     with media() as (old, new), tempfile.TemporaryDirectory(dir=args.output) as work:
         disk, flat = Path(work) / "vm.qcow2", Path(work) / "kernel.bin"
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
         overlay(base, disk, [(flat, "/System/kernel.bin")])
         inject_esp_kernel(base / DISK, disk, flat)
-        extra = ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"] + drives(old, new)
-        args.adjust_qemu = lambda cmd: cmd + extra
-        with boot(args, disk, fresh=True, cpus=2) as guest:
-            exercise(guest, old)
-        errors = guest_diagnostics(guest.log.read_bytes())
-        check(not errors, f"guest diagnostics: {errors}")
+        run_guest(args, disk, old, new)
         check_replacement(new)
     print("PASS USB removal during partial copy and intact replacement")
 
