@@ -465,8 +465,9 @@ Minecraft Launcher or Google Chrome.
 For a separate LXE check, run
 `python3 tests/compat/lxe_local_setup.py --nvme --output build/lxe-local-setup`
 with a clean base and `dpkg-deb` on the host. A single approval covers LXE
-setup, a generated local package and its declared dependency XZoom. This
-test uses the terminal. The Store also requests runtime libraries that a
+setup, the generated file `/local setup probe.deb` and its declared dependency
+XZoom. This terminal test checks that LXE receives the full path with spaces.
+The Store also requests runtime libraries that a
 vendor may omit from the package metadata.
 
 To check two pending updates for one app, use a disposable overlay with a

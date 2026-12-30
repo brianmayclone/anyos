@@ -42,7 +42,9 @@ def main():
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "LXE local package setup #2417")
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
-        files = [(fixture(work), "/probe.deb")]
+        # Only the complete path exists. Splitting at either space must fail.
+        package = "/local setup probe.deb"
+        files = [(fixture(work), package)]
         if args.lxe:
             files.append((args.lxe.resolve(), "/System/bin/lxe"))
         if args.compositor:
@@ -53,7 +55,7 @@ def main():
         args.adjust_qemu = lambda cmd: cmd + ["-device", "qemu-xhci", "-device", "usb-tablet"]
         with boot(args, disk, online=True, fresh=True, qmp=qmp, standard_user=True) as guest, pointer(guest, qmp) as mouse:
             guest.open_terminal()
-            guest.enter("lxe --progress --with-setup pkg install /probe.deb")
+            guest.enter(f"lxe --progress --with-setup pkg install {package}")
             launch = rb"spawn: '/System/bin/lxe' -> T(\d+) "
             tid = re.search(launch, guest.wait(launch, 20))[1]
             time.sleep(2)
