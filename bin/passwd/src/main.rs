@@ -48,6 +48,8 @@ fn main() {
         if ret == 0 {
             anyos_std::println!("passwd: password updated for '{}'", username);
             forget_hint(caller_uid, username);
+        } else if ret == anyos_std::users::NOT_SAVED {
+            anyos_std::println!("passwd: the new password could not be saved, the old one still works");
         } else if !is_root {
             anyos_std::println!("passwd: authentication failed or permission denied");
         } else {
@@ -83,6 +85,8 @@ fn main() {
     if ret == 0 {
         anyos_std::println!("passwd: password updated for '{}'", username);
         forget_hint(caller_uid, username);
+    } else if ret == anyos_std::users::NOT_SAVED {
+        anyos_std::println!("passwd: the new password could not be saved, the old one still works");
     } else if !is_root {
         anyos_std::println!("passwd: authentication failed or permission denied");
     } else {

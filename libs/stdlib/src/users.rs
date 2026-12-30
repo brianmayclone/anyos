@@ -35,10 +35,14 @@ pub fn adduser(username: &str, password: &str, fullname: &str, homedir: &str) ->
     syscall1(SYS_ADDUSER, ptrs.as_ptr() as u64)
 }
 
+/// Result of `chpasswd`: nothing changed, the old password still counts.
+pub const NOT_SAVED: u32 = u32::MAX - 1;
+
 /// Change a user's password.
 /// Root can change any user's password (old_password ignored).
 /// Non-root must provide correct old_password and can only change own password.
-/// Returns 0 on success, u32::MAX on error.
+/// Returns 0 on success, `NOT_SAVED` if the old password was right but the new
+/// one could not be stored, `u32::MAX` if the change was refused.
 pub fn chpasswd(username: &str, old_password: &str, new_password: &str) -> u32 {
     let mut ubuf = [0u8; 33];
     let ulen = username.len().min(32);

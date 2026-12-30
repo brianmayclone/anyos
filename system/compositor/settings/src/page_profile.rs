@@ -380,7 +380,11 @@ fn confirm_id_setup(ok: &ui::Button, old_id: u32, new_id: u32, confirm_id: u32, 
         } else {
             ui::MessageBox::show(
                 ui::MessageBoxType::Alert,
-                i18n::t("Could not change password.\nCheck the current password and try again."),
+                i18n::t(if rc == users::NOT_SAVED {
+                    "The new password could not be saved.\nYour current password still works."
+                } else {
+                    "Could not change password.\nCheck the current password and try again."
+                }),
                 Some(i18n::t("OK")),
             );
         }

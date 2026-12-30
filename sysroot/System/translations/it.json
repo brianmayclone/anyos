@@ -4457,6 +4457,7 @@
   "Controllers": "Controller",
   "Could not apply display settings.": "Impossibile applicare le impostazioni dello schermo.",
   "Could not change password.\nCheck the current password and try again.": "Impossibile cambiare la password.\nControlla la password attuale e riprova.",
+  "The new password could not be saved.\nYour current password still works.": "Impossibile salvare la nuova password.\nLa password attuale resta valida.",
   "Could not restore the previous display settings.": "Impossibile ripristinare le impostazioni precedenti dello schermo.",
   "Could not save avatar setting.": "Impossibile salvare l'avatar.",
   "Could not save your settings.": "Impossibile salvare le impostazioni.",

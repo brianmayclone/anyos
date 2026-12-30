@@ -4456,6 +4456,7 @@
   "Controllers": "Contrôleurs",
   "Could not apply display settings.": "Impossible d'appliquer les réglages d'affichage.",
   "Could not change password.\nCheck the current password and try again.": "Impossible de changer le mot de passe.\nVérifiez le mot de passe actuel.",
+  "The new password could not be saved.\nYour current password still works.": "Impossible d'enregistrer le nouveau mot de passe.\nVotre mot de passe actuel reste valable.",
   "Could not restore the previous display settings.": "Impossible de rétablir les réglages d'affichage précédents.",
   "Could not save avatar setting.": "Impossible d'enregistrer l'avatar.",
   "Could not save your settings.": "Impossible d'enregistrer vos réglages.",

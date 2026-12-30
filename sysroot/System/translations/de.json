@@ -429,6 +429,7 @@
   "Controllers": "Controller",
   "Could not apply display settings.": "Die Anzeige konnte nicht umgestellt werden.",
   "Could not change password.\nCheck the current password and try again.": "Passwortänderung fehlgeschlagen.\nÜberprüfe das bisherige Passwort.",
+  "The new password could not be saved.\nYour current password still works.": "Das neue Passwort konnte nicht gespeichert werden.\nDein bisheriges Passwort gilt weiter.",
   "Could not restore the previous display settings.": "Die vorige Anzeige konnte nicht wiederhergestellt werden.",
   "Could not save avatar setting.": "Das Profilbild konnte nicht gespeichert werden.",
   "Could not save your settings.": "Die Einstellungen konnten nicht gespeichert werden.",
