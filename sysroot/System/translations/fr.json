@@ -191,7 +191,6 @@
   "Less": "Moins",
   "Installation details": "Détails de l’installation",
   "Administrator approval was not granted.": "L’autorisation de l’administrateur manque.",
-  "Linux could not update its library cache. Installation is incomplete. See Details.": "Linux n’a pas pu mettre à jour le cache des bibliothèques. Installation incomplète. Voir les détails.",
   "Linux package setup is incomplete. See Details and try installing again in the Store.": "La configuration des paquets Linux est incomplète. Consultez les détails et relancez l’installation dans le Store.",
   "Administrator approval was not granted. Select the file again to retry.": "Autorisation manquante. Sélectionnez à nouveau le fichier pour réessayer.",
   "Administrator approval was not granted. Choose Get to try again.": "L’autorisation de l’administrateur manque. Choisissez « Obtenir » pour réessayer.",

@@ -41,7 +41,6 @@ fn offline(log: &str, reason: &str) -> bool {
         })
 }
 
-const CACHE_FAILED: &str = "Linux could not update its library cache. Installation is incomplete. See Details.";
 const INCOMPLETE: &str = "Linux package setup is incomplete. See Details and try installing again in the Store.";
 
 pub fn of(log: &str) -> Option<String> {
@@ -52,7 +51,7 @@ pub fn of(log: &str) -> Option<String> {
     // The setup summary can follow the actual error. Ignore older attempts.
     let cause = if incomplete { errors.next().unwrap_or(reason) } else { reason };
     if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
-        return Some(CACHE_FAILED.into());
+        return Some(INCOMPLETE.into());
     }
     if offline(log, reason) {
         return Some(OFFLINE.into());
@@ -82,8 +81,10 @@ fn incomplete_linux_setup_offers_a_store_retry() {
         let log = std::format!("[ERROR] lxe {name}: incomplete setup. Retry with lxe {name} --setup.\n");
         assert_eq!(of(&log).as_deref(), Some(INCOMPLETE));
         let cache = "[ERROR]\tlxe ldconfig: '/sbin/ldconfig' exited with status 1\n";
-        assert_eq!(of(cache).as_deref(), Some(CACHE_FAILED));
-        assert_eq!(of(&std::format!("{cache}{log}")).as_deref(), Some(CACHE_FAILED));
+        assert_eq!(of(cache).as_deref(), Some(INCOMPLETE));
+        assert_eq!(of(&std::format!("{cache}{log}")).as_deref(), Some(INCOMPLETE));
+        let earlier = "[ERROR] libhttp failed with status 0\n";
+        assert_eq!(of(&std::format!("{earlier}{cache}{log}")).as_deref(), Some(INCOMPLETE));
         let offline = std::format!("[ERROR] libhttp failed with status 0\n{log}");
         assert_eq!(of(&offline).as_deref(), Some(OFFLINE));
     }
