@@ -163,7 +163,16 @@ impl Renderer {
         if !shadows_enabled || sun.elevation <= 0.02 || !gl::shadow_available() {
             self.shade.forget();
         }
-        if shadows_enabled && sun.elevation > 0.02 && !self.shade.fits(now, shadow_target, shadow_radius, shadow_age, self.for_driver) {
+        let wanted = shadows_enabled && sun.elevation > 0.02;
+        // The land casts the same shadows for a while, only what moves is new.
+        if wanted && self.for_driver && self.shade.fits(now, shadow_target, shadow_radius, shade::STILL, true) && gl::shadow_pass_again() {
+            if let Some(light_mvp) = self.shade.matrix() {
+                self.render_shadows(&light_mvp, false);
+            }
+            gl::shadow_pass_end();
+            return;
+        }
+        if wanted && !self.shade.fits(now, shadow_target, shadow_radius, shadow_age, self.for_driver) {
             self.shade.forget();
             let [x, y, z] = shadow_target;
             let begin = anyos_std::sys::uptime_ms();
@@ -171,7 +180,7 @@ impl Renderer {
                 let ptr = gl::shadow_get_light_mvp();
                 let light_mvp = if ptr.is_null() { None } else { Some(unsafe { *(ptr as *const Mat4) }) };
                 if let Some(light_mvp) = &light_mvp {
-                    self.render_shadow_chunks(light_mvp);
+                    self.render_shadows(light_mvp, true);
                 }
                 gl::shadow_pass_end();
                 if let Some(light_mvp) = light_mvp.filter(|_| gl::shadow_available()) {

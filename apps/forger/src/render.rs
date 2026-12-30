@@ -529,12 +529,14 @@ impl Renderer {
         // Phones draw smaller pictures already.
         let auto = wish == Smoothing::Auto && !crate::touch::on();
         self.strain = auto.then(|| self.strain.unwrap_or_default());
+        gl::shadow_spare(self.strain.is_some_and(|s| s.step > 0));
         self.smoothing = self.suits(wish);
     }
 
     pub fn adapt_view_distance(&mut self, fps: f32) {
         if self.strain.as_mut().is_some_and(|s| s.second(fps)) {
             self.smoothing = self.suits(Smoothing::Auto);
+            gl::shadow_spare(true);
         }
         if self.sight.is_some() {
             return;

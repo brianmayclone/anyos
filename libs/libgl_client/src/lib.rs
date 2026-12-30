@@ -987,6 +987,20 @@ pub fn shadow_pass_begin(
     (lib().shadow_pass_begin)(lx, ly, lz, tx, ty, tz, radius) != 0
 }
 
+/// Whether the shadow map should be half as fine, for a card that cannot keep
+/// up. Only the versions of a game for other systems have a finer one.
+pub fn shadow_spare(_spare: bool) {}
+
+/// All that stands still is drawn: keep it for `shadow_pass_again`. Only the
+/// versions of a game for other systems do so.
+pub fn shadow_pass_keep() {}
+
+/// Begin another pass with the light of the last one and what was kept then.
+/// False if nothing was, the whole map has to be drawn.
+pub fn shadow_pass_again() -> bool {
+    false
+}
+
 /// End shadow pass. Shadow map is now available for the main render.
 pub fn shadow_pass_end() {
     (lib().shadow_pass_end)();

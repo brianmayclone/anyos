@@ -90,36 +90,35 @@ impl Renderer {
         }
     }
 
-    pub(super) fn render_shadow_chunks(&self, light_mvp: &Mat4) {
+    /// The land, if it is not in the map already, and then all that moves.
+    pub(super) fn render_shadows(&self, light_mvp: &Mat4, land: bool) {
         gl::use_program(self.shadow_program);
         gl::uniform_matrix4fv(self.u_shadow_pass_light_mvp, false, light_mvp);
         gl::enable(gl::GL_DEPTH_TEST);
         gl::depth_func(gl::GL_LESS);
         gl::disable(gl::GL_BLEND);
-
-        gl::enable_vertex_attrib_array(self.a_shadow_position as u32);
-        for chunk in self.chunk_vbos.values().chain(self.field.buffers.values()) {
-            let (first, solid_count) = chunk.ranges.draw(light_mvp, Kind::Terrain, false, self.rise);
-            if solid_count == 0 {
-                continue;
+        let position = self.a_shadow_position as u32;
+        gl::enable_vertex_attrib_array(position);
+        let draw = |vbo: u32, first: i32, count: i32| {
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
+            gl::vertex_attrib_pointer(position, 3, gl::GL_FLOAT, false, STRIDE, 0);
+            gl::draw_arrays(gl::GL_TRIANGLES, first, count);
+        };
+        if land {
+            for chunk in self.chunk_vbos.values().chain(self.field.buffers.values()) {
+                let (first, count) = chunk.ranges.draw(light_mvp, Kind::Terrain, false, self.rise);
+                if count > 0 {
+                    draw(chunk.vbo, first as i32, count as i32);
+                }
             }
-            gl::bind_buffer(gl::GL_ARRAY_BUFFER, chunk.vbo);
-            gl::vertex_attrib_pointer(
-                self.a_shadow_position as u32,
-                3,
-                gl::GL_FLOAT,
-                false,
-                STRIDE,
-                0,
-            );
-            gl::draw_arrays(gl::GL_TRIANGLES, first as i32, solid_count as i32);
+            if !self.movers.vertices.is_empty() {
+                gl::shadow_pass_keep();
+            }
         }
         if !self.movers.vertices.is_empty() {
-            gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
-            gl::vertex_attrib_pointer(self.a_shadow_position as u32, 3, gl::GL_FLOAT, false, STRIDE, 0);
-            gl::draw_arrays(gl::GL_TRIANGLES, 0, (self.movers.vertices.len() / FLOATS_PER_VERTEX) as i32);
+            draw(self.movers_vbo, 0, (self.movers.vertices.len() / FLOATS_PER_VERTEX) as i32);
         }
-        gl::disable_vertex_attrib_array(self.a_shadow_position as u32);
+        gl::disable_vertex_attrib_array(position);
     }
 
     /// Draw the land upside down for the nearest water in view and tell how
