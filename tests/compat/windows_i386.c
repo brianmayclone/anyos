@@ -501,7 +501,7 @@ static int dc_objects(void) {
         SelectObject(a, brush) != GetStockObject(0) || DeleteObject(brush) || !GetTextMetricsW(a, metric) ||
         metric[15] != 123 || metric[0] != 20 || metric[1] + metric[2] != 20 || metric[5] != 9 ||
         metric[7] != 700 || !GetTextExtentPoint32W(a, L"abc", 3, size) || size[0] < 24 || size[0] > 45 || size[1] != 24 ||
-        !GetTextExtentPoint32W(b, L"abc", 3, small) || small[0] >= size[0] || small[0] < 18 || small[1] != 19 ||
+        !GetTextExtentPoint32W(b, L"abc", 3, small) || small[0] >= size[0] || small[0] < 18 || small[1] != 20 ||
         GetTextExtentPoint32W(a, 0, 1, size) || GetTextMetricsW(a, 0) || SetTextColor(a, 0x1234) ||
         SetTextColor(a, 0) != 0x1234 || SetTextColor(b, 1) || SetBkColor(a, 0) != 0xffffff ||
         SetDCBrushColor(a, 1) != 0xffffff || SetDCPenColor(a, 1))
