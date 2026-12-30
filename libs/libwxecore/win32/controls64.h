@@ -335,6 +335,42 @@ int SetBkMode(uintptr_t, int);
 int ExtTextOutW(uintptr_t, int, int, unsigned, const void *, const u16 *, unsigned, const int *);
 int DrawTextW(uintptr_t, const u16 *, int, void *, unsigned);
 
+uintptr_t GetStockObject(int);
+u32 GetDpiForWindow(uintptr_t);
+#include "control_measure.h"
+
+// BCM_GETIDEALSIZE for single-line text buttons. Read the original caption
+// from the widget host without dispatching another subclass message.
+static int button_ideal_size(uintptr_t h, uintptr_t font, u32 style, int *size) {
+    u32 kind = style & 15;
+    int choice = (kind >= 2 && kind <= 6) || kind == 9;
+    if (!size || (style & 0x20c0) || (kind > 6 && kind != 9)) return 0;
+    int length = WxeNativeTextLengthW(h);
+    if (length < 0 || length > 4096) return 0;
+    u16 *text = malloc((length + 1) * sizeof *text);
+    if (!text) return 0;
+    int count = WxeNativeGetTextW(h, text, length + 1);
+    if (count != length) { free(text); return 0; }
+    // A single ampersand marks a mnemonic. A pair displays one ampersand.
+    int n = 0;
+    for (int i = 0; i < count; ++i) {
+        if (text[i] == '&' && ++i == count) break;
+        text[n++] = text[i];
+    }
+    text[n] = 0;
+    int height;
+    int width = text_width(font, n ? text : L"Ag", &height);
+    free(text);
+    if (height <= 0 || width <= 0) return 0;
+    // Match anyUI's choice indicator and push button caption padding.
+    int dpi = (int)GetDpiForWindow(h);
+    if (dpi <= 0) dpi = 96;
+    int indicator = (20 * dpi + 48) / 96;
+    size[0] = (n ? width : 0) + ((choice ? 28 : 34) * dpi + 48) / 96;
+    size[1] = choice ? (height < indicator ? indicator : height) : height + (8 * dpi + 48) / 96;
+    return 1;
+}
+
 // WM_PRINT uses the caller's HDC, including its mapping and clip. Query the
 // native edit for its current text without exposing the HDC to the host.
 static void print_edit(uintptr_t h, uintptr_t dc, u32 flags, u32 style, uintptr_t font) {
@@ -435,6 +471,12 @@ static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, in
     if (h) {
         enter();
         Window64 *b = binding(h);
+        if (m == 0x1601 && b && !b->proc && b->class_name == control_names[0]) {
+            uintptr_t font = b->font;
+            u32 style = b->style;
+            leave();
+            return button_ideal_size(h, font, style, (int *)l);
+        }
         // EM_STREAMIN with SF_RTF. Leave text streams and EM_STREAMOUT
         // on the existing path. The callback may itself send messages.
         if (m == 0x449 && w == 2 && b && !b->proc && b->edit && b->tid == me()

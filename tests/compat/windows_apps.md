@@ -111,6 +111,14 @@ in three-byte chunks, checks UTF-16 readback and preservation of old text
 on errors, then destroys the control during a callback. Run the existing
 `build-pe-wizard32.sh` probe alongside it to cover the 32-bit path.
 
+Build the Win64 button probe with
+`bash tests/compat/build-pe-button-size64.sh size64.exe`. Run it under
+WXE and check for process exit 0. A nonzero exit identifies a source line.
+The probe requests the ideal size of a push button and a checkbox before
+and after changing their captions. It checks mnemonic markers, literal
+ampersands, a null output pointer and an unrelated static control.
+It covers single-line text at the default font and scale.
+
 Use disposable files only. A text control supports up to 65,535 UTF-8 bytes.
 WXE blocks Ctrl+S when an edit control rejects a replacement or a RichEdit
 input stream fails. A successful replacement or control destruction clears

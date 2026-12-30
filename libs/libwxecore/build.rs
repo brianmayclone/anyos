@@ -36,6 +36,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/key_target.h");
     println!("cargo:rerun-if-changed=win32/radio_click.h");
     println!("cargo:rerun-if-changed=win32/control_kit.h");
+    println!("cargo:rerun-if-changed=win32/control_measure.h");
     println!("cargo:rerun-if-changed=win32/header_control.h");
     println!("cargo:rerun-if-changed=win32/combo_ex.h");
     println!("cargo:rerun-if-changed=win32/rebar.h");
