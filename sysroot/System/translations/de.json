@@ -9348,7 +9348,6 @@
   "Use rescue account": "Rettungskonto verwenden",
   "Rescue account": "Rettungskonto",
   "Hint:": "Hinweis:",
-  "Changes need the rescue account for now.": "Änderungen gehen zurzeit nur mit dem Rettungskonto.",
   "The Castle above the Sunflowers": "Die Burg über den Sonnenblumen",
   "Once upon a time there was a lord of a castle named Andreas. Other lords collected gold. He collected things that blinked and hummed, and he could repair anything. Almost anything.": "Es war einmal ein Burgherr namens Andreas. Andere Herren sammelten Gold. Er sammelte Dinge, die blinkten und summten, und er konnte alles reparieren. Fast alles.",
   "One day the shoes of his son Florian fell apart. “No problem,” said the lord of the castle, and he fetched the bomb glue. No sooner were they glued than the shoes began to smoke. When the smoke had cleared, everybody had a look. And lo and behold: they held. Somehow. A little bit.": "Einmal gingen seinem Sohn Florian die Schuhe kaputt. „Kein Problem“, sagte der Burgherr und holte den Bombenkleber. Kaum waren sie geklebt, fingen die Schuhe an zu qualmen. Als der Rauch sich verzogen hatte, sahen alle nach. Und siehe da: Sie hielten. Irgendwie. So ein bisschen.",
@@ -9368,5 +9367,10 @@
   "Young sunflower": "Junge Sonnenblume",
   "Bench": "Bank",
   "Old tree": "Alter Baum",
-  "Reeds": "Schilf"
+  "Reeds": "Schilf",
+  "An administrator has to agree.": "Ein Administrator muss zustimmen.",
+  "The website could not be saved.": "Die Website konnte nicht gespeichert werden.",
+  "The website could not be removed.": "Die Website konnte nicht entfernt werden.",
+  "The web server could not be changed.": "Der Webserver konnte nicht geändert werden.",
+  "Enter the full path of the folder.": "Gib den vollständigen Pfad des Ordners ein."
 }

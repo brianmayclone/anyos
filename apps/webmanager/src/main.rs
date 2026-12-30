@@ -4,6 +4,7 @@
 anyos_std::entry!(main);
 
 use anyos_std::println;
+use anyos_std::args::quoted;
 use anyos_std::process;
 use anyos_std::{format, i18n, vec, String, Vec};
 use libanyui_client as ui;
@@ -34,6 +35,8 @@ struct SiteConfig {
     index: String,
     enabled: bool,
     rewrites: Vec<RewriteRule>,
+    /// The server knows it.
+    saved: bool,
 }
 
 impl SiteConfig {
@@ -48,6 +51,7 @@ impl SiteConfig {
             index: String::from("index.html,index.htm"),
             enabled: true,
             rewrites: Vec::new(),
+            saved: false,
         }
     }
 }
@@ -136,6 +140,7 @@ fn load_site_from_registry(client: &mut ConfClient, filename: &str) -> Option<Si
     let mut site = SiteConfig::new_default(filename);
     let base = format!("{}/{}", SITES_ROOT, filename);
 
+    site.saved = true;
     // A folder without a name is not a website.
     site.name = conf_string(client, &format!("{}/name", base))?;
     if let Some(value) = conf_string(client, &format!("{}/root", base)) {
@@ -178,68 +183,92 @@ fn load_site_from_registry(client: &mut ConfClient, filename: &str) -> Option<Si
     Some(site)
 }
 
-fn save_site(site: &SiteConfig) {
-    let Ok(mut client) = ConfClient::connect("webmanager") else {
-        return;
-    };
-    let base = format!("{}/{}", SITES_ROOT, site.filename);
-    let _ = client.mkdir(RegistryScope::System, SITES_ROOT);
-    let _ = client.mkdir(RegistryScope::System, &base);
-    let _ = client.set(
-        RegistryScope::System,
-        &format!("{}/name", base),
-        ConfValue::String(site.name.clone()),
-    );
-    let _ = client.set(
-        RegistryScope::System,
-        &format!("{}/port", base),
-        ConfValue::Int(site.port as i64),
-    );
-    let _ = client.set(
-        RegistryScope::System,
-        &format!("{}/ssl", base),
-        ConfValue::Bool(site.ssl),
-    );
-    let _ = client.set(
-        RegistryScope::System,
-        &format!("{}/ssl_port", base),
-        ConfValue::Int(site.ssl_port as i64),
-    );
-    let _ = client.set(
-        RegistryScope::System,
-        &format!("{}/root", base),
-        ConfValue::String(site.root.clone()),
-    );
-    let _ = client.set(
-        RegistryScope::System,
-        &format!("{}/index_csv", base),
-        ConfValue::String(site.index.clone()),
-    );
-    let _ = client.set(
-        RegistryScope::System,
-        &format!("{}/enabled", base),
-        ConfValue::Bool(site.enabled),
-    );
-
-    let mut rewrites_blob = String::new();
-    for rw in &site.rewrites {
-        rewrites_blob.push_str(&format!("rewrite={} {}\n", rw.pattern, rw.target));
-    }
-    let _ = client.set(
-        RegistryScope::System,
-        &format!("{}/rewrites_blob", base),
-        ConfValue::String(rewrites_blob),
-    );
+/// Asks for an administrator. `done` runs only if the change was made.
+fn change(args: &str, done: impl FnOnce() + 'static) {
+    app().status_label.set_text(i18n::t("An administrator has to agree."));
+    ui::admin::run("/System/bin/settingsctl", &format!("settingsctl {args}"), move |result| {
+        match result {
+            Ok(()) => done(),
+            Err(text) => ui::MessageBox::show(ui::MessageBoxType::Warning, i18n::t(&text), Some(i18n::t("OK"))),
+        }
+        update_status();
+    });
 }
 
-fn delete_site_file(filename: &str) {
-    let Ok(mut client) = ConfClient::connect("webmanager") else {
-        return;
+/// The server uses the site at once, not only after "Reload".
+fn save_site(site: &SiteConfig, enabled: bool, done: impl FnOnce() + 'static) {
+    let switch = |on: bool| if on { "on" } else { "off" };
+    let mut args = format!("website {}", quoted(&site.filename));
+    let mut add = |key: &str, value: &str| {
+        args.push(' ');
+        args.push_str(&quoted(&format!("{key}={value}")));
     };
-    let _ = client.del(
-        RegistryScope::System,
-        &format!("{}/{}", SITES_ROOT, filename),
-    );
+    add("name", &site.name);
+    add("folder", &site.root);
+    add("index", &site.index);
+    add("port", &format!("{}", site.port));
+    add("tls", switch(site.ssl));
+    add("tls-port", &format!("{}", site.ssl_port));
+    add("active", switch(enabled));
+    for rule in &site.rewrites {
+        add("rewrite", &format!("{} {}", rule.pattern, rule.target));
+    }
+    change(&args, done);
+}
+
+/// A new site is only in this window until it is applied.
+fn add_site() {
+    let s = app();
+    save_form_to_site();
+    let filename = generate_unique_filename(&s.sites);
+    let mut site = SiteConfig::new_default(&filename);
+    site.name = format!("{} {}", i18n::t("New Site"), s.sites.len() + 1);
+    s.sites.push(site);
+    s.selected_site = Some(s.sites.len() - 1);
+    refresh_tree();
+    load_site_into_form();
+    s.name_field.focus();
+}
+
+fn delete_site() {
+    let Some(site) = app().selected_site.and_then(|i| app().sites.get(i)) else { return };
+    let filename = site.filename.clone();
+    let args = format!("website {} remove", quoted(&filename));
+    let gone = move || {
+        let s = app();
+        save_form_to_site();
+        let Some(idx) = s.sites.iter().position(|site| site.filename == filename) else { return };
+        s.sites.remove(idx);
+        s.selected_site = match s.selected_site {
+            _ if s.sites.is_empty() => None,
+            Some(shown) if shown > idx => Some(shown - 1),
+            shown => shown.map(|n| n.min(s.sites.len() - 1)),
+        };
+        refresh_tree();
+        load_site_into_form();
+    };
+    if site.saved {
+        change(&args, gone);
+    } else {
+        gone();
+    }
+}
+
+fn apply_site(enabled: Option<bool>) {
+    save_form_to_site();
+    let Some(site) = app().selected_site.and_then(|i| app().sites.get(i)) else { return };
+    let filename = site.filename.clone();
+    let enabled = enabled.unwrap_or(site.enabled);
+    save_site(site, enabled, move || {
+        let s = app();
+        let Some(idx) = s.sites.iter().position(|site| site.filename == filename) else { return };
+        s.sites[idx].saved = true;
+        s.sites[idx].enabled = enabled;
+        if s.selected_site == Some(idx) {
+            s.enabled_check.set_state(enabled.into());
+        }
+        refresh_tree();
+    });
 }
 
 // ─── Service Control ────────────────────────────────────────────────
@@ -279,37 +308,11 @@ fn is_httpd_reachable() -> bool {
     active.all(|site| anyos_std::net::program_listens("httpd", site.port))
 }
 
-fn svc(command: &str) {
-    let tid = process::spawn("/System/bin/svc", &format!("svc {} httpd", command));
-    if tid != 0 && tid != u32::MAX {
-        process::waitpid(tid);
-    }
-}
-
-/// From now on also after a restart of the computer
-fn start_httpd() {
-    svc("enable");
-    svc("start");
-}
-
-fn stop_httpd() {
-    svc("disable");
-    svc("stop");
-}
-
 fn reload_httpd() {
     let pipe = anyos_std::ipc::pipe_open(IPC_PIPE_NAME);
     if pipe != 0 {
         anyos_std::ipc::pipe_write(pipe, b"reload");
     }
-}
-
-/// What was just saved or deleted holds at once, not only after "Reload".
-fn use_changes() {
-    if is_httpd_running() {
-        reload_httpd();
-    }
-    update_status();
 }
 
 // ─── UI Updates ─────────────────────────────────────────────────────
@@ -345,8 +348,8 @@ fn refresh_tree() {
 
     // Update button states
     let has_selection = s.selected_site.is_some();
-    s.btn_delete.set_enabled(has_selection && may_change());
-    s.btn_apply.set_enabled(has_selection && may_change());
+    s.btn_delete.set_enabled(has_selection);
+    s.btn_apply.set_enabled(has_selection);
 }
 
 fn load_site_into_form() {
@@ -365,8 +368,8 @@ fn load_site_into_form() {
 
     s.empty_hint.set_visible(false);
     s.right_panel.set_visible(true);
-    s.btn_delete.set_enabled(may_change());
-    s.btn_apply.set_enabled(may_change());
+    s.btn_delete.set_enabled(true);
+    s.btn_apply.set_enabled(true);
     let site = &s.sites[idx];
 
     s.name_field.set_text(&site.name);
@@ -426,13 +429,6 @@ fn save_form_to_site() {
     s.sites[idx].enabled = s.enabled_check.get_state() == 1;
 }
 
-const ONLY_ROOT: &str = "Changes need the rescue account for now.";
-
-/// Sites and server are settings of the computer, which only root can write.
-fn may_change() -> bool {
-    process::getuid() == 0
-}
-
 fn update_status() {
     let s = app();
     let running = is_httpd_running();
@@ -478,11 +474,7 @@ fn update_status() {
         i18n::t("Ports"),
         ports_str
     );
-    if may_change() {
-        s.status_label.set_text(&text);
-    } else {
-        s.status_label.set_text(&format!("{}  ·  {}", i18n::t(ONLY_ROOT), text));
-    }
+    s.status_label.set_text(&text);
 }
 
 fn generate_unique_filename(sites: &[SiteConfig]) -> String {
@@ -529,9 +521,6 @@ fn main() {
     let btn_apply = toolbar.add_tool("device-floppy", i18n::t("Apply"));
     btn_apply.set_enabled(false);
     let btn_reload = toolbar.add_tool("refresh", i18n::t("Reload"));
-    for button in [&btn_new, &btn_start, &btn_stop, &btn_reload] {
-        button.set_enabled(may_change());
-    }
 
     // ═══════════════════════════════════════════════════════════════
     //  Status bar (DOCK_BOTTOM)
@@ -574,9 +563,7 @@ fn main() {
     );
     let tree_menu = ui::ContextMenu::new(&tree_menu_str);
     win.add(&tree_menu);
-    if may_change() {
-        tree.set_context_menu(&tree_menu);
-    }
+    tree.set_context_menu(&tree_menu);
 
     // ── Right: Properties panel ──
     let right_panel = ui::View::new();
@@ -584,7 +571,7 @@ fn main() {
     let content = ui::View::new();
     content.set_color(tc.window_bg);
     main_split.add(&content);
-    let empty_hint = ui::Label::new(if may_change() { i18n::t("Add a site to publish a folder.") } else { i18n::t(ONLY_ROOT) });
+    let empty_hint = ui::Label::new(i18n::t("Add a site to publish a folder."));
     empty_hint.set_dock(ui::DOCK_FILL);
     empty_hint.set_text_align(ui::TEXT_ALIGN_CENTER);
     empty_hint.set_text_color(tc.text_secondary);
@@ -804,66 +791,10 @@ fn main() {
     // Items: 0=New Site, 1=Delete Site, 2=Enable, 3=Disable
     tree_menu.on_item_click(|e| {
         match e.index {
-            0 => {
-                // New Site
-                let s = app();
-                let filename = generate_unique_filename(&s.sites);
-                let mut site = SiteConfig::new_default(&filename);
-                site.name = format!("{} {}", i18n::t("New Site"), s.sites.len() + 1);
-                save_site(&site);
-                s.sites.push(site);
-                s.selected_site = Some(s.sites.len() - 1);
-                refresh_tree();
-                load_site_into_form();
-                s.name_field.focus();
-            }
-            1 => {
-                // Delete Site
-                let s = app();
-                if let Some(idx) = s.selected_site {
-                    if idx < s.sites.len() {
-                        let filename = s.sites[idx].filename.clone();
-                        delete_site_file(&filename);
-                        s.sites.remove(idx);
-                        if s.sites.is_empty() {
-                            s.selected_site = None;
-                        } else if idx >= s.sites.len() {
-                            s.selected_site = Some(s.sites.len() - 1);
-                        } else {
-                            s.selected_site = Some(idx);
-                        }
-                        refresh_tree();
-                        load_site_into_form();
-                        use_changes();
-                    }
-                }
-            }
-            3 => {
-                // Enable
-                let s = app();
-                if let Some(idx) = s.selected_site {
-                    if idx < s.sites.len() {
-                        s.sites[idx].enabled = true;
-                        save_site(&s.sites[idx]);
-                        s.enabled_check.set_state(1);
-                        refresh_tree();
-                        use_changes();
-                    }
-                }
-            }
-            4 => {
-                // Disable
-                let s = app();
-                if let Some(idx) = s.selected_site {
-                    if idx < s.sites.len() {
-                        s.sites[idx].enabled = false;
-                        save_site(&s.sites[idx]);
-                        s.enabled_check.set_state(0);
-                        refresh_tree();
-                        use_changes();
-                    }
-                }
-            }
+            0 => add_site(),
+            1 => delete_site(),
+            3 => apply_site(Some(true)),
+            4 => apply_site(Some(false)),
             _ => {}
         }
     });
@@ -882,98 +813,32 @@ fn main() {
     });
 
     // ── New Site ──
-    btn_new.on_click(|_| {
-        let s = app();
-        let filename = generate_unique_filename(&s.sites);
-        let mut site = SiteConfig::new_default(&filename);
-        site.name = format!("{} {}", i18n::t("New Site"), s.sites.len() + 1);
-        save_site(&site);
-        s.sites.push(site);
-        s.selected_site = Some(s.sites.len() - 1);
-        refresh_tree();
-        load_site_into_form();
-        // Focus the name field for immediate editing
-        s.name_field.focus();
-    });
+    btn_new.on_click(|_| add_site());
 
     // ── Delete Site ──
-    btn_delete.on_click(|_| {
-        let s = app();
-        if let Some(idx) = s.selected_site {
-            if idx < s.sites.len() {
-                let filename = s.sites[idx].filename.clone();
-                delete_site_file(&filename);
-                s.sites.remove(idx);
-                if s.sites.is_empty() {
-                    s.selected_site = None;
-                } else if idx >= s.sites.len() {
-                    s.selected_site = Some(s.sites.len() - 1);
-                } else {
-                    s.selected_site = Some(idx);
-                }
-                refresh_tree();
-                load_site_into_form();
-                use_changes();
-            }
-        }
-    });
+    btn_delete.on_click(|_| delete_site());
 
     // ── Apply (save current site) ──
-    btn_apply.on_click(|_| {
-        let s = app();
-        save_form_to_site();
-        if let Some(idx) = s.selected_site {
-            if idx < s.sites.len() {
-                save_site(&s.sites[idx]);
-                refresh_tree();
-                use_changes();
-            }
-        }
-    });
+    btn_apply.on_click(|_| apply_site(None));
 
     // ── Start httpd ──
     btn_start.on_click(|_| {
-        app().status_label.set_text(i18n::t("httpd: starting..."));
-        start_httpd();
-        process::sleep(500);
-        // The first start of all adds the default site.
-        if app().sites.is_empty() {
-            app().sites = load_sites();
-            refresh_tree();
-            load_site_into_form();
-        }
-        update_status();
-        // The server has the rights of this program, also when it was started
-        // before the user allowed the network here.
-        const NETWORK: u32 = 1 << 1; // `CAP_NETWORK` of the kernel
-        if process::get_capabilities() & NETWORK != 0 {
-            if is_httpd_running() && !is_httpd_reachable() {
-                svc("restart");
-                process::sleep(500);
-                update_status();
+        change("web-server on", || {
+            // The first start of all adds the default site.
+            if app().sites.is_empty() {
+                app().sites = load_sites();
+                refresh_tree();
+                load_site_into_form();
             }
-        } else {
-            let reason = i18n::t("This program is not allowed to use the network, so its server accepts no connections. Allow “Internet & Network” for it in Settings under Apps, then open it again.");
-            ui::MessageBox::show(ui::MessageBoxType::Warning, reason, Some(i18n::t("OK")));
-        }
+        });
     });
 
     // ── Stop httpd ──
-    btn_stop.on_click(|_| {
-        app().status_label.set_text(i18n::t("httpd: stopping..."));
-        stop_httpd();
-        process::sleep(500);
-        update_status();
-    });
+    btn_stop.on_click(|_| change("web-server off", || {}));
 
     // ── Reload httpd config ──
     btn_reload.on_click(|_| {
-        // Save all sites first
         let s = app();
-        save_form_to_site();
-        for site in &s.sites {
-            save_site(site);
-        }
         s.status_label.set_text(i18n::t("httpd: reloading..."));
         reload_httpd();
         process::sleep(300);

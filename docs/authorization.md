@@ -82,14 +82,19 @@ Programs of the desktop use `anyos_std::authorization::as_admin(program, args)`.
 returns what to start: the program itself for root, otherwise `sudo`. An end with
 `NOT_ALLOWED` (126) means that nobody agreed.
 
-A page of Settings never runs as root as a whole. It shows everything to every account and
-starts one command per change, so that the question says exactly what changes:
+A page of Settings or a tool never runs as root as a whole. It shows everything to every account
+and starts one command per change, so that the question says exactly what changes:
 
 | Change | Command |
 | --- | --- |
-| Default printer, remote access, addresses of an adapter | `settingsctl`, through `change.rs` in Settings |
+| Default printer, remote access, addresses of an adapter | `settingsctl`, from Settings |
+| Configuration of a service, websites, web server on or off | `settingsctl`, from the service and web managers |
+| Start, stop, restart or remove a service | `svc` |
 | Partitions and formatting | `fdisk ... --expect ID --apply`, from Disk Utility |
 | Releases and drivers | `sysupdate`, several of them with `install-all` |
+
+Windows start the command with `ui::admin::run` of `libanyui_client`. It returns at once and calls
+back with the result, so the window keeps working while the question is open.
 
 `--expect` holds the number, model, place and size of the disk that the user saw. `fdisk` stops if
 any of them is different, so the model and size in the question are right. Accounts other than root get no preview by

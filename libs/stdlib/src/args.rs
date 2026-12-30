@@ -186,6 +186,23 @@ pub fn tokenize(raw: &str) -> Vec<String> {
     tokens
 }
 
+/// A word for a command line that `tokenize` reads as the same text again.
+pub fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "/.,:=_-+@".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return word.into();
+    }
+    let mut out = String::from("\"");
+    for c in word.chars() {
+        if matches!(c, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
 /// Options and names of files for commands that change files. Quotes are
 /// resolved, and an option that is not in `allowed` is an error, so nothing
 /// happens by mistake. `--` ends the options.

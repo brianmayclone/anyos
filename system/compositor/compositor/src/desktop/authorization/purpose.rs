@@ -75,6 +75,21 @@ pub(crate) fn purpose(line: &str) -> Purpose {
             _ => tr("Change remote access to this computer?", "Den Fernzugriff auf diesen Computer ändern?"),
         },
         ("/System/bin/settingsctl", "network") => tr("Change the network settings?", "Die Netzwerkeinstellungen ändern?"),
+        // The service manager runs it as root, whatever else is changed with it.
+        ("/System/bin/settingsctl", "service") => {
+            tr("Set which program runs as a system service with full access?", "Festlegen, welches Programm als Systemdienst mit vollem Zugriff läuft?")
+        }
+        ("/System/bin/settingsctl", "website") => tr("Change a website of this computer?", "Eine Website dieses Computers ändern?"),
+        ("/System/bin/settingsctl", "web-server") => match second {
+            "on" => tr("Start the web server?", "Den Webserver starten?"),
+            "off" => tr("Stop the web server?", "Den Webserver beenden?"),
+            _ => tr("Change the web server?", "Den Webserver ändern?"),
+        },
+        ("/System/bin/svc", "start") => tr("Start a system service?", "Einen Systemdienst starten?"),
+        ("/System/bin/svc", "stop") => tr("Stop a system service?", "Einen Systemdienst beenden?"),
+        ("/System/bin/svc", "restart") => tr("Restart a system service?", "Einen Systemdienst neu starten?"),
+        ("/System/bin/svc", "remove") => tr("Remove a system service?", "Einen Systemdienst entfernen?"),
+        ("/System/bin/svc", _) => tr("Change a system service?", "Einen Systemdienst ändern?"),
         ("/System/sbin/fdisk", action) => disk(action),
         ("/System/sbin/adduser", _) => tr("Add a user account?", "Ein neues Benutzerkonto anlegen?"),
         ("/System/sbin/deluser", _) => tr("Remove a user account?", "Ein Benutzerkonto löschen?"),
@@ -110,6 +125,9 @@ mod tests {
         for state in ["'on'", "\"on\"", "o\\n", "o''n"] {
             assert_eq!(remote(state), "Change remote access to this computer?");
         }
+        assert_eq!(text("/System/bin/settingsctl web-server 'on'"), "Change the web server?");
+        assert_eq!(text("/System/bin/svc 'stop' logd"), "Change a system service?");
+        assert_eq!(text("/System/bin/settingsctl service web exec=/tmp/x"), "Set which program runs as a system service with full access?");
         assert_eq!(text("/System/bin/settingsctl 'remote-desktop' on"), text("/tmp/anything"));
         assert_eq!(text("/tmp/settingsctl remote-desktop off"), text("/tmp/anything"));
     }

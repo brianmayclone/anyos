@@ -5,10 +5,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use anyos_std::process;
 use libami::{AmiClient, AmiValue};
 use anyos_std::i18n::{t, tf};
 use libanyui_client as ui;
+use anyos_std::args::quoted;
 use libconf::{ConfClient, ConfValue, NodeKind, RegistryScope};
 
 mod view;
@@ -103,24 +103,17 @@ fn connect_events() {
     });
     v.save.on_click(|_| {
         // "svc install" would add the service to the startup whatever the switch says.
-        if save_current_service() {
-            set_status(t("Service configuration saved."));
-            reload_snapshot();
-            view::show_service();
-        }
+        save_current_service();
     });
     v.power.on_click(|_| {
         if selected_service().is_some_and(ServiceEntry::alive) {
-            run_svc_command("stop");
-            set_status(t("Stop requested."));
+            run_svc_command("stop", refresh);
         } else {
-            run_svc_command("start");
-            set_status(t("Start requested."));
+            run_svc_command("start", refresh);
         }
     });
     v.restart.on_click(|_| {
-        run_svc_command("restart");
-        set_status(t("Restart requested."));
+        run_svc_command("restart", refresh);
     });
     v.remove.on_click(|_| {
         let a = app();
@@ -129,13 +122,24 @@ fn connect_events() {
             view::show_actions();
             return;
         }
-        run_svc_command("remove");
-        let gone = core::mem::take(&mut a.selected);
-        a.services.retain(|s| s.name != gone);
-        let first = a.services.first().map(|s| s.name.clone());
-        select(&first.unwrap_or_default());
-        set_status(t("Service removed."));
+        let name = a.selected.clone();
+        run_svc_command("remove", move || {
+            let a = app();
+            a.services.retain(|s| s.name != name);
+            // Another one may have been chosen in the meantime.
+            if a.selected == name {
+                let first = a.services.first().map(|s| s.name.clone());
+                select(&first.unwrap_or_default());
+            }
+            view::show_list();
+            set_status(t("Service removed."));
+        });
     });
+}
+
+fn refresh() {
+    set_status("");
+    reload_snapshot();
 }
 
 impl ServiceEntry {
@@ -412,23 +416,23 @@ fn matches_search(service: &ServiceEntry) -> bool {
         || contains_lower(&service.state, query)
 }
 
-fn save_current_service() -> bool {
+fn save_current_service() {
     let mut name = app().selected.clone();
     if name.is_empty() {
         name = read_field(&app().view.name);
     }
     if name.is_empty() {
         set_status(t("Service name is required."));
-        return false;
+        return;
     }
 
     let exec = read_field(&app().view.exec);
     if exec.is_empty() {
         set_status(t("Executable path is required."));
-        return false;
+        return;
     }
 
-    let args = read_field(&app().view.args);
+    let args_text = read_field(&app().view.args);
     let depends = read_field(&app().view.depends);
     let wants = read_field(&app().view.wants);
     let after = read_field(&app().view.after);
@@ -436,105 +440,42 @@ fn save_current_service() -> bool {
     let timeout = parse_u32_or(&timeout_text, 5000);
     let enabled = app().view.autostart.get_state() != 0;
 
-    let a = app();
-    let Some(client) = a.conf.as_mut() else {
-        set_status(t("confd is not connected."));
-        return false;
-    };
-
-    for path in [
-        format!("services/{}", name),
-        format!("services/{}/config", name),
+    let mut args = format!("settingsctl service {}", quoted(&name));
+    for (key, value) in [
+        ("exec", exec),
+        ("args", args_text),
+        ("depends", depends),
+        ("wants", wants),
+        ("after", after),
+        ("timeout", format!("{timeout}")),
+        ("startup", String::from(if enabled { "on" } else { "off" })),
     ] {
-        if client.mkdir(RegistryScope::System, &path).is_err()
-            && client
-                .get(RegistryScope::System, &path)
-                .map(|item| item.kind == NodeKind::Directory)
-                .unwrap_or(false)
-                == false
-        {
-            set_status(t("Failed to create service directory."));
-            return false;
-        }
+        args.push(' ');
+        args.push_str(&quoted(&format!("{key}={value}")));
     }
-
-    let mut ok = true;
-    ok &= client
-        .set(
-            RegistryScope::System,
-            &conf_path(&name, "exec"),
-            ConfValue::String(exec),
-        )
-        .is_ok();
-    ok &= client
-        .set(
-            RegistryScope::System,
-            &conf_path(&name, "args"),
-            ConfValue::String(args),
-        )
-        .is_ok();
-    ok &= client
-        .set(
-            RegistryScope::System,
-            &conf_path(&name, "depends"),
-            ConfValue::String(depends),
-        )
-        .is_ok();
-    ok &= client
-        .set(
-            RegistryScope::System,
-            &conf_path(&name, "wants"),
-            ConfValue::String(wants),
-        )
-        .is_ok();
-    ok &= client
-        .set(
-            RegistryScope::System,
-            &conf_path(&name, "after"),
-            ConfValue::String(after),
-        )
-        .is_ok();
-    ok &= client
-        .set(
-            RegistryScope::System,
-            &conf_path(&name, "startup_timeout_ms"),
-            ConfValue::Int(timeout as i64),
-        )
-        .is_ok();
-    ok &= client
-        .set(
-            RegistryScope::System,
-            &conf_path(&name, "enabled"),
-            ConfValue::Bool(enabled),
-        )
-        .is_ok();
-    ok &= client
-        .set(
-            RegistryScope::System,
-            &conf_path(&name, "removed"),
-            ConfValue::Bool(false),
-        )
-        .is_ok();
-
-    if ok {
+    change("/System/bin/settingsctl", &args, move || {
         app().selected = name;
-    } else {
-        set_status(t("Failed to save service configuration."));
-    }
-    ok
+        set_status(t("Service configuration saved."));
+        reload_snapshot();
+        view::show_service();
+    });
 }
 
-fn run_svc_command(command: &str) {
+/// Asks for an administrator. `done` runs only if the change was made.
+fn change(program: &str, args: &str, done: impl FnOnce() + 'static) {
+    set_status(t("An administrator has to agree."));
+    ui::admin::run(program, args, move |result| match result {
+        Ok(()) => done(),
+        // There is only room for the short form.
+        Err(text) if text.starts_with("Nothing was changed.") => set_status(t("Nothing was changed.")),
+        Err(text) => set_status(t(&text)),
+    });
+}
+
+fn run_svc_command(command: &str, done: impl FnOnce() + 'static) {
     let name = app().selected.as_str();
-    if name.is_empty() {
-        return;
-    }
-    let args = format!("svc {} {}", command, name);
-    let tid = process::spawn("/System/bin/svc", &args);
-    if tid != 0 && tid != u32::MAX {
-        let _ = process::detach(tid);
-    } else {
-        set_status(t("Failed to launch /System/bin/svc."));
+    if !name.is_empty() {
+        change("/System/bin/svc", &format!("svc {command} {}", quoted(name)), done);
     }
 }
 
@@ -576,9 +517,5 @@ fn to_lower(text: &str) -> String {
 }
 
 fn set_status(text: &str) {
-    let text = match text {
-        "" if process::getuid() != 0 => t("Changes need the rescue account for now."),
-        text => text,
-    };
     app().view.status.set_text(text);
 }

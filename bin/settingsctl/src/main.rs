@@ -4,6 +4,8 @@
 #![no_std]
 #![no_main]
 
+mod services;
+
 use alloc::vec::Vec;
 use anyos_std::{args, ipc, net, printing, process, println};
 
@@ -13,7 +15,11 @@ const USAGE: &str = "settingsctl - Change one setting of the computer\n\n\
 Usage: settingsctl printer ADDRESS|none\n       \
 settingsctl remote-desktop on|off PORT standard|h264 [USER...]\n       \
 settingsctl network ADAPTER dhcp\n       \
-settingsctl network ADAPTER static ADDRESS NETMASK GATEWAY DNS";
+settingsctl network ADAPTER static ADDRESS NETMASK GATEWAY DNS\n       \
+settingsctl service NAME [exec|args|depends|wants|after|timeout=VALUE...] [startup=on|off]\n       \
+settingsctl website NAME [name|folder|index|port|tls-port|rewrite=VALUE...] [active|tls=on|off]\n       \
+settingsctl website NAME remove\n       \
+settingsctl web-server on|off";
 
 fn main() -> u32 {
     let mut buf = [0u8; process::ARGS_MAX];
@@ -22,6 +28,9 @@ fn main() -> u32 {
     let result = match words[..] {
         ["printer", address] => printing::configure(if address == "none" { "" } else { address }),
         ["remote-desktop", state, port, codec, ref users @ ..] => remote_desktop(state, port, codec, users),
+        ["service", name, ref values @ ..] if !values.is_empty() => services::service(name, values),
+        ["website", name, ref values @ ..] if !values.is_empty() => services::website(name, values),
+        ["web-server", state] => services::web_server(state),
         ["network", adapter, ref how @ ..] => network(adapter, how),
         _ => {
             println!("{USAGE}");

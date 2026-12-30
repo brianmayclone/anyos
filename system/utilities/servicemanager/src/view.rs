@@ -230,9 +230,6 @@ pub fn build() -> View {
     let status = label("", 12, tc.text_secondary);
     status.set_dock(ui::DOCK_FILL);
     status.set_margin(8, 20, 8, 16);
-    if anyos_std::process::getuid() != 0 {
-        status.set_text(t("Changes need the rescue account for now."));
-    }
     bar.add(&status);
     win.add(&bar);
 
@@ -480,11 +477,9 @@ pub fn show_actions() {
     let changed = edited();
     v.power.set_visible(service.is_some());
     v.power.set_text(if alive { t("Stop") } else { t("Start") });
-    // Only root can change services so far.
-    let root = anyos_std::process::getuid() == 0;
-    style(&v.power, root, (!alive).then_some(tc.accent));
+    style(&v.power, true, (!alive).then_some(tc.accent));
     v.restart.set_visible(alive);
-    style(&v.restart, root, None);
+    style(&v.restart, true, None);
     v.remove.set_visible(service.is_some());
     v.remove.set_text(if a.confirm_remove {
         t("Really remove?")
@@ -494,8 +489,8 @@ pub fn show_actions() {
     if a.confirm_remove {
         style(&v.remove, true, Some(tc.destructive));
     } else {
-        style(&v.remove, root, None);
+        style(&v.remove, true, None);
     }
     v.revert.set_visible(changed || service.is_none());
-    style(&v.save, root && changed, Some(tc.accent));
+    style(&v.save, changed, Some(tc.accent));
 }

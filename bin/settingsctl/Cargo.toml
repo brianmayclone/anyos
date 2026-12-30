@@ -6,6 +6,7 @@ description = "Changes one setting of the computer. Settings runs it as root aft
 
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
+libconf = { path = "../../libs/libconf" }
 librdp_config = { path = "../../libs/librdp_config" }
 
 [profile.dev]

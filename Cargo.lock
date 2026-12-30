@@ -3758,6 +3758,7 @@ name = "settingsctl"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libconf",
  "librdp_config",
 ]
 
