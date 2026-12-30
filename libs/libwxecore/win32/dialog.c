@@ -186,6 +186,9 @@ int wxe_focus_refused(u32, u32);
 // out their contents then.
 void wxe_first_shown(u32); // first_size32.h
 void wxe_child_layer(uintptr_t, int); // sibling_layer.h
+u32 wxe_make_carrier(u32 parent, u32 style); // carrier32.h
+void wxe_drop_carrier(u32), wxe_keep_carrier(u32 h, u32 carrier);
+u32 wxe_named_parent(u32);
 static void order_new(u32 h, u32 style) {
     if (wxe_starts_behind(h, style) && wxe_call12(0x128, h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS, 0, 0, 0, 0, 0))
         wxe_child_layer(h, 0);
@@ -225,10 +228,12 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
             cls = U(wide ? (const void *)builtin_classes[base].name : builtin_classes[base].ansi);
         }
     }
-    u32 h =
-        wxe_call12(wide ? 0x112 : 0x111, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
-    if (!h)
+    const u32 carrier = wxe_make_carrier(parent, style);
+    u32 h = wxe_call12(wide ? 0x112 : 0x111, ex, cls, title, style, x, y, cx, cy, carrier ? carrier : parent, menu, instance, arg);
+    if (!h) {
+        wxe_drop_carrier(carrier);
         return 0;
+    }
     uint64_t native[10];
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
     u32 index = proc ? wxe_call(0x14f, h, 1, 0, 0) - 0xc000 : UINT32_MAX;
@@ -253,8 +258,10 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     }
     if (!bind_window(h, binding)) {
         wxe_call(0x119, h, 0, 0, 0);
+        wxe_drop_carrier(carrier);
         return 0;
     }
+    wxe_keep_carrier(h, carrier);
     if (!proc) {
         if (style & 0x08000000)
             wxe_call(0x147, h, 0, 0, 0);
@@ -285,7 +292,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     }
     if (index < 128 && wxe_call(0x14f, h, 0, 0, 0))
         bind_class_icon(h, icon);
-    u32 info[12] = {(u32)native[0], (u32)native[1],         (u32)native[2], (u32)native[3],
+    u32 info[12] = {(u32)native[0], (u32)native[1],         (u32)native[2], carrier ? parent : (u32)native[3],
                     (u32)native[4], (u32)(native[4] >> 32), (u32)native[5], (u32)(native[5] >> 32),
                     (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
     if (wxe_creation_refused(h, info) || !(proc = window_proc(h))) {
@@ -592,7 +599,8 @@ uintptr_t __stdcall GetAncestor(uintptr_t, u32);
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
     Session *s = dialog_for(hwnd);
     if (s && s->owner) return s->owner;
-    u32 parent = wxe_call(0x12c, hwnd, 0, 0, 0);
+    u32 parent = wxe_named_parent(hwnd);
+    if (!parent) parent = wxe_call(0x12c, hwnd, 0, 0, 0);
     if (!parent && wxe_departing(hwnd)) {
         parent = GetAncestor(hwnd, 1); // GA_PARENT
         if (parent == 1) parent = 0; // the desktop

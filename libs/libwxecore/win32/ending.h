@@ -15,6 +15,7 @@ void wxe_depart(uintptr_t);
 void wxe_departed(uintptr_t);
 
 #ifdef _M_IX86
+#include "carrier32.h"
 static void release_owner(Owner *owner) {
     power_release_window(owner->h);
     device_release_window(owner->h);
@@ -32,27 +33,23 @@ static void release_owner(Owner *owner) {
     *owner = (Owner){0};
 }
 void unbind_window(u32 h) {
+    u32 carriers[WINDOWS], n = 0;
     enter();
     for (unsigned i = 0; i < WINDOWS; i++)
         if (owners[i].tid == me() && (owners[i].root == h || owners[i].h == h ||
                                       ((owners[i].info.style & 0x40000000) && owners[i].info.parent == h))) {
             discard(me(), owners[i].h);
+            if (owners[i].carrier) carriers[n++] = owners[i].carrier;
             release_owner(&owners[i]);
         }
     leave();
+    while (n) wxe_drop_carrier(carriers[--n]);
 }
 
 typedef Owner Ending;
 #define ending_at(i) (owners + (i))
 #define ending_find(h) find_window(h)
 static uintptr_t ending_parent(const Owner *o) { return o->info.style & 0x40000000 ? o->info.parent : 0; }
-// SetParent moved the window. It ends with its new parent.
-void wxe_parent_changed(uintptr_t h, uintptr_t parent) {
-    enter();
-    Owner *o = find_window(h);
-    if (o) o->info.parent = parent, o->drawn = ++highest_layer;
-    leave();
-}
 #else
 typedef Window64 Ending;
 #define ending_at(i) (bindings + (i))

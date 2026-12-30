@@ -649,7 +649,7 @@ pub(super) fn waiting() -> bool {
 fn narrow(pd: u64, op: u32, a2: u64, a3: u64, a4: u64) -> Result<u64, u32> {
     let capacity = (a4 as usize).min(DATA_LIMIT);
     match op {
-        QUERY | SEND if confined() => Err(1400),
+        QUERY | SEND | EMBED if confined() => Err(1400),
         QUERY => query(pd, a2, a3).map(|()| 1),
         SEND => {
             let ticket = send(pd, a2, a3)?;
@@ -666,6 +666,8 @@ fn narrow(pd: u64, op: u32, a2: u64, a3: u64, a4: u64) -> Result<u64, u32> {
             cancel(read_header(a2)?.ticket);
             Ok(1)
         }
+        EMBED => embed(pd, a2, a3),
+        CONTAINER => Ok(container(pd, a2)),
         _ => Err(87),
     }
 }

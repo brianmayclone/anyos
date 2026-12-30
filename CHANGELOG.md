@@ -49,6 +49,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- 32-bit programs can create controls under a message-only window and move them into a form (#3009).
 - Windows Forms programs can load visual styles using CreateActCtxA (#3006).
 - Win64 console hosts can attach child processes to separate pseudo consoles, resize them and close them even when their pipes are idle or full (#3016).
 - Windows Installer checks the current session when a deferred action tests its own missing property alongside a removal action (#7).

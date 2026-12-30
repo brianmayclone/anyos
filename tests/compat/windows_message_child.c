@@ -1,40 +1,41 @@
 // SPDX-License-Identifier: MIT
 // Children of message-only windows, and their move into a visible window.
-typedef unsigned long long u64;
+typedef __UINTPTR_TYPE__ u64; // a handle or parameter
 typedef unsigned u32;
 typedef unsigned short u16;
 #define IMPORT __declspec(dllimport)
+#define API __stdcall
 typedef struct { u32 size, style; void *proc; int class_extra, window_extra; u64 instance, icon, cursor, background; const u16 *menu, *name; u64 small; } Class;
 typedef struct { u64 h; u32 message; u64 w, l; u32 time; int x, y; } Message;
-IMPORT void ExitProcess(u32);
-IMPORT void Sleep(u32);
-IMPORT u64 GetModuleHandleW(const u16 *);
-IMPORT u16 RegisterClassExW(const Class *);
-IMPORT u64 CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, u64, u64, u64, void *);
-IMPORT u64 DefWindowProcW(u64, u32, u64, u64);
-IMPORT u64 SendMessageW(u64, u32, u64, u64);
-IMPORT u64 SetParent(u64, u64);
-IMPORT u64 GetParent(u64);
-IMPORT u64 GetAncestor(u64, u32);
-IMPORT int IsChild(u64, u64);
-IMPORT int IsWindow(u64);
-IMPORT int IsWindowVisible(u64);
-IMPORT int ShowWindow(u64, int);
-IMPORT int SetWindowPos(u64, u64, int, int, int, int, u32);
-IMPORT int GetClientRect(u64, int *);
-IMPORT int ClientToScreen(u64, int *);
-IMPORT int DestroyWindow(u64);
-IMPORT int PeekMessageW(Message *, u64, u32, u32, u32);
-IMPORT u64 DispatchMessageW(const Message *);
-IMPORT u64 CreateSolidBrush(u32);
+IMPORT void API ExitProcess(u32);
+IMPORT void API Sleep(u32);
+IMPORT u64 API GetModuleHandleW(const u16 *);
+IMPORT u16 API RegisterClassExW(const Class *);
+IMPORT u64 API CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, u64, u64, u64, void *);
+IMPORT u64 API DefWindowProcW(u64, u32, u64, u64);
+IMPORT u64 API SendMessageW(u64, u32, u64, u64);
+IMPORT u64 API SetParent(u64, u64);
+IMPORT u64 API GetParent(u64);
+IMPORT u64 API GetAncestor(u64, u32);
+IMPORT int API IsChild(u64, u64);
+IMPORT int API IsWindow(u64);
+IMPORT int API IsWindowVisible(u64);
+IMPORT int API ShowWindow(u64, int);
+IMPORT int API SetWindowPos(u64, u64, int, int, int, int, u32);
+IMPORT int API GetClientRect(u64, int *);
+IMPORT int API ClientToScreen(u64, int *);
+IMPORT int API DestroyWindow(u64);
+IMPORT int API PeekMessageW(Message *, u64, u32, u32, u32);
+IMPORT u64 API DispatchMessageW(const Message *);
+IMPORT u64 API CreateSolidBrush(u32);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
 
-static u64 named_parent;
+static u64 named_parent, paint_target;
 static int destroyed, painted;
-static u64 procedure(u64 h, u32 m, u64 w, u64 l) {
+static u64 API procedure(u64 h, u32 m, u64 w, u64 l) {
     if (m == 0x81) named_parent = ((u64 *)l)[3];
     if (m == 0x02) ++destroyed;
-    if (m == 0x0f) ++painted;
+    if (m == 0x0f && h == paint_target) ++painted;
     if (m == 0x8001) return w + 1;
     return DefWindowProcW(h, m, w, l);
 }
@@ -61,6 +62,8 @@ void mainCRTStartup(void) {
 
     u64 top = CreateWindowExW(0, c.name, L"Child", 0x10cf0000, 60, 60, 400, 300, 0, 0, instance, 0);
     CHECK(8, top);
+    CHECK(37, !SetParent(child, grandchild) && GetParent(child) == hidden && GetParent(grandchild) == child);
+    paint_target = child;
     CHECK(9, SetParent(child, top) == hidden && GetParent(child) == top && GetAncestor(child, 2) == top);
     CHECK(10, SetWindowPos(child, 0, 20, 30, 200, 100, 0x14) && ShowWindow(child, 5) == 0);
     pump();
@@ -86,6 +89,7 @@ void mainCRTStartup(void) {
     CHECK(22, child);
     CHECK(23, named_parent == hidden && GetParent(child) == hidden && IsChild(hidden, child));
     top = CreateWindowExW(0, c.name, L"Third", 0x10cf0000, 60, 60, 400, 300, 0, 0, instance, 0);
+    paint_target = child;
     painted = 0;
     CHECK(24, top && SetParent(child, top) == hidden && GetParent(child) == top && SetWindowPos(child, 0, 4, 5, 90, 60, 0x14));
     pump();
@@ -103,6 +107,7 @@ void mainCRTStartup(void) {
     CHECK(29, hidden && middle && child && top && SetParent(child, top) == middle);
     CHECK(30, SetWindowPos(hidden, 0, 0, 0, 0, 0, 0x53) && IsWindowVisible(hidden));
     CHECK(31, SetParent(child, middle) == top && GetParent(child) == middle && GetAncestor(child, 2) == hidden);
+    paint_target = child;
     painted = 0;
     CHECK(32, SetWindowPos(child, 0, 3, 4, 100, 70, 0x14));
     pump();

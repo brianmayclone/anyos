@@ -77,6 +77,7 @@ typedef struct {
     u32 size_known, size_state, size_sent; // the last WM_SIZE, see size_report.h
     u32 restyled;          // see window_style32.h
     int drawn;             // see sibling_layer.h
+    u32 carrier, moved;    // see carrier32.h
 } Owner;
 static u32 generation;
 static Owner owners[WINDOWS];
