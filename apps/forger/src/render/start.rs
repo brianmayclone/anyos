@@ -180,6 +180,7 @@ impl Renderer {
             painted: atlas.color.clone(),
             dyed: (-1, -1),
             terrain_tex,
+            branches: if rich { super::foliage::Branches::new(&atlas.sprays) } else { None },
             normal_tex,
             sky_vbo,
             u_mvp,

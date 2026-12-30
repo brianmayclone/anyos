@@ -96,7 +96,7 @@ impl<'a> Plants<'a> {
                 return None;
             }
             block::NEEDLES if super::spruce::grown(world, [x, y, z]) => return None,
-            block::LEAVES if self.far && super::oak::grown(world, [x, y, z]) => return None,
+            block::LEAVES if super::oak::grown(world, [x, y, z]) => return None,
             block::LEAVES | block::NEEDLES => {
                 crown(&mut self.trees, world, &mut self.corners, [x, y, z], cell);
                 if !self.far && world.in_flower(x, z) {
@@ -211,16 +211,13 @@ fn corner(world: &World, [x, y, z]: [i32; 3]) -> Option<Corner> {
     let sharp = count == 1 && inward[1] < 0.0 && tip(world, last);
     let way = ((SURFACE - dense) * 2.6).clamp(-0.3, WAY / most);
     // The top of a spruce runs into a point.
-    let (off, loose) = if sharp { ([0, 1, 2].map(|j| (last[j] - [x, y, z][j]) as f32 * 0.92 + 0.46), 0.06) } else { (to.map(|v| v * way), 0.16) };
+    let (off, loose) = if sharp { ([0, 1, 2].map(|j| (last[j] - [x, y, z][j]) as f32 * 0.92 + 0.46), 0.06) } else { (to.map(|v| v * way), 0.056) };
     let h = hash(x, y, z);
     let mut point = [0, 1, 2].map(|j| [x, y, z][j] as f32 + off[j] + (unit(h, j as u32 * 8) - 0.5) * loose);
-    // Branches with leaves push out here and there and leave hollows between.
-    let lump = (unit(h, 24) - 0.5) * 0.62 * (1.0 - needles / dense.max(1e-4));
-    point = [0, 1, 2].map(|j| point[j] - to[j] * lump);
     // Branches of a spruce hang at their ends, some longer than others.
     if !sharp {
         let end = (1.0 - to[1] * to[1]).max(0.0) * needles / dense.max(1e-4);
-        let reach = (unit(h, 24) - 0.35) * 0.5 * end;
+        let reach = (unit(h, 24) - 0.35) * 0.23 * end;
         point = [point[0] - to[0] * reach, point[1] - 0.38 * end, point[2] - to[2] * reach];
     }
     Some((point, to.map(|v| -v)))
@@ -267,7 +264,7 @@ pub(super) fn crown_corners(world: &World, known: &mut Corners, block_pos: [i32;
         let (p, normal) = known.at(world, lattice, n);
         let h = hash(lattice[0], lattice[1], lattice[2]);
         // Light from the sky falls on top, hollows and the underside are dark.
-        let color = 0.84 + normal[1] * 0.24 + (unit(h, 24) - 0.5) * 0.34 + unit(h, 9) * 0.1;
+        let color = 0.84 + normal[1] * 0.24 + (unit(h, 24) - 0.5) * 0.15 + unit(h, 9) * 0.08;
         (p, normal, color)
     })
 }

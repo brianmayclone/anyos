@@ -82,6 +82,7 @@ fn every_shader_of_forger_is_valid() {
         check(name, source, types::GL_VERTEX_SHADER);
     }
     for (name, source) in [
+        ("sprays", rich::FS_SPRAYS),
         ("terrain", rich::FS_TERRAIN), ("layered", &land), ("traced", &lit), ("tint", rich::FS_TINT), ("copy", rich::FS_COPY),
         ("occlusion", rich::FS_OCCLUSION), ("bright", rich::FS_BRIGHT), ("blur", rich::FS_BLUR), ("rays", rich::FS_RAYS),
         ("mist", rich::FS_MIST), ("beams", rich::FS_BEAMS), ("focus", rich::FS_FOCUS), ("picture", rich::FS_PICTURE),

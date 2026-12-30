@@ -9,6 +9,10 @@ use alloc::vec::Vec;
 
 #[path = "textures/blocks.rs"]
 pub mod blocks;
+#[path = "textures/leaves.rs"]
+pub mod leaves;
+#[path = "textures/sprays.rs"]
+pub mod sprays;
 #[path = "textures/fine.rs"]
 mod fine;
 #[path = "textures/caverns.rs"]
@@ -284,6 +288,7 @@ pub fn block_uv(id: block::Id) -> (f32, f32, f32, f32) {
 }
 
 pub struct Atlas {
+    pub sprays: Vec<u8>,
     pub color: Vec<u8>,
     pub normals: Vec<u8>,
 }
@@ -683,6 +688,7 @@ fn softness(id: block::Id) -> u8 {
 pub fn generate_atlas() -> Atlas {
     let bytes = ATLAS_W * ATLAS_H * 4;
     let mut atlas = Atlas {
+        sprays: sprays::image(),
         color: alloc::vec![0;bytes],
         normals: alloc::vec![0;bytes],
     };
@@ -692,10 +698,12 @@ pub fn generate_atlas() -> Atlas {
         let id = tile_at(id);
         match fine::reduced(id) {
             Some(picture) => tile = picture,
-            None => tile.iter_mut().enumerate().for_each(|(i, pixel)| *pixel = material(id, i % TEX_SIZE, i / TEX_SIZE)),
-        }
-        if matches!(id, block::GRASS | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
-            foliage(&mut tile, id);
+            None => {
+                tile.iter_mut().enumerate().for_each(|(i, pixel)| *pixel = material(id, i % TEX_SIZE, i / TEX_SIZE));
+                if matches!(id, block::GRASS | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
+                    foliage(&mut tile, id);
+                }
+            }
         }
         let tint = softness(id);
         for y in 0..TEX_SIZE {

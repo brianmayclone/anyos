@@ -306,7 +306,10 @@ fn tree(seed: u32, body: &Body) -> Vec<f32> {
     let keys: Vec<_> = alone.chunks.keys().copied().collect();
     for (cx, cz) in keys {
         let mesh = mesh::build_chunk_mesh(&alone, cx, cz);
-        for triangle in mesh.vertices.chunks_exact(3 * FLOATS_PER_VERTEX) {
+        // Cutout sprays need their own shader. Keep the solid branch mesh during the fall.
+        let (first, count) = mesh.ranges.all(mesh::Kind::Terrain);
+        let terrain = &mesh.vertices[first as usize * FLOATS_PER_VERTEX..(first + count) as usize * FLOATS_PER_VERTEX];
+        for triangle in terrain.chunks_exact(3 * FLOATS_PER_VERTEX) {
             let height = |i: usize| triangle[i * FLOATS_PER_VERTEX + 1];
             let ground = (0..3).all(|i| height(i) <= base as f32 + 0.35) && triangle[7] > 0.5
                 || (0..3).all(|i| height(i) <= base as f32 + 0.001);

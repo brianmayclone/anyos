@@ -23,7 +23,7 @@ struct Frame {
     light_mvp: Mat4,
 }
 
-type RichLight = ([f32; 3], [f32; 2], [[f32; 3]; 5]);
+pub(super) type RichLight = ([f32; 3], [f32; 2], [[f32; 3]; 5]);
 
 /// The later passes reuse the terrain projection and its lighting results.
 struct Terrain {
@@ -357,6 +357,9 @@ impl Renderer {
         }
         self.look_beyond(eye, &mvp);
         self.draw_distant(Kind::Terrain);
+        if let (false, Some(branches), Some(light)) = (self.bare, &self.branches, rich) {
+            branches.draw(self, &mvp, &frame.light_mvp, frame.shadows_ready, eye, light, now);
+        }
         self.phases.mark(12);
         gl::flush();
         self.phases.mark(3);
@@ -642,8 +645,7 @@ impl Renderer {
         gl::uniform2f(self.u_rich[9], w.snow, w.wet);
         // Whole numbers of waves per minute, so nothing jumps when it wraps.
         let turn = (now % 62832) as f32 * (2.0 * gl::PI / 62832.0);
-        let gust = 0.75 + 0.45 * gl::sin(turn * 3.0) * gl::sin(turn * 7.0);
-        gl::uniform3f(self.u_rich[6], turn * 14.0, turn * 31.0, gust * (1.0 + 0.9 * w.fall));
+        super::foliage::wind(self.u_rich[6], turn, w.fall);
         self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, turn);
         (dir, air, [light, sky, bounce, fog, glow])
     }

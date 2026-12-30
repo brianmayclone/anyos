@@ -214,6 +214,7 @@ pub struct Renderer {
     upload: Option<layers::Upload>,
     u_near: i32,
     terrain_tex: u32,
+    branches: Option<foliage::Branches>,
     normal_tex: u32,
     pub sky_vbo: u32,
     // Block shader uniform/attrib locations

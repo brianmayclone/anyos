@@ -117,6 +117,74 @@ macro_rules! flood {
     };
 }
 
+/// A separate pass keeps alpha rejection out of the opaque terrain shader.
+/// VS_TERRAIN already moves the branches with the wind and the land.
+pub const FS_SPRAYS: &str = concat!(
+    "varying vec2 vTexCoord;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec4 vSurface;
+varying vec3 vShadow;
+uniform sampler2D uSprays;
+uniform sampler2D uShadowMap;
+uniform float uShadowStrength;
+uniform vec3 uEye;
+uniform vec3 uSunDir;
+uniform vec3 uSunLight;
+uniform vec3 uSkyLight;
+uniform vec3 uBounce;
+uniform vec3 uFogColor;
+uniform vec3 uGlow;
+uniform vec2 uFog;
+uniform vec4 uMeadow;
+uniform vec4 uFoliage;
+uniform vec2 uGround;
+uniform vec4 uLamp0;
+uniform vec4 uLamp1;
+void main() {
+    vec3 n = normalize(vNormal);
+    vec4 twig = texture2D(uSprays, vec2(-vTexCoord.x - 2.0, vTexCoord.y));
+    float cut = mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));
+    float grain = fract(52.982 * fract(dot(floor(vTexCoord * 1024.0), vec2(0.06711, 0.00584))));
+    if (twig.a < cut + (grain - 0.5) * 0.16) discard;
+    vec3 pigment = twig.rgb * twig.rgb;
+    float leaf = clamp((twig.g - twig.r) * 6.0, 0.0, 1.0);
+    float luma = dot(pigment, vec3(0.3, 0.6, 0.1));
+    pigment = mix(pigment, vec3(luma), 0.22);
+    vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
+    if (vSurface.y > 0.5) pigment *= vec3(0.90, 0.87, 0.90);
+    pigment = mix(pigment, tone.rgb * luma, leaf * tone.a);
+    float snow = clamp((uGround.x * 1.5 - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0);
+    pigment = mix(pigment * (1.0 - 0.22 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
+    float skyward = 0.5 + n.y * 0.5;
+    float sunlit = vSurface.w;
+    if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
+        vShadow.y > 0.0 && vShadow.y < 1.0 && vShadow.z < 1.0) {
+        vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
+        float fade = 1.0 - smoothstep(0.85, 1.0, max(rim.x, rim.y));
+        float lit = step(vShadow.z - 0.0015, texture2D(uShadowMap, vShadow.xy).r);
+        sunlit *= 1.0 - 0.74 * fade * uShadowStrength * (1.0 - lit);
+    }
+    vec3 look = vWorld - uEye;
+    float range = length(look);
+    float back = max(dot(look / max(range, 0.001), uSunDir), 0.0);
+    float glow = back * back * back * back;
+    float light = 0.12 + max(dot(n,uSunDir), 0.0) * 0.86 + glow * leaf * 0.43;
+    vec3 rgb = pigment * vSurface.x * (mix(uBounce, uSkyLight, skyward) +
+        uSunLight * sunlit * light * vec3(1.0, 0.95, 0.84));
+    vec3 bumped = n;
+    vec3 beam;
+    float far;
+    float warm = 0.0;
+", lamp!("uLamp0"), lamp!("uLamp1"), "
+    rgb += pigment * warm * vec3(1.0, 0.46, 0.15);
+    float mist = 1.0 - exp(-range * range * uFog.x * clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0));
+    mist = max(mist, clamp((range / uFog.y - 0.8) * 5.0, 0.0, 1.0));
+    gl_FragColor = vec4(mix(rgb, uFogColor + uGlow * glow, mist), 1.0);
+}
+"
+);
+
 pub const FS_TERRAIN: &str = concat!(
     "varying vec2 vTexCoord;
 varying vec3 vWorld;

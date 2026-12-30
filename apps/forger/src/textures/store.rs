@@ -8,9 +8,10 @@ use alloc::vec::Vec;
 
 use super::{blocks, fine_tiles, generate_atlas, layer, Atlas, ATLAS_COLS, ATLAS_H, ATLAS_W, FINE, HIGH, TILE_COUNT, WIDE};
 
-/// Colours and slopes of the small atlas, one after the other.
+/// Small atlas, normals and the separate RGBA picture of tree branches.
 pub const SMALL: &str = "materials.tex";
-pub const SMALL_BYTES: usize = 2 * ATLAS_W * ATLAS_H * 4;
+const PLANE: usize = ATLAS_W * ATLAS_H * 4;
+pub const SMALL_BYTES: usize = 2 * PLANE + 4 * super::sprays::SIDE * super::sprays::SIDE;
 /// Bytes of one picture with all tiles for cards without layers.
 pub const LARGE_BYTES: usize = WIDE * HIGH * 4;
 pub const COARSE_SIZE: [usize; 2] = [WIDE / 4, HIGH / 4];
@@ -52,9 +53,11 @@ const MAGIC: [u8; 8] = *b"FORGTEX2";
 
 /// Stands for the sources that paint: files of other sources are not used.
 const KEY: u64 = {
-    let sources: [&[u8]; 7] = [
+    let sources: [&[u8]; 9] = [
         include_bytes!("../textures.rs"),
         include_bytes!("fine.rs"),
+        include_bytes!("leaves.rs"),
+        include_bytes!("sprays.rs"),
         include_bytes!("caverns.rs"),
         include_bytes!("blocks.rs"),
         include_bytes!("../../../../libs/libforger/src/block.rs"),
@@ -89,13 +92,14 @@ pub fn open(file: &[u8], bytes: usize) -> Option<&[u8]> {
 }
 
 pub fn small(file: &[u8]) -> Option<Atlas> {
-    let (color, normals) = open(file, SMALL_BYTES)?.split_at(SMALL_BYTES / 2);
-    Some(Atlas { color: color.to_vec(), normals: normals.to_vec() })
+    let (color, rest) = open(file, SMALL_BYTES)?.split_at(PLANE);
+    let (normals, sprays) = rest.split_at(PLANE);
+    Some(Atlas { sprays: sprays.to_vec(), color: color.to_vec(), normals: normals.to_vec() })
 }
 
 pub fn pack_small() -> Vec<u8> {
     let atlas = generate_atlas();
-    pack(&[&atlas.color, &atlas.normals])
+    pack(&[&atlas.color, &atlas.normals, &atlas.sprays])
 }
 
 /// Whether a file begins as one of this game.

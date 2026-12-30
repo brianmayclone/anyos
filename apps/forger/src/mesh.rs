@@ -443,10 +443,11 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         viaduct::beds(world, cx, cz, &mut plants.trees);
     }
     castle::build(world, cx, cz, far, &mut plants.trees);
-    spruce::build(&mut plants.trees, world, cx, cz, far);
-    if far {
-        oak::build(&mut plants.trees, world, cx, cz);
-    }
+    // Only solid branches and leaf clusters enter the opaque ray and
+    // shadow meshes. Distant regions are rasterized exclusively.
+    let mut sprays = foliage::Sprays::default();
+    spruce::build(&mut plants.trees, &mut sprays, world, cx, cz, far);
+    oak::build(&mut plants.trees, &mut sprays, world, cx, cz, far);
     if !far {
         shingles::build(world, &slopes, &mut layers);
         roofs::build(world, cx, cz, &mut layers);
@@ -462,6 +463,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     let mut vertices = Vec::with_capacity(
         vertex_count as usize * FLOATS_PER_VERTEX
             + plants.trees.len()
+            + sprays.main.len() + sprays.close.len()
             + plants.detail.len()
             + glass.len()
             + water_vertices.len(),
@@ -471,6 +473,12 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     }
     ranges.append(&mut vertices, &mut plants.trees, Kind::Terrain);
     ranges.append(&mut vertices, &mut plants.detail, Kind::Grass);
+    for (part, kind) in [(&mut sprays.main, Kind::Sprays), (&mut sprays.close, Kind::Tips)] {
+        if !part.is_empty() {
+            sunlight::mark(world, cx, cz, part);
+            ranges.append(&mut vertices, part, kind);
+        }
+    }
     vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     let solid_vertex_count = vertex_count;
     rims(&mut glass);

@@ -462,7 +462,7 @@ struct Leaf {
     wraps: bool,
 }
 
-fn stamp(tile: &mut [Point], size: usize, leaf: &Leaf) {
+fn stamp(tile: &mut [Point], size: usize, leaf: &Leaf, oak: bool) {
     let s = size as f32;
     let reach = (leaf.half[0] + leaf.half[1]) * s;
     let (cx, cy) = (leaf.at[0] * s, leaf.at[1] * s);
@@ -474,6 +474,11 @@ fn stamp(tile: &mut [Point], size: usize, leaf: &Leaf) {
             }
             let (dx, dy) = ((x as f32 + 0.5 - cx) / s, (y as f32 + 0.5 - cy) / s);
             let (a, b) = ((dx * cos + dy * sin) / leaf.half[0], (dy * cos - dx * sin) / leaf.half[1]);
+            if oak {
+                let cell = &mut tile[y.rem_euclid(size as i32) as usize * size + x.rem_euclid(size as i32) as usize];
+                super::leaves::oak(cell, a, b, leaf.color, leaf.rise[0] + a + 1.0, (0.65 / (leaf.half[1] * s)).min(0.35));
+                continue;
+            }
             // Broad near the root, pointed at the tip.
             let width = (1.0 - a * a) * (1.0 - a * 0.35);
             if a.abs() >= 1.0 || b.abs() >= width {
@@ -496,7 +501,7 @@ fn plants(id: block::Id, size: usize) -> Vec<Point> {
         CANOPY => [66.0, 112.0, 44.0],
         block::LEAVES => [30.0, 68.0, 34.0],
         NEEDLE_TOP => [42.0, 80.0, 64.0],
-        block::NEEDLES => [20.0, 46.0, 40.0],
+        block::NEEDLES => [25.0, 56.0, 43.0],
         _ => [82.0, 128.0, 50.0],
     };
     let mut tile: Vec<Point> = (0..size * size)
@@ -521,7 +526,7 @@ fn plants(id: block::Id, size: usize) -> Vec<Point> {
             block::GRASS | GRASS_BANK => [108.0 + green * 17.0, 160.0, 58.0],
             CANOPY => [104.0 + green * 15.0, 158.0, 56.0],
             block::LEAVES => [60.0 + green * 13.0, 120.0, 52.0],
-            NEEDLE_TOP => [62.0 + green * 10.0, 110.0, 82.0],
+            NEEDLE_TOP => [43.0 + green * 10.0, 88.0, 66.0],
             _ => [36.0 + green * 8.0, 76.0, 62.0],
         };
         let layer = i as f32 / count as f32;
@@ -543,7 +548,10 @@ fn plants(id: block::Id, size: usize) -> Vec<Point> {
             leaf.color = tint(color, own * 15.0 - r(1) * 16.0);
             leaf.wraps = false;
         }
-        stamp(&mut tile, size, &leaf);
+        stamp(&mut tile, size, &leaf, matches!(id, CANOPY | block::LEAVES));
+    }
+    if matches!(id, CANOPY | NEEDLE_TOP) {
+        super::leaves::foreground(&mut tile, size, needles);
     }
     tile
 }
@@ -562,7 +570,9 @@ fn tile(id: block::Id, size: usize) -> Vec<Point> {
 
 /// The same picture for the small atlas, `None` if that has its own.
 pub fn reduced(id: block::Id) -> Option<Vec<(Color, i16)>> {
-    painted(id, 0.5, 0.5)?;
+    if !matches!(id, block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
+        painted(id, 0.5, 0.5)?;
+    }
     let large = tile(id, TEX_SIZE * 2);
     let quarter = |x: usize, y: usize| [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| large[(y * 2 + b) * TEX_SIZE * 2 + x * 2 + a]);
     Some(
