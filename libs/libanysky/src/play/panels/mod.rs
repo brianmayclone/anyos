@@ -37,6 +37,8 @@ mod plants;
 mod start;
 mod tools;
 
+pub use start::sign_place;
+
 type Spots = Vec<(Area, Act)>;
 
 struct Draw<'a> {

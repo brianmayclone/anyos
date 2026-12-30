@@ -360,6 +360,7 @@ Gemessen am 2026-12-29:
 - LOTSE mit sechs Aufgaben, Vorschlägen, eigenen Regeln und eigenen Plänen. Drei Enden der Geschichte.
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
+- Schriftzug auf dem Startbildschirm als Maschine (`view/sign.rs`, Buchstaben aus `view/cast.rs`): Zahnräder, Ziffernröhren, Rauch und ein Luftschiff. Ist das Fenster zu schmal, steht der Name klein im Kasten.
 - Klang und Musik, vom Spiel selbst berechnet (`libanysky/src/sound`).
 
 **Offen:**
