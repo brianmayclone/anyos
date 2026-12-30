@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 11 · VM 50 · Host 78 · Unknown 167
+Hardware 11 · VM 51 · Host 77 · Unknown 167
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -2455,7 +2455,7 @@ Signed binary from virtio-win 0.1.302, unchanged. DHCP and repeated 64 MiB downl
 
 | Driver | Basis | Bus | Present | In image | Redistribution | Tested | Stable |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [ACPI thermal zones](#driver-platform-acpi-thermal) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
+| [ACPI thermal zones](#driver-platform-acpi-thermal) | anyOS | ACPI | Yes | Yes | Yes | vm | Unknown |
 | [AMD SMBus](#driver-free-piixpm) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [AMD processor thermal sensor](#driver-platform-amd-thermal) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
 | [Drivers that come with Windows](#driver-win-inbox) | Windows | VARIOUS | No | No | No | unknown | Unknown |
@@ -2476,12 +2476,12 @@ Signed binary from virtio-win 0.1.302, unchanged. DHCP and repeated 64 MiB downl
 <a id="driver-platform-acpi-thermal"></a>
 ### ACPI thermal zones
 
-Read-only _TMP snapshots. Minimum sampling intervals are 15 s or 60 s for slow firmware. Readings expire after 30 s or 120 s respectively. Host and LXE models cover concurrent publication, expiry, missing readings and recovery (#2823). No cooling policy, trip points or fans.
+Read-only _TMP snapshots. Minimum sampling intervals are 15 s or 60 s for slow firmware. Readings expire after 30 s or 120 s respectively. Host and LXE models cover concurrent publication, expiry, missing readings and recovery (#2823). With six synthetic ACPI zones on VM a71286e53c96 and kernel da29b67b6e, sysinfo --sensors showed zones 1, 4 and 6 at 60.0, 0.1 and 125.0 degrees Celsius. Missing _TMP, 0.0 and 125.1 degrees were omitted. No physical sensor verification, cooling policy, trip points or fans.
 
 - **Models** `Thermal zones of the firmware with _TMP`
 - **License** MIT
 - **Source** [drivers/platform/acpi_thermal.h](../drivers/platform/acpi_thermal.h)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/control.c](../tests/power/control.c), [tests/power/zones.rs](../tests/power/zones.rs)
+- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/control.c](../tests/power/control.c), [tests/power/zones.rs](../tests/power/zones.rs), [tests/power/thermal_zones.py](../tests/power/thermal_zones.py)
 
 <a id="driver-free-piixpm"></a>
 ### AMD SMBus

@@ -3989,14 +3989,15 @@
       "Thermal zones of the firmware with _TMP"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "vm",
     "stable": null,
-    "scope": "Read-only _TMP snapshots. Minimum sampling intervals are 15 s or 60 s for slow firmware. Readings expire after 30 s or 120 s respectively. Host and LXE models cover concurrent publication, expiry, missing readings and recovery (#2823). No cooling policy, trip points or fans.",
+    "scope": "Read-only _TMP snapshots. Minimum sampling intervals are 15 s or 60 s for slow firmware. Readings expire after 30 s or 120 s respectively. Host and LXE models cover concurrent publication, expiry, missing readings and recovery (#2823). With six synthetic ACPI zones on VM a71286e53c96 and kernel da29b67b6e, sysinfo --sensors showed zones 1, 4 and 6 at 60.0, 0.1 and 125.0 degrees Celsius. Missing _TMP, 0.0 and 125.1 degrees were omitted. No physical sensor verification, cooling policy, trip points or fans.",
     "source": "drivers/platform/acpi_thermal.h",
     "evidence": [
       "tests/power/README.md",
       "tests/power/control.c",
-      "tests/power/zones.rs"
+      "tests/power/zones.rs",
+      "tests/power/thermal_zones.py"
     ],
     "basis": "anyos",
     "shipped": true,

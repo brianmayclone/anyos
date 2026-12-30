@@ -370,6 +370,19 @@ firmware: one behind the controller, a broken one, one without a sensor. It also
 reads the speeds that processors state, and `listed.rs` checks which lists are
 used for the first Core i generation.
 
+Run the ACPI display test with a shared VM base and a flat kernel image.
+
+```sh
+python3 tests/power/thermal_zones.py --build build/common-base/current --nvme \
+    --kernel build/kernel.bin --output build/thermal-zones
+```
+
+The test adds six synthetic thermal zones to the guest. The missing method and
+two out-of-range readings leave gaps in the numbering. The three remaining
+lines must show 60.0, 0.1 and 125.0 degrees Celsius in that order. This checks
+the firmware interpreter through to the command output. It does not measure
+the accuracy of a physical sensor.
+
 In a VM check that the hypervisor driver reports no adaptive request.
 A missing reading must stay unavailable. Compare responsiveness and
 energy use on the same laptop before drawing conclusions about battery life.
