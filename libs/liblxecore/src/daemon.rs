@@ -124,7 +124,9 @@ pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease
     };
     let mut lease = acquire(config, kind, &format!("{} {}", verb, label), None)?;
     lease._approval = approval;
-    lease._work = LinuxWork::begin();
+    if label != "apps" {
+        lease._work = LinuxWork::begin();
+    }
     Ok(lease)
 }
 
