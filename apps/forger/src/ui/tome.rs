@@ -58,6 +58,9 @@ struct Line {
     x: i32,
     y: i32,
     what: What,
+    /// The part of the book, 0 is its title, and how many bytes of it are
+    /// before this line.
+    from: (usize, usize),
 }
 
 /// Words in lines. `room` says how wide each of them may be.
@@ -89,7 +92,7 @@ fn set(l: &Layout) -> Vec<Vec<Line>> {
     let title = l.size + l.size / 2;
     for text in wrap(t(tome::TITLE), title, |_| room) {
         let x = (l.page - width(&text, title)) / 2;
-        pages[0].push(Line { text, x, y, what: What::Title });
+        pages[0].push(Line { text, x, y, what: What::Title, from: (0, 0) });
         y += title as i32 * 6 / 5;
     }
     // Room for the ornament.
@@ -99,7 +102,7 @@ fn set(l: &Layout) -> Vec<Vec<Line>> {
         let mut indent = 0;
         if let Some(c) = rest.chars().next().filter(|_| n == 0) {
             indent = l.step * BESIDE as i32 + l.size as i32 / 6;
-            pages[0].push(Line { text: String::from(c), x: l.rim, y, what: What::First(l.step * BESIDE as i32 - l.step / 5) });
+            pages[0].push(Line { text: String::from(c), x: l.rim, y, what: What::First(l.step * BESIDE as i32 - l.step / 5), from: (n + 1, 0) });
             rest = &rest[c.len_utf8()..];
         }
         while !rest.is_empty() {
@@ -116,11 +119,14 @@ fn set(l: &Layout) -> Vec<Vec<Line>> {
             }
             if cut > 0 {
                 let mut at = y;
+                let mut from = part.len() - rest.len();
                 for (i, text) in lines(&rest[..cut]).into_iter().enumerate() {
                     let x = l.rim + if i < BESIDE { own } else { 0 };
+                    let long = text.len() + 1;
                     if let Some(page) = pages.last_mut() {
-                        page.push(Line { text, x, y: at, what: What::Words });
+                        page.push(Line { text, x, y: at, what: What::Words, from: (n + 1, from) });
                     }
+                    from += long;
                     at += l.step;
                 }
                 y += tall(&rest[..cut]);
@@ -141,6 +147,22 @@ fn set(l: &Layout) -> Vec<Vec<Line>> {
 pub fn spreads(w: i32, h: i32) -> usize {
     let l = layout(w, h);
     set(&l).len().div_ceil(l.pages).max(1)
+}
+
+/// The part of the book that begins on these pages, or goes on there.
+pub fn begins(w: i32, h: i32, spread: usize) -> Option<usize> {
+    let l = layout(w, h);
+    let all = set(&l);
+    let here = || all.iter().skip(spread * l.pages).take(l.pages).flatten();
+    here().find(|line| line.from.1 == 0).or(here().next()).map(|line| line.from.0)
+}
+
+/// The pages with the words of a part after this share of it.
+pub fn holds(w: i32, h: i32, part: usize, share: f32) -> Option<usize> {
+    let l = layout(w, h);
+    let long = part.checked_sub(1).and_then(|n| tome::words().nth(n)).map_or(0, str::len);
+    let at = (part, (long as f32 * share) as usize);
+    set(&l).iter().rposition(|page| page.first().is_some_and(|line| line.from <= at)).map(|page| page / l.pages)
 }
 
 /// The right half goes on, the left one back, beside the book it is put away.

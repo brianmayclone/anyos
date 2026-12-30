@@ -229,6 +229,7 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
         yaw: root["player"]["yaw"].as_f64().unwrap_or(0.0) as f32,
         pitch: root["player"]["pitch"].as_f64().unwrap_or(0.0) as f32,
         flying: root["player"]["flying"].as_bool().unwrap_or(false),
+        rested: root["player"]["rested"].as_bool().unwrap_or(false),
     };
 
     let mut inventory_counts = [0u16; block::KINDS];
@@ -379,6 +380,7 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
     player.set("yaw", (snapshot.player.yaw as f64).into());
     player.set("pitch", (snapshot.player.pitch as f64).into());
     player.set("flying", snapshot.player.flying.into());
+    player.set("rested", snapshot.player.rested.into());
     player.set("new_spawn", snapshot.player.new_spawn.into());
     player.set("hour", (snapshot.player.hour as f64).into());
     player.set("survival", snapshot.player.vitals.survival.into());

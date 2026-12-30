@@ -107,6 +107,7 @@ pub struct GameState {
     pub terminal: crate::terminal::Terminal,
     /// The open pages of the book in the hall.
     pub tome: Option<usize>,
+    pub reader: crate::reader::Reader,
     /// Its pages as a picture, made when they are first seen.
     pub paper: core::cell::RefCell<crate::ui::tome::Paper>,
     pub caverns: crate::caverns::Caverns,
@@ -250,6 +251,7 @@ impl GameState {
             almanac: 0,
             terminal: Default::default(),
             tome: None,
+            reader: Default::default(),
             paper: Default::default(),
             caverns: Default::default(),
             struck: 0.0,
@@ -368,6 +370,7 @@ pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
         (snapshot.player.x, snapshot.player.y, snapshot.player.z)
     };
     begin(s, snapshot.player.vitals, [x, y, z]);
+    s.reader.rested = Some(snapshot.player.rested);
     s.player.yaw = snapshot.player.yaw;
     s.player.pitch = snapshot.player.pitch;
     if let Some([sx, _, sz]) = s.sim.world.lines.home().filter(|_| snapshot.player.new_spawn) {
@@ -410,6 +413,7 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.diary = None;
     s.terminal = Default::default();
     s.tome = None;
+    s.reader = Default::default();
     s.chat = None;
     s.talk.clear();
     s.struck = 0.0;
@@ -513,6 +517,7 @@ pub fn current_player_snapshot(s: &GameState) -> Option<PlayerSnapshot> {
         yaw: s.player.yaw,
         pitch: s.player.pitch,
         flying: s.player.is_flying(),
+        rested: s.reader.rested == Some(true),
     })
 }
 

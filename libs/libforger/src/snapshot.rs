@@ -49,6 +49,8 @@ pub struct PlayerSnapshot {
     pub yaw: f32,
     pub pitch: f32,
     pub flying: bool,
+    /// Whether they have sat at the still lake before.
+    pub rested: bool,
 }
 
 #[derive(Clone)]
@@ -169,6 +171,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
             yaw: 0.0,
             pitch: 0.22,
             flying: false,
+            rested: false,
         },
         inventory_counts: inventory.counts_snapshot(),
         inventory_hotbar: inventory.hotbar_snapshot(),

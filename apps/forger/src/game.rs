@@ -22,6 +22,7 @@ pub fn game_tick() {
         _ => run_menu_preview_tick(s),
     }
     crate::advice::tick(s);
+    crate::reader::step(s, anyos_std::sys::uptime_ms());
     crate::voices::tick(s);
     crate::audio::tick(s);
 }

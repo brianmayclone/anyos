@@ -20,6 +20,8 @@ const FOLDER: &str = "/Applications/Forger.app/voices";
 const PAUSE: u32 = 1200;
 /// Milliseconds until a recording that is still on its way is looked for again.
 const AGAIN: u32 = 400;
+/// The chapter of what is read at the lake, far behind those of the story.
+const LAKE: u32 = 90;
 
 type Words = (&'static str, &'static str);
 
@@ -35,6 +37,16 @@ pub struct Talk {
     late: Option<(String, u32)>,
     /// Chapter and language that were announced.
     ahead: Option<(u8, &'static str)>,
+    /// The same for what is read at the lake and in its castle.
+    near: Option<&'static str>,
+    /// Milliseconds of the recording that is heard.
+    long: u32,
+}
+
+impl Talk {
+    fn stop(&mut self) {
+        (self.decoder, self.late, self.apart) = (None, None, false);
+    }
 }
 
 fn path(who: &str, english: &str) -> String {
@@ -70,6 +82,12 @@ pub fn tell(s: &mut GameState, who: &'static str, english: &str, way: String) {
     s.called = Some(Called { who, words, way, from: anyos_std::sys::uptime_ms(), long: read.max(voice + 1500) });
 }
 
+/// The share of the words that was heard, if somebody speaks.
+pub fn told(s: &GameState) -> f32 {
+    let Some(a) = s.sound.as_ref().filter(|a| a.talk.long > 0) else { return 0.0 };
+    (a.mixer.borrow_mut().speech.told() as f32 / a.talk.long as f32).min(1.0)
+}
+
 /// Whether somebody speaks now.
 pub fn heard(s: &GameState) -> bool {
     s.sound.as_ref().is_some_and(|a| a.mixer.borrow_mut().speech.speaks())
@@ -92,6 +110,7 @@ fn begin(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
 fn play(a: &mut Sound, file: Vec<u8>) -> Option<u32> {
     let long = lasts(&file)?;
     a.talk.decoder = Some(Recording::new(file, false)?);
+    a.talk.long = long;
     a.mixer.borrow_mut().speech.begin();
     Some(long)
 }
@@ -99,10 +118,16 @@ fn play(a: &mut Sound, file: Vec<u8>) -> Option<u32> {
 /// Fall silent.
 pub fn hush(s: &mut GameState) {
     if let Some(a) = &mut s.sound {
-        a.talk.decoder = None;
-        a.talk.late = None;
-        a.talk.apart = false;
+        a.talk.stop();
         a.mixer.borrow_mut().speech.hush();
+    }
+}
+
+/// Fall silent softly.
+pub fn fade(s: &mut GameState) {
+    if let Some(a) = &mut s.sound {
+        a.talk.stop();
+        a.mixer.borrow_mut().speech.fade();
     }
 }
 
@@ -153,7 +178,12 @@ fn announce(s: &mut GameState) {
         _ => None,
     };
     let wanted = chapter.filter(|_| s.settings.speech).map(|c| (c, i18n::lang()));
+    let near = crate::reader::near(s).then(i18n::lang);
     let Some(a) = &mut s.sound else { return };
+    if near.is_some() && a.talk.near != near {
+        a.talk.near = near;
+        near.inspect(|lang| _ = anyos_std::fs::stat(&format!("{FOLDER}/{lang}/{LAKE}"), &mut [0; 7]));
+    }
     if a.talk.ahead == wanted {
         return;
     }
@@ -208,11 +238,13 @@ pub fn tick(s: &mut GameState) {
     }
     let loud = s.settings.speech_volume as f32 / 100.0 * (s.settings.volume as f32 / 100.0) * 1.2;
     let held = s.app_mode != AppMode::InGame && !s.session.online();
+    let reads = on && s.reader.reads();
     let Some(a) = &mut s.sound else { return };
     let waiting = {
         let speech = &mut a.mixer.borrow_mut().speech;
         speech.volume = loud;
         speech.held = held;
+        speech.reads = reads;
         speech.left()
     };
     let Some(decoder) = &mut a.talk.decoder else { return };

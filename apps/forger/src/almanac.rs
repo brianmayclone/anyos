@@ -23,6 +23,11 @@ fn today() -> u32 {
     }
 }
 
+/// Month and day as one number, like 408.
+pub fn day() -> u32 {
+    today() / 100
+}
+
 pub fn blooms(date: u32) -> bool {
     date / 100 == 408
 }

@@ -9,6 +9,10 @@ use super::output::Output;
 /// Milliseconds until a missing recording is looked for again. A browser
 /// fetches it when it is asked for.
 const AGAIN: u32 = 2000;
+/// Blocks around the middle of the castle and around the bench at the lake
+/// where they have a piece of their own.
+const CASTLE: f32 = 22.;
+const LAKE: f32 = 72.;
 
 #[derive(Default)]
 pub(super) struct Score {
@@ -27,6 +31,16 @@ fn theme(s: &GameState, now: u32) -> Theme {
     let (x, y, z) = s.player.position();
     let w = &s.sim.world;
     let weather = &s.sim.weather;
+    let place = w.lines.cove().and_then(|cove| {
+        let far = |at: [i32; 3]| (x - at[0] as f32).abs().max((z - at[2] as f32).abs());
+        match crate::almanac::day() {
+            _ if far(cove.castle()) < CASTLE => Some(Theme::Castle),
+            _ if length(sub(cove.pos.map(|v| v as f32), [x, cove.pos[1] as f32, z])) > LAKE => None,
+            408 => Some(Theme::April),
+            809 => Some(Theme::August),
+            _ => Some(Theme::Lake),
+        }
+    });
     let town = w.site(floor(x), floor(z)).is_some_and(|site| {
         let [a, _, b] = site.pos;
         matches!(site.kind, crate::land::Kind::Village)
@@ -35,6 +49,7 @@ fn theme(s: &GameState, now: u32) -> Theme {
     Scene {
         menu: false,
         danger: s.shake > 0.1 || (s.vitals.survival && s.vitals.health < 20.),
+        place,
         underground: w.natural(floor(x), floor(z)) > floor(y) + 4,
         snow: s.settings.weather && (weather.flakes > 0.3 || weather.snow > 0.35),
         rain: s.settings.weather && weather.fall > 0.2,
@@ -50,15 +65,6 @@ fn theme(s: &GameState, now: u32) -> Theme {
     .theme()
 }
 
-/// The music steps back at the still lake.
-fn hush(s: &GameState) -> f32 {
-    let (x, y, z) = s.player.position();
-    let Some(cove) = s.sim.world.lines.cove() else { return 1. };
-    let far = length(sub(cove.pos.map(|v| v as f32), [x, y, z]));
-    let t = ((far - 16.) / 50.).clamp(0., 1.);
-    0.22 + 0.78 * t * t * (3. - 2. * t)
-}
-
 impl Score {
     pub fn tick(&mut self, s: &GameState, now: u32, available: bool, output: &Output) {
         if !available || !s.settings.music || s.settings.music_volume == 0 || s.settings.volume == 0
@@ -69,7 +75,7 @@ impl Score {
             }
             return;
         }
-        output.borrow_mut().music.volume = s.settings.music_volume as f32 / 100. * hush(s);
+        output.borrow_mut().music.volume = s.settings.music_volume as f32 / 100.;
         let next = self.plan.select(now, theme(s, now));
         let again = self.missing.is_some_and(|tried| now.wrapping_sub(tried) >= AGAIN);
         if next != self.selected || again {

@@ -18,6 +18,7 @@ pub const STORY: [&str; 6] = [
 pub fn open(s: &mut GameState) {
     s.tome = Some(0);
     crate::input::release_mouse(s);
+    crate::reader::open(s);
 }
 
 pub fn close(s: &mut GameState) {
@@ -28,8 +29,11 @@ pub fn close(s: &mut GameState) {
 /// Turn over. Nobody falls out at the ends of the book.
 pub fn turn(s: &mut GameState, on: bool) {
     let all = crate::ui::tome::spreads(s.canvas_w as i32, s.canvas_h as i32);
-    if let Some(at) = &mut s.tome {
-        *at = if on { (*at + 1).min(all - 1) } else { at.saturating_sub(1) };
+    let Some(at) = s.tome else { return };
+    let next = if on { (at + 1).min(all - 1) } else { at.saturating_sub(1) };
+    if next != at {
+        s.tome = Some(next);
+        crate::reader::turned(s, next);
     }
 }
 
