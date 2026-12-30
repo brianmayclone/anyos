@@ -4,6 +4,15 @@
 
 #define CHECK(code, expr) do { if (!(expr)) { printf("FAIL %d: %s\n", code, #expr); return code; } } while (0)
 
+@interface TestTextView : NSTextView
+@property NSUInteger forwarded;
+@end
+@implementation TestTextView
+- (void)setNeedsDisplayInRect:(NSRect)rect {
+  if (++_forwarded == 1) [self setNeedsDisplayInRect:rect avoidAdditionalLayout:YES];
+}
+@end
+
 @interface TestController : NSDocumentController
 @end
 @implementation TestController
@@ -182,6 +191,17 @@ int main(void) { @autoreleasepool {
   if (failure) return failure;
   failure = rulers();
   if (failure) return failure;
-  puts("38 checks, 0 failures");
+  TestTextView *view = [[TestTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+  view.string = @"keep";
+  view.needsLayout = NO;
+  view.needsDisplay = NO;
+  view.forwarded = 0;
+  [view setNeedsDisplayInRect:view.bounds];
+  CHECK(39, view.forwarded == 1 && view.needsDisplay && !view.needsLayout);
+  view.needsDisplay = NO;
+  view.needsLayout = YES;
+  [view setNeedsDisplayInRect:view.bounds avoidAdditionalLayout:NO];
+  CHECK(40, view.needsDisplay && view.needsLayout && [view.string isEqualToString:@"keep"]);
+  puts("40 checks, 0 failures");
   return 0;
 } }

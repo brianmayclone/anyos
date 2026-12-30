@@ -160,6 +160,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - Mac apps can now subclass `NSDocument`, track edits and link a document to its windows (#2900).
 - Mac document controllers now accept and report an autosave interval. Automatic file saving remains unsupported (#2908).
+- Mac text views can request a redraw without recalculating the text layout (#2910).
 - Mac text editors can supply a glyph generator and attach horizontal or vertical rulers to scroll views (#2905).
 - Carbon maps standard theme fonts to Core Text font roles (#2902).
 - Mac package installers now keep directly required frameworks inside each app bundle (#2896).
