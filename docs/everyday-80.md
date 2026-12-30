@@ -124,12 +124,12 @@ der Erstwertung.
 | 68 | L20 | Store, Debian 3.00-2.1+deb12u1 | ja | nein | nein | ? | Transmission GTK entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Kein Dateiaustausch. Nach Neustart ohne Netzwerk und Ton vor dem ersten Fenster tcp_listen verweigert, Status 1 [#2903](https://github.com/brianmayclone/anyos/issues/2903). |
 | 69 | M17 | Store, OBS Studio 33.0.3 Apple Silicon | ja | ja | nein | ? | Ohne Netzwerk und Ton nach Continue zweimal Abbruch vor der Aufnahme. Nach verweigertem Audiozugriff meldet libobs im Hauptthread eine Anforderung von 0 Byte und Signal 5. Erst danach folgt der Grafikfehler [#2979](https://github.com/brianmayclone/anyos/issues/2979). |
 | 70 | A20 | Store, F-Droid v2026.07.1 | ja | ja | ja | ja | KOReader ohne Netzwerk und Ton. Im achtseitigen Quickstart Guide von der Einleitung über „User Interface“ zu „User Interface Tips“ geblättert und zurück auf Seite 2. |
-| 71 | L11 | Store, Debian 1:5.1.5+dfsg-2+deb12u1 | ja | nein | ? | ? | Krita entpackt, ldconfig kann die temporäre Cache-Datei nicht anlegen [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 71 | L11 | Store, Debian 1:5.1.5+dfsg-2+deb12u1 | ja | nein | ja | ja | Krita entpackt, ldconfig kann die temporäre Cache-Datei nicht anlegen [#2873](https://github.com/brianmayclone/anyos/issues/2873). Die Linux-Version öffnete Probe72.png aus M15. Einen vierten Punkt ergänzt und Probe71.png nach Schließen des Dokuments mit vier Punkten erneut geöffnet. |
 | 72 | M15 | [Krita 5.3.5 Universal](https://krita.org/en/download/), Surf | ja | ja | ja | ja | Ohne Netzwerk und Ton Punkte.png aus M06 geöffnet, links drei schwarze Punkte untereinander gezeichnet. Als Probe72.png gespeichert, Dokument geschlossen und über Recent Images mit allen drei Punkten erneut geöffnet. |
 | 73 | R026 | [LibreOffice 26.8.4.1 x64 MSI](https://www.libreoffice.org/download/), Surf | ja | nein | ? | ? | SHA-256 bestätigt. Finder → Windows Installer → Yes. „The installation could not be completed“. SysWOW64 PE32 meldet zuerst unzureichende Administratorrechte, LaunchConditions 1603. Später CostFinalize 1620, Prozessende 1603 [#7](https://github.com/brianmayclone/anyos/issues/7). |
-| 74 | L08 | Store, Debian 3.4.1+dfsg-2+b1 | ja | nein | ? | ? | Blender entpackt. Nach ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873) meldet der Store unvollständige Einrichtung und schlägt eine Terminaleingabe vor. Keine manuelle Reparatur. |
+| 74 | L08 | Store, Debian 3.4.1+dfsg-2+b1 | ja | nein | ja | ja | Blender entpackt. Nach ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873) meldet der Store unvollständige Einrichtung und schlägt eine Terminaleingabe vor. Keine manuelle Reparatur. Würfel auf X = 2 verschoben. Blender bestätigte das Speichern von Cube74.blend im Ordner Dokumente (866 560 Bytes). Nach Strg+Q erschien „Blender quit“ im Protokoll, der Prozess endete mit Status 1. |
 | 75 | M13 | [DBeaver Community 26.3.1 Apple Silicon](https://dbeaver.io/download/), Surf | ja | ja | ja | nein | Ohne Netzwerk und Ton. Zusatzdownload für SQLite abgebrochen. New SQL script zweimal geöffnet. Eingegebener Text unsichtbar, Save deaktiviert, Script.sql laut Protokoll zweimal leer [#2987](https://github.com/brianmayclone/anyos/issues/2987). |
-| 76 | L12 | Store, Debian 22.12.3-2+deb12u2 | ja | nein | ? | ? | Kdenlive entpackt. ldconfig kann die temporäre Cachedatei nicht schreiben, Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 76 | L12 | Store, Debian 22.12.3-2+deb12u2 | ja | nein | ja | ja | Kdenlive entpackt. ldconfig kann die temporäre Cachedatei nicht schreiben, Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Den von M02 erzeugten Clip pattern.mp4 importiert und im Clipmonitor bis zum Ende abgespielt. Kein Exportversuch. |
 
 ## Erste zehn Versuche
 
@@ -418,14 +418,16 @@ MuPDF viewer für Android öffnete dieselbe Seite erneut.
 | --- | ---: | ---: | ---: |
 | Laden | 73 | 3 | 0 |
 | Installieren | 36 | 30 | 10 |
-| Start | 41 | 12 | 23 |
-| Aufgabe | 29 | 6 | 41 |
+| Start | 44 | 12 | 20 |
+| Aufgabe | 32 | 6 | 38 |
 
 19 Windows-, 20 Linux-, 17 Mac- und 20 Android-Programme.
 Bei allen 20 Linux-Programmen scheiterte die Paketpflege an
 [#2873](https://github.com/brianmayclone/anyos/issues/2873).
-Acht davon starteten dennoch, bei sechs gelang die Aufgabe.
-Der Start von Krita, Blender und Kdenlive für Linux steht noch aus.
+Elf davon starteten dennoch, bei neun gelang die Aufgabe.
+Die ersten Starts von Krita, Blender und Kdenlive wurden beim nächsten
+Hochfahren auf 0.6.9436 geprüft. Die Aufgaben waren vor dem Ende des
+Update-Downloads abgeschlossen.
 
 Der Store zeigte keine App-Updates an. Das System wurde wegen des
 knappen Platzes auf dem Host regulär heruntergefahren. Die Sicherungen
@@ -500,7 +502,7 @@ mit 320 × 180 Pixeln ließen sich dekodieren.
 
 ## Nachtest auf derselben Installation
 
-Diese Schritte sind noch offen. Für jede Beobachtung Systemversion, Programm-ID,
+Für jede Beobachtung Systemversion, Programm-ID,
 Programmversion, letzten sichtbaren Schritt und Ergebnis festhalten. Belege
 lokal ablegen. Die Erstwertung bleibt unverändert. Eine andere Paketversion
 als eigenen Vergleich kennzeichnen.
@@ -510,10 +512,8 @@ als eigenen Vergleich kennzeichnen.
 - Im Appmenü nach PuTTY (R027) und SumatraPDF (R050) suchen. Im Finder
   vorhandene Verknüpfungen und sichtbare Installationsreste prüfen. Festhalten,
   welches Programm beim Doppelklick auf `dummy.pdf` startet.
-- L11 Krita, L08 Blender und L12 Kdenlive nach dem Neustart erstmals öffnen.
-  In Krita die mit M15 gespeicherte `Probe72.png` bearbeiten und als Kopie
-  wieder öffnen. In Blender den Würfel verschieben und die Szene speichern.
-  In Kdenlive den vorhandenen Videoclip importieren und die Vorschau starten.
+- L11 Krita, L08 Blender und L12 Kdenlive wurden auf 0.6.9436 geprüft.
+  Die Ergebnisse stehen bei den Versuchen 71, 74 und 76.
 - Freien Platz und Systemversion erfassen. Das signierte Update über
   System Update einspielen. Nach dem Neustart die neue Version prüfen.
 
