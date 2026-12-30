@@ -624,6 +624,8 @@ int WIN(SetupCopyOEMInfA, 32)
     return 1;
 }
 
+#include "setup_classes.h"
+
 // PE32 programs see no device nodes, so no set is ever valid there. The nodes
 // of PE32+ programs have no properties for class installers.
 uintptr_t WIN(SetupDiGetClassDevsA, 16)
