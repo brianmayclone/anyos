@@ -14,18 +14,29 @@ APP = DRIVE + "Program Files (x86)/MsiFeatures/"
 
 
 def measure(data, expected, *, worker_count=1):
-    starts = re.findall(rb"\[(\d+)\] wxe spawn: '[^']+/msiexec.exe' -> T(\d+) ", data)
-    check(len(starts) == 1, f"unexpected msiexec starts: {starts}")
-    start, tid = starts[0]
-    children = re.findall(rb"lxe exit: tid=(\d+) parent=" + tid + rb" code=0 ", data)
-    workers = [(int(stamp), child) for stamp, child in re.findall(
-        rb"\[(\d+)\] spawn: '/System/bin/wxe' -> T(\d+) ", data) if child in children]
-    check(len(workers) == worker_count == len({child for _, child in workers}),
-          f"unexpected worker starts: {workers}")
-    end = re.search(rb"\[(\d+)\] lxe exit: tid=" + tid + rb" parent=\d+ code=(\d+) ", data)
-    check(end and int(end[2]) == expected, "missing or unexpected msiexec exit")
-    check(all(int(start) <= stamp <= int(end[1]) for stamp, _ in workers), "inconsistent guest clock")
-    return workers[0][0] - int(start), int(end[1]) - int(start)
+    starts = list(re.finditer(rb"\[(\d+)\] wxe spawn: '[^']+/msiexec\.exe' -> T(\d+) ", data))
+    check(len(starts) == 1, "expected one msiexec start")
+    start = starts[0]
+    exits = {}
+    for event in re.finditer(rb"\[(\d+)\] lxe exit: tid=(\d+) parent=(\d+) code=(-?\d+) ", data):
+        exits.setdefault(event[2], []).append(event)
+    ends = exits.get(start[2], [])
+    check(len(ends) == 1 and int(ends[0][4]) == expected, "missing or unexpected msiexec exit")
+    end = ends[0]
+    # The outer launcher starts before msiexec. Count the worker starts
+    # independently of their exits so a missing or failed exit cannot hide one.
+    spawn = re.compile(rb"\[(\d+)\] spawn: '/System/bin/wxe' -> T(\d+) ")
+    workers = list(spawn.finditer(data, start.end(), end.start()))
+    check(0 < worker_count == len(workers) == len({w[2] for w in workers}),
+          "unexpected worker starts")
+    for worker in workers:
+        events = exits.get(worker[2], [])
+        check(len(events) == 1, "missing or duplicate worker exit")
+        event = events[0]
+        check(event[3] == start[2] and event[4] == b"0", "wrong worker parent or exit code")
+        check(worker.end() <= event.start() < end.start(), "worker exit out of order")
+        check(int(start[1]) <= int(worker[1]) <= int(event[1]) <= int(end[1]), "inconsistent guest clock")
+    return int(workers[0][1]) - int(start[1]), int(end[1]) - int(start[1])
 
 
 def main():
