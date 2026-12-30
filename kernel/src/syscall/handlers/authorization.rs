@@ -502,6 +502,13 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
         if op == 5 || r.failures >= 3 {
             r.state = DENIED;
         }
+        // After wrong passwords there is a pause already, with its own answer.
+        if op == 5 && !(request.action == elevation::ELEVATE && elevation::paused(request.owner.uid, now)) {
+            let starter = if commands { commands::starter(id) } else { elevation::starter(id) };
+            if let Some(starter) = starter {
+                starter.refuse();
+            }
+        }
     }
     r.state
 }

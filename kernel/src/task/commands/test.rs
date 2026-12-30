@@ -103,7 +103,7 @@ pub(crate) fn words(ctx: &mut TestContext) {
     for word in ["/home/lxe-1001/x.sh", "main.py", "-fx.py", "-I/tmp", "--from=x", "--from=/tmp/x", "from=/usr/share/a", "", "word", "--a/b", "/usr/share/../../tmp/x"] {
         ctx.expect_false(lasting(TOOL, &[word]), word);
     }
-    for name in ["bash", "sh", "python3.13", "perl5.38-x86_64-linux-gnu", "node", "lua5.4", "busybox", "xterm", "gnome-terminal", "zsh-static"] {
+    for name in ["bash", "sh", "python3.13", "perl5.38-x86_64-linux-gnu", "node", "lua5.4", "busybox", "xterm", "gnome-terminal", "zsh-static", "kitty", "foot", "vim.basic", "ipython3", "pypy3.11", "Rscript"] {
         ctx.expect_false(lasting(&alloc::format!("{LINUX}/usr/bin/{name}"), &[]), name);
     }
     ctx.expect_false(lasting("/System/var/lxe/rootfs/home/lxe-1001/tool", &[]), "a program that others can change");

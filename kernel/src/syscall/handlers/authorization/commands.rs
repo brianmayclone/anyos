@@ -2,22 +2,26 @@
 //! The question whether a foreign program may start commands of anyOS, see
 //! `task::commands`. The answer needs no password.
 use super::*;
+use crate::task::commands::Starter;
 use alloc::{sync::Arc, vec::Vec};
 
-/// How the programs were started that a question is open for, by its number.
-/// Taken after the queue.
-static STARTED: Spinlock<Vec<(u32, Arc<str>)>> = Spinlock::new(Vec::new());
+/// The programs that a question is open for, by its number. Taken after the queue.
+static STARTED: Spinlock<Vec<(u32, Arc<Starter>)>> = Spinlock::new(Vec::new());
 
 /// The start of a program with its arguments, for the desktop: "NAME\0ARGUMENTS\0\0\0"
 /// as `elevation::shown`. Without it nobody can agree.
 pub(super) fn shown(request: &Request, ptr: u64) -> u32 {
-    let Some(started) = STARTED.lock().iter().find(|(id, _)| *id == request.id).map(|(_, text)| Arc::clone(text)) else { return 0 };
+    let Some(starter) = starter(request.id) else { return 0 };
     let name = request.subject.split(|&b| b == b'\n' || b == 0).next().unwrap_or(&[]);
     let mut text = name.to_vec();
     text.push(0);
-    text.extend_from_slice(started.as_bytes());
+    text.extend_from_slice(starter.started().as_bytes());
     text.extend_from_slice(&[0; 3]);
     if copy_to_user_bytes(ptr, &text, elevation::SHOWN) { text.len() as u32 } else { 0 }
+}
+
+pub(super) fn starter(id: u32) -> Option<Arc<Starter>> {
+    STARTED.lock().iter().find(|(open, _)| *open == id).map(|(_, starter)| Arc::clone(starter))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,7 +35,7 @@ pub(crate) enum Answer {
 
 /// Asks the user of `session` whether the program `start` may start commands.
 /// Later calls tell how it stands. The question goes when its thread does.
-pub(crate) fn ask_commands(start: u64, uid: u16, session: u32, always: bool, question: &str, started: &Arc<str>) -> Answer {
+pub(crate) fn ask_commands(start: u64, uid: u16, session: u32, always: bool, question: &str, starter: &Arc<Starter>) -> Answer {
     let Some(owner) = commands_owner(uid, session) else { return Answer::No };
     let mut subject = NO_SUBJECT;
     let mut end = question.len().min(subject.len() - 1);
@@ -68,7 +72,7 @@ pub(crate) fn ask_commands(start: u64, uid: u16, session: u32, always: bool, que
     if state == WAIT {
         let mut texts = STARTED.lock();
         texts.retain(|(id, _)| q.slots.iter().flatten().any(|r| r.id == *id));
-        texts.push((q.sequence, Arc::clone(started)));
+        texts.push((q.sequence, Arc::clone(starter)));
     }
     match state {
         WAIT | BUSY => Answer::Waiting,

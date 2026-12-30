@@ -85,7 +85,7 @@ pub(crate) fn note(tid: u32, program: &str, args: &str) {
 /// The same for a list of words
 pub(crate) fn note_words(tid: u32, program: &str, words: &[String]) {
     let program = &app_id::real_path(program);
-    let lasts = lasting(program, words, fixed_file).then(|| {
+    let lasts = (lasting(program, words, fixed_file) && fixed_file(program)).then(|| {
         let files = words.iter().filter_map(|word| file_in(word));
         let root = root_of(program);
         core::iter::once(stamp(program)).chain(files.map(|file| stamp(&alloc::format!("{root}{file}")))).collect()
@@ -154,7 +154,10 @@ fn root_of(program: &str) -> &'static str {
 /// Only administrators can change this file, whatever links lead there.
 fn fixed_file(path: &str) -> bool {
     let real = app_id::real_path(path);
-    fixed(&real) && vfs::stat(&real).is_ok_and(|file| file.file_type == crate::fs::file::FileType::Regular)
+    fixed(&real) && vfs::stat(&real).is_ok_and(|file| {
+        // Windows programs of an account can put files of their own below /Applications.
+        file.file_type == crate::fs::file::FileType::Regular && (file.uid == 0 || vfs::linux_software(&real))
+    })
 }
 
 fn fixed(path: &str) -> bool {
@@ -181,7 +184,9 @@ fn lasting(program: &str, words: &[String], fixed_file: impl Fn(&str) -> bool) -
 
 /// Shells, interpreters and terminals
 fn runs_anything(program: &str) -> bool {
-    const NAMES: [&str; 44] = [
+    const NAMES: [&str; 65] = [
+        "alacritty", "foot", "ghostty", "guake", "ipython", "kitty", "nvim", "pdksh", "ptyxis", "pypy", "r", "rscript", "scala", "sqlite",
+        "tilix", "vi", "view", "vim", "xargs", "xonsh", "yakuake",
         "ash", "awk", "bash", "bun", "busybox", "csh", "dash", "deno", "elvish", "emacs", "env", "expect", "fish", "gawk", "gdb",
         "ghci", "guile", "irb", "java", "julia", "ksh", "lua", "luajit", "make", "mawk", "mksh", "mono", "node", "nodejs", "nu",
         "osascript", "perl", "php", "pwsh", "python", "rbash", "ruby", "screen", "sh", "tclsh", "tcsh", "tmux", "toybox", "zsh",
@@ -273,7 +278,7 @@ fn allowed(starter: &Arc<Starter>) -> Result<(), Refusal> {
         return Err(Refusal::Denied);
     }
     use authorization::Answer;
-    match authorization::ask_commands(starter.id, starter.uid, starter.session, starter.lasts, &question(&starter.program), &starter.started) {
+    match authorization::ask_commands(starter.id, starter.uid, starter.session, starter.lasts, &starter.question(), starter) {
         Answer::Waiting => Err(Refusal::Asking),
         // This command alone
         Answer::Once => Ok(()),
@@ -302,8 +307,18 @@ impl Starter {
         refused != 0 && crate::syscall::handlers::sys_uptime_ms().wrapping_sub(refused) < QUIET_MS
     }
 
-    fn refuse(&self) {
+    /// The desktop says it when the user does. The program may never ask how it
+    /// went, or ask again from another process.
+    pub(crate) fn refuse(&self) {
         self.refused.store(crate::syscall::handlers::sys_uptime_ms().max(1), Ordering::Relaxed);
+    }
+
+    pub(crate) fn question(&self) -> String {
+        question(&self.program)
+    }
+
+    pub(crate) fn started(&self) -> &str {
+        &self.started
     }
 
     /// For the list in Settings, in one line: "Linux /opt/tool --fast"
@@ -367,7 +382,7 @@ pub(crate) fn start(words: &[String], cwd: &str, waiting: bool) -> Result<u32, R
 /// `aos sudo`. The desktop shows the whole command and asks for the password of
 /// an administrator, each time, and names the program that asks. That says more
 /// than the question of `allowed`. After a no it cannot come up again at once.
-fn as_administrator(sudo: &str, command: &[String], cwd: &str, starter: &Starter, waiting: bool) -> Result<u32, Refusal> {
+fn as_administrator(sudo: &str, command: &[String], cwd: &str, starter: &Arc<Starter>, waiting: bool) -> Result<u32, Refusal> {
     use authorization::{elevation::*, ALLOWED, WAIT};
     if starter.quiet() {
         return Err(Refusal::Denied);
@@ -383,7 +398,7 @@ fn as_administrator(sudo: &str, command: &[String], cwd: &str, starter: &Starter
         if line.len() > LONGEST {
             return Err(Refusal::Failed);
         }
-        foreign_ask(alloc::format!("/System/bin/sudo\0{line}").as_bytes(), cwd, &question(&starter.program))
+        foreign_ask(alloc::format!("/System/bin/sudo\0{line}").as_bytes(), cwd, starter)
     };
     match state {
         ALLOWED => {
@@ -393,13 +408,7 @@ fn as_administrator(sudo: &str, command: &[String], cwd: &str, starter: &Starter
         WAIT => Err(Refusal::Asking),
         LATER => Err(Refusal::Later),
         OPEN_PLACE => Err(Refusal::OpenPlace),
-        _ => {
-            // After wrong passwords there is a pause already, with its own answer.
-            if waiting && !foreign_paused() {
-                starter.refuse();
-            }
-            Err(Refusal::Denied)
-        }
+        _ => Err(Refusal::Denied),
     }
 }
 
