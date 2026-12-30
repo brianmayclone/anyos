@@ -14,10 +14,11 @@ declare -A names=(
         GetModuleFileNameW@12 CopyFileW@12 SetFilePointer@16 GetFileSize@8 BeginUpdateResourceW@8 UpdateResourceW@24
         UpdateResourceA@24 EndUpdateResourceW@8 LoadLibraryExW@12 FindResourceExW@16 SizeofResource@8 LoadResource@8
         LockResource@4 CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 GetCommandLineW@0 Sleep@4'
-    [user32]='GetDC@4 GetClassInfoW@12 GetClassInfoA@12 GetClassInfoExW@12 RegisterClassW@4 RegisterClassA@4 CreateWindowExW@48
+    [user32]='ReleaseDC@8 GetDC@4 GetClassInfoW@12 GetClassInfoA@12 GetClassInfoExW@12 RegisterClassW@4 RegisterClassA@4 CreateWindowExW@48
         CreateWindowExA@48 SendMessageW@16 SendMessageA@16 CallWindowProcW@20 CallWindowProcA@20 DefWindowProcW@16
         GetClassNameW@12 DestroyWindow@4 IsWindow@4 SetWindowPos@28 LoadBitmapW@8 DispatchMessageW@4 PeekMessageW@20 ShowWindow@8 GetClientRect@8 SetWindowTextW@8 DrawTextW@20 GetDlgItem@8'
-    [gdi32]='CreateCompatibleDC@4 CreateCompatibleBitmap@12 CreateDIBSection@24 SelectObject@8 DeleteObject@4 GetPixel@12
+    [gdi32]='CreateFontW@56 GetTextExtentPoint32W@16
+        CreateCompatibleDC@4 CreateCompatibleBitmap@12 CreateDIBSection@24 SelectObject@8 DeleteObject@4 GetPixel@12
         SetPixel@16 GdiFlush@0 GetDIBColorTable@16 SetDIBColorTable@16 SetDIBits@28
         PatBlt@24 BitBlt@36 StretchBlt@44 GetDIBits@28 DeleteDC@4'
     [msimg32]='AlphaBlend@44'
