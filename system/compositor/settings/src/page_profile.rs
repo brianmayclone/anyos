@@ -324,10 +324,7 @@ fn open_password_dialog(other: Option<others::Account>) {
     let cancel = ui::Button::new(i18n::t("Cancel"));
     cancel.set_position(pad, 200 - shift);
     cancel.set_size(90, 28);
-    let win_id_c = win.id();
-    cancel.on_click(move |_| {
-        ui::Control::from_id(win_id_c).remove();
-    });
+    cancel.on_click(move |_| win.destroy());
     root.add(&cancel);
 
     let ok = ui::Button::new(i18n::t("Change"));
@@ -336,14 +333,14 @@ fn open_password_dialog(other: Option<others::Account>) {
     let old_id = f_old.id();
     let new_id = f_new.id();
     let first = if other.is_some() { f_new } else { f_old };
-    confirm_id_setup(&ok, old_id, new_id, f_confirm.id(), win.id(), other);
+    confirm_id_setup(&ok, old_id, new_id, f_confirm.id(), win, other);
     root.add(&ok);
 
     win.add(&root);
     first.focus();
 }
 
-fn confirm_id_setup(ok: &ui::Button, old_id: u32, new_id: u32, confirm_id: u32, win_id: u32, other: Option<others::Account>) {
+fn confirm_id_setup(ok: &ui::Button, old_id: u32, new_id: u32, confirm_id: u32, win: ui::Window, other: Option<others::Account>) {
     ok.on_click(move |_| {
         let mut typed = [[0u8; 128]; 3];
         let ids = [old_id, new_id, confirm_id];
@@ -359,7 +356,7 @@ fn confirm_id_setup(ok: &ui::Button, old_id: u32, new_id: u32, confirm_id: u32, 
         };
         ui::MessageBox::show(kind, i18n::t(message), Some(i18n::t("OK")));
         if result.is_ok() {
-            ui::Control::from_id(win_id).remove();
+            win.destroy();
         }
     });
 }
