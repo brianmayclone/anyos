@@ -27,7 +27,7 @@ library() {  # MACHINE NAME FUNCTIONS
 build() {
     local bits=$1 machine=$2 target=$3 arch=$4
     library "$arch" kernel32 "$kernel32"
-    library "$arch" advapi32 "OpenProcessToken@12 GetTokenInformation@20 CreateRestrictedToken@36 CreateProcessAsUserW@44"
+    library "$arch" advapi32 "OpenProcessToken@12 GetTokenInformation@20 CreateRestrictedToken@36 SetTokenInformation@16 CreateProcessAsUserW@44"
     library "$arch" user32 "CreateWindowExW@48 FindWindowW@8 PostMessageW@16"
     library "$arch" shell32 "ShellExecuteExW@4 IsUserAnAdmin@0"
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fshort-wchar -fno-builtin -fno-stack-protector \

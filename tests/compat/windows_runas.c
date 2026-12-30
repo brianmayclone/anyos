@@ -47,6 +47,7 @@ API int CALL GetTokenInformation(H, U, void *, U, U *);
 API int CALL ShellExecuteExW(Shell *);
 API int CALL IsUserAnAdmin(void);
 API int CALL CreateRestrictedToken(H, U, U, void *, U, void *, U, void *, H *);
+API int CALL SetTokenInformation(H, int, void *, U);
 API int CALL CreateProcessAsUserW(H, const W *, W *, void *, void *, int, U, void *, const W *, Startup *, Result *);
 API H CALL CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
 API H CALL FindWindowW(const W *, const W *);
@@ -147,6 +148,11 @@ static U run(const W *command) {
         if (!OpenProcessToken(GetCurrentProcess(), 0xf01ff, &token)) return 34;
         if (!CreateRestrictedToken(token, 1, 0, 0, 0, 0, 0, 0, &less)) return 35;
         put(line, put(line, put(line, 0, L"\""), own), L"\" boxed");
+        // Low integrity. Less privileges alone are no sandbox, an ordinary user
+        // has none that count.
+        static const struct { uint8_t revision, count, authority[6]; U level; } low = {1, 1, {0, 0, 0, 0, 0, 16}, 0x1000};
+        struct { const void *sid; U attributes; } label = {&low, 0x20};
+        if (!SetTokenInformation(less, 25, &label, sizeof label + sizeof low)) return 39;
         if (!CreateProcessAsUserW(less, own, line, 0, 0, 0, 0, 0, 0, &startup, &result)) return 36;
         WaitForSingleObject(result.process, 60000);
         return GetExitCodeProcess(result.process, &code) ? code : 37;
