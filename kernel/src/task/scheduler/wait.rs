@@ -735,7 +735,11 @@ pub(crate) fn block_unless(wake_at: u32, ready: impl FnOnce(&dyn Fn(u32) -> bool
     if ready(&|tid| sched.find_idx(tid).is_some_and(|i| sched.threads[i].state != ThreadState::Terminated)) {
         return false;
     }
-    let thread = &mut sched.threads[idx];
+    arm_end_wait(&mut sched.threads[idx], cpu_id, wake_at);
+    true
+}
+
+fn arm_end_wait(thread: &mut crate::task::thread::Thread, cpu_id: usize, wake_at: u32) {
     let wake_at = if thread.retirement_requested() {
         crate::arch::hal::timer_current_ticks().wrapping_add(1)
     } else {
@@ -747,7 +751,55 @@ pub(crate) fn block_unless(wake_at: u32, ready: impl FnOnce(&dyn Fn(u32) -> bool
     thread.context.save_complete = 0;
     super::arm_sleeper(thread, wake_at);
     thread.awaits_end = true;
-    true
+}
+
+fn finishing_helper(child: &crate::task::thread::Thread, parent: u32) -> bool {
+    child.parent_tid == parent && child.unwatched_helper && child.fd_table_released
+        && child.is_user && !child.pd_shared && child.abi == crate::task::abi::AbiPersonality::AnyOs
+        && child.state != ThreadState::Terminated
+}
+
+/// A pipe can reach EOF during descriptor cleanup, before the helper publishes
+/// Terminated. Give only our already exiting helpers time to finish before
+/// the normal child cascade. All children share one deadline.
+pub(super) fn finish_windows_helpers() {
+    if !super::current_thread_abi().is_windows() { return; }
+    use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
+    let start = timer_current_ticks();
+    let limit = (timer_frequency_hz() as u32 / 10).max(1);
+    loop {
+        {
+            let mut guard = SCHEDULER.lock();
+            let cpu = get_cpu_id();
+            let Some(sched) = guard.as_mut() else { return };
+            let Some(idx) = sched.current_idx(cpu) else { return };
+            let me = &sched.threads[idx];
+            if me.pd_shared || me.state != ThreadState::Running || me.retirement_requested()
+                || !sched.threads.iter().any(|child| finishing_helper(child, me.tid))
+                || timer_current_ticks().wrapping_sub(start) >= limit
+            {
+                return;
+            }
+            arm_end_wait(&mut sched.threads[idx], cpu, start.wrapping_add(limit));
+        }
+        schedule();
+    }
+}
+
+#[cfg(feature = "kunit")]
+pub fn kunit_finishing_helper(ctx: &mut crate::kunit::TestContext) {
+    let mut t = super::kunit_make_pinned_user_thread(ThreadState::Running, 0, 0);
+    t.parent_tid = 123;
+    t.unwatched_helper = true;
+    ctx.expect_true(!finishing_helper(&t, 123), "a working helper still follows the cascade");
+    t.fd_table_released = true;
+    ctx.expect_true(finishing_helper(&t, 123), "native helper closing its pipe");
+    ctx.expect_true(!finishing_helper(&t, 124), "another process owns the helper");
+    t.unwatched_helper = false;
+    ctx.expect_true(!finishing_helper(&t, 123), "ordinary child");
+    t.unwatched_helper = true;
+    t.state.set(ThreadState::Terminated);
+    ctx.expect_true(!finishing_helper(&t, 123), "already finished");
 }
 
 /// Block the current thread until the given PIT tick is reached.

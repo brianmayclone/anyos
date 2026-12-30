@@ -795,6 +795,7 @@ pub fn exit_current(mut code: u32) {
     if let Some(pd) = super::current_exit_info().1 {
         crate::syscall::windows::thread_ends(pd.as_u64(), code);
     }
+    super::wait::finish_windows_helpers();
     close_windows_files(tid);
     let parent_tid;
     let waiter;

@@ -415,6 +415,7 @@ fn test_save_incomplete_not_picked(ctx: &mut TestContext) {
 }
 
 fn test_reaper_frees_unwatched_helper(ctx: &mut TestContext) {
+    scheduler::kunit_finishing_helper(ctx);
     ctx.expect_true(
         scheduler::kunit_reaper_frees_unwatched_helper(),
         "a helper nobody waits for does not keep its kernel stack",

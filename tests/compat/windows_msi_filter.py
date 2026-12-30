@@ -4,9 +4,10 @@ from pathlib import Path
 import re
 import subprocess
 
-from common_base import ROOT, overlay
+from common_base import DISK, ROOT, overlay
 from guest_files import read
 from linux_gui import boot, parser
+from overlay_files import inject_esp_kernel
 from run import check
 
 DRIVE = "/System/var/wxe/drive_c/"
@@ -58,7 +59,12 @@ def main():
     changes = [(path, DRIVE + path.name) for path in out.glob("*.msi")]
     if args.wxe:
         changes.append((args.wxe.resolve(strict=True), "/System/bin/wxe"))
+    if args.kernel:
+        kernel = args.kernel.resolve(strict=True)
+        changes.append((kernel, "/System/kernel.bin"))
     overlay(base, disk, changes)
+    if args.kernel:
+        inject_esp_kernel(base / DISK, disk, kernel)
     args.persistent_overlay = True
     with boot(args, disk, qmp=str(out / "qmp"), fresh=True, online=False, cpus=4) as guest:
         guest.delay = .055

@@ -288,8 +288,12 @@ errors. The caller closes its request writer and reads for the end of the
 reply pipe before returning that status (#2992). An interrupted exchange
 skips this read. Successful package path and session queries read their
 payloads instead. Pipe closure occurs during cleanup
-and does not prove process exit. Check the worker exits separately with
-the two-account probe.
+and does not prove process exit. On normal exit a Windows process leader
+gives its own native helpers that have already released their descriptor
+tables up to 100 ms in total to finish before child termination proceeds.
+Active helpers get no separate wait. The scheduler can wake the parent
+before the child's exit line is printed. Check serial ordering separately
+with the two-account probe.
 The [native installer guide](README.md#windows-installer-packages) covers
 the supported file transactions, registry updates and AppSearch lookups.
 PE64 installations store the original package and its receipt alongside
@@ -1265,7 +1269,9 @@ Run `python3 tests/compat/windows_msi_filter.py --nvme --base build/common-base/
 with wixl, msibuild, msiinfo, Clang, llvm-dlltool and lld-link on PATH. Use
 a fresh output directory and a clean guest with serial logging enabled.
 Pass `--wxe PATH` to replace only the launcher and its bundled libraries in
-the private overlay. The default engine is SysWOW64 (PE32). Repeat with
+the private overlay. Use `--kernel PATH` with a flat kernel binary to
+replace both kernel copies in that overlay. The default engine is
+SysWOW64 (PE32). Repeat with
 `--x64` in a separate output directory to run the x86 packages under
 System32 (PE32+). Each invocation checks the engine path and architecture
 in the spawn record and requires a single successful native worker exit
