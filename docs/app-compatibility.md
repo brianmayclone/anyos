@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**713 app and platform combinations** · 235 Linux · 99 Windows · 334 Android · 45 macOS
+**714 app and platform combinations** · 235 Linux · 100 Windows · 334 Android · 45 macOS
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -461,6 +461,7 @@ In separate fresh anyOS 0.6.8685 VMs, German x64 Office [installed from local me
 | [Everything 1.4.1.1032](https://github.com/brianmayclone/anyos/issues/2512) | Windows · WXE | ✓ | ✓ | The 64-bit setup installed the program silently (`/S`). It listed the 265 files and folders of `C:\Windows` and found the three with "kernel" in their names. The folder had to be written into its settings file, because OK in the options does not end. The search field is too low. Checked on 28 December 2026. |
 | [Fifteen 20261129.8291b01](https://github.com/brianmayclone/anyos/issues/2547) | Windows · WXE | ? | ✓ | Portable x64 puzzle. Played four moves, saved and reloaded after restarting the app in an anyOS 0.6.7900 VM. Undo and redo still worked. [Keyboard selection](wxe/everyday-apps.md#loading-a-puzzle-with-the-keyboard) worked. |
 | [FileZilla 3.72.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Setup reached the license page. In the portable x64 ZIP, opened a local folder and verified one and then two matches with Quick Search. No server connection tested. |
+| [Firefox 162.0.2 x64, German](https://github.com/brianmayclone/anyos/issues/2866) | Windows · WXE | ✓ | ✗ | On 0.6.9436 with updated WXE and a personal administrator account, Surf downloaded the full installer. Finder launched it from Downloads. Both setup processes exited 0, but registration and default-browser helpers reported errors. [First launch failed to load XPCOM](https://github.com/brianmayclone/anyos/issues/2889). |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ✓ | ✓ | The desktop program shows system information, its menu and dialogs, and its CPU benchmark ran to the end. The free edition uploads its result and shows it only on a web page, which has not been seen in anyOS yet. The Visual C++ runtime has to be in System32. The GPU benchmark is unverified. |
 | [GIMP 3.2.8](https://github.com/brianmayclone/anyos/issues/2519) | Windows · WXE | ✓ | ✓ | Installed with its original setup. Made an image, painted with the brush, saved it as XCF, closed it and opened it again. A second start works, too. Export to PNG and JPEG and separate filters do not work yet, because the plug-ins do not start. |
 | [Geany 2.1](wxe/everyday-apps.md) (setup, x64) | Windows · WXE | ✓ | ✓ | Installed without questions (`/S`), with its program group and an icon on the desktop. Typed text, copied and pasted it, saved, closed and reopened a file with colors and the list of symbols. Italic text is shown upright. |
