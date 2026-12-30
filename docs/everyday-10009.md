@@ -67,7 +67,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | L18 | KeePassXC | 2.7.4+dfsg.1-2 | ? | – | Offen. |
 | L19 | GNOME 2048 | 3.38.2-3 | ? | ja | Nach L04 zwei Zweien zu einer Vier verbunden (#2960). |
 | L20 | Transmission (nur Oberfläche) | 3.00-2.1+deb12u1 | ? | ? | Offen. |
-| M08 | Inkscape | Inkscape 1.4.4 Apple Silicon | ? | – | Offen. |
+| M08 | Inkscape | Inkscape 1.4.4 Apple Silicon | ja | – | Surf, SHA-256 unverändert. Finder bietet „Inkscape (Mac)“ an. Nach Systemfreigabe „Installed“, Status 0. „Inkscape“ und „Inkscape (Mac)“ getrennt im Appmenü (#2952). |
 | M11 | Cyberduck | Cyberduck 9.7.0 | ? | – | Offen. |
 | M16 | LibreOffice | Store, macOS 26.8.4.1 laut Katalog | ? | – | Offen. |
 | M17 | OBS Studio | Store, OBS Studio 33.0.3 Apple Silicon | – | ? | Offen. |
@@ -98,3 +98,34 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
 der 80 Erstversuche und zählt Installation und Start getrennt.
+
+## Linux-Neuinstallationen auf einer separaten Kopie
+
+Für diese Gegenprobe dient eine frische ISO-Installation von 0.6.10009
+mit persönlichem Erstkonto ohne Linux-Basis. Jedes Programm wird einzeln
+im Store gesucht. Die Paketpflege muss erfolgreich enden, bevor ein „ja“
+zählt. Bei gesperrtem Installationsknopf bleibt die Paketpflege ungeprüft.
+Die Ergebnisse der aktualisierten Alltagsplatte oben bleiben davon getrennt.
+
+| Linux-ID | Programm | Paketversion | Installation | Beleg |
+| --- | --- | --- | --- | --- |
+| L01 | Geany | – | ? | Offen. |
+| L02 | VLC | – | ? | Offen. |
+| L03 | Firefox ESR | – | ? | Offen. |
+| L04 | GIMP | – | ? | Offen. |
+| L05 | LibreOffice | – | ? | Offen. |
+| L06 | Inkscape | – | ? | Offen. |
+| L07 | Thunderbird | – | ? | Offen. |
+| L08 | Blender | – | ? | Offen. |
+| L09 | Audacity | – | ? | Offen. |
+| L10 | FileZilla | – | ? | Offen. |
+| L11 | Krita | – | ? | Offen. |
+| L12 | Kdenlive | – | ? | Offen. |
+| L13 | Mousepad | – | ? | Offen. |
+| L14 | GNOME Calculator | – | ? | Offen. |
+| L15 | Qalculate! | – | ? | Offen. |
+| L16 | Okular | – | ? | Offen. |
+| L17 | GParted (nur Anzeige) | – | ? | Offen. |
+| L18 | KeePassXC | – | ? | Offen. |
+| L19 | GNOME 2048 | – | ? | Offen. |
+| L20 | Transmission (nur Oberfläche) | – | ? | Offen. |
