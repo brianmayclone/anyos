@@ -57,6 +57,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Windows Installer supplies merge-module folder properties to a FirstSequence DLL scheduled at the same position (#7).
 - New Windows shortcuts now explain when the System permission is missing and an app cannot start.
 - The Windows loader accepts 64-bit relocation blocks without an extra padding word (#2950).
+- Windows programs written in Go can open secure connections. The setup of Visual Studio Code from Microsoft Store downloads and installs the editor with an ordinary account. The editor itself does not open yet (#2955).
+- Windows programs with Node.js can read the properties of files (#2955).
 
 - 32-bit Windows programs can query the font specified by a dialog template on the dialog and its controls (#48).
 - 32-bit Windows dialogs now use measured font dimensions for layout while preserving the legacy 8-point MS Sans Serif and MS Shell Dlg layouts (#48).
