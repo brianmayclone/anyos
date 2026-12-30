@@ -4,6 +4,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Linux, Mac and Android programs
+
+- LXE reuses file names and a path buffer when Linux programs read directories, reducing temporary allocations (#2802).
+- Mac programs can use the existing single-byte output routine for one-byte writes. In host tests, jq 1.8.1 used less CPU time for JSON output on both Intel and ARM64 (#2224).
+- The experimental Android WebView reports vertical scroll positions and handles scrollTo, scrollBy and clearing a scrolled page (#2483).
+
 ### Surf
 
 - Required dropdowns now show the correct validity after a script or a click changes the selection. When a page removes the selected option, Surf selects the first available option instead of restoring an earlier scripted choice (#2980).
