@@ -6,10 +6,16 @@ use crate::player::floor;
 use crate::state::GameState;
 use super::output::Output;
 
+/// Milliseconds until a missing recording is looked for again. A browser
+/// fetches it when it is asked for.
+const AGAIN: u32 = 2000;
+
 #[derive(Default)]
 pub(super) struct Score {
     plan: Plan,
     selected: Option<Theme>,
+    /// When a recording was looked for that is not there, or not yet.
+    missing: Option<u32>,
     current: usize,
     tracks: [Option<Recording>; 2],
 }
@@ -65,12 +71,14 @@ impl Score {
         }
         output.borrow_mut().music.volume = s.settings.music_volume as f32 / 100. * hush(s);
         let next = self.plan.select(now, theme(s, now));
-        if next != self.selected {
+        let again = self.missing.is_some_and(|tried| now.wrapping_sub(tried) >= AGAIN);
+        if next != self.selected || again {
             self.selected = next;
             let file = next.and_then(|t| {
                 let path = alloc::format!("/Applications/Forger.app/music/{}.ogg", t.file());
                 Recording::new(anyos_std::fs::read_to_vec(&path).ok()?, true)
             });
+            self.missing = (next.is_some() && file.is_none()).then_some(now);
             if let Some(recording) = file {
                 self.current ^= 1;
                 self.tracks[self.current] = Some(recording);

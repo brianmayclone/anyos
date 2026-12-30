@@ -4,6 +4,8 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
+use crate::audio::Sound;
 use crate::audio::recording::Recording;
 use anyos_std::i18n::{self, t};
 
@@ -16,6 +18,8 @@ use crate::story::voices::{key, lasts, villager};
 const FOLDER: &str = "/Applications/Forger.app/voices";
 /// Milliseconds between two lines.
 const PAUSE: u32 = 1200;
+/// Milliseconds until a recording that is still on its way is looked for again.
+const AGAIN: u32 = 400;
 
 type Words = (&'static str, &'static str);
 
@@ -27,6 +31,10 @@ pub struct Talk {
     told: Option<Words>,
     /// Somebody else has asked for what is heard now.
     apart: bool,
+    /// A recording that could not be read yet, and when that was.
+    late: Option<(String, u32)>,
+    /// Chapter and language that were announced.
+    ahead: Option<(u8, &'static str)>,
 }
 
 fn path(who: &str, english: &str) -> String {
@@ -73,7 +81,15 @@ fn begin(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
         return None;
     }
     let a = s.sound.as_mut()?;
-    let file = anyos_std::fs::read_to_vec(&path(who, english)).ok()?;
+    let path = path(who, english);
+    let Ok(file) = anyos_std::fs::read_to_vec(&path) else {
+        a.talk.late = Some((path, anyos_std::sys::uptime_ms()));
+        return None;
+    };
+    play(a, file)
+}
+
+fn play(a: &mut Sound, file: Vec<u8>) -> Option<u32> {
     let long = lasts(&file)?;
     a.talk.decoder = Some(Recording::new(file, false)?);
     a.mixer.borrow_mut().speech.begin();
@@ -84,6 +100,7 @@ fn begin(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
 pub fn hush(s: &mut GameState) {
     if let Some(a) = &mut s.sound {
         a.talk.decoder = None;
+        a.talk.late = None;
         a.talk.apart = false;
         a.mixer.borrow_mut().speech.hush();
     }
@@ -126,10 +143,51 @@ fn stretch(s: &mut GameState) {
     }
 }
 
+/// In a browser the recordings come chapter by chapter while the game runs.
+/// The question for a folder of that name tells it which one is needed soon.
+/// Elsewhere there is no such folder and all of them are there.
+fn announce(s: &mut GameState) {
+    let chapter = match &s.campaign {
+        Some(c) if s.in_world => Some(c.story.chapter()),
+        _ if s.app_mode == AppMode::Campaign => Some(1),
+        _ => None,
+    };
+    let wanted = chapter.filter(|_| s.settings.speech).map(|c| (c, i18n::lang()));
+    let Some(a) = &mut s.sound else { return };
+    if a.talk.ahead == wanted {
+        return;
+    }
+    a.talk.ahead = wanted;
+    if let Some((chapter, lang)) = wanted {
+        anyos_std::fs::stat(&format!("{FOLDER}/{lang}/{chapter}"), &mut [0; 7]);
+    }
+}
+
+/// Words whose recording arrives while they are on the picture are still read.
+fn catch_up(s: &mut GameState, now: u32) {
+    let Some(a) = &mut s.sound else { return };
+    let Some((path, tried)) = &mut a.talk.late else { return };
+    if now.wrapping_sub(*tried) < AGAIN {
+        return;
+    }
+    *tried = now;
+    if let Ok(file) = anyos_std::fs::read_to_vec(path) {
+        a.talk.late = None;
+        play(a, file);
+    }
+}
+
 /// Once for every picture: begin and end with the words, and decode ahead.
 pub fn tick(s: &mut GameState) {
     stretch(s);
     let now = anyos_std::sys::uptime_ms();
+    announce(s);
+    catch_up(s, now);
+    if s.called.is_some() && heard(s) {
+        if let Some(c) = &mut s.called {
+            c.long = c.long.max(now.wrapping_sub(c.from) + 1500);
+        }
+    }
     if s.called.as_ref().is_some_and(|c| now.wrapping_sub(c.from) >= c.long) || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) {
         s.called = None;
     }
