@@ -121,6 +121,8 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 68 | L20 | Store, Debian 3.00-2.1+deb12u1 | ja | nein | nein | ? | Transmission GTK entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Kein Dateiaustausch. Nach Neustart ohne Netzwerk und Ton vor dem ersten Fenster tcp_listen verweigert, Status 1 [#2903](https://github.com/brianmayclone/anyos/issues/2903). |
 | 69 | M17 | Store, OBS Studio 33.0.3 Apple Silicon | ja | ja | nein | ? | Ohne Netzwerk und Ton nach Continue zweimal Abbruch vor der Aufnahme. Nach verweigertem Audiozugriff meldet libobs im Hauptthread eine Anforderung von 0 Byte und Signal 5. Erst danach folgt der Grafikfehler [#2979](https://github.com/brianmayclone/anyos/issues/2979). |
 | 70 | A20 | Store, F-Droid v2026.07.1 | ja | ja | ja | ja | KOReader ohne Netzwerk und Ton. Im achtseitigen Quickstart Guide von der Einleitung über „User Interface“ zu „User Interface Tips“ geblättert und zurück auf Seite 2. |
+| 71 | L11 | Store, Debian 1:5.1.5+dfsg-2+deb12u1 | ja | nein | ? | ? | Krita entpackt, ldconfig kann die temporäre Cache-Datei nicht anlegen [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 72 | M15 | [Krita 5.3.5 Universal](https://krita.org/en/download/), Surf | ja | ja | ja | ja | Ohne Netzwerk und Ton Punkte.png aus M06 geöffnet, links drei schwarze Punkte untereinander gezeichnet. Als Probe72.png gespeichert, Dokument geschlossen und über Recent Images mit allen drei Punkten erneut geöffnet. |
 
 ## Erste zehn Versuche
 
