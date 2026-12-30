@@ -167,6 +167,13 @@ pub(super) fn load(
         let mut data = file.read().map_err(|_| BAD)?;
         let mut info = inspect_pe(&data, true)?;
         if !info.i386 || !info.is_dll {
+            // Report the import, not the directory of the installation.
+            crate::serial_verbose_println!(
+                "wxe pe32: rejected import {:?}: {} {}",
+                name,
+                if info.i386 { "PE32" } else { "PE32+" },
+                if info.is_dll { "DLL" } else { "EXE" }
+            );
             return Err("wxe: expected PE32 DLL");
         }
         budget = budget
