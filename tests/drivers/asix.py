@@ -363,8 +363,8 @@ if __name__ == '__main__':
     family.add_argument('--smsc95xx', action='store_const', dest='transport', const=smsc95xx_peer)
     parser.add_argument('--variable-count', type=int, choices=(256, 4096, 16384, 61440), default=256,
                         help='variable-size echoes in batches of eight after reconnect (default 256, reserve 4096 IDs for benchmark)')
-    parser.add_argument('--delay-in', type=int, choices=(50, 600),
-                        help='hold the first AX88772 echo on pci-ohci (milliseconds)')
+    parser.add_argument('--delay-in', type=int, choices=(50, 600, 2000),
+                        help='hold the first AX88772 echo (milliseconds); 2000 outlasts the wait of the driver')
     parser.add_argument('--benchmark', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
@@ -372,8 +372,8 @@ if __name__ == '__main__':
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     parser.add_argument('--controller', choices=('qemu-xhci','pci-ohci'), default='qemu-xhci')
     args = parser.parse_args()
-    if args.delay_in and (args.transport or args.controller != 'pci-ohci'):
-        parser.error('--delay-in requires AX88772 on pci-ohci')
+    if args.delay_in and args.transport:
+        parser.error('--delay-in requires AX88772')
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(Path(tmp)/'device'))
         listener.listen()
