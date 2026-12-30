@@ -385,6 +385,9 @@ fn run_early(
         return Ok(());
     }
     options.script_actions = names.into_iter().chain(after.iter().copied()).map(String::from).collect();
+    if done.is_empty() {
+        options.record_late_cost(&late, stored.is_some());
+    }
     let mut generate = Vec::new();
     let mut finish = Vec::new();
     if !actions.is_empty() {
@@ -433,6 +436,9 @@ fn run_early(
             }
         }
         changes = immediate_call(step.name, &initial)?;
+        if let Some(live) = options.late_location.as_mut().filter(|l| l.action == step.name) {
+            live.observed = changes.get("ARPINSTALLLOCATION").map(String::from);
+        }
         initial.clear();
         // The numbers of the marks give their order.
         for (_, text) in changes.values.iter().filter(|(key, _)| key.starts_with(Scheduled::MARK)).skip(known) {

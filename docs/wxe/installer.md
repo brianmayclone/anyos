@@ -311,6 +311,15 @@ requests each action by name. The caller resolves the code from its
 original package and keeps one live installation session. Inspection,
 feature queries and removal never execute this code. A later unsupported
 table can still prevent installation after an immediate action has run.
+
+With no early actions, a live session can set `ARPINSTALLLOCATION` from
+a single directory reference immediately after `CostFinalize` (#2976).
+The next live action must be an immediate DLL. The worker checks both
+the assignment result and the final session value against the resolved
+directory. Receipt verification rebuilds the directory without running
+the DLL. A nonempty `RemoveRegistry` table still blocks installation.
+The host tests in `msi::preflight_tests` cover these cases separately.
+
 For a new installation WXE supports a limited set of deferred x64
 DLL actions after file and registry publication. Each action receives
 a restricted session and runs under the caller’s existing permissions.

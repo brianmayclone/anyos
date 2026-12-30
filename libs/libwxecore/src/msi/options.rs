@@ -2,6 +2,14 @@
 //! interpretation or environment interpolation is performed here.
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
+#[derive(Clone)]
+pub(super) struct LateLocation {
+    pub action: String,
+    pub dll: String,
+    pub existing: bool,
+    pub observed: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Options {
     pub values: BTreeMap<String, String>,
@@ -15,6 +23,9 @@ pub(super) struct Options {
     /// Type 19 conditions already false at their position in the live session.
     pub checked_stops: Vec<String>,
     pub cost_action: Option<String>,
+    /// A step immediately following CostFinalize in the late live session.
+    /// This does not imply execution of early discovery or lifecycle hooks.
+    pub late_location: Option<LateLocation>,
     /// DLL actions between CostFinalize and the start of the script that the
     /// live session has already run or passed over.
     pub script_actions: Vec<String>,
@@ -30,6 +41,19 @@ pub(super) struct Options {
 }
 
 impl Options {
+    pub(super) fn record_late_cost(&mut self, late: &[super::schedule::Live], existing: bool) {
+        self.late_location = late.windows(3).find_map(|steps| {
+            (steps[0].name == "CostFinalize" && steps.iter().all(|s| s.condition.is_none())
+                && self.script_actions.iter().any(|name| name == steps[2].name))
+                .then(|| LateLocation {
+                    action: String::from(steps[1].name),
+                    dll: String::from(steps[2].name),
+                    existing,
+                    observed: None,
+                })
+        });
+    }
+
     pub(super) fn session_input(&self) -> Vec<u8> {
         let mut initial = Vec::new();
         for (name, value) in &self.values {

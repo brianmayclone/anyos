@@ -612,23 +612,8 @@ fn command(db: &Streams, pool: &[&str], costed: &Preview, active: &BTreeMap<&str
     (!rest.contains(']') && !target.contains(['{', '}', '|']) && !target.is_empty()).then_some(line)
 }
 
-fn directory_path(db: &Streams, pool: &[&str], costed: &Preview, id: &str) -> Option<String> {
-    let dirs = db.get("!Directory")?;
-    let n = dirs.len() / 6;
-    let mut tree = BTreeMap::new();
-    for i in 0..n {
-        let field = |col: usize| pool.get(word(dirs, 2 * (col * n + i))?).copied();
-        if tree.insert(field(0)?, (field(1)?, field(2)?)).is_some() {
-            return None;
-        }
-    }
-    let path = super::drive_dir(&tree, &costed.aliases, &costed.overrides, id)?;
-    let mut full = alloc::format!("C:\\{}", path.replace('/', "\\"));
-    if !full.ends_with('\\') {
-        full.push('\\');
-    }
-    Some(full)
-}
+mod location;
+use location::directory_path;
 
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Deferred {
@@ -1264,6 +1249,16 @@ fn cost_for_user<'a>(
             } else if ty == 51 {
                 // The live host has already resolved this property against
                 // the Directory table. Cross-check it with the file planner.
+                if strict && key == "ARPINSTALLLOCATION"
+                    && options.late_location.as_ref().is_some_and(|live| live.action == step.name)
+                {
+                    if initialized { return None; }
+                    let path = location::verify(db, &pool, &result, options, &actions, &custom, step)?;
+                    after.insert(key, Cow::Owned(path));
+                    written.insert(key);
+                    result.handled_actions.push(step.name);
+                    continue;
+                }
                 if strict && options.cost_action.as_deref() == Some(step.name) {
                     if key != "ARPINSTALLLOCATION" || !options.immediate {
                         return None;

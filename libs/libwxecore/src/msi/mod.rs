@@ -21,6 +21,8 @@ mod pe_checksum;
 mod pe_checksum_tests;
 mod properties;
 mod registry;
+#[cfg(test)]
+mod preflight_tests;
 mod resources;
 mod schedule;
 mod selfreg;
@@ -1032,6 +1034,7 @@ fn plan_with<T: Content>(
         replay.search = options.search.clone();
         replay.immediate = options.immediate;
         replay.cost_action = options.cost_action.clone();
+        replay.late_location = options.late_location.clone();
         replay.script_actions = options.script_actions.clone();
         replay.scheduled = options.scheduled.clone();
         replay.rows = options.rows.clone();
