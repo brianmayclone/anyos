@@ -15,6 +15,7 @@ sys.path.insert(0, str(HERE.parent / "compat"))
 from common_base import ROOT, overlay
 from linux_gui import boot
 from guest_probe import build_probe
+from run import check, guest_diagnostics
 
 
 def run(args, work):
@@ -51,32 +52,45 @@ def run(args, work):
         b'FAN0\x08_HID\x0dPNP0C0B\0\x08_FST\x12\x07\x03\x00\x00\x0b\x34\x12',
         b'FAN1\x08_HID\x0dVEND0002\0\x08_CID\x12\x07\x01\x0c\x41\xd0\x0c\x0b'
         b'\x08_FST\x12\x05\x03\x00\x00\x00',
+        # Absent, missing _FST, and an explicit unknown speed.
+        b'FAN2\x08_HID\x0dPNP0C0B\0\x08_STA\x00',
+        b'FAN3\x08_HID\x0dPNP0C0B\0',
+        b'FAN4\x08_HID\x0dPNP0C0B\0\x08_FST\x12\x09\x03\x00\x00\x0c\xff\xff\xff\xff',
     ]
     (work / "fan").write_bytes(b''.join(
         b'\x5b\x82' + bytes([1 + len(body)]) + body for body in fans))
-    (work / "tpm").write_bytes(bytes(12) + bytes([7]) + bytes(15))
-    extra = ["-device", "pci-testdev,addr=10", "-device", "pci-testdev,addr=11",
-             "-device", "qemu-xhci", "-device", "usb-kbd",
-             "-device", "pci-ohci,id=ohci", "-chardev", "null,id=serialusb",
-             "-device", "usb-serial,bus=ohci.0,chardev=serialusb,always-plugged=on",
-             "-acpitable", f"sig=SSDT,data={work}/fan",
-             "-acpitable", f"sig=TPM2,rev=4,data={work}/tpm"]
-    wrapper = work / "qemu"
-    wrapper.write_text('#!/bin/sh\nexec qemu-system-x86_64 "$@" ' + shlex.join(extra) + '\n')
-    wrapper.chmod(0o700)
-    args.qemu = wrapper
+    extra = ["-acpitable", f"sig=SSDT,data={work}/fan"]
+    markers = [b"PASS FAN"]
+    if not args.fans_only:
+        (work / "tpm").write_bytes(bytes(12) + bytes([7]) + bytes(15))
+        extra += ["-device", "pci-testdev,addr=10", "-device", "pci-testdev,addr=11",
+                  "-device", "qemu-xhci", "-device", "usb-kbd",
+                  "-device", "pci-ohci,id=ohci", "-chardev", "null,id=serialusb",
+                  "-device", "usb-serial,bus=ohci.0,chardev=serialusb,always-plugged=on",
+                  "-acpitable", f"sig=TPM2,rev=4,data={work}/tpm"]
+        markers += [b"PASS PCI", b"PASS USB", b"PASS PCI EXTENDED", b"PASS USB EXTENDED", b"PASS TPM"]
+    args.adjust_qemu = lambda cmd: cmd + extra
     args.output.mkdir(parents=True, exist_ok=True)
     with boot(args, disk, fresh=True, cpus=2) as guest:
         data = guest.command("devprobe", 30)
-        for marker in (b"PASS PCI", b"PASS USB", b"PASS PCI EXTENDED", b"PASS USB EXTENDED",
-                       b"PASS FAN", b"PASS TPM"):
+        for marker in markers:
             if marker not in data.splitlines():
                 raise RuntimeError(f"Missing {marker!r} in guest output")
             print(marker.decode())
+        output = guest.command("sysinfo --sensors", 30)
+        fans = [line for line in output.splitlines() if line.startswith(b"Fan ")]
+        check(fans == [b"Fan 1: 4660 rpm", b"Fan 2: 0 rpm", b"Fan 3: speed unavailable",
+                       b"Fan 4: speed unavailable"], f"Unexpected fan readings {fans!r}")
+        print("PASS sysinfo", fans)
+    diagnostics = guest_diagnostics(guest.log.read_bytes())
+    check(not diagnostics, f"Guest diagnostics {diagnostics!r}")
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--fans-only", action="store_true", help="add only the fan SSDT to the guest")
+    cli.add_argument("--nvme", action="store_true")
+    cli.add_argument("--qemu", default="qemu-system-x86_64")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     kernel = cli.add_mutually_exclusive_group()
