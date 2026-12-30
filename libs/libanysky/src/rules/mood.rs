@@ -1,6 +1,7 @@
 //! How content the people of a house are, from 0 to 100. Up to 60 points come
 //! from the goods they get, up to 40 from what is around the house: quiet, and
-//! places to go to after work. What they cannot have yet is not asked for.
+//! places to go to after work. Decorations and feasts give extra points.
+//! What they cannot have yet is not asked for.
 
 use super::kinds::Kind;
 use super::people::{needs, LEVELS};
@@ -9,6 +10,9 @@ use super::world::{Building, World};
 /// How far people go to a place, and how far loud machines are heard.
 pub const NEAR: i32 = 8;
 pub const HEARD: i32 = 3;
+/// A house gets four points for each different decoration in sight.
+pub const SIGHT: i32 = 4;
+const DECORATIONS: [Kind; 3] = [Kind::BrassLamp, Kind::SteamFountain, Kind::ClockColumn];
 /// From here on a house may be lifted to the next level.
 pub const LIFT: u8 = 70;
 /// Below the first they work less, from the second on more.
@@ -46,6 +50,9 @@ impl Kind {
     pub fn leisure(self) -> bool {
         COMFORTS.iter().any(|c| c.place == Some(self))
     }
+    pub fn decoration(self) -> bool {
+        DECORATIONS.contains(&self)
+    }
 }
 
 /// Fields between two buildings, 0 if they touch.
@@ -82,10 +89,25 @@ impl World {
         let h = self.building(house)?;
         self.all().filter(|(_, b)| b.kind == kind).map(|(n, b)| (!self.opened(n), apart(h, b), n)).filter(|p| p.1 <= NEAR).min().map(|p| p.2)
     }
-    /// The houses whose people come here.
+    /// The houses whose people come here or see this decoration.
     pub fn guests(&self, place: u16) -> impl Iterator<Item = &Building> {
         let p = self.building(place);
-        self.all().map(|(_, b)| b).filter(move |b| b.kind == Kind::House && p.is_some_and(|p| apart(p, b) <= NEAR))
+        let reach = if p.is_some_and(|p| p.kind.decoration()) { SIGHT } else { NEAR };
+        self.all().map(|(_, b)| b).filter(move |b| b.kind == Kind::House && p.is_some_and(|p| apart(p, b) <= reach))
+    }
+
+    /// A second lamp can reach more houses, but never counts twice for one house.
+    pub fn decoration_bonus(&self, house: u16) -> u8 {
+        let Some(h) = self.building(house).filter(|b| b.kind == Kind::House) else { return 0 };
+        let mut seen = [false; DECORATIONS.len()];
+        for (_, b) in self.all().filter(|(_, b)| b.on) {
+            if let Some(i) = DECORATIONS.iter().position(|&kind| kind == b.kind) {
+                if !seen[i] && apart(h, b) <= SIGHT {
+                    seen[i] = true;
+                }
+            }
+        }
+        4 * seen.into_iter().filter(|&there| there).count() as u8
     }
 
     /// Which comforts this house has now, one bit for each.
@@ -104,10 +126,11 @@ impl World {
     pub(super) fn ask(&mut self, house: u16) -> bool {
         let quarter = self.quarter_of(house);
         let feast = if self.feasts(house) { FEAST } else { 0 };
+        let decoration = u32::from(self.decoration_bonus(house));
         let Some(b) = self.building_mut(house) else { return false };
         let (goods, places) = (needs(b.level).len() as u32, comforts(b.level).len() as u32);
         let got = (b.content & ((1 << goods) - 1)).count_ones();
-        let mood = (60 * got / goods + 40 * quarter.count_ones() / places + feast).min(100) as u8;
+        let mood = (60 * got / goods + 40 * quarter.count_ones() / places + feast + decoration).min(100) as u8;
         let other = b.people > 0 && zeal(mood) != zeal(b.mood);
         (b.quarter, b.mood) = (quarter, mood);
         other

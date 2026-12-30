@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 54;
+pub const COUNT: usize = 57;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -15,6 +15,7 @@ pub enum Kind {
     SteamTank, Battery, WaterWheel, Pump, Paver, TractorYard, Acre, Bakery, Drones, Yard, Computer, RadioShop, Greenhouse,
     Pharmacy, SuitShop, HullShop, FuelShop, Pad, SynthHall, Radiator, CrystalOven, Salvage, Fusion, BusYard,
     Tavern, Bath, Makerspace, Cinema, Observatory,
+    BrassLamp, SteamFountain, ClockColumn,
 }
 
 /// What a machine does over and over again.
@@ -56,6 +57,8 @@ const fn spec(name: &'static str, text: &'static str, size: [i32; 2], tons: i32,
 const fn makes(ms: u32, takes: &'static [(Good, u16)], gives: &'static [(Good, u16)]) -> Option<Recipe> {
     Some(Recipe { ms, takes, gives })
 }
+
+const DECORATION: &str = "Deko: +4 Zufriedenheit für Wohnhäuser im Umkreis von 4 Feldern. Jede Art zählt nur einmal.";
 
 pub static KINDS: [Spec; COUNT] = [
     spec("Schwebekern", "Hält die Insel in der Luft.", [3, 3], 0, 0, &[]),
@@ -112,6 +115,9 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { recipe: makes(60000, &[(Steel, 5), (Tool, 1)], &[]), workers: 4, upkeep: 3, needs: Some(Topic::Mechanics), ..spec("Makerspace", "Bewohner basteln, bis eine Erfindung reif ist. Laut, wirkt im Umkreis von 8 Feldern.", [3, 2], 22, 400, &[(Steel, 12), (Gear, 4)]) },
     Spec { power: 20, workers: 3, crew: 1, upkeep: 6, needs: Some(Topic::Signals), ..spec("Lichtspielhaus", "Bewegte Bilder für Häuser im Umkreis von 8 Feldern. Ohne Strom bleibt es dunkel.", [3, 2], 26, 900, &[(Brass, 10), (Tube, 4), (Cloth, 8)]) },
     Spec { recipe: makes(60000, &[(Glass, 1)], &[]), power: 15, workers: 2, crew: 2, upkeep: 8, needs: Some(Topic::Orbitals), ..spec("Sternwarte", "Ein Blick zu den Sternen für Häuser im Umkreis von 8 Feldern.", [2, 2], 22, 1800, &[(Glass, 16), (Brass, 12)]) },
+    spec("Messinglaterne", DECORATION, [1, 1], 1, 20, &[(Brass, 1)]),
+    spec("Dampfbrunnen", DECORATION, [2, 2], 6, 90, &[(Steel, 4), (Brass, 3)]),
+    spec("Uhrensäule", DECORATION, [1, 1], 3, 60, &[(Brass, 2), (Gear, 1)]),
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -122,6 +128,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::Bakery, Kind::Drones, Kind::Yard, Kind::Computer, Kind::RadioShop, Kind::Greenhouse, Kind::Pharmacy, Kind::SuitShop,
     Kind::HullShop, Kind::FuelShop, Kind::Pad, Kind::SynthHall, Kind::Radiator, Kind::CrystalOven, Kind::Salvage, Kind::Fusion,
     Kind::BusYard, Kind::Tavern, Kind::Bath, Kind::Makerspace, Kind::Cinema, Kind::Observatory,
+    Kind::BrassLamp, Kind::SteamFountain, Kind::ClockColumn,
 ];
 
 impl Kind {
@@ -146,7 +153,7 @@ impl Kind {
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard) || self.leisure()
+        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

@@ -124,6 +124,11 @@ impl Draw<'_> {
         let mut y = y;
         let c = feeling(b.mood.into());
         self.text(Font::Text, x, y, INK, &format!("{} von {} Bewohnern", b.people, beds(b.level)));
+        let bonus = w.decoration_bonus(n);
+        if bonus > 0 {
+            self.text(Font::Small, x + wide - 70.0 * k, y + 2.0 * k, GREEN, "Deko");
+            self.text(Font::Small, x + wide - 28.0 * k, y + 2.0 * k, GREEN, &format!("+{}", bonus));
+        }
         y += line;
         self.p.bar(Area::new(x, y + 4.0 * k, wide - 34.0 * k, 9.0 * k), f32::from(b.mood) / 100.0, c);
         self.text(Font::Text, x + wide - 26.0 * k, y, c, &format!("{}", b.mood));

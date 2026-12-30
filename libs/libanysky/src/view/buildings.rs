@@ -454,6 +454,9 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
             s.paint([0.55, 0.35, 0.85, 1.4]).ball([-0.45, 1.25, -0.3], [0.15; 3], 10);
         }
         Kind::Station => super::rail::station(s),
+        Kind::BrassLamp => super::ornaments::lamp(s),
+        Kind::SteamFountain => super::ornaments::fountain(s),
+        Kind::ClockColumn => super::ornaments::clock(s),
         Kind::House if level >= 3 => super::works::home(s, level, look),
         _ => super::works::model(s, kind),
     }
@@ -474,6 +477,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
             });
         }
         Kind::Depot => super::depot::moving(s, t),
+        Kind::ClockColumn => super::ornaments::hands(s, t),
         Kind::House if level == 2 => {
             s.within(mul(&moved([-0.83, 0.75, -0.1]), &turned(1, PI / 2.0)), |s| { s.within(turned(2, t * 0.8), |s| { s.paint(BRASS).gear(0.2, 0.05, 8); }); });
         }
@@ -616,6 +620,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
 pub fn vents(kind: Kind, level: u8) -> &'static [(V3, bool)] {
     match kind {
         Kind::Depot => super::depot::VENTS,
+        Kind::SteamFountain => &[([0.0, 1.52, 0.0], false)],
         Kind::Kitchen => &[([0.35, 2.0, -0.4], false)],
         Kind::Sorter => &[([-1.05, 2.0, -0.45], false)],
         Kind::Foundry => &[([-0.15, 2.4, -0.1], true)],

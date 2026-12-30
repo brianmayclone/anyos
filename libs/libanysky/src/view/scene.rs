@@ -20,7 +20,7 @@ use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
 use crate::rules::sites::Site;
 use crate::rules::world::Building;
-use crate::rules::{belts, goals, Kind, World};
+use crate::rules::{belts, goals, weather, Kind, World};
 
 /// What the player is about to build.
 pub struct Ghost {
@@ -330,7 +330,8 @@ impl Painter {
             // Its smoke may be seen without it.
             let Some(dot) = by.dot(add(middle(b), [0.0, 1.5, 0.0]), REACH + 1.5) else { continue };
             s.dot = dot;
-            let phase = self.phases[n as usize];
+            // All street clocks show island time, including after loading a game.
+            let phase = if b.kind == Kind::ClockColumn { (world.now % weather::DAY) as f32 / 1000.0 } else { self.phases[n as usize] };
             let light = if b.runs() { 1.0 } else { 0.0 };
             let m = mul(&moved(middle(b)), &quarter_matrix(b.turn));
             s.within(m, |s| buildings::moving(s, b.kind, b.level, phase, b.progress(world.now), light));
@@ -348,7 +349,7 @@ impl Painter {
                     smoke.puffs(face, point(&m, *v), t + f32::from(n) * 0.37, *dark, k, steam);
                 }
             }
-            if signs && b.kind != Kind::House && light > 0.0 {
+            if signs && b.kind != Kind::House && !b.kind.decoration() && light > 0.0 {
                 // What it makes rises from it.
                 let c = middle(b);
                 for k in 0..3 {

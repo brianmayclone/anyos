@@ -174,6 +174,11 @@ Dampfschänke 80 Punkte.
 
 Die Gebäude wirken im Umkreis von 8 Feldern und nur, solange sie laufen.
 
+Im Baumenü „Feierabend“ gibt es drei Dekorationen: Messinglaterne, Dampfbrunnen und Uhrensäule.
+Jede Art bringt den Wohnhäusern in bis zu vier Feldern Entfernung vier zusätzliche Punkte.
+Mehrere Exemplare derselben Art zählen pro Haus einmal. Das Haus zeigt seinen Dekobonus an.
+Die Zufriedenheit erreicht höchstens 100 Punkte.
+
 | Punkte | Folge |
 | --- | --- |
 | unter 40 | 10 % weniger Arbeit |

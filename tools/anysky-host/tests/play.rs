@@ -138,6 +138,26 @@ fn building_with_the_mouse() {
 }
 
 #[test]
+fn decorations_can_be_placed_from_the_toolbar() {
+    let mut t = Table::new([1280.0, 800.0]);
+    t.s.world.stock = [100; libanysky::rules::goods::COUNT];
+    t.press(Act::Pick(Tool::Build(Kind::House)));
+    t.over(28, 32);
+    t.click();
+    let house = t.s.world.field(28, 32).building - 1;
+    let group = GROUPS.iter().position(|g| g.tools.contains(&Tool::Build(Kind::BrassLamp))).unwrap();
+    t.press(Act::Group(group));
+    for (kind, x, y) in [(Kind::BrassLamp, 30, 30), (Kind::SteamFountain, 28, 30), (Kind::ClockColumn, 28, 28)] {
+        t.press(Act::Pick(Tool::Build(kind)));
+        t.over(x, y);
+        assert!(t.s.ghost().is_some_and(|g| g.kind == Some(kind) && g.fits), "{kind:?}");
+        t.click();
+        assert_eq!(t.s.world.count(kind), 1);
+    }
+    assert_eq!(t.s.world.decoration_bonus(house), 12);
+}
+
+#[test]
 fn brass_letters_and_icons_share_one_draw_even_after_resizing() {
     use libanysky::view::camera::Camera;
     use libanysky::view::dress::Part;

@@ -52,7 +52,7 @@ impl Draw<'_> {
         if w.refined(b.kind) != 1000 {
             notes.push(String::from(if b.kind == Kind::Boiler { "Erfindung: braucht 5 % weniger" } else { "Erfindung: 5 % schneller" }));
         }
-        if b.kind.leisure() {
+        if b.kind.leisure() || b.kind.decoration() {
             notes.push(format!("Häuser im Umkreis: {}", w.guests(n).count()));
         }
         if let Some(plan) = plan {

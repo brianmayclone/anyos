@@ -8,6 +8,8 @@ Reviewed 29 December 2026 on x86-64 development builds. See [native anyOS apps](
 
 The local native game [anySky](roadmaps/anysky.md#bewohner) opened its makerspace in an x86-64 anyOS QEMU guest. Starting from a version 5 save, the player fitted parts, saved a named machine blueprint and found it in the build menu after reloading. The player then revised the blueprint in its original slot and placed the machine. Both software rendering and VirGL2 on an RTX 2060 displayed the parts, instruments and labels. The shared test image identifies its revision as `local`.
 
+On the shared x86-64 QEMU image marked `local`, both the software renderer and VirGL displayed a saved town with all three decorations. The house panel in the software-rendered guest showed a decoration bonus of 12 and total happiness of 92. Host tests placed the brass lamp, steam fountain and clock column from the build menu. They verified the four-tile range, the bonus for distinct decorations, demolition and reloading a decorated town.
+
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
 | Mark | Installable | Usable |
