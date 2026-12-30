@@ -2,7 +2,9 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
-## Next version
+## 0.6.9436 (2026-12-30)
+
+Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Files and folders
 
@@ -18,10 +20,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - After a new installation the guide opens before anybody signs in and ends with **Your account**: name, user name, password and a hint. You sign in with it from then on, and it manages the computer. Wi-Fi, look and time zone from the guide belong to it.
 - **root** is now the rescue account with the password from the installer. It leaves the sign-in screen once another account manages the computer. It stays in the power menu there: **Use rescue account**. Existing installations keep their accounts.
 - Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window shows the whole command.
-- The default printer, remote access, fixed network addresses and changes in **Disk Utility** also work with the own account. Each change asks once. Before anything is erased, the question names the disk with its model and size. If the disk was exchanged in the meantime, nothing happens.
+- The default printer, remote access, fixed network addresses and changes in **Disk Utility** also work with the own account. Each change asks once. Before anything is erased, the question names the disk with its model and size. If its number, model or size, or the place of the chosen partition, has changed since then, nothing happens.
 - **Install all** in System Update asks once for everything and names each device.
 - The hint appears after a wrong password.
-- A loss of power while an account or a password changes no longer damages the list of accounts.
+- When an account or a password changes, a copy of the old list of accounts is kept until the new one is saved.
 
 ### Programs from other systems
 
@@ -40,12 +42,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - 32-bit Windows programs can draw with OpenGL and swap window buffers. The Mesa wglgears demo now shows its moving gears.
 - 32-bit and 64-bit Windows programs can select direct Mesa or Zink with `WXE_OPENGL`.
 - Windows programs that use Vulkan themselves now find the usual `vulkan-1.dll` and with it the graphics drivers of anyOS (#2805).
-- Windows programs now get F10 and learn of keys pressed together with Alt the way Windows reports them (#2702). Alt+F10 opens the menu bar of the desktop instead.
+- Windows programs now get F10 and learn of keys pressed together with Alt the way Windows reports them (#2702). Alt+F10 opens the menu bar of the desktop instead. Known limit: in some programs, such as Notepad++, F10, Alt and Alt with a letter do not open the menu yet.
 - Windows programs whose windows overlap get the mouse where it points. In Notepad++ and other programs with the same text field, clicking, dragging, double-clicking and the wheel work in the text, and the right button opens the menu (#1957).
 - A context menu of a Windows program that is longer than the screen can be scrolled and no longer ends behind the Dock (#1957).
 - Programs that draw their text through Direct2D line by line, for example SciTE, no longer stay black (#1957).
 - Context menus and status bars of Windows programs grow with the display scale. Parts of a status bar that do not fit no longer cover each other (#1957).
-- Windows programs see build 19045 (Windows 10 22H2) instead of 19041. Programs that ask for 21H1 or later start.
+- Windows programs see build 19045 (Windows 10 22H2) instead of 19041.
 - Windows games can take keys and mouse as raw input only. Arma 2 starts and its missions can be played with a graphics card.
 - 64-bit programs can ask how much memory the graphics card has and combine Direct3D 11 with Direct3D 12. Games made with Unity 6 can use Direct3D 12.
 - Unity and .NET programs can create folders again when they pass empty security attributes. Universe Sandbox stopped loading there.
@@ -66,7 +68,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - What an Android app saves in Pictures, Download, Documents, Movies, Music or DCIM is now in the folders of the user, where every other program finds it. The app can change and delete its own files there. For all others it has to ask, as before.
 - An app that looks at a picture it has just saved no longer makes anyOS ask for all pictures of the user.
-- Songs and videos opened with Android players such as Fossify Music Player now play. The player closed with an error before.
+- Songs opened with Fossify Music Player for Android now play once the player has read its library. It closed with an error before.
 - Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
 
 ### anyMail
@@ -87,6 +89,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Wi-Fi
 
+- **Known problem:** on a ThinkPad P15s with Intel AX201, signing in can fail since 0.6.9171 although the password is right. This version does not fix it yet.
 - When connecting to a Wi-Fi network fails, the window asks to check the password only if the router did not accept it. Otherwise it says that there is no connection yet, and the password stays in the field for another try.
 
 ### Power
