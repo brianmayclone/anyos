@@ -135,6 +135,40 @@ pub fn sync_directory_rights(dns: &str, domain: &str, dc: &str, pin: &str, right
     syscall5(SYS_CONFIGURE_DIRECTORY, 0, 0, 2, request.as_ptr() as u64, request.len() as u64)
 }
 
+fn first_account_state() -> u32 {
+    let state = syscall2(SYS_FIRST_ACCOUNT, 0, 0);
+    if state == u32::MAX { 0 } else { state }
+}
+
+/// Whether the guided start has to make the first account. Root only.
+pub fn first_account_needed() -> bool {
+    first_account_state() & 1 != 0
+}
+
+/// Whether somebody else than root can sign in and manage this computer. Root only.
+pub fn administrator_exists() -> bool {
+    first_account_state() & 2 != 0
+}
+
+/// Whether the user of this program may agree to changes of the computer
+pub fn is_administrator() -> bool {
+    first_account_state() & 4 != 0
+}
+
+/// Make the first account of a new installation, an administrator. Root only,
+/// and only while there is none. Returns its number.
+pub fn create_first(username: &str, password: &str, fullname: &str) -> Option<u16> {
+    if [username, password, fullname].iter().any(|v| v.contains('\0')) || password.len() > 64 {
+        return None;
+    }
+    let mut request = [username, password, fullname].join("\0").into_bytes();
+    let uid = syscall2(SYS_FIRST_ACCOUNT, request.as_ptr() as u64, request.len() as u64);
+    for byte in &mut request {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    u16::try_from(uid).ok()
+}
+
 /// Asks for a password in the terminal of this program and shows a `*` for
 /// each character. `None` if the input ends or Ctrl+C is pressed.
 pub fn read_password(prompt: &str) -> Option<crate::String> {

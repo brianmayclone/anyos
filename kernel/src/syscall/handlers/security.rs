@@ -26,10 +26,18 @@ pub fn sys_getgid() -> u32 {
     crate::task::scheduler::current_thread_gid() as u32
 }
 
+/// The sign-in screen, and the guided start that makes the first account
+#[cfg(target_arch = "x86_64")]
+fn at_screen(image: u32) -> bool {
+    use crate::fs::vfs::protected::{LOGIN, SETTINGS};
+    // Of the pages of Settings only this one signs somebody in.
+    image == LOGIN || image == SETTINGS
+}
+
 /// After a sign-in: tells the graphics driver if it was at the screen.
 fn signed_in_at_screen() {
     #[cfg(target_arch = "x86_64")]
-    if crate::task::scheduler::current_system_image() == crate::fs::vfs::protected::LOGIN {
+    if at_screen(crate::task::scheduler::current_system_image()) {
         crate::drivers::module::graphics_trial::signed_in();
     }
 }
@@ -231,6 +239,12 @@ pub fn sys_adduser(data_ptr: u64) -> u32 {
         Some(s) if !s.is_empty() => s,
         _ => &homedir_default,
     };
+
+    use crate::task::users::first::names;
+    let plain = |text: &str| !text.contains(':') && !text.chars().any(char::is_control);
+    if !names::valid(username) || names::reserved(username) || !plain(fullname) || !plain(homedir) {
+        return u32::MAX;
+    }
 
     let uid = crate::task::users::next_uid();
     if uid == 0 {
@@ -691,6 +705,37 @@ pub fn sys_directory_profile(uid: u32, ptr: u64, len: u32) -> u32 {
         Some(data) if data.len() <= len as usize && copy_to_user_bytes(ptr, &data, data.len()) => data.len() as u32,
         _ => u32::MAX,
     }
+}
+
+/// The guided start before the first sign-in. Without data: bit 0, an account
+/// has to be made; bit 1, somebody else than root manages the computer. With
+/// `name NUL password NUL full name`: make it and return its number.
+/// Everybody else only learns bit 2: whether the caller is an administrator.
+/// Only root asks, and only the guided start in Settings makes it.
+pub fn sys_first_account(ptr: u64, size: u64) -> u32 {
+    use crate::{fs::vfs::SETTINGS, task::{scheduler, users::first}};
+    let (uid, gid) = scheduler::current_process_identity();
+    let own = u32::from(super::authorization::administrator(uid, gid)) << 2;
+    if !scheduler::current_thread_is_root() {
+        return if size == 0 { own } else { u32::MAX };
+    }
+    if size == 0 {
+        return u32::from(first::needed()) | u32::from(first::administrator_exists()) << 1 | own;
+    }
+    if scheduler::current_system_image() != SETTINGS {
+        return u32::MAX;
+    }
+    let Some(mut bytes) = copy_user_bytes(ptr, size as usize, 256) else { return u32::MAX };
+    let made = core::str::from_utf8(&bytes).ok().and_then(|text| {
+        let mut parts = text.split('\0');
+        let (name, password, full) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() || password.len() > 64 { return None }
+        first::create(name, password, full)
+    });
+    for byte in &mut bytes {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    made.map_or(u32::MAX, u32::from)
 }
 
 /// Only the administrator can change login bindings or inspect disabled accounts.

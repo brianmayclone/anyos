@@ -586,8 +586,8 @@ pub fn build() -> InstallerApp {
     heading(
         &mut captions,
         account,
-        "Local administrator",
-        "Sign in as root to manage this computer and recover access.",
+        "Password for the rescue account",
+        "Only for emergencies. You create your own account after the restart.",
     );
     let pw_field1 = password(
         &mut captions,
@@ -611,7 +611,7 @@ pub fn build() -> InstallerApp {
         "Set up Active Directory or LDAP after first sign-in",
         329,
     );
-    let hint = "Settings will open once you sign in as root. You can also do this later.";
+    let hint = "Then sign in as root with this password. Settings opens by itself.";
     let label = text(hint, INSET, 365, INNER, 13, tc.text_secondary);
     account.add(&label);
     captions.push((label, hint));

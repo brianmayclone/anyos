@@ -120,7 +120,39 @@ pub(super) fn spawn_initial_login(programs: anyos_std::Vec<config::Program>) -> 
     for program in programs {
         program.launch();
     }
+    spawn_sign_in()
+}
+
+/// The guided start that makes the first account, `u32::MAX` if it does not run
+static FIRST_START: AtomicU32 = AtomicU32::new(u32::MAX);
+/// How often it ended without an account
+static FIRST_FAILED: AtomicU32 = AtomicU32::new(0);
+
+/// The sign-in screen. A new installation without an account gets the guided
+/// start in its place. If that cannot run, the rescue account still signs in.
+pub(super) fn spawn_sign_in() -> u32 {
+    if FIRST_FAILED.load(Ordering::Acquire) < 3 && anyos_std::users::first_account_needed() {
+        let tid = process::spawn("/Applications/Settings.app", "--first-start");
+        if tid != 0 && tid != u32::MAX {
+            FIRST_START.store(tid, Ordering::Release);
+            return tid;
+        }
+    }
     process::spawn("/System/login", "")
+}
+
+/// Whether this end of the guided start is no sign-in. It never opens a
+/// session of root, whatever it returns.
+pub(super) fn no_account(tid: u32, status: u32) -> bool {
+    if FIRST_START.load(Ordering::Acquire) != tid {
+        return false;
+    }
+    FIRST_START.store(u32::MAX, Ordering::Release);
+    let made = (1000..65534).contains(&status);
+    if !made {
+        FIRST_FAILED.fetch_add(1, Ordering::AcqRel);
+    }
+    !made
 }
 
 /// The kernel hands the screen over once nothing of the last desktop is left.

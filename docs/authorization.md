@@ -42,6 +42,47 @@ unknown applications. Trusted identities depend on the integrity of the
 installed system images. This mechanism provides no package signing or
 attestation of arbitrary installed software.
 
+## Running one program as root
+
+`sudo` starts one program as root after an administrator has agreed at this computer. An
+administrator is root or a member of group 0. The own password counts, not that of root.
+Other users enter the name and password of an administrator.
+
+The caller does not become root. The kernel copies the program and its arguments, shows
+them to the compositor and starts exactly them. Environment, open files and limits of the
+caller do not go along. The question shows the whole command, characters that cannot be
+seen appear as `<U+202E>`, and long commands scroll. What the command is for is derived
+from the command, never from the program that asks.
+
+Programs of the desktop use `anyos_std::authorization::as_admin(program, args)`. It
+returns what to start: the program itself for root, otherwise `sudo`. An end with
+`NOT_ALLOWED` (126) means that nobody agreed.
+
+A page of Settings never runs as root as a whole. It shows everything to every account and
+starts one command per change, so that the question says exactly what changes:
+
+| Change | Command |
+| --- | --- |
+| Default printer, remote access, addresses of an adapter | `settingsctl`, through `change.rs` in Settings |
+| Partitions and formatting | `fdisk ... --expect ID --apply`, from Disk Utility |
+| Releases and drivers | `sysupdate`, several of them with `install-all` |
+
+`--expect` holds the number, model, place and size of the disk that the user saw. `fdisk` stops if
+any of them is different, so the model and size in the question are right. Accounts other than root get no preview by
+`fdisk`, because it reads the disk itself. The check then happens together with the change.
+
+## The first account
+
+The installer writes `v2` to `/System/settings/introduction`. As long as no account from
+1000 exists, the compositor then starts `Settings --first-start` in place of the sign-in
+screen. It creates the account with `SYS_FIRST_ACCOUNT`, signs in as it and ends with its
+number. Any other end is no sign-in: the guide starts again, and after three failures the
+sign-in screen offers root. Installations with a directory, older ones (`v1` or no file)
+and images without the file go to the sign-in screen as before.
+
+The kernel writes the folder, then the group, then the account. After a loss of power the
+account is there completely or not at all.
+
 ## Protected resources
 
 | Purpose shown in the prompt | Kernel write scope |

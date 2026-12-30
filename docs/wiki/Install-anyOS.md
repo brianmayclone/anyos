@@ -28,7 +28,8 @@ In a virtual machine, attach the ISO file and start the machine.
    - **Advanced…** opens Disk Utility for experts.
 
    ![Choosing the drive](../../assets/screenshots/anyos-install-destination.png)
-5. **Local administrator:** choose a password. You need it to sign in as **root**.
+5. **Password for the rescue account:** choose a password and keep it. The rescue account
+   (**root**) is only for emergencies.
 6. **Check the destination.** This is the last chance to go back. Tick the box and
    start the installation.
 
@@ -37,10 +38,16 @@ In a virtual machine, attach the ISO file and start the machine.
 
 ## The first start
 
-Sign in as **root** with your password. A short guide helps you with
-Wi-Fi, drivers, the time zone and the look. Pages with **Skip** are optional.
+A short guide opens. It helps you with Wi-Fi, drivers, the time zone and the look, and
+ends with **Your account**: your name, a user name and a password. With the hint you
+remember the password, it appears after a wrong one. Then you are signed in. Pages with **Skip** are optional.
 The Wi-Fi page appears only if anyOS found a Wi-Fi adapter.
 
 ![Choosing the look in the guide](../../assets/screenshots/anyos-welcome-look.png)
+
+Your account manages this computer. If anyOS asks before a change, enter its password.
+
+**You can no longer sign in?** Click the power button on the sign-in screen, choose
+**Use rescue account** and enter the password from the installation.
 
 Next: [First steps](First-steps.md)

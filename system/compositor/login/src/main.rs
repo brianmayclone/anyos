@@ -31,20 +31,12 @@ fn login_schema() -> ServiceSchema<'static> {
     ServiceSchema::new("login", &LOGIN_MANIFEST)
 }
 
-/// Read the avatar path that the user with `uid` configured in Settings →
-/// Profile. Login runs as root so it may read any user's User-scope entries.
+/// The picture that the user configured in Settings → Profile
 fn read_avatar_path(uid: u32) -> Option<String> {
-    use libconf::{ConfClient, ConfTarget, ConfValue};
-    let mut client = ConfClient::connect("login").ok()?;
-    let item = client
-        .get_target(ConfTarget::User(uid as u16), "profiles/avatar")
-        .ok()?;
-    match item.value? {
-        ConfValue::String(s) if !s.is_empty() => Some(s),
-        _ => None,
-    }
+    accounts::setting(uid, "profiles/avatar")
 }
 
+mod accounts;
 mod avatar;
 mod motion;
 use avatar::Portrait;
@@ -112,6 +104,10 @@ struct Screen {
     accounts: Vec<Account>,
     name: ui::Label,
     error: ui::Label,
+    /// The password hint, after a failed attempt
+    hint: ui::Label,
+    /// Accounts to choose from. One more is root, if it is only for rescue.
+    count: usize,
     field: ui::TextField,
     back: ui::IconButton,
     back_width: u32,
@@ -195,33 +191,7 @@ fn main() -> u32 {
     }
     i18n::init();
 
-    // ── Load users (uid:username:fullname per line) ─────────────────────
-    let mut list: Vec<(u32, String, String)> = Vec::new();
-    let mut ubuf = [0u8; 2048];
-    let n = users::listusers(&mut ubuf);
-    if n > 0 {
-        if let Ok(s) = core::str::from_utf8(&ubuf[..n as usize]) {
-            for line in s.split('\n') {
-                if line.is_empty() {
-                    continue;
-                }
-                let mut parts = line.splitn(3, ':');
-                let uid_str = parts.next().unwrap_or("");
-                let name = parts.next().unwrap_or("");
-                let full = parts.next().unwrap_or("");
-                if name.is_empty() {
-                    continue;
-                }
-                let uid: u32 = uid_str.parse().unwrap_or(0);
-                let active = process::is_directory_user(uid as u16);
-                if !active && users::directory_domain(uid as u16, &mut [0; 16]).is_some() {
-                    continue;
-                }
-                let display = if full.is_empty() || active { name } else { full };
-                list.push((uid, name.to_string(), display.to_string()));
-            }
-        }
-    }
+    let (mut list, everybody) = accounts::all();
     if lock() {
         let own = process::getuid() as u32;
         list.retain(|u| u.0 == own);
@@ -236,6 +206,8 @@ fn main() -> u32 {
         // Fallback so we can still try to authenticate manually if needed.
         list.push((1000, "user".to_string(), "User".to_string()));
     }
+    // Root is behind the others if it is only for rescue.
+    let count = list.len() - usize::from(!everybody && !lock());
 
     // Pick last_user from confd. Without a persisted last user, start in picker mode.
     let mut current: usize = 0;
@@ -243,14 +215,15 @@ fn main() -> u32 {
     if let Some(name) = login_schema().read_string("state/last_user") {
         let name = name.trim();
         if !name.is_empty() {
-            if let Some(idx) = list.iter().position(|(_, u, _)| u == name) {
+            if let Some(idx) = list[..count].iter().position(|(_, u, _)| u == name) {
                 current = idx;
                 has_last_user = true;
             }
         }
     }
 
-    has_last_user |= lock();
+    // Nobody has to choose from one account.
+    has_last_user |= lock() || count == 1;
 
     unsafe {
         USERS = Some(list);
@@ -270,7 +243,6 @@ fn main() -> u32 {
     // fill also avoids allocating and repainting a second full-screen bitmap.
     win.set_color(0x50090B19);
     ui::set_blur_behind(&win, 9);
-    let count = user_list().len();
     let layout = Layout::new(sw, sh, count);
     let date = label(&win, "", 0, 0, sw, 24, 15, 1);
     let time = label(&win, "", 0, 0, sw, 68, 56, 0);
@@ -279,7 +251,8 @@ fn main() -> u32 {
     ui::set_timer(1000, move || update_clock(&date, &time, &mut shown));
 
     let power = icon(&win, "power", sw as i32 - 60, 18, 21);
-    let choices = [i18n::t("Sleep"), i18n::t("Restart"), i18n::t("Shut Down")].join("|");
+    let choices = [i18n::t("Sleep"), i18n::t("Restart"), i18n::t("Shut Down"), i18n::t("Use rescue account")];
+    let choices = choices[..if count < user_list().len() { 4 } else { 3 }].join("|");
     let menu = ui::ContextMenu::new(&choices);
     menu.on_item_click(|e| match e.index {
         0 => {
@@ -287,6 +260,7 @@ fn main() -> u32 {
         }
         1 => process::reboot(),
         2 => process::shutdown(),
+        3 => screen().rescue(),
         _ => {}
     });
     win.add(&menu);
@@ -356,6 +330,7 @@ fn main() -> u32 {
     win.add(&back);
     let error = label(&win, "", 0, 0, sw, 24, 14, 1);
     error.set_mark(ui::Mark::Error);
+    let hint = label(&win, "", 0, 0, sw, 22, 13, 0);
 
     unsafe {
         SCREEN = Some(Screen {
@@ -363,6 +338,8 @@ fn main() -> u32 {
             accounts,
             name,
             error,
+            hint,
+            count,
             field,
             back,
             back_width,
@@ -463,6 +440,7 @@ fn current_displayname() -> &'static str {
 }
 
 fn set_login_error(message: &str) {
+    screen().hint.set_text("");
     screen().error.set_text(message);
     screen().mark_submit();
 }
@@ -479,7 +457,7 @@ impl Screen {
     }
 
     fn arrange(&mut self, w: u32, h: u32, date: ui::Label, time: ui::Label, power: ui::IconButton) {
-        let count = self.accounts.len();
+        let count = self.count;
         let layout = Layout::new(w, h, count);
         let anchor = self.selected.or(self.focused)
             .unwrap_or(self.page * self.layout.visible);
@@ -503,7 +481,9 @@ impl Screen {
                     account.portrait.canvas, layout.diameter, *uid, username, display,
                 );
             }
-            let (left, y) = layout.origin(i, count);
+            // The rescue account comes from the middle.
+            let middle = (layout.center - layout.diameter as i32 / 2, layout.picker_y);
+            let (left, y) = if i < count { layout.origin(i, count) } else { middle };
             account.origin = (left, y);
             let x = left + layout.diameter as i32 / 2 - layout.cell as i32 / 2;
             let size = if layout.cell < 150 { 12 } else { 14 };
@@ -529,6 +509,8 @@ impl Screen {
         self.field.set_size(layout.field_width, PASS_H);
         self.error.set_position(0, y + PASS_H as i32 + 46);
         self.error.set_size(w, 24);
+        self.hint.set_position(0, y + PASS_H as i32 + 70);
+        self.hint.set_size(w, 22);
         self.layout = layout;
         if let Some(i) = self.selected {
             self.name.set_text(&fitted(current_displayname(), layout.field_width + 60, 1, 20));
@@ -551,9 +533,12 @@ impl Screen {
     fn set_form(&self, visible: bool) {
         self.name.set_visible(visible);
         self.field.set_visible(visible);
-        self.back.set_visible(visible && !lock());
+        // With one account there is nobody else, except behind the rescue account.
+        let others = self.count > 1 || self.selected == Some(self.count);
+        self.back.set_visible(visible && others && !lock());
         self.submit.set_visible(visible);
         self.error.set_visible(visible);
+        self.hint.set_visible(visible);
     }
 
     fn show_picker(&mut self) {
@@ -562,9 +547,9 @@ impl Screen {
         self.set_form(false);
         self.prev.set_visible(self.page > 0);
         self.next
-            .set_visible((self.page + 1) * self.layout.visible < self.accounts.len());
+            .set_visible((self.page + 1) * self.layout.visible < self.count);
         for (i, p) in self.accounts.iter_mut().enumerate() {
-            let on_page = i / self.layout.visible == self.page;
+            let on_page = i < self.count && i / self.layout.visible == self.page;
             p.portrait.canvas.set_visible(on_page);
             p.hit.set_visible(on_page);
             p.label.set_visible(on_page);
@@ -579,7 +564,7 @@ impl Screen {
 
     fn page_by(&mut self, step: i32) {
         self.page = (self.page as i32 + step)
-            .clamp(0, ((self.accounts.len() - 1) / self.layout.visible) as i32)
+            .clamp(0, ((self.count - 1) / self.layout.visible) as i32)
             as usize;
         self.focused = None;
         self.show_picker();
@@ -594,7 +579,7 @@ impl Screen {
             }
             return;
         }
-        let count = self.accounts.len();
+        let count = self.count;
         let first = self.page * self.layout.visible;
         let active = self.focused.unwrap_or(first);
         match key.keycode {
@@ -638,8 +623,7 @@ impl Screen {
         directory::wipe(&mut text);
         self.field.focus();
         self.field.set_cursor(end as u32);
-        self.error.set_text("");
-        self.mark_submit();
+        set_login_error("");
     }
 
     fn highlight(&mut self, idx: usize, strength: i32) {
@@ -676,6 +660,7 @@ impl Screen {
         let name = fitted(full, self.layout.field_width + 60, 1, 20);
         self.name.set_text(&name);
         self.error.set_text("");
+        self.hint.set_text("");
         self.field.set_text("");
         self.prev.set_visible(false);
         self.next.set_visible(false);
@@ -708,6 +693,16 @@ impl Screen {
         }
     }
 
+    /// Sign in as root although another account manages the computer.
+    fn rescue(&mut self) {
+        if self.pending.is_some() || self.count == self.accounts.len() || self.selected == Some(self.count) {
+            return;
+        }
+        self.transition = None;
+        self.selected = None;
+        self.open(self.count, false);
+    }
+
     fn close(&mut self) {
         if self.pending.is_some() || lock() { return; }
         let Some(idx) = self.selected.take() else {
@@ -718,7 +713,10 @@ impl Screen {
         let (x, y) = active.portrait.canvas.get_position();
         active.hit.focus();
         self.field.set_text("");
-        self.error.set_text("");
+        set_login_error("");
+        if idx >= self.count {
+            self.focused = None;
+        }
         self.transition = Some(Transition {
             index: idx,
             from: (x + avatar::PAD, y + avatar::PAD),
@@ -872,6 +870,10 @@ fn attempt_login(pf_id: u32) -> bool {
     } else {
         ui::Control::from_id(pf_id).set_text("");
         set_login_error(i18n::t("Invalid password. Please try again."));
+        if let Some(hint) = accounts::setting(uid, "profiles/password_hint") {
+            let text = format!("{} {hint}", i18n::t("Hint:"));
+            screen().hint.set_text(&fitted(&text, ui::screen_size().0.saturating_sub(40), 0, 13));
+        }
         ui::Control::from_id(pf_id).focus();
         false
     }

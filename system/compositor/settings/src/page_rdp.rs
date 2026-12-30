@@ -9,7 +9,6 @@ use crate::{layout, rdp_config as config};
 
 pub fn build(parent: &ui::ScrollView, watch: &mut Option<FingerprintWatch>) -> u32 {
     let policy = config::load();
-    let editable = process::getuid() == 0;
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
     panel.set_auto_size(true);
@@ -25,7 +24,6 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<FingerprintWatch>) -> u
     let row = layout::build_setting_row(&card, access, true);
     let enabled = layout::add_toggle_to_row(&row, policy.enabled);
     enabled.set_tooltip(access);
-    enabled.set_enabled(editable);
 
     layout::build_separator(&card);
     let row = layout::build_setting_row(&card, t("Port"), false);
@@ -35,14 +33,12 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<FingerprintWatch>) -> u
     port.set_margin(8, 7, 0, 7);
     port.set_text(&format!("{}", policy.port));
     port.set_tooltip(t("RDP port (1–65535)"));
-    port.set_enabled(editable);
     row.add(&port);
 
     layout::build_separator(&card);
     let avc_label = t("Allow software H.264 (experimental)");
     let row = layout::build_setting_row(&card, avc_label, false);
     let software_avc = layout::add_toggle_to_row(&row, policy.software_avc);
-    software_avc.set_enabled(editable);
     software_avc.set_tooltip(t(
         "Can increase bandwidth and CPU use. Requires an AVC420 client.",
     ));
@@ -68,13 +64,12 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<FingerprintWatch>) -> u
             check.set_margin(20, 7, 20, 7);
             check.set_text_color(layout::text());
             check.set_state(u32::from(policy.users.contains(&account)));
-            check.set_enabled(editable);
             card.add(&check);
             choices.push((account, check));
         }
     }
 
-    if editable {
+    {
         let actions = ui::View::new();
         actions.set_dock(ui::DOCK_TOP);
         actions.set_size(500, 32);
@@ -108,20 +103,27 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<FingerprintWatch>) -> u
             };
             if policy.enabled && policy.users.is_empty() {
                 report(&status, t("Select at least one local user."), false);
-            } else if !config::save(&policy) {
-                report(&status, t("Could not save remote access settings."), false);
-            } else if !reload() {
-                report(
-                    &status,
-                    t("Saved. The RDP service could not be notified."),
-                    false,
-                );
             } else {
-                report(&status, t("Saved. RDP reload requested."), true);
+                // The names stay readable in the question.
+                let mut args = format!(
+                    "remote-desktop {} {} {}",
+                    if policy.enabled { "on" } else { "off" },
+                    policy.port,
+                    if policy.software_avc { "h264" } else { "standard" },
+                );
+                for (_, name) in &policy.users {
+                    args.push_str(&if name.contains(' ') { format!(" \"{name}\"") } else { format!(" {name}") });
+                }
+                apply.set_enabled(false);
+                crate::change::apply(&args, move |result| {
+                    apply.set_enabled(true);
+                    match result {
+                        Ok(()) => report(&status, t("Saved. RDP reload requested."), true),
+                        Err(text) => report(&status, t(&text), false),
+                    }
+                });
             }
         });
-    } else {
-        note(&panel, t("Only root can change remote access settings."));
     }
 
     layout::section_title(&panel, t("TLS certificate fingerprint (SHA-256)"));
@@ -224,11 +226,4 @@ fn report(status: &ui::Label, message: &str, success: bool) {
     status.set_mark(if success { ui::Mark::Success } else { ui::Mark::Error });
     status.set_text(message);
     status.set_tooltip(message);
-}
-
-fn reload() -> bool {
-    const REQUEST: &[u8] = b"reload\n";
-    // Named pipes belong to the daemon. Closing one here would destroy it.
-    let pipe = ipc::pipe_open("rdpd");
-    pipe != 0 && pipe != u32::MAX && ipc::pipe_write(pipe, REQUEST) == REQUEST.len() as u32
 }

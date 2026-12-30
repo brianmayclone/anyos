@@ -319,7 +319,11 @@ impl Desktop {
                         needs_compose = true;
                     }
                     if evt[0] == INPUT_MOUSE_SCROLL {
-                        if self.approval.is_none() { self.handle_scroll(evt[1] as i32); }
+                        if self.approval.is_some() {
+                            self.approval_scroll(evt[1] as i32);
+                        } else {
+                            self.handle_scroll(evt[1] as i32);
+                        }
                         continue;
                     }
                     let dx = evt[3] as i32;

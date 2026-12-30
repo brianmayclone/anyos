@@ -96,6 +96,14 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::kunit::tests::linux_admin_tests::deleted_account,
         },
         TestCase {
+            name: "accounts_stored_before_they_count",
+            run: crate::kunit::tests::first_account_tests::stored_first,
+        },
+        TestCase {
+            name: "first_account",
+            run: crate::kunit::tests::first_account_tests::first_account,
+        },
+        TestCase {
             name: "vfs_closed_folders",
             run: crate::fs::vfs::enter_test::test,
         },

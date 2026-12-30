@@ -1,7 +1,7 @@
 //! Scoped interactive authorization for maintenance of shared system files.
 //! The kernel decides whether the current thread may perform the action.
 //! Only the compositor can display and answer a pending prompt.
-use crate::raw::{syscall3, SYS_AUTHORIZE};
+use crate::raw::{syscall3, SYS_AUTHORIZE, SYS_RUN_AS_ADMIN};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
@@ -23,6 +23,8 @@ pub enum Action {
     DriverVisit = 10,
     /// Set up LXE and install the program that needs it.
     LinuxSetup = 11,
+    /// Run one program as root, see `run_as_admin`. Never asked for with `request`.
+    RunAsAdmin = 12,
 }
 
 const WAIT: u32 = 1;
@@ -78,6 +80,30 @@ impl Drop for Approval {
     }
 }
 
+/// A command that is to run as root
+#[derive(PartialEq, Eq)]
+pub struct Command {
+    pub program: alloc::string::String,
+    /// With the name of the program in front
+    pub args: alloc::string::String,
+    pub folder: alloc::string::String,
+    /// The administrator who has to agree. Empty: any, with the name.
+    pub account: alloc::string::String,
+}
+
+/// What to start so that a program of the system runs as root: the program
+/// itself for root, otherwise sudo, which asks. `args` starts with a name.
+/// sudo ends with `NOT_ALLOWED` if nobody agreed.
+pub fn as_admin(program: &str, args: &str) -> (alloc::string::String, alloc::string::String) {
+    if crate::process::getuid() == 0 {
+        return (program.into(), args.into());
+    }
+    let rest = args.split_once(' ').map_or("", |(_, rest)| rest);
+    ("/System/bin/sudo".into(), alloc::format!("sudo {program} {rest}").trim_end().into())
+}
+
+pub const NOT_ALLOWED: u32 = 126;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Prompt {
     id: u32,
@@ -105,6 +131,7 @@ impl Prompt {
             9 => Action::Applications,
             10 => Action::DriverVisit,
             11 => Action::LinuxSetup,
+            12 => Action::RunAsAdmin,
             _ => return None,
         };
         let mut subject = [0u8; 64];
@@ -124,6 +151,16 @@ impl Prompt {
         core::str::from_utf8(&self.subject[..end]).unwrap_or("")
     }
 
+    /// What is to run as root, as the kernel will start it. `None` if that is
+    /// not known: then nobody can agree.
+    pub fn command(&self) -> Option<Command> {
+        let mut data = alloc::vec![0u8; 5120];
+        let len = call(8, self.id, data.as_mut_ptr() as u64) as usize;
+        let text = core::str::from_utf8(data.get(..len).filter(|d| !d.is_empty())?).ok()?;
+        let mut parts = text.split('\0').map(alloc::string::String::from);
+        Some(Command { program: parts.next()?, args: parts.next()?, folder: parts.next()?, account: parts.next()? })
+    }
+
     pub fn cancel(self) {
         call(5, self.id, 0);
     }
@@ -136,5 +173,50 @@ impl Prompt {
             unsafe { core::ptr::write_volatile(b, 0) };
         }
         state == WAIT
+    }
+}
+
+/// Why a program did not start as root
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refused {
+    /// Nobody agreed, or this program may not ask.
+    Denied,
+    /// Too many other questions are open.
+    Busy,
+    /// After wrong passwords, try again later.
+    Later,
+    /// sudo runs only programs that others cannot change.
+    OpenPlace,
+    /// The program did not start.
+    Failed,
+}
+
+/// Start a program of the system as root, once somebody has agreed at this
+/// computer with the password of an administrator. The desktop shows the
+/// program with its arguments. It gets the streams of the caller and becomes
+/// its child. The caller itself gets no further rights. Which programs can
+/// start so is fixed in the kernel. Blocks until there is an answer.
+pub fn run_as_admin(program: &str, args: &str) -> Result<u32, Refused> {
+    let elevate = |op: u64, ptr: u64, len: u64| syscall3(SYS_RUN_AS_ADMIN, op, ptr, len);
+    let text = alloc::format!("{program}\0{args}");
+    let mut state = elevate(1, text.as_ptr() as u64, text.len() as u64);
+    let start = crate::sys::uptime_ms();
+    while state == WAIT {
+        if crate::sys::uptime_ms().wrapping_sub(start) > 91_000 {
+            elevate(4, 0, 0);
+            return Err(Refused::Denied);
+        }
+        crate::process::sleep(100);
+        state = elevate(2, 0, 0);
+    }
+    match state {
+        ALLOWED => match elevate(3, 0, 0) {
+            0 => Err(Refused::Failed),
+            tid => Ok(tid),
+        },
+        BUSY => Err(Refused::Busy),
+        5 => Err(Refused::Later),
+        6 => Err(Refused::OpenPlace),
+        _ => Err(Refused::Denied),
     }
 }

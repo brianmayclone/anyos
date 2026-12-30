@@ -33,6 +33,8 @@ fn run() -> Result<[bool; 9], FsError> {
     for folder in ["/System", "/Users", "/Users/a", "/Users/a/Library", DOWNLOADS] {
         mkdir(folder)?;
     }
+    // As the start leaves it, or no account is stored there.
+    mkdir_with_mode("/System/users", Some(0xF11))?;
     mkdir("/shared")?;
     for file in ["/shared/file", "/open", "/Users/a/Library/set", "/Users/a/Downloads/real"] {
         put(file, b"old", CREATE)?;

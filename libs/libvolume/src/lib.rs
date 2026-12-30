@@ -268,9 +268,13 @@ mod exfat_check_tests;
 mod tests;
 
 impl Device {
+    /// What a preview belongs to, as one word for `--expect`. The model stands
+    /// at the end. It comes from the hardware, so only plain characters are kept.
     pub fn identity(&self) -> String {
+        let plain = |c: char| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' };
+        let model: String = self.label.chars().map(plain).collect();
         format!(
-            "{}-{}-{}-{}-{}",
+            "{}-{}-{}-{}-{}-{model}",
             self.id,
             self.disk,
             self.index.unwrap_or(255),

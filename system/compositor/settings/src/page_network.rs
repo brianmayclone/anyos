@@ -9,7 +9,7 @@ use anyos_std::net;
 use libanyui_client as ui;
 use ui::Widget;
 
-use crate::layout;
+use crate::{layout, types::BuiltinId};
 mod wireless;
 
 fn wireless_card(panel: &ui::View, available: bool) {
@@ -123,16 +123,12 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     panel.id()
 }
 
-const ENTRY: usize = 128;
+const ENTRY: usize = net::INTERFACE_ENTRY;
 
 /// Settings of an interface. `eth0` stands for the first wired entry.
 fn find_entry(table: &[u8; 1024], count: usize, name: &str) -> [u8; ENTRY] {
-    let mut rows = table.chunks_exact(ENTRY).take(count);
-    let found = rows.find(|r| {
-        let own = &r[2..2 + r[1].min(16) as usize];
-        r[0] != 2 && (own == name.as_bytes() || name == "eth0" && own != b"wlan0")
-    });
-    found.map_or([0; ENTRY], |r| r.try_into().unwrap())
+    let place = net::interface_place(table, count, name);
+    place.map_or([0; ENTRY], |n| table[n * ENTRY..][..ENTRY].try_into().unwrap())
 }
 
 /// Addresses of one adapter and its settings
@@ -174,13 +170,12 @@ fn adapter_card(panel: &ui::View, a: &net::Adapter, entry: [u8; ENTRY]) {
     method.set_text_color(layout::text_dim());
     method.set_font_size(13);
     row.add(&method);
-    let label = method.id();
     let button = ui::Button::new(i18n::t("Configure..."));
     button.set_dock(ui::DOCK_RIGHT);
     button.set_margin(8, 8, 0, 8);
     button.set_size(110, 28);
     let (name, fixed) = (a.name.clone(), a.fixed);
-    button.on_click(move |_| open_configure_dialog(&name, fixed.into(), &entry, label));
+    button.on_click(move |_| open_configure_dialog(&name, fixed.into(), &entry));
     row.add(&button);
 }
 
@@ -191,7 +186,6 @@ fn open_configure_dialog(
     iface_name: &str,
     current_method: u8,
     iface_buf: &[u8; ENTRY],
-    method_label_id: u32,
 ) {
     let title = i18n::t("Configure Network Interface");
     let win = ui::Window::new(title, -1, -1, 420, 340);
@@ -266,71 +260,44 @@ fn open_configure_dialog(
 
     let dd_id = dd.id();
     let wid = win_id;
-    let mlbl_id = method_label_id;
 
-    // Build name bytes for the syscall entry
-    let name_bytes: [u8; 16] = {
-        let mut nb = [0u8; 16];
-        let src = iface_name.as_bytes();
-        let len = src.len().min(16);
-        nb[..len].copy_from_slice(&src[..len]);
-        nb
-    };
-    let name_len = iface_name.len().min(16) as u8;
+    let name = alloc::string::String::from(iface_name);
 
     let apply_btn = ui::Button::new(i18n::t("Apply"));
     apply_btn.set_position(0, 4);
     apply_btn.set_size(100, 32);
     apply_btn.on_click(move |_| {
-        let method_idx = ui::Control::from_id(dd_id).get_state() as u8;
-
-        // Build entry (128 bytes)
-        let mut entry = [0u8; 128];
-        entry[0] = method_idx;
-        entry[1] = name_len;
-        entry[2..2 + name_len as usize].copy_from_slice(&name_bytes[..name_len as usize]);
-
-        if method_idx == 1 {
-            if let Some(a) = read_ip_field(ip_id) {
-                entry[18..22].copy_from_slice(&a);
-            }
-            if let Some(a) = read_ip_field(mask_id) {
-                entry[22..26].copy_from_slice(&a);
-            }
-            if let Some(a) = read_ip_field(gw_id) {
-                entry[26..30].copy_from_slice(&a);
-            }
-            if let Some(a) = read_ip_field(dns_id) {
-                entry[30..34].copy_from_slice(&a);
+        let fixed = ui::Control::from_id(dd_id).get_state() == 1;
+        let mut args = anyos_std::format!("network {name} {}", if fixed { "static" } else { "dhcp" });
+        if fixed {
+            for (field, needed) in [(ip_id, true), (mask_id, true), (gw_id, false), (dns_id, false)] {
+                let address = match read_ip_field(field) {
+                    Some(a) => a,
+                    None if !needed && is_empty(field) => [0; 4],
+                    None => {
+                        let text = i18n::t("Enter complete IP addresses.");
+                        ui::MessageBox::show(ui::MessageBoxType::Alert, text, None);
+                        return;
+                    }
+                };
+                let [a, b, c, d] = address;
+                args.push_str(&anyos_std::format!(" {a}.{b}.{c}.{d}"));
             }
         }
-
-        // Replace only the entry of this interface.
-        let mut table = [0u8; 1024];
-        let count = (net::get_interfaces(&mut table) as usize).min(8);
-        let name = core::str::from_utf8(&name_bytes[..name_len as usize]).unwrap_or("");
-        let old = find_entry(&table, count, name);
-        let place = table.chunks_exact(ENTRY).take(count).position(|r| r == &old[..]);
-        let place = place.unwrap_or(count).min(7);
-        table[place * ENTRY..][..ENTRY].copy_from_slice(&entry);
-        let count = count.max(place + 1);
-        // [count:u32, entries...]
-        let mut syscall_buf = [0u8; 4 + 1024];
-        syscall_buf[..4].copy_from_slice(&(count as u32).to_le_bytes());
-        syscall_buf[4..].copy_from_slice(&table);
-        net::set_interfaces(&syscall_buf);
-
-        // Update the method label in the main settings page
-        let new_text = if method_idx == 1 {
-            i18n::t("Static")
-        } else {
-            "DHCP"
-        };
-        ui::Control::from_id(mlbl_id).set_text(new_text);
-
-        // Close the dialog
-        let w: ui::Window = unsafe { core::mem::transmute(wid) };
-        w.destroy();
+        apply_btn.set_enabled(false);
+        crate::change::apply(&args, move |result| match result {
+            Ok(()) => {
+                let w: ui::Window = unsafe { core::mem::transmute(wid) };
+                w.destroy();
+                crate::refresh_page(BuiltinId::Network);
+                // A new address from the router takes a moment.
+                ui::set_timer_raw(3000, look_again, 0);
+            }
+            Err(text) => {
+                apply_btn.set_enabled(true);
+                ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(&text), None);
+            }
+        });
     });
     btn_row.add(&apply_btn);
 
@@ -394,6 +361,16 @@ fn build_dialog_ip_row(
 }
 
 /// Read an IP address from a text field control.
+extern "C" fn look_again(timer: u32, _: u32, _: u64) {
+    ui::kill_timer(timer);
+    crate::refresh_page(BuiltinId::Network);
+}
+
+fn is_empty(field: u32) -> bool {
+    let mut buf = [0u8; 16];
+    ui::Control::from_id(field).get_text(&mut buf) == 0
+}
+
 fn read_ip_field(tf_id: u32) -> Option<[u8; 4]> {
     let ctrl = ui::Control::from_id(tf_id);
     let mut buf = [0u8; 20];

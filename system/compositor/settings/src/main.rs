@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use libanyui_client as ui;
 use ui::Widget;
 
+mod change;
 mod directory;
 mod domain;
 mod locator;
@@ -99,8 +100,15 @@ fn main() {
         return;
     }
     if mode == "--introduction" {
-        introduction::run();
+        introduction::run(false);
         return;
+    }
+    // Before the first sign-in. The desktop takes the end for a sign-in.
+    if mode == "--first-start" {
+        if !anyos_std::users::first_account_needed() {
+            anyos_std::process::exit(1);
+        }
+        anyos_std::process::exit(introduction::run(true).map_or(1, u32::from));
     }
     if mode == "--new-devices" {
         page_update::new_devices::run();
@@ -396,6 +404,18 @@ pub(crate) fn open_page(id: BuiltinId) {
             filter_pages();
         }
         switch_page(idx);
+    }
+}
+
+/// Read the page again if it is the one that is shown. Not for callbacks of
+/// its own controls, which would lose their place.
+pub(crate) fn refresh_page(id: BuiltinId) {
+    let s = app();
+    let idx = s.active_idx;
+    if s.pages[idx].id == id && s.pages[idx].panel_id != 0 {
+        ui::Control::from_id(s.pages[idx].panel_id).remove();
+        s.pages[idx].panel_id = 0;
+        build_page(idx);
     }
 }
 

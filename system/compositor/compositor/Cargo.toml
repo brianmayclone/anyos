@@ -15,6 +15,7 @@ libimage_client = { path = "../../../libs/libimage_client" }
 libfont_client = { path = "../../../libs/libfont_client" }
 libsvg_client = { path = "../../../libs/libsvg_client" }
 libconf_schema = { path = "../../../libs/libconf_schema" }
+libdevices = { path = "../../../libs/libdevices" }
 libpixel = { path = "../../../libs/libpixel" }
 
 [profile.dev]

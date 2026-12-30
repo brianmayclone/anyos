@@ -11,6 +11,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "reserved", run: reserved },
         TestCase { name: "who_may_use_it", run: who_may_use_it },
         TestCase { name: "numbers", run: numbers },
+        TestCase { name: "run_as_administrator", run: crate::syscall::handlers::authorization::elevation::test },
     ],
 };
 

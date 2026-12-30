@@ -168,7 +168,6 @@ fn restart_due(q: &Queue) -> bool {
 fn render() {
     let Some(p) = (unsafe { (*core::ptr::addr_of!(PAGE)).as_ref() }) else { return };
     let Some(q) = queue() else { return };
-    let root = process::getuid() == 0;
     let offered = q.items.iter().filter(|i| matches!(i.state, State::Offered | State::Failed)).count();
     p.check.set_enabled(!q.busy());
     p.check.set_color(if offered > 0 { ui::theme::colors().control_bg } else { layout::accent() });
@@ -178,13 +177,13 @@ fn render() {
     }
     p.install.set_text(t(if restart { "Restart" } else { "Install all" }));
     p.install.set_visible(offered > 0 || restart);
-    p.install.set_enabled((root || restart) && !q.busy());
+    p.install.set_enabled(!q.busy());
     p.progress.set_visible(q.progress.is_some());
     p.progress.set_state(q.progress.unwrap_or(0));
 
     let failed = q.error.is_some() && q.items.is_empty() && !q.busy();
     p.title.set_mark(if failed { ui::Mark::Error } else { ui::Mark::None });
-    let (title, note) = summary(q, offered, root);
+    let (title, note) = summary(q, offered);
     p.title.set_text(&title);
     p.description.set_text(&note);
 
@@ -200,7 +199,7 @@ fn render() {
             button.set_dock(ui::DOCK_RIGHT);
             button.set_size(112, 28);
             button.set_margin(8, 14, 0, 14);
-            button.set_enabled(root && !q.checking());
+            button.set_enabled(!q.checking());
             button.on_click(move |_| {
                 if let Some(q) = queue() {
                     q.install(Some(i))
@@ -213,7 +212,7 @@ fn render() {
         row.0.add(&row.1);
     }
 }
-fn summary(q: &Queue, offered: usize, root: bool) -> (String, String) {
+fn summary(q: &Queue, offered: usize) -> (String, String) {
     let line = |a: &str, b: String| (String::from(a), b);
     if q.checking() {
         return line(
@@ -231,7 +230,6 @@ fn summary(q: &Queue, offered: usize, root: bool) -> (String, String) {
     if offered > 0 {
         let note = match &q.error {
             Some(code) => message(code),
-            None if !root => t("Sign in as root to install this update.").into(),
             None => t("Drivers start right away. A new anyOS version needs a restart.").into(),
         };
         return (format!("{}  ·  {}", t("Updates available"), offered), note);
@@ -345,7 +343,7 @@ fn message(code: &str) -> String {
     }
     String::from(t(match code {
         "network" => "Check your internet connection and try again.",
-        "admin" => "Sign in as root to install this update.",
+        "admin" => "Nothing was installed. An administrator has to agree.",
         "signature" => "The update signature could not be verified.",
         "manifest" => "The release information is invalid.",
         "storage" => "Check free space and write permissions.",

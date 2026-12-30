@@ -371,6 +371,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         // store, list, and delete require CAP_MANAGE_PERMS.
         syscall::SYS_PERM_CHECK
         | syscall::SYS_AUTHORIZE
+        | syscall::SYS_RUN_AS_ADMIN
         | syscall::SYS_PERM_PENDING_INFO => 0,
 
         syscall::SYS_PERM_STORE

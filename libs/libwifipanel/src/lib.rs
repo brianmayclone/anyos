@@ -110,6 +110,8 @@ pub struct Wireless<const ROWS: usize> {
     pub view: View,
     pub message: &'static str,
     pub offset: usize,
+    /// Keep typed passwords only in memory until `keep`: nobody has signed in.
+    pub hold: bool,
     known: Vec<Profile>,
     /// Networks without a saved password, so nobody asks for them twice
     strange: Vec<BssInfo>,
@@ -132,6 +134,7 @@ impl<const ROWS: usize> Wireless<ROWS> {
             view: View::List,
             message: "",
             offset: 0,
+            hold: false,
             known: Vec::new(),
             strange: Vec::new(),
             pending: None,
@@ -305,6 +308,12 @@ impl<const ROWS: usize> Wireless<ROWS> {
         self.settle();
     }
 
+    /// Store the passwords that were held back, for the user of this process.
+    pub fn keep(&mut self) {
+        self.hold = false;
+        self.known.iter().for_each(save);
+    }
+
     fn settle(&mut self) {
         if self.busy() {
             return;
@@ -321,8 +330,8 @@ impl<const ROWS: usize> Wireless<ROWS> {
                 }
             } else if remember {
                 self.last_attempt = None;
-                if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-                    let _ = keyring.store(&profile_name(&profile.ap), profile.key.value());
+                if !self.hold {
+                    save(&profile);
                 }
                 self.known.retain(|p| !same(&p.ap, &profile.ap));
                 self.strange.retain(|b| !same(b, &profile.ap));
@@ -468,6 +477,12 @@ impl<const ROWS: usize> Wireless<ROWS> {
             }
         }
         changed
+    }
+}
+
+fn save(profile: &Profile) {
+    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+        let _ = keyring.store(&profile_name(&profile.ap), profile.key.value());
     }
 }
 

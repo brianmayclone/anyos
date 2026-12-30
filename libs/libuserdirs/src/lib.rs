@@ -10,6 +10,7 @@
 #![no_std]
 extern crate alloc;
 
+pub mod account_name;
 mod place;
 #[cfg(test)]
 mod tests;

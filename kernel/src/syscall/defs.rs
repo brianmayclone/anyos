@@ -216,6 +216,7 @@ pub const SYS_LISTGROUPS: u32 = 231;
 pub const SYS_GETUSERNAME: u32 = 232;
 pub const SYS_DIRECTORY_PROFILE: u32 = 722;
 pub const SYS_CONFIGURE_DIRECTORY: u32 = 724;
+pub const SYS_FIRST_ACCOUNT: u32 = 749;
 pub const SYS_CPU_AFFINITY: u32 = 725;
 pub const SYS_POWER: u32 = 726;
 /// The visit of Remote Driver Assistance, see `handlers/driver_visit.rs`.
@@ -316,6 +317,8 @@ pub const SYS_SET_FILE_TIME: u32 = 729;
 pub const SYS_FILE_SIZE: u32 = 730;
 /// Rename to a free name, without following links.
 pub const SYS_RENAME_NEW: u32 = 747;
+/// Start a program of the system as root once an administrator agrees.
+pub const SYS_RUN_AS_ADMIN: u32 = 748;
 /// Wakes between the window host of a Windows program and the program.
 pub const SYS_WINDOW_NEWS: u32 = 732;
 pub const SYS_DEBUG_THREADS: u32 = 316;

@@ -763,6 +763,7 @@ These syscalls require prior `register_compositor()` call (only root, first call
 | 234 | `chpasswd` | data_ptr | 0 or error | Change password. data_ptr: 3 u64 pointers [username, old_pass, new_pass] |
 | 722 | `directory_profile` | uid, output, capacity | bytes or error | Root only. Read the verified active login profile. A null output and zero capacity query active directory status. |
 | 724 | `configure_directory` | uid, domain, domain_len, data, size | UID, zero, bytes or error | Root and system capability required. Enroll with UID zero or update the same identity with an existing UID. Pass a UTF-8 [directory profile](directory-login.md) up to 4096 bytes. Zero all arguments after a nonzero UID to disable without releasing its home or UID. With null domain and a writable buffer, domain_len zero reads a disabled profile and one reads the NetBIOS domain. With UID zero, null domain and domain_len two, data contains NUL-separated DNS domain, NetBIOS domain, controller, pin and rights suffix without a trailing NUL. The return value is the number of updated profiles or an error. |
+| 749 | `first_account` | data, size | State, UID or error | Size zero returns bit 2 if the caller is an administrator and, for root only, bit 0 if the guided start has to make an account (new installation, no account from 1000) and bit 1 if somebody else than root can manage the computer. With data, only Settings as root may call: `name NUL password NUL full name` makes the first administrator, once. |
 
 ## App Permissions
 
@@ -1097,6 +1098,7 @@ Hardware-assisted virtualization syscalls for creating and managing virtual mach
 |---|------|------|--------|-------------|
 | 709 | `authorize` | operation, action, ptr | state | Ask an administrator for one fixed action. Use `anyos_std::authorization` |
 | 712 | `lxe_unix` | operation, fd, ptr, len | value or negative Linux error | Local sockets between native programs and Linux programs. Use `LxeStream` in `anyos_std::net`. Operation 21 sleeps until a connection has something to read or has ended, for at most `len` milliseconds (up to 1000): 1 for both, 0 after the time |
+| 748 | `run_as_admin` | operation, text_ptr, len | state or TID | Start one program of the system as root after a question on the desktop. 1 asks with "PROGRAM\0ARGUMENTS" (1 waiting, 2 allowed, 3 denied, 4 busy, 5 later, 6 sudo names a program that others can change), 2 tells the state, 3 starts it once and returns the TID, 4 withdraws. Only from a sign-in at this computer. The caller gets no rights. Use `anyos_std::authorization::run_as_admin` |
 | 714 | `account_rpc` | operation, key, ptr, len | length or 0xFFFFFFFF | Messages between fixed programs of the system for the accounts. Closed to all others |
 
 ## Scoped IPv6 diagnostics
