@@ -13,7 +13,7 @@ Sources are included directly from the application; no parser copies are used.
 The unified inbox tests use two local accounts with identical UIDs and
 Message-IDs. They cover filtering, account reordering and removal, and
 read and star flags. The separate offline guest test in
-`tests/anymail/unified.py` checks MIME bodies, reply account selection after switching or removing
+`tests/anymail/unified.py` checks ordering across time zones, MIME bodies, reply account selection after switching or removing
 a mailbox, and unchanged stored flags
 using the anyOS mail database on a disposable disk.
 
