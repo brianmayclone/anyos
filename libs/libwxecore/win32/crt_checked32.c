@@ -17,6 +17,8 @@ extern int _localtime64_s(int *, const int64_t *);
 void __stdcall GetSystemTimeAsFileTime(u32 *);
 u32 __stdcall GetTimeZoneInformation(u32 *);
 u32 __stdcall GetEnvironmentVariableA(const char *, char *, u32);
+u32 __stdcall GetEnvironmentVariableW(const u16 *, u16 *, u32);
+u32 __stdcall GetLastError(void);
 int _access(const char *, int);
 int _waccess(const u16 *, int);
 int _stat(const char *, void *);
@@ -142,6 +144,35 @@ CRT const u16 *_wsetlocale(int category, const u16 *name) {
     if (name) *narrow = (char)*name;
     return setlocale(category, name ? narrow : NULL) ? L"C" : NULL;
 }
+// Use the length reported by the same Win32 call that fills the buffer.
+// Win32 includes the terminator only for size queries and short buffers.
+static int checked_env(size_t *need, void *out, size_t size, const void *name, int wide) {
+    if (out && size) {
+        if (wide) *(u16 *)out = 0;
+        else *(char *)out = 0;
+    }
+    if (need) *need = 0;
+    if (!need || !name || (!out && size) || (out && !size))
+        return invalid_argument(BAD_ARGUMENT);
+    u32 count = wide ? GetEnvironmentVariableW(name, out, size)
+                     : GetEnvironmentVariableA(name, out, size);
+    if (!count) {
+        u32 error = GetLastError();
+        if (error == 203) return 0; // Variable not present.
+        if (error || !size) return failed(error == 8 ? NO_MEMORY : BAD_ARGUMENT);
+    }
+    *need = count < size ? count + 1 : count;
+    return size && count >= size ? failed(OUT_OF_RANGE) : 0;
+}
+
+CRT int getenv_s(size_t *need, char *out, size_t size, const char *name) {
+    return checked_env(need, out, size, name, 0);
+}
+
+CRT int _wgetenv_s(size_t *need, u16 *out, size_t size, const u16 *name) {
+    return checked_env(need, out, size, name, 1);
+}
+
 CRT int _dupenv_s(char **out, size_t *size, const char *name) {
     if (size) *size = 0;
     if (!out) return failed(BAD_ARGUMENT);
