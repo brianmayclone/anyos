@@ -442,6 +442,18 @@ The probe also makes the first DLL change the value to `2` and expects
 error 50 before the cancelling DLL can run. This case does not grant
 privileges or switch installation scope.
 
+Use `--scheduled-feature-state` to append a cancelling DLL with the
+condition `&Extra=2 And !Extra=3 And Not PATCH`. A fresh install has
+no previously local feature, even if `ADDLOCAL=ALL` selects it for
+installation. WXE validates the DLL and marks the action as skipped.
+The receipt check reconstructs the original plan without calling the DLL.
+
+This check covers unique synchronous DLL actions after the live prefix
+and before `InstallInitialize`. It accepts only conjunctions of state
+comparisons (`=2` or `=3`) on declared features and optional `Not PATCH`.
+At least one comparison must require the previously local state
+(`!Feature=3`). It does not evaluate arbitrary feature expressions.
+
 Use `--scheduled-product` with that layout to run the standard
 `ValidateProductID` action between SetFlag and Verify. With no product
 key, Verify can cancel the first package with 1602. Supplying the test

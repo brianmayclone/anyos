@@ -106,6 +106,7 @@ fn prefix_dll(kind: usize) -> bool {
 }
 
 mod conditional_tail;
+mod installed_feature;
 pub(super) mod scope;
 mod continue_group;
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
@@ -459,9 +460,7 @@ fn writes_script(name: &str) -> bool {
 }
 
 /// Plan pending live calls through the last immediate DLL and return their names.
-/// Not every package allows that for the whole script: a condition can depend
-/// on what a search found. The steps before the first change remain then, and
-/// the planner deals with the actions behind it.
+/// If the whole script cannot be planned, try the prefix before the first change.
 pub(super) fn before_files<'a>(
     db: &'a Streams,
     options: &super::options::Options,
@@ -492,7 +491,6 @@ fn live_steps<'a>(
     let Some(start) = first.or_else(|| at("InstallInitialize")) else {
         return none;
     };
-    // The script runs at the first of these actions, or a part of it changes something.
     let runs = |name: &str| matches!(name, "InstallExecute" | "InstallExecuteAgain" | "InstallFinalize");
     let changes = |name: &str| {
         matches!(name, "ProcessComponents" | "CreateFolders" | "InstallFiles"
@@ -533,8 +531,7 @@ fn live_steps<'a>(
     let mut completed = 0;
     for (i, step) in steps[..=last].iter().enumerate() {
         if i < completed { continue; }
-        // A later live call must not replay an earlier, fully dispatched
-        // group. Partial completion is still subject to the normal checks.
+        // Only fully dispatched groups can be skipped.
         if cost.is_some_and(|end| i < end) && step.order > 0
             && (i == 0 || steps[i - 1].order != step.order)
             && steps.get(i + 1).is_some_and(|s| s.order == step.order)
@@ -612,6 +609,9 @@ fn live_steps<'a>(
             ) => (),
             _ => return None,
         }
+    }
+    if first.is_some() {
+        installed_feature::record(db, &pool, table, &actions, &steps[..end], last, &mut names)?;
     }
     (plan.len() <= 128).then_some((plan, names))
 }

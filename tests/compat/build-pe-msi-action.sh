@@ -11,7 +11,7 @@ bash "$src/build-pe-msi-database.sh" "$out/action.exe" --action
 cd "$work"
 arch=${2:-x64}
 probe_flags=(-DWXE_TEST_UI_GUARD)
-if [[ ${3:-} == --scheduled-condition-scope ]]; then probe_flags+=(-DWXE_TEST_SCOPE); fi
+scope=0
 scheduled_type=1
 costed=0
 remove_tie=0
@@ -20,12 +20,16 @@ case ${3:-} in
     --scheduled-continue|--scheduled-inputs) scheduled_type=321 ;;
     --scheduled-ignore) scheduled_type=65 ;;
     --scheduled-cost|--scheduled-pair|--scheduled-condition) scheduled_type=65; costed=1 ;;
-    --scheduled-condition-tie|--scheduled-condition-odbc|--scheduled-condition-scope)
+    --scheduled-condition-tie|--scheduled-condition-odbc|--scheduled-condition-scope|--scheduled-feature-state)
         scheduled_type=65
         costed=1
         remove_tie=1
         if [[ $3 == --scheduled-condition-odbc ]]; then verify_order=1004; fi
-        if [[ $3 == --scheduled-condition-scope ]]; then verify_order=1005; fi ;;
+        if [[ $3 == --scheduled-condition-scope || $3 == --scheduled-feature-state ]]; then
+            scope=1
+            verify_order=1005
+            probe_flags+=(-DWXE_TEST_SCOPE)
+        fi ;;
 esac
 if [[ ${3:-} == --first-continue || $scheduled_type != 1 ]]; then
     probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET)
@@ -86,7 +90,7 @@ fi
 if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
       ${3:-} == --scheduled-stop || ${3:-} == --scheduled-product || $scheduled_type != 1 ]]; then
     client_flags=(-DWXE_SCHEDULED)
-    if [[ $3 == --scheduled-condition-scope ]]; then client_flags+=(-DWXE_TEST_SCOPE); fi
+    if (( scope )); then client_flags+=(-DWXE_TEST_SCOPE); fi
     if [[ $3 == --scheduled-launch ]]; then
         client_flags+=(-DWXE_SCHEDULED_LAUNCH)
         printf 'Condition\tDescription\r\ns255\tl255\r\nLaunchCondition\tCondition\r\nNOT BLOCK_LAUNCH AND NOT Flag\tLaunch blocked\r\n' >LaunchCondition.idt
@@ -119,7 +123,7 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
     <CustomAction Id="SetFlag" BinaryKey="Probe" DllEntry="SetFlag"/>\
     <CustomAction Id="Verify" BinaryKey="Probe" DllEntry="'"$last"'"/>
 ' "$src/windows_msi_features.wxs" >scheduled.wxs
-        if [[ $3 == --scheduled-condition-scope ]]; then
+        if (( scope )); then
             sed -i '/<Property Id="Seed"/a\    <Property Id="ALLUSERS" Value="1"/>' scheduled.wxs
         fi
         wixl -o "$out/$last.msi" scheduled.wxs
@@ -135,12 +139,12 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
         if (( costed )); then
             grep -Eq $'^CostFinalize\t\t1000\r?$' InstallExecuteSequence.idt
             printf 'SetFlag\t\t1002\r\n' >>InstallExecuteSequence.idt
-            if [[ $3 == --scheduled-condition-scope ]]; then
+            if (( scope )); then
                 msiinfo export "$out/$last.msi" Property >Property.idt
                 grep -Eq $'^ALLUSERS\t1\r?$' Property.idt
                 printf 'SetScope\tNot Installed And Privileged\t1003\r\n' >>InstallExecuteSequence.idt
             fi
-            if [[ $3 == --scheduled-condition-odbc || $3 == --scheduled-condition-scope ]]; then
+            if [[ $3 == --scheduled-condition-odbc || $scope == 1 ]]; then
                 sed -i $'/^SetODBCFolders\t/d' InstallExecuteSequence.idt
                 printf 'SetODBCFolders\t\t%s\r\n' "$((verify_order - 1))" >>InstallExecuteSequence.idt
             fi
@@ -172,12 +176,16 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
                 printf 'AdvanceFlag\t65\tProbe\tAdvanceFlag\t\r\n' >>CustomAction.idt
                 printf 'AdvanceFlag\t\t1002\r\n' >>InstallExecuteSequence.idt
             fi
-            if [[ $3 == --scheduled-condition-scope ]]; then
+            if (( scope )); then
                 printf 'SetScope\t307\tALLUSERS\t1\t\r\n' >>CustomAction.idt
             fi
             if (( remove_tie )); then
                 printf 'RemoveFlag\t1\tProbe\tCancelAction\t\r\n' >>CustomAction.idt
                 printf 'RemoveFlag\tREMOVE="ALL" And Not PATCH\t%s\r\n' "$verify_order" >>InstallExecuteSequence.idt
+            fi
+            if [[ $3 == --scheduled-feature-state ]]; then
+                printf 'RemoveExtra\t1\tProbe\tCancelAction\t\r\n' >>CustomAction.idt
+                printf 'RemoveExtra\t&Extra=2 And !Extra=3 And Not PATCH\t1006\r\n' >>InstallExecuteSequence.idt
             fi
             if [[ $3 == --scheduled-continue ]]; then
                 # Only SetFlag runs at 31. Running the tied action would cancel the install.

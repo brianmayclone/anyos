@@ -45,6 +45,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Older 32-bit Windows programs can read and write the C runtime variables for the startup environment and file modes (#2816).
 - Windows Installer supports FirstSequence property assignments and keeps property changes from DLL actions marked Continue before a required call (#7).
 - Windows Installer keeps table order for unconditional Continue DLLs sharing a position between CostFinalize and InstallInitialize (#7).
+- Windows Installer skips late DLL actions that require a previously local feature on a fresh install (#7).
 - Windows Installer verifies repeated machine-wide scope assignments after costing without changing the installation scope (#7).
 - Windows Installer keeps conditional DLL calls after an empty SetODBCFolders step on a fresh install (#7).
 - Windows Installer can distinguish a removal-only DLL from a conditional DLL at the same position on a fresh install (#7).
