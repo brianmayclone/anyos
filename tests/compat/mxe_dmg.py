@@ -48,12 +48,15 @@ def main():
     original = f"/Applications/{conflict}.app"
     alternate = f"/Applications/{conflict} (Mac).app"
     package(args.output / "collision.pkg", conflict, program, [])
+    package(args.output / "anonymous.pkg", "MXENoID", program, [], with_identifier=False)
     native = args.output / "native.conf"
     native.write_text(f"id=org.example.native\nname={conflict}\nexec=Native\n")
     files = [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
              (args.command.resolve(strict=True), "/System/bin/mxe"),
              (native, f"{original}/Info.conf"),
              (native, f"{alternate}/Info.conf"),
+             (native, "/Applications/MXENoID (Mac).app/Info.conf"),
+             (args.output / "anonymous.pkg", f"{FOLDER}/anonymous.pkg"),
              (args.output / "collision.pkg", f"{FOLDER}/collision.pkg"),
              ((args.tests / "access").resolve(strict=True), f"{FOLDER}/access")]
     for n, file in enumerate(images.values()):
@@ -118,6 +121,14 @@ def main():
         step(guest, f'mxe uninstall "{alternate}"', f"Removed {alternate}")
         step(guest, f'mxe open "{alternate}"', "is not an application installed by MXE", 1)
         step(guest, f"cat {FOLDER}/native.app/Info.conf", "id=org.example.native")
+        # Empty identifiers cannot establish that two bundles are the same.
+        anonymous = f"mxe install {FOLDER}/anonymous.pkg"
+        step(guest, anonymous, "Installed /Applications/MXENoID.app")
+        guest.command(f'mv "/Applications/MXENoID (Mac).app" {FOLDER}/reserved-noid.app', expected_status=0)
+        step(guest, anonymous, "has no bundle identifier", 1)
+        listing = step(guest, "ls -1 /Applications", "MXENoID.app")
+        check(not any("MXENoID (Mac)" in line for line in listing), "duplicate without identifier")
+        step(guest, "mxe uninstall MXENoID", "Removed /Applications/MXENoID.app")
         # Again: replaces the first installation.
         step(guest, f"mxe install {FOLDER}/0{Path(next(iter(images.values()))).suffix}", "Installed")
         guest.screenshot("installed")

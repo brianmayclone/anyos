@@ -418,6 +418,10 @@ fn destination(app: &App) -> Result<(String, bool)> {
     for name in [app.name.clone(), format!("{} (Mac)", app.name)] {
         match slot(&format!("{APPLICATIONS}/{name}.app"), &app.id) {
             Slot::Matching => return Ok((name, true)),
+            Slot::Free if app.id.is_empty() => return Ok((name, false)),
+            Slot::Occupied if app.id.is_empty() => {
+                return Err(format!("{name} is already in use and the new app has no bundle identifier"));
+            }
             Slot::Free if free.is_none() => free = Some(name),
             _ => {}
         }
