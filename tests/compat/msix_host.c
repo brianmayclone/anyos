@@ -195,17 +195,26 @@ void package_menu_remove(const void *package) { (void)package; --menu; }
 
 u32 msix_add(const u16 *path, void (*progress)(void *, u32), void *context, u16 full[128]);
 u32 msix_remove(const u16 *full);
+#ifdef WXE_STAGE_HOST
+u32 probe_stage(u16 *source);
+#endif
 // msix_host SANDBOX COMMAND...: "add FILE", "remove NAME", "disk N" lets N
 // writes succeed, "registry N" the same for values. Prints status, keys and menu entries.
 int main(int argc, char **argv) {
     sandbox = argv[1];
     for (int i = 2; i + 1 < argc; i += 2) {
         u16 text[1024], full[128];
+        if (strlen(argv[i + 1]) >= 1024) return 2;
         text[widen(argv[i + 1], (int)strlen(argv[i + 1]), text)] = 0;
         if (!strcmp(argv[i], "disk")) writes_left = atol(argv[i + 1]);
         else if (!strcmp(argv[i], "registry")) values_left = atol(argv[i + 1]);
         else {
+#ifdef WXE_STAGE_HOST
+            if (strcmp(argv[i], "stage")) return 2;
+            u32 status = probe_stage(text);
+#else
             u32 status = !strcmp(argv[i], "add") ? msix_add(text, NULL, NULL, full) : msix_remove(text);
+#endif
             int used = 0;
             for (int k = 0; k < 8; ++k) used += keys[k].used;
             printf("%08x %d %d\n", status, used, menu);
