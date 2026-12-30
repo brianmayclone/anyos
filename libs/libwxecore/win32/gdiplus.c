@@ -46,7 +46,7 @@ static int active(void) {
     return 0;
 }
 int gdip_active(void) { return active(); }
-static int __stdcall hook(uintptr_t *out) {
+int WIN(GdiplusNotificationHook, 4) GdiplusNotificationHook(uintptr_t *out) {
     if (!out) return INVALID;
     lock_sessions();
     int enabled = suppressed != 0;
@@ -55,7 +55,7 @@ static int __stdcall hook(uintptr_t *out) {
     *out = token;
     return !enabled ? UNINITIALIZED : token ? OK : NO_MEMORY;
 }
-static void __stdcall unhook(uintptr_t token) {
+void WIN(GdiplusNotificationUnhook, 4) GdiplusNotificationUnhook(uintptr_t token) {
     lock_sessions();
     if (loops[token & 31] == token)
         loops[token & 31] = 0;
@@ -77,8 +77,8 @@ int WIN(GdiplusStartup, 12) GdiplusStartup(uintptr_t *out, const u32 *input, uin
         ++suppressed;
     unlock_sessions();
     if (hooks) {
-        hooks[0] = manual && token ? (uintptr_t)hook : 0;
-        hooks[1] = manual && token ? (uintptr_t)unhook : 0;
+        hooks[0] = manual && token ? (uintptr_t)GdiplusNotificationHook : 0;
+        hooks[1] = manual && token ? (uintptr_t)GdiplusNotificationUnhook : 0;
     }
     *out = token;
     return token ? OK : NO_MEMORY;
