@@ -9,6 +9,7 @@ renames and deletes. Then the host compares every file and runs fsck.fat.
 import hashlib
 import subprocess
 import sys
+import tempfile
 import types
 from pathlib import Path
 
@@ -35,23 +36,53 @@ mv "$1/first.bin" "$1/renamed file.bin" || exit 15
 cp /System/bin/cat "$1/gone" || exit 16
 rm "$1/gone" || exit 17
 if [ -n "$2" ]; then cp "$1/renamed file.bin" "$2/from another.bin" || exit 18; fi
+if [ -n "$2" ]; then cp "$1/ID.BIN" "$2/source medium.bin" || exit 19; fi
 sync
 """
+
+
+def marker(name):
+    return f"anyOS FAT fixture {name}\n".encode()
+
+
+def check_exchange(found):
+    # All four copies of node are identical. A separate marker distinguishes
+    # a cross-volume copy from copying the same file within one volume.
+    destinations = []
+    for name, have in found.items():
+        check(have.get("ID.BIN") == marker(name), f"{name}: wrong medium marker")
+        if "from another.bin" in have or "source medium.bin" in have:
+            destinations.append(name)
+    check(len(destinations) == 1, f"unexpected copy destinations: {destinations}")
+    dest = destinations[0]
+    received = found[dest]
+    sources = [name for name in found if received.get("source medium.bin") == marker(name)]
+    check(len(sources) == 1 and sources[0] != dest, f"{dest}: missing or invalid source marker")
+    source = sources[0]
+    check(received.get("from another.bin") == found[source]["renamed file.bin"],
+          f"{source} to {dest}: cross-volume copy differs")
+    return source, dest
 
 
 def main():
     disk, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out, prefix="fat-sticks-") as work:
+        run(disk, out, Path(work))
+
+
+def run(disk, out, work):
     extra = []
     for name, size, bits, before, device in MEDIA:
-        image = out / f"{name}.img"
-        image.unlink(missing_ok=True)
-        with image.open("wb") as f:
+        image = work / f"{name}.img"
+        with image.open("xb") as f:
             f.truncate(size << 20)
         subprocess.run(["/usr/sbin/mkfs.fat", "-F", str(bits), "-n", name.upper(), image], check=True,
                        stdout=subprocess.DEVNULL)
         add(image, "DO.SH", SCRIPT)
-        extra += before + ["-drive", f"if=none,id=t{name},file={image},format=raw,snapshot=off", "-device", f"{device},drive=t{name}"]
+        add(image, "ID.BIN", marker(name))
+        path = str(image).replace(",", ",,")
+        extra += before + ["-drive", f"if=none,id=t{name},file={path},format=raw,snapshot=off", "-device", f"{device},drive=t{name}"]
 
     args = types.SimpleNamespace(output=out, qemu="/usr/bin/qemu-system-x86_64", ovmf="/usr/share/qemu/OVMF.fd",
                                  host_gpu=None, adjust_qemu=lambda command: command + extra)
@@ -63,24 +94,22 @@ def main():
             # The last one also copies to the first one.
             guest.command(f"sh {path}/DO.SH {path}" + (f" {paths[0]}" if path == paths[-1] else ""))
         # The media are read while the guest is on: sync has to be enough.
-        found = {name: files(out / f"{name}.img") for name, *_ in MEDIA}
-    copied = 0
+        found = {name: files(work / f"{name}.img") for name, *_ in MEDIA}
+    source, dest = check_exchange(found)
     for name, *_ in MEDIA:
         have = found[name]
-        copied += "from another.bin" in have
         wanted = {"A folder with a long name/The copy.bin", "renamed file.bin", "program"}
-        check(wanted == set(have) - {"from another.bin", "DO.SH"}, f"{name}: {sorted(have)}")
+        check(wanted == set(have) - {"from another.bin", "source medium.bin", "ID.BIN", "DO.SH"}, f"{name}: {sorted(have)}")
         check(have["DO.SH"] == SCRIPT, f"{name}: the script has changed")
         check(have["renamed file.bin"] == have["A folder with a long name/The copy.bin"], f"{name}: the copy differs")
         check(len(have["renamed file.bin"]) > 2 << 20, f"{name}: wrong size")
-        verdict = subprocess.run(["/usr/sbin/fsck.fat", "-n", out / f"{name}.img"], capture_output=True, text=True)
+        verdict = subprocess.run(["/usr/sbin/fsck.fat", "-n", work / f"{name}.img"], capture_output=True, text=True)
         check(verdict.returncode == 0 and "irty" not in verdict.stdout, f"{name}: {verdict.stdout}")
         print("PASS", name, hashlib.md5(have["renamed file.bin"]).hexdigest())
-        (out / f"{name}.img").unlink()
     programs = {found[name]["program"] for name, *_ in MEDIA}
     check(len(programs) == 1, "the copies of one program differ")
     check(len({found[name]["renamed file.bin"] for name, *_ in MEDIA}) == 1, "the copies of one file differ")
-    check(copied == 1, "nothing was copied between two media")
+    print(f"PASS copy from {source} to {dest}")
     print("PASS sticks and card")
 
 

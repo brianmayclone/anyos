@@ -1,9 +1,10 @@
 """Read all files of a FAT16 or FAT32 image without changing it."""
+from pathlib import Path
 import struct
 
 
 def files(path):
-    data = open(path, "rb").read()
+    data = Path(path).read_bytes()
     u16, u32 = (lambda at: struct.unpack_from("<H", data, at)[0]), (lambda at: struct.unpack_from("<I", data, at)[0])
     cluster, reserved, tables, slots = data[13] * 512, u16(14), data[16], u16(17)
     wide = u16(22) == 0
@@ -57,7 +58,7 @@ def files(path):
 
 def add(path, name, content):
     """Put a file into the root folder of a freshly formatted image. `name` is an 8.3 name in capitals."""
-    data = bytearray(open(path, "rb").read())
+    data = bytearray(Path(path).read_bytes())
     u16 = lambda at: struct.unpack_from("<H", data, at)[0]
     cluster, reserved, tables, slots = data[13] * 512, u16(14), data[16], u16(17)
     wide = u16(22) == 0
@@ -88,4 +89,4 @@ def add(path, name, content):
         info = u16(48) * 512
         free = struct.unpack_from("<I", data, info + 488)[0]
         struct.pack_into("<I", data, info + 488, free - count)
-    open(path, "wb").write(data)
+    Path(path).write_bytes(data)
