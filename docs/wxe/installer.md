@@ -540,6 +540,13 @@ refuse the standard account (1603) before Verify. Root still reaches Verify.
 These packages do not request machine scope. This checks the quiet worker
 path. It does not test the identity after interactive approval.
 
+To check the 64-bit engine, repeat both runs on fresh overlays with
+`c:/windows/system32/msiexec.exe` and use `--check-x64 STANDARD_LOG ROOT_LOG`.
+Keep the same MSI files. Their two x86 custom actions require separate
+PE32 helper processes under the 64-bit engine. The checker verifies each
+helper’s parent and successful exit. Refusal before the actions must start
+no helpers. The 32-bit engine runs the x86 actions in process.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without
