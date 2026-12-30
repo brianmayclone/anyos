@@ -675,7 +675,14 @@ fn test_wait_for_channel(ctx: &mut TestContext) {
     let id = pipe::create_socket(false);
     let wait = |ticks: u32| pipe::wait_readable(id, now().wrapping_add(ticks));
     let start = now();
-    ctx.expect_true(wait(0) == Some(false) && now().wrapping_sub(start) < 5, "no time, no sleep");
+    let result = pipe::wait_readable(id, start);
+    let elapsed = now().wrapping_sub(start);
+    // Elapsed ticks include preemption and lock contention. This channel
+    // is still private, so all recorded activity belongs to this call.
+    let activity = pipe::read_wait(id);
+    crate::serial_println!("[kunit] channel deadline=0 result={:?} ticks={} activity={:?}", result, elapsed, activity);
+    ctx.expect_eq(result, Some(false), "an expired deadline reports timeout");
+    ctx.expect_eq(activity, Some(pipe::ReadWait::default()), "no registration or sleep on timeout");
     let start = now();
     ctx.expect_eq(wait(20), Some(false), "nothing came");
     ctx.expect_true(now().wrapping_sub(start) >= 20, "slept for the whole time");
@@ -722,6 +729,9 @@ fn test_wait_for_channel(ctx: &mut TestContext) {
         ctx.expect_true(now().wrapping_sub(start) < 2 * hz, "at once");
         pipe::read_with_mode(id, &mut byte, true, false);
     }
+    ctx.expect_eq(pipe::read_wait(id),
+        Some(pipe::ReadWait { attempted: true, queued: true, armed: true }),
+        "the channel recorded a blocking wait");
     // A program that ends while it waits leaves the others alone.
     let tids = begin(2);
     scheduler::kill_thread(tids[0]);

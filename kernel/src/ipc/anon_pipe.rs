@@ -126,6 +126,8 @@ struct AnonPipe {
     /// TIDs blocked waiting to read (pipe was empty).
     blocked_readers: Vec<u32>,
     blocked_reader_count: usize,
+    #[cfg(feature = "kunit")]
+    read_wait: ReadWait,
     /// TIDs blocked waiting to write (pipe was full).
     blocked_writers: Vec<u32>,
     blocked_writer_count: usize,
@@ -209,6 +211,8 @@ fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<En
         write_refs: 1,
         blocked_readers: readers,
         blocked_reader_count: 0,
+        #[cfg(feature = "kunit")]
+        read_wait: ReadWait::default(),
         blocked_writers: writers,
         blocked_writer_count: 0,
     });
@@ -394,16 +398,36 @@ pub(crate) fn wait_readable(id: u32, until: u32) -> Option<bool> {
         }
         // Registered and asleep before a writer gets the lock, so its wake
         // cannot be lost. Without a place in the list, look at every tick.
+        #[cfg(feature = "kunit")]
+        { pipe.read_wait.attempted = true; }
         let queued = note_sleeper(tid, id) && add_waiter(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, tid);
+        #[cfg(feature = "kunit")]
+        { pipe.read_wait.queued |= queued; }
         if scheduler::arm_signal_sleep(Some(if queued { until } else { now.wrapping_add(1) })) {
             remove_waiter(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, tid);
             forget_sleeper(tid);
             return None;
         }
+        #[cfg(feature = "kunit")]
+        { pipe.read_wait.armed = true; }
         drop(guard);
         scheduler::schedule();
         scheduler::arm_signal_sleep(None);
     }
+}
+
+/// Sticky for this channel, even after the waiter removes itself.
+#[cfg(feature = "kunit")]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ReadWait {
+    pub(crate) attempted: bool,
+    pub(crate) queued: bool,
+    pub(crate) armed: bool,
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn read_wait(id: u32) -> Option<ReadWait> {
+    find_pipe(&mut PIPES.lock(), id).map(|p| p.read_wait)
 }
 
 #[cfg(feature = "kunit")]
