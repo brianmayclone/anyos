@@ -57,7 +57,7 @@ lxe run /usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D /v
 
 ## Remove packages
 
-`lxe apt remove galculator` removes a Debian package, as does **Remove** in the App Store. All Linux programs must be closed, and an administrator has to approve it.
+`lxe apt remove galculator` removes a Debian package, as does **Remove** in the App Store. All Linux programs must be closed, and an administrator has to approve it. An account that is an administrator is not asked.
 
 - Packages that LXE installed only as dependencies go as well, once no other package needs them.
 - These stay: the Linux base system, packages you asked for by name, and packages from before LXE kept this record.
