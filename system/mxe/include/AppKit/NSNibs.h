@@ -62,6 +62,15 @@ typedef NSString *NSNibName;
 @property (getter=isHighlighted) BOOL highlighted;
 - (instancetype)initTextCell:(NSString *)s;
 @end
+@interface NSMatrix : NSControl
+@property (readonly) NSInteger numberOfRows, numberOfColumns, selectedRow, selectedColumn;
+@property (readonly, nullable) NSCell *selectedCell;
+@property (readonly, copy) NSArray *cells;
+- (nullable NSCell *)cellAtRow:(NSInteger)row column:(NSInteger)col;
+- (void)selectCellAtRow:(NSInteger)row column:(NSInteger)col;
+- (BOOL)selectCellWithTag:(NSInteger)tag;
+- (NSRect)cellFrameAtRow:(NSInteger)row column:(NSInteger)col;
+@end
 @class NSText, NSEvent;
 @interface NSCell (NSLines)
 @property NSLineBreakMode lineBreakMode;

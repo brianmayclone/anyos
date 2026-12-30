@@ -144,7 +144,7 @@ def main():
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "107 checks, 0 failures"),
-                   ("mac nib | grep -i -e checks -e fail", "109 checks, 0 failures"),
+                   ("mac nib | grep -i -e checks -e fail", "139 checks, 0 failures"),
                    ("mac documents", "72 checks, 0 failures"),
                    ("mac table | grep -i -e checks -e fail", "61 checks, 0 failures"),
                    ("mac image | grep -i -e checks -e fail", "image: 66 checks, 0 failures"),

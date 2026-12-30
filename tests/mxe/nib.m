@@ -93,7 +93,14 @@ static NSData *file(void) {
   Ref *tabs = view(@"NSTabView", @"{{20, 150}, {200, 100}}", nil); set(tabs, @"NSTabViewItems", list(@"NSMutableArray", @[one, two])); set(tabs, @"NSSelectedTabViewItem", two);
   Ref *panel = add(@[@"NSCustomView", @"NSClassName", text(@"Panel"), @"NSFrame", text(@"{{250, 150}, {60, 50}}"), @"NSvFlags", @0x112]);
   Ref *strange = view(@"NSNobodyKnowsThisView", @"{{320, 150}, {30, 30}}", nil);
-  Ref *content = view(@"NSView", @"{{0, 0}, {400, 300}}", nil); set(content, @"NSSubviews", list(@"NSArray", @[button, check, field, off, popup, stepper, parts, tabs, panel, strange]));
+  Ref *matrix = view(@"NSMatrix", @"{{220, 210}, {170, 60}}", nil);
+  NSMutableArray *cells = [NSMutableArray array];
+  for (int i = 0; i < 6; i++)
+    [cells addObject:add(@[@"NSButtonCell", @"NSTag", @(21 + i), @"NSContents", text(@"Option")])];
+  set(matrix, @"NSCells", list(@"NSArray", cells));
+  set(matrix, @"NSNumRows", @2); set(matrix, @"NSNumCols", @3);
+  set(matrix, @"NSSelectedRow", @1); set(matrix, @"NSSelectedCol", @0);
+  Ref *content = view(@"NSView", @"{{0, 0}, {400, 300}}", nil); set(content, @"NSSubviews", list(@"NSArray", @[button, check, field, off, popup, stepper, parts, tabs, panel, strange, matrix]));
   Ref *window = add(@[@"NSWindowTemplate", @"NSWindowClass", text(@"NSWindow"), @"NSWindowTitle", text(@"From a file"), @"NSWindowStyleMask", @15, @"NSWindowRect", text(@"{{100, 100}, {400, 300}}"), @"NSWTFlags", @0x40000000, @"NSWindowView", content]);
   Ref *defaults = add(@[@"NSUserDefaultsController"]); NSMutableArray *links = [NSMutableArray array];
   for (NSArray *l in @[@[@"window", window], @[@"field", field], @[@"panel", panel], @[@"noSuchOutlet", panel]]) [links addObject:add(@[@"NSNibOutletConnector", @"NSSource", owner, @"NSDestination", l[1], @"NSLabel", text(l[0])])];
@@ -102,10 +109,57 @@ static NSData *file(void) {
   set(data, @"NSRoot", owner); set(data, @"NSConnections", list(@"NSArray", links)); set(data, @"NSObjectsKeys", list(@"NSArray", @[window, content, button])); set(data, @"NSObjectsValues", list(@"NSArray", @[owner, window, content])); return archive();
 }
 
+static BOOL onlySelected(NSMatrix *matrix, NSInteger tag) {
+  for (NSInteger i = 0; i < 6; i++) {
+    NSCell *cell = [matrix cellAtRow:i / 3 column:i % 3];
+    if (![cell isKindOfClass:[NSButtonCell class]] || cell.tag != 21 + i ||
+        cell.state != (cell.tag == tag ? NSControlStateValueOn : NSControlStateValueOff)) return NO;
+  }
+  return YES;
+}
+
+static void matrixSelection(NSMatrix *matrix) {
+  CHECK(matrix.numberOfRows == 2 && matrix.numberOfColumns == 3);
+  CHECK(matrix.selectedRow == 1 && matrix.selectedColumn == 0);
+  CHECK(matrix.selectedCell == [matrix cellAtRow:1 column:0] && onlySelected(matrix, 24));
+  [matrix cellAtRow:0 column:0].state = NSControlStateValueOn;
+  [matrix selectCellAtRow:0 column:2];
+  CHECK(matrix.selectedRow == 0 && matrix.selectedColumn == 2);
+  CHECK(matrix.selectedCell == [matrix cellAtRow:0 column:2] && onlySelected(matrix, 23));
+  CHECK([matrix selectCellWithTag:25]);
+  CHECK(matrix.selectedRow == 1 && matrix.selectedColumn == 1);
+  CHECK(matrix.selectedCell == [matrix cellAtRow:1 column:1] && onlySelected(matrix, 25));
+  // Flattening (0, 3) without checking the column would select (1, 0).
+  CHECK(![matrix cellAtRow:0 column:3] && ![matrix cellAtRow:-1 column:1]);
+  [matrix selectCellAtRow:0 column:3];
+  CHECK(matrix.selectedRow == 1 && matrix.selectedColumn == 1 && onlySelected(matrix, 25));
+  CHECK(![matrix selectCellWithTag:99]);
+  CHECK(matrix.selectedCell == [matrix cellAtRow:1 column:1] && onlySelected(matrix, 25));
+
+  Controller *sink = [Controller new];
+  matrix.target = sink;
+  matrix.action = @selector(press:);
+  NSRect last = [matrix cellFrameAtRow:1 column:2];
+  CHECK(last.origin.y == 30 && last.size.height == 30 && last.origin.x > 110);
+  NSPoint p = [matrix convertPoint:NSMakePoint(140, 45) toView:nil];
+  NSEvent *event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:p modifierFlags:0
+                                    timestamp:0 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:1];
+  NSCell *cell = [matrix cellAtRow:1 column:2];
+  cell.enabled = NO;
+  [matrix mouseDown:event];
+  CHECK(sink.pressed == 0 && onlySelected(matrix, 25));
+  cell.enabled = YES;
+  [matrix mouseDown:event];
+  CHECK(sink.pressed == 1 && onlySelected(matrix, 26));
+  matrix.target = nil;
+  matrix.action = NULL;
+}
+
 static int look(NSData *f) { @autoreleasepool {
   NSUserDefaults *d = NSUserDefaults.standardUserDefaults; [d setBool:NO forKey:@"MXENibCheck"]; Controller *c = [Controller new]; NSArray *top = nil; CHECK([[[NSNib alloc] initWithNibData:f bundle:nil] instantiateWithOwner:c topLevelObjects:&top]);
   CHECK(c.awake == 1); CHECK(top.count == 1 && top[0] == c.window); CHECK([c.window.title isEqual:@"From a file"]); CHECK(NSEqualSizes([c.window.contentView frame].size, NSMakeSize(400, 300))); CHECK(!c.window.visible); CHECK(!c.window.releasedWhenClosed);
-  NSArray *v = [c.window.contentView subviews]; CHECK(v.count == 10); if (v.count != 10) return 1;
+  NSArray *v = [c.window.contentView subviews]; CHECK(v.count == 11); if (v.count != 11) return 1;
+  matrixSelection(v[10]);
   NSButton *button = v[0], *check = v[1]; CHECK([button.title isEqual:@"Press"]); [button performClick:nil]; CHECK(c.pressed == 1);
   CHECK([check.title isEqual:@"Check"]); CHECK(check.state == NSControlStateValueOff); // the preference wins over the file
   [d setBool:NO forKey:@"MXENibCheck"]; [check performClick:nil]; CHECK([d boolForKey:@"MXENibCheck"]); [[NSUserDefaultsController.sharedUserDefaultsController values] setValue:@NO forKey:@"MXENibCheck"]; CHECK(check.state == NSControlStateValueOff);
