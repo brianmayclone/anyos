@@ -45,6 +45,8 @@ struct Intro {
     scroll: ui::ScrollView,
     /// Where the buttons start
     foot: i32,
+    /// The size of the screen that the window was made for
+    area: (u32, u32),
     back: ui::LinkLabel,
     skip: ui::LinkLabel,
     next: ui::Button,
@@ -102,18 +104,13 @@ pub fn run(first: bool) -> Option<u16> {
         | ui::WIN_FLAG_NOT_RESIZABLE
         | ui::WIN_FLAG_SKIP_TASKBAR
         | ui::WIN_FLAG_SHADOW;
-    // With a large scale the buttons stay in view and the page scrolls.
-    let height = H.min(ui::work_area().3).max(FOOT + 200);
-    let foot = (height - FOOT) as i32;
-    let width = if height < H { page_width() + BAR } else { page_width() };
+    let (width, height) = window_size();
     let win = ui::Window::new_with_flags(t("Welcome to anyOS"), -1, -1, width, height, flags);
     let scroll = ui::ScrollView::new();
     scroll.set_position(0, 0);
-    scroll.set_size(width, foot as u32);
     win.add(&scroll);
     let page = ui::View::new();
     page.set_position(0, 0);
-    page.set_size(page_width(), PAGE);
     scroll.add(&page);
     let link = || {
         let link = ui::LinkLabel::new("");
@@ -126,12 +123,11 @@ pub fn run(first: bool) -> Option<u16> {
     back.on_click(|_| go_back());
     skip.on_click(|_| go_on());
     let next = ui::Button::new("");
-    next.set_position((width as i32 - 220) / 2, foot + 14);
     next.set_size(220, 34);
     next.on_click(|_| primary());
     win.add(&next);
     if first {
-        power_menu(&win, width);
+        power_menu(&win);
     } else {
         win.on_close(|_| close());
     }
@@ -151,13 +147,14 @@ pub fn run(first: bool) -> Option<u16> {
     wifi.hold = first;
     unsafe {
         INTRO = Some(Intro {
-            win, page, scroll, foot, back, skip, next, wifi,
+            win, page, scroll, foot: 0, area: (0, 0), back, skip, next, wifi,
             current: Page::Welcome,
             seen: alloc::vec![Page::Welcome],
             list: None, note: None, ring: None, password: None, joining: None, clock: None, settled: None,
             first, draft: Default::default(), form: None, account: None,
         })
     };
+    fit();
     build();
     ui::set_timer(250, poll);
     ui::run();
@@ -170,13 +167,44 @@ pub fn run(first: bool) -> Option<u16> {
 }
 static mut MADE: Option<u16> = None;
 
+/// With a large scale the buttons stay in view and the page scrolls.
+fn window_size() -> (u32, u32) {
+    let height = H.min(ui::work_area().3).max(FOOT + 200);
+    (if height < H { page_width() + BAR } else { page_width() }, height)
+}
+
+/// Lay the window out for the screen. Its saved scale may come only after the
+/// window, and a monitor can change at any time. True if something changed.
+fn fit() -> bool {
+    let Some(i) = intro() else { return false };
+    let (x, y, w, h) = ui::work_area();
+    if i.area == (w, h) {
+        return false;
+    }
+    let first = i.area == (0, 0);
+    i.area = (w, h);
+    let (width, height) = window_size();
+    i.foot = (height - FOOT) as i32;
+    if !first {
+        i.win.resize(width, height);
+        let middle = |start: u32, room: u32, size: u32| (start + room.saturating_sub(size) / 2) as i32;
+        i.win.move_to(middle(x, w, width), middle(y, h, height));
+    }
+    i.scroll.set_size(width, i.foot as u32);
+    i.page.set_size(page_width(), PAGE);
+    i.next.set_position((width as i32 - 220) / 2, i.foot + 14);
+    if let Some(button) = unsafe { POWER } {
+        button.set_position(width as i32 - 48, 14);
+    }
+    true
+}
+
 /// Nobody has signed in, so there is no other way to turn the computer off.
-fn power_menu(win: &ui::Window, width: u32) {
+fn power_menu(win: &ui::Window) {
     let button = ui::IconButton::new("");
     button.set_system_icon("power", ui::IconType::Outline, 0xFFFF_FFFF, 18);
     button.set_flat_style(true);
     button.set_color(0x4000_0000);
-    button.set_position(width as i32 - 48, 14);
     button.set_size(34, 34);
     button.set_tooltip(t("Power"));
     win.add(&button);
@@ -482,6 +510,10 @@ fn join() {
 }
 
 fn poll() {
+    if fit() {
+        account::keep();
+        build();
+    }
     let Some(i) = intro() else { return };
     if let Some((clock, map)) = &i.clock {
         clock.set_text(&zone_picker::time_text());
