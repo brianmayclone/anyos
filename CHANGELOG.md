@@ -2,6 +2,12 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
+## Next version
+
+### Windows programs
+
+- The Windows app installer now tells you when it cannot read an MSIX package signature.
+
 ## 0.6.9436 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).

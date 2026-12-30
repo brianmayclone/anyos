@@ -219,6 +219,13 @@ CAB files only. The package check stops before installation on this error.
 The result applies to this MSIX from Finder. The WinRT staging API and
 standalone Python installers have separate paths.
 
+The [offline dialog test](../../tests/compat/windows_msix_messages.py)
+compared the two front ends on the same technical root guest
+(`a71286e53c96`). A local package with an unreadable signature returned
+`0x8009200D` in both runs. Only the warning text changed. For a package
+without a signature, both runs returned `0x800B0100` and the dialog
+contents matched pixel for pixel. Neither test installed a package.
+
 #### Package identity and trust data
 
 A process belongs to a package if its program lies in the folder of a
