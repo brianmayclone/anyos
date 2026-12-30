@@ -72,6 +72,8 @@ static void __stdcall service(U count, W **args) {
     state[4] = GetUserNameW(user, &size) && same(user, L"windows-setup") ? 900 : 1;
     state[5] = count;
     SetServiceStatus(handle, state);
+    // In WXE the service ends with this function.
+    while (*(volatile U *)(state + 1) != 1) Sleep(50);
 }
 static U starts(const W *name, U access, U count, const W **args) {
     H manager = OpenSCManagerW(0, 0, 1), s = OpenServiceW(manager, name, access);
@@ -109,7 +111,7 @@ static void setup(int on) {
     // Start, stop and read for users, as the setup of a game store does it
     static const W users[] = L"D:(A;;CCLCSWRPWPDTLOCRRC;;;BU)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)";
     make(manager, good, L"\"" SAFE L"\\s.exe\" serve", users);
-    make(manager, reads, L"\"" SAFE L"\\s.exe\" serve", L"D:(A;;CCLCSWLOCRRC;;;BU)");
+    make(manager, reads, L"\"" SAFE L"\\s.exe\" serve", L"D:(A;;CCLCSWLOCRRC;;;BU)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)");
     make(manager, bare, L"\"" SAFE L"\\s.exe\" serve", 0);
     make(manager, outside, L"\"" OPEN L"\\s.exe\" serve", users);
 }
@@ -161,6 +163,7 @@ void mainCRTStartup(void) {
     U now[7];
     H manager = OpenSCManagerW(0, 0, 1), s = OpenServiceW(manager, good, READ | START | STOP);
     check(s && QueryServiceStatus(s, now), 8);
+    for (U i = 0; i < 100 && now[1] == 2; ++i) Sleep(50), QueryServiceStatus(s, now);
     check(now[1] == 4 && now[4] == 900 && now[5] == 3, 9);
     check(!StartServiceW(s, 0, 0) && GetLastError() == 1056, 10);
     check(!ControlService(s, 1, now) && GetLastError() == 5, 11);
