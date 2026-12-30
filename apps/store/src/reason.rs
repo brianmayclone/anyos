@@ -58,3 +58,41 @@ fn other_reasons_stay() {
     assert_eq!(of(log).as_deref(), Some("vim is needed by git"));
     assert_eq!(of("all good\n"), None);
 }
+
+/// Keep library diagnostics in the worker log. Only these translation keys
+/// reach the status bar and alert, including for previously unknown errors.
+pub fn windows(error: &str, removing: bool) -> &'static str {
+    match error {
+        "Installation cancelled" => "Installation cancelled",
+        "Administrator approval required" => "Administrator approval is required.",
+        "Restart required" => "Restart required",
+        "Invalid MSI checksum" | "Original MSI package not found"
+        | "Windows installation has changed" | "Windows product not installed" =>
+            "This installation could not be verified.",
+        _ if removing => "The app could not be removed.",
+        "Installer checksum mismatch" => "The download could not be verified. Try again.",
+        "Download failed" => "The download failed. Check your internet connection and try again.",
+        "Cannot allocate download name" | "Cannot create download" | "Cannot publish download"
+        | "Cannot save download" => "The installer could not be saved. Check the available space.",
+        "Already installed" | "Already installed from another listing"
+        | "Another version is installed" => "This app is already installed.",
+        "Ambiguous application bundle" | "Ambiguous or unchanged registration"
+        | "Ambiguous registration" | "Application bundle not found"
+        | "Conflicting bundle path" | "Conflicting installation metadata"
+        | "Conflicting registration" | "No installation change detected"
+        | "Windows Installer package was not registered" =>
+            "The installer finished, but the app could not be identified.",
+        _ => "The app could not be installed.",
+    }
+}
+
+#[test]
+fn windows_errors_keep_technical_details_out_of_alerts() {
+    assert_eq!(windows("Installation cancelled", true), "Installation cancelled");
+    assert_eq!(windows("Already installed from another listing", false), "This app is already installed.");
+    assert_eq!(windows("Conflicting installation metadata", false),
+        "The installer finished, but the app could not be identified.");
+    assert_eq!(windows("Installer checksum mismatch", false), "The download could not be verified. Try again.");
+    assert_eq!(windows("Unknown failure", true), "The app could not be removed.");
+    assert_eq!(windows("Unknown failure", false), "The app could not be installed.");
+}

@@ -267,6 +267,10 @@ fn worker() {
     let Some(request) = take(&REQUEST) else {
         return;
     };
+    let windows_removal = match request.as_ref() {
+        Job::Windows { remove, .. } => Some(*remove),
+        _ => None,
+    };
     let result = match *request {
         Job::Linux(request) => install(&request),
         Job::LinuxRemove(app) => remove(&app),
@@ -292,6 +296,10 @@ fn worker() {
         Ok(()) => log_line("Done."),
         Err(e) => log_line(&format!("ERROR: {e}")),
     }
+    let result = match windows_removal {
+        Some(remove) => result.map_err(|error| crate::reason::windows(error, remove)),
+        None => result,
+    };
     RESULT.store(Box::into_raw(Box::new(result)), Ordering::Release);
 }
 

@@ -200,3 +200,25 @@ fn icons_of_packages_with_several_programs() {
         assert!(icon.starts_with(&format!("{package}_")) && icon.ends_with(".png"), "{icon}");
     }
 }
+
+#[test]
+fn windows_status_messages_are_translated() {
+    for (language, dictionary) in [
+        ("de", include_str!("../../sysroot/System/translations/de.json")),
+        ("fr", include_str!("../../sysroot/System/translations/fr.json")),
+        ("it", include_str!("../../sysroot/System/translations/it.json")),
+    ] {
+        for error in [
+            "Installation cancelled", "Administrator approval required", "Restart required",
+            "Invalid MSI checksum", "Installer checksum mismatch", "Download failed",
+            "Cannot save download", "Already installed", "Application bundle not found",
+            "Windows installer failed", "Other",
+        ] {
+            for removing in [true, false] {
+                let key = reason::windows(error, removing);
+                assert!(dictionary.contains(&format!("\"{key}\": ")), "{language}: {key}");
+            }
+        }
+        assert!(dictionary.contains("\"Removal cancelled\": "));
+    }
+}
