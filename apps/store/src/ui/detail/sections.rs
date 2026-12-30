@@ -1,5 +1,28 @@
 use super::*;
 
+fn long_license(m: &Metadata) -> bool {
+    m.license.contains('\n') || m.license.len() > 64
+}
+
+// Keep long agreements out of the narrow value column and below the actions.
+pub(super) fn license(view: &ui::View, l: &Layout, m: &Metadata, mut y: i32) -> i32 {
+    if !long_license(m) {
+        return y;
+    }
+    heading(view, "License", l.x, y, l.inner);
+    y += 34;
+    let color = ui::theme::colors().text;
+    for line in wrap(&m.license, l.inner, |s| ui::measure_text(s, 0, 13).0) {
+        if line.is_empty() {
+            y += 9;
+        } else {
+            view.add(&text(&line, l.x, y, l.inner, 13, color, false));
+            y += 20;
+        }
+    }
+    y
+}
+
 pub(super) fn stats(
     view: &ui::View,
     l: &Layout,
@@ -10,7 +33,7 @@ pub(super) fn stats(
     let tc = ui::theme::colors();
     let download = size(m.download, m.estimate);
     let disk = size(m.installed, m.estimate);
-    let license = if m.license.contains('\n') || m.license.len() > 64 {
+    let license = if long_license(m) {
         ""
     } else {
         m.license.as_str()
@@ -108,7 +131,14 @@ pub(super) fn info(
         ),
         ("Version", version),
         ("Source", source),
-        ("License", &m.license),
+        (
+            "License",
+            if long_license(m) {
+                ""
+            } else {
+                m.license.as_str()
+            },
+        ),
         ("Permissions", &permissions),
     ] {
         if value.is_empty() {

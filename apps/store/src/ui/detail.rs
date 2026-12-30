@@ -241,7 +241,8 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
     }
     right = sections::info(&view, &l, pkg, &m, right);
     right = actions::secondary(state, &view, index, l.right_x, right, ready);
-    let full = (y.max(right) as u32 + 34).max(height);
+    let bottom = sections::license(&view, &l, &m, y.max(right));
+    let full = (bottom as u32 + 34).max(height);
     view.set_size(width, full);
     scroll.set_scroll_offsets(0, state.edition_page.offset.min((full - height) as i32));
     state.edition_page.scroll = Some(scroll);
