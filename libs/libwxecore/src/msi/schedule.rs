@@ -107,6 +107,7 @@ fn prefix_dll(kind: usize) -> bool {
 
 mod conditional_tail;
 mod installed_feature;
+mod deferred_pair;
 pub(super) mod scope;
 mod continue_group;
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
@@ -181,14 +182,14 @@ fn module_inputs(
 pub(super) fn for_order<'s, 'a>(
     db: &Streams,
     pool: &[&'a str],
-    steps: &'s [super::sequence::Step<'a>],
+    steps: &'s [super::sequence::Step<'a>], inactive: &alloc::collections::BTreeSet<&str>,
 ) -> Option<Vec<&'s super::sequence::Step<'a>>> {
     let Some(table) = db.get("!CustomAction") else { return Some(steps.iter().collect()) };
     if !steps.windows(2).any(|p| p[0].order > 0 && p[0].order == p[1].order) {
         return Some(steps.iter().collect());
     }
     let actions = index(db, pool, table)?;
-    order_rows(db, pool, table, &actions, steps)
+    deferred_pair::compare(db, pool, table, &actions, steps, inactive)
 }
 
 fn order_rows<'s, 'a>(
@@ -824,10 +825,10 @@ pub(super) fn early_plan<'a>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     // Tables are given as columns of texts, numbers follow a "#".
-    pub(super) fn sample(tables: &[(&str, &[&[&str]])]) -> Streams {
+    pub(in super::super) fn sample(tables: &[(&str, &[&[&str]])]) -> Streams {
         let mut db = Streams::new();
         let (mut pool, mut data, mut ids) = (vec![0; 4], Vec::new(), Vec::new());
         for (name, columns) in tables {

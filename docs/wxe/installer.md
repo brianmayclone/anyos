@@ -328,6 +328,20 @@ Commit actions run after the execution phase. WXE rejects unsupported
 schedules and active changes to services or access control lists.
 It can omit a service or permission row only when all its owning
 components are known to be inactive.
+
+Two deferred Continue DLL actions (type 3137) may share one position
+between InstallInitialize and InstallFinalize when exactly one is proven
+inactive by a removal guard. WXE requires an empty REMOVE property and a
+false condition during costing. The guard must be `REMOVE="ALL"` alone
+or follow a parenthesized group of feature state tests joined to the guard
+by AND. Both DLL declarations and sequence rows still undergo validation.
+Receipt replay must identify the same inactive actions.
+
+The x64 `--deferred-tie` fixture in `tests/compat/build-pe-msi-action.sh`
+checks separate execute and removal markers on cancellation and on a new
+install with ADDLOCAL=ALL. It also checks rollback, commit and uninstall.
+This fixture does not establish whether an original application installs.
+
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.

@@ -896,7 +896,7 @@ fn plan_with<T: Content>(
     let (mut register_progid, mut unregister_progid) = (false, false);
     let (mut register_types, mut unregister_types) = (false, false);
     let (mut write_environment, mut remove_environment) = (false, false);
-    let steps = sequence::steps(db, &pool, &preview.assignments)?;
+    let steps = sequence::transaction_steps(db, &pool, &preview.assignments, &preview.inactive_removals)?;
     let modules = selfreg::rows(db, &pool, &steps)?;
     let mut module_paths = BTreeMap::new();
     let mut protected = Vec::new();
@@ -1063,7 +1063,7 @@ fn plan_with<T: Content>(
             replay.values.insert((*id).into(), alloc::format!("C:\\{}", path.replace('/', "\\")));
         }
         let replayed = sequence::cost(db, &replay, true)?;
-        if replayed.aliases != preview.aliases
+        if replayed.inactive_removals != preview.inactive_removals || replayed.aliases != preview.aliases
             || replayed.overrides != preview.overrides
             || replayed.components != preview.components
             || replayed.advertised != preview.advertised

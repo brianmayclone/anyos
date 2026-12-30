@@ -104,22 +104,39 @@ __declspec(dllimport) unsigned MsiGetActiveDatabase(unsigned);
 __declspec(dllimport) unsigned GetFileAttributesW(const uint16_t *);
 __declspec(dllimport) uintptr_t CreateFileW(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, uintptr_t);
 __declspec(dllimport) int CloseHandle(uintptr_t);
+static unsigned marker(const uint16_t *path) {
+    uintptr_t h = CreateFileW(path, 0x40000000u, 0, 0, 1, 0, 0);
+    return h != UINTPTR_MAX && CloseHandle(h) ? 0 : 1603;
+}
+#ifdef WXE_DEFERRED_TIE
+__declspec(dllexport) unsigned MarkRemove(unsigned session) {
+    (void)session;
+    return marker(L"C:\\probe.remove");
+}
+#endif
 __declspec(dllexport) unsigned CheckScript(unsigned session) {
     uint16_t value[40];
     unsigned n = 40;
     int mode = MsiGetMode(session, 17) ? 17 : MsiGetMode(session, 18) ? 18 : 16;
+    const uint16_t *expected = L"C:\\Program Files (x86)\\MsiFeatures\\hello.txt";
+#ifdef WXE_DEFERRED_TIE
+    // The file batch can already be rolled back when UndoProbe runs.
+    if (mode == 17) expected = L"C:\\probe.execute";
+#endif
     if (!MsiGetMode(session, mode) || MsiGetActiveDatabase(session) ||
         MsiGetPropertyW(session, L"CustomActionData", value, &n) || n != 1 || value[0] != '0'+mode-16 ||
         !MsiSetPropertyW(session, L"Seed", L"5") ||
-        GetFileAttributesW(L"C:\\Program Files (x86)\\MsiFeatures\\hello.txt") == UINT32_MAX)
+        GetFileAttributesW(expected) == UINT32_MAX)
         return 1603;
     n = 40;
     if (MsiGetPropertyW(session, L"Seed", value, &n) || n) return 1603;
     n = 40;
     if (MsiGetPropertyW(session, L"ProductCode", value, &n) || n != (mode == 18 ? 0u : 38u)) return 1603;
+#ifdef WXE_DEFERRED_TIE
+    if (mode == 16) return marker(L"C:\\probe.execute");
+#else
     if (mode == 16) return 0;
-    uintptr_t h = CreateFileW(mode == 17 ? L"C:\\probe.undo" : L"C:\\probe.commit",
-                              0x40000000u, 0, 0, 1, 0, 0);
-    return h != UINTPTR_MAX && CloseHandle(h) ? 0 : 1603;
+#endif
+    return marker(mode == 17 ? L"C:\\probe.undo" : L"C:\\probe.commit");
 }
 #endif

@@ -212,7 +212,13 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
     done
     bash "$src/build-pe-msi-database.sh" "$out/scheduled.exe" --features "${client_flags[@]}"
 fi
-if [[ ${3:-} == --deferred && $arch == x64 ]]; then
+if [[ $arch == x64 && ( ${3:-} == --deferred || ${3:-} == --deferred-tie ) ]]; then
+    deferred_flags=(-DWXE_DEFERRED)
+    execute_type=3073
+    if [[ $3 == --deferred-tie ]]; then
+        deferred_flags+=(-DWXE_DEFERRED_TIE)
+        execute_type=3137
+    fi
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt
     printf 'shared\n' >shared.txt
@@ -220,7 +226,7 @@ if [[ ${3:-} == --deferred && $arch == x64 ]]; then
     printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS CreateFileW CloseHandle GetFileAttributesW >kernel32.def
     for lib in msi kernel32; do llvm-dlltool -m "$machine" -k -d "$lib.def" -l "$lib.lib"; done
     clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
-        -Wall -Wextra -Werror -DWXE_DEFERRED -c "$src/windows_msi_action_dll.c" -o probe.obj
+        -Wall -Wextra -Werror "${deferred_flags[@]}" -c "$src/windows_msi_action_dll.c" -o probe.obj
     lld-link /machine:x64 /nodefaultlib /dll /noentry /out:probe.dll probe.obj msi.lib kernel32.lib
     sed '/<Media /a\
     <Property Id="Seed" Value="3"/>\
@@ -233,7 +239,11 @@ if [[ ${3:-} == --deferred && $arch == x64 ]]; then
     msiinfo export "$out/script.msi" InstallExecuteSequence >InstallExecuteSequence.idt
     printf 'UndoProbe\t\t6401\r\nExecuteProbe\t\t6402\r\nCommitProbe\t\t6403\r\nCancelProbe\tPUBLIC_FLAG=1\t6404\r\n' >>InstallExecuteSequence.idt
     printf 'Action\tType\tSource\tTarget\tExtendedType\r\ns72\ti2\tS72\tS255\tI4\r\nCustomAction\tAction\r\n' >CustomAction.idt
-    printf 'UndoProbe\t3329\tProbe\tCheckScript\t\r\nExecuteProbe\t3073\tProbe\tCheckScript\t\r\nCommitProbe\t3585\tProbe\tCheckScript\t\r\nCancelProbe\t3073\tProbe\tCancelAction\t\r\n' >>CustomAction.idt
+    printf 'UndoProbe\t3329\tProbe\tCheckScript\t\r\nExecuteProbe\t%s\tProbe\tCheckScript\t\r\nCommitProbe\t3585\tProbe\tCheckScript\t\r\nCancelProbe\t3073\tProbe\tCancelAction\t\r\n' "$execute_type" >>CustomAction.idt
+    if [[ $3 == --deferred-tie ]]; then
+        printf 'RemoveProbe\t(&Extra=3 Or (!Extra=3 And &Extra=-1)) And REMOVE="ALL"\t6402\r\n' >>InstallExecuteSequence.idt
+        printf 'RemoveProbe\t3137\tProbe\tMarkRemove\t\r\n' >>CustomAction.idt
+    fi
     msibuild "$out/script.msi" -i CustomAction.idt -i InstallExecuteSequence.idt
-    bash "$src/build-pe-msi-database.sh" "$out/script.exe" --features -DWXE_DEFERRED
+    bash "$src/build-pe-msi-database.sh" "$out/script.exe" --features "${deferred_flags[@]}"
 fi

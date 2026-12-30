@@ -43,6 +43,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - Windows Installer now checks the installation folder set immediately after costing even when the first DLL runs later (#2976).
 - Older 32-bit Windows programs can read and write the C runtime variables for the startup environment and file modes (#2816).
+- Windows Installer accepts two deferred Continue DLL actions at the same position when a removal guard rules one out during installation (#7).
 - Windows Installer supports FirstSequence property assignments and keeps property changes from DLL actions marked Continue before a required call (#7).
 - Windows Installer keeps table order for unconditional Continue DLLs sharing a position between CostFinalize and InstallInitialize (#7).
 - Windows Installer skips late DLL actions that require a previously local feature on a fresh install (#7).

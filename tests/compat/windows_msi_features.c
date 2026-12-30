@@ -10,6 +10,9 @@ IMPORT int MsiGetUserInfoW(const Unit *, Unit *, unsigned *, Unit *, unsigned *,
 IMPORT int MsiUseFeatureW(const Unit *, const Unit *);
 IMPORT int MsiUseFeatureExW(const Unit *, const Unit *, unsigned, unsigned);
 IMPORT unsigned GetFileAttributesW(const Unit *);
+#ifdef WXE_DEFERRED_TIE
+IMPORT int DeleteFileW(const Unit *);
+#endif
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #define PRODUCT L"{72EA19D2-8A74-46C9-BDE8-AB876113ADB1}"
 #define BASE L"C:\\Program Files (x86)\\MsiFeatures"
@@ -48,6 +51,10 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
     unsigned result = MsiInstallProductW(MSI, properties);
     if (result)
         ExitProcess(result);
+#ifdef WXE_DEFERRED_TIE
+    if (GetFileAttributesW(L"C:\\probe.execute") == UINT32_MAX ||
+        GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX) ExitProcess(99);
+#endif
     if ((GetFileAttributesW(MAIN_FILE) != UINT32_MAX) != main)
         ExitProcess(stage + 1);
     // A negative expectation is advertised, with no private file on disk.
@@ -146,13 +153,26 @@ void mainCRTStartup(void) {
     if (GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(1);
 #ifdef WXE_DEFERRED
+#ifdef WXE_DEFERRED_TIE
+    if (GetFileAttributesW(L"C:\\probe.execute") != UINT32_MAX ||
+        GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX) ExitProcess(97);
+#endif
     unsigned status = MsiInstallProductW(MSI, L"PUBLIC_FLAG=1");
     if (status != 1602) ExitProcess(status ? status : 94);
     if (GetFileAttributesW(BASE) != UINT32_MAX ||
         GetFileAttributesW(L"C:\\probe.undo") == UINT32_MAX ||
         GetFileAttributesW(L"C:\\probe.commit") != UINT32_MAX) ExitProcess(95);
+#ifdef WXE_DEFERRED_TIE
+    // The successful transaction must create its own execute marker.
+    if (GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX ||
+        !DeleteFileW(L"C:\\probe.execute")) ExitProcess(98);
+#endif
     check(L"PUBLIC_FLAG=0 ADDLOCAL=ALL", 1, 1, 10);
     if (GetFileAttributesW(L"C:\\probe.commit") == UINT32_MAX) ExitProcess(96);
+#ifdef WXE_DEFERRED_TIE
+    if (GetFileAttributesW(L"C:\\probe.execute") == UINT32_MAX ||
+        GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX) ExitProcess(99);
+#endif
     ExitProcess(0);
 #endif
 #ifdef WXE_SCHEDULED

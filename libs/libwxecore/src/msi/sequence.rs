@@ -13,26 +13,10 @@ pub(super) fn no_odbc_tables(db: &Streams) -> bool {
     !db.keys().any(|key| key.starts_with("!ODBC"))
 }
 
-pub(super) fn steps<'a>(
-    db: &Streams,
-    pool: &[&'a str],
-    aliases: &folders::Aliases,
-) -> Option<Vec<Step<'a>>> {
-    let steps = ordered_steps(db, pool)?;
-    if super::schedule::for_order(db, pool, &steps)?.windows(2).any(|p| {
-        p[0].order > 0
-            && p[0].order == p[1].order
-            // A table-free ODBC setup has no output that could affect
-            // validation. No other ties between standard actions qualify.
-            && !(matches!((p[0].name, p[1].name),
-                ("SetODBCFolders", "ValidateProductID") | ("ValidateProductID", "SetODBCFolders"))
-                && no_odbc_tables(db))
-            && !(aliases.contains_key(p[0].name) && aliases.contains_key(p[1].name))
-    }) {
-        return None;
-    }
-    Some(steps)
-}
+mod order;
+#[cfg(test)]
+pub(super) use order::steps;
+pub(super) use order::transaction_steps;
 
 pub(super) fn ordered_steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>> {
     let seq = db.get("!InstallExecuteSequence")?;
@@ -643,6 +627,7 @@ pub struct Preview<'a> {
     pub(super) assignments: folders::Aliases<'a>,
     pub(super) overrides: folders::Overrides<'a>,
     pub(super) handled_actions: Vec<&'a str>,
+    pub(super) inactive_removals: order::Inactive<'a>,
     /// A launch condition or an error action stops the installation.
     pub(super) refused: bool,
     pub actions: usize,
@@ -1069,6 +1054,7 @@ fn cost_for_user<'a>(
         overrides,
         advertised,
         handled_actions,
+        inactive_removals: order::Inactive::new(),
         refused,
         actions: actions.len(),
         custom_actions: custom.len(),
@@ -1327,6 +1313,11 @@ fn cost_for_user<'a>(
                         return None;
                     }
                     result.handled_actions.push(step.name);
+                    if ty == 3137 && after.get("REMOVE").is_some_and(|v| v.is_empty())
+                        && order::removal_only(step.condition, active)
+                        && actions.iter().any(|other| other.order == step.order && other.name != step.name) {
+                        result.inactive_removals.insert(step.name);
+                    }
                     if !options.replay && active? {
                         let phase = script_phase(db, &actions, step.order, installed, folders_created)?;
                         // DuplicateFile rows share the file write batch.
