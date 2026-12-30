@@ -9,7 +9,7 @@ use anyos_std::net;
 use libanyui_client as ui;
 use ui::Widget;
 
-use crate::layout;
+use crate::{layout, types::BuiltinId};
 mod wireless;
 
 fn wireless_card(panel: &ui::View, available: bool) {
@@ -170,13 +170,12 @@ fn adapter_card(panel: &ui::View, a: &net::Adapter, entry: [u8; ENTRY]) {
     method.set_text_color(layout::text_dim());
     method.set_font_size(13);
     row.add(&method);
-    let label = method.id();
     let button = ui::Button::new(i18n::t("Configure..."));
     button.set_dock(ui::DOCK_RIGHT);
     button.set_margin(8, 8, 0, 8);
     button.set_size(110, 28);
     let (name, fixed) = (a.name.clone(), a.fixed);
-    button.on_click(move |_| open_configure_dialog(&name, fixed.into(), &entry, label));
+    button.on_click(move |_| open_configure_dialog(&name, fixed.into(), &entry));
     row.add(&button);
 }
 
@@ -187,7 +186,6 @@ fn open_configure_dialog(
     iface_name: &str,
     current_method: u8,
     iface_buf: &[u8; ENTRY],
-    method_label_id: u32,
 ) {
     let title = i18n::t("Configure Network Interface");
     let win = ui::Window::new(title, -1, -1, 420, 340);
@@ -262,7 +260,6 @@ fn open_configure_dialog(
 
     let dd_id = dd.id();
     let wid = win_id;
-    let mlbl_id = method_label_id;
 
     let name = alloc::string::String::from(iface_name);
 
@@ -290,9 +287,11 @@ fn open_configure_dialog(
         apply_btn.set_enabled(false);
         crate::change::apply(&args, move |result| match result {
             Ok(()) => {
-                ui::Control::from_id(mlbl_id).set_text(if fixed { i18n::t("Static") } else { "DHCP" });
                 let w: ui::Window = unsafe { core::mem::transmute(wid) };
                 w.destroy();
+                crate::refresh_page(BuiltinId::Network);
+                // A new address from the router takes a moment.
+                ui::set_timer_raw(3000, look_again, 0);
             }
             Err(text) => {
                 apply_btn.set_enabled(true);
@@ -362,6 +361,11 @@ fn build_dialog_ip_row(
 }
 
 /// Read an IP address from a text field control.
+extern "C" fn look_again(timer: u32, _: u32, _: u64) {
+    ui::kill_timer(timer);
+    crate::refresh_page(BuiltinId::Network);
+}
+
 fn is_empty(field: u32) -> bool {
     let mut buf = [0u8; 16];
     ui::Control::from_id(field).get_text(&mut buf) == 0

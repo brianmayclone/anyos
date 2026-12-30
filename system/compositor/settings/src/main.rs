@@ -407,6 +407,18 @@ pub(crate) fn open_page(id: BuiltinId) {
     }
 }
 
+/// Read the page again if it is the one that is shown. Not for callbacks of
+/// its own controls, which would lose their place.
+pub(crate) fn refresh_page(id: BuiltinId) {
+    let s = app();
+    let idx = s.active_idx;
+    if s.pages[idx].id == id && s.pages[idx].panel_id != 0 {
+        ui::Control::from_id(s.pages[idx].panel_id).remove();
+        s.pages[idx].panel_id = 0;
+        build_page(idx);
+    }
+}
+
 // ── Sidebar click handler ───────────────────────────────────────────────────
 
 extern "C" fn sidebar_click_handler(_control_id: u32, _event_type: u32, userdata: u64) {
