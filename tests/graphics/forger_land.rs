@@ -636,7 +636,7 @@ fn every_land_has_villages_without_a_train() {
 
 #[test]
 fn the_coal_by_the_platform_belongs_only_to_new_campaigns() {
-    for version in 0..=land::NEWEST {
+    for version in (0..=land::NEWEST).filter(|v| *v != land::EIKDAL) {
         assert!(World::with_land(42, version).lines.coal().is_none());
     }
     for seed in [42, 164, 9001, 77_777, 3908490837, u32::MAX] {

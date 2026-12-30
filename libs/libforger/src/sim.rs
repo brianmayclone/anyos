@@ -1119,3 +1119,7 @@ impl Sim {
         out
     }
 }
+
+#[cfg(test)]
+#[path = "sim/shore_tests.rs"]
+mod shore_tests;

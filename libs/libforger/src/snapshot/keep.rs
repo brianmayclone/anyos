@@ -18,7 +18,7 @@ impl WorldSnapshot {
         let mut world = World::with_land(of.seed, of.land);
         // Previews have no name and live only for a moment.
         if self.lake.is_none() && !self.summary.id.is_empty() {
-            let taken = Taken::of(&world.lines, self);
+            let taken = Taken::new(&world.lines, self.modifications.keys().copied(), self.lived());
             self.lake = cove::find(&world.lines, &taken).map(|c| c.pos);
         }
         if self.lake.is_some() || !self.summary.id.is_empty() {
@@ -26,6 +26,16 @@ impl WorldSnapshot {
         }
         world.modifications = core::mem::take(&mut self.modifications);
         world
+    }
+
+    /// Columns where somebody is or was, or has something.
+    fn lived(&self) -> impl Iterator<Item = [i32; 2]> + '_ {
+        let at = |p: [f32; 3]| [p[0] as i32, p[2] as i32];
+        let flat = |c: &[i32; 3]| [c[0], c[2]];
+        let player = (!self.player.new_spawn).then(|| at([self.player.x, 0.0, self.player.z]));
+        let guests = self.guests.iter().flat_map(move |g| core::iter::once(at(g.pos)).chain(g.home.iter().map(flat)));
+        let theirs = self.helper.iter().map(move |h| at(h.pos)).chain(self.animals.iter().map(move |a| at(a.pos)));
+        player.into_iter().chain(self.home.iter().map(flat)).chain(guests).chain(theirs).chain(self.charts.iter().map(move |c| flat(&c.at)))
     }
 
     /// Write down how everything stands.
@@ -85,3 +95,7 @@ impl WorldSnapshot {
         sim.plants.trees.shoots = take(&mut self.shoots);
     }
 }
+
+#[cfg(test)]
+#[path = "clearing_tests.rs"]
+mod tests;

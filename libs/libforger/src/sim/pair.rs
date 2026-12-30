@@ -9,8 +9,7 @@ use crate::land::cove::AHEAD;
 use crate::life::Person;
 use crate::math::{add, scale, V3};
 
-/// Two rods in their forks have a line like people with the numbers from here.
-pub const RESTS: u32 = u32::MAX - 1;
+pub use crate::angling::RESTS;
 
 #[derive(Default)]
 pub struct Pair([Option<u32>; 2]);

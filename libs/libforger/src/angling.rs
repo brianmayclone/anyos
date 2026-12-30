@@ -13,6 +13,8 @@ use crate::world::World;
 use fish::{swim, wet, Kind, Shoal};
 
 /// Blocks of line on the reel.
+/// Persons from here on are rods that lie at the lake, not in a hand.
+pub const RESTS: u32 = u32::MAX - 1;
 pub const LINE: f32 = 24.0;
 /// Seconds to strike after a bite.
 const BITE: f32 = 1.3;
@@ -287,7 +289,7 @@ impl Angling {
                     }
                     Some((gap, true)) if gap < 12.0 => {}
                     // Nobody would strike.
-                    _ if l.person >= crate::sim::pair::RESTS => l.fish = None,
+                    _ if l.person >= RESTS => l.fish = None,
                     _ => {
                         l.fish = None;
                         // It takes a while until one looks this way.
