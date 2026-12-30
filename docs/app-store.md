@@ -181,6 +181,9 @@ use the icons from the Debian packages.
 Some apps use a dedicated installation path. GIMP, Blender, LibreOffice and
 Vulkan Tools use LXE's setup routines. Chrome and Minecraft Launcher require
 the original Linux x64 `.deb` selected from a local path without spaces.
+The Store requests all Debian dependencies for the selected program in one
+LXE command. On first use, that command also sets up LXE. Installing the
+selected local file remains a separate step with its own approval.
 Mosaic Studio takes the Linux x86-64 executable built from the project
 example. [Visual Studio Code, ChatGPT and Claude](lxe/vendor-desktops.md) use the built-in
 `lxe desktop-install` command. Geekbench downloads
