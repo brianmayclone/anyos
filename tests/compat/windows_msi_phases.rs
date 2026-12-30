@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 const KEY: &str = r"Software\anyOSPhaseProbe";
 
-fn package(root: &Path) -> Vec<u8> {
+fn package(root: &Path, private_guard: bool) -> Vec<u8> {
     let run = |program: &str, args: &[&str]| {
         let output = std::process::Command::new(program)
             .current_dir(root)
@@ -48,6 +48,10 @@ fn package(root: &Path) -> Vec<u8> {
     let mut actions = String::from(
         "Action\tType\tSource\tTarget\tExtendedType\r\ns72\ti2\tS72\tS255\tI4\r\nCustomAction\tAction\r\n",
     );
+    if private_guard {
+        sequence.extend_from_slice(b"Prepare\t\t31\r\nOptional\tPrivateFlag\t1501\r\n");
+        actions.push_str("Prepare\t1\tProbe\tPrepare\t\r\nOptional\t3137\tProbe\tOptional\t\r\n");
+    }
     for (name, order) in [
         ("BeforeFolders", 1502),
         ("BeforeFiles", 3999),
@@ -136,7 +140,7 @@ impl Read for Host {
 fn deferred_actions_observe_file_and_registry_phases() {
     let root = std::env::temp_dir().join(format!("wxe-worker-phases-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
-    let data = package(&root);
+    let data = package(&root, false);
     let drive = root.join("drive");
     let base = drive.join("Program Files (x86)");
     let dir = base.join("MsiDemo");
@@ -162,6 +166,46 @@ fn deferred_actions_observe_file_and_registry_phases() {
                 "first"
             );
         }
+    }
+    fs::DRIVE.set(previous);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "requires wixl, msiinfo and msibuild on PATH"]
+fn deferred_private_guard_uses_the_immediate_snapshot() {
+    let root = std::env::temp_dir().join(format!("wxe-worker-private-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let data = package(&root, true);
+    let drive = root.join("drive");
+    let base = drive.join("Program Files (x86)");
+    std::fs::create_dir_all(&base).unwrap();
+    let previous = fs::DRIVE.replace(drive.to_str().unwrap().into());
+    for (snapshot, active) in [
+        ("", None),
+        ("PrivateFlag\0\0", Some(false)),
+        ("PrivateFlag\0yes\0", Some(true)),
+    ] {
+        let mut reply = words(&[0, snapshot.encode_utf16().count() as u32]);
+        reply.extend(snapshot.encode_utf16().flat_map(u16::to_le_bytes));
+        let mut expected = words(&[0x52564735, 7, 0]);
+        expected.extend("Prepare".encode_utf16().flat_map(u16::to_le_bytes));
+        if let Some(enabled) = active {
+            if enabled {
+                expected.extend(words(&[0x52564736, 3137, 8, 0]));
+                expected.extend("Optional".encode_utf16().flat_map(u16::to_le_bytes));
+                reply.extend(words(&[0, 1]));
+            }
+            // Cancel at the first unconditional action, before creating folders.
+            expected.extend(action("BeforeFolders"));
+            reply.extend(words(&[1602, 1]));
+            expected.extend(words(&[1602]));
+        } else {
+            expected.extend(words(&[1620]));
+        }
+        let output = worker_exchange(1, data.len() as u32, Cursor::new(data.clone()), "", reply);
+        assert_eq!(output, expected, "private guard {active:?}");
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
     }
     fs::DRIVE.set(previous);
     std::fs::remove_dir_all(root).unwrap();

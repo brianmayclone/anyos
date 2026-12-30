@@ -378,6 +378,15 @@ been established. Two enabled actions still make the order ambiguous.
 The fixture sets SKIP_EXTRA=1 first and requires error 1620 with no action
 markers before testing both valid selections.
 
+The host test `deferred_private_guard_uses_the_immediate_snapshot` supplies
+a simulated immediate DLL reply to the installer worker. A missing private
+property leaves the deferred condition unresolved and the worker returns
+1620. An explicit empty value skips the optional DLL. A nonempty value
+requests it once. Both resolved cases cancel at the next unconditional
+action with 1602 before folder creation. Run the MSI host tests with
+`--ignored windows_msi_phases` and wixl, msiinfo and msibuild on PATH.
+The probe checks worker messages without executing a package DLL.
+
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.
