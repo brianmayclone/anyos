@@ -274,6 +274,15 @@ fn candidate(entry: &Value, market: &str) -> Option<((u8, u8), Installer, u64)> 
         None => "",
         Some(l) => l.as_str()?,
     };
+    let size = match entry.as_object()?.get("InstallerSize") {
+        None => 0,
+        Some(Value::Number(anyos_std::json::Number::Int(n)))
+            if (1..=crate::store_http::MAX_FILE as i64).contains(n) =>
+        {
+            *n as u64
+        }
+        _ => return None,
+    };
     let switches = &entry["InstallerSwitches"];
     let silent = if switches.is_null() {
         ""
@@ -295,11 +304,7 @@ fn candidate(entry: &Value, market: &str) -> Option<((u8, u8), Installer, u64)> 
     if !crate::valid_installer(&installer) {
         return None;
     }
-    Some((
-        (rank, locale_rank(locale, market)),
-        installer,
-        entry["InstallerSize"].as_u64().unwrap_or(0),
-    ))
+    Some(((rank, locale_rank(locale, market)), installer, size))
 }
 
 pub fn manifest(id: &str, market: &str, bytes: &[u8]) -> Option<Product> {
@@ -459,6 +464,19 @@ mod tests {
         assert_eq!(us.locale, "en-US");
         assert!(manifest(ID, "DEU", files.as_bytes()).is_none());
         assert!(manifest(ID, "AT", files.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn skip_oversized_setup_before_ranking() {
+        let too_big = SAMPLE.replace(
+            r#""Architecture""#,
+            r#""InstallerSize":268435457,"Architecture""#,
+        );
+        assert!(manifest(ID, "DE", too_big.as_bytes()).is_none());
+        let choices=too_big.replace(r#""Installers":["#,r#""Installers":[{"InstallerType":"exe","Architecture":"x86","InstallerSize":123,"Scope":"user","Markets":{"AllowedMarkets":["DE"]},"DownloadCommandProhibited":false,"InstallerUrl":"https://example.org/setup.exe","InstallerSha256":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"},"#);
+        let p = manifest(ID, "DE", choices.as_bytes()).unwrap();
+        assert_eq!(p.size, 123);
+        assert_eq!(p.installer.unwrap().arch, "x86");
     }
 
     #[test]

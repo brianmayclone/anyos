@@ -42,6 +42,18 @@ fn cached<T>(work: impl FnOnce(&mut Entries) -> T) -> T {
     answer
 }
 
+fn remember(entries: &mut Entries, market: &str, product: &Product, time: u32) {
+    entries.retain(|e| e.market != market || e.product.id != product.id);
+    if entries.len() >= 24 {
+        entries.remove(0);
+    }
+    entries.push(Entry {
+        market: market.into(),
+        product: product.clone(),
+        time,
+    });
+}
+
 fn lookup(
     id: &str,
     market: &str,
@@ -70,16 +82,7 @@ fn lookup(
     let Some(value) = microsoft::manifest(id, market, &bytes.ok_or(OFFLINE)?) else {
         return Ok(None);
     };
-    cached(|entries| {
-        if entries.len() >= 24 {
-            entries.remove(0);
-        }
-        entries.push(Entry {
-            market: market.into(),
-            product: value.clone(),
-            time: uptime_ms(),
-        });
-    });
+    cached(|entries| remember(entries, market, &value, uptime_ms()));
     Ok(Some(value))
 }
 
@@ -169,5 +172,27 @@ mod tests {
         assert!(product("bad/id", "DE", || true).is_err());
         let p = bundled().remove(0);
         assert_eq!(product(&p.id, "DE", || true).unwrap().source, "winget");
+    }
+
+    #[test]
+    fn updates_do_not_displace_another_market() {
+        let mut entries = Vec::new();
+        let mut p = Product {
+            id: "XP000000000001".into(),
+            version: "1".into(),
+            ..Product::default()
+        };
+        remember(&mut entries, "US", &p, 1);
+        remember(&mut entries, "DE", &p, 2);
+        p.version = "2".into();
+        remember(&mut entries, "DE", &p, 3);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].product.version, "1");
+        assert_eq!(entries[1].product.version, "2");
+        for index in 0..30 {
+            p.id = format!("XP{index:012}");
+            remember(&mut entries, "DE", &p, 4);
+        }
+        assert_eq!(entries.len(), 24);
     }
 }

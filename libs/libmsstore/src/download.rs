@@ -35,7 +35,16 @@ pub fn valid_installer(i: &Installer) -> bool {
         )
 }
 
-fn verified(path: &str, expected: &str, size: usize) -> bool {
+/// Verify an existing private file, including bytes after the installer payload.
+pub(crate) fn verified(path: &str, expected: &str, size: usize) -> bool {
+    if expected.len() != 64
+        || !expected.bytes().all(|c| c.is_ascii_hexdigit())
+        || size == 0
+        || size > store_http::MAX_FILE
+        || path.contains('\0')
+    {
+        return false;
+    }
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
         return false;
@@ -69,6 +78,17 @@ fn publish(temp: &str, path: &str) -> bool {
 #[cfg(not(feature = "host"))]
 fn publish(temp: &str, path: &str) -> bool {
     fs::rename_new(temp, path).is_ok()
+}
+
+fn write_all(mut bytes: &[u8], mut write: impl FnMut(&[u8]) -> u32) -> bool {
+    while !bytes.is_empty() {
+        let n = write(bytes) as usize;
+        if n == 0 || n > bytes.len() {
+            return false;
+        }
+        bytes = &bytes[n..];
+    }
+    true
 }
 
 type Sink<'a> = dyn FnMut(&[u8], Option<u64>) -> bool + 'a;
@@ -111,19 +131,15 @@ fn save(
     }
     let mut written = 0;
     let mut io_error = false;
-    let fetched = fetch(&mut |mut part, total| {
+    let fetched = fetch(&mut |part, total| {
         if part.len() > store_http::MAX_FILE - written {
             return false;
         }
-        while !part.is_empty() {
-            let n = fs::write(fd, part) as usize;
-            if n == 0 || n > part.len() {
-                io_error = true;
-                return false;
-            }
-            written += n;
-            part = &part[n..];
+        if !write_all(part, |bytes| fs::write(fd, bytes)) {
+            io_error = true;
+            return false;
         }
+        written += part.len();
         progress(written as u32, total.unwrap_or(0) as u32);
         true
     });
@@ -192,3 +208,6 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 }
+
+#[cfg(all(test, feature = "host"))]
+mod tests_extra;
