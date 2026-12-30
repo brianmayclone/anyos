@@ -193,11 +193,11 @@ const DT_DIR: u8 = 4;
 #[cfg(target_arch = "x86_64")]
 const DT_CHR: u8 = 2;
 const DT_LNK: u8 = 10;
-/// A descriptor takes 10 bits. The other 22 hold every process number that
-/// Linux itself allows.
-const PROC_FD_PACK_SHIFT: u32 = 10;
-const PROC_FD_PACK_MASK: u32 = (1 << PROC_FD_PACK_SHIFT) - 1;
-const _: () = assert!(crate::fs::fd_table::MAX_FDS == 1 << PROC_FD_PACK_SHIFT);
+/// Bits of the descriptor in a packed number. The highest bit chooses: programs
+/// that raise their limit have more, and the process number gets the rest.
+const PROC_FD_BITS: [u32; 2] = [10, 13];
+const PROC_FD_MANY: u32 = 1 << 31;
+const _: () = assert!(crate::fs::fd_table::HARD_MAX_FDS == 1 << PROC_FD_BITS[1]);
 
 pub(super) fn linux_read_proc_file(
     fd: u32,
@@ -1197,26 +1197,30 @@ fn proc_inode(file: u16, pid: u32) -> u64 {
 }
 
 fn pack_proc_fd(pid: u32, fd: u32) -> Option<u32> {
-    if pid > u32::MAX >> PROC_FD_PACK_SHIFT || fd > PROC_FD_PACK_MASK {
+    let many = fd >> PROC_FD_BITS[0] != 0;
+    let bits = PROC_FD_BITS[many as usize];
+    if pid >= PROC_FD_MANY >> bits || fd >> bits != 0 {
         return None;
     }
-    Some((pid << PROC_FD_PACK_SHIFT) | fd)
+    Some((many as u32) << 31 | pid << bits | fd)
 }
 
 fn unpack_proc_fd(packed: u32) -> (u32, u32) {
-    (packed >> PROC_FD_PACK_SHIFT, packed & PROC_FD_PACK_MASK)
+    let bits = PROC_FD_BITS[(packed >> 31) as usize];
+    let rest = packed & !PROC_FD_MANY;
+    (rest >> bits, rest & ((1 << bits) - 1))
 }
 
 #[cfg(feature = "kunit")]
 pub(crate) fn descriptor_names(ctx: &mut crate::kunit::TestContext) {
-    let last = crate::fs::fd_table::MAX_FDS as u32 - 1;
-    for pid in [1, 65535, 65536, 86591, u32::MAX >> PROC_FD_PACK_SHIFT] {
-        for fd in [0, 3, last] {
-            ctx.expect_true(pack_proc_fd(pid, fd).map(unpack_proc_fd) == Some((pid, fd)), "process and descriptor");
-        }
+    let last = crate::fs::fd_table::HARD_MAX_FDS as u32 - 1;
+    let kept = |pid, fd| pack_proc_fd(pid, fd).map(unpack_proc_fd) == Some((pid, fd));
+    for pid in [1, 65535, 65536, 86591, 262_143] {
+        ctx.expect_true([0, 3, 1023, 1024, last].iter().all(|&fd| kept(pid, fd)), "process and descriptor");
     }
+    ctx.expect_true(kept(2_097_151, 0) && kept(2_097_151, 1023), "the last process");
+    ctx.expect_true(pack_proc_fd(2_097_152, 0).is_none() && pack_proc_fd(262_144, 1024).is_none(), "no such process");
     ctx.expect_true(pack_proc_fd(1, last + 1).is_none(), "no such descriptor");
-    ctx.expect_true(pack_proc_fd((u32::MAX >> PROC_FD_PACK_SHIFT) + 1, 0).is_none(), "no such process");
 }
 
 fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {

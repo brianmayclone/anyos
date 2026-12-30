@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -19,10 +20,8 @@ enum { HIGH = 65536, TRIES = 80000 };
 
 static void *number(void *out) { *(int *)out = gettid(); return NULL; }
 
-static int look(void) {
+static int look_at(int fd) {
     char name[64], target[256];
-    int fd = open("/tmp", O_PATH | O_DIRECTORY);
-    CHECK(fd >= 0);
     snprintf(name, sizeof name, "/proc/self/fd/%d", fd);
     ssize_t n = readlink(name, target, sizeof target);
     CHECK(n == 4 && !memcmp(target, "/tmp", 4));
@@ -33,6 +32,15 @@ static int look(void) {
     snprintf(name, sizeof name, "/proc/self/fdinfo/%d", fd);
     CHECK(access(name, R_OK) == 0);
     return 0;
+}
+
+// Programs may raise their limit, and then have descriptors up to 8191.
+static int look(void) {
+    struct rlimit most = {8192, 8192};
+    CHECK(setrlimit(RLIMIT_NOFILE, &most) == 0);
+    int fd = open("/tmp", O_PATH | O_DIRECTORY);
+    CHECK(fd >= 0 && dup2(fd, 1023) == 1023 && dup2(fd, 1024) == 1024 && dup2(fd, 8191) == 8191);
+    return look_at(fd) || look_at(1023) || look_at(1024) || look_at(8191);
 }
 
 int main(void) {
