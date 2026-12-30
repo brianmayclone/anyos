@@ -231,3 +231,42 @@ fn failed_bulk_keeps_ring_busy_until_dequeue_or_disable() {
         });
     }
 }
+
+#[test]
+fn ready_before_poll_does_not_need_recovery() {
+    CTRL.with_borrow_mut(|ctrl| {
+        *ctrl = XhciController::new(&[]);
+        ctrl.ring().receive = Receive::Ready(4000);
+    });
+    let device = talk::Device { host: talk::Host };
+    assert_eq!(device.part_end(4, 1000), Ok(4000));
+    CTRL.with_borrow_mut(|ctrl| {
+        assert!(ctrl.commands.is_empty());
+        assert_eq!(ctrl.ring().receive, Receive::Idle);
+    });
+}
+
+#[test]
+fn inherited_late_success_cannot_bypass_dequeue_confirmation() {
+    for reply in [Err(COMMAND_REFUSED), Ok(6), Ok(7)] {
+        CTRL.with_borrow_mut(|ctrl| {
+            *ctrl = XhciController::new(&[Ok(7), reply]);
+            ctrl.ring().cancelling = true;
+            ctrl.ring().receive = Receive::Ready(4000);
+        });
+        let result = talk::Device { host: talk::Host }.part_end(4, 1000);
+        if reply == Ok(7) {
+            assert_eq!(result, Ok(4000));
+        } else {
+            assert_eq!(result, Err("xHCI: completion timeout"));
+        }
+        CTRL.with_borrow_mut(|ctrl| {
+            assert_eq!(
+                ctrl.commands,
+                [(0x07043c00, 0), (0x07044000, 0x1_0000_0041)]
+            );
+            assert_eq!(ctrl.removed, reply != Ok(7));
+            assert_eq!(ctrl.ring().receive == Receive::Idle, reply == Ok(7));
+        });
+    }
+}
