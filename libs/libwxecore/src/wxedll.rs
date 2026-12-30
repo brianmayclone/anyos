@@ -715,6 +715,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:child" => raw_syscall_stub(libwxeui::GET_DLG_ITEM),
         "anyui:window:position" => raw_syscall_stub(libwxeui::SET_POS),
         "anyui:window:move" => raw_syscall_stub(libwxeui::MOVE_WINDOW),
+        "wxe-ui:edit:stream-in" => raw_syscall_stub(libwxeui::STREAM_IN),
+        "wxe-ui:edit:load-failed" => raw_syscall_stub(libwxeui::EDIT_LOAD_FAILED),
         "wxe-ui:message:send-w" => send_message_stub(libwxeui::SEND_W),
         "wxe-ui:message:send-a" => send_message_stub(libwxeui::SEND_A),
         "anyui:window:parent" => raw_syscall_stub(libwxeui::GET_PARENT),

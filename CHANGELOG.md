@@ -31,6 +31,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- 64-bit Windows installers can now display plain text from RichEdit RTF streams. Both 32-bit and 64-bit readers support single-byte code pages including Windows-1250.
 - The Visual Studio Code installer now shows readable license text. Some 32-bit Windows installers previously displayed raw RTF when a document included large numeric identifiers.
 
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.

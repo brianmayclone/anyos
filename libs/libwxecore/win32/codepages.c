@@ -23,11 +23,6 @@ u32 __stdcall GetACP(void);
 #include "codepages.h"
 #include "codepages.inc"
 const u32 wxe_code_page_count = sizeof wxe_code_pages / sizeof *wxe_code_pages;
-const CodePage *wxe_code_page(u32 number) {
-    for (u32 j = 0; j < wxe_code_page_count; ++j)
-        if (wxe_code_pages[j].number == number) return wxe_code_pages + j;
-    return NULL;
-}
 static int fail(u32 code) {
     SetLastError(code);
     return 0;

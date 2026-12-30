@@ -99,6 +99,18 @@ The generated DLL calls the application's window procedure and RichEdit
 [stream callbacks](https://learn.microsoft.com/en-us/windows/win32/api/richedit/ns-richedit-editstream)
 in user mode. Only the text bytes cross into the native widget host.
 
+Run `bash tests/compat/test-windows-rtf.sh` for the host parser checks.
+The script generates the same single-byte code page tables used by WXE.
+It checks raw and hex-escaped bytes across nested RTF groups. Multibyte
+code pages remain unsupported for this text projection.
+
+Build `bash tests/compat/build-pe-rtf64.sh rtf64.exe` with LLVM-MinGW and
+run the resulting program with WXE in a disposable guest. Expect exit 0.
+A nonzero exit identifies the failed source line. The probe streams RTF
+in three-byte chunks, checks UTF-16 readback and preservation of old text
+on errors, then destroys the control during a callback. Run the existing
+`build-pe-wizard32.sh` probe alongside it to cover the 32-bit path.
+
 Use disposable files only. A text control supports up to 65,535 UTF-8 bytes.
 WXE blocks Ctrl+S when an edit control rejects a replacement or a RichEdit
 input stream fails. A successful replacement or control destruction clears
