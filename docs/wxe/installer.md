@@ -621,6 +621,22 @@ and DLL path. Each must have exactly one successful exit with the installer
 as parent between worker start and installer exit. A cascade message alone
 cannot identify a worker.
 
+For an automated run of the three packages, use a published LXE baseline
+with both technical accounts. Build the fixture once and keep it for all
+runs. For example, start with the standard account and SysWOW64.
+
+```sh
+python3 tests/compat/windows_msi_privilege.py --registry --build build/msi-inputs
+python3 tests/compat/windows_msi_worker.py --packages build/msi-inputs --output build/msi-user32
+```
+
+Repeat with `--x64`, `--root`, and both options together, using a new
+output directory each time. Use `--base` to pin the same resolved baseline
+directory across runs. Optional `--kernel` (flat binary) and `--wxe` replace
+files in the temporary overlay. Each run saves the serial log and
+`inputs.json` with the baseline identity and input hashes. Compare these
+before comparing results. Verification runs after the VM has stopped.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without
