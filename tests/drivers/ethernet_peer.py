@@ -36,7 +36,8 @@ class Peer:
     def __init__(self, sock, variable_count=256):
         self.variable_count = variable_count
         self.socket = sock
-        self.sockfile = sock.makefile('rb')
+        # Callers use select() between frames. Leave the next frame in the socket.
+        self.sockfile = sock.makefile('rb', buffering=0)
         self.dns = False
         self.pings = 0
         self.leases = 0
@@ -55,13 +56,25 @@ class Peer:
         previous = self.leases
         self.serve(lambda: self.leases > previous)
 
+    def _read_exact(self, size, deadline):
+        data = bytearray()
+        while len(data) < size:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Ethernet frame deadline expired")
+            self.socket.settimeout(remaining)
+            part = self.sockfile.read(size - len(data))
+            if not part:
+                raise EOFError(f"Ethernet stream ended after {len(data)} of {size} bytes")
+            data.extend(part)
+        return bytes(data)
+
     def serve(self, done, timeout=30):
         deadline = time.monotonic() + timeout
         while not done():
-            self.socket.settimeout(max(.01, deadline - time.monotonic()))
-            size, = unpack('!I', self.sockfile.read(4))
+            size, = unpack('!I', self._read_exact(4, deadline))
             assert 14 <= size <= 1518
-            frame = self.sockfile.read(size)
+            frame = self._read_exact(size, deadline)
             assert frame[6:12] == CLIENT
             if frame[12:14] == b'\x08\x06' and frame[20:22] == b'\0\1' and frame[38:42] == IP:
                 self.send(CLIENT + SERVER + frame[12:20] + b'\0\2' + SERVER + IP + frame[22:32])

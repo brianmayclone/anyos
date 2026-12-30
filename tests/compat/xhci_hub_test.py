@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Replay guest address assignments without launching QEMU."""
+import select
 import socket
 from struct import pack
 from types import SimpleNamespace
@@ -7,6 +8,48 @@ import unittest
 from unittest.mock import Mock, patch
 
 import xhci_hub as hub
+
+
+class PeerFrames(unittest.TestCase):
+    def test_second_frame_stays_visible_to_select(self):
+        # Both packets arrive in one write while HID checks run.
+        frame = bytes(6) + hub.CLIENT + b"\x86\xdd" + bytes(46)
+        record = pack("!I", len(frame)) + frame
+        local, remote = socket.socketpair()
+        with local, remote:
+            peer = hub.Peer(local)
+            with peer.sockfile:
+                remote.sendall(record * 2)
+                peer.serve(Mock(side_effect=[False, True]), timeout=1)
+                self.assertEqual(select.select([local], [], [], 0)[0], [local])
+                peer.serve(Mock(side_effect=[False, True]), timeout=1)
+                self.assertEqual(select.select([local], [], [], 0)[0], [])
+
+    def test_split_header_and_payload(self):
+        peer = hub.Peer(Mock())
+        peer.sockfile.read.side_effect = [bytes(2), bytes([0, 60]), bytes(6),
+                                          hub.CLIENT + b"\x86\xdd" + bytes(46)]
+        peer.serve(Mock(side_effect=[False, True]), timeout=1)
+        self.assertEqual([call.args[0] for call in peer.sockfile.read.call_args_list],
+                         [4, 2, 60, 54])
+
+    def test_partial_reads_share_the_original_deadline(self):
+        peer = hub.Peer(Mock())
+        peer.sockfile.read.side_effect = [pack("!I", 60), bytes(6)]
+        with patch("ethernet_peer.time.monotonic", side_effect=[10, 10, 10.5, 11]):
+            with self.assertRaises(TimeoutError):
+                peer.serve(lambda: False, timeout=1)
+        self.assertEqual(peer.sockfile.read.call_count, 2)
+
+    def test_truncated_frame_is_not_consumed_as_complete(self):
+        local, remote = socket.socketpair()
+        with local, remote:
+            peer = hub.Peer(local)
+            with peer.sockfile:
+                remote.sendall(pack("!I", 60) + bytes(6) + hub.CLIENT + b"\x86\xdd")
+                remote.shutdown(socket.SHUT_WR)
+                with self.assertRaises(EOFError):
+                    peer.serve(Mock(side_effect=[False, True]), timeout=1)
 
 
 class Reconnect(unittest.TestCase):
