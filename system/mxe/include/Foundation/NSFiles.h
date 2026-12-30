@@ -65,6 +65,7 @@ FOUNDATION_EXPORT NSURLFileResourceType const NSURLFileResourceTypeRegular, NSUR
 - (NSDictionary *)attributesOfItemAtPath:(NSString *)p error:(NSError **)e;
 - (NSDictionary *)attributesOfFileSystemForPath:(NSString *)p error:(NSError **)e;
 - (BOOL)setAttributes:(NSDictionary *)a ofItemAtPath:(NSString *)p error:(NSError **)e;
+- (NSArray<NSString *> *)directoryContentsAtPath:(NSString *)p;
 - (NSArray<NSString *> *)contentsOfDirectoryAtPath:(NSString *)p error:(NSError **)e;
 - (NSArray<NSString *> *)subpathsOfDirectoryAtPath:(NSString *)p error:(NSError **)e;
 - (NSArray<NSString *> *)subpathsAtPath:(NSString *)p;

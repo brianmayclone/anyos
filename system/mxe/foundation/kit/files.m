@@ -195,6 +195,7 @@ static BOOL within(NSString *b, NSString *a) { char x[1025], y[1025]; if (!realp
   return YES;
 }
 - (NSArray *)contentsOfDirectoryAtPath:(NSString *)p error:(NSError **)e { NSMutableArray *a = [NSMutableArray array]; return result(names(p, a), NO, p, e) ? a : nil; }
+- (NSArray *)directoryContentsAtPath:(NSString *)p { return [self contentsOfDirectoryAtPath:p error:NULL]; }
 - (NSArray *)subpathsOfDirectoryAtPath:(NSString *)p error:(NSError **)e { DIR *d = opendir(PATH(p)); if (!result(d ? 0 : -1, NO, p, e)) return nil; closedir(d); return [[self enumeratorAtPath:p] allObjects]; }
 - (NSArray *)subpathsAtPath:(NSString *)p { return [self subpathsOfDirectoryAtPath:p error:NULL]; }
 - (NSArray *)contentsOfDirectoryAtURL:(NSURL *)u includingPropertiesForKeys:(NSArray *)k options:(NSDirectoryEnumerationOptions)o error:(NSError **)e {

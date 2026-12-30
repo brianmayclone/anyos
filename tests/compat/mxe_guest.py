@@ -140,7 +140,7 @@ def main():
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 76 checks, 0 failures"),
-                   ("mac foundation | grep -i -e checks -e fail", "foundation: 714 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 718 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "107 checks, 0 failures"),
