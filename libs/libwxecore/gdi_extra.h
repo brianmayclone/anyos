@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Region construction, scrolling and small GDI helpers of the PE32+ profile.
 
-#define SHAPE(name, bytes) __declspec(dllexport) name
+#define SHAPE(name, bytes) EXPORT name
 #define REGION_TAKES(id, list, n) (object(id)->parts = (list), object(id)->part_count = (n))
 #include "region_shapes.h"
 EXPORT int InvertRgn(Handle id, Handle rgn) {
