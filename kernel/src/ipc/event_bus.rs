@@ -387,6 +387,13 @@ pub fn channel_register_waiter_and_block(
     WaitStatus::Blocked
 }
 
+/// How many threads sleep for the next message of a channel.
+#[cfg(feature = "kunit")]
+pub(crate) fn channel_sleepers(channel_id: u32) -> usize {
+    let bus = MODULE_BUS.lock();
+    bus.get(&channel_id).map_or(0, |ch| ch.subs.iter().map(|s| s.waiters.len()).sum())
+}
+
 /// Timeouts and spurious wakes may leave a registration in place. Remove
 /// only this waiter and check readiness without reacquiring the lock.
 pub fn channel_finish_wait(channel_id: u32, sub_id: u32, owner: u64, tid: u32) -> bool {

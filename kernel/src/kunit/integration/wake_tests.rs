@@ -14,7 +14,6 @@ pub static SUITE: TestSuite = TestSuite {
 
 const SLEEPERS: u32 = 64;
 const ROUNDS: u32 = 5;
-static READY: AtomicU32 = AtomicU32::new(0);
 static HEARD: AtomicU32 = AtomicU32::new(0);
 static ENDED: AtomicU32 = AtomicU32::new(0);
 
@@ -29,7 +28,6 @@ fn soon() -> u32 {
 extern "C" fn sleeper() {
     let (channel, tid) = (channel(), scheduler::current_tid());
     let sub = bus::channel_subscribe(channel, 0, KERNEL, false);
-    READY.fetch_add(1, Ordering::AcqRel);
     for _ in 0..ROUNDS {
         // Without a wake-up the time limit ends the round and nothing is heard.
         if matches!(bus::channel_register_waiter_and_block(channel, sub, KERNEL, tid, soon()), WaitStatus::Blocked) {
@@ -46,9 +44,9 @@ extern "C" fn sleeper() {
 }
 
 /// Give the others up to three seconds, less than their own time limit.
-fn reaches(count: &AtomicU32, wanted: u32) -> bool {
+fn reaches(count: impl Fn() -> u32, wanted: u32) -> bool {
     let start = hal::timer_current_ticks();
-    while count.load(Ordering::Acquire) < wanted {
+    while count() < wanted {
         if hal::timer_current_ticks().wrapping_sub(start) > 3000 {
             return false;
         }
@@ -61,18 +59,19 @@ fn bus_wakes_all_sleepers(ctx: &mut TestContext) {
     for _ in 0..SLEEPERS {
         scheduler::spawn(sleeper, 100, "kunit-sleeper");
     }
-    ctx.expect_true(reaches(&READY, SLEEPERS), "all sleepers have started");
+    let channel = channel();
     let mut took = [0u64; ROUNDS as usize];
     for (round, took) in took.iter_mut().enumerate() {
-        scheduler::sleep_until(hal::timer_current_ticks().wrapping_add(20));
+        // Registered under the lock of the bus, and marked as blocked with it.
+        ctx.expect_true(reaches(|| bus::channel_sleepers(channel) as u32, SLEEPERS), "all of them sleep");
         let start = rdtsc();
-        bus::channel_emit(channel(), KERNEL, EventData::new(bus::EVT_CUSTOM, round as u32, 0, 0, 0));
+        bus::channel_emit(channel, KERNEL, EventData::new(bus::EVT_CUSTOM, round as u32, 0, 0, 0));
         *took = rdtsc().wrapping_sub(start);
-        ctx.expect_true(reaches(&HEARD, SLEEPERS * (round as u32 + 1)), "one message wakes all of them");
+        ctx.expect_true(reaches(|| HEARD.load(Ordering::Acquire), SLEEPERS * (round as u32 + 1)), "one message wakes all of them");
     }
     took.sort_unstable();
     let us = |cycles: u64| cycles.saturating_mul(1_000_000) / crate::arch::x86::pit::tsc_hz().max(1);
     crate::serial_println!("[kunit] one message to {} sleepers: best {} us, median {} us, worst {} us",
         SLEEPERS, us(took[0]), us(took[took.len() / 2]), us(took[took.len() - 1]));
-    ctx.expect_true(reaches(&ENDED, SLEEPERS), "all sleepers have ended");
+    ctx.expect_true(reaches(|| ENDED.load(Ordering::Acquire), SLEEPERS), "all sleepers have ended");
 }
