@@ -101,6 +101,9 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 48 | R027 | [PuTTY 0.85 x64 MSI](https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html), Surf | ja | nein | ? | ? | Finder → Windows Installer → Yes. AfterFiles scheitert, Status 1603. Kein Treffer im Appmenü [#2964](https://github.com/brianmayclone/anyos/issues/2964). |
 | 49 | A18 | Store, F-Droid 0.33.1 | ja | ja | ja | ja | Lichess ohne Konto und Ton. Puzzles → Puzzle of the day. Nach falschem Zug und Hinweis drei richtige Züge, „Puzzle complete!“. |
 | 50 | L15 | Store, Debian 4.5.1-1 | ja | nein | nein | ? | Qalculate! entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). GTK-Abbruch bei image-missing.png vor der ersten Eingabe [#2904](https://github.com/brianmayclone/anyos/issues/2904). |
+| 51 | A13 | Store, IzzyOnDroid 4.6.3 | ja | ja | ja | ja | KeePassDX Free ohne Netzwerk und Ton. Leere Probe51.kdbx in Dokumente angelegt, gesperrt und mit dem Testkennwort erneut geöffnet. |
+| 52 | R021 | [VS Code User x64 1.151.1](https://code.visualstudio.com/Download), Surf | ja | ? | ? | ? | Finder-Doppelklick öffnete den Lizenzdialog mit RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). Ohne Zustimmung abgebrochen. |
+| 53 | L10 | Store, Debian 3.63.0-1+deb12u3 | ja | nein | ? | ? | FileZilla entpackt. ldconfig darf die temporäre Cache-Datei nicht anlegen [#2873](https://github.com/brianmayclone/anyos/issues/2873). Direkt danach kein Treffer im Appmenü. |
 
 ## Erste zehn Versuche
 
