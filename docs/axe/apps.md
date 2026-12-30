@@ -246,9 +246,9 @@ this round. The other seven apps ran from staged APKs.
 | Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
 | KnightLoader | 3.2.2 | ARM64 | ✓ | **?** Opened its start page. It needs a server of its own for downloads. |
 | Koler | 1.7.0 | x86-64 | ✓ | **?** Opened. It makes phone calls and shows contacts, AXE has neither. The app gets no access and says so. |
-| KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. |
+| KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. Also installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off. Its guide could be turned forward and back ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
 | LibreCrate | 0.7.0 | ARM64 | ✓ | **✓** Set a password, added a PDF to the encrypted vault and showed it. |
-| LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. |
+| LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. Version 26.8.4.1, installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off, opened a PDF file and marked a word found with its search ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. A double click on an FB2 book in the Finder opens it in the app. |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |
 | LibreTube | 32.1 | none | ✓ | **✓** Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
