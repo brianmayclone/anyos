@@ -179,8 +179,8 @@ impl Question {
             Action::LinuxSetup if local => (tr("wants to set up Linux and install a program from a file.", "möchte Linux einrichten und ein Programm aus einer Datei installieren."), install, ""),
             Action::LinuxPackages if local => (tr("wants to install a Linux program from a file.", "möchte ein Linux-Programm aus einer Datei installieren."), install, ""),
             Action::LinuxSetup if deed == "install" && count > 1 => (
-                tr("wants to set up Linux and install # requested packages.",
-                   "möchte Linux einrichten und # angeforderte Pakete installieren."), install, "",
+                tr("wants to set up Linux and install # Linux packages.",
+                   "möchte Linux einrichten und # Linux-Pakete installieren."), install, "",
             ),
             Action::LinuxSetup if one => (tr("wants to set up Linux and install {}.", "möchte Linux einrichten und {} installieren."), install, ""),
             Action::LinuxSetup => (tr("wants to set up Linux and install a program.", "möchte Linux einrichten und ein Programm installieren."), install, ""),
