@@ -38,6 +38,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- The Windows loader accepts 64-bit relocation blocks without an extra padding word (#2950).
+
 - 32-bit Windows programs can query the font specified by a dialog template on the dialog and its controls (#48).
 - 32-bit Windows dialogs now use measured font dimensions for layout while preserving the legacy 8-point MS Sans Serif and MS Shell Dlg layouts (#48).
 - Closing a window preserves the font selected in an independent 32-bit Windows screen DC (#2945).
