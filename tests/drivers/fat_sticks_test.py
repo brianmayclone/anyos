@@ -5,6 +5,9 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import fat_sticks
 
 from fat_sticks import MEDIA, SCRIPT, add, check_exchange, files, marker
 
@@ -77,6 +80,38 @@ class Exchange(unittest.TestCase):
                 add(image, "ID.BIN", marker("uas"))
                 self.assertEqual(files(image), {"DO.SH": SCRIPT, "ID.BIN": marker("uas")})
                 subprocess.run(["fsck.fat", "-n", image], check=True)
+
+
+class BootTest(unittest.TestCase):
+    def test_only_the_private_kernel_overlay_is_writable(self):
+        for kernel in (None, Path("kernel.elf")):
+            with self.subTest(kernel=kernel), tempfile.TemporaryDirectory() as output:
+                out = Path(output)
+                original = out / "system.img"
+                original.write_bytes(b"base")
+                with tempfile.TemporaryDirectory(dir=out) as folder:
+                    work = Path(folder)
+                    private = work / "vm.qcow2"
+
+                    def stop(args, disk, fresh):
+                        self.assertTrue(fresh)
+                        self.assertEqual(args.output, work)
+                        self.assertEqual(args.persistent_overlay, kernel is not None)
+                        self.assertEqual(disk, private if kernel else original)
+                        (work / "verify.log").write_bytes(b"boot stopped")
+                        raise RuntimeError("stop before boot")
+
+                    with patch.object(fat_sticks, "MEDIA", []), \
+                            patch.object(fat_sticks, "kernel_disk", return_value=private) as prepare, \
+                            patch.object(fat_sticks.linux_gui, "boot", side_effect=stop):
+                        with self.assertRaisesRegex(RuntimeError, "stop before boot"):
+                            fat_sticks.run(original, out, work, kernel)
+                        if kernel:
+                            prepare.assert_called_once_with(original, kernel, work)
+                        else:
+                            prepare.assert_not_called()
+                self.assertEqual((out / "verify.log").read_bytes(), b"boot stopped")
+                self.assertEqual(original.read_bytes(), b"base")
 
 
 class ChainTest(unittest.TestCase):

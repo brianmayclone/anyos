@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Write on FAT sticks and a memory card in anyOS and check them outside.
 
-usage: fat_sticks.py DISK OUTPUT
+usage: fat_sticks.py DISK OUTPUT [--kernel KERNEL.elf]
+
+With --kernel, DISK must be the published clean anyos-uefi.img. Both kernel
+copies go into a disposable overlay. Without it, boot DISK in snapshot mode.
 
 One medium each at EHCI, xHCI, a USB SCSI drive and an SD card reader. anyOS copies,
 renames and deletes. Then the host compares every file and runs fsck.fat.
 """
+import argparse
 import hashlib
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,7 +21,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
 import linux_gui
 from fat_files import add, files, payload
-from run import check
+from fat_guest import kernel_disk, retain_log
+from run import check, guest_diagnostics
 
 # Name, size in MiB, format, device in front of the drive
 MEDIA = [
@@ -65,13 +71,22 @@ def check_exchange(found):
 
 
 def main():
-    disk, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("disk", type=Path)
+    cli.add_argument("output", type=Path)
+    cli.add_argument("--kernel", type=Path)
+    args = cli.parse_args()
+    disk, out = args.disk.resolve(strict=True), args.output.resolve()
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Drivers/FAT USB and SD copies")
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out, prefix="fat-sticks-") as work:
-        run(disk, out, Path(work))
+        run(disk, out, Path(work), args.kernel)
 
 
-def run(disk, out, work):
+def run(disk, out, work, kernel=None):
+    if kernel:
+        disk = kernel_disk(disk, kernel, work)
+    log_path = retain_log(work, out, "fat-sticks-")
     extra = []
     for name, size, bits, before, device in MEDIA:
         image = work / f"{name}.img"
@@ -84,7 +99,7 @@ def run(disk, out, work):
         path = str(image).replace(",", ",,")
         extra += before + ["-drive", f"if=none,id=t{name},file={path},format=raw,snapshot=off", "-device", f"{device},drive=t{name}"]
 
-    args = types.SimpleNamespace(output=out, qemu="/usr/bin/qemu-system-x86_64", ovmf="/usr/share/qemu/OVMF.fd",
+    args = types.SimpleNamespace(output=work, persistent_overlay=bool(kernel), qemu="/usr/bin/qemu-system-x86_64", ovmf="/usr/share/qemu/OVMF.fd",
                                  host_gpu=None, adjust_qemu=lambda command: command + extra)
     with linux_gui.boot(args, disk, fresh=True) as guest:
         log = guest.log.read_bytes()
@@ -95,6 +110,8 @@ def run(disk, out, work):
             guest.command(f"sh {path}/DO.SH {path}" + (f" {paths[0]}" if path == paths[-1] else ""))
         # The media are read while the guest is on: sync has to be enough.
         found = {name: files(work / f"{name}.img") for name, *_ in MEDIA}
+    errors = guest_diagnostics(log_path.read_bytes())
+    check(not errors, f"guest diagnostics: {errors}")
     source, dest = check_exchange(found)
     for name, *_ in MEDIA:
         have = found[name]

@@ -11,10 +11,8 @@ Only the two synthetic FAT sticks outlive the guest long enough for host checks.
 If verify.log already exists, the new log goes in a fresh usb-unplug-* directory.
 """
 from copy import copy
-import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 
@@ -22,9 +20,9 @@ from usb_unplug import (REGISTER, REMOVE, SECTORS, check_removed, check_replacem
                         monitor, mounted_disk, registration, replacement_complete)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
-from common_base import DISK, overlay
+from common_base import DISK
 from linux_gui import boot, parser
-from overlay_files import inject_esp_kernel
+from fat_guest import kernel_disk, retain_log
 from run import check, guest_diagnostics
 
 
@@ -99,17 +97,7 @@ def run_guest(args, disk, old, new):
     rotation = list(rotation_media(run.output)) if getattr(args, "reuse_disk", False) else []
     extra = ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"] + drives(old, new, rotation)
     run.adjust_qemu = lambda cmd: cmd + extra
-    # serial_log opens this file in place. Link the fresh inode before boot
-    # so even an interrupted run keeps its output without replacing old logs.
-    log = run.output / "verify.log"
-    log.touch(exist_ok=False)
-    saved = args.output / log.name
-    try:
-        saved.hardlink_to(log)
-    except FileExistsError:
-        saved = Path(tempfile.mkdtemp(prefix="usb-unplug-", dir=args.output)) / log.name
-        saved.hardlink_to(log)
-    print("Guest log", saved, flush=True)
+    log = retain_log(run.output, args.output, "usb-unplug-")
     with boot(run, disk, fresh=True, cpus=2) as guest:
         exercise(guest, old, rotation)
     errors = guest_diagnostics(log.read_bytes())
@@ -125,17 +113,11 @@ def main():
     if not args.kernel or args.image or args.host_gpu:
         cli.error("provide --kernel with a clean baseline and standard graphics")
     base = args.build.resolve(strict=True)
-    manifest = json.loads((base / "manifest.json").read_text())
-    check(manifest["flavor"] == "clean", "a clean baseline is required")
-    print("Baseline", manifest["commit"], flush=True)
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Drivers/USB storage removal during copy")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with media() as (old, new), tempfile.TemporaryDirectory(dir=args.output) as work:
-        disk, flat = Path(work) / "vm.qcow2", Path(work) / "kernel.bin"
-        subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
-        overlay(base, disk, [(flat, "/System/kernel.bin")])
-        inject_esp_kernel(base / DISK, disk, flat)
+        disk = kernel_disk(base / DISK, args.kernel, Path(work))
         run_guest(args, disk, old, new)
         check_replacement(new)
     print("PASS USB removal during partial copy and intact replacement")
