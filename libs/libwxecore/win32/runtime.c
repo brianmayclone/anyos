@@ -1165,6 +1165,11 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "mpr.dll") || equals(name, "sensapi.dll") || equals(name, "wintypes.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
          equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
+         equals(name, "api-ms-win-core-fibers-l1-1-0.dll") ||
+         equals(name, "api-ms-win-core-fibers-l1-1-1.dll") ||
+         equals(name, "api-ms-win-core-fibers-l1-1-2.dll") ||
+         equals(name, "api-ms-win-core-localization-l1-2-1.dll") ||
+         equals(name, "api-ms-win-core-synch-l1-2-0.dll") ||
          equals(name, "api-ms-win-core-winrt-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-string-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-roparameterizediid-l1-1-0.dll") ||

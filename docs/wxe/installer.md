@@ -1145,6 +1145,14 @@ host and desktop MSI logs each reported status 0. The next prerequisite
 bundle returned 50 when it could not download the .NET Framework 4.8
 web installer. This run did not reach Workspace or a server prompt.
 
+A separate PE32 probe loads the fiber, synchronization and locale API
+sets by name and calls the thread initialization policy through the
+application model API set. It also checks that an unknown fiber contract
+version fails to load. After the change, the setup log no longer reported
+those five missing modules or the missing thread policy function. Three
+MSI patch queries still failed to resolve. All four desktop runtime MSI
+packages still installed successfully.
+
 The WXE probes cover the task dialog by ordinal, drawing, structured
 storage and both widths of popup menus, accessibility objects, restart
 settings and GDI+ codecs. The restart probes register, query and clear a

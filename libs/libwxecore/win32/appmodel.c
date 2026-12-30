@@ -155,8 +155,8 @@ static int policy(uintptr_t token, int *out, int value) {
     return 0;
 }
 int WIN(AppPolicyGetProcessTerminationMethod, 8) AppPolicyGetProcessTerminationMethod(uintptr_t token, int *out) { return policy(token, out, 0); } // ExitProcess
-#ifdef _WIN64
 int WIN(AppPolicyGetThreadInitializationType, 8) AppPolicyGetThreadInitializationType(uintptr_t token, int *out) { return policy(token, out, 0); } // none
+#ifdef _WIN64
 int WIN(AppPolicyGetShowDeveloperDiagnostic, 8) AppPolicyGetShowDeveloperDiagnostic(uintptr_t token, int *out) { return policy(token, out, 1); }  // show it
 int WIN(AppPolicyGetClrCompat, 8) AppPolicyGetClrCompat(uintptr_t token, int *out) {
     return policy(token, out, package_current() ? PACKAGED_DESKTOP : CLASSIC_DESKTOP);

@@ -24,7 +24,7 @@ def build_probes(work, sip_only):
     build("sip", work)
     names = ["sip64add", "sip64read", "sip32add", "sip32read"]
     if not sip_only:
-        for name in ("modeless", "hooks", "toolbar", "placement", "taskdialog32", "drawing32", "storage32"):
+        for name in ("modeless", "hooks", "toolbar", "placement", "taskdialog32", "drawing32", "storage32", "core-sets32"):
             build(name, work / f"{name}.exe")
             names.append(name)
         for bits in ("32", "64"):
