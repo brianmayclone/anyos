@@ -21,17 +21,25 @@ fn belongs_to_tex(files: &str) -> bool {
     files.contains("/usr/share/texmf/") || files.contains("/usr/share/texlive/texmf-dist/")
 }
 
+/// Name and version of the installed packages in the list of dpkg.
+fn packages(status: &str) -> impl Iterator<Item = (&str, &str)> {
+    status.split("\n\n").filter_map(|package| {
+        let field = |name: &str| package.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);
+        field("Status:")?.ends_with(" installed").then_some((field("Package:")?, field("Version:")?))
+    })
+}
+
 /// The new note about the installed packages, one line each with a mark for
 /// those of LaTeX, and whether one of these came or went. Reads the files only
 /// of packages that the old note does not have. One that cannot be read is
 /// looked at again the next time.
 fn note<'a>(
-    old: &str, installed: impl Iterator<Item = (&'a str, u64)>, files: impl Fn(&str) -> Option<String>,
+    old: &str, installed: impl Iterator<Item = (&'a str, &'a str)>, files: impl Fn(&str) -> Option<String>,
 ) -> (String, bool) {
     let known: BTreeSet<&str> = old.lines().collect();
     let (mut lines, mut changed) = (BTreeSet::new(), false);
-    for (name, size) in installed {
-        let (tex, other) = (format!("tex {name} {size}"), format!("- {name} {size}"));
+    for (name, version) in installed {
+        let (tex, other) = (format!("tex {name} {version}"), format!("- {name} {version}"));
         if known.contains(other.as_str()) {
             lines.insert(other);
         } else if known.contains(tex.as_str()) {
@@ -52,7 +60,6 @@ fn note<'a>(
 #[cfg(not(feature = "host"))]
 pub(crate) fn configure(config: &crate::config::LxeConfig, run: impl Fn(&str, &str) -> bool) -> Result<(), &'static str> {
     use crate::rootfs::{file_size, give_to_root, linux_path_in_rootfs, write_bytes_atomic};
-    use alloc::{string::ToString, vec::Vec};
     use anyos_std::{fs, println};
 
     let place = |path: &str| linux_path_in_rootfs(&config.rootfs, path);
@@ -60,16 +67,15 @@ pub(crate) fn configure(config: &crate::config::LxeConfig, run: impl Fn(&str, &s
     if !there("/usr/sbin/update-texmf") || !there("/usr/share/texlive/texmf-dist/web2c/texmf.cnf") {
         return Ok(());
     }
+    // Without this list nothing is known about the packages. The note stays.
+    let Some(status) = fs::read_to_string(&place("/var/lib/dpkg/status")).ok().filter(|text| packages(text).next().is_some()) else {
+        return Err("reading the list of packages");
+    };
     let info = place("/var/lib/dpkg/info");
-    let lists: Vec<(String, u64)> = fs::read_dir(&info).into_iter().flatten()
-        .filter_map(|entry| Some((entry.name.strip_suffix(".list")?.to_string(), entry.size)))
-        .collect();
     let stamp = place("/var/lib/texmf/lxe-packages");
-    let (text, changed) = note(
-        &fs::read_to_string(&stamp).unwrap_or_default(),
-        lists.iter().map(|(name, size)| (name.as_str(), *size)),
-        |name| fs::read_to_string(&format!("{info}/{name}.list")).ok(),
-    );
+    let (text, changed) = note(&fs::read_to_string(&stamp).unwrap_or_default(), packages(&status), |name| {
+        [".list", ":amd64.list"].iter().find_map(|end| fs::read_to_string(&format!("{info}/{name}{end}")).ok())
+    });
     if changed {
         println!("Setting up LaTeX. This takes a moment.");
         for step in STEPS {
@@ -96,16 +102,29 @@ mod tests {
             "lost" => None,
             _ => Some(String::from("/usr/share\n/usr/share/texlive/texmf-dist/tex/latex/base/article.cls\n")),
         };
-        let (first, changed) = note("", [("bash", 10), ("texlive-latex-base", 20)].into_iter(), files);
-        assert_eq!((first.as_str(), changed), ("- bash 10\ntex texlive-latex-base 20\n", true));
+        let (first, changed) = note("", [("bash", "5.2"), ("texlive-latex-base", "2022.1")].into_iter(), files);
+        assert_eq!((first.as_str(), changed), ("- bash 5.2\ntex texlive-latex-base 2022.1\n", true));
         let unread = |_: &str| files("gone");
-        let same = note(&first, [("texlive-latex-base", 20), ("bash", 10)].into_iter(), unread);
+        let same = note(&first, [("texlive-latex-base", "2022.1"), ("bash", "5.2")].into_iter(), unread);
         assert_eq!(same, (first.clone(), false));
-        // Another package, a new version, and one that was removed
-        assert!(!note(&first, [("bash", 11), ("texlive-latex-base", 20)].into_iter(), files).1);
-        assert!(note(&first, [("bash", 10), ("texlive-latex-base", 21)].into_iter(), files).1);
-        assert!(note(&first, [("bash", 10)].into_iter(), files).1);
-        let all = [("bash", 10), ("lost", 5), ("texlive-latex-base", 20)];
+        // Another package
+        assert!(!note(&first, [("bash", "5.3"), ("texlive-latex-base", "2022.1")].into_iter(), files).1);
+        // A new version with the same files, and nothing to do after it
+        let new = [("bash", "5.2"), ("texlive-latex-base", "2022.2")];
+        let (second, changed) = note(&first, new.into_iter(), files);
+        assert!(changed);
+        assert_eq!(note(&second, new.into_iter(), unread), (second.clone(), false));
+        // One was removed
+        assert!(note(&first, [("bash", "5.2")].into_iter(), files).1);
+        let all = [("bash", "5.2"), ("lost", "1"), ("texlive-latex-base", "2022.1")];
         assert_eq!(note(&first, all.into_iter(), files), (first, false));
+    }
+
+    #[test]
+    fn installed_packages() {
+        let status = "Package: a\nStatus: install ok installed\nVersion: 1:2-3\n\n\
+            Package: b\nStatus: deinstall ok config-files\nVersion: 1\n\nPackage: c\nVersion: 1\n";
+        assert_eq!(packages(status).collect::<alloc::vec::Vec<_>>(), [("a", "1:2-3")]);
+        assert_eq!(packages("").count(), 0);
     }
 }
