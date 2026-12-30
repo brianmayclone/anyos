@@ -301,6 +301,14 @@ run on physical hardware.
 
 ## Windows apps
 
+The [200-program browser test](wxe/popular-programs.md) tracks download,
+installation from Finder, launch, use and removal separately (#2863, #2412).
+On 9436-LXE with root and VGA, Surf reached a sign-in requirement before
+Microsoft 365 desktop download. The 7-Zip 26.07 x86 EXE installed from
+Downloads and File Manager opened again after reboot. Its SHA-256 command
+failed in 7zG (#2858). Removal remains untested. These observations do
+not increase the counts for older portable or staged runs.
+
 **WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md) · [32-bit and 64-bit console checks](wxe/pe32.md#consoles)
 
 On anyOS 0.6.8375 a [path lookup starting with one character](wxe/dlls.md#truncated-executable-paths) returned an empty path when retrying only on error 122 with GetModuleFileNameW in both widths and GetModuleFileNameA in PE32+. Retrying on a full buffer returned the complete path in all four cases (#2605).
