@@ -207,6 +207,7 @@ struct HdaState {
     corb_phys: u64,                // CORB physical address (for DMA)
     rirb_phys: u64,                // RIRB physical address (for DMA)
     corb_wp: u16,                  // Current CORB write pointer
+    replies: hda_rings::Replies,
     rirb_rp: u16,                  // Current RIRB read pointer
     out_stream_base: u32,          // MMIO offset of output stream 0
     bdl_virt: u64,                 // BDL virtual address (CPU access)
@@ -282,44 +283,29 @@ fn corb_send(state: &mut HdaState, codec: u8, nid: u16, verb: u32) -> bool {
     true
 }
 
-/// Read a response from RIRB. Returns the response or None on timeout.
-fn rirb_read(state: &mut HdaState) -> Option<u32> {
-    // Poll for new response (wait for RIRB write pointer to advance)
-    for _ in 0..100_000 {
-        let wp = unsafe { mmio_read16(state.mmio, REG_RIRBWP) } & 0xff;
-        if wp != state.rirb_rp {
-            state.rirb_rp = (state.rirb_rp + 1) % 256;
-
-            // Each RIRB entry is 8 bytes: [response:u32, response_ex:u32]
-            let entry_addr = state.rirb_virt + state.rirb_rp as u64 * 8;
-            let response = unsafe { core::ptr::read_volatile(entry_addr as *const u32) };
-            let extended = unsafe { core::ptr::read_volatile((entry_addr + 4) as *const u32) };
-
-            // Clear RIRB interrupt status
-            unsafe {
-                mmio_write8(state.mmio, REG_RIRBSTS, 0x05);
-            }
-
-            // The low nibble identifies the responding codec, and bit 4
-            // marks unsolicited messages. Neither should satisfy a verb
-            // sent to a different codec.
-            if extended & 0x1f == u32::from(state.codec_addr) {
-                return Some(response);
-            }
-        }
-        core::hint::spin_loop();
-    }
-
-    None
-}
-
-/// Send a verb and wait for the response.
-fn codec_command(state: &mut HdaState, nid: u16, verb: u32) -> Option<u32> {
-    let codec = state.codec_addr;
-    if !corb_send(state, codec, nid, verb) {
+/// Consume at most one entry, including unsolicited codec events.
+fn rirb_read(state: &mut HdaState) -> Option<(u32, u32)> {
+    let wp = unsafe { mmio_read16(state.mmio, REG_RIRBWP) } & 0xff;
+    if wp == state.rirb_rp {
         return None;
     }
-    rirb_read(state)
+    state.rirb_rp = (state.rirb_rp + 1) % 256;
+    let entry = state.rirb_virt + state.rirb_rp as u64 * 8;
+    unsafe {
+        let value = core::ptr::read_volatile(entry as *const u32);
+        let extended = core::ptr::read_volatile((entry + 4) as *const u32);
+        mmio_write8(state.mmio, REG_RIRBSTS, 0x05);
+        Some((value, extended))
+    }
+}
+
+/// Send a verb and wait for its response.
+fn codec_command(state: &mut HdaState, nid: u16, verb: u32) -> Option<u32> {
+    let codec = state.codec_addr;
+    let mut replies = core::mem::take(&mut state.replies);
+    let result = replies.exchange(state, codec, |s| corb_send(s, codec, nid, verb), rirb_read);
+    state.replies = replies;
+    result
 }
 
 impl Codec for HdaState {
@@ -415,6 +401,7 @@ fn restart_rings(state: &mut HdaState) -> Option<u16> {
         core::ptr::write_bytes(state.rirb_virt as *mut u8, 0, 4096);
     }
     (state.corb_wp, state.rirb_rp) = (0, 0);
+    state.replies = Default::default();
     start_rings(mmio, state.corb_phys, state.rirb_phys);
     Some(present)
 }
@@ -795,6 +782,7 @@ fn start(pci: &PciDevice, place: Option<u64>) {
         rirb_phys,
         corb_wp: 0,
         rirb_rp: 0,
+        replies: Default::default(),
         out_stream_base,
         bdl_virt: 0,
         bdl_phys: 0,
