@@ -111,6 +111,8 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 58 | A12 | Store, F-Droid 26.1 | ja | ja | ja | ? | Thunderbird ohne Netzwerk und Ton. Get started öffnet Add Account. Ohne E-Mail-Adresse oder Anmeldung beendet. |
 | 59 | L18 | Store, Debian 2.7.4+dfsg.1-2 | ja | nein | ja | ja | KeePassXC für Linux neben installiertem M05 ausgewählt. ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Nach Neustart Probe51.kdbx von A13 geöffnet und die Gruppe „Probe 60“ gespeichert. M05 zeigt sie beim erneuten Öffnen. |
 | 60 | R031 | [FileZilla Client 3.72.1 x64](https://filezilla-project.org/download.php?type=client), Surf | nein | ? | ? | ? | Hauptknopf kündigt mögliche Zusatzangebote an. „Show additional download options“ führt zu HTTP 403 mit ausdrücklicher Ablehnung automatisierter Zugriffe. Hier beendet. |
+| 61 | A10 | Store, F-Droid 0.29.1 | ja | ja | ja | ? | NewPipe ohne Netzwerk und Ton. Subscriptions → New → Create meldet für eine leere Kanalgruppe „No subscription selected“. Keine Abos hinzugefügt, Wiedergabe ungeprüft. |
+| 62 | R043 | [KeePass 2.62](https://keepass.info/download.html), Surf | ja | nein | ? | ? | Herstellerlink zu SourceForge. Beide Einwilligungen abgelehnt. Nach Prüfsummenvergleich zweimal Finder-Doppelklick. ShellExecuteEx verweigert Zugriff mit Code 5 wie bei CutePDF [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
 
 ## Erste zehn Versuche
 
@@ -364,6 +366,7 @@ mit verschiedenen Symbolen. Der erste öffnete die Mac-Version, in der
 
 ## Kontrollen
 
+- R043, `KeePass-2.62-Setup.exe`, 4 598 984 Bytes. SHA-256 im installierten 7-Zip wie auf der [Projektseite](https://sourceforge.net/projects/keepass/files/KeePass%202.x/2.62/KeePass-2.62-Setup.exe/download) `84cd9829fc4dbb04320db69d7bc78dbe29a70142c16b474d4acd7463dc45409e`.
 - R018, `paint.net.5.2.1.install.x64.zip`, 90 504 314 Bytes. SHA-256 im installierten 7-Zip wie im [Herstellerrelease](https://github.com/paintdotnet/release/releases/tag/v5.2.1) `8ea8fd2b72cd658cfe1b1e4702cc462bb90121c48247724e836143c8bdb4dfbd`.
 
 - R011, `7z2607-x64.exe`, 1662272 Bytes, SHA-256 wie im [Herstellerrelease](https://github.com/ip7z/7zip/releases/tag/26.07) `8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49`.

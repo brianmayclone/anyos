@@ -4,7 +4,7 @@ The [mixed desktop run](everyday-80.md) keeps one personal installation across a
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**732 app and platform combinations** · 240 Linux · 108 Windows · 335 Android · 49 macOS
+**733 app and platform combinations** · 241 Linux · 108 Windows · 335 Android · 49 macOS
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -96,7 +96,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [FeatherPad 1.3.5-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Typed, saved and reopened a new document. The shell confirmed the contents. |
 | [feh](../tests/compat/linux_gui.md) | Linux · LXE | ✓ | ✓ | Viewed images and navigated with the keyboard. |
 | [File Roller 43.0-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Extracted four TAR members and checked sizes and three hashes. The Dock showed a placeholder icon. |
-| [FileZilla 3.63.0-1+deb12u3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Reopened an FTP profile with password storage disabled. No server connection was tested. |
+| [FileZilla 3.63.0-1+deb12u3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Reopened an FTP profile with password storage disabled. No server connection was tested. After incomplete package setup on the personal 0.6.9436 desktop, [loading a GTK icon stopped launch](https://github.com/brianmayclone/anyos/issues/2904). |
 | [Firefox ESR](../assets/screenshots/anyos-firefox-lxe.png) | Linux · LXE | ✓ | ✓ | Loaded a local page and accepted keyboard input. Firefox reported reduced protection. On the anyOS 0.6.8375 NVMe test image, a standard user installed Firefox ESR 140.12.0esr-1~deb12u1 from App Store, opened `about:support`, quit and relaunched Firefox. Both sessions exited normally. The guest logged [three lock timeout messages](https://github.com/brianmayclone/anyos/issues/2563). Links from anyOS and from Linux programs open in it once it is chosen in Settings, also as a new tab of a running Firefox. The sign-in pages of claude.ai and chatgpt.com led to the window of Google with its address field. No account was used, so signing in is untested. On 0.6.9436, Firefox saved both 7-Zip 26.07 EXE and MSI variants, Notepad++ and Debian hello with matching checksums in Downloads. Citrix Workspace 2610 required license acceptance before download. Opening them in the [browser list](https://github.com/brianmayclone/anyos/issues/2859) failed. With the new file association, Firefox opened both EXE and MSI variants after one-time permission. The fresh x64 MSI and Debian hello installed. Finder installed both EXEs, including a renamed copy with an umlaut, spaces and parentheses. The x86 File Manager reopened after restart. Both MSIs stopped on differing files after x64 EXE installation. |
 | [FlightGear 2020.3.16](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✗ | Installs, shows its launcher and the Cessna 172P with sound. Without a graphics card it only reaches a few frames per second, too slow to fly. Not tested with a card. |
 | [FreeCAD 0.20.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened an STL part from OpenSCAD, turned the 3D view and saved the document, without a graphics card. Designing a part was not tested. |
@@ -122,6 +122,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [GnuCash 4.13](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a book with the usual accounts, posted a salary and saved it. |
 | [Godot 3.2.3](https://github.com/brianmayclone/anyos/issues/1986) | Linux · LXE | ✓ | ✓ | Installed the Debian package, opened a 3D project and ran a lit cube with F5 over AMD VirGL. A later installation from the App Store on an NVMe disk opened as well. Audio, debugger and text color issues remain. |
 | [Google Chrome 159](../tests/compat/linux_chrome.py) | Linux · LXE | ✓ | ✓ | Local navigation and [WebGL 2 via VirGL](../assets/screenshots/anyos-chrome-webgl2.png) passed. [Linux sandbox support is incomplete](lxe/README.md). |
+| [GParted 1.3.1-1](https://github.com/brianmayclone/anyos/issues/2974) | Linux · LXE | ✗ | ✗ | On the personal 0.6.9436 desktop, [package setup failed](https://github.com/brianmayclone/anyos/issues/2873). After reboot, pkexec exited with status 127 before the partition view opened. No disks were changed. |
 | [GPicView 0.2.5-3+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between two images and back. The expected colors matched. |
 | [gThumb 3:3.12.2-3+b1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Clicked both thumbnails and returned to the first image. |
 | [GVim 9.0.1378](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Wrote a text and saved it. |
