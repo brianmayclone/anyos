@@ -103,19 +103,29 @@ struct Prepared {
 
 fn prepare(
     product: &Product,
-    mut receipts: impl FnMut() -> Result<Vec<Receipt>, &'static str>,
+    mut receipts: impl FnMut() -> Result<storage::Inventory, &'static str>,
     mut scan: impl FnMut() -> Result<Vec<discover::Entry>, &'static str>,
     download: impl FnOnce() -> Result<storage::Payload, &'static str>,
 ) -> Result<Prepared, &'static str> {
     let mut snapshot = |need_baseline: bool| {
-        let records = receipts()?;
-        let now = if need_baseline || !records.is_empty() {
+        let storage::Inventory { records, damaged } = receipts()?;
+        let now = if need_baseline || damaged || !records.is_empty() {
             scan()?
         } else {
             Vec::new()
         };
         for old in &records {
             preflight(product, old, &now)?;
+        }
+        // An unrelated bad record must not block a verified upgrade. Without
+        // a matching receipt, an existing app may belong to another listing.
+        if damaged {
+            let verified = records
+                .iter()
+                .find(|r| same(&r.product, product) && matching::present(r, &now));
+            if matching::possible_owner(product, &now, verified) {
+                return Err("Windows installation has changed");
+            }
         }
         Ok((records, now))
     };
@@ -150,11 +160,16 @@ pub fn install(product: &Product, progress: fn(u32, u32)) -> Result<(), &'static
         payload,
         records,
         before,
-    } = prepare(product, storage::all, discover::scan, || {
-        let payload = storage::Payload::fresh(i)?;
-        crate::download(i, &payload.native, progress)?;
-        Ok(payload)
-    })?;
+    } = prepare(
+        product,
+        || storage::all(Some(product)),
+        discover::scan,
+        || {
+            let payload = storage::Payload::fresh(i)?;
+            crate::download(i, &payload.native, progress)?;
+            Ok(payload)
+        },
+    )?;
     let line = commands::setup(i, &payload.native, &payload.windows)?;
     commands::execute(&line, commands::run)?;
     let after = discover::scan()?;
@@ -178,7 +193,7 @@ pub fn install(product: &Product, progress: fn(u32, u32)) -> Result<(), &'static
 }
 
 fn current() -> Vec<Receipt> {
-    let Ok(mut records) = storage::all() else {
+    let Ok(storage::Inventory { mut records, .. }) = storage::all(None) else {
         return Vec::new();
     };
     if records.is_empty() {
@@ -273,7 +288,8 @@ pub fn remove(product: &Product) -> Result<(), &'static str> {
     if !identity(product) {
         return Err("Invalid Windows product");
     }
-    let mut records = storage::all()?
+    let mut records = storage::all(None)?
+        .records
         .into_iter()
         .filter(|r| same(&r.product, product));
     let r = records.next().ok_or("Windows product not installed")?;
@@ -385,12 +401,18 @@ mod tests {
                 windows: "example".into(),
             })
         };
+        let valid = |records| {
+            Ok(storage::Inventory {
+                records,
+                damaged: false,
+            })
+        };
         let conflict = Some("Already installed from another listing");
         let active = || Ok(alloc::vec![menu.clone()]);
         assert_eq!(
             prepare(
                 &p,
-                || Ok(other_listing()),
+                || valid(other_listing()),
                 active,
                 || panic!("duplicate download")
             )
@@ -399,14 +421,14 @@ mod tests {
         );
         let mut receipts = [Vec::new(), other_listing()].into_iter();
         assert_eq!(
-            prepare(&p, || Ok(receipts.next().unwrap()), active, payload).err(),
+            prepare(&p, || valid(receipts.next().unwrap()), active, payload).err(),
             conflict
         );
         let mut scans = [Vec::new(), alloc::vec![menu.clone()]].into_iter();
         assert_eq!(
             prepare(
                 &p,
-                || Ok(other_listing()),
+                || valid(other_listing()),
                 || Ok(scans.next().unwrap()),
                 payload
             )
@@ -427,7 +449,7 @@ mod tests {
             assert_eq!(
                 prepare(
                     &p,
-                    || Ok(receipts.next().unwrap()),
+                    || valid(receipts.next().unwrap()),
                     || Ok(Vec::new()),
                     payload
                 )
@@ -437,14 +459,87 @@ mod tests {
         }
         prepare(
             &p,
-            || Ok(alloc::vec![version(".1")]),
+            || valid(alloc::vec![version(".1")]),
             || Ok(Vec::new()),
             payload,
         )
         .unwrap();
-        let first = prepare(&p, || Ok(Vec::new()), active, payload).unwrap();
+        let first = prepare(&p, || valid(Vec::new()), active, payload).unwrap();
         assert_eq!(first.before, [menu]);
         assert!(first.records.is_empty());
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn unrelated_damage_preserves_verified_upgrades_only() {
+        let mut old = crate::bundled().into_iter().find(valid_product).unwrap();
+        old.name = "Example".into();
+        old.publisher = "Publisher".into();
+        old.version = "1.0".into();
+        let mut next = old.clone();
+        next.version = "2.0".into();
+        next.installer.as_mut().unwrap().sha256 = "a".repeat(64);
+        let entries = alloc::vec![
+            discover::Entry {
+                name: old.name.clone(),
+                bundle: "/Applications/Example.app".into(),
+                target: r"C:\Programs\Example\Example.exe".into(),
+                ..Default::default()
+            },
+            discover::Entry {
+                name: old.name.clone(),
+                publisher: old.publisher.clone(),
+                version: old.version.clone(),
+                key: "HKCU/Example".into(),
+                ..Default::default()
+            }
+        ];
+        let scan = || Ok(entries.clone());
+        let inventory = |records| {
+            Ok(storage::Inventory {
+                records,
+                damaged: true,
+            })
+        };
+        assert_eq!(
+            prepare(
+                &next,
+                || inventory(Vec::new()),
+                scan,
+                || panic!("unverified download")
+            )
+            .err(),
+            Some("Windows installation has changed")
+        );
+        prepare(
+            &next,
+            || inventory(alloc::vec![matching::identify(&old, &[], &entries).unwrap()]),
+            scan,
+            || {
+                Ok(storage::Payload {
+                    native: "/example".into(),
+                    windows: "example".into(),
+                })
+            },
+        )
+        .unwrap();
+        next.name = "Other".into();
+        let mut mixed = entries.clone();
+        mixed.push(discover::Entry {
+            name: "Other 1.0".into(),
+            key: "HKCU/Other".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            prepare(
+                &next,
+                || inventory(alloc::vec![matching::identify(&old, &[], &entries).unwrap()]),
+                || Ok(mixed.clone()),
+                || panic!("conflicting update")
+            )
+            .err(),
+            Some("Windows installation has changed")
+        );
     }
 
     #[test]

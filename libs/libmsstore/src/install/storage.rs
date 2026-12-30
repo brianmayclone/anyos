@@ -5,6 +5,50 @@ use alloc::{string::String, vec::Vec};
 
 mod filename;
 
+fn receipt_stem(name: &str) -> Option<&str> {
+    let (stem, suffix) = name.rsplit_once('.')?;
+    suffix.eq_ignore_ascii_case("receipt").then_some(stem)
+}
+
+fn owns_filename(p: &crate::Product, name: &str) -> bool {
+    receipt_stem(name)
+        .and_then(|stem| stem.split_once('.'))
+        .is_some_and(|(source, id)| {
+            source.eq_ignore_ascii_case(&p.source) && id.eq_ignore_ascii_case(&p.id)
+        })
+}
+
+#[test]
+fn damaged_receipt_is_bound_to_source_and_entire_id() {
+    let p = crate::Product {
+        id: "Example.Tool".into(),
+        source: "winget".into(),
+        name: "Example".into(),
+        ..Default::default()
+    };
+    assert!(owns_filename(&p, "winget.Example.Tool.receipt"));
+    assert!(owns_filename(&p, "WINGET.example.tool.RECEIPT"));
+    for name in [
+        "msstore.Example.Tool.receipt",
+        "winget.Example.Tool.Beta.receipt",
+        "winget.Example.Tool.partial",
+        "é",
+    ] {
+        assert!(!owns_filename(&p, name));
+    }
+    let entry = super::discover::Entry {
+        name: "Example 1.0 (x64)".into(),
+        ..Default::default()
+    };
+    assert!(super::matching::possible_owner(&p, &[entry], None));
+    assert!(!super::matching::possible_owner(&p, &[], None));
+}
+
+pub(super) struct Inventory {
+    pub records: Vec<Receipt>,
+    pub damaged: bool,
+}
+
 pub(super) struct Payload {
     pub native: String,
     pub windows: String,
@@ -21,7 +65,7 @@ mod platform {
     use super::*;
     const UNAVAILABLE: &str = "Windows installation storage is unavailable on the host";
 
-    pub fn all() -> Result<Vec<Receipt>, &'static str> {
+    pub fn all(_: Option<&crate::Product>) -> Result<Inventory, &'static str> {
         Err(UNAVAILABLE)
     }
     pub fn save(_: &Receipt) -> Result<(), &'static str> {
@@ -146,8 +190,11 @@ mod platform {
     }
 
     fn read(path: &str) -> Result<Vec<u8>> {
-        private(path, 0)?;
-        discover::read(path, 128 * 1024).ok_or(INVALID)
+        let size = private(path, 0)?;
+        if size == 0 || size > 128 * 1024 {
+            return Err(INVALID);
+        }
+        discover::read(path, 128 * 1024).ok_or(UNSAFE)
     }
 
     fn load(path: &str, name: &str) -> Result<Receipt> {
@@ -158,20 +205,36 @@ mod platform {
         Ok(r)
     }
 
-    pub fn all() -> Result<Vec<Receipt>> {
+    pub fn all(installing: Option<&crate::Product>) -> Result<Inventory> {
         let dir = root()?;
         let mut receipts = Vec::new();
+        let mut damaged = false;
         for entry in fs::read_dir(&dir).map_err(|_| UNSAFE)? {
             let name = entry.name;
-            if !name.ends_with(SUFFIX) {
+            if receipt_stem(&name).is_none() {
                 continue;
             }
             if entry.is_symlink || entry.file_type != 0 || name.contains(['/', '\\', '\0']) {
                 return Err(INVALID);
             }
-            receipts.push(load(&format!("{dir}/{name}"), &name)?);
+            match load(&format!("{dir}/{name}"), &name) {
+                Ok(r) => receipts.push(r),
+                Err(INVALID) => {
+                    // Preserve the damaged file. Never let it authorize a
+                    // removal or let setup overwrite its own broken record.
+                    anyos_std::println!("Store: ignoring an invalid Windows installation receipt");
+                    if installing.is_some_and(|p| owns_filename(p, &name)) {
+                        return Err("Windows installation has changed");
+                    }
+                    damaged = true;
+                }
+                Err(error) => return Err(error),
+            }
         }
-        Ok(receipts)
+        Ok(Inventory {
+            records: receipts,
+            damaged,
+        })
     }
 
     pub fn save(r: &Receipt) -> Result<()> {

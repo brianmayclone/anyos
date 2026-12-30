@@ -33,6 +33,17 @@ Do not include account details or credentials in reports.
    the download. Check that an unrelated launcher in the same folder does
    not appear as a second installation of this product.
 
+## Isolate a damaged receipt
+
+In the disposable guest, place a truncated private file named
+`winget.Example.Tool.receipt` in the account's Store receipt folder.
+Check that a warning appears in the log and the original bytes stay intact.
+Install an unrelated product and reopen the Store. Its verified launcher
+and supported actions should remain available. A damaged receipt cannot
+supply an uninstall command. Setup must stop if its own receipt is damaged
+or if an existing installation cannot be attributed to a verified receipt.
+Directory, ownership, permission and I/O failures must still stop the scan.
+
 ## Cancel and remove
 
 1. Run each cancellation case on a fresh copy. Cancel the system prompt for

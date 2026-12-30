@@ -134,6 +134,28 @@ pub(super) fn launcher(name: &str, e: &Entry) -> bool {
         && label[name.len()..].starts_with(' ')
 }
 
+// A damaged receipt cannot establish ownership. These weaker hints may
+// prevent setup, but can never authorize a removal or identify a product.
+pub(super) fn possible_owner(
+    product: &Product,
+    entries: &[Entry],
+    verified: Option<&Receipt>,
+) -> bool {
+    let name = product.name.trim();
+    entries.iter().any(|e| {
+        // present() verified the exact menu and unique registration key in
+        // this scan. An update may have a new name matching a different app.
+        if verified
+            .is_some_and(|r| e == &r.menu || (!e.key.is_empty() && e.key == r.registration.key))
+        {
+            return false;
+        }
+        display_version(name, &e.name).is_some()
+            || launcher(name, e)
+            || registration::nested(product, e, entries)
+    })
+}
+
 fn select<'a>(
     p: &Product,
     entries: &'a [Entry],
