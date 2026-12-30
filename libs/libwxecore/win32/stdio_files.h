@@ -98,7 +98,18 @@ CRT int fclose(Stream *s) {
         return -1;
     }
     _lock_file(s);
-    int ok = CloseHandle(s->fd);
+    int slot = standard_index(s);
+    int shared = 0;
+    if (slot >= 0 && s->fd != UINTPTR_MAX && s->fd) {
+        for (int i = 0; i < 3; ++i)
+            if (slot != i && GetStdHandle(-10 - i) == s->fd) shared = 1;
+    }
+    int ok = shared || CloseHandle(s->fd);
+    if (ok && slot >= 0) {
+        SetStdHandle(-10 - slot, UINTPTR_MAX);
+        set_mode_of(slot, 0);
+        standard[slot].text = standard[slot].append = 0;
+    }
     s->fd = UINTPTR_MAX;
     s->readable = s->writable = 0;
     _unlock_file(s);

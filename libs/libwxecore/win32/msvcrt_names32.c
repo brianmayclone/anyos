@@ -15,6 +15,10 @@ extern int __stdcall GetFileAttributesExA(const char *, u32, void *);
 extern int __stdcall GetFileAttributesExW(const u16 *, u32, void *);
 extern int __stdcall SetCurrentDirectoryA(const char *);
 extern int __stdcall CreateDirectoryA(const char *, const void *);
+extern int __stdcall CreateDirectoryW(const u16 *, const u32 *);
+extern int __stdcall MoveFileA(const char *, const char *);
+extern u32 __stdcall GetFileAttributesA(const char *);
+extern int __stdcall SetFileAttributesA(const char *, u32);
 extern int __stdcall RemoveDirectoryA(const char *);
 extern int vfprintf(void *, const char *, List);
 extern int _vsnwprintf(u16 *, size_t, const u16 *, List);
@@ -135,7 +139,21 @@ CRT char *_getcwd(char *out, int room) {
 }
 CRT int _chdir(const char *path) { return !path ? failed(22) : SetCurrentDirectoryA(path) ? 0 : file_error(); }
 CRT int _mkdir(const char *path) { return !path ? failed(22) : CreateDirectoryA(path, NULL) ? 0 : file_error(); }
+CRT int _wmkdir(const u16 *path) { return !path ? failed(22) : CreateDirectoryW(path, NULL) ? 0 : file_error(); }
 CRT int _rmdir(const char *path) { return !path ? failed(22) : RemoveDirectoryA(path) ? 0 : file_error(); }
+CRT int rename(const char *from, const char *to) {
+    if (!from || !to) return failed(22);
+    return MoveFileA(from, to) ? 0 : file_error();
+}
+CRT int _chmod(const char *path, int mode) {
+    if (!path) return failed(22);
+    u32 attrs = GetFileAttributesA(path);
+    if (attrs == UINT32_MAX) return file_error();
+    // Only _S_IWRITE controls the read-only attribute. NORMAL stands alone.
+    attrs &= ~0x80u;
+    attrs = mode & 0x80 ? attrs & ~1u : attrs | 1u;
+    return SetFileAttributesA(path, attrs ? attrs : 0x80) ? 0 : file_error();
+}
 
 // struct _stat of msvcrt.dll has 32 bits for the size and for each time.
 typedef struct {

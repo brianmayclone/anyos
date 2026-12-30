@@ -28,6 +28,7 @@ IMPORT u32 API SetFilePointer(uintptr_t, int, int *, u32);
 IMPORT u32 API GetLastError(void);
 IMPORT void API SetLastError(u32);
 IMPORT uintptr_t API GetStdHandle(int);
+IMPORT int API SetStdHandle(u32, uintptr_t);
 IMPORT u32 API GetCurrentThreadId(void);
 #ifdef _M_IX86
 u32 API GetFileType(u32);
@@ -42,7 +43,12 @@ typedef struct {
 #endif
     char *base;
     uintptr_t fd;
-    u8 readable, writable, text, append, eof, pushed, pending;
+#ifdef _M_IX86
+    u8 readable : 1, std_slot : 2; // _fdopen of a standard descriptor, index plus one
+#else
+    u8 readable;
+#endif
+    u8 writable, text, append, eof, pushed, pending;
 #ifdef _M_IX86
     u8 error;
 #endif
@@ -72,14 +78,24 @@ IMPORT Stream *__acrt_iob_func(unsigned);
 #endif
 #define standard (__acrt_iob_func(0))
 
+static int standard_index(Stream *s) {
+#ifdef _M_IX86
+    if (s->std_slot) return s->std_slot - 1;
+#endif
+    for (int i = 0; i < 3; ++i)
+        if (s == standard + i) return i;
+    return -1;
+}
+
 CRT void _lock_file(Stream *s) {
     u32 tid = GetCurrentThreadId();
     if (__atomic_load_n(&s->owner, __ATOMIC_RELAXED) != tid) {
         while (!__sync_bool_compare_and_swap(&s->owner, 0, tid))
             Sleep(1);
-        for (int i = 0; i < 3; i++) {
+        int i = standard_index(s);
+        if (i >= 0) {
+            s->fd = GetStdHandle(-10 - i);
             if (s == standard + i) {
-                s->fd = GetStdHandle(-10 - i);
                 s->readable = i == 0;
                 s->writable = i != 0;
             }
@@ -243,14 +259,11 @@ CRT Stream *fopen(const char *path, const char *mode) {
 }
 
 CRT int _fileno(Stream *s) {
-    if (!s || s->fd == UINTPTR_MAX) {
-        crt_errno = 9;
-        return -1;
-    }
-    for (int i = 0; i < 3; ++i)
-        if (s == standard + i)
-            return i;
-    return (int)s->fd;
+    if (!s) return crt_errno = 9, -1;
+    int slot = standard_index(s);
+    uintptr_t h = slot >= 0 ? GetStdHandle(-10 - slot) : s->fd;
+    if (h == UINTPTR_MAX) return crt_errno = 9, -1;
+    return slot >= 0 ? slot : (int)h;
 }
 
 // The stream takes ownership of the descriptor.
@@ -264,6 +277,9 @@ CRT Stream *_fdopen(int fd, const char *mode) {
         binary |= *p == 'b';
         plain &= *p != 't';
     }
+#ifdef _M_IX86
+    if (fd < 3) s->std_slot = fd + 1;
+#endif
     s->fd = fd < 3 ? GetStdHandle(-10 - fd) : (uintptr_t)fd;
     s->readable = *mode == 'r' || update;
     s->writable = *mode != 'r' || update;
@@ -333,6 +349,63 @@ CRT int _dup(int fd) {
     const DescriptorMode *m = mode_of(fd);
     set_mode_of((int)copy, m ? m->flags & (FD_TEXT | FD_APPEND) : 0);
     return (int)copy;
+}
+
+CRT void setbuf(Stream *s, char *buffer) { setvbuf(s, buffer, buffer ? 0 : 4, 512); }
+
+// The three standard streams share the mode with their descriptors.
+CRT int _setmode(int fd, int mode) {
+    if (mode != 0x4000 && mode != 0x8000) {
+        crt_errno = 22;
+        return -1;
+    }
+    if (fd < 0 || !GetFileType(handle_of(fd))) {
+        crt_errno = 9;
+        return -1;
+    }
+    const DescriptorMode *m = mode_of(fd);
+    const u32 flags = m ? m->flags : 0;
+    if (!set_mode_of(fd, (flags & FD_APPEND) | (mode == 0x4000 ? FD_TEXT : 0))) {
+        crt_errno = 24;
+        return -1;
+    }
+    if (fd < 3) standard[fd].text = mode == 0x4000;
+    return flags & FD_TEXT ? 0x4000 : 0x8000;
+}
+// A descriptor is its handle, so only the standard ones can be replaced.
+CRT int _dup2(int from, int to) {
+    uintptr_t copy, source = handle_of(from);
+    if (from < 0 || !GetFileType(source) || (from != to && (unsigned)to > 2)) {
+        crt_errno = 9;
+        return -1;
+    }
+    if (from == to) return 0;
+    if (!DuplicateHandle(UINTPTR_MAX, source, UINTPTR_MAX, &copy, 0, 1, 2)) {
+        crt_errno = 24;
+        return -1;
+    }
+    const DescriptorMode *m = mode_of(from);
+    u32 flags = m ? m->flags & (FD_TEXT | FD_APPEND) : 0;
+    Stream *stream = standard + to;
+    _lock_file(stream);
+    uintptr_t old = stream->fd;
+    if (!SetStdHandle(-10 - to, copy)) {
+        _unlock_file(stream);
+        CloseHandle(copy);
+        crt_errno = 9;
+        return -1;
+    }
+    set_mode_of(to, flags);
+    stream->fd = copy;
+    stream->text = !!(flags & FD_TEXT);
+    stream->append = !!(flags & FD_APPEND);
+    stream->eof = stream->pushed = stream->pending = stream->error = 0;
+    _unlock_file(stream);
+    // The other standard descriptors can still refer to the old handle.
+    if (old > 2 && old <= INT32_MAX && old != source &&
+        old != GetStdHandle(-10) && old != GetStdHandle(-11) && old != GetStdHandle(-12))
+        CloseHandle(old);
+    return 0;
 }
 
 #ifndef _M_IX86

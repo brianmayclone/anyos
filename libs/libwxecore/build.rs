@@ -343,6 +343,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/device_notify.h");
     println!("cargo:rerun-if-changed=win32/ending.h");
     println!("cargo:rerun-if-changed=win32/default_input.h");
+    println!("cargo:rerun-if-changed=win32/crt_signals.h");
     println!("cargo:rerun-if-changed=win32/menu_keys.h");
     println!("cargo:rerun-if-changed=win32/window_state32.h");
     println!("cargo:rerun-if-changed=win32/raw_input.h");

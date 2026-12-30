@@ -158,6 +158,7 @@ CRT intptr_t _get_osfhandle(int fd) {
 #endif
 
 CRT int _close(int fd) {
+    if ((unsigned)fd < 3) return fclose(standard + fd);
     // Forgotten first: as soon as the handle is closed, its number can be used again.
     if (fd > 2) set_mode_of(fd, 0);
     if (fd < 0 || !CloseHandle(handle_of(fd))) {

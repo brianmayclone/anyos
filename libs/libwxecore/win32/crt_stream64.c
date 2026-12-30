@@ -27,7 +27,6 @@ typedef struct { u32 used; int open; } Reach;
 int wxe_scan(uint64_t options, const char *text, size_t count, const char *format, void *locale, const uintptr_t *args, Reach *reach);
 
 CRT int getchar(void) { return fgetc(__acrt_iob_func(0)); }
-CRT void setbuf(Stream *s, char *buffer) { setvbuf(s, buffer, buffer ? 0 : 4, 512); }
 CRT void perror(const char *text) {
     const int code = *_errno();
     Stream *out = __acrt_iob_func(2);

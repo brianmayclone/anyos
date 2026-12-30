@@ -564,6 +564,22 @@ copy-on-write views remain unsupported.
 The CRT descriptor bridge includes `_open_osfhandle`,
 `_get_osfhandle`, `_fstat64` and `_close` for the regular files GLib opens.
 
+For PE32 programs, `_setmode` switches between text and binary transfers
+and preserves append mode. `_dup2` accepts a valid descriptor as its own
+target or redirects one of the three standard descriptors. Other descriptor
+numbers are native handles and cannot be assigned arbitrarily. Streams write
+through even when given a buffer with `setbuf`. The
+[descriptor and signal probe](../../tests/compat/windows_crt_io_signal.c)
+checks physical bytes after redirection and explicit `raise` calls. Win64
+standard handle redirection remains open under #2848.
+
+The [path probe](../../tests/compat/windows_crt_paths32.c) covers directory
+creation, renaming, the read-only attribute and the 32-bit file size with
+64-bit timestamps. WXE uses UTC for the CRT timezone accessors. The
+[calendar](../../tests/compat/windows_crt_calendar32.c) and
+[validation](../../tests/compat/windows_crt_validation32.c) probes exercise
+these imports and the allocation and invalid-argument handlers separately.
+
 ## Win64 text and native controls
 
 The [visual probe](../../tests/compat/windows_visual.c) draws UTF-16 samples
