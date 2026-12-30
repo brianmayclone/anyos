@@ -114,6 +114,36 @@ handler in each tested application decides whether to prompt. The host cannot
 guarantee that an arbitrary application checks for unsaved changes. The test
 does not simulate a full disk or a crash during a save.
 
+## Office downloads through the desktop
+
+Repeat this online check on disposable guests with the release build. Use
+an existing standard test account and root separately. Record the OS build,
+browser and account type. Keep the installer and captures outside Git.
+
+1. In Surf and Firefox ESR (LXE), open [Microsoft 365 Apps](https://m365.cloud.microsoft/apps).
+   If Microsoft requires sign-in, record the page and stop that path.
+2. On the [Office Deployment Tool page](https://www.microsoft.com/de-de/download/details.aspx?id=49117),
+   click **Herunterladen**. Save the EXE to the suggested Downloads folder.
+   Record the name, byte count and SHA-256. Compare with the publisher's
+   digest if available, otherwise identify any separate reference download.
+3. Double-click the file in Finder. Capture the license window and cancel.
+   Open the same file from the browser's download list. Check the original
+   path and the child process in the guest log. A license window proves
+   launch only. The deployment tool extracts setup files.
+4. In a separate run use the [Microsoft 365 Access Runtime page](https://support.microsoft.com/de-de/access/download-and-install-microsoft-365-access-runtime).
+   Choose German and record which architecture link you used. Save one
+   installer as `OfficeSetup für Access (1).exe`. Check the actual PE type
+   separately from the selected Office architecture. Repeat both launch
+   paths on fresh overlays so that installations do not overlap.
+5. Check that the installer runs from the user's Downloads folder and
+   opens the corresponding `C:\Users\<name>\Downloads` path. Do not copy
+   it into drive C, preload it or start it from a terminal. Record any
+   permission prompt, failure or sign-in requirement separately.
+6. For an authorized installation, capture the final result and check
+   the installed program before and after a guest restart. For Access
+   Runtime use a trusted, macro-free test database. Record the runtime
+   result separately from installation of the full Office suite.
+
 ## External examples exercised
 
 The tests use unmodified binaries supplied separately. No Microsoft
