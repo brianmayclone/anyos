@@ -271,7 +271,9 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
     if !super::super::syscall_capability_allowed(super::super::SYS_PIPE2) {
         return Err(5);
     }
-    if mode != 3 {
+    // libuv opens a pipe like a file that it writes anew. The pipe is there
+    // already, so all of these only open it.
+    if !(2..=5).contains(&mode) {
         return Err(50);
     }
     let key = name(path)?;
