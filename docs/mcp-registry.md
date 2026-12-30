@@ -188,3 +188,9 @@ space, then on Sent. It drags the next message past the intervening
 folders to Trash. After closing both mail windows and Contacts, a new
 process checks all six folder indexes and compares each stored message
 with its original bytes. The screenshots record each drop.
+
+On the same desktop, use `--delete-selection` instead to test Delete.
+Ctrl-clicking the only selected row clears the selection. Delete must
+then leave all four messages in place. The test selects rows two through
+four and Ctrl-clicks row four again. Only rows two and three should move
+to Trash. The same readback checks the four originals in their folders.

@@ -266,15 +266,15 @@ fn run() -> Check<()> {
 
 // Reopen the store in a separate process after the desktop apps close.
 // Moves can allocate new folder-local UIDs, so check the stored content.
-fn verify_drops() -> u32 {
+fn verify_mailbox(sent: &[usize], trash: &[usize]) -> u32 {
     let Some(base) = storage::schema().read_external_ref("state/mail_store_ref") else {
         return 1;
     };
     let id = "1e7032a6";
     for (folder, expected) in [
         ("INBOX", &[1, 4][..]),
-        ("Sent", &[3][..]),
-        ("Trash", &[2][..]),
+        ("Sent", sent),
+        ("Trash", trash),
         ("Drafts", &[][..]),
         ("Archive", &[][..]),
         ("Spam", &[][..]),
@@ -298,13 +298,15 @@ fn verify_drops() -> u32 {
             }
         }
     }
-    println!("pim: folder drops verified");
+    println!("pim: mailbox verified");
     0
 }
 
 fn main() -> u32 {
-    if process::args(&mut [0; 128]) == "verify-drops" {
-        return verify_drops();
+    match process::args(&mut [0; 128]) {
+        "verify-drops" => return verify_mailbox(&[3], &[2]),
+        "verify-delete" => return verify_mailbox(&[], &[2, 3]),
+        _ => {}
     }
     if let Err(e) = run() {
         println!("pim: {}", e);

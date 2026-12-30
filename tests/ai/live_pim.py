@@ -12,9 +12,6 @@ from compat.run import check
 
 def folder_drops(guest, mouse):
     """Use the second inbox row each time on the clean 1024x768 desktop."""
-    mouse.drag(276, 148)  # Return from the tab to the mailbox.
-    time.sleep(.6)
-    guest.screenshot("inbox")
     for label, y in (("blank", 450), ("sent", 220), ("trash", 322)):
         mouse.drag(320, 303)
         time.sleep(.5)
@@ -30,17 +27,52 @@ def folder_drops(guest, mouse):
                 press("left", False)
         time.sleep(.8)
         guest.screenshot(label)
+
+
+def delete_selection(guest, mouse):
+    """Leave focus on the unmarked fourth row, first alone and then in a range."""
+    def modified(key, y):
+        guest.send(f"sendkey {key} 1400")
+        time.sleep(.25)
+        mouse.drag(320, y)
+        time.sleep(1.1)
+
+    mouse.drag(320, 500)
+    guest.screenshot("selected")
+    modified("ctrl", 500)
+    guest.key("delete")
+    guest.screenshot("empty-delete")
+    mouse.drag(320, 330)
+    modified("shift", 500)
+    guest.screenshot("range")
+    modified("ctrl", 500)
+    guest.screenshot("remaining")
+    guest.key("delete")
+    guest.screenshot("deleted")
+
+
+def check_mailbox(guest, mouse, drops):
+    mouse.drag(276, 148)  # Return from the tab to the mailbox.
+    time.sleep(.6)
+    guest.screenshot("inbox")
+    if drops:
+        folder_drops(guest, mouse)
+    else:
+        delete_selection(guest, mouse)
     for _ in range(3):  # Close both anyMail windows and Contacts to return to Terminal.
         guest.key("alt-f4")
         time.sleep(.8)
-    result = guest.command("pimtest verify-drops", expected_status=0)
-    check(b"pim: folder drops verified" in result, "folder contents differ")
-    print("PASS anyMail folder drops and stored message bodies")
+    mode = "drops" if drops else "delete"
+    result = guest.command(f"pimtest verify-{mode}", expected_status=0)
+    check(b"pim: mailbox verified" in result, "folder contents differ")
+    print(f"PASS anyMail {mode} and stored message bodies")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--folder-drops", action="store_true")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--folder-drops", action="store_true")
+    actions.add_argument("--delete-selection", action="store_true")
     options(parser, "build/test-live-pim")
     args = parser.parse_args()
     with desktop(args, memory_mib=3072) as (guest, mouse):
@@ -63,8 +95,8 @@ def main():
         if b"anyMail: cached message opened" not in guest.log.read_bytes():
             guest.wait(rb"anyMail: cached message opened", 15)
         guest.screenshot("anymail")
-        if args.folder_drops:
-            folder_drops(guest, mouse)
+        if args.folder_drops or args.delete_selection:
+            check_mailbox(guest, mouse, args.folder_drops)
     print("PASS Contacts and anyMail desktop and data tools")
 
 
