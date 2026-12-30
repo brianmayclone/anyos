@@ -13,6 +13,8 @@ enum Guard {
     Pair,
     Tied,
     Ordered,
+    RemovalFirst,
+    RemovalLast,
 }
 
 fn package(root: &Path, guard: Guard) -> Vec<u8> {
@@ -61,13 +63,23 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
         sequence.extend_from_slice(b"Prepare\t\t1002\r\nAmend\t\t1002\r\n");
         actions.push_str("Prepare\t65\tProbe\tPrepare\t\r\nAmend\t65\tProbe\tAmend\t\r\n");
     }
-    if matches!(guard, Guard::Early | Guard::Tied | Guard::Ordered) {
+    if !matches!(guard, Guard::None | Guard::Pair) {
         sequence.extend_from_slice(b"Prepare\t\t31\r\n");
         actions.push_str("Prepare\t1\tProbe\tPrepare\t\r\n");
     }
     if !matches!(guard, Guard::None) {
-        sequence.extend_from_slice(b"Optional\tPrivateFlag\t1501\r\n");
-        actions.push_str("Optional\t3137\tProbe\tOptional\t\r\n");
+        let mut add = |name: &str, condition: &str| {
+            sequence.extend_from_slice(format!("{name}\t{condition}\t1501\r\n").as_bytes());
+            actions.push_str(&format!("{name}\t3137\tProbe\t{name}\t\r\n"));
+        };
+        let removal = r#"(&Main=3 Or (!Main=3 And &Main=-1)) And REMOVE="ALL""#;
+        if matches!(guard, Guard::RemovalFirst) {
+            add("RemoveOnly", removal);
+        }
+        add("Optional", "PrivateFlag");
+        if matches!(guard, Guard::RemovalLast) {
+            add("RemoveOnly", removal);
+        }
     }
     if matches!(guard, Guard::Tied | Guard::Ordered) {
         let position = if matches!(guard, Guard::Tied) { 1501 } else { 1502 };
@@ -95,6 +107,19 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
             "InstallExecuteSequence.idt",
         ],
     );
+    if matches!(guard, Guard::RemovalFirst | Guard::RemovalLast) {
+        // Import can reorder rows by string ID. Check the resulting database.
+        let table = run("msiinfo", &["export", "probe.msi", "InstallExecuteSequence"]);
+        let peers = std::str::from_utf8(&table).unwrap().lines()
+            .filter(|line| line.ends_with("\t1501"))
+            .map(|line| line.split_once('\t').unwrap().0)
+            .collect::<Vec<_>>();
+        let mut expected = ["RemoveOnly", "Optional"];
+        if matches!(guard, Guard::RemovalLast) {
+            expected.reverse();
+        }
+        assert_eq!(peers, expected);
+    }
     std::fs::read(root.join("probe.msi")).unwrap()
 }
 
@@ -210,6 +235,13 @@ fn deferred_private_guard_uses_the_last_post_cost_reply() {
 fn deferred_private_guards_keep_table_slots_but_need_distinct_positions() {
     check_snapshot(Guard::Tied, "tied");
     check_snapshot(Guard::Ordered, "ordered");
+}
+
+#[test]
+#[ignore = "requires wixl, msiinfo and msibuild on PATH"]
+fn deferred_removal_peer_preserves_private_guard_in_both_orders() {
+    check_snapshot(Guard::RemovalFirst, "removal-first");
+    check_snapshot(Guard::RemovalLast, "removal-last");
 }
 
 fn check_snapshot(guard: Guard, label: &str) {

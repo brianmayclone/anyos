@@ -405,6 +405,15 @@ lets the same simulated reply select either action, both in sequence
 or neither. Omitting the second key still yields 1620. The ordered
 control cancels at BeforeFolders after the selected calls.
 
+The host test
+`deferred_removal_peer_preserves_private_guard_in_both_orders`
+pairs a private condition with a feature condition requiring full removal.
+It reads the sequence back from each generated MSI to verify both table
+orders. During initial installation the removal action stays inactive.
+A missing private key still yields 1620. Empty and nonempty values select
+zero and one optional calls respectively before cancellation. This test
+does not exercise uninstallation.
+
 For a diagnostic WXE build add `--features libwxecore/msi-snapshot-trace`
 to the Cargo build of `wxe`. This feature is off by default. After the
 live prefix completes with at least one successful action reply, the
