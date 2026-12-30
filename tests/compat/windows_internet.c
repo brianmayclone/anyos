@@ -188,27 +188,52 @@ static void asynchronous(void) {
     CHECK(56, InternetCloseHandle(c) && InternetCloseHandle(s));
 }
 // Exercise HTTP decoding independently of the cookie and callback tests.
-static void coding(const W *path, int decode) {
+enum CodingMode { DEFAULT_RAW, ENABLED, DISABLED, BROKEN, RAW_RESPONSE, MISMATCH, ABSENT };
+static void coding(const W *path, enum CodingMode mode) {
     H r = HttpOpenRequestW(connection, L"GET", path, 0, 0, 0, 0, 0);
     U enabled = 1, total = 0, n;
     CHECK(60, r);
-    if (decode && !InternetSetOptionW(r, 65, &enabled, sizeof enabled))
-        ExitProcess(GetLastError()); // INTERNET_OPTION_HTTP_DECODING
+    if (mode != DEFAULT_RAW && !InternetSetOptionW(r, 65, &enabled, sizeof enabled)) {
+        U error = GetLastError(); // INTERNET_OPTION_HTTP_DECODING
+        ExitProcess(error ? error : 69);
+    }
+    if (mode == DISABLED) {
+        enabled = 0;
+        CHECK(70, InternetSetOptionW(r, 65, &enabled, sizeof enabled));
+    }
     static const W accept[] = L"Accept-Encoding: gzip, deflate\r\n";
-    CHECK(61, HttpSendRequestW(r, accept, sizeof accept / sizeof *accept - 1, 0, 0) && status(r) == 200);
+    static const W other[] = L"Accept-Encoding: deflate\r\n";
+    const W *headers = mode == ABSENT ? 0 : mode == MISMATCH ? other : accept;
+    U length = 0;
+    while (headers && headers[length]) ++length;
+    CHECK(61, HttpSendRequestW(r, headers, length, 0, 0) && status(r) == 200);
+    const U size = 32769;
     for (;;) {
-        CHECK(62, InternetReadFile(r, text, 73, &n) && n <= 73);
-        if (!n) break;
-        if (decode) {
+        if (mode == ENABLED) {
+            U available = ~0u;
+            CHECK(73, InternetQueryDataAvailable(r, &available, 0, 0) &&
+                      available <= size - total && (!!available == (total < size)));
+        }
+        if (!InternetReadFile(r, text, 73, &n)) {
+            CHECK(71, mode == BROKEN && GetLastError() == 12175); // ERROR_INTERNET_DECODING_FAILED
+            break;
+        }
+        CHECK(62, n <= 73);
+        if (!n) {
+            CHECK(72, mode != BROKEN);
+            break;
+        }
+        if (mode == ENABLED || mode == BROKEN) {
             for (U i = 0; i < n; ++i)
                 CHECK(63, (unsigned char)text[i] == (total + i) % 251);
         } else if (!total) {
             CHECK(64, (unsigned char)text[0] == (path[8] == 'g' ? 0x1f : 0x78));
         }
         total += n;
-        CHECK(65, total <= 4097);
+        CHECK(65, total <= size);
     }
-    CHECK(66, decode ? total == 4097 : total && total < 4097);
+    if (mode != BROKEN)
+        CHECK(66, mode == ENABLED ? total == size : total && total < size);
     CHECK(67, InternetCloseHandle(r));
 }
 
@@ -220,10 +245,17 @@ void start(void) {
     connection = InternetConnectW(session, L"10.0.2.2", 8791, 0, 0, 3, 0, 0);
     CHECK(1, session && connection);
     if (DECODING_ONLY) {
-        for (int decode = 0; decode <= 1; ++decode) {
-            coding(L"/coding/gzip", decode);
-            coding(L"/coding/deflate", decode);
-        }
+        coding(L"/coding/gzip", DEFAULT_RAW);
+        coding(L"/coding/deflate", DEFAULT_RAW);
+        coding(L"/coding/gzip", ENABLED);
+        coding(L"/coding/deflate", ENABLED);
+        coding(L"/coding/gzip", DISABLED);
+        coding(L"/coding/gzip/no-transform", RAW_RESPONSE);
+        coding(L"/coding/gzip/range", RAW_RESPONSE);
+        coding(L"/coding/gzip/forced", MISMATCH);
+        coding(L"/coding/gzip/forced", ABSENT);
+        coding(L"/coding/gzip/truncated", BROKEN);
+        coding(L"/coding/gzip/corrupt", BROKEN);
         CHECK(68, InternetCloseHandle(connection) && InternetCloseHandle(session));
         ExitProcess(0);
     }

@@ -60,14 +60,25 @@ class Handler(BaseHTTPRequestHandler):
         echo = f"{self.command} {path} {self.headers.get('X-Probe', '-')} ".encode() + body
         if path in ("/soap", "/soap12"):
             self.soap(body)
-        elif path in ("/coding/gzip", "/coding/deflate"):
-            coding = path.split("/")[-1]
-            if coding not in self.headers.get("Accept-Encoding", "").lower():
+        elif path in ("/coding/gzip", "/coding/deflate", "/coding/gzip/truncated", "/coding/gzip/corrupt",
+                     "/coding/gzip/no-transform", "/coding/gzip/range", "/coding/gzip/forced"):
+            coding = path.split("/")[2]
+            if not path.endswith("/forced") and coding not in self.headers.get("Accept-Encoding", "").lower():
                 self.answer(406)
                 return
-            data = bytes(i % 251 for i in range(4097))
+            data = bytes(i % 251 for i in range(32769))
             encoded = gzip.compress(data, mtime=0) if coding == "gzip" else zlib.compress(data)
-            self.answer(200, encoded, Content_Encoding=coding)
+            # Keep Content-Length accurate so only the decoder sees the failure.
+            if path.endswith("/truncated"):
+                encoded = encoded[:-8]
+            elif path.endswith("/corrupt"):
+                encoded = encoded[:-8] + bytes([encoded[-8] ^ 1]) + encoded[-7:]
+            fields = {}
+            if path.endswith("/no-transform"):
+                fields["Cache_Control"] = "private, no-transform"
+            elif path.endswith("/range"):
+                fields["Content_Range"] = f"bytes 0-{len(encoded)-1}/{len(encoded)}"
+            self.answer(200, encoded, Content_Encoding=coding, **fields)
         elif path == "/moved":
             self.answer(302, Location="/dir/page?x=1#part")
         elif path == "/dir/page?x=1":

@@ -102,6 +102,8 @@ static int query_option(Handle h, u32 id, void *data, u32 *size, int ansi) {
         value = p->kind == SESSION ? 1 : p->kind == CONNECTION ? 4 : 13;
     else if (id == 3)
         value = p->retries;
+    else if (id == 65 && p->internet)
+        value = p->decoding;
     else if (id == 23) // INTERNET_REQFLAG_NO_HEADERS
         value = p->received ? 0 : 8;
     else if (id == 24)
@@ -181,6 +183,8 @@ int WIN(InternetSetOptionW, 16) InternetSetOptionW(Handle h, u32 id, const void 
         p->retries = value;
     else if (id == 31)
         p->security = value & ~1u; // Validation always stays complete.
+    else if (id == 65 && p->internet) // INTERNET_OPTION_HTTP_DECODING
+        p->decoding = !!value;
     else if (id != 62) // ERROR_MASK
         e = 12009;
     return finish(p, e);

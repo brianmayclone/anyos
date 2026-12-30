@@ -1,6 +1,6 @@
 use std::{env, path::{Path, PathBuf}, process::Command};
 
-// Both PE variants use the freestanding zlib codec for PNG images.
+// Both PE variants use the freestanding zlib codec for PNG images and HTTP content decoding.
 pub fn inflater(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     let zlib = "../../third_party/libgit2/deps/zlib";
     println!("cargo:rerun-if-changed={zlib}");
@@ -12,7 +12,7 @@ pub fn inflater(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
             .args(target.starts_with("i686").then_some("-msse2"))
             .args([
                 "-Os", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
-                "-DZ_SOLO", "-DNO_GZIP", "-DNO_DIVIDE", "-c",
+                "-DZ_SOLO", "-DNO_DIVIDE", "-c",
             ])
             .arg(format!("{zlib}/{unit}.c"))
             .arg("-o")
@@ -37,6 +37,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     println!("cargo:rerun-if-changed=win32/crt_search32.h");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
     println!("cargo:rerun-if-changed=win32/http_transfer.h");
+    println!("cargo:rerun-if-changed=win32/http_decode.h");
     println!("cargo:rerun-if-changed=win32/http_pool.h");
     println!("cargo:rerun-if-changed=win32/http_cookies.h");
     println!("cargo:rerun-if-changed=win32/http_internet.h");
