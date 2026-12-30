@@ -9,6 +9,7 @@ pub mod linux_admin;
 mod numbers;
 mod profile_digest;
 mod provision;
+pub(crate) use provision::stored_accounts;
 pub mod windows_setup;
 pub use numbers::next_uid;
 #[cfg(feature = "kunit")]
@@ -139,17 +140,14 @@ pub fn init() {
     crate::serial_verbose_println!("  Initializing user database...");
 
     // Parse passwd file
-    let stored = crate::fs::vfs::read_file_to_vec("/System/users/passwd");
-    let missing = matches!(stored, Err(crate::fs::vfs::FsError::NotFound));
-    let stored = stored.or_else(|_| provision::recovery()).ok();
-    let whole = stored.as_ref().is_some_and(|data| complete(data));
-    if !missing && !whole {
+    let (stored, damaged) = stored_accounts();
+    if damaged {
         // Never a root without a password in place of a damaged list, and no
         // change that would store what is left of it.
         crate::serial_println!("  users: the list of accounts is damaged, it stays as it is");
         provision::DAMAGED.store(true, core::sync::atomic::Ordering::Release);
     }
-    if let Some(data) = stored.filter(|_| whole || !missing) {
+    if let Some(data) = stored {
         if let Ok(text) = core::str::from_utf8(&data) {
             let mut users = USERS.lock();
             let mut idx = 0;
@@ -168,7 +166,7 @@ pub fn init() {
             }
             crate::serial_verbose_println!("    Loaded {} user(s)", idx);
         }
-    } else if missing {
+    } else if !damaged {
         // No passwd file — create default root user in memory
         crate::serial_verbose_println!("    No passwd file found, creating default root user");
         let mut users = USERS.lock();

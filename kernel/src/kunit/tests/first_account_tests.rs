@@ -6,6 +6,7 @@ use crate::syscall::handlers::authorization::administrator;
 use crate::task::users::{self, first};
 
 const PASSWD: &str = "/System/users/passwd";
+const COPY: &str = "/System/users/directory/passwd.previous";
 const GROUP: &str = "/System/users/group";
 const MARKER: &str = "/System/settings/introduction";
 /// Files are complete under this name before they replace the old one.
@@ -52,6 +53,7 @@ fn changes(ctx: &mut TestContext) {
     ctx.expect_true(!users::complete(&[0; 64]) && !users::complete(b"eva:x:1000:1000:Eva:/\n"), "zeros, or without root");
     let _internal = vfs::enter::Internal::begin();
     folders(ctx);
+    damaged_lists(ctx);
     let uid = users::next_uid();
     ctx.expect_true(users::add_user("kunit-a", "one", uid, uid, "", "/"), "an account");
     ctx.expect_true(users::add_group("kunit-g", 1777), "a group");
@@ -74,6 +76,36 @@ fn changes(ctx: &mut TestContext) {
     ctx.expect_true(users::authenticate("kunit-a", "two").is_some(), "with the new password");
     ctx.expect_true(users::remove_user(uid) && users::remove_group(1777), "cleaned up");
     ctx.expect_true(!text(PASSWD).contains("kunit-a") && !text(GROUP).contains("kunit-g"), "on the disk as well");
+}
+
+/// Root without a password is only for a system that never had a list.
+fn damaged_lists(ctx: &mut TestContext) {
+    const GOOD: &[u8] = b"root:x:0:0:Admin:/\n";
+    let put = |path: &str, list: Option<&[u8]>| {
+        let _ = vfs::delete(path);
+        if let Some(list) = list {
+            write(path, list);
+            let _ = vfs::set_mode(path, 0xF00);
+        }
+    };
+    for (list, copy, result, what) in [
+        (None, None, (false, false), "a system without a list"),
+        (None, Some(GOOD), (true, false), "the copy replaces a lost list"),
+        (None, Some(&GOOD[..9]), (false, true), "a damaged copy counts as damage"),
+        (None, Some(&[][..]), (false, true), "so does an empty one"),
+        (Some(GOOD), Some(&GOOD[..9]), (true, false), "the list is good, whatever the copy is"),
+        (Some(&GOOD[..9]), None, (true, true), "a damaged list"),
+    ] {
+        put(PASSWD, list);
+        put(COPY, copy);
+        let (stored, damaged) = users::stored_accounts();
+        ctx.expect_true((stored.is_some(), damaged) == result, what);
+    }
+    put(PASSWD, None);
+    write(COPY, GOOD);
+    let _ = vfs::set_mode(COPY, 0xFFF);
+    ctx.expect_true(users::stored_accounts() == (None, true), "a copy that everybody could write is not used");
+    put(COPY, None);
 }
 
 fn write(path: &str, data: &[u8]) {

@@ -69,11 +69,24 @@ fn folder() -> Option<()> {
     }
     protected(DIR, FileType::Directory).then_some(())
 }
-pub(super) fn recovery() -> Result<Vec<u8>, FsError> {
-    if protected(DIR, FileType::Directory) && protected(BACKUP, FileType::Regular) {
-        return vfs::read_file_to_vec(BACKUP);
+/// The list of accounts, or the copy of it if there is none, and whether it is
+/// damaged. Only without both of them the system has no list yet. A damaged
+/// copy is never read.
+pub(crate) fn stored_accounts() -> (Option<Vec<u8>>, bool) {
+    let nothing = match vfs::read_file_to_vec(PASS) {
+        Ok(list) => {
+            let damaged = !complete(&list);
+            return (Some(list), damaged);
+        }
+        Err(e) => matches!(e, FsError::NotFound),
+    };
+    if nothing && missing(BACKUP) {
+        return (None, false);
     }
-    Err(FsError::NotFound)
+    let trusted = protected(DIR, FileType::Directory) && protected(BACKUP, FileType::Regular);
+    let copy = trusted.then(|| vfs::read_file_to_vec(BACKUP).ok()).flatten().filter(|list| complete(list));
+    let damaged = copy.is_none();
+    (copy, damaged)
 }
 
 // Set permissions before writing any private bytes. Always verify the staged
