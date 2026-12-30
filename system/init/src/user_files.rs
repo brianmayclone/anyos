@@ -68,7 +68,7 @@ impl Files for System {
             kind: if stat[2] & LINK != 0 { Kind::Link } else if stat[0] == 1 { Kind::Folder } else { Kind::File },
             owner: stat[3] as u16,
             empty: stat[0] == 0 && stat[1] == 0,
-            open: stat[5] & 0xFF != 0,
+            open: stat[5] == 0xFFF,
         }))
     }
 

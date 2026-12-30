@@ -70,10 +70,10 @@ impl<'a, F: Files> Mover<'a, F> {
         }
     }
 
-    /// Everybody passes through the folder of the administrator. The settings
-    /// that earlier versions created there were open to all.
+    /// Everybody passes through the folder of the administrator. What programs
+    /// of earlier versions created there was open to all.
     fn close(&mut self) {
-        for name in self.files.list(ROOT_HOME).unwrap_or_default().iter().filter(|name| name.starts_with('.')) {
+        for name in self.files.list(ROOT_HOME).unwrap_or_default() {
             let path = format!("{ROOT_HOME}/{name}");
             let open = matches!(self.files.look(&path), Ok(Some(found)) if found.kind != Kind::Link && found.owner == 0 && found.open);
             if open && !self.files.set_mode(&path, MINE) {

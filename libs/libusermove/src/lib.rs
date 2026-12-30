@@ -49,7 +49,7 @@ pub struct Found {
     pub owner: u16,
     /// A file without content
     pub empty: bool,
-    /// Others than the owner have rights.
+    /// Nobody has chosen its rights, and everybody has all.
     pub open: bool,
 }
 
