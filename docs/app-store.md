@@ -119,6 +119,7 @@ Neither installer restarted.
 | Microsoft Store | Audacity 3.7.9 | The Store matched the Audacity Team registration against the specific installer listed by MuseGroup. The installation was recognized after an offline reboot. The app crashed on launch (exit 139). A later WXE test still failed before the main window opened (#2937). |
 | Microsoft Store | Audacity 4.0.2.263060742 | MSI returned 1620. |
 | Microsoft Store | Visual Studio Code 1.113.0 | WXE rejected the setup during PE relocation. |
+| Microsoft Store | Visual Studio Code - Insiders 1.84.0 | WXE rejected the separate Insiders setup during PE relocation. |
 | Microsoft Store | OBS Studio 33.0.1 | Setup created the Start Menu shortcut, but the Store could not match the installed launcher. |
 | Microsoft Store | PowerToys 0.103.3622.0 | Download failed. Setup remains untested. |
 | Microsoft Store | KiTTY++ 0.85.125 | After the AppSearch update the MSI reached Wix4CloseApplications_X64 and returned 1633 (#2938). |
