@@ -78,6 +78,15 @@ python3 scripts/lab/lab.py run build/lab-i915/start/job.json --on NAME --output 
 | 3 | `buffers` | Can a program map memory, copy it and wait for the card? | `CLIENT PASS`, all contents compared |
 | 4 | `programs` | Does 3D work? | Mesa names the card, and every pixel of a drawn picture is right |
 
+For a particular Intel chip, pass `--i915-chip 9B41` (P15s Gen 1)
+to `graphics.py` or to `direct.py` with `--programs`. Rebuild the Linux
+root first. The GLES client queries the render node of its EGL display,
+requires the lab node `/dev/dri/renderD128` and checks the DRM driver name
+and chipset ID on that node. Require `GLES device: /dev/dri/renderD128 i915 8086:9B41`
+before the Intel renderer and pixel results. The vendor is inferred from
+i915. If EGL cannot report the node, the check fails. The ID identifies
+the chip model, not an individual card or PCI slot.
+
 Every job also says which connectors have a monitor. With one, `picture:` tells
 how many pictures were shown in a second. Without a monitor the display part is
 only started, not tested. `desktop` then copies to a picture that no screen shows.

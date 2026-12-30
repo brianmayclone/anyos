@@ -1,8 +1,15 @@
 /* SPDX-License-Identifier: MIT
  * Draws without a window through Mesa's own driver and reads the picture back.
  * The library calls are declared here, so no headers of Mesa are needed. */
+#include <drm/drm.h>
+#include <drm/i915_drm.h>
+#include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 void *eglGetProcAddress(const char *);
 void *eglGetDisplay(void *);
@@ -56,8 +63,41 @@ static unsigned shader(unsigned type, const char *text)
 	} \
 } while (0)
 
-int main(void)
+/* Ask EGL which device backs the current display. Opening a fixed node
+ * alone would also succeed when Mesa selected a different card. */
+static int check_i915(void *display, unsigned expected)
 {
+	unsigned (*query)(void *, int, intptr_t *) = eglGetProcAddress("eglQueryDisplayAttribEXT");
+	const char *(*device_string)(void *, int) = eglGetProcAddress("eglQueryDeviceStringEXT");
+	intptr_t device = 0;
+	if (!query || !device_string || !query(display, 0x322C /* EGL_DEVICE_EXT */, &device) || !device)
+		return 0;
+	const char *path = device_string((void *)device, 0x3377 /* EGL_DRM_RENDER_NODE_FILE_EXT */);
+	if (!path || strcmp(path, "/dev/dri/renderD128"))
+		return 0;
+	int fd = open(path, O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	char name[16] = "";
+	struct drm_version version = {.name = name, .name_len = sizeof(name) - 1};
+	int id = 0;
+	struct drm_i915_getparam param = {.param = I915_PARAM_CHIPSET_ID, .value = &id};
+	int ok = !ioctl(fd, DRM_IOCTL_VERSION, &version) && !strcmp(name, "i915") &&
+	         !ioctl(fd, DRM_IOCTL_I915_GETPARAM, &param);
+	close(fd);
+	if (ok)
+		printf("GLES device: %s i915 8086:%04X\n", path, (unsigned)id);
+	return ok && (unsigned)id == expected;
+}
+
+int main(int argc, char **argv)
+{
+	unsigned chip = 0;
+	if (argc != 1) {
+		if (argc != 3 || strcmp(argv[1], "--i915-chip") || strlen(argv[2]) != 4 ||
+		    strspn(argv[2], "0123456789abcdefABCDEF") != 4 || !(chip = strtoul(argv[2], NULL, 16)))
+			return 2;
+	}
 	static const int config[] = {0x3033, 1, 0x3040, 4, 0x3038}; /* pbuffer, ES2 */
 	static const int version[] = {0x3098, 2, 0x3038};
 	int major = 0, minor = 0, count = 0, linked = 0;
@@ -69,7 +109,14 @@ int main(void)
 	void *context = eglCreateContext(display, chosen, NULL, version);
 	NEED("create a context", context);
 	NEED("use the context", eglMakeCurrent(display, NULL, NULL, context));
-	printf("GLES renderer: %s\nGLES version: %s\n", (const char *)glGetString(0x1F01),
+	if (chip && !check_i915(display, chip)) {
+		printf("GLES cannot verify i915 chip %04X on the EGL render node\n", chip);
+		return 2;
+	}
+	const char *renderer = (const char *)glGetString(0x1F01);
+	if (!renderer || (chip && !strstr(renderer, "Mesa Intel(R)")))
+		return 2;
+	printf("GLES renderer: %s\nGLES version: %s\n", renderer,
 	    (const char *)glGetString(0x1F02));
 
 	unsigned texture, target;

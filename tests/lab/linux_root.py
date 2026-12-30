@@ -89,7 +89,8 @@ def make(target):
     for waste in ("usr/share/doc", "usr/share/man", "usr/share/locale", "usr/share/X11", "usr/share/zoneinfo", "usr/lib/udev"):
         shutil.rmtree(target / waste, ignore_errors=True)
     libraries = target / "usr/lib/x86_64-linux-gnu"
-    subprocess.run(["gcc", "-O1", "-Wall", ROOT / "tests/drivers/gles_client.c", "-o", target / "usr/bin/gles",
+    # GCC 15 defaults to GNU23. Its strtoul symbol requires glibc 2.38, but the lab uses 2.36.
+    subprocess.run(["gcc", "-std=gnu11", "-O1", "-Wall", ROOT / "tests/drivers/gles_client.c", "-o", target / "usr/bin/gles",
                     f"-L{libraries}", "-l:libEGL.so.1", "-l:libGLESv2.so.2",
                     f"-Wl,-rpath-link,{libraries}", "-Wl,--allow-shlib-undefined"], check=True)
     return chosen

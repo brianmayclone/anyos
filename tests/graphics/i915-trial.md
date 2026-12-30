@@ -298,7 +298,11 @@ Vormerkung. Der Nachweis stützt sich hier auf den folgenden Normalstart.
 1. Vor dem Versuch die PCI-Kennung `8086:9B41` und den tatsächlich gestarteten
    i915-Treiber prüfen. Die erfolgreiche 2D-Kopie bleibt Voraussetzung.
 2. Den Lab-Root mit `tests/lab/linux_root.py` erneuern. Zuerst im Modell die
-   Auftragseinreichung prüfen. Der [Lab-Test](../../docs/hardware-lab.md)
+   Auftragseinreichung prüfen. Für den P15s bei `graphics.py` oder
+   `direct.py --programs build/lab-root` die Option `--i915-chip 9B41`
+   ergänzen. Das Protokoll muss vor dem Renderer die Zeile
+   `GLES device: /dev/dri/renderD128 i915 8086:9B41` enthalten.
+   Der [Lab-Test](../../docs/hardware-lab.md)
    erwartet auf Hardware einen Intel-Renderer, fehlerfreie GL-Aufrufe und
    alle 4032 Prüfwerte aus dem 64 × 64 großen Bild. Ein Softwarelauf allein
    kann nur das Prüfprogramm bestätigen.
