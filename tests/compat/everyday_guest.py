@@ -178,13 +178,24 @@ def run_guest(out, disk, value):
 
 def checkpoint(out, disk):
     marker = out / "checkpoint"
-    if not marker.exists():
+    pending = [p for p in (out / "copy0", out / "copy1") if p.exists()]
+    if pending and (len(pending) > 1 or marker.exists()):
+        raise ValueError("conflicting checkpoint requests")
+    if pending:
+        marker = pending[0]
+    elif not marker.exists():
         return
     tag = marker.read_text().strip()
     if not re.fullmatch("[1-8]0", tag):
         raise ValueError("expected checkpoint 10, 20, ... 80")
     slots = [out / "save0.qcow2", out / "save1.qcow2"]
-    target = min(slots, key=lambda p: p.stat().st_mtime_ns if p.exists() else -1)
+    # Persist the selected slot before copying. A retry after publication
+    # must replace the same slot, never the older surviving checkpoint.
+    if pending:
+        target = slots[int(marker.name[-1])]
+    else:
+        target = min(slots, key=lambda p: p.stat().st_mtime_ns if p.exists() else -1)
+        marker = marker.rename(out / f"copy{slots.index(target)}")
     subprocess.run(["qemu-img", "check", "-f", "qcow2", disk], check=True)
     # Publish only a complete copy. Keep the previous save if copying fails.
     with tempfile.TemporaryDirectory(dir=out) as work:

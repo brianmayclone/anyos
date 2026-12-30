@@ -66,6 +66,26 @@ class SeriesTests(unittest.TestCase):
                 self.assertEqual(self.marker.read_text(), tag)
         self.assertFalse(list(self.out.glob("save*.qcow2")))
 
+    def test_retry_after_copy_keeps_previous_checkpoint(self):
+        self.marker.write_text("10")
+        runner.checkpoint(self.out, self.disk)
+        previous = self.disk.read_bytes()
+        self.change_disk("3M")
+        self.marker.write_text("20")
+        replace = Path.replace
+
+        def interrupt_after_copy(path, target):
+            replace(path, target)
+            if target.suffix == ".qcow2":
+                raise InterruptedError
+
+        with patch.object(Path, "replace", interrupt_after_copy):
+            with self.assertRaises(InterruptedError):
+                runner.checkpoint(self.out, self.disk)
+        runner.checkpoint(self.out, self.disk)
+        self.assertCountEqual([p.read_bytes() for p in self.out.glob("save*.qcow2")],
+                              [previous, self.disk.read_bytes()])
+
     def test_only_two_latest_checkpoints_survive(self):
         versions = []
         for n in (1, 3, 4):
