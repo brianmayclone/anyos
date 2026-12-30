@@ -126,6 +126,25 @@ static void checkFullScreenSizes(void) {
     [a close]; [b close];
 }
 
+@interface NSApplication (KeyWindowProbe)
+- (void)_setKeyWindow:(NSWindow *)window;
+@end
+static void checkKeyWindow(void) {
+    NSWindow *a = testWindow([NSWindow class], 100), *b = testWindow([OwnWindow class], 300);
+    [a orderFront:nil]; [b orderFront:nil];
+    [NSApp _setKeyWindow:a];
+    CHECK(NSApp.keyWindow == a && a.keyWindow && !b.keyWindow);
+    [NSApp _setKeyWindow:a];
+    CHECK(NSApp.keyWindow == a && a.keyWindow && !b.keyWindow);
+    [NSApp _setKeyWindow:b];
+    CHECK(NSApp.keyWindow == b && !a.keyWindow && b.keyWindow);
+    [NSApp _setKeyWindow:nil];
+    CHECK(!NSApp.keyWindow && !a.keyWindow && !b.keyWindow);
+    [NSApp _setKeyWindow:nil];
+    CHECK(!NSApp.keyWindow && !a.keyWindow && !b.keyWindow);
+    [a close]; [b close];
+}
+
 static void checkHiding(void) {
     [NSApplication sharedApplication];
     NSWindow *normal = testWindow([NSWindow class], 100), *fixed = testWindow([OwnWindow class], 300), *unseen = testWindow([NSWindow class], 500);
@@ -286,6 +305,7 @@ int main(void) {
         checkHiding();
         checkFullScreenSizes();
         checkDrawingFocus(g);
+        checkKeyWindow();
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

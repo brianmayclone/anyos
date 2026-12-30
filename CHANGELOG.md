@@ -184,6 +184,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - MXE respects per-window hiding and restores keyboard focus when showing the app again (#2915).
 - MXE keeps full-screen content limits separate from normal window sizes (#2916).
 - AppKit reports the current drawing view across nested draw calls and focus locks (#2919).
+- MXE lets toolkit applications select and clear the key window (#2922).
 - AppKit exposes dynamic light and dark colours through the System colour list (#2907).
 - MXE keeps script paths out of document events and delivers opened files to Carbon readers (#2909).
 - Mac package installers now keep directly required frameworks inside each app bundle (#2896).

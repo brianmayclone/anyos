@@ -127,6 +127,12 @@ void _MXESetActivationPolicy(NSApplicationActivationPolicy p) {
 KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMenu, _services) KEPT(helpMenu, setHelpMenu, _help) KEPT(dockMenu, setDockMenu, _dock)
 // The first menu of the bar is the one of the program anyway.
 - (void)setAppleMenu:(NSMenu *)m { }
+// A toolkit can explicitly clear the key window during teardown. Do not
+// transfer focus to a different window unless the caller names one.
+- (void)_setKeyWindow:(NSWindow *)window {
+  if (window) [window _key:YES];
+  else [self.keyWindow _key:NO];
+}
 - (NSWindow *)keyWindow { for (NSWindow *w in open_windows()) if ([w isKeyWindow]) return w; return nil; } - (NSWindow *)mainWindow { NSWindow *w = [self keyWindow]; return [w isMainWindow] ? w : nil; } - (NSWindow *)modalWindow { return _modal; }
 - (NSArray *)windows { return [NSArray arrayWithArray:open_windows()]; } - (NSArray *)orderedWindows { NSMutableArray *a = [NSMutableArray array]; for (NSWindow *w in open_windows()) if ([w isVisible]) [a addObject:w]; return a; } - (NSWindow *)windowWithWindowNumber:(NSInteger)n { for (NSWindow *w in open_windows()) if ([w windowNumber] == n) return w; return nil; }
 - (BOOL)isRunning { return _running; } - (BOOL)_isRunningModal { return _modal != nil; } - (BOOL)_isRunningAppModal { return _modal != nil; } - (BOOL)isActive { return _active; } - (NSEvent *)currentEvent { return _current; } - (void)updateWindows { }
