@@ -40,6 +40,12 @@ static U check(H key, int wide) {
     bytes = 2;
     data[0] = 0;
     CHECK(GET(0, 0, 0) == 234 && bytes == 4 && !(data[0] >> 16));
+    // The existing DWORD does not fit, but the shorter default does.
+    bytes = 2;
+    type = 3;
+    data[0] = 0xabcdef01;
+    CHECK(!GET(0, &fallback, 2));
+    CHECK(type == 3 && bytes == 2 && data[0] == 0xabcd4321 && data[1] == 0xfeedface);
     bytes = sizeof data;
     CHECK(GET(1, 0, 0) == 2);
     bytes = sizeof data;
