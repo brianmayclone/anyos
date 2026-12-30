@@ -218,7 +218,7 @@ fn run_bundle(program: &str, files: &[&str]) -> Result<u32, String> {
     image.read_at(0, &mut head[..len]).map_err(|e| format!("{}", e))?;
     drop(image);
     let args = libmxecore::arguments(&head[..len], program, files).map_err(|e| format!("{}", e))?;
-    run(&args)
+    run(&args.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 fn main() {

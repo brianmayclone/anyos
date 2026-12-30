@@ -167,7 +167,7 @@ pub unsafe extern "C" fn readlink(path: *const c_char, out: *mut c_char, size: u
             return len as isize;
         }
     }
-    with(path, |path| libc::readlink(path, out, size))
+    super::place::with_companion(path, |path| libc::readlink(path, out, size))
 }
 pub unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
     with(from, |from| with(to, |to| libc::rename(from, to)))

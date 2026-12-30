@@ -166,8 +166,9 @@ impl Scratch for Unpacked {
 }
 
 /// What a package holds besides its applications and shared files. None of it is installed.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Rest {
+    package: Option<Signature>,
     pub scripts: bool,
     pub files: usize,
 }
@@ -190,7 +191,8 @@ type Contents = (Volume, Vec<usize>, Vec<Shared>, Rest);
 
 fn package(source: Box<dyn Source>, progress: &Progress) -> Result<Contents> {
     let archive = Archive::open(source).map_err(text)?;
-    if let Signature::Damaged(why) = signature::package(&archive) {
+    let signer = signature::package(&archive);
+    if let Signature::Damaged(why) = signer {
         return Err(format!("the signature of the package is not valid: {}", why));
     }
     let package = pkg::open(&archive, Unpacked::new()?, &mut |_| progress.check().map_err(|_| Error::Io)).map_err(text)?;
@@ -200,7 +202,7 @@ fn package(source: Box<dyn Source>, progress: &Progress) -> Result<Contents> {
     }
     let shared = libmxecore::shared::files(&package.volume).map_err(text)?;
     let files = files.saturating_sub(shared.iter().filter(|s| !s.folder).count());
-    Ok((package.volume, apps, shared, Rest { scripts: package.scripts, files }))
+    Ok((package.volume, apps, shared, Rest { package: Some(signer), scripts: package.scripts, files }))
 }
 
 /// Finds the applications of an image or package.
@@ -244,11 +246,12 @@ pub fn load_open(file: Image, progress: &Progress) -> Result<Loaded> {
     inspect(contents(file, progress)?, progress)
 }
 
-fn inspect((volume, nodes, shared, rest): Contents, progress: &Progress) -> Result<Loaded> {
+fn inspect((volume, nodes, shared, mut rest): Contents, progress: &Progress) -> Result<Loaded> {
     let mut apps = Vec::new();
     for node in nodes {
         let named = |e| format!("{}: {}", volume.nodes[node].name, e);
-        let app = libmxecore::inspect(&volume, node).map_err(named)?;
+        let inspect = if rest.package.is_some() { libmxecore::inspect_package } else { libmxecore::inspect };
+        let app = inspect(&volume, node).map_err(named)?;
         let read = |n: usize, at: u64, buf: &mut [u8]| {
             progress.check().map_err(|_| Error::Io)?;
             volume.read(n, at, buf)
@@ -257,8 +260,15 @@ fn inspect((volume, nodes, shared, rest): Contents, progress: &Progress) -> Resu
         if let Signature::Damaged(why) = signature {
             return Err(format!("the signature of {} is not valid: {}", app.name, why));
         }
+        // The bundle signature does not cover a separate package component.
+        let signature = if app.uses_package_frameworks() && rest.package.as_ref() != Some(&signature) {
+            Signature::Unknown("the app and its framework package have no matching signature")
+        } else {
+            signature
+        };
         apps.push((app, signature));
     }
+    rest.files = rest.files.saturating_sub(libmxecore::framework_files(&volume, apps.iter().map(|(app, _)| app)));
     Ok(Loaded { volume, apps, shared, rest })
 }
 
