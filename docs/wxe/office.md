@@ -172,6 +172,24 @@ All seven saved archives passed CRC checks and contained parseable
 presentation XML and the expected number of slide XML files. There
 was no manual editing or visual comparison of slide content.
 
+## Word privacy screens after the Office update on 28 December 2026
+
+The [update test](https://github.com/brianmayclone/anyos/issues/2494)
+used an experimental system and no signed-in Office account. In the
+recorded Word session the license agreement appeared first. A separate
+page explained required diagnostics and offered **Weiter**. The next
+page offered both **Optionale Daten senden** and **Keine optionalen Daten
+senden**. The pointer was over the latter in the capture. A further
+page described connected experiences and showed **Fertig**.
+
+The following captures show the Word start page and a blank document.
+Word reported that the trial had expired and editing was disabled. The
+process exited with code 0. The privacy screens therefore did not prevent
+this session from reaching a document. The captures do not establish which
+choice was saved, whether it persisted after restart or what data was sent.
+This was a review of the earlier run, separate from the fresh installations
+and the PowerPoint automation failure above.
+
 ## Current desktop results
 
 **Word reaches the document window.** The German x64 build displays a blank page,
