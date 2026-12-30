@@ -713,6 +713,13 @@ fn main() {
             state.filter();
         }
     });
+    app().win.on_key_down(|e| {
+        if e.ctrl() && !e.shift() && !e.alt() && !e.altgr()
+            && matches!(char::from_u32(e.char_code), Some('f' | 'F'))
+        {
+            app().sidebar.search.focus();
+        }
+    });
     app().win.on_resize(|_| app().render());
     app().win.on_theme_changed(|_| app().render());
     app().win.on_close_request(|_| {

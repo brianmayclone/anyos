@@ -30,13 +30,14 @@ Space. Moving focus alone must never start a search.
 
 ## Keyboard review of the selected edition
 
-Type `putty` in the offline Store search field. Press Shift+Tab once.
+Open the offline Store, press Ctrl+F and type `putty`. Press Shift+Tab once.
 Check that the outline surrounds the icon, title and description while
 **Get** remains outside it. Press Enter. The PuTTY page should open with
-**Linux** selected and no installation prompt. Focus the search
-field without editing it and press Shift+Tab to focus **Windows**. Press
-Enter and check that only the edition changes. No installer review should
-open yet. Focus the search field again and press Shift+Tab twice to reach
+**Linux** selected and no installation prompt. Press Ctrl+F again.
+Check that the query and detail page are unchanged. Press Shift+Tab to
+focus **Windows**. Press Enter and check that only the edition changes.
+No installer review should
+open yet. Press Ctrl+F again and then Shift+Tab twice to reach
 **Get**, passing the alternative **Linux** card.
 Check the focus outline. Press Enter once and verify that **Review
 installation** shows PuTTY, WinGet, the version and the installer URL.
