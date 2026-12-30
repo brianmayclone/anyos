@@ -3,6 +3,7 @@
 // display mode of the program. The kernel stretches that mode, and a frame of
 // another size is stretched over the window, so no mode of the monitor changes.
 #include "swap_fullscreen.h"
+#include "output.h"
 
 typedef struct { int left, top, right, bottom; } Area;
 typedef struct { unsigned size; Area monitor, work; unsigned flags; } Monitor;
@@ -85,9 +86,9 @@ Hr swap_set_fullscreen(Swap *s, int on, void *output) {
     return hr;
 }
 Hr swap_fullscreen(Swap *s, int *out, void **output) {
-    if (output) *output = NULL; // there is no IDXGIOutput
     if (out) *out = s->full;
-    return 0;
+    if (output) *output = NULL;
+    return output && s->full ? dx_output(output) : 0;
 }
 Hr swap_fullscreen_desc(Swap *s, FullscreenDesc *out) {
     if (!out || !s->desc.window) return INVALID_CALL;

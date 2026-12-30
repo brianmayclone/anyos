@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // DXGI discovery for WXE offscreen renderers and active Vulkan adapters.
-// Direct3D 11 works on a Venus adapter, see card.c. Direct3D 12 does not yet.
+// Direct3D 11 works on a Venus adapter, see card.c. Direct3D 12
+// finds its Vulkan device by the identifier in the description.
 #pragma once
 #include "object.h"
 
@@ -11,6 +12,9 @@ typedef struct {
     uint64_t luid;
 } AdapterDesc;
 typedef struct { AdapterDesc desc; unsigned flags; } AdapterDesc1;
+typedef struct { AdapterDesc desc; unsigned flags, graphics_step, compute_step; } AdapterDesc2;
+typedef struct { uint64_t budget, usage, reservable, reserved; } MemoryInfo;
+_Static_assert(sizeof(AdapterDesc2) == 320, "DXGI Win64 adapter layout, version 2");
 _Static_assert(sizeof(AdapterDesc) == 304 && sizeof(AdapterDesc1) == 312 &&
                offsetof(AdapterDesc1, flags) == 304, "DXGI Win64 adapter layout");
 
@@ -25,7 +29,7 @@ typedef struct {
 } DxBackend;
 enum { VENUS_SLOTS = 8 };
 extern const Guid dx_adapter_id, dx_adapter1_id;
-extern const void *const dx_adapter_methods[11];
+extern const void *const dx_adapter_methods[19];
 extern DxBackend dx_backends[2]; // software, GPU compute
 
 unsigned dx_backend_release(Object *o);

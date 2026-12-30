@@ -38,6 +38,18 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - GDI+ can load a PNG when its stream contains more data after the image. This lets the .NET Desktop Runtime installer open its window.
 - 32-bit Windows programs can draw with OpenGL and swap window buffers. The Mesa wglgears demo now shows its moving gears.
 - 32-bit and 64-bit Windows programs can select direct Mesa or Zink with `WXE_OPENGL`.
+- Windows programs that use Vulkan themselves now find the usual `vulkan-1.dll` and with it the graphics drivers of anyOS (#2805).
+- Windows programs now get F10 and learn of keys pressed together with Alt the way Windows reports them (#2702). Alt+F10 opens the menu bar of the desktop instead.
+- Windows programs whose windows overlap get the mouse where it points. In Notepad++ and other programs with the same text field, clicking, dragging, double-clicking and the wheel work in the text, and the right button opens the menu (#1957).
+- A context menu of a Windows program that is longer than the screen can be scrolled and no longer ends behind the Dock (#1957).
+- Programs that draw their text through Direct2D line by line, for example SciTE, no longer stay black (#1957).
+- Context menus and status bars of Windows programs grow with the display scale. Parts of a status bar that do not fit no longer cover each other (#1957).
+- Windows programs see build 19045 (Windows 10 22H2) instead of 19041. Programs that ask for 21H1 or later start.
+- Windows games can take keys and mouse as raw input only. Arma 2 starts and its missions can be played with a graphics card.
+- 64-bit programs can ask how much memory the graphics card has and combine Direct3D 11 with Direct3D 12. Games made with Unity 6 can use Direct3D 12.
+- Unity and .NET programs can create folders again when they pass empty security attributes. Universe Sandbox stopped loading there.
+- 32-bit Windows programs find more functions that games import, among them those Serious Sam 3 needs to start, and can draw text on 16-bit Direct3D 9 surfaces.
+- Windows games that ask the graphics card for the monitor get one, with all its resolutions, and can use the full screen.
 
 ### Linux programs
 
@@ -88,23 +100,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Mac programs
 
 - Mac apps for Apple silicon can pass up to four arguments directly in registers for common memory, string and file operations. This reduces argument copying when tools such as jq write JSON.
-
-### Windows programs
-
-- 64-bit Windows games can check for legacy joysticks and audio recording devices through WinMM. The calls report when no device is connected.
-- 32-bit programs can open task dialogs with progress bars and popup menus. Citrix Workspace setup now displays its prerequisites window.
-- GDI+ can load a PNG when its stream contains more data after the image. This lets the .NET Desktop Runtime installer open its window.
-
-- Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
-- A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
-- A setup package may contain an empty archive.
-- 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
-- Windows programs that use Vulkan themselves now find the usual `vulkan-1.dll` and with it the graphics drivers of anyOS (#2805).
-- Windows programs now get F10 and learn of keys pressed together with Alt the way Windows reports them (#2702). Alt+F10 opens the menu bar of the desktop instead.
-- Windows programs whose windows overlap get the mouse where it points. In Notepad++ and other programs with the same text field, clicking, dragging, double-clicking and the wheel work in the text, and the right button opens the menu (#1957).
-- A context menu of a Windows program that is longer than the screen can be scrolled and no longer ends behind the Dock (#1957).
-- Programs that draw their text through Direct2D line by line, for example SciTE, no longer stay black (#1957).
-- Context menus and status bars of Windows programs grow with the display scale. Parts of a status bar that do not fit no longer cover each other (#1957).
 
 ## 0.6.9171 (2026-12-29)
 

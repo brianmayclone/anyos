@@ -1044,7 +1044,8 @@ u32 wxe_hidden_epoch(void) {
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
     return epoch;
 }
-DISPATCH_IMPORT int GetCursorPos(int *);
+#endif
+DISPATCH_IMPORT int __stdcall GetCursorPos(int *);
 typedef struct {
     u32 size, flags;
     uintptr_t cursor;
@@ -1062,7 +1063,6 @@ int WIN(GetCursorInfo, 4) GetCursorInfo(CursorInfo *info) {
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
     return 1;
 }
-#endif
 // The native compositor provides one immutable arrow shape. Copies own
 // handle lifetime independently of both that shared resource and each other.
 static uintptr_t cursor_copies[64];

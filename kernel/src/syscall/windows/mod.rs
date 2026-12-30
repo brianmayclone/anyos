@@ -3198,13 +3198,15 @@ fn current_process_pd() -> Option<u64> {
 /// Only the native launcher selects the compatibility view. Children inherit
 /// the kernel-owned value even when CreateProcess replaces their environment.
 pub(crate) fn child_nt_build() -> u32 {
-    const DEFAULT: u32 = 19041;
+    // Windows 10 22H2. It has the system files and calls of 19041.
+    const DEFAULT: u32 = shared_data::DEFAULT_BUILD;
     let Some(pd) = current_process_pd() else { return DEFAULT };
     if let Some(parent) = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd) {
         return parent.nt_build;
     }
     match crate::task::env::get(pd, "WXE_COMPAT_BUILD").as_deref() {
         Some("17763") => 17763,
+        Some("19041") => 19041,
         _ => DEFAULT,
     }
 }

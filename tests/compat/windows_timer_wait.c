@@ -10,6 +10,9 @@ typedef uint32_t U;
 #define API __stdcall
 I __declspec(noreturn) void API ExitProcess(U);
 I H API CreateWaitableTimerW(void *, int, const uint16_t *);
+I H API OpenWaitableTimerW(U, int, const uint16_t *);
+I H API OpenWaitableTimerA(U, int, const char *);
+I U API GetLastError(void);
 I int API SetWaitableTimer(H, const int64_t *, int, void *, void *, int);
 I int API CancelWaitableTimer(H);
 I int API CloseHandle(H);
@@ -93,5 +96,8 @@ __declspec(noreturn) void entry(void) {
     thread = helper(&due);
     start = GetTickCount();
     CHECK(17, thread && WaitForSingleObject(timer, 10000) && GetTickCount() - start < 50 + LATE);
+    // No program made a timer with this name.
+    CHECK(18, !OpenWaitableTimerW(0x100000, 0, (const uint16_t *)L"anyOS no such timer") && GetLastError() == 2);
+    CHECK(19, !OpenWaitableTimerA(0x100000, 0, "anyOS no such timer") && GetLastError() == 2);
     ExitProcess(0);
 }

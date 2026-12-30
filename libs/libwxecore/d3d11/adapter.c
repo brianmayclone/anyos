@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: MIT
-// IDXGIAdapter1 for the renderers of WXE and for Vulkan adapters.
+// IDXGIAdapter up to version 4 for the renderers of WXE and for Vulkan adapters.
 #include "adapter.h"
 #include "dxgi_device.h"
 #include "factory.h"
 #include "device.h"
+#include "output.h"
+
+__declspec(dllimport) int GlobalMemoryStatusEx(void *);
 
 const Guid dx_adapter_id = {0x2411e7e1,0x12ac,0x4ccf,{0xbd,0x14,0x97,0x98,0xe8,0x53,0x4d,0xc0}};
 const Guid dx_adapter1_id = {0x29038f61,0x3839,0x4626,{0x91,0xfd,0x08,0x68,0x79,0x01,0x1a,0x05}};
+static const Guid later_ids[] = {
+    {0x0aa1ae0a,0xfa0e,0x4b84,{0x86,0x44,0xe0,0x5f,0xf8,0xe5,0xac,0xb5}}, // IDXGIAdapter2
+    {0x645967a4,0x1392,0x4310,{0xa7,0x98,0x80,0x53,0xce,0x3e,0x93,0xfd}}, // 3
+    {0x3c8d99d1,0x4fbf,0x4181,{0xa8,0x2c,0xaf,0x66,0xbf,0x7b,0xd2,0x4e}}, // 4
+};
 DxBackend dx_backends[] = {
     {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 0, NULL, NULL},
     {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 1, NULL, NULL},
@@ -35,8 +43,10 @@ Hr dx_adapter_query(Object *o, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return POINTER;
-    if (!guid_equal(iid, &iid_unknown) && !guid_equal(iid, &iid_dxgi_object) &&
-        !guid_equal(iid, &dx_adapter_id) && !guid_equal(iid, &dx_adapter1_id)) return NO_INTERFACE;
+    int known = guid_equal(iid, &iid_unknown) || guid_equal(iid, &iid_dxgi_object) ||
+                guid_equal(iid, &dx_adapter_id) || guid_equal(iid, &dx_adapter1_id);
+    for (unsigned i = 0; !known && i < 3; ++i) known = guid_equal(iid, &later_ids[i]);
+    if (!known) return NO_INTERFACE;
     dx_adapter_retain(o);
     *out = o;
     return 0;
@@ -73,15 +83,55 @@ static Hr dx_driver_support(Object *o, const Guid *id, uint64_t *version) {
     if (version) *version = ((DxBackend *)o)->venus ? ~0ull : 1ull << 48;
     return 0;
 }
-static Hr dx_adapter_output(Object *f, unsigned index, void **out) {
-    (void)f; (void)index;
+// The two later descriptions have the same fields. How finely the renderer can
+// be interrupted is not known, and 0 stands for the coarsest step.
+static Hr dx_adapter_desc2(DxBackend *backend, AdapterDesc2 *out) {
     if (!out) return INVALID_CALL;
-    *out = NULL;
-    return NOT_FOUND;
+    AdapterDesc1 one;
+    dx_adapter_desc1(backend, &one);
+    *out = (AdapterDesc2){one.desc, one.flags, 0, 0};
+    return 0;
 }
+
+// Memory of the adapter (group 0) and memory it shares with the processor (1).
+// The renderer does not say how much a program uses, so the usage stays 0. The
+// budget never changes, therefore nobody has to be told about a change.
+enum { MEMORY_GROUPS = 2 };
+static uint64_t reserved[MEMORY_GROUPS];
+static uint64_t memory_budget(const DxBackend *backend, unsigned group) {
+    if (!group) return backend->venus ? backend->venus->video : 0;
+    struct { unsigned size, load; uint64_t total, rest[6]; } memory = {.size = sizeof memory};
+    return GlobalMemoryStatusEx(&memory) ? memory.total / 2 : 0;
+}
+static Hr memory_info(DxBackend *backend, unsigned node, unsigned group, MemoryInfo *out) {
+    if (!out || node || group >= MEMORY_GROUPS) return INVALID_CALL;
+    uint64_t budget = memory_budget(backend, group);
+    *out = (MemoryInfo){budget, 0, budget / 2, __atomic_load_n(&reserved[group], __ATOMIC_RELAXED)};
+    return 0;
+}
+static Hr reserve_memory(DxBackend *backend, unsigned node, unsigned group, uint64_t bytes) {
+    if (node || group >= MEMORY_GROUPS || bytes > memory_budget(backend, group) / 2) return INVALID_CALL;
+    __atomic_store_n(&reserved[group], bytes, __ATOMIC_RELAXED);
+    return 0;
+}
+static Hr watch_budget(Object *o, void *event, unsigned *cookie) {
+    (void)o;
+    if (!event || !cookie) return INVALID_CALL;
+    *cookie = 1;
+    return 0;
+}
+static Hr watch_protection(Object *o, void *event, unsigned *cookie) {
+    (void)o; (void)event;
+    if (cookie) *cookie = 0;
+    return UNSUPPORTED;
+}
+static void unwatch(Object *o, unsigned cookie) { (void)o; (void)cookie; }
+
 const void *const dx_adapter_methods[] = {
     dx_adapter_query, dx_adapter_retain, dx_adapter_release, com_set_data, com_set_interface,
-    com_get_data, dx_adapter_parent, dx_adapter_output, dx_adapter_desc, dx_driver_support, dx_adapter_desc1
+    com_get_data, dx_adapter_parent, dx_output_of, dx_adapter_desc, dx_driver_support, dx_adapter_desc1,
+    dx_adapter_desc2, watch_protection, unwatch, memory_info, reserve_memory, watch_budget, unwatch,
+    dx_adapter_desc2
 };
 
 // A process may use several Venus instances on the same virtual GPU.

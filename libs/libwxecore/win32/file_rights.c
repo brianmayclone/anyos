@@ -26,10 +26,7 @@ typedef struct {
 } DirectoryAttributes;
 
 int WIN(WxeCreateDirectory, 8) WxeCreateDirectory(const u16 *path, const DirectoryAttributes *attrs) {
-    if (attrs && attrs->length != sizeof(*attrs)) {
-        SetLastError(87);
-        return 0;
-    }
+    // Windows does not look at the length here. The .NET runtimes leave it 0.
     if (!attrs || !attrs->descriptor) return WxeMakeDirectory(path);
     u32 mode;
     u32 status = wxe_directory_mode(attrs->descriptor, &mode);

@@ -20,6 +20,8 @@ const INTERRUPT_TIME: usize = 0x008;
 const SYSTEM_TIME: usize = 0x014;
 const IMAGE_NUMBERS: usize = 0x02c;
 const SYSTEM_ROOT: usize = 0x030;
+/// The Windows build that programs see unless the launcher selects another.
+pub(super) const DEFAULT_BUILD: u32 = 19045;
 const BUILD_NUMBER: usize = 0x260;
 const PRODUCT_TYPE: usize = 0x264;
 const PRODUCT_TYPE_IS_VALID: usize = 0x268;
@@ -79,7 +81,7 @@ impl Page {
             self.put(at, &unit.to_le_bytes());
         }
         // The same version as in the process environment block.
-        self.put(BUILD_NUMBER, &19041u32.to_le_bytes());
+        self.put(BUILD_NUMBER, &DEFAULT_BUILD.to_le_bytes());
         self.put(MAJOR_VERSION, &10u32.to_le_bytes());
         self.put(PRODUCT_TYPE, &1u32.to_le_bytes()); // a workstation
         self.put(PRODUCT_TYPE_IS_VALID, &[1]);
@@ -176,7 +178,7 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(u32::from_le_bytes(seen) == 10, "and find the version");
     let word = |at: usize| PAGE.0[at / 4].load(Ordering::Acquire);
     let time = |at: usize| u64::from(word(at + 4)) << 32 | u64::from(word(at));
-    ctx.expect_true(word(MAJOR_VERSION) == 10 && word(BUILD_NUMBER) == 19041, "version");
+    ctx.expect_true(word(MAJOR_VERSION) == 10 && word(BUILD_NUMBER) == DEFAULT_BUILD, "version");
     ctx.expect_true(word(SYSTEM_ROOT) == u32::from(b'C') | u32::from(b':') << 16, "folder of the system");
     let (running, now) = (time(INTERRUPT_TIME), time(SYSTEM_TIME));
     ctx.expect_true(word(INTERRUPT_TIME + 4) == word(INTERRUPT_TIME + 8), "both high words agree");
