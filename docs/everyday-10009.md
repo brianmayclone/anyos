@@ -75,7 +75,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | M19 | Thunderbird | Thunderbird 162.0 Universal | ? | – | Offen. |
 | M20 | Zotero | Zotero 11.0 Universal | – | ? | Offen. |
 | R002 | Chrome | Chrome | ? | – | Offen. |
-| R003 | Firefox | Firefox 162.0.2 Windows x64, Deutsch | ? | – | Offen. |
+| R003 | Firefox | Firefox 162.0.2 Windows x64, Deutsch | ja | – | Surf, SHA-256 unverändert. Finder → Standardinstallation abgeschlossen, automatischen Start abgewählt. Beide Setup-Prozesse Status 0, Schreibtischsymbol sichtbar (#2866). regsvr32 endet mit 3, default-browser-agent mit 2147549183. Start offen (#2889). |
 | R005 | Zoom Workplace | Zoom Workplace | ? | – | Offen. |
 | R008 | Python (IDLE) | Python Install Manager 26.5 MSIX | ? | – | Offen. |
 | R009 | Notepad++ | Notepad++ 8.9.9.1 x64 | ? | – | Offen. |
@@ -90,7 +90,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | R027 | PuTTY | 0.85 x64 MSI | ja | – | Vorher kein Menütreffer. Nach Systemfreigabe aus dem Finder installiert. PuTTY und PuTTYgen im Appmenü (#2964). |
 | R031 | FileZilla Client | FileZilla Client 3.72.1 x64 | ? | – | Offen. |
 | R032 | WinDirStat | WinDirStat 2.9.3 x64 MSI | nein | – | Surf, SHA-256 unverändert. Finder → Systemfreigabe → zweimal msiexec PE32, erster Aktionsfehler FindRelatedProducts (50). Paketplan abgewiesen, beide Prozesse enden mit 1620, kein Menüeintrag (#2511). |
-| R043 | KeePass | KeePass 2.62 | ? | – | Offen. |
+| R043 | KeePass | KeePass 2.62 | ? | – | SHA-256 unverändert. Finder → Systemfreigabe → Sprachwahl. Kein ShellExecuteEx-Fehler 5 mehr (#2882). Am GPL-Dialog abgebrochen. |
 | R046 | Everything | Everything 1.4.1.1032 x64 | ? | – | Offen. |
 
 
