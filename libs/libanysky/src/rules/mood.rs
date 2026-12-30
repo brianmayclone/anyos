@@ -68,7 +68,10 @@ impl World {
     /// The first loud machine that is heard in this house.
     pub fn noise(&self, house: u16) -> Option<u16> {
         let h = self.building(house)?;
-        self.all().find(|(_, b)| b.on && b.kind.loud() && apart(h, b) <= HEARD).map(|(n, _)| n)
+        self.all().find(|(_, b)| {
+            let reach = self.design_of(b).map_or_else(|| if b.kind.loud() { HEARD } else { 0 }, |d| d.noise());
+            b.on && reach > 0 && apart(h, b) <= reach
+        }).map(|(n, _)| n)
     }
     /// Whether anybody can go there now.
     pub fn opened(&self, n: u16) -> bool {

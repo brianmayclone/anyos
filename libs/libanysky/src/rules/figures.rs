@@ -78,7 +78,7 @@ impl World {
         let s = b.kind.spec();
         [false, true].map(|power| {
             let net = self.net_of(n, power);
-            let need = if power { s.power } else { s.steam };
+            let need = self.demand(b, power);
             if need > 0 {
                 let share = net.map_or(0, |t| t.share);
                 // Turbines rest while nobody wants their current.

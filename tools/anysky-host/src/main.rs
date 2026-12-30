@@ -20,6 +20,7 @@
 //!   show Tractor x y z turn roll    also LargeEngine, SmallEngine, Track, Ship: put it there
 //!   title              the start screen, with some saved games
 //!   open Settings      a window             act Continue: some of the buttons
+//!   evening            town with a Makerspace; open Bench brings up its workbench
 //!   type text          into a name plate
 //!   record name 10     writes name.wav
 //!   bare               without the plates in front
@@ -235,7 +236,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "open" => stage.session.act(Act::Open(match word(1) {
                 "Research" => Window::Research, "Trade" => Window::Trade, "Help" => Window::Help, "Homes" => Window::Homes, "Plants" => Window::Plants, "Isles" => Window::Isles, "Ships" => Window::Ships,
                 "Space" => Window::Space, "Lotse" => Window::Lotse, "Rules" => Window::Rules, "Log" => Window::Log, "Menu" => Window::Menu,
-                "New" => Window::New, "Saves" => Window::Saves, "Settings" => Window::Settings,
+                "New" => Window::New, "Saves" => Window::Saves, "Settings" => Window::Settings, "Bench" => Window::Bench,
                 name => panic!("line {}: no such window: {name}", n + 1),
             })),
             "act" => stage.session.act(match word(1) {

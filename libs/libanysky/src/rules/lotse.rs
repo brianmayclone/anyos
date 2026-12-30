@@ -233,7 +233,7 @@ impl World {
 
     fn wish_energy(&self) -> Option<Command> {
         for net in &self.nets {
-            let uses = |b: &super::world::Building| if net.power { b.kind.spec().power } else { b.kind.spec().steam };
+            let uses = |b: &super::world::Building| self.demand(b, net.power);
             let all = || net.members.iter().filter_map(|n| Some((*n, self.building(*n)?)));
             if net.demand > 0 && net.share < 800 {
                 // Whoever makes what there is most of, waits.

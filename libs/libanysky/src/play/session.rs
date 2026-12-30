@@ -89,6 +89,9 @@ pub struct Session {
     pub row: Option<u32>,
     /// What is typed into a name plate, and the sky of a new game.
     pub field: String,
+    pub draft: crate::rules::bench::Design,
+    /// A plan being revised, otherwise a new machine.
+    pub revising: Option<u8>,
     /// The name is only a proposal, the first letter takes its place.
     pub fresh: bool,
     pub sky: u32,
@@ -139,7 +142,7 @@ impl Session {
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false,
-            page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), fresh: false, sky: 1, clock: 0.0,
+            page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, rolled: true,
         }
     }
@@ -219,15 +222,24 @@ impl Session {
         let w = &self.world;
         let open = |t: Tool| t.closed(w).is_none();
         Some(match tool {
-            Tool::Build(kind) => {
+            Tool::Build(kind) | Tool::Plan(_, kind) => {
                 let [x, y] = self.corner(kind, at);
                 let s = kind.spec();
-                let fits = open(tool) && w.can_build(kind, x, y, self.turn).is_ok() && w.crowns >= s.crowns && s.goods.iter().all(|t| w.stock[t.0 as usize] >= i32::from(t.1));
+                let (allowed, price) = match tool {
+                    Tool::Plan(i, _) => (w.can_build_plan(i, x, y, self.turn), Some(w.plans.get(i as usize)?.design.price())),
+                    _ => (w.can_build(kind, x, y, self.turn), None),
+                };
+                let goods = price.as_deref().unwrap_or(s.goods);
+                let fits = open(tool) && allowed.is_ok() && w.crowns >= s.crowns && goods.iter().all(|t| w.stock[t.0 as usize] >= i32::from(t.1));
                 Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits }
             }
-            Tool::Unload(_, kind) => {
+            Tool::Unload(ship, kind) => {
                 let [x, y] = self.corner(kind, at);
-                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits: w.can_build(kind, x, y, self.turn).is_ok() }
+                let fits = match w.ship(ship)?.kit?.plan {
+                    Some(i) => w.can_build_plan(i, x, y, self.turn),
+                    None => w.can_build(kind, x, y, self.turn),
+                }.is_ok();
+                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits }
             }
             Tool::Platform => Ghost { kind: None, at: World::piece(x, y), size: [4, 4], turn: 0, fits: w.can_lay_platform(x, y).is_ok() },
             Tool::Clear => {
@@ -296,7 +308,8 @@ impl Session {
                 if self.types() && super::shelf::fits(c) && core::mem::take(&mut self.fresh) {
                     self.field.clear();
                 }
-                if self.types() && super::shelf::fits(c) && self.field.chars().count() < super::shelf::LONGEST {
+                let limit = if self.window == Some(Window::Bench) { crate::rules::ships::NAME } else { super::shelf::LONGEST };
+                if self.types() && super::shelf::fits(c) && self.field.chars().count() < limit {
                     self.field.push(c);
                 }
             }
@@ -317,7 +330,7 @@ impl Session {
 
     /// A name is being written, so letters are no orders.
     pub fn types(&self) -> bool {
-        matches!(self.window, Some(Window::New | Window::Name))
+        matches!(self.window, Some(Window::New | Window::Name | Window::Bench))
     }
 
     fn key(&mut self, key: Key) {
@@ -334,6 +347,7 @@ impl Session {
             Key::Enter => return match self.window {
                 Some(Window::New) => self.act(Act::Begin),
                 Some(Window::Name) => self.act(Act::Named),
+                Some(Window::Bench) => self.act(Act::Design),
                 Some(Window::Report) => self.act(Act::Close),
                 None if self.title => self.act(Act::Continue),
                 _ => {}
@@ -390,6 +404,12 @@ impl Session {
         self.pulled = Some([x, y]);
         match self.tool {
             None => {}
+            Some(Tool::Plan(plan, kind)) => {
+                let [x, y] = self.corner(kind, [x, y]);
+                if self.run(Command::BuildPlan { plan, x, y, turn: self.turn }) {
+                    self.chosen = None;
+                }
+            }
             Some(Tool::Build(kind)) => {
                 let [x, y] = self.corner(kind, [x, y]);
                 if self.run(Command::Build { kind, x, y, turn: self.turn }) {
@@ -437,7 +457,7 @@ impl Session {
             Tool::Platform => Command::Platform { x, y },
             Tool::Clear => Command::Clear { x, y },
             Tool::Rail => Command::Rail { x, y },
-            Tool::Build(_) | Tool::Splitter | Tool::Unload(..) => return,
+            Tool::Build(_) | Tool::Plan(..) | Tool::Splitter | Tool::Unload(..) => return,
         };
         // Lines often begin where another one ends.
         let f = self.world.field(x, y);

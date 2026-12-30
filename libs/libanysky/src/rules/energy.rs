@@ -42,10 +42,6 @@ pub fn store(kind: Kind) -> Option<(u32, i32)> {
 /// Seconds between two looks at the stores.
 const BEAT: i32 = 5;
 
-fn uses(kind: Kind, power: bool) -> i32 {
-    if power { kind.spec().power } else { kind.spec().steam }
-}
-
 impl World {
     pub(super) fn find_nets(&mut self) {
         self.nets.clear();
@@ -127,7 +123,7 @@ impl World {
     /// Share steam and current anew and set the speed of every machine.
     pub(super) fn share_energy(&mut self) {
         let mut nets = core::mem::take(&mut self.nets);
-        let need = |w: &World, net: &Net| -> i32 { net.members.iter().filter_map(|&n| w.building(n)).filter(|b| b.on).map(|b| uses(b.kind, net.power)).sum() };
+        let need = |w: &World, net: &Net| -> i32 { net.members.iter().filter_map(|&n| w.building(n)).filter(|b| b.on).map(|b| w.demand(b, net.power)).sum() };
         for net in nets.iter_mut() {
             net.demand = need(self, net);
         }
@@ -195,15 +191,19 @@ impl World {
             }
             let mut rate = if b.on { level(b) } else { 0 };
             for power in [false, true] {
-                if uses(b.kind, power) > 0 {
+                if self.demand(b, power) > 0 {
                     let share = nets.iter().find(|t| t.power == power && t.members.binary_search(&n).is_ok()).map_or(0, |t| i32::from(t.share));
                     rate = rate * share / 1000;
                     if power && self.storm == 2 {
-                        rate /= 2;
+                        let shield = self.design_of(b).map_or(0, |d| d.shield());
+                        rate = rate * (100 + shield) / 200;
                     }
                 }
             }
             rate = rate * self.site.bonus(b.kind) / 1000 * self.refined(b.kind) / 1000;
+            if let Some(d) = self.design_of(b) {
+                rate = rate * d.speed() / 100;
+            }
             if b.kind == Kind::Acre && !self.tended(n) {
                 rate = 0;
             }

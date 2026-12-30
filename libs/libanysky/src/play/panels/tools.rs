@@ -1,6 +1,7 @@
 //! The tools below and what each one is good for.
 
 use super::*;
+use crate::play::act::WORKSHOP;
 
 impl Draw<'_> {
     pub(super) fn tools(&mut self) {
@@ -19,7 +20,9 @@ impl Draw<'_> {
             self.button(a, Act::Group(i), self.s.group == Some(i), g.name);
         }
         let Some(g) = self.s.group.and_then(|n| GROUPS.get(n)) else { return };
-        let wide = (size + gap) * g.tools.len() as f32 - gap;
+        let workshop = self.s.group == Some(WORKSHOP);
+        let extra = if workshop { 148.0 * k } else { 0.0 };
+        let wide = (size + gap) * g.tools.len() as f32 - gap + extra;
         let a = Area::new((self.width() - wide) / 2.0 - 10.0 * k, bottom - tab - size - 33.0 * k, wide + 20.0 * k, size + 18.0 * k);
         self.p.iron(a.inner(3.0 * k));
         self.p.frame(a, false);
@@ -36,6 +39,11 @@ impl Draw<'_> {
                 about = Some(*tool);
             }
         }
+        if workshop {
+            let x = a.x + a.w - extra;
+            self.button(Area::new(x, a.y + 7.0 * k, 138.0 * k, 26.0 * k), Act::Open(Window::Bench), false, "Tüftelbank");
+            self.button(Area::new(x, a.y + 36.0 * k, 138.0 * k, 26.0 * k), Act::Open(Window::Plans), false, &alloc::format!("Baupläne  {} / {}", self.s.world.plans.len(), crate::rules::bench::LIMIT));
+        }
         if let Some(tool) = about.or(self.s.tool) {
             self.about(tool, a.y - 8.0 * k);
         }
@@ -45,7 +53,8 @@ impl Draw<'_> {
     pub(super) fn about(&mut self, tool: Tool, bottom: f32) {
         let k = self.k;
         let wide = 450.0 * k;
-        let spec = if let Tool::Build(kind) = tool { Some((kind, kind.spec())) } else { None };
+        let spec = if let Tool::Build(kind) | Tool::Plan(_, kind) = tool { Some((kind, kind.spec())) } else { None };
+        let plan = if let Tool::Plan(i, _) = tool { self.s.world.plans.get(i as usize) } else { None };
         let (title, line) = (self.high(Font::Title), self.high(Font::Text) + 6.0 * k);
         let mut probe = Plates::new(self.p.size, k);
         let words = probe.block(self.l, Font::Text, [0.0; 2], wide - 40.0 * k, INK, tool.text());
@@ -55,28 +64,40 @@ impl Draw<'_> {
             Closed::NoAir => String::from("Hier oben gibt es keine Luft"),
         });
         let rows = spec.map_or(0.0, |(_, s)| 2.0 + f32::from(u8::from(s.recipe.is_some()))) + f32::from(u8::from(locked.is_some()));
-        let h = title + words + rows * line + 32.0 * k;
+        let h = title + words + rows * line + 32.0 * k + if plan.is_some() { line } else { 0.0 };
         let a = Area::new((self.width() - wide) / 2.0, bottom - h, wide, h);
         self.plate(a);
         let x = a.x + 20.0 * k;
         let mut y = a.y + 13.0 * k;
-        self.text(Font::Title, x, y, GOLD, tool.name());
+        if let Some(plan) = plan {
+            let font = if self.l.width(Font::Title, &plan.name) > wide - 40.0 * k { Font::Text } else { Font::Title };
+            self.p.text(self.l, font, [x, y], GOLD, &plan.name);
+            y += line;
+            self.text(Font::Text, x, y, GREEN, &alloc::format!("{} · Tempo: {} % · Lärm: {} Felder", tool.name(), plan.design.speed(), plan.design.noise()));
+        } else {
+            self.text(Font::Title, x, y, GOLD, tool.name());
+        }
         y += title + 2.0 * k;
         y += self.p.block(self.l, Font::Text, [x, y], wide - 40.0 * k, INK, tool.text()) + 5.0 * k;
         if let Some((kind, s)) = spec {
             if s.recipe.is_some() {
-                self.recipe(x, y, kind);
+                self.recipe(x, y, kind, plan.map_or(100, |p| p.design.speed()));
                 y += line;
             }
             let mut parts: Vec<String> = Vec::new();
-            for (n, unit) in [(s.steam, "kW Dampf"), (s.power, "kW Strom"), (i32::from(s.workers), LEVELS[usize::from(s.crew)]), (s.tons, "t"), (s.upkeep as i32, "Kronen/min")] {
+            let (steam, power) = plan.map_or((s.steam, s.power), |p| (p.design.steam(), p.design.power()));
+            for (n, unit) in [(steam, "kW Dampf"), (power, "kW Strom"), (i32::from(s.workers), LEVELS[usize::from(s.crew)]), (s.tons, "t"), (s.upkeep as i32, "Kronen/min")] {
                 if n > 0 {
                     parts.push(format!("{n} {unit}"));
                 }
             }
             self.text(Font::Small, x, y + 2.0 * k, PALE, &parts.join("  ·  "));
             y += line;
-            self.cost(x, y, s.crowns, s.goods, true);
+            if let Some(plan) = plan {
+                self.cost(x, y, s.crowns, &plan.design.price(), false);
+            } else {
+                self.cost(x, y, s.crowns, s.goods, true);
+            }
             y += line;
         }
         if let Some(text) = locked {

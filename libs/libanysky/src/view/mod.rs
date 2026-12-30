@@ -2,6 +2,7 @@
 //! the two views of the factory, and the letters and plates in front of it.
 
 pub mod actors;
+mod bench;
 pub mod buildings;
 pub mod bus;
 pub mod camera;

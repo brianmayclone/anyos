@@ -193,7 +193,7 @@ impl World {
                 goods.iter().for_each(|(g, n)| self.stock[*g as usize] += i32::from(*n));
             }
         }
-        if let Some((crowns, goods)) = ship.kit.map(Kit::value) {
+        if let Some((crowns, goods)) = ship.kit.map(|kit| kit.value(self)) {
             self.crowns += crowns;
             goods.iter().for_each(|(g, n)| self.stock[*g as usize] += i32::from(*n));
         }

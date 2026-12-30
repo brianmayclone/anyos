@@ -183,6 +183,15 @@ Die Gebäude wirken im Umkreis von 8 Feldern und nur, solange sie laufen.
 **Erfindungen** (`rules/ideas.rs`): Alle Makerspaces füllen einen gemeinsamen Balken, zufriedene Gäste füllen ihn schneller.
 Ist er voll, wählt man eine von drei Ideen. Es gibt zwölf, jede einmal. Während der Abwesenheit wird höchstens eine reif.
 
+**Die Tüftelbank** öffnet sich über den Makerspace oder im Baumenü unter „Feierabend“. Man wählt eine erforschte Maschine als
+Grundmodell und bestückt sie mit Kessel, Getriebe, Röhren und Platine. Die Werkbank zeigt vor dem Bau Tempo,
+Dampf- und Strombedarf, Lärmreichweite und Störfestigkeit. Jedes Werk nach diesem Entwurf braucht die Bauteile
+zusätzlich zum Grundpreis. Bis zu acht benannte Baupläne stehen inselübergreifend im Baumenü bereit. Einen
+unbenutzten Entwurf kann man dort wieder an die Werkbank holen und überarbeiten. Neue und geänderte Pläne
+werden im eingeschalteten Makerspace der aktuellen Insel gespeichert.
+
+![Die Tüftelbank mit dem Entwurf „Kupferfink“ und seinen vier Instrumenten](../images/anysky-tueftelbank.png)
+
 **Wünsche und Feste** (`rules/pleas.rs`): Ab 30 Bewohnern bittet ab und zu ein Haus um Waren. Wer den Wunsch erfüllt, bekommt
 ein Fest: 10 Minuten lang 15 Punkte mehr für die Häuser ringsum. Wer ihn übergeht, verliert nichts.
 
@@ -386,7 +395,8 @@ Gemessen am 2026-12-29:
   mit Farben und Wappen, Kran- und Forschungsschiff und Raketenfähre.
 - Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).
   Abends gehen sie aus, die Fenster leuchten je nach Zufriedenheit, die Signalansicht färbt die Häuser danach.
-- Spielstände in Version 5. Die Versionen 1 bis 4 bleiben lesbar, `tests/saves.rs` prüft das.
+- Spielstände in Version 6 bewahren die Baupläne und ihre Maschinen. `tests/saves.rs` prüft die Versionen 1 bis 5.
+- Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen.
 - LOTSE mit sechs Aufgaben, Vorschlägen, eigenen Regeln und eigenen Plänen. Drei Enden der Geschichte.
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
@@ -394,7 +404,7 @@ Gemessen am 2026-12-29:
 
 **Offen:**
 
-- Prüfung in anyOS seit diesen Änderungen: Die App ist übersetzt, aber noch nicht gestartet worden. Klang und Dateien sind dort ungeprüft.
+- Im Software-Renderer von anyOS in QEMU ließ sich „Kupferfink“ entwerfen, speichern, neu laden und auf demselben Buchplatz überarbeiten. Mit VirGL erschienen im Werkbankbild Teile der Schrifttextur. Klang ist auf diesem Stand ungeprüft.
 - Ein Mensch hat das Spiel noch nicht bis zum Ende gespielt. Preise und Zeiten der späten Stufen sind Schätzungen.
 - Tempo ohne 3D-Karte bei großen Städten.
 - Übersetzungen und App-Katalog.
@@ -409,7 +419,6 @@ es gibt keine Sackgassen und keine Spielfigur.
 
 | Idee | Worum es geht | Reiz |
 | --- | --- | --- |
-| **Tüftelbank** | Im Makerspace eigene Maschinen aus Kessel, Getriebe, Röhren und Platine zusammenstecken. Daraus folgen Tempo, Verbrauch, Lärm und Störfestigkeit. Der Bauplan bekommt einen Namen und steht im Baumenü | Größte Idee, gibt dem Spiel am meisten Eigenes |
 | **Lochkarten** | Einfache Regeln für LOTSE werden gestanzt. Ein mechanischer Leser führt sie langsamer aus, auch wenn LOTSE im starken Sturm verstummt | Dampf oder Strom, auch bei der Automatisierung |
 | **Königswelle und Riemen** | Eine große Dampfmaschine treibt über Wellen und Lederriemen eine ganze Halle an. Das spart Rohre, die Maschinen müssen aber in einer Reihe stehen | Rätsel beim Anordnen |
 | Blitzfänger | Tesla-Türme laden im Sturm die Batterien | Die Gefahr wird zur Ernte |
@@ -425,7 +434,7 @@ es gibt keine Sackgassen und keine Spielfigur.
 | Tauchglocke | Eine Kapsel am Seil sinkt unter die Wolkendecke und holt Fundstücke der alten Welt herauf | Gegenpol zum Weg nach oben |
 
 Vorgeschlagene Reihenfolge: zuerst Blitzfänger und Rohrpost, weil Stürme, Batterien und Transport schon da
-sind, danach die Tüftelbank. Vorher sollte ein Mensch das Spiel einmal bis zum Ende gespielt haben.
+sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen Menschen steht weiter aus.
 
 ## Testen
 

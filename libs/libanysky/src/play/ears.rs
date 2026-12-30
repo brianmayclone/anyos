@@ -22,7 +22,7 @@ impl Session {
     /// The sound of something that was done to the world.
     pub(super) fn done(&mut self, command: Command) {
         self.sound.play(match command {
-            Command::Build { .. } | Command::SetDown { .. } | Command::Upgrade { .. } | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
+            Command::Build { .. } | Command::BuildPlan { .. } | Command::SetDown { .. } | Command::Upgrade { .. } | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
             Command::Road { .. } | Command::Belt { .. } | Command::Splitter { .. } | Command::Pipe { .. } | Command::Cable { .. } | Command::Rail { .. } => Effect::Lay,
             Command::Clear { .. } | Command::SellTrain { .. } | Command::SellShip { .. } => Effect::Remove,
             Command::Grant => Effect::Coin,

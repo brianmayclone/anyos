@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 
+use super::bench::Plan;
 use super::carts::Cart;
 use super::energy::Net;
 use super::goods::{self, Good};
@@ -31,6 +32,8 @@ pub struct Work {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Building {
     pub kind: Kind,
+    /// Which plan in the shared book it was built from.
+    pub plan: Option<u8>,
     pub x: i32,
     pub y: i32,
     pub turn: u8,
@@ -72,7 +75,7 @@ pub struct Building {
 impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
-            kind, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1,
+            kind, plan: None, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1,
             people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), visit: None, charge: 0, paused: 0, relay: None,
         }
     }
@@ -179,6 +182,7 @@ pub struct World {
     /// What was invented, one bit each, and points towards the next idea.
     pub ideas: u32,
     pub sparks: u32,
+    pub plans: Vec<Plan>,
     /// How the story ended, 0 while it goes on.
     pub ending: u8,
     /// The isle the player looks at while time passes on the others too.
@@ -194,7 +198,7 @@ impl World {
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
             site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], plea: None, feast: None, rules: Vec::new(), ships: Vec::new(), settling: [None; sites::COUNT],
-            flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), soundings: 0, ideas: 0, sparks: 0, ending: 0,
+            flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), soundings: 0, ideas: 0, sparks: 0, plans: Vec::new(), ending: 0,
         };
         for (good, n) in [(Good::Steel, 90), (Good::Water, 20), (Good::Food, 20), (Good::Briquette, 10), (Good::Brass, 12), (Good::Gear, 4)] {
             w.stock[good as usize] = n;
@@ -257,7 +261,7 @@ impl World {
     /// anything, there it is the heat and what the radiators give away.
     pub fn weight(&self) -> (i32, i32) {
         if self.site == Site::Orbit {
-            let heat = self.all().map(|(_, b)| b.kind.spec().power).sum();
+            let heat = self.all().map(|(_, b)| self.demand(b, true)).sum();
             return (heat, 100 + 150 * self.count(Kind::Radiator) as i32);
         }
         let decks = self.fields.iter().filter(|f| f.ground == Ground::Deck).count() as i32;

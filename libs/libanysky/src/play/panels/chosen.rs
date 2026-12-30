@@ -8,6 +8,8 @@ impl Draw<'_> {
         let w = &self.s.world;
         let Some((n, b)) = self.s.chosen.and_then(|n| Some((n, w.building(n)?))) else { return };
         let spec = b.kind.spec();
+        let plan = b.plan.and_then(|i| w.plans.get(i as usize));
+        let (steam, power) = (w.demand(b, false), w.demand(b, true));
         let wide = 280.0 * k;
         let line = self.high(Font::Text) + 7.0 * k;
         let house = b.kind == Kind::House;
@@ -17,7 +19,7 @@ impl Draw<'_> {
             + if house { self.house_rows(n) } else { 0.0 }
             + f32::from(u8::from(matches!(b.kind, Kind::Depot | Kind::Drones)))
             + if b.kind == Kind::Station { 7.0 } else { 0.0 }
-            + f32::from(u8::from(spec.steam > 0 || spec.power > 0))
+            + f32::from(u8::from(steam > 0 || power > 0))
             + if b.kind == Kind::Boiler { 3.0 } else { 0.0 };
         // A door to the window that belongs to it.
         let door = match b.kind {
@@ -53,6 +55,13 @@ impl Draw<'_> {
         if b.kind.leisure() {
             notes.push(format!("Häuser im Umkreis: {}", w.guests(n).count()));
         }
+        if let Some(plan) = plan {
+            let d = plan.design;
+            notes.push(alloc::format!("Tempo: {} % · Lärm: {} Felder", d.speed(), d.noise()));
+            if power > 0 {
+                notes.push(alloc::format!("Sturmschutz: {} %", d.shield()));
+            }
+        }
         if b.kind == Kind::Makerspace {
             notes.push(format!("Zufriedenheit ringsum: {}", w.spirit(n)));
         }
@@ -63,7 +72,7 @@ impl Draw<'_> {
         let crane = w.crane_here(false).filter(|_| b.kind.lifts());
         let over = crane.and_then(|c| w.ship(c)).map(|s| w.site_of(s.ends[usize::from(1 - s.at)]).place().name);
         let more = f32::from(u8::from(crane.is_some())) * 1.3 + if b.kind == Kind::Drones { 2.6 } else { 0.0 };
-        let rows = rows + more + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 };
+        let rows = rows + more + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 } + f32::from(u8::from(plan.is_some()));
         let better = if house { upgrade(b.level) } else { None };
         let h = self.high(Font::Title) + rows * line + 72.0 * k + if better.is_some() { line * 2.0 } else { 0.0 };
         let a = Area::new(self.width() - wide - 8.0 * k, self.head() + 38.0 * k, wide, h);
@@ -75,6 +84,10 @@ impl Draw<'_> {
         self.p.needle([a.x + a.w - 34.0 * k, a.y + 34.0 * k], 20.0 * k, speed, false);
         self.text(Font::Title, x, y, GOLD, &if house { format!("Haus: {}", LEVELS[usize::from(b.level.clamp(1, 4)) - 1]) } else { String::from(spec.name) });
         y += self.high(Font::Title) + 4.0 * k;
+        if let Some(plan) = plan {
+            self.plan_name(x, y, wide - 40.0 * k, &plan.name);
+            y += line;
+        }
         match trouble {
             Some((text, good)) => {
                 let t = good.map_or(String::from(text), |g| format!("{text} {}", g.name()));
@@ -95,11 +108,10 @@ impl Draw<'_> {
                 y += line;
             }
         }
-        if spec.steam > 0 || spec.power > 0 {
-            let power = spec.power > 0;
-            let (need, name) = if power { (spec.power, "Strom") } else { (spec.steam, "Dampf") };
-            let share = w.net_of(n, power).map_or(0, |t| t.share) / 10;
-            self.text(Font::Text, x, y, INK, &format!("{name}: {need} kW, bekommt {share} %"));
+        if steam > 0 || power > 0 {
+            let (need, name) = if power > 0 { (power, "Strom") } else { (steam, "Dampf") };
+            let share = w.net_of(n, power > 0).map_or(0, |t| t.share) / 10;
+            self.text(Font::Text, x, y, INK, &alloc::format!("{}: {} kW, bekommt {} %", name, need, share));
             y += line;
         }
         if b.kind == Kind::Boiler {
@@ -154,7 +166,11 @@ impl Draw<'_> {
             self.button(Area::new(x, y, wide - 40.0 * k, 26.0 * k), Act::Do(Command::Hoist { ship, building: n }), false, &format!("Verladen: {over}"));
         }
         if let Some((window, name)) = door {
-            self.button(Area::new(x, by - 32.0 * k, wide - 40.0 * k, 26.0 * k), Act::Open(window), false, name);
+            let wide = if b.kind == Kind::Makerspace { (wide - 46.0 * k) / 2.0 } else { wide - 40.0 * k };
+            self.button(Area::new(x, by - 32.0 * k, wide, 26.0 * k), Act::Open(window), false, name);
+            if b.kind == Kind::Makerspace {
+                self.button(Area::new(x + wide + 6.0 * k, by - 32.0 * k, wide, 26.0 * k), Act::Open(Window::Bench), true, "Tüftelbank");
+            }
         }
         let half = (wide - 46.0 * k) / 2.0;
         if better.is_some() {

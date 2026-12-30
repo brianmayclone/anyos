@@ -15,6 +15,7 @@ use super::world::World;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
     Build { kind: Kind, x: i32, y: i32, turn: u8 },
+    BuildPlan { plan: u8, x: i32, y: i32, turn: u8 },
     Road { x: i32, y: i32 },
     Belt { x: i32, y: i32, to: u8 },
     Splitter { x: i32, y: i32, to: u8 },
@@ -66,6 +67,7 @@ pub enum Refused {
     Sky, Taken, Edge, Weight, Crowns, Missing(Good), Unknown, NoLab, Busy, Unhappy, Apart, Nothing, NoTrack, Short, Trains, Rolling,
     Stream, Wet, Soil, Site, NoAir, Heat, NoYard, NoDock, NoIsle, NoPad, NotOrbit, NoCrew,
     NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy,
+    NoBench, Parts, PlanName, PlanFull, PlanTaken, PlanUsed,
 }
 
 impl Refused {
@@ -104,6 +106,12 @@ impl Refused {
             Refused::TooFar => "So weit fliegen Drohnen nicht",
             Refused::NoTower => "Drüben fehlt ein Drohnenturm",
             Refused::Gloomy => "Erst muss die Zufriedenheit 70 erreichen",
+            Refused::NoBench => "Dafür muss hier ein Makerspace eingeschaltet sein",
+            Refused::Parts => "Wähle eine Maschine und passende Bauteile",
+            Refused::PlanName => "Der Bauplan braucht einen Namen",
+            Refused::PlanFull => "Das Bauplanbuch ist voll",
+            Refused::PlanTaken => "Der Name ist schon vergeben",
+            Refused::PlanUsed => "Dieser Bauplan ist in Gebrauch.",
             Refused::Unseen => "Niemand kennt diesen Ort",
         }
     }
@@ -126,6 +134,7 @@ impl World {
                 self.found(kind, x, y, turn % 4);
                 self.lay_out();
             }
+            Command::BuildPlan { plan, x, y, turn } => self.build_plan(plan, x, y, turn)?,
             Command::Road { x, y } => self.lay(x, y, Top::Road, 1, &[], None)?,
             Command::Belt { x, y, to } => self.lay(x, y, Top::Belt(to % 4), 2, &[], Some(Topic::Belts))?,
             Command::Splitter { x, y, to } => self.lay(x, y, Top::Splitter(to % 4), 10, &[], Some(Topic::Belts))?,
@@ -204,6 +213,10 @@ impl World {
 
     /// Whether this may stand here, leaving the price aside.
     pub fn can_build(&self, kind: Kind, x: i32, y: i32, turn: u8) -> Result<(), Refused> {
+        self.can_place(kind, x, y, turn, self.burden(kind))
+    }
+
+    pub(super) fn can_place(&self, kind: Kind, x: i32, y: i32, turn: u8, more: i32) -> Result<(), Refused> {
         if kind == Kind::Heart || kind.spec().needs.is_some_and(|t| !self.knows(t)) {
             return Err(Refused::Unknown);
         }
@@ -232,7 +245,6 @@ impl World {
             return Err(Refused::Stream);
         }
         let (tons, most) = (self.weight().0, self.may_carry(kind));
-        let more = self.burden(kind);
         if tons + more > most && more > 0 && !self.anywhere {
             return Err(if self.site == Site::Orbit { Refused::Heat } else { Refused::Weight });
         }

@@ -69,35 +69,27 @@ pub fn model(s: &mut Shape, kind: Kind) {
             }
         }
         Kind::Makerspace => {
-            // Open to the front: a roof on iron posts, benches below it.
+            // The boiler stands in the open, beside the covered lathe.
             s.paint(BRICK).block([0.0, 0.1, -0.80], [2.6, 1.05, 0.10]).block([-1.28, 0.1, -0.35], [0.10, 1.05, 0.95]);
-            s.paint(IRON);
-            for x in [-1.28, 0.0, 1.28] {
-                s.block([x, 0.1, 0.42], [0.08, 1.05, 0.08]);
+            for x in [-1.28, -0.12] {
+                s.paint(IRON).block([x, 0.1, 0.42], [0.08, 1.05, 0.08]);
+                s.paint(BRASS).block([x, 1.04, 0.42], [0.12, 0.11, 0.12]);
             }
-            s.block([1.28, 0.1, -0.78], [0.08, 1.05, 0.08]);
-            saw_roof(s, [0.0, 1.15, -0.18], [2.75, 0.40, 1.42], 4);
-            windows(s, 0, [-0.35, 0.5, -0.74], 3, 0.55, [0.32, 0.42]);
-            s.paint(DARK_WOOD).block([-0.55, 0.38, -0.45], [1.15, 0.05, 0.36]).block([0.72, 0.38, 0.10], [0.85, 0.05, 0.36]);
-            for (x, z) in [(-1.08, -0.45), (-0.02, -0.45), (0.34, 0.10), (1.10, 0.10)] {
-                s.block([x, 0.1, z], [0.05, 0.28, 0.30]);
+            saw_roof(s, [-0.70, 1.15, -0.18], [1.38, 0.40, 1.42], 2);
+            windows(s, 0, [-0.68, 0.5, -0.74], 2, 0.55, [0.32, 0.42]);
+            s.paint(DARK_WOOD).block([-0.65, 0.38, -0.45], [1.15, 0.05, 0.36]);
+            for x in [-1.08, -0.12] {
+                s.block([x, 0.1, -0.45], [0.05, 0.28, 0.30]);
             }
-            // A lathe, valves on a board, and a drone that lacks a propeller.
             s.paint(IRON).block([-0.78, 0.43, -0.45], [0.50, 0.06, 0.14]).block([-0.98, 0.49, -0.45], [0.12, 0.13, 0.15]);
             s.paint(STEEL).tube([-0.92, 0.57, -0.45], [-0.62, 0.57, -0.45], 0.03, 0.03, 8);
-            s.paint([0.10, 0.32, 0.18, 0.3]).of(skin::PLAIN).block([-0.20, 0.43, -0.45], [0.30, 0.02, 0.22]);
-            for i in 0..3 {
-                tanks::flask(s, [-0.30 + i as f32 * 0.10, 0.45, -0.47], 0.03, 0.09, [1.0, 0.60, 0.26, 3.6]);
-            }
-            s.paint(BRASS).ball([0.72, 0.52, 0.10], [0.10, 0.07, 0.10], 10).paint(GREEN_LIGHT).ball([0.72, 0.52, 0.20], [0.025; 3], 6);
-            for (x, z) in [(-0.14, -0.10), (0.14, -0.10), (-0.14, 0.10)] {
-                s.paint(COPPER).tube([0.72, 0.53, 0.10], [0.72 + x, 0.55, 0.10 + z], 0.01, 0.01, 4).paint(IRON).ring([0.72 + x, 0.56, 0.10 + z], 0.05, 0.006, 10);
-            }
+            tanks::flask(s, [-0.32, 0.43, -0.47], 0.056, 0.18, [1.0, 0.60, 0.26, 3.6]);
+            s.within(super::bench::stand(), super::bench::machine);
             // What is almost done stands outside.
             s.within(mul(&moved([-0.55, 0.26, 0.72]), &turned(1, 0.4)), |s| { s.paint(BRASS).wheel(0.16, 0.03, 9).paint(IRON).tube([0.0, 0.0, 0.0], [0.05, 0.34, 0.0], 0.012, 0.012, 5).paint(LEATHER).ball([0.05, 0.35, 0.0], [0.06, 0.025, 0.04], 8); });
             crate_box(s, [1.10, 0.1, 0.72], 0.26);
             s.within(mul(&moved([-0.55, 0.1, -0.15]), &turned(1, PI / 2.0)), |s| actors::person(s, 2, 41, 0.0));
-            s.within(mul(&moved([0.70, 0.1, 0.42]), &turned(1, PI / 2.0)), |s| actors::person(s, 1, 12, 0.0));
+            s.within(mul(&moved([0.22, 0.1, 0.76]), &turned(1, PI / 2.0)), |s| actors::person(s, 1, 12, 0.0));
         }
         Kind::Cinema => {
             hall(s, [0.0, 0.1, -0.20], [2.45, 1.10, 1.30], SOOT_BRICK, BRASS);
@@ -143,6 +135,7 @@ pub fn moving(s: &mut Shape, kind: Kind, t: f32, light: f32) {
         }
         Kind::Makerspace => {
             turning(s, [-1.00, 0.57, -0.35], 0.0, t * 3.0, 0.08, 8, COPPER);
+            s.within(super::bench::stand(), |s| super::bench::boil(s, t));
             // Sparks from the lathe.
             if light > 0.0 {
                 for i in 0..4 {

@@ -125,6 +125,58 @@ fn building_with_the_mouse() {
 }
 
 #[test]
+fn a_named_machine_can_be_built_again_from_the_book() {
+    use libanysky::play::act::WORKSHOP;
+    use libanysky::rules::goods;
+    let size = [800.0, 600.0];
+    let mut t = Table::new(size);
+    t.s.world.stock = [100; goods::COUNT];
+    t.press(Act::Group(WORKSHOP));
+    let shop = Tool::Build(Kind::Makerspace);
+    t.press(Act::Pick(shop));
+    t.over(28, 32);
+    t.click();
+    t.press(Act::Pick(shop));
+    t.over(28, 32);
+    t.click();
+    t.press(Act::Open(Window::Bench));
+    all_inside(&t, size, "bench");
+    for c in "Glühwurm".chars() {
+        t.s.input(Input::Text(c));
+    }
+    t.press(Act::Part(1, 1));
+    t.press(Act::Part(3, 1));
+    let draft = t.s.draft;
+    assert_eq!((draft.boiler, draft.tubes), (1, 1));
+    t.press(Act::Design);
+    let tool = Tool::Plan(0, draft.kind);
+    assert_eq!(t.s.tool, Some(tool));
+    assert_eq!((t.s.world.plans[0].name.as_str(), t.s.world.plans[0].design), ("Glühwurm", draft));
+    t.press(Act::Open(Window::Plans));
+    t.press(Act::Revise(0));
+    assert_eq!((t.s.field.as_str(), t.s.draft), ("Glühwurm", draft));
+    t.press(Act::Part(2, 1));
+    t.press(Act::Design);
+    assert_eq!(t.s.world.plans[0].design.gears, 2);
+    assert_eq!(t.s.tool, Some(tool));
+    t.over(28, 28);
+    assert!(t.s.ghost().is_some_and(|g| g.fits));
+    t.click();
+    assert_eq!(t.s.world.all().filter(|(_, b)| b.plan == Some(0)).count(), 1);
+    t.s.input(Input::Key(Key::Escape, true));
+    t.frame();
+    t.press(Act::Open(Window::Plans));
+    all_inside(&t, size, "plans");
+    assert!(!t.s.spots.iter().any(|s| s.1 == Act::Revise(0)));
+    t.press(Act::Pick(tool));
+    t.over(28, 30);
+    assert!(t.s.ghost().is_some_and(|g| g.fits));
+    t.click();
+    assert_eq!(t.s.world.plans.len(), 1);
+    assert_eq!(t.s.world.all().filter(|(_, b)| b.plan == Some(0)).count(), 2);
+}
+
+#[test]
 fn belts_follow_the_hand() {
     let mut t = Table::new([1280.0, 800.0]);
     t.pull(Tool::Belt, [26, 28], [30, 28]);
@@ -147,7 +199,8 @@ fn every_building_has_its_button() {
     }
 }
 
-const WINDOWS: [Window; 19] = [
+const WINDOWS: [Window; 21] = [
+    Window::Bench, Window::Plans,
     Window::Research, Window::Trade, Window::Help, Window::Plants, Window::Homes, Window::Isles, Window::Ships, Window::Space, Window::Lotse, Window::Rules, Window::Log,
     Window::Menu, Window::New, Window::Saves, Window::Name, Window::Settings, Window::Sure(Sure::Delete(1)), Window::Sure(Sure::Leave(Leave::Quit)), Window::Report,
 ];
@@ -168,13 +221,17 @@ fn full(size: [f32; 2]) -> Table {
     let w = &mut t.s.world;
     w.stock = [150; libanysky::rules::goods::COUNT];
     w.made = [5; libanysky::rules::goods::COUNT];
-    for (x, kind) in [(24, Kind::Computer), (29, Kind::Bakery), (34, Kind::Pharmacy), (37, Kind::CoreShop)] {
+    for (x, kind) in [(24, Kind::Computer), (29, Kind::Bakery), (34, Kind::Pharmacy), (37, Kind::CoreShop), (31, Kind::Makerspace)] {
         w.crowns = 100_000;
         w.anywhere = true;
-        w.run(Command::Build { kind, x, y: 24, turn: 0 }).unwrap();
+        let y = if kind == Kind::Makerspace { 27 } else { 24 };
+        w.run(Command::Build { kind, x, y, turn: 0 }).unwrap();
+    }
+    for i in 0..libanysky::rules::bench::LIMIT {
+        w.design(&format!("Messingwerk {i}"), Default::default()).unwrap();
     }
     for class in [Class::Freighter, Class::Crane, Class::Scout, Class::Liner, Class::Crane, Class::Courier, Class::Ferry] {
-        let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { kind: Kind::TractorYard, level: 1, people: 28 });
+        let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { kind: Kind::TractorYard, level: 1, people: 28, plan: None });
         let name = String::from("Wilhelmine von Sturmbö");
         w.ships.push(Some(Ship { class, paint: 7, crest: 1, name, kit, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; 25], cargo: [1; 25], level: 0, trips: 0 }));
     }

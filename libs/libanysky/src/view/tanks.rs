@@ -60,7 +60,7 @@ pub fn bubbles(s: &mut Shape, at: V3, r: f32, high: f32, t: f32, count: usize, p
 }
 
 /// A pipe with elbows and flanges at its ends.
-fn pipe(s: &mut Shape, way: &[V3], r: f32) {
+pub(super) fn pipe(s: &mut Shape, way: &[V3], r: f32) {
     // Corners are rounded a little.
     let mut smooth: Vec<V3> = Vec::new();
     for (i, p) in way.iter().enumerate() {

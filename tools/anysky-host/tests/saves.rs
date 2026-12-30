@@ -3,13 +3,17 @@
 use libanysky::rules::{save, Kind};
 
 /// `v1.save` is from before the railway, `v2.save` from before the other isles,
-/// `v3.save` from before crane ships, `v4.save` from before moods and wishes.
-const OLD: [&[u8]; 4] = [include_bytes!("saves/v1.save"), include_bytes!("saves/v2.save"), include_bytes!("saves/v3.save"), include_bytes!("saves/v4.save")];
+/// `v3.save` from before crane ships, `v4.save` from before moods and wishes,
+/// `v5.save` has a working makerspace and an ordinary gear shop before blueprints.
+const OLD: [&[u8]; 5] = [
+    include_bytes!("saves/v1.save"), include_bytes!("saves/v2.save"), include_bytes!("saves/v3.save"), include_bytes!("saves/v4.save"), include_bytes!("saves/v5.save"),
+];
 
 #[test]
 fn worlds_of_older_versions_still_open() {
     for (n, bytes) in OLD.into_iter().enumerate() {
         let mut w = save::read(bytes).unwrap_or_else(|| panic!("version {}", n + 1));
+        assert!(w.plans.is_empty() && w.all().all(|(_, b)| b.plan.is_none()));
         let new = save::write(&mut w);
         let mut again = save::read(&new).expect("readable");
         assert_eq!(new, save::write(&mut again));

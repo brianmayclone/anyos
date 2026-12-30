@@ -4,6 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::bench::{Design, Plan, LIMIT};
 use super::carts::{Cart, Trip};
 use super::errands::Kit;
 use super::goods::{self, Good};
@@ -24,7 +25,7 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 5;
+pub const VERSION: u16 = 6;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
 const SINGLE: u16 = 2;
@@ -32,6 +33,8 @@ const SINGLE: u16 = 2;
 const PLAIN: u16 = 3;
 /// Without moods, wishes and inventions.
 const DULL: u16 = 4;
+/// Without the shared book of machine plans.
+const STANDARD: u16 = 5;
 /// Goods, needs, kinds, topics and places there were at that time.
 const OLD: [usize; 5] = [15, 5, 25, 15, 1];
 const THIRD: [usize; 5] = [25, 9, 48, 28, 8];
@@ -149,6 +152,7 @@ fn write_isle(o: &mut Out, w: &World) {
         o.num(b.relay.map_or(0, |r| r.1 as u64));
         o.num(u64::from(b.quarter));
         o.num(u64::from(b.mood));
+        o.num(b.plan.map_or(0, |n| u64::from(n) + 1));
     }
     o.num(w.trains.len() as u64);
     for t in &w.trains {
@@ -188,6 +192,15 @@ pub fn write(w: &mut World) -> Vec<u8> {
     w.made.iter().for_each(|n| o.num(*n));
     let (topic, since, until) = w.studying.map_or((0, 0, 0), |(t, a, b)| (t as u64 + 1, a, b));
     [topic, since, until].iter().for_each(|v| o.num(*v));
+    o.num(w.plans.len() as u64);
+    for p in &w.plans {
+        o.num(p.name.len() as u64);
+        o.0.extend_from_slice(p.name.as_bytes());
+        let d = p.design;
+        for n in [d.kind as u8, d.boiler, d.gears, d.tubes, d.board] {
+            o.num(u64::from(n));
+        }
+    }
     o.num(w.isles.len() as u64);
     w.everywhere(|w| write_isle(&mut o, w));
     o.num(u64::from(w.here));
@@ -214,6 +227,9 @@ pub fn write(w: &mut World) -> Vec<u8> {
         o.0.extend_from_slice(s.name.as_bytes());
         let kit = s.kit.map_or([0; 3], |k| [k.kind as u64 + 1, u64::from(k.level), u64::from(k.people)]);
         kit.iter().for_each(|v| o.num(*v));
+        if let Some(k) = s.kit {
+            o.num(k.plan.map_or(0, |n| u64::from(n) + 1));
+        }
     }
     [w.soundings, w.ideas, w.sparks].iter().for_each(|n| o.num(u64::from(*n)));
     let mut events: Vec<_> = w.calendar.heap.iter().map(|e| e.0).collect();
@@ -272,6 +288,9 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     } else {
         read_made(&mut i, &mut w)?;
         read_study(&mut i, &mut w)?;
+        if version > STANDARD {
+            read_plans(&mut i, &mut w)?;
+        }
         let count = i.upto(i.1[4] as u64).filter(|n| *n > 0)? as u8;
         for k in 0..count {
             let site = Site::from(i.upto(i.1[4] as u64 - 1)? as u8)?;
@@ -313,6 +332,40 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         w.everywhere(World::look_around);
     }
     Some(w)
+}
+
+fn read_plans(i: &mut In, w: &mut World) -> Option<()> {
+    for _ in 0..i.upto(LIMIT as u64)? {
+        let length = i.upto(4 * NAME as u64)? as usize;
+        let (bytes, rest) = i.0.split_at_checked(length)?;
+        let name = core::str::from_utf8(bytes).ok()?;
+        if name.is_empty() || clean_name(name) != name || w.plans.iter().any(|p| p.name == name) {
+            return None;
+        }
+        i.0 = rest;
+        let design = Design {
+            kind: Kind::from(i.upto(i.1[2] as u64 - 1)? as u8)?,
+            boiler: i.upto(2)? as u8,
+            gears: i.upto(2)? as u8,
+            tubes: i.upto(2)? as u8,
+            board: i.upto(2)? as u8,
+        };
+        if !design.valid() || design.kind.spec().needs.is_some_and(|t| !w.knows(t)) {
+            return None;
+        }
+        w.plans.push(Plan { name: String::from(name), design });
+    }
+    Some(())
+}
+
+/// Both installed machines and machines hanging below a crane refer to
+/// the same book. A plan must match the building that carries its number.
+fn read_plan(i: &mut In, w: &World, kind: Kind) -> Option<Option<u8>> {
+    let plan = i.upto(w.plans.len() as u64)?.checked_sub(1).map(|n| n as u8);
+    if plan.is_some_and(|n| w.plans[usize::from(n)].design.kind != kind) {
+        return None;
+    }
+    Some(plan)
 }
 
 fn read_stock(i: &mut In, w: &mut World) -> Option<()> {
@@ -390,8 +443,10 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             *n = i.small(1000)?;
         }
         b.stamp = i.upto(u64::from(u32::MAX))? as u32;
-        b.rate = i.small(4000)?;
-        let (some, left, since, rate) = (i.upto(1)?, i.upto(1_000_000_000)?, i.upto(w.now)?, i.small(4000)?);
+        // A tuned dust trap can work at 170 % on top of the Glass isle's triple output.
+        let top_rate = if version > STANDARD { 5100 } else { 4000 };
+        b.rate = i.small(top_rate)?;
+        let (some, left, since, rate) = (i.upto(1)?, i.upto(1_000_000_000)?, i.upto(w.now)?, i.small(top_rate)?);
         b.work = (some == 1).then_some(Work { left, since, rate });
         b.level = i.upto(4)?.max(1) as u8;
         b.people = i.small(u64::from(beds(b.level)))?;
@@ -416,6 +471,9 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         }
         if version > DULL {
             (b.quarter, b.mood) = (i.upto(63)? as u8, i.upto(100)? as u8);
+        }
+        if version > STANDARD {
+            b.plan = read_plan(i, w, b.kind)?;
         }
         for [x, y] in b.fields() {
             let f = w.fields.get_mut(if island::inside(x, y) { island::index(x, y) } else { usize::MAX })?;
@@ -529,7 +587,8 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             let (kind, level, people) = (i.upto(i.1[2] as u64)? as u8, i.upto(4)?.max(1) as u8, i.small(100)?);
             if kind > 0 {
                 let kind = Kind::from(kind - 1).filter(|k| k.lifts() && s.class == Class::Crane)?;
-                s.kit = Some(Kit { kind, level, people: people.min(if kind == Kind::House { beds(level) } else { 0 }) });
+                let plan = if version > STANDARD { read_plan(i, w, kind)? } else { None };
+                s.kit = Some(Kit { kind, level, plan, people: people.min(if kind == Kind::House { beds(level) } else { 0 }) });
             }
         }
         if s.ends[0] == s.ends[1] || s.until < s.since || s.load.iter().map(|n| u32::from(*n)).sum::<u32>() > u32::from(s.space()) {

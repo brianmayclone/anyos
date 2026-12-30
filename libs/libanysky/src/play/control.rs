@@ -4,11 +4,12 @@
 use alloc::format;
 use alloc::string::String;
 
-use super::act::{Act, Closed, Leave, Sure, Window};
+use super::act::{Act, Closed, Leave, Sure, Tool, Window, WORKSHOP};
 use super::session::Session;
 use super::settings::Setting;
+use crate::rules::bench::MACHINES;
 use crate::rules::research::TOPICS;
-use crate::rules::{Command, World};
+use crate::rules::{Command, Refused, World};
 use crate::view::plates::{GREEN, INK, RED};
 
 impl Session {
@@ -17,12 +18,56 @@ impl Session {
         match act {
             Act::Nothing => {}
             Act::Group(n) => self.group = if self.group == Some(n) { None } else { Some(n) },
+            Act::Part(slot, by) => {
+                let d = &mut self.draft;
+                let part = match slot {
+                    1 => &mut d.boiler,
+                    2 => &mut d.gears,
+                    3 => &mut d.tubes,
+                    4 => &mut d.board,
+                    0 => {
+                        let at = MACHINES.iter().position(|k| *k == d.kind).unwrap_or(0);
+                        let next = (at as isize + isize::from(by)).rem_euclid(MACHINES.len() as isize);
+                        d.kind = MACHINES[next as usize];
+                        return;
+                    }
+                    _ => return,
+                };
+                *part = part.saturating_add_signed(by).min(2);
+            }
+            Act::Revise(i) => {
+                if !self.world.can_replace_plan(i) {
+                    return self.refuse(Refused::PlanUsed);
+                }
+                self.open_window(Window::Bench);
+                let plan = &self.world.plans[usize::from(i)];
+                (self.draft, self.field, self.revising) = (plan.design, plan.name.clone(), Some(i));
+            }
+            Act::Design => {
+                if self.window != Some(Window::Bench) {
+                    return;
+                }
+                let written = match self.revising {
+                    Some(i) => self.world.replace_plan(i, &self.field, self.draft),
+                    None => self.world.design(&self.field, self.draft),
+                };
+                match written {
+                    Ok(plan) => {
+                        self.group = Some(WORKSHOP);
+                        self.act(Act::Pick(Tool::Plan(plan, self.draft.kind)));
+                    }
+                    Err(why) => self.refuse(why),
+                }
+            }
             Act::Pick(tool) => {
                 match tool.closed(&self.world) {
                     Some(Closed::Unknown(t)) => return self.toast(format!("Erst erforschen: {}", TOPICS[t as usize].name), RED),
                     Some(Closed::Only(site)) => return self.toast(format!("Das geht nur auf der Insel: {}", site.place().name), RED),
                     Some(Closed::NoAir) => return self.toast(String::from("Hier oben gibt es keine Luft"), RED),
                     None => {}
+                }
+                if matches!(tool, Tool::Plan(..)) {
+                    self.chosen = None;
                 }
                 self.tool = if self.tool == Some(tool) { None } else { Some(tool) };
                 self.window = None;
@@ -141,6 +186,19 @@ impl Session {
         }
         (self.window, self.tool, self.page, self.christens) = (Some(w), None, 0, None);
         match w {
+            Window::Bench => {
+                self.revising = None;
+                self.draft = Default::default();
+                let mut n = self.world.plans.len() + 1;
+                loop {
+                    self.field = alloc::format!("Prototyp {}", n);
+                    if self.world.plans.iter().all(|plan| plan.name != self.field) {
+                        break;
+                    }
+                    n += 1;
+                }
+                self.fresh = true;
+            }
             Window::New => {
                 (self.field, self.fresh) = (self.shelf.name(), true);
                 self.other_sky();

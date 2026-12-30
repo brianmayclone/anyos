@@ -8,6 +8,7 @@ use crate::rules::{Command, Kind, World};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
     Build(Kind),
+    Plan(u8, Kind),
     Road,
     Belt,
     Splitter,
@@ -45,6 +46,8 @@ pub enum Window {
     Plants,
     /// How content the people are, their wishes and inventions.
     Homes,
+    Bench,
+    Plans,
     /// The isles, the ships between them and the way to the stars.
     Isles,
     Ships,
@@ -72,6 +75,10 @@ pub enum Act {
     /// Only keeps the click from reaching the island.
     Nothing,
     Group(usize),
+    /// Change the machine or one of its four parts.
+    Part(usize, i8),
+    Revise(u8),
+    Design,
     Pick(Tool),
     Open(Window),
     Close,
@@ -126,6 +133,9 @@ use crate::rules::goods::COUNT as GOODS;
 use crate::view::plates::TOOL_ICONS;
 use Tool::*;
 
+/// The group with the makerspace and its plans.
+pub const WORKSHOP: usize = 2;
+
 pub static GROUPS: [Group; 7] = [
     Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
     Group { name: "Versorgung", icon: GOODS + Kind::Kitchen as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Pump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
@@ -139,11 +149,11 @@ pub static GROUPS: [Group; 7] = [
 impl Tool {
     /// Laid by pulling the mouse over the ground.
     pub fn pulls(self) -> bool {
-        !matches!(self, Build(_) | Splitter | Unload(..))
+        !matches!(self, Build(_) | Plan(..) | Splitter | Unload(..))
     }
     pub fn icon(self) -> usize {
         match self {
-            Build(k) | Unload(_, k) => GOODS + k as usize,
+            Build(k) | Plan(_, k) | Unload(_, k) => GOODS + k as usize,
             Road => TOOL_ICONS,
             Belt => TOOL_ICONS + 1,
             Splitter => TOOL_ICONS + 2,
@@ -156,7 +166,7 @@ impl Tool {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Build(k) | Unload(_, k) => k.spec().name,
+            Build(k) | Plan(_, k) | Unload(_, k) => k.spec().name,
             Road => "Straße",
             Belt => "Förderband",
             Splitter => "Verteiler",
@@ -169,7 +179,7 @@ impl Tool {
     }
     pub fn text(self) -> &'static str {
         match self {
-            Build(k) => k.spec().text,
+            Build(k) | Plan(_, k) => k.spec().text,
             Unload(..) => "Das Kranschiff setzt es ab, wo du klickst. Es kostet nichts.",
             Road => "Karren und Bewohner brauchen Straßen. 1 Krone je Feld.",
             Belt => "60 Waren pro Minute. In Laufrichtung ziehen. 2 Kronen je Feld.",
@@ -183,7 +193,7 @@ impl Tool {
     }
     pub fn topic(self) -> Option<Topic> {
         match self {
-            Build(k) => k.spec().needs,
+            Build(k) | Plan(_, k) => k.spec().needs,
             Belt | Splitter => Some(Topic::Belts),
             Cable => Some(Topic::Wind),
             Rail => Some(Topic::Rails),
@@ -197,7 +207,7 @@ impl Tool {
         if !known {
             return self.topic().map(Closed::Unknown);
         }
-        let Build(kind) = self else { return None };
+        let (Build(kind) | Plan(_, kind)) = self else { return None };
         match kind.spec().only {
             Some(site) if site != world.site => Some(Closed::Only(site)),
             _ if world.site == Site::Orbit && kind.earthly() => Some(Closed::NoAir),

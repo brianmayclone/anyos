@@ -19,6 +19,7 @@ use crate::math::hash2;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Kit {
     pub kind: Kind,
+    pub plan: Option<u8>,
     pub level: u8,
     pub people: u16,
 }
@@ -33,9 +34,10 @@ const STORMY: u64 = 25_000;
 
 impl Kit {
     /// Everything that was paid for it.
-    pub fn value(self) -> (i64, Vec<(Good, u16)>) {
+    pub fn value(self, world: &World) -> (i64, Vec<(Good, u16)>) {
         let s = self.kind.spec();
-        let (mut crowns, mut goods) = (s.crowns, s.goods.to_vec());
+        let mut crowns = s.crowns;
+        let mut goods = self.plan.map_or_else(|| s.goods.to_vec(), |p| world.plans[usize::from(p)].design.price());
         for (more, list, _) in (1..self.level).filter_map(upgrade) {
             crowns += more;
             goods.extend(list);
@@ -70,7 +72,7 @@ impl World {
         if !b.kind.lifts() {
             return Err(Refused::Fixed);
         }
-        let kit = Kit { kind: b.kind, level: b.level, people: b.people };
+        let kit = Kit { kind: b.kind, plan: b.plan, level: b.level, people: b.people };
         self.take_down(building)?;
         self.lay_out();
         if let Some(s) = self.ships[ship as usize].as_mut() {
@@ -92,10 +94,14 @@ impl World {
     pub(super) fn set_down(&mut self, ship: u16, x: i32, y: i32, turn: u8) -> Result<(), Refused> {
         let s = self.crane(ship)?;
         let kit = s.kit.filter(|_| s.berth() == self.here).ok_or(Refused::NoCrane)?;
-        self.can_build(kit.kind, x, y, turn)?;
+        if let Some(plan) = kit.plan {
+            self.can_build_plan(plan, x, y, turn)?;
+        } else {
+            self.can_build(kit.kind, x, y, turn)?;
+        }
         let n = self.found(kit.kind, x, y, turn % 4);
         if let Some(b) = self.building_mut(n) {
-            (b.level, b.people) = (kit.level, kit.people);
+            (b.level, b.people, b.plan) = (kit.level, kit.people, kit.plan);
         }
         if let Some(s) = self.ships[ship as usize].as_mut() {
             s.kit = None;
@@ -172,7 +178,7 @@ impl World {
     }
     pub(super) fn demolish(&mut self, n: u16) -> Result<(), Refused> {
         let b = self.take_down(n)?;
-        let (crowns, goods) = Kit { kind: b.kind, level: b.level, people: 0 }.value();
+        let (crowns, goods) = Kit { kind: b.kind, plan: b.plan, level: b.level, people: 0 }.value(self);
         self.crowns += crowns;
         goods.iter().for_each(|(g, n)| self.stock[*g as usize] += i32::from(*n));
         Ok(())

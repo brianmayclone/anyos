@@ -74,7 +74,7 @@ impl Draw<'_> {
     }
 
     /// A line in which a name is written.
-    fn field(&mut self, a: Area) {
+    pub(super) fn field(&mut self, a: Area) {
         let k = self.k;
         self.p.fill(a, [0.02, 0.05, 0.05, 1.0]);
         self.p.frame(a, false);

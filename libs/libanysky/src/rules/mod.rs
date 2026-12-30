@@ -3,6 +3,7 @@
 //! passes in front of the player or while the game is closed.
 
 pub mod belts;
+pub mod bench;
 pub mod carts;
 pub mod command;
 pub mod energy;

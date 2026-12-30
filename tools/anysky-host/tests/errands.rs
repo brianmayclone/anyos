@@ -127,6 +127,33 @@ fn a_crane_ship_moves_a_house_with_everybody_inside() {
 }
 
 #[test]
+fn the_crane_carries_a_machine_and_its_plan_between_isles() {
+    let mut w = two();
+    let design = libanysky::rules::bench::Design { boiler: 1, ..Default::default() };
+    build(&mut w, Kind::Makerspace, 36, 40);
+    let plan = w.design("Dampfkäfer", design).unwrap();
+    w.run(Command::Ship { class: Class::Crane, to: 1 }).unwrap();
+    w.advance(3 * MINUTE);
+    fill(&mut w);
+    w.run(Command::BuildPlan { plan, x: 40, y: 40, turn: 0 }).unwrap();
+    let building = w.field(40, 40).building - 1;
+    w.run(Command::Hoist { ship: 0, building }).unwrap();
+    let mut w = save::read(&save::write(&mut w)).unwrap();
+    assert_eq!(w.replace_plan(plan, "Umbau", Default::default()), Err(Refused::PlanUsed));
+    w.advance(5 * MINUTE);
+    w.visit(1);
+    assert_eq!(w.ship(0).unwrap().kit.unwrap().plan, Some(plan));
+    let (x, y) = (0..SIDE * SIDE).map(|i| (i % SIDE, i / SIDE)).find(|(x, y)| w.can_build(design.kind, *x, *y, 0).is_ok()).unwrap();
+    w.run(Command::SetDown { ship: 0, x, y, turn: 0 }).unwrap();
+    let mut w = save::read(&save::write(&mut w)).unwrap();
+    let b = w.building(w.field(x, y).building - 1).unwrap();
+    assert_eq!(w.design_of(b), Some(design));
+    w.visit(0);
+    assert_eq!(w.replace_plan(plan, "Umbau", Default::default()), Err(Refused::PlanUsed));
+    assert_eq!(w.plans[plan as usize].name, "Dampfkäfer");
+}
+
+#[test]
 fn an_old_crane_ship_gives_back_what_hangs_below() {
     let mut w = two();
     w.run(Command::Ship { class: Class::Crane, to: 1 }).unwrap();

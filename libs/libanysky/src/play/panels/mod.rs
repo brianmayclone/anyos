@@ -28,6 +28,7 @@ use crate::view::letters::{Font, Letters};
 use crate::view::plates::*;
 
 mod bar;
+mod bench;
 mod books;
 mod chosen;
 mod fleet;
@@ -72,6 +73,8 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         Some(Window::Help) => d.help(),
         Some(Window::Plants) => d.plants(),
         Some(Window::Homes) => d.homes(),
+        Some(Window::Bench) => d.bench(),
+        Some(Window::Plans) => d.plans(),
         Some(Window::Isles) => d.isles(),
         Some(Window::Ships) => d.ships(),
         Some(Window::Space) => d.space(),
@@ -216,7 +219,7 @@ impl Draw<'_> {
         }
     }
 
-    fn recipe(&mut self, x: f32, y: f32, kind: Kind) {
+    fn recipe(&mut self, x: f32, y: f32, kind: Kind, speed: i32) {
         let k = self.k;
         let Some(r) = &kind.spec().recipe else { return };
         let mut at = x;
@@ -236,7 +239,10 @@ impl Draw<'_> {
         if kind == Kind::Boiler {
             at += self.text(Font::Text, at, y, INK, "100 kW Dampf");
         }
-        self.text(Font::Small, at + 8.0 * k, y + 2.0 * k, PALE, &format!("alle {} s", r.ms / 1000));
+        // The cycle on the plate assumes a full supply.
+        let tenths = (r.ms + speed as u32 / 2) / speed as u32;
+        let seconds = if tenths % 10 == 0 { format!("{}", tenths / 10) } else { format!("{},{}", tenths / 10, tenths % 10) };
+        self.text(Font::Small, at + 8.0 * k, y + 2.0 * k, PALE, &alloc::format!("alle {} s", seconds));
     }
 
     /// A window in the middle, a machine of its own: works above, glass for the

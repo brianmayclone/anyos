@@ -195,6 +195,7 @@ pub fn page(scale: f32) -> Vec<u8> {
         }
     }
     drawing(scale, &mut put);
+    super::bench::picture(&mut put);
     out
 }
 
