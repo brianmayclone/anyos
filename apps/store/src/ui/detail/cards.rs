@@ -95,10 +95,15 @@ pub(super) fn cards(
             fill.set_position(x + d as i32, y + d as i32);
             view.add(&fill);
         }
+        // A clickable View groups the available alternatives for Tab and arrow keys.
+        let row = ui::View::new();
+        row.set_position(x, y);
+        row.set_size(w, height);
+        row.set_color(0);
         let middle = y + (height / 2) as i32;
         let icon = symbols::platform(p, tc.text);
-        icon.set_position(x + 13, middle - 12);
-        view.add(&icon);
+        icon.set_position(13, middle - y - 12);
+        row.add(&icon);
         if selected {
             let cx = x + w as i32 - 33;
             let circle = art::rounded(20, 20, 10, 0xff0873e0);
@@ -109,10 +114,10 @@ pub(super) fn cards(
             view.add(&check);
         }
         let tx = x + 49;
-        view.add(&text(
+        row.add(&text(
             &fit(&title, available, 14),
-            tx,
-            y + 13,
+            49,
+            13,
             available,
             14,
             tc.text,
@@ -155,16 +160,16 @@ pub(super) fn cards(
                 true,
             ));
         }
-        let hit = text("", x, y, w, 12, tc.text, false);
-        hit.set_size(w, height);
-        hit.on_click(move |_| {
-            let s = crate::app();
-            if s.detail == Some(index) && i != index {
-                s.detail = Some(i);
-                s.render();
-            }
-        });
-        view.add(&hit);
+        if !selected {
+            row.on_click(move |_| {
+                let s = crate::app();
+                if s.detail == Some(index) {
+                    s.detail = Some(i);
+                    s.render();
+                }
+            });
+        }
+        view.add(&row);
         y += height as i32 + 8;
     }
     y + 13

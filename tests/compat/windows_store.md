@@ -29,8 +29,11 @@ Space. Moving focus alone must never start a search.
 
 ## Keyboard review of the selected edition
 
-On the offline PuTTY page select **Windows** in the version list. Focus
-the search field without editing it and press Shift+Tab to reach **Get**.
+On the offline PuTTY page start with **Linux** selected. Focus the search
+field without editing it and press Shift+Tab to focus **Windows**. Press
+Enter and check that only the edition changes. No installer review should
+open yet. Focus the search field again and press Shift+Tab twice to reach
+**Get**, passing the alternative **Linux** card.
 Check the focus outline. Press Enter once and verify that **Review
 installation** shows PuTTY, WinGet, the version and the installer URL.
 Press Escape. Check that the Windows card remains selected and **Get**
