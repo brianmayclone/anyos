@@ -46,7 +46,7 @@ class CopyTest(unittest.TestCase):
         self.replay(REMOVED + ERROR + EXIT)
         self.replay(ERROR + EXIT + REMOVED)
 
-    def test_accepted_bytes_are_separate_from_media_progress(self):
+    def test_reported_bytes_are_separate_from_media_progress(self):
         for count in (0, 65536, 2097152):
             events = ERROR.replace(b"65536 bytes", f"{count} bytes".encode())
             self.assertEqual(self.replay(events + EXIT + REMOVED), count)

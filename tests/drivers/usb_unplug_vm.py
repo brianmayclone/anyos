@@ -45,8 +45,8 @@ def exercise(guest, old):
         return mounted_disk(guest.log.read_bytes()[start:])
 
     disk = attach("old", "first")
-    accepted = interrupt_copy(guest, old, disk)
-    print(f"dd accepted {accepted}/{SECTORS * 512} bytes, partial payload on old medium", flush=True)
+    reported = interrupt_copy(guest, old, disk)
+    print(f"dd reported {reported}/{SECTORS * 512} bytes, partial payload on old medium", flush=True)
     replacement = attach("new", "second")
     folder = f"/Volumes/disk{replacement}"
     output = guest.command(f"dd if={folder}/SOURCE.BIN of={folder}/COPY.BIN bs=64k conv=fsync")
