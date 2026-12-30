@@ -312,6 +312,19 @@ struct Placement {
     input: u32,
 }
 
+/// Placement and paint delivery must agree on the destination of a loan.
+/// Call outside the process table lock.
+pub(super) fn visible_container(hwnd: u64) -> Option<(WindowState, Option<ChildClass>)> {
+    let (window, child, _) = find(hwnd)?;
+    let shown = word(window.shm, core::mem::offset_of!(Surface, window_style))? & WS_VISIBLE != 0;
+    if !shown || word(window.shm, core::mem::offset_of!(Surface, closed))? != 0
+        || child.is_some_and(|c| !c.visible)
+    {
+        return None;
+    }
+    Some((window, child))
+}
+
 /// Only for the compositor. False if the host's window is not embedded.
 pub(crate) fn placement(host: u32, out: u64) -> bool {
     let own = {
@@ -323,14 +336,8 @@ pub(crate) fn placement(host: u32, out: u64) -> bool {
     };
     let Some((own, lent)) = own else { return false };
     let place = (|| {
-        let (window, child, _) = find(own.embedded)?;
+        let (window, child) = visible_container(own.embedded)?;
         let scale = |shm| word(shm, core::mem::offset_of!(Surface, coordinate_scale)).map(|v| v.max(100));
-        let shown = word(window.shm, core::mem::offset_of!(Surface, window_style))? & WS_VISIBLE != 0;
-        if !shown || word(window.shm, core::mem::offset_of!(Surface, closed))? != 0
-            || child.is_some_and(|c| !c.visible)
-        {
-            return None;
-        }
         let mut area = if own.embedded == window.shm as u64 {
             [0, 0, window.width as i32, window.height as i32]
         } else {

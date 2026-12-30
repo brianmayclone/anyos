@@ -20,6 +20,7 @@ IMPORT u64 API GetAncestor(u64, u32);
 IMPORT int API IsChild(u64, u64);
 IMPORT int API IsWindow(u64);
 IMPORT int API IsWindowVisible(u64);
+IMPORT int API InvalidateRect(u64, const int *, int);
 IMPORT int API ShowWindow(u64, int);
 IMPORT int API SetWindowPos(u64, u64, int, int, int, int, u32);
 IMPORT int API GetClientRect(u64, int *);
@@ -31,11 +32,13 @@ IMPORT u64 API CreateSolidBrush(u32);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
 
 static u64 named_parent, paint_target;
-static int destroyed, painted;
+static u64 nested;
+static int destroyed, painted, nested_painted;
 static u64 API procedure(u64 h, u32 m, u64 w, u64 l) {
     if (m == 0x81) named_parent = ((u64 *)l)[3];
     if (m == 0x02) ++destroyed;
     if (m == 0x0f && h == paint_target) ++painted;
+    if (m == 0x0f && h == nested) ++nested_painted;
     if (m == 0x8001) return w + 1;
     return DefWindowProcW(h, m, w, l);
 }
@@ -72,6 +75,17 @@ void mainCRTStartup(void) {
     CHECK(12, ClientToScreen(top, a) && ClientToScreen(child, b) && b[0] - a[0] == 20 && b[1] - a[1] == 30);
     CHECK(13, IsWindowVisible(child));
     CHECK(14, painted);
+    // The destination controls painting of the whole subtree. Damage
+    // remains pending until that window becomes visible again.
+    ShowWindow(top, 0);
+    nested = grandchild;
+    painted = nested_painted = 0;
+    CHECK(41, !IsWindowVisible(top) && InvalidateRect(child, 0, 0) && InvalidateRect(nested, 0, 0));
+    pump();
+    CHECK(42, !painted && !nested_painted);
+    ShowWindow(top, 5);
+    pump();
+    CHECK(43, painted && nested_painted);
     // Between two top-level windows, and back.
     u64 other = CreateWindowExW(0, c.name, L"Other", 0x10cf0000, 160, 160, 300, 200, 0, 0, instance, 0);
     CHECK(15, other && SetParent(child, other) == top && GetParent(child) == other && !IsChild(top, child));

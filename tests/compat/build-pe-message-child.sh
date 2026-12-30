@@ -17,7 +17,7 @@ build() {
     library kernel32.dll ExitProcess@4 GetModuleHandleW@4 Sleep@4
     library gdi32.dll CreateSolidBrush@4
     library user32.dll RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 SendMessageW@16 SetParent@8 GetParent@4 \
-        GetAncestor@8 IsChild@8 IsWindow@4 IsWindowVisible@4 ShowWindow@8 SetWindowPos@28 GetClientRect@8 \
+        GetAncestor@8 IsChild@8 IsWindow@4 IsWindowVisible@4 ShowWindow@8 InvalidateRect@12 SetWindowPos@28 GetClientRect@8 \
         ClientToScreen@8 DestroyWindow@4 PeekMessageW@20 DispatchMessageW@4
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector -mno-stack-arg-probe -Wall -Wextra -Werror \
         -c "$(dirname "$0")/windows_message_child.c" -o "$work/test.obj"

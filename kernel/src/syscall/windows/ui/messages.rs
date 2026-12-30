@@ -213,11 +213,12 @@ pub(super) fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, con
         }
         // A registered child has its own update region. Staged messages
         // stay in the PE queue until removal or explicit validation.
+        let destination = s.lent != 0 && peers::visible_container(s.embedded).is_some();
         if let Some(hwnd) = desktop(pd, |d| {
             d.children.iter().find(|c| {
                 c.hwnd.wrapping_sub(s.control_base) < CONTROL_LIMIT &&
                     !c.staged_paint && d.damage.ready(c.hwnd) &&
-                    surface_shown(surface) && child_shown(&d.children, c)
+                    child_shown(&d.children, c, surface_shown(surface), s.lent, destination)
             }).map(|c| c.hwnd)
         }).flatten() {
             let result = copy_message(ptr, hwnd, WM_PAINT, 0, 0);

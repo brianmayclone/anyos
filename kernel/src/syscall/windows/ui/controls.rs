@@ -259,14 +259,18 @@ pub(super) fn stream(surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u
 
 /// Whether a registered child and all registered windows around it are shown.
 /// A window that is not gets no WM_PAINT, its damage waits until it is.
-pub(super) fn child_shown(children: &[ChildClass], child: &ChildClass) -> bool {
+pub(super) fn child_shown(children: &[ChildClass], child: &ChildClass, host: bool, lent: u64, destination: bool) -> bool {
     let mut at = child;
     for _ in 0..CONTROL_LIMIT {
         if !at.visible {
             return false;
         }
+        // A loan replaces the original ancestors of the lent subtree only.
+        if at.hwnd as u64 == lent {
+            return destination;
+        }
         let parent = at.creation[3] as u32;
-        let Some(up) = children.iter().find(|c| c.hwnd == parent) else { return true };
+        let Some(up) = children.iter().find(|c| c.hwnd == parent) else { return host };
         at = up;
     }
     false
