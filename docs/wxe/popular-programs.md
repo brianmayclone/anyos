@@ -4,17 +4,50 @@
 
 ## Stand am 30.12.2026
 
-200 Produkte ausgewählt. Für zwei liegen erste Surf-Belege mit root vor.
-Mit Standardkonto sind alle 200 offen. Die 40 zusätzlichen Firefox-Prüfungen
-(jede fünfte ID) zählen separat. Frühere Starts aus entpackten Archiven
-und weitere Paketvarianten erhöhen die Produktzahl nicht.
+200 Produkte ausgewählt. Einzelversuche für 18 Produkte (R001–017 und R021),
+davon 16 mit persönlichem Erstkonto. root dient nur der Diagnose. Die
+40 zusätzlichen Firefox-Prüfungen sind offen. Die [gemeinsame Alltagsreihe](../everyday-80.md)
+zählt getrennt und verwendet eine einzige fortlaufende Installation.
 
 | ID | Konto | Browser | Version, Bit und Paket | Laden | Installieren | Starten | Benutzen | Entfernen | Beobachtung |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| R001 | root | Surf | Acrobat Reader, vor Paketauswahl | nein | ? | ? | ? | ? | Stopp vor „Acrobat Reader herunterladen“. Bereits der Klick bestätigt die Geschäftsbedingungen. Keine technische Wertung. |
+| R002 | admin | Surf | Chrome | nein | ? | ? | ? | ? | Auch mit persönlichem Konto kein Download nach Klick [#2867](https://github.com/brianmayclone/anyos/issues/2867). |
+| R002 | root | Surf | Chrome, vor Paketauswahl | nein | ? | ? | ? | ? | Hinweis auf nicht unterstütztes System. Zweimal „Download Chrome“ ohne sichtbare Reaktion oder Datei [#2867](https://github.com/brianmayclone/anyos/issues/2867). |
+| R003 | root | Surf | Firefox 162.0.2 de x64 EXE, PE32-Lader | ja | nein | ? | ? | ? | Automatischer Download unterbrochen. Über andere Betriebssysteme → Windows 64-bit → Deutsch erfolgreich. Finder-Doppelklick zweimal ohne Fenster, Exit 0 nach Meldung zu `_EH_prolog` [#2866](https://github.com/brianmayclone/anyos/issues/2866). Ursache offen. |
+| R004 | admin | Surf | Edge für Windows | nein | ? | ? | ? | ? | Bereits das Herunterladen bestätigt die Software-Lizenzbedingungen. Davor gestoppt. |
+| R005 | admin | Surf | Zoom Workplace, vor Paketauswahl | nein | ? | ? | ? | ? | Leerer Inhaltsbereich zwischen Kopf und Fuß, auch nach Klick auf „Client“ [#2869](https://github.com/brianmayclone/anyos/issues/2869). |
+| R006 | admin | Surf | Teams, vor Paketauswahl | nein | ? | ? | ? | ? | Nach Ablehnen optionaler Cookies beginnt die Seite mit den Funktionen. Windows-Download oberhalb fehlt [#2872](https://github.com/brianmayclone/anyos/issues/2872). |
+| R007 | admin | Surf | TeamViewer_Setup_x64.exe, PE32-Lader | ja | ? | ? | ? | ? | 84345072 Bytes, Versionsnummer nicht angezeigt. Finder öffnet das Setup. Vor „Accept – next“ gestoppt und Datei entfernt. |
+| R008 | admin | Surf | Python Install Manager 26.5 MSIX | ja | nein | ? | ? | ? | python-manager-26.5.msix, 77775874 Bytes. Finder öffnet das Installationsfenster. anyOS vertraut keiner Paketsignatur [#2875](https://github.com/brianmayclone/anyos/issues/2875). |
+| R009 | admin | Surf | Notepad++ 8.9.9.1 x64 EXE | ja | ja | ja | ja | ? | „Optionen verwalten“ reagiert nicht [#2876](https://github.com/brianmayclone/anyos/issues/2876). Im vollständigen Vergleichslauf über die [Projektseite](https://github.com/notepad-plus-plus/notepad-plus-plus/releases/tag/v8.9.9.1) geladen, Installation aus Finder, Start im Appmenü, zwei Zeilen gespeichert und nach Neustart wieder geöffnet. 32 Bytes identisch. |
+| R010 | admin | Surf | Microsoft 365 | nein | ? | ? | ? | ? | Desktop-Apps erfordern die Anmeldung. Office-Test vor Anmeldung beendet. |
 | R010 | root | Surf | Microsoft 365, vor Paketauswahl | nein | ? | ? | ? | ? | Die Seite für Desktop-Apps verlangt eine Anmeldung. Externe Voraussetzung. Der separat geladene Office Deployment Tool Installer zählt nicht als Suite. |
+| R011 | admin | Surf | 7-Zip 26.07 x64 EXE | ja | ja | ja | ? | ? | Aus Finder installiert, über Appmenü vor und nach Neustart geöffnet. Downloads sichtbar. Kein Archivtest. |
 | R011 | root | Surf | 7-Zip 26.07 x86 EXE | ja | ja | ja | nein | ? | Im Finder installiert, im Appmenü auch nach Neustart gestartet. Downloads sichtbar. CRC SHA → SHA-256 scheitert in 7zG an [#2858](https://github.com/brianmayclone/anyos/issues/2858). |
+| R012 | admin | Surf | GoogleDriveSetup.exe | nein | ? | ? | ? | ? | Über die Windows-Hilfe zweimal 266881398 Bytes empfangen, Entpacken in Surf zweimal gescheitert [#2879](https://github.com/brianmayclone/anyos/issues/2879). |
+| R013 | admin | Surf | Git 2.56.1.2 x64 EXE | ja | ? | ? | ? | ? | 75244576 Bytes wie veröffentlicht. Setup zeigt leeren Infobereich, Abbruch [#2880](https://github.com/brianmayclone/anyos/issues/2880). |
+| R014 | admin | Surf | VLC | nein | ? | ? | ? | ? | Zweimal kein sicherer Verbindungsaufbau zur Herstellerseite [#2881](https://github.com/brianmayclone/anyos/issues/2881). |
+| R015 | admin | Surf | TreeSize Free 4.8.1 EXE | ja | ? | ? | ? | ? | 16267504 Bytes. Nur für mich → English → vor Lizenz gestoppt. |
+| R016 | admin | Surf | Foxit PDF Reader | nein | ? | ? | ? | ? | Nach Cookie-Ablehnung und erneut nach Zurück erscheint statt der Downloadseite eine leere Facebook-Seite [#2887](https://github.com/brianmayclone/anyos/issues/2887). |
+| R017 | admin | Surf | CutePDF Writer 4.0, PE32 EXE | ja | nein | ? | ? | ? | CuteWriter.exe, 7813952 Bytes. ShellExecuteEx verweigert Zugriff mit Code 5 [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
+| R021 | admin | Surf | VS Code User x64 1.151.1 | ja | ? | ? | ? | ? | 261851472 Bytes. Lizenzdialog zeigt RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). |
 
-Beide Beobachtungen stammen aus der Downloads-Runde vom 30.12., 9436-LXE,
+R003, `Firefox Setup 162.0.2.exe`, 97498784 Bytes, Finder 92,9 MB.
+[Mozilla-Sollwert](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA256SUMS)
+`7515c7e2ca5e2fb24a602e28c4c781a603a05c8b456704697832afca17d543e4`.
+Die Prüfsumme im Gast ist offen.
+
+R009, `npp.8.9.9.1.Installer.x64.exe`, 7048536 Bytes, SHA-256 im Vergleichslauf bestätigt
+`ce3267f5c4e7e42f847e00f4b20234da6150647203033cdde34a69593efc3152`.
+
+R011 x64, `7z2607-x64.exe`, 1662272 Bytes, SHA-256 bestätigt
+`8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49`.
+Für R013 und R015 liegen keine im Gast verglichenen Hashes vor.
+
+Die admin-Beobachtungen stammen aus der Installation von 0.6.9436 (`84c2e0fd67`), VGA, persönliche Erstkontoplatte mit wegwerfbarem Overlay.
+
+Die root-Beobachtungen stammen vom 30.12., 9436-LXE,
 VGA, root. Das Manifest nennt `5e8414f8ff`. Surf, Finder und WXE stimmen
 mit dem Release 0.6.9436 überein. Für R011 stimmt die Datei mit dem
 [Herstellerrelease](https://github.com/ip7z/7zip/releases/tag/26.07)
@@ -22,10 +55,23 @@ mit dem Release 0.6.9436 überein. Für R011 stimmt die Datei mit dem
 `7z2607.exe`, 1363342 Bytes, SHA-256
 `7c6d5ef34280b52054b140a7879556bb355e409ca78614f5f93069b2bfe73506`.
 
+**Separater Nachtest zu R003** mit lokalem WXE aus `466a1804ef`.
+Im Vergleichslauf zu [#2866](https://github.com/brianmayclone/anyos/issues/2866)
+öffnete sich das innere Setup bis zur Zusammenfassung. Die Installation
+blieb danach bei `SHGetPropertyStoreFromParsingName` stehen.
+
+**Separater Nachtest zu R011** auf 9436-LXE mit root und der lokalen
+WXE-Korrektur `f5a2fd7c0f16` für [#2858](https://github.com/brianmayclone/anyos/issues/2858).
+7zG zeigte für dieselbe x86-Datei die richtige SHA-256 an und endete
+erfolgreich. Die Tabelle zählt weiterhin den ursprünglichen Release-Lauf.
+
 ## Durchführung pro Release
 
 `?` bedeutet ungeprüft. Ohne Ergebniszeile sind alle fünf Schritte ungeprüft.
 Eine Zeile pro ID, Konto und Browser dokumentiert den Referenzversuch.
+„admin“ ist das persönliche Erstkonto mit Administratorrolle, „standard“
+ein eingeschränktes Testkonto. Bei einer externen Voraussetzung steht
+„nein“ für den nicht erreichten Download, ohne Aussage über WXE.
 Bei jedem neuen Systemstand die alten Ergebnisse in der Versionsgeschichte
 belassen und die aktuelle Tabelle neu beginnen. Keine Teilerfolge verschiedener
 Versionen oder Konten zusammenfügen.

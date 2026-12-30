@@ -57,7 +57,7 @@ def results(path=REPORT):
         rank, account, browser, version, *marks, evidence = fields
         number = int(rank[1:])
         key = number, account, browser
-        if (not 1 <= number <= 200 or account not in ("root", "standard") or
+        if (not 1 <= number <= 200 or account not in ("root", "standard", "admin") or
                 browser not in ("Surf", "Firefox") or (browser == "Firefox" and number % 5) or
                 not version or not evidence or
                 len(marks) != 5 or set(marks) - {"ja", "nein", "?"} or
@@ -73,7 +73,9 @@ def results(path=REPORT):
 
 
 def summary(runs, limit):
-    for account in ("standard", "root"):
+    products = {n for n, _, _ in runs if n <= limit}
+    print(f"{len(products)} of {limit} distinct products attempted")
+    for account in ("standard", "admin", "root"):
         for browser in ("Surf", "Firefox"):
             ids = range(1, limit+1) if browser == "Surf" else range(5, limit+1, 5)
             data = [runs.get((n, account, browser), ["?"] * 5) for n in ids]

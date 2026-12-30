@@ -61,6 +61,8 @@ class PlanTests(unittest.TestCase):
         with redirect_stdout(output):
             programs.summary(programs.results(self.report), 20)
         report = output.getvalue()
+        self.assertIn("1 of 20 distinct products attempted", report)
+        self.assertIn("admin Surf 20 yes/no/unknown", report)
         self.assertIn("standard Surf 20 yes/no/unknown\ndownload 0 1 19", report)
         self.assertIn("standard Firefox 4 yes/no/unknown\ndownload 0 0 4", report)
         self.assertIn("root Surf 20 yes/no/unknown\ndownload 1 0 19\ninstall 1 0 19\n"

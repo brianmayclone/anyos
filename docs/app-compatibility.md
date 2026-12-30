@@ -306,7 +306,15 @@ installation from Finder, launch, use and removal separately (#2863, #2412).
 On 9436-LXE with root and VGA, Surf reached a sign-in requirement before
 Microsoft 365 desktop download. The 7-Zip 26.07 x86 EXE installed from
 Downloads and File Manager opened again after reboot. Its SHA-256 command
-failed in 7zG (#2858). Removal remains untested. These observations do
+failed in 7zG (#2858). A separate local WXE retest passed that command.
+Acrobat Reader required accepting terms before download. Chrome showed
+an unsupported system warning and its button had no visible effect (#2867).
+Firefox 162.0.2 downloaded through the explicit German Win64 selector,
+but its PE32 setup exited before displaying a window (#2866).
+On a fresh 0.6.9436 installation with a personal administrator account,
+TeamViewer x64 and Notepad++ 8.9.9.1 x64 reached their license prompts.
+Python Install Manager 26.5 MSIX stopped at the trust check (#2875).
+Removal remains untested. These observations do
 not increase the counts for older portable or staged runs.
 
 **WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md) · [32-bit and 64-bit console checks](wxe/pe32.md#consoles)
