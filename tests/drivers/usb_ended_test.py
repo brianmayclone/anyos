@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Replay xHCI stick selection without a guest or physical media."""
+from contextlib import contextmanager, redirect_stdout
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -74,6 +76,86 @@ class StickTest(unittest.TestCase):
     def test_removed_after_read_blocks_write(self):
         with self.assertRaises(ValueError):
             self.run_stick(STICK, remove=True)
+
+
+class CleanupTest(unittest.TestCase):
+    def setUp(self):
+        # Simulated pass and failure lines must not look like guest evidence.
+        capture = redirect_stdout(StringIO())
+        capture.__enter__()
+        self.addCleanup(capture.__exit__, None, None, None)
+
+    def test_partial_overlay_on_setup_failure(self):
+        def fail(args, folder, *rest, **kwargs):
+            (folder / "vm.qcow2").touch()
+            raise RuntimeError("setup failed")
+
+        with tempfile.TemporaryDirectory() as output, \
+                patch.object(usb_ended.sys, "argv", ["usb_ended", "stick", "--work", output]), \
+                patch.object(usb_ended, "make_disk", side_effect=fail):
+            with self.assertRaisesRegex(RuntimeError, "setup failed"):
+                usb_ended.main()
+            self.assertFalse(list(Path(output).rglob("vm.qcow2")))
+
+    def test_guest_stops_before_cleanup_and_log_survives(self):
+        for failure in ("monitor", "login", "transfer", "damage", "inspection", "none"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as output:
+                self.check_exit(Path(output), failure)
+
+    def check_exit(self, output, failure):
+        stopped = []
+
+        def prepare(args, folder, *rest, **kwargs):
+            disk = folder / "vm.qcow2"
+            disk.touch()
+            return disk
+
+        @contextmanager
+        def process(command):
+            disk, = output.rglob("vm.qcow2")
+            stick = disk.with_name("stick.img")
+            monitor = next(arg for arg in command if arg.startswith("unix:") and "/monitor," in arg)
+            if failure != "monitor":
+                Path(monitor[5:].split(",")[0]).touch()
+            disk.parent.parent.joinpath("guest.serial").write_bytes(
+                b"DAMAGED" if failure == "damage" else b"diagnostic")
+            try:
+                yield Mock(**{"poll.return_value": None})
+            finally:
+                self.assertTrue(disk.exists() and stick.exists())
+                stopped.append(True)
+
+        def inspect(*args):
+            self.assertTrue(stopped)
+            self.assertTrue(args[0].exists())
+            if failure == "inspection":
+                raise ValueError("inspection")
+            return True
+
+        guest = Mock()
+        if failure == "login":
+            guest.login.side_effect = TimeoutError("login")
+        with patch.object(usb_ended.sys, "argv", ["usb_ended", "stick", "--work", str(output)]), \
+                patch.object(usb_ended, "make_disk", side_effect=prepare), \
+                patch.object(usb_ended, "vm_process", process), \
+                patch.object(usb_ended.socket, "socket"), patch.object(usb_ended.time, "sleep"), \
+                patch.object(usb_ended, "Guest", return_value=guest), \
+                patch.object(usb_ended.subprocess, "run"), patch.object(usb_ended, "add"), \
+                patch.object(usb_ended.os, "urandom", return_value=b"data"), \
+                patch.object(usb_ended, "stick", return_value=failure != "transfer"), \
+                patch.object(usb_ended, "intact", side_effect=inspect):
+            if failure in ("monitor", "login"):
+                with self.assertRaises(TimeoutError):
+                    usb_ended.main()
+            elif failure == "inspection":
+                with self.assertRaisesRegex(ValueError, "inspection"):
+                    usb_ended.main()
+            else:
+                self.assertEqual(usb_ended.main(), failure != "none")
+        self.assertEqual(stopped, [True])
+        log, = output.rglob("guest.serial")
+        self.assertEqual(log.read_bytes(), b"DAMAGED" if failure == "damage" else b"diagnostic")
+        self.assertEqual(list(log.parent.iterdir()), [log])
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ must be able to use the device, and everything must arrive as it was sent.
 
     python3 tests/drivers/usb_ended.py printer|camera|stick [--build build] [--kernel anyos_kernel.elf]
 """
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ import time
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "tests/compat"), str(REPO / "tests/network")]
 from run import Guest
+from vm_process import vm_process
 from probe_disk import make_disk, probe_parser
 sys.path.append(str(REPO / "tests/drivers"))
 from bt_radio import (BULK, CANCEL, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, RESET, SET_CONFIG)
@@ -137,8 +139,9 @@ class Wire(threading.Thread):
             self.device.message(kind, ident, stream.read(length))
 
 
+@contextmanager
 def boot(args, disk, log, tmp, extra):
-    vm = subprocess.Popen([
+    command = [
         args.qemu, "-enable-kvm", "-cpu", "host", "-m", "1200", "-smp", "2", "-display", "none", "-vga", "std",
         "-fw_cfg", "name=opt/org.anyos/verbose,string=1",
         "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
@@ -146,12 +149,16 @@ def boot(args, disk, log, tmp, extra):
         "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-nic", "none", "-no-reboot",
         "-device", "qemu-xhci,id=usb", *extra,
         "-serial", f"file:{log}", "-monitor", f"unix:{tmp}/monitor,server=on,wait=off",
-        "-qmp", f"unix:{tmp}/qmp,server=on,wait=off"])
-    for _ in range(100):
-        if Path(f"{tmp}/monitor").exists():
-            break
-        time.sleep(.1)
-    return vm
+        "-qmp", f"unix:{tmp}/qmp,server=on,wait=off"]
+    with vm_process(command) as vm:
+        for _ in range(100):
+            if vm.poll() is not None:
+                raise RuntimeError(f"VM exited before monitor connection ({vm.returncode})")
+            if Path(f"{tmp}/monitor").exists():
+                yield vm
+                return
+            time.sleep(.1)
+        raise TimeoutError("USB test monitor did not appear")
 
 
 def permit(guest, log, mouse):
@@ -288,16 +295,22 @@ def main():
         parser.error("--stall-printer requires printer")
     work = Path(tempfile.mkdtemp(prefix=f"usb-ended-{args.device}-", dir=args.work))
     print("Logs in", work, flush=True)
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", f"Codex Drivers/USB {args.device} interruption")
+    with tempfile.TemporaryDirectory(prefix="media-", dir=work) as media:
+        return exercise(args, work, Path(media))
+
+
+def exercise(args, work, media):
     name = {"printer": "spoold", "camera": "latecam", "stick": "unused"}[args.device]
     defines = {"PRINTER": "0x12090002"} if args.device == "printer" else {}
-    disk = make_disk(args, work, Path(__file__).with_suffix(".c"), name, **defines)
+    disk = make_disk(args, media, Path(__file__).with_suffix(".c"), name, **defines)
     log = work / "guest.serial"
     wire = None
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener, \
             socket.socket(socket.AF_UNIX) as monitor:
         if args.device == "stick":
-            image = work / "stick.img"
-            with image.open("wb") as f:
+            image = media / "stick.img"
+            with image.open("xb") as f:
                 f.truncate(STICK_SIZE)
             subprocess.run(["/usr/sbin/mkfs.fat", "-F", "32", image], check=True, stdout=subprocess.DEVNULL)
             content = os.urandom(12 << 20)
@@ -313,8 +326,7 @@ def main():
             wire = Wire(listener, kind)
             wire.start()
             extra = ["-chardev", f"socket,id=red,path={tmp}/device", "-device", "usb-redir,chardev=red,bus=usb.0"]
-        vm = boot(args, disk, log, tmp, extra)
-        try:
+        with boot(args, disk, log, tmp, extra) as vm:
             monitor.settimeout(8)
             monitor.connect(f"{tmp}/monitor")
             guest = Guest(vm, monitor, log, False)
@@ -328,16 +340,15 @@ def main():
                     good = rounds(args, guest, log, name, mouse)
             else:
                 good = rounds(args, guest, log, name, None) if wire else stick(args, guest, log)
-        finally:
-            vm.terminate()
-            vm.wait(10)
-            disk.unlink()
-    if wire and wire.device.wrong or b"DAMAGED" in log.read_bytes():
-        print("FAIL: damaged data", wire.device.wrong[:3])
+    if wire and wire.device is None:
+        print("FAIL: no USB device connected")
+        return 1
+    wrong = wire.device.wrong if wire else []
+    if wrong or b"DAMAGED" in log.read_bytes():
+        print("FAIL: damaged data", wrong[:3])
         return 1
     if good and not wire:
         good = intact(image, content, args.rounds)
-        image.unlink()
     if good:
         print(f"PASS {args.device}: {args.rounds} programs ended")
     return not good
