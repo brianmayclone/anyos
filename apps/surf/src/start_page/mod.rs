@@ -21,6 +21,7 @@ struct Page {
     view: ui::ScrollView,
     field: ui::TextField,
     tiles: ui::TileGrid,
+    addresses: alloc::vec::Vec<String>,
     pinned_menu: ui::ContextMenu,
     light: bool,
     size: (u32, u32),
@@ -41,7 +42,7 @@ fn file() -> String {
 fn sites() -> &'static mut Sites {
     // SAFETY: as above.
     let sites = unsafe { &mut *core::ptr::addr_of_mut!(SITES) };
-    sites.get_or_insert_with(|| Sites::from_text(&fs::read_to_string(&file()).unwrap_or_default()))
+    sites.get_or_insert_with(|| Sites::read(&fs::read_to_string(&file()).unwrap_or_default(), previews::delete))
 }
 
 fn now() -> u64 {
@@ -133,11 +134,12 @@ fn build(light: bool) -> Page {
     });
     view.add(&tiles);
     crate::state().content_view.add(&view);
-    Page { view, field, tiles, pinned_menu, light, size: (0, 0) }
+    Page { view, field, tiles, addresses: alloc::vec::Vec::new(), pinned_menu, light, size: (0, 0) }
 }
 
 fn address(tile: usize) -> Option<String> {
-    sites().tiles(now()).get(tile).map(|site| site.url.clone())
+    // A background tab may have changed the ranking since fill().
+    page().as_ref()?.addresses.get(tile).cloned()
 }
 
 fn chosen(item: u32, pin: bool) {
@@ -147,7 +149,7 @@ fn chosen(item: u32, pin: bool) {
         0 => crate::tab::navigate(&url),
         1 => crate::ui::add_tab_with_url(&url),
         3 => {
-            sites().pin(&url, pin, now());
+            sites().pin(&url, pin.then_some(tile));
             changed();
         }
         4 => dialog::rename(url),
@@ -167,7 +169,9 @@ fn remove(tile: usize) {
 /// Show the tiles as they are now.
 fn fill() {
     let Some(page) = page() else { return };
+    save(); // Also persist any cleanup of old automatic tiles on first display.
     let shown = sites().tiles(now());
+    page.addresses = shown.iter().map(|site| site.url.clone()).collect();
     page.tiles.set_tiles(shown.iter().map(|site| (site.name(), site.pinned())), &page.pinned_menu, shown.len() < sites::TILES);
     for (tile, site) in shown.iter().enumerate() {
         if let Some((picture, kind)) = previews::load(&site.url) {
@@ -204,28 +208,48 @@ pub(crate) fn resize() {
     page.tiles.set_size(width, page.tiles.full_height(width));
 }
 
+/// Wait for the page scripts before changing the tile or its ranking.
+pub(crate) struct Visit {
+    generation: u32,
+    url: String,
+    title: String,
+    picture: bool,
+}
+
 /// A document has arrived. `asked` is the address before redirects.
-pub(crate) fn arrived(index: usize, asked: &str, url: &str, title: &str, headers: &str) {
+pub(crate) fn arrived(index: usize, asked: &str, url: &str, title: &str, status: u16, headers: &str) {
     let tab = &mut crate::state().tabs[index];
     tab.preview_of = None;
-    if tab.posted || [asked, url].into_iter().any(libwebview::url_privacy::sign_in) {
+    tab.pending_site = None;
+    let mitigation = crate::http::find_header_value(headers, "cf-mitigated");
+    if !sites::eligible(status, title, mitigation) || tab.posted || [asked, url].into_iter().any(libwebview::url_privacy::sign_in) {
         return;
     }
     let Some(front) = sites::front(asked) else { return };
     // Deeper pages can show what is only meant for the visitor.
     let is_front = [asked, url].into_iter().all(sites::is_front);
-    sites().visit(asked, if is_front { title } else { "" }, now());
-    save();
     let stored = crate::http::find_header_value(headers, "cache-control")
         .is_none_or(|value| !value.to_ascii_lowercase().contains("no-store"));
-    if is_front && stored {
-        tab.preview_of = Some(front);
-    }
+    tab.pending_site = Some(Visit {
+        generation: tab.load_state.generation,
+        url: front,
+        title: if is_front { title.into() } else { String::new() },
+        picture: is_front && stored,
+    });
 }
 
 /// The page of this tab is complete.
 pub(crate) fn loaded(index: usize) {
-    if crate::state().tabs[index].preview_of.is_some() {
+    let tab = &mut crate::state().tabs[index];
+    let Some(visit) = tab.pending_site.take() else { return };
+    if visit.generation != tab.load_state.generation || sites::waiting(&tab.page_title)
+        || tab.webview.dom().and_then(|dom| dom.find_title()).as_deref().is_some_and(sites::waiting) {
+        return;
+    }
+    sites().visit(&visit.url, &visit.title, now());
+    save();
+    if visit.picture {
+        tab.preview_of = Some(visit.url);
         previews::take_soon(index);
     }
 }
@@ -237,6 +261,10 @@ pub(crate) fn known(mut each: impl FnMut(&str, &str)) {
 
 /// Together with the data of websites.
 pub(crate) fn forget_visits() {
+    for tab in &mut crate::state().tabs {
+        tab.pending_site = None;
+        tab.preview_of = None;
+    }
     sites().forget_visits();
     previews::delete_all();
     changed();

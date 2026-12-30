@@ -164,7 +164,7 @@ pub(crate) fn handle_nav_done(
     let revisit = st.tabs[tab_idx].load_state.revisit;
     st.tabs[tab_idx].show_place(revisit);
 
-    start_page::arrived(tab_idx, &asked, &url_str, &title, &response.headers);
+    start_page::arrived(tab_idx, &asked, &url_str, &title, response.status, &response.headers);
     st.tabs[tab_idx].page_title = title;
     st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&url_str);
     st.tabs[tab_idx].current_url = Some(base_url.clone());

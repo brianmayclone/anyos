@@ -17,6 +17,10 @@ SITES = {
     "Harbour": ((209, 69, 23), ""),
     "Meadow": ((24, 153, 85), ""),
     "Lagoon": ((17, 91, 183), ""),
+    "Starting": ((132, 21, 183), "script"),
+    "Just a moment…": ((182, 63, 135), ""),
+    "Pending": ((95, 29, 151), "challenge"),
+    "Unavailable": ((18, 181, 176), "error"),
     "Private": ((171, 31, 143), "password"),
     "Unkept": ((233, 179, 25), "no-store"),
 }
@@ -33,10 +37,14 @@ class Site(BaseHTTPRequestHandler):
         site.visits += 1
         # Only the last site has problems, for the log of the system.
         problem = 'fetch("/gone?key=SECRET"); setTimeout(() => null.SECRET_1, 100);' if site.extra == "no-store" else ""
+        if site.extra == "script":
+            problem = "document.title = 'Just a moment...';"
         field = '<input type="password">' if site.extra == "password" else ""
         body = f"""<!doctype html><meta charset="utf-8"><title>{site.name}</title>
             <body style="background:rgb{site.color}">{field}<script>{problem}</script>""".encode()
-        self.send_response(200)
+        self.send_response(503 if site.extra == "error" else 200)
+        if site.extra == "challenge":
+            self.send_header("CF-Mitigated", "challenge")
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
         if site.extra == "no-store":
@@ -58,7 +66,19 @@ def start():
 
 def visit(guest, servers):
     """Open all sites one after the other in a new window of Surf."""
-    for number, server in enumerate(servers.values()):
+    sequence = list(servers.values())
+    # A later challenge on a known site must leave its original tile intact.
+    sequence.insert(sequence.index(servers["Private"]), servers["Harbour"])
+    for number, server in enumerate(sequence):
+        before = server.visits
+        if before:
+            server.name, server.color = "Just a moment…", SITES["Just a moment…"][0]
+        if server.name in ("Starting", "Private"):
+            guest.key("ctrl-t")
+            time.sleep(2)
+            capture(guest, "control" if server.name == "Starting" else "filtered")
+            guest.key("ctrl-w")
+            time.sleep(1)
         address = f"http://10.0.2.2:{server.server_port}/"
         if number == 0:
             guest.enter("/Applications/Surf.app " + address)
@@ -67,13 +87,15 @@ def visit(guest, servers):
             time.sleep(.6)
             guest.enter(address)
         deadline = time.monotonic() + 40
-        while not server.visits:
+        while server.visits == before:
             if time.monotonic() > deadline:
                 capture(guest, "not-opened")
                 check(False, f"{server.name} was not opened")
             time.sleep(.5)
         # The picture is taken once the page has settled.
         time.sleep(3.5)
+        if before:
+            server.name, server.color = "Harbour", SITES["Harbour"][0]
 
 
 def tiles(frame):
@@ -106,6 +128,10 @@ def exercise(args, disk, servers):
 
         time.sleep(1)
         visit(guest, servers)
+        def grid(name):
+            with Image.open(args.output / f"{name}.png") as frame:
+                return frame.convert("RGB").crop((100, 230, 900, 600)).tobytes()
+        check(grid("control") == grid("filtered"), "Intermediate page changed the tile grid")
         guest.key("ctrl-t")
         time.sleep(2)
         shown = look("tiles")

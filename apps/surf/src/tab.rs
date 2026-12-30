@@ -515,9 +515,9 @@ pub(crate) struct TabState {
     pub(crate) current_url: Option<crate::http::Url>,
     /// `<title>` extracted from the last loaded page.
     pub(crate) page_title: String,
-    /// Current tab favicon pixels (ARGB8888), normally 16x16.
-    /// The site whose start page this is, until its picture was taken.
+    pub(crate) pending_site: Option<crate::start_page::Visit>,
     pub(crate) preview_of: Option<String>,
+    /// Current tab favicon pixels (ARGB8888), normally 16x16.
     pub(crate) favicon_pixels: Vec<u32>,
     pub(crate) favicon_w: u32,
     pub(crate) favicon_h: u32,
@@ -618,6 +618,7 @@ impl TabState {
             posted: false,
             current_url: None,
             page_title: String::new(),
+            pending_site: None,
             preview_of: None,
             favicon_pixels: Vec::new(),
             favicon_w: 0,

@@ -89,6 +89,25 @@ pub fn is_front(url: &str) -> bool {
     path.is_empty() || path.split(['-', '_']).count() <= 2 && path.split(['-', '_']).all(letters)
 }
 
+/// Only whole waiting messages count. An article about a browser check
+/// or a title chosen by the user must keep its name.
+pub(super) fn waiting(title: &str) -> bool {
+    let title = title.trim().trim_end_matches(['.', '…', ' ']);
+    ["Just a moment", "Checking your browser", "Einen Moment bitte", "Bitte warten",
+     "Verify you are human", "Please wait"].iter().any(|message| {
+        let mut words = title.split_whitespace();
+        message.split_whitespace().all(|word| words.next().is_some_and(|s| s.eq_ignore_ascii_case(word)))
+            && words.next().is_none()
+    })
+}
+
+/// Inspect the response before replacing a private path's title with "".
+pub(super) fn eligible(status: u16, title: &str, mitigation: Option<&str>) -> bool {
+    (200..300).contains(&status)
+        && !mitigation.is_some_and(|value| value.trim().eq_ignore_ascii_case("challenge"))
+        && !waiting(title)
+}
+
 impl Sites {
     fn find(&mut self, url: &str) -> Option<&mut Site> {
         self.all.iter_mut().find(|site| site.url == url)
@@ -96,6 +115,9 @@ impl Sites {
 
     /// The user opened a page.
     pub fn visit(&mut self, url: &str, title: &str, now: u64) {
+        if waiting(title) {
+            return;
+        }
         let Some(url) = front(url) else { return };
         let title = clean(title);
         match self.find(&url) {
@@ -157,11 +179,10 @@ impl Sites {
         }
     }
 
-    /// Pin a tile where it is, or leave its place to the number of visits.
-    pub fn pin(&mut self, url: &str, pinned: bool, now: u64) {
-        let at = self.tiles(now).iter().position(|site| site.url == url);
+    /// Use the position the user saw, even if a background visit changed the ranking.
+    pub fn pin(&mut self, url: &str, position: Option<usize>) {
         if let Some(site) = self.find(url) {
-            site.slot = if pinned { at } else { None };
+            site.slot = position.filter(|&index| index < TILES);
             self.changed = true;
         }
     }
@@ -249,7 +270,12 @@ impl Sites {
     }
 
     /// Damaged lines are left out.
+    #[cfg(test)]
     pub fn from_text(text: &str) -> Self {
+        Self::read(text, |_| {})
+    }
+
+    pub fn read(text: &str, mut discard_picture: impl FnMut(&str)) -> Self {
         let mut lines = text.lines();
         let mut sites = Self::default();
         if lines.next() != Some(HEADER) {
@@ -267,10 +293,19 @@ impl Sites {
                 last: next()?.parse().ok()?,
                 title: next()?.into(),
             }))();
-            if let Some(site) = site {
-                if sites.find(&site.url).is_none() {
-                    sites.all.push(site);
+            if let Some(mut site) = site {
+                if sites.find(&site.url).is_some() {
+                    continue;
                 }
+                if !site.removed && !site.named && waiting(&site.title) {
+                    discard_picture(&site.url);
+                    sites.changed = true;
+                    if !site.pinned() {
+                        continue;
+                    }
+                    site.title.clear();
+                }
+                sites.all.push(site);
             }
         }
         sites

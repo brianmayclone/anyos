@@ -104,18 +104,25 @@ pub(super) fn take_soon(index: usize) {
     let own = timer.clone();
     timer.set(ui::set_timer(SETTLE_MS, move || {
         crate::defer_kill_timer(own.replace(0));
-        take(index, generation);
+        take(generation);
     }));
 }
 
-fn take(index: usize, generation: u32) {
+fn take(generation: u32) {
     let st = crate::state();
-    let Some(tab) = st.tabs.get_mut(index).filter(|tab| tab.load_state.generation == generation) else { return };
+    // Closing an earlier tab may have shifted this one.
+    let Some(index) = st.tabs.iter().position(|tab| tab.load_state.generation == generation
+        && tab.preview_of.is_some()) else { return };
+    let tab = &mut st.tabs[index];
     if tab.js_worker_busy {
         // The script owns the document. The password check needs it.
         return take_soon(index);
     }
     let (Some(url), Some(dom)) = (tab.preview_of.take(), tab.webview.dom()) else { return };
+    // Scripts can replace the title after parsing. Keep the last good picture.
+    if super::sites::waiting(&tab.page_title) || dom.find_title().as_deref().is_some_and(super::sites::waiting) {
+        return;
+    }
     // A script may have led on, to a page that is not for a picture.
     let shown = tab.current_url.as_ref().map(crate::ui::format_url);
     let front = shown.is_some_and(|url| super::sites::is_front(&url) && !libwebview::url_privacy::sign_in(&url));

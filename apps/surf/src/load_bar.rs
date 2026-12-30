@@ -32,8 +32,13 @@ pub(crate) fn update() {
     for (index, tab) in st.tabs.iter_mut().enumerate() {
         let stage = stage(tab);
         let news = tab.progress.follow(now, tab.load_state.generation, stage);
-        if matches!(news, Some(Bar::Full)) {
-            loaded.push(index);
+        // The progress bar can time out before the page is usable.
+        if stage == Stage::Usable && tab.pending_site.is_some() {
+            if tab.js_worker_busy {
+                loading = true;
+            } else {
+                loaded.push(index);
+            }
         }
         loading |= tab.progress.loading();
         st.tab_bar_view.set_tab_busy(index as u32, tab.progress.loading());
