@@ -96,7 +96,7 @@ static NSArray *data_reps(NSData *d) { if ([d length] > 8 && !memcmp([d bytes], 
 static NSMutableDictionary *names(void) { static NSMutableDictionary *n; static dispatch_once_t once; dispatch_once(&once, ^{ n = [[NSMutableDictionary alloc] init]; }); return n; }
 - (id)init { return [self initWithSize:NSZeroSize]; } - (id)initWithSize:(NSSize)s { if ((self = [super init])) { _reps = [[NSMutableArray alloc] init]; _size = s; } return self; }
 - (void)dealloc { [_reps release]; [_name release]; [_canvas release]; [_words release]; [_back release]; [super dealloc]; }
-- (id)copyWithZone:(NSZone *)z { NSImage *i = [[[self class] alloc] initWithSize:_size]; for (NSImageRep *r in _reps) { NSImageRep *k = [r copy]; [i->_reps addObject:k]; [k release]; } i->_template = _template; i->_flipped = _flipped; i->_caps = _caps; i->_mode = _mode; i->_words = [_words copy]; i->_back = [_back copy]; return i; }
+- (id)copyWithZone:(NSZone *)z { NSImage *i = [[[self class] alloc] initWithSize:_size]; for (NSImageRep *r in _reps) { NSImageRep *k = [r copy]; [i->_reps addObject:k]; [k release]; } i->_cachedSeparately = _cachedSeparately; i->_template = _template; i->_flipped = _flipped; i->_caps = _caps; i->_mode = _mode; i->_words = [_words copy]; i->_back = [_back copy]; return i; }
 - (id)_with:(NSArray *)r { if (![r count]) { [self release]; return nil; } if ((self = [self initWithSize:NSZeroSize])) [_reps addObjectsFromArray:r]; return self; }
 - (id)initWithData:(NSData *)d { return [self _with:data_reps(d)]; }
 - (id)initWithContentsOfURL:(NSURL *)u { return [u isFileURL] ? [self initWithContentsOfFile:[u path]] : [self initWithData:[NSData dataWithContentsOfURL:u]]; }

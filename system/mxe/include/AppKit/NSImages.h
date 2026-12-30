@@ -67,6 +67,8 @@ typedef NS_ENUM(NSInteger, NSImageResizingMode) { NSImageResizingModeTile, NSIma
 - (instancetype)initWithCGImage:(CGImageRef)i size:(NSSize)s;
 @property NSSize size;
 @property (getter=isTemplate) BOOL template;
+// Each representation already draws independently in MXE.
+@property (getter=isCachedSeparately) BOOL cachedSeparately;
 @property (getter=isFlipped) BOOL flipped;
 @property (readonly, getter=isValid) BOOL valid;
 @property (copy, nullable) NSString *accessibilityDescription;

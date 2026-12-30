@@ -73,6 +73,17 @@ int main(int argc, char **argv) { @autoreleasepool {
   CHECK([r colorAtX:0 y:0].redComponent == 1 && [r colorAtX:0 y:0].greenComponent == 0); CHECK([r colorAtX:2 y:0].blueComponent == 1); CHECK(fabs([r colorAtX:0 y:1].alphaComponent - .5) < .01 && [r colorAtX:0 y:1].redComponent > .98); CHECK([r colorAtX:3 y:1].alphaComponent == 0); CHECK(![r colorAtX:4 y:0]);
   CHECK(![[NSImage alloc] initWithData:[NSData dataWithBytes:"nothing at all" length:14]]); CHECK(![[NSImage alloc] initWithData:[data subdataWithRange:NSMakeRange(0, 40)]]); CHECK(![[NSImage alloc] initWithContentsOfFile:@"/nowhere.png"]);
 
+  // Legacy representation caching preferences belong to the image.
+  CHECK(!i.isCachedSeparately);
+  [i setCachedSeparately:YES];
+  NSImage *separate = [i copy];
+  CHECK(i.isCachedSeparately && separate.isCachedSeparately);
+  i.cachedSeparately = NO;
+  [separate recache];
+  CHECK(!i.isCachedSeparately && separate.isCachedSeparately && separate.representations.count == 1);
+  NSBitmapImageRep *cached = drawn(4, 2, NO, ^{ [separate drawInRect:all]; });
+  CHECK(at(cached, 0, 0) == 0xff0000ff && at(cached, 3, 0) == 0xffffffff && at(cached, 3, 1) == 0);
+
   // Drawing: upright in both kinds of context
   NSBitmapImageRep *d = drawn(4, 2, NO, ^{ [i drawInRect:all]; }); CHECK(at(d, 0, 0) == 0xff0000ff && at(d, 1, 0) == 0x00ff00ff && at(d, 3, 0) == 0xffffffff && at(d, 3, 1) == 0); CHECK((at(d, 0, 1) & 255) == 128);
   d = drawn(4, 2, YES, ^{ [i drawInRect:all]; }); CHECK(at(d, 0, 0) == 0xff0000ff && at(d, 3, 1) == 0);
