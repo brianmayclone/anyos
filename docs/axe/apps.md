@@ -316,7 +316,7 @@ this round. The other seven apps ran from staged APKs.
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
 | Thenfold | 0.0.16-alpha.2 | none | ✓ | **✓** Wrote a diary entry, it was still there after the second start. |
 | Thirukural Daily | 1.3.1 | none | ✓ | **✓** Showed the verse of the day in Tamil script. |
-| Thunderbird: Free Your Inbox | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to the page for a new account. |
+| Thunderbird: Free Your Inbox | 26.1 | x86-64 | ✓ | **?** Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off. **Get started** led to the page for adding an account ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No sign-in. |
 | Time Tracking | 1.7.0 | ARM64 | ✓ | **✓** Checked in for work, the day shows the time. |
 | Tomato | 2.0.1 | x86-64 | ✓ | **✓** Started a timer, which counted down. |
 | Tor VPN Beta | 1.10.0Beta | ARM64 | ✓ | **?** Go and Rust. Opened the welcome page. No connection was made. |
