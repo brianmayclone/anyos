@@ -56,6 +56,25 @@ OSStatus SetSystemUIMode(UInt32 mode, UInt32 options) { return mode > 4 ? -50 : 
 typedef struct { UInt32 version, kind, state; Boolean focused; } FrameInfo; typedef struct { UInt32 version; UInt16 kind, state; } ItemInfo;
 static void paint(CGContextRef c, CGRect r, NSColor *k) { CGContextSaveGState(c); CGContextSetFillColorWithColor(c, [k CGColor]); CGContextFillRect(c, r); CGContextRestoreGState(c); }
 OSStatus GetThemeMetric(UInt32 which, SInt32 *out) { static const SInt32 known[] = {15, 11, 18, 18, 4, 1, 1, 3, 1, 0, 21, 16, 0, 20, 20, 3, 14, 14, 20, 20, 16, 12, 12, 23, 20, 17}; if (!out) return -50; if (which >= sizeof known / sizeof *known) { *out = 0; return -30560; } *out = known[which]; return 0; }
+// Appearance assigns separate ranges to general fonts and window controls.
+// Current-port and caller-specified fonts have no fixed Core Text role.
+CTFontUIFontType HIThemeGetUIFontType(UInt16 font) {
+  static const CTFontUIFontType general[] = {
+    kCTFontUIFontSystem, kCTFontUIFontSmallSystem, kCTFontUIFontSmallEmphasizedSystem,
+    kCTFontUIFontViews, kCTFontUIFontEmphasizedSystem, kCTFontUIFontApplication,
+    kCTFontUIFontLabel, kCTFontUIFontSystemDetail, kCTFontUIFontEmphasizedSystemDetail
+  };
+  static const CTFontUIFontType controls[] = {
+    kCTFontUIFontMenuTitle, kCTFontUIFontMenuItem, kCTFontUIFontMenuItemMark,
+    kCTFontUIFontMenuItemCmdKey, kCTFontUIFontWindowTitle, kCTFontUIFontPushButton,
+    kCTFontUIFontUtilityWindowTitle, kCTFontUIFontAlertHeader, kCTFontUIFontToolbar,
+    kCTFontUIFontMiniSystem
+  };
+  if (font < sizeof general / sizeof *general) return general[font];
+  if (font >= 100 && font < 100 + sizeof controls / sizeof *controls) return controls[font - 100];
+  return kCTFontUIFontNone;
+}
+
 OSStatus HIThemeDrawFrame(const CGRect *r, const FrameInfo *i, CGContextRef c, UInt32 o) { if (!r || !i || !c) return -50; CGContextSaveGState(c); CGContextSetStrokeColorWithColor(c, [(i->focused ? [NSColor keyboardFocusIndicatorColor] : [NSColor separatorColor]) CGColor]); CGContextStrokeRectWithWidth(c, CGRectInset(*r, .5, .5), 1); CGContextRestoreGState(c); return 0; }
 OSStatus HIThemeDrawMenuBackground(const CGRect *r, const void *i, CGContextRef c, UInt32 o) { if (!r || !c) return -50; paint(c, *r, [NSColor windowBackgroundColor]); return 0; }
 OSStatus HIThemeDrawMenuItem(const CGRect *menu, const CGRect *r, const ItemInfo *i, CGContextRef c, UInt32 o, CGRect *label) { if (!r || !i || !c) return -50; if (i->state == 1) paint(c, *r, [NSColor selectedContentBackgroundColor]); if (label) *label = CGRectInset(*r, 4, 0); return 0; }
