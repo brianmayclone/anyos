@@ -2,6 +2,8 @@
 extern crate alloc;
 #[path = "../libs/libwxecore/src/file_types.rs"]
 mod file_types;
+#[path = "../libs/libshelllink/src/codec.rs"]
+mod shell_link;
 use file_types::*;
 use std::collections::BTreeMap;
 
@@ -84,4 +86,34 @@ fn a_file_for_the_program() {
     // "Open With" also offers it for other files.
     assert_eq!(arguments(&types, NOTES, r"C:\a.txt"), r#""C:\a.txt""#);
     assert_eq!(arguments(&types, NOTES, "/no ending"), "\"/no ending\"");
+}
+
+#[test]
+fn personal_shortcut_matches_the_registered_pdf_command() {
+    let program = r"C:\Users\Reader\AppData\Local\Document Viewer\Viewer.exe";
+    let link = shell_link::Link { target: program.into(), ..Default::default() };
+    let shortcut = shell_link::decode(&shell_link::encode(&link).unwrap()).unwrap();
+    assert!(shortcut.arguments.is_empty());
+
+    // The installer registers a candidate without making it the default.
+    let mut registry = store();
+    let user = format!("{USER}/KSOFTWARE");
+    let classes = format!("{user}/KCLASSES");
+    registry.0.extend([
+        (format!("{user}/KREGISTEREDAPPLICATIONS/VVIEWER"), r"Software\Viewer\Capabilities".into()),
+        (format!("{user}/KVIEWER/KCAPABILITIES/KFILEASSOCIATIONS/V~002EPDF"), "Viewer.pdf".into()),
+        (format!("{classes}/K~002EPDF/VCONTENT~0020TYPE"), "application/pdf".into()),
+        (format!("{classes}/KVIEWER~002EPDF/KSHELL/KOPEN/KCOMMAND/V"),
+         format!(r#""{}" /view "%1""#, program.to_lowercase())),
+    ]);
+    let types = all(&registry, USER);
+    assert_eq!(opens(&types, &shortcut.target), ".pdf=application/pdf");
+    assert_eq!(opens(&types, r"C:\Other\Viewer.exe"), "");
+    assert_eq!(opens(&all(&registry, "80000001-000003E9"), &shortcut.target), "");
+    let file = r"C:\Downloads\Größe & Maß.PDF";
+    assert_eq!(arguments(&types, &shortcut.target, file), format!(r#"/view "{file}""#));
+
+    // Listing the same command under OpenWithProgids must not duplicate it.
+    registry.0.insert(format!("{classes}/K~002EPDF/KOPENWITHPROGIDS/VVIEWER~002EPDF"), String::new());
+    assert_eq!(opens(&all(&registry, USER), &shortcut.target), ".pdf=application/pdf");
 }
