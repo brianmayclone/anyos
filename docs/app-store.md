@@ -378,9 +378,10 @@ generator with PyYAML installed.
 python3 apps/store/generate_debian.py Components-amd64.yml.gz apps/store/debian-icons.tsv > apps/store/debian.tsv
 ```
 
-Some packages hold several programs. The list shows the title of the one that
-is named like the package, otherwise the first. `debian-icons.tsv` names the
-icon that belongs to it.
+For packages with several programs, prefer a matching desktop ID or a title
+that matches the package name with spaces converted to hyphens. Next try the
+title without spaces. Keep the first entry on ties. The title, icon and
+details all use the same component.
 
 ### Icons
 

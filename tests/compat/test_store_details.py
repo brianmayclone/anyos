@@ -7,6 +7,7 @@ import unittest
 STORE = Path(__file__).resolve().parents[2] / "apps/store"
 sys.path.insert(0, str(STORE))
 import generate_details as gen
+from generate_debian import program_rank
 sys.path.pop(0)
 
 
@@ -41,6 +42,17 @@ ProjectLicense: Wrong
                          {"editor": ("Team", "https://example.org", "MIT", gen.MEDIA + "/" + image)})
         with self.assertRaises(ValueError):
             gen.components(StringIO(data.replace(gen.MEDIA, "https://example.org")), {"editor"})
+
+    def test_compact_program_title_beats_helper_but_not_exact_id(self):
+        def rank(title, stem):
+            return program_rank({"Package": "myapp", "Name": {"C": title},
+                                 "ID": f"org.example.{stem}.desktop"})
+
+        main = rank("My App", "client")
+        self.assertLess(main, rank("My App Editor", "editor"))
+        self.assertLess(rank("Alternative", "MyApp"), main)
+        self.assertEqual(main, rank("My  App", "other"))
+        self.assertEqual(rank("My-App", "first"), rank("My App Extra", "second"))
 
     def test_fields_and_language(self):
         out = StringIO()

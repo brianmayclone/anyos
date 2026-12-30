@@ -13,6 +13,7 @@ import yaml
 
 import details_android
 from details_sizes import sizes
+from generate_debian import program_rank
 
 HERE = Path(__file__).resolve().parent
 MEDIA = "https://appstream.debian.org/media/bookworm"
@@ -67,18 +68,15 @@ def components(stream, ids):
         key = entry.get("Package")
         if key not in ids:
             continue
-        # Same tie-break as generate_debian.py, including the first match.
-        title = clean(entry.get("Name", {}).get("C", key))
-        stem = entry.get("ID", "").removesuffix(".desktop").rsplit(".", 1)[-1]
-        named = key in (stem.lower(), title.lower().replace(" ", "-"))
-        if key in selected and (selected[key][0] or not named):
+        rank = program_rank(entry)
+        if key in selected and selected[key][0] <= rank:
             continue
         author = (entry.get("DeveloperName") or {}).get("C", "")
         link = (entry.get("Url") or {}).get("homepage", "")
-        selected[key] = (named, (author, website(link), entry.get("ProjectLicense"), " ".join(images(entry))))
+        selected[key] = (rank, (author, website(link), entry.get("ProjectLicense"), " ".join(images(entry))))
     # Firefox ESR is in Packages and catalog.tsv but lacks a desktop entry here.
     if "firefox-esr" in ids and "firefox-esr" not in selected:
-        selected["firefox-esr"] = (True, ("Mozilla", "https://www.mozilla.org/firefox/enterprise/",
+        selected["firefox-esr"] = (0, ("Mozilla", "https://www.mozilla.org/firefox/enterprise/",
                                            "MPL-2.0", "https://screenshots.debian.net/screenshot/firefox-esr"))
     return {key: values for key, (_, values) in selected.items()}
 

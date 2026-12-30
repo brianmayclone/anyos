@@ -304,7 +304,7 @@ dreamchess			0.3.0-2	75071036	266334208					en	estimate
 drumkv1	rncbc aka. Rui Nuno Capela	https://drumkv1.sourceforge.io	0.9.29-1	77601032	307020800	GPL-2.0+		https://appstream.debian.org/media/bookworm/org/rncbc/drumkv1/bb72b579c7af2213b1b0a4456309e967/screenshots/image-1_orig.png		en	estimate
 drumstick-tools			2.7.2-1	76684696	306642944	GPL-3.0+		https://appstream.debian.org/media/bookworm/net/sourceforge/drumstick-guiplayer/9eada03bfbc4e96e09d671af7588ad51/screenshots/image-1_orig.png		en	estimate
 dsda-doom			0.25.6+dfsg-1	68887090	259379200					en	estimate
-dustracing2d			2.1.1-2	82704568	315993088					en	estimate
+dustracing2d		https://juzzlin.github.io/DustRacing2D/	2.1.1-2	82704568	315993088	GPL-3.0 and CC-BY-SA-3.0		https://appstream.debian.org/media/bookworm/d/du/dustrac-game.desktop/bfeb29c6a7dcde1ba60eff9635743399/screenshots/image-1_orig.png https://appstream.debian.org/media/bookworm/d/du/dustrac-game.desktop/bfeb29c6a7dcde1ba60eff9635743399/screenshots/image-2_orig.png		en	estimate
 dvbcut			0.7.4-1	113783756	443205632					en	estimate
 dvdisaster			0.79.5-10+b1	43707612	171051008					en	estimate
 dx			1:4.4.4-15	73601116	302703616					en	estimate
