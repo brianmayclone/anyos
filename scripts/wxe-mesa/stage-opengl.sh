@@ -20,6 +20,8 @@ id=$(cd "$here" && sha256sum build.sh "mingw$bits.ini" virpipe.patch wxe_pipe.h 
 if [[ $bits == 64 && $id == 57c65dd3e7130f59ee03dd3406d0a803 ]]; then
     id=7a37fb01fc7ea204a71b030b44adb0de
 fi
+# prebuilt.py groups archives by everything before their final dash.
+part_name="wxe-opengl${suffix/_/-}-$id"
 store=${ANYOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/anyos}/wxe-opengl/$id
 files=(opengl32.dll wxe_gallium_wgl.dll license.rst)
 
@@ -29,7 +31,7 @@ intact() {
 export PYTHONDONTWRITEBYTECODE=1
 if [[ $1 == --check ]]; then
     intact && exit
-    python3 "$here/../prebuilt.py" has "wxe-opengl-$id" && exit
+    python3 "$here/../prebuilt.py" has "$part_name" && exit
     missing=()
     for tool in "$arch"-w64-mingw32-{gcc-posix,g++-posix,windres,strip} meson ninja bison flex curl patch xz; do
         case $tool in
@@ -45,11 +47,16 @@ if [[ $1 == --check ]]; then
 fi
 
 sysroot=$1
-intact || python3 "$here/../prebuilt.py" fetch "wxe-opengl-$id" "$store" || true
+intact || python3 "$here/../prebuilt.py" fetch "$part_name" "$store" || true
 if ! intact; then
     ANYOS_PREBUILT=0 bash "$0" --check  # it names missing tools
     mkdir -p "$2"
     link_posix_names "$2/names" "$arch"-w64-mingw32-{gcc,g++}-posix
+    # windres runs the unqualified compiler name even on installations
+    # that provide only the POSIX-thread variant.
+    if ! command -v "$arch-w64-mingw32-gcc" >/dev/null; then
+        ln -sfn "$(command -v "$arch-w64-mingw32-gcc-posix")" "$2/names/$arch-w64-mingw32-gcc"
+    fi
     work=$(cd "$2" && pwd)/$id
     PYTHONDONTWRITEBYTECODE=1 python3 "$here/../fetch_source.py" "$work" mesa
     WXE_WGL_DRIVER=virgl bash "$here/build.sh" "$work"
@@ -62,7 +69,7 @@ if ! intact; then
     (cd "$part" && sha256sum "${files[@]}" >SHA256SUMS)
     [[ ! -e $store ]] || intact || rm -rf "$store"
     mv -T "$part" "$store" 2>/dev/null || intact
-    python3 "$here/../prebuilt.py" offer "wxe-opengl-$id" "$store"
+    python3 "$here/../prebuilt.py" offer "$part_name" "$store"
 fi
 install -D -m 644 "$store/license.rst" "$sysroot/System/share/licenses/mesa/opengl$suffix.rst"
 for file in opengl32 wxe_gallium_wgl; do

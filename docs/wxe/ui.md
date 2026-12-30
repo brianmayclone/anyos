@@ -471,7 +471,7 @@ i686-w64-mingw32-gcc -Os -static -s -Iglad/include wgl/wglgears.c \
     glad/src/glad.c glad/src/glad_wgl.c -o gears.exe -lopengl32 -lgdi32 -lwinmm
 ```
 
-With only the EXE in the application folder, run
+With no application-local DLLs, run
 `wxe run c:/t/gears.exe -geometry 320x320+120+100`. Three screenshots
 five seconds apart showed moving red, green and blue gears. Escape ended
 the program with exit 0. This checks software rendering and window
