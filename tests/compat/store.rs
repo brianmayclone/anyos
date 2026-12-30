@@ -9,6 +9,8 @@ pub use axe_source::{shared_icon, source, UPSTREAM};
 mod catalog;
 #[path = "../../apps/store/src/categories.rs"]
 mod categories;
+#[path = "../../apps/store/src/native.rs"]
+mod native;
 #[path = "../../apps/store/src/identity.rs"]
 mod identity;
 #[path = "../../apps/store/src/grouping.rs"]

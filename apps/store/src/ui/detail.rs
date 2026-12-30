@@ -64,7 +64,7 @@ fn version(state: &AppState, view: &ui::View, index: usize, inner: u32) -> i32 {
         Some(2) => t(Coverage::Limited.label()),
         Some(1) => t("Started"),
         Some(0) if item.android.as_ref().is_some_and(|app| !app.runnable) => t("Not supported yet"),
-        Some(0) => t("Launch failed"),
+        Some(0) => t("Test failed"),
         _ => t(Coverage::Experimental.label()),
     };
     let x = M as i32;
@@ -462,7 +462,7 @@ fn body(state: &AppState, view: &ui::View, index: usize, inner: u32, flow: &Flow
                 tc.text_secondary,
             );
         }
-        if pkg.windows.is_none() && state.installed.iter().any(|p| p.name == pkg.name) {
+        if pkg.managed(&state.installed).is_some() {
             let (x, y) = flow.button(312, 130);
             remove_pill(view, x, y, move |_| crate::install_package(index, true));
         }

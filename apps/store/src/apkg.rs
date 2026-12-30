@@ -61,7 +61,6 @@ impl PackageInfo {
     }
 }
 
-/// An installed package record.
 impl PackageInfo {
     /// The name people see. Programs of anyOS have one in each language.
     pub fn title(&self) -> &str {
@@ -91,11 +90,19 @@ impl PackageInfo {
     }
 }
 
-#[derive(Clone)]
-pub struct InstalledEntry {
-    pub name: String,
-    pub version: String,
-    pub pkg_type: String,
+pub use crate::native::InstalledEntry;
+
+impl PackageInfo {
+    pub fn managed<'a>(&self, installed: &'a [InstalledEntry]) -> Option<&'a InstalledEntry> {
+        if self.linux.is_some() || self.windows.is_some() || self.mac.is_some() || self.android.is_some() {
+            return None;
+        }
+        let name = match &self.bundle {
+            Some(path) => crate::native::owner(installed, path)?,
+            None => &self.name,
+        };
+        installed.iter().find(|row| row.name == name && row.name == self.name)
+    }
 }
 
 /// Installation status of a package.
@@ -185,11 +192,14 @@ pub fn load_installed() -> Vec<InstalledEntry> {
     let mut out = Vec::new();
     for (name, pkg_val) in pkgs_obj.iter() {
         let version: String = pkg_val["version"].as_str().unwrap_or("0.0.0").into();
-        let pkg_type: String = pkg_val["type"].as_str().unwrap_or("bin").into();
+        let bundles = parse_string_array(&pkg_val["files"]).iter().filter_map(|file| {
+            let path = file.strip_suffix("/Info.conf")?.trim_start_matches('/');
+            (path.starts_with("Applications/") && path.ends_with(".app")).then(|| format!("/{path}"))
+        }).collect();
         out.push(InstalledEntry {
             name: String::from(name),
             version,
-            pkg_type,
+            bundles,
         });
     }
     out
@@ -199,7 +209,7 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
 /// Determine installation status of a package.
 pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus {
-    if pkg.windows.is_some() || pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
+    if pkg.windows.is_some() || pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() || pkg.bundle.is_some() && pkg.managed(installed).is_none()
     {
         return if pkg.present && (pkg.outdated || pkg.android.as_ref().is_some_and(|app| app.update)) {
             PkgStatus::Updatable
@@ -209,7 +219,7 @@ pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus 
             PkgStatus::Available
         };
     }
-    match installed.iter().find(|i| i.name == pkg.name) {
+    match pkg.managed(installed) {
         None => PkgStatus::Available,
         Some(inst) => {
             if version_less_than(&inst.version, &pkg.version) {
@@ -362,6 +372,7 @@ pub fn format_size(bytes: u64) -> String {
 pub fn discover(
     entries: &mut Vec<PackageInfo>,
     bundles: &mut alloc::collections::BTreeMap<String, String>,
+    installed: &[InstalledEntry],
     root: &str,
     depth: usize,
 ) {
@@ -382,7 +393,7 @@ pub fn discover(
         }
         let Some(stem) = file.name.strip_suffix(".app") else {
             if depth < 6 {
-                discover(entries, bundles, &path, depth + 1);
+                discover(entries, bundles, installed, &path, depth + 1);
             }
             continue;
         };
@@ -421,9 +432,12 @@ pub fn discover(
         let windows = prop("wxe_link=").and_then(|_| prop("id=")).map(String::from);
         let description = anyos_std::i18n::t(prop("description=").unwrap_or(""));
         let version = prop("version=").unwrap_or("");
+        let package = crate::native::owner(installed, &path).or_else(|| {
+            crate::native::shipped(prop("id="), &path).filter(|id| !installed.iter().any(|p| p.name == *id))
+        });
         if let Some(pkg) = entries
             .iter_mut()
-            .find(|e| windows.is_none() && e.windows.is_none() && e.bundle.is_none() && e.linux.is_none() && e.mac.is_none() && e.name.eq_ignore_ascii_case(name))
+            .find(|e| windows.is_none() && e.windows.is_none() && e.bundle.is_none() && e.linux.is_none() && e.mac.is_none() && Some(e.name.as_str()) == package)
         {
             if !description.is_empty() { pkg.description = description.into(); }
             pkg.bundle = Some(path);

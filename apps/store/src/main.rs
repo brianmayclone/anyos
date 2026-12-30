@@ -16,6 +16,7 @@ mod identity;
 mod grouping;
 mod lxe;
 mod mac;
+mod native;
 mod originals;
 mod progress;
 mod reason;
@@ -242,7 +243,7 @@ fn install_package(index: usize, remove: bool) {
     }
     let status = apkg::get_status(pkg, &state.installed);
     if pkg.windows.is_some() { return; }
-    if remove && pkg.mac.is_none() && pkg.bundle.is_some() && !state.installed.iter().any(|p| p.name == pkg.name) {
+    if remove && pkg.mac.is_none() && pkg.android.is_none() && pkg.managed(&state.installed).is_none() {
         return;
     }
     if !remove && status == PkgStatus::Installed {
@@ -570,7 +571,7 @@ fn select(tab: usize) {
 /// Fits a screen of 1024x768 at 150 %.
 /// Half of the smallest usual screen still shows one column.
 const MIN_W: u32 = 500;
-const MIN_H: u32 = 370;
+const MIN_H: u32 = 250;
 
 fn main() {
     if !anyui::init() || !libhttp_client::init() {

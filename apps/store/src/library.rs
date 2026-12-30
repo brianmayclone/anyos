@@ -27,7 +27,7 @@ impl PackageInfo {
         if self.android.as_ref().is_some_and(|app| !app.runnable) {
             return Some(0);
         }
-        identity::evidence(platform, id).or_else(|| {
+        identity::evidence(platform, id, &self.version).or_else(|| {
             if let Some(entry) = &self.linux {
                 match entry.coverage {
                     Coverage::Tested => Some(3),
@@ -55,7 +55,10 @@ impl PackageInfo {
         }
         match &self.linux {
             Some(entry) => PackageKey::Linux(entry.id.clone()),
-            None => PackageKey::Native(self.name.clone()),
+            None => self.bundle.as_ref().map_or_else(
+                || PackageKey::Native(self.name.clone()),
+                |path| PackageKey::Bundle(path.clone()),
+            ),
         }
     }
 }
@@ -121,7 +124,13 @@ impl AppState {
         }
         self.packages.extend(mac::offers());
         self.bundles.clear();
-        apkg::discover(&mut self.packages, &mut self.bundles, "/Applications", 0);
+        apkg::discover(
+            &mut self.packages,
+            &mut self.bundles,
+            &self.installed,
+            "/Applications",
+            0,
+        );
         if let Some(rows) = axe::catalog() {
             self.artwork.originals.get_mut().reload();
             self.packages.extend(rows);

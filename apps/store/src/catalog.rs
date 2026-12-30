@@ -42,6 +42,7 @@ pub enum PackageKey {
     Android(String),
     Mac(String),
     Native(String),
+    Bundle(String),
     Windows(String),
     Linux(String),
 }
