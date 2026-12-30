@@ -28,6 +28,7 @@ static void *malloc(size_t n) { return HeapAlloc(GetProcessHeap(), 0, n); }
 static void free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 #endif
 
+#include "format_positions.h"
 typedef uintptr_t Arg;
 static uint64_t next64(const Arg **args) {
     uint64_t value = *(*args)++;
@@ -45,6 +46,10 @@ typedef struct {
     const void *locale; // for the decimal point, NULL is the locale of the thread
     int invariant;
     const Arg *numbered; // the first argument if the format may name them (%2$s)
+#ifdef _M_IX86
+    Positions *positions;
+    int checked_stream;
+#endif
 } Buffer;
 #ifdef _M_IX86
 #define WxeDecimalPoint(locale) '.'
@@ -195,12 +200,23 @@ static u32 position(const void *fmt, int wide, u32 *at) {
     return n;
 }
 // A width or precision. With numbered arguments a '*' names one, too.
-enum { MOST_NUMBERED = 100 };
+static unsigned argument_offset(const Buffer *b, unsigned n) {
+#ifdef _M_IX86
+    if (b->positions) return b->positions->offset[n - 1];
+#else
+    (void)b;
+#endif
+    return n - 1;
+}
 static int amount(const Buffer *b, const void *fmt, u32 *at, const Arg **args, int numbered) {
     if (!numbered || unit(fmt, b->wide, *at) != '*') return number(fmt, b->wide, at, args);
     ++*at;
     u32 n = position(fmt, b->wide, at);
-    return n && n <= MOST_NUMBERED ? (int)b->numbered[n - 1] : INT32_MIN;
+#ifdef _M_IX86
+    if (b->positions && b->positions->collecting)
+        return record_type(b->positions, n, 'I') ? 0 : INT32_MIN;
+#endif
+    return n && n <= MOST_NUMBERED ? (int)b->numbered[argument_offset(b, n)] : INT32_MIN;
 }
 static int convert(int wide, const void *src, int n, void *dst, int cap) {
     return wide ? MultiByteToWideChar(0, 0, src, n, dst, cap)
@@ -393,12 +409,15 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
         if (!args)
             return 0;
         // The first conversion decides, the others have to be alike.
-        const Arg *item = NULL;
+        u32 index = 0;
         if (b->numbered) {
             u32 n = position(fmt, wide, &pos), now = n ? NUMBERED : IN_ORDER;
             if (n > MOST_NUMBERED || (kind && kind != now)) return 0;
             kind = now;
-            if (n) item = b->numbered + n - 1;
+            index = n;
+#ifdef _M_IX86
+            if (!index && b->positions && b->positions->collecting) return 1;
+#endif
         }
         int left = 0, zero = 0, plus = 0, space = 0, alt = 0;
         for (;;) {
@@ -416,7 +435,7 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
                 break;
             pos++;
         }
-        int width = amount(b, fmt, &pos, &args, item != NULL), precision = -1;
+        int width = amount(b, fmt, &pos, &args, index != 0), precision = -1;
         if (width == INT32_MIN)
             return 0;
         if (width < 0) {
@@ -425,13 +444,12 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
         }
         if (CUR == '.') {
             pos++;
-            precision = amount(b, fmt, &pos, &args, item != NULL);
+            precision = amount(b, fmt, &pos, &args, index != 0);
             if (precision == INT32_MIN)
                 return 0;
             if (precision < 0)
                 precision = -1;
         }
-        if (item) args = item;
         int bytes = 4, text = -1;
         if (CUR == 'h') {
             pos++;
@@ -471,7 +489,25 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
         }
         ch = CUR;
         pos++;
-        if (ch == 'f' || ch == 'F' || ch == 'g' || ch == 'G' || ch == 'e' || ch == 'E') {
+        if (text < 0 && (ch == 's' || ch == 'S' || ch == 'c' || ch == 'C'))
+            text = (wide && (options & 4)) ^ (ch == 'S' || ch == 'C');
+        int floating = ch == 'f' || ch == 'F' || ch == 'g' || ch == 'G' || ch == 'e' || ch == 'E';
+#ifdef _M_IX86
+        if (b->positions && b->positions->collecting) {
+            u8 type;
+            if (floating) type = 'D';
+            else if (ch == 's' || ch == 'S') type = text ? 'W' : 'S';
+            else if (ch == 'p') type = 'P';
+            else if (ch == 'c' || ch == 'C') type = 'I';
+            else if (ch == 'd' || ch == 'i' || ch == 'o' || ch == 'x' || ch == 'X' || ch == 'u')
+                type = bytes == 8 ? 'Q' : 'I';
+            else return 0;
+            if (!record_type(b->positions, index, type)) return 0;
+            continue;
+        }
+#endif
+        if (index) args = b->numbered + argument_offset(b, index);
+        if (floating) {
             uint64_t raw = next64(&args);
             if (!decimal(b, raw, options, precision, width, left, zero, plus, space, alt, ch))
                 return 0;
@@ -479,10 +515,11 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
         }
         if (ch == 's' || ch == 'S' || ch == 'c' || ch == 'C') {
             int one = ch == 'c' || ch == 'C';
-            if (text < 0)
-                text = (wide && (options & 4)) ^ (ch == 'S' || ch == 'C');
             const void *value = one ? (const void *)args : (const void *)*args;
             args++;
+#ifdef _M_IX86
+            if (!value && b->checked_stream) return 0;
+#endif
             if (!string(b, value, text, one, precision, width, left))
                 return 0;
             continue;
@@ -550,13 +587,28 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
 #define NUMBERED_ARGUMENTS (UINT64_C(1) << 63) // ours, not one of the CRT's options
 static int format(uint64_t options, void *dst, size_t cap, size_t limit, const void *fmt, const Arg *args, int wide,
                   int secure, int user32, const void *locale) {
-    Buffer b = {dst, cap, 0, wide, locale, user32, options & NUMBERED_ARGUMENTS ? args : NULL};
+    Buffer b = {.dest = dst, .size = cap, .wide = wide, .locale = locale, .invariant = user32,
+                .numbered = options & NUMBERED_ARGUMENTS ? args : NULL};
     if (!fmt || (!dst && cap) || (secure && !cap) || (wide && cap > SIZE_MAX / 2)) {
         *_errno() = 22;
         return -1;
     }
     if (secure && limit < cap)
         b.size = limit + 1;
+#ifdef _M_IX86
+    Positions positions;
+    if (b.numbered) {
+        positions = (Positions){.collecting = 1};
+        Buffer probe = {.wide = wide, .numbered = args, .positions = &positions};
+        if (!render(&probe, fmt, args, (u32)options, user32) || !finish_positions(&positions)) {
+            put(&b, 0, 0);
+            *_errno() = 22;
+            return -1;
+        }
+        b.positions = &positions;
+    }
+    b.checked_stream = (options >> 62) & 1;
+#endif
     if (!render(&b, fmt, args, (u32)options, user32)) {
         put(&b, 0, 0);
         *_errno() = 22;
@@ -649,16 +701,13 @@ CRT int _vscprintf(const char *fmt, const Arg *args) {
 }
 FORMAT(sprintf, char, 0)
 FORMAT(swprintf, u16, 1)
-#ifndef _M_IX86
-// The _p family: arguments may be named by their number. Every argument has
-// one slot here. In 32 bits their sizes would have to be found out first.
+// The _p family accepts numbered arguments in addition to ordinary formats.
 CRT int __stdio_common_vsprintf_p(uint64_t opts, char *dst, size_t cap, const char *fmt, void *locale, const Arg *args) {
     return format(opts | NUMBERED_ARGUMENTS, dst, cap, 0, fmt, args, 0, 0, 0, locale);
 }
 CRT int __stdio_common_vswprintf_p(uint64_t opts, u16 *dst, size_t cap, const u16 *fmt, void *locale, const Arg *args) {
     return format(opts | NUMBERED_ARGUMENTS, dst, cap, 0, fmt, args, 1, 0, 0, locale);
 }
-#endif
 CRT int __stdio_common_vsnprintf_s(uint64_t opts, char *dst, size_t cap, size_t limit, const char *fmt,
                                    void *locale, const Arg *args) {
     return format(opts, dst, cap, limit, fmt, args, 0, 1, 0, locale);

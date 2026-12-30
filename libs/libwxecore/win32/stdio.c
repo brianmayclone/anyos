@@ -291,6 +291,30 @@ CRT int __stdio_common_vfwprintf(uint64_t opts, Stream *s, const u16 *fmt, void 
     return ok ? n : -1;
 }
 
+#ifdef _M_IX86
+extern void _invalid_parameter_noinfo(void);
+// The formatter validates the complete text before any bytes reach the stream.
+static int checked_print(uint64_t opts, Stream *s, const void *fmt, void *locale,
+                         const uintptr_t *args, int wide) {
+    if (s && fmt) {
+        opts |= UINT64_C(1) << 62; // checked_stream in format.c
+        int n = wide ? __stdio_common_vfwprintf(opts, s, fmt, locale, args)
+                     : __stdio_common_vfprintf(opts, s, fmt, locale, args);
+        if (n >= 0 || crt_errno != 22) return n;
+    }
+    crt_errno = 22;
+    _invalid_parameter_noinfo();
+    return -1;
+}
+
+CRT int __stdio_common_vfprintf_s(uint64_t opts, Stream *s, const char *fmt, void *locale, const uintptr_t *args) {
+    return checked_print(opts, s, fmt, locale, args, 0);
+}
+CRT int __stdio_common_vfwprintf_s(uint64_t opts, Stream *s, const u16 *fmt, void *locale, const uintptr_t *args) {
+    return checked_print(opts, s, fmt, locale, args, 1);
+}
+#endif
+
 #include "lowio.h"
 
 // Legacy Win64 MSVCRT callers share the UCRT unbuffered streams. Narrow
