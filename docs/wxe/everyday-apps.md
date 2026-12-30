@@ -1975,6 +1975,20 @@ enabled multiple selection again, both text files remained selected.
 The item array, enumeration and stream checks passed with exit status 0.
 The WXE runtime was unchanged.
 
+### Four isolated Win64 checks on anyOS 0.6.9171
+
+On 30 December 2026 the stock WXE runtime in the clean x86-64 guest
+`a71286e53c96` ran four modes of a PE32+ test program in separate
+processes. All four exited with zero. These checks cover individual API
+calls. The complete runtime and graphics suites were outside this run.
+
+| Check | Result |
+|---|---|
+| [GetVersionExW](../../tests/compat/windows_runtime.c) (#1182) | The prefilled 276-byte record matched the 284-byte record in every shared field after the size. All 128 service pack characters were zero and both trailing guard words were intact. |
+| [GetGlyphOutlineW](../../tests/compat/windows_dwrite.h) (#1251) | Doubling the horizontal scale with a valid glyph and grayscale format returned GDI_ERROR. The identity transform produced matching character and glyph-index masks. |
+| [ExtTextOut](../../tests/compat/windows_d2d.h) (#1266) | ANSI and Unicode draws matched two independent TextOutW draws outside the previous clip. Both glyphs changed pixels. The selected font, bitmap, colors, alignment and background mode survived clipping. |
+| [DrawImage](../../tests/compat/windows_d2d.h) (#1222) | A 192 DPI bitmap drawn on a 96 DPI target passed full and cropped draws with an offset. Direct3D readback matched all nine expected pixels, including the untouched background. |
+
 ### Win64 multiple selection and file contents
 
 The [Open probe](../../tests/compat/windows_open_dialog.h) now checks

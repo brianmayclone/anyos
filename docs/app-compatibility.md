@@ -8,6 +8,8 @@ Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](
 
 Native [Surf start page](../tests/browser/guest_start_page.py) · 30 December 2026 · Surf 0.6.9193 on the clean x86-64 guest a71286e53c96. Local waiting pages, a challenge header and HTTP 503 left three existing tiles unchanged. Moving, removing and reopening tiles worked across restart. This native check is outside the platform totals.
 
+Native [Surf browser identification](../tests/browser/surf-agent-comparison.md) · 30 December 2026 · A Surf 0.6.9202 test build on a71286e53c96 received matching initial HTTP statuses with two Surf identifiers on 15 public sites. Canva requested a browser update with both. This comparison covered main documents with JavaScript off.
+
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
 | Mark | Installable | Usable |
@@ -26,6 +28,13 @@ anyMail opened the full message returned by both preview limits (one and three).
 The deleted message was excluded from both results. Dropping mail on empty space left the inbox unchanged.
 Dragging messages to Sent and Trash preserved all four originals byte for byte. This test used no network
 and did not send mail. Bundled apps are separate from the totals above.
+
+The [unified inbox test](../tests/ai/live_pim.py) used a development build
+of anyMail on the clean x86-64 guest a71286e53c96. Two local accounts
+shared a UID and Message-ID. J and K selected the correct bodies in UTC
+order. Each reply used its original account and quoted the right message.
+Delete directed the user to the account inbox. Both stored messages and
+their flags were unchanged after closing the windows. No reply was sent.
 
 In the separate [anyMail reply test](../tests/anymail/reply.py) on 0.6.9171,
 Enter started a second line and Ctrl+Enter sent the two-line reply once

@@ -108,6 +108,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: scheduler::scheduling_tests::background_turn,
         },
         TestCase {
+            name: "pidfd_identity",
+            run: scheduler::pidfd::test,
+        },
+        TestCase {
             name: "lone_runnable",
             run: scheduler::scheduling_tests::lone_runnable,
         },

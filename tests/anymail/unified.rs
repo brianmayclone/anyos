@@ -7,6 +7,12 @@
 pub mod base64;
 #[path = "../../apps/anymail/src/storage/maildir.rs"]
 mod maildir;
+#[path = "../../apps/anymail/src/storage/remote_map.rs"]
+mod remote_map;
+#[path = "../../apps/anymail/src/storage/exchange_index.rs"]
+mod exchange_index;
+#[path = "exchange_index.rs"]
+mod exchange_test;
 #[path = "../../apps/anymail/src/move_batch.rs"]
 mod move_batch;
 #[path = "../../apps/anymail/src/pop3_delivery.rs"]
@@ -57,7 +63,8 @@ fn main() {
         );
         let mut row = mime::parse_headers_only(raw.as_bytes());
         row.uid = 42;
-        row.date = alloc::format!("2026-01-0{} 10:00:00", i + 1);
+        // The second account is newer in UTC despite the earlier local date.
+        row.date = ["2026-01-02 00:15:00 +0200", "2026-01-01 23:30:00 +0000"][i].into();
         row.flags = FLAG_FLAGGED;
         maildir::save_index(&index(id), &[row]);
         maildir::save_message(&body(id), raw.as_bytes());
@@ -88,6 +95,9 @@ fn main() {
             None
         );
     }
+    assert_eq!(rows[0].date, "2026-01-01 23:30:00 +0000");
+    assert_eq!(rows[1].date, "2026-01-02 00:15:00 +0200");
+    anyos_std::println!("MAIL_UNIFIED_UTC_OK");
     let uids = unified::selected_uids(&rows, &[0], accounts[1]);
     assert_eq!(uids.as_slice(), &[42]);
     unified::apply_flag(&mut rows, accounts[1], &uids, FLAG_SEEN, true);
@@ -138,6 +148,7 @@ fn main() {
     check_db_body_import(&base);
     check_body_write(&base);
     check_index_batches(&base);
+    exchange_test::check(&base);
     pop3_test::check(&base);
     pop3_wire::check();
     pop3_wire::check_lists();

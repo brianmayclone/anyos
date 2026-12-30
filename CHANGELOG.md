@@ -33,6 +33,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window shows the whole command.
 - The hint appears after a wrong password.
 - A loss of power while an account or a password changes no longer damages the list of accounts.
+- The unified inbox and conversations now sort messages from different time zones by when they were sent. Replies sent in the same second as their parent stay nested (#2828).
+- Exchange sync retries a message when the local database rejects it. A rejected folder refresh keeps the previous message bodies and flags (#2824).
 
 ### Surf
 

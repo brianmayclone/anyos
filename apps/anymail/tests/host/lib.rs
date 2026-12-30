@@ -762,6 +762,22 @@ mod unified_tests {
     }
 
     #[test]
+    fn unified_utc_order_keeps_equal_instants_in_account_order() {
+        let rows = unified::collect(["first", "second", "third"].into_iter(), |id| {
+            let mut rows = inbox(id);
+            rows[0].date = match id {
+                "first" => "2026-01-02 00:15:00 +0200",
+                "second" => "2026-01-01 18:30:00 -0500",
+                _ => "2026-01-01 23:30:00 +0000",
+            }.into();
+            rows
+        });
+        let owners: Vec<_> = rows.iter().map(|m| m.inbox_account.as_deref().unwrap()).collect();
+        assert_eq!(owners, ["second", "third", "first"]);
+        assert_eq!(rows[0].date, "2026-01-01 18:30:00 -0500");
+    }
+
+    #[test]
     fn unified_identical_rows_keep_distinct_accounts() {
         let accounts = ["first", "second"];
         let rows = unified::collect(accounts.into_iter(), |_| inbox("same"));

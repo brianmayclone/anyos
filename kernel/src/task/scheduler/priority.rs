@@ -991,7 +991,10 @@ pub(crate) fn linux_task_ids(tid: u32) -> alloc::vec::Vec<u32> {
 /// accept the native ID of namespace init as a second local name for PID 1.
 pub(crate) fn linux_pid_translate(pid: u32, to_native: bool) -> Option<u32> {
     let guard = SCHEDULER.lock();
-    let sched = guard.as_ref()?;
+    translate_pid(guard.as_ref()?, pid, to_native)
+}
+
+pub(super) fn translate_pid(sched: &Scheduler, pid: u32, to_native: bool) -> Option<u32> {
     let me = &sched.threads[sched.current_idx(get_cpu_id())?];
     let Some(ns) = &me.linux_identity.pids else { return Some(pid) };
     let init = ns.init_tid();

@@ -1,6 +1,6 @@
 # Linux calls missing from LXE
 
-Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 269 entries, 116 missing entries.
+Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 270 entries, 115 missing entries.
 Two more calls always return `ENOSYS`. An entry only counts a route through
 `dispatch_checked`. Individual arguments, flags and restrictions may still change
 the result. This count excludes i386, x32 and the private LXE extensions.
@@ -34,6 +34,21 @@ converting a text with LibreOffice succeeded. Firefox, Chromium, Thunderbird, GI
 Inkscape, Blender, Kate, Audacity, OBS Studio, OpenShot, qBittorrent, mpv, VLC and the
 GNOME programs kept running until the test ended them. Nobody used them further.
 
+## Process descriptors
+
+`pidfd_open` (434 on x86-64 and i386) opens an LXE process in the caller's
+PID namespace. It accepts `PIDFD_NONBLOCK` and `PIDFD_THREAD`. The latter
+tracks an individual thread. The descriptor starts with `FD_CLOEXEC`.
+LXE currently treats a clone sharing memory without `CLONE_THREAD` or
+`CLONE_VFORK` as a worker. Opening its TID without `PIDFD_THREAD` returns
+`ENOENT`.
+
+`poll` and `epoll` report readability once the process exits and a hangup
+after its status is consumed. They use the existing periodic readiness
+check. Observing an exit leaves the status available for `waitpid`.
+See `tests/compat/linux_pidfd_open.c`. Creating a descriptor through
+`clone3` and waiting with `waitid(P_PIDFD)` are still unsupported.
+
 ## File read hints
 
 On regular exFAT files, `readahead` and `posix_fadvise(..., POSIX_FADV_WILLNEED)`
@@ -61,7 +76,7 @@ numbers still assigned in the headers.
 
 | Group | Calls | Plan |
 |---|---|---|
-| Processes by descriptor | `pidfd_send_signal` (424), `pidfd_open` (434), `pidfd_getfd` (438), `process_madvise` (440), `process_mrelease` (448) | Start with pidfd_open |
+| Processes by descriptor | `pidfd_send_signal` (424), `pidfd_getfd` (438), `process_madvise` (440), `process_mrelease` (448) | pidfd_open now supports polling for exit and reap |
 | Paths | `name_to_handle_at` (303), `open_by_handle_at` (304), `openat2` (437) | Start with openat2 |
 | Moving data | `splice` (275), `tee` (276), `vmsplice` (278), `cachestat` (451) | File and pipe operations |
 | Waiting | `futex_waitv` (449), `futex_wake` (454), `futex_wait` (455), `futex_requeue` (456) | For games |

@@ -44,6 +44,7 @@ mod perm;
 pub(crate) mod affinity;
 mod tid_cache;
 mod core_class;
+pub(crate) mod pidfd;
 mod priority;
 pub(crate) mod resources;
 mod run_queue;

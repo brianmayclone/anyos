@@ -34,3 +34,64 @@ in anyOS. The test excluded Google services.
 
 See the [static rendering and timing measurements](top50.md#large-css-themes-on-30-december-2026)
 for a separate capture with different request headers.
+
+## Native Surf comparison on 30 December 2026
+
+A diagnostic build of Surf 0.6.9202 from 73b8207dec13 ran on the clean
+x86-64 guest a71286e53c96. Each page opened in a fresh Surf process with
+an empty cookie jar. A numeric launch argument selected the site and one
+of the two HTTP identifiers above. The first identifier alternated by site.
+All 36 request headers matched the intended variant. Every pair had the
+same HTTP status sequence.
+
+The test used Surf's native HTTPS client and renderer. It allowed only the
+main document and selected public HTTPS redirects. Scripts and network
+requests for subresources were disabled. This isolates the server's response
+to the header. It leaves out script-based browser detection, external styles
+and much of the content on dynamic sites. The shipped identifier is unchanged.
+
+The table describes the first 880 × 520 RGB crop at (70, 130) on a
+1024 × 768 desktop, about two seconds after Surf reported an interactive
+document or the test stopped a redirect. Eleven pairs matched pixel for
+pixel, including both locally stopped pairs.
+
+| Site | HTTP with both headers | Visible result |
+|---|---|---|
+| Bing | 200 | Same search field and navigation |
+| Reddit | 200 | Same logo on a largely empty page |
+| Wikipedia | 200 | Same language chooser with missing glyphs tracked in #2822 |
+| Amazon | 202 | Both crops blank |
+| Yahoo | 302 | Test stopped both redirects before fetching the destination |
+| Netflix | 302 → 200 at `/de/` | Same German offer and email field |
+| Twitch | 200 | Only the spinner differed |
+| Microsoft | 302 → 200 at `/de-de` | Current blank, proposed showed German product text |
+| Canva | 302 → 200 at `/de_de/` | Both asked for a browser update |
+| New York Times | 200 | Current showed the masthead and links, proposed blank |
+| GitHub | 302 | Test stopped both redirects before fetching the destination |
+| Brave | 200 | Same headings and crowded links |
+| DuckDuckGo | 200 | Same logo and search field |
+| eBay | 403 | Same error page with different reference numbers |
+| Apple | 200 | Same vertical navigation list |
+
+### Reverse-order check
+
+A second build from the same revision and guest base allowed two additional
+locale redirects. It reversed the order within each of four pairs and took
+another capture four seconds after the first. All 14 request headers matched
+the intended identifier.
+
+* Microsoft and the New York Times showed their respective product text and
+  masthead with both identifiers. Both pairs matched at both capture times.
+  The first run's blank crops did not recur.
+* GitHub redirected to `github.com/?locale=de-de` and returned 200 twice.
+  The navigation menu matched at both times.
+* Yahoo redirected to `de.yahoo.com/?p=us` and returned 200 twice. The
+  current identifier's crop stayed blank while the proposed one showed the
+  Yahoo logo and search field. Only one pair reached this destination, so
+  the cause remains open.
+
+Across the 15 sites there was no reproducible disadvantage for the proposed
+header in this main-document test. Thirteen sites reached HTTP 200 with both
+headers, including five via redirect. This count includes Canva's browser
+warning. Amazon, eBay and the intermittently blank views limit what can
+be concluded about usability.

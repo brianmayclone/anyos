@@ -370,6 +370,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         413 => LINUX_SYS_PSELECT6,
         420 => return linux_semop(a, b, c, d),
         422 => LINUX_SYS_FUTEX,
+        434 => LINUX_SYS_PIDFD_OPEN,
         435 => LINUX_SYS_CLONE3,
         436 => LINUX_SYS_CLOSE_RANGE,
         439 => LINUX_SYS_FACCESSAT2,

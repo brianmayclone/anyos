@@ -137,6 +137,7 @@ impl DataWait {
                     }
                     room
                 }
+                event::Kind::Polled => false,
                 event::Kind::Epoll(watches) => {
                     self.changes = true;
                     depth < 2 && watches.iter().all(|&(kind, events)| self.register(kind, events, depth + 1))
