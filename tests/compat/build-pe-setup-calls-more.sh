@@ -9,7 +9,7 @@ here=$(dirname "$0")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 declare -A names=(
-    [kernel32]='ExitProcess@4 GetModuleHandleW@4 CreateFileW@28 ReadFile@20 WriteFile@20 CloseHandle@4 DeleteFileW@4
+    [kernel32]='ExitProcess@4 OutputDebugStringA@4 GetModuleHandleW@4 CreateFileW@28 ReadFile@20 WriteFile@20 CloseHandle@4 DeleteFileW@4
         GetFileAttributesW@4 GetFullPathNameW@16 lstrcmpW@8 LoadLibraryW@4 FreeLibrary@4 GetProcAddress@8 SetLastError@4 GetLastError@0
         GetModuleFileNameW@12 CopyFileW@12 SetFilePointer@16 GetFileSize@8 BeginUpdateResourceW@8 UpdateResourceW@24
         UpdateResourceA@24 EndUpdateResourceW@8 LoadLibraryExW@12 FindResourceExW@16 SizeofResource@8 LoadResource@8

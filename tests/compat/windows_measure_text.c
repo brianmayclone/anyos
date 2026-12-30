@@ -8,6 +8,7 @@ typedef uintptr_t H;
 typedef struct { U style; H(__stdcall *proc)(H, U, H, H); int cls, wnd; H inst, icon, cursor, brush; const W *menu, *name; } WC;
 #define API(type) __declspec(dllimport) type __stdcall
 API(void) ExitProcess(U);
+API(void) OutputDebugStringA(const char *);
 API(H) GetModuleHandleW(const W *);
 API(W) RegisterClassW(const WC *);
 API(H) CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
@@ -25,6 +26,27 @@ API(int) DrawTextW(H, const W *, int, int *, U);
 // Installer captions are sized on the display DC before the first window.
 // Keep the font and wrapping constraint identical across both measurements.
 typedef struct { int narrow[2], wide[2], wrapped[4]; } Caption;
+
+// Log both sets of dimensions before comparing them. The exit code
+// identifies the first mismatch even when several metrics changed.
+static void report(const Caption *c) {
+    int values[] = {c->narrow[0], c->narrow[1], c->wide[0], c->wide[1], c->wrapped[2], c->wrapped[3]};
+    char line[96] = "WXE caption";
+    unsigned at = 11;
+    for (unsigned i = 0; i < 6; ++i) {
+        char digits[10];
+        unsigned count = 0, value = (unsigned)values[i];
+        do {
+            digits[count++] = '0' + value % 10;
+            value /= 10;
+        } while (value);
+        line[at++] = i % 2 ? 'x' : ' ';
+        while (count) line[at++] = digits[--count];
+    }
+    line[at++] = '\n';
+    line[at] = 0;
+    OutputDebugStringA(line);
+}
 
 static void caption(H font, Caption *out) {
     H dc = GetDC(0);
@@ -82,6 +104,8 @@ void mainCRTStartup(void) {
     H list = CreateWindowExW(0, L"LISTBOX", L"", 0x40210151, 0, 0, 200, 90, top, 0, instance, 0);
     CHECK(top && list);
     caption(font, &after);
+    report(&before);
+    report(&after);
     for (int i = 0; i < 2; ++i) {
         CHECK(before.narrow[i] == after.narrow[i]);
         CHECK(before.wide[i] == after.wide[i]);
