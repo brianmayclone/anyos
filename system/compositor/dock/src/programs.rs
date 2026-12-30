@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use anyos_std::process::Thread;
 
-use crate::launcher_layout::fold;
+use crate::launcher_layout::{bundle_parts, fold};
 use crate::types::Icon;
 
 pub struct Program {
@@ -82,7 +82,9 @@ fn read() {
             continue;
         }
         let Job { known, size, scale } = *unsafe { Box::from_raw(job) };
-        let mut found: Vec<Program> = anyos_std::icons::collect_app_bundles().into_iter().map(describe).collect();
+        let mut found: Vec<Program> = anyos_std::icons::collect_app_bundles().into_iter()
+            .chain(anyos_std::icons::collect_personal_app_bundles())
+            .map(describe).collect();
         found.sort_by(|a, b| a.names[0].cmp(&b.names[0]));
         // Icons at the top of the panel come first.
         let mut wanted: Vec<(bool, String)> = found.iter().filter(|p| !known.contains(&p.path))
@@ -98,8 +100,7 @@ fn read() {
 }
 
 fn describe(path: String) -> Program {
-    let inner = path.strip_prefix("/Applications/").unwrap_or(&path);
-    let (folder, file) = inner.rsplit_once('/').unwrap_or(("", inner));
+    let (folder, file) = bundle_parts(&path);
     let folder = String::from(folder);
     let mut name = String::from(file.strip_suffix(".app").unwrap_or(file));
     let mut keywords = String::new();
