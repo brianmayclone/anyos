@@ -575,6 +575,16 @@ With `--open-app`, Open displayed the LibreOffice Start Center with
 Writer, Calc and Impress choices. At 1024×768 the logo overlapped the
 next choice below Impress ([#3025](https://github.com/brianmayclone/anyos/issues/3025)).
 
+On the same 1024×768 desktop, maximizing the initial 819×535 Start
+Center made Draw Drawing, Math Formula and Base Database fully visible
+above the logo. This was a visual check only.
+
+To compare icons, check the installed Store detail and the Dock while
+LibreOffice is running. Quit with Ctrl+Q, then search for LibreOffice
+in the app menu and in Finder under Applications. All four showed the
+white document with the folded corner. MXE converted the icon named by
+`CFBundleIconFile` into an 8,046-byte `Icon.ico` for this release.
+
 To repeat the separate Writer check in the same guest, choose Writer
 Document, dismiss the welcome dialog with Escape and type
 `Hello anyOS 2 + 2 = 4.` on the page. Press Ctrl+S and accept the
