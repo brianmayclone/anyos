@@ -22,11 +22,14 @@ pub(in crate::drivers::usb) fn service() {
     CHANGES.service(apply);
 }
 
+pub(super) fn current(pci: &PciDevice) -> bool {
+    pci::revalidate(pci).is_some_and(|now| now.bars == pci.bars)
+}
+
 fn apply(pci: PciDevice, inserted: bool) -> bool {
     if inserted {
         // A plug event may predate the USB worker or a long enumeration.
-        let current = || pci::revalidate(&pci).is_some_and(|now| now.bars == pci.bars);
-        if !current() {
+        if !current(&pci) {
             // Do not hand a stale identity to a driver package either.
             true
         } else if let Some(driver) = super::super::probe(&pci) {
@@ -34,7 +37,7 @@ fn apply(pci: PciDevice, inserted: bool) -> bool {
             true
         } else {
             // Offer a failed probe to a package only if still present and quiet.
-            !stop_dma(&pci) || !current()
+            !stop_dma(&pci) || !current(&pci)
         }
     } else {
         remove(&pci)
@@ -52,7 +55,7 @@ fn remove(pci: &PciDevice) -> bool {
         // A release button can request removal while the device is live.
         // Quiesce DMA before a waiter can observe the missing generation.
         let ctrl = &mut guard.hosts[index];
-        if pci::revalidate(pci).is_some_and(|now| now.bars == pci.bars) {
+        if current(pci) {
             ctrl.switch_off("PCI removal");
         }
         // BARs may have moved. Disable DMA in configuration space even

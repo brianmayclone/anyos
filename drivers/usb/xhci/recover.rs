@@ -4,6 +4,8 @@
 //! The devices are new for it. The worker of USB finds them again on their
 //! ports and tells the class drivers.
 mod pause;
+mod fresh;
+use fresh::fresh;
 use super::*;
 use hotplug::StartError;
 pub(super) use pause::Lost;
@@ -56,21 +58,4 @@ fn restart(which: impl Fn(&XhciController) -> bool) {
         drop(old);
         take_sockets([pci.bus, pci.device, pci.function]);
     }
-}
-
-fn fresh(base: u64, op: u64, pci: &PciDevice, new: impl FnOnce(u32) -> ResultHC<XhciController>) -> Result<XhciController, StartError> {
-    let (bus, device, function) = (pci.bus, pci.device, pci.function);
-    let (slots, buffers) = (rd32(base, CAP_HCSPARAMS1), rd32(base, CAP_HCSPARAMS2));
-    if slots == u32::MAX || slots as u8 == 0 {
-        return Err(StartError::Retry);
-    }
-    let hccparams1 = rd32(base, CAP_HCCPARAMS1);
-    let buffers = (buffers >> 21 & 31) << 5 | buffers >> 27 & 31;
-    if !take_from_firmware(base, hccparams1) || !reset(op) {
-        return Err(StartError::Retry);
-    }
-    // It may have lost its right to use memory, see `silence`.
-    let command = pci_config_read32(bus, device, function, 4) & 0xffff;
-    pci_config_write32(bus, device, function, 4, command | 6);
-    hotplug::start(pci, new(buffers).map_err(|_| StartError::Retry)?, |c| c.run(slots as u8, hccparams1))
 }
