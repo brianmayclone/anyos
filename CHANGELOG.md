@@ -72,6 +72,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Git for Windows Setup displays its logo in place of a black square. The 64-bit bitmap reader accepts the RGB masks returned for native 32-bit bitmap sections (#3029).
 - Windows programs can bring a child window in front of its siblings without activating the application. In Git for Windows Setup the project address is now fully visible, though a divider still crosses it (#3029).
 - .NET programs that paint parts of their window themselves no longer stop with an error about GdipCreateHalftonePalette, or in 32 bits about GdipGetDC (#3030).
+- Steam no longer reports at each start on an ordinary account that its registry path is not writable. After an installation, choosing Repair once is enough. Users can change registry keys that an approved installation opens to them, except those that decide about other programs or the system (#2983).
 - The virtual Direct3D 9 adapter for 32-bit Windows games reports driver version 9.18.13.4052 (#3005).
 - Large-address-aware 32-bit Windows programs can use addresses up to the last 64 KiB below 4 GiB. Other 32-bit programs stay below 2 GiB (#3004).
 - 32-bit programs can create controls under a message-only window and move them into a form (#3009).

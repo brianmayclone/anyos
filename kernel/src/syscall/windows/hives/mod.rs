@@ -6,6 +6,7 @@
 //! by the path that libwxecore builds, and each call checks who asks.
 mod disk;
 mod frames;
+mod grants;
 mod import;
 mod merge;
 #[cfg(feature = "kunit")]
@@ -80,6 +81,15 @@ impl Owner {
             Self::User(_) => return manages,
         };
         manages || check_permission(owner, group, encode_mode(0o755, false), if writes { PERM_MODIFY } else { PERM_READ })
+    }
+    /// Whether the access lists of this file count for the caller: a user of
+    /// this computer without the limits of a sandbox
+    fn listed(self) -> bool {
+        let (uid, _, limits) = scheduler::current_thread_credentials();
+        self.lists_serve(uid, !limits.is_none()) && self.permits(false)
+    }
+    fn lists_serve(self, uid: u16, sandboxed: bool) -> bool {
+        self == Self::Machine && uid >= 1000 && !sandboxed
     }
 }
 
@@ -215,11 +225,15 @@ fn serve(at: u64) -> Result<u64, u32> {
             _ => Err(5),
         };
     }
-    let (owner, path) = place(&call.path)?;
-    let path = path.as_bytes();
+    let (owner, name) = place(&call.path)?;
+    let path = name.as_bytes();
     let writes = matches!(call.op, PUT | MAKE | REMOVE | MOVE | RENEW);
     if !owner.permits(writes) {
-        return Err(5);
+        // An access list can open a key of the machine to its users.
+        if !matches!(call.op, PUT | MAKE | REMOVE) || !owner.listed() {
+            return Err(5);
+        }
+        grants::allow(&*writer::disk(owner)?, call.op, &name, call.data[0].1.saturating_add(call.data[1].1))?;
     }
     if call.op == VOLATILE {
         return if super::registry::present(&call.path) { Ok(0) } else { Err(2) };

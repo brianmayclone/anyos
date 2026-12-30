@@ -167,6 +167,15 @@ come from all of the memory, not from the lowest 64 MiB that drivers need.
   neither through links nor mounts. The files also belong to root alone (0600).
 - The kernel checks each access: only root and approved installations change
   the keys of the machine, and users get only their own keys.
+- An access list can open a key to the users of the computer, as setup programs
+  do for a key that their program writes later (`hives/grants.rs`). It counts
+  only for keys of a program below `HKLM\SOFTWARE`, never for SYSTEM, Classes,
+  Clients, Microsoft, Policies or RegisteredApplications, and not for programs
+  in a sandbox. Only root and approved installations set such a list. Users can
+  write values up to 64 KiB, 1024 entries per key, and nothing new once the file
+  has 256 MiB (error 1450). As on Windows, a service with more rights must not
+  trust what it reads in such a key. If an administrator changes the list while
+  a change is under way, the former list may count once more.
 
 ## Accounts
 
