@@ -117,6 +117,38 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
     list
 }
 
+#[cfg(not(test))]
+const MOUNT_BUFFER: usize = 16384;
+
+/// Limit automatic reads to known local mounts.
+/// Consult the live mount table, even before the sidebar has been rebuilt.
+fn local_folder(mounts: &str, path: &str) -> bool {
+    if !mounts.ends_with('\n') || !path.starts_with('/') || path.contains("//")
+        || path.split('/').any(|part| matches!(part, "." | "..")) {
+        return false;
+    }
+    let mut local = false;
+    for line in mounts.lines() {
+        let Some((mount, rest)) = line.split_once('\t') else { return false };
+        let Some((kind, _)) = rest.split_once('\t') else { return false };
+        let mount = mount.trim_end_matches('/');
+        if path.get(..mount.len()).is_some_and(|p| p.eq_ignore_ascii_case(mount))
+            && matches!(path.as_bytes().get(mount.len()), None | Some(b'/')) {
+            if !matches!(kind, "exfat" | "fat16" | "iso9660" | "ntfs" | "devfs" | "overlay") {
+                return false;
+            }
+            local = true;
+        }
+    }
+    local
+}
+
+#[cfg(not(test))]
+pub fn local(path: &str) -> bool {
+    // list_mounts reserves one byte for NUL. A full buffer may omit a mount.
+    ask_mounts(|mounts| mounts.len() < MOUNT_BUFFER - 1 && local_folder(mounts, path))
+}
+
 /// Optical media and the boot partition can be read, but not changed.
 fn is_read_only(mounts: &str, path: &str) -> bool {
     mounts
@@ -140,7 +172,7 @@ fn has_mount(mounts: &str, path: &str) -> bool {
 
 #[cfg(not(test))]
 fn ask_mounts(check: impl Fn(&str) -> bool) -> bool {
-    let mut buf = [0; 16384];
+    let mut buf = [0; MOUNT_BUFFER];
     let n = fs::list_mounts(&mut buf) as usize;
     buf.get(..n)
         .and_then(|bytes| core::str::from_utf8(bytes).ok())
@@ -159,7 +191,7 @@ pub fn in_use(path: &str) -> bool {
 
 #[cfg(not(test))]
 pub fn discover_volumes() -> Vec<Volume> {
-    let mut buf = [0; 16384];
+    let mut buf = [0; MOUNT_BUFFER];
     let n = fs::list_mounts(&mut buf) as usize;
     let Some(bytes) = buf.get(..n) else {
         return Vec::new();
@@ -195,6 +227,20 @@ pub fn desktop_path() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn focus_refresh_only_on_local_mounts() {
+        let mounts = "/\texfat\t1\n/Volumes/disk\tntfs\t2\n/Volumes/a\tsmb\t0\n/mnt/share\tsmb\t0\n/remote\tfuse\t0\n";
+        for path in ["/", "/Users/me/Downloads", "/Volumes/disk/a", "/Volumes/ab", "/mnt/shared"] {
+            assert!(local_folder(mounts, path), "{path}");
+        }
+        for path in ["/Volumes/a", "/Volumes/a/", "/Volumes/A/docs", "/mnt/share/a/b", "/remote",
+                     "/dir/../Volumes/a", "/Volumes//a", "relative"] {
+            assert!(!local_folder(mounts, path), "{path}");
+        }
+        assert!(!local_folder("", "/"));
+        assert!(!local_folder("/\texfat\t1\n/Volumes/a\tsm", "/Volumes/a"));
+    }
+
     #[test]
     fn folders_with_a_drive_in_them() {
         let mounts = "/\texfat\t1\n/Users/a/work/disk\texfat\t7\n";

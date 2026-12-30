@@ -104,6 +104,7 @@ struct Location {
 
 mod columns;
 mod selection;
+mod recheck;
 mod copying;
 mod clipboard;
 use libdesktop::label;
@@ -247,6 +248,7 @@ fn location_name_for_path(path: &str) -> String {
 // File entry
 // ============================================================================
 
+#[derive(PartialEq)]
 struct FileEntry {
     name: String,
     entry_type: u8,
@@ -2241,6 +2243,7 @@ fn refresh_view() {
     s.icon_empty.set_visible(s.view_mode == VIEW_ICONS && s.entries.is_empty());
     if s.view_mode != VIEW_ICONS {
         populate_grid();
+        app().grid.set_scroll_offset(0);
     } else {
         populate_icon_view();
     }
@@ -2490,8 +2493,6 @@ fn populate_grid() {
             s.grid.set_cell_icon(i as u32, 0, pixels, w, h);
         }
     }
-
-    s.grid.set_scroll_offset(0);
 }
 
 // ============================================================================
@@ -2559,6 +2560,7 @@ fn populate_icon_view() {
         cell.add(&lbl);
 
         // Click → select, double-click → open, right-click → select + context menu
+        recheck::protect_clicks(&cell);
         cell.on_click_raw(icon_item_click_handler, i as u64);
         cell.on_double_click_raw(icon_item_dblclick_handler, i as u64);
         cell.on_event_raw(ui::EVENT_CONTEXT_MENU, icon_item_context_handler, i as u64);
@@ -2595,6 +2597,29 @@ fn selection_text(entry: &FileEntry, folder: &str) -> String {
         anyos_std::format!("{} {}", name, i18n::t("selected"))
     } else {
         anyos_std::format!("{}    ·    {}", name, fmt_size(entry.size))
+    }
+}
+
+fn update_grid_selection() {
+    update_context_menu();
+    // Count how many rows are selected
+    let s = app();
+    let n = s.entries.len();
+    let mut sel_count = 0usize;
+    let mut last_sel = usize::MAX;
+    for i in 0..n {
+        if s.grid.is_row_selected(i as u32) {
+            sel_count += 1;
+            last_sel = i;
+        }
+    }
+    if sel_count == 0 {
+        s.sb_sel_label.set_text("");
+    } else if sel_count == 1 {
+        update_selection_status(last_sel);
+    } else {
+        let text = anyos_std::format!("{} {}", sel_count, i18n::t("items selected"));
+        s.sb_sel_label.set_text(&text);
     }
 }
 
@@ -2954,6 +2979,7 @@ fn main() {
     grid.set_selection_mode(ui::SELECTION_MULTI);
     grid.set_margin(0, 0, 0, 0);
     grid.set_draggable(true);
+    recheck::protect_clicks(&grid);
     grid.on_drag_start_raw(grid_drag_start_handler, 0);
 
     // Context menu — attached to grid AND added to parent panel (required!)
@@ -3157,28 +3183,7 @@ fn main() {
     });
 
     // DataGrid: selection changed → update context menu + status bar
-    grid.on_selection_changed(|_| {
-        update_context_menu();
-        // Count how many rows are selected
-        let s = app();
-        let n = s.entries.len();
-        let mut sel_count = 0usize;
-        let mut last_sel = usize::MAX;
-        for i in 0..n {
-            if s.grid.is_row_selected(i as u32) {
-                sel_count += 1;
-                last_sel = i;
-            }
-        }
-        if sel_count == 0 {
-            s.sb_sel_label.set_text("");
-        } else if sel_count == 1 {
-            update_selection_status(last_sel);
-        } else {
-            let text = anyos_std::format!("{} {}", sel_count, i18n::t("items selected"));
-            s.sb_sel_label.set_text(&text);
-        }
-    });
+    grid.on_selection_changed(|_| update_grid_selection());
 
     // Keyboard shortcuts
     win.on_key_down(|ke| {
@@ -3392,10 +3397,13 @@ fn main() {
     });
 
     // ── Run ──────────────────────────────────────────────────────────────
+    win.on_focus(|_| recheck::request());
+    win.on_blur(|_| recheck::leave());
     let subscription = anyos_std::ipc::evt_sys_subscribe(0);
     let mut ticks = 0;
     ui::set_timer(500, move || {
         network::poll();
+        recheck::retry();
         if app().view_mode == VIEW_ICONS { fit_icon_rows(); }
         ticks += 1;
         if volumes::mounts_changed(subscription) || ticks >= 6 {

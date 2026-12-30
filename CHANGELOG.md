@@ -14,6 +14,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Files and folders
 
+- Finder checks the open local folder when you return to its window. Newly downloaded files appear without switching folders.
+
 - Desktop, Documents, Downloads, Music, Pictures and Videos are now the same folders in anyOS and in Linux, Windows, Android and macOS programs. A file that Firefox for Linux has downloaded opens in the Finder with a double click, whether it is for Windows, Linux, Android or macOS.
 - The first start after the update moves existing files there by itself. Nothing is overwritten: if a name is taken, both files stay. If something has to stay in an old folder, a notice tells an administrator where it is ([details](docs/user-folders.md)).
 - The files of the administrator are in `/Users/root` and no longer directly on the disk.
