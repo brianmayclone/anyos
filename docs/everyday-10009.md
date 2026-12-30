@@ -86,10 +86,10 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | R018 | paint.net | paint.net 5.2.1 x64 | ? | – | Offen. |
 | R019 | WinRAR | WinRAR 7.30 x64 deutsch | ? | – | Offen. |
 | R021 | Visual Studio Code | VS Code User x64 1.151.1 | ? | – | Offen. |
-| R026 | LibreOffice | LibreOffice 26.8.4.1 x64 MSI | ? | – | Offen. |
+| R026 | LibreOffice | LibreOffice 26.8.4.1 x64 MSI | nein | – | Surf, SHA-256 unverändert. Finder → Systemfreigabe. Zuerst SetupInitialization (50), dann Abbruch bei Shellextensionsdll5 (1633). Beide SysWOW64-msiexec (PE32) enden mit 1603 (#7). |
 | R027 | PuTTY | 0.85 x64 MSI | ja | – | Vorher kein Menütreffer. Nach Systemfreigabe aus dem Finder installiert. PuTTY und PuTTYgen im Appmenü (#2964). |
 | R031 | FileZilla Client | FileZilla Client 3.72.1 x64 | ? | – | Offen. |
-| R032 | WinDirStat | WinDirStat 2.9.3 x64 MSI | ? | – | Offen. |
+| R032 | WinDirStat | WinDirStat 2.9.3 x64 MSI | nein | – | Surf, SHA-256 unverändert. Finder → Systemfreigabe → zweimal msiexec PE32, erster Aktionsfehler FindRelatedProducts (50). Paketplan abgewiesen, beide Prozesse enden mit 1620, kein Menüeintrag (#2511). |
 | R043 | KeePass | KeePass 2.62 | ? | – | Offen. |
 | R046 | Everything | Everything 1.4.1.1032 x64 | ? | – | Offen. |
 
