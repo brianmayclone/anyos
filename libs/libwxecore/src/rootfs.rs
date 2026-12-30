@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use anyos_std::fs;
 
 use crate::config::WxeConfig;
+use crate::profile_folders::{FOLDER_SETTINGS, MENU_FOLDERS, PROFILE_FOLDERS};
 use crate::runtime_files::{self, Expected};
 
 const DLL_MANIFEST: &str = "\
@@ -542,57 +543,6 @@ fn rest_ready(config: &WxeConfig) -> bool {
 
 const ICONS: &str = "/System/media/icons";
 
-/// The other folders of a new profile, each after its parent. The shell
-/// functions only return folders that exist (folder_paths.h, shell_folders.h).
-const PROFILE_FOLDERS: &[&str] = &[
-    "Users/Default/Favorites",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/SendTo",
-    "Users/Default/Music",
-    "Users/Default/Videos",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Network Shortcuts",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Templates",
-    "ProgramData/Microsoft/Windows/Start Menu/Programs/Startup",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Printer Shortcuts",
-    "Users/Default/AppData/Local/Microsoft",
-    "Users/Default/AppData/Local/Microsoft/Windows",
-    "Users/Default/AppData/Local/Microsoft/Windows/INetCache",
-    "Users/Default/AppData/Local/Microsoft/Windows/INetCookies",
-    "Users/Default/AppData/Local/Microsoft/Windows/History",
-    "Users/Default/Pictures",
-    "ProgramData/Microsoft/Windows/Templates",
-    "ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Administrative Tools",
-    "Users/Public/Music",
-    "Users/Public/Pictures",
-    "Users/Public/Videos",
-    "Windows/Resources",
-    "Users/Default/AppData/Local/Microsoft/Windows/Burn",
-    "Users/Default/AppData/Local/Microsoft/Windows/Burn/Burn",
-    "Users/Default/Downloads",
-    "Users/Public/Downloads",
-    "Users/Default/Saved Games",
-    "Users/Default/Contacts",
-    "Users/Default/Links",
-    "Users/Default/Searches",
-    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer",
-    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch",
-    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned",
-    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/ImplicitAppShortcuts",
-    "Users/Default/AppData/Local/Programs",
-    "Users/Default/AppData/Local/Programs/Common",
-];
-
-/// Setup programs remove the folders of the start menu that they find empty,
-/// and publish no shortcut if one of these is missing afterwards. Like on
-/// Windows, a file with the settings of the folder keeps them.
-const MENU_FOLDERS: [&str; 4] = [
-    "ProgramData/Microsoft/Windows/Start Menu",
-    "ProgramData/Microsoft/Windows/Start Menu/Programs",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
-];
-
 fn desktop_ini(config: &WxeConfig, dir: &str) -> String {
     join(&join(&config.drive_c, dir), "desktop.ini")
 }
@@ -691,7 +641,7 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     for dir in MENU_FOLDERS {
         let file = desktop_ini(config, dir);
         if !path_exists(&file) {
-            ok &= fs::write_bytes(&file, b"[.ShellClassInfo]\r\n").is_ok();
+            ok &= fs::write_bytes(&file, FOLDER_SETTINGS).is_ok();
         }
     }
 

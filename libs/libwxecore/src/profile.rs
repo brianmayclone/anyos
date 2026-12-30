@@ -4,9 +4,11 @@
 //! kernel leads Windows programs there, see `libs/libuserdirs`. The empty
 //! folders of the same names here only make them appear in lists.
 use crate::config::WxeConfig;
+use crate::profile_folders::{own, own_folders, FOLDER_SETTINGS, MENU_FOLDERS};
+use crate::rootfs::{ensure_dir, path_exists};
 use alloc::{format, string::String};
 use anyos_std::{fs, process, user_dirs};
-use libuserdirs::{windows::{self, Place}, Account, FOLDERS};
+use libuserdirs::{windows::{self, Place}, Account};
 
 /// Only for the owner.
 const MINE: u16 = 0xF00;
@@ -16,14 +18,6 @@ const MINE: u16 = 0xF00;
 pub const DESKTOP: &str = "AppData/Roaming/Microsoft/Windows/Desktop";
 /// The programs of this user in the start menu.
 pub const MENU: &str = "AppData/Roaming/Microsoft/Windows/Start Menu/Programs";
-
-/// The folders of a new profile, each after its parent. The shell functions
-/// only return folders that exist (folder_paths.h, shell_folders.h).
-const OTHERS: [&str; 11] = [
-    "Favorites", "AppData", "AppData/Local", "AppData/Local/Temp", "AppData/LocalLow", "AppData/Roaming",
-    "AppData/Roaming/Microsoft", "AppData/Roaming/Microsoft/Windows", DESKTOP,
-    "AppData/Roaming/Microsoft/Windows/Start Menu", "AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
-];
 
 /// The folder of the profile below drive C. Accounts of services share one.
 pub fn folder() -> String {
@@ -71,5 +65,9 @@ pub fn ensure(config: &WxeConfig) -> bool {
     if kind != 1 || flags & 1 != 0 || owner != process::getuid() as u32 || !made && mode as u16 & 0xff != 0 {
         return false;
     }
-    FOLDERS.iter().chain(&OTHERS).all(|name| crate::rootfs::ensure_dir(&format!("{home}/{name}")))
+    let made = own_folders().all(|name| ensure_dir(&format!("{home}/{name}")));
+    made && own(&MENU_FOLDERS).all(|name| {
+        let file = format!("{home}/{name}/desktop.ini");
+        path_exists(&file) || fs::write_bytes(&file, FOLDER_SETTINGS).is_ok()
+    })
 }
