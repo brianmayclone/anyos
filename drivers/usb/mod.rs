@@ -814,13 +814,17 @@ impl Driver for UsbHalDriver {
     }
 }
 
+fn xhci_driver() -> Box<dyn Driver> {
+    Box::new(UsbHalDriver { name: "xHCI USB Controller" })
+}
+
 /// Probe: initialize USB controller and return a HAL driver.
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
     let name = match pci.prog_if {
         0x00 => "UHCI USB Controller",
         0x10 => "OHCI USB Controller",
         0x20 => "EHCI USB Controller",
-        0x30 => "xHCI USB Controller",
+        0x30 => return init(pci).then(xhci_driver),
         _ => return None,
     };
     if !init(pci) { return None; }

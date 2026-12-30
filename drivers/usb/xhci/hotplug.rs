@@ -5,6 +5,7 @@ use super::*;
 use crate::drivers::{hal, pci};
 use crate::sync::mutex::Mutex;
 
+mod apply;
 mod changes;
 mod dma;
 pub(super) use dma::{start, StartError};
@@ -19,29 +20,15 @@ pub(crate) fn change(pci: &PciDevice, inserted: bool) -> Option<Request> {
 }
 
 pub(in crate::drivers::usb) fn service() {
-    CHANGES.service(apply);
+    CHANGES.service(apply::apply);
 }
 
 pub(super) fn current(pci: &PciDevice) -> bool {
     pci::revalidate(pci).is_some_and(|now| now.bars == pci.bars)
 }
 
-fn apply(pci: PciDevice, inserted: bool) -> bool {
-    if inserted {
-        // A plug event may predate the USB worker or a long enumeration.
-        if !current(&pci) {
-            // Do not hand a stale identity to a driver package either.
-            true
-        } else if let Some(driver) = super::super::probe(&pci) {
-            hal::register_pci_binding(driver, pci);
-            true
-        } else {
-            // Offer a failed probe to a package only if still present and quiet.
-            !stop_dma(&pci) || !current(&pci)
-        }
-    } else {
-        remove(&pci)
-    }
+fn register(pci: PciDevice) {
+    hal::register_pci_binding(super::super::xhci_driver(), pci);
 }
 
 fn remove(pci: &PciDevice) -> bool {

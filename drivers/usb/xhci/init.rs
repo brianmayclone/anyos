@@ -3,6 +3,15 @@
 use super::*;
 
 pub fn init_controller(pci: &PciDevice) -> bool {
+    probe(pci).is_ok()
+}
+
+pub(super) enum Failure {
+    Firmware,
+    Owned,
+}
+
+pub(super) fn probe(pci: &PciDevice) -> Result<(), Failure> {
     // BAR0 = MMIO base (64-bit BAR possible)
     let bar0 = pci.bars[0] as u64;
     let bar1 = pci.bars[1] as u64;
@@ -15,7 +24,7 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 
     if phys_base == 0 || !matches!(bar0 & 7, 0 | 4) {
         crate::serial_verbose_println!("  xHCI: invalid BAR0, cannot initialize");
-        return false;
+        return Err(Failure::Firmware);
     }
 
     crate::serial_verbose_println!(
@@ -28,17 +37,17 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     // never reset an active controller with live DMA contexts.
     let bdf = [pci.bus, pci.device, pci.function];
     if let Some(old) = XHCI_CTRL.lock().hosts.iter().find(|c| c.bar == phys_base || c.bdf() == bdf) {
-        return old.bar == phys_base && old.bdf() == bdf;
+        return if old.bar == phys_base && old.bdf() == bdf { Ok(()) } else { Err(Failure::Firmware) };
     }
     // A fixed address here previously replaced the LAPIC mapping, so
     // starting the first AP failed as soon as an xHCI device was present.
     let Some(mmio_base) = hotplug::mapping(phys_base) else {
         crate::serial_println!("  xHCI: MMIO allocation failed");
-        return false;
+        return Err(Failure::Firmware);
     };
 
     if !Access::Firmware.set(pci) {
-        return false;
+        return Err(Failure::Firmware);
     }
     let cap_header = rd32(mmio_base, CAP_CAPLENGTH);
     let caplength = cap_header & 0xff;
@@ -83,14 +92,14 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         || rtsoff as usize + 0x40 > XHCI_MMIO_PAGES * 4096
     {
         crate::serial_println!("  xHCI: invalid controller capabilities");
-        return false;
+        return Err(Failure::Firmware);
     }
     let op_base = mmio_base + caplength as u64;
     let rt_base = mmio_base + rtsoff as u64;
     let db_base = mmio_base + dboff as u64;
 
     if !take_from_firmware(mmio_base, hccparams1) {
-        return false;
+        return Err(Failure::Firmware);
     }
 
     // Reserve controller-local root numbers without changing the root
@@ -101,11 +110,11 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     };
     let Some(port_base) = available else {
         crate::serial_println!("  xHCI: root port registry full");
-        return false;
+        return Err(Failure::Owned);
     };
 
     if !Access::Reset.set(pci) || !reset(op_base) {
-        return false;
+        return Err(Failure::Owned);
     }
     let ctrl = match XhciController::new(
         pci,
@@ -120,14 +129,14 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         Ok(c) => c,
         Err(e) => {
             crate::serial_println!("  xHCI: {}", e);
-            return false;
+            return Err(Failure::Owned);
         }
     };
     if !Access::Run.set(pci) {
-        return false;
+        return Err(Failure::Owned);
     }
     let Ok(mut ctrl) = hotplug::start(pci, ctrl, |c| c.run(max_slots, hccparams1)) else {
-        return false;
+        return Err(Failure::Owned);
     };
     ctrl.base = mmio_base;
     ctrl.super_speed = super_speed_ports(mmio_base, hccparams1);
@@ -140,5 +149,5 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     };
     take_sockets([pci.bus, pci.device, pci.function]);
     poll_controller(index, true);
-    true
+    Ok(())
 }
