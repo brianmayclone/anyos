@@ -80,7 +80,8 @@ def check_launches(log, msi64=False):
                 raise ValueError(f"missing Downloads {action}")
         if program == MSIEXEC:
             answer = b"7" if status == 1602 else b"6"
-            if b"lxe exit: tid=" + host[1] + b" parent=" + start[1] + b" code=" + answer + b" " not in block:
+            replies = re.findall(rb"lxe exit: tid=" + host[1] + rb" parent=(\d+) code=(\d+)\b", block)
+            if replies != [(start[1], answer)]:
                 raise ValueError("unexpected installer confirmation")
             if status == 0 and f"path={CACHE} size=2006528 ".encode() not in block:
                 raise ValueError("missing installer cache write")
