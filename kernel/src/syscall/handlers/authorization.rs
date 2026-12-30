@@ -55,7 +55,7 @@ type Subject = [u8; 128];
 const NO_SUBJECT: Subject = [0; 128];
 /// A foreign program wants to start commands of anyOS, see `task::commands`.
 /// Only the kernel asks this, and the answer needs no password.
-const COMMANDS: u32 = 13;
+const COMMANDS: u32 = 14;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Owner {

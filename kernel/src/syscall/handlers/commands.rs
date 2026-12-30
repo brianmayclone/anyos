@@ -77,6 +77,8 @@ fn ended(tid: u32) -> Result<u64, i32> {
     }
     match scheduler::try_waitpid(tid) {
         u32::MAX => Err(ESRCH),
+        // Killed: the same number, but the answer has used up the child.
+        code if code == u32::MAX - 1 && !own(tid) => Ok(ENDED | 137),
         // Running or stopped
         code if code >= u32::MAX - 2 => Ok(0),
         code => Ok(ENDED | code as u64),

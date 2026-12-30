@@ -1,6 +1,6 @@
 //! Programs that belong to somebody else than their creator.
 use super::*;
-use crate::task::{abi::AbiPersonality, commands::Command, scheduler::{self, InheritedFiles}};
+use crate::task::{abi::AbiPersonality, capabilities::CapSet, commands::Command, scheduler::{self, InheritedFiles}};
 
 /// A program of the system for which an administrator has just agreed. It gets
 /// nothing of the caller but its streams: variables or limits could change
@@ -41,8 +41,44 @@ pub(super) enum Account<'a> {
     Command(Command<'a>),
 }
 
+impl Account<'_> {
+    /// Gives the new program its account and returns what is left of `caps`.
+    pub(super) fn enter(account: &Option<Self>, tid: u32, caps: CapSet) -> CapSet {
+        use crate::task::{capabilities::CAP_ALL, commands, users::driver_visit};
+        let (caps, (uid, gid)) = match account {
+            // Programs start with the identity of their creator.
+            None => (caps, scheduler::current_process_identity()),
+            Some(Self::Visit) => (driver_visit::capabilities(caps), (driver_visit::UID, driver_visit::GID)),
+            Some(Self::Root { folder }) => {
+                scheduler::set_thread_cwd(tid, folder);
+                (CAP_ALL, (0, 0))
+            }
+            Some(Self::Command(command)) => {
+                scheduler::set_thread_cwd(tid, command.cwd);
+                (commands::capabilities(caps), (command.uid, command.gid))
+            }
+        };
+        scheduler::set_thread_identity(tid, uid, gid);
+        if let Some(Self::Command(_)) = account {
+            let own = scheduler::thread_limits(tid).unwrap_or(crate::task::restriction::Limits::NONE);
+            scheduler::install_limits(tid, commands::limits(own));
+        }
+        caps
+    }
+
+    pub(super) fn set_variables(account: &Option<Self>, child: crate::memory::address::PhysAddr) {
+        match account {
+            Some(Self::Root { .. }) => root_environment(child),
+            Some(Self::Command(command)) => {
+                command.environment.iter().for_each(|(name, value)| crate::task::env::set(child.as_u64(), name, value));
+            }
+            _ => inherit_environment(child),
+        }
+    }
+}
+
 /// The variables of a program that starts as root
-pub(super) fn root_environment(child: crate::memory::address::PhysAddr) {
+fn root_environment(child: crate::memory::address::PhysAddr) {
     for (name, value) in [
         ("PATH", "/System/bin"), ("HOME", libuserdirs::ROOT_HOME), ("USER", "root"), ("LOGNAME", "root"),
     ] {

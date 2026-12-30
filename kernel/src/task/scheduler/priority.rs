@@ -178,7 +178,7 @@ pub fn current_thread_capabilities() -> crate::task::capabilities::CapSet {
     };
     if let Some(idx) = sched.current_idx(cpu_id) {
         let thread = &sched.threads[idx];
-        return crate::task::capabilities::of_thread(thread.capabilities, &thread.limits);
+        return crate::task::capabilities::within(thread.capabilities, thread.limits.current);
     }
     0
 }

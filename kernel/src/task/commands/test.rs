@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::kunit::TestContext;
-use crate::task::restriction::{Restriction, ADMINISTRATORS, LOW};
+use crate::task::restriction::{Restriction, ADMINISTRATORS, EVERYONE, LOW};
 
 pub(crate) fn who(ctx: &mut TestContext) {
     let caller = |uid| Caller { uid, limited: false, locked: false };
@@ -38,12 +38,19 @@ pub(crate) fn rights(ctx: &mut TestContext) {
     let low = Limits { process: Restriction::new(0, None, LOW), ..Limits::NONE };
     ctx.expect_true(limits(low).process == low.process.with(own.process), "never more than before");
 
-    let caps = of_thread(capabilities(CAP_ALL), &own);
-    ctx.expect_true(caps & CAP_SYSTEM != 0, "may ask about the computer");
-    ctx.expect_true(caps & (CAP_DEVICE | CAP_COMPOSITOR | CAP_DEBUG | CAP_HYPERVISOR | CAP_MANAGE_PERMS) == 0, "no rights over it");
-    ctx.expect_true(of_thread(CAP_ALL, &own) & CAP_DEVICE == 0, "whatever a loader gives");
-    let sandbox = Limits { current: Restriction::new(ADMINISTRATORS, None, LOW), ..Limits::NONE };
-    ctx.expect_true(of_thread(CAP_ALL, &sandbox) & CAP_SYSTEM == 0, "a sandbox stays one");
+    ctx.expect_true(capabilities(CAP_ALL) & CAP_OF_THE_SYSTEM == 0, "no rights over the computer");
+    ctx.expect_true(capabilities(0) & CAP_AUTO_GRANTED == CAP_AUTO_GRANTED, "those that every program has");
+    use crate::syscall::*;
+    for call in [SYS_SYSINFO, SYS_DMESG, SYS_LISTENV, SYS_SETENV] {
+        ctx.expect_true(may_call(call, &own) && may_call(call, &own.inherited()), "may ask about the computer");
+        ctx.expect_false(may_call(call, &Limits::NONE), "only for commands");
+        let sandbox = Limits { current: Restriction::new(EVERYONE, None, LOW), ..own };
+        ctx.expect_false(may_call(call, &sandbox), "a sandbox stays one");
+    }
+    for call in [SYS_SHUTDOWN, SYS_SWAPON, SYS_SWAPOFF, SYS_SET_CRITICAL, SYS_SET_DLL_U32, SYS_KBD_SET_LAYOUT, SYS_ADDUSER, SYS_DELUSER] {
+        ctx.expect_false(may_call(call, &own), "changes nothing for others");
+        ctx.expect_true(required_cap(call) & capabilities(CAP_ALL) == 0, "and the capability is gone too");
+    }
 
     let user = Caller { uid: 1001, member: false };
     let may = |owner, mode, needed| own.current.permits_file(user, owner, mode, needed);
@@ -60,16 +67,31 @@ pub(crate) fn words(ctx: &mut TestContext) {
     ctx.expect_true(line(&["echo", "it's"]) == "echo 'it'\"'\"'s'", "a quote");
     ctx.expect_true(line(&["echo", "\\", "ü\n"]) == "echo '\\' 'ü\n'", "a backslash and a new line");
 
-    let program = |loaded: &str, args: &'static str| {
-        let (program, args) = linux_program(loaded, args);
-        (program, args)
+    let is = |loaded: &str, args: &[&str], name: &str, rest: &[&str]| {
+        let args: Vec<String> = args.iter().map(|word| String::from(*word)).collect();
+        let (program, left) = linux_program(&alloc::format!("{LINUX}{loaded}"), &args);
+        program == alloc::format!("{LINUX}{name}") && left.iter().map(|word| word.as_str()).eq(rest.iter().copied())
     };
-    let user = "/System/var/lxe/rootfs/usr/local/bin/lxe-user";
-    let bash = String::from("/System/var/lxe/rootfs/bin/bash");
-    ctx.expect_true(program(user, "/usr/local/bin/lxe-user /bin/bash") == (bash.clone(), ""), "behind the launcher");
-    ctx.expect_true(program(user, "/usr/local/bin/lxe-user /bin/bash -c evil x") == (bash.clone(), "-c evil x"), "its arguments count");
-    ctx.expect_true(program(&bash, "bash -l") == (bash.clone(), "-l"), "without the launcher");
-    ctx.expect_true(program(user, "/usr/local/bin/lxe-user bash").0 == user, "no path, no program");
+    const USER: &str = "/usr/local/bin/lxe-user";
+    const ENV: &str = "/usr/bin/env";
+    const EVIL: &str = "/home/lxe-1001/x";
+    ctx.expect_true(is(USER, &["/bin/bash"], "/bin/bash", &[]), "behind the launcher");
+    ctx.expect_true(is(USER, &["/bin/bash", "-c", "evil x"], "/bin/bash", &["-c", "evil x"]), "its arguments count");
+    ctx.expect_true(is(USER, &["bash"], USER, &["bash"]), "no path, no program");
+    ctx.expect_true(is(ENV, &["A=1", "B=", USER, "/usr/bin/gimp", "a"], "/usr/bin/gimp", &["a"]), "a program with a window");
+    ctx.expect_true(is("/bin/bash", &["evil"], "/bin/bash", &["evil"]), "the first argument counts as well");
+    for (loaded, args) in [
+        (EVIL, &[USER, "/bin/bash"][..]),
+        (EVIL, &["A=1", USER, "/bin/bash"]),
+        ("/home/lxe-1001/usr/bin/env", &[USER, "/bin/bash"]),
+        (ENV, &[EVIL, USER, "/bin/bash"]),
+        (ENV, &["-S", USER, "/bin/bash"]),
+        (ENV, &["--chdir=/home", USER, "/bin/bash"]),
+        (ENV, &["=1", USER, "/bin/bash"]),
+        (ENV, &["/home/lxe-1001/usr/local/bin/lxe-user", "/bin/bash"]),
+    ] {
+        ctx.expect_true(is(loaded, args, loaded, args), "the launcher is only a word there");
+    }
 
     let lasts = |path: &str| vfs::linux_software(&alloc::format!("{LINUX}{path}"));
     ctx.expect_true(lasts("/bin/bash") && lasts("/usr/bin/node") && lasts("/opt/tool/run"), "only administrators change it");

@@ -99,27 +99,29 @@ pub(crate) fn note(tid: u32, program: &str, args: &str) {
     scheduler::set_starter(tid, Arc::new(starter));
 }
 
-/// The same for Linux. What the tools of LXE start on the way to a program is
-/// not that program.
-pub(crate) fn note_linux(tid: u32, loaded: &str, args: &str) {
+/// The same for Linux, with the arguments behind the name of the program. What
+/// the tools of LXE start on the way to a program is not that program.
+pub(crate) fn note_linux(tid: u32, loaded: &str, args: &[String]) {
     let (program, args) = linux_program(loaded, args);
-    note(tid, &program, args);
+    note(tid, &program, &args.join("\0"));
 }
 
-fn linux_program<'a>(loaded: &str, args: &'a str) -> (String, &'a str) {
+/// The launcher counts only where it really runs: as the loaded file, or behind
+/// the variables of the loaded `env`. Anywhere else it is just a word.
+fn linux_program<'a>(loaded: &str, args: &'a [String]) -> (String, &'a [String]) {
     const LAUNCHER: &str = "/usr/local/bin/lxe-user";
-    let behind = match args.find(LAUNCHER) {
-        Some(at) => args[at + LAUNCHER.len()..].trim_start(),
-        None => return (loaded.into(), args.split_once(' ').map_or("", |(_, rest)| rest.trim())),
+    let behind = match loaded.strip_prefix(LINUX) {
+        Some(LAUNCHER) => Some(args),
+        Some("/usr/bin/env") => {
+            let variables = args.iter().take_while(|word| word.find('=').is_some_and(|at| at > 0) && !word.starts_with('-')).count();
+            args[variables..].split_first().filter(|(word, _)| *word == LAUNCHER).map(|(_, rest)| rest)
+        }
+        _ => None,
     };
-    let (program, rest) = match behind.strip_prefix('"').and_then(|text| text.split_once('"')) {
-        Some(quoted) => quoted,
-        None => behind.split_once(' ').unwrap_or((behind, "")),
-    };
-    if !program.starts_with('/') {
-        return (loaded.into(), args);
+    match behind.and_then(|words| words.split_first()) {
+        Some((program, rest)) if program.starts_with('/') => (alloc::format!("{LINUX}{program}"), rest),
+        _ => (loaded.into(), args),
     }
-    (alloc::format!("{LINUX}{program}"), rest.trim())
 }
 
 /// The account whose sign-in started the calling foreign program.
@@ -299,8 +301,14 @@ fn command_line(words: &[String]) -> String {
 
 /// What a command may use of the capabilities of the program that starts it.
 pub(crate) fn capabilities(caps: CapSet) -> CapSet {
-    use capabilities::{CAP_AUTO_GRANTED, CAP_OF_THE_SYSTEM, CAP_SYSTEM};
-    (caps | CAP_AUTO_GRANTED) & !(CAP_OF_THE_SYSTEM & !CAP_SYSTEM)
+    (caps | capabilities::CAP_AUTO_GRANTED) & !capabilities::CAP_OF_THE_SYSTEM
+}
+
+/// Calls for which others need `CAP_SYSTEM`. A command may ask about the computer
+/// and has variables of its own, but changes nothing for others.
+pub(crate) fn may_call(number: u32, limits: &Limits) -> bool {
+    use crate::syscall::{SYS_DMESG, SYS_LISTENV, SYS_SETENV, SYS_SYSINFO};
+    limits.command && !limits.current.is_locked() && matches!(number, SYS_SYSINFO | SYS_DMESG | SYS_LISTENV | SYS_SETENV)
 }
 
 /// Limits for a command and for all that it starts.

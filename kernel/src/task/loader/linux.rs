@@ -874,9 +874,10 @@ pub(super) fn load_and_run_with_args_x86_64(
         crate::syscall::handlers::capture::linux::started(tid, &load_path, args);
     }
     if is_mac {
-        crate::task::commands::note(tid, &place, "");
+        // HOST --argv0 NAME PROGRAM ARGUMENTS, see `mac_program`
+        crate::task::commands::note(tid, &place, &argv.get(4..).unwrap_or_default().join("\0"));
     } else {
-        crate::task::commands::note_linux(tid, &load_path, args);
+        crate::task::commands::note_linux(tid, &load_path, argv.get(1..).unwrap_or_default());
     }
 
     let fmt = if abi.is_i386() { "elf32" } else { "elf64" };

@@ -65,13 +65,6 @@ pub const CAP_SENSITIVE: CapSet = CAP_FILESYSTEM
 pub const CAP_OF_THE_SYSTEM: CapSet =
     CAP_DEVICE | CAP_COMPOSITOR | CAP_SYSTEM | CAP_MANAGE_PERMS | CAP_DEBUG | CAP_HYPERVISOR;
 
-/// What the limits of a thread leave of its capabilities. A command of a foreign
-/// program may ask about the computer, as every program of an ordinary user.
-pub(crate) fn of_thread(caps: CapSet, limits: &super::restriction::Limits) -> CapSet {
-    let kept = if limits.command && !limits.current.is_locked() { caps & CAP_SYSTEM } else { 0 };
-    within(caps, limits.current) | kept
-}
-
 /// What a sandbox leaves of the capabilities of a thread.
 pub fn within(caps: CapSet, limits: super::restriction::Restriction) -> CapSet {
     if limits.is_none() {

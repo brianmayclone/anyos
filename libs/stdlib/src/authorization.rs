@@ -25,7 +25,7 @@ pub enum Action {
     LinuxSetup = 11,
     /// A foreign program wants to start commands with `aos`. Only the kernel
     /// asks this. The answer is `Prompt::permit` and needs no password.
-    Commands = 13,
+    Commands = 14,
     /// Run one program as root, see `run_as_admin`. Never asked for with `request`.
     RunAsAdmin = 12,
 }
@@ -136,7 +136,7 @@ impl Prompt {
             9 => Action::Applications,
             10 => Action::DriverVisit,
             11 => Action::LinuxSetup,
-            13 => Action::Commands,
+            14 => Action::Commands,
             12 => Action::RunAsAdmin,
             _ => return None,
         };
