@@ -1537,13 +1537,13 @@ Requires interface FF:FF:00. USB redirection fixture, physical adapters unverifi
 <a id="driver-net-ax88772"></a>
 ### ASIX AX88772
 
-Embedded PHY only. Excludes A and B variants. USB redirection fixture, physical adapters unverified.
+Embedded PHY only. Excludes A and B variants. One pci-ohci USB redirection run on clean a71286e53c96 with kernel cc1fa97032 passed DHCP, cable reconnect, renewed DHCP, local DNS, four guest pings, 4096 variable-size echoes and removal. Host tests track the first missing sequence through the fixture queue, the final USB IN fragment sent to QEMU and decoded replies. Sending a fragment does not confirm guest receipt. The intermittent timeout remains open (#1919). Physical adapters unverified.
 
 - **Models** `ASIX AX88772`
 - **Device IDs** `0B95:7720`
 - **License** MIT
 - **Source** [drivers/usb/cdc_ecm/vendor.rs](../drivers/usb/cdc_ecm/vendor.rs)
-- **Evidence** [tests/drivers/asix.py](../tests/drivers/asix.py)
+- **Evidence** [tests/drivers/asix.py](../tests/drivers/asix.py), [tests/drivers/asix_test.py](../tests/drivers/asix_test.py), [tests/drivers/ethernet_peer.py](../tests/drivers/ethernet_peer.py)
 
 <a id="driver-win-ena"></a>
 ### Amazon Elastic Network Adapter

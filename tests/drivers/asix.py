@@ -18,9 +18,37 @@ from ethernet_peer import CLIENT, SERVER, Peer, echo, ip_packet
 DEVICE = bytes.fromhex('12 01 0002 ff ff 00 40 950b 2077 0100 000000 01')
 
 
+class EchoTrace:
+    """Track variable-size probes at the two ends of the usbredir fixture."""
+    def __init__(self, count):
+        self.count = count
+        self.stages = {}
+
+    def record(self, frame, kind):
+        if (len(frame) < 42 or frame[12:15] != b'\x08\x00\x45' or frame[23] != 1
+                or frame[34:36] != bytes([kind, 0]) or frame[38:40] != b'\x00\x05'):
+            return None
+        seq, = unpack('!H', frame[40:42])
+        if seq >= self.count:
+            return None
+        self.stages[seq] = 'queued' if kind == 8 else 'reply decoded'
+        return seq
+
+    def sent(self, seq, token):
+        if seq is not None:
+            self.stages[seq] = f'last USB IN fragment sent (token {token})'
+
+    def report(self, replies):
+        seq = next((i for i in range(self.count) if i not in replies), None)
+        if seq is not None:
+            return f"first missing echo {seq}: {self.stages.get(seq, 'not seen by fixture')}"
+        return f"{sum(stage == 'reply decoded' for stage in self.stages.values())} replies decoded"
+
+
 class Cable(Peer):
     def __init__(self, sock, benchmark, transport, variable_count):
         self.transport = transport
+        self.trace = EchoTrace(variable_count)
         self.name = {ax88179_peer: b"AX88179", smsc95xx_peer: b"LAN95xx", None: b"AX88772"}[transport]
         self.benchmark = benchmark
         super().__init__(sock, variable_count)
@@ -29,7 +57,10 @@ class Cable(Peer):
         self.restarted = Event()
 
     def exercise(self, guest):
-        super().exercise(guest)
+        try:
+            super().exercise(guest)
+        finally:
+            print(self.name.decode(), self.trace.report(self.replies), flush=True)
         if not self.benchmark:
             return
 
@@ -134,13 +165,14 @@ def emulate(listener, controller, lan, cable):
                 if length == 60 and frame[23] == 1 and frame[34] == 8:
                     burst.append(frame)
                     if len(burst) == 16:
-                        replies.append(transport.block(burst) if transport else
-                                       b''.join(map(packet, burst)) + bytes.fromhex('0000ffff'))
+                        block = (transport.block(burst) if transport else
+                                 b''.join(map(packet, burst)) + bytes.fromhex('0000ffff'))
+                        replies.append((block, None))
                         burst.clear()
                 else:
                     filler = CLIENT + SERVER + b'\x88\xb5' + bytes(45)
-                    replies.append(transport.block([filler, frame]) if transport else
-                                   packet(filler) + packet(frame))
+                    block = transport.block([filler, frame]) if transport else packet(filler) + packet(frame)
+                    replies.append((block, cable.trace.record(frame, 8)))
             if sock in ready:
                 header = sock.recv(header_size, socket.MSG_WAITALL)
                 if not header:
@@ -176,22 +208,27 @@ def emulate(listener, controller, lan, cable):
                             assert registers.active
                             frame = transport.unpack_packet(outgoing, mps)
                             if frame:
+                                cable.trace.record(frame, 0)
                                 lan.sendall(pack('!I', len(frame)) + frame)
                                 outgoing.clear()
                         elif n % mps:
                             size, inverse = unpack('<HH', outgoing[:4])
                             check(size ^ inverse == 65535 and 14 <= size <= 1514, 'TX length')
                             check(outgoing[4+size:] == (bytes.fromhex('0000ffff') if (size+4)%mps == 0 else b''), 'padding')
+                            cable.trace.record(outgoing[4:4+size], 0)
                             lan.sendall(pack('!I', size) + outgoing[4:4+size])
                             outgoing.clear()
                         send(101, data[:10], ident)
             while incoming and replies:
                 token, limit = incoming.pop(0)
-                data = replies[0][:limit]
-                replies[0] = replies[0][limit:]
-                if not replies[0]:
-                    replies.pop(0)
+                block, seq = replies[0]
+                data = block[:limit]
                 send(101, pack('<BBHIH', 129, 0, len(data), 0, 0) + data, token)
+                if len(data) == len(block):
+                    cable.trace.sent(seq, token)
+                    replies.pop(0)
+                else:
+                    replies[0] = (block[limit:], seq)
         if transport:
             assert registers.active and cable.restarted.is_set()
             return
