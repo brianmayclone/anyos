@@ -1020,6 +1020,8 @@ pub fn build() {
                 "/export:socket=_socket@12",
                 "/export:WSASocketA=_WSASocketA@24",
                 "/export:WSASocketW=_WSASocketW@24",
+                "/export:WSAEnumProtocolsA=_WSAEnumProtocolsA@12",
+                "/export:WSAEnumProtocolsW=_WSAEnumProtocolsW@12",
                 "/export:WSAIoctl=_WSAIoctl@36",
                 "/export:WSAConnect=_WSAConnect@28",
                 "/export:WSACreateEvent=_WSACreateEvent@0",

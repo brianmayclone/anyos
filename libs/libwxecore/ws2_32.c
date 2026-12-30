@@ -45,7 +45,8 @@ enum {
     WSANOTINITIALISED = 10093,
     WSATYPE_NOT_FOUND = 10109,
     WSAHOST_NOT_FOUND = 11001,
-    WSAEPROCLIM = 10067
+    WSAEPROCLIM = 10067,
+    NO_BUFFERS = 10055
 };
 struct Startup {
     uint16_t version, high;

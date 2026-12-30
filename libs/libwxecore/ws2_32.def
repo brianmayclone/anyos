@@ -65,6 +65,8 @@ EXPORTS
     WSASendTo
     WSASocketA
     WSASocketW
+    WSAEnumProtocolsA
+    WSAEnumProtocolsW
     WSAIoctl
     WxeAcceptEx
     WxeGetAcceptExSockaddrs

@@ -41,7 +41,7 @@ typedef struct {
     int room;
     char name[255];
 } NameRequest;
-enum { REQUESTS = 16, NO_BUFFERS = 10055, NO_DATA = 11004 };
+enum { REQUESTS = 16, NO_DATA = 11004 };
 static uintptr_t requests[REQUESTS]; // 0 for a free entry
 static unsigned request_serial;
 static uint8_t request_lock;

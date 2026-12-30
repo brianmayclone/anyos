@@ -79,6 +79,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/dpnhpast.h");
     println!("cargo:rerun-if-changed=win32/winsock_ordinals.h");
     println!("cargo:rerun-if-changed=win32/winsock_messages.h");
+    println!("cargo:rerun-if-changed=win32/winsock_protocols.h");
     println!("cargo:rerun-if-changed=win32/d3d9_texture32.h");
     println!("cargo:rerun-if-changed=win32/sta_proxy.h");
     println!("cargo:rerun-if-changed=win32/advpack.h");

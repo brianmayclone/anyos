@@ -182,13 +182,16 @@ Socket API socket(int family, int kind, int protocol) {
     return h;
 }
 
+#include "winsock_protocols.h"
+
 // Default provider only. Tagged process-local handles cannot be inherited.
 // Overlapped extension calls complete inline through complete_io below.
 Socket API WSASocketA(int family, int kind, int protocol, const void *info, unsigned group,
                       unsigned flags) {
     enum { OVERLAPPED_IO = 1, NO_HANDLE_INHERIT = 0x80 };
     if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
-    if (info || group || (flags & ~(OVERLAPPED_IO | NO_HANDLE_INHERIT))) return socket_error(10045);
+    if (info && !use_protocol(info, &family, &kind, &protocol)) return socket_error(10045);
+    if (group || (flags & ~(OVERLAPPED_IO | NO_HANDLE_INHERIT))) return socket_error(10045);
     return socket(family, kind, protocol);
 }
 
