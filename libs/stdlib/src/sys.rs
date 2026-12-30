@@ -533,7 +533,7 @@ pub fn disk_list(buf: &mut [u8]) -> u32 {
 ///   [0]      index (u8)
 ///   [1]      part_type (see `partition::partition_type_name`)
 ///   [2]      bootable (0 or 1)
-///   [3]      scheme (0=None, 1=MBR, 2=GPT)
+///   [3]      scheme (0=MBR, 1=GPT, 2=None)
 ///   [4..8]   padding
 ///   [8..16]  start_lba (u64 LE)
 ///   [16..24] size_sectors (u64 LE)

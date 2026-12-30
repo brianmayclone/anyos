@@ -58,6 +58,19 @@ Programs of the desktop use `anyos_std::authorization::as_admin(program, args)`.
 returns what to start: the program itself for root, otherwise `sudo`. An end with
 `NOT_ALLOWED` (126) means that nobody agreed.
 
+A page of Settings never runs as root as a whole. It shows everything to every account and
+starts one command per change, so that the question says exactly what changes:
+
+| Change | Command |
+| --- | --- |
+| Default printer, remote access, addresses of an adapter | `settingsctl`, through `change.rs` in Settings |
+| Partitions and formatting | `fdisk ... --expect ID --apply`, from Disk Utility |
+| Releases and drivers | `sysupdate`, several of them with `install-all` |
+
+`--expect` holds the size and place of the disk that the user saw. `fdisk` stops if they are
+different, so the size in the question is right. Accounts other than root get no preview by
+`fdisk`, because it reads the disk itself. The check then happens together with the change.
+
 ## The first account
 
 The installer writes `v2` to `/System/settings/introduction`. As long as no account from

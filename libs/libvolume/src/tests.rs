@@ -353,10 +353,12 @@ fn setup_reinitializes_both_tables_and_rejects_stale_plans() {
     assert_eq!(disk.writes, 0);
     table::installer::initialize(&disk, None).unwrap().apply(&mut disk).unwrap();
     let mbr = table::Table::load(&disk).unwrap();
+    same_as_listed(&mbr, disk.sectors());
     assert!(!mbr.is_gpt() && mbr.parts.is_empty());
     assert!(disk.bytes[disk.bytes.len() - 33 * 512..].iter().all(|&b| b == 0));
     table::installer::initialize(&disk, Some([17; 16])).unwrap().apply(&mut disk).unwrap();
     let gpt = table::Table::load(&disk).unwrap();
+    same_as_listed(&gpt, disk.sectors());
     assert!(gpt.is_gpt() && gpt.parts.is_empty());
 }
 
@@ -396,4 +398,25 @@ fn unknown_volumes_are_neither_empty_nor_resized() {
     let before = disk.bytes.clone();
     assert!(prepare(&disk, Edit::Resize(0, 32768)).is_err());
     assert!(disk.bytes == before && disk.writes == 0);
+}
+
+/// The list of the kernel leads to the same layout as the table itself.
+fn same_as_listed(table: &table::Table, sectors: u64) {
+    let layout = table.layout();
+    let mut rows = Vec::new();
+    for p in &layout.parts {
+        let mut row = [0u8; 32];
+        row[..4].copy_from_slice(&[p.index, p.kind, p.active as u8, layout.gpt as u8]);
+        row[8..16].copy_from_slice(&p.start.to_le_bytes());
+        row[16..24].copy_from_slice(&p.sectors.to_le_bytes());
+        rows.extend(row);
+    }
+    let listed = table::Layout::listed(&rows, sectors, layout.gpt);
+    assert_eq!(listed.as_ref(), Some(&layout));
+    assert_eq!(listed.unwrap().gaps(), layout.gaps());
+    if !rows.is_empty() {
+        assert_eq!(table::Layout::listed(&rows, sectors, !layout.gpt), None);
+        rows.extend(rows.clone());
+        assert_eq!(table::Layout::listed(&rows, sectors, layout.gpt), None);
+    }
 }

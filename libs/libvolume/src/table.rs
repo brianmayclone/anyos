@@ -44,6 +44,70 @@ impl Gpt {
         Ok(())
     }
 }
+/// Where the partitions are, and what is free between them. The kernel tells
+/// this to every account, only root may read the table itself.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub parts: Vec<Part>,
+    pub first: u64,
+    pub end: u64,
+    pub gpt: bool,
+}
+impl Layout {
+    /// `rows` as `disk_partitions` returns them, 32 bytes each. This is good
+    /// enough to show and to ask. A change checks the table itself.
+    pub fn listed(rows: &[u8], sectors: u64, gpt: bool) -> Option<Self> {
+        if !(4096..=0x1_0000_0000).contains(&sectors) {
+            return None;
+        }
+        // 128 entries of a GPT take 32 sectors, at the end with one header.
+        let (first, end) = if gpt { (34, sectors - 33) } else { (1, sectors) };
+        let mut parts: Vec<Part> = rows.chunks_exact(32).map(|b| Part {
+            index: b[0],
+            kind: b[1],
+            active: b[2] != 0,
+            start: u64le(b, 8),
+            sectors: u64le(b, 16),
+            protected: if gpt { b[1] != 0xbd } else { b[1] == 0xef },
+        }).collect();
+        if rows.chunks_exact(32).any(|b| b[3] != gpt as u8) {
+            return None;
+        }
+        parts.sort_by_key(|p| p.start);
+        let mut next = first;
+        for p in &parts {
+            next = p.start.checked_add(p.sectors).filter(|n| p.start >= next && p.sectors != 0 && *n <= end)?;
+        }
+        Some(Self { parts, first, end, gpt })
+    }
+    pub fn part(&self, index: u8) -> Option<Part> {
+        self.parts.iter().find(|p| p.index == index).copied()
+    }
+    pub fn space(&self, p: Part) -> u64 {
+        space(&self.parts, self.end, p)
+    }
+    pub fn gaps(&self) -> Vec<(u64, u64)> {
+        let mut gaps = Vec::new();
+        let mut pos = self.first;
+        for p in self
+            .parts
+            .iter()
+            .map(|p| (p.start, p.end()))
+            .chain(core::iter::once((self.end, self.end)))
+        {
+            let aligned = pos.div_ceil(2048) * 2048;
+            if aligned < p.0 {
+                gaps.push((aligned, p.0 - aligned));
+            }
+            pos = p.1;
+        }
+        gaps
+    }
+}
+fn space(parts: &[Part], end: u64, p: Part) -> u64 {
+    parts.iter().find(|v| v.start > p.start).map_or(end, |v| v.start) - p.start
+}
+
 #[derive(PartialEq, Eq)]
 pub struct Table {
     pub parts: Vec<Part>,
@@ -252,28 +316,10 @@ impl Table {
             .ok_or("Partition not found")
     }
     pub fn space(&self, p: Part) -> u64 {
-        self.parts
-            .iter()
-            .find(|v| v.start > p.start)
-            .map_or(self.end, |v| v.start)
-            - p.start
+        space(&self.parts, self.end, p)
     }
-    pub fn gaps(&self) -> Vec<(u64, u64)> {
-        let mut gaps = Vec::new();
-        let mut pos = self.first;
-        for p in self
-            .parts
-            .iter()
-            .map(|p| (p.start, p.end()))
-            .chain(core::iter::once((self.end, self.end)))
-        {
-            let aligned = pos.div_ceil(2048) * 2048;
-            if aligned < p.0 {
-                gaps.push((aligned, p.0 - aligned));
-            }
-            pos = p.1;
-        }
-        gaps
+    pub fn layout(&self) -> Layout {
+        Layout { parts: self.parts.clone(), first: self.first, end: self.end, gpt: self.is_gpt() }
     }
     pub(crate) fn edit(mut self, d: &impl Disk, action: Edit, plan: &mut Plan) -> Result<()> {
         match action {

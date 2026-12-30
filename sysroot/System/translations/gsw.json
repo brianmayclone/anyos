@@ -4566,6 +4566,8 @@
   "The network settings could not be saved.": "D Netzwerkiistellige händ nid chönne gspeicheret werde.",
   "Enter complete IP addresses.": "Gib vollständigi IP-Adrässe ii.",
   "Invalid printer address": "Ungültigi Druckeradrässe",
+  "Waiting for an administrator to agree.": "En Administrator mues iiverstande sii.",
+  "Read only. This disk has no partitions that can be edited.": "Nur läsbar. Das Laufwerk het kei Partitione, wo sich bearbeite lönd.",
   "Nothing was installed. An administrator has to agree.": "Es isch nüt installiert worde. En Administrator mues iiverstande sii.",
   "No release available": "Kei Version verfüegbar",
   "No system release has been published yet.": "Es isch no kei Version veröffentlicht worde.",

@@ -27,6 +27,9 @@ impl Command {
         let line = if request.program == "/System/bin/sudo" { rest(&request.args) } else { direct.as_str() };
         let (app, purpose, verb) = purpose(line);
         let mut text = devices(line);
+        if let Some(warning) = erased(line) {
+            text.push_str(&format!("{warning}\n"));
+        }
         text.push_str(&visible(line));
         if request.folder != "/" && !request.folder.is_empty() {
             text.push_str(&format!("\n{} {}", tr("Folder:", "Ordner:"), visible(&request.folder)));
@@ -78,6 +81,37 @@ fn devices(line: &str) -> String {
     text
 }
 
+/// What a change of a disk means
+fn disk(action: &str) -> String {
+    String::from(match action {
+        "initialize" | "format" | "delete" => tr("Erase data for good.", "Daten endgültig löschen."),
+        "create" => tr("Create a partition.", "Eine Partition anlegen."),
+        "resize" => tr("Change the size of a partition.", "Eine Partition vergrößern oder verkleinern."),
+        _ => tr("Change a disk.", "Einen Datenträger ändern."),
+    })
+}
+
+/// A line with the disk, its size and what is lost. The size comes from
+/// `--expect`, and the disk editor stops if that is not the size of the disk.
+fn erased(line: &str) -> Option<String> {
+    let words: Vec<&str> = line.split_ascii_whitespace().collect();
+    let ["/System/sbin/fdisk", action @ ("initialize" | "format" | "delete"), name, .., "--expect", id, "--apply"] = words[..] else {
+        return None;
+    };
+    let sectors: u64 = id.rsplit('-').next()?.parse().ok()?;
+    let tenths = |unit: u64| (sectors as u128 * 512 * 10 / unit as u128) as u64;
+    let size = match sectors {
+        0x20_0000.. => format!("{}{}{} GiB", tenths(1 << 30) / 10, tr(".", ","), tenths(1 << 30) % 10),
+        _ => format!("{} MiB", sectors / 2048),
+    };
+    let text = if action == "initialize" {
+        tr("Everything on the disk {} ({}) is erased.", "Alles auf dem Laufwerk {} ({}) wird gelöscht.")
+    } else {
+        tr("Everything on {} ({}) is erased.", "Alles auf {} ({}) wird gelöscht.")
+    };
+    Some(text.replacen("{}", &visible(name), 1).replacen("{}", &size, 1))
+}
+
 /// Program, purpose and button for commands of the system. Only the full path
 /// counts: a program elsewhere may have any name.
 fn purpose(line: &str) -> (&'static str, String, &'static str) {
@@ -113,6 +147,7 @@ fn purpose(line: &str) -> (&'static str, String, &'static str) {
         ("/System/bin/settingsctl", "network") => {
             (tr("Network", "Netzwerk"), tr("Change the network settings.", "Die Netzwerkeinstellungen ändern.").into(), allow)
         }
+        ("/System/sbin/fdisk", action) => (tr("Disk Utility", "Festplattendienstprogramm"), disk(action), allow),
         ("/System/sbin/adduser", _) => accounts(tr("Add a user account.", "Ein Benutzerkonto anlegen.")),
         ("/System/sbin/deluser", _) => accounts(tr("Remove a user account.", "Ein Benutzerkonto löschen.")),
         ("/System/bin/passwd", _) => accounts(tr("Change a password.", "Ein Passwort ändern.")),

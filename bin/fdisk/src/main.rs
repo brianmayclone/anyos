@@ -122,7 +122,7 @@ fn list(which: Option<u8>) -> Result<()> {
             );
         }
         if let Some(t) = table {
-            for (start, len) in t.gaps() {
+            for (start, len) in t.layout().gaps() {
                 println!("  Free     {:10} {:13}   {} MiB", start, len, len / 2048);
             }
         }
