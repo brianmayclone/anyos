@@ -5,6 +5,7 @@
 // account of anyOS belongs to the Users group, so Users means everybody.
 #include "dispatcher.h"
 #include "file_rights.h"
+#include "administrator.h"
 
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
@@ -47,7 +48,9 @@ static int who(const u32 *sid, u32 group) {
     if (sid[0] == 0x101 && sid[1] == 3u << 24 && !sid[2]) return CREATOR;
     if (sid[0] != 0x201) return NOBODY;
     if (sid[1] == 5u << 24 && sid[2] == 32) return sid[3] == 544 ? ADMINS : sid[3] == 545 ? USERS : NOBODY;
-    if (sid[1] == 22u << 24 && sid[2] == 1 && !sid[3]) return ROOT;
+    // Setup programs name their own account beside the administrators, for
+    // example Inno Setup for its temporary folder.
+    if (sid[1] == 22u << 24 && sid[2] == 1 && administrator(sid[3])) return ROOT;
     if (sid[1] == 22u << 24 && sid[2] == 2 && sid[3] == group) return GROUP;
     return NOBODY;
 }

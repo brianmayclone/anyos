@@ -1248,7 +1248,7 @@ fn build_msi_host(dir: &std::path::Path) {
 fn build_programs(dir: &std::path::Path) {
     build_program(dir, "msiexec", &[
         ("kernel32", "GetCommandLineW ExitProcess CreateThread CloseHandle CreateFileW WriteFile WideCharToMultiByte GetCurrentDirectoryW GetLastError WaitForSingleObject GetExitCodeProcess"),
-        ("msi", "MsiInstallProductW MsiSetInternalUI MsiConfigureProductExW MsiOpenPackageW MsiGetPropertyW MsiCloseHandle"),
+        ("msi", "MsiInstallProductW MsiSetInternalUI MsiConfigureProductExW MsiOpenPackageW MsiOpenProductW MsiGetPropertyW MsiCloseHandle"),
         ("shell32", "ShellExecuteExW IsUserAnAdmin"),
         ("user32", "RegisterClassExW CreateWindowExW DefWindowProcW GetMessageW DispatchMessageW PostMessageW DestroyWindow MessageBoxW GetSystemMetrics BeginPaint EndPaint FillRect DrawTextW InvalidateRect SetTimer"),
         ("gdi32", "CreateSolidBrush SetBkMode SetTextColor"),

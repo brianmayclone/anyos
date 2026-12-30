@@ -4,6 +4,8 @@
 //   runas.exe cancel     somebody says no: 1223
 //   runas.exe swap       the file changes while the question waits: no start
 //   runas.exe box        a sandbox is not even asked: 5
+//   runas.exe take       the approved part takes over a file, whose owner is then not
+//                        the user any more (ls -l in ProgramData shows it)
 //   runas.exe stay       the approved part stays until somebody signs out
 //   runas.exe part NAME  the approved part, which this program starts itself
 // Exit code 0, or the number of the failed step. needs.exe beside it has the
@@ -30,6 +32,7 @@ API int CALL ReadFile(H, void *, U, U *, void *);
 API int CALL CloseHandle(H);
 API int CALL DeleteFileW(const W *);
 API int CALL CopyFileW(const W *, const W *, int);
+API int CALL MoveFileExW(const W *, const W *, U);
 API U CALL WaitForSingleObject(H, U);
 API int CALL GetExitCodeProcess(H, U *);
 API int CALL TerminateProcess(H, U);
@@ -73,6 +76,14 @@ static W *beside(W *out, const W *name) {
     put(out, n, name);
     return out;
 }
+static const W shared_file[] = L"C:\\ProgramData\\runas-take.txt";
+static int text_file(const W *path, const char *text) {
+    U done;
+    H file = CreateFileW(path, 0x40000000, 0, 0, 2, 0, 0);
+    int ok = file != (H)-1 && WriteFile(file, text, 3, &done, 0);
+    CloseHandle(file);
+    return ok;
+}
 static int elevated(void) {
     H token;
     U state = 7, used;
@@ -86,6 +97,10 @@ static U part(const W *name) {
     U done;
     if (ends(name, L"stay")) Sleep(600000);
     if (elevated() != 1 || !IsUserAnAdmin()) return 60;
+    // The old file and the new one belong to the user, the result must not.
+    // Another spelling of its name must not lose the file.
+    if (ends(name, L"take")) MoveFileExW(beside(line, L"take.txt"), beside(other, L"TAKE.TXT"), 1);
+    if (ends(name, L"take")) return MoveFileExW(beside(other, L"take.txt"), shared_file, 1) ? 43 : 62;
     // It reads itself out of the private folder of the user.
     H file = CreateFileW(own, 0x80000000, 1, 0, 3, 0, 0);
     if (file == (H)-1 || !ReadFile(file, data, 64, &done, 0) || data[0] != 'M') return 61;
@@ -137,6 +152,12 @@ static U run(const W *command) {
         return error == 1223 && !child ? 0 : 11;
     }
     if (ends(command, L" boxed")) return start(own, L"part none", &child) == 5 && !child ? 0 : 31;
+    if (ends(command, L" take")) {
+        if (!text_file(shared_file, "old") || !text_file(beside(other, L"take.txt"), "new")) return 40;
+        if (start(own, L"part take", &child)) return 41;
+        WaitForSingleObject(child, 20000);
+        return GetExitCodeProcess(child, &code) && code == 43 ? 0 : code;
+    }
     if (ends(command, L" stay")) {
         U error = start(own, L"part stay", &child);
         return error ? 32 : WaitForSingleObject(child, 1000) == 258 ? 0 : 33;

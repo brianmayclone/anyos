@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 kernel32="ExitProcess@4 GetCommandLineW@0 GetLastError@0 GetCurrentProcessId@0 GetModuleFileNameW@12 CreateProcessW@40
-    CreateFileW@28 WriteFile@20 ReadFile@20 CloseHandle@4 DeleteFileW@4 CopyFileW@12 WaitForSingleObject@8
+    CreateFileW@28 WriteFile@20 ReadFile@20 CloseHandle@4 DeleteFileW@4 CopyFileW@12 MoveFileExW@12 WaitForSingleObject@8
     GetExitCodeProcess@8 TerminateProcess@8 OpenProcess@12 GetProcessId@4 CreateNamedPipeW@32 ConnectNamedPipe@8
     CreateThread@24 Sleep@4 GetCurrentProcess@0 GetEnvironmentVariableW@12 SetEnvironmentVariableW@8"
 manifest() {

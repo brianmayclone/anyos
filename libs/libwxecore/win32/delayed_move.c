@@ -120,8 +120,11 @@ int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) 
         const int moved = move_now(from, to, flags);
         if (moved != 2) return moved;
         // A file of the user becomes one of the approved installation. The
-        // move has worked when the copy is there, as between two drives.
-        if (!CopyFileW(from, to, !(flags & REPLACE))) return 0;
+        // move has worked when the copy is there, as between two drives. Copying
+        // over an old file would keep its owner, so that one goes first, and
+        // nobody can put another in its place unnoticed.
+        if ((flags & REPLACE) && !DeleteFileW(to) && GetLastError() != 2) return 0;
+        if (!CopyFileW(from, to, 1)) return 0;
         DeleteFileW(from);
         return 1;
     }

@@ -1513,7 +1513,8 @@ pub(super) fn move_file(src: u64, dst: u64, flags: u32) -> Result<u64, u32> {
     if old == new {
         return Ok(1);
     }
-    let of_asker = st.uid >= 1000 && st.uid == crate::task::scheduler::current_asker()
+    // Another spelling of its own name is the file itself.
+    let of_asker = !old.eq_ignore_ascii_case(&new) && st.uid >= 1000 && st.uid == crate::task::scheduler::current_asker()
         && installer(crate::task::scheduler::current_thread_uid());
     match vfs::stat(&new) {
         Ok(_) if flags & 1 == 0 => return Err(183),

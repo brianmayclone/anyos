@@ -96,7 +96,7 @@ The program does not run as root, but as `windows-setup`, see
 | What the digest leaves out | What is attached behind the image, such as the archive of a setup program, and the libraries beside it. For a batch file or a package the image is `cmd.exe` or `msiexec.exe`. The user can still change these files after the answer |
 | What it gets | Program, arguments and folder. No handles, streams, jobs or variables of the caller, except its language and the settings of WXE (`WXE_...`). None of those may ever be a path |
 | Files of the user | It reads what belongs to whoever has asked, also in private folders. Apart from that it has the rights that everybody has there |
-| Files that it moves | A file of the user is copied and the old one deleted. A renamed one would still belong to the user, who could change what the installation has already checked |
+| Files that it moves | A file of the user is copied and the old one deleted. A renamed one would still belong to the user, who could change what the installation has already checked. An existing file with the new name is deleted first, so it is lost if the copy fails |
 | The caller | Can wait for the program and read its exit code. It cannot end, open or debug it, or send it messages. The program can open a pipe that the caller offers |
 | End | Signing out ends the program and all that it has started. Services go on |
 

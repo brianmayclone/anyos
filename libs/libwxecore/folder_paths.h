@@ -131,6 +131,21 @@ static const uint16_t *own_path(const uint16_t *path, uint16_t out[260]) {
 #endif
 }
 
+// The profile Default is the one of approved installations, and nobody sees its
+// desktop and start menu. Their shortcuts are for everybody, as those of
+// packages are (src/msi/folders.rs).
+static inline const uint16_t *shortcut_path(uint32_t kind) {
+    switch (kind) {
+    case 0:
+    case 16: return native_folder_path(25);
+    case 2: return native_folder_path(23);
+    case 7: return native_folder_path(24);
+    case 11: return native_folder_path(22);
+    case 48: return native_folder_path(47);
+    default: return NULL;
+    }
+}
+
 static inline const uint16_t *folder_path(uint32_t kind, uint16_t out[260]) {
 #ifdef _M_IX86
     // Resolve the process view to its explicit x86 counterpart first.
@@ -141,5 +156,12 @@ static inline const uint16_t *folder_path(uint32_t kind, uint16_t out[260]) {
     else if (kind == 43)
         kind = 44;
 #endif
-    return own_path(native_folder_path(kind), out);
+    const uint16_t *written = native_folder_path(kind), *own = own_path(written, out);
+#ifndef WXE_HOST_TEST
+    const uint16_t *shared = shortcut_path(kind);
+    for (unsigned i = 0; shared && own[i] == written[i]; ++i)
+        if (!own[i])
+            return shared;
+#endif
+    return own;
 }

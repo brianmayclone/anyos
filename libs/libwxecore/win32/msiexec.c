@@ -25,6 +25,7 @@ API U CALL MsiInstallProductW(const W *, const W *) NAME(MsiInstallProductW);
 API U CALL MsiSetInternalUI(U, H *) NAME(MsiSetInternalUI);
 API U CALL MsiConfigureProductExW(const W *, int, int, const W *) NAME(MsiConfigureProductExW);
 API U CALL MsiOpenPackageW(const W *, U *) NAME(MsiOpenPackageW);
+API U CALL MsiOpenProductW(const W *, U *) NAME(MsiOpenProductW);
 API U CALL MsiGetPropertyW(U, const W *, W *, U *) NAME(MsiGetPropertyW);
 API U CALL MsiCloseHandle(U) NAME(MsiCloseHandle);
 API U CALL GetCurrentDirectoryW(U, W *) NAME(GetCurrentDirectoryW);
@@ -172,9 +173,10 @@ static void given(const W *name, W *out) {
             *out = *at == ' ' ? 0 : *at;
         }
 }
+// A product code stands for the package that was kept when it was installed.
 static void read_package(void) {
     U session = 0, size = 256;
-    if (MsiOpenPackageW(package, &session)) return;
+    if (*package == '{' ? MsiOpenProductW(package, &session) : MsiOpenPackageW(package, &session)) return;
     if (MsiGetPropertyW(session, L"ProductName", product, &size)) *product = 0;
     W all[4] = {0}, own[4] = {0};
     size = 4;
@@ -262,7 +264,13 @@ static int approved(void) {
     const W *rest = GetCommandLineW();
     if (IsUserAnAdmin() || !token(&rest, own, 1024)) return 0;
     U n = GetCurrentDirectoryW(1024, folder);
-    Shell call = {.size = sizeof call, .mask = 0x40, .verb = L"runas", .file = L"C:\\Windows\\SysWOW64\\msiexec.exe",
+    // In the same width: a package can hold libraries for one of them only.
+#ifdef _M_IX86
+    static const W self[] = L"C:\\Windows\\SysWOW64\\msiexec.exe";
+#else
+    static const W self[] = L"C:\\Windows\\System32\\msiexec.exe";
+#endif
+    Shell call = {.size = sizeof call, .mask = 0x40, .verb = L"runas", .file = self,
                   .parameters = rest, .directory = n && n < 1024 ? folder : 0, .show = 1};
     if (!ShellExecuteExW(&call)) {
         status = GetLastError() == 1223 ? 1602 : 1925; // cancelled, or no rights for all users
@@ -321,13 +329,11 @@ static const W *explain(void) {
 void mainCRTStartup(void) {
     status = parse(GetCommandLineW());
     if (!status) {
-        if (*package != '{') read_package();
+        read_package();
         if (action == REMOVE && *package != '{' && !*code) status = NOT_FOUND;
         else if (machine && approved()) {}
         else if (!agreed()) status = 1602;
         else if (quiet || !show()) status = perform();
-        // A product code does not tell for whom it is installed.
-        if (action == REMOVE && *package == '{' && status == 1605 && !approved()) status = 1605;
     }
     if (*logfile) {
         H file = CreateFileW(logfile, 0x40000000, 1, 0, 2, 0x80, 0);
