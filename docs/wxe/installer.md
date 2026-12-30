@@ -791,6 +791,46 @@ original overlay byte for byte. The installer and the saved copies
 of the 1 MiB payload and test program also matched. This checks one
 ordinary WXE launch. The test never executed instructions from the INI.
 
+### Moves and deletions at the next start (#2778)
+
+`MoveFileExW` with `MOVEFILE_DELAY_UNTIL_REBOOT` appends to
+`PendingFileRenameOperations` below
+`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager`, in the format of
+Windows (`win32/pending_moves.h`). It needs the right to write there: root or
+an approved installation. Everyone else gets `ERROR_ACCESS_DENIED`, as on
+Windows. NSIS then writes `wininit.ini`, which neither Windows nor WXE reads.
+Only drive C is possible. A missing source is refused, which has not been
+compared with Windows.
+
+At the start of the system, `wxe --prepare-system` looks for the list before
+Windows programs may run. If there is one, `services.exe /moves`
+(`win32/pending_moves.c`) works through it in order and removes the value.
+Without a list, no program starts for this. A failed entry is not tried again.
+After a power failure in between, the next start begins with the list again.
+
+The list is carried out with the account `windows-setup`, not as root:
+
+- An entry can do no more than the installation that wrote it. Files that only
+  root may change stay, also if root wrote the entry.
+- An entry whose path leads through a link is skipped.
+- A move is skipped unless root or `windows-setup` owns the source, nobody else
+  may change it and it has only one name. The kernel checks this under the same
+  lock as the move and follows no link (`kernel/src/fs/vfs/installed.rs`).
+  Who may change the folder of the source can still put another file there that root
+  or an installation has made, such as an older version, but no content of its own.
+- A folder is only deleted if it is empty.
+
+`tests/compat/windows_pending_moves.py --wxe WXE --output NEW` checks this in
+both widths across a restart, `tests/compat/pending_moves_host.c` damaged lists.
+On clean 0.6.8685 both widths failed at the first delayed request. The same
+image with only the `wxe` program replaced passed both starts, also with a link
+and a file of another user in the folder.
+
+`tests/compat/windows_nsis_restart.py nsprobe.exe --wxe WXE --output NEW` does
+the same with a real NSIS setup in the account of approved installations. After
+the removal, the copy of the uninstaller in Temp was still there. The next start
+deleted it. On clean 0.6.8685 it stayed. Its empty folder is not checked.
+
 ### Repeating the NSIS installation and removal (#2778, #2703)
 
 Another offline copy of the first post-removal overlay ran the same

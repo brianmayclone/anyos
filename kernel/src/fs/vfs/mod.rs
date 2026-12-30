@@ -54,6 +54,10 @@ use rename_ways::{rename_description, still_named};
 mod open_change;
 pub(crate) use open_change::{real_name, set_open_times};
 use open_change::Opened;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod installed;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod installed_test;
 pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;

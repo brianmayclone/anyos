@@ -50,6 +50,36 @@ impl ExFatFsDriver {
         }
         if replace { fs.rename_entry(from, old_name, to, new_name) } else { fs.rename_to_free(from, old_name, to, new_name) }
     }
+
+    /// Rename an entry that `allowed` accepts by its owner and mode. The way to
+    /// both names, the check and the rename happen under one lock. No link is
+    /// followed, and a link or a name of a shared file is refused.
+    pub(crate) fn rename_if(
+        &self, old: &str, new: &str, replace: bool, allowed: impl Fn(u16, u16) -> bool,
+    ) -> Result<(), FsError> {
+        let (old_parent, old_name) = crate::fs::vfs::path::split_parent_name(old)?;
+        let (new_parent, new_name) = crate::fs::vfs::path::split_parent_name(new)?;
+        let mut fs = self.lock_inner();
+        let from = fs.checked_parent(old_parent, old_name, false)?;
+        let to = fs.checked_parent(new_parent, new_name, true)?;
+        if crate::fs::path::below_any_case(new, old) {
+            return Err(FsError::InvalidPath);
+        }
+        let (_, kind, _, link, uid, _, mode, ..) = fs.lookup_in_dir(from, old_name).map_err(|e| match e {
+            FsError::HardLink(_) => FsError::PermissionDenied,
+            e => e,
+        })?;
+        if link || !allowed(uid, mode) {
+            return Err(FsError::PermissionDenied);
+        }
+        match fs.lookup_in_dir(to, new_name) {
+            Err(FsError::NotFound) => {}
+            Ok(_) | Err(FsError::HardLink(_)) if replace && kind == FileType::Regular => {}
+            Ok(_) | Err(FsError::HardLink(_)) => return Err(FsError::AlreadyExists),
+            Err(e) => return Err(e),
+        }
+        fs.rename_entry(from, old_name, to, new_name)
+    }
 }
 
 impl ExFatFs {

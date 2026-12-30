@@ -111,6 +111,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "vfs_changes_through_links",
             run: crate::fs::vfs::follow_test::test,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "vfs_moves_of_installations",
+            run: crate::fs::vfs::installed_test::test,
+        },
         TestCase {
             name: "vfs_links_in_user_folders",
             run: crate::fs::vfs::home_links_test::test,

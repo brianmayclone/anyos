@@ -42,6 +42,8 @@ mod profile;
 #[cfg_attr(feature = "host", allow(dead_code))]
 mod profile_folders;
 #[cfg(not(feature = "host"))]
+pub mod pending_moves;
+#[cfg(not(feature = "host"))]
 mod registry_store;
 #[cfg(not(feature = "host"))]
 mod typelib_registry;

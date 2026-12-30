@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // services.exe. Starts the automatic services of the WXE prefix once per
 // boot, as Windows does. Each service keeps running on its own afterwards.
-// Then it stays and acts when a service fails.
+// Then it stays and acts when a service fails. With `/moves` it only carries
+// out what programs left for this start, see pending_moves.c.
 #include <stdint.h>
 typedef uint16_t W;
 typedef unsigned U;
@@ -23,7 +24,9 @@ API void Sleep(U);
 API int CreateProcessW(const W *, W *, void *, void *, int, U, void *, const W *, const void *, H *);
 API int CloseHandle(H);
 API H CreateMutexW(void *, int, const W *);
+API const W *GetCommandLineW(void);
 API __declspec(noreturn) void ExitProcess(U);
+void pending_moves(void);
 
 static U number(H key, const W *name) {
     U type, value = 0, bytes = sizeof value;
@@ -139,7 +142,17 @@ static __declspec(noreturn) void stay(H manager) {
     }
 }
 
+static int only_moves(void) {
+    const W *line = GetCommandLineW(), *end = line;
+    while (*end) ++end;
+    return end - line > 6 && same(end - 6, L"/moves");
+}
+
 void mainCRTStartup(void) {
+    if (only_moves()) {
+        pending_moves();
+        ExitProcess(0);
+    }
     // Only one may count the failures. The system ends the lock with the process.
     if (!CreateMutexW(0, 1, L"Global\\WxeServices") || GetLastError() == 183)
         ExitProcess(0);
