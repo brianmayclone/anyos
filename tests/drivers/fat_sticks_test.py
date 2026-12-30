@@ -141,6 +141,35 @@ class ChainTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, reason):
                         files(image)
 
+    def test_padding_cannot_supply_file_data(self):
+        with tempfile.TemporaryDirectory() as work:
+            for bits, mib in [(16, 16), (32, 64)]:
+                image = Path(work) / f"padded{bits}.img"
+                with image.open("xb") as stream:
+                    stream.truncate(mib << 20)
+                subprocess.run(["mkfs.fat", "-F", str(bits), image], check=True)
+                add(image, "TEST.BIN", b"fixture")
+                with image.open("r+b") as stream:
+                    boot = stream.read(512)
+                    wide = bits == 32
+                    length = struct.unpack_from("<I" if wide else "<H", boot, 36 if wide else 22)[0]
+                    root = struct.unpack_from("<H", boot, 14)[0] + boot[16] * length
+                    start = root + (struct.unpack_from("<H", boot, 17)[0] + 15) // 16
+                    first = 3 if wide else 2
+                    # Keep the original data and both FAT copies intact. Only
+                    # move the declared end past, then into, TEST.BIN's cluster.
+                    end = start + (first - 1) * boot[13]
+                    for sectors in (end, end - 1, (mib << 11) + 1):
+                        with self.subTest(bits=bits, sectors=sectors):
+                            stream.seek(32 if wide else 19)
+                            stream.write(struct.pack("<I" if wide else "<H", sectors))
+                            stream.flush()
+                            if sectors == end:
+                                self.assertEqual(files(image), {"TEST.BIN": b"fixture"})
+                            else:
+                                with self.assertRaises(ValueError):
+                                    files(image)
+
     def test_premature_end_of_chain(self):
         for bits in (16, 32):
             self.check_links(bits, [((1 << bits) - 1, "short chain")])

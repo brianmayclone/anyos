@@ -15,15 +15,25 @@ def payload(marker):
 def files(path):
     data = Path(path).read_bytes()
     u16, u32 = (lambda at: struct.unpack_from("<H", data, at)[0]), (lambda at: struct.unpack_from("<I", data, at)[0])
+    # These fixtures use 512-byte sectors. An image may have trailing
+    # padding, which must never complete an otherwise truncated chain.
+    if len(data) < 512 or u16(11) != 512:
+        raise ValueError("expected a FAT boot sector with 512-byte sectors")
+    limit = (u16(19) or u32(32)) * 512
+    if not 0 < limit <= len(data):
+        raise ValueError("invalid FAT volume length")
+    data = data[:limit]
     cluster, reserved, tables, slots = data[13] * 512, u16(14), data[16], u16(17)
     wide = u16(22) == 0
     length = u32(36) if wide else u16(22)
+    root = (reserved + tables * length) * 512
+    start = root + ((slots + 15) // 16) * 512
+    if not cluster or not reserved or tables != 2 or not length or start + cluster > limit:
+        raise ValueError("invalid FAT test volume layout")
     table = data[reserved * 512:(reserved + length) * 512]
     second = data[(reserved + length) * 512:(reserved + 2 * length) * 512]
     if table != second:
         raise ValueError("the two tables differ")
-    root = (reserved + tables * length) * 512
-    start = root + slots * 32
 
     # A cluster belongs to just one chain, including the FAT32 root and
     # subdirectories. Stop on loops or cross-links before reading it twice.
@@ -82,7 +92,7 @@ def files(path):
                     raise ValueError(f"short chain for {prefix}{name}")
                 result[prefix + name] = body[:size]
 
-    folder(chain(u32(44)) if wide else data[root:start], "")
+    folder(chain(u32(44)) if wide else data[root:root + slots * 32], "")
     return result
 
 
