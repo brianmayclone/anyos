@@ -62,13 +62,18 @@ def build(out, *, registry=False):
 def check_helpers(trace, parent, expected):
     # The fixture contains two x86 actions. Each needs its own host only
     # when the x64 installer gets past LaunchConditions.
+    # The launcher can report before the kernel prints the installer exit.
+    # Count conflicting records even after the first of those two reports.
+    end = re.search(rb"lxe exit: tid=" + parent + rb" parent=|wxe run: process " + parent + rb" exited with ", trace)
+    check(end is not None, "missing installer end")
     hosts = list(re.finditer(rb"wxe spawn: '[^']+/Host\.exe' -> T(\d+) \(([^,]+),", trace, re.I))
     check(len(hosts) == expected and len({m[1] for m in hosts}) == expected,
           "unexpected action host count")
     for host in hosts:
-        exits = list(re.finditer(rb"lxe exit: tid=" + host[1] + rb" parent=(\d+) code=(\d+) ", trace))
+        exits = list(re.finditer(rb"lxe exit: tid=" + host[1] + rb" parent=(\d+) code=(-?\d+) ", trace))
         check(host[2] == b"pe32" and len(exits) == 1 and exits[0][1] == parent
-              and exits[0][2] == b"0" and host.end() < exits[0].start(), "wrong action host or exit")
+              and exits[0][2] == b"0" and host.end() <= exits[0].start() < end.start(),
+              "wrong action host or exit")
 
 
 def verify(data, uid, *, x64=False, registry=False):
@@ -90,7 +95,7 @@ def verify(data, uid, *, x64=False, registry=False):
         ends = list(re.finditer(rb"wxe run: process " + start[1] + rb" exited with (\d+)\b", block))
         check(len(ends) == 1 and int(ends[0][1]) == status, "unexpected launcher result")
         trace = block[:ends[0].start()]
-        check_helpers(trace, start[1], 2 if x64 and not blocked else 0)
+        check_helpers(block, start[1], 2 if x64 and not blocked else 0)
         opened = re.findall(rb"wxe file: open '([^'\r\n]+\.msi)' error 0\b", trace, re.I)
         check(set(opened) == {b"c:/" + name + b".msi"}, "wrong or missing test package")
         refusal = b"[wxe-msi] the package refuses to install in this state"
