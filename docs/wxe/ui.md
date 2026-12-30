@@ -499,6 +499,16 @@ a pixel format, read blue and red from GL and the window DC across swaps,
 then released the context and exited with 0. The process DPI context call
 uses the existing policy. Per-monitor scaling remains unsupported.
 
+For the PE32 UCRT startup check (#2841), compile the same source with
+`i686-w64-mingw32-clang -O2 tests/graphics/windows_wgl32.c -lgdi32 -luser32 -o wgl.exe`.
+The program first stopped at `_set_invalid_parameter_handler`, then at
+`_fpreset` (both exit 127). With both available, the same executable passed
+both colour checks and exited with 0 using direct Mesa softpipe on a 0.6.9171
+base with the 0.6.9436 kernel, desktop components and PE32 Mesa provider
+plus the WXE and menu changes. Vulkan was unavailable in this test.
+The [CRT probes](../../tests/compat/windows_crt_numbers.c) also check x87
+precision, status and MXCSR after changing the rounding mode and resetting it.
+
 For a separate application test, unpack [Mesa demos 9.0.0](https://archive.mesa3d.org/demos/mesa-demos-9.0.0.tar.xz)
 and build in its `src` directory.
 

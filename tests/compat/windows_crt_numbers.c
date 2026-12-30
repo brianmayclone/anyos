@@ -12,6 +12,7 @@ CRT(int) ilogb(double);
 CRT(int) ilogbf(float);
 CRT(float) remainderf(float, float);
 CRT(int) fegetround(void);
+CRT(void) _fpreset(void);
 CRT(int) fesetround(int);
 CRT(double) nearbyint(double);
 CRT(int64_t) llabs(int64_t);
@@ -54,6 +55,17 @@ void mainCRTStartup(void) {
     CHECK(7, !fesetround(0x200) && fegetround() == 0x200 && nearbyint(half) == 3); // FE_UPWARD
     CHECK(8, !fesetround(0x100) && fegetround() == 0x100 && nearbyint(-half) == -3); // FE_DOWNWARD
     CHECK(9, fesetround(5) && !fesetround(0) && nearbyint(-half) == -2);
+    CHECK(40, !fesetround(0x300));
+    _fpreset();
+    U mxcsr;
+    unsigned short control, status;
+    __asm__ volatile("stmxcsr %0; fnstcw %1; fnstsw %2" : "=m"(mxcsr), "=m"(control), "=m"(status));
+    CHECK(41, mxcsr == 0x1f80 && !status);
+#ifdef _M_IX86
+    CHECK(42, control == 0x027f);
+#else
+    CHECK(42, control == 0x037f);
+#endif
     CHECK(10, llabs(-5000000000) == 5000000000);
     CHECK(11, same(_ltow(-1234, text, 10), L"-1234") && same(_ltow(255, text, 16), L"ff"));
     // Check WXE's unsupported Media Foundation calls independently of playback.
