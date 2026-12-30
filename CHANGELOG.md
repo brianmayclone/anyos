@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### anyMail
+
+- If saving a message list fails partway through, the folder keeps its previous messages and flags (#2687).
+
 ### Surf
 
 - When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.
