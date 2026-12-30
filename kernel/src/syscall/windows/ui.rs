@@ -1289,6 +1289,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         WINDOW_CURSOR if matches!(arg, 0 | 1 | 3) => {
             request(surface, s.shm, nr, &[arg as u32], "").unwrap_or(0) as u64
         }
+        KEY_STATE if arg == 0x91 => crate::drivers::input::keyboard::modifiers().scroll_lock as u64,
         KEY_STATE if arg == 0x90 => crate::drivers::input::keyboard::modifiers().num_lock as u64,
         KEY_STATE if arg == 0x14 => crate::drivers::input::keyboard::modifiers().caps_lock as u64,
         // The keyboard itself. Another window may have seen the last keys.

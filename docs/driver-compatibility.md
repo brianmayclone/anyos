@@ -1311,12 +1311,12 @@ ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functio
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
 
-The built-in keyboard of a ThinkPad P15s Gen 1 works since 0.4.3186, the one of a Lenovo LOQ 16IRH8 did not work in 0.5.6919. Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware. Without a PS/2 mouse in the ACPI tables the keyboard is started alone, without commands for the ports. Checked against a model and in a VM with a kernel that ignored the emulated mouse, including a suspend to RAM. Not confirmed on a notebook.
+The built-in keyboard of a ThinkPad P15s Gen 1 works since 0.4.3186, the one of a Lenovo LOQ 16IRH8 did not work in 0.5.6919. Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware. Without a PS/2 mouse in the ACPI tables the keyboard is started alone, without commands for the ports. Checked against a model and in a VM with a kernel that ignored the emulated mouse, including a suspend to RAM. Not confirmed on a notebook. The shared set-1 decoder distinguishes Scroll Lock from extended Break and suppresses repeated toggles. Host model only for these keys, no LED check.
 
 - **Models** `i8042`
 - **License** MIT
 - **Source** [kernel/src/drivers/input/ps2.rs](../kernel/src/drivers/input/ps2.rs)
-- **Evidence** [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [tests/drivers/ps2_led.rs](../tests/drivers/ps2_led.rs), [tests/drivers/touchpad_aml.c](../tests/drivers/touchpad_aml.c), [tests/drivers/touchpad_dynamic_dsdt.asl](../tests/drivers/touchpad_dynamic_dsdt.asl), [tests/compat/installer_boot.py](../tests/compat/installer_boot.py), [tests/power/README.md](../tests/power/README.md), [tests/power/controller.asl](../tests/power/controller.asl)
+- **Evidence** [tests/drivers/keyboard_locks.rs](../tests/drivers/keyboard_locks.rs), [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [tests/drivers/ps2_led.rs](../tests/drivers/ps2_led.rs), [tests/drivers/touchpad_aml.c](../tests/drivers/touchpad_aml.c), [tests/drivers/touchpad_dynamic_dsdt.asl](../tests/drivers/touchpad_dynamic_dsdt.asl), [tests/compat/installer_boot.py](../tests/compat/installer_boot.py), [tests/power/README.md](../tests/power/README.md), [tests/power/controller.asl](../tests/power/controller.asl)
 
 <a id="driver-input-mouse"></a>
 ### PS/2 mouse
@@ -3268,12 +3268,12 @@ One Classic HCI adapter on UHCI or xHCI. Standard, RSSI and extended inquiry mod
 <a id="driver-usb-hid"></a>
 ### USB Human Interface Devices
 
-Boot and report keyboards, mice and selected descriptor-based pointers. Host tests of the shared touchpad decoder verify that a short report with the expected ID cancels contact tracking, a different ID preserves motion, and the next complete pair gives the correct delta. No hardware test of short reports (#22).
+Boot and report keyboards, mice and selected descriptor-based pointers. The shared set-1 decoder distinguishes Scroll Lock from extended Break and suppresses repeated toggles. Host model only for these keys, no LED check. Host tests of the shared touchpad decoder verify that a short report with the expected ID cancels contact tracking, a different ID preserves motion, and the next complete pair gives the correct delta. No hardware test of short reports (#22).
 
 - **Class codes** `03`
 - **License** MIT
 - **Source** [drivers/usb/hid.rs](../drivers/usb/hid.rs)
-- **Evidence** [tests/drivers/usb_classes.rs](../tests/drivers/usb_classes.rs)
+- **Evidence** [tests/drivers/keyboard_locks.rs](../tests/drivers/keyboard_locks.rs), [tests/drivers/usb_classes.rs](../tests/drivers/usb_classes.rs)
 
 <a id="driver-usb-storage"></a>
 ### USB Mass Storage

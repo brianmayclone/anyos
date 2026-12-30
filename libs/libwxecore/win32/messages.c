@@ -48,7 +48,7 @@ static uintptr_t menu_target[THREADS];
 static int queue_button(int vk);
 #ifdef _M_X64
 static unsigned char queue_keys[THREADS][256];
-static unsigned char queue_flips[THREADS][2]; // Caps Lock and Num Lock, see SetKeyboardState
+static unsigned char queue_flips[THREADS][3]; // Caps, Num and Scroll Lock, see SetKeyboardState
 #endif
 // The input association is symmetric. Keep the edges, not just the
 // current groups, so detaching a link can split a group again.
@@ -181,7 +181,7 @@ static int ensure_queue(void) {
         queue_buttons[free_slot] = menu_key[free_slot] = 0;
 #ifdef _M_X64
         __builtin_memset(queue_keys[free_slot], 0, 256);
-        __builtin_memset(queue_flips[free_slot], 0, 2);
+        __builtin_memset(queue_flips[free_slot], 0, sizeof queue_flips[free_slot]);
 #endif
     }
     leave();
@@ -960,7 +960,7 @@ short WIN(GetKeyState, 4) GetKeyState(int vk) {
     int down = vk > 0 && vk != 3 && vk < 7 ? queue_button(vk) : -1;
     if (down < 0) down = GetAsyncKeyState(vk) < 0;
     // The async low bit records a recent press, not the native lock state.
-    int toggle = vk == 0x14 || vk == 0x90 ? wxe_call(0x13b, vk, 0, 0, 0) & 1 : 0;
+    int toggle = vk == 0x14 || vk == 0x90 || vk == 0x91 ? wxe_call(0x13b, vk, 0, 0, 0) & 1 : 0;
     return (short)((down ? -128 : 0) | toggle); // Qt also reads bit 7.
 }
 #include "window_state32.h"
@@ -1199,7 +1199,7 @@ int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
     // Reset both input groups before the link is changed.
     for (unsigned i = 0; i < THREADS; ++i)
         if (threads[i] && (shared_input(a, threads[i]) || shared_input(b, threads[i])))
-            __builtin_memset(queue_keys[i], 0, 256), __builtin_memset(queue_flips[i], 0, 2);
+            __builtin_memset(queue_keys[i], 0, 256), __builtin_memset(queue_flips[i], 0, sizeof queue_flips[i]);
 #endif
     attached[x][y] = attached[y][x] = !!attach;
     leave();
