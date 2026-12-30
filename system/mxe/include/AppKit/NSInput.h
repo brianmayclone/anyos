@@ -70,9 +70,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (class, readonly) id sharedSystemTypesetter;
 @property (copy, nullable) NSAttributedString *attributedString;
 - (NSUInteger)actionForControlCharacterAtIndex:(NSUInteger)i;
+- (CGFloat)baselineOffsetInLayoutManager:(NSLayoutManager *)manager glyphIndex:(NSUInteger)i;
 @end
 @interface NSATSTypesetter : NSTypesetter
 @property (class, readonly) NSATSTypesetter *sharedTypesetter;
+@end
+@interface NSLayoutManager (NSTypesetters)
+@property (nonatomic, strong, nullable) NSTypesetter *typesetter;
 @end
 
 typedef NSString *NSTouchBarItemIdentifier;

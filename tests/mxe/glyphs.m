@@ -74,6 +74,14 @@ static void lines(void) {
 
   // From a character to its place and back.
   NSPoint p = [m locationForGlyphAtIndex:6];
+  NSTypesetter *t = m.typesetter;
+  CHECK(t && t == [NSTypesetter sharedSystemTypesetter]);
+  CGFloat descent = [t baselineOffsetInLayoutManager:m glyphIndex:6];
+  CHECK(descent > 0 && fabs(descent + p.y - [m lineFragmentUsedRectForGlyphAtIndex:6 effectiveRange:NULL].size.height) < 0.01);
+  CHECK([t baselineOffsetInLayoutManager:m glyphIndex:0] == descent);
+  CHECK(fabs([t baselineOffsetInLayoutManager:m glyphIndex:12] + [m locationForGlyphAtIndex:12].y - two.size.height) < 0.01);
+  CHECK([t baselineOffsetInLayoutManager:m glyphIndex:m.numberOfGlyphs] == 0);
+  CHECK([t baselineOffsetInLayoutManager:[NSLayoutManager new] glyphIndex:0] == 0);
   CGFloat part = -1;
   CHECK(p.x > 10 && p.y > 5 && p.y < one.size.height);
   CHECK([m glyphIndexForPoint:NSMakePoint(p.x + 1, 5) inTextContainer:c fractionOfDistanceThroughGlyph:&part] == 6 && part > 0 && part < 0.6);

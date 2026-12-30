@@ -70,6 +70,13 @@ static MXEEdits *edits_of(NSTextStorage *s) {
 // Programs derive from it for text views of their own. Lines are laid out by CoreText.
 @implementation NSTypesetter
 + (id)sharedSystemTypesetter { return [NSATSTypesetter sharedTypesetter]; }
+// Glyph locations count from the top of the line. The typesetter reports
+// the distance from the bottom of its used area, excluding interline space.
+- (CGFloat)baselineOffsetInLayoutManager:(NSLayoutManager *)manager glyphIndex:(NSUInteger)i {
+  if (i >= manager.numberOfGlyphs) return 0;
+  NSRect used = [manager lineFragmentUsedRectForGlyphAtIndex:i effectiveRange:NULL];
+  return MAX(0, used.size.height - [manager locationForGlyphAtIndex:i].y);
+}
 // What a control character does to the line.
 - (NSUInteger)actionForControlCharacterAtIndex:(NSUInteger)i {
   enum { LEFT_OUT = 1 << 0, SPACE = 1 << 1, TAB = 1 << 2, LINE = 1 << 3, PARAGRAPH = 1 << 4, PAGE = 1 << 5 };
