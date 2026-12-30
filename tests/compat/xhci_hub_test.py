@@ -7,6 +7,28 @@ from unittest.mock import Mock, patch
 import xhci_hub as hub
 
 
+class EthernetCycles(unittest.TestCase):
+    def replay(self, events):
+        args = SimpleNamespace(dual_xhci=False, direct=True, nested=False,
+                               ethernet=True, at_boot=False)
+        guest = Mock()
+        guest.log.read_bytes.return_value = b"".join(
+            (b"registered USB Ethernet" if addr > 0 else b"USB Ethernet removed")
+            + b" (addr=%d)\n" % abs(addr) for addr in events)
+        with patch.object(hub, "attach", side_effect=[1, 2, 3, 4, 5, 6]), \
+                patch.object(hub, "detach"), patch.object(hub, "input_check"), \
+                patch.object(hub, "check_desktop"):
+            hub.exercise(args, guest, None)
+
+    def test_matched_cycles(self):
+        self.replay([3, -3, 6, -6])
+
+    def test_count_alone_does_not_confirm_removal(self):
+        for events in ([3, -3, 6, -3], [3, -30, 6, -6], [3, 6, -3, -6], [3, -3, 7, -7]):
+            with self.subTest(events=events), self.assertRaisesRegex(RuntimeError, "Ethernet"):
+                self.replay(events)
+
+
 class HubAddresses(unittest.TestCase):
     def replay(self, addresses, dual=False):
         args = SimpleNamespace(dual_xhci=dual, direct=False, nested=not dual,

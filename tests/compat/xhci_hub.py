@@ -149,10 +149,15 @@ def exercise(args, guest, qmp):
         print("PASS independent xHCI controllers and same-port dock reconnect")
         return
     hubs, devices = topology(args)
+    ethernet_events = []
 
     def attach_all(entries, cold=False, live=()):
         ids = [attach(guest, qmp, *entry, cold=cold) for entry in entries]
         check_addresses([*live, *ids])
+        for entry, addr in zip(entries, ids):
+            if entry[1] == "usb-net":
+                ethernet_events.extend([(b"registered USB Ethernet", addr),
+                                        (b"USB Ethernet removed", addr)])
         return ids
 
     def unplug(ids):
@@ -179,8 +184,11 @@ def exercise(args, guest, qmp):
         input_check(guest, qmp, *ids[:2], 3)
         remove_tree(ids, parents)
     if args.ethernet:
-        check(guest.log.read_bytes().count(b"USB Ethernet removed (addr=") == (2 if args.direct else 3),
-              "USB Ethernet removal count")
+        events = [(event, int(addr)) for event, addr in re.findall(
+            rb"(registered USB Ethernet|USB Ethernet removed) \(addr=(\d+)\)",
+            guest.log.read_bytes())]
+        check(len(ethernet_events) == (4 if args.direct else 6) and events == ethernet_events,
+              f"USB Ethernet events {events}, expected {ethernet_events}")
     check_desktop(guest)
     print("PASS xHCI hotplug and post-removal desktop response")
 
