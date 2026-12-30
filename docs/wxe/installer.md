@@ -519,6 +519,27 @@ results after attempting to reverse both values with MsiSetPropertyW.
 These checks do not exercise Finder, the approval dialog or a separate
 installation worker.
 
+For the worker check, build the local fixtures with
+`python3 tests/compat/windows_msi_privilege.py --build OUT` using the
+WiX and MSI tools from the action probe. Put the same `plain.msi` and
+`gate.msi` in the root of C: on two fresh overlays of the same baseline.
+Run these commands once per overlay, first with the standard account
+(UID 1000), then with technical root.
+
+```text
+wxe setup
+wxe run c:/windows/syswow64/msiexec.exe /i c:/plain.msi /qn
+wxe run c:/windows/syswow64/msiexec.exe /i c:/gate.msi /qn
+```
+
+Check the serial logs with
+`python3 tests/compat/windows_msi_privilege.py --check STANDARD_LOG ROOT_LOG`.
+The control reaches the intentional DLL cancellation (1602) for both
+accounts. Replacing the launch condition with Privileged makes the worker
+refuse the standard account (1603) before Verify. Root still reaches Verify.
+These packages do not request machine scope. This checks the quiet worker
+path. It does not test the identity after interactive approval.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without
