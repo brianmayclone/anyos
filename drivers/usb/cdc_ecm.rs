@@ -7,6 +7,7 @@
 use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
 pub(super) mod layout;
 mod ncm;
+mod refresh;
 mod rndis;
 mod vendor;
 use crate::memory::{address::PhysAddr, physical, physmap};
@@ -496,20 +497,30 @@ fn ecm_get_mac() -> [u8; 6] {
 
 /// Only the first ECM function supplies both RX and TX to the network
 /// stack. Do not mix frames from other USB ports into a PCI adapter.
-fn refresh_vendor() {
+/// Return true to let a pending OHCI receive finish before the next PHY
+/// control sequence. Some controllers share transfer storage between lists.
+fn refresh_vendor() -> bool {
     use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
+    use refresh::Refresh;
     let (bus, old, tag) = {
         let mut devs = CDC_ECM_DEVICES.lock();
         let Some(dev) = devs.first_mut() else {
-            return;
+            return false;
         };
         let Some(link) = dev.vendor.as_mut() else {
-            return;
+            return false;
         };
-        if link.checking
-            || (timer_current_ticks().wrapping_sub(link.last) as u64) < timer_frequency_hz() / 2
-        {
-            return;
+        if link.checking {
+            return false;
+        }
+        let decision = refresh::schedule(link.last, timer_current_ticks(), timer_frequency_hz(), || {
+            dev.controller == ControllerType::Ohci
+                && super::ohci::bulk_in_pending(dev.usb_addr, dev.ep_bulk_in)
+        });
+        match decision {
+            Refresh::Later => return false,
+            Refresh::Drain => return true,
+            Refresh::Now => {}
         }
         link.checking = true;
         (link.bus, link.media, dev.rx_bounce_phys)
@@ -529,6 +540,7 @@ fn refresh_vendor() {
         link.last = timer_current_ticks();
         link.checking = false;
     }
+    false
 }
 
 fn send_vendor_queue() {
@@ -593,8 +605,12 @@ pub fn poll_all() -> bool {
     if !in_use() {
         return false;
     }
-    refresh_vendor();
+    let drain = refresh_vendor();
     send_vendor_queue();
+    if drain {
+        // Poll again in 1 ms. Do not rearm the pipe between completion and refresh.
+        return true;
+    }
     let mut devs = CDC_ECM_DEVICES.lock();
     if let Some(dev) = devs.first_mut() {
         let pending = dev

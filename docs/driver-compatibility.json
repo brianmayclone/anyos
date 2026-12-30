@@ -3822,12 +3822,13 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Embedded PHY only. Excludes A and B variants. One pci-ohci USB redirection run on clean a71286e53c96 with kernel cc1fa97032 passed DHCP, cable reconnect, renewed DHCP, local DNS, four guest pings, 4096 variable-size echoes and removal. Host tests track the first missing sequence through the fixture queue, the final USB IN fragment sent to QEMU and decoded replies. Sending a fragment does not confirm guest receipt. A separate 16384-echo run on the same setup timed out with 271 replies from the first 272 requests. The fixture sent the final USB IN fragment for sequence 270 and saw no decoded reply for it by timeout. In a separate instrumented OHCI run, the simulator sent sequence 14. The guest rejected a 1366-byte aggregate before the receive queue. Decoded input, network delivery, queued output and completed output all skipped from 13 to 15. The rejected block length matches the expected length for 14, but its contents were not captured. Host tests cover all five aggregate sizes and truncated second frames. Another instrumented OHCI run lost echo 2871. For the 612-byte aggregate the fixture recorded 3b00c4ff at offset 0 and 2002dffd at offset 64. The guest saw c0071000 and 2002dffd with sequence 2871. The first four bytes match the start of an MII read setup packet. A host reconstruction confirms that changing the first header alone rejects both frames. In a separate OHCI trace, bulk IN completed during an MII control request. The first eight bytes in the receive buffer then matched the setup packet (4006000000000000). The decoder rejected the 362-byte block containing sequence 445. A host test reproduces this rejection. An experimental delay of PHY polling still lost echoes. In one instrumented trial sequence 8339 reached the transmit queue and a 1301-byte USB send failed. A further instrumented run with the experimental delay reported an OHCI timeout for a 1301-byte send at sequence 6739. The transfer descriptor still pointed to the start of the buffer. The fixture rejected a short 361-byte buffer, which may include later output. Host tests check truncated frames and distinguish buffered bytes from decoded replies. The fixture now reports usbredir offsets, tokens and relative arrival times on invalid output. A synthetic 64 + 297 byte split shows a second complete ICMP payload at offset 64. Two repeats with the same instrumented kernel decoded all 16384 replies each, leaving the original split unknown. With added wait sampling, two 16384-echo repeats passed. A 61440-echo run stopped at 56711 replies with sequence 56710 missing. Only the transmit completion stage skipped that sequence. The 297-byte OUT returned a transfer error within one OHCI frame increment, with HeadP equal to TailP and TD condition code 15 still pending. This separate failure did not trigger timeout sampling. The delay is not included. The cause of the timeout and the guest path for sequence 270 remain open (#1919). Physical adapters unverified.",
+    "scope": "Embedded PHY only. Excludes A and B variants. One pci-ohci USB redirection run on clean a71286e53c96 with kernel cc1fa97032 passed DHCP, cable reconnect, renewed DHCP, local DNS, four guest pings, 4096 variable-size echoes and removal. Host tests track the first missing sequence through the fixture queue, the final USB IN fragment sent to QEMU and decoded replies. Sending a fragment does not confirm guest receipt. A separate 16384-echo run on the same setup timed out with 271 replies from the first 272 requests. The fixture sent the final USB IN fragment for sequence 270 and saw no decoded reply for it by timeout. In a separate instrumented OHCI run, the simulator sent sequence 14. The guest rejected a 1366-byte aggregate before the receive queue. Decoded input, network delivery, queued output and completed output all skipped from 13 to 15. The rejected block length matches the expected length for 14, but its contents were not captured. Host tests cover all five aggregate sizes and truncated second frames. Another instrumented OHCI run lost echo 2871. For the 612-byte aggregate the fixture recorded 3b00c4ff at offset 0 and 2002dffd at offset 64. The guest saw c0071000 and 2002dffd with sequence 2871. The first four bytes match the start of an MII read setup packet. A host reconstruction confirms that changing the first header alone rejects both frames. In a separate OHCI trace, bulk IN completed during an MII control request. The first eight bytes in the receive buffer then matched the setup packet (4006000000000000). The decoder rejected the 362-byte block containing sequence 445. A host test reproduces this rejection. An experimental delay of PHY polling still lost echoes. In one instrumented trial sequence 8339 reached the transmit queue and a 1301-byte USB send failed. A further instrumented run with the experimental delay reported an OHCI timeout for a 1301-byte send at sequence 6739. The transfer descriptor still pointed to the start of the buffer. The fixture rejected a short 361-byte buffer, which may include later output. Host tests check truncated frames and distinguish buffered bytes from decoded replies. The fixture now reports usbredir offsets, tokens and relative arrival times on invalid output. A synthetic 64 + 297 byte split shows a second complete ICMP payload at offset 64. Two repeats with the same instrumented kernel decoded all 16384 replies each, leaving the original split unknown. With added wait sampling, two 16384-echo repeats passed. A 61440-echo run stopped at 56711 replies with sequence 56710 missing. Only the transmit completion stage skipped that sequence. The 297-byte OUT returned a transfer error within one OHCI frame increment, with HeadP equal to TailP and TD condition code 15 still pending. This separate failure did not trigger timeout sampling. A separate instrumented timeout at sequence 27779 showed HeadP reverting to its previous value after publication while the TD stayed pending for 500 ms. Alternating synchronous bulk descriptors alone still missed replies in two runs (6055 and 623). Combined with bounded PHY deferral, one pci-ohci run on clean a71286e53c96 passed renewed DHCP, DNS, guest pings, 61440 variable-size replies and detach. A long pending receive can still overlap control traffic. Repeatability and the guest path for sequence 270 remain open (#1919). Physical adapters unverified.",
     "source": "drivers/usb/cdc_ecm/vendor.rs",
     "evidence": [
       "tests/drivers/asix.py",
       "tests/drivers/asix_test.py",
       "tests/drivers/asix_frames.rs",
+      "tests/drivers/ohci_refresh.rs",
       "tests/drivers/ethernet_peer.py"
     ],
     "basis": "anyos",
@@ -3852,7 +3853,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Requires interface FF:FF:00. USB redirection fixture, physical adapters unverified.",
+    "scope": "Requires interface FF:FF:00. USB redirection fixture, physical adapters unverified. Shared OHCI link check scheduling changed under #1919. No new adapter-specific run.",
     "source": "drivers/usb/cdc_ecm/vendor.rs",
     "evidence": [
       "tests/drivers/ax88179_peer.py"
@@ -3881,7 +3882,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "LAN9500, LAN9500A and LAN951x with integrated PHY only. USB redirection fixture, physical adapters unverified.",
+    "scope": "LAN9500, LAN9500A and LAN951x with integrated PHY only. USB redirection fixture, physical adapters unverified. Shared OHCI link check scheduling changed under #1919. No new adapter-specific run.",
     "source": "drivers/usb/cdc_ecm/vendor.rs",
     "evidence": [
       "tests/drivers/smsc95xx_peer.py"
@@ -4700,9 +4701,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Any number of controllers. Keyboard, mouse and storage in a VM. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "USB host controller probe and enumeration. Any number of controllers. Keyboard, mouse and storage in a VM. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Synchronous bulk transfers on an unchanged idle endpoint alternate dummy descriptors and publish TailP only. Host tests model a stale HeadP writeback. One clean a71286e53c96 VM run with the updated kernel passed keyboard input, mouse reconnect, storage capacity, MBR read and storage removal (#1919).",
     "source": "drivers/usb/ohci.rs",
     "evidence": [
+      "tests/drivers/ohci_bulk.rs",
+      "tests/drivers/ohci_refresh.rs",
       "tests/drivers/ohci.py",
       "tests/drivers/usb_several.py",
       "tests/drivers/usb_sockets.rs"
