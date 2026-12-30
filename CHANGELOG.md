@@ -2,7 +2,7 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
-## 0.6.9436 (2026-12-30)
+## 0.6.10007 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).
 
@@ -32,6 +32,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - The default printer, remote access, fixed network addresses and changes in **Disk Utility** also work with the own account. Each change asks once. Before anything is erased, the question names the disk with its model and size. If its number, model or size, or the place of the chosen partition, has changed since then, nothing happens.
 - **Install all** in System Update asks once for everything and names each device.
 - The hint appears after a wrong password.
+- Every account changes its own password in **Settings** and with `passwd`. If the new one cannot be saved, the message says so instead of blaming the old password.
+- Changes to the system folders and to **Applications** need the password, also for an administrator. Finder asks when you put an app into **Applications**.
 - If an account without administrator rights needs an approval, the window suggests the account that manages the computer and no longer root (#2352).
 - When an account or a password changes, a copy of the old list of accounts is kept until the new one is saved.
 
@@ -92,7 +94,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - The Windows app installer now tells you when it cannot read an MSIX package signature (#2875).
 - Windows programs that need administrator approval now prompt for it. Approved programs run under a restricted account (#2352, #2882).
 - With an ordinary account, Windows programs can start the services that their installation allows users to start. Steam needs this from its second start on (#2971).
-- Known limit: with an ordinary account, Steam says at each start that its registry path is not writable. The first time, choose **Repair** and enter the password of an administrator, or Steam stays at its logo. The message comes back after that. Then choose **Ignore** (#2971, #2983).
+- Known limit: with an ordinary account, Steam says at each start that its registry path is not writable. The first time, choose **Repair** and enter the password of an administrator. If you choose **Ignore** first, Steam stays at its logo and has to be ended. The message comes back after that. Then choose **Ignore** (#2971, #2983).
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.
