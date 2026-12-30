@@ -41,7 +41,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Unity and .NET programs can create folders again when they pass empty security attributes. Universe Sandbox stopped loading there.
 - 32-bit Windows programs find more functions that games import, among them those Serious Sam 3 needs to start, and can draw text on 16-bit Direct3D 9 surfaces.
 - Windows games that ask the graphics card for the monitor get one, with all its resolutions, and can use the full screen.
-- Windows installers that carry their package inside a section of the program start, such as those of Visual C++ 2010.
 
 ## 0.6.9171 (2026-12-29)
 
