@@ -3,6 +3,7 @@
 // something happens. Whenever the change comes, before, during or after the
 // thread falls asleep, it has to arrive well before the safety net of 100 ms.
 // linux_net_wakeups [ROUNDS]: check, also on Linux.
+// linux_net_wakeups bind ROUNDS: only sockets that get their address during poll.
 // linux_net_wakeups idle SECONDS: wait for all of them while nothing happens.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -14,7 +15,9 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -105,17 +108,20 @@ static void bind_send(void) {
 static void bind_take(void) {
     char c;
     CHECK(read(late_bound, &c, 1) == 1);
-    CHECK(dup2(socket(AF_INET, SOCK_DGRAM, 0), late_bound) == late_bound);
+    int fresh = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(fresh >= 0 && dup2(fresh, late_bound) == late_bound && !close(fresh));
 }
 
-struct source { const char *name; int *fd; void (*send)(void), (*take)(void); };
+// `tight`: the change comes while the other thread is still on its way to sleep.
+struct source { const char *name; int *fd; void (*send)(void), (*take)(void); int tight; };
 static struct source sources[] = {
-    { "tcp", &server, tcp_send, tcp_take },
-    { "accept", &listener, accept_send, accept_take },
-    { "udp", &udp, udp_send, udp_take },
-    { "inotify", &watch, file_send, file_take },
-    { "signalfd", &sigfd, signal_send, signal_take },
-    { "bound later", &late_bound, bind_send, bind_take },
+    { "tcp", &server, tcp_send, tcp_take, 0 },
+    { "accept", &listener, accept_send, accept_take, 0 },
+    { "udp", &udp, udp_send, udp_take, 0 },
+    { "inotify", &watch, file_send, file_take, 0 },
+    { "signalfd", &sigfd, signal_send, signal_take, 0 },
+    { "bound later", &late_bound, bind_send, bind_take, 0 },
+    { "bound at once", &late_bound, bind_send, bind_take, 1 },
 };
 #define COUNT (sizeof sources / sizeof *sources)
 
@@ -123,6 +129,7 @@ static pthread_barrier_t start;
 static double sent;
 static struct source *current;
 static int rounds;
+static atomic_int begun;
 static void *change(void *arg) {
     unsigned seed = 7;
     sigset_t all;
@@ -132,7 +139,12 @@ static void *change(void *arg) {
     for (int i = 0; i < rounds; i++) {
         pthread_barrier_wait(&start);
         // Mostly around the moment when the other thread falls asleep.
-        pause_us(i % 16 ? rand_r(&seed) % 400 : 130000);
+        if (current->tight) {
+            while (atomic_load(&begun) != i + 1) sched_yield();
+            for (double until = now() + rand_r(&seed) % 40000 / 1e6; now() < until;) {}
+        } else {
+            pause_us(i % 16 ? rand_r(&seed) % 400 : 130000);
+        }
         sent = now();
         current->send();
         pthread_barrier_wait(&start);
@@ -148,10 +160,12 @@ static int check(struct source *source, int way) {
     pthread_t other;
     CHECK(!epoll_ctl(ep, EPOLL_CTL_ADD, *source->fd, &e));
     current = source;
+    atomic_store(&begun, 0);
     CHECK(!pthread_create(&other, 0, change, 0));
     for (int i = 0; i < rounds; i++) {
         struct pollfd p = { *source->fd, POLLIN, 0 };
         pthread_barrier_wait(&start);
+        atomic_store(&begun, i + 1);
         int n = way ? epoll_wait(ep, &e, 1, 5000) : poll(&p, 1, 5000);
         double end = now();
         CHECK(n == 1);
@@ -232,11 +246,20 @@ int main(int argc, char **argv) {
         return n != 0;
     }
 
-    rounds = argc > 1 ? atoi(argv[1]) : 300;
+    int only_bind = argc > 2 && !strcmp(argv[1], "bind");
+    rounds = argc > 1 ? atoi(argv[1 + only_bind]) : 300;
     CHECK(rounds > 0 && !pthread_barrier_init(&start, 0, 2));
-    for (size_t i = 0; i < COUNT; i++)
+    int most = rounds;
+    for (size_t i = only_bind ? COUNT - 1 : 0; i < COUNT; i++) {
+        rounds = sources[i].tight && !only_bind ? most * 10 : most;
         for (int way = 0; way < 3; way++)
             late += check(&sources[i], way);
+    }
+    if (only_bind) {
+        unlink(file);
+        puts(late ? "NET WAKEUPS FAILED" : "NET WAKEUPS PASS");
+        return late != 0;
+    }
 
     char data[4096] = {0};
     CHECK(!fcntl(client, F_SETFL, O_NONBLOCK));

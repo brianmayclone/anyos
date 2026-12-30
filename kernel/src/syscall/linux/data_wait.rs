@@ -144,7 +144,7 @@ impl DataWait {
                 }
                 event::Kind::Gone => false,
             },
-            FdKind::LinuxSocket { socket_id } => match socket::wakes(socket_id, &mut self.announced) {
+            FdKind::LinuxSocket { socket_id } => match self.socket_wakes(socket_id) {
                 // The end of the other side always counts, room only on demand.
                 Some(socket::Wakes::Pair { rx, tx }) => {
                     self.waiter.add(Source::Data(rx))
@@ -153,13 +153,23 @@ impl DataWait {
                 Some(socket::Wakes::Listener(token)) => self.waiter.add(Source::Listener(token)),
                 Some(socket::Wakes::Inet(source, becomes)) => {
                     self.changes |= becomes;
-                    self.waiter.add(Source::Socket(socket_id))
-                        && source.is_none_or(|source| self.waiter.add(source))
+                    source.is_none_or(|source| self.waiter.add(source))
                 }
                 None => false,
             },
             _ => false,
         }
+    }
+
+    /// What wakes for this socket, which can become another kind at any time.
+    /// So a change is registered first, and only what is read after that counts.
+    fn socket_wakes(&mut self, socket_id: u32) -> Option<socket::Wakes> {
+        let wakes = socket::wakes(socket_id, &mut self.announced)?;
+        let socket::Wakes::Inet(_, becomes) = wakes else { return Some(wakes) };
+        if !self.waiter.add(Source::Socket(socket_id)) {
+            return None;
+        }
+        if becomes { socket::wakes(socket_id, &mut self.announced) } else { Some(wakes) }
     }
 
     pub(super) fn add_connection(&mut self, connection: Option<u32>) {
