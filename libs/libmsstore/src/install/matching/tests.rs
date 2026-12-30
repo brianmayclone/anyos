@@ -132,10 +132,14 @@ fn nested_binary_requires_unique_machine_icon_and_full_installer_metadata() {
     reg.key =
         r"800000023\KSoftware\KMicrosoft\KWindows\KCurrentVersion\KUninstall\KViewer~0020Suite"
             .into();
-    reg.uninstall = r#""C:\Program Files (x86)\viewer-suite\bin\64bit\Uninstall.exe" /S"#.into();
-    let saved = identify(&p, &[], &entries).unwrap();
+    reg.uninstall = r#""C:\Program Files (x86)\viewer-suite\bin\64bit\Uninstall.exe""#.into();
+    let mut saved = identify(&p, &[], &entries).unwrap();
     assert!(present(&saved, &entries));
     assert!(super::super::commands::remove_exe(&saved).is_err());
+    let icon = core::mem::take(&mut saved.registration.target);
+    assert!(super::super::commands::remove_exe(&saved).is_ok());
+    assert!(!present(&saved, &entries));
+    saved.registration.target = icon;
     for field in [
         "icon",
         "args",
@@ -146,6 +150,8 @@ fn nested_binary_requires_unique_machine_icon_and_full_installer_metadata() {
         "user",
         "path",
         "tool",
+        "mixed",
+        "empty",
     ] {
         let mut altered = entries.clone();
         let [m, r] = &mut altered;
@@ -162,7 +168,12 @@ fn nested_binary_requires_unique_machine_icon_and_full_installer_metadata() {
                 r.target = m.target.clone();
             }
             _ => {
-                m.target = m.target.replace("view64", "uninstall");
+                let tool = match field {
+                    "mixed" => "bin/uninstall",
+                    "empty" => "",
+                    _ => "uninstall",
+                };
+                m.target = m.target.replace("view64", tool);
                 r.target = m.target.clone();
             }
         }

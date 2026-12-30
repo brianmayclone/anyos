@@ -95,6 +95,8 @@ pub(super) fn nested(p: &Product, menu: &Entry, entries: &[Entry]) -> bool {
     if !(root.eq_ignore_ascii_case("Program Files")
         || root.eq_ignore_ascii_case("Program Files (x86)"))
         || !dir.eq_ignore_ascii_case(&p.name.replace(' ', "-"))
+        || rest.contains('/')
+        || file.len() <= 4
         || !file.to_ascii_lowercase().ends_with(".exe")
         || super::removal_link(&file[..file.len() - 4], &menu.name)
     {
