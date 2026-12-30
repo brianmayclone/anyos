@@ -74,7 +74,7 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 21 | A06 | Store, F-Droid 3.13.0 | ja | ja | ja | nein | AntennaPod → Suche tagesschau → Search online → Die 20 Uhr Nachrichten (Audio). Vorschau sichtbar. Erste Folge öffnet Fehlerfenster statt Detailansicht, WebViewFactory wie A03 [#2901](https://github.com/brianmayclone/anyos/issues/2901). Wiedergabe ungeprüft. |
 | 22 | R002 | [Chrome](https://www.google.com/chrome/), Surf | nein | ? | ? | ? | Download Chrome ohne Aktion. Chrome-Familie → Andere Plattformen zeigt zweimal „Default label“, erste Liste nur eine Leerzeile [#2867](https://github.com/brianmayclone/anyos/issues/2867). |
 | 23 | M06 | [GIMP 3.2.8 Apple Silicon](https://www.gimp.org/downloads/), Firefox ESR | ja | ja | ja | ja | Finder nennt GNOME Foundation. Punkte.xcf aus L04 geöffnet, achten Punkt ergänzt und als Punkte.png exportiert. Finder → Bildanzeige zeigt alle acht Punkte bei 1920 × 1080. |
-| 24 | L06 | Store, Debian 1.2.2-2+b1 | ja | nein | ? | ? | Inkscape mit 43 Paketen. Nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 24 | L06 | Store, Debian 1.2.2-2+b1 | ja | nein | nein | ? | Inkscape mit 43 Paketen. Nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 25 | R003 | [Firefox 162.0.2 Windows x64, Deutsch](https://www.firefox.com/de/download/all/desktop-release/win64/de/), Surf | ja | nein | ? | ? | Finder-Doppelklick startet PE32-Lader. Kein Fenster. Meldung zu `_EH_prolog`, danach Status 0 [#2866](https://github.com/brianmayclone/anyos/issues/2866). |
 | 26 | R005 | [Zoom Workplace](https://zoom.us/download), Surf | nein | ? | ? | ? | Downloadbereich zwischen Kopf und Fuß leer, auch nach Klick auf „Client“ und Ablehnung der Cookies [#2869](https://github.com/brianmayclone/anyos/issues/2869). |
 | 27 | M07 | [calibre 9.21.0](https://calibre-ebook.com/download_osx), Firefox ESR | ja | ja | ja | ja | Adresse aus Surf eingefügt, DMG in 7-Zip geprüft. Finder nennt Kovid Goyal. Ohne Netzwerk und Ton mit Standardgerät eingerichtet. Add books → Downloads → dummy.pdf. Bibliothek zeigt zwei Bücher und PDF-Vorschau. |
@@ -188,7 +188,7 @@ GIMP-Symbol im Dock zurückholen und mit Eingabe bestätigen.
 | --- | ---: | ---: | ---: |
 | Laden | 28 | 2 | 0 |
 | Installieren | 17 | 9 | 4 |
-| Start | 20 | 2 | 8 |
+| Start | 20 | 3 | 7 |
 | Aufgabe | 16 | 3 | 11 |
 
 Die 30 Versuche verteilen sich auf neun Windows-, sechs Linux-, sieben
@@ -201,6 +201,18 @@ Vor dem Herunterfahren nach rund 59 Minuten zeigte Activity Monitor
 Im Store waren keine Updates verfügbar. In Downloads blieben die drei
 Testdateien dummy.pdf, dummy.7z und pattern.mp4. Die Prüfung der
 ausgeschalteten Platte ergab keine Fehler.
+
+Die Sicherung nach Versuch 30 war nach rund zwei Minuten abgeschlossen.
+Bis zum ersten Schreibtischbild nach dem Neustart vergingen rund 15 Sekunden.
+M07 über das Appmenü zeigte die importierte PDF samt Vorschau wieder.
+Bei L06 führte der Start über das Appmenü mit Netzwerk und ohne Ton
+zum internen Fehler. GTK brach wie bei L01 in gtkiconhelper.c:495 ab
+[#2904](https://github.com/brianmayclone/anyos/issues/2904).
+Bei L04 fehlten Symbole, die Anwendung blieb bedienbar.
+Das Appmenü fand weder „sudoku“ noch „open sudoku“
+[#2860](https://github.com/brianmayclone/anyos/issues/2860).
+Der Store öffnete A19 erneut, das Symbol erschien im Dock.
+Basic zeigte das erste Rätsel wieder als gelöst mit derselben Zeit.
 
 ## Kontrollen
 
