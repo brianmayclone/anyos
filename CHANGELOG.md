@@ -37,6 +37,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The web server gives up administrator rights before it answers visitors. It publishes only folders that everybody may read (#2813).
 - A new website is no longer hidden behind the default one, so its rewrite rules work. The SSL switch is gone, the web server has no encryption yet (#2813).
 
+### Power
+
+- Programs that draw 3D with the processor wake it less often. In a VM with 8 processors each drawing thread of GL Demo woke up at most 122 instead of up to 723 times per second, at the same frame rate (#2709).
+
 ### Drivers
 
 - FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).

@@ -11,6 +11,8 @@ pub use crate::bionic::{exit, serial_print, uptime_ms, write_bytes};
 #[cfg(not(feature = "axe"))]
 pub use libsyscall::{exit, serial_print, uptime_ms, write_bytes};
 
+use core::sync::atomic::AtomicU32;
+
 const SYS_GETPID: u32 = 6;
 const SYS_KILL: u32 = 13;
 const SYS_SYSINFO: u32 = 32;
@@ -18,6 +20,7 @@ const SYS_YIELD: u32 = 7;
 const SYS_SLEEP: u32 = 8;
 const SYS_SLEEP_US: u32 = 36;
 const SYS_THREAD_CREATE: u32 = 170;
+const SYS_WORD: u32 = 526;
 
 /// Get the number of online CPUs.
 pub fn cpu_count() -> u32 {
@@ -37,6 +40,20 @@ pub fn sleep_us(us: u32) {
 
 pub fn sleep_ms(ms: u32) {
     syscall1(SYS_SLEEP, ms as u64);
+}
+
+/// Sleeps while `word` contains `value`. May return early.
+pub fn wait_word(word: &AtomicU32, value: u32) {
+    const NO_LIMIT: u64 = u32::MAX as u64;
+    if syscall5(SYS_WORD, word.as_ptr() as u64, 0, value as u64, NO_LIMIT, 0) as u32 == u32::MAX {
+        // Not on this kernel, or not for 32-bit programs.
+        sleep_ms(1);
+    }
+}
+
+/// Wakes the thread that sleeps on `word`.
+pub fn wake_word(word: &AtomicU32) {
+    syscall5(SYS_WORD, word.as_ptr() as u64, 1, 1, 0, 0);
 }
 
 pub fn yield_cpu() {

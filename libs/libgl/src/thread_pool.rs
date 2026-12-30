@@ -111,11 +111,28 @@ const WORKER_IDLE: u32 = 0;
 const WORKER_WORK: u32 = 1;
 const WORKER_BUSY: u32 = 2;
 const WORKER_EXIT: u32 = 3;
+/// Idle, and only a wake-up brings it back.
+const WORKER_ASLEEP: u32 = 4;
 
 /// Per-worker control block.
 #[repr(C)]
 struct WorkerCtl {
     state: AtomicU32,
+}
+
+impl WorkerCtl {
+    /// Work or the end, for a worker that may be asleep.
+    fn call(&self, state: u32) {
+        if self.state.swap(state, Ordering::AcqRel) == WORKER_ASLEEP {
+            syscall::wake_word(&self.state);
+        }
+    }
+
+    /// Sleeps until `call`. May return early.
+    fn sleep(&self) {
+        let _ = self.state.compare_exchange(WORKER_IDLE, WORKER_ASLEEP, Ordering::AcqRel, Ordering::Acquire);
+        syscall::wait_word(&self.state, WORKER_ASLEEP);
+    }
 }
 
 /// Global thread pool state.
@@ -326,10 +343,10 @@ fn worker_main(id: usize) {
             }
             if idle_spins < 2000 {
                 core::hint::spin_loop();
+                idle_spins += 1;
             } else {
-                syscall::sleep_ms(1);
+                ctl.sleep();
             }
-            idle_spins = idle_spins.saturating_add(1);
         }
 
         compute_triangles();
@@ -506,7 +523,7 @@ pub fn shutdown_pool() {
         if let Some(pool) = POOL.as_mut() {
             let n = pool.num_workers;
             for i in 0..n {
-                pool.workers[i].state.store(WORKER_EXIT, Ordering::Release);
+                pool.workers[i].call(WORKER_EXIT);
             }
             syscall::sleep_us(2000);
             for i in 0..n {
@@ -876,7 +893,7 @@ pub fn flush_frame(ctx: &mut crate::state::GlContext) {
     JOBS.store(jobs, Ordering::Relaxed);
     TRIS.store(pool.tri_count as u32, Ordering::Relaxed);
     for worker in &pool.workers[..n] {
-        worker.state.store(WORKER_WORK, Ordering::Release);
+        worker.call(WORKER_WORK);
     }
     let mut rest = alloc::vec::Vec::new();
     if jobs > 0 {
@@ -901,7 +918,7 @@ pub fn flush_frame(ctx: &mut crate::state::GlContext) {
             continue;
         }
         let mut wait_spins: u32 = 0;
-        while worker.state.load(Ordering::Acquire) != WORKER_IDLE {
+        while worker.state.load(Ordering::Acquire) == WORKER_BUSY {
             if wait_spins < 100 {
                 core::hint::spin_loop();
             } else {
