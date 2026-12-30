@@ -13,6 +13,10 @@ mod categories;
 mod native;
 #[path = "../../apps/store/src/identity.rs"]
 mod identity;
+#[path = "../../apps/store/src/layout.rs"]
+mod layout;
+#[path = "../../apps/store/src/metadata.rs"]
+mod metadata;
 #[path = "../../apps/store/src/grouping.rs"]
 mod grouping;
 #[path = "../../apps/store/src/reason.rs"]

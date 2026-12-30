@@ -3,12 +3,16 @@
 1. Open **App Store** from the Dock or the launcher.
 2. Search or choose a category. **Discover** shows a selection of apps.
 3. Choose **Get** to see what was tested. When several versions are available,
-   **Version** lets you change the recommendation before you install.
-4. Choose **Install**, then **Open**. Desktop apps also appear in **Applications**.
+   select a card under **Choose a version** to change the selection.
+4. Choose **Get** on the app page, then **Open**. Desktop apps also appear in **Applications**.
 
 For example, search for **Firefox**. One result offers both Firefox ESR for
 Linux and Firefox for Mac when both are available. The recommendation uses
 the strongest recorded test. Read the notes to see which tasks worked.
+
+Select a screenshot to enlarge it. The download and disk estimates include
+the extra components needed on the first Linux installation. A screenshot
+can show a different release. Read **What works on anyOS** for limitations.
 
 **Updates** and **Installed** show apps together across sources. When you
 have more than one version installed, select the one you want to manage.
@@ -26,7 +30,7 @@ anyOS. [Details](../axe/README.md#published-versions)
 
 ## The first Linux program
 
-Choose **Install** as usual. The first installation downloads about 61 MB of
+Choose **Get** on the app page as usual. The first installation downloads about 61 MB of
 additional components and takes longer.
 
 ## Remove a program

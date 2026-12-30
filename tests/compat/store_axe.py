@@ -15,12 +15,12 @@ from PIL import Image
 
 os.environ["ANYOS_VM_PREVIEW"] = "1"
 os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "AXE/Aegis")
-from axe_store import CLOSE_APP, FIRST_ACTION, FIRST_TITLE, Store
+from axe_store import BACK, CLOSE_APP, FIRST_ACTION, FIRST_TITLE, Store
 from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check
 
-REMOVE = (455, 485)
+REMOVE = (760, 580)
 
 
 def wait_removed(guest):
@@ -61,8 +61,14 @@ def exercise(guest, socket):
         time.sleep(1)
         store.click(*FIRST_TITLE)
         time.sleep(1)
+        # Aegis lists its permissions above Remove in the right column.
+        mouse((800, 420), *(["wheel-down"] * 40))
         guest.screenshot("remove")
         store.click(*REMOVE)
+        # Removal keeps the page open. Return to the row to check Get.
+        time.sleep(1)
+        mouse((800, 420), *(["wheel-up"] * 40))
+        store.click(*BACK)
         wait_removed(guest)
         print("PASS Store catalog, package check, Aegis window and removal")
 

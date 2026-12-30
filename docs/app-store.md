@@ -12,7 +12,7 @@ Matching display names alone cannot join editions. A search for a known product
 such as Firefox shows the product and omits add-ons and mentions in descriptions.
 Use a more specific query such as Firefox Klar to find a different product.
 
-Choose **Get** to review the recommended edition. Open **Version** to choose
+Choose **Get** to review the recommended edition. Use **Choose a version** to select
 another one. The recommendation uses the strongest recorded test for that
 edition. For equal results the order is anyOS, Linux, Windows, Mac, Android.
 An app that only started ranks below one with a tested task. An untested app
@@ -21,6 +21,22 @@ ranks above a known failure. Check the notes for limitations.
 **Installed** selects an installed edition, **Updates** one with an update.
 The version picker still shows the other editions. Installing or removing
 one edition leaves the others in place.
+
+### Reading the app page
+
+The top button applies to the selected card. The chooser only appears for
+multiple available editions. Known launch failures are omitted from the choices.
+Select an image for a larger view. The preview can show a different release.
+Screenshots load in the background on opening the page. The per-user image
+cache has 16 slots of at most 3 MiB plus 64 bytes each. Offline use still
+includes the [bundled descriptions and sizes](../apps/store/details.md).
+
+An approximate download includes package dependencies and, on a fresh Linux
+profile, about 61 MB of setup data. The corresponding disk estimate includes
+about 198 MB of base packages. These are decimal estimates from a Bookworm
+snapshot. Actual transfers depend on existing packages and caches. Disk
+estimates exclude temporary space and the package cache. Missing values are
+omitted. Android permissions describe the package declaration.
 
 ## Installing software
 
@@ -39,7 +55,7 @@ Linux apps show a status based on checks performed under LXE.
 | Not tested | No anyOS compatibility test has been recorded. The package may fail to install or run. |
 
 1. Select **Get** or open the app details. Review the status and requirements.
-2. Choose **Install** to set up any missing components automatically. The first
+2. Choose **Get** on the app page to set up any missing components automatically. The first
    Linux installation downloads about 61 MB extra with a cold cache on Bookworm.
    The Store verifies readiness again after setup and before
    running the installer. If setup fails, retry from the app details.
@@ -119,8 +135,8 @@ results and system information to the vendor.
 Free Mac programs in search and categories run through [MXE](mxe/README.md). [What was tried](app-compatibility.md#macos-apps)
 lists what works in each of them and what does not.
 
-**Get** and then **Install** download the program from its maker, not from
-anyOS. The size and the SHA-256 checksum have to match the list in the system,
+**Get** on the app page downloads the program directly from its maker.
+The size and the SHA-256 checksum have to match the list in the system,
 and the signature is checked. A file that differs is deleted, and nothing is
 installed. The program then appears in **Applications** and shows **Open**.
 **Remove** deletes it, but keeps the documents and settings in the home folder.
