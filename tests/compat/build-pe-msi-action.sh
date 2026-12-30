@@ -10,6 +10,10 @@ trap 'rm -rf "$work"' EXIT
 bash "$src/build-pe-msi-database.sh" "$out/action.exe" --action
 cd "$work"
 arch=${2:-x64}
+probe_flags=(-DWXE_TEST_UI_GUARD)
+if [[ ${3:-} == --first-continue ]]; then
+    probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET)
+fi
 case $arch in
     x64) target=x86_64; machine=i386:x86-64; options=(); suffix=''; get='' ;;
     x86) target=i686; machine=i386; suffix=@12; get=@16
@@ -33,10 +37,23 @@ printf '%s\n' 'LIBRARY msi.dll' EXPORTS "MsiSetPropertyW$suffix @145 NONAME" \
 printf '%s\n' "MsiSetExternalUIRecord$get" >> msi.def
 llvm-dlltool -m "$machine" -k -d msi.def -l msi.lib
 clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector \
-    -Wall -Wextra -Werror -DWXE_TEST_UI_GUARD -c "$src/windows_msi_action_dll.c" -o probe.obj
+    -Wall -Wextra -Werror "${probe_flags[@]}" -c "$src/windows_msi_action_dll.c" -o probe.obj
 lld-link /machine:"$arch" /nodefaultlib /dll /noentry /out:probe.dll "${options[@]}" probe.obj msi.lib
 cp "$src/windows_msi_action.wxs" probe.wxs
 wixl -a x64 -o "$out/probe.msi" probe.wxs
+
+# Retain the ordinary client checks for the FirstSequence variants.
+if [[ ${3:-} == --first-sequence || ${3:-} == --first-continue ]]; then
+    msiinfo export "$out/probe.msi" CustomAction >original.idt
+    if [[ $3 == --first-sequence ]]; then
+        sed $'s/^SetFolder\t51\t/SetFolder\t307\t/' original.idt >CustomAction.idt
+        grep -q $'^SetFolder\t307\t' CustomAction.idt
+    else
+        sed $'s/^SetFlag\t1\t/SetFlag\t321\t/' original.idt >CustomAction.idt
+        grep -q $'^SetFlag\t321\t' CustomAction.idt
+    fi
+    msibuild "$out/probe.msi" -i CustomAction.idt
+fi
 
 if [[ ${3:-} == --scheduled ]]; then
     printf 'core\n' >hello.txt

@@ -38,6 +38,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- Windows Installer supports FirstSequence property assignments and keeps property changes from FirstSequence DLL actions marked Continue (#7).
 - New Windows shortcuts now explain when the System permission is missing and an app cannot start.
 - The Windows loader accepts 64-bit relocation blocks without an extra padding word (#2950).
 

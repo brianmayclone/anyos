@@ -67,7 +67,7 @@ pub(super) fn identifier(s: &str) -> bool {
 /// DLL actions that run at their place in the sequence: type 1, also with
 /// Continue (64), Async (128) or FirstSequence (256).
 pub(super) fn immediate_dll(kind: usize) -> bool {
-    matches!(kind, 1 | 65 | 193 | 257)
+    matches!(kind, 1 | 65 | 193 | 257 | 321)
 }
 
 type Props<'a> = BTreeMap<&'a str, Cow<'a, str>>;
@@ -259,7 +259,7 @@ pub(super) fn given_condition(
     if let Some(table) = db.get("!CustomAction") {
         let rows = table.len() / super::action_width(db, pool)?;
         for r in 0..rows {
-            if matches!(word(table, 2 * (rows + r))? ^ 0x8000, 35 | 51) {
+            if matches!(super::schedule::execute_kind(table, 2 * (rows + r))?, 35 | 51) {
                 props.remove(*pool.get(word(table, 2 * (2 * rows + r))?)?);
             }
         }
@@ -814,7 +814,7 @@ fn cost_for_user<'a>(
             if strict && options.empty_native_schedule && super::native_image::action(name) {
                 continue;
             }
-            let ty = word(table, 2 * (rows + r))? ^ 0x8000;
+            let ty = super::schedule::execute_kind(table, 2 * (rows + r))?;
             let source = *pool.get(word(table, 2 * (2 * rows + r))?)?;
             let target = *pool.get(word(table, 2 * (3 * rows + r))?)?;
             // Availability of an immediate DLL host is relevant only when
