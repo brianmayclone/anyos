@@ -92,6 +92,13 @@ pub(super) fn unused_directory(db: &Streams, pool: &[&str], key: &str) -> Option
     Some(true)
 }
 
+// Only the execute sequence runs here. FirstSequence therefore sets the
+// property once at its scheduled position. Preserve all other flag combinations.
+pub(super) fn execute_kind(table: &[u8], offset: usize) -> Option<usize> {
+    let kind = word(table, offset)? ^ 0x8000;
+    Some(if kind == (51 | 0x100) { 51 } else { kind })
+}
+
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
 
 fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>> {
@@ -103,7 +110,7 @@ fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>
     let mut actions = BTreeMap::new();
     for r in 0..count {
         let name = *pool.get(word(table, 2 * r)?)?;
-        let kind = word(table, 2 * (count + r))? ^ 0x8000;
+        let kind = execute_kind(table, 2 * (count + r))?;
         let extra = if width == 12 {
             long(table, 8 * count + 4 * r)?
         } else {
@@ -697,10 +704,35 @@ mod tests {
     }
 
     #[test]
+    fn first_sequence_property_precedes_costing() {
+        use super::super::sequence::{cost, preview};
+        let package = |kind: &str, position: &str, extra: &str| sample(&[
+            ("Directory", &[&["TARGETDIR"], &[""], &["SourceDir"]]),
+            ("CustomAction", &[&["Set"], &[kind], &["MODERN"], &["TRUE"], &[extra, ""]]),
+            ("Component", &[&["Test"], &[""], &["TARGETDIR"], &["#0"], &["NOT MODERN"], &[""]]),
+            ("InstallExecuteSequence", &[
+                &["Set", "CostFinalize"], &["VersionNT>=602", ""], &[position, "#1000"],
+            ]),
+        ]);
+        let options = Default::default();
+        for kind in ["#51", "#307"] {
+            let db = package(kind, "#797", "");
+            assert_eq!(preview(&db).unwrap().components, [("Test", Some(false))]);
+            assert_eq!(cost(&db, &options, true).unwrap().components, [("Test", Some(false))]);
+            let late = package(kind, "#1001", "");
+            assert_eq!(preview(&late).unwrap().components, [("Test", None)]);
+        }
+        // OncePerProcess, combined flags and non-null ExtendedType remain unsupported.
+        for (kind, extra) in [("#563", ""), ("#371", ""), ("#307", "#1")] {
+            assert!(cost(&package(kind, "#797", extra), &options, true).is_none());
+        }
+    }
+
+    #[test]
     fn actions_before_the_first_change() {
         const CODE: &str = "{11111111-2222-3333-4444-555555555555}";
         let steps = ["InstallInitialize", "Set", "Skip", "Run", "InstallFiles", "After"];
-        let sample = |second: &str| {
+        let sample = |second: &str, kind: &str| {
             sample(&[
                 ("Property", &[&["ProductCode"], &[CODE]]),
                 ("Binary", &[&["Lib"], &[""]]),
@@ -708,7 +740,7 @@ mod tests {
                     "CustomAction",
                     &[
                         &["Set", "Skip", "Run", "After"],
-                        &["#51", "#1", "#1", "#1"],
+                        &[kind, "#1", "#1", "#1"],
                         &["PROP", "Lib", "Lib", "Lib"],
                         &["text", "Entry", "Entry", "Entry"],
                         &["", "", "", "", "", "", "", ""],
@@ -724,17 +756,19 @@ mod tests {
                 ),
             ])
         };
-        let db = sample("Set");
+        let db = sample("Set", "#51");
         let options = Default::default();
         let live = |name| Live { name, condition: None };
         // The files of "After" are not there before the script runs either.
-        let expected = (vec![live("Set"), live("Run"), live("After")], vec!["Run", "After"]);
-        assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some(expected));
+        let expected = || (vec![live("Set"), live("Run"), live("After")], vec!["Run", "After"]);
+        assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some(expected()));
+        let db = sample("Set", "#307");
+        assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some(expected()));
         let rest = before_files(&db, &options, &["Set"], |_| Some(true)).unwrap().0;
         assert_eq!(rest, [live("Run"), live("After")]);
         assert!(before_files(&db, &options, &[], |_| Some(false)).is_none());
         // An unknown step in front of the action could change something.
-        assert!(before_files(&sample("Unknown"), &options, &[], |_| Some(true)).is_none());
+        assert!(before_files(&sample("Unknown", "#51"), &options, &[], |_| Some(true)).is_none());
     }
 
     #[test]

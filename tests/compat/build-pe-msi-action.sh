@@ -38,6 +38,14 @@ lld-link /machine:"$arch" /nodefaultlib /dll /noentry /out:probe.dll "${options[
 cp "$src/windows_msi_action.wxs" probe.wxs
 wixl -a x64 -o "$out/probe.msi" probe.wxs
 
+# Exercise the same property and verification path with FirstSequence set.
+if [[ ${3:-} == --first-sequence ]]; then
+    msiinfo export "$out/probe.msi" CustomAction >original.idt
+    sed $'s/^SetFolder\t51\t/SetFolder\t307\t/' original.idt >CustomAction.idt
+    grep -q $'^SetFolder\t307\t' CustomAction.idt
+    msibuild "$out/probe.msi" -i CustomAction.idt
+fi
+
 if [[ ${3:-} == --scheduled ]]; then
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt

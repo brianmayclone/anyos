@@ -557,6 +557,7 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
             result = ACTION_FAILED;
             break;
         case 51:
+        case 51 | 0x100: // FirstSequence does not change an explicit invocation.
             result = run_property_action(session, row);
             break;
         default:
