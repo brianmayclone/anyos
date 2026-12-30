@@ -2476,12 +2476,12 @@ Signed binary from virtio-win 0.1.302, unchanged. DHCP and repeated 64 MiB downl
 <a id="driver-platform-acpi-thermal"></a>
 ### ACPI thermal zones
 
-Temperatures only, as of the last reading of at most 15 or 60 seconds ago. Checked with simulated firmware. No cooling policy, trip points or fans.
+Read-only _TMP snapshots. Minimum sampling intervals are 15 s or 60 s for slow firmware. Readings expire after 30 s or 120 s respectively. Host and LXE models cover concurrent publication, expiry, missing readings and recovery (#2823). No cooling policy, trip points or fans.
 
 - **Models** `Thermal zones of the firmware with _TMP`
 - **License** MIT
 - **Source** [drivers/platform/acpi_thermal.h](../drivers/platform/acpi_thermal.h)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/control.c](../tests/power/control.c)
+- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/control.c](../tests/power/control.c), [tests/power/zones.rs](../tests/power/zones.rs)
 
 <a id="driver-free-piixpm"></a>
 ### AMD SMBus

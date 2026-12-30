@@ -3991,11 +3991,12 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Temperatures only, as of the last reading of at most 15 or 60 seconds ago. Checked with simulated firmware. No cooling policy, trip points or fans.",
+    "scope": "Read-only _TMP snapshots. Minimum sampling intervals are 15 s or 60 s for slow firmware. Readings expire after 30 s or 120 s respectively. Host and LXE models cover concurrent publication, expiry, missing readings and recovery (#2823). No cooling policy, trip points or fans.",
     "source": "drivers/platform/acpi_thermal.h",
     "evidence": [
       "tests/power/README.md",
-      "tests/power/control.c"
+      "tests/power/control.c",
+      "tests/power/zones.rs"
     ],
     "basis": "anyos",
     "shipped": true,

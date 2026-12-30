@@ -46,8 +46,10 @@ pub(super) fn sample() {
 
 /// Number and tenths of a degree Celsius of the zones that answered lately
 pub(crate) fn temperatures() -> impl Iterator<Item = (u8, i32)> {
+    // A worker may publish a newer timestamp while we acquire the lock.
+    let snapshot = *LAST.lock();
     let now = real_ms_since_boot();
-    let last = (*LAST.lock()).filter(|last| now.wrapping_sub(last.at) <= 2 * last.pause);
+    let last = snapshot.filter(|last| now.wrapping_sub(last.at) <= 2 * last.pause);
     let values = last.map_or([0; ZONES], |last| last.values);
     (0u8..).zip(values).filter(|(_, value)| *value != 0).map(|(i, value)| (i, value as i32 - 2732))
 }
