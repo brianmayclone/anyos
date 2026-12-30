@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: MIT
 """Build or verify the two-account MSI worker probe (#2010)."""
 import argparse
+import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
 
 from run import check
-from windows_msi_filter import measure
+from windows_msi_filter import DRIVE, measure
 
 
 def add_version_check(out):
@@ -105,6 +106,28 @@ def verify(data, uid, *, x64=False, registry=False):
         print(uid, name.decode(), status)
 
 
+def compare_runs(paths):
+    remaining = {(uid, engine) for uid in (0, 1000) for engine in ("syswow64", "system32")}
+    required = {DRIVE + name for name in ("plain.msi", "gate.msi", "high.msi")}
+    reference = None
+    for path in paths:
+        record = json.loads((path / "inputs.json").read_text())
+        uid, engine = record["uid"], record["engine"]
+        check(type(uid) is int and (uid, engine) in remaining, f"{path}: unexpected or repeated account/engine")
+        remaining.remove((uid, engine))
+        inputs = record["inputs"]
+        check(isinstance(inputs, dict) and required <= inputs.keys(), f"{path}: incomplete package list")
+        check(re.fullmatch(r"[0-9a-f]{40}", record["base"]) and
+              all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in (record["disk"], *inputs.values())),
+              f"{path}: invalid input digest")
+        identity = record["base"], record["disk"], inputs
+        if reference is None:
+            reference = identity
+        check(identity == reference, f"{path}: baseline or injected files differ")
+        verify((path / "verify.log").read_bytes(), uid, registry=True, x64=engine == "system32")
+    check(not remaining, "incomplete account and engine coverage")
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--registry", action="store_true", help="include the version search and high minimum control")
@@ -112,8 +135,11 @@ if __name__ == "__main__":
     mode.add_argument("--build", type=Path, metavar="OUT")
     mode.add_argument("--check", type=Path, nargs=2, metavar=("STANDARD_LOG", "ROOT_LOG"))
     mode.add_argument("--check-x64", type=Path, nargs=2, metavar=("STANDARD_LOG", "ROOT_LOG"))
+    mode.add_argument("--compare", type=Path, nargs=4, metavar="RUN", help="check four registry guest directories")
     args = cli.parse_args()
-    if args.build:
+    if args.compare:
+        compare_runs(args.compare)
+    elif args.build:
         build(args.build, registry=args.registry)
     else:
         for path, uid in zip(args.check or args.check_x64, (1000, 0)):

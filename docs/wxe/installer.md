@@ -634,8 +634,11 @@ Repeat with `--x64`, `--root`, and both options together, using a new
 output directory each time. Use `--base` to pin the same resolved baseline
 directory across runs. Optional `--kernel` (flat binary) and `--wxe` replace
 files in the temporary overlay. Each run saves the serial log and
-`inputs.json` with the baseline identity and input hashes. Compare these
-before comparing results. Verification runs after the VM has stopped.
+`inputs.json` with the baseline identity and input hashes. Verification runs
+after the VM has stopped. Pass all four output directories in any order to
+`python3 tests/compat/windows_msi_privilege.py --compare USER32 USER64 ROOT32 ROOT64`.
+This checks that the baseline commit, disk digest and injected file hashes
+match, requires each account and engine pair once and rechecks every log.
 
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
