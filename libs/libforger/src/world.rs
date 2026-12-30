@@ -121,6 +121,12 @@ pub struct Chunk {
     natural: [u8; 256],
     /// Highest cell of sand that somebody or gravity moved, zero for none.
     poured: [u8; 256],
+    /// Gravel below the rails of a bridge, zero for none. The land goes on
+    /// below it.
+    deck: [u8; 256],
+    /// Holes that belong to the land and lead into no cave, a bit for each
+    /// column.
+    soft: [u16; 16],
     /// Height of the land per column as it was reckoned, before trees, houses
     /// and rails. Reckoning it again is slow.
     pub ground: Option<[i16; 256]>,
@@ -138,6 +144,8 @@ impl Chunk {
             max_y: 0,
             natural: [0; 256],
             poured: [0; 256],
+            deck: [0; 256],
+            soft: [0; 16],
             ground: None,
             nest: None,
             sunflowers: false,
@@ -147,7 +155,11 @@ impl Chunk {
     /// Remember the ground before anybody changes it.
     pub fn survey(&mut self) {
         for i in 0..256 {
-            self.natural[i] = if self.natural[i] == BUILT { 0 } else { self.surface(i) };
+            self.natural[i] = match self.natural[i] {
+                BUILT => 0,
+                SPANNED => self.ground.map_or(0, |land| self.surface_below(i, land[i].max(0) as usize)),
+                _ => self.surface(i),
+            };
         }
     }
 
@@ -167,13 +179,35 @@ impl Chunk {
         self.natural[z * 16 + x] = BUILT;
     }
 
+    /// The land goes on below a bridge above this column.
+    pub fn span(&mut self, x: usize, z: usize) {
+        self.natural[z * 16 + x] = SPANNED;
+    }
+
+    /// The land runs down into the hole of this column.
+    pub fn soften(&mut self, x: usize, z: usize) {
+        self.soft[z] |= 1 << x;
+    }
+
+    /// Rails run over a bridge above this column, on gravel in cell `y`.
+    pub fn bear(&mut self, x: usize, y: i32, z: usize) {
+        self.deck[z * 16 + x] = y as u8;
+    }
+
     /// Look for loose sand on top of a column that has changed.
     #[inline]
     fn heap(&mut self, x: usize, z: usize) {
         let i = z * 16 + x;
         let natural = self.natural[i] as usize;
         let intact = (1..CHUNK_Y).contains(&natural) && block::is_solid(self.get(x, natural, z));
-        let lowest = if intact { natural + 1 } else { 1 };
+        let deck = self.deck[i] as usize;
+        let lowest = if deck > 0 && self.get(x, deck, z) == block::GRAVEL {
+            deck + 1
+        } else if intact {
+            natural + 1
+        } else {
+            1
+        };
         let open = |id| matches!(id, block::AIR | block::WATER | block::LAVA) || block::is_slim(id);
         // Stop at the first floor, even after digging through the original
         // surface. Air above sand in a cave does not make it a heap up here.
@@ -189,12 +223,16 @@ impl Chunk {
 
     #[inline]
     fn surface(&self, i: usize) -> u8 {
-        let y = crate::relief::surface((1..=self.max_y).rev().map(|y| (y, self.get(i % 16, y, i / 16))));
+        self.surface_below(i, self.max_y)
+    }
+
+    fn surface_below(&self, i: usize, top: usize) -> u8 {
+        let y = crate::relief::surface((1..=top.min(self.max_y)).rev().map(|y| (y, self.get(i % 16, y, i / 16))));
         // The floor of a cave that is open to the sky is no part of the hill
         // around it, whose slopes would close the way in.
         let cave = matches!(self.get(i % 16, y as usize, i / 16), block::LIMESTONE | block::MOSS);
         let below = self.ground.as_ref().is_some_and(|land| (y as i16) + DEEP < land[i]);
-        if cave && below { 0 } else { y }
+        if cave && below && self.soft[i / 16] >> (i % 16) & 1 == 0 { 0 } else { y }
     }
 
     #[inline]
@@ -223,6 +261,8 @@ impl Chunk {
 
 /// Mark of a column with a building, higher than any land.
 const BUILT: u8 = 255;
+/// The same for one below a bridge.
+const SPANNED: u8 = 254;
 
 pub struct World {
     pub chunks: chunks::Chunks,
@@ -409,6 +449,13 @@ impl World {
     pub fn natural(&self, x: i32, z: i32) -> i32 {
         let i = local_coord(z) * 16 + local_coord(x);
         self.chunks.get(&(chunk_coord(x), chunk_coord(z))).map_or(0, |c| if c.poured[i] > 0 { c.poured[i] } else { c.natural[i] } as i32)
+    }
+
+    /// The gravel below the rails of a bridge, if a place is on it.
+    #[inline]
+    pub fn deck(&self, [x, y, z]: [i32; 3]) -> Option<i32> {
+        let deck = self.chunks.get(&(chunk_coord(x), chunk_coord(z)))?.deck[local_coord(z) * 16 + local_coord(x)] as i32;
+        (deck > 0 && y + 2 > deck && self.get_block(x, deck, z) == block::GRAVEL).then_some(deck)
     }
 
     /// Whether the top of a column is a heap of sand or the like.

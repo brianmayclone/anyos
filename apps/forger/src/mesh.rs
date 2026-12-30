@@ -85,6 +85,8 @@ mod vegetation;
 pub mod shelter;
 #[path = "mesh/skylight.rs"]
 pub mod skylight;
+#[path = "mesh/viaduct.rs"]
+mod viaduct;
 #[path = "mesh/rubble.rs"]
 mod rubble;
 #[path = "mesh/oak.rs"]
@@ -209,6 +211,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     let mut cells = cells::Cells::new(world, cx, cz, max_y);
     let slopes = if far { Vec::new() } else { shingles::find(world, cx, cz) };
     slopes.iter().for_each(|([x, z], p)| cells.hide(*x, p.y, *z));
+    let arches = viaduct::find(world, cx, cz, &mut cells);
     // Cells up to here belong to the ground, which is drawn apart.
     let mut own = [0; CHUNK_X * CHUNK_Z];
     let mut low = 0;
@@ -431,7 +434,12 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     }
 
     plants.trunks(world, cx, cz);
+    ground.feet(world, &mut plants.trees);
     tunnel::build(world, cx, cz, far, &mut plants.trees);
+    viaduct::build(&arches, far, &mut plants.trees);
+    if !far {
+        viaduct::beds(world, cx, cz, &mut plants.trees);
+    }
     castle::build(world, cx, cz, far, &mut plants.trees);
     spruce::build(&mut plants.trees, world, cx, cz, far);
     if far {

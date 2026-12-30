@@ -268,7 +268,7 @@ fn feet_go_up_and_down_but_not_through() {
     let (mut walked, mut walls) = (0, 0);
     for [x, z] in columns(&w).into_iter().step_by(7) {
         let mut at = [x as f32 + 0.5, 0.0, z as f32 + 0.5];
-        let Some(y) = relief::height(&w, at[0], at[2]) else { continue };
+        let Some(y) = relief::height(&w, [at[0], 200.0, at[2]]) else { continue };
         at[1] = y;
         for _ in 0..60 {
             let next = add(at, [0.07, 0.0, 0.02]);
@@ -349,7 +349,7 @@ fn wide_feet_get_over_every_edge_of_the_land() {
             let place = |i: i32| if line % 2 == 0 { [ax, az + i as f32 * 0.072] } else { [az - sz as f32 + sx as f32 + i as f32 * 0.072, ax - sx as f32 + sz as f32] };
             for i in 0..1500 {
                 let ([x, z], [nx, nz]) = (place(i), place(i + 1));
-                let Some(y) = relief::height(&w, x, z) else { continue };
+                let Some(y) = relief::height(&w, [x, 200.0, z]) else { continue };
                 let Tread::Ground(ground) = relief::tread(&w, [x, y, z], [nx, y, nz]) else { continue };
                 // Ground at the feet as whole blocks, trees and walls apart.
                 let hits = |feet: f32| {
@@ -475,7 +475,7 @@ fn broad_animals_come_out_beside_a_wall() {
 /// The hill around a shaft does not run together over the floor of the cave.
 #[test]
 fn a_cave_that_is_open_to_the_sky_stays_open() {
-    let mut shafts = 0;
+    let (mut shafts, mut hollows) = (0, 0);
     for seed in [164, 2024, 206587237] {
         let mut w = World::with_land(seed, 8);
         let (sx, sz) = w.start;
@@ -483,12 +483,18 @@ fn a_cave_that_is_open_to_the_sky_stays_open() {
         for (x, z) in (-100..100).flat_map(|i| (-100..100).map(move |k| (sx + i, sz + k))) {
             let Some(top) = (1..250).rev().find(|y| w.is_solid(x, *y, z)) else { continue };
             if matches!(w.get_block(x, top, z), block::LIMESTONE | block::MOSS) && top + 2 < w.height(x, z) {
+                // Only clefts and small holes belong to the land around them.
+                if w.natural(x, z) > 0 {
+                    hollows += 1;
+                    assert!(top + 10 > w.height(x, z), "the shaft at {x},{z} is filled");
+                    continue;
+                }
                 shafts += 1;
                 assert!(Slope::of(&w, x, z).is_none(), "the shaft at {x},{z} is filled");
             }
         }
     }
-    assert!(shafts > 20, "{shafts}");
+    assert!(shafts > 10 && hollows > 8, "{shafts} {hollows}");
 }
 
 #[test]

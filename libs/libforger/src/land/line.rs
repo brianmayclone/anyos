@@ -2,6 +2,8 @@
 //! through its band of the map, with a stop every three kilometres. It keeps
 //! gentle slopes: through cuttings and tunnels, over banks and viaducts.
 
+#[path = "arch.rs"]
+pub mod arch;
 #[path = "bore.rs"]
 pub mod bore;
 
@@ -318,6 +320,11 @@ impl Leg {
         if (TURN..TURN + self.aside.abs()).contains(&s) { if self.aside < 0 { 0 } else { 2 } } else { 1 }
     }
 
+    /// Whether the bridge goes on for `more` level steps on both sides.
+    fn within(&self, s: i32, more: i32) -> bool {
+        (s - more..=s + more).all(|s| usize::try_from(s).ok().and_then(|s| self.beds.get(s)).is_some_and(|b| b.1 == Way::Bridge))
+    }
+
     /// The rail of a step, with the numbers of `physics::rail`.
     fn shape(&self, s: i32) -> u8 {
         let y = |s: i32| self.beds[s.clamp(0, self.long() - 1) as usize].0;
@@ -614,6 +621,7 @@ impl Lines {
 
     /// Everything of a line in a chunk.
     pub(super) fn build(&self, x0: i32, z0: i32, ground: &dyn Fn(i32, i32) -> i32, chunk: &mut Chunk) {
+        let (mut decks, mut spans) = (Vec::new(), Vec::new());
         for (lx, lz) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
             let (x, z) = (x0 + lx, z0 + lz);
             let Some(bed) = self.bed(x, z) else { continue };
@@ -654,6 +662,9 @@ impl Lines {
                         _ => y - 1,
                     };
                     (down.max(foot)..=y).for_each(|i| put(i, block::COBBLESTONE));
+                    if down > foot + 1 && leg.within(s, 2) {
+                        spans.push((lx as usize, lz as usize));
+                    }
                     if far == 2 {
                         put(y + 1, block::FENCE);
                     }
@@ -668,6 +679,10 @@ impl Lines {
                 // Loose stone has long fallen from the edge of a gap.
                 let edge = !leg.gone.is_empty() && (leg.gone.start - 3..leg.gone.end + 3).contains(&s);
                 put(y, if edge { block::COBBLESTONE } else { block::GRAVEL });
+                // The first steps of a bridge belong to the bank before it.
+                if bed.way == Way::Bridge && leg.within(s, 1) {
+                    decks.push((lx as usize, y, lz as usize));
+                }
             }
             if far == 0 && leg.laid.contains(&s) {
                 put(y + 1, block::rail_cell(leg.shape(s)));
@@ -678,6 +693,11 @@ impl Lines {
             }
             stores(along, bed.beside, y, bed.way, &mut put);
         }
+        for (x, y, z) in decks {
+            chunk.bear(x, y, z);
+            chunk.wall(x, z);
+        }
+        spans.into_iter().for_each(|(x, z)| chunk.span(x, z));
     }
 }
 

@@ -43,11 +43,10 @@ const FRINGE: f32 = 0.34;
 /// ends from left to right, and no part of it hangs below `floor`.
 fn fringe(out: &mut Vec<f32>, ends: [[f32; 3]; 2], floor: f32, light: f32, face: usize) {
     let (u0, v0, u1, v1) = textures::block_uv(textures::GRASS_BANK);
-    // A little in front of the soil.
-    let ends = ends.map(|p| [0, 1, 2].map(|k| p[k] + FACE_NORMALS[face][k] * 0.006));
     for (k, up) in [(0, false), (1, true), (0, true), (0, false), (1, false), (1, true)] {
-        let [x, y, z] = ends[k];
-        let deep = if up { 0.0 } else { FRINGE.min(y - floor).max(0.0) };
+        let deep = if up { 0.0 } else { FRINGE.min(ends[k][1] - floor).max(0.0) };
+        // It starts right at the edge and hangs down in front of the soil.
+        let [x, y, z] = [0, 1, 2].map(|i| ends[k][i] + FACE_NORMALS[face][i] * deep * 0.035);
         push_vertex(out, [x, y - deep, z], (-[u0, u1][k], v0 + (v1 - v0) * deep), light, FACE_NORMALS[face], 0.0);
     }
 }
@@ -301,6 +300,35 @@ impl Ground {
                 for (k, up) in [(left, false), (right, true), (left, true), (left, false), (right, false), (right, true)] {
                     let high = if up { slope.corners[k].max(floor) } else { floor };
                     plain(out, [(x + k as i32 % 2) as f32, high, (z + k as i32 / 2) as f32], tile, FACE_LIGHT[face], face);
+                }
+            }
+        }
+    }
+
+    /// The foot of a wall, where the land beside it sinks below the cells that
+    /// hide it.
+    pub fn feet(&self, world: &World, out: &mut Vec<f32>) {
+        for i in 0..256usize {
+            let (cx, cz) = (i % 16, i / 16);
+            if self.columns[(cz + 1) * WIDE + cx + 1] != Column::Cut {
+                continue;
+            }
+            let (x, z) = (self.from[0] + cx as i32, self.from[1] + cz as i32);
+            for face in 2..6 {
+                let (dx, _, dz) = FACE_DIRS[face];
+                let Some(cell) = self.columns[(cz as i32 + dz + 1) as usize * WIDE + (cx as i32 + dx + 1) as usize].cell() else { continue };
+                let (left, right) = ends(face);
+                let heights = [left, right].map(|k| self.corners[(cz + k / 2) * 17 + cx + k % 2].0.and_then(|c| c.of(cell)).unwrap_or(cell as f32 + 1.0));
+                let mut y = cell;
+                while y > 0 && y as f32 + 1.0 > heights[0].min(heights[1]) + 0.001 {
+                    let id = world.get_block(x, y, z);
+                    if !block::is_transparent(id) && !block::is_transparent(world.get_block(x + dx, y, z + dz)) {
+                        let tile = textures::face_block_id(id, textures::Face::North);
+                        for (k, up) in [(left, 0), (right, 1), (left, 1), (left, 0), (right, 0), (right, 1)] {
+                            plain(out, [(x + k as i32 % 2) as f32, (y + up) as f32, (z + k as i32 / 2) as f32], tile, FACE_LIGHT[face], face);
+                        }
+                    }
+                    y -= 1;
                 }
             }
         }

@@ -32,6 +32,8 @@ pub mod mine;
 pub mod town;
 #[path = "land/karst.rs"]
 pub mod karst;
+#[path = "land/dell.rs"]
+mod dell;
 #[path = "land/flora.rs"]
 pub mod flora;
 #[path = "land/river.rs"]
@@ -353,6 +355,16 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     }
     lines.outcrop(x0, z0, chunk);
     chunk.ground = Some(core::array::from_fn(|i| at(i as i32 % 16, i as i32 / 16).height as i16));
+    if lines.of.land >= karst::SINCE && !shallow {
+        let near = |v: i32| (-MARGIN..16 + MARGIN).contains(&v);
+        let height = |x: i32, z: i32| if near(x - x0) && near(z - z0) { at(x - x0, z - z0).height } else { lines.height(x, z) };
+        for (lx, lz) in (0..256).map(|i| (i % 16, i / 16)) {
+            let h = at(lx, lz).height;
+            if h > SEA_LEVEL + 2 && !block::is_solid(chunk.get(lx as usize, h as usize, lz as usize)) && dell::soft(seed, [x0 + lx, z0 + lz], &height) {
+                chunk.soften(lx as usize, lz as usize);
+            }
+        }
+    }
     plant(lines.of, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
     if let Some(site) = &site {
         chunk.survey();

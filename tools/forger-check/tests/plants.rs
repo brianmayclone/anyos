@@ -28,7 +28,7 @@ fn small_plants_touch_the_slope() {
                     continue;
                 }
                 let own = mesh.vertices[..mesh.solid_vertex_count as usize * FLOATS_PER_VERTEX].chunks_exact(FLOATS_PER_VERTEX).filter(|v| floor(v[0]) == x && floor(v[2]) == z && v[1] > y as f32 - 1.6 && v[1] < y as f32 + 2.0 && !(v[3] < 0.0 && v[9] > 0.0099 && v[9] < 0.085) && v[3] < 0.0);
-                let gap = own.map(|v| v[1] - relief::height(&world, v[0], v[2]).unwrap_or(y as f32)).fold(f32::MAX, f32::min);
+                let gap = own.map(|v| v[1] - relief::height(&world, [v[0], 200.0, v[2]]).unwrap_or(y as f32)).fold(f32::MAX, f32::min);
                 if gap == f32::MAX {
                     continue;
                 }

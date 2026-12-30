@@ -262,11 +262,11 @@ fn hill(grade: std::ops::Range<f32>) -> (World, [f32; 3]) {
     let mut w = World::with_land(42, 2);
     let (x0, z0) = w.start;
     w.ensure_chunks_around(x0, z0, 5);
-    let level = |x: f32, z: f32| relief::normal(&w, x, z).map(|n| (n[0] * n[0] + n[2] * n[2]).sqrt() / n[1]);
+    let level = |x: f32, z: f32| relief::normal(&w, [x, 200.0, z]).map(|n| (n[0] * n[0] + n[2] * n[2]).sqrt() / n[1]);
     let at = (0..80 * 80)
         .map(|i| [(x0 + i % 80 - 40) as f32 + 0.5, 0.0, (z0 + i / 80 - 40) as f32 + 0.5])
         .find(|p| {
-            let n = relief::normal(&w, p[0], p[2]).unwrap_or([0.0, 1.0, 0.0]);
+            let n = relief::normal(&w, [p[0], 200.0, p[2]]).unwrap_or([0.0, 1.0, 0.0]);
             let wide = (n[0] * n[0] + n[2] * n[2]).sqrt().max(0.01);
             // Six steps down the hill without a tree.
             (0..=6).all(|i| {
@@ -276,7 +276,7 @@ fn hill(grade: std::ops::Range<f32>) -> (World, [f32; 3]) {
             })
         })
         .expect("such a slope");
-    let y = relief::height(&w, at[0], at[2]).unwrap();
+    let y = relief::height(&w, [at[0], 200.0, at[2]]).unwrap();
     (w, [at[0], y + 0.6, at[2]])
 }
 
@@ -392,7 +392,7 @@ fn things_come_to_lie_flat() {
             assert_eq!(b.cubes.len(), 6);
             for c in &b.cubes {
                 let table = c.pos[1] > 150.0;
-                let up = relief::normal(&w, c.pos[0], c.pos[2]).filter(|_| !table).unwrap_or([0.0, 1.0, 0.0]);
+                let up = relief::normal(&w, [c.pos[0], 200.0, c.pos[2]]).filter(|_| !table).unwrap_or([0.0, 1.0, 0.0]);
                 // A tool lies on its broad side.
                 let sides = if block::is_thing(id) { &c.turn.0[1..2] } else { &c.turn.0[..] };
                 let best = sides.iter().map(|a| math::dot(*a, up).abs()).fold(0.0, f32::max);
