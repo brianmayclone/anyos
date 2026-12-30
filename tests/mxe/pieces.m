@@ -8,6 +8,9 @@ static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 @interface WKUserContentController : NSObject - (void)addUserScript:(id)s; - (NSArray *)userScripts; @end
 @interface WKUserScript : NSObject - (id)initWithSource:(NSString *)s injectionTime:(NSInteger)t forMainFrameOnly:(BOOL)y; - (NSString *)source; @end
+@interface WebView : NSView
+@property (nonatomic, weak) id frameLoadDelegate;
+@end
 @interface WKWebViewConfiguration : NSObject - (WKUserContentController *)userContentController; @end
 @interface WKWebView : NSView - (id)initWithFrame:(NSRect)r configuration:(WKWebViewConfiguration *)c; - (void)setNavigationDelegate:(id)d; - (id)loadRequest:(NSURLRequest *)r; - (NSURL *)URL; - (void)evaluateJavaScript:(NSString *)s completionHandler:(void (^)(id, NSError *))f; - (WKWebViewConfiguration *)configuration; @end
 @interface NSSpellChecker : NSObject
@@ -190,6 +193,21 @@ static void checkHiding(void) {
 
 int main(void) {
     @autoreleasepool {
+        WebView *legacy = [[WebView alloc] initWithFrame:NSZeroRect];
+        WebView *other = [[WebView alloc] initWithFrame:NSZeroRect];
+        CHECK(!legacy.frameLoadDelegate && ![NSView instancesRespondToSelector:@selector(setFrameLoadDelegate:)]);
+        @autoreleasepool {
+            NSObject *first = [NSObject new], *second = [NSObject new];
+            [legacy setValue:first forKey:@"frameLoadDelegate"];
+            CHECK(legacy.frameLoadDelegate == first && !other.frameLoadDelegate);
+            legacy.frameLoadDelegate = second;
+            CHECK([legacy valueForKey:@"frameLoadDelegate"] == second);
+            [legacy setValue:nil forKey:@"frameLoadDelegate"];
+            CHECK(!legacy.frameLoadDelegate);
+            legacy.frameLoadDelegate = first;
+            CHECK(legacy.frameLoadDelegate == first);
+        }
+        CHECK(!legacy.frameLoadDelegate);
         WKWebViewConfiguration *set = [[WKWebViewConfiguration alloc] init]; [[set userContentController] addUserScript:[[WKUserScript alloc] initWithSource:@"1" injectionTime:0 forMainFrameOnly:YES]];
         WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 100, 80) configuration:set]; Watcher *w = [[Watcher alloc] init]; [web setNavigationDelegate:w];
         CHECK([[[[[web configuration] userContentController] userScripts] firstObject] isKindOfClass:[WKUserScript class]]);

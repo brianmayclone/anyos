@@ -4,6 +4,14 @@
 #define NAME(k, v) NSString *const k = @v;
 NAME(WKWebsiteDataTypeCookies, "WKWebsiteDataTypeCookies") NAME(WKWebsiteDataTypeDiskCache, "WKWebsiteDataTypeDiskCache") NAME(WKWebsiteDataTypeMemoryCache, "WKWebsiteDataTypeMemoryCache") NAME(WKWebsiteDataTypeLocalStorage, "WKWebsiteDataTypeLocalStorage") NAME(WKErrorDomain, "WKErrorDomain")
 
+// Older interface files connect WebView outlets before awakeFromNib.
+// A view must not keep its owning controller alive through the delegate.
+@interface WebView : NSView
+@property (nonatomic, weak) id frameLoadDelegate;
+@end
+@implementation WebView
+@end
+
 @interface WKUserScript : NSObject @property (nonatomic, readonly, copy) NSString *source; @property (nonatomic, readonly) NSInteger injectionTime; @property (nonatomic, readonly, getter=isForMainFrameOnly) BOOL forMainFrameOnly; @end
 // Programs count on descriptions that live as long as the program, as those of WebKit do.
 static NSError *web_error(NSInteger code, NSString *what) { return [NSError errorWithDomain:WKErrorDomain code:code userInfo:[NSDictionary dictionaryWithObject:what forKey:NSLocalizedDescriptionKey]]; }
