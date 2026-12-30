@@ -20,6 +20,7 @@ struct Model {
     status: [u32; 4],
     after_pause: Option<u32>,
     acknowledgements: usize,
+    disconnected: bool,
     devices: Vec<PciDevice>,
     events: Vec<Event>,
 }
@@ -144,6 +145,9 @@ mod drivers {
             })
         }
         pub fn revalidate(p: &PciDevice) -> Option<PciDevice> {
+            if MODEL.with_borrow(|m| m.disconnected) {
+                return None;
+            }
             devices()
                 .into_iter()
                 .find(|d| (d.bus, d.function) == (p.bus, p.function))
@@ -223,6 +227,36 @@ mod hotplug {
         }
         fn events() -> Vec<Event> {
             MODEL.with_borrow_mut(|m| std::mem::take(&mut m.events))
+        }
+
+        #[test]
+        fn empty_after_unknown_boot_status_requires_missing_device() {
+            bridges(1);
+            pci::add(1, 0, 0);
+            MODEL.with_borrow_mut(|m| m.status[1] = 0xffff);
+            let mut ports = slots();
+            ports.retain_mut(super::prepare);
+            MODEL.with_borrow_mut(|m| m.status[1] = 0);
+            scan(&mut ports);
+            assert!(events().is_empty(), "boot device still answers");
+            MODEL.with_borrow_mut(|m| m.disconnected = true);
+            scan(&mut ports);
+            assert_eq!(events(), [Request(1, 0, false)]);
+            service(|_, inserted| !inserted);
+            MODEL.with_borrow_mut(|m| {
+                m.disconnected = false;
+                m.status[1] = 0x40;
+            });
+            scan(&mut ports);
+            assert_eq!(
+                events(),
+                [
+                    Removed(1, 0),
+                    Power(1, false),
+                    Power(1, true),
+                    Request(1, 0, true)
+                ]
+            );
         }
 
         #[test]

@@ -318,7 +318,18 @@ extern "C" fn watch() {
 fn scan(slots: &mut [Slot]) {
     for slot in slots {
         if slot.awaiting_status {
-            prepare(slot);
+            if !prepare(slot) {
+                // A failed initial read can hide a real removal. Require
+                // stable absence and loss of all original functions.
+                pause(200);
+                if slot.occupied() == Some(false) && !pci::devices().iter()
+                    .any(|p| p.bus == slot.bus && pci::revalidate(p).is_some())
+                {
+                    slot.awaiting_status = false;
+                    slot.present = false;
+                    removed(slot);
+                }
+            }
             continue;
         }
         let Some(status) = slot.status() else {
