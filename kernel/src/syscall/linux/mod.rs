@@ -48,6 +48,7 @@ mod path;
 #[cfg(target_arch = "x86_64")]
 mod picture_memory;
 mod opath;
+mod openat2;
 pub(crate) use opath::{open_symlink, path_incref, path_decref, symlink_info, try_path_incref};
 mod mode_at;
 pub(crate) mod personality;
@@ -433,6 +434,7 @@ const LINUX_SYS_RSEQ: u64 = 334;
 const LINUX_SYS_PIDFD_OPEN: u64 = 434;
 const LINUX_SYS_CLONE3: u64 = 435;
 const LINUX_SYS_CLOSE_RANGE: u64 = 436;
+const LINUX_SYS_OPENAT2: u64 = 437;
 const LINUX_SYS_FACCESSAT2: u64 = 439;
 const LINUX_SYS_EPOLL_PWAIT2: u64 = 441;
 const LINUX_SYS_FCHMODAT2: u64 = 452;
@@ -605,6 +607,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_WRITE => linux_write(a1 as u32, a2, a3),
         LINUX_SYS_OPEN => linux_open(a1, a2, a3),
         LINUX_SYS_OPENAT => linux_openat(linux_i32_arg(a1), a2, a3, a4),
+        LINUX_SYS_OPENAT2 => openat2::open(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_CLOSE => linux_close(a1),
         LINUX_SYS_CLOSE_RANGE => linux_close_range(a1 as u32, a2 as u32, a3 as u32),
         LINUX_SYS_STAT => linux_stat(a1, a2, false),

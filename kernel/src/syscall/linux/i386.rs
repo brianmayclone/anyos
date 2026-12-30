@@ -373,6 +373,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         434 => LINUX_SYS_PIDFD_OPEN,
         435 => LINUX_SYS_CLONE3,
         436 => LINUX_SYS_CLOSE_RANGE,
+        437 => LINUX_SYS_OPENAT2,
         439 => LINUX_SYS_FACCESSAT2,
         441 => LINUX_SYS_EPOLL_PWAIT2,
         452 => LINUX_SYS_FCHMODAT2,

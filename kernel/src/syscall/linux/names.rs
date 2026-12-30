@@ -141,6 +141,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_UTIMES => "utimes",
         LINUX_SYS_UTIMENSAT => "utimensat",
         LINUX_SYS_OPENAT => "openat",
+        LINUX_SYS_OPENAT2 => "openat2",
         LINUX_SYS_FUTIMESAT => "futimesat",
         LINUX_SYS_NEWFSTATAT => "newfstatat",
         LINUX_SYS_LINKAT => "linkat",

@@ -1,6 +1,6 @@
 # Linux calls missing from LXE
 
-Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 270 entries, 115 missing entries.
+Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 271 entries, 114 missing entries.
 Two more calls always return `ENOSYS`. An entry only counts a route through
 `dispatch_checked`. Individual arguments, flags and restrictions may still change
 the result. This count excludes i386, x32 and the private LXE extensions.
@@ -12,22 +12,23 @@ It does not run guest programs.
 
 ## What Debian 13 needs
 
-Debian 13.8 "trixie" is the current stable release. 33 programs and tools of it ran in a
-container on Linux, where every call that LXE lacked answered "not implemented" (ENOSYS).
-This shows which calls they ask for and whether they go on without them. It does not show
-whether the calls that LXE does have behave well enough for them.
+The Debian 13.8 "trixie" survey used 33 Linux container runs with a filter
+requesting ENOSYS for calls missing from LXE at the time. Each trace includes
+helpers and child processes. Node.js and npm can share a runtime. A call in
+two traces need not affect two independent implementations. These runs
+cannot establish that the programs work in an LXE guest.
 
 | Call | Who asks | Without it |
 |---|---|---|
 | `pidfd_open` | all of them, as the message bus and its launcher ask | go on |
 | `fchmodat2` | `cp -a`, `rsync`, `tar`, `chmod -R` through the C library | go on. LXE has it now |
 | `io_uring_setup` | Node.js, npm | go on with threads |
-| `pkey_alloc` | Chromium, Node.js | go on |
+| `pkey_alloc` | Chromium, Node.js, npm | go on |
 | `landlock_create_ruleset` | Chromium | goes on |
-| `openat2` | Epiphany | goes on |
+| `openat2` | Epiphany run | The single request used `O_PATH` with `IN_ROOT \| NO_MAGICLINKS`. It received ENOSYS. The run reported sandboxing disabled. |
 | `quotactl`, `readahead` | Firefox | goes on. LXE now has `readahead` |
 | `personality` | GDB, Maxima 5.46 of Debian 12 | GDB warns, Maxima does not start. LXE has it now, and Maxima gets the large heap it needs |
-| `ptrace` | GDB, strace | **do not work** |
+| `ptrace` | GDB under strace | GDB failed. The traced request returned EPERM, so this run cannot establish the effect of ENOSYS. |
 
 Installing a package with `apt`, compiling and running with Go, Cargo and Java, and
 converting a text with LibreOffice succeeded. Firefox, Chromium, Thunderbird, GIMP,
@@ -48,6 +49,21 @@ after its status is consumed. They use the existing periodic readiness
 check. Observing an exit leaves the status available for `waitpid`.
 See `tests/compat/linux_pidfd_open.c`. Creating a descriptor through
 `clone3` and waiting with `waitid(P_PIDFD)` are still unsupported.
+
+## Opening files
+
+`openat2` (437 on x86-64 and i386) checks the three 64-bit fields of
+`open_how` and accepts zero-filled extensions up to one page. Unknown bits, incompatible
+`RESOLVE_BENEATH` and `RESOLVE_IN_ROOT`, and malformed `O_TMPFILE` requests
+return `EINVAL`. Valid requests with path restrictions, `O_TMPFILE` or
+access mode 3 still return `ENOSYS` before lookup so callers can keep
+their existing fallback. Ordinary requests use `openat` with its existing
+permission checks.
+The restricted namespace keeps its existing syscall filter.
+Run `tests/compat/linux_openat2.c` without arguments on Linux. In LXE pass
+`--lxe` to check the explicit refusal of the directory-root request seen in
+the Epiphany trace. Both modes also verify that a refused creation leaves
+the parent directory unchanged.
 
 ## File read hints
 
@@ -77,7 +93,7 @@ numbers still assigned in the headers.
 | Group | Calls | Plan |
 |---|---|---|
 | Processes by descriptor | `pidfd_send_signal` (424), `pidfd_getfd` (438), `process_madvise` (440), `process_mrelease` (448) | pidfd_open now supports polling for exit and reap |
-| Paths | `name_to_handle_at` (303), `open_by_handle_at` (304), `openat2` (437) | Start with openat2 |
+| Paths | `name_to_handle_at` (303), `open_by_handle_at` (304) | File handles still missing |
 | Moving data | `splice` (275), `tee` (276), `vmsplice` (278), `cachestat` (451) | File and pipe operations |
 | Waiting | `futex_waitv` (449), `futex_wake` (454), `futex_wait` (455), `futex_requeue` (456) | For games |
 | Asynchronous files | `io_setup` (206), `io_destroy` (207), `io_getevents` (208), `io_submit` (209), `io_cancel` (210), `io_pgetevents` (333), `io_uring_setup` (425), `io_uring_enter` (426), `io_uring_register` (427) | Needs a separate design |
