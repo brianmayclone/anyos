@@ -52,3 +52,7 @@ mac/marktext	30688	5e58c5e8409df05888a0ecdd4cc9f1487f49eb7adb85bc8d63177cfd7c537
 mac/obs-studio	163961	6f867db160e177f84211051b4d0e9c3f08f44a55f54654508b1aab88d7765daa	https://raw.githubusercontent.com/obsproject/obs-studio/f2aa9ce69caa7239ef26660b5889de4f53d9880e/frontend/cmake/macos/Assets.xcassets/AppIcon.appiconset/icon_256x256.png
 mac/shotcut	26899	869faf19541ad142f7f3d14817ac7001edd514e3e8da74d3caacde51f61d2630	https://dashboard.snapcraft.io/site_media/appmedia/2026/09/shotcut-logo-512x512.png
 mac/vscodium	58924	91e1d14bf3e3538f46670efbe846d091a8ebee012c9b66c9e8e6739762e03253	https://dashboard.snapcraft.io/site_media/appmedia/2021/12/codium_only.png
+windows/7zip.7zip	4846	649f8e81cce9d8e3ab9a0d06db31788f5ced3c6ed99a78304a87dba35ecf06cc	https://raw.githubusercontent.com/ip7z/7zip/c1cca6e5e2f62b5db537c5ab7c2d918e6718cc9b/CPP/7zip/UI/FileManager/FM.ico
+windows/Notepad++.Notepad++	186712	7f00c181277bddfe06f51e7712c713e24e29a167b20033c43829136cdadc655d	https://raw.githubusercontent.com/notepad-plus-plus/notepad-plus-plus/89d99ca709cc0f9bc1092f220bc1841bd4d6d7d3/PowerEditor/src/icons/npp.ico
+windows/SumatraPDF.SumatraPDF	37571	962b066e3582322139bc28e505b23474ce16708132e5e10e9580fe7a0b809b96	https://raw.githubusercontent.com/sumatrapdfreader/sumatrapdf/f11eff6accf7988a16fea1479cde99dff4694b6f/src/shared/gfx/SumatraPDF-smaller.ico
+windows/XP89DCGQ3K6VLD	52565	f4f2659712db3d3903196c65f8cb57b216dac6551447e23a1fc52093f2897eaa	https://raw.githubusercontent.com/microsoft/PowerToys/997649d1a9a3b01f0bad83d4f06e0de38f2cd53b/src/runner/svgs/icon.ico

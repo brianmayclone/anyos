@@ -10,6 +10,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - Search and categories now group editions of the same app. You can choose a version or use the recommendation based on recorded tests. App pages show screenshots, download estimates, permissions and known limitations (#2898).
 - App Store can search Microsoft Store on request and includes a small local WinGet catalog. Windows editions show the publisher and terms before downloading an installer (#2899).
+- App Store shows the original icons of 7-Zip, Notepad++, SumatraPDF and PowerToys before installation (#2322).
 
 ### Files and folders
 

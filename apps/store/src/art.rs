@@ -171,8 +171,13 @@ impl Artwork {
         let known = match (&pkg.linux, &pkg.mac) {
             (Some(entry), _) => Some(entry.id.clone()),
             (_, Some(mac)) => crate::mac::icon(mac),
-            _ if pkg.product.is_some()=>crate::identity::lookup(pkg.source_id().0,pkg.source_id().1)
-                .map(|id|String::from(if id=="vscode"{"code"}else{id})),
+            _ if pkg.product.is_some() => {
+                let (platform, id) = pkg.source_id();
+                crate::vendor::windows_icon(id).map(String::from).or_else(|| {
+                    crate::identity::lookup(platform, id)
+                        .map(|key| String::from(if key == "vscode" { "code" } else { key }))
+                })
+            }
             _ => None,
         };
         if let Some(id) = known.as_deref() {

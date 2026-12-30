@@ -1,6 +1,26 @@
 //! Icons that vendors publish, in `vendor-icons.tsv`.
 const VENDORS: &str = include_str!("../vendor-icons.tsv");
 
+/// Only the local table can name a remote icon. Never construct a URL
+/// from the display name or an identifier returned by a catalog.
+pub fn windows_icon(product: &str) -> Option<&'static str> {
+    VENDORS.lines().find_map(|line| {
+        let (key, _) = line.split_once('\t')?;
+        (key.strip_prefix("windows/")? == product).then_some(key)
+    })
+}
+
+#[test]
+fn windows_icons_require_the_exact_catalog_identifier() {
+    for id in ["7zip.7zip", "Notepad++.Notepad++", "SumatraPDF.SumatraPDF", "XP89DCGQ3K6VLD"] {
+        let key = windows_icon(id).unwrap();
+        assert!(vendor(key).is_some());
+    }
+    for id in ["7-Zip", "7zip.7zip.beta", "7zip.7zip/other", "Notepad++", ""] {
+        assert_eq!(windows_icon(id), None);
+    }
+}
+
 /// ID, size, SHA-256 and address of the icon of a vendor.
 pub fn vendor(id: &str) -> Option<(u32, &'static str, &'static str)> {
     VENDORS.lines().find_map(|line| {
