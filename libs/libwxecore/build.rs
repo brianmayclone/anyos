@@ -529,6 +529,8 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/lowio.h");
     println!("cargo:rerun-if-changed=win32/descriptor_mode.h");
     println!("cargo:rerun-if-changed=win32/stdio_more64.h");
+    println!("cargo:rerun-if-changed=win32/stdio_extra.h");
+    println!("cargo:rerun-if-changed=win32/stdio_reopen32.h");
     println!("cargo:rerun-if-changed=win32/shell_files.h");
     println!("cargo:rerun-if-changed=win32/directory_watch.h");
     println!("cargo:rerun-if-changed=exception64.asm");

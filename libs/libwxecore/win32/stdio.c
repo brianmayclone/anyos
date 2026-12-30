@@ -44,13 +44,11 @@ typedef struct {
     char *base;
     uintptr_t fd;
 #ifdef _M_IX86
-    u8 readable : 1, std_slot : 2; // _fdopen of a standard descriptor, index plus one
+    // Keep room for one UTF-16 unit or its multibyte representation.
+    u8 readable : 1, std_slot : 2, reopened : 1, writable : 1;
+    u8 text, append, eof, pushed, high, pending, error;
 #else
-    u8 readable;
-#endif
-    u8 writable, text, append, eof, pushed, pending;
-#ifdef _M_IX86
-    u8 error;
+    u8 readable, writable, text, append, eof, pushed, pending;
 #endif
     u32 owner, depth;
 } Stream;
@@ -124,7 +122,11 @@ CRT void _lock_file(Stream *s) {
             }
 #endif
             s->fd = GetStdHandle(-10 - i);
-            if (s == standard + i) {
+            if (s == standard + i
+#ifdef _M_IX86
+                && !s->reopened
+#endif
+            ) {
                 s->readable = i == 0;
                 s->writable = i != 0;
             }
@@ -453,6 +455,7 @@ CRT int _dup2(int from, int to) {
     stream->append = !!(flags & FD_APPEND);
     stream->eof = stream->pushed = stream->pending = stream->error = 0;
 #ifdef _M_IX86
+    stream->reopened = 0;
     replace_slot(to);
 #endif
     _unlock_file(stream);
@@ -463,6 +466,9 @@ CRT int _dup2(int from, int to) {
     return 0;
 }
 
-#ifndef _M_IX86
+#include "stdio_extra.h"
+#ifdef _M_IX86
+#include "stdio_reopen32.h"
+#else
 #include "stdio_more64.h"
 #endif
