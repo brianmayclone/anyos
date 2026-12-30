@@ -24,12 +24,10 @@ static int certificate_metadata(Bytes bytes, AuthCertificate *cert) {
            der(&extensions, 0x30, &cert->extensions, NULL) && !extensions.n;
 }
 
-uintptr_t WIN(CertOpenStore, 20)
-CertOpenStore(uintptr_t provider, u32 encoding, uintptr_t crypt, u32 flags, const void *name) {
-    (void)encoding;
+static uintptr_t open_store(uintptr_t provider, uintptr_t crypt, u32 flags, const void *name) {
     if (provider == 2) { // CERT_STORE_PROV_MEMORY
-        // CREATE_NEW, NO_CRYPT_RELEASE, ENUM_ARCHIVED (this store hides none) and
-        // DEFER_CLOSE_UNTIL_LAST_FREE: contexts never depend on their store.
+        // CREATE_NEW, NO_CRYPT_RELEASE, ENUM_ARCHIVED (this store hides none)
+        // and DEFER_CLOSE_UNTIL_LAST_FREE.
         if (crypt || name || (flags & ~0x2205u)) return error(50);
         Object *obj = malloc(sizeof *obj);
         if (!obj) return error(NO_MEMORY);
@@ -62,11 +60,23 @@ CertOpenStore(uintptr_t provider, u32 encoding, uintptr_t crypt, u32 flags, cons
     return publish(obj, &store, NULL, which < 2 ? 10 : 11) ? store : 0;
 }
 
+uintptr_t WIN(CertOpenStore, 20)
+CertOpenStore(uintptr_t provider, u32 encoding, uintptr_t crypt, u32 flags, const void *name) {
+    (void)encoding;
+    uintptr_t handle = open_store(provider, crypt, flags, name);
+    Object *obj = flags & 4 ? acquire(handle, 1, 0) : NULL;
+    if (obj) {
+        obj->deferred = 1;
+        drop(obj);
+    }
+    return handle;
+}
+
 typedef struct StoreContext {
     WxeCertContext value;
     struct StoreContext *next;
     uintptr_t owner;
-    u32 index, refs;
+    u32 index, refs, holds; // holds: keeps a deferred store open
 } StoreContext;
 static StoreContext *contexts;
 
@@ -88,7 +98,10 @@ static int context_ref(const WxeCertContext *value, int add, uintptr_t owner, u3
     int remove = !c->refs;
     if (remove) *slot = c->next;
     unlock();
-    if (remove) free(c);
+    if (remove) {
+        if (c->holds) CertCloseStore(c->owner, 0);
+        free(c);
+    }
     return match || error(BAD_ARGUMENT);
 }
 
@@ -132,6 +145,7 @@ static ContextPointer expose(StoreContext *c, uintptr_t handle, u32 index) {
     c->owner = handle;
     c->index = index;
     c->refs = 1;
+    c->holds = hold_store(handle);
     lock();
     c->next = contexts;
     contexts = c;
@@ -142,8 +156,14 @@ static ContextPointer expose(StoreContext *c, uintptr_t handle, u32 index) {
 ContextPointer WIN(CertEnumCertificatesInStore, 8)
 CertEnumCertificatesInStore(uintptr_t handle, const WxeCertContext *previous) {
     u32 index = 0;
-    if (previous && !context_ref(previous, 0, handle, &index)) return NULL;
+    // First the store: the previous context may be the last to keep it open.
     Object *store = acquire(handle, 1, 0);
+    int hold = store && previous && hold_store(handle);
+    if (previous && !context_ref(previous, 0, handle, &index)) {
+        if (hold) CertCloseStore(handle, 0);
+        if (store) drop(store);
+        return error(BAD_ARGUMENT), NULL;
+    }
     if (!store) {
         error(INVALID_HANDLE);
         return NULL;
@@ -174,7 +194,9 @@ CertEnumCertificatesInStore(uintptr_t handle, const WxeCertContext *previous) {
     StoreContext *c = data.p ? new_context(data) : NULL;
     drop(store);
     if (!data.p) error(0x80092004u); // CRYPT_E_NOT_FOUND
-    return c ? expose(c, handle, index) : NULL;
+    ContextPointer found = c ? expose(c, handle, index) : NULL;
+    if (hold) CertCloseStore(handle, 0);
+    return found;
 }
 
 // The decoder and both marshalling passes operate on a private snapshot.

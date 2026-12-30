@@ -145,8 +145,10 @@ static void end(Handle *cred, Handle *ctx) {
 static U policy(const Chain *chain, const W *host, U checks) {
     Ssl ssl = {sizeof ssl, 2, checks, host};
     Policy want = {sizeof want, 0, &ssl};
-    Result result = {sizeof result, 1, 0, 0, NULL};
+    Result result = {sizeof result, 1, 0, 0, NULL}, unsized = {0, 1, 0, 0, NULL};
     CHECK(8, CertVerifyCertificateChainPolicy(4, chain, &want, &result));
+    // Go programs leave out the size. The answer has to be the same.
+    CHECK(8, CertVerifyCertificateChainPolicy(4, chain, &want, &unsized) && unsized.error == result.error);
     return result.error;
 }
 static void session(void) {
@@ -158,7 +160,8 @@ static void session(void) {
     const Chain *chain = NULL;
     static Wanted wanted = {sizeof(Wanted), {0}};
     CHECK(7, !QueryContextAttributesA(&ctx, 0x53, &leaf) && leaf);
-    CHECK(7, CertGetCertificateChain(0, leaf, NULL, leaf->store, &wanted, 0, NULL, &chain) && chain);
+    // 0x80 asks for lower quality chains as well, as Go programs do.
+    CHECK(7, CertGetCertificateChain(0, leaf, NULL, leaf->store, &wanted, 0x80, NULL, &chain) && chain);
     // A chain does not know the server yet, so a wrong name is no error there.
     U error = servers[at].policy;
     CHECK(8, !chain->errors == (!error || error == 0x800b010f));
