@@ -101,7 +101,7 @@ pub fn evidence(platform: Platform, id: &str, version: &str) -> Option<u8> {
         // The curated Linux source has no upstream version field.
         (Linux, "firefox-esr", "LXE") | (Mac, "org.mozilla.firefox", "162.0.2") => 3,
         (Windows, "Mozilla.Firefox", "162.0.2") => 0,
-        // Failed setup or receipt checks, documented in app-store.md.
+        // Failed setup, receipt or launch checks, documented in app-store.md.
         (Windows, "XP8K0J757HHRDW", "3.7.9")
         | (Windows, "XP9JK4RMGJZDF9", "4.0.2.263060742")
         | (Windows, "XPDDTSC128HMRW", "0.85.125")

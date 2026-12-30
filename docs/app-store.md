@@ -113,7 +113,7 @@ Neither installer restarted.
 | Source | Product and version | Result in the Store |
 | --- | --- | --- |
 | Microsoft Store | PuTTY 0.85.0.0 | Opened the configuration window. Removal returned MSI error 1603 without an authorization prompt. |
-| Microsoft Store | Audacity 3.7.9 | Setup exited successfully. Registration named Audacity Team and the listing named MuseGroup. The Store rejected the mismatch. |
+| Microsoft Store | Audacity 3.7.9 | The Store matched the Audacity Team registration against the specific installer listed by MuseGroup. The installation was recognized after an offline reboot. The app crashed on launch (exit 139). |
 | Microsoft Store | Audacity 4.0.2.263060742 | MSI returned 1620. |
 | Microsoft Store | Visual Studio Code 1.113.0 | WXE rejected the setup during PE relocation. |
 | Microsoft Store | PowerToys 0.103.3622.0 | Download failed. Setup remains untested. |
