@@ -23,6 +23,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Android apps
 
 - Songs and videos opened with Android players such as Fossify Music Player now play. The player closed with an error before.
+- Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
 
 ## 0.6.9171 (2026-12-29)
 

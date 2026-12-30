@@ -233,6 +233,14 @@ folder of an app that ran on the host. Put it as `axe-import` into the empty dat
 new run: the app has to show the same accounts, the log says `AXE_IMPORTED`, and the archive is
 gone. An archive that was cut short must end the app and stay where it is.
 
+## edit
+
+Adds a line to a text file of the user. Start it and pick a file in Documents, then open
+the same file with it from the Finder: each time the log shows `EDIT_DONE good`, no line
+with `FAILED`, and the Finder shows the file with the new lines. The first start also
+saves `Music/of the app.wav`. Open that with the app too: `EDIT_DONE good song`, listed 1.
+For another account the files do not exist.
+
 ## ARM64 translators
 
 `scripts/build_a64.py OUT` builds the library. `arm64/check.sh` tests it,

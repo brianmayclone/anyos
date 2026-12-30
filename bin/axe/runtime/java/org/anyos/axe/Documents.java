@@ -40,6 +40,8 @@ final class Documents extends ContentProvider {
         Entry(ParcelFileDescriptor f, String n, boolean w) { file = f; name = n; write = w; }
     }
     private static final class Wish {
+        /** One of the chosen files cannot be changed. Editors look for this. */
+        boolean readOnly;
         final Activities.Record source;
         final String who;
         final int request;
@@ -236,6 +238,7 @@ final class Documents extends ContentProvider {
                 key = parts[0] + ":" + parts[1];
                 files.put(key, new Entry(file, parts[1], w.save || writable));
             }
+            w.readOnly |= !w.save && !writable;
             w.chosen.add(new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("document").appendPath(key).build());
             return;
         }
@@ -257,7 +260,7 @@ final class Documents extends ContentProvider {
             ClipData clip = new ClipData("", new String[] {"*/*"}, new ClipData.Item(first));
             for (Uri u : w.chosen.subList(1, w.chosen.size())) clip.addItem(new ClipData.Item(u));
             data.setClipData(clip);
-            data.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | (w.save || w.folder ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0)
+            data.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | (w.readOnly ? 0 : Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                     | (w.folder ? Intent.FLAG_GRANT_PREFIX_URI_PERMISSION : 0));
         }
