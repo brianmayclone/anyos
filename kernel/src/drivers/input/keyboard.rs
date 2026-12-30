@@ -52,6 +52,7 @@ pub enum Key {
     LeftAlt,
     RightAlt,
     CapsLock,
+    NumLock,
     ScrollLock,
     Break,
     Delete,
@@ -237,6 +238,7 @@ fn scancode_to_key(scancode: u8, is_e0: bool, mods: &Modifiers) -> Key {
         0x38 => Key::LeftAlt,
         0x39 => Key::Space,
         0x3A => Key::CapsLock,
+        0x45 => Key::NumLock,
         0x46 => Key::ScrollLock,
         0x3B => Key::F1,
         0x3C => Key::F2,
@@ -374,6 +376,7 @@ pub fn handle_scancode(scancode: u8) {
             | Key::LeftSuper
             | Key::RightSuper
             | Key::CapsLock
+            | Key::NumLock
             | Key::ScrollLock
             | Key::Break
     );

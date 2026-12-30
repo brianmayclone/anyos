@@ -41,6 +41,7 @@ pub fn virtual_key(k: &ui::KeyEvent, layout: u32) -> Option<u32> {
         0x2a | 0x36 if k.char_code == 0 => 0x10,
         0x1d if k.char_code == 0 => 0x11,
         0x38 if k.char_code == 0 => 0x12,
+        0x3a if k.char_code == 0 => 0x14, // Caps Lock
         0x45 => 0x90, // Num Lock
         0x46 => 0x91, // Scroll Lock
         0x246 => 0x03, // Ctrl+Break (VK_CANCEL)

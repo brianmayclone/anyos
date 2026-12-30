@@ -42,13 +42,33 @@ fn note_use() {}
 macro_rules! serial_println { ($($arg:tt)*) => {} }
 
 #[test]
-fn scroll_lock_edges_and_break() {
+fn lock_key_edges_and_break() {
     use keyboard::{handle_scancode as send, modifiers, program_code, read_event};
+    // Keep the cases in one test because they share the driver queue.
+    for scan in [0x3a, 0x45] {
+        for cycle in 1..=2 {
+            send(scan);
+            send(scan);
+            arch::hal::NOW.fetch_add(1000, std::sync::atomic::Ordering::Relaxed);
+            keyboard::tick();
+            send(scan | 0x80);
+            send(scan | 0x80);
+            for pressed in [true, false] {
+                let event = read_event().unwrap();
+                assert_eq!(program_code(&event), scan as u32);
+                assert_eq!(event.pressed, pressed);
+                assert_eq!(event.modifiers.caps_lock, scan == 0x3a && cycle == 1);
+                assert_eq!(event.modifiers.num_lock, scan != 0x45 || cycle == 2);
+                assert!(!event.modifiers.scroll_lock);
+            }
+            assert!(!keyboard::has_event());
+        }
+    }
     assert!(!modifiers().scroll_lock);
-    for (cycle, expected) in [(1, true), (2, false)] {
+    for expected in [true, false] {
         send(0x46);
         send(0x46);
-        arch::hal::NOW.store(cycle * 1000, std::sync::atomic::Ordering::Relaxed);
+        arch::hal::NOW.fetch_add(1000, std::sync::atomic::Ordering::Relaxed);
         keyboard::tick();
         send(0xc6);
         send(0xc6);
