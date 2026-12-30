@@ -31,6 +31,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- The Visual Studio Code installer now shows readable license text. Some 32-bit Windows installers previously displayed raw RTF when a document included large numeric identifiers.
+
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.

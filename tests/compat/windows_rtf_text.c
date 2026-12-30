@@ -20,6 +20,14 @@ int main(int argc, char **argv) {
     assert(PARSE("{\\rtf1\\ansicpg932 unknown}") == -1);
     assert(PARSE("{\\rtf1\\'zz}") == -1);
     assert(PARSE("{\\rtf1}") == 0);
+    // Large signed identifiers are metadata, including in skipped groups.
+    assert(PARSE("{\\rtf1{\\*\\listtable\\listid2147483647}OK}") == 2);
+    assert(text[0] == 'O' && text[1] == 'K');
+    assert(PARSE("{\\rtf1\\listid-2147483648 X}") == 1 && text[0] == 'X');
+    assert(PARSE("{\\rtf1\\listid2147483648 X}") == -1);
+    assert(PARSE("{\\rtf1\\listid-2147483649 X}") == -1);
+    assert(PARSE("{\\rtf1\\bin2147483647 X}") == -1);
+    assert(PARSE("{\\rtf1\\u2147483647?}") == -1);
     for (size_t i = 0; i + 1 < sizeof rich; ++i)
         assert(rtf_text((const uint8_t *)rich, i, text, 65536) == -1);
     assert(rtf_text((const uint8_t *)rich, sizeof rich, text, 4) == -1);
