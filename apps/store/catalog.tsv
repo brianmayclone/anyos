@@ -5,7 +5,7 @@ tested	inkscape	Inkscape	graphics	Edit SVG illustrations and export PNG images.	
 limited	kdenlive	Kdenlive	media	Video editing and effects. Import video, edit the timeline and render MP4 with H.264 video and AAC audio.	org.kde.kdenlive,kdenlive-data
 limited	kicad	KiCad	education	Circuit and PCB design. Create projects, edit and save PCB layouts, and inspect boards in 3D.	org.kicad.KiCad
 tested	sqlitebrowser	DB Browser for SQLite	dev	SQLite database editor. Create databases, run SQL queries and import CSV files.	DB Browser for SQLite
-limited	libreoffice	LibreOffice	office	Writer, Calc, Draw and Impress. Starting a slide show in Impress crashes it.	libreoffice-writer,libreoffice-calc,libreoffice-impress,libreoffice-draw,libreoffice-core,libreoffice-common,soffice,swriter,scalc,sdraw,simpress,LibreOffice Suite,org.libreoffice.LibreOffice
+limited	libreoffice	LibreOffice	office	Writer, Calc, Draw and Impress for texts, tables and presentations.	libreoffice-writer,libreoffice-calc,libreoffice-impress,libreoffice-draw,libreoffice-core,libreoffice-common,soffice,swriter,scalc,sdraw,simpress,LibreOffice Suite,org.libreoffice.LibreOffice
 limited	audacity	Audacity	audio	Multitrack audio editor. WAV import, editing and playback tested. Recording is unavailable.	audacity-data,org.audacityteam.Audacity
 limited	google-chrome-stable	Google Chrome	web	Web browser by Google. Choose the original amd64 .deb. Tested on local pages.	google-chrome,chrome,com.google.Chrome
 limited	firefox-esr	Firefox ESR	web	Mozilla web browser. Local pages and keyboard input tested. Firefox reports reduced protection.	firefox,mozilla-firefox,org.mozilla.firefox,org.mozilla.firefox-esr
@@ -143,4 +143,4 @@ tested	solvespace	SolveSpace	graphics	Design parts in 2D and 3D with exact measu
 tested	supertux	SuperTux	games	Jump and run with the penguin Tux.	org.supertuxproject.SuperTux
 tested	kdevelop	KDevelop	dev	Development environment for C, C++ and other languages. A C project was built and run.	org.kde.kdevelop
 tested	gnome-builder	GNOME Builder	dev	Development environment of the GNOME desktop. A project was built and run. Lists have a black edge.	org.gnome.Builder
-tested	vlc	VLC	media	Plays videos and music. The picture opens in a window of its own.	org.videolan.vlc
+tested	vlc	VLC	media	Plays videos and music, also in full screen.	org.videolan.vlc

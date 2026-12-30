@@ -18,6 +18,7 @@ mod clipboard;
 mod crossing;
 mod xi;
 mod drawable;
+mod embed;
 mod keyring;
 mod links;
 mod glx;
@@ -221,6 +222,7 @@ struct Display {
     program: String,
     tray: BTreeMap<u32, TrayItem>,
     tree: Drawables,
+    embed: embed::Embed,
     base: u32,
     glx: glx::Glx,
     present_events: present::Present,
@@ -1130,7 +1132,8 @@ impl Display {
         let s = self.tree.get(xid)?;
         if s.events & (1 << 15) != 0
             && protocol::map_state(&self.tree, xid) == 2
-            && self.views.keys().any(|&top| self.tree.belongs(xid, top))
+            && (self.views.keys().any(|&top| self.tree.belongs(xid, top))
+                || self.embed.shown(self.tree.outermost(xid)))
         {
             let mut expose = packet(12);
             put32(&mut expose, 4, xid);
@@ -1150,7 +1153,9 @@ impl Display {
     }
 
     fn client_size(&self, xid: u32, size: (u32, u32)) -> (u32, u32) {
-        if !self.tree.get(xid).is_ok_and(|s| s.parent == ROOT && !s.override_redirect) {
+        if self.embed.parent(xid).is_some()
+            || !self.tree.get(xid).is_ok_and(|s| s.parent == ROOT && !s.override_redirect)
+        {
             return size;
         }
         let (_, _, w, h) = self.desktop.area;
@@ -1214,7 +1219,7 @@ impl Display {
             send(fd, &event)?;
         }
         self.dirty = true;
-        if xid == self.tree.top && !self.tray.contains_key(&xid) {
+        if xid == self.tree.top && !self.tray.contains_key(&xid) && self.embed.parent(xid).is_none() {
             self.open()?;
             if activate {
                 Self::set_focus(&self.tree, &mut self.focus, &self.xi, self.pointer, fd, xid, 1)?;
@@ -1791,7 +1796,7 @@ impl Display {
                 let mut out = protocol::reply(SEQUENCE.load(Ordering::Relaxed), children.len() * 4);
                 put32(&mut out, 8, ROOT);
                 if win != ROOT {
-                    put32(&mut out, 12, self.tree.get(win)?.parent);
+                    put32(&mut out, 12, self.embed.parent(win).unwrap_or(self.tree.get(win)?.parent));
                 }
                 put16(&mut out, 16, children.len() as u16);
                 for (i, &id) in children.iter().enumerate() {
@@ -2767,6 +2772,8 @@ impl Connection {
                             send(fd, &protocol::error(sequence, 11, 55, 0))?,
                         Ok(gc) => { self.display.gc.insert(xid, gc); }
                     }
+                } else if embed::request(fd, sequence, request, &mut self.display, before, after)? {
+                    // Done.
                 } else if let Some(owner) =
                     protocol::drawable_owner(request).filter(|&base| base != self.base)
                 {
@@ -2799,8 +2806,9 @@ impl Connection {
                         )?;
                     }
                 } else {
-                    self.display.request(fd, request, None, (fd, sequence), (before, after))?;
+                    self.display.request(fd, request, None, (fd, sequence), (&mut *before, &mut *after))?;
                     if request[0] == 4 {
+                        embed::settle(fd, sequence, &mut self.display, before, after);
                         events = selections.retire(1, |_, win| {
                             win & !protocol::RESOURCE_MASK == self.base
                                 && !self.display.tree.surfaces.contains_key(&win)
@@ -3015,6 +3023,7 @@ pub(super) fn serve(
             }
             index += 1;
         }
+        embed::tend(&mut clients);
         clipboard.step(now, &mut clients, &mut selections);
         background.check(now, &clients, child, application);
         let visible = clients.iter().any(|c| c.display.visible());
@@ -3023,6 +3032,7 @@ pub(super) fn serve(
             let artwork = clients.iter().find_map(|c| c.display.tray_artwork.clone());
             let changed = artwork.as_ref().map(Rc::as_ptr) != tray_artwork.as_ref().map(Rc::as_ptr);
             tray_artwork = artwork;
+            embed::show(&mut clients);
             for client in &mut clients {
                 if changed && !client.display.tray.is_empty() {
                     client.display.dirty = true;

@@ -91,8 +91,9 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
     shutil.copyfile(HERE / "linux_case_names.pl", opt / "linux_case_names.pl")
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
-    subprocess.run(["cc", "-static", "-O2", HERE / "linux_x11_fullscreen.c", "-lxcb", "-lXau",
-                    "-lXdmcp", "-o", opt / "linux_x11_fullscreen"], check=True)
+    for name in ("linux_x11_fullscreen", "linux_x11_embed"):
+        subprocess.run(["cc", "-static", "-O2", HERE / f"{name}.c", "-lxcb", "-lXau",
+                        "-lXdmcp", "-o", opt / name], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_spawn_registers", "linux_crash_wait", "linux_crash_writers", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge", "linux_wakeups", "linux_user_folders", "linux_net_wakeups", "linux_proc_counters", "linux_thread_name",
@@ -694,6 +695,7 @@ class Guest:
         time.sleep(.75)
         # The exit status says that it passed. Kernel messages can interrupt
         # the text on the serial line.
+        self.passes(b"x11-embed: PASS", "lxe gui /opt/linux_x11_embed", "windows inside those of other connections")
         out = self.command("lxe gui /opt/linux_x11_fullscreen")
         check(b"Crash Report" not in out,
               "closing a full-screen window failed")
