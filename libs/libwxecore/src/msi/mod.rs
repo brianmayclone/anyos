@@ -1162,6 +1162,10 @@ fn plan_with<T: Content>(
     if data.len() > rows || media.last().map_or(0, |m| m.last) < rows {
         return None;
     }
+    let listed = (0..rows).map(|r| {
+        Some((text(table, 2 * r)?, paths.get(text(table, 2 * rows + 2 * r)?)?.2))
+    }).collect::<Option<Vec<_>>>()?;
+    media::complete(&listed, &data)?;
     let mut hashes = file_hashes(db, &pool, rows)?;
     let require_hash = !hashes.is_empty();
     let mut seen = alloc::collections::BTreeSet::new();
@@ -1196,10 +1200,8 @@ fn plan_with<T: Content>(
         {
             return None;
         }
-        // A file without data may only belong to a part that stays out.
         let Some(bytes) = data.remove(id) else {
-            hashes.remove(id);
-            if *active { return None; }
+            hashes.remove(id); // of a part that stays out, see media::complete
             continue;
         };
         if long(table, 6 * rows + 4 * r)? ^ 0x80000000 != bytes.len() {

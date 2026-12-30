@@ -87,12 +87,14 @@ u32 wxe_list_mode(const void *list, int directory, u32 group, u32 *mode) {
         if (flags != 11 && rights[one][SELF] < right) rights[one][SELF] = right;
         if (flags && rights[one][CHILDREN] < right) rights[one][CHILDREN] = right;
     }
+    // A list for administrators alone needs no heirs: nobody else gets through
+    // the folder to what is created in it.
+    int closed = 1;
+    for (u32 i = 0; i <= GROUP; ++i)
+        if (i != ADMINS && i != SYSTEM && i != ROOT && (rights[i][SELF] != NONE || rights[i][CHILDREN] != NONE)) closed = 0;
     for (u32 i = 0; i <= GROUP; ++i) {
         if (!directory) rights[i][CHILDREN] = rights[i][SELF];
-        // Entries for administrators alone need no heirs: nobody else gets through
-        // the folder to what is created in it.
-        int closed = (i == ADMINS || i == SYSTEM || i == ROOT) && rights[i][CHILDREN] == NONE;
-        if (rights[i][SELF] != rights[i][CHILDREN] && !closed) return 50;
+        if (rights[i][SELF] != rights[i][CHILDREN] && !(closed && rights[i][CHILDREN] == NONE)) return 50;
     }
 #define right_of(one) rights[one][SELF]
     // Root passes every check, a list that says otherwise is not in force.
