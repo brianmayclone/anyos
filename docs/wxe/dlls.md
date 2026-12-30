@@ -4,6 +4,32 @@ Windows console programs normally call Win32 APIs exported from DLLs, not raw
 kernel syscalls. WXE therefore needs real PE DLLs in the WXE root and a clear
 routing rule from those DLLs down to the anyOS kernel.
 
+## PE32 invalid parameter handlers
+
+The built-in CRT provides process-wide and thread-local invalid parameter
+handlers. A thread with no handler of its own uses the process handler.
+`_invalid_parameter` forwards all five arguments. Its no-info variant passes
+zeros. A returning handler allows execution to continue unless the caller
+used `_invalid_parameter_noinfo_noreturn`. That entry point terminates the
+process with `0xc0000417` after the handler returns. Calling `_invoke_watson`
+directly skips the handler.
+
+Build the [PE32 probes](../../tests/compat/windows_invalid_parameter32.c)
+with `bash tests/compat/build-pe-invalid-parameter32.sh build/invalid`.
+Run each executable separately with `wxe run --status` after `wxe setup`.
+
+| Executable | Expected exit | Checks |
+| --- | --- | --- |
+| invalid32.exe | 0 | API-set lookup, imports, handler exchange, worker isolation and restoration |
+| invalidend32.exe | 3221226519 | Prints `INVALID handler` once before termination |
+| watson32.exe | 3221226519 | Direct termination without the installed handler |
+| unset32.exe | 3221226519 | No handler installed |
+
+Dynamic lookup recognizes `api-ms-win-crt-runtime-l1-1-0.dll`. The test
+also checks rejection of the invented version ending in `1-1-99.dll`.
+These probes call the validation entry points directly. They do not cover
+validation inside other CRT functions.
+
 ## Win64 calendar storage across threads
 
 For [#1290](https://github.com/brianmayclone/anyos/issues/1290), build the

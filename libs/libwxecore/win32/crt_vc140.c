@@ -17,7 +17,7 @@ extern int iswctype(u16, u16);
 extern char *fgets(char *, int, void *);
 extern int fputs(const char *, void *);
 extern u32 __stdcall ResumeThread(u32), GetCurrentProcess(void), TlsAlloc(void);
-extern int __stdcall CloseHandle(u32), TerminateProcess(u32, u32), TlsSetValue(u32, void *), TlsFree(u32);
+extern int __stdcall CloseHandle(u32), TlsSetValue(u32, void *), TlsFree(u32);
 extern void *__stdcall TlsGetValue(u32);
 extern int __stdcall GetProcessTimes(u32, int64_t *, int64_t *, int64_t *, int64_t *);
 extern void __stdcall GetSystemTimeAsFileTime(int64_t *);
@@ -43,10 +43,6 @@ CRT void *_recalloc(void *p, size_t n, size_t width) {
 
 CRT int _seh_filter_dll(u32 code, void *info) { return code == 0xe06d7363 ? _seh_filter_exe(code, info) : 0; }
 CRT void _c_exit(void) {}
-// STATUS_INVALID_CRUNTIME_PARAMETER
-CRT __declspec(noreturn) void _invalid_parameter_noinfo_noreturn(void) {
-    for (;;) TerminateProcess(GetCurrentProcess(), 0xc0000417);
-}
 
 // The thread of _beginthread closes its own handle at the end.
 typedef struct {

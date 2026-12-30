@@ -1190,6 +1190,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || equals(name, "avrt.dll") || equals(name, "avicap32.dll") || equals(name, "mfplat.dll") || equals(name, "mfreadwrite.dll") || equals(name, "mfplay.dll") || equals(name, "oledlg.dll") || xinput(name) || keyboard_library(name) || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "wsock32.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "api-ms-win-crt-filesystem-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-runtime-l1-1-0.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
         if (equals(name, "msi.dll")) return U(&msi_module);
