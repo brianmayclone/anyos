@@ -36,6 +36,8 @@ pub(crate) trait Files {
     fn create(&self, id: &str, path: &str) -> Result<(), &'static str>;
     fn matches(&self, id: &str, path: &str) -> bool;
     fn hash(&self, id: &str) -> Option<[u8; 16]>;
+    /// Cabinet entries already decoded in memory, including mixed media.
+    fn memory(&self, id: &str) -> Option<&Vec<u8>>;
     /// The whole file, checked like a created one.
     fn load(&self, id: &str) -> Option<Vec<u8>>;
     /// The unchanged file of an installed product, by its path on the drive.
@@ -493,6 +495,10 @@ impl<S: Source> Files for Payload<S> {
 
     fn hash(&self, id: &str) -> Option<[u8; 16]> {
         self.items.get(id)?.hash
+    }
+
+    fn memory(&self, id: &str) -> Option<&Vec<u8>> {
+        self.memory.get(id)
     }
 
     fn load(&self, id: &str) -> Option<Vec<u8>> {

@@ -16,6 +16,9 @@ mod media;
 mod metadata;
 mod native_image;
 mod options;
+mod pe_checksum;
+#[cfg(test)]
+mod pe_checksum_tests;
 mod properties;
 mod registry;
 mod resources;
@@ -387,6 +390,9 @@ pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
         if long(t, 6 * rows + 4 * i)? ^ 0x80000000 != bytes.len() {
             return None;
         }
+        if word(t, 14 * rows + 2 * i)? & pe_checksum::CHECKSUM != 0 {
+            bytes.verify_image()?;
+        }
         if let Some(hash) = hashes.remove(id) {
             if !matches_file_hash(bytes.len(), anyos_std::crypto::md5(&bytes), hash) {
                 return None;
@@ -697,6 +703,10 @@ trait Content: Clone {
     fn len(&self) -> usize;
     fn read_at(&self, at: usize, out: &mut [u8]) -> Option<()>;
     fn digest(&self) -> Option<[u8; 16]>;
+
+    fn verify_image(&self) -> Option<()> {
+        pe_checksum::verify(self)
+    }
 
     /// All bytes. "path" is the place on the drive of a file without a source
     /// of its own, which is the case for an installed product.
@@ -1170,12 +1180,12 @@ fn plan_with<T: Content>(
             alloc::format!("{subdir}/{file}")
         };
         let attributes = word(table, 14 * rows + 2 * r)?;
-        // Vital, checksum and the two compression bits need no action here.
-        // The Media table already determines where each payload comes from.
-        let attributes = if attributes == 0 { 0 } else { (attributes ^ 0x8000) & !0x6600 };
-        let readonly = attributes == 1 && options.registry && options.deferred;
+        let attributes = if attributes == 0 { 0 } else { attributes ^ 0x8000 };
+        // Media determines compression. Check flagged embedded files below.
+        let other = attributes & !(0x6200 | pe_checksum::CHECKSUM);
+        let readonly = other == 1 && options.registry && options.deferred;
         if path.len() > 220
-            || (!readonly && attributes != 0)
+            || (!readonly && other != 0)
         {
             return None;
         }
@@ -1191,6 +1201,9 @@ fn plan_with<T: Content>(
             return None;
         }
         if *active {
+            if attributes & pe_checksum::CHECKSUM != 0 {
+                bytes.verify_image()?;
+            }
             type_libraries::read(&mut libraries, id, &path, &bytes)?;
             if readonly || fonts || shortcuts || !libraries.is_empty() || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
