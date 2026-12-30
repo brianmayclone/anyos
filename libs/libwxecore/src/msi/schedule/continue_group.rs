@@ -6,7 +6,7 @@ use alloc::collections::BTreeSet;
 
 // Some standard actions are barriers in the transaction planner rather
 // than commands in the PE session. Neither kind can be a custom DLL.
-fn reserved(name: &str) -> bool {
+pub(super) fn reserved(name: &str) -> bool {
     builtin(name)
         || writes_script(name)
         || matches!(

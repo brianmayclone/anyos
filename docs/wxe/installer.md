@@ -392,6 +392,18 @@ optional feature brings this to 1,007 bytes (two units). Counting the
 shared file twice would require three units. Both successful runs
 require the property written by the DLL, then remove the product.
 
+Use `--scheduled-condition` with that layout to check a final conditional
+DLL call. After costing, `SetFlag` writes `Flag=7`. The live session then
+evaluates `Flag = 7 AND NOT SKIP_VERIFY` before calling `Verify`. The two
+packages exercise cancellation (1602) and failure (1603). Setting
+`SKIP_VERIFY=1` lets the second package install without `PUBLIC_FLAG`
+and the client removes it again.
+
+The planner extends a known synchronous DLL call only over adjacent
+conditional synchronous DLLs with unique positions between `CostFinalize`
+and `InstallInitialize`. It stops at feature or component state selectors,
+intervening assignments and tied positions.
+
 Use `--scheduled-product` with that layout to run the standard
 `ValidateProductID` action between SetFlag and Verify. With no product
 key, Verify can cancel the first package with 1602. Supplying the test

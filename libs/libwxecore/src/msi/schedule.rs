@@ -105,6 +105,7 @@ fn prefix_dll(kind: usize) -> bool {
     kind != 65 && super::sequence::immediate_dll(kind)
 }
 
+mod conditional_tail;
 mod continue_group;
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
 
@@ -503,7 +504,6 @@ fn live_steps<'a>(
         .position(|s| runs(s.name) || !whole && changes(s.name))
         .map_or(steps.len(), |i| start + i);
     let is_dll = |s: &super::sequence::Step| {
-        // The result of 65 does not matter to the package.
         matches!(actions.get(s.name), Some(&(kind, 0, _))
             if prefix_dll(kind) || (whole && kind == 65))
             && !super::lifecycle::hook(s.name)
@@ -526,6 +526,9 @@ fn live_steps<'a>(
     let mut touched = steps[..start].iter().any(|s| is_dll(s) && done.contains(&s.name));
     let cost = at("CostFinalize");
     let groups = continue_group::orders(db, &pool, table, &actions, &steps)?;
+    let last = if let Some(cost) = first {
+        conditional_tail::extend(&steps[..end], &actions, cost, last, is_dll, known)
+    } else { last };
     let mut completed = 0;
     for (i, step) in steps[..=last].iter().enumerate() {
         if i < completed { continue; }

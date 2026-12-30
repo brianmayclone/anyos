@@ -12,14 +12,16 @@ cd "$work"
 arch=${2:-x64}
 probe_flags=(-DWXE_TEST_UI_GUARD)
 scheduled_type=1
+costed=0
 case ${3:-} in
     --scheduled-continue|--scheduled-inputs) scheduled_type=321 ;;
-    --scheduled-ignore|--scheduled-cost|--scheduled-pair) scheduled_type=65 ;;
+    --scheduled-ignore) scheduled_type=65 ;;
+    --scheduled-cost|--scheduled-pair|--scheduled-condition) scheduled_type=65; costed=1 ;;
 esac
 if [[ ${3:-} == --first-continue || $scheduled_type != 1 ]]; then
     probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET)
 fi
-if [[ ${3:-} == --scheduled-cost || ${3:-} == --scheduled-pair ]]; then
+if (( costed )); then
     probe_flags+=(-DWXE_TEST_COSTED)
 elif [[ ${3:-} == --scheduled-inputs ]]; then
     probe_flags+=(-DWXE_TEST_INPUTS)
@@ -80,10 +82,15 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
     elif [[ $3 == --scheduled-product ]]; then
         client_flags+=(-DWXE_SCHEDULED_PRODUCT)
     fi
+    verify_condition=
+    if [[ $3 == --scheduled-condition ]]; then
+        client_flags+=(-DWXE_SCHEDULED_CONDITION)
+        verify_condition='Flag = 7 AND NOT SKIP_VERIFY'
+    fi
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt
     printf 'shared\n' >shared.txt
-    if [[ $3 == --scheduled-cost || $3 == --scheduled-pair ]]; then
+    if (( costed )); then
         client_flags+=(-DWXE_TEST_COSTED)
         # Default 495 bytes, ALL 1007. Counting Shared twice would give 1497.
         truncate -s 512 second.txt
@@ -106,7 +113,12 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
         if [[ $3 == --scheduled-inputs ]]; then
             printf 'AInput\t\t31\r\nBInput\t\t31\r\n' >>InstallExecuteSequence.idt
         fi
-        printf 'SetFlag\t1\t31\r\n' >>InstallExecuteSequence.idt
+        if (( costed )); then
+            grep -Eq $'^CostFinalize\t\t1000\r?$' InstallExecuteSequence.idt
+            printf 'SetFlag\t\t1002\r\nVerify\t%s\t1003\r\n' "$verify_condition" >>InstallExecuteSequence.idt
+        else
+            printf 'SetFlag\t1\t31\r\n' >>InstallExecuteSequence.idt
+        fi
         if [[ $3 == --scheduled-stop ]]; then
             printf 'StopIfSet\tFlag = 7 AND BLOCK_ACTION\t32\r\nVerify\t\t33\r\n' >>InstallExecuteSequence.idt
             msiinfo export "$out/$last.msi" CustomAction >CustomAction.idt
@@ -115,12 +127,8 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
         elif [[ $3 == --scheduled-product ]]; then
             sed -i $'/^ValidateProductID\t/d' InstallExecuteSequence.idt
             printf 'ValidateProductID\t\t32\r\nVerify\t\t33\r\n' >>InstallExecuteSequence.idt
-        else
+        elif (( !costed )); then
             printf 'Verify\t\t32\r\n' >>InstallExecuteSequence.idt
-        fi
-        if [[ $3 == --scheduled-cost || $3 == --scheduled-pair ]]; then
-            grep -Eq $'^CostFinalize\t\t1000\r?$' InstallExecuteSequence.idt
-            sed -i $'s/^SetFlag\t1\t31/SetFlag\t\t1002/;s/^Verify\t\t32/Verify\t\t1003/' InstallExecuteSequence.idt
         fi
         if [[ $scheduled_type != 1 ]]; then
             msiinfo export "$out/$last.msi" CustomAction >original.idt

@@ -44,6 +44,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Older 32-bit Windows programs can read and write the C runtime variables for the startup environment and file modes (#2816).
 - Windows Installer supports FirstSequence property assignments and keeps property changes from DLL actions marked Continue before a required call (#7).
 - Windows Installer keeps table order for unconditional Continue DLLs sharing a position between CostFinalize and InstallInitialize (#7).
+- Windows Installer checks conditions on trailing DLL calls after costing using properties set by the preceding DLL (#7).
 - Windows Installer calculates disk space for ADDLOCAL=ALL before calling DLLs in packages with flat feature lists (#2970).
 - Windows Installer can run ValidateProductID between early DLL calls (#7).
 - Windows Installer checks error actions between early DLL calls using the properties set by the preceding DLL (#7).
