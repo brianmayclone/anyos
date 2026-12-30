@@ -74,10 +74,10 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ? | Offen. |
 | M19 | Thunderbird | Thunderbird 162.0 Universal | ? | – | Offen. |
 | M20 | Zotero | Zotero 11.0 Universal | – | ? | Offen. |
-| R002 | Chrome | Chrome | ? | – | Offen. |
+| R002 | Chrome | Chrome | ? | – | Surf, kein Download nach Klick. „Andere Plattformen“ zeigt zweimal „Default label“, die erste Liste enthält nur eine Leerzeile (#2867). |
 | R003 | Firefox | Firefox 162.0.2 Windows x64, Deutsch | ja | – | Surf, SHA-256 unverändert. Finder → Standardinstallation abgeschlossen, automatischen Start abgewählt. Beide Setup-Prozesse Status 0, Schreibtischsymbol sichtbar (#2866). regsvr32 endet mit 3, default-browser-agent mit 2147549183. Start offen (#2889). |
-| R005 | Zoom Workplace | Zoom Workplace | ? | – | Offen. |
-| R008 | Python (IDLE) | Python Install Manager 26.5 MSIX | ? | – | Offen. |
+| R005 | Zoom Workplace | Zoom Workplace | ? | – | Surf zeigt nach „Client“ in der Fußzeile weiterhin keine Paketauswahl (#2869). Kein Download. |
+| R008 | Python (IDLE) | Python Install Manager 26.5 MSIX | nein | – | Surf, SHA-256 wie bei Python. Nach Finder-Doppelklick meldet anyOS eine nicht lesbare Paketsignatur. appxdeploy endet erneut mit 0x8009200D (#2875). |
 | R009 | Notepad++ | Notepad++ 8.9.9.1 x64 | ? | – | Offen. |
 | R012 | Drive for desktop | DriveFS 135.0.1.0 PE32+ | ? | – | Offen. |
 | R013 | Git for Windows (Git GUI) | Git for Windows 2.56.1.2 x64 | ? | – | SHA-256 unverändert. Finder → lesbare GPL v2 mit Präambel statt leerem Informationsfeld. Keine Ladewarnung mehr (#2880). Vor Fortsetzung abgebrochen. |
@@ -88,7 +88,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | R021 | Visual Studio Code | VS Code User x64 1.151.1 | ? | – | Surf, 261851472 Bytes. Finder → PE32-Setup. Lizenztext mit Absätzen und Überschriften statt RTF-Steuerzeichen (#2886). Ohne Zustimmung abgebrochen. |
 | R026 | LibreOffice | LibreOffice 26.8.4.1 x64 MSI | nein | – | Surf, SHA-256 unverändert. Finder → Systemfreigabe. Zuerst SetupInitialization (50), dann Abbruch bei Shellextensionsdll5 (1633). Beide SysWOW64-msiexec (PE32) enden mit 1603 (#7). |
 | R027 | PuTTY | 0.85 x64 MSI | ja | – | Vorher kein Menütreffer. Nach Systemfreigabe aus dem Finder installiert. PuTTY und PuTTYgen im Appmenü (#2964). |
-| R031 | FileZilla Client | FileZilla Client 3.72.1 x64 | ? | – | Offen. |
+| R031 | FileZilla Client | FileZilla Client 3.72.1 x64 | ? | – | Surf → „Show additional download options“. Anbieter lehnt automatisierten Zugriff mit HTTP 403 ab. Kein weiterer Versuch. |
 | R032 | WinDirStat | WinDirStat 2.9.3 x64 MSI | nein | – | Surf, SHA-256 unverändert. Finder → Systemfreigabe → zweimal msiexec PE32, erster Aktionsfehler FindRelatedProducts (50). Paketplan abgewiesen, beide Prozesse enden mit 1620, kein Menüeintrag (#2511). |
 | R043 | KeePass | KeePass 2.62 | ? | – | SHA-256 unverändert. Finder → Systemfreigabe → Sprachwahl. Kein ShellExecuteEx-Fehler 5 mehr (#2882). Am GPL-Dialog abgebrochen. |
 | R046 | Everything | Everything 1.4.1.1032 x64 | ? | – | Offen. |
