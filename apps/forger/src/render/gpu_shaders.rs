@@ -31,11 +31,22 @@ void main() {
     float sunny = clamp((uSunDir.y - ridge) * 14.0 + 1.0, 0.0, 1.0);
     // Towards the next level of detail its shapes are taken on step by step,
     // see mesh::distant. The ground sinks or rises by what stands behind the
-    // point of its tile.
-    if (aTexCoord.x < 0.0 && uMorph.y > 0.0) {
+    // point of its tile. Trees go with it, their normals tell how far.
+    vec3 normal = aNormal;
+    if (aTexCoord.x < 0.0 && uMorph.z > 0.5) {
         float turned = clamp((length(place.xz - uEye.xz) - uMorph.x) * uMorph.y, 0.0, 1.0);
-        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? turned * uMorph.z : 0.0;
-        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * land;
+        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * land * turned;
+        float number = abs(normal.x) + abs(normal.y) + abs(normal.z);
+        if (land < 0.5 && number > 1.9) {
+            normal /= number;
+            number = floor(number - 1.5);
+            float third = floor(number * 0.00048828125);
+            number -= third * 2048.0;
+            float second = floor(number * 0.03125);
+            vec3 off = vec3((number - second * 32.0) * 0.25 - 4.0, second * 0.25 - 8.0, third * 0.5 - 16.0);
+            place.y += uMorph.z < 1.5 ? mix(off.x, off.y, turned) : uMorph.z < 2.5 ? mix(off.y, off.z, turned) : off.z;
+        }
     }
     // Plants have their own texture coordinates, marked by a negative U.
     // Blades bend at the tip, where the light is highest. Crowns sway a bit.
@@ -55,7 +66,7 @@ void main() {
     gl_Position = uMVP * world;
     vTexCoord = aTexCoord;
     vWorld = aPosition;
-    vNormal = aNormal;
+    vNormal = normal;
     vSurface = vec4(light, aTranslucency, gl_Position.w, ridge > 0.0 ? sunny : 1.0);
     vec4 shadow = uLightMVP * world;
     vShadow = vec3(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5);

@@ -40,6 +40,27 @@ pub(super) struct Plants<'a> {
 }
 
 impl<'a> Plants<'a> {
+    /// The trunks of all trees in a chunk. No single side of a foot tells of
+    /// them: on a hillside any of them may be in the ground.
+    pub fn trunks(&mut self, world: &World, cx: i32, cz: i32) {
+        let Some(chunk) = world.chunks.get(&(cx, cz)) else { return };
+        for (lx, lz) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            let (x, z) = (cx * 16 + lx as i32, cz * 16 + lz as i32);
+            for y in 1..=chunk.max_y {
+                if chunk.get(lx, y, lz) != block::WOOD_LOG || chunk.get(lx, y - 1, lz) == block::WOOD_LOG {
+                    continue;
+                }
+                let Some((base, top)) = tree_column(world, x, y as i32, z) else { continue };
+                let ground = world.get_block(x, base - 1, z);
+                let from = self.trees.len();
+                trunk(&mut self.trees, [x, base, z], top, world.get_block(x, top, z) == block::NEEDLES, (!self.ground.slopes([x, base - 1, z])).then_some(ground), self.far);
+                if self.far {
+                    super::distant::root(&mut self.trees[from..], x, z);
+                }
+            }
+        }
+    }
+
     pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool) -> Self {
         Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, corners: Corners::new(), trees: Vec::new(), detail: Vec::new() }
     }
@@ -54,7 +75,9 @@ impl<'a> Plants<'a> {
             // These turn with the sun, see `render/field.rs`.
             id @ (block::SUNFLOWER | block::SPROUT) => {
                 if face == 0 && self.far && id == block::SUNFLOWER {
+                    let from = self.trees.len();
                     super::sunflower::distant(&mut self.trees, [x, y, z]);
+                    super::distant::root(&mut self.trees[from..], x, z);
                 }
                 return None;
             }
@@ -83,11 +106,8 @@ impl<'a> Plants<'a> {
                 return None;
             }
             block::WOOD_LOG => {
-                if let Some((base, top)) = tree_column(world, x, y, z) {
-                    if face == 2 && y == base {
-                        let ground = world.get_block(x, base - 1, z);
-                        trunk(&mut self.trees, [x, base, z], top, world.get_block(x, top, z) == block::NEEDLES, (!self.ground.slopes([x, base - 1, z])).then_some(ground), self.far);
-                    }
+                // See `trunks`.
+                if tree_column(world, x, y, z).is_some() {
                     return None;
                 }
             }
@@ -259,7 +279,7 @@ pub(super) fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32,
     while y - base < TALLEST && world.get_block(x, base - 1, z) == block::WOOD_LOG {
         base -= 1;
     }
-    if !matches!(world.get_block(x, base - 1, z), block::GRASS | block::SNOW | block::DIRT | block::STONE | block::SAND) {
+    if !crate::relief::grown(world.get_block(x, base - 1, z)) {
         return None;
     }
     let mut top = base;
@@ -267,7 +287,7 @@ pub(super) fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32,
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             // On a slope the ground stands beside its foot.
             let beside = world.get_block(x + dx, top, z + dz);
-            if !(matches!(beside, block::AIR | block::LEAVES | block::NEEDLES | block::GRASS | block::SNOW | block::DIRT | block::STONE | block::SAND) || block::is_flower(beside)) {
+            if !(beside == block::AIR || block::is_leaves(beside) || crate::relief::grown(beside) || block::is_flower(beside) || block::item(beside) == block::NEST) {
                 return None;
             }
         }

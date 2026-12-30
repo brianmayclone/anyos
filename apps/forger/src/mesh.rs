@@ -428,6 +428,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         );
     }
 
+    plants.trunks(world, cx, cz);
     tunnel::build(world, cx, cz, far, &mut plants.trees);
     castle::build(world, cx, cz, far, &mut plants.trees);
     spruce::build(&mut plants.trees, world, cx, cz, far);

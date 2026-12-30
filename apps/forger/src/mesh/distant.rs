@@ -6,10 +6,10 @@
 
 use alloc::vec::Vec;
 
-use super::ground::{leaning, mark, Ground};
+use super::ground::{leaning, mark, marked, Ground};
 use super::{build, Kind, FLOATS_PER_VERTEX};
 use crate::block;
-use crate::math::normalize;
+use crate::math::{floor, normalize, scale};
 use crate::textures::{slot, ATLAS_COLS, ATLAS_ROWS};
 use crate::world::World;
 
@@ -20,6 +20,32 @@ const CHUNKS: usize = (SIDE * SIDE) as usize;
 const STEPS: [i32; 3] = [2, 4, 8];
 /// Blocks the ground may move on its way to the next level, up and down.
 const FALL: f32 = 28.0;
+
+/// Note in the normals of what grows in a column where its root is. `Land`
+/// makes of it how far the ground there lies off at every level: a tree would
+/// float over a hillside that the next level cuts off.
+pub(super) fn root(vertices: &mut [f32], x: i32, z: i32) {
+    rate(vertices, (x & 15) as f32 + (z & 15) as f32 * 16.0);
+}
+
+/// The sum of the parts of a normal carries a number, from two upwards.
+fn rate(vertices: &mut [f32], number: f32) {
+    for v in vertices.chunks_exact_mut(FLOATS_PER_VERTEX) {
+        let normal = [v[6], v[7], v[8]];
+        v[6..9].copy_from_slice(&scale(normal, (2.0 + number) / sum(normal).max(0.001)));
+    }
+}
+
+fn sum(normal: [f32; 3]) -> f32 {
+    normal.iter().map(|n| n.abs()).sum()
+}
+
+/// How far the ground of the levels lies above the exact one, as one number.
+/// The shader of the land takes it apart again.
+fn pack([a, b, c]: [f32; 3]) -> f32 {
+    let part = |v: f32, step: f32, half: f32| floor(v / step + 0.5).clamp(-half as i32, half as i32 - 1) as f32 + half;
+    part(a, 0.25, 16.0) + part(b, 0.25, 32.0) * 32.0 + part(c, 0.5, 32.0) * 2048.0
+}
 
 /// Where a chunk has its part of the vertices, as first and end.
 type Span = [u32; 2];
@@ -121,6 +147,49 @@ impl Land {
         ground.tile(x, z)
     }
 
+    /// Corners of a square of a level if it is drawn as one piece. Beside
+    /// buildings and pits every column counts.
+    fn square(&self, x: i32, z: i32, step: i32) -> Option<[f32; 4]> {
+        let (own, lx, lz) = self.at(x, z);
+        let whole = (0..step * step).all(|i| own.cell(lx + (i % step) as usize, lz + (i / step) as usize).is_some());
+        let ends = [0, 1, 2, 3].map(|k| self.point(x + k % 2 * step, z + k / 2 * step));
+        match ends {
+            [Some(a), Some(b), Some(c), Some(d)] if whole => Some([a, b, c, d]),
+            _ => None,
+        }
+    }
+
+    /// How far the ground of every level lies above the exact one in the
+    /// middle of a column.
+    fn offsets(&self, x: i32, z: i32) -> [f32; 3] {
+        let (own, lx, lz) = self.at(x, z);
+        let Some(cell) = own.cell(lx, lz) else { return [0.0; 3] };
+        let exact = own.height(x as f32 + 0.5, cell, z as f32 + 0.5);
+        STEPS.map(|step| {
+            let (from, to) = ([x & -step, z & -step], step as f32);
+            let Some([a, b, c, d]) = self.square(from[0], from[1], step) else { return 0.0 };
+            let (u, v) = (((x - from[0]) as f32 + 0.5) / to, ((z - from[1]) as f32 + 0.5) / to);
+            // Split from the first to the last corner.
+            let height = if u >= v { a + (b - a) * u + (d - b) * v } else { a + (d - c) * u + (c - a) * v };
+            height - exact
+        })
+    }
+
+    /// Replace the notes of `root` in the things of a chunk.
+    fn seat(&self, things: &mut [f32], cx: i32, cz: i32) {
+        let mut known = [None; 256];
+        for v in things.chunks_exact_mut(FLOATS_PER_VERTEX) {
+            let noted = sum([v[6], v[7], v[8]]);
+            // Sloping ground around buildings has long normals of its own.
+            if noted < 1.9 || marked(v[3], v[9]) {
+                continue;
+            }
+            let i = floor(noted - 1.5) & 255;
+            let number = *known[i as usize].get_or_insert_with(|| pack(self.offsets(cx * 16 + i % 16, cz * 16 + i / 16)));
+            rate(v, number);
+        }
+    }
+
     /// How the land lies at a point, measured over `step` blocks.
     fn normal(&self, x: i32, z: i32, step: i32) -> [f32; 3] {
         let own = self.point(x, z);
@@ -199,14 +268,12 @@ fn ground(out: &mut Vec<f32>, land: &Land, cx: i32, cz: i32, step: i32) {
         }
     };
     for (z, x) in (0..16 / step).flat_map(|z| (0..16 / step).map(move |x| (z * step, x * step))) {
-        let whole = (0..step * step).all(|i| own.cell((x + i % step) as usize, (z + i / step) as usize).is_some());
-        let ends = [0, 1, 2, 3].map(|k| land.point(x0 + x + k % 2 * step, z0 + z + k / 2 * step));
-        if let ([Some(a), Some(b), Some(c), Some(d)], true) = (ends, whole) {
+        if let Some(heights) = land.square(x0 + x, z0 + z, step) {
             let tiles = [0, 1, 2, 3].map(|k| {
                 let tile = land.tile(x0 + x + k % 2 * step, z0 + z + k / 2 * step);
                 if tile == 0 { own.tile(x as usize, z as usize) } else { tile }
             });
-            quad(x0 + x, z0 + z, step, [a, b, c, d], tiles, true);
+            quad(x0 + x, z0 + z, step, heights, tiles, true);
             continue;
         }
         // Beside buildings and pits every column counts.
@@ -237,7 +304,11 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
             match part {
                 Part::Ground(0) if !fine => {}
                 Part::Ground(k) => ground(out, &land, cx, cz, STEPS[k]),
-                Part::Things => out.extend_from_slice(of(Kind::Terrain)),
+                Part::Things => {
+                    let from = out.len();
+                    out.extend_from_slice(of(Kind::Terrain));
+                    land.seat(&mut out[from..], cx, cz);
+                }
                 Part::Water => out.extend_from_slice(of(Kind::Water)),
                 Part::Glass => out.extend_from_slice(of(Kind::Glass)),
             }

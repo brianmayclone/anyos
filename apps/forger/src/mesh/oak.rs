@@ -29,7 +29,9 @@ pub fn build(out: &mut Vec<f32>, world: &World, cx: i32, cz: i32) {
             }
             let at = [cx * 16 + x as i32, y as i32, cz * 16 + z as i32];
             if crown(world, at[0], at[1], at[2]).is_some() {
+                let from = out.len();
                 ball(out, world, at);
+                super::distant::root(&mut out[from..], at[0], at[2]);
             }
         }
     }

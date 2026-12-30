@@ -52,14 +52,13 @@ pub struct Far {
     ways: [Morph; 3],
 }
 
-/// Where the shapes of a level lie on those of the next one: size of the cubes
-/// for leaves, begin, one by the length of the way, and whether the ground
-/// moves too.
+/// Where the shapes of a level take on those of the next one: begin, one by
+/// the length of the way, and the number of the level from one on.
 pub type Morph = [f32; 3];
 
-fn between(end: f32) -> Morph {
+fn between(end: f32, level: f32) -> Morph {
     let end = end - CORNER;
-    [end * 0.7, 1.0 / (end * 0.3).max(1.0), 1.0]
+    [end * 0.7, 1.0 / (end * 0.3).max(1.0), level]
 }
 
 /// The camera and what is drawn exactly.
@@ -156,7 +155,7 @@ impl Far {
     /// Find out once per picture which regions are in view, and the level of
     /// each of their chunks.
     pub fn look(&mut self, view: &View) {
-        self.ways = [between(view.fine()), between(view.away()), [0.0; 3]];
+        self.ways = [between(view.fine(), 1.0), between(view.away(), 2.0), [0.0, 0.0, 3.0]];
         self.seen.clear();
         for (key, mesh) in &self.regions {
             let (x, z) = ((key.0 * REGION) as f32, (key.1 * REGION) as f32);

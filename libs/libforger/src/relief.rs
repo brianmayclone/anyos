@@ -18,7 +18,7 @@ pub fn pours(id: block::Id) -> bool {
 
 /// Ground that rounds off in wind and rain.
 #[inline]
-fn grown(id: block::Id) -> bool {
+pub fn grown(id: block::Id) -> bool {
     matches!(
         id,
         block::GRASS | block::DIRT | block::SAND | block::SNOW | block::GRAVEL | block::CLAY | block::SANDSTONE | block::STONE | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::BASALT | block::LIMESTONE | block::MOSS
