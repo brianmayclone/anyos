@@ -959,7 +959,9 @@ short __stdcall GetAsyncKeyState(int);
 short WIN(GetKeyState, 4) GetKeyState(int vk) {
     int down = vk > 0 && vk != 3 && vk < 7 ? queue_button(vk) : -1;
     if (down < 0) down = GetAsyncKeyState(vk) < 0;
-    return down ? -128 : 0; // Windows sets all upper bits, Qt looks at 0x80.
+    // The async low bit records a recent press, not the native lock state.
+    int toggle = vk == 0x14 || vk == 0x90 ? wxe_call(0x13b, vk, 0, 0, 0) & 1 : 0;
+    return (short)((down ? -128 : 0) | toggle); // Qt also reads bit 7.
 }
 #include "window_state32.h"
 #include "window_enable32.h"

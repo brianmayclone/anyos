@@ -36,7 +36,10 @@ int WIN(ShowWindowAsync, 8) ShowWindowAsync(u32 h, int mode) {
 // The keyboard follows the native host, so this is its state now.
 int WIN(GetKeyboardState, 4) GetKeyboardState(u8 *state) {
     if (!state) return fail(87);
-    for (int i = 0; i < 256; ++i) state[i] = GetKeyState(i) < 0 ? 0x80 : 0;
+    for (int i = 0; i < 256; ++i) {
+        short value = GetKeyState(i);
+        state[i] = (value < 0 ? 0x80 : 0) | (value & 1);
+    }
     return 1;
 }
 // The session selects the layout, applications can only confirm it.
