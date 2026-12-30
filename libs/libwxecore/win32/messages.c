@@ -840,6 +840,9 @@ int wxe_window_captured(void) {
 #endif
 
 #include "window_props.h"
+#ifdef _M_X64
+#include "theme_policy64.h"
+#endif
 #include "rectangles.h"
 #include "win_events.h"
 
