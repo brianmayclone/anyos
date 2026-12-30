@@ -129,12 +129,23 @@ fn syscall_capability_allowed(syscall_num: u32) -> bool {
         crate::serial_println!("DENIED: {} ({}) during a visit for drivers", table::syscall_name(syscall_num), syscall_num);
         return false;
     }
+    use crate::task::draw_only;
+    let closed_to_drawing = draw_only::begun() && !draw_only::may_call(syscall_num);
     let required = crate::task::capabilities::required_cap(syscall_num);
-    if required == 0 {
+    if required == 0 && !closed_to_drawing {
         return true;
     }
 
-    let caps = crate::task::scheduler::current_thread_capabilities();
+    let (caps, draws_only) = crate::task::scheduler::current_thread_rights();
+    if closed_to_drawing && draws_only {
+        if draw_only::may_tell(handlers::sys_uptime_ms()) {
+            crate::serial_println!("DENIED: {} ({}) for a program that only draws", table::syscall_name(syscall_num), syscall_num);
+        }
+        return false;
+    }
+    if required == 0 {
+        return true;
+    }
     if caps & required == required || current_command_may(syscall_num) {
         true
     } else {
@@ -173,7 +184,7 @@ pub(crate) fn dispatch_inner(
     match syscall_num {
         // The adapter list, like SYS_GPU_INFO, is read-only. Creating
         // sessions and submitting frames still require CAP_DISPLAY.
-        SYS_GPU_VIDEO if arg1 == libgpu_abi::encode::QUERY as u64 =>
+        SYS_GPU_VIDEO if arg1 == libgpu_abi::encode::QUERY as u64 && !crate::task::draw_only::is_current() =>
             return handlers::sys_gpu_video(0, arg2, arg3, arg4, arg5),
         SYS_UPTIME_MS => return handlers::sys_uptime_ms(),
         SYS_YIELD => return handlers::sys_yield(),
@@ -213,6 +224,8 @@ pub(crate) fn dispatch_inner(
         SYS_SPAWN_FILES => handlers::sys_spawn_files(arg1, arg2 as u32, arg3, arg4 as u32, arg5),
         SYS_LOCAL_ONLY => handlers::sys_local_only(arg1 as u32),
         SYS_TCP_LISTEN_LOCAL => handlers::sys_tcp_listen_local(arg1 as u32, arg2 as u32),
+        SYS_DRAW_ONLY => handlers::sys_draw_only(arg1 as u32),
+        SYS_LXE_UNIX if !crate::task::draw_only::may_use_stream(arg1) && crate::task::draw_only::is_current() => u32::MAX,
         SYS_LXE_UNIX => linux::native_unix(arg1, arg2 as u32, arg3, arg4),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2, arg3 as u32),

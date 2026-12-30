@@ -169,18 +169,17 @@ pub fn set_thread_critical(tid: u32) {
 
 /// Get the capability bitmask for the currently running thread.
 pub fn current_thread_capabilities() -> crate::task::capabilities::CapSet {
+    current_thread_rights().0
+}
+
+/// The capabilities, and whether the thread only draws, with one lock.
+pub fn current_thread_rights() -> (crate::task::capabilities::CapSet, bool) {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
     let guard = SCHEDULER.lock();
-    let cpu_id = get_cpu_id();
-    let sched = match guard.as_ref() {
-        Some(s) => s,
-        None => return 0,
-    };
-    if let Some(idx) = sched.current_idx(cpu_id) {
-        let thread = &sched.threads[idx];
-        return crate::task::capabilities::within(thread.capabilities, thread.limits.current);
-    }
-    0
+    let Some(sched) = guard.as_ref() else { return (0, false) };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return (0, false) };
+    let thread = &sched.threads[idx];
+    (crate::task::capabilities::within(thread.capabilities, thread.limits.current), thread.limits.draw_only)
 }
 
 /// Set the capability bitmask for a thread (called by loader after spawn).
@@ -407,21 +406,40 @@ pub(crate) fn install_limits(tid: u32, limits: Limits) {
 /// From now on this process and what it starts listen only for connections
 /// of the same user on this computer. There is no way back.
 pub(crate) fn listen_only_locally() {
+    give_up(|limits| limits.local_only = true);
+}
+
+/// From now on this process and what it starts make only the calls in
+/// `task::draw_only`. There is no way back.
+pub(crate) fn draw_only() {
+    give_up(|limits| limits.draw_only = true);
+}
+
+/// Change the limits of all threads of the current process.
+fn give_up(change: impl Fn(&mut Limits)) {
     let mut guard = SCHEDULER.lock();
     let Some(sched) = guard.as_mut() else { return };
     let Some(current) = sched.current_idx(get_cpu_id()) else { return };
     let space = sched.threads[current].page_directory;
-    sched.threads[current].limits.local_only = true;
+    change(&mut sched.threads[current].limits);
     if space.is_some() {
         for thread in sched.threads.iter_mut().filter(|t| t.page_directory == space) {
-            thread.limits.local_only = true;
+            change(&mut thread.limits);
         }
     }
 }
 
 pub(crate) fn listens_only_locally() -> bool {
+    current_limits().is_some_and(|limits| limits.local_only)
+}
+
+pub(crate) fn draws_only() -> bool {
+    current_limits().is_some_and(|limits| limits.draw_only)
+}
+
+fn current_limits() -> Option<Limits> {
     let guard = SCHEDULER.lock();
-    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].limits.local_only)).unwrap_or(false)
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].limits))
 }
 
 /// Tighten the limits of all threads in an address space.

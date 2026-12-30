@@ -415,6 +415,7 @@ pub(crate) fn prepare_thread_in_current_process(
             let t = &sched.threads[i];
             (t.stdout_pipe, t.stdin_pipe, t.pty_id)
         });
+        let given_up = parent.map(|i| sched.threads[i].limits);
         #[cfg(target_arch = "x86_64")]
         let generation = parent.map_or(0, |i| sched.threads[i].windows_generation);
         #[cfg(target_arch = "x86_64")]
@@ -426,6 +427,8 @@ pub(crate) fn prepare_thread_in_current_process(
             if !parent_abi.is_linux() || thread.cpu_mask & mask == 0 { thread.cpu_mask = mask; }
             thread.cpu_mask &= mask;
             thread.page_directory = Some(pd);
+            // Until here `give_up` did not find this thread by its address space.
+            if let Some(process) = &given_up { thread.limits.give_up_with(process); }
             thread.pcid = parent_pcid; // Same address space = same PCID
             #[cfg(target_arch = "x86_64")]
             {

@@ -32,3 +32,9 @@ By hand, with an app that plays sound:
    `APP_ID` is the ID of the app only in `/Applications` and `/System`. For a
    bundle elsewhere it is made from its path, see `kernel/src/task/app_id.rs`.
 4. Copy the bundle to another folder: the copy asks again, even with the same ID.
+
+`draw_only.rs` is a guest probe for programs that only draw. Build it the same
+way as `/System/bin/draw-only` and run `draw-only` as an ordinary user. It
+ends with `DRAW_ONLY done failures=0`. `draw-only free` leaves out the call:
+then all lines with "refused:" fail, which shows that they test something. The
+log has to contain `DENIED: gpu_video (522)` with the call and not without it.

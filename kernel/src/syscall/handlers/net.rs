@@ -868,6 +868,15 @@ pub fn sys_local_only(set: u32) -> u32 {
     crate::task::scheduler::listens_only_locally() as u32
 }
 
+/// sys_draw_only - With `set` 1 this process and those that it starts make only
+/// the calls in `task::draw_only`, for good. Returns 1 if that is so.
+pub fn sys_draw_only(set: u32) -> u32 {
+    if set == 1 {
+        crate::task::draw_only::enter();
+    }
+    crate::task::draw_only::is_current() as u32
+}
+
 /// sys_tcp_listen - Listen on a TCP port for incoming connections.
 /// arg1=port, arg2=backlog. Returns listener socket_id or u32::MAX on error.
 pub fn sys_tcp_listen(port: u32, backlog: u32) -> u32 {

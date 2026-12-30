@@ -149,6 +149,8 @@ pub struct Limits {
     /// this computer. No sandbox, so it is not part of `Restriction`. It is
     /// never taken back.
     pub local_only: bool,
+    /// Only the calls in `draw_only`, never taken back either.
+    pub draw_only: bool,
     /// A program of anyOS that a foreign one started with `aos`. It has the
     /// rights of an ordinary user and cannot become another one.
     pub command: bool,
@@ -167,15 +169,21 @@ pub fn new_loan() -> u64 {
 }
 
 impl Limits {
-    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None, loan: 0, lent: false, local_only: false, command: false, asker: 0 };
+    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None, loan: 0, lent: false, local_only: false, draw_only: false, command: false, asker: 0 };
 
-    /// Other limits for this thread. Whoever listens only locally goes on so.
+    /// Other limits for this thread. What was given up for good stays so.
     pub fn replace(&mut self, limits: Self) {
-        *self = Self { local_only: self.local_only || limits.local_only, command: self.command || limits.command, ..limits };
+        *self = Self { local_only: self.local_only || limits.local_only, draw_only: self.draw_only || limits.draw_only, command: self.command || limits.command, ..limits };
+    }
+
+    /// What the process of a new thread gave up while the thread was made.
+    pub fn give_up_with(&mut self, process: &Self) {
+        self.local_only |= process.local_only;
+        self.draw_only |= process.draw_only;
     }
 
     pub fn inherited(self) -> Self {
-        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None, loan: 0, lent: false, local_only: self.local_only, command: self.command, asker: self.asker }
+        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None, loan: 0, lent: false, local_only: self.local_only, draw_only: self.draw_only, command: self.command, asker: self.asker }
     }
 
     /// What a token of this thread says. A service that acts for an ordinary user

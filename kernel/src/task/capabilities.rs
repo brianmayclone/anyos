@@ -191,6 +191,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_UPTIME_MS
         // A program may always give up something
         | syscall::SYS_LOCAL_ONLY
+        | syscall::SYS_DRAW_ONLY
         // Waiting for memory that the program can read anyway
         | syscall::SYS_WORD
         // Display queries (read-only) — always allowed

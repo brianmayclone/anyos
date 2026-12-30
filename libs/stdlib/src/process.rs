@@ -725,6 +725,13 @@ pub fn listen_only_locally() -> bool {
     syscall1(SYS_LOCAL_ONLY, 1) == 1
 }
 
+/// From now on this process and those that it starts have only their memory, the
+/// time and what is open already. There is no way back. A program does this
+/// before it handles pages of others. False if the kernel cannot do it.
+pub fn draw_only() -> bool {
+    syscall1(SYS_DRAW_ONLY, 1) == 1
+}
+
 /// Return the calling thread's user ID.
 pub fn getuid() -> u16 {
     syscall0(SYS_GETUID) as u16
