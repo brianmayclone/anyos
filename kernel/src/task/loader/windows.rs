@@ -10,6 +10,8 @@ pub(crate) mod shared;
 #[cfg(target_arch = "x86_64")]
 mod assembly;
 mod reloc;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) use reloc::test as test_relocations;
 pub(crate) mod gaps;
 #[cfg(target_arch = "x86_64")]
 mod api_set;
