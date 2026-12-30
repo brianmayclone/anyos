@@ -5,6 +5,8 @@ The searches come from the real engine and are only looked at in the picture."""
 from pathlib import Path
 import time
 
+from PIL import Image, ImageChops
+
 from guest_navigation import boot, capture, check, pointer
 from guest_start_page import start, visit
 from common_base import overlay
@@ -69,6 +71,58 @@ def exercise(args, disk, servers):
         opened("Harbour", lambda: guest.key("ret"))
 
 
+def shrink(args, disk, servers):
+    """Compare the whole area under the address field at 1024x768, 100%."""
+    sites = [servers[name] for name in ("Harbour", "Meadow", "Lagoon")]
+    origin = "10.0.2.2:"
+    with boot(args, disk, fresh=True, online=True) as guest:
+        def card(tag, pause=.5):
+            time.sleep(pause)
+            capture(guest, tag)
+            with Image.open(args.output / (tag + ".png")) as image:
+                return image.convert("RGB").crop((168, 91, 892, 205))
+
+        time.sleep(1)
+        for i, site in enumerate(sites):
+            if i:
+                guest.key("ctrl-l")
+                time.sleep(.4)
+            guest.enter(("/Applications/Surf.app http://" if not i else "") + origin + str(site.server_port))
+            deadline = time.monotonic() + 30
+            while not site.visits:
+                check(time.monotonic() < deadline, "Missing local visit")
+                time.sleep(.1)
+            time.sleep(3)
+
+        guest.key("ctrl-l")
+        empty = card("empty")
+        guest.text(origin)
+        many = card("many")
+        guest.text(str(sites[0].server_port))
+        one = card("one")
+        guest.text("/unmatched")
+        gone = card("none")
+        later = card("later", 2)
+        guest.key("ctrl-a")
+        guest.text(origin + str(sites[0].server_port))
+        again = card("again")
+        guest.key("down")
+        guest.key("ret")
+        time.sleep(3)
+        visits = [site.visits for site in sites]
+        print("visits", visits, flush=True)
+
+    def changes(frame):
+        return ImageChops.difference(empty, frame).getbbox()
+
+    print("changed rectangles", [changes(im) for im in (many, one, gone, later, again)], flush=True)
+    check(visits == [2, 1, 1], "Choosing the new suggestion failed")
+    check(changes(many) and changes(many)[3] > 90, "Expected three suggestions")
+    check(changes(one) and 39 <= changes(one)[3] <= 54, "Old rows remained after shrinking")
+    check(ImageChops.difference(one, again).getbbox() is None, "Reopened list changed")
+    check(changes(gone) is None and changes(later) is None, "Suggestion pixels remained")
+
+
 def main():
     cli = parser()
     cli.add_argument("--surf", type=Path, required=True)
@@ -77,6 +131,7 @@ def main():
     cli.add_argument("--row-y", type=int, default=110)
     cli.add_argument("--field-x", type=int, default=480, help="a place in the field of the start page")
     cli.add_argument("--field-y", type=int, default=194)
+    cli.add_argument("--shrink", action="store_true", help="Check local suggestions shrinking to zero")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -86,7 +141,10 @@ def main():
         (args.anyui.resolve(strict=True), "/Libraries/libanyui.so")])
     servers = start()
     try:
-        exercise(args, disk, servers)
+        if args.shrink:
+            shrink(args, disk, servers)
+        else:
+            exercise(args, disk, servers)
     finally:
         for server in servers.values():
             server.shutdown()

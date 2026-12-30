@@ -345,20 +345,6 @@ pub(crate) fn collect_dirty_rects(
         Some(i) => i,
         None => return,
     };
-    if !controls[idx].visible() {
-        // Even when invisible, if the control is dirty its area must be included
-        // in the dirty rect so the background behind it gets repainted.
-        // Without this, hiding a control (e.g. context menu) leaves stale pixels.
-        let b = controls[idx].base();
-        if b.dirty {
-            cw.dirty = true;
-            let abs_x = parent_abs_x + b.x;
-            let abs_y = parent_abs_y + b.y;
-            cw.dirty_rect = Some(union_rect(cw.dirty_rect, abs_x, abs_y, b.w, b.h));
-        }
-        return;
-    }
-
     let b = controls[idx].base();
     let abs_x = parent_abs_x + b.x;
     let abs_y = parent_abs_y + b.y;
@@ -388,6 +374,12 @@ pub(crate) fn collect_dirty_rects(
                 b.prev_h,
             ));
         }
+    }
+
+    // A control can shrink or move and then hide before the next frame.
+    // Repaint both bounds above, but skip its contents and children.
+    if !controls[idx].visible() {
+        return;
     }
 
     if !b.dirty {

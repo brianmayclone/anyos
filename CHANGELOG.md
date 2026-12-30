@@ -13,6 +13,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Surf
 
+- Address suggestions disappear completely when the last match drops out as you type (#3017).
 - The address bar starts a new progress indicator when another page starts loading while the previous indicator fades (#2792).
 - Scripts can write into an empty frame of a page. A script on samsung.com stopped with an error there.
 - Required dropdowns now show the correct validity after a script or a click changes the selection. When a page removes the selected option, Surf selects the first available option instead of restoring an earlier scripted choice (#2980).
