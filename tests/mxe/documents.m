@@ -4,6 +4,15 @@
 
 #define CHECK(code, expr) do { if (!(expr)) { printf("FAIL %d: %s\n", code, #expr); return code; } } while (0)
 
+@interface TestController : NSDocumentController
+@end
+@implementation TestController
+- (instancetype)init {
+  if ((self = [super init])) [self setAutosavingDelay:2.75];
+  return self;
+}
+@end
+
 @interface TestDocument : NSDocument
 @property NSUInteger marker;
 @end
@@ -133,6 +142,14 @@ int main(void) { @autoreleasepool {
   [owner addDocument:doc];
   CHECK(9, [owner.documents containsObject:doc]);
   CHECK(10, [owner documentForURL:url] == doc);
+  TestController *other = [TestController new];
+  CHECK(36, other.autosavingDelay == 2.75 && owner.autosavingDelay == 0);
+  owner.autosavingDelay = 0.125;
+  CHECK(37, owner.autosavingDelay == 0.125 && other.autosavingDelay == 2.75);
+  [doc updateChangeCount:NSChangeDone];
+  owner.autosavingDelay = 0;
+  CHECK(38, !owner.autosavingDelay && doc.isDocumentEdited && [owner documentForURL:url] == doc);
+  [doc updateChangeCount:NSChangeCleared];
   [owner removeDocument:doc];
   CHECK(11, ![owner.documents containsObject:doc] && ![owner documentForURL:url]);
   [owner addDocument:doc];
@@ -165,6 +182,6 @@ int main(void) { @autoreleasepool {
   if (failure) return failure;
   failure = rulers();
   if (failure) return failure;
-  puts("35 checks, 0 failures");
+  puts("38 checks, 0 failures");
   return 0;
 } }

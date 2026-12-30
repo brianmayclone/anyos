@@ -184,6 +184,8 @@ typedef NS_ENUM(NSUInteger, NSDocumentChangeType) {
 @end
 
 @interface NSDocumentController : NSObject
+// Per-controller interval in seconds. No document persistence is implied.
+@property NSTimeInterval autosavingDelay;
 @property (class, readonly, strong) NSDocumentController *sharedDocumentController;
 @property (readonly, copy) NSArray<NSURL *> *recentDocumentURLs;
 @property (readonly, copy) NSArray<NSDocument *> *documents;
