@@ -627,7 +627,12 @@ and one of `missing`, `empty` or `set`. These lines omit property names
 and values. The count includes standard actions. Slots follow table
 order among all rows at the same position, including rows omitted from
 the trace. A missing override may still have a default in the Property
-table.
+table. For each missing override the diagnostic build asks the same PE
+session to evaluate the single identifier and appends `live=false`,
+`live=true` or `live=unknown`. This samples the session after the last
+reply, before the planner processes later assignments. The answer does
+not change costing or receipt replay. A pipe error stops further diagnostic
+queries and propagates to the worker.
 
 The same feature prints `inactive replay lost=N added=M` when the planner
 compares the two sets of deferred actions excluded from ordering and

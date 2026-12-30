@@ -18,17 +18,33 @@ pub(super) fn decode_changes(line: &str) -> Result<Options, u32> {
 }
 
 #[cfg(feature = "msi-snapshot-trace")]
-pub(super) fn trace(db: &super::super::Streams, pool: &[&str], changes: &Options, replies: usize) {
+pub(super) fn trace(db: &super::super::Streams, pool: &[&str], changes: &Options, replies: usize) -> Result<(), u32> {
+    let mut status = Ok(());
     super::super::schedule::diagnostic::guards(db, pool, |order, slot, key| {
+        // A transport failure leaves the reply stream unusable.
+        if status.is_err() {
+            return;
+        }
         // Never print package strings.
         let state = match changes.get(key) {
-            None => "missing",
+            // The session already exists. Observe defaults as well as overrides,
+            // without treating the answer as an assignment or replay input.
+            None => match super::live_condition(key, &[]) {
+                Ok(false) => "missing live=false",
+                Ok(true) => "missing live=true",
+                Err(super::BAD_PACKAGE) => "missing live=unknown",
+                Err(error) => {
+                    status = Err(error);
+                    return;
+                }
+            },
             Some("") => "empty",
             Some(_) => "set",
         };
         let line = alloc::format!("[wxe-msi] snapshot replies={replies} position={order} slot={slot} override={state}\n");
         anyos_std::fs::write(2, line.as_bytes());
     });
+    status
 }
 
 /// Inspect a single-feature host fixture without running the file transaction.

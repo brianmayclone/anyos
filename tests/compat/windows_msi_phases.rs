@@ -266,6 +266,16 @@ fn deferred_triple_distinguishes_session_clear_from_replayed_assignment() {
     check_snapshot(Guard::TripleAssigned, "assigned");
 }
 
+// The diagnostic reply must not change the worker's plan.
+fn live_reply(guard: Guard) -> (u32, &'static str) {
+    match guard {
+        Guard::Early | Guard::RemovalFirst | Guard::Triple => (0, "false"),
+        Guard::Pair | Guard::Tied | Guard::TripleAssigned => (1, "true"),
+        Guard::Ordered | Guard::RemovalLast => (3, "unknown"),
+        Guard::None => unreachable!(),
+    }
+}
+
 // Check this invocation independently of the test runner's output order.
 fn check_trace(guard: Guard, reply: &str, log: &[u8]) {
     let mut expected = String::new();
@@ -283,8 +293,13 @@ fn check_trace(guard: Guard, reply: &str, log: &[u8]) {
         };
         let mut line = |state: &str, position: u32, slot: u32| {
             expected.push_str(&format!(
-                "[wxe-msi] snapshot replies={replies} position={position} slot={slot} override={state}\n"
+                "[wxe-msi] snapshot replies={replies} position={position} slot={slot} override={state}"
             ));
+            if state == "missing" {
+                expected.push_str(" live=");
+                expected.push_str(live_reply(guard).1);
+            }
+            expected.push('\n');
         };
         let slot = match guard {
             Guard::RemovalFirst | Guard::Triple | Guard::TripleAssigned => 2,
@@ -328,6 +343,7 @@ fn check_snapshot(guard: Guard, label: &str) {
         ]
     } else if matches!(guard, Guard::Tied | Guard::Ordered) {
         &[
+            ("", None),
             ("PrivateFlag\0yes\0OtherFlag\0\0", Some(&["Optional"])),
             ("PrivateFlag\0\0OtherFlag\0yes\0", Some(&["Alternate"])),
             ("PrivateFlag\0yes\0OtherFlag\0yes\0", Some(&["Optional", "Alternate"])),
@@ -366,6 +382,21 @@ fn check_snapshot(guard: Guard, label: &str) {
             immediate("Amend", snapshot);
         } else {
             immediate("Prepare", snapshot);
+        }
+        if cfg!(feature = "msi-snapshot-trace") {
+            let keys: &[&str] = if matches!(guard, Guard::Tied | Guard::Ordered) {
+                &["PrivateFlag", "OtherFlag"]
+            } else {
+                &["PrivateFlag"]
+            };
+            for &key in keys {
+                if snapshot.split_terminator('\0').step_by(2).any(|name| name == key) {
+                    continue;
+                }
+                expected.extend(words(&[0x5256473e, key.encode_utf16().count() as u32, 0]));
+                expected.extend(key.encode_utf16().flat_map(u16::to_le_bytes));
+                reply.extend(words(&[live_reply(guard).0]));
+            }
         }
         if let Some(calls) = active {
             for name in calls {

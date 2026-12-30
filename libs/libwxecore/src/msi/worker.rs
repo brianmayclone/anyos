@@ -457,7 +457,7 @@ fn run_early(
     terminal.1 = finish.into_iter().chain(after).map(String::from).collect();
     terminal.2 = initial; // The first action received the command line.
     #[cfg(feature = "msi-snapshot-trace")]
-    if replies != 0 { snapshot::trace(db, &pool, &changes, replies); }
+    if replies != 0 { snapshot::trace(db, &pool, &changes, replies)?; }
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
         use super::registry::{Row, MAX_ROWS};
