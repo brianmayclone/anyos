@@ -287,7 +287,7 @@ Setup programs create shortcuts with `IShellLinkW` or `IShellLinkA` and
 `IPersistFile`. WXE writes and reads `.lnk` files with target, arguments,
 folder, description, icon and further properties, such as the application ID.
 
-Shortcuts below `Start Menu\Programs` appear as applications in the anyOS
+Shortcuts directly in `Start Menu` and below `Start Menu\Programs` appear in the anyOS
 launcher, with the icon of the program. WXE makes a small bundle in
 `/Applications` for each when a Windows program ends, and removes it together
 with the shortcut. `wxe apps` does the same on request. Shortcuts to documents

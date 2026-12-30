@@ -1,6 +1,6 @@
 //! Shows the start menu and the desktop of Windows programs in anyOS.
 //!
-//! Setup programs leave shortcuts below `Start Menu\Programs`. Each one that
+//! Setup programs leave shortcuts in `Start Menu` or below `Programs`. Each one that
 //! starts a program becomes a small bundle in `/Applications`, with the icon
 //! of the shortcut. The bundle only names the shortcut, which is read again
 //! for every start.
@@ -313,6 +313,11 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
     let mut items = Vec::new();
     for source in sources {
         collect(&config.drive_c, source, "", depth, &mut items);
+        // CSIDL_STARTMENU is also a destination in its own right. Only its
+        // immediate files belong here. Programs already has its own walk.
+        if let Some(parent) = source.strip_suffix("/Programs") {
+            collect(&config.drive_c, parent, "", MAX_DEPTH, &mut items);
+        }
     }
     let known = fs::read_to_string(registry).unwrap_or_default();
     let mut names: Vec<String> = known.lines().map(String::from).collect();
@@ -324,7 +329,12 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
     let mut present = Vec::new();
     published(root, 0, &mut present);
     // The user may have put a bundle of the other kind here.
-    present.retain(|(link, _)| sources.iter().any(|source| link.starts_with(source)));
+    present.retain(|(link, _)| sources.iter().any(|source| {
+        link.strip_prefix(*source).is_some_and(|tail| tail.starts_with('/'))
+            || source.strip_suffix("/Programs").is_some_and(|parent| {
+                link.rsplit_once('/').is_some_and(|(dir, _)| dir == parent)
+            })
+    }));
     let mut ok = true;
     for (link, bundle) in present.iter().filter(|(link, _)| !items.iter().any(|item| item.link == *link)) {
         if remove(bundle) {
