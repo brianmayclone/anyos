@@ -82,14 +82,14 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 29 | A07 | Store, F-Droid 3.7.14 | ja | ja | ja | nein | Joplin ohne Netzwerk und Ton. Willkommensliste erscheint. Plus → New note beendet die App mit UnsupportedOperationException in WebViewFactory wie A03 und A06 [#2901](https://github.com/brianmayclone/anyos/issues/2901). |
 | 30 | A19 | Store, F-Droid 5.1.5 | ja | ja | ja | ja | Open Sudoku ohne Netzwerk und Ton. Erstes Basic-Rätsel mit Rechenhilfe über die Bildschirmtasten gelöst. Liste zeigt 1 von 50 gelöst, 01:14, null Fehler. |
 | 31 | R009 | [Notepad++ 8.9.9.1 x64](https://github.com/notepad-plus-plus/notepad-plus-plus/releases/tag/v8.9.9.1), Surf | ja | ? | ? | ? | „Optionen verwalten“ auf der Herstellerseite ohne sichtbare Reaktion [#2876](https://github.com/brianmayclone/anyos/issues/2876). Offizielle Projektveröffentlichung → Assets → EXE. Finder → English → Next → Lizenzdialog, abgebrochen. |
-| 32 | L07 | Store, Debian 1:140.12.0esr-1~deb12u1 | ja | nein | ? | ? | Thunderbird entpackt, Erstellen der temporären Cache-Datei nicht erlaubt. Store meldet ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 32 | L07 | Store, Debian 1:140.12.0esr-1~deb12u1 | ja | nein | ja | ja | Thunderbird entpackt, Erstellen der temporären Cache-Datei nicht erlaubt. Store meldet ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 33 | M08 | [Inkscape 1.4.4 Apple Silicon](https://inkscape.org/release/inkscape-1.4.4/mac-os-x/dmg-arm64/dl/), Surf | ja | nein | ? | ? | Manueller Downloadlink → Finder → Install. Die Linux-Verknüpfung L06 belegt /Applications/Inkscape.app. Installer meldet Namenskonflikt, keine Änderung [#2952](https://github.com/brianmayclone/anyos/issues/2952). |
 | 34 | A08 | Store, F-Droid 2026.12.23-1-FDroid | ja | ja | ja | ja | Organic Maps ohne Ton. Standort nicht verfügbar. Übersichtskarte geladen, vergrößert, Punkt auf Madagaskar gespeichert und über My Places wieder geöffnet. |
 | 35 | R013 | [Git for Windows 2.56.1.2 x64](https://git-scm.com/install/windows), Surf | ja | ? | ? | ? | Finder → Doppelklick. Leeres Informationsfeld, Fenstertitel „WXE: document not loaded, Ctrl+S disabled“. Abgebrochen [#2880](https://github.com/brianmayclone/anyos/issues/2880). |
-| 36 | L09 | Store, Debian 3.2.4+dfsg-1 | ja | nein | ? | ? | Audacity neben M03 im Store. Nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 36 | L09 | Store, Debian 3.2.4+dfsg-1 | ja | nein | ja | nein | Audacity neben M03 im Store. Nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 37 | M12 | [DB Browser for SQLite 3.13.1](https://sqlitebrowser.org/dl/), Surf | ja | ja | ja | ja | Ohne Netzwerk und Ton in Dokumente Bestand.db erstellt. Tabelle artikel mit Spalte stueck und Wert 37 gespeichert. Beendet, Finder-Doppelklick startet DB Browser erneut. Browse Data zeigt 37. |
 | 38 | A11 | Store, F-Droid 1.7.5 | ja | ja | ja | ja | Material Files ohne Netzwerk und Ton. Leere Probe38.txt im internen Ordner Documents erstellt, über Save file nach Download kopiert und dort in der Liste geprüft. |
-| 39 | L19 | Store, Debian 3.38.2-3 | ja | nein | ? | ? | GNOME 2048 nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 39 | L19 | Store, Debian 3.38.2-3 | ja | nein | nein | ? | GNOME 2048 nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 40 | M11 | [Cyberduck 9.7.0](https://cyberduck.io/download/), Surf | ja | nein | ? | ? | Finder-Doppelklick importiert ZIP zweimal in calibre [#2956](https://github.com/brianmayclone/anyos/issues/2956). Öffnen mit → 7-Zip meldet neun Fehler beim Entpacken, darunter symbolische Links. Finder verweigert die Installation des unvollständigen Pakets bei der Signaturprüfung [#2958](https://github.com/brianmayclone/anyos/issues/2958). |
 
 ## Erste zehn Versuche
@@ -230,8 +230,8 @@ Basic zeigte das erste Rätsel wieder als gelöst mit derselben Zeit.
 | --- | ---: | ---: | ---: |
 | Laden | 38 | 2 | 0 |
 | Installieren | 20 | 14 | 6 |
-| Start | 23 | 3 | 14 |
-| Aufgabe | 19 | 3 | 18 |
+| Start | 25 | 4 | 11 |
+| Aufgabe | 20 | 4 | 16 |
 
 Die 40 Versuche verteilen sich auf elf Windows-, neun Linux-, zehn Mac-
 und zehn Android-Programme. Alle neun Linux-Installationen endeten bei
@@ -248,6 +248,22 @@ ldconfig mit Status 1. Das System wurde noch nicht aktualisiert.
 - Nach rund 26 Minuten waren 1,8 von 5,9 GiB RAM belegt und 25,5 von 39,9 GB
   frei. Keine Store-Updates. Bei der Auswahl im Dock öffnete sich versehentlich
   das Terminal. Es wurde ohne Eingabe geschlossen.
+
+Nach der vierten Sicherung erschienen Schreibtisch und Dock nach rund
+15 Sekunden. Die Prüfung beider ausgeschalteter Sicherungen war fehlerfrei.
+
+- L09 und M03 stehen als Audacity und Audacity 4 mit eigenen Symbolen
+  im Menü. Audacity 3.2.4 erzeugte eine sichtbare 30-Sekunden-Wellenform
+  mit 440 Hz. Strg+S → OK beim Projekthinweis beendete das Programm mit
+  Status 134 vor dem Dateidialog [#2959](https://github.com/brianmayclone/anyos/issues/2959).
+  Die Aufgabe zählt als gescheitert. Ein Absturz eines Hilfsprozesses
+  während der Erweiterungssuche ging dem Hauptfenster voraus.
+- L19 erschien als 2048. Kein Spielbrett, GLib meldete fehlende GSettings-Schemata,
+  danach Status 133. Das Dock-Symbol blieb [#2960](https://github.com/brianmayclone/anyos/issues/2960).
+- L07 über Appmenü → Thunderbird → Cancel → Use Thunderbird without an
+  email account. Im Kalender Home aktiviert und „Testkalender“ als
+  ganztägigen Termin für den 30.12.2026 gespeichert. Doppelklick auf
+  den Listeneintrag zeigte Titel, Datum und Kalender erneut.
 
 ## Kontrollen
 
