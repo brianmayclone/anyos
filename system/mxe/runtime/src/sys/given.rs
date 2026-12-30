@@ -1,7 +1,7 @@
 //! Blocks that functions of the C library hand over to the program, which frees
 //! them. A program with an allocator of its own may do so without asking
 //! `free` of the system, so then they come from there.
-use super::{names, zones};
+use super::{place, zones};
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::null_mut;
 
@@ -53,7 +53,7 @@ pub unsafe extern "C" fn tempnam(folder: *const c_char, prefix: *const c_char) -
 }
 /// The whole path in a new block.
 pub unsafe fn realpath(path: *const c_char) -> *mut c_char {
-    text(names::with(path, |path| libc::realpath(path, null_mut())))
+    text(place::with_companion(path, |path| libc::realpath(path, null_mut())))
 }
 /// `realloc` keeps a block where it is from, so only the first one matters.
 pub unsafe fn getdelim(line: *mut *mut c_char, size: *mut usize, end: c_int, file: *mut libc::FILE) -> isize {

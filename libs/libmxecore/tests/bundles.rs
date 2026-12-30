@@ -1,8 +1,12 @@
 //! Synthetic bundles and optional real images from `DMG_SAMPLES=FOLDER`. They are not in the repository.
 use libdmg::{Error, Kind, Result, Source, Volume};
-use libmxecore::{apps, inspect, plan, signature::{self, Signature}, Entry};
+use libmxecore::{apps, inspect, inspect_package, plan, signature::{self, Signature}, Entry};
 
 fn editor_volume(files: &[(&str, &[u8])]) -> Volume {
+    linked_volume(files, &[])
+}
+
+fn linked_volume(files: &[(&str, &[u8])], links: &[(&str, &str)]) -> Volume {
     use libdmg::folder::{self, Item};
 
     let mut data = Vec::new();
@@ -13,6 +17,9 @@ fn editor_volume(files: &[(&str, &[u8])]) -> Volume {
             path: path.into(), kind: Kind::File, size: bytes.len() as u64,
             executable: path.contains("/MacOS/"), target: String::new(),
         });
+    }
+    for &(path, target) in links {
+        items.push(Item { path: path.into(), kind: Kind::Link, size: 0, executable: false, target: target.into() });
     }
     folder::open(&items, Box::new(data)).unwrap()
 }
@@ -70,6 +77,91 @@ fn script_with_bundled_interpreter() {
     ] {
         assert!(check(path).is_err(), "{path}");
     }
+}
+
+const PLIST: &str = "Applications/Editor.app/Contents/Info.plist";
+const PROGRAM: &str = "Applications/Editor.app/Contents/MacOS/Editor";
+const HELPER: &str = "/Library/Frameworks/Foo.framework/Versions/1/Helper";
+const LOCAL: &str = "Contents/Frameworks/Foo.framework/Versions/1/Helper";
+
+fn package_plan(volume: &Volume) -> Result<Vec<Entry>> {
+    let node = volume.find("Applications/Editor.app").unwrap();
+    let app = inspect_package(volume, node)?;
+    assert!(app.arm && !app.intel);
+    plan(volume, &app)
+}
+
+#[test]
+fn package_framework_for_script_or_load_command() {
+    let script = format!("#!{HELPER} -q\n");
+    let helper = [0xfeed_facf, libmacho::CPU_ARM64, 0, 2, 0, 0, 0, 0].map(u32::to_le_bytes).concat();
+    // A Mach-O executable with one LC_LOAD_DYLIB and its padded install name.
+    let len = (24 + HELPER.len() + 1).next_multiple_of(8) as u32;
+    let mut binary = [0xfeed_facf, libmacho::CPU_ARM64, 0, 2, 1, len, 0, 0, 12, len, 24, 0, 0, 0]
+        .map(u32::to_le_bytes).concat();
+    binary.extend_from_slice(HELPER.as_bytes());
+    binary.resize(32 + len as usize, 0);
+    for program in [script.as_bytes(), binary.as_slice()] {
+        let mut links = vec![("Library/Frameworks/Foo.framework/Versions/Current", "1")];
+        if program.starts_with(b"#!") {
+            links.push(("Applications/Editor.app/Contents/MacOS/Tool", HELPER));
+        }
+        let volume = linked_volume(&[
+            (PLIST, b"<plist><dict></dict></plist>"), (PROGRAM, program), (&HELPER[1..], &helper),
+            ("Library/Frameworks/Unused.framework/Tool", &helper),
+        ], &links);
+        let entries = package_plan(&volume).unwrap();
+        let original = volume.find(&HELPER[1..]).unwrap();
+        assert!(entries.iter().any(|e| matches!(e, Entry::File(n, path) if *n == original && path == LOCAL)));
+        if program.starts_with(b"#!") {
+            assert!(entries.iter().any(|e| matches!(e, Entry::Link(path, target)
+                if path == "Contents/MacOS/Tool" && target == "../Frameworks/Foo.framework/Versions/1/Helper")));
+        }
+        assert!(entries.iter().any(|e| matches!(e, Entry::Link(path, target)
+            if path == "Contents/Frameworks/Foo.framework/Versions/Current" && target == "1")));
+        assert!(!entries.iter().any(|e| match e {
+            Entry::File(_, path) | Entry::Folder(path) | Entry::Link(path, _) => path.contains("Unused.framework"),
+        }));
+    }
+}
+
+#[test]
+fn package_framework_alias_stays_inside_its_version_tree() {
+    let helper = [0xfeed_facf, libmacho::CPU_ARM64, 0, 2, 0, 0, 0, 0].map(u32::to_le_bytes).concat();
+    let check = |current: &str| {
+        let volume = linked_volume(&[
+            (PLIST, b"<plist><dict></dict></plist>"),
+            (PROGRAM, b"#!/Library/Frameworks/Foo.framework/Helper\n"),
+            (&HELPER[1..], &helper),
+            ("Library/Frameworks/Other.framework/Helper", &helper),
+        ], &[
+            ("Library/Frameworks/Foo.framework/Helper", "Versions/Current/Helper"),
+            ("Library/Frameworks/Foo.framework/Versions/Current", current),
+        ]);
+        package_plan(&volume)
+    };
+    let entries = check("1").unwrap();
+    assert!(entries.iter().any(|e| matches!(e, Entry::File(_, path) if path == LOCAL)));
+    assert!(entries.iter().any(|e| matches!(e, Entry::Link(path, target)
+        if path == "Contents/Frameworks/Foo.framework/Helper" && target == "Versions/Current/Helper")));
+    assert!(check("Current").is_err());
+    assert!(check("../../Other.framework").is_err());
+}
+
+#[test]
+fn package_framework_must_be_present_separate_and_self_contained() {
+    let script = format!("#!{HELPER}\n");
+    let helper = [0xfeed_facf, libmacho::CPU_ARM64, 0, 2, 0, 0, 0, 0].map(u32::to_le_bytes).concat();
+    let mut files = vec![(PLIST, b"<plist><dict></dict></plist>".as_slice()), (PROGRAM, script.as_bytes())];
+    assert!(package_plan(&editor_volume(&files)).is_err());
+    files.push((&HELPER[1..], &helper));
+    let volume = editor_volume(&files);
+    assert!(inspect(&volume, volume.find("Applications/Editor.app").unwrap()).is_err());
+    assert!(package_plan(&volume).is_ok());
+    let link = ("Library/Frameworks/Foo.framework/Tool", "/usr/bin/other");
+    assert!(package_plan(&linked_volume(&files, &[link])).is_err());
+    files.push(("Applications/Editor.app/Contents/Frameworks/Foo.framework/Versions/1/Helper", b"existing"));
+    assert!(package_plan(&editor_volume(&files)).is_err());
 }
 
 struct File(std::fs::File);
@@ -133,7 +225,7 @@ fn packages() {
         }
         assert!(matches!(signer, Signature::Developer { .. }));
         for node in found {
-            let app = inspect(&package.volume, node).unwrap();
+            let app = inspect_package(&package.volume, node).unwrap();
             let own = signature::check(&package.volume, node, &|n, at, buf| package.volume.read(n, at, buf)).unwrap();
             println!("  {} {} | intel {} arm {} | {} files | {own:?}", app.name, app.version, app.intel, app.arm, app.files);
             assert_eq!(plan(&package.volume, &app).unwrap().len(), app.files);

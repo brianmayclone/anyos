@@ -46,7 +46,7 @@ fn work(path: &str) -> Result<Vec<String>, String> {
     if let Some(message) = install::unsuitable(&found.apps) {
         return Err(message);
     }
-    publish(News::Checked(found.apps.clone(), found.size(), found.rest));
+    publish(News::Checked(found.apps.clone(), found.size(), found.rest.clone()));
     while STATE.load(Acquire) != BUSY {
         PROGRESS.check()?;
         process::sleep(30);

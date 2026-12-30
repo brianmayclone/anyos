@@ -239,7 +239,7 @@ pub unsafe extern "C" fn symlinkat(target: *const c_char, dir: c_int, path: *con
     names::with(path, |path| libc::symlinkat(target, at_fd(dir), path))
 }
 pub unsafe extern "C" fn readlinkat(dir: c_int, path: *const c_char, out: *mut c_char, len: usize) -> isize {
-    names::with(path, |path| libc::readlinkat(at_fd(dir), path, out, len))
+    place::with_companion(path, |path| libc::readlinkat(at_fd(dir), path, out, len))
 }
 pub unsafe extern "C" fn mkdirat(dir: c_int, path: *const c_char, mode: u16) -> c_int {
     names::with(path, |path| libc::mkdirat(at_fd(dir), path, mode as u32))
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn realpath(path: *const c_char, out: *mut c_char) -> *mut
         return super::given::realpath(path);
     }
     // The buffer of the program is only 1024 bytes long.
-    let full = names::with(path, |path| libc::realpath(path, std::ptr::null_mut()));
+    let full = place::with_companion(path, |path| libc::realpath(path, std::ptr::null_mut()));
     if full.is_null() {
         return full;
     }

@@ -148,6 +148,19 @@ impl<'a> Image<'a> {
     pub const FLAG_PIE: u32 = 0x20_0000;
 
     pub fn parse(data: &'a [u8]) -> Result<Self> {
+        let image = Self::from_commands(data)?;
+        image.check_layout()?;
+        Ok(image)
+    }
+
+    /// Direct dependencies of one architecture, in load order. Only the
+    /// 32-byte header and its load commands are needed. This does not verify
+    /// that the file contains the segments; use [`Self::parse`] before loading it.
+    pub fn dependencies(header_and_commands: &'a [u8]) -> Result<Vec<Dylib<'a>>> {
+        Ok(Self::from_commands(header_and_commands)?.dylibs)
+    }
+
+    fn from_commands(data: &'a [u8]) -> Result<Self> {
         if le32(data, 0)? != crate::MH_MAGIC_64 {
             return Err(Error::NotMachO);
         }
@@ -189,7 +202,6 @@ impl<'a> Image<'a> {
             image.command(le32(commands, at)?, bytes(commands, at, len)?)?;
             at += len;
         }
-        image.check_layout()?;
         Ok(image)
     }
 
@@ -397,5 +409,45 @@ impl<'a> Image<'a> {
     /// Whether the export trie is present. Old libraries only have symbols.
     pub fn has_export_trie(&self) -> bool {
         self.exports.is_some_and(|t| t.size != 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dependencies_without_segment_contents() {
+        // LC_SEGMENT_64 maps a page, followed by two library commands.
+        let mut data = [
+            crate::MH_MAGIC_64, crate::CPU_ARM64, 0, Image::EXECUTE, 3, 72 + 32 + 32, 0, 0,
+            0x19, 72, 0, 0, 0, 0, 0, 0, 4096, 0, 0, 0, 4096, 0, 5, 5, 0, 0,
+            0xc, 32, 24, 0, 2, 1,
+        ].map(u32::to_le_bytes).concat();
+        data.extend_from_slice(b"one\0\0\0\0\0");
+        data.extend([0x8000_0018u32, 32, 24, 0, 3, 2].map(u32::to_le_bytes).concat());
+        data.extend_from_slice(b"two\0\0\0\0\0");
+        let deps = Image::dependencies(&data).unwrap();
+        assert_eq!(deps.len(), 2);
+        assert_eq!((deps[0].path, deps[0].kind), ("one", DylibKind::Normal));
+        assert_eq!((deps[1].path, deps[1].kind), ("two", DylibKind::Weak));
+        assert_eq!(Image::parse(&data).unwrap_err(), Error::Truncated);
+        data.resize(4096, 0);
+        assert_eq!(Image::parse(&data).unwrap().dylibs.len(), 2);
+    }
+
+    #[test]
+    fn dependencies_check_command_bounds() {
+        let mut data = [
+            crate::MH_MAGIC_64, crate::CPU_X86_64, 3, Image::EXECUTE, 1, 32, 0, 0,
+            0x8000_001f, 32, 24, 0, 1, 1,
+        ].map(u32::to_le_bytes).concat();
+        data.extend_from_slice(b"lib.test");
+        assert_eq!(Image::dependencies(&data[..63]).unwrap_err(), Error::Truncated);
+        assert!(Image::dependencies(&data).is_err()); // no terminating NUL
+        data[63] = 0;
+        assert_eq!(Image::dependencies(&data).unwrap()[0].kind, DylibKind::Reexport);
+        data[36] = 40; // cmdsize exceeds sizeofcmds
+        assert_eq!(Image::dependencies(&data).unwrap_err(), Error::Truncated);
     }
 }

@@ -138,8 +138,17 @@ inside the same bundle, for example
 `#!/Applications/Reader.app/Contents/MacOS/Helper -f`. MXE checks the
 architecture of that file. It passes the optional argument, the script path
 and each document path separately. The interpreter must be a regular file.
-A reference to a framework installed separately under `/Library/Frameworks`
-does not qualify, even when the package contains both components.
+
+A PKG can also supply the interpreter or a library in a separate framework.
+MXE checks the script and the direct, required Mach-O dependencies for paths
+under `/Library/Frameworks`. It copies each required framework from the same
+package to the app's own `Contents/Frameworks`. Version links must stay inside
+that framework. A missing required version stops installation.
+
+The loader and file lookups use this private copy for the original absolute
+paths. Updating or removing the app leaves other apps' copies alone. MXE does
+not install frameworks system-wide or discover additional frameworks loaded
+only by a library or plug-in.
 
 MXE takes applications and shared files under `/Library/Application Support`.
 On macOS a
