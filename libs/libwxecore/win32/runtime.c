@@ -2303,6 +2303,7 @@ int WIN(SetFilePointerEx, 20) SetFilePointerEx(u32 h, int64_t distance, int64_t 
 
 int WIN(CloseHandle, 4) CloseHandle(u32);
 int wxe_duplicate_token(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
+int wxe_duplicate_child(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, int, u32);
 int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target, u32 *out,
                                               u32 access, int inherit, u32 flags) {
     // Without a target process, DUPLICATE_CLOSE_SOURCE only closes the handle.
@@ -2313,6 +2314,8 @@ int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target,
     }
     if (out && object >> 24 == 0x5a && source == UINT32_MAX) // DISPATCH_TOKEN
         return wxe_duplicate_token(source, object, target, (uintptr_t *)out, access, inherit, flags);
+    if (object >> 24 == 0x51) // DISPATCH_CHILD
+        return wxe_duplicate_child(source, object, target, (uintptr_t *)out, inherit, flags);
     // Native WXE writes a 64-bit handle. PE32 exposes only a DWORD.
     uint64_t value = 0;
     if (!wxe_call8(0x273, source, object, target, U(&value), access, inherit, flags, 0))

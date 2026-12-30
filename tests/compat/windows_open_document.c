@@ -25,6 +25,7 @@ API(int) SHParseDisplayName(const wchar_t *, void *, Handle *, unsigned, unsigne
 API(unsigned) WaitForSingleObject(Handle, unsigned);
 API(int) GetExitCodeProcess(Handle, unsigned *);
 API(int) CloseHandle(Handle);
+API(int) DuplicateHandle(Handle, Handle, Handle, Handle *, unsigned, int, unsigned);
 API(unsigned) GetModuleFileNameW(Handle, wchar_t *, unsigned);
 API(wchar_t *) GetCommandLineW(void);
 API(Handle) CreateFileW(const wchar_t *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
@@ -117,7 +118,14 @@ void mainCRTStartup(void) {
     CreateDirectoryW(L"C:\\wxe folder", 0);
     CHECK(CopyFileW(self, L"C:\\wxe folder\\wxe here.exe", 0));
     info = (Info){.size = sizeof info, .mask = 0x40, .file = L"wxe here.exe", .parameters = L"--opened", .directory = L"C:\\wxe folder", .show = 1};
-    CHECK(ShellExecuteExW(&info) && result(info.process) == 3);
+    CHECK(ShellExecuteExW(&info));
+    // .NET waits with a copy of the handle. Each of both can go first.
+    Handle copy = 0, second = 0;
+    CHECK(DuplicateHandle((Handle)-1, info.process, (Handle)-1, &copy, 0, 0, 2) && copy && copy != info.process);
+    CHECK(CloseHandle(info.process) && DuplicateHandle((Handle)-1, copy, (Handle)-1, &second, 0, 0, 3) && second);
+    // The new handle may get the number of the one that this call closed.
+    CHECK(copy == second || !CloseHandle(copy));
+    CHECK(result(second) == 3);
     info = (Info){.size = sizeof info, .mask = 0x40, .file = "\"wxe folder\\wxe here.exe\"", .parameters = "--opened", .directory = "C:\\", .show = 1};
     CHECK(ShellExecuteExA(&info) && result(info.process) == 3);
     info = (Info){.size = sizeof info, .mask = 0x40, .file = L"wxe here.exe", .directory = L"C:\\", .show = 1};

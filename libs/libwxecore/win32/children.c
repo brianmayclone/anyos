@@ -49,9 +49,9 @@ enum { COUNT = 64 };
 typedef struct {
     uintptr_t handle;
     u32 tid, open, done, code, priority;
+    uintptr_t copies[16];
 #ifdef _WIN64
     uintptr_t job;
-    uintptr_t copies[16];
     uintptr_t own; // handle of this record, keeps the process known after its end
 #endif
 } Child;
@@ -70,11 +70,9 @@ static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
 static u32 reference(Child *c, uintptr_t h) {
     if (c->handle == (h & ~(uintptr_t)1))
         return c->open & (1u << (h & 1));
-#ifdef _WIN64
     for (unsigned i = 0; i < 16; ++i)
         if ((c->open & (16u << i)) && c->copies[i] == h)
             return 16u << i;
-#endif
     return 0;
 }
 static Child *lookup(uintptr_t h) {
@@ -86,32 +84,9 @@ static Child *lookup(uintptr_t h) {
 }
 
 static int is_child(uintptr_t h) { return (h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD; }
-#ifdef _WIN64
-DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
-DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
-DISPATCH_IMPORT u32 WxeNativeProcessId(uintptr_t);
-DISPATCH_IMPORT int WxeNativeExitCode(uintptr_t, u32 *);
-int wxe_is_child(uintptr_t h) { return is_child(h); }
-// The process of a first thread. The handle stays valid after its end.
-uintptr_t wxe_child_owner(uintptr_t thread, u32 access) {
-    enter();
-    Child *child = lookup(thread);
-    uintptr_t process = 0;
-    if (child && !(child->own && WxeNativeDuplicate(UINTPTR_MAX, child->own, UINTPTR_MAX, &process, access, 0, 0)))
-        process = OpenProcess(access, 0, child->tid);
-    u32 error = !child ? 6 : GetLastError();
-    leave();
-    if (!process) SetLastError(error);
-    return process;
-}
-__declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
-                                              uintptr_t *out, u32 access, int inherit, u32 flags) {
-    // Without a target process, DUPLICATE_CLOSE_SOURCE only closes the handle.
-    if (src == UINTPTR_MAX && !dst && (flags & 1)) return CloseHandle(object);
-    if ((object & ~DISPATCH_ID_MASK) == DISPATCH_TOKEN && src == UINTPTR_MAX)
-        return wxe_duplicate_token(src, object, dst, out, access, inherit, flags);
-    if ((object & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
-        return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
+// A copy for this process with the same rights. It stands for the same child and
+// has a lifetime of its own.
+int wxe_duplicate_child(uintptr_t src, uintptr_t object, uintptr_t dst, uintptr_t *out, int inherit, u32 flags) {
     if (!out || (flags & ~3u)) {
         SetLastError(87);
         return 0;
@@ -144,12 +119,42 @@ __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, 
     *out = h;
     return 1;
 }
+#ifdef _WIN64
+DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
+DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
+DISPATCH_IMPORT u32 WxeNativeProcessId(uintptr_t);
+DISPATCH_IMPORT int WxeNativeExitCode(uintptr_t, u32 *);
+int wxe_is_child(uintptr_t h) { return is_child(h); }
+// The process of a first thread. The handle stays valid after its end.
+uintptr_t wxe_child_owner(uintptr_t thread, u32 access) {
+    enter();
+    Child *child = lookup(thread);
+    uintptr_t process = 0;
+    if (child && !(child->own && WxeNativeDuplicate(UINTPTR_MAX, child->own, UINTPTR_MAX, &process, access, 0, 0)))
+        process = OpenProcess(access, 0, child->tid);
+    u32 error = !child ? 6 : GetLastError();
+    leave();
+    if (!process) SetLastError(error);
+    return process;
+}
+__declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
+                                              uintptr_t *out, u32 access, int inherit, u32 flags) {
+    // Without a target process, DUPLICATE_CLOSE_SOURCE only closes the handle.
+    if (src == UINTPTR_MAX && !dst && (flags & 1)) return CloseHandle(object);
+    if ((object & ~DISPATCH_ID_MASK) == DISPATCH_TOKEN && src == UINTPTR_MAX)
+        return wxe_duplicate_token(src, object, dst, out, access, inherit, flags);
+    if (!is_child(object))
+        return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
+    return wxe_duplicate_child(src, object, dst, out, inherit, flags);
+}
 #endif
 
 static int has_process_handle(Child *c) {
 #ifdef _WIN64
     return c->open != 0;
 #else
+    for (unsigned i = 0; i < 16; ++i)
+        if ((c->open & (16u << i)) && !(c->copies[i] & 1)) return 1;
     return c->open & 1;
 #endif
 }
@@ -806,7 +811,7 @@ static int launch(const void *app, const void *tail, const void *exact, const vo
     handle = spawned >> 32;
     int known = handle && WxeNativeDuplicate(UINTPTR_MAX, handle, UINTPTR_MAX, &child->own, 0, 0, 2);
 #else
-    *child = (Child){handle, tid, 3, 0, 0, class};
+    *child = (Child){.handle = handle, .tid = tid, .open = 3, .priority = class};
     uintptr_t thread = handle + 1;
 #endif
     leave();
