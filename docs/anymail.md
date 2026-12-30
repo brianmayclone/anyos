@@ -24,6 +24,13 @@ Die Suche im aktuellen Ordner berücksichtigt Betreff, Vorschautext und die Nach
 
 Über **…** in der Symbolleiste öffnest du die Filterleiste. **Anhänge** beschränkt die Ergebnisse auf Nachrichten mit Anhang. **Nachrichtentext** durchsucht zusätzlich lokal gespeicherte Nachrichten ab einer Suchlänge von drei Bytes. Dabei können weitere Treffer erscheinen und sich in bestehende Unterhaltungen einordnen.
 
+## Nachricht exportieren
+
+Mit **Nachricht → Nachricht exportieren …** speicherst du das Original als
+`.eml`-Datei mit Kopfzeilen und Anhängen. Im Lesetab exportierst du die dort
+geöffnete Nachricht. Wechselst du zurück ins Postfach, gilt die Auswahl in
+der Liste.
+
 ## Drucken
 
 **Datei → Drucken…** oder **Strg+P** öffnet den Druckdialog für die ausgewählte Nachricht oder den aktiven Tab. In einem eigenen Nachrichtenfenster druckt **Strg+P** dessen Inhalt. Du kannst im Dialog auch eine PDF-Datei speichern.
