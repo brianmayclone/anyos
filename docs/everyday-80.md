@@ -95,6 +95,12 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 42 | A09 | Store, F-Droid 162.0.1 | ja | ja | ja | ? | Fennec zeigt das Begrüßungsfenster. Continue würde die Nutzungsbedingungen bestätigen, deshalb hier geschlossen. |
 | 43 | L13 | Store, Debian 0.5.10-2 | ja | nein | ? | ? | Mousepad nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 44 | R014 | [VLC für Windows](https://www.videolan.org/vlc/download-windows.html), Surf und Firefox ESR | ja | ? | ? | ? | Surf meldet zweimal TLS-Fehler −7 [#2881](https://github.com/brianmayclone/anyos/issues/2881). Firefox ESR öffnet dieselbe Adresse und lädt 3.0.24 x86. Im offenen Finder erst nach Ordnerwechsel sichtbar [#2963](https://github.com/brianmayclone/anyos/issues/2963). Englisch → Next → GPL, abgebrochen. |
+| 45 | M09 | [Joplin 3.7.27 Apple Silicon](https://joplinapp.org/help/install/), Surf | ja | ja | ja | ja | macOS M1 → Finder, Signaturanzeige Laurent Cozic. Ohne Netzwerk oder Ton über New note zwei Zeilen geschrieben, die Liste zeigt „Testnotiz 45“. |
+| 46 | L14 | Store, Debian 1:43.0.1-2 | ja | nein | ? | ? | GNOME Calculator entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 47 | A16 | Store, F-Droid 1.57.1 | ja | ja | ja | ? | Open Camera ohne Netzwerk und Ton. AXE meldet fehlende Kamera. Die App zeigt „Permissions not available“. Foto mangels Kamera in der VM ungeprüft. |
+| 48 | R027 | [PuTTY 0.85 x64 MSI](https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html), Surf | ja | nein | ? | ? | Finder → Windows Installer → Yes. AfterFiles scheitert, Status 1603. Kein Treffer im Appmenü [#2964](https://github.com/brianmayclone/anyos/issues/2964). |
+| 49 | A18 | Store, F-Droid 0.33.1 | ja | ja | ja | ja | Lichess ohne Konto und Ton. Puzzles → Puzzle of the day. Nach falschem Zug und Hinweis drei richtige Züge, „Puzzle complete!“. |
+| 50 | L15 | Store, Debian 4.5.1-1 | ja | nein | ? | ? | Qalculate! entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 
 ## Erste zehn Versuche
 
@@ -269,6 +275,32 @@ Nach der vierten Sicherung erschienen Schreibtisch und Dock nach rund
   ganztägigen Termin für den 30.12.2026 gespeichert. Doppelklick auf
   den Listeneintrag zeigte Titel, Datum und Kalender erneut.
 
+## Stand nach 50 Versuchen vor dem Neustart
+
+| Stufe | Ja | Nein | Ungeprüft |
+| --- | ---: | ---: | ---: |
+| Laden | 48 | 2 | 0 |
+| Installieren | 24 | 18 | 8 |
+| Start | 29 | 4 | 17 |
+| Aufgabe | 22 | 4 | 24 |
+
+14 Windows-, zwölf Linux-, elf Mac- und 13 Android-Programme.
+Alle zwölf Linux-Installationen scheiterten bei der Paketpflege
+[#2873](https://github.com/brianmayclone/anyos/issues/2873).
+Drei Android-Apps scheiterten an der fehlenden WebView
+[#2901](https://github.com/brianmayclone/anyos/issues/2901).
+Joplin für macOS nahm die Notiz an, die Android-Version scheiterte
+bereits beim Öffnen des Editors. Open Camera konnte ohne Kamera in der VM
+keine Aufnahme liefern.
+
+Nach rund 32 Minuten zeigte Disk Usage 23,3 von 39,9 GB frei und
+Activity Monitor 1,6 von 5,9 GiB RAM belegt. Der Store bot keine Updates an.
+Beim Aufruf des Monitors über das Dock öffnete sich erneut das Terminal.
+Es wurde ohne Eingabe geschlossen, der Monitor über das Appmenü gestartet.
+Das System fuhr geordnet herunter. Die Sicherungen für Stand 30 und 40
+wurden komprimiert und anhand der ursprünglichen SHA-256-Werte vollständig
+zurückgelesen. Der nächste Lauf verwendet dieselbe Platte.
+
 Beim erneuten Start von L03 für R014 warnte Firefox ESR, Lesezeichen
 und Verlauf seien wegen einer belegten Datei nicht verfügbar
 [#2962](https://github.com/brianmayclone/anyos/issues/2962). Der Download
@@ -295,6 +327,8 @@ funktionierte. Ein Datenverlust oder eine konkrete Sperre ist nicht belegt.
 - M11, `Cyberduck-9.7.0.46636.zip`, 190906425 Bytes, SHA-256 in 7-Zip wie bei [Cyberduck](https://cyberduck.io/download/) `d5b96898ebf50c742168805825f865c89b890bb3195dcec7e38c9e5538b3341d`.
 - R015, `TreeSizeFreeSetup.exe`, 16267504 Bytes, SHA-256 in 7-Zip `d800f1765539194a088cd06b2b8a73c40c4a1001425f2a892f495a53db9da2de`.
 - R014, `vlc-3.0.24-win32.exe`, 45183808 Bytes, SHA-256 in 7-Zip wie bei [VideoLAN](https://get.videolan.org/vlc/3.0.24/win32/vlc-3.0.24-win32.exe) `39928615829553bf71810119ea6ecd20cd2fa568e7ec5dfe2e48fd30819cf77a`.
+- M09, `Joplin-3.7.27-arm64.DMG`, 212073622 Bytes, SHA-256 in 7-Zip `0691a898fe0e4642121136a147d58ac3269acc493cf332968726a88dc4cf16ee`.
+- R027, `putty-64bit-0.85-installer.msi`, 3846144 Bytes, SHA-256 in 7-Zip wie in der [Projektliste](https://the.earth.li/~sgtatham/putty/0.85/sha256sums) `2213ebacf962b709411d654a40087508a694756bc4e41c5a1c24ad86596b2511`.
 - Nach zehn Versuchen frühere Programme erneut starten, Dock, Appmenü,
   Symbole und Dateizuordnungen prüfen. Speicher, Platz, Startdauer und
   Abstürze erfassen. Über die Oberfläche herunterfahren und im ausgeschalteten
