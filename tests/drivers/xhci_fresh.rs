@@ -2,6 +2,9 @@
 //! rustc --edition=2021 --test tests/drivers/xhci_fresh.rs
 use std::cell::RefCell;
 
+#[path = "../../drivers/usb/xhci/access.rs"]
+mod access;
+use access::Access;
 #[path = "../../drivers/usb/xhci/recover/fresh.rs"]
 mod fresh;
 
@@ -33,6 +36,7 @@ struct Model {
     slots: u32,
     command: u32,
     decoded: u32,
+    expected_write: u32,
     readback: u32,
 }
 thread_local!(static MODEL: RefCell<Model> = RefCell::default());
@@ -102,7 +106,7 @@ fn pci_config_write32(bus: u8, dev: u8, func: u8, offset: u8, value: u32) {
         assert_eq!(value, 0x106);
         record("write");
     } else {
-        assert_eq!(value, 0x102);
+        assert_eq!(value, MODEL.with_borrow(|m| m.expected_write));
         record("decode");
     }
 }
@@ -132,6 +136,7 @@ fn simulate(
 ) -> (Result<XhciController, StartError>, Vec<&'static str>) {
     MODEL.set(Model {
         decoded,
+        expected_write: 0x102,
         lost_after,
         slots,
         command,
@@ -216,5 +221,41 @@ fn memory_decoding_precedes_register_access_without_bus_mastering() {
         let (result, trace) = simulate(None, 8, 0x104, decoded, 0x106);
         assert_eq!(result, Err(StartError::Retry));
         assert_eq!(trace, ["before", "wake", "decode", "decoded"]);
+    }
+}
+
+#[test]
+fn firmware_handoff_preserves_master_and_never_echoes_status() {
+    for (command, decoded, accepted) in [
+        (0xabcd_0100, 0x102, true),
+        (0xabcd_0104, 0x106, true),
+        (0xabcd_0100, 0x106, false),
+        (0xabcd_0104, 0x102, false),
+        (0xabcd_0100, 0xffff, false),
+    ] {
+        MODEL.set(Model {
+            command,
+            decoded,
+            expected_write: (command & 0xffff) | 2,
+            ..Model::default()
+        });
+        assert_eq!(Access::Firmware.set(&PCI), accepted);
+        assert_eq!(MODEL.take().trace, ["wake", "decode", "decoded"]);
+    }
+}
+
+#[test]
+fn firmware_probe_requires_current_mapping_even_after_decode() {
+    for stage in ["before", "decoded"] {
+        MODEL.set(Model {
+            lost_after: Some(stage),
+            trace: vec!["before"],
+            command: 0x100,
+            expected_write: 0x102,
+            decoded: 0x102,
+            ..Model::default()
+        });
+        assert!(!Access::Firmware.set(&PCI));
+        assert_eq!(MODEL.take().trace.last(), Some(&stage));
     }
 }
