@@ -12,6 +12,9 @@ mod catalog;
 mod categories;
 mod feed;
 mod library;
+mod layout;
+mod metadata;
+mod gallery;
 mod identity;
 mod grouping;
 mod lxe;
@@ -71,6 +74,7 @@ struct AppState {
     search: String,
     page: usize,
     detail: Option<usize>,
+    edition_page: ui::Page,
     win: anyui::Window,
     sidebar: ui::Sidebar,
     content: anyui::View,
@@ -158,7 +162,7 @@ fn action(index: usize) {
     if let Some(path) = &pkg.bundle {
         // The page of an app offers to open it next to the update.
         if (apkg::get_status(pkg, &state.installed) != PkgStatus::Updatable
-            || pkg.linux.is_some() && state.detail == Some(index))
+            || state.detail == Some(index))
             && pkg.present
             && (pkg.linux.is_none() || lxe::ready(&LxeConfig::load()))
         {
@@ -205,7 +209,6 @@ fn install_linux(index: usize, allow_setup: bool) {
         return;
     }
     state.active = Some(state.packages[index].key());
-    state.detail = None;
     state.render();
     poll();
 }
@@ -227,7 +230,6 @@ fn remove_linux(index: usize) {
         return;
     }
     state.active = Some(state.packages[index].key());
-    state.detail = None;
     state.render();
     poll();
 }
@@ -279,7 +281,6 @@ fn install_package(index: usize, remove: bool) {
         return;
     }
     state.active = Some(state.packages[index].key());
-    state.detail = None;
     state.render();
     poll();
 }
@@ -407,6 +408,7 @@ fn refresh() {
 fn poll() {
     sync_log();
     let state = app();
+    if state.edition_page.gallery.poll() && state.detail.is_some() { state.render(); }
     // Present the initial window before scanning package databases.
     if state.starting {
         state.starting = false;
@@ -582,7 +584,7 @@ fn main() {
     let (_, _, area_w, area_h) = anyui::work_area();
     let win = anyui::Window::new(
         t("App Store"), -1, -1,
-        area_w.saturating_sub(28).clamp(MIN_W, 964),
+        area_w.saturating_sub(28).clamp(MIN_W, if area_w <= 1024 { 964 } else { 1420 }),
         area_h.saturating_sub(48).clamp(MIN_H, 644),
     );
     win.set_min_size(MIN_W, MIN_H);
@@ -626,6 +628,7 @@ fn main() {
             search: String::new(),
             page: 0,
             detail: None,
+            edition_page: Default::default(),
             win,
             sidebar,
             content,

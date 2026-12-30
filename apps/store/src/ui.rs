@@ -1,11 +1,11 @@
 //! UI helpers — card creation, detail view population, category icons.
 
 use crate::catalog::Coverage;
-use crate::apkg::{format_size, PkgStatus};
+use crate::apkg::PkgStatus;
 use crate::{apkg, art, lxe, AppState};
 use alloc::vec::Vec;
 mod detail;
-pub use detail::detail;
+pub use detail::{detail, Page};
 use alloc::{format, string::String};
 use anyos_std::i18n::t;
 use libanyui_client as ui;
@@ -415,10 +415,7 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
             move |_| crate::action(index),
         );
     }
-    let divider = ui::Divider::new();
-    divider.set_size(width - 60, 1);
-    divider.set_position(x + 60, y + 66);
-    view.add(&divider);
+
 }
 
 /// Keep the loading indicator centered in the content pane on resize.

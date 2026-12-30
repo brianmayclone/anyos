@@ -302,6 +302,7 @@ impl AppState {
             .set_visible(!self.search.is_empty() && self.detail.is_none() && !self.starting);
         self.rings.get_mut().clear();
         self.artwork.originals.get_mut().forget();
+        self.edition_page.before_clear(self.detail.is_some());
         self.content.clear();
         let (w, h) = self.win.get_size();
         let w = w.max(MIN_W);

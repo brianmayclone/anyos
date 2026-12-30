@@ -8,7 +8,8 @@ import time
 
 SEARCH = (120, 105)
 FIRST_ACTION, FIRST_TITLE = (552, 210), (377, 196)
-DETAIL_ACTION = (309, 485)
+DETAIL_ACTION = (896, 167)
+BACK = (278, 94)
 # Apps open upright, some then turn their window to landscape.
 CLOSE_APP, CLOSE_WIDE = (316, 51), (33, 115)
 
@@ -54,6 +55,10 @@ class Store:
         published = rb"AXE_FINDER_PUBLISHED " + re.escape(package.encode()) + rb"\r?\n"
         log += guest.wait(published, 240)
         time.sleep(2)
+        guest.screenshot("installed-detail")
+        # Installation keeps the selected edition open. Return to the results
+        # so launch, repeat launches and the Get/Open comparison use the row.
+        self.click(*BACK)
         guest.screenshot("installed")
         return log
 

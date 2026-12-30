@@ -4,7 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-- App Store brings editions of the same program together in search and categories. Choose a version before installing or use the recommendation based on recorded tests. [#2898](https://github.com/brianmayclone/anyos/issues/2898)
+- App Store brings editions of the same program together in search and categories. Choose a version before installing or use the recommendation based on recorded tests. App pages show screenshots, download estimates, permissions and known limitations. [#2898](https://github.com/brianmayclone/anyos/issues/2898)
 
 ## 0.6.9436 (2026-12-30)
 

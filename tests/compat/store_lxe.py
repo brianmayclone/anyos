@@ -24,6 +24,7 @@ from run import check
 
 # Programs found by their name, with the Debian package that has them.
 SEARCHED = {"gimp": b"gimp", "godot": b"godot3"}
+DETAIL_ACTION = (896, 167)
 
 
 def wait_for_code(guest):
@@ -129,11 +130,19 @@ def main():
                     mouse((x, y), "left-down", "left-up")
                     time.sleep(.5)
 
-                def install():
-                    click(*action)
+                def install(*, retry=False):
+                    if not retry:
+                        click(*action)
+                        if args.package in ("calc", "godot"):
+                            # The tested Mac (Calc) or Android (Godot) edition
+                            # precedes Linux. With only Linux the same point
+                            # falls on the non-interactive Information list.
+                            time.sleep(1)
+                            click(800, 447)
+                            guest.screenshot("linux-edition")
                     for last in (False, False, True):
                         # The page of the app may open late on a busy host.
-                        click(329, 489)
+                        click(*DETAIL_ACTION)
                         try:
                             started = guest.wait(rb"spawn: '/System/bin/lxe' -> T(\d+) ", 20 if last else 8)
                             break
@@ -168,7 +177,7 @@ def main():
                     guest.wait(rb"lxe: installed /Applications/Xboard.app", 120)
                     time.sleep(3)
                     guest.screenshot("installed")
-                    click(*action)
+                    click(*DETAIL_ACTION)
                     guest.wait(rb"PERM_NEEDED for '/Applications/[Xx][Bb]oard.app'")
                     time.sleep(.8)
                     guest.allow()
@@ -200,7 +209,7 @@ def main():
                     package = SEARCHED[args.package]
                     action = (552, 209)
                     click(125, 105)
-                    for key in args.package:
+                    for key in package.decode():
                         guest.key(key)
                     time.sleep(1)
                     guest.screenshot("find")
@@ -213,7 +222,7 @@ def main():
                     print("Installed", name.decode(errors="replace"), flush=True)
                     time.sleep(5)
                     guest.screenshot("installed")
-                    click(*action)
+                    click(*DETAIL_ACTION)
                     guest.wait(rb"PERM_NEEDED for '" + re.escape(name) + rb"'")
                     # The question may open seconds later on a busy host.
                     guest.wait(rb"first_present tid=\d+ win=\d+ size=400x\d+", 60)
@@ -257,7 +266,7 @@ def main():
                     check(b"linux base ready" not in guest.log.read_bytes(), "LXE set up without approval")
                     guest.key("ret")
                     time.sleep(.8)
-                installer = install()
+                installer = install(retry=args.package in ("xzoom", "offline"))
                 guest.screenshot("runtime-approval")
                 click(620, 505)
                 guest.wait(rb"LXE-PROGRESS fetch ", 180)
@@ -273,7 +282,7 @@ def main():
                     check(b"PROGRESS next" not in log and b"Setting up xzoom" not in log, "went on without LXE")
                     guest.key("ret")
                     time.sleep(8)
-                    install()
+                    install(retry=True)
                     guest.screenshot("asks-again")
                     click(620, 505)
                     guest.wait(rb"LXE-PROGRESS next 0 0", 900)
@@ -305,7 +314,7 @@ def main():
                 guest.wait(rb"lxe exit: tid=" + installer + rb" parent=\d+ code=0 ", 180)
                 time.sleep(2)
                 guest.screenshot("installed")
-                click(*action)
+                click(*DETAIL_ACTION)
                 if args.package == "claude-code":
                     guest.wait(rb"PERM_NEEDED for '/Applications/Claude Code.app'")
                     time.sleep(.8)

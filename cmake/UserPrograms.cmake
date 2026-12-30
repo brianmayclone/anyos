@@ -1447,7 +1447,7 @@ add_app(iconview    ${CMAKE_SOURCE_DIR}/apps/iconview      "Icon Browser")
 add_app(store       ${CMAKE_SOURCE_DIR}/apps/store         "App Store")
 # Data files are independently replaceable and included in offline images.
 set(STORE_DATA_DIR "${SYSROOT_DIR}/System/share/store")
-foreach(_catalog IN ITEMS catalog.tsv debian.tsv android.tsv android-icons.tsv)
+foreach(_catalog IN ITEMS catalog.tsv debian.tsv android.tsv android-icons.tsv details-linux.tsv details-android.tsv)
   add_custom_command(
     OUTPUT "${STORE_DATA_DIR}/${_catalog}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${STORE_DATA_DIR}"
@@ -1459,7 +1459,8 @@ foreach(_catalog IN ITEMS catalog.tsv debian.tsv android.tsv android-icons.tsv)
   list(APPEND SYSTEM_BINS "${STORE_DATA_DIR}/${_catalog}")
 endforeach()
 add_custom_target(store-data DEPENDS "${STORE_DATA_DIR}/catalog.tsv" "${STORE_DATA_DIR}/debian.tsv"
-  "${STORE_DATA_DIR}/android.tsv" "${STORE_DATA_DIR}/android-icons.tsv")
+  "${STORE_DATA_DIR}/android.tsv" "${STORE_DATA_DIR}/android-icons.tsv"
+  "${STORE_DATA_DIR}/details-linux.tsv" "${STORE_DATA_DIR}/details-android.tsv")
 
 add_app(contacts    ${CMAKE_SOURCE_DIR}/apps/contacts      "Contacts")
 if(NOT ANYOS_ARCH STREQUAL "arm64")

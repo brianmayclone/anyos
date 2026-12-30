@@ -3917,6 +3917,8 @@ dependencies = [
  "libaxe",
  "libdesktop",
  "libhttp_client",
+ "libhttps",
+ "libhttpwire",
  "libimage_client",
  "liblxecore",
  "libmxecore",
