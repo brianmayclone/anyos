@@ -103,6 +103,16 @@ Build the probes with `tests/compat/build-pe-msi-properties.sh OUT.exe i386`
 or `x64` and put the package from `windows_msi_payload.wxs` at
 `C:\Session.msi`.
 
+The session accepts `@` after the first character in a Directory key,
+including keys used as parent references. This extension is local to
+directory costing. The general MSI expression grammar is unchanged.
+Build the PE32 probe with
+`sh tests/compat/build-pe-msi-dirs.sh OUT.exe --directory-keys`
+using wixl, msiinfo and msibuild. Place the resulting sibling
+`Session.msi` at `C:\Session.msi` and run the executable. It reads parent
+and child properties after costing, retargets the parent, and checks
+that a rejected path containing `..` leaves the child unchanged.
+
 ## Windows Installer service
 
 WXE provisions `msiserver` as a demand-start service in the shared Windows
@@ -1513,8 +1523,12 @@ This does not establish a user decision or a LaunchConditions failure.
 Repeating only the root System32 case with kernel `3466d1d7b713` gave
 the same action and process statuses. Both System32 logs showed a denied
 46-byte write after the action failure. Its target and relevance remain
-unknown. Neither log supplied the deferred property snapshot. Investigate
-the live CostFinalize request before drawing conclusions about later DLLs.
+unknown. Neither log supplied the deferred property snapshot. The original Directory table contains
+six keys with embedded `@`. On the same replacement kernel, WXE
+`740e3940be6a` with the Directory key change no longer logged the
+CostFinalize failure. The installer exited with 1620 without a recorded
+action failure. Three denied writes of 67, 68 and 37 bytes leave the
+worker output unresolved. This run does not establish installation.
 
 ### Inno Setup launcher timing (#2703)
 

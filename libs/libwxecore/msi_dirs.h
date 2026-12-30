@@ -214,7 +214,7 @@ static unsigned dir_walk(struct Database *db, const struct View *v, const struct
         for (unsigned j = 0; j < d->key_len; ++j) {
             Unit c = upper(d->key[j]);
             if (c != '_' && !(c >= 'A' && c <= 'Z') &&
-                !(j && (c == '.' || (c >= '0' && c <= '9'))))
+                !(j && (c == '.' || c == '@' || (c >= '0' && c <= '9'))))
                 return OPEN_FAILED;
         }
         unsigned slot = dir_index(d->key, map, dirs);
