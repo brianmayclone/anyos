@@ -25,7 +25,7 @@ pub(crate) const SETTINGS: u32 = 14;
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 29] = [
+const IMAGES: [(&str, u32); 30] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -55,6 +55,7 @@ const IMAGES: [(&str, u32); 29] = [
     ("/System/bin/confd", 29),
     ("/System/bin/axe", AXE_HOST),
     ("/System/login", LOGIN),
+    ("/Applications/Finder.app/Finder", 33),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.
