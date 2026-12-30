@@ -13,7 +13,11 @@ NAMED(NSToolbarWillAddItemNotification, "NSToolbarWillAddItemNotification") NAME
 @interface NSToolbarItem () { @public NSString *_name, *_label, *_palette, *_title, *_tip; NSToolbar *_toolbar; __weak id _target; SEL _action; NSImage *_image; NSView *_view, *_shown; NSButton *_button; NSMenuItem *_menu; NSInteger _tag, _priority; NSSize _least, _most; BOOL _disabled, _border, _leads, _manual;  NSSet *_possible; }
 - (NSView *)_control; - (NSSize)_size; - (void)_changed;
 @end
-@interface NSToolbar () { @public NSString *_name, *_chosen, *_centre; NSMutableArray *_items; __weak id _delegate; NSWindow *_window; BOOL _hidden, _filled, _custom, _saves, _line, _extends; NSToolbarDisplayMode _mode; NSToolbarSizeMode _size; }
+@interface NSToolbar () { @public NSString *_name, *_chosen, *_centre; NSMutableArray *_items; __weak id _delegate; NSWindow *_window; BOOL _hidden, _filled, _custom, _saves, _line, _extends; NSToolbarDisplayMode _mode; NSToolbarSizeMode _size;
+@private
+  BOOL _customOnDrag;
+  NSInteger _firstMoveable;
+}
 - (void)_fill; - (void)_changed;
 @end
 
@@ -75,6 +79,10 @@ VALUE(NSInteger, selectedIndex, setSelectedIndex, _index)
 - (id)initWithIdentifier:(NSString *)i { if ((self = [super init])) { _name = [i copy]; _items = [[NSMutableArray alloc] init]; _line = YES; } return self; }
 - (void)dealloc { for (NSToolbarItem *i in _items) i->_toolbar = nil; [_items release]; [_name release]; [_chosen release]; [_centre release]; [super dealloc]; }
 - (NSString *)identifier { return _name; } VALUE(BOOL, allowsUserCustomization, setAllowsUserCustomization, _custom) VALUE(BOOL, autosavesConfiguration, setAutosavesConfiguration, _saves) VALUE(BOOL, allowsExtensionItems, setAllowsExtensionItems, _extends)
+// Older preference windows configure this independently of permission
+// to customize the toolbar. No customization palette is presented yet.
+VALUE(BOOL, _customizesAlwaysOnClickAndDrag, _setCustomizesAlwaysOnClickAndDrag, _customOnDrag)
+VALUE(NSInteger, _firstMoveableItemIndex, _setFirstMoveableItemIndex, _firstMoveable)
 - (BOOL)customizationPaletteIsRunning { return NO; } - (void)runCustomizationPalette:(id)s { } - (void)_changed { [_window _bars]; }
 - (BOOL)showsBaselineSeparator { return _line; } - (void)setShowsBaselineSeparator:(BOOL)y { _line = y; } COPIED(NSString *, centeredItemIdentifier, setCenteredItemIdentifier, _centre)
 - (NSToolbarDisplayMode)displayMode { return _mode; } - (void)setDisplayMode:(NSToolbarDisplayMode)m { _mode = m; [self _changed]; } - (NSToolbarSizeMode)sizeMode { return _size; } - (void)setSizeMode:(NSToolbarSizeMode)s { _size = s; }

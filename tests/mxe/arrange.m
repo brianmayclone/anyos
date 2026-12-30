@@ -1,6 +1,13 @@
 // Grids, split views, scrolling, undo and what views tell about themselves.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+@interface NSToolbar (PreferenceWindow)
+- (NSInteger)_firstMoveableItemIndex;
+- (void)_setFirstMoveableItemIndex:(NSInteger)index;
+- (BOOL)_customizesAlwaysOnClickAndDrag;
+- (void)_setCustomizesAlwaysOnClickAndDrag:(BOOL)flag;
+@end
+
 static int checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; printf("arrange: line %d: %s\n", __LINE__, #c); } } while (0)
 @interface Box : NSView @property NSSize want; @end
@@ -218,6 +225,21 @@ static void titles(void) {
     CHECK(mine.window == w && NSEqualRects(mine.frame, NSMakeRect(0, 0, 300, 28)));
     // An empty toolbar shares the row, one with something in it gets its own.
     w.toolbar = [[NSToolbar alloc] initWithIdentifier:@"none"]; CHECK(w.frame.size.height == plain + 40 && bar.frame.size.height == 40);
+    NSToolbar *other = [[NSToolbar alloc] initWithIdentifier:@"other"];
+    CHECK(![w.toolbar _customizesAlwaysOnClickAndDrag]);
+    w.toolbar.allowsUserCustomization = NO;
+    [w.toolbar _setCustomizesAlwaysOnClickAndDrag:YES];
+    CHECK([w.toolbar _customizesAlwaysOnClickAndDrag] && !w.toolbar.allowsUserCustomization);
+    CHECK(![other _customizesAlwaysOnClickAndDrag] && !w.toolbar.customizationPaletteIsRunning);
+    [w.toolbar _setFirstMoveableItemIndex:3];
+    CHECK([w.toolbar _firstMoveableItemIndex] == 3 && [w.toolbar _customizesAlwaysOnClickAndDrag]);
+    CHECK([other _firstMoveableItemIndex] == 0 && !w.toolbar.items.count);
+    w.toolbar.allowsUserCustomization = YES;
+    [w.toolbar _setCustomizesAlwaysOnClickAndDrag:NO];
+    CHECK(![w.toolbar _customizesAlwaysOnClickAndDrag] && w.toolbar.allowsUserCustomization);
+    CHECK([w.toolbar _firstMoveableItemIndex] == 3);
+    [w.toolbar _setFirstMoveableItemIndex:0];
+    CHECK([w.toolbar _firstMoveableItemIndex] == 0 && w.toolbar.allowsUserCustomization);
     [mine addSubview:close]; CHECK([w standardWindowButton:NSWindowCloseButton] == close && close.superview == mine);
     [mine removeFromSuperview]; CHECK(w.frame.size.height == plain + 40 && bar.hidden); w.toolbar = nil; CHECK(w.frame.size.height == plain);
     __block int closed = 0; id seen = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowWillCloseNotification object:w queue:nil usingBlock:^(NSNotification *n) { closed++; }];
