@@ -9,11 +9,16 @@ static bool present(void) { return mxe_sound(0, NULL, 0) == RATE; }
 // Writes the value of a property, at most 256 bytes, and returns its length. A
 // text belongs to the caller, so `give` tells if one is wanted.
 static int value(UInt32 o, const Address *a, const void *key, UInt8 *out, bool give) {
-  bool there = present(), in = a->scope == 'inpt', mic = o == MICROPHONE || o == HEARING, hears = o == SYSTEM || mic ? microphone() : false, none = mic ? a->scope == 'outp' : in; UInt32 *u = (UInt32 *)out; Float64 *d = (Float64 *)out; Format f = floats(RATE, 2, false); const char *t = NULL; bool text = false;
+  const int output = mxe_sound(0, NULL, 0);
+  bool there = output == RATE, in = a->scope == 'inpt', mic = o == MICROPHONE || o == HEARING, hears = o == SYSTEM || mic ? microphone() : false, none = mic ? a->scope == 'outp' : in; UInt32 *u = (UInt32 *)out; Float64 *d = (Float64 *)out; Format f = floats(RATE, 2, false); const char *t = NULL; bool text = false;
 #define NUMBER(v) (u[0] = (UInt32)(v), 4)
   if (o < SYSTEM || o > HEARING || (o != SYSTEM && !(mic ? hears : there))) return NO_OBJECT; if (a->selector == 'clas') return NUMBER(o == SYSTEM ? 'asys' : o == DEVICE || o == MICROPHONE ? 'adev' : 'astr'); if (a->selector == 'stdv') return NUMBER(o == SYSTEM ? 0 : o == DEVICE || o == MICROPHONE ? SYSTEM : o - 1);
   if (o == SYSTEM) switch (a->selector) {
-    case 'dev#': case 'ownd': if (there) u[0] = DEVICE; if (hears) u[there] = MICROPHONE; return 4 * (there + hears); case 'dOut': case 'sOut': return NUMBER(there ? DEVICE : 0); case 'dIn ': return NUMBER(hears ? MICROPHONE : 0); case 'plg#': case 'box#': case 'grup': return 0;
+    case 'dev#':
+      // An inaccessible list is different from an accessible, empty one.
+      if (output == SOUND_DENIED && !hears) return '!hog';
+      // fall through
+    case 'ownd': if (there) u[0] = DEVICE; if (hears) u[there] = MICROPHONE; return 4 * (there + hears); case 'dOut': case 'sOut': return NUMBER(there ? DEVICE : 0); case 'dIn ': return NUMBER(hears ? MICROPHONE : 0); case 'plg#': case 'box#': case 'grup': return 0;
     case 'uidd': { CFStringRef s = key ? *(const CFStringRef *)key : NULL; return NUMBER(there && s && CFEqual(s, CFSTR("org.anyos.sound")) ? DEVICE : hears && s && CFEqual(s, CFSTR("org.anyos.microphone")) ? MICROPHONE : 0); } }
   else if (o == DEVICE || o == MICROPHONE) switch (a->selector) {
     case 'lnam': text = true; case 'name': t = mic ? "Microphone" : "Sound Output"; break; case 'lmak': text = true; case 'makr': t = "anyOS"; break; case 'uid ': case 'muid': text = true; t = mic ? "org.anyos.microphone" : "org.anyos.sound"; break;
@@ -29,7 +34,7 @@ static int value(UInt32 o, const Address *a, const void *key, UInt8 *out, bool g
 }
 // Lengths are small, errors are four letters.
 #define FAILED(n) ((n) < 0 || (n) > 256)
-Boolean AudioObjectHasProperty(UInt32 o, const Address *a) { UInt8 b[256]; if (!a) return false; int n = value(o, a, NULL, b, false); return !FAILED(n); }
+Boolean AudioObjectHasProperty(UInt32 o, const Address *a) { UInt8 b[256]; if (!a) return false; int n = value(o, a, NULL, b, false); return n == '!hog' || !FAILED(n); }
 OSStatus AudioObjectIsPropertySettable(UInt32 o, const Address *a, Boolean *y) { if (!AudioObjectHasProperty(o, a)) return UNKNOWN; if (y) *y = (o == DEVICE || o == MICROPHONE) && (a->selector == 'fsiz' || a->selector == 'nsrt'); return 0; }
 OSStatus AudioObjectGetPropertyDataSize(UInt32 o, const Address *a, UInt32 q, const void *k, UInt32 *size) { UInt8 b[256]; if (!a || !size) return -50; int n = value(o, a, q >= 8 ? k : NULL, b, false); if (FAILED(n)) return n; *size = (UInt32)n; return 0; }
 OSStatus AudioObjectGetPropertyData(UInt32 o, const Address *a, UInt32 q, const void *k, UInt32 *size, void *out) {

@@ -1,11 +1,13 @@
 // Sound: the device, changing formats, output through a unit, a queue and the device.
-// Without an output, as in a VM without a sound card, only the formats are tested.
+// Without an output, as in a VM without a sound card, also check access to the device list.
 #include "../../system/mxe/small/sound.h"
 #include <stdio.h>
+#include <string.h>
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 typedef struct { UInt32 selector, scope, element; } Address; typedef struct { UInt32 type, subtype, maker, flags, mask; } Description;
 typedef struct { const UInt32 room; void *const data; UInt32 bytes; void *x; } Piece;
+extern Boolean AudioObjectHasProperty(UInt32, const Address *);
 extern OSStatus AudioObjectGetPropertyData(UInt32, const Address *, UInt32, const void *, UInt32 *, void *), AudioObjectGetPropertyDataSize(UInt32, const Address *, UInt32, const void *, UInt32 *), AudioObjectSetPropertyData(UInt32, const Address *, UInt32, const void *, UInt32, const void *);
 extern OSStatus AudioDeviceCreateIOProcID(UInt32, void *, void *, void **), AudioDeviceDestroyIOProcID(UInt32, void *), AudioDeviceStart(UInt32, void *), AudioDeviceStop(UInt32, void *);
 extern void *AudioComponentFindNext(void *, const Description *);
@@ -86,7 +88,27 @@ static void universal(void) {
 int main(int argc, char **argv) {
   @autoreleasepool {
     formats(); aac(1, 0); aac(2, 0); aac(6, 0); aac(6, 121 << 16 | 6); Address a = {'dOut', 'glob', 0}; UInt32 d = 0, n = 4; CHECK(!AudioObjectGetPropertyData(1, &a, 0, NULL, &n, &d));
-    if (!d) { CHECK(!AudioComponentFindNext(NULL, &(Description){'auou'})); printf("sound: no output, %d checks, %d failures\n", checks, failures); return failures != 0; }
+    const bool denied = argc > 1 && !strcmp(argv[1], "denied");
+    const bool absent = argc > 1 && !strcmp(argv[1], "absent");
+    if (denied || absent) CHECK(!d);
+    if (!d) {
+      CHECK(!AudioComponentFindNext(NULL, &(Description){'auou'}));
+      UInt32 input = 0, ids[2] = {0};
+      a.selector = 'dIn '; n = sizeof input;
+      CHECK(!AudioObjectGetPropertyData(1, &a, 0, NULL, &n, &input));
+      a.selector = 'dev#';
+      CHECK(AudioObjectHasProperty(1, &a));
+      if (denied || absent) CHECK(!input);
+      const bool refused = denied || (!absent && !input && mxe_sound(0, NULL, 0) == SOUND_DENIED);
+      const OSStatus expected = refused ? '!hog' : 0;
+      n = 123;
+      CHECK(AudioObjectGetPropertyDataSize(1, &a, 0, NULL, &n) == expected);
+      CHECK(n == (expected ? 123 : input ? sizeof input : 0));
+      n = sizeof ids;
+      CHECK(AudioObjectGetPropertyData(1, &a, 0, NULL, &n, ids) == expected);
+      CHECK(n == (expected ? sizeof ids : input ? sizeof input : 0) && ids[0] == input);
+      printf("sound: no output, %d checks, %d failures\n", checks, failures); return failures != 0;
+    }
     a.selector = 'dev#'; UInt32 list[4] = {0}; CHECK(!AudioObjectGetPropertyDataSize(1, &a, 0, NULL, &n) && n == 4); CHECK(!AudioObjectGetPropertyData(1, &a, 0, NULL, &n, list) && list[0] == d);
     CFStringRef name = NULL; a.selector = 'lnam'; n = 8; CHECK(!AudioObjectGetPropertyData(d, &a, 0, NULL, &n, &name) && name && CFStringGetLength(name)); if (name) CFRelease(name); char text[4]; a.selector = 'name'; n = 4; CHECK(!AudioObjectGetPropertyData(d, &a, 0, NULL, &n, text) && !text[3]);
     Buffers b; a = (Address){'slay', 'outp', 0}; n = sizeof b; CHECK(!AudioObjectGetPropertyData(d, &a, 0, NULL, &n, &b) && b.count == 1 && b.buffers[0].channels == 2); a.scope = 'inpt'; n = sizeof b; CHECK(!AudioObjectGetPropertyData(d, &a, 0, NULL, &n, &b) && b.count == 0);
