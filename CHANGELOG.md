@@ -18,6 +18,14 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Dragging a file or a clip inside a Linux program no longer ends the program. This happened in OpenShot, when a film was dragged to the timeline.
 - LaTeX works after its installation. LyX, TeXstudio and other programs can create PDF files with it.
 - A running Firefox reliably takes web addresses and files in a new tab. Sometimes it said that it is already running.
+### Programs from other systems
+
+- `aos` runs commands of anyOS from Linux, Windows and macOS programs, for example `aos sysinfo` in the Linux terminal. They run as the signed-in user and never with more rights. The desktop asks first, and Settings > Apps takes an answer back ([details](docs/aos.md)).
+
+### Terminal
+
+- The editor `nvi` no longer loses characters when you type fast or paste.
+
 ### Your own account
 
 - After a new installation the guide opens before anybody signs in and ends with **Your account**: name, user name, password and a hint. You sign in with it from then on, and it manages the computer. Wi-Fi, look and time zone from the guide belong to it.

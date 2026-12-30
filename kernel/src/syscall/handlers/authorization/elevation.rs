@@ -12,9 +12,9 @@ use alloc::{string::String, sync::Arc, vec::Vec};
 /// Never an action of `SYS_AUTHORIZE`: only the calls here ask for it.
 pub(super) const ELEVATE: u32 = 12;
 /// Too many wrong passwords
-const LATER: u32 = 5;
+pub(crate) const LATER: u32 = 5;
 /// sudo is to run a program that others can change
-const OPEN_PLACE: u32 = 6;
+pub(crate) const OPEN_PLACE: u32 = 6;
 /// The program and its arguments
 const MAX_TEXT: usize = 4096;
 
@@ -28,6 +28,8 @@ struct Command {
     program: &'static str,
     args: String,
     folder: String,
+    /// The foreign program that asks, name and place in two lines
+    asker: String,
 }
 
 /// The commands of open requests by their number
@@ -135,10 +137,10 @@ pub fn sys_run_as_admin(op: u32, ptr: u64, len: u32) -> u32 {
             let mut buf = [0u8; 512];
             let n = scheduler::current_thread_cwd(&mut buf);
             // Whoever is root already agrees by asking.
-            ask(owner, owner.uid == 0, &text, core::str::from_utf8(&buf[..n]).unwrap_or(""))
+            ask(owner, owner.uid == 0, &text, core::str::from_utf8(&buf[..n]).unwrap_or(""), "")
         }
         2 => state(owner),
-        3 => start(owner, crate::task::loader::SpawnStdio::of_caller).unwrap_or(0),
+        3 => start(owner, crate::task::loader::SpawnStdio::of_caller, None).unwrap_or(0),
         4 => {
             take(owner, |_| true);
             0
@@ -168,31 +170,31 @@ fn foreign() -> Option<Owner> {
 }
 
 /// For `aos sudo`. `folder` is the one of the caller as anyOS names it.
-#[allow(dead_code)]
-pub(crate) fn foreign_ask(text: &[u8], folder: &str) -> u32 {
-    foreign().map_or(DENIED, |owner| ask(owner, false, text, folder))
+pub(crate) fn foreign_ask(text: &[u8], folder: &str, asker: &str) -> u32 {
+    foreign().map_or(DENIED, |owner| ask(owner, false, text, folder, asker))
 }
 
-#[allow(dead_code)]
+/// Whether nobody may try a password now
+pub(crate) fn foreign_paused() -> bool {
+    foreign().is_some_and(|owner| paused(owner.uid, monotonic_ms()))
+}
+
 pub(crate) fn foreign_state() -> u32 {
     foreign().map_or(DENIED, state)
 }
 
-#[allow(dead_code)]
 pub(crate) fn foreign_withdraw() {
     if let Some(owner) = foreign() {
         take(owner, |_| true);
     }
 }
 
-/// `streams` belong to the caller, and what holds them open lives until the
-/// program has them.
-#[allow(dead_code)]
-pub(crate) fn foreign_start<H>(streams: impl FnOnce() -> (SpawnStdio, H)) -> Option<u32> {
-    start(foreign()?, streams)
+/// `files` are the input, output and errors of the caller.
+pub(crate) fn foreign_start(stdio: SpawnStdio, files: scheduler::InheritedFiles) -> Option<u32> {
+    start(foreign()?, || (stdio, None::<()>), Some(files))
 }
 
-fn ask(owner: Owner, agreed: bool, text: &[u8], cwd: &str) -> u32 {
+fn ask(owner: Owner, agreed: bool, text: &[u8], cwd: &str, asker: &str) -> u32 {
     if text.len() > MAX_TEXT {
         return DENIED;
     }
@@ -210,12 +212,12 @@ fn ask(owner: Owner, agreed: bool, text: &[u8], cwd: &str) -> u32 {
         }
         folder = cwd.into();
     }
-    let command = Arc::new(Command { program, args: args.into(), folder });
+    let command = Arc::new(Command { program, args: args.into(), folder, asker: asker.into() });
     take(owner, |_| true);
     let mut q = QUEUE.lock();
     let (session, now) = (owner.session, monotonic_ms());
     q.slots.iter_mut().filter(|slot| slot.is_some_and(|r| !r.live(session, now))).for_each(|slot| *slot = None);
-    let state = enqueue(&mut q, owner, ELEVATE, 0, [0; 64], [0; 32]);
+    let state = enqueue(&mut q, owner, ELEVATE, 0, NO_SUBJECT, [0; 32]);
     let Some(r) = q.slots.iter_mut().flatten().find(|r| r.owner == owner && r.action == ELEVATE) else { return state };
     if agreed { r.state = ALLOWED; }
     let (id, state) = (r.id, r.state);
@@ -245,12 +247,12 @@ fn take(owner: Owner, wanted: impl Fn(&Request) -> bool) -> Option<Arc<Command>>
 }
 
 /// An answer is good for one start, whether it works or not.
-fn start<H>(owner: Owner, streams: impl FnOnce() -> (SpawnStdio, H)) -> Option<u32> {
+fn start<H>(owner: Owner, streams: impl FnOnce() -> (SpawnStdio, H), files: Option<scheduler::InheritedFiles>) -> Option<u32> {
     let now = monotonic_ms();
     let command = take(owner, |r| r.state == ALLOWED && r.live(owner.session, now))?;
     let (stdio, _held) = streams();
     let name = command.program.rsplit('/').next()?;
-    match crate::task::loader::load_as_root(command.program, name, &command.args, &command.folder, stdio) {
+    match crate::task::loader::load_as_root(command.program, name, &command.args, &command.folder, stdio, files) {
         Ok(tid) => Some(tid),
         Err(e) => {
             crate::serial_println!("run as administrator: {} does not start: {}", command.program, e);
@@ -259,7 +261,7 @@ fn start<H>(owner: Owner, streams: impl FnOnce() -> (SpawnStdio, H)) -> Option<u
     }
 }
 
-/// For the desktop: "PROGRAM\0ARGUMENTS\0FOLDER\0ACCOUNT\0", or 0 if it does
+/// For the desktop: "PROGRAM\0ARGUMENTS\0FOLDER\0ACCOUNT\0ASKER\0", or 0 if it does
 /// not fit. Only that account can confirm. It is empty if any administrator can.
 pub(super) fn shown(id: u32, owner: u16, ptr: u64) -> u32 {
     let mut name = [0u8; 32];
@@ -267,7 +269,7 @@ pub(super) fn shown(id: u32, owner: u16, ptr: u64) -> u32 {
     let account = core::str::from_utf8(name.get(..n).unwrap_or(&[])).unwrap_or("");
     let Some(command) = COMMANDS.lock().iter().find(|(other, _)| *other == id).map(|(_, c)| Arc::clone(c)) else { return 0 };
     let mut text = Vec::new();
-    for part in [command.program, &command.args, &command.folder, account] {
+    for part in [command.program, &command.args, &command.folder, account, &command.asker] {
         text.extend_from_slice(part.as_bytes());
         text.push(0);
     }
@@ -275,7 +277,7 @@ pub(super) fn shown(id: u32, owner: u16, ptr: u64) -> u32 {
 }
 
 /// The room that the desktop has for it
-const SHOWN: usize = MAX_TEXT + 1024;
+pub(super) const SHOWN: usize = MAX_TEXT + 1024;
 
 #[cfg(feature = "kunit")]
 pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
@@ -311,5 +313,5 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(!two && three && !other && !paused(nobody, monotonic_ms()), "the pause is that of one account and ends with the right one");
     ctx.expect_true(scope(ELEVATE) == 0 && dispatch(1, ELEVATE, 0) == 0, "the other calls do not know the action");
     ctx.expect_true(sys_run_as_admin(1, 0, 10) == DENIED && sys_run_as_admin(3, 0, 0) == 0, "nobody at the computer, no request");
-    ctx.expect_true(foreign_ask(b"/System/bin/sudo\0sudo /System/bin/rm", "/") == DENIED && foreign_state() == DENIED, "the same for foreign programs");
+    ctx.expect_true(foreign_ask(b"/System/bin/sudo\0sudo /System/bin/rm", "/", "") == DENIED && foreign_state() == DENIED, "the same for foreign programs");
 }

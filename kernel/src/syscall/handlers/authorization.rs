@@ -10,6 +10,8 @@ use crate::{
     task::{scheduler, users},
 };
 
+mod commands;
+pub(crate) use commands::{ask_commands, forget_commands, Answer};
 pub(crate) mod elevation;
 
 // Do not let a 32-bit uptime wrap revive an expired approval.
@@ -26,10 +28,10 @@ pub(super) fn monotonic_ms() -> u64 {
 
 const PENDING_MS: u64 = 90_000;
 const ACTIVE_MS: u64 = 600_000;
-const WAIT: u32 = 1;
-const ALLOWED: u32 = 2;
+pub(crate) const WAIT: u32 = 1;
+pub(crate) const ALLOWED: u32 = 2;
 const DENIED: u32 = 3;
-const BUSY: u32 = 4;
+pub(crate) const BUSY: u32 = 4;
 pub(crate) const LINUX_RUNTIME: u32 = 1;
 pub(crate) const WINDOWS_RUNTIME: u32 = 2;
 /// Drivers that the owner of the computer built. They run in the kernel, so
@@ -51,7 +53,11 @@ const DRIVERCTL: u32 = 13;
 const LINUX_TOOLS: [u32; 3] = [1, 2, 4];
 const WINDOWS_TOOL: u32 = 5;
 /// What the question is about, a text that ends with 0.
-type Subject = [u8; 64];
+type Subject = [u8; 128];
+const NO_SUBJECT: Subject = [0; 128];
+/// A foreign program wants to start commands of anyOS, see `task::commands`.
+/// Only the kernel asks this, and the answer needs no password.
+const COMMANDS: u32 = 14;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Owner {
@@ -135,8 +141,9 @@ pub(super) fn existing_right() -> bool {
     if users::windows_setup::is_current() {
         return false;
     }
-    let uid = scheduler::current_thread_uid();
-    uid == 0 || administrator(uid, scheduler::current_thread_gid())
+    let (uid, gid, limits) = scheduler::current_thread_credentials();
+    // Rights that a program has given up do not come back here.
+    administrator(uid, gid) && !limits.denies(crate::task::restriction::ADMINISTRATORS)
 }
 
 /// Whether nobody has to be asked.
@@ -145,7 +152,7 @@ fn unasked(action: u32) -> bool {
         return false;
     }
     if scope(action) == OWN_DRIVERS {
-        return scheduler::current_thread_uid() == 0;
+        return scheduler::current_thread_uid() == 0 && existing_right();
     }
     existing_right()
 }
@@ -282,7 +289,7 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
     };
     let now = monotonic_ms();
     let image = scheduler::current_system_image();
-    let mut subject: Subject = [0; 64];
+    let mut subject: Subject = NO_SUBJECT;
     if arg == DRIVER_VISIT && image != DRIVER_ASSISTANCE {
         return DENIED;
     }
@@ -372,7 +379,7 @@ fn enqueue(q: &mut Queue, owner: Owner, action: u32, image: u32, subject: Subjec
 #[cfg(feature = "kept-drivers")]
 pub(crate) fn keep_drivers(question: &str, about: [u8; 32]) -> u32 {
     let Some(owner) = Owner::visit() else { return DENIED };
-    let mut subject: Subject = [0; 64];
+    let mut subject: Subject = NO_SUBJECT;
     match subject.get_mut(..question.len()) {
         Some(place) if (1..64).contains(&question.len()) => place.copy_from_slice(question.as_bytes()),
         _ => return DENIED,
@@ -450,9 +457,16 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
         return copy_to_user_bytes(ptr, &request.subject, request.subject.len()) as u32;
     }
     if op == 8 {
-        return if request.action == elevation::ELEVATE { elevation::shown(request.id, request.owner.uid, ptr) } else { 0 };
+        return match request.action {
+            elevation::ELEVATE => elevation::shown(request.id, request.owner.uid, ptr),
+            COMMANDS => commands::shown(&request, ptr),
+            _ => 0,
+        };
     }
-    if !matches!(op, 5 | 6) {
+    // A password answers no question about commands, and no other question
+    // goes without one.
+    let commands = request.action == COMMANDS;
+    if !matches!((op, ptr, commands), (5, ..) | (6, _, false) | (9, 1..=3, true)) {
         return 0;
     }
     // Other open questions do not offer further tries.
@@ -462,6 +476,7 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     // Never hold the queue lock over a user copy, password hash or scheduler request.
     let answers = if op == 6 { authenticate(ptr) } else { None };
     let verified = match answers {
+        _ if op == 9 => true,
         Some(uid) if request.action == elevation::ELEVATE => elevation::accepted(request.owner.uid, uid),
         found => found.is_some(),
     };
@@ -479,6 +494,9 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     if verified {
         r.state = ALLOWED;
         r.since = now;
+        if commands {
+            r.about[8] = ptr as u8;
+        }
     } else {
         r.failures += 1;
         if op == 5 || r.failures >= 3 {

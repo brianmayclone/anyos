@@ -56,6 +56,12 @@ VSCodium needs 8 GB of memory.
 Programs for Apple silicon and for Intel Macs can run. Many programs do not start yet.
 [List](../app-compatibility.md#macos-apps) · [Guide](../mxe/README.md)
 
+## Commands of anyOS in these programs
+
+A program for Linux, Windows or macOS can use the commands of anyOS as well: put `aos`
+in front, for example `aos sysinfo`. The desktop asks once whether the program may do
+that. The command has your rights, never more. [More about aos](../aos.md)
+
 ## It does not work?
 
 [Report the result](Report-a-problem.md). Results of programs that fail help, too.

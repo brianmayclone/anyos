@@ -29,13 +29,47 @@ enum Key {
     Ctrl(u8), // 'a'..'z'
 }
 
-fn read_key() -> Key {
+/// Bytes that arrived with the last key. Several come at once when somebody
+/// types fast or pastes.
+struct Typed {
+    bytes: [u8; 64],
+    at: usize,
+    end: usize,
+}
+
+impl Typed {
+    /// One key in front of `buf`, and its length
+    fn next(&mut self, buf: &mut [u8; 8]) -> usize {
+        let left = &self.bytes[self.at..self.end];
+        let n = key_length(left);
+        buf[..n].copy_from_slice(&left[..n]);
+        self.at += n;
+        n
+    }
+}
+
+fn key_length(bytes: &[u8]) -> usize {
+    match bytes {
+        [] => 0,
+        [0x1b, b'O', _, ..] => 3,
+        [0x1b, b'[', rest @ ..] => match rest.iter().take(6).position(|b| (b'@'..=b'~').contains(b)) {
+            Some(last) => last + 3,
+            None => bytes.len().min(8),
+        },
+        _ => 1,
+    }
+}
+
+fn read_key(typed: &mut Typed) -> Key {
+    if typed.at == typed.end {
+        let n = anyos_std::fs::read(0, &mut typed.bytes);
+        (typed.at, typed.end) = (0, if n > typed.bytes.len() as u32 { 0 } else { n as usize });
+    }
     let mut buf = [0u8; 8];
-    let n = anyos_std::fs::read(0, &mut buf);
-    if n == 0 || n == u32::MAX {
+    let n = typed.next(&mut buf);
+    if n == 0 {
         return Key::None;
     }
-    let n = n as usize;
     match buf[0] {
         b'\n' => Key::Enter,
         b'\t' => Key::Tab,
@@ -1349,9 +1383,12 @@ fn main() {
     // Clear screen
     out(b"\x1b[2J");
 
+    // Single keys and no echo. It ends with this program.
+    anyos_std::ipc::terminal_keys(true);
+    let mut typed = Typed { bytes: [0; 64], at: 0, end: 0 };
     while editor.running {
         editor.render();
-        let key = read_key();
+        let key = read_key(&mut typed);
         if key != Key::None {
             editor.process_key(key);
         } else {

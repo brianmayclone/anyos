@@ -155,6 +155,22 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::syscall::handlers::capture::test,
         },
         TestCase {
+            name: "commands_who_may_start_them",
+            run: crate::task::commands::test::who,
+        },
+        TestCase {
+            name: "commands_have_ordinary_rights",
+            run: crate::task::commands::test::rights,
+        },
+        TestCase {
+            name: "commands_arguments",
+            run: crate::task::commands::test::words,
+        },
+        TestCase {
+            name: "commands_end_with_a_signal",
+            run: crate::task::commands::test::signals,
+        },
+        TestCase {
             name: "interrupts_enabled",
             run: test_interrupts_enabled,
         },

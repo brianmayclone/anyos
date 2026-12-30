@@ -46,7 +46,9 @@ pub fn needed_to_delete(folder_mode: u16) -> u16 {
 pub fn check_permission(file_uid: u16, file_gid: u16, mode: u16, needed: u16) -> bool {
     let (thread_uid, thread_gid, restriction) = crate::task::scheduler::current_thread_credentials();
     if !restriction.is_none() {
-        let member = thread_gid == file_gid || crate::task::users::is_member(thread_uid, file_gid);
+        // The group of the administrators is one of the rights that are gone.
+        let gone = file_gid == 0 && restriction.denies(crate::task::restriction::ADMINISTRATORS);
+        let member = !gone && (thread_gid == file_gid || crate::task::users::is_member(thread_uid, file_gid));
         let caller = crate::task::restriction::Caller { uid: thread_uid, member };
         return restriction.permits_file(caller, file_uid, mode, needed);
     }

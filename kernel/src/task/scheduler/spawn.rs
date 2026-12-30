@@ -159,6 +159,8 @@ fn spawn_blocked_with(
             // No new thread or process may escape a sandbox.
             thread.limits = parent.limits.inherited();
             thread.sign_in = given.unwrap_or(parent.sign_in);
+            // A foreign program stays the one that asks, also behind native ones.
+            thread.linux_identity.set_starter(parent.linux_identity.starter().cloned());
         }
         thread.worker_start = start;
         let new_tid = sched.add_thread_blocked(thread);
@@ -830,6 +832,29 @@ impl InheritedFiles {
             }
             Some(files)
         })
+    }
+
+    /// Input, output and errors alone. A native program does not expect to be
+    /// told to try again, so it waits whatever the caller does.
+    pub(crate) fn standard() -> Option<Self> {
+        Self::snapshot(|source| {
+            let mut files = FdTable::new();
+            for fd in 0..3 {
+                files.entries[fd] = source.get(fd as u32).copied().unwrap_or(crate::fs::fd_table::FdEntry::EMPTY);
+                files.entries[fd].flags = Default::default();
+            }
+            Some(files)
+        })
+    }
+
+    /// The terminal that the input comes from, 0 without one
+    pub(crate) fn terminal(&self) -> u32 {
+        match self.0.as_ref().and_then(|files| files.get(0)).map(|entry| entry.kind) {
+            Some(FdKind::UnixPty { end }) if !end.master => end.id,
+            Some(FdKind::PtySlave { pty_id }) => pty_id,
+            Some(FdKind::Tty) => super::current_thread_pty_id(),
+            _ => 0,
+        }
     }
 
     /// The new blocked thread initially has only its terminal slots.

@@ -403,6 +403,11 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // own process.
     let (uid, gid) = account.unwrap_or_else(crate::task::scheduler::current_process_identity);
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
+    if !windows_parent {
+        crate::task::commands::note(tid, path, args);
+    } else if let Some(starter) = scheduler::current_starter().filter(|_| account.is_none()) {
+        scheduler::set_starter(tid, starter);
+    }
     if let Some(limits) = limits {
         crate::task::scheduler::install_limits(tid, limits);
     }

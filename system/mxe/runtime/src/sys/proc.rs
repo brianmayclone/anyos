@@ -49,6 +49,9 @@ unsafe fn kind(path: &CStr) -> Kind {
             _ => Kind::Text,
         };
     }
+    if start.starts_with(b"\x7fELF") && path == crate::aos::PROGRAM {
+        return Kind::Mac; // `aos`, which this host runs itself
+    }
     if start.starts_with(b"\x7fELF") { Kind::Other } else { Kind::Text }
 }
 

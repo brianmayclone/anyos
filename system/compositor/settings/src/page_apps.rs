@@ -18,6 +18,7 @@ use ui::Widget;
 
 use crate::layout;
 
+mod commands;
 mod removal;
 
 // ── Capability bit definitions (must match kernel) ──────────────────────────
@@ -123,6 +124,8 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
             build_app_row(&panel, app);
         }
     }
+
+    commands::build(&panel);
 
     parent.add(&panel);
     panel.id()

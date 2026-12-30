@@ -355,6 +355,10 @@ fn main() -> u32 {
     if let Some(size) = raw.strip_prefix("-t") {
         return terminal::run(&mut state, size);
     }
+    // Without a view around it, such as in a terminal of Linux
+    if raw.is_empty() && anyos_std::fs::isatty(0) != 0 && ipc::has_terminal() {
+        return terminal::run_here(&mut state);
+    }
     if !raw.is_empty() && !raw.starts_with('-') {
         let words = args::tokenize(raw);
         return run_file(&mut state, &words[0], &words[1..]);

@@ -9,8 +9,9 @@ use anyos_std::fs::{self, Read};
 
 const SHIPPED: &str = "/System/share/lxe/helpers";
 
-const FILES: [(&str, &str, u16); 13] = [
+const FILES: [(&str, &str, u16); 14] = [
     ("lxe-user", "/usr/local/bin", 0o755),
+    ("aos", "/usr/local/bin", 0o755),
     ("lxe-tray", "/usr/local/bin", 0o755),
     ("lxe-tray-session", "/usr/local/bin", 0o755),
     ("lxe-sound", "/usr/local/bin", 0o755),

@@ -690,6 +690,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             | WXE_NT_QUERY_SYSTEM_TIME
             | WXE_NT_DELAY_EXECUTION
             | ui::peers::PEERS | 0x02a0 | 0x02db | 0x02c1 // Child and local RPC polls can run once per millisecond.
+            | AOS // It asks for the end of its command all the time.
             | 0x02e4 // WinMM writes and drain polls run continuously during playback.
             | 0x02b2 | 0x02b3 // OutputDebugStringA/W already log their payload
             // Translation and procedure lookup run for each dispatched message.
@@ -755,6 +756,14 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         }),
         0x0301 => return scheduled_task_command(a1),
         0x0324 => return run_tool("wxe install-powershell"),
+        AOS => {
+            let folder = || {
+                let mut buf = [0u8; 512];
+                let n = crate::task::scheduler::current_thread_cwd(&mut buf);
+                core::str::from_utf8(&buf[..n]).unwrap_or("/").into()
+            };
+            return super::handlers::commands::dispatch(a1, a2, a3, folder).unwrap_or_else(|error| -(error as i64) as u64);
+        }
         #[cfg(target_arch = "x86_64")]
         0x0304 | 0x0305 => {
             let process = nr == 0x0304;
@@ -3379,6 +3388,9 @@ pub(crate) fn normalize_module_name(name: &str) -> String {
 
 // schtasks.exe supplies only its UTF-16 argument tail. Keep task storage,
 // scheduling and command parsing in the calling user's WXE process.
+/// `aos`, see `handlers::commands`
+const AOS: u32 = 0x0340;
+
 fn scheduled_task_command(tail: u64) -> u64 {
     let Some(line) = read_user_utf16_z(tail, 256) else { return 87 };
     let args = alloc::format!("wxe --schtasks {}", line);

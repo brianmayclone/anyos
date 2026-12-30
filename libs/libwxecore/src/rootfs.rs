@@ -480,6 +480,7 @@ fn expected_files(config: &WxeConfig) -> Vec<Expected> {
     files.extend(MSCOREE.into_iter().chain(PROGRAMS).map(|(path, image)| (drive(path), image)));
     files.extend(METADATA_PATHS.iter().map(|path| (drive(path), METADATA)));
     files.extend(DISM_PATHS.iter().map(|path| (drive(path), DISM)));
+    files.extend(AOS_PATHS.iter().map(|path| (drive(path), AOS)));
     files.extend(PE32_RUNTIME_PATHS.iter().map(|path| (drive(path), WXE32)));
     files
 }
@@ -745,6 +746,8 @@ const METADATA_PATHS: [&str; 2] = [
 ];
 static DISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dism.exe"));
 /// 32-bit setups find the same program through their own system directory.
+const AOS_PATHS: [&str; 2] = ["Windows/System32/aos.exe", "Windows/SysWOW64/aos.exe"];
+static AOS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/aos.exe"));
 const DISM_PATHS: [&str; 2] = ["Windows/System32/dism.exe", "Windows/SysWOW64/dism.exe"];
 static SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
 static LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
@@ -809,6 +812,9 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     }
     for path in DISM_PATHS {
         ok &= fs::write_bytes(&join(&config.drive_c, path), DISM).is_ok();
+    }
+    for path in AOS_PATHS {
+        ok &= fs::write_bytes(&join(&config.drive_c, path), AOS).is_ok();
     }
     let mut seed = 1u32;
 

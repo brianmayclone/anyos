@@ -743,6 +743,36 @@ pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIden
     sched.threads[idx].linux_identity.clone()
 }
 
+/// Who started the calling program, see `commands`.
+pub(crate) fn current_starter() -> Option<alloc::sync::Arc<crate::task::commands::Starter>> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    sched.threads[sched.current_idx(get_cpu_id())?].linux_identity.starter().cloned()
+}
+
+/// Whether the process `tid` that `starter` was made for still runs.
+pub(crate) fn runs_from(tid: u32, starter: &alloc::sync::Arc<crate::task::commands::Starter>) -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.find_idx(tid).map(|i| &s.threads[i])).is_some_and(|thread| {
+        thread.state != crate::task::thread::ThreadState::Terminated
+            && thread.linux_identity.starter().is_some_and(|own| alloc::sync::Arc::ptr_eq(own, starter))
+    })
+}
+
+/// Only for loaders, before the program runs.
+pub(crate) fn set_starter(tid: u32, starter: alloc::sync::Arc<crate::task::commands::Starter>) {
+    let mut guard = SCHEDULER.lock();
+    if let Some(thread) = guard.as_mut().and_then(|s| s.thread_by_tid_mut(tid)) {
+        thread.linux_identity.set_starter(Some(starter));
+    }
+}
+
+/// Whether this thread is a command of a foreign program.
+pub(crate) fn current_is_command() -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].limits.command)).unwrap_or(false)
+}
+
 /// The old flags of personality(2) of the calling thread.
 pub(crate) fn current_linux_personality(new: Option<u32>) -> u32 {
     let mut guard = SCHEDULER.lock();

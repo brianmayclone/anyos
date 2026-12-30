@@ -17,6 +17,7 @@ pub mod cpu_monitor;
 pub mod debug;
 pub mod crash_info;
 pub mod dll;
+pub(crate) mod commands;
 pub mod env;
 pub mod jobs;
 pub mod loader;

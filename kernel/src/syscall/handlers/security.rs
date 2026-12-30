@@ -46,7 +46,7 @@ fn signed_in_at_screen() {
 /// arg1 = username_ptr (null-terminated), arg2 = password_ptr (null-terminated).
 /// Returns 0 on success, u32::MAX on failure.
 pub fn sys_authenticate(username_ptr: u64, password_ptr: u64) -> u32 {
-    if crate::task::users::windows_setup::is_current() {
+    if crate::task::users::windows_setup::is_current() || crate::task::scheduler::current_is_command() {
         return u32::MAX;
     }
     let username = match read_user_str_safe(username_ptr) {
@@ -574,9 +574,10 @@ pub fn sys_perm_list(buf_ptr: u64, buf_size: u32) -> u32 {
     let mut out = alloc::vec::Vec::with_capacity(cap);
     let mut count = 0u32;
 
-    for (app_id, granted) in &apps {
-        // Format: "app_id\x1Fgranted_hex\n"
-        let entry = alloc::format!("{}\x1F{:x}\n", app_id, granted);
+    for (app_id, granted, label) in &apps {
+        // Format: "app_id\x1Fgranted_hex\n", with "\x1Flabel" before the end if there is one
+        let mark = if label.is_empty() { "" } else { "\x1F" };
+        let entry = alloc::format!("{}\x1F{:x}{}{}\n", app_id, granted, mark, label);
         let bytes = entry.as_bytes();
         if out.len() + bytes.len() > cap {
             break;

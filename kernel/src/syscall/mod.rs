@@ -117,6 +117,12 @@ pub fn init() {
 // Both 32-bit and 64-bit entry points extract args into u32 and call this.
 // =========================================================================
 
+/// Only asked where the capabilities do not suffice.
+fn current_command_may(syscall_num: u32) -> bool {
+    use crate::task::{commands, scheduler};
+    scheduler::thread_limits(scheduler::current_tid()).is_some_and(|limits| commands::may_call(syscall_num, &limits))
+}
+
 fn syscall_capability_allowed(syscall_num: u32) -> bool {
     use crate::task::users::driver_visit;
     if driver_visit::is_current() && !driver_visit::may_call(syscall_num) {
@@ -129,7 +135,7 @@ fn syscall_capability_allowed(syscall_num: u32) -> bool {
     }
 
     let caps = crate::task::scheduler::current_thread_capabilities();
-    if caps & required == required {
+    if caps & required == required || current_command_may(syscall_num) {
         true
     } else {
         crate::serial_println!(

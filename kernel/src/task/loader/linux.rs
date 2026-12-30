@@ -865,13 +865,19 @@ pub(super) fn load_and_run_with_args_x86_64(
     };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_loaded(&place));
-    crate::task::scheduler::set_thread_origin(tid, place.into());
+    crate::task::scheduler::set_thread_origin(tid, place.as_str().into());
 
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
     if !is_mac {
         crate::syscall::handlers::capture::linux::started(tid, &load_path, args);
+    }
+    if is_mac {
+        // HOST --argv0 NAME PROGRAM ARGUMENTS, see `mac_program`
+        crate::task::commands::note_words(tid, &place, argv.get(4..).unwrap_or_default());
+    } else {
+        crate::task::commands::note_linux(tid, &load_path, argv.get(1..).unwrap_or_default());
     }
 
     let fmt = if abi.is_i386() { "elf32" } else { "elf64" };
