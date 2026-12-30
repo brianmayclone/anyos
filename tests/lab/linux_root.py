@@ -3,6 +3,7 @@
 
     python3 tests/lab/linux_root.py DIRECTORY
 
+The build host needs GCC and the Linux DRM headers drm/drm.h and drm/i915_drm.h.
 Takes programs and libraries unchanged from Debian 12, with the checksums of
 Debian's list, and adds tests/drivers/gles_client.c as /usr/bin/gles. Nothing
 of it is part of anyOS or of its images for users.

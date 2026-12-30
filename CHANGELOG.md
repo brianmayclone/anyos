@@ -4,6 +4,17 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Files and folders
+
+- In Finder, Ctrl+A now selects all files in icon view. Dragging a selected row in list view carries the whole selection. Clicking without dragging selects just that row (#2870, #2871).
+
+### Keyboard, touchpads and audio
+
+- After a short touchpad report with the same report ID, the next complete report sets a new starting position so the pointer does not jump.
+- HD Audio checks whether each speaker switched when headphones were plugged in or removed. It skips late codec replies before sending another command. If a reply never arrives, new commands to that codec remain blocked until the audio link resets.
+- HD Audio drops overwritten microphone samples when it detects that recording has overtaken the reader. A full turn of the recording buffer between position checks can still go undetected.
+- Holding Caps Lock, Num Lock or Scroll Lock no longer toggles the setting repeatedly. Windows programs can read the Scroll Lock state (#2658, #2659).
+
 ### App Store
 
 - Use the keyboard to search the Microsoft Store, switch between editions and review an installation (#2899).
