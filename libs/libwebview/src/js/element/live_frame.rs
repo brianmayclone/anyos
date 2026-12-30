@@ -265,7 +265,7 @@ pub(super) fn descendant(dom: &Dom, mut node: usize, root: usize) -> bool {
 pub(super) fn valid_frame_target(dom: &Dom, id: usize, src: &str) -> bool {
     descendant(dom, id, 0)
         && dom.tag(id) == Some(Tag::Iframe)
-        && dom.attr(id, "src").map(str::trim) == Some(src)
+        && dom.attr(id, "src").unwrap_or("").trim() == src
         && dom.attr(id, "srcdoc").is_none()
 }
 
@@ -500,10 +500,7 @@ impl LiveFrame {
     }
 
     fn attached(&self, dom: &Dom, id: usize) -> bool {
-        descendant(dom, id, 0)
-            && dom.tag(id) == Some(Tag::Iframe)
-            && dom.attr(id, "src").map(str::trim) == Some(self.source.as_str())
-            && dom.attr(id, "srcdoc").is_none()
+        valid_frame_target(dom, id, &self.source)
             && crate::sandbox::runs_scripts(dom, id)
             && self.is_current()
     }

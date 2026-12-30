@@ -308,13 +308,18 @@ pub(crate) fn process_single_fetch_result(result: net_worker::FetchResult) {
                 request_image_refresh(tab_index);
             }
         }
-        net_worker::FetchResult::FrameFile { response, .. } => downloads::from_response(response, false),
+        net_worker::FetchResult::FrameFile { tab_index, node_id, revision, response, post, .. } => {
+            if state().tabs[tab_index].frame_revisions.get(&node_id) == Some(&revision) {
+                downloads::from_response(response, post);
+            }
+        }
         net_worker::FetchResult::VideoDone { tab_index, node_id, src, url, response, generation } => {
             let (status, size) = response.as_ref().map_or((0, 0), |r| (r.status as u32, r.body.len() as u64));
             devtools::record_request_done(tab_index, &url.host, &url.path, status, size);
             media::received(tab_index, generation, node_id, &src, response);
         }
         net_worker::FetchResult::IframeSnapshotDone {
+            revision,
             tab_index,
             within,
             node_id,
@@ -359,6 +364,9 @@ pub(crate) fn process_single_fetch_result(result: net_worker::FetchResult) {
                 return;
             }
             let start_ms = anyos_std::sys::uptime_ms();
+            if state().tabs[tab_index].frame_revisions.get(&node_id) != Some(&revision) {
+                return;
+            }
             let changed = resources::add_iframe_snapshot_pixels(
                 tab_index,
                 node_id,

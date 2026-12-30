@@ -40,6 +40,29 @@ impl WebView {
         dom.attr(form_id, "method").unwrap_or("GET")
     }
 
+    /// A named child browsing context can receive a form even when its
+    /// element has no layout box. Resolve names in document order.
+    pub fn form_target_frame(&self, node: usize) -> Option<usize> {
+        let dom = self.dom()?;
+        let form = self.find_form_for_node(node)?;
+        let button = self.node_is_submit_button(node);
+        let name = dom.attr(node, "formtarget").filter(|_| button)
+            .or_else(|| dom.attr(form, "target"))?;
+        if name.is_empty() || name.starts_with('_') {
+            return None;
+        }
+        let mut stack = alloc::vec![0];
+        while let Some(id) = stack.pop() {
+            if dom.tag(id) == Some(dom::Tag::Iframe) && dom.attr(id, "name") == Some(name) {
+                return Some(id);
+            }
+            if dom.tag(id) != Some(dom::Tag::Template) && !dom.is_shadow_root(id) {
+                stack.extend(dom.get(id).children.iter().rev().copied());
+            }
+        }
+        None
+    }
+
     /// Find the form action URL, method, and enctype for a submit button identified by DOM node_id.
     /// Returns (action, method, enctype).
     pub fn form_action_for_node(&self, node_id: usize) -> Option<(String, String, String)> {

@@ -430,8 +430,9 @@ fn record_started(req: &FetchRequest) -> u32 {
         FetchRequest::Video { url, tab_index, .. } => {
             crate::devtools::record_request_started(*tab_index, "GET", "video", url)
         }
-        FetchRequest::IframeSnapshot { url, tab_index, .. } => {
-            crate::devtools::record_request_started(*tab_index, "GET", "iframe", url)
+        FetchRequest::IframeSnapshot { url, tab_index, posted, .. } => {
+            let method = if posted.is_some() { "POST" } else { "GET" };
+            crate::devtools::record_request_started(*tab_index, method, "iframe", url)
         }
         FetchRequest::Font { url, tab_index, .. } => {
             crate::devtools::record_request_started(*tab_index, "GET", "font", url)

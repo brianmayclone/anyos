@@ -269,7 +269,7 @@ fn handle_page_click(ctrl_id: u32, canvas: Option<((i32, i32, i32), usize)>) {
         if process_dom_event_side_effects(tab_index) {
             return;
         }
-        submit_form(&mut st.tabs[tab_index], node_id);
+        submit_form(tab_index, node_id);
         return;
     }
 
@@ -371,14 +371,15 @@ pub(crate) extern "C" fn on_form_submit(ctrl_id: u32, _event_type: u32, _userdat
     // Works for both submit-button clicks and Enter key in text fields.
     let tab = &mut st.tabs[tab_index];
     if let Some(node) = tab.webview.node_id_for_control(ctrl_id) {
-        submit_form(tab, node);
+        submit_form(tab_index, node);
     }
 }
 
-/// Send the form this element belongs to.
-pub(crate) fn submit_form(tab: &mut crate::tab::TabState, submitter: usize) {
-    let Some((action, method, enctype)) = tab.webview.form_action_for_node(submitter) else { return };
-    let data = tab.webview.collect_form_data_for_node(submitter);
+/// Returns true when the main document starts navigating.
+pub(crate) fn submit_form(tab_index: usize, submitter: usize) -> bool {
+    let tab = &mut crate::state().tabs[tab_index];
+    let Some((action, method, enctype)) = tab.webview.form_action_for_node(submitter) else { return false };
+    let frame = tab.webview.form_target_frame(submitter);
     // Resolve the action URL relative to the current page.
     let resolved_action = if action.trim().is_empty() {
         if let Some(base) = &tab.current_url {
@@ -393,28 +394,11 @@ pub(crate) fn submit_form(tab: &mut crate::tab::TabState, submitter: usize) {
         action
     };
 
-    if method == "POST" {
-        if enctype == "multipart/form-data" {
-            let (body, content_type) = tab.webview.multipart_form(submitter);
-            crate::tab::navigate_post(&resolved_action, crate::http::Posted { body, content_type });
-        } else {
-            // Default: application/x-www-form-urlencoded.
-            let mut encoded = String::new();
-            for (i, (name, value)) in data.iter().enumerate() {
-                if i > 0 {
-                    encoded.push('&');
-                }
-                url_encode_into(&mut encoded, name);
-                encoded.push('=');
-                url_encode_into(&mut encoded, value);
-            }
-            crate::tab::navigate_post(&resolved_action, crate::http::Posted {
-                body: encoded.into_bytes(),
-                content_type: "application/x-www-form-urlencoded".into(),
-            });
-        }
+    let (address, posted) = if method == "POST" && enctype == "multipart/form-data" {
+        let (body, content_type) = tab.webview.multipart_form(submitter);
+        (resolved_action, Some(crate::http::Posted { body, content_type }))
     } else {
-        // GET: append form data as a query string.
+        let data = tab.webview.collect_form_data_for_node(submitter);
         let mut encoded = String::new();
         for (i, (name, value)) in data.iter().enumerate() {
             if i > 0 {
@@ -424,9 +408,49 @@ pub(crate) fn submit_form(tab: &mut crate::tab::TabState, submitter: usize) {
             encoded.push('=');
             url_encode_into(&mut encoded, value);
         }
-        let url = crate::http::form_get_url(&resolved_action, &encoded);
-        crate::tab::navigate(&url);
+        if method == "POST" {
+            (resolved_action, Some(crate::http::Posted {
+                body: encoded.into_bytes(),
+                content_type: "application/x-www-form-urlencoded".into(),
+            }))
+        } else {
+            (crate::http::form_get_url(&resolved_action, &encoded), None)
+        }
+    };
+    if let Some(node_id) = frame {
+        let Ok(url) = crate::http::parse_url(&address) else { return false };
+        if !matches!(url.scheme.as_str(), "http" | "https") {
+            return false;
+        }
+        crate::resources::claim_frame_source(tab, node_id);
+        let revision = tab.begin_frame_navigation(node_id);
+        let page = &tab.webview;
+        let Some(dom) = page.dom() else { return false };
+        let (_, _, w, h) = page.node_bounds(node_id).unwrap_or((0, 0, 300, 150));
+        let request = crate::net_worker::FetchRequest::IframeSnapshot {
+            tab_index,
+            within: Vec::new(),
+            node_id,
+            src: String::from(dom.attr(node_id, "src").unwrap_or("").trim()),
+            url,
+            posted,
+            revision,
+            width: w.clamp(1, 1920) as u32,
+            height: h.clamp(1, 1200) as u32,
+            runs_scripts: libwebview::sandbox::runs_scripts(dom, node_id),
+            saves_files: libwebview::sandbox::saves_files(dom, node_id),
+            generation: tab.load_state.generation,
+        };
+        crate::net_worker::submit(request);
+        crate::ensure_net_poll_timer();
+        return false;
     }
+    if let Some(body) = posted {
+        crate::tab::navigate_post(&address, body);
+    } else {
+        crate::tab::navigate(&address);
+    }
+    true
 }
 
 pub(crate) fn process_dom_event_side_effects(tab_index: usize) -> bool {
