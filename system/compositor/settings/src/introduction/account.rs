@@ -57,12 +57,14 @@ fn secret(field: &ui::TextField) -> Option<Secret> {
     whole.then_some(key)
 }
 
-/// Accounts and folders that have the name already
+/// Accounts and folders that have the name already. An empty folder may be the
+/// rest of an attempt, about which the kernel decides.
 fn taken(name: &str) -> bool {
     let mut buf = [0u8; 2048];
     let len = (users::listusers(&mut buf) as usize).min(buf.len());
     let list = core::str::from_utf8(&buf[..len]).unwrap_or("");
-    list.lines().filter_map(|l| l.split(':').nth(1)).any(|n| n.eq_ignore_ascii_case(name))
+    let folder = || anyos_std::fs::read_dir(&alloc::format!("/Users/{name}")).is_ok_and(|mut files| files.next().is_some());
+    list.lines().filter_map(|l| l.split(':').nth(1)).any(|n| n.eq_ignore_ascii_case(name)) || (names::valid(name) && folder())
 }
 
 pub fn build(page: &ui::View, draft: &Draft) -> Form {

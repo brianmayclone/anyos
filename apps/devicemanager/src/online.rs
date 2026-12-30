@@ -186,7 +186,7 @@ fn poll(state: &State) {
                 t("Cannot reach System Update.", "Systemupdate ist nicht erreichbar.")
             })
         }
-        (_, "UPDATE ERROR admin") => {
+        (anyos_std::authorization::NOT_ALLOWED, _) | (_, "UPDATE ERROR admin") => {
             return message(t(
                 "Administrator access required.",
                 "Administratorrechte erforderlich.",

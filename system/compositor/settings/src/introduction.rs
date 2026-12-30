@@ -131,7 +131,10 @@ pub fn run(first: bool) -> Option<u16> {
     } else {
         win.on_close(|_| close());
     }
-    win.on_theme_changed(|_| build());
+    win.on_theme_changed(|_| {
+        account::keep();
+        build();
+    });
     win.on_key_down(|e| {
         if e.keycode == ui::KEY_POWER {
             if let Some(button) = unsafe { POWER } {
