@@ -272,6 +272,7 @@ static u32 on_starting(void *s, void *sender, void *args) {
     Browser *b = v->owner;
     if (!redirected && v->expected) {
         --v->expected;
+        if (b && b->on_web) accept_location(b);
         v->navigation = navigation, v->cancelled = 0;
         return 0;
     }
