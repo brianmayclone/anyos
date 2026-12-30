@@ -65,7 +65,7 @@ pub(super) fn settings() {
     }
 
     let tc = ui::theme::colors();
-    let notice = t("Your search stays on this device unless you click “Search Microsoft Store”. Only then is the search term sent to Microsoft.");
+    let notice = t("Searches start on this device. Clicking “Search Microsoft Store” sends your search term to Microsoft and searches the German catalog.");
     let lines = crate::layout::wrap(notice, 392, |s| ui::measure_text(s, 0, 13).0);
     let height = 118 + lines.len() as u32 * 19;
     let win = ui::Window::new(t("Store settings"), -1, -1, 456, height);

@@ -1330,7 +1330,7 @@
   "Cancelling search…": "Suche wird abgebrochen…",
   "Store settings": "Store-Einstellungen",
   "Allow Microsoft Store searches": "Suche im Microsoft Store erlauben",
-  "Your search stays on this device unless you click “Search Microsoft Store”. Only then is the search term sent to Microsoft.": "Die Suche bleibt auf diesem Gerät. Erst wenn du auf „Im Microsoft Store suchen“ klickst, wird dein Suchbegriff an Microsoft gesendet.",
+  "Searches start on this device. Clicking “Search Microsoft Store” sends your search term to Microsoft and searches the German catalog.": "Du suchst zunächst auf diesem Gerät. Mit „Im Microsoft Store suchen“ sendest du den Suchbegriff an Microsoft und durchsuchst den deutschen Katalog.",
   "Could not save search settings.": "Die Sucheinstellungen konnten nicht gespeichert werden.",
   "Microsoft Store unavailable": "Microsoft Store nicht verfügbar",
   "Microsoft Store search timed out": "Zeitlimit der Store-Suche erreicht",

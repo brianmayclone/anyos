@@ -223,6 +223,7 @@ fn windows_status_messages_are_translated() {
             }
         }
         assert!(dictionary.contains("\"The app opened a window. We did not test its features.\": "));
+        assert!(dictionary.contains("\"Searches start on this device. Clicking “Search Microsoft Store” sends your search term to Microsoft and searches the German catalog.\": "));
         assert!(dictionary.contains("\"Removal cancelled\": "));
     }
 }

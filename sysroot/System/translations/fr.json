@@ -4160,7 +4160,7 @@
   "Cancelling search…": "Annulation de la recherche…",
   "Store settings": "Réglages du Store",
   "Allow Microsoft Store searches": "Autoriser la recherche dans le Microsoft Store",
-  "Your search stays on this device unless you click “Search Microsoft Store”. Only then is the search term sent to Microsoft.": "La recherche reste sur cet appareil. Le terme recherché est envoyé à Microsoft uniquement si vous cliquez sur « Chercher dans le Microsoft Store ».",
+  "Searches start on this device. Clicking “Search Microsoft Store” sends your search term to Microsoft and searches the German catalog.": "La recherche commence sur cet appareil. « Chercher dans le Microsoft Store » envoie votre requête à Microsoft et lance la recherche dans le catalogue allemand.",
   "Could not save search settings.": "Impossible d’enregistrer les réglages de recherche.",
   "Microsoft Store unavailable": "Microsoft Store indisponible",
   "Microsoft Store search timed out": "Délai de recherche dépassé",
