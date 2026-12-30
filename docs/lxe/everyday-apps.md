@@ -349,6 +349,8 @@ therefore leaves **Usable** open for nearly all of them.
   - VLC asked a question behind its main window. This is fixed.
   - Clementine stays in the menu bar. Remmina also keeps running, but shows no
     symbol there.
+  - On 30 December 2026 OpenShot, LyX, wxMaxima and GNOME System Monitor were
+    used for real tasks. The compatibility page has the results.
   - TeXstudio and Hydrogen show a message that does not close with Alt+F4. Use
     its buttons.
   - Chromium showed no window within 30 seconds once. In a later run its start
