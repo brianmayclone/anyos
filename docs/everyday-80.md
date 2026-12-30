@@ -113,6 +113,9 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 60 | R031 | [FileZilla Client 3.72.1 x64](https://filezilla-project.org/download.php?type=client), Surf | nein | ? | ? | ? | Hauptknopf kündigt mögliche Zusatzangebote an. „Show additional download options“ führt zu HTTP 403 mit ausdrücklicher Ablehnung automatisierter Zugriffe. Hier beendet. |
 | 61 | A10 | Store, F-Droid 0.29.1 | ja | ja | ja | ? | NewPipe ohne Netzwerk und Ton. Subscriptions → New → Create meldet für eine leere Kanalgruppe „No subscription selected“. Keine Abos hinzugefügt, Wiedergabe ungeprüft. |
 | 62 | R043 | [KeePass 2.62](https://keepass.info/download.html), Surf | ja | nein | ? | ? | Herstellerlink zu SourceForge. Beide Einwilligungen abgelehnt. Nach Prüfsummenvergleich zweimal Finder-Doppelklick. ShellExecuteEx verweigert Zugriff mit Code 5 wie bei CutePDF [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
+| 63 | M20 | [Zotero 11.0 Universal](https://www.zotero.org/download/), Surf | ja | ja | nein | ? | Other versions → macOS. Nach Installation ohne Netzwerk und Ton beim Öffnen und erneut über das Appmenü Fehler in FileUtils_getDir beim Ermitteln des Datenordners [#2977](https://github.com/brianmayclone/anyos/issues/2977). |
+| 64 | L16 | Store, Debian 4:22.12.3-1+deb12u1 | ja | nein | ? | ? | Okular entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 65 | M19 | [Thunderbird 162.0 Universal](https://www.thunderbird.net/en-US/thunderbird/all/), Surf und Firefox ESR | ja | nein | ? | ? | Surf behält Windows trotz Wahl von macOS bei, EXE abgebrochen [#2978](https://github.com/brianmayclone/anyos/issues/2978). Firefox ESR lädt die DMG. Finder meldet nach Install einen Namenskonflikt bei /Applications/Thunderbird.app [#2952](https://github.com/brianmayclone/anyos/issues/2952). L07 und A12 vorhanden. |
 
 ## Erste zehn Versuche
 
