@@ -11,6 +11,13 @@ static int checks, failures;
 @interface WKUserScript : NSObject - (id)initWithSource:(NSString *)s injectionTime:(NSInteger)t forMainFrameOnly:(BOOL)y; - (NSString *)source; @end
 @interface WebView : NSView
 @property (nonatomic, weak) id frameLoadDelegate;
++ (void)registerURLSchemeAsLocal:(NSString *)s;
+- (id)mainFrame; - (NSString *)mainFrameURL; - (void)close;
+@end
+@interface Listener : NSObject { @public int started, failed; id frame; NSError *error; } @end
+@implementation Listener
+- (void)webView:(id)v didStartProvisionalLoadForFrame:(id)f { started++; frame = f; }
+- (void)webView:(id)v didFailProvisionalLoadWithError:(NSError *)e forFrame:(id)f { failed += f == frame; error = e; }
 @end
 @interface WKWebViewConfiguration : NSObject - (WKUserContentController *)userContentController; @end
 @interface WKWebView : NSView - (id)initWithFrame:(NSRect)r configuration:(WKWebViewConfiguration *)c; - (void)setNavigationDelegate:(id)d; - (id)loadRequest:(NSURLRequest *)r; - (NSURL *)URL; - (void)evaluateJavaScript:(NSString *)s completionHandler:(void (^)(id, NSError *))f; - (WKWebViewConfiguration *)configuration; @end
@@ -402,6 +409,14 @@ int main(void) {
             CHECK(legacy.frameLoadDelegate == first);
         }
         CHECK(!legacy.frameLoadDelegate);
+        // TextMate registers a scheme while it starts, and waits for an answer to each load.
+        [WebView registerURLSchemeAsLocal:@"help"];
+        Listener *heard = [Listener new]; legacy.frameLoadDelegate = heard;
+        [[legacy mainFrame] loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.org/old"]]];
+        CHECK(!heard->started && [[legacy mainFrameURL] isEqual:@"https://example.org/old"]);
+        for (int i = 0; i < 100 && !heard->failed; i++) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+        CHECK(heard->started == 1 && heard->failed == 1 && heard->frame == [legacy mainFrame] && heard->error.localizedDescription.length);
+        [legacy close]; CHECK(!legacy.frameLoadDelegate);
         WKWebViewConfiguration *set = [[WKWebViewConfiguration alloc] init]; [[set userContentController] addUserScript:[[WKUserScript alloc] initWithSource:@"1" injectionTime:0 forMainFrameOnly:YES]];
         WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 100, 80) configuration:set]; Watcher *w = [[Watcher alloc] init]; [web setNavigationDelegate:w];
         CHECK([[[[[web configuration] userContentController] userScripts] firstObject] isKindOfClass:[WKUserScript class]]);

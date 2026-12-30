@@ -153,7 +153,7 @@ def main():
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
                    ("mac arrange | grep -i -e checks -e fail", "arrange: 84 checks, 0 failures"),
                    ("mac shapes | grep -i -e checks -e fail", "shapes: 47 checks, 0 failures"),
-                   ("mac pieces | grep -i -e checks -e fail", "pieces: 188 checks, 0 failures"),
+                   ("mac pieces | grep -i -e checks -e fail", "pieces: 191 checks, 0 failures"),
                    ("mac glyphs | grep -i -e checks -e fail", "glyphs: 38 checks, 0 failures"),
                    ("mac textedit | grep -i -e checks -e fail", "textedit: 97 checks, 0 failures"),
                    ("mac film | grep -i -e checks -e fail", "film: 164 checks, 0 failures"),
