@@ -74,6 +74,11 @@ static NSUInteger index_of(NSString *s, NSUInteger bytes) { const uint8_t *p = (
   NSTextStorage *_text; NSTextContainer *_container; __weak id _delegate; NSColor *_back, *_colour, *_caret; NSFont *_font; NSTextAlignment _alignment; NSSize _least, _most, _inset; NSRange _selected; NSDictionary *_typing, *_links, *_marks;
   BOOL _fixed, _unselectable, _rich, _field, _pictures, _panel, _clear, _tall, _broad, _stale, _mine, _editing, _undo, _bar, _finds, _searches, _tips, _quotes, _dashes, _replaces, _corrects, _detects, _data, _spells, _grammar;
 }
+- (void)setNeedsDisplayInRect:(NSRect)rect avoidAdditionalLayout:(BOOL)avoid {
+  // NSView queues a redraw without measuring text. Use super because a
+  // subclass can forward its one-argument override to this method.
+  [super setNeedsDisplayInRect:rect];
+}
 + (NSScrollView *)scrollableTextView { NSScrollView *s = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)] autorelease]; [s setHasVerticalScroller:YES]; NSTextView *v = [[[self alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)] autorelease]; [s setDocumentView:v]; return s; }
 - (id)initWithFrame:(NSRect)r textContainer:(NSTextContainer *)c { if ((self = [super initWithFrame:r])) { _most = NSMakeSize(1e7, 1e7); _tall = YES; _rich = YES; [self setTextContainer:c]; } return self; }
 static NSTextContainer *chain(NSTextStorage *s, NSRect r) { NSLayoutManager *m = [[[NSLayoutManager alloc] init] autorelease]; NSTextContainer *c = [[[NSTextContainer alloc] initWithSize:NSMakeSize(r.size.width, 1e7)] autorelease]; [c setWidthTracksTextView:YES]; [m addTextContainer:c]; [s addLayoutManager:m]; return c; }

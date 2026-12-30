@@ -115,6 +115,7 @@ typedef uint32_t NSGlyph;
 - (void)selectAll:(nullable id)s; - (void)copy:(nullable id)s; - (void)cut:(nullable id)s; - (void)paste:(nullable id)s; - (void)delete:(nullable id)s;
 @end
 @interface NSTextView : NSText
+- (void)setNeedsDisplayInRect:(NSRect)rect avoidAdditionalLayout:(BOOL)avoid;
 + (NSScrollView *)scrollableTextView;
 - (instancetype)initWithFrame:(NSRect)r textContainer:(nullable NSTextContainer *)c;
 @property (readonly, nullable) NSTextStorage *textStorage;
