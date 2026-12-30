@@ -9466,6 +9466,8 @@
   "An unknown program": "Un programma sconosciuto",
   "wants to set up Linux programs on this computer.": "vuole configurare i programmi Linux su questo computer.",
   "wants to set up Linux and install {}.": "vuole configurare Linux e installare {}.",
+  "wants to set up Linux and install a local Debian package.": "vuole configurare Linux e installare un pacchetto Debian locale.",
+  "wants to install a local Debian package.": "vuole installare un pacchetto Debian locale.",
   "wants to set up Linux and install a program.": "vuole configurare Linux e installare un programma.",
   "wants to install {} for Linux.": "vuole installare {} per Linux.",
   "wants to install # Linux packages.": "vuole installare # pacchetti Linux.",

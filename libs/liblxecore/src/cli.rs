@@ -75,7 +75,12 @@ pub fn run_cli(raw: &str) {
         args.next();
     }
     let argv: Vec<&str> = args.collect();
-    daemon::set_subject(crate::subject::of(&argv));
+    let local_file = crate::subject::local_file(&argv, raw);
+    daemon::set_subject(if local_file.is_some() {
+        String::from("local deb")
+    } else {
+        crate::subject::of(&argv)
+    });
     let mut config = match argv.first().copied() {
         Some("run" | "gui" | "desktop-run" | "chrome") => LxeConfig::launch_paths(),
         _ => LxeConfig::load(),
@@ -207,11 +212,7 @@ pub fn run_cli(raw: &str) {
                 process::exit(status);
             }
         }
-        Some("pkg") => {
-            // One whole path, spaces included
-            let path = raw.split_once(" install ").map(|(_, path)| path.trim().trim_matches('"'));
-            pkg(&mut config, argv.get(1).copied(), path.filter(|path| !path.is_empty()), verbose)
-        }
+        Some("pkg") => pkg(&mut config, argv.get(1).copied(), local_file, verbose),
         Some(path) if path.starts_with('/') => {
             // A file that the user opens. The path is everything that is left.
             let child = process::spawn("/System/bin/lxeopen", &alloc::format!("lxeopen {}", raw.trim_start()));

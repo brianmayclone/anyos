@@ -12,7 +12,17 @@ fn package(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+.-".contains(&b))
 }
 
-/// Empty if the names would not tell everything, as with a downloaded file.
+/// Parse the same whole path for the question and for the installer.
+/// Only the operation may be named before the file has been read.
+pub fn local_file<'a>(argv: &[&str], raw: &'a str) -> Option<&'a str> {
+    if !matches!(argv, ["pkg", "install", ..]) {
+        return None;
+    }
+    let path = raw.split_once(" install ")?.1.trim().trim_matches('"');
+    (!path.is_empty()).then_some(path)
+}
+
+/// Empty if the names would not tell everything.
 /// The question is then a general one.
 pub fn of(argv: &[&str]) -> String {
     let (verb, named): (&str, Vec<&str>) = match argv {
@@ -48,6 +58,19 @@ pub fn of(argv: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_package_paths_are_separate_from_package_names() {
+        let args = ["pkg", "install", "/tmp/my", "file.deb"];
+        assert_eq!(local_file(&args, "pkg install /tmp/my file.deb"), Some("/tmp/my file.deb"));
+        assert_eq!(local_file(&args, r#"--with-setup pkg install "/tmp/my file.deb""#), Some("/tmp/my file.deb"));
+        assert_eq!(local_file(&["pkg", "install"], "pkg install "), None);
+        assert_eq!(local_file(&["pkg", "install", "\"\""], "pkg install \"\""), None);
+        assert_eq!(local_file(&["pkg", "remove"], "pkg remove install file"), None);
+        let apt = ["apt", "install", "local", "deb"];
+        assert_eq!(local_file(&apt, "apt install local deb"), None);
+        assert_eq!(of(&apt), "install local deb");
+    }
 
     #[test]
     fn names_the_packages() {

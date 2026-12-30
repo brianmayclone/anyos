@@ -165,13 +165,18 @@ impl Question {
         let who = if app.is_empty() { String::from(tr("An unknown program", "Ein unbekanntes Programm")) } else { quoted(app) };
         // LXE puts what it does before the names, and how many more there are after them.
         let linux = matches!(prompt.action, Action::LinuxPackages | Action::LinuxSetup);
-        let (deed, names) = if linux { prompt.subject().split_once(' ').unwrap_or_default() } else { ("", prompt.subject()) };
+        let local = linux && prompt.subject() == "local deb";
+        let (deed, names) = if local {
+            ("local", "")
+        } else if linux { prompt.subject().split_once(' ').unwrap_or_default() } else { ("", prompt.subject()) };
         let count: usize = names.split_ascii_whitespace().map(|n| n.strip_prefix('+').and_then(|n| n.parse().ok()).unwrap_or(1)).sum();
         let (install, remove, repair) = (tr("Install", "Installieren"), tr("Remove", "Entfernen"), tr("Repair", "Reparieren"));
         let allow = tr("Authorize", "Erlauben");
         let one = count == 1;
         let (wish, verb, note) = match prompt.action {
             Action::LinuxRuntime => (tr("wants to set up Linux programs on this computer.", "möchte Linux-Programme auf diesem Computer einrichten."), install, ""),
+            Action::LinuxSetup if local => (tr("wants to set up Linux and install a local Debian package.", "möchte Linux einrichten und ein lokales Debian-Paket installieren."), install, ""),
+            Action::LinuxPackages if local => (tr("wants to install a local Debian package.", "möchte ein lokales Debian-Paket installieren."), install, ""),
             Action::LinuxSetup if one => (tr("wants to set up Linux and install {}.", "möchte Linux einrichten und {} installieren."), install, ""),
             Action::LinuxSetup => (tr("wants to set up Linux and install a program.", "möchte Linux einrichten und ein Programm installieren."), install, ""),
             Action::LinuxPackages => match (deed, one) {
@@ -211,7 +216,7 @@ impl Question {
             Action::InstallDriver | Action::RemoveDriver | Action::DriverVisit => tr("It changes the drivers of this computer.", "Das ändert die Treiber dieses Computers."),
             _ => tr("It holds for all users of this computer.", "Das gilt für alle Benutzer dieses Computers."),
         };
-        if linux && !matches!(deed, "install" | "remove") && !prompt.subject().is_empty() {
+        if linux && !local && !matches!(deed, "install" | "remove") && !prompt.subject().is_empty() {
             text.push_str(&format!("\n{}", visible(prompt.subject())));
         }
         text.push_str(&format!("\n{scope}"));
