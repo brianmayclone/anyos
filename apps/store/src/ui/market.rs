@@ -1,4 +1,4 @@
-//! Search disclosure and per-account privacy settings. Only a click on the
+//! Search disclosure and per-account privacy settings. Only activating the
 //! current query sends it to the online catalog. Editing the field stays local.
 use super::*;
 
@@ -26,22 +26,18 @@ pub(super) fn search(state: &AppState, x: i32, y: i32, w: u32) {
     } else {
         caption
     };
-    let color = if idle || retry {
-        link()
-    } else {
-        ui::theme::colors().text_secondary
-    };
-    let size = if ui::measure_text(caption, 0, 13).0 > w {
-        12
-    } else {
-        13
-    };
-    let label = text(&fit(caption, w, size), x, y, w, size.into(), color, false);
-    label.set_size(w, 27);
-    label.set_tooltip(caption);
-    if idle || retry {
+    let actionable = idle || retry;
+    let available = if actionable { w.saturating_sub(20) } else { w };
+    let size = if ui::measure_text(caption, 0, 13).0 > available { 12 } else { 13 };
+    let shown = fit(caption, available, size);
+    if actionable {
+        let button = ui::Button::new(&shown);
+        button.set_position(x, y);
+        button.set_font_size(size.into());
+        button.set_size((ui::measure_text(&shown, 0, size).0 + 20).min(w), 27);
+        button.set_tooltip(caption);
         let query = state.search.clone();
-        label.on_click(move |_| {
+        button.on_click(move |_| {
             let state = crate::app();
             if state.search == query
                 && state.market.enabled
@@ -53,8 +49,13 @@ pub(super) fn search(state: &AppState, x: i32, y: i32, w: u32) {
                 state.filter();
             }
         });
+        state.content.add(&button);
+    } else {
+        let label = text(&shown, x, y, w, size.into(), ui::theme::colors().text_secondary, false);
+        label.set_size(w, 27);
+        label.set_tooltip(caption);
+        state.content.add(&label);
     }
-    state.content.add(&label);
 }
 
 pub(super) fn settings() {

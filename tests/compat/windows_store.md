@@ -13,6 +13,20 @@ below. Record the build, account role, package ID, source, version and full
 digest. Keep the system prompt and final Store state in separate screenshots.
 Do not include account details or credentials in reports.
 
+## Keyboard search
+
+Use an offline English desktop with online search enabled. Type `putty`
+into the search field. Check that the local result remains visible and
+the **Search Microsoft Store** button is idle. Press Tab until the focus
+outline reaches that button. Press Enter and check that the unavailable
+message offers **Retry**. Return to the search field without changing the
+query and use Shift+Tab to reach **Retry**. Press Space to retry.
+
+For an exact count in a temporary test build, log a fixed marker just
+before the call to `libmsstore::search` in the Store worker. Omit the
+query. Check for zero markers before Enter, one after Enter and two after
+Space. Moving focus alone must never start a search.
+
 ## Slow transfers
 
 On a disposable personal account, request a verified classic package into a
