@@ -18,6 +18,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - In Finder, Ctrl+A now selects all files in icon view. Dragging a selected row in list view carries the whole selection. Clicking without dragging selects just that row (#2870, #2871).
 
+### Drivers
+
+- FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).
+- USB keyboards and mice reconnect through nested hubs. A keyboard on a second controller remains usable after the first PCIe USB controller is removed and reinserted (#1927, #2800).
+- PCI hotplug checks assigned addresses before starting a driver and defers setup if the device still has bus mastering enabled (#2838).
+- `sysinfo` distinguishes a failed fan query from an empty fan list. The AMD driver forwards valid GPU edge temperature readings to the sensor inventory (#2709, #2823).
+
 ### Keyboard, touchpads and audio
 
 - After a short touchpad report with the same report ID, the next complete report sets a new starting position so the pointer does not jump.
