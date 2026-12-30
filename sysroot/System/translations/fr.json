@@ -9283,7 +9283,7 @@
   "to the north-west": "vers le nord-ouest",
   "Password for the rescue account": "Mot de passe du compte de secours",
   "Only for emergencies. You create your own account after the restart.": "Pour les urgences. Vous créerez votre compte après le redémarrage.",
-  "Then sign in as root with this password. Settings opens by itself.": "Connectez-vous ensuite en tant que root avec ce mot de passe. Les réglages s’ouvrent d’eux-mêmes.",
+  "Then sign in as root with this password. Settings opens by itself.": "Connectez-vous ensuite en root. Les réglages s’ouvrent seuls.",
   "Your account": "Votre compte",
   "You sign in with it and manage this computer.": "Il vous sert à vous connecter et à gérer cet ordinateur.",
   "User name": "Nom d’utilisateur",

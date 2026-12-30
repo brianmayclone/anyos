@@ -9209,7 +9209,7 @@
   "to the north-west": "nach Nordwesten",
   "Password for the rescue account": "Passwort für das Rettungskonto",
   "Only for emergencies. You create your own account after the restart.": "Nur für den Notfall. Dein eigenes Konto legst du nach dem Neustart an.",
-  "Then sign in as root with this password. Settings opens by itself.": "Melde dich danach mit diesem Passwort als root an. Die Einstellungen öffnen sich von selbst.",
+  "Then sign in as root with this password. Settings opens by itself.": "Melde dich danach als root an. Die Einstellungen öffnen sich von selbst.",
   "Your account": "Dein Konto",
   "You sign in with it and manage this computer.": "Damit meldest du dich an und verwaltest diesen Computer.",
   "User name": "Benutzername",
