@@ -96,9 +96,13 @@ pub(crate) fn test_reuse(ctx: &mut crate::kunit::TestContext) {
         // Reopening even the very same path creates a new description.
         let second = open(&path, FileFlags::READ_ONLY)?;
         ctx.expect_eq(first, second, "slot was reused");
+        let current = capture(second);
+        ctx.expect_true(
+            current.is_some_and(|id| id != old),
+            "new description has a distinct cookie",
+        );
         let stale = request(second, old, 0, 1, true);
         ctx.expect_true(matches!(stale, Err(FsError::BadFd)), "old hint refused");
-        let current = capture(second);
         ctx.expect_true(
             current.is_some_and(|id| request(second, id, 0, 1, true).is_ok()),
             "new hint accepted",
