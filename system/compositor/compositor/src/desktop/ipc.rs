@@ -531,38 +531,11 @@ impl Desktop {
                 Some((None, [proto::CMD_SET_TASK_VISIBILITY, tid, id, 0, 0]))
             }
             proto::CMD_FOCUS_BY_TID => {
-                let owner_tid = cmd[1];
-                if let Some(win_id) = self
-                    .windows
-                    .iter()
-                    .find(|w| w.owner_tid == owner_tid)
-                    .map(|w| w.id)
-                {
-                    if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                        self.restore_window(idx);
-                    }
-                    self.focus_window(win_id);
-                }
+                self.focus_app(cmd[1]);
                 None
             }
             proto::CMD_HIDE_BY_TID => {
-                let owner_tid = cmd[1];
-                // Hide all windows of this TID (save bounds, move off-screen)
-                for idx in 0..self.windows.len() {
-                    if self.windows[idx].owner_tid == owner_tid && self.windows[idx].x >= 0 {
-                        self.hide_window(idx);
-                    }
-                }
-                // Focus next visible window
-                if let Some(next_id) = self
-                    .windows
-                    .iter()
-                    .rev()
-                    .find(|w| w.owner_tid != owner_tid && w.x >= 0)
-                    .map(|w| w.id)
-                {
-                    self.focus_window(next_id);
-                }
+                self.hide_app(cmd[1]);
                 None
             }
             proto::CMD_MINIMIZE_WINDOW => {

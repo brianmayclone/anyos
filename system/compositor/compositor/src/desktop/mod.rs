@@ -11,6 +11,8 @@ pub(crate) mod farewell;
 pub mod drawing;
 pub mod input;
 mod handed_over;
+mod hidden_apps;
+mod hiding;
 pub mod ipc;
 mod minipng;
 mod motion;
@@ -268,6 +270,8 @@ pub struct Desktop {
     /// Keyboard shortcut slots: Ctrl+F1..F12 → window_id.
     /// Index 0 = F1, index 11 = F12. 0 = slot free.
     pub(crate) fkey_slots: [u32; 12],
+    /// Programs that the user has hidden
+    pub(crate) hidden_apps: hidden_apps::HiddenApps,
 
     /// Whether the shortcut manager overlay is visible.
     pub(crate) shortcut_overlay_visible: bool,
@@ -392,6 +396,7 @@ impl Desktop {
             fullscreen_window: None,
             fullscreen_hidden: Vec::new(),
             fkey_slots: [0u32; 12],
+            hidden_apps: Default::default(),
             shortcut_overlay_visible: false,
             shortcut_overlay_layer: 0,
             shortcut_overlay_selection: -1,

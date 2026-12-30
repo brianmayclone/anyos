@@ -38,8 +38,10 @@ impl Desktop {
         self.lock.as_ref().is_none_or(|l| l.tid != 0 && l.tid == owner_tid)
     }
     pub(crate) fn focus_allowed(&self, id: u32) -> bool {
-        self.lock.is_none()
-            || self.windows.iter().any(|w| w.id == id && self.window_allowed(w.owner_tid))
+        // A hidden program does not take the keyboard from the others.
+        !self.hidden_apps.quiet(self.owner_of(id))
+            && (self.lock.is_none()
+                || self.windows.iter().any(|w| w.id == id && self.window_allowed(w.owner_tid)))
     }
 
     /// Lock the session and then sleep, if that is wanted. Without a session
@@ -118,7 +120,7 @@ impl Desktop {
         false
     }
 
-    fn drop_focus(&mut self) {
+    pub(super) fn drop_focus(&mut self) {
         self.set_popup_parent(None);
         let Some(id) = self.focused_window.take() else { return };
         self.blur(id, None);

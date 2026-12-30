@@ -381,6 +381,7 @@ impl Desktop {
             }
         } else {
             // Restore: un-minimize all windows that have saved bounds
+            self.hidden_apps.clear();
             let ids: Vec<u32> = self
                 .windows
                 .iter()

@@ -829,9 +829,7 @@ impl Desktop {
                         self.close_shortcut_overlay();
                         if win_id != 0 {
                             // Un-minimize if needed
-                            if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                                self.restore_window(idx);
-                            }
+                            self.bring_back(win_id);
                             self.focus_window(win_id);
                         }
                     }
@@ -867,22 +865,7 @@ impl Desktop {
                                 crate::menu::APP_MENU_QUIT => {
                                     self.push_event(win_id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
                                 }
-                                crate::menu::APP_MENU_HIDE => {
-                                    if let Some(idx) =
-                                        self.windows.iter().position(|w| w.id == win_id)
-                                    {
-                                        self.hide_window(idx);
-                                    }
-                                    let next = self
-                                        .windows
-                                        .iter()
-                                        .rev()
-                                        .find(|w| w.id != win_id && w.x >= 0)
-                                        .map(|w| w.id);
-                                    if let Some(nid) = next {
-                                        self.focus_window(nid);
-                                    }
-                                }
+                                crate::menu::APP_MENU_HIDE => self.hide_app(self.owner_of(win_id)),
                                 _ => {
                                     let menu_idx = self
                                         .menu_bar
@@ -1488,9 +1471,7 @@ impl Desktop {
                 }
                 if let Some(win_id) = target {
                     // Un-minimize if needed
-                    if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                        self.restore_window(idx);
-                    }
+                    self.bring_back(win_id);
                     self.focus_window(win_id);
                     return;
                 }
@@ -1560,10 +1541,7 @@ impl Desktop {
                             self.close_shortcut_overlay();
                             if win_id != 0 {
                                 // Un-minimize if needed
-                                if let Some(idx) = self.windows.iter().position(|w| w.id == win_id)
-                                {
-                                    self.restore_window(idx);
-                                }
+                                self.bring_back(win_id);
                                 self.focus_window(win_id);
                             }
                         }
@@ -1905,6 +1883,7 @@ impl Desktop {
     /// The program gets a click for each button. An event before it tells a
     /// secondary click, which programs without a menu need not know.
     pub(crate) fn push_status_icon_event(&mut self, owner_tid: u32, icon_id: u32, secondary: bool) {
+        self.hidden_apps.answer(owner_tid);
         let (x, y) = (self.mouse_x as u32, self.mouse_y as u32);
         if let Some(win) = self.windows.iter_mut().find(|w| w.owner_tid == owner_tid) {
             if win.events.len() < 255 {
@@ -2242,20 +2221,7 @@ impl Desktop {
                     crate::menu::APP_MENU_QUIT => {
                         self.push_event(win_id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
                     }
-                    crate::menu::APP_MENU_HIDE => {
-                        if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                            self.hide_window(idx);
-                        }
-                        let next = self
-                            .windows
-                            .iter()
-                            .rev()
-                            .find(|w| w.id != win_id && w.x >= 0)
-                            .map(|w| w.id);
-                        if let Some(nid) = next {
-                            self.focus_window(nid);
-                        }
-                    }
+                    crate::menu::APP_MENU_HIDE => self.hide_app(self.owner_of(win_id)),
                     _ => {
                         self.push_event(win_id, [EVENT_MENU_ITEM, menu_idx as u32, item_id, 0, 0]);
                     }

@@ -17,6 +17,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Scripts can write into an empty frame of a page. A script on samsung.com stopped with an error there.
 - Required dropdowns now show the correct validity after a script or a click changes the selection. When a page removes the selected option, Surf selects the first available option instead of restoring an earlier scripted choice (#2980).
 
+### Desktop
+
+- When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings its windows back and leaves previously minimized windows minimized (#2941).
+
 ### Files and folders
 
 - Finder asks for approval when copying to the shared Applications or Library folder, regardless of capitalization. It reports when the copy was cancelled (#2813).

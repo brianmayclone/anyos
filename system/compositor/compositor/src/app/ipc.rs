@@ -337,7 +337,7 @@ pub(crate) fn handle_ipc_commands(
                         | ipc_protocol::CMD_SET_SCALE => break,
                         _ => {}
                     }
-                    if let Some(resp) = desktop.handle_ipc_command(&c) {
+                    if let Some(resp) = desktop.run_command(&c) {
                         responses.push(resp);
                     }
                     i += 1;
