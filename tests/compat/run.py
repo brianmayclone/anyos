@@ -927,7 +927,8 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                         check(b"failed: pthread_create" in out, "ended for another reason")
                 guest.passes(b"linux_wakeups OK", "lxe run /opt/linux_wakeups" + (" few" if args.pressure else ""),
                              "waiting threads wake for every change")
-                guest.passes(b"USER FOLDERS PASS", "lxe run --user /opt/linux_user_folders root",
+                folders = "lxe run --user /opt/linux_user_folders root"
+                guest.passes(b"USER FOLDERS PASS", folders + (" --pressure" if args.pressure else ""),
                              "the folders of the account in the Linux home folder")
                 # The first account gets the number 1000.
                 for command in ("adduser brian", "mkdir -p /Users/brian", "chown 1000 /Users/brian", "chmod 700 /Users/brian"):
