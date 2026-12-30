@@ -1335,6 +1335,9 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         crate::fs::fd_table::FdKind::UnixPty { end } => {
             Some(if end.master { String::from("/dev/pts/ptmx") } else { format!("/dev/pts/{}", crate::ipc::pty::Endpoint::owner(end.id, false)?.3) })
         }
+        crate::fs::fd_table::FdKind::PtySlave { pty_id } if crate::ipc::pty::has_window(pty_id) => {
+            Some(format!("/dev/pts/{pty_id}"))
+        }
         crate::fs::fd_table::FdKind::Tty | crate::fs::fd_table::FdKind::PtySlave { .. } => {
             Some(String::from("/dev/tty"))
         }

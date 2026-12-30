@@ -59,6 +59,58 @@ fn node(path: &str) -> Option<(Instance, bool, u32)> {
     ))
 }
 
+/// The terminal of an anyOS window behind a path, called `/dev/pts/N` like
+/// those of Linux programs. Programs such as tmux refuse the name `/dev/tty`.
+/// Both kinds share one count, so a number names one terminal.
+fn window(path: &str) -> Option<u32> {
+    let abs = linux_strip_rootfs(path);
+    let visible = mounts::pseudo(&abs);
+    let name = visible.strip_prefix("/dev/pts/")?;
+    if name.starts_with('0') || !name.as_bytes().iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    // In a file system of its own only a bound terminal is this one.
+    let native = format!("{}{}", current_linux_rootfs(), abs);
+    if visible == abs.as_str() && crate::fs::vfs::tmpfs::volume(&native).is_some_and(|(v, _)| !v.quota.devtmpfs) {
+        return None;
+    }
+    name.parse().ok().filter(|&id| crate::ipc::pty::has_window(id))
+}
+
+/// A sandbox gives its programs the terminal it was started in.
+pub(super) fn bindable(visible: &str) -> bool {
+    visible.strip_prefix("/dev/pts/").and_then(|name| name.parse().ok())
+        .is_some_and(|id| id == scheduler::current_thread_pty_id() && crate::ipc::pty::has_window(id))
+}
+
+fn open_window(path: &str, id: u32, flags: u64) -> u64 {
+    if flags & 3 == 3 {
+        return linux_err(EINVAL);
+    }
+    if flags & 0o200000 != 0 {
+        return linux_err(ENOTDIR);
+    }
+    if flags & opath::O_PATH != 0 {
+        let device = linux_translate_absolute_path("/dev/tty");
+        return opath::open_as(&device, flags, Some(linux_strip_rootfs(path))).map_or_else(linux_err, u64::from);
+    }
+    if flags & 0o300 == 0o300 {
+        return linux_err(EEXIST);
+    }
+    // The window of another program is reached by its descriptor only.
+    if id != scheduler::current_thread_pty_id() {
+        return linux_err(EACCES);
+    }
+    let flags = FdFlags { cloexec: flags & 0o2000000 != 0, nonblock: flags & 0o4000 != 0 };
+    scheduler::current_fd_alloc_flags(FdKind::PtySlave { pty_id: id }, flags).map_or(linux_err(24), u64::from)
+}
+
+/// Descriptor and path tell the same, so that ttyname() finds the name.
+pub(super) fn stat_window(id: u32, ptr: u64, extended: bool) -> u64 {
+    let owner = (scheduler::current_thread_uid(), scheduler::current_thread_gid());
+    put_stat(false, Instance::DEFAULT, id, owner, ptr, extended)
+}
+
 fn permits(uid: u16, gid: u16, mode: u16, want: u16) -> bool {
     let me = scheduler::current_thread_uid();
     let shift = if me == uid {
@@ -152,6 +204,9 @@ pub(super) fn open_controlling(flags: u64) -> Option<u64> {
 }
 
 pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
+    if let Some(id) = window(path) {
+        return Some(open_window(path, id, flags));
+    }
     let (instance, master, id) = node(path)?;
     if mounts::disk_flags(path) & mounts::MS_NODEV as u32 != 0 {
         return Some(linux_err(EACCES));
@@ -160,6 +215,10 @@ pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
 }
 
 pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
+    if let Some(id) = window(path) {
+        let own = id == scheduler::current_thread_pty_id();
+        return Some(if mode & 1 == 0 && (own || mode == 0) { 0 } else { linux_err(EACCES) });
+    }
     let (instance, master, id) = node(path)?;
     let (uid, gid, bits) = if master {
         (0, 0, instance.ptmxmode)
@@ -177,6 +236,9 @@ pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
 }
 
 pub(super) fn stat_path(path: &str, ptr: u64, extended: bool) -> Option<u64> {
+    if let Some(id) = window(path) {
+        return Some(stat_window(id, ptr, extended));
+    }
     let (instance, master, id) = node(path)?;
     Some(stat_node(master, id, Some(instance), ptr, extended))
 }
@@ -198,6 +260,10 @@ fn stat_node(master: bool, id: u32, path: Option<Instance>, ptr: u64, extended: 
             (uid, gid, instance, n)
         }
     };
+    put_stat(master, instance, number, (uid, gid), ptr, extended)
+}
+
+fn put_stat(master: bool, instance: Instance, number: u32, (uid, gid): (u16, u16), ptr: u64, extended: bool) -> u64 {
     let size = if extended {
         256
     } else if compat32() {

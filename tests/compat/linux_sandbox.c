@@ -91,6 +91,8 @@ static void restrict_bind(const char *at, unsigned long flags) {
     CHECK(mount("none", at, NULL, MS_SILENT | MS_BIND | MS_REMOUNT | MS_NOSUID | MS_RELATIME | flags, NULL) == 0);
 }
 
+static char terminal[64]; /* where this program was started, if anywhere */
+
 static void bind_to(const char *from, const char *to, unsigned long flags) {
     if (mount(from, to, NULL, MS_SILENT | MS_BIND | MS_REC, NULL) != 0) {
         printf("linux_sandbox: FAIL [%s] bind %s to %s: %s\n", phase, from, to, strerror(errno));
@@ -163,6 +165,13 @@ static int inside(int empty) {
         CHECK(fd >= 0 && close(fd) == 0);
         bind_to(from, name, 0);
     }
+    if (terminal[0]) { /* bwrap offers its terminal as the console. */
+        char from[96];
+        snprintf(from, sizeof from, "/oldroot%s", terminal);
+        int fd = creat("/newroot/dev/console", 0444);
+        CHECK(fd >= 0 && close(fd) == 0);
+        bind_to(from, "/newroot/dev/console", 0);
+    }
     CHECK(mkdir("/newroot/dev/pts", 0755) == 0);
     CHECK(mount("devpts", "/newroot/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "newinstance,ptmxmode=0666,mode=620") == 0);
     CHECK(symlink("pts/ptmx", "/newroot/dev/ptmx") == 0);
@@ -200,6 +209,7 @@ static int inside(int empty) {
     CHECK(readlink("/proc/self", name, sizeof name) == 1 && name[0] == '1');
     int fd = open("/dev/null", O_RDWR);
     CHECK(fd >= 0 && write(fd, "x", 1) == 1 && fstat(fd, &st) == 0 && S_ISCHR(st.st_mode));
+    CHECK(!terminal[0] || ((fd = open("/dev/console", O_RDWR | O_NOCTTY)) >= 0 && isatty(fd)));
     CHECK((fd = open("/dev/urandom", O_RDONLY)) >= 0 && read(fd, name, 8) == 8);
     CHECK((fd = open("/tmp/file", O_CREAT | O_RDWR, 0600)) >= 0 && write(fd, "x", 1) == 1);
     CHECK((fd = posix_openpt(O_RDWR | O_NOCTTY)) >= 0 && unlockpt(fd) == 0);
@@ -233,6 +243,7 @@ static int run(int empty) {
 
 int main(void) {
     setvbuf(stdout, 0, _IONBF, 0);
+    if (isatty(1)) CHECK(ttyname_r(1, terminal, sizeof terminal) == 0);
     if (run(0) || run(1)) return 1;
     puts("linux_sandbox: PASS");
     return 0;

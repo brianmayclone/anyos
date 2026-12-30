@@ -193,6 +193,11 @@ pub fn is_terminal(id: u32) -> bool {
     !PTYS.lock().iter().any(|pty| pty.id == id && pty.unshown)
 }
 
+/// A terminal whose window belongs to an anyOS program and is still open.
+pub fn has_window(id: u32) -> bool {
+    PTYS.lock().iter().any(|pty| pty.id == id && pty.dynamic.is_none() && !pty.unshown && !pty.closed)
+}
+
 /// Standard descriptors for a program in this terminal.
 pub fn stdio(id: u32) -> [crate::fs::fd_table::FdKind; 3] {
     use crate::fs::fd_table::FdKind;

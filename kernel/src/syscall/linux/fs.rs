@@ -657,6 +657,7 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                 0
             }
             FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, stat_ptr, false),
+            FdKind::PtySlave { pty_id } if crate::ipc::pty::has_window(pty_id) => ptmx::stat_window(pty_id, stat_ptr, false),
             FdKind::Tty | FdKind::PtySlave { .. } => {
                 // The same file as /dev/tty, so that ttyname() finds its name.
                 if linux_fd_is_tty(fd) {
@@ -796,6 +797,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                 0
             }
             FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, statx_ptr, true),
+            FdKind::PtySlave { pty_id } if crate::ipc::pty::has_window(pty_id) => ptmx::stat_window(pty_id, statx_ptr, true),
             FdKind::Tty | FdKind::PtySlave { .. } => {
                 // The same file as /dev/tty, so that ttyname() finds its name.
                 if linux_fd_is_tty(fd) {
