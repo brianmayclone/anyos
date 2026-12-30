@@ -11,6 +11,12 @@ Existing administrators skip the prompt. A passwordless administrator on a
 development image can approve by explicit confirmation with an empty password.
 Set an administrator password before sharing an installation.
 
+Debian tools that LXE starts, such as `ldconfig`, may rebuild only their own cache.
+The kernel looks for the approval of the LXE process that started them. Since nobody
+asks an administrator, LXE tells the kernel when its work begins and ends
+(`authorization::LinuxWork`). `lxe run` does not do that, so an ordinary Linux
+program cannot change the caches of all accounts.
+
 ## Native applications
 
 Use `anyos_std::authorization::Action` in the thread doing the maintenance.

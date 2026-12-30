@@ -1,7 +1,7 @@
 use alloc::{boxed::Box, format, string::String};
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-use anyos_std::{authorization::{Action, Approval}, ipc, process, sys};
+use anyos_std::{authorization::{Action, Approval, LinuxWork}, ipc, process, sys};
 
 use crate::config::LxeConfig;
 
@@ -25,6 +25,7 @@ pub enum LeaseKind {
 pub struct RuntimeLease {
     kind: LeaseKind,
     _approval: Option<Approval>,
+    _work: Option<LinuxWork>,
     active: bool,
 }
 
@@ -123,6 +124,7 @@ pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease
     };
     let mut lease = acquire(config, kind, &format!("{} {}", verb, label), None)?;
     lease._approval = approval;
+    lease._work = LinuxWork::begin();
     Ok(lease)
 }
 
@@ -168,7 +170,7 @@ fn acquire(
             Ok(response) => {
                 if response.starts_with("OK") {
                     apply_config_fields(config, &response);
-                    return Ok(RuntimeLease { kind, active: true, _approval: None });
+                    return Ok(RuntimeLease { kind, active: true, _approval: None, _work: None });
                 }
                 if !response.starts_with("BUSY") {
                     return Err(response);

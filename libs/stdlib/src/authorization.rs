@@ -85,6 +85,25 @@ impl Drop for Approval {
     }
 }
 
+/// LXE maintains the Linux environment for an administrator, whom nobody asks.
+/// Until this is dropped, the tools of Debian that this thread starts may
+/// rebuild their caches. For other accounts the approval does the same.
+pub struct LinuxWork(core::marker::PhantomData<*mut ()>);
+
+const LINUX_WORK: u32 = 15;
+
+impl LinuxWork {
+    pub fn begin() -> Option<Self> {
+        (call(1, LINUX_WORK, 0) == ALLOWED).then_some(Self(core::marker::PhantomData))
+    }
+}
+
+impl Drop for LinuxWork {
+    fn drop(&mut self) {
+        call(3, LINUX_WORK, 0);
+    }
+}
+
 /// A command that is to run as root
 #[derive(PartialEq, Eq)]
 pub struct Command {
