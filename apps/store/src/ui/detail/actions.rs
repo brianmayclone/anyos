@@ -37,9 +37,7 @@ pub(super) fn primary(
         !active && !loading && (open || (!installed && !unsupported && state.install.is_none()));
     if !enabled {
         let color = if active { tc.accent } else { tc.control_hover };
-        let shape = art::rounded(130, 34, 17, color);
-        shape.set_position(x, y);
-        view.add(&shape);
+        action_background(view, x, y, 130, 34, color);
     }
     if active {
         activity(view, state, index, x + 8, y + 5, 0xffffffff);

@@ -229,6 +229,16 @@ impl Sidebar {
     }
 }
 
+// Match anyUI's theme::button_corner for actions drawn without a native button.
+fn action_background(view: &ui::View, x: i32, y: i32, w: u32, h: u32, color: u32) {
+    let shape = ui::View::new();
+    shape.set_position(x, y);
+    shape.set_size(w, h);
+    shape.set_style(ui::STYLE_RADIUS, 7);
+    shape.set_color(color);
+    view.add(&shape);
+}
+
 fn pill(
     view: &ui::View,
     x: i32,
@@ -239,9 +249,7 @@ fn pill(
     fg: u32,
     click: impl FnMut(&ui::ClickEvent) + 'static,
 ) -> ui::Label {
-    let shape = art::rounded(w, 28, 14, bg);
-    shape.set_position(x, y);
-    view.add(&shape);
+    action_background(view, x, y, w, 28, bg);
     let button = text(name, x, y, w, 12, fg, true);
     button.set_size(w, 28);
     button.set_text_align(ui::TEXT_ALIGN_CENTER);
