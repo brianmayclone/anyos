@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // An ordinary account starts a service of the machine only if the stored list
 // of the service says so and its program lies in a protected folder. `install`
-// and `remove` ask for an administrator, the test itself has no argument. Exit code 0 is success, else the number of the check.
+// and `remove` ask for an administrator, the test itself has no argument. Exit code 0 is success, 99 the same without the raw
+// calls, which the 32-bit library does not offer, else the number of the check.
 #include <stdint.h>
 typedef uint32_t U;
 typedef uintptr_t H;
