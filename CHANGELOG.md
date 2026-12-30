@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Forger on desktop systems shows update progress and offers a retry when a download fails. (Refs #2836)
+
 ### anyMail
 
 - If the database rejects a header or its metadata, anyMail keeps the previously saved folder index and flags (#2687).

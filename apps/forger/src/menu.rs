@@ -28,6 +28,9 @@ mod hosting;
 mod keys;
 #[path = "menu/settings.rs"]
 mod settings;
+#[cfg(feature = "native")]
+#[path = "menu/update.rs"]
+mod update;
 #[path = "menu/view.rs"]
 mod view;
 use view::{Input, Pick, View};
@@ -77,6 +80,7 @@ enum Action {
     Leave,
     Quit,
     /// Start again as the newer version.
+    #[cfg(feature = "native")]
     Update,
     Create,
     /// Begin the campaign.
@@ -177,7 +181,7 @@ fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
     let mut v = View { p, icons: &s.icons, input, focus: m.focus, count: 0, writing: false, blink };
     let action = match s.app_mode {
         _ if m.doomed.is_some() => m.doomed.as_ref().and_then(|world| delete::draw(world, &mut v)),
-        AppMode::MainMenu => start(m, &mut v),
+        AppMode::MainMenu => start(m, &mut v, s.settings.updates),
         AppMode::Paused => pause_page(&mut v, s),
         AppMode::WorldSelect => worlds(m, &mut v, s),
         AppMode::Campaign => campaign::draw(m, &mut v, s),
@@ -198,7 +202,7 @@ fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
     action
 }
 
-fn start(m: &Menu, v: &mut View) -> Option<Action> {
+fn start(m: &Menu, v: &mut View, _updates: bool) -> Option<Action> {
     v.p.curtain((v.p.w * 9 / 10).max(420), 0.9);
     let entries = [
         (block::GRASS, "Play", "Your worlds, or a new one", Action::Go(AppMode::WorldSelect)),
@@ -228,13 +232,9 @@ fn start(m: &Menu, v: &mut View) -> Option<Action> {
     if v.button(x, y, w, name, false) {
         out = Some(Action::Go(AppMode::About));
     }
-    // It would come with the next start anyway, this is for the impatient.
-    if crate::update::ready() {
-        let name = t("New version: restart");
-        let w = width(name, 14) + 36;
-        if v.button(x - w - 12, y, w, name, true) {
-            out = Some(Action::Update);
-        }
+    #[cfg(feature = "native")]
+    if _updates && m.status.is_empty() && update::draw(v, x - 12, y) {
+        out = Some(Action::Update);
     }
     out
 }
@@ -418,6 +418,7 @@ fn perform(s: &mut GameState, action: Action) {
         Action::Resume => resume(s),
         Action::Back => back(s),
         Action::Quit => ui::quit(),
+        #[cfg(feature = "native")]
         Action::Update => {
             if crate::update::restart() {
                 ui::quit();
@@ -507,8 +508,8 @@ fn perform(s: &mut GameState, action: Action) {
 fn change(s: &mut GameState, new: GameSettings) {
     let old = core::mem::replace(&mut s.settings, new);
     s.settings.save(&old);
-    if s.settings.updates {
-        crate::update::look();
+    if s.settings.updates != old.updates {
+        crate::update::automatic(s.settings.updates);
     }
     crate::state::apply_settings(s);
 }
