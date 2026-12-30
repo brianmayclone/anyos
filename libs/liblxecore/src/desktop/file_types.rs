@@ -22,10 +22,18 @@ fn ending(pattern: &str) -> Option<String> {
     (!ending.contains('.') && libopen::types::is_ending(&ending)).then_some(ending)
 }
 
+/// The tags of a text in XML without its comments.
+fn tags(xml: &str) -> impl Iterator<Item = &str> {
+    let parts = xml.split("<!--").enumerate();
+    // Behind the start of a comment, only what follows its end counts.
+    let shown = parts.filter_map(|(n, part)| if n == 0 { Some(part) } else { part.split_once("-->").map(|(_, rest)| rest) });
+    shown.flat_map(|part| part.split('<').skip(1))
+}
+
 impl Endings {
     pub fn add(&mut self, xml: &str) {
         let (mut names, mut endings): (Vec<String>, Vec<String>) = Default::default();
-        for tag in xml.split('<').skip(1) {
+        for tag in tags(xml) {
             if tag.starts_with("mime-type ") {
                 names = attribute(tag, "type").into_iter().map(str::to_ascii_lowercase).collect();
                 endings.clear();
@@ -86,6 +94,12 @@ mod tests {
             list.entries(&types.map(String::from)),
             [".odt=application/vnd.oasis.opendocument.text", ".pho=image/photo", ".pho=image/x-photo", ".ph2=image/x-photo", "a/none", "a/unknown"]
         );
+        let mut list = Endings::default();
+        list.add(
+            "<!-- <mime-type type=\"a/b\"><glob pattern=\"*.b\"/></mime-type> --><mime-type type=\"text/plain\"><!-- <glob\n \
+             pattern=\"*.old\"/>\n<glob pattern=\"*.older\"/> --><glob pattern=\"*.txt\"/></mime-type><!-- <glob pattern=\"*.c\"/>",
+        );
+        assert_eq!(list.entries(&["text/plain", "a/b"].map(String::from)), [".txt=text/plain", "a/b"]);
         let many: Vec<String> = (0..2000).map(|n| format!("text/number-{n}")).collect();
         let found = list.entries(&many);
         assert!(found.len() < many.len() && found.join(" ").len() <= LONGEST);

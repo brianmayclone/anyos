@@ -42,7 +42,10 @@ pub(super) fn add_to_older(config: &LxeConfig) {
     for (id, bundle) in present {
         let Some(opens) = lookup(config, &id).map(|app| line(&app, &endings)).filter(|line| !line.is_empty()) else { continue };
         let info = format!("{bundle}/Info.conf");
-        let Ok(old) = fs::read_to_string(&info) else { continue };
+        let Ok(old) = fs::read_to_string(&info) else {
+            complete = false;
+            continue;
+        };
         let kept = old.lines().filter(|line| !line.starts_with("opens="));
         let mut text: String = kept.flat_map(|line| [line, "\n"]).collect();
         text.push_str(&opens);
