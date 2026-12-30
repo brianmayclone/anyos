@@ -413,24 +413,35 @@ mod tests {
             .err(),
             conflict
         );
-        let mut changed = p.clone();
-        changed.version.push_str(".1");
-        let later = Receipt {
-            product: changed,
-            menu: menu.clone(),
-            registration: Default::default(),
+        let version = |suffix: &str| {
+            let mut product = p.clone();
+            product.version.push_str(suffix);
+            Receipt {
+                product,
+                menu: menu.clone(),
+                registration: Default::default(),
+            }
         };
-        let mut receipts = [Vec::new(), alloc::vec![later]].into_iter();
-        assert_eq!(
-            prepare(
-                &p,
-                || Ok(receipts.next().unwrap()),
-                || Ok(Vec::new()),
-                payload
-            )
-            .err(),
-            Some("Windows installation has changed")
-        );
+        for initial in [Vec::new(), alloc::vec![version(".1")]] {
+            let mut receipts = [initial, alloc::vec![version(".2")]].into_iter();
+            assert_eq!(
+                prepare(
+                    &p,
+                    || Ok(receipts.next().unwrap()),
+                    || Ok(Vec::new()),
+                    payload
+                )
+                .err(),
+                Some("Windows installation has changed")
+            );
+        }
+        prepare(
+            &p,
+            || Ok(alloc::vec![version(".1")]),
+            || Ok(Vec::new()),
+            payload,
+        )
+        .unwrap();
         let first = prepare(&p, || Ok(Vec::new()), active, payload).unwrap();
         assert_eq!(first.before, [menu]);
         assert!(first.records.is_empty());
