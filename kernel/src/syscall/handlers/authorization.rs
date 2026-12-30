@@ -13,6 +13,7 @@ use crate::{
 mod commands;
 pub(crate) use commands::{ask_commands, forget_commands, Answer};
 pub(crate) mod elevation;
+pub(crate) mod work;
 
 // Do not let a 32-bit uptime wrap revive an expired approval.
 pub(super) fn monotonic_ms() -> u64 {
@@ -240,10 +241,7 @@ pub(crate) fn cache_worker(executables: &[&str]) -> bool {
     if root.get(..len) != Some(b"/System/var/lxe/rootfs") {
         return false;
     }
-    let Some(child) = Owner::current() else {
-        return false;
-    };
-    let Some(exe) = scheduler::thread_linux_exe(child.tid) else {
+    let Some(exe) = scheduler::thread_linux_exe(scheduler::current_tid()) else {
         return false;
     };
     if !executables.contains(&exe.as_ref()) {
@@ -251,6 +249,13 @@ pub(crate) fn cache_worker(executables: &[&str]) -> bool {
     }
     let parent = scheduler::current_parent_tid();
     let Some(pd) = scheduler::thread_page_directory(parent) else {
+        return false;
+    };
+    // LXE of an administrator, whom nobody asks.
+    if work::during(work::Worker { tid: parent, address_space: pd.as_u64(), uid: scheduler::current_thread_uid() }) {
+        return true;
+    }
+    let Some(child) = Owner::current() else {
         return false;
     };
     let owner = Owner {
@@ -276,6 +281,9 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
             return 0;
         }
         return dialog(op, arg, ptr);
+    }
+    if arg == work::LINUX_WORK && scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::AnyOs {
+        return work::dispatch(op);
     }
     if scope(arg) == 0 || scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::AnyOs
     {
