@@ -214,6 +214,7 @@ impl Branches {
             }
             gl::draw_arrays(gl::GL_TRIANGLES, first as i32, count as i32);
         };
+        let thinning = at("uThinning");
         let morph = at("uMorph");
         gl::uniform3f(morph, 0., 0., 0.);
         for (&(x, z), chunk) in &scene.chunk_vbos {
@@ -221,9 +222,20 @@ impl Branches {
             let dz = (z * 16 + 8) as f32 - eye[2];
             let d = dx * dx + dz * dz;
             if d <= scene.fog_distance * scene.fog_distance {
-                let (first, count) = chunk.ranges.draw(mvp, Kind::Sprays, scene.leaves && d < 900., scene.rise);
+                // Only split the batch inside the transition band. By 30
+                // blocks none of the extra tips remain to pop out of view.
+                let full = scene.leaves && d <= 18. * 18.;
+                let (first, count) = chunk.ranges.draw(mvp, Kind::Sprays, full, scene.rise);
                 if count > 0 {
                     draw(chunk.vbo, first, count);
+                }
+                if scene.leaves && !full && d < 30. * 30. {
+                    let (first, count) = chunk.ranges.draw(mvp, Kind::Tips, false, scene.rise);
+                    if count > 0 {
+                        gl::uniform1f(thinning, (crate::math::sqrt(d) - 18.) / 12.);
+                        draw(chunk.vbo, first, count);
+                        gl::uniform1f(thinning, 0.);
+                    }
                 }
             }
         }

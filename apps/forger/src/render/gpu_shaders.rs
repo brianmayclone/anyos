@@ -126,6 +126,7 @@ varying vec3 vNormal;
 varying vec4 vSurface;
 varying vec3 vShadow;
 uniform sampler2D uSprays;
+uniform float uThinning;
 uniform sampler2D uShadowMap;
 uniform float uShadowStrength;
 uniform vec3 uEye;
@@ -146,7 +147,7 @@ void main() {
     vec4 twig = texture2D(uSprays, vec2(-vTexCoord.x - 2.0, vTexCoord.y));
     float cut = mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));
     float grain = fract(52.982 * fract(dot(floor(vTexCoord * 1024.0), vec2(0.06711, 0.00584))));
-    if (twig.a < cut + (grain - 0.5) * 0.16) discard;
+    if (twig.a < cut + (grain - 0.5) * 0.16 || grain < uThinning) discard;
     vec3 pigment = twig.rgb * twig.rgb;
     float leaf = clamp((twig.g - twig.r) * 6.0, 0.0, 1.0);
     float luma = dot(pigment, vec3(0.3, 0.6, 0.1));
