@@ -69,7 +69,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | L20 | Transmission (nur Oberfläche) | 3.00-2.1+deb12u1 | ? | ? | Offen. |
 | M08 | Inkscape | Inkscape 1.4.4 Apple Silicon | ja | – | Surf, SHA-256 unverändert. Finder bietet „Inkscape (Mac)“ an. Nach Systemfreigabe „Installed“, Status 0. „Inkscape“ und „Inkscape (Mac)“ getrennt im Appmenü (#2952). |
 | M11 | Cyberduck | Cyberduck 9.7.0 | ? | – | Offen. |
-| M16 | LibreOffice | Store, macOS 26.8.4.1 laut Katalog | ? | – | Offen. |
+| M16 | LibreOffice | Store, macOS 26.8.4.1 laut Katalog | nein | – | Erneuter Store-Versuch auf unveränderter 10009. 301958954 Bytes, Abbruch beim Prüfen des Downloads (#3020). Neuer Katalog auf dieser Platte noch nicht vorhanden. |
 | M17 | OBS Studio | Store, OBS Studio 33.0.3 Apple Silicon | – | ? | Offen. |
 | M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ? | Offen. |
 | M19 | Thunderbird | Thunderbird 162.0 Universal | ja | – | Surf behält „macOS“ bei und liefert die DMG (#2978). Finder → Systemfreigabe → „Installed“, Status 0. Zwei Einträge „Thunderbird“ und zusätzlich „Thunderbird (Mac)“ im Appmenü (#2952). Die beiden gleichnamigen Einträge nennen keine Plattform (#3028). |
@@ -83,7 +83,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | R013 | Git for Windows (Git GUI) | Git for Windows 2.56.1.2 x64 | ? | – | SHA-256 unverändert. Finder → lesbare GPL v2 mit Präambel statt leerem Informationsfeld. Keine Ladewarnung mehr (#2880). Rechts oben schwarzes Rechteck, Projektadresse unten angeschnitten (#3029). Vor Fortsetzung abgebrochen. |
 | R014 | VLC | VLC für Windows | ? | – | Offen. |
 | R015 | TreeSize Free | TreeSize Free 4.8.1 | ? | – | Offen. |
-| R018 | paint.net | paint.net 5.2.1 x64 | ? | – | Offen. |
+| R018 | paint.net | paint.net 5.2.1 x64 | nein | – | Gleiche ZIP-Prüfsumme, über 7-Zip entpackt. Finder → „Cannot secure output file“. Ein PE32+-Prozess, Status 1. Keine Rechtefrage (#2972). |
 | R019 | WinRAR | WinRAR 7.30 x64 deutsch | ? | – | Offen. |
 | R021 | Visual Studio Code | VS Code User x64 1.151.1 | ? | – | Surf, 261851472 Bytes. Finder → PE32-Setup. Lizenztext mit Absätzen und Überschriften statt RTF-Steuerzeichen (#2886). Ohne Zustimmung abgebrochen. |
 | R026 | LibreOffice | LibreOffice 26.8.4.1 x64 MSI | nein | – | Surf, SHA-256 unverändert. Finder → Systemfreigabe. Zuerst SetupInitialization (50), dann Abbruch bei Shellextensionsdll5 (1633). Beide SysWOW64-msiexec (PE32) enden mit 1603 (#7). |
