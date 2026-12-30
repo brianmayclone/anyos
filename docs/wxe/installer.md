@@ -604,6 +604,17 @@ the switch, Verify runs and the usual cancellation, failure, installation
 and removal checks apply. The preview can still refuse an installation
 when the condition is already true before any DLL runs.
 
+Use `--scheduled-private-stop` to test a private property in the live
+session (#7). Run the PE64 client with each DLL architecture. Between
+SetFlag at 31 and Verify at 33, StopIfSet tests `PrivateStop` at 32.
+With `STOP_MODE=E` the DLL passes an empty string to MsiSetPropertyW
+and Verify cancels with 1602. With `STOP_MODE=S` the DLL sets the value
+to `yes`. Require 1603 and the worker message
+`the package ends the installation with a message` before the next
+Verify cancellation. Without a mode the DLL leaves the property alone
+and Verify cancels with 1602 again. The live results do not distinguish
+an empty value from an absent one in the exported property snapshot.
+
 For the session identity check (#2010), run
 `bash tests/compat/build-pe-msi-action.sh OUT x86 --privilege`.
 Put the resulting `probe.msi` at `C:\probe.msi` in a disposable guest.

@@ -43,6 +43,13 @@ __declspec(dllexport) unsigned __stdcall SetFlag(unsigned session) {
     unsigned n = 4;
     if (MsiGetPropertyW(session, L"Seed", seed, &n) || n != 1 || seed[0] != '3')
         return 1603;
+#ifdef WXE_PRIVATE_STOP
+    n = 4;
+    if (MsiGetPropertyW(session, L"STOP_MODE", seed, &n)) return 1603;
+    if (n && (n != 1 || (seed[0] != 'E' && seed[0] != 'S'))) return 1603;
+    if (n && MsiSetPropertyW(session, L"PrivateStop", seed[0] == 'E' ? L"" : L"yes"))
+        return 1603;
+#endif
 #ifdef WXE_TEST_COSTED
     uint16_t complete[4];
     n = 4;

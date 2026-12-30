@@ -44,6 +44,9 @@ if (( costed )); then
 elif [[ ${3:-} == --scheduled-inputs ]]; then
     probe_flags+=(-DWXE_TEST_INPUTS)
 fi
+if [[ ${3:-} == --scheduled-private-stop ]]; then
+    probe_flags+=(-DWXE_PRIVATE_STOP)
+fi
 case $arch in
     x64) target=x86_64; machine=i386:x86-64; options=(); suffix=''; get='' ;;
     x86) target=i686; machine=i386; suffix=@12; get=@16
@@ -93,12 +96,14 @@ if [[ ${3:-} == --first-sequence || ${3:-} == --first-continue ]]; then
 fi
 
 if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
-      ${3:-} == --scheduled-stop || ${3:-} == --scheduled-product || $scheduled_type != 1 ]]; then
+      ${3:-} == --scheduled-stop || ${3:-} == --scheduled-private-stop || ${3:-} == --scheduled-product || $scheduled_type != 1 ]]; then
     client_flags=(-DWXE_SCHEDULED)
     if (( scope )); then client_flags+=(-DWXE_TEST_SCOPE); fi
     if [[ $3 == --scheduled-launch ]]; then
         client_flags+=(-DWXE_SCHEDULED_LAUNCH)
         printf 'Condition\tDescription\r\ns255\tl255\r\nLaunchCondition\tCondition\r\nNOT BLOCK_LAUNCH AND NOT Flag\tLaunch blocked\r\n' >LaunchCondition.idt
+    elif [[ $3 == --scheduled-private-stop ]]; then
+        client_flags+=(-DWXE_PRIVATE_STOP)
     elif [[ $3 == --scheduled-stop ]]; then
         client_flags+=(-DWXE_SCHEDULED_STOP)
     elif [[ $3 == --scheduled-product ]]; then
@@ -157,8 +162,10 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
         else
             printf 'SetFlag\t1\t31\r\n' >>InstallExecuteSequence.idt
         fi
-        if [[ $3 == --scheduled-stop ]]; then
-            printf 'StopIfSet\tFlag = 7 AND BLOCK_ACTION\t32\r\nVerify\t\t33\r\n' >>InstallExecuteSequence.idt
+        if [[ $3 == --scheduled-stop || $3 == --scheduled-private-stop ]]; then
+            stop_condition='Flag = 7 AND BLOCK_ACTION'
+            if [[ $3 == --scheduled-private-stop ]]; then stop_condition=PrivateStop; fi
+            printf 'StopIfSet\t%s\t32\r\nVerify\t\t33\r\n' "$stop_condition" >>InstallExecuteSequence.idt
             msiinfo export "$out/$last.msi" CustomAction >CustomAction.idt
             printf 'StopIfSet\t19\t\tAction blocked\t\r\n' >>CustomAction.idt
             msibuild "$out/$last.msi" -i CustomAction.idt
