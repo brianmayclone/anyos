@@ -58,6 +58,14 @@ pub(super) fn search(state: &AppState, x: i32, y: i32, w: u32) {
     }
 }
 
+fn dismiss_settings(id: u32) {
+    let settings = &mut crate::app().market_settings;
+    if settings.as_ref().is_some_and(|win| win.id() == id) {
+        *settings = None;
+        ui::Window::from_id(id).destroy();
+    }
+}
+
 pub(super) fn settings() {
     let state = crate::app();
     if let Some(window) = &state.market_settings {
@@ -117,11 +125,18 @@ pub(super) fn settings() {
     close.set_size(100, 28);
     close.set_position(335, height as i32 - 49);
     win.add(&close);
-    close.on_click(|_| {
-        if let Some(win) = crate::app().market_settings.take() {
-            win.destroy();
+    let id = win.id();
+    close.on_click(move |_| dismiss_settings(id));
+    win.on_key_down(move |event| {
+        if event.keycode == ui::KEY_ESCAPE {
+            dismiss_settings(id);
         }
     });
-    win.on_close(|_| crate::app().market_settings = None);
+    win.on_close(move |_| {
+        let settings = &mut crate::app().market_settings;
+        if settings.as_ref().is_some_and(|win| win.id() == id) {
+            *settings = None;
+        }
+    });
     state.market_settings = Some(win);
 }

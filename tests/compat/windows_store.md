@@ -28,6 +28,17 @@ before the call to `libmsstore::search` in the Store worker. Omit the
 query. Check for zero markers before Enter, one after Enter and two after
 Space. Moving focus alone must never start a search.
 
+## Search settings by keyboard
+
+In a disposable English profile with Microsoft searches enabled, search
+locally for `putty`. Press Ctrl+F, Tab and Enter to open Store settings.
+Use Tab and Space to turn off Microsoft searches, then Escape to close.
+The local PuTTY result and query should remain, with no online search
+button. Reopen settings and check that the box is still clear. Repeat
+the toggle and Escape to restore the previous setting and search button.
+Open settings again and use Tab twice, then Enter on **Close**. Verify
+that the query and both search options are unchanged.
+
 ## Keyboard review of the selected edition
 
 Run the offline regression with Pillow on the host and a clean installed
