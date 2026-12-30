@@ -20,6 +20,7 @@ from axe_store import BACK, CLOSE_APP, FIRST_ACTION, FIRST_TITLE, Store
 from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check
+from store_icons import installed_icons
 
 REMOVE = (760, 560)
 AEGIS = "com.beemdevelopment.aegis"
@@ -97,7 +98,9 @@ def reinstall_offline(args, disk, socket):
         guest.screenshot("cached")
         with pointer(guest, socket) as mouse:
             mouse(CLOSE_APP, "left-down", "left-up")
-        guest.wait(rb"AXE_WINDOW_CLOSED 0", 25)
+            guest.wait(rb"AXE_WINDOW_CLOSED 0", 25)
+            time.sleep(1)
+            installed_icons(guest, Store(guest, mouse).click, mouse, "aegis", personal=True)
         print("PASS offline Aegis cache after cold boot")
 
 

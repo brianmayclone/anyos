@@ -423,6 +423,18 @@ the repository or of the image. While an icon is on its way, or if there is
 none, a plain grey box stands in. Command line programs without an icon of
 their own show the symbol of their category.
 
+To compare an Android icon before and after a cold boot, run this on a
+clean image with Android support and the stock English desktop.
+
+```sh
+python3 tests/compat/store_axe.py --offline-reinstall --image build/common-base/clean/anyos-uefi.img --nvme --output build/aegis-icons
+```
+
+Compare Aegis in `install-installed-detail.png` with the Dock in
+`verify-cached.png`, the app menu in `verify-launcher.png` and My Applications
+in `verify-finder.png`. The test captures the images for visual inspection.
+On clean base `c474777bdd97` all four showed the same blue Aegis logo.
+
 Every icon needs a SHA-256.
 Prefer an address that names a version or a commit, its picture never changes.
 If a vendor exchanges a picture at another address, computers that already have

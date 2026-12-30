@@ -4,7 +4,7 @@ import re
 import time
 
 
-def installed_icons(guest, click, mouse, query):
+def installed_icons(guest, click, mouse, query, *, personal=False):
     """Capture the installed icon in the launcher and Finder for visual comparison."""
     click(332, 724)
     mouse((948, 110))  # Keep the Dock tooltip off the selected Finder row.
@@ -15,7 +15,8 @@ def installed_icons(guest, click, mouse, query):
     guest.key("esc")
     time.sleep(1)
     guest.open_terminal()
-    guest.enter("/applications/finder.app/finder /applications")
+    folder = '"$HOME/Applications"' if personal else "/applications"
+    guest.enter(f"/applications/finder.app/finder {folder}")
     launch = rb"spawn: '/applications/finder\.app/finder' -> T(\d+) "
     tid = re.search(launch, guest.wait(launch, 45))[1]
     guest.wait(rb"first_present tid=" + tid + rb" win=\d+ size=", 45)
