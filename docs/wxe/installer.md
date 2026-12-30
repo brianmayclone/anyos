@@ -1492,6 +1492,30 @@ For example, LaunchConditions can fail with 1603 before CostFinalize
 reports 1620 while the installer exits with 1603. Check account identity
 and any approval prompt separately. Keep package-specific names local.
 
+#### LibreOffice 26.8.4 x64 installer (#7)
+
+Run the unmodified MSI in a fresh offline LXE overlay per case. Use
+`wxe setup` followed by `wxe run c:/windows/system32/msiexec.exe /i c:/office.msi /qn`
+or substitute `syswow64`. The following runs used baseline `a71286e53c96`,
+MSI SHA-256 prefix `ee44cbdb322e` and diagnostic WXE `5af5c140f4ff`.
+
+| Technical account | Engine | First recorded action failure | Process exit |
+| --- | --- | --- | --- |
+| root | System32 PE32+ | CostFinalize 1620 | 1603 |
+| root | SysWOW64 PE32 | DLL action at sequence 98, 1633 | 1633 |
+| UID 1000 | SysWOW64 PE32 | None recorded | 1925 |
+
+The sequence 98 action uses a PE32+ DLL. The PE32 loader rejects this
+architecture before calling the DLL. In the UID 1000 run the baseline
+kernel reported unsupported service `0x341` during the elevation request.
+This does not establish a user decision or a LaunchConditions failure.
+
+Repeating only the root System32 case with kernel `3466d1d7b713` gave
+the same action and process statuses. Both System32 logs showed a denied
+46-byte write after the action failure. Its target and relevance remain
+unknown. Neither log supplied the deferred property snapshot. Investigate
+the live CostFinalize request before drawing conclusions about later DLLs.
+
 ### Inno Setup launcher timing (#2703)
 
 Use a trusted, interactive single-file test installer with a license page
