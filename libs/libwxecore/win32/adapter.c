@@ -400,6 +400,7 @@ _Static_assert(sizeof(UnicastNode) == (sizeof(void *) == 4 ? 48 : 64) &&
 static int nonzero_ip(const uint8_t *ip) {
     return ip[0] | ip[1] | ip[2] | ip[3];
 }
+#include "best_route.h"
 static void fill_node(IpNode *node, u32 length, uint8_t *addr, const uint8_t *ip) {
     node->length = length;
     node->address = addr;

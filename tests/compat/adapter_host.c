@@ -56,6 +56,9 @@ int main(void) {
     assert(GetAdaptersInfo(NULL, &old) == 232 && !old);
     IpRoute route;
     assert(GetBestRoute(0x08080808, 0, &route) == 1231);
+    RouteRow way;
+    InetAddress to = {.family = 2, .v4 = {8, 8, 8, 8}}, from;
+    assert(GetBestRoute2(NULL, 0, NULL, &to, 0, &way, &from) == 1231);
     count = 0;
     assert(GetAdaptersAddresses(2, 0, NULL, &result, &size) == 232);
     count = UINT32_MAX;
@@ -68,5 +71,25 @@ int main(void) {
     assert(a->type == 6 && a->index == 2 && !strcmp(a->name, "eth0"));
     assert(a->physical_len == 6 && a->gateway && a->dns && (a->flags & 4));
     assert(a->unicast->prefix_length == 24);
+    // The router leads out, the own network is reached directly.
+    luid = a->luid;
+    assert(!GetBestRoute2(&luid, 0, NULL, &to, 0, &way, &from) && way.luid == luid && way.index == 2);
+    assert(!way.prefix_length && !way.prefix.v4[0] && way.next.v4[0] == 10 && way.next.v4[3] == 2 && !way.metric);
+    assert(from.family == 2 && from.v4[0] == 10 && from.v4[3] == 15 && way.prefix.family == 2);
+    memcpy(to.v4, (uint8_t[4]){10, 0, 2, 3}, 4);
+    assert(!GetBestRoute2(NULL, 2, &from, &to, 0, &way, &from) && way.prefix_length == 24 && way.metric == 256);
+    assert(way.prefix.v4[2] == 2 && !way.prefix.v4[3] && !way.next.v4[0] && way.next.family == 2);
+    assert(GetBestRoute2(NULL, 3, NULL, &to, 0, &way, &from) == 2 && !from.family);
+    ++luid;
+    assert(GetBestRoute2(&luid, 2, NULL, &to, 0, &way, &from) == 2);
+    InetAddress other = {.family = 2, .v4 = {10, 0, 2, 99}};
+    assert(GetBestRoute2(NULL, 0, &other, &to, 0, &way, &from) == 1231);
+    to.v4[0] = 127;
+    assert(GetBestRoute2(NULL, 0, NULL, &to, 0, &way, &from) == 1231);
+    to.family = 23;
+    assert(GetBestRoute2(NULL, 0, NULL, &to, 0, &way, &from) == 1231);
+    to.family = 7;
+    assert(GetBestRoute2(NULL, 0, NULL, &to, 0, &way, &from) == 87);
+    assert(GetBestRoute2(NULL, 0, NULL, NULL, 0, &way, &from) == 87);
     puts("IP Helper OK");
 }

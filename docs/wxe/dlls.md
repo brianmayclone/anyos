@@ -1750,7 +1750,10 @@ not available. `InternetGetConnectedState` uses the same state.
 
 The adapter has a GUID that is derived from its index. IP Helper converts
 between GUID, LUID and index, and `GetIfEntry2`, `GetIfEntry` and `GetIfTable`
-describe the adapter without traffic counters. `tests/compat/build-pe-netlist.sh OUT32 OUT64` builds the
+describe the adapter without traffic counters. `GetBestRoute2` names the
+interface, the router and the own address for a destination; Node.js does not
+start its name resolution without it. There is no IPv6 route, and none to
+127.0.0.0/8 while a network adapter is present. `tests/compat/build-pe-netlist.sh OUT32 OUT64` builds the
 test, exit code 0. It needs a guest with a gateway and a name server; QEMU user
 networking with `restrict=on` hands out neither.
 
