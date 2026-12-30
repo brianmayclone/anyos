@@ -460,7 +460,10 @@ package and ownership records. This transaction covers one MSI at a time.
 It does not cover a whole installer bundle or a power failure.
 
 The worker still refuses downgrades, detection-only matches, partial removal,
-language filters and multiple matches. It requires the old MSI to fit in the
+language filters and multiple matches. It also refuses action, feature or
+component conditions that refer to the matched upgrade property. Its value
+would be missing when the worker reconstructs the removal plan.
+The worker requires the old MSI to fit in the
 in-memory package limit. An external cabinet can be restored from installed
 files. Services, self-registration, fonts, read-only files and deferred
 scripts in the old package are outside this path. Unrelated products still

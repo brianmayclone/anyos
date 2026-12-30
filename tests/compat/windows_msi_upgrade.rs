@@ -9,10 +9,16 @@ const NEW: &str = "{3BDB6920-8A74-46C9-BDE8-AB876113ADB2}";
 const EXTRA: &[u8] = b"second version only";
 
 fn package(root: &Path, newer: bool, remove: bool) -> Vec<u8> {
-    build_package(root, newer, remove, false)
+    build_package(root, newer, remove, Variant::Files)
 }
 
-fn build_package(root: &Path, newer: bool, remove: bool, registry: bool) -> Vec<u8> {
+enum Variant {
+    Files,
+    Registry,
+    Conditional(&'static str),
+}
+
+fn build_package(root: &Path, newer: bool, remove: bool, variant: Variant) -> Vec<u8> {
     let run = |program: &str, args: &[&str]| {
         let out = std::process::Command::new(program)
             .current_dir(root)
@@ -33,7 +39,7 @@ fn build_package(root: &Path, newer: bool, remove: bool, registry: bool) -> Vec<
             .replace(&OLD[1..37], &NEW[1..37])
             .replace("second.txt", "extra.txt");
     }
-    if registry {
+    if matches!(variant, Variant::Registry) {
         let marker = if newer { 22 } else { 11 };
         source = source.replace(
             "</Component>",
@@ -44,6 +50,19 @@ fn build_package(root: &Path, newer: bool, remove: bool, registry: bool) -> Vec<
             ),
         );
     }
+    if matches!(variant, Variant::Conditional(_)) {
+        source = source
+            .replace(
+                r#"<File Id="Second""#,
+                r#"</Component>
+              <Component Id="Conditional" Guid="4E08583D-7783-43A7-87C4-DF9B68715534">
+                <File Id="Second" KeyPath="yes""#,
+            )
+            .replace(
+                "</Feature>",
+                r#"<ComponentRef Id="Conditional"/></Feature>"#,
+            );
+    }
     for (name, data) in [
         ("probe.wxs", source.as_bytes()),
         ("hello.txt", version.as_bytes()),
@@ -53,6 +72,17 @@ fn build_package(root: &Path, newer: bool, remove: bool, registry: bool) -> Vec<
         std::fs::write(root.join(name), data).unwrap();
     }
     run("wixl", &["-o", "probe.msi", "probe.wxs"]);
+    if let Variant::Conditional(expr) = variant {
+        let table = run("msiinfo", &["export", "probe.msi", "Component"]);
+        let text = String::from_utf8(table).unwrap();
+        assert!(text.contains("\t\tSecond"));
+        std::fs::write(
+            root.join("Component.idt"),
+            text.replace("\t\tSecond", &format!("\t{expr}\tSecond")),
+        )
+        .unwrap();
+        run("msibuild", &["probe.msi", "-i", "Component.idt"]);
+    }
     let mut actions = run(
         "msiinfo",
         &["export", "probe.msi", "InstallExecuteSequence"],
@@ -66,7 +96,7 @@ fn build_package(root: &Path, newer: bool, remove: bool, registry: bool) -> Vec<
         "UpgradeCode\tVersionMin\tVersionMax\tLanguage\tAttributes\tRemove\tActionProperty\r\n\
          s38\tS20\tS20\tS255\ti4\tS255\ts72\r\n\
          Upgrade\tUpgradeCode\tVersionMin\tVersionMax\tLanguage\tAttributes\r\n\
-         {code}\t\t{version}\t\t1\t\tOLDER\r\n\
+         {code}\t\t{version}\t\t1\t\tOLDPRODUCT\r\n\
          {code}\t{version}\t\t\t258\t\tNEWER\r\n"
     );
     std::fs::write(root.join("InstallExecuteSequence.idt"), actions).unwrap();
@@ -125,6 +155,17 @@ fn upgrade_restores_previous_product_after_short_write() {
     };
     assert_ne!(install(&no_remove), [0]);
     check_old();
+    // A component selected only during upgrade would disappear from the
+    // removal plan once the old product is gone.
+    let control = build_package(&root, true, true, Variant::Conditional("1"));
+    assert_eq!(install(&control), [0]);
+    assert_eq!(std::fs::read(dir.join("extra.txt")).unwrap(), EXTRA);
+    assert_eq!(product(NEW, 2), [0]);
+    assert!(!dir.exists());
+    assert_eq!(install(&old), [0]);
+    let conditional = build_package(&root, true, true, Variant::Conditional("OLDPRODUCT"));
+    assert_eq!(install(&conditional), [1638]);
+    check_old();
     // Never start removing an old package from an invalid receipt.
     let mut broken = proof.clone();
     broken[0] ^= 1;
@@ -173,8 +214,8 @@ fn upgrade_restores_registry_and_files_after_second_write_is_denied() {
     std::fs::create_dir_all(&base).unwrap();
     std::fs::create_dir_all(drive.join("Windows/Temp")).unwrap();
     let previous = fs::DRIVE.replace(drive.to_str().unwrap().into());
-    let old = build_package(&root, false, true, true);
-    let new = build_package(&root, true, true, true);
+    let old = build_package(&root, false, true, Variant::Registry);
+    let new = build_package(&root, true, true, Variant::Registry);
     let check_registry = |marker: u32| {
         let expected = [4u32, 4, marker].map(u32::to_le_bytes).concat();
         REGISTRY.with(|registry| {

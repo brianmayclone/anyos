@@ -13,6 +13,27 @@ pub(super) struct Previous {
     migrate: bool,
 }
 
+// The receipt cannot reproduce a transient FindRelatedProducts result at
+// uninstall. Refuse component and feature selections that depend on it.
+fn check_selection(db: &msi::Streams, pool: &[&str], uses: impl Fn(&str) -> bool) -> Result<(), u32> {
+    for (name, width, column) in [("!Component", 12, 4), ("!Condition", 6, 2)] {
+        let Some(table) = db.get(name) else { continue };
+        let rows = table.len() / width;
+        if rows > msi::MAX_ROWS || rows * width != table.len() {
+            return Err(BAD_PACKAGE);
+        }
+        for row in 0..rows {
+            let expr = msi::word(table, 2 * (column * rows + row))
+                .and_then(|i| pool.get(i))
+                .ok_or(BAD_PACKAGE)?;
+            if uses(expr) {
+                return Err(CONFLICT);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn related(
     db: &msi::Streams,
     drive: &str,
@@ -78,11 +99,14 @@ pub(super) fn related(
             };
             // Earlier DLL-action planning treats Upgrade properties as empty.
             // Never execute such a conditional schedule with a different value.
-            if steps.iter().any(|step| {
-                step.condition
+            let uses = |condition: &str| {
+                condition
                     .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.'))
                     .any(|word| word == property)
-            }) || order("FindRelatedProducts")? >= order("RemoveExistingProducts")?
+            };
+            check_selection(db, &pool, uses)?;
+            if steps.iter().any(|step| uses(step.condition))
+                || order("FindRelatedProducts")? >= order("RemoveExistingProducts")?
                 || installed
                     .iter()
                     .any(|[c, _, _]| c.eq_ignore_ascii_case(own))
