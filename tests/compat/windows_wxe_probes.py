@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Run the WXE dialog, control, conversion and SIP probes on the clean shared base."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -44,16 +45,46 @@ def build_probes(work, sip_only):
     return [(work / f"{name}.exe", f"/System/bin/{name}.exe") for name in names]
 
 
+def run_unload64(args, work):
+    """Run each ownership case in a fresh process, even if the other fails."""
+    base = (ROOT / "clean").resolve(strict=True)
+    print("Clean base", json.loads((base / "manifest.json").read_text())["commit"], flush=True)
+    subprocess.run(["bash", Path(__file__).with_name("build-pe-unload64.sh"), work], check=True)
+    programs = ("dep64.exe", "unload64.exe")
+    files = (*programs, "uses64.dll", "drop64.dll", "again64.dll", "static64.dll")
+    drive = "/System/var/wxe/drive_c/"
+    disk = work / "wxe.qcow2"
+    overlay(base, disk, [(work / f, drive + f) for f in files])
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Windows/Win64 DLL unload")
+    failed = []
+    with boot(args, disk, fresh=True, online=False) as guest:
+        guest.command("wxe setup")
+        for program in programs:
+            path = drive + program
+            output = guest.command("wxe run --status " + path)
+            pids = re.findall(rb"wxe spawn: '" + re.escape(path.encode()) + rb"' -> T(\d+) \(pe32\+,", output)
+            exits = re.findall(rb"wxe run: process (\d+) exited with (\d+)\b", output)
+            print(program, pids, exits, flush=True)
+            if len(pids) != 1 or exits != [(pids[0], b"0")]:
+                failed.append(program)
+    check(not failed, f"failed {failed}, see {args.output}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
-    parser.add_argument("--sip-only", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--sip-only", action="store_true")
+    group.add_argument("--unload64-only", action="store_true")
     args = parser.parse_args()
     args.output = Path(tempfile.mkdtemp(dir=ROOT.parent, prefix="wxe-probes-")).resolve()
     print("Probe logs", args.output, flush=True)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
         work = Path(tmp)
+        if args.unload64_only:
+            run_unload64(args, work)
+            return
         probes = build_probes(work, args.sip_only)
         disk = work / "wxe.qcow2"
         plugins = [] if args.sip_only else ["plugin32.dll", "reject32.dll"]
