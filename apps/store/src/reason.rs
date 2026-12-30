@@ -15,8 +15,8 @@ pub fn linux_install(error: &'static str, local_file: bool) -> &'static str {
 
 /// Skip the final generic worker summary and look for the actual diagnostic of
 /// the tool.
-fn diagnostic(log: &str) -> Option<&str> {
-    log.lines().rev().find_map(|line| {
+fn diagnostics(log: &str) -> impl Iterator<Item = &str> {
+    log.lines().rev().filter_map(|line| {
         let text = line.trim();
         let reason = text
             .strip_prefix("[ERROR]")
@@ -41,9 +41,26 @@ fn offline(log: &str, reason: &str) -> bool {
         })
 }
 
+const CACHE_FAILED: &str = "Linux could not update its library cache. Installation is incomplete. See Details.";
+const INCOMPLETE: &str = "Linux package setup is incomplete. See Details and try installing again in the Store.";
+
 pub fn of(log: &str) -> Option<String> {
-    let reason = diagnostic(log)?;
-    Some(if offline(log, reason) { OFFLINE.into() } else { reason.chars().take(180).collect() })
+    let mut errors = diagnostics(log);
+    let reason = errors.next()?;
+    let incomplete = reason.starts_with("lxe ")
+        && reason.contains(": incomplete setup. Retry with lxe ");
+    // The setup summary can follow the actual error. Ignore older attempts.
+    let cause = if incomplete { errors.next().unwrap_or(reason) } else { reason };
+    if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
+        return Some(CACHE_FAILED.into());
+    }
+    if offline(log, reason) {
+        return Some(OFFLINE.into());
+    }
+    if incomplete {
+        return Some(INCOMPLETE.into());
+    }
+    Some(reason.chars().take(180).collect())
 }
 
 #[test]
@@ -57,6 +74,19 @@ fn a_missing_network_is_named() {
     assert_eq!(of(&setup(0)).as_deref(), Some(OFFLINE));
     assert_eq!(of(&setup(404)).as_deref(), Some("lxe init: bootstrap incomplete; see diagnostics above"));
     assert_eq!(of("axe: Refresh the app catalog first\n").as_deref(), Some(OFFLINE));
+}
+
+#[test]
+fn incomplete_linux_setup_offers_a_store_retry() {
+    for name in ["blender", "libreoffice"] {
+        let log = std::format!("[ERROR] lxe {name}: incomplete setup. Retry with lxe {name} --setup.\n");
+        assert_eq!(of(&log).as_deref(), Some(INCOMPLETE));
+        let cache = "[ERROR]\tlxe ldconfig: '/sbin/ldconfig' exited with status 1\n";
+        assert_eq!(of(cache).as_deref(), Some(CACHE_FAILED));
+        assert_eq!(of(&std::format!("{cache}{log}")).as_deref(), Some(CACHE_FAILED));
+        let offline = std::format!("[ERROR] libhttp failed with status 0\n{log}");
+        assert_eq!(of(&offline).as_deref(), Some(OFFLINE));
+    }
 }
 
 #[test]
