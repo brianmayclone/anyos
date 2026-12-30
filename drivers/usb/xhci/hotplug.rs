@@ -5,45 +5,42 @@ use super::*;
 use crate::drivers::{hal, pci};
 use crate::sync::mutex::Mutex;
 
-// The single PCI slot worker waits for completion before reassigning BARs
-// or turning off slot power. It never waits with a device or PCI lock held.
-enum Change {
-    Idle,
-    Pending(PciDevice, bool),
-    Running,
-    Done(bool),
+use alloc::{collections::VecDeque, sync::Arc};
+
+// At most one request per function. The PCI worker holds the affected
+// slot until all its replies arrive, but continues polling other slots.
+#[derive(Clone)]
+pub(crate) struct Request {
+    pub pci: PciDevice,
+    pub inserted: bool,
+    completion: Arc<Spinlock<Option<bool>>>,
 }
-static CHANGE: Spinlock<Change> = Spinlock::new(Change::Idle);
+
+impl Request {
+    pub fn result(&self) -> Option<bool> {
+        *self.completion.lock()
+    }
+}
+
+static CHANGES: Spinlock<VecDeque<Request>> = Spinlock::new(VecDeque::new());
 pub(super) static TOPOLOGY: Mutex<()> = Mutex::new(());
 
-pub(crate) fn change(pci: &PciDevice, inserted: bool) -> bool {
+pub(crate) fn change(pci: &PciDevice, inserted: bool) -> Option<Request> {
     if (pci.class_code, pci.subclass, pci.prog_if) != (0x0c, 3, 0x30) {
-        return false;
+        return None;
     }
-    *CHANGE.lock() = Change::Pending(pci.clone(), inserted);
-    loop {
-        {
-            let mut state = CHANGE.lock();
-            if let Change::Done(ok) = *state {
-                *state = Change::Idle;
-                return ok;
-            }
-        }
-        settle_ms(10);
-    }
+    let request = Request {
+        pci: pci.clone(),
+        inserted,
+        completion: Arc::new(Spinlock::new(None)),
+    };
+    CHANGES.lock().push_back(request.clone());
+    Some(request)
 }
 
 pub(in crate::drivers::usb) fn service() {
-    let (pci, inserted) = {
-        let mut state = CHANGE.lock();
-        if !matches!(*state, Change::Pending(..)) {
-            return;
-        }
-        let Change::Pending(pci, inserted) = core::mem::replace(&mut *state, Change::Running) else {
-            unreachable!()
-        };
-        (pci, inserted)
-    };
+    let next = CHANGES.lock().pop_front();
+    let Some(Request { pci, inserted, completion }) = next else { return };
     let done = if inserted {
         // A plug event may predate the USB worker or a long enumeration.
         let current = || pci::revalidate(&pci).is_some_and(|now| now.bars == pci.bars);
@@ -60,7 +57,7 @@ pub(in crate::drivers::usb) fn service() {
     } else {
         remove(&pci)
     };
-    *CHANGE.lock() = Change::Done(done);
+    *completion.lock() = Some(done);
 }
 
 fn remove(pci: &PciDevice) -> bool {

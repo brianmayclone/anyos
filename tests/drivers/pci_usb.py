@@ -101,8 +101,6 @@ def exercise(guest, inventory_only):
         print(f"PASS cycle {cycle + 1} at {plugged[1].decode()}", flush=True)
 
     log = guest.log.read_bytes()
-    errors = guest_diagnostics(log)
-    check(not errors, f"Guest diagnostics: {errors}")
     events = log[start:]
     check(addresses[0] == addresses[1] and re.findall(PLUG, events) == addresses, "unexpected PCI arrivals")
     check(events.count(REMOVED) == 2, "unexpected PCI removals")
@@ -145,6 +143,8 @@ def main():
             exercise(guest, args.inventory_only)
             if args.boot_controller:
                 check_peer(guest, *peer)
+        errors = guest_diagnostics(guest.log.read_bytes())
+        check(not errors, f"Guest diagnostics: {errors}")
     print("PASS PCI inventory only" if args.inventory_only else "PASS PCI xHCI and USB keyboard hotplug")
 
 

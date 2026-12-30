@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! PCI Express devices that are plugged in or removed while the system runs.
-//! Slots with hot-plug support are checked every second. A new device gets
-//! addresses from the range that the firmware reserved for its slot.
+// PCI Express devices that are plugged in or removed while the system runs.
+// Slots with hot-plug support are checked every second. A new device gets
+// addresses from the range that the firmware reserved for its slot.
 use crate::{
     arch::x86::pit,
     drivers::{
@@ -14,7 +14,6 @@ use crate::{
 };
 use alloc::vec::Vec;
 
-#[derive(Clone, Copy)]
 struct Slot {
     /// The bridge above the slot, and its PCI Express capability
     at: (u8, u8, u8),
@@ -24,6 +23,9 @@ struct Slot {
     present: bool,
     /// Switched off on request, the device is still in place
     released: bool,
+    pending: Vec<usb::xhci::hotplug::Request>,
+    retiring: bool,
+    missed_removal: bool,
 }
 impl Slot {
     fn access(&self, offset: u8, width: u8, value: Option<u32>) -> u32 {
@@ -91,6 +93,9 @@ fn slots() -> Vec<Slot> {
                         bus,
                         present: pci::devices().iter().any(|d| d.bus == bus),
                         released: false,
+                        pending: Vec::new(),
+                        retiring: false,
+                        missed_removal: false,
                     });
                 }
                 break;
@@ -164,7 +169,7 @@ fn assign(bus: u8, device: u8, function: u8, ranges: &mut Ranges) -> bool {
     true
 }
 
-fn added(slot: &Slot) {
+fn added(slot: &mut Slot) {
     slot.power(true);
     for _ in 0..20 {
         pause(100);
@@ -199,32 +204,75 @@ fn added(slot: &Slot) {
             "PCI: {:04x}:{:04x} plugged in at {:02x}:00.{}",
             p.vendor_id, p.device_id, p.bus, function
         );
-        bind(&p);
+        bind(slot, &p);
     }
 }
 /// Built-in network and USB drivers first, then the driver packages
-fn bind(p: &PciDevice) {
+fn bind(slot: &mut Slot, p: &PciDevice) {
     if p.class_code == 2 && !nt::claims(p) {
         if let Some(driver) = pci_drivers::probe_exact(p) {
             hal::register_hotplug_pci(driver, p.clone());
             return;
         }
     }
-    if p.class_code == 0x0c && !nt::claims(p) && usb::xhci::hotplug::change(p, true) {
-        return;
+    if p.class_code == 0x0c && !nt::claims(p) {
+        if let Some(request) = usb::xhci::hotplug::change(p, true) {
+            slot.pending.push(request);
+            return;
+        }
     }
     nt::plugged(p);
 }
-fn removed(slot: &Slot) {
-    for p in pci::devices().into_iter().filter(|p| p.bus == slot.bus) {
+
+fn unbind(p: &PciDevice) {
+    crate::drivers::network::unplug_wired((p.bus, p.device, p.function));
+    drop(hal::take_pci_driver(p));
+}
+
+/// A busy USB controller delays only its own slot. Keep PCI resources
+/// assigned until every function has stopped using them.
+fn ready(slot: &mut Slot) -> bool {
+    let lost = slot.missed_removal;
+    slot.pending.retain(|request| {
+        let Some(handled) = request.result() else { return true };
+        let p = &request.pci;
+        if request.inserted {
+            if !lost && !handled && pci::revalidate(p).is_some_and(|now| now.bars == p.bars) {
+                nt::plugged(p);
+            }
+        } else {
+            if !handled {
+                unbind(p);
+            }
+            pci::remove(p);
+        }
+        false
+    });
+    if !slot.pending.is_empty() {
+        return false;
+    }
+    if slot.retiring {
+        slot.power(false);
+        slot.retiring = false;
+    }
+    true
+}
+
+fn removed(slot: &mut Slot) {
+    slot.retiring = true;
+    let bus = slot.bus;
+    for p in pci::devices().into_iter().filter(|p| p.bus == bus) {
         crate::serial_println!("PCI: {:04x}:{:04x} removed", p.vendor_id, p.device_id);
-        if !nt::unplugged(&p) && !usb::xhci::hotplug::change(&p, false) {
-            crate::drivers::network::unplug_wired((p.bus, p.device, p.function));
-            drop(hal::take_pci_driver(&p));
+        if !nt::unplugged(&p) {
+            if let Some(request) = usb::xhci::hotplug::change(&p, false) {
+                slot.pending.push(request);
+                continue;
+            }
+            unbind(&p);
         }
         pci::remove(&p);
     }
-    slot.power(false);
+    ready(slot);
 }
 
 fn pause(ms: u32) {
@@ -253,28 +301,50 @@ pub(crate) fn start() {
 extern "C" fn watch() {
     let mut slots = core::mem::take(&mut *SLOTS.lock());
     loop {
-        for slot in &mut slots {
-            let now = slot.occupied();
-            if slot.pressed() && now && slot.present && !slot.released {
-                removed(slot);
-                slot.released = true;
-            }
-            if now == slot.present {
-                continue;
-            }
-            // Contacts bounce.
+        scan(&mut slots);
+        pause(1000);
+    }
+}
+
+fn scan(slots: &mut [Slot]) {
+    for slot in slots {
+        // A release can be followed by a physical replacement before the
+        // USB worker replies. Remember an empty slot even while still busy.
+        if slot.present && !slot.pending.is_empty() && !slot.missed_removal && !slot.occupied() {
             pause(200);
-            if slot.occupied() != now {
-                continue;
-            }
-            slot.present = now;
-            if now {
-                added(slot);
-            } else if !slot.released {
+            slot.missed_removal = !slot.occupied();
+        }
+        if !ready(slot) {
+            continue;
+        }
+        if core::mem::take(&mut slot.missed_removal) {
+            slot.present = false;
+            if !slot.released {
+                // Insertion finished after the device was pulled.
                 removed(slot);
             }
             slot.released = false;
+            continue;
         }
-        pause(1000);
+        let now = slot.occupied();
+        if slot.pressed() && now && slot.present && !slot.released {
+            removed(slot);
+            slot.released = true;
+        }
+        if now == slot.present {
+            continue;
+        }
+        // Contacts bounce.
+        pause(200);
+        if slot.occupied() != now {
+            continue;
+        }
+        slot.present = now;
+        if now {
+            added(slot);
+        } else if !slot.released {
+            removed(slot);
+        }
+        slot.released = false;
     }
 }
