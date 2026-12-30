@@ -66,7 +66,7 @@ class StickTest(unittest.TestCase):
             def miss(command):
                 self.assertEqual(command, "killall dd")
                 log.write_bytes(STICK + REMOVED)
-                return b"not running"
+                return b"No process found: dd\n"
 
             guest.command.side_effect = miss
             with self.assertRaises(ValueError):
@@ -76,6 +76,48 @@ class StickTest(unittest.TestCase):
     def test_removed_after_read_blocks_write(self):
         with self.assertRaises(ValueError):
             self.run_stick(STICK, remove=True)
+
+
+class InterruptionTest(unittest.TestCase):
+    def setUp(self):
+        delay = patch.object(usb_ended.time, "sleep")
+        delay.start()
+        self.addCleanup(delay.stop)
+
+    def test_failed_or_ambiguous_kill_is_not_a_restart(self):
+        for result in (b"Killed 0 process(es)\n", b"Killed 2 process(es)\n",
+                       b"Killed 1 process(es)\n" * 2, b"Killed 1 process(es) extra\n"):
+            with self.subTest(result=result):
+                guest = Mock()
+                guest.command.side_effect = [result] * 2
+                with self.assertRaises(RuntimeError):
+                    usb_ended.rounds(Mock(rounds=1), guest, None, "spoold", None)
+                guest.enter.assert_not_called()
+                with self.assertRaises(RuntimeError):
+                    usb_ended.cut_off(guest, "dd if=test", Mock())
+
+    def test_missing_process_is_bounded(self):
+        guest = Mock()
+        guest.command.side_effect = [b"No process found: spoold\n"] * 5
+        with self.assertRaisesRegex(RuntimeError, "spoold"):
+            usb_ended.rounds(Mock(rounds=1), guest, None, "spoold", None)
+        self.assertEqual(guest.command.call_count, 5)
+        guest.enter.assert_not_called()
+
+    def test_retry_after_mistyped_name(self):
+        guest = Mock()
+        guest.command.side_effect = [b"No process found: spooold\n",
+                                     b"output\nKilled 1 process(es)\r\n"]
+        self.assertTrue(usb_ended.rounds(Mock(rounds=1), guest, None, "spoold", None))
+        guest.enter.assert_called_once_with("/System/bin/spoold &")
+
+    def test_no_empty_runs(self):
+        for count in ("0", "-1"):
+            with patch.object(usb_ended.sys, "argv", ["usb_ended", "printer", "--rounds", count]), \
+                    patch.object(usb_ended.sys, "stderr", StringIO()), \
+                    patch.object(usb_ended, "make_disk") as prepare, self.assertRaises(SystemExit):
+                usb_ended.main()
+            prepare.assert_not_called()
 
 
 class CleanupTest(unittest.TestCase):

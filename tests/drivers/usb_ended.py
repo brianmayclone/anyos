@@ -186,12 +186,26 @@ def permit(guest, log, mouse):
     raise TimeoutError("the question for the camera stays")
 
 
+def ended_one(output):
+    # killall also reports "Killed 0 process(es)" when the kill failed.
+    replies = [line for line in output.splitlines()
+               if line.startswith((b"Killed ", b"No process found: "))]
+    if replies == [b"Killed 1 process(es)"]:
+        return True
+    if len(replies) == 1 and replies[0].startswith(b"No process found: "):
+        return False
+    raise RuntimeError(f"expected exactly one ended program, got {replies!r}")
+
+
 def rounds(args, guest, log, name, mouse):
     for n in range(args.rounds + 1):
         if n:
             # On a busy host a key may repeat, and then there is no such program.
-            while b"Killed" not in guest.command(f"killall {name}"):
-                pass
+            for _ in range(5):
+                if ended_one(guest.command(f"killall {name}")):
+                    break
+            else:
+                raise RuntimeError(f"could not end {name} in round {n}")
         if n or name != "spoold":
             guest.enter(f"/System/bin/{name} &")
         if mouse:
@@ -218,7 +232,7 @@ def cut_off(guest, command, check_stick):
             check_stick()
         guest.enter(command + " &")
         time.sleep(.8)
-        if b"Killed" in guest.command("killall dd"):
+        if ended_one(guest.command("killall dd")):
             return
     raise RuntimeError("no dd could be ended in time")
 
@@ -291,6 +305,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--stall-printer", action="store_true", help="hold the first print block until cancelled")
     args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
     if args.stall_printer and args.device != "printer":
         parser.error("--stall-printer requires printer")
     work = Path(tempfile.mkdtemp(prefix=f"usb-ended-{args.device}-", dir=args.work))
