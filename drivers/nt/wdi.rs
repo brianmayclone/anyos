@@ -699,13 +699,14 @@ unsafe fn keep(h: &'static Host) -> Result<(), &'static str> {
     if !ready {
         return if now() - link.since > 10_000 { Err("handshake timed out") } else { Ok(()) };
     }
-    link.online = true;
     let (peer, security) = (link.bss.bssid, link.bss.security);
     h.radio.0.lock().online = true;
-    let end = now() + 500;
-    while !network::select_wifi_primary(true) && now() < end {
-        context::outside(|| context::pause(1));
+    // Not while another adapter hands over its frames. The next round tries
+    // again; without the switch there would be a connection without a network.
+    if !network::select_wifi_primary(true) {
+        return Ok(());
     }
+    link.online = true;
     wifi::port_authorized(id, peer, security);
     if !wifi::is_connected() {
         return Err("connection was superseded");
