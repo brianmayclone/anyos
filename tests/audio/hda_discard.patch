@@ -1,14 +1,24 @@
+--- a/drivers/audio/hda_backlog.rs
++++ b/drivers/audio/hda_backlog.rs
+@@ -9,2 +9,3 @@
+     last: u32,
++    pub(crate) discarded: Option<(u32, usize)>,
+ }
+@@ -17,2 +18,3 @@
+             last: now,
++            discarded: None,
+         }
+@@ -29,2 +31,3 @@
+         if now.wrapping_sub(self.last) > 300 || available > RING - PAGE {
++            self.discarded = Some((now.wrapping_sub(self.last), self.tail));
+             self.tail = head;
 --- a/kernel/src/drivers/audio/hda/input.rs
 +++ b/kernel/src/drivers/audio/hda/input.rs
-@@ -124,8 +124,11 @@
-     let mut available = (head + BYTES - dma.tail) % BYTES;
-     // Keep at least one full DMA page between the copy and the writer.
-     if elapsed > 300 || available > BYTES - BUF_SIZE {
-+        let tail = dma.tail;
-         dma.tail = head;
-         dma.last = now;
+@@ -123,2 +123,7 @@
+     let (offset, count) = dma.cursor.read(head % BYTES, now, out.len());
++    if let Some((elapsed, tail)) = dma.cursor.discarded.take() {
 +        drop(guard);
-+        serial_verbose_println!("HDA discard elapsed={} tail={} head={}", elapsed, tail, head);
-         return Some(0);
-     }
-     available = available.min(out.len()).min(BYTES - dma.tail) & !3;
++        serial_verbose_println!("HDA discard elapsed={} tail={} head={}", elapsed, tail, offset);
++        return Some(0);
++    }
+     if count > 0 {

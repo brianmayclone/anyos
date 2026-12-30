@@ -12,6 +12,10 @@ For --numbered-pause --trace-discard apply tests/audio/hda_discard.patch
 in a disposable source tree and pass its verbose kernel via --power-kernel.
 The probe expects one stale read. Logging after unlocking may affect timing.
 
+For --overtake use the same patched kernel. Two short pauses with a read
+between them must leave more than a ring unread within the 300 ms limit.
+The numbered source must match the full observed backlog exactly.
+
 For --gain-trace apply tests/audio/hda_gain.patch to a disposable source
 tree, build the kernel there and pass its flat image via --power-kernel.
 Use verbose boot. The patch records successful input gain reads under the
@@ -41,6 +45,7 @@ def parse_args():
     mode.add_argument("--kill-pending", action="store_true", help="terminate a pending requester and deny a fresh request")
     mode.add_argument("--kill-input", action="store_true", help="terminate the recording child during capture")
     mode.add_argument("--exit-input", action="store_true", help="exit during capture without an explicit stop")
+    mode.add_argument("--overtake", action="store_true", help="force a numbered DMA overtake in two short pauses")
     mode.add_argument("--numbered-pause", action="store_true", help="measure source index gap across stale input discard")
     mode.add_argument("--numbered-input", action="store_true", help="check frame sequence through a short pause")
     mode.add_argument("--brief-input", action="store_true", help="read buffered input after a short pause")
@@ -68,9 +73,13 @@ def parse_args():
     cli.add_argument("--monitor", type=Path, help="check the sound menu on a 1024x768 gain-trace fixture")
     cli.add_argument("--trace-discard", action="store_true", help="require hda_discard.patch for the numbered pause")
     args = cli.parse_args()
-    if args.trace_discard and not (args.numbered_pause and args.power_kernel):
+    if args.overtake:
+        if not args.power_kernel:
+            cli.error("--overtake requires --power-kernel with hda_discard.patch")
+        args.trace_discard = True
+    if args.trace_discard and not ((args.numbered_pause or args.overtake) and args.power_kernel):
         cli.error("--trace-discard requires --numbered-pause and --power-kernel")
-    args.pause_input = args.pause_input or args.numbered_pause
+    args.pause_input = args.pause_input or args.numbered_pause or args.overtake
     args.brief_input = args.brief_input or args.numbered_input
     args.capture_only = args.input_only or args.brief_input or args.pause_input or args.exit_input or args.kill_input or bool(args.sequence)
     args.expect_idle = args.deny_only or args.kill_pending
@@ -101,7 +110,7 @@ def main():
     if args.power_kernel:
         inject_esp_kernel(base / DISK, disk, args.power_kernel)
     devices = microphone(args.output / "sound")
-    if args.numbered_input or args.numbered_pause:
+    if args.numbered_input or args.numbered_pause or args.overtake:
         from hda_sequence import numbered_frames
         (args.output / "sound/tone.raw").write_bytes(numbered_frames(48000 * 60))
     devices[devices.index("intel-hda")] += ",debug=2"
@@ -164,8 +173,8 @@ def main():
                 mode = "refuse" if args.deny_only else "input"
                 if args.pause_input or args.brief_input:
                     mode = "pause" if args.pause_input else "brief"
-                if args.numbered_input or args.numbered_pause:
-                    mode = "gap" if args.numbered_pause else "numbered"
+                if args.numbered_input or args.numbered_pause or args.overtake:
+                    mode = "overtake" if args.overtake else "gap" if args.numbered_pause else "numbered"
                 guest.enter("hdaprobe " + mode)
                 answer(guest, mouse, args.output, "synthetic", allow=not args.deny_only)
                 success = f"PASS HDA {mode} only".encode()
@@ -213,10 +222,10 @@ def main():
     if args.capture_only:
         skipped = verify_input_only(trace.splitlines(), runs=2 if args.sequence in ("reopen", "replace") else 1,
                           guest_log=log, pause=args.pause_input, brief=args.brief_input,
-                          numbered_pause=args.numbered_pause)
+                          numbered_pause=args.numbered_pause, overtake=args.overtake)
         if args.trace_discard:
             from hda_sequence import verify_discard
-            verify_discard(log, skipped)
+            verify_discard(log, skipped, overtake=args.overtake)
         verify_input_release(tail, (args.output / "sound/played.raw").stat().st_size)
         check(not diagnostics, "guest diagnostics")
         print("PASS HDA capture and stop without playback")
