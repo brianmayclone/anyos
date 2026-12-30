@@ -42,7 +42,10 @@ def measure(data, expected, *, worker_count=1):
 def main():
     cli = parser()
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
+    cli.add_argument("--wxe", type=Path, help="override WXE only in the private overlay")
+    cli.add_argument("--x64", action="store_true", help="use the System32 installer for the x86 packages")
     args = cli.parse_args()
+    folder, abi = ("system32", "pe32+") if args.x64 else ("syswow64", "pe32")
     base = args.base.resolve(strict=True)
     meta = json.loads((base / "manifest.json").read_text())
     check(meta["flavor"] == "clean", "use a clean baseline")
@@ -52,29 +55,43 @@ def main():
     script = Path(__file__).with_name("build-msi-filter.sh")
     subprocess.run(["bash", script, out], check=True)
     disk = out / "run.qcow2"
-    packages = [(path, DRIVE + path.name) for path in out.glob("*.msi")]
-    overlay(base, disk, packages)
+    changes = [(path, DRIVE + path.name) for path in out.glob("*.msi")]
+    if args.wxe:
+        changes.append((args.wxe.resolve(strict=True), "/System/bin/wxe"))
+    overlay(base, disk, changes)
     args.persistent_overlay = True
     with boot(args, disk, qmp=str(out / "qmp"), fresh=True, online=False, cpus=4) as guest:
         guest.delay = .055
         guest.command("wxe setup", timeout=120)
-        for name, operation, status in [("invalid", "i", 1620), ("plain", "i", 0),
-                                        ("plain", "x", 0), ("plain", "x", 1605),
-                                        ("valid", "i", 0), ("valid", "x", 0), ("valid", "x", 1605)]:
-            command = f"wxe run c:/windows/syswow64/msiexec.exe /{operation} c:/{name}.msi /qn"
+        cases = [("invalid", "i", 1620), ("plain", "i", 0),
+                 ("plain", "x", 0), ("plain", "x", 1605),
+                 ("valid", "i", 0), ("valid", "x", 0), ("valid", "x", 1605)]
+        for name, operation, status in cases:
+            command = f"wxe run c:/windows/{folder}/msiexec.exe /{operation} c:/{name}.msi /qn"
             if operation == "i":
                 command += " PUBLIC_FLAG=1"
-            data = guest.command(command, expected_status=status)
-            launch, total = measure(data, status)
-            for leaf, size in (("hello.txt", 5), ("shared.txt", 7), ("second.txt", 9)):
-                prefix = (APP + leaf + " size=").encode()
-                if operation == "i" and status == 0 and leaf != "second.txt":
-                    check(prefix + str(size).encode() + b" " in data, f"missing payload {leaf}")
-                else:
-                    check(prefix not in data, f"unexpected writes to {leaf}")
-            print(name, operation, status, "worker start ms", launch, "total ms", total)
-
+            guest.command(command, expected_status=status)
         guest.command("sync")
+        log = guest.log
+
+    # The shell can return before the kernel prints the installer exit.
+    # Split the completed serial log at installer starts, not shell exits.
+    trace = log.read_bytes()
+    starts = [m.start() for m in re.finditer(rb"\[\d+\] wxe spawn: '[^']+/msiexec\.exe' -> T\d+ ", trace)]
+    check(len(starts) == len(cases), "unexpected number of MSI launches")
+    for (name, operation, status), begin, end in zip(cases, starts, starts[1:] + [len(trace)]):
+        data = trace[begin:end]
+        launch, total = measure(data, status)
+        engine = re.search(rb"wxe spawn: '[^']+/windows/([^/]+)/msiexec\.exe' -> T\d+ \(([^,]+),", data, re.I)
+        check(engine and engine[1].lower() == folder.encode() and engine[2] == abi.encode(),
+              "unexpected MSI engine path or architecture")
+        for leaf, size in (("hello.txt", 5), ("shared.txt", 7), ("second.txt", 9)):
+            prefix = (APP + leaf + " size=").encode()
+            if operation == "i" and status == 0 and leaf != "second.txt":
+                check(prefix + str(size).encode() + b" " in data, f"missing payload {leaf}")
+            else:
+                check(prefix not in data, f"unexpected writes to {leaf}")
+        print(name, operation, status, "worker start ms", launch, "total ms", total)
 
     files = read(disk, [DRIVE + "valid.msi", APP + "hello.txt", APP + "second.txt", APP + "shared.txt",
                         APP + ".wxe-msi"])

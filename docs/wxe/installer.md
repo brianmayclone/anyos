@@ -283,10 +283,11 @@ bash tests/compat/build-pe-msi-session.sh game/test32.exe game/test64.exe -DWXE_
 
 The installation worker runs with the caller's identity and receives package
 bytes or a product code and bounded UTF-16 installation properties over pipes.
-The worker sends a final error as a status word without a payload. After
-reading that word the caller closes its request writer and reads for the
-end of the reply pipe before returning the original MSI error (#2992).
-An interrupted exchange skips this read. Pipe closure occurs during cleanup
+The worker sends a single status word for completed installs, removals and
+errors. The caller closes its request writer and reads for the end of the
+reply pipe before returning that status (#2992). An interrupted exchange
+skips this read. Successful package path and session queries read their
+payloads instead. Pipe closure occurs during cleanup
 and does not prove process exit. Check the worker exits separately with
 the two-account probe.
 The [native installer guide](README.md#windows-installer-packages) covers
@@ -1263,6 +1264,12 @@ cost of verbose logging.
 Run `python3 tests/compat/windows_msi_filter.py --nvme --base build/common-base/clean --output build/filter-first`
 with wixl, msibuild, msiinfo, Clang, llvm-dlltool and lld-link on PATH. Use
 a fresh output directory and a clean guest with serial logging enabled.
+Pass `--wxe PATH` to replace only the launcher and its bundled libraries in
+the private overlay. The default engine is SysWOW64 (PE32). Repeat with
+`--x64` in a separate output directory to run the x86 packages under
+System32 (PE32+). Each invocation checks the engine path and architecture
+in the spawn record and requires a single successful native worker exit
+before the installer exits (#2992).
 
 This synthetic test adds one ISComponentExtended row to the x86 scheduled
 action fixture. All installation attempts pass PUBLIC_FLAG=1 so that the second DLL

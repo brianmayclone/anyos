@@ -338,10 +338,10 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
         status = 1601;
     }
-    // A native worker sends a final error without a payload, then exits.
+    // Errors and completed installs/removals have no response payload.
     // Let it close its sole pipe writer before msiexec can tear it down.
     // Preserve the reported MSI status even if the pipe has already closed.
-    if (ok && status) {
+    if (ok && (status || action == 1 || action == 2)) {
         Byte unused;
         unsigned count = 0;
         ReadFile(out[0], &unused, 1, &count, NULL);
