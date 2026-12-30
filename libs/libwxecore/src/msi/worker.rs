@@ -2,10 +2,10 @@
 //! code, never a native path, executable, command line or installation directory.
 mod upgrade;
 mod snapshot;
+#[cfg(test)]
+pub(crate) use snapshot::compare_order;
 use snapshot::decode_changes;
-use super::scratch::{Scratch, View, PULL};
-use super::staged::cache_name;
-use super::transaction::{check, read, Input, Mode, RECEIPT};
+use super::{scratch::{Scratch, View, PULL}, staged::cache_name, transaction::{check, read, Input, Mode, RECEIPT}};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
 

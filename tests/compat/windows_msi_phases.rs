@@ -301,6 +301,11 @@ fn check_snapshot(guard: Guard, label: &str) {
             ("PrivateFlag\0yes\0", Some(&["Optional"])),
         ]
     };
+    if matches!(guard, Guard::Triple | Guard::TripleAssigned) {
+        let inactive = &["Optional", "Unselected"];
+        let replay: &[&str] = if matches!(guard, Guard::TripleAssigned) { inactive } else { &[] };
+        super::msi::worker::compare_order(&data, "PrivateFlag\0\0", inactive, replay);
+    }
     for &(snapshot, ordered) in cases {
         let active = ordered.filter(|_| !matches!(guard, Guard::Tied));
         let mut reply = Vec::new();

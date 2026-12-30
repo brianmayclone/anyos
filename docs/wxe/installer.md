@@ -426,6 +426,15 @@ worker then requests Selected exactly once and reaches the deliberate
 cancellation at BeforeFolders for all three replies. The snapshot trace
 still describes the original reply in slot 2. It precedes the assignment.
 
+For the explicit empty reply, the host test also runs strict costing on
+the single-feature fixture with and without the private override. The
+initial order check succeeds in both packages. Without the assignment,
+the inactive set changes from Optional and Unselected to empty on replay.
+With the assignment both names remain inactive. A separate order check
+on replay succeeds only in that case. Features, components,
+aliases, directory overrides and advertised features agree in each pair.
+This check models replay inputs without installing or removing files.
+
 For a diagnostic WXE build add `--features libwxecore/msi-snapshot-trace`
 to the Cargo build of `wxe`. This feature is off by default. After the
 live prefix completes with at least one successful action reply, the

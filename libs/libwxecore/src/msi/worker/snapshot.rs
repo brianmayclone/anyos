@@ -30,3 +30,35 @@ pub(super) fn trace(db: &super::super::Streams, pool: &[&str], changes: &Options
         anyos_std::fs::write(2, line.as_bytes());
     });
 }
+
+/// Inspect a single-feature host fixture without running the file transaction.
+/// Replay drops the private callback values and keeps the default selection.
+#[cfg(test)]
+pub(crate) fn compare_order(input: &[u8], reply: &str, expected_live: &[&str], expected_replay: &[&str]) {
+    use super::super::{compound, sequence, strings};
+    let db = compound::decode(input).unwrap();
+    let pool = strings(&db).unwrap();
+    let mut options = decode_changes(reply).unwrap();
+    options.registry = true;
+    options.immediate = true;
+    options.deferred = true;
+    let live = sequence::cost(&db, &options, true).unwrap();
+    assert_eq!(live.features.len(), 1);
+    assert!(live.advertised.is_empty() && live.overrides.is_empty());
+    options.values.clear();
+    options.replay = true;
+    let replay = sequence::cost(&db, &options, true).unwrap();
+    assert_eq!(live.features, replay.features);
+    assert_eq!(live.components, replay.components);
+    assert_eq!(live.aliases, replay.aliases);
+    assert_eq!(live.overrides, replay.overrides);
+    assert_eq!(live.advertised, replay.advertised);
+    assert!(live.inactive_deferred.iter().copied().eq(expected_live.iter().copied()));
+    assert!(replay.inactive_deferred.iter().copied().eq(expected_replay.iter().copied()));
+    let ordered = |preview: &sequence::Preview<'_>| {
+        sequence::transaction_steps(&db, &pool, &preview.assignments, &preview.inactive_deferred).is_some()
+    };
+    assert!(ordered(&live));
+    // Independent check. The installer itself compares the inactive sets.
+    assert_eq!(ordered(&replay), expected_live == expected_replay);
+}
