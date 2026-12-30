@@ -45,6 +45,37 @@ fn nonempty_remove_registry_is_rejected_before_reading_payload() {
     .is_none());
 }
 
+#[test]
+fn installed_program_action_is_not_a_directory_command() {
+    let input = std::fs::read(std::env::var("WXE_TEST_MSI").unwrap()).unwrap();
+    let mut db = compound::decode(&input).unwrap();
+    let options = Options {
+        registry: true,
+        deferred: true,
+        ..Options::default()
+    };
+    let name = add_text(&mut db, "RunInstalledFile");
+    let file = u16::try_from(word(&db["!File"], 0).unwrap()).unwrap();
+    let args = add_text(&mut db, "/example");
+    let condition = add_text(&mut db, "NOT REMOVE");
+    // Source is a File key (type 18), not a Directory key (type 34).
+    let row = [name, 0x8000 + 3154, file, args, 0, 0];
+    db.insert("!CustomAction".into(), row.into_iter().flat_map(u16::to_le_bytes).collect());
+    assert_eq!(plan(&db, &options).unwrap().files.len(), 2);
+
+    let seq = db.get_mut("!InstallExecuteSequence").unwrap();
+    let rows = seq.len() / 6;
+    for (column, field) in [name, condition, 0x8000 + 4001].into_iter().enumerate().rev() {
+        let at = (column + 1) * 2 * rows;
+        seq.splice(at..at, field.to_le_bytes());
+    }
+    assert!(super::sequence::with_options(&db, &options).is_some());
+    assert!(super::sequence::cost(&db, &options, true).is_none());
+    assert!(plan_with::<Vec<u8>>(&db, &options, |_| {
+        panic!("unsupported file action must fail before reading payload")
+    }).is_none());
+}
+
 fn with_location(target: &str, condition: &str, order: u16) -> Streams {
     let input = std::fs::read(std::env::var("WXE_TEST_MSI").unwrap()).unwrap();
     let mut db = compound::decode(&input).unwrap();

@@ -1058,6 +1058,21 @@ actions to the live planner. Compare `whole` with `late` to distinguish a
 rejected full plan from a successful fallback with no calls. The test
 reads metadata and never calls package DLLs.
 
+The same host check reports up to 128 positive execute-sequence rows
+whose deferred action type the script engine does not support. A row is
+a declaration. Its presence does not mean the installer ran the action.
+
+For WinDirStat 2.9.3 x64 (#2511), the unmodified MSI (2,486,272 bytes,
+SHA-256 `96c4c4beb63c7c5ad6b1a206f96560d7a9a2b6063f3cd175a82f392977a9af5d`)
+reports `unsupported deferred kind=3154 position=4001`. The action
+`DoLegacyUninstall` names the installed file `File_Main` and supplies
+`/LegacyUninstall` as its argument. Its type uses a File key (18) with
+Continue, InScript and NoImpersonate. The supported directory command
+uses a Directory key (34). The strict host planner rejects the scheduled
+type before evaluating `NOT REMOVE`. The ordinary preview still reports
+one unresolved action. The 1620 guest log on 0.6.10009 does not identify
+the rejected row. Other checks may also prevent installation.
+
 Match each `guard` line to a snapshot by position and slot from the same
 package. The flags identify a Property row, an AppSearch destination and
 a type 51 or 307 assignment with zero ExtendedType, respectively. These

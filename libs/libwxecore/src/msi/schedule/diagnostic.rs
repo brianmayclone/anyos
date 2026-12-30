@@ -60,6 +60,14 @@ fn steps_of_a_package() {
     std::println!("index {:?}", actions.is_some());
     std::println!("steps {:?}", steps.is_some());
     if let (Some(actions), Some(steps)) = (&actions, &steps) {
+        // A preview can count a deferred row even when the script cannot run its kind.
+        for (position, kind) in steps.iter().filter_map(|step| {
+            let &(kind, _, _) = actions.get(step.name)?;
+            (step.order > 0 && kind & 1024 != 0 && !super::super::deferred::supported(kind))
+                .then_some((step.order, kind))
+        }).take(128) {
+            std::println!("unsupported deferred kind={kind} position={position}");
+        }
         inspect(&db, &pool, &[], |order, slot, key, _| {
             match sources(&db, &pool, actions, key) {
                 Some((default, search, assignment)) => std::println!(
