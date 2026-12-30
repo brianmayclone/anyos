@@ -106,6 +106,14 @@ void mainCRTStartup(void) {
     top = CreateWindowExW(0, c.name, 0, 0x80000000, 0, 0, 40, 40, 0, 0, instance, 0);
     CHECK(29, hidden && middle && child && top && SetParent(child, top) == middle);
     CHECK(30, SetWindowPos(hidden, 0, 0, 0, 0, 0, 0x53) && IsWindowVisible(hidden));
+#ifdef _M_IX86
+    // Once the original host is visible the child cannot be lent to a third
+    // host. The failed move must leave it in its existing hidden container.
+    other = CreateWindowExW(0, c.name, L"Third host", 0x80000000, 0, 0, 40, 40, 0, 0, instance, 0);
+    CHECK(38, other && !SetParent(child, other));
+    CHECK(39, GetParent(child) == top && IsChild(top, child) && !IsChild(other, child));
+    CHECK(40, DestroyWindow(other) && IsWindow(child));
+#endif
     CHECK(31, SetParent(child, middle) == top && GetParent(child) == middle && GetAncestor(child, 2) == hidden);
     paint_target = child;
     painted = 0;

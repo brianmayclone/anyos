@@ -4,7 +4,7 @@
 // without a parent in such a window and moves it into its form later. The
 // child lives in a hidden native window, its carrier, until SetParent shows it
 // elsewhere. The program only sees the parent it named. As in window64.h.
-enum { NO_PIXELS = 0x7ffe0000, REPARENT_CHILD = 0x175, DESTROY_NATIVE = 0x119 };
+enum { NO_PIXELS = 0x7ffe0000, NATIVE_PARENT = 0x12c, REPARENT_CHILD = 0x175, DESTROY_NATIVE = 0x119 };
 
 u32 wxe_make_carrier(u32 parent, u32 style) {
     if (!(style & 0x40000000u) || parent < NO_PIXELS || parent == UINT32_MAX - 2) return 0;
@@ -58,12 +58,16 @@ int wxe_move_child(u32 h, u32 parent) {
         parent_changed(h, parent, 0);
         return 1;
     }
-    if (!carrier) {
-        if (elsewhere) wxe_call(PEERS, PEER_EMBED, h, 0, 0);
-        if (wxe_call(REPARENT_CHILD, h, parent, 0, 0)) {
-            parent_changed(h, parent, 0);
-            return 1;
+    // Keep an outstanding loan until the original host accepts the child.
+    // For another host EMBED checks the new destination before replacing it.
+    u32 original = !carrier && elsewhere ? wxe_call(NATIVE_PARENT, h, 0, 0, 0) : 0;
+    if (!carrier && (!elsewhere || original) && wxe_call(REPARENT_CHILD, h, parent, 0, 0)) {
+        if (elsewhere && !wxe_call(PEERS, PEER_EMBED, h, 0, 0)) {
+            if (original != parent) wxe_call(REPARENT_CHILD, h, original, 0, 0);
+            return fail(50);
         }
+        parent_changed(h, parent, 0);
+        return 1;
     }
     // Another top-level window: the hidden one shows its child there.
     if (!wxe_call(PEERS, PEER_EMBED, h, parent, 0)) return fail(50);
