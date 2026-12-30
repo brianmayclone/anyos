@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Run the WXE dialog, control, conversion and SIP probes on the clean shared base."""
+"""Run the WXE dialog, control, conversion, SIP and loader probes on the clean shared base."""
 import argparse
 import json
 import os
@@ -47,15 +47,39 @@ def build_probes(work, sip_only):
 
 def run_unload64(args, work):
     """Run each ownership case in a fresh process, even if the other fails."""
-    base = (ROOT / "clean").resolve(strict=True)
-    print("Clean base", json.loads((base / "manifest.json").read_text())["commit"], flush=True)
     subprocess.run(["bash", Path(__file__).with_name("build-pe-unload64.sh"), work], check=True)
     programs = ("dep64.exe", "unload64.exe")
-    files = (*programs, "uses64.dll", "drop64.dll", "again64.dll", "static64.dll")
+    dlls = ("uses64.dll", "drop64.dll", "again64.dll", "static64.dll")
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Windows/Win64 DLL unload")
+    run_win64(args, work, programs, dlls)
+
+
+def run_image_section(args, work):
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Tickets/Win64 image section")
+    name = "image64.exe"
+    subprocess.run(["bash", Path(__file__).with_name("build-pe-image-section.sh"), work / name],
+                   check=True)
+    run_win64(args, work, (name,))
+
+
+def verify_win64(path, output):
+    pattern = rb"wxe spawn: '" + re.escape(path.encode()) + rb"' -> T(\d+) \(pe32\+,"
+    starts = list(re.finditer(pattern, output))
+    exits = list(re.finditer(rb"wxe run: process (\d+) exited with (\d+)\b", output))
+    check(len(starts) == len(exits) == 1 and int(starts[0][1]) > 0
+          and starts[0].end() <= exits[0].start()
+          and exits[0].groups() == (starts[0][1], b"0"),
+          f"{path} Win64 starts {[m[1] for m in starts]}, exits {[m.groups() for m in exits]}")
+    return int(starts[0][1])
+
+
+def run_win64(args, work, programs, dlls=()):
+    base = (ROOT / "clean").resolve(strict=True)
+    print("Clean base", json.loads((base / "manifest.json").read_text())["commit"], flush=True)
+    files = (*programs, *dlls)
     drive = "/System/var/wxe/drive_c/"
     disk = work / "wxe.qcow2"
     overlay(base, disk, [(work / f, drive + f) for f in files])
-    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Windows/Win64 DLL unload")
     failed = []
     with boot(args, disk, fresh=True, online=False) as guest:
         guest.command("wxe setup")
@@ -63,6 +87,7 @@ def run_unload64(args, work):
             path = drive + program
             try:
                 output = guest.command("wxe run --status " + path)
+                pid = verify_win64(path, output)
             except GuestLost:
                 raise
             except RuntimeError as error:
@@ -71,11 +96,7 @@ def run_unload64(args, work):
                 print(program, error, flush=True)
                 failed.append(program)
                 continue
-            pids = re.findall(rb"wxe spawn: '" + re.escape(path.encode()) + rb"' -> T(\d+) \(pe32\+,", output)
-            exits = re.findall(rb"wxe run: process (\d+) exited with (\d+)\b", output)
-            print(program, pids, exits, flush=True)
-            if len(pids) != 1 or exits != [(pids[0], b"0")]:
-                failed.append(program)
+            print("PASS", program, "T" + str(pid), flush=True)
     check(not failed, f"failed {failed}, see {args.output}")
 
 
@@ -86,11 +107,15 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--sip-only", action="store_true")
     group.add_argument("--unload64-only", action="store_true")
+    group.add_argument("--image-section-only", action="store_true")
     args = parser.parse_args()
     args.output = Path(tempfile.mkdtemp(dir=ROOT.parent, prefix="wxe-probes-")).resolve()
     print("Probe logs", args.output, flush=True)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
         work = Path(tmp)
+        if args.image_section_only:
+            run_image_section(args, work)
+            return
         if args.unload64_only:
             run_unload64(args, work)
             return
