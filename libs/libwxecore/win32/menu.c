@@ -405,7 +405,6 @@ int WIN(DrawMenuBar, 4) DrawMenuBar(uintptr_t h) {
     return InvalidateRect(h, NULL, 0);
 }
 
-#ifdef _M_X64
 // What the menu bar of the desktop shows, in its own format: "MENU", number of
 // menus, then per menu its name, number of items and each item with number,
 // flags and text. Bits 8 to 11 of the flags hold the depth of a submenu.
@@ -460,7 +459,19 @@ static u32 items(Out *o, const Entry *e, u32 depth, u32 n) {
     }
     return n;
 }
-u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
+// An ampersand introduces an access key. A pair prints one ampersand.
+static u32 menu_fold(u32 c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7) ? c + 32 : c;
+}
+static int menu_matches(const u16 *s, u32 key) {
+    for (; *s && *s != 9; ++s) {
+        if (*s != '&') continue;
+        if (!s[1]) break;
+        if (*++s != '&') return menu_fold(*s) == menu_fold(key);
+    }
+    return 0;
+}
+static u32 describe_bar(uintptr_t h, uint8_t *out, u32 room, u32 key, u32 *index) {
     Out o = {out, 0, room};
     u32 count = 0;
     Menu *m = lock_menu(h);
@@ -469,6 +480,8 @@ u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
     number(&o, 0);
     for (const Entry *e = m->items; e && count < 31 && o.at + 1200 < room; e = e->next) {
         if ((e->type & 0x800) || !e->text || !*e->text) continue;
+        if (key && *index == UINT32_MAX && !(e->state & 3) && menu_matches(e->text, key))
+            *index = count;
         label(&o, e->text);
         u32 at = o.at;
         number(&o, 0);
@@ -480,6 +493,42 @@ u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
     leave_tree();
     put32(&o, 4, count);
     return count ? o.at : 0;
+}
+// Only an unhandled SC_KEYMENU requests activation. The index refers to
+// the transmitted titles, before the desktop inserts its program menu.
+#ifdef _M_X64
+DISPATCH_IMPORT int WxeWindowMenu(uintptr_t, u32, const void *);
+#else
+// PE32 has no idle menu refresh. Replace the old bar on SetMenu, including
+// the case where the application removes the menu after a keyboard request.
+void wxe_set_menu32(uintptr_t hwnd, uintptr_t menu) {
+    uint8_t *data = menu ? malloc(60000) : NULL;
+    if (menu && !data) return;
+    u32 bytes = menu ? describe_bar(menu, data, 60000, 0, NULL) : 0;
+    wxe_call(0x189, hwnd, bytes, U(data), 0);
+    free(data);
+}
+#endif
+void wxe_menu_activate(uintptr_t hwnd, uintptr_t menu, u32 key) {
+    uint8_t *data = malloc(60000);
+    if (!data) return;
+    u32 index = UINT32_MAX;
+    u32 bytes = describe_bar(menu, data + 8, 59992, key, &index);
+    if (bytes && (!key || index != UINT32_MAX)) {
+        Out prefix = {data, 0, 8};
+        number(&prefix, 0x59454b4d); // MKEY
+        number(&prefix, index);
+#ifdef _M_X64
+        WxeWindowMenu(hwnd, bytes + 8, data);
+#else
+        wxe_call(0x189, hwnd, bytes + 8, U(data), 0);
+#endif
+    }
+    free(data);
+}
+#ifdef _M_X64
+u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
+    return describe_bar(h, out, room, 0, NULL);
 }
 // The popup at a position, 0 for a command, -1 after the last one.
 uintptr_t wxe_menu_popup(uintptr_t h, u32 index) {

@@ -14,32 +14,55 @@ impl Desktop {
         Some((Some(target), [proto::RESP_SHM_READ, shm_id, 0, app_tid, 0]))
     }
 
-    pub(super) fn take_menu(&mut self, window_id: u32, shm_id: u32) {
+    pub(super) fn take_menu(&mut self, window_id: u32, shm_id: u32, app_tid: u32) {
         if shm_id == 0 {
             anyos_std::println!("[ipc] SET_MENU rejected: shm_id=0 for win={}", window_id);
             return;
         }
-        let shm_addr = anyos_std::ipc::shm_map(shm_id);
+        let size = anyos_std::ipc::shm_size(shm_id);
+        let transfer = anyos_std::ipc::shm_map_transfer(shm_id, app_tid, size);
+        // Legacy menus can also come from a helper thread. Only accept
+        // keyboard requests in a transfer from the owner of the window.
+        let shm_addr = if transfer == 0 { anyos_std::ipc::shm_map(shm_id) } else { transfer };
         if shm_addr == 0 {
             anyos_std::println!("[ipc] SET_MENU shm_map failed");
             return;
         }
-        let bytes = (anyos_std::ipc::shm_size(shm_id) as usize).min(crate::menu::MENU_BYTES);
+        let bytes = (size as usize).min(crate::menu::MENU_BYTES);
         let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, bytes) };
-        if let Some(def) = MenuBarDef::parse(data) {
-            let (title, owner) = self
-                .windows
-                .iter()
-                .find(|w| w.id == window_id)
-                .map_or(("App", 0), |w| (w.title.as_str(), w.owner_tid));
-            let program = self.program_names.of_owner(owner);
-            self.menu_bar.set_menu(window_id, def, program, title);
-            self.menu_bar.refresh_open(window_id, &mut self.compositor);
-            self.redraw_menu_of(window_id);
-        } else {
-            anyos_std::println!("[ipc] SET_MENU rejected: win={}", window_id);
-        }
+        let request = MenuBarDef::parse_request(data);
         anyos_std::ipc::shm_unmap(shm_id);
+        let Some((def, key)) = request else {
+            anyos_std::println!("[ipc] SET_MENU rejected: win={}", window_id);
+            return;
+        };
+        let window = self.windows.iter().find(|w| w.id == window_id);
+        let (title, owner) = window.map_or(("App", 0), |w| (w.title.as_str(), w.owner_tid));
+        if key.is_some() && (transfer == 0 || owner == 0 || owner != app_tid) {
+            return;
+        }
+        let enabled = window.is_some_and(|w| !w.disabled && w.minimized_at.is_none());
+        let program = self.program_names.of_owner(owner);
+        let supplied = def.menus.len();
+        self.menu_bar.set_menu(window_id, def, program, title);
+        self.menu_bar.refresh_open(window_id, &mut self.compositor);
+        self.redraw_menu_of(window_id);
+
+        // A focus change in transit must not open another window's menu.
+        let Some(index) = key else { return };
+        if !enabled || !self.menubar_effective_visible() || self.menu_bar.dialog
+            || self.menu_bar.active_window_id != Some(window_id)
+            || self.focused_window != Some(window_id) || self.blocked_by_dialog(window_id)
+        {
+            return;
+        }
+        if index == u32::MAX {
+            self.activate_menubar_keyboard();
+        } else if let Some(active) = self.menu_bar.active_def() {
+            // set_menu prepends the program menu only when needed.
+            let offset = usize::from(active.menus.len() > supplied);
+            self.open_menu_with_keys(index as usize + offset);
+        }
     }
 
     pub(super) fn take_clipboard(&mut self, shm_id: u32, len: usize, format: u32) {

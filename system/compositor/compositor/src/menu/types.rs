@@ -317,6 +317,20 @@ pub enum MenuBarHit {
 const MENU_MAGIC: u32 = 0x4D454E55; // 'MENU'
 
 impl MenuBarDef {
+    /// Separate a one-shot keyboard request from the menu definition.
+    /// Check the index against the transmitted titles before adding the app menu.
+    pub(crate) fn parse_request(data: &[u8]) -> Option<(Self, Option<u32>)> {
+        if !data.starts_with(b"MKEY") {
+            return Some((Self::parse(data)?, None));
+        }
+        let menu = Self::parse(data.get(8..)?)?;
+        let index = read_u32(data, 4);
+        if index != u32::MAX && index as usize >= menu.menus.len() {
+            return None;
+        }
+        Some((menu, Some(index)))
+    }
+
     /// Parse a menu bar definition from raw SHM bytes.
     pub fn parse(data: &[u8]) -> Option<Self> {
         if data.len() < 8 {

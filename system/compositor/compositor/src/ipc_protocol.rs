@@ -114,7 +114,11 @@ pub const EVT_WINDOW_CLOSE: u32 = 0x3007;
 
 /// Set a window's menu bar definition via SHM.
 /// [CMD, window_id, shm_id, app_tid, 0]
-/// The SHM region contains a flat MenuBarDef structure (see menu.rs).
+/// The SHM region contains a flat MenuBarDef (MENU). An optional prefix
+/// of two little-endian u32s requests keyboard activation on this update:
+/// 0x59454B4D ("MKEY"), then a zero-based index in the supplied definition
+/// before desktop additions, or u32::MAX for the usual F10 action.
+/// Only the focused menu owner can activate a menu. The prefix is not stored.
 /// Compositor reads and parses the SHM, then answers app_tid with RESP_SHM_READ.
 pub const CMD_SET_MENU: u32 = 0x1006;
 

@@ -45,6 +45,7 @@ u32 WIN(GetMenu, 4) GetMenu(u32 hwnd) {
     if (!o) return fail(1400);
     return IsMenu(menu) ? menu : 0;
 }
+void wxe_set_menu32(uintptr_t, uintptr_t);
 int WIN(SetMenu, 8) SetMenu(u32 hwnd, uintptr_t menu) {
     if (menu && !IsMenu(menu)) return fail(1401);
     int child = !!(GetWindowLongA(hwnd, -16) & 0x40000000);
@@ -52,5 +53,6 @@ int WIN(SetMenu, 8) SetMenu(u32 hwnd, uintptr_t menu) {
     Owner *o = find_window(hwnd);
     if (o && !child) o->menu = menu;
     leave();
+    if (o && !child) wxe_set_menu32(hwnd, menu);
     return o ? child ? fail(1436) : 1 : fail(1400); // ERROR_CHILD_WINDOW_MENU
 }

@@ -292,7 +292,7 @@ impl Desktop {
                 None
             }
             proto::CMD_SET_MENU => {
-                self.take_menu(cmd[1], cmd[2]);
+                self.take_menu(cmd[1], cmd[2], cmd[3]);
                 self.has_read(cmd[2], cmd[3])
             }
             proto::CMD_ADD_STATUS_ICON => {

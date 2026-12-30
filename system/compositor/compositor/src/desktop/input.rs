@@ -2063,7 +2063,7 @@ impl Desktop {
     }
 
     /// Activate menubar keyboard navigation: open the first app menu.
-    fn activate_menubar_keyboard(&mut self) {
+    pub(super) fn activate_menubar_keyboard(&mut self) {
         if !self.menubar_effective_visible() {
             return;
         }
@@ -2088,7 +2088,7 @@ impl Desktop {
     }
 
     /// Open a menu and highlight its first item, or close it if it is open.
-    fn open_menu_with_keys(&mut self, menu_idx: usize) {
+    pub(super) fn open_menu_with_keys(&mut self, menu_idx: usize) {
         // An open list of the program closes when it loses the focus.
         if let Some(parent) = self.popup_parent {
             self.focus_window(parent);

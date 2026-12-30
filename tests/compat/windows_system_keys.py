@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Press the keys for windows_system_keys.c in a private guest.
+"""Press the keys for windows_system_keys.c and windows_menu_keys.c in a private guest.
 
 Usage: windows_system_keys.py OUTPUT_DIR PROBE.exe... (needs a prepared common base)
 """
@@ -19,13 +19,16 @@ KEYS = ("f10", "alt", "alt-x", "ctrl-b", "a", "q")
 def press(guest, program):
     """The exit code of the program at this path of the guest"""
     guest.enter("wxe run --status " + program)
-    guest.wait(rb"SYSKEYS ready", 60)
+    log = guest.wait(rb"(?:SYSKEYS|MENUKEY) ready", 60)
+    keys = KEYS
+    if b"MENUKEY ready" in log:
+        keys = ("f10", "alt", "alt-x") * 2 + ("alt_r-q", "f10", "f10", "alt-x", "ret", "r", "q")
     time.sleep(2)  # The desktop still has to show and focus the window
-    for key in KEYS:
+    for key in keys:
         guest.send(f"sendkey {key} 100")
         time.sleep(.6)
     log = guest.wait(rb"wxe run: process \d+ exited with \d+\s", 90)
-    return int(re.findall(rb"exited with (\d+)", log)[-1])
+    return int(re.findall(rb"wxe run: process \d+ exited with (\d+)", log)[-1])
 
 
 def main():

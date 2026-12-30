@@ -43,7 +43,8 @@ static unsigned queue_slot(u32 tid);
 // Mouse buttons as of the last mouse message that a thread removed, in the
 // MK_ layout of its wParam. BUTTONS_KNOWN is set by the first one.
 enum { BUTTONS_KNOWN = 0x10000 };
-static u32 queue_buttons[THREADS];
+static u32 queue_buttons[THREADS], menu_key[THREADS];
+static uintptr_t menu_target[THREADS];
 static int queue_button(int vk);
 #ifdef _M_X64
 static unsigned char queue_keys[THREADS][256];
@@ -177,7 +178,7 @@ static int ensure_queue(void) {
         threads[free_slot] = tid;
         last_message_time[free_slot] = last_device[free_slot] = 0;
         last_position[free_slot] = native_position[free_slot] = 0;
-        queue_buttons[free_slot] = 0;
+        queue_buttons[free_slot] = menu_key[free_slot] = 0;
 #ifdef _M_X64
         __builtin_memset(queue_keys[free_slot], 0, 256);
         __builtin_memset(queue_flips[free_slot], 0, 2);
@@ -287,6 +288,8 @@ static u32 raw_owner(uintptr_t h);
 static void release_children(uintptr_t h);
 static void discard(u32 tid, uintptr_t h);
 #endif
+
+#include "menu_keys.h"
 
 struct WindowProperty;
 static void free_properties(struct WindowProperty *list);
@@ -2253,6 +2256,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
 #endif
         m->seen |= m->category & (low || high ? ~0x100u : ~0u);
         if (flags & 1) {
+            menu_key_removed(tid, out->msg);
 #ifdef _M_X64
             // Only native input changes the synchronous keyboard state.
             // Posted WM_KEYDOWN and non-removing peeks leave it unchanged.

@@ -10,6 +10,14 @@ LLVM and runs both programs from the guest terminal.
 * `MessageBoxA` and `MessageBoxW` start a native `wxeui` dialog and wait
   for its Win32 button ID. The guest test checks Yes and Cancel with Enter
   and Escape. The helper accepts button groups 0 through 6.
+* With a menu attached, PE32 and PE32+ programs can let the default window
+  procedure handle F10, Alt alone and Alt plus a menu access key. It sends
+  `WM_SYSCOMMAND` with `SC_KEYMENU` to the top-level window. The application
+  may handle the key or the command itself. Otherwise the desktop opens the
+  program menu or the menu marked by `&`. Shift+F10 keeps its context menu.
+  Build both probes with `tests/compat/build-pe-menu-keys.sh build/menu`
+  and run `python3 tests/compat/windows_system_keys.py build/menu-run build/menu/menu{32,64}.exe`
+  on a base with both WXE and the compositor updated.
 * The menu of a PE32+ window appears in the menu bar of the desktop, not
   inside the window. `CreateWindowEx`, the window class and `SetMenu` set
   it. In the idle time after an input the program receives `WM_INITMENU` and
