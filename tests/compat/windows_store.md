@@ -107,3 +107,37 @@ the verified installer in a unique, owner-only folder under the account's
 can still change files between verification and execution. Treat a full
 progress bar, a launcher alone and a privileged technical run as separate
 observations from a completed installation on a personal account.
+
+## Timing an interactive x64 MSI installation (#2699)
+
+Use a single boot with one Store operation at a time. Confirm **Open** and
+the matching receipt separately. In the serial log find the approved
+System32 msiexec child TID and the MSI ProductCode from the ownership path.
+Run the following command with those values.
+
+```sh
+python3 tests/compat/store_msi_timing.py verify.log "$child_tid" "$product_code"
+```
+
+The four columns below are consecutive intervals in milliseconds from five
+personal-account PuTTY 0.85 x64 guest traces, ordered by child runtime.
+
+| Parent start to child start | Child runtime | Child exit to WXE exit | WXE exit to first durable receipt staging write |
+| ---: | ---: | ---: | ---: |
+| 10841 | 149 | 39 | 5 |
+| 11735 | 192 | 90 | 3 |
+| 7865 | 295 | 84 | 5 |
+| 11869 | 308 | 51 | 4 |
+| 8590 | 367 | 111 | 7 |
+
+Download precedes the first interval. That interval includes interaction
+and approval. WXE can still synchronize shortcuts after the child exits.
+The final interval includes Store discovery and staging. Receipt readback,
+rename and UI refresh happen later. The log lacks a transaction ID on the
+staging write, so discard concurrent runs. The tool requires a single
+matching ownership commit and a single durable dirty receipt write between
+the wrapper start and the next WXE invocation after its exit.
+
+These traces cover different scenarios with uncontrolled cache state.
+For comparisons repeat the same interaction on the same baseline with a
+fixed installer digest and cache state. Record download and removal separately.
