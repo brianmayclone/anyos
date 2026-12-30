@@ -44,8 +44,7 @@ class Store:
         time.sleep(1)
         guest.screenshot("found")
         self.click(*FIRST_ACTION)
-        # Allow the initial gallery downloads to finish rebuilding the detail page.
-        time.sleep(5)
+        time.sleep(1)
         guest.screenshot("detail")
         self.click(*DETAIL_ACTION)
         time.sleep(1)
