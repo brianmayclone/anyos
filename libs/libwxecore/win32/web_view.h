@@ -175,7 +175,10 @@ static void web_failed(WebView *v, u32 error) {
     web_forget_request(v);
     b->on_web = 0;
     b->error = error;
-    arrive(b, b->generation);
+    // The controller can already cover the local page when the first request fails.
+    u32 generation = b->generation;
+    web_layout(b);
+    if (v->owner == b) arrive(b, generation);
 }
 static const Variant *plain(const Variant *v) {
     while (v && v->type == (VT_BYREF | VT_VARIANT)) v = v->object;
