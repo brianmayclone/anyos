@@ -170,7 +170,14 @@ System MCP and verifies that `mail_recent` returns an empty inbox.
 
 The client activates the Contacts app's built-in sample action through
 `ui_invoke`, searches the sample address and reads the resulting contact by
-ID. It creates a local-only mailbox, verifies its visible folder tree,
-seeds three synthetic messages and checks ordering, read and flagged
-states. The host waits for anyMail to confirm opening the original cached
-message independently of the provider's launch acknowledgment.
+ID. It creates a local-only mailbox, checks its folder tree and reads back
+four synthetic messages from the cache. The newest is marked deleted.
+`mail_recent` must skip it before applying limits of one and three.
+Both results must start with the same message (UID 3) and its short
+preview. The three-message result also checks unread and flagged states.
+
+The client passes the ID from the one-message result to `mail_show_message`.
+The host waits for anyMail to confirm opening the cached original independently
+of the provider's acknowledgment. Check the anyMail screenshot for the full
+message about the 14:00 meeting in Raum Nord. The preview alone says
+“Änderung für heute”.
