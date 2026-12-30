@@ -45,6 +45,9 @@ def check_rounds(out, rounds):
     rows = re.findall(rb"ENDED (\d{5}) (\S+)", out)
     if len(rows) != out.count(b"ENDED "):
         raise SystemExit("Malformed receiver report")
+    if not rows or rows[-1][1] != b"redo":
+        raise SystemExit("Missing final receiver retry count")
+    total = int(rows.pop()[0])
     expected = [*range(100, rounds, 100), rounds]
     retries, milestones = [], []
     previous = (0, True)
@@ -63,6 +66,8 @@ def check_rounds(out, rounds):
             raise SystemExit(f"Receiver test failed in round {turn}")
     if milestones != expected:
         raise SystemExit("Missing or repeated receiver progress report")
+    if total != len(retries):
+        raise SystemExit("Guest retry count differs from the individual reports")
     return retries
 
 

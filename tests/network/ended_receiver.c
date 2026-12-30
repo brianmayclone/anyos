@@ -30,7 +30,7 @@ __attribute__((noreturn, used)) static void start(void) {
     int failed = fetch('s', 64) != 0;
     if (failed)
         report("dead", 0);
-    uint32_t round = 0;
+    uint32_t round = 0, retries = 0;
     for (; round < ROUNDS && !failed; round++) {
         uint32_t ids[CHILDREN];
         for (int i = 0; i < CHILDREN; i++) {
@@ -57,6 +57,7 @@ __attribute__((noreturn, used)) static void start(void) {
             int error;
             failed = after_exit(&error) != 0;
             if (error) {
+                retries++;
                 char retry[] = "try0";
                 retry[3] += error;
                 report(retry, round + 1);
@@ -65,6 +66,8 @@ __attribute__((noreturn, used)) static void start(void) {
         if (failed || round % 100 == 99 || round + 1 == ROUNDS)
             report(failed ? "dead" : "good", round + 1);
     }
+    if (!failed)
+        report("redo", retries);
     call(SYS_EXIT, failed, 0, 0);
     __builtin_unreachable();
 }

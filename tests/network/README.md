@@ -219,6 +219,8 @@ pattern and EOF. It retries once after a failed round probe and reports
 the first error with the round number. Codes 1 and 2 mean connect and
 send failure, 3 incomplete headers or missing EOF, 4 wrong status or data,
 5 headers without a body and 6 a short body. The initial check has no retry.
+The final `ENDED nnnnn redo` count must match the individual retry reports.
+Logs from earlier versions lack this total and cannot establish a retry count.
 The test records worker takeovers separately. It cannot establish that each
 child was receiving at the instant it was killed. Both
 tests run on an overlay of `build/common-base/clean`, `--kernel` puts another

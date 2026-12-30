@@ -1825,7 +1825,7 @@ Inventory only. Registered PCI IDs are declined by the firmware preflight. No ra
 <a id="driver-net-igc"></a>
 ### Intel PCIe Ethernet
 
-Full response and retry checks after receiver termination are host-tested only. Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver. The emulated 82576 works again after it was pulled out of its slot and put back.
+Response contents and the retry total after receiver termination have only been checked on the host. Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver. The emulated 82576 works again after it was pulled out of its slot and put back.
 
 - **Models** `I210`, `I211`, `I220`, `I221`, `I225`, `I226`, `82576`
 - **Device IDs** `8086:1533`, `8086:1539`, `8086:15F6`, `8086:15F2`, `8086:15F3`, `8086:15F8`, `8086:3100`, `8086:3101`, `8086:5502`, `8086:0D9F`, `8086:125B`, `8086:125C`, `8086:125D`, `8086:3102`, `8086:5503`, `8086:15F7`, `8086:125E`, `8086:10C9`
@@ -2165,7 +2165,7 @@ Start sequence for eight chip versions, tested against a register model. Works w
 <a id="driver-net-rtl8139cp"></a>
 ### Realtek Fast Ethernet
 
-Full response and retry checks after receiver termination are host-tested only. Revision 20h or later. DHCP, link events, downloads and programs that end while they receive in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Response contents and the retry total after receiver termination have only been checked on the host. Revision 20h or later. DHCP, link events, downloads and programs that end while they receive in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `RTL8139C+`
 - **Device IDs** `10EC:8139`
