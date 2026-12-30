@@ -193,8 +193,11 @@ const DT_DIR: u8 = 4;
 #[cfg(target_arch = "x86_64")]
 const DT_CHR: u8 = 2;
 const DT_LNK: u8 = 10;
-const PROC_FD_PACK_SHIFT: u32 = 16;
-const PROC_FD_PACK_MASK: u32 = 0xffff;
+/// A descriptor takes 10 bits. The other 22 hold every process number that
+/// Linux itself allows.
+const PROC_FD_PACK_SHIFT: u32 = 10;
+const PROC_FD_PACK_MASK: u32 = (1 << PROC_FD_PACK_SHIFT) - 1;
+const _: () = assert!(crate::fs::fd_table::MAX_FDS == 1 << PROC_FD_PACK_SHIFT);
 
 pub(super) fn linux_read_proc_file(
     fd: u32,
@@ -1194,7 +1197,7 @@ fn proc_inode(file: u16, pid: u32) -> u64 {
 }
 
 fn pack_proc_fd(pid: u32, fd: u32) -> Option<u32> {
-    if pid > PROC_FD_PACK_MASK || fd > PROC_FD_PACK_MASK {
+    if pid > u32::MAX >> PROC_FD_PACK_SHIFT || fd > PROC_FD_PACK_MASK {
         return None;
     }
     Some((pid << PROC_FD_PACK_SHIFT) | fd)
