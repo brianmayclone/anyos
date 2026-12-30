@@ -2,6 +2,43 @@
 
 [Windows compatibility matrix](../app-compatibility.md#windows-apps) · [Reproduce the offline check](#reproduce-the-offline-check)
 
+## Word startup and App-V reads on 30 December 2026
+
+We compared WXE at `9f9a86548be4` (A) with a private experiment (B) that
+copied App-V registry files of at least 256 KiB from read-only file views
+into the parser's existing buffer. Each run used a fresh overlay of the
+same offline installation, the kernel from A and the WXE UI from
+`a71286e53c96`. The guest used KVM, four CPUs, 6 GiB and NVMe. We ran
+`wxe setup` again after the runtime had settled and checked the installed
+`wxegdi.dll` and `msi.dll` hashes after shutdown.
+
+From the launch command we sampled the screen every 0.8 seconds. We took
+the first frame that stayed within 0.05% of the final image for at least
+three samples. We cropped out the menu bar and dock, resized to 256 × 166
+and counted RGB channel differences of at least 14. We checked the final
+images against the theme picker over Word and the start page without it,
+respectively. We returned to the terminal between launches. This measured
+visible readiness, without opening a document or checking process exit codes.
+
+| Pair and order | First start A / B (s) | Second start A / B (s) | First 20 s A / B (MiB) | Second 12 s A / B (MiB) |
+| --- | --- | --- | --- | --- |
+| 1 AB | 18.49 / 10.44 | 4.05 / 3.25 | 274.51 / 248.91 | 63.61 / 36.74 |
+| 2 BA | 7.23 / 16.84 | 1.62 / 3.25 | 272.36 / 250.61 | 71.67 / 36.67 |
+| 3 AB | 8.02 / 4.02 | 3.22 / 1.62 | 274.89 / 286.30 | 67.23 / 35.71 |
+
+We repeated one A run where the picker first appeared on the second
+launch and one B run with host I/O pressure above 20%. QEMU counted
+reads for the whole guest. On the second launch the median fell from
+67.23 to 36.67 MiB and from 1,280 to 774 read requests. Assigning each
+request to the file at its starting cluster puts roughly 33 and 1 MiB,
+respectively, in App-V registry files.
+
+The median first and second times were 8.02 and 3.22 seconds for A,
+10.44 and 3.25 for B. On 27 December the corresponding Word medians
+were 6.0 and 1.2 seconds in seven guests with a different system build.
+Host load varied widely. These runs show lower repeat read traffic,
+with no reliable improvement in startup time.
+
 ## German x64 deployment checks on 29 December 2026
 
 On anyOS 0.6.8685, the Office Deployment Tool completed two fresh installations
