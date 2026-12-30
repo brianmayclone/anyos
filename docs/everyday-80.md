@@ -116,6 +116,11 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 63 | M20 | [Zotero 11.0 Universal](https://www.zotero.org/download/), Surf | ja | ja | nein | ? | Other versions → macOS. Nach Installation ohne Netzwerk und Ton beim Öffnen und erneut über das Appmenü Fehler in FileUtils_getDir beim Ermitteln des Datenordners [#2977](https://github.com/brianmayclone/anyos/issues/2977). |
 | 64 | L16 | Store, Debian 4:22.12.3-1+deb12u1 | ja | nein | ? | ? | Okular entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 65 | M19 | [Thunderbird 162.0 Universal](https://www.thunderbird.net/en-US/thunderbird/all/), Surf und Firefox ESR | ja | nein | ? | ? | Surf behält Windows trotz Wahl von macOS bei, EXE abgebrochen [#2978](https://github.com/brianmayclone/anyos/issues/2978). Firefox ESR lädt die DMG. Finder meldet nach Install einen Namenskonflikt bei /Applications/Thunderbird.app [#2952](https://github.com/brianmayclone/anyos/issues/2952). L07 und A12 vorhanden. |
+| 66 | A15 | Store, F-Droid 4.0.4 | ja | ja | ja | ja | Shattered Pixel Dungeon ohne Netzwerk und Ton. Als Warrior auf Ebene 1 zur Brücke gelaufen, rotes Buch aufgenommen und die Einführung im Journal geöffnet. |
+| 67 | A17 | Store, F-Droid 26.8.4.1 | ja | ja | ja | ja | LibreOffice Viewer ohne Netzwerk und Ton. Über Select File to Open aus Downloads dummy.pdf geöffnet. Die Suche nach „Dummy“ markiert das Wort in „Dummy PDF file“. |
+| 68 | L20 | Store, Debian 3.00-2.1+deb12u1 | ja | nein | ? | ? | Transmission GTK entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Kein Dateiaustausch. |
+| 69 | M17 | Store, OBS Studio 33.0.3 Apple Silicon | ja | ja | nein | ? | Ohne Netzwerk und Ton nach Continue vor der Aufnahme zweimal Abbruch im Grafikthread. Im Protokoll stehen OpenGL _settle und _glFlush [#2979](https://github.com/brianmayclone/anyos/issues/2979). |
+| 70 | A20 | Store, F-Droid v2026.07.1 | ja | ja | ja | ja | KOReader ohne Netzwerk und Ton. Im achtseitigen Quickstart Guide von der Einleitung über „User Interface“ zu „User Interface Tips“ geblättert und zurück auf Seite 2. |
 
 ## Erste zehn Versuche
 
@@ -366,6 +371,28 @@ Die Linux-Version von KeePassXC speicherte darin eine leere Gruppe.
 Beim Doppelklick im Finder erschienen zwei gleichnamige KeePassXC-Einträge
 mit verschiedenen Symbolen. Der erste öffnete die Mac-Version, in der
 „Probe 60“ wieder sichtbar war. Die Datei enthält keine Zugangsdaten.
+
+## Stand nach 70 Versuchen vor dem Neustart
+
+| Stufe | Ja | Nein | Ungeprüft |
+| --- | ---: | ---: | ---: |
+| Laden | 67 | 3 | 0 |
+| Installieren | 34 | 26 | 10 |
+| Start | 38 | 11 | 21 |
+| Aufgabe | 27 | 5 | 38 |
+
+18 Windows-, 17 Linux-, 15 Mac- und alle 20 Android-Programme.
+Die Paketpflege scheiterte bei allen 17 Linux-Installationen
+[#2873](https://github.com/brianmayclone/anyos/issues/2873).
+Zwei Mac-Installationen meldeten Namenskonflikte mit vorhandenen
+Programmen, Inkscape und Thunderbird. Firefox ESR lud das Thunderbird-
+Paket für macOS, nachdem Surf bei Windows geblieben war.
+Im LibreOffice Viewer für Android ließ sich dieselbe PDF-Datei aus
+Downloads durchsuchen, die bereits in anderen Anwendungen geöffnet wurde.
+
+Nach rund 29 Minuten waren 19,2 von 39,9 GB auf der Systemplatte frei.
+Activity Monitor meldete 1,7 von 5,9 GiB RAM belegt. Der Store bot
+keine Updates an. Die VM fuhr über das Systemmenü herunter.
 
 ## Kontrollen
 
