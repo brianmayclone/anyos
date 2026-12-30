@@ -87,16 +87,35 @@ static int sample_locations(PFN_vkGetInstanceProcAddr get, VkInstance instance,
 }
 
 static int vulkan(const WCHAR *path, unsigned formats, int locations) {
-    HMODULE dll = LoadLibraryW(path);
+    HMODULE dll = LoadLibraryW(path ? path : L"vulkan-1.dll");
     CHECK(dll);
-    PFN_vkGetInstanceProcAddr get = (void *)GetProcAddress(dll, "vk_icdGetInstanceProcAddr");
+    PFN_vkGetInstanceProcAddr get = (void *)GetProcAddress(dll, path ? "vk_icdGetInstanceProcAddr" : "vkGetInstanceProcAddr");
     CHECK(get);
     PFN_vkCreateInstance create = (PFN_vkCreateInstance)get(NULL, "vkCreateInstance");
     CHECK(create);
+    if (!path) {
+        CHECK(!get(NULL, "vk_icdGetInstanceProcAddr"));
+        CHECK(!get(NULL, "vkMissingCommand"));
+        PFN_vkEnumerateInstanceExtensionProperties extensions =
+            (PFN_vkEnumerateInstanceExtensionProperties)get(NULL, "vkEnumerateInstanceExtensionProperties");
+        PFN_vkEnumerateInstanceLayerProperties layers =
+            (void *)GetProcAddress(dll, "vkEnumerateInstanceLayerProperties");
+        uint32_t n = 0, m = 0;
+        CHECK(extensions && extensions(NULL, &n, NULL) == VK_SUCCESS);
+        CHECK(layers && layers(&m, NULL) == VK_SUCCESS);
+        CHECK(report("MSAA loader extensions=%u layers=%u\n", n, m));
+    }
     VkInstance instance;
     VkInstanceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1};
     if (locations) info.pApplicationInfo = &app;
+    if (!path) {
+        const char *missing = "VK_LAYER_missing_test_layer";
+        VkInstanceCreateInfo invalid = info;
+        invalid.enabledLayerCount = 1;
+        invalid.ppEnabledLayerNames = &missing;
+        CHECK(create(&invalid, NULL, &instance) == VK_ERROR_LAYER_NOT_PRESENT);
+    }
     CHECK(create(&info, NULL, &instance) == VK_SUCCESS);
     LOAD(vkEnumeratePhysicalDevices);
     LOAD(vkGetPhysicalDeviceProperties);
@@ -107,6 +126,14 @@ static int vulkan(const WCHAR *path, unsigned formats, int locations) {
     CHECK(vkEnumeratePhysicalDevices(instance, &count, &gpu) == VK_SUCCESS && count == 1);
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(gpu, &props);
+    if (!path) {
+        PFN_vkGetPhysicalDeviceProperties direct = (void *)GetProcAddress(dll, "vkGetPhysicalDeviceProperties");
+        VkPhysicalDeviceProperties other = {0};
+        CHECK(direct);
+        direct(gpu, &other);
+        CHECK(props.deviceName[0] && !strcmp(other.deviceName, props.deviceName));
+        CHECK(props.apiVersion && props.apiVersion == other.apiVersion);
+    }
     if (locations) CHECK(!sample_locations(get, instance, gpu, &props));
     for (unsigned i = 0; i < formats; i++) {
         const struct target *t = &targets[i];
@@ -355,6 +382,7 @@ int main(int argc, char **argv) {
     if (mode != LOCATIONS && !strcmp(argv[1], "11")) return direct3d(11, mode);
     if (mode == COUNTS || mode == QUALITY || mode == PATTERNS) return 22;
     unsigned formats = mode == QUERY ? 1 : ARRAYSIZE(targets);
+    if (!strcmp(argv[1], "loader")) return vulkan(NULL, formats, mode == LOCATIONS);
 #ifdef _WIN64
     if (!strcmp(argv[1], "cpu")) return vulkan(L"C:\\Windows\\System32\\wxe-vulkan.dll", formats, mode == LOCATIONS);
     if (!strcmp(argv[1], "card")) return vulkan(L"C:\\Windows\\System32\\wxe-vulkan-card.dll", formats, mode == LOCATIONS);

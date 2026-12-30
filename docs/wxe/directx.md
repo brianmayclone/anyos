@@ -209,6 +209,17 @@ sources. The build needs both MinGW compilers and CMake, and keeps its result in
 The 32-bit loader cannot forward functions of extensions that are newer than itself.
 Test: `tests/compat/windows_vulkan_loader.c`.
 
+For a single-device control, build [windows_msaa.c](../../tests/graphics/windows_msaa.c)
+with the Vulkan headers and MinGW for each width. Run each with
+`loader formats` in a fresh process. This tests the public loader without
+a local DLL. It rejects a nonexistent layer, checks direct and dynamic
+device queries against each other and probes three color and two depth formats.
+The QEMU VGA guest based on 0.6.9171 with the development Khronos loader
+reported 15 instance extensions, zero layers and sample mask 5 for each
+format. PE32 used Venus through the graphics service and PE32+ used
+llvmpipe. Both surface probes also passed. Steam and physical GPUs were
+outside this test.
+
 ## Direct3D 11 for PE32+
 
 `D3D11CreateDevice` loads a provider on first use: DXVK translates Direct3D 11
