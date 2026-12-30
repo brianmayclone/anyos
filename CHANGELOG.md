@@ -31,6 +31,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- Installing the 7-Zip 26.07 x64 MSI over the same EXE release now keeps existing shortcuts to the same program (#2419).
 - The 32-bit 7-Zip File Manager can show the SHA-256 checksum of a downloaded file (#2858).
 - The Firefox 162.0.2 installer for Windows now opens its setup wizard from Downloads (#2866).
 

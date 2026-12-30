@@ -1289,9 +1289,10 @@ fn plan_with<T: Content>(
             }
         }
     }
+    let mut versions = versioning::rules(&versioned);
     let generated = if shortcuts {
         let taken = files.iter().map(|(path, _)| path.to_ascii_lowercase()).collect();
-        shortcut::plan(db, &pool, code, &paths, &installed, &directories, &component_dirs, taken)?
+        shortcut::plan(db, &pool, code, &paths, &installed, &directories, &component_dirs, taken, &mut versions)?
     } else {
         Vec::new()
     };
@@ -1387,7 +1388,7 @@ fn plan_with<T: Content>(
         directory,
         folders,
         files,
-        versions: versioning::rules(&versioned),
+        versions,
         generated,
     })
 }
