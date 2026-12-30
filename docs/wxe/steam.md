@@ -317,6 +317,42 @@ installation of a game work.
 - A game that ends while it draws must not stop the desktop. The kernel waits
   until nobody holds the graphics card before it ends threads.
 
+### Offline startup checks on 30 December 2026
+
+These observations come from existing guest logs and screenshots, before
+the follow-up changes to WXE. The tests used separate development builds.
+
+- [Age of Empires III](https://github.com/brianmayclone/anyos/issues/2830).
+  In three logs the line immediately before the null read at
+  `age3.exe+0x2b16a0` reports an unregistered COM class
+  `{94297043-bd82-4dfd-b0de-8177739c6d20}`. That line lacks a thread ID.
+  Compare the requesting thread and interface with the exception before
+  attributing the crash to activation. The error reporter starts afterwards.
+- [Steam](https://github.com/brianmayclone/anyos/issues/2831).
+  In all three failing starts an assertion reports error 232 from
+  `GetAdaptersAddresses`. The later read in `crashhandler64.dll+0x6310`
+  is at offset `0x218` within a page each time. The owner and lifetime
+  of that page remain unknown. Check the assertion and exit 100 separately.
+- [Empire at War](https://github.com/brianmayclone/anyos/issues/2832).
+  The loader reports a missing `VCRUNTIME140_1.dll`. The game then opens
+  `PGCrashCollector.logger.properties`. Opening the relative path
+  `log/CrashLog.txt` fails with error 3 (path not found) just before
+  a log4cxx `IOException`. Check the working directory and the presence
+  of the log directory separately from the runtime installation.
+- [iBomber Defense](https://github.com/brianmayclone/anyos/issues/2833).
+  The OpenAL installer exited with zero before the loader rejected an
+  import of the PE32 program. The earlier message does not identify the DLL.
+- [Trackmania](https://github.com/brianmayclone/anyos/issues/2834).
+  Four calls from `gameoverlayrenderer64.dll+0x810aa` hit the unresolved
+  `PSAPI!GetModuleBaseNameA` import. This identifies the caller.
+  The cause of initialization error 3 remains open.
+- [BattleBit Remastered](https://github.com/brianmayclone/anyos/issues/2457).
+  On a VM with kernel 0.6.9172, Steam started `BattleBitEAC.exe`, followed by
+  `EasyAntiCheat.exe` and `BattleBit.exe`. The first two processes exited
+  with zero. Two identical 1920 × 1080 screenshots show the game asking
+  for Easy Anti-Cheat to be installed and used. This does not establish
+  that the service was available or that online play works.
+
 ## Age of Empires II HD offline
 
 [Issue #2392](https://github.com/brianmayclone/anyos/issues/2392) covers the
