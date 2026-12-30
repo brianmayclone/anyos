@@ -27,6 +27,11 @@ The deleted message was excluded from both results. Dropping mail on empty space
 Dragging messages to Sent and Trash preserved all four originals byte for byte. This test used no network
 and did not send mail. Bundled apps are separate from the totals above.
 
+In the separate [anyMail reply test](../tests/anymail/reply.py) on 0.6.9171,
+Enter started a second line and Ctrl+Enter sent the two-line reply once
+to the guest's local sample server. A draft without a recipient stayed
+editable after the warning. No mail left the guest.
+
 The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test records include launch results and remaining UI issues. [Applications inside AVM](avm/everyday-apps.md) run under a guest OS and are counted separately, like the [guest systems](avm/guests.md) themselves.
 
 ## Linux apps
