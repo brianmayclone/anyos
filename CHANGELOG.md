@@ -199,6 +199,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - MXE keeps the main window separate from keyboard focus when hiding and restoring windows (#2926).
 - MXE now measures individual glyph advances in Mac fonts using CoreText (#2927).
 - Mac apps can reuse the regular and bold default system fonts across autorelease pools (#2933).
+- Mac text views update their layout and selection when an app reports changes to its own text storage (#2943).
 - MXE preserves menu and menu item subclasses when copying nested menus (#2935).
 - Mac apps using legacy WebKit views can connect their frame load delegates during startup. Embedded pages remain unsupported (#2924).
 - Mac apps using the older file manager API can list the immediate contents of a directory (#2929).

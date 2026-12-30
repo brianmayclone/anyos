@@ -144,6 +144,54 @@ static NSTextView *attachView(NSLayoutManager *layout) {
   return [[NSTextView alloc] initWithFrame:frame textContainer:box];
 }
 
+// A custom storage reports edits itself, without using the superclass backing string.
+@interface OwnStorage : NSTextStorage
+@property (strong) NSMutableAttributedString *backing;
+@end
+@implementation OwnStorage
+- (NSString *)string { return _backing.string; }
+- (NSDictionary *)attributesAtIndex:(NSUInteger)i effectiveRange:(NSRangePointer)range {
+  return [_backing attributesAtIndex:i effectiveRange:range];
+}
+- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)s {
+  [_backing replaceCharactersInRange:range withString:s];
+  [self edited:NSTextStorageEditedCharacters range:range changeInLength:(NSInteger)s.length - (NSInteger)range.length];
+}
+- (void)setAttributes:(NSDictionary *)attrs range:(NSRange)range {
+  [_backing setAttributes:attrs range:range];
+  [self edited:NSTextStorageEditedAttributes range:range changeInLength:0];
+}
+@end
+
+static int storageEdits(void) {
+  OwnStorage *text = [OwnStorage new];
+  text.backing = [[NSMutableAttributedString alloc] initWithString:@"abcd"];
+  NSLayoutManager *layout = [NSLayoutManager new];
+  [text addLayoutManager:layout];
+  NSTextView *view = attachView(layout);
+  NSTextContainer *box = view.textContainer;
+  NSRect page = view.bounds;
+  view.selectedRange = NSMakeRange(2, 1);
+  CHECK(73, view.textStorage == text && [view.string isEqual:@"abcd"] &&
+            [layout glyphRangeForBoundingRect:page inTextContainer:box].length == 4);
+  [text replaceCharactersInRange:NSMakeRange(1, 0) withString:@"XY"];
+  CHECK(74, ![layout glyphRangeForBoundingRectWithoutAdditionalLayout:page inTextContainer:box].length);
+  CHECK(75, [view.string isEqual:@"aXYbcd"] && NSEqualRanges(view.selectedRange, NSMakeRange(4, 1)));
+  CHECK(76, [layout glyphRangeForBoundingRect:page inTextContainer:box].length == 6);
+  // An attribute spanning the selection must not collapse it.
+  view.needsDisplay = NO;
+  [text setAttributes:@{@"mark": @"yes"} range:NSMakeRange(0, 6)];
+  CHECK(77, ![layout glyphRangeForBoundingRectWithoutAdditionalLayout:page inTextContainer:box].length);
+  CHECK(78, view.needsDisplay && [[view.textStorage attributesAtIndex:4 effectiveRange:NULL][@"mark"] isEqual:@"yes"] &&
+            NSEqualRanges(view.selectedRange, NSMakeRange(4, 1)));
+  CHECK(79, [layout glyphRangeForBoundingRect:page inTextContainer:box].length == 6);
+  [text replaceCharactersInRange:NSMakeRange(1, 2) withString:@""];
+  CHECK(80, ![layout glyphRangeForBoundingRectWithoutAdditionalLayout:page inTextContainer:box].length);
+  CHECK(81, [view.string isEqual:@"abcd"] && NSEqualRanges(view.selectedRange, NSMakeRange(2, 1)));
+  CHECK(82, [layout glyphRangeForBoundingRect:page inTextContainer:box].length == 4);
+  return 0;
+}
+
 static int replacements(void) {
   NSTextStorage *old = [[NSTextStorage alloc] initWithString:@"abcdefgh"];
   NSTextStorage *text = [[NSTextStorage alloc] initWithString:@"1234"];
@@ -309,6 +357,8 @@ int main(void) { @autoreleasepool {
   if (failure) return failure;
   failure = replacements();
   if (failure) return failure;
-  puts("72 checks, 0 failures");
+  failure = storageEdits();
+  if (failure) return failure;
+  puts("82 checks, 0 failures");
   return 0;
 } }

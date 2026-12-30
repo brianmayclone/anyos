@@ -19,12 +19,18 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 @protocol NSTextStorageDelegate <NSObject>
 @end
 
+typedef NS_OPTIONS(NSUInteger, NSTextStorageEditActions) {
+  NSTextStorageEditedAttributes = 1,
+  NSTextStorageEditedCharacters = 2,
+};
+
 // The text of a text view. Changes appear there by themselves.
 @interface NSTextStorage : NSMutableAttributedString
 @property (readonly, copy) NSArray<NSLayoutManager *> *layoutManagers;
 @property (assign, nullable) id<NSTextStorageDelegate> delegate;
 @property (strong, nullable) NSFont *font;
 @property (copy, nullable) NSColor *foregroundColor;
+- (void)edited:(NSTextStorageEditActions)mask range:(NSRange)range changeInLength:(NSInteger)delta;
 - (void)addLayoutManager:(NSLayoutManager *)m; - (void)removeLayoutManager:(NSLayoutManager *)m;
 @end
 @protocol NSGlyphStorage <NSObject>

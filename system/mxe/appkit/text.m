@@ -30,8 +30,32 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 - (id)initWithCoder:(NSCoder *)c { id s = [c decodeObjectForKey:@"NSString"]; return [self initWithString:[s isKindOfClass:[NSString class]] ? s : @""]; }
 - (void)dealloc { for (NSLayoutManager *m in _managers) m->_storage = nil; [_managers release]; [_inner release]; [super dealloc]; }
 - (NSString *)string { return [_inner string]; } - (NSDictionary *)attributesAtIndex:(NSUInteger)i effectiveRange:(NSRangePointer)r { return [_inner attributesAtIndex:i effectiveRange:r]; }
-- (void)_changed:(NSRange)r by:(NSInteger)d { for (NSLayoutManager *m in _managers) [m _forget]; for (NSLayoutManager *m in _managers) for (NSTextContainer *c in m->_containers) [c->_view _storageChanged:r by:d]; }
-- (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s { [_inner replaceCharactersInRange:r withString:s]; [self _changed:r by:(NSInteger)[s length] - (NSInteger)r.length]; } - (void)setAttributes:(NSDictionary *)a range:(NSRange)r { [_inner setAttributes:a range:r]; for (NSLayoutManager *m in _managers) [m _forget]; }
+// Subclasses may keep their own backing string. The range describes the
+// old text, while the actual replacement has already happened.
+- (void)edited:(NSTextStorageEditActions)mask range:(NSRange)r changeInLength:(NSInteger)d {
+  if (!(mask & (NSTextStorageEditedCharacters | NSTextStorageEditedAttributes))) return;
+  if (mask & NSTextStorageEditedCharacters) {
+    NSUInteger length = [self length];
+    if (r.location > length || r.length > NSUIntegerMax - r.location ||
+        (d < 0 && 0 - (NSUInteger)d > r.length) ||
+        (d > 0 && (NSUInteger)d > NSUIntegerMax - r.length) ||
+        r.length + (NSUInteger)d > length - r.location) return;
+  }
+  for (NSLayoutManager *m in _managers) [m _forget];
+  for (NSLayoutManager *m in _managers) for (NSTextContainer *c in m->_containers) {
+    if (mask & NSTextStorageEditedCharacters) [c->_view _storageChanged:r by:d];
+    else [c->_view setNeedsDisplay:YES];
+  }
+}
+- (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s {
+  NSInteger delta = (NSInteger)[s length] - (NSInteger)r.length;
+  [_inner replaceCharactersInRange:r withString:s];
+  [self edited:NSTextStorageEditedCharacters range:r changeInLength:delta];
+}
+- (void)setAttributes:(NSDictionary *)a range:(NSRange)r {
+  [_inner setAttributes:a range:r];
+  [self edited:NSTextStorageEditedAttributes range:r changeInLength:0];
+}
 - (NSArray *)layoutManagers { return [NSArray arrayWithArray:_managers]; } VALUE(id, delegate, setDelegate, _delegate)
 - (void)addLayoutManager:(NSLayoutManager *)m { if (!m || m->_storage == self) return; [[m retain] autorelease]; [m->_storage removeLayoutManager:m]; [_managers addObject:m]; m->_storage = self;
   // Attaching a manager does not edit the text of the other views.
