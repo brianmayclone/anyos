@@ -309,15 +309,31 @@ EXPORT int K32EnumProcessModulesEx(uintptr_t process, uintptr_t *out, unsigned b
     *needed = 0; // LIST_MODULES_32BIT, of which a Win64 process has none
     return 1;
 }
-EXPORT unsigned K32GetModuleBaseNameW(uintptr_t process, uintptr_t module, uint16_t *out, unsigned cap) {
+// Use the same path and character encoding as GetModuleFileNameEx. A module
+// outside the emulated drive may have an absolute anyOS path.
+static unsigned module_base_name(uintptr_t process, uintptr_t module, void *out, unsigned cap, int wide) {
     if (!out || !cap) return reject(87);
     uint16_t path[1024];
-    unsigned n = module_path(process, module, path, 1024, 1), start = 0;
+    const unsigned char *ansi = (const unsigned char *)path;
+    unsigned n = module_path(process, module, path, 1024, wide), start = 0;
     if (!n || n >= 1024) return n ? reject(122) : 0;
-    for (unsigned i = 0; i < n; ++i)
-        if (path[i] == '\\') start = i + 1;
-    unsigned i = 0;
-    for (; i + 1 < cap && start + i < n; ++i) out[i] = path[start + i];
-    out[i] = 0;
-    return i;
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned c = wide ? path[i] : ansi[i];
+        if (c == '\\' || c == '/') start = i + 1;
+    }
+    unsigned count = n - start < cap ? n - start : cap - 1;
+    if (wide) {
+        __builtin_memcpy(out, path + start, count * sizeof(*path));
+        ((uint16_t *)out)[count] = 0;
+    } else {
+        __builtin_memcpy(out, ansi + start, count);
+        ((char *)out)[count] = 0;
+    }
+    return count;
+}
+EXPORT unsigned K32GetModuleBaseNameW(uintptr_t process, uintptr_t module, uint16_t *out, unsigned cap) {
+    return module_base_name(process, module, out, cap, 1);
+}
+EXPORT unsigned K32GetModuleBaseNameA(uintptr_t process, uintptr_t module, char *out, unsigned cap) {
+    return module_base_name(process, module, out, cap, 0);
 }

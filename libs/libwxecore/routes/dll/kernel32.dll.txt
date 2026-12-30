@@ -287,6 +287,7 @@ SetThreadPriorityBoost=forward:kernelbase.dll!SetThreadPriorityBoost
 K32EnumProcesses=forward:wxegdi.dll!K32EnumProcesses
 K32EnumProcessModules=forward:wxegdi.dll!K32EnumProcessModules
 K32EnumProcessModulesEx=forward:wxegdi.dll!K32EnumProcessModulesEx
+K32GetModuleBaseNameA=forward:wxegdi.dll!K32GetModuleBaseNameA
 K32GetModuleBaseNameW=forward:wxegdi.dll!K32GetModuleBaseNameW
 GetDllDirectoryW=forward:wxegdi.dll!GetDllDirectoryW
 GetGeoInfoW=forward:wxegdi.dll!GetGeoInfoW
