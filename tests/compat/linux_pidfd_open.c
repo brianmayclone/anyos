@@ -7,6 +7,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/epoll.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -72,6 +73,74 @@ static int check_worker(void) {
     return 0;
 }
 
+struct waiter {
+    pid_t child, got;
+    int announce, status;
+};
+
+static void *reap(void *arg) {
+    struct waiter *w = arg;
+    pid_t tid = syscall(SYS_gettid);
+    if (write(w->announce, &tid, sizeof(tid)) != sizeof(tid)) return (void *)1;
+    w->got = waitpid(w->child, &w->status, 0);
+    return NULL;
+}
+
+// The only blocking call following the announcement is waitpid. Observe
+// the waiter asleep before opening the pidfd, while the child is held.
+static int sleeping(pid_t tid) {
+    char path[80];
+    snprintf(path, sizeof(path), "/proc/self/task/%d/stat", tid);
+    for (int i = 0; i < 500; ++i) {
+        char buf[256];
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) return 0;
+        ssize_t n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n <= 0) return 0;
+        buf[n] = 0;
+        char *end = strrchr(buf, ')');
+        if (end && !strncmp(end, ") S ", 4)) return 1;
+        usleep(2000);
+    }
+    return 0;
+}
+
+static int concurrent_wait(void) {
+    int gate[2], ids[2];
+    check(pipe(gate) == 0);
+    pid_t child = fork();
+    check(child >= 0);
+    if (!child) {
+        close(gate[1]);
+        struct pollfd release = {.fd = gate[0], .events = POLLIN};
+        char byte;
+        _exit(poll(&release, 1, 5000) == 1 && read(gate[0], &byte, 1) == 1 ? 43 : 1);
+    }
+    close(gate[0]);
+    check(pipe(ids) == 0);
+    struct waiter w = {.child = child, .announce = ids[1]};
+    pthread_t thread;
+    check(pthread_create(&thread, NULL, reap, &w) == 0);
+    struct pollfd ready = {.fd = ids[0], .events = POLLIN};
+    check(poll(&ready, 1, 5000) == 1);
+    pid_t tid;
+    check(read(ids[0], &tid, sizeof(tid)) == sizeof(tid) && sleeping(tid));
+    int fd = pid_open(child, 0);
+    check(fd >= 0);
+    struct pollfd observer = {.fd = fd, .events = POLLIN};
+    check(poll(&observer, 1, 0) == 0);
+    check(write(gate[1], "x", 1) == 1);
+    check(poll(&observer, 1, 5000) == 1 && (observer.revents & POLLIN));
+    void *result;
+    check(pthread_join(thread, &result) == 0 && !result);
+    check(w.got == child && WIFEXITED(w.status) && WEXITSTATUS(w.status) == 43);
+    check(poll(&observer, 1, 0) == 1 && observer.revents == (POLLIN | POLLHUP));
+    check(close(ids[0]) == 0 && close(ids[1]) == 0 && close(gate[1]) == 0 && close(fd) == 0);
+    puts("concurrent waitpid: PASS");
+    return 0;
+}
+
 int main(void) {
     check(pid_open(0, 0) == -1 && errno == EINVAL);
     check(pid_open(-1, 0) == -1 && errno == EINVAL);
@@ -120,6 +189,7 @@ int main(void) {
     check(readiness(fd, ep, "reaped", POLLIN | POLLHUP, 0) == 0);
     check(pid_open(pid, 0) == -1 && errno == ESRCH);
     check(close(ep) == 0 && close(fd) == 0);
+    check(concurrent_wait() == 0);
     puts("linux_pidfd_open: PASS");
     return 0;
 }
