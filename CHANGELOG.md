@@ -6,7 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### anyMail
 
-- If saving a message list fails partway through, the folder keeps its previous messages and flags (#2687).
+- If the database rejects a header or its metadata, anyMail keeps the previously saved folder index and flags (#2687).
 
 ### Surf
 
