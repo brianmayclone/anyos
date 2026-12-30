@@ -25,11 +25,7 @@ fn main() {
     routes::generate(&PathBuf::from(env::var_os("OUT_DIR").unwrap()));
     println!("cargo:rerun-if-changed=stdole.rs");
     std::fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("stdole2.tlb"), stdole::library()).unwrap();
-    println!("cargo:rerun-if-changed=win32/pseudo_console.h");
-    println!("cargo:rerun-if-changed=win32/clipboard64.h");
     println!("cargo:rerun-if-changed=win32/theme_policy64.h");
-    println!("cargo:rerun-if-changed=win32/clipboard_text.h");
-    println!("cargo:rerun-if-changed=win32/clipboard_files.h");
     println!("cargo:rerun-if-changed=win32/controls64.h");
     println!("cargo:rerun-if-changed=win32/edit_stream.h");
     println!("cargo:rerun-if-changed=win32/rtf_text.h");

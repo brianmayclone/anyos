@@ -95,6 +95,10 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
 }
 
 pub fn build() {
+    println!("cargo:rerun-if-changed=win32/pseudo_console.h");
+    println!("cargo:rerun-if-changed=win32/clipboard64.h");
+    println!("cargo:rerun-if-changed=win32/clipboard_text.h");
+    println!("cargo:rerun-if-changed=win32/clipboard_files.h");
     println!("cargo:rerun-if-changed=win32");
     println!("cargo:rerun-if-changed=../../third_party/minimp3");
     println!("cargo:rerun-if-changed=threadpool.c");

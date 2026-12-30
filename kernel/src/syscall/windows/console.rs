@@ -57,16 +57,38 @@ pub(crate) enum Streams {
     Pseudo(u32),
 }
 
-impl Streams {
-    /// What bits 14 and 15 of a request for a child ask for.
-    #[cfg(target_arch = "x86_64")]
-    pub(super) fn of_mode(mode: u32) -> Option<Self> {
-        match mode >> 14 & 3 {
-            0 | 2 => None, // A pseudo console is supplied separately.
-            1 => Some(Self::Replace),
-            _ => Some(Self::KeepRedirected),
+/// Decode both the console selection and the address of the standard streams.
+/// For a pseudo console the extended option block always carries both fields.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn spawn_options(mode: u32, options: u64) -> Option<(Option<Streams>, u64)> {
+    let console = match mode >> 14 & 3 {
+        0 => None,
+        1 => Some(Streams::Replace),
+        2 => {
+            let id = u32::try_from(super::read_user_u64(options.checked_add(56)?)?).ok()?;
+            if !super::pseudo_console::owned(id) {
+                return None;
+            }
+            Some(Streams::Pseudo(id))
         }
+        _ => Some(Streams::KeepRedirected),
+    };
+    let extended = matches!(console, Some(Streams::Pseudo(_))) || mode & (22 | 256 | 0x80000) != 0;
+    let streams = if extended { super::read_user_u64(options)? } else { options };
+    Some((console, streams))
+}
+
+/// Join a pseudo console before the child can run, even for CREATE_SUSPENDED.
+/// Window creation runs in the child instead, see `at_start`.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_new_console(pd: u64, tid: u32, streams: Streams) -> bool {
+    if let Streams::Pseudo(id) = streams {
+        return super::pseudo_console::enter(id, tid);
     }
+    if let Some(process) = super::WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+        process.new_console = Some(streams);
+    }
+    true
 }
 
 /// Opens the window that the creator of this process asked for. Runs in the

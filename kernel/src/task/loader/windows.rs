@@ -463,7 +463,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     }
     // As on Windows, the request means nothing to a program with windows.
     if let Some(streams) = new_console.filter(|_| info.console) {
-        if !crate::syscall::windows::set_new_console(pd_phys.as_u64(), tid, streams) {
+        if !crate::syscall::windows::console::set_new_console(pd_phys.as_u64(), tid, streams) {
             scheduler::kill_thread(tid);
             crate::syscall::windows::cleanup_process(pd_phys.as_u64());
             return Err("wxe: console closed before child launch");

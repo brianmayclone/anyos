@@ -3501,23 +3501,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
         return 0;
     }
     let wide = mode & 1 != 0;
-    let pseudo = mode & 0xc000 == 0x8000;
-    let console = if pseudo {
-        let Some(id) = options.checked_add(56).and_then(read_user_u64).and_then(|v| u32::try_from(v).ok())
-            else { return 0 };
-        if !pseudo_console::owned(id) {
-            return 0;
-        }
-        Some(console::Streams::Pseudo(id))
-    } else {
-        console::Streams::of_mode(mode)
-    };
-    let streams = if pseudo || mode & (22 | 256 | 0x80000) != 0 {
-        let Some(streams) = read_user_u64(options) else { return 0 };
-        streams
-    } else {
-        options
-    };
+    let Some((console, streams)) = console::spawn_options(mode, options) else { return 0 };
     let environment = if mode & 4 != 0 {
         let Some(entries) = options.checked_add(16).and_then(read_user_u64).and_then(child_environment)
             else { return 0 };
@@ -3650,19 +3634,6 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             0
         }
     }
-}
-
-/// Join a pseudo console before the child can run, even for CREATE_SUSPENDED.
-/// Window creation runs in the child instead, see `console::at_start`.
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn set_new_console(pd: u64, tid: u32, streams: console::Streams) -> bool {
-    if let console::Streams::Pseudo(id) = streams {
-        return pseudo_console::enter(id, tid);
-    }
-    if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
-        process.new_console = Some(streams);
-    }
-    true
 }
 
 /// Remember how the creator of a process wants its first window to appear.
