@@ -163,6 +163,16 @@ void mainCRTStartup(void) {
         info.protection != 2 || info.size != 8192 || !IsBadWritePtr(p + 4096, 1) ||
         p[8191] || p[8192] || p[0] != 9 || p[12288] != 10 ||
         !VirtualFree(p, 0, 0x8000)) ExitProcess(25);
+    // Reset a large sparse reservation as Chromium does: what is only reserved
+    // stays that way, and nothing outside the range or the reservation changes.
+    p = VirtualAlloc(0, 1ull << 33, 0x2000, 1);
+    if (!p || !VirtualAlloc(p, 8192, 0x1000, 4) || !VirtualAlloc(p + (1ull << 32), 4096, 0x1000, 4)) ExitProcess(63);
+    p[0] = 6;
+    p[4096] = 7;
+    p[1ull << 32] = 8;
+    if (VirtualAlloc(p + 4096, (1ull << 33) - 4096, 0x80000, 4) != p + 4096 || p[0] != 6 || p[4096] || p[1ull << 32] ||
+        !VirtualQuery(p + 8192, &info, sizeof info) || info.state != 0x2000 ||
+        VirtualAlloc(p + 4096, 1ull << 33, 0x80000, 4) || !VirtualFree(p, 0, 0x8000)) ExitProcess(64);
     p = VirtualAlloc(0, 16384, 0x3000, 4);
     if (!p) ExitProcess(26);
     p[0] = 3;
