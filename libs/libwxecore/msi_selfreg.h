@@ -5,22 +5,13 @@ IMPORT uintptr_t LoadLibraryW(const Unit *);
 IMPORT void *GetProcAddress(uintptr_t, const char *);
 IMPORT unsigned GetModuleFileNameW(uintptr_t, Unit *, unsigned);
 
+#include "dll_image.h"
+
 static int selfreg_image(uintptr_t file) {
-    Byte dos[64], pe[26];
-    uint64_t size;
-    unsigned got;
-    if (!GetFileSizeEx(file, &size) || size < sizeof dos ||
-        !ReadFile(file, dos, sizeof dos, &got, NULL) || got != sizeof dos || u16(dos) != 0x5a4d)
-        return 0;
-    unsigned off = u32(dos + 60);
-    if (off < sizeof dos || size - sizeof pe < off || !SetFilePointerEx(file, off, NULL, 0) ||
-        !ReadFile(file, pe, sizeof pe, &got, NULL) || got != sizeof pe ||
-        u32(pe) != 0x4550 || !(u16(pe + 22) & 0x2000) || u16(pe + 20) < 2)
-        return 0;
 #ifdef _M_IX86
-    return u16(pe + 4) == 0x014c && u16(pe + 24) == 0x10b;
+    return dll_image_matches(file, 0x014c, 0x10b);
 #else
-    return u16(pe + 4) == 0x8664 && u16(pe + 24) == 0x20b;
+    return dll_image_matches(file, 0x8664, 0x20b);
 #endif
 }
 

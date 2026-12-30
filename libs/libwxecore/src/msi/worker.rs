@@ -9,7 +9,7 @@ use anyos_std::fs;
 
 const MAX_PACKAGE: usize = super::compound::MAX_INPUT;
 // Digest, feature lists and caller-selected directories.
-const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384 + 65536;
+const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384 + 65536 + 2 + super::class_receipt::MARK.len();
 const INVALID: u32 = 87;
 const FAILED: u32 = 1603;
 const UNKNOWN: u32 = 1605;
@@ -1055,7 +1055,10 @@ fn restore_options(options: &mut super::options::Options, selected: &str) -> Res
             options.source = Some(path.into());
             continue;
         }
-        if id.starts_with(super::registry::Row::RECEIPT) || field == super::folders::RECEIPT {
+        if id.starts_with(super::registry::Row::RECEIPT)
+            || field == super::folders::RECEIPT
+            || field == super::class_receipt::MARK
+        {
             continue;
         }
         options
@@ -1511,12 +1514,12 @@ fn complete<T: super::staged::Source>(
     line: String,
     response: &mut Vec<u8>,
 ) -> Result<(), u32> {
-    let selected = selection(&package)?;
+    let mut selected = selection(&package)?;
     let mut verify = false;
     if let Some((dir, code, stored)) = existing {
         if !package.code.eq_ignore_ascii_case(&code)
             || dir != package.directory
-            || stored != selected
+            || !super::class_receipt::select(&mut selected, &mut package.registry, Some(&stored))
         {
             return Err(FAILED);
         }
@@ -1527,11 +1530,13 @@ fn complete<T: super::staged::Source>(
         if !cached_source.matches(source) || dir != package.directory {
             return Err(1638);
         }
-        if stored != selected {
+        if !super::class_receipt::select(&mut selected, &mut package.registry, Some(&stored)) {
             fs::write(2, b"[wxe-msi] maintenance requires feature changes\n");
             return Err(1638);
         }
         verify = true;
+    } else {
+        super::class_receipt::select(&mut selected, &mut package.registry, None);
     }
     if op == 4 {
         if package.advertised.contains(&line) {
@@ -1733,4 +1738,14 @@ fn type_info_names_fit_payload_with_terminators() {
     assert_eq!(append_method_name(&mut payload, "Read"), Some(()));
     assert_eq!(&payload[8187..], b"Read\0");
     assert!(append_method_name(&mut payload, "x").is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn class_receipt_is_not_a_directory_override() {
+    let mut options = super::options::Options::default();
+    restore_options(&mut options, "Main;;INSTALLDIR=Example;!ClassViews=2").unwrap();
+    assert_eq!(options.get("ADDLOCAL"), Some("Main"));
+    assert_eq!(options.get("INSTALLDIR"), Some(r"C:\Example"));
+    assert!(options.get("!ClassViews").is_none());
 }

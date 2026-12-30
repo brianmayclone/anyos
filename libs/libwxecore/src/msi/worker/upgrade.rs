@@ -205,13 +205,18 @@ impl Old<'_> {
     ) -> Result<(), u32> {
         if !package.code.eq_ignore_ascii_case(self.code)
             || package.directory != self.dir
-            || super::selection(&package)? != self.stored
             || !package.selfreg.is_empty()
             || !package.readonly.is_empty()
             || !package.services.is_empty()
             || !package.script.is_empty()
             || !package.fonts.is_empty()
         {
+            return Err(CONFLICT);
+        }
+        // Recreate the old receipt before computing shared ownership. A
+        // pre-redirection install must also undo removal in its original view.
+        let mut selected = super::selection(&package)?;
+        if !msi::class_receipt::select(&mut selected, &mut package.registry, Some(self.stored)) {
             return Err(CONFLICT);
         }
         msi::folders::choose(None);

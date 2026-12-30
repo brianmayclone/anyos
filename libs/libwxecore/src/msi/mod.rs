@@ -133,6 +133,8 @@ pub(crate) mod scratch;
 pub(crate) mod sha256;
 #[cfg(not(feature = "host"))]
 pub(crate) mod query;
+#[cfg(any(test, not(feature = "host")))]
+mod class_receipt;
 #[cfg(not(feature = "host"))]
 pub(crate) mod worker;
 #[cfg(not(any(feature = "host", test)))]

@@ -7,6 +7,7 @@ use std::path::Path;
 const OLD: &str = "{3BDB6920-8A74-46C9-BDE8-AB876113ADB1}";
 const NEW: &str = "{3BDB6920-8A74-46C9-BDE8-AB876113ADB2}";
 const EXTRA: &[u8] = b"second version only";
+const CLASS: &str = r"Software\Classes\CLSID\{4E08583D-7783-43A7-87C4-DF9B68715533}";
 
 fn package(root: &Path, newer: bool, remove: bool) -> Vec<u8> {
     build_package(root, newer, remove, Variant::Files)
@@ -14,7 +15,7 @@ fn package(root: &Path, newer: bool, remove: bool) -> Vec<u8> {
 
 enum Variant {
     Files,
-    Registry,
+    Registry(&'static str),
     Conditional(&'static str),
 }
 
@@ -39,13 +40,13 @@ fn build_package(root: &Path, newer: bool, remove: bool, variant: Variant) -> Ve
             .replace(&OLD[1..37], &NEW[1..37])
             .replace("second.txt", "extra.txt");
     }
-    if matches!(variant, Variant::Registry) {
+    if let Variant::Registry(key) = variant {
         let marker = if newer { 22 } else { 11 };
         source = source.replace(
             "</Component>",
             &format!(
-                r#"<RegistryValue Root="HKCU" Key="Software\UpgradeTest" Name="Release" Type="integer" Value="{marker}"/>
-                   <RegistryValue Root="HKCU" Key="Software\UpgradeTest" Name="Build" Type="integer" Value="{marker}"/>
+                r#"<RegistryValue Root="HKCU" Key="{key}" Name="Release" Type="integer" Value="{marker}"/>
+                   <RegistryValue Root="HKCU" Key="{key}" Name="Build" Type="integer" Value="{marker}"/>
                    </Component>"#
             ),
         );
@@ -204,9 +205,29 @@ fn upgrade_restores_previous_product_after_short_write() {
 #[test]
 #[ignore = "requires wixl, msiinfo and msibuild on PATH"]
 fn upgrade_restores_registry_and_files_after_second_write_is_denied() {
+    registry_upgrade(r"Software\UpgradeTest", false);
+}
+
+#[test]
+#[ignore = "requires wixl, msiinfo and msibuild on PATH"]
+fn upgrade_restores_legacy_user_classes_in_native_view() {
+    registry_upgrade(CLASS, true);
+}
+
+#[test]
+#[ignore = "requires wixl, msiinfo and msibuild on PATH"]
+fn upgrade_restores_redirected_user_classes_in_original_view() {
+    registry_upgrade(CLASS, false);
+}
+
+fn registry_upgrade(key: &'static str, legacy: bool) {
     use super::windows_msi_media::{exchange, FAIL_SET, REGISTRY};
 
-    let root = std::env::temp_dir().join(format!("wxe-upgrade-reg-{}", std::process::id()));
+    let classes = key == CLASS;
+    let root = std::env::temp_dir().join(format!(
+        "wxe-upgrade-reg-{classes}-{legacy}-{}",
+        std::process::id()
+    ));
     let drive = root.join("drive");
     let base = drive.join("Program Files (x86)");
     let dir = base.join("MsiDemo");
@@ -214,32 +235,60 @@ fn upgrade_restores_registry_and_files_after_second_write_is_denied() {
     std::fs::create_dir_all(&base).unwrap();
     std::fs::create_dir_all(drive.join("Windows/Temp")).unwrap();
     let previous = fs::DRIVE.replace(drive.to_str().unwrap().into());
-    let old = build_package(&root, false, true, Variant::Registry);
-    let new = build_package(&root, true, true, Variant::Registry);
-    let check_registry = |marker: u32| {
+    let old = build_package(&root, false, true, Variant::Registry(key));
+    let new = build_package(&root, true, true, Variant::Registry(key));
+    let receipt = dir.join(".wxe-msi");
+    let check_registry = |view: u32, marker: u32| {
         let expected = [4u32, 4, marker].map(u32::to_le_bytes).concat();
         REGISTRY.with(|registry| {
             let values = registry.borrow();
             assert_eq!(values.len(), 2);
             for name in ["Release", "Build"] {
-                assert_eq!(values[&format!(r"1 Software\UpgradeTest{name}")], expected);
+                assert_eq!(values[&format!("{view} {key}{name}")], expected);
             }
         });
     };
-    assert_eq!(exchange(1, old, ""), 0);
-    check_registry(11);
+    assert_eq!(exchange(1, old.clone(), ""), 0);
+    check_registry(1, 11);
+    let marked = b";;!ClassViews=2";
+    let fresh = std::fs::read(&receipt).unwrap();
+    assert_eq!(&fresh[32..], if classes { &marked[..] } else { &[][..] });
+    if legacy {
+        // The original single-feature receipt held just the package digest.
+        // Before view separation the stored HKCU values were in the native view.
+        std::fs::write(&receipt, super::msi::sha256::sha256(&old)).unwrap();
+        REGISTRY.with(|registry| {
+            let mut values = registry.borrow_mut();
+            for name in ["Release", "Build"] {
+                let bytes = values.remove(&format!("1 {key}{name}")).unwrap();
+                assert!(values.insert(format!("17 {key}{name}"), bytes).is_none());
+            }
+        });
+    }
+    let old_view = if legacy { 17 } else { 1 };
+    let proof = std::fs::read(&receipt).unwrap();
+    check_registry(old_view, 11);
     // The old product has been removed. Fail after one new value is live.
     // The client rejects a duplicate insertion or a removal of the wrong bytes.
     FAIL_SET.set(2);
     assert_eq!(exchange(1, new.clone(), ""), 1603);
     assert_eq!(FAIL_SET.take(), 0);
-    check_registry(11);
+    check_registry(old_view, 11);
+    assert_eq!(std::fs::read(&receipt).unwrap(), proof);
+    assert_eq!(
+        std::fs::read(dir.join("wxe-3bdb6920-8a74-46c9-bde8-ab876113adb1.msi")).unwrap(),
+        old
+    );
     assert_eq!(product(OLD, 3)[0], 0);
     assert_eq!(product(NEW, 3), [1605]);
     assert_eq!(std::fs::read(dir.join("hello.txt")).unwrap(), b"1.0.0");
     assert!(!dir.join("extra.txt").exists());
     assert_eq!(exchange(1, new, ""), 0);
-    check_registry(22);
+    check_registry(1, 22);
+    assert_eq!(&std::fs::read(&receipt).unwrap()[32..], &fresh[32..]);
+    assert_eq!(product(OLD, 3), [1605]);
+    assert_eq!(product(NEW, 3)[0], 0);
+    assert_eq!(std::fs::read(dir.join("extra.txt")).unwrap(), EXTRA);
     assert_eq!(exchange(2, NEW.as_bytes().to_vec(), ""), 0);
     assert!(REGISTRY.with(|registry| registry.borrow().is_empty()));
     assert!(!dir.exists());

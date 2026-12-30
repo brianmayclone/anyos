@@ -42,9 +42,21 @@ static int set_claims(uintptr_t root, unsigned view, const Unit *id, unsigned co
     return !error;
 }
 
+#include "user_class_branch.h"
+
+// The count list itself is shared across HKCU views. Only redirected
+// 32-bit values need a new identity. Retain the original native counters.
+static int user_class_claim(const Unit *path) {
+    for (const Unit *p = L"SOFTWARE\\CLASSES\\"; *p; ++p)
+        if (class_upper(*path++) != *p) return 0;
+    return user_class_branch(path);
+}
+
 static int shared_value(uintptr_t root, unsigned view, const Unit *path, const Unit *name, int step,
                         int differs) {
     unsigned hash[2] = {0x811c9dc5, 0x1b873593};
+    if (root == 0x80000001u && view == 0x200 && user_class_claim(path))
+        hash[0] ^= 0x200;
     const Unit *parts[2] = {path, name};
     for (unsigned p = 0; p < 2; ++p)
         for (const Unit *s = parts[p];; ++s) {

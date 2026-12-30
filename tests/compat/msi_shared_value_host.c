@@ -103,6 +103,18 @@ int main(void) {
     // One list for both widths below HKCU, whatever the path
     CHECK(add(USER, system_path, X86, 0) == SHARED_KEEP && drop(USER, system_path, X64, 0) == SHARED_KEEP);
     CHECK(drop(USER, system_path, X86, 0) == SHARED_DELETE && empty());
+    // Two products share the 32-bit COM server. Removing the sole native
+    // owner must not consume the other view's reference or mixed flag.
+    static const Unit server[] = L"Software\\Classes\\CLSID\\Demo\\InprocServer32";
+    static const Unit neighbour[] = L"Software\\Classes\\CLSIDNeighbour";
+    for (int i = 0; i < 2; ++i) {
+        CHECK(add(USER, server, views[i], 1) == SHARED_KEEP);
+        CHECK(drop(USER, server, views[!i], 0) == SHARED_DELETE);
+        CHECK(drop(USER, server, views[i], 1) == SHARED_KEEP);
+        CHECK(drop(USER, server, views[i], 1) == SHARED_DELETE && empty());
+        CHECK(add(USER, neighbour, views[i], 0) == SHARED_KEEP);
+        CHECK(drop(USER, neighbour, views[!i], 0) == SHARED_KEEP && empty());
+    }
     // Changed by something else, and a list that cannot be written
     CHECK(drop(MACHINE, system_path, X64, 1) == SHARED_FAILED);
     broken = 1;
