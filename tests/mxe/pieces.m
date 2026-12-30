@@ -2,6 +2,7 @@
 #import <MediaAccessibility/MediaAccessibility.h>
 #import <AppKit/AppKit.h>
 #include <objc/runtime.h>
+#include <string.h>
 #include <strings.h>
 #include <xlocale.h>
 static int checks, failures;
@@ -205,6 +206,51 @@ static void checkMenuCopy(void) {
     child.title = @"Child";
     item.title = @"Disabled";
     CHECK(![root copy]);
+}
+
+static void checkFontContext(void) {
+    uint32_t pixels[3][48 * 40] = {0}, blank[48 * 40] = {0};
+    CGContextRef ctx[3];
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGAffineTransform matrix = CGAffineTransformMakeScale(1.25, .875);
+    for (int i = 0; i < 3; i++) {
+        ctx[i] = CGBitmapContextCreate(pixels[i], 48, 40, 8, 48 * 4, rgb, kCGImageAlphaPremultipliedLast);
+        CGContextSetTextMatrix(ctx[i], matrix);
+        CGContextSetGrayFillColor(ctx[i], 0, 1);
+    }
+    NSFont *font = [NSFont systemFontOfSize:23.5];
+    CTFontRef text = (__bridge CTFontRef)font;
+    CGFontRef face = CTFontCopyGraphicsFont(text, NULL);
+    UniChar letter = 'W';
+    CGGlyph glyph = 0;
+    CGPoint at = {4, 8};
+    CHECK(face && CTFontGetGlyphsForCharacters(text, &letter, &glyph, 1));
+    CGContextSetFont(ctx[0], face);
+    CGContextSetFontSize(ctx[0], font.pointSize);
+    CGContextShowGlyphsAtPositions(ctx[0], &glyph, &at, 1);
+    CHECK(memcmp(pixels[0], blank, sizeof blank) != 0);
+
+    NSGraphicsContext *before = NSGraphicsContext.currentContext;
+    @autoreleasepool {
+        NSGraphicsContext *target = [NSGraphicsContext graphicsContextWithCGContext:ctx[1] flipped:NO];
+        NSGraphicsContext *current = [NSGraphicsContext graphicsContextWithCGContext:ctx[2] flipped:NO];
+        NSGraphicsContext.currentContext = current;
+        [font setInContext:target];
+        CHECK(NSGraphicsContext.currentContext == current && CGAffineTransformEqualToTransform(CGContextGetTextMatrix(ctx[1]), matrix));
+        CGContextShowGlyphsAtPositions(ctx[1], &glyph, &at, 1);
+        CHECK(!memcmp(pixels[1], pixels[0], sizeof blank));
+        CGContextShowGlyphsAtPositions(ctx[2], &glyph, &at, 1);
+        CHECK(!memcmp(pixels[2], blank, sizeof blank) && CGAffineTransformEqualToTransform(CGContextGetTextMatrix(ctx[2]), matrix));
+        [font set];
+        CHECK(NSGraphicsContext.currentContext == current && CGAffineTransformEqualToTransform(CGContextGetTextMatrix(ctx[2]), matrix));
+        CHECK(current.CGContext == ctx[2] && target.CGContext == ctx[1]);
+        CGContextShowGlyphsAtPositions(ctx[2], &glyph, &at, 1);
+        CHECK(!memcmp(pixels[2], pixels[0], sizeof blank));
+        NSGraphicsContext.currentContext = before;
+    }
+    CGFontRelease(face);
+    CGColorSpaceRelease(rgb);
+    for (int i = 0; i < 3; i++) CGContextRelease(ctx[i]);
 }
 
 static void checkMenuSize(void) {
@@ -502,6 +548,7 @@ int main(void) {
         checkMainWindow();
         checkMenuCopy();
         checkMenuSize();
+        checkFontContext();
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

@@ -233,7 +233,16 @@ SAME(labelFontOfSize, 10) SAME(menuFontOfSize, 13) SAME(menuBarFontOfSize, 13) S
 }
 - (NSSize)maximumAdvancement { CGGlyph g = 0; UniChar w = 'W'; CTFontGetGlyphsForCharacters(F, &w, &g, 1); CGSize a; CTFontGetAdvancesForGlyphs(F, 0, &g, &a, 1); return [self isFixedPitch] ? NSMakeSize(a.width, 0) : NSMakeSize(CTFontGetBoundingBox(F).size.width, 0); }
 - (BOOL)isFixedPitch { return (CTFontGetSymbolicTraits(F) & kCTFontTraitMonoSpace) != 0; }
-- (void)set { }
+- (void)set { [self setInContext:[NSGraphicsContext currentContext]]; }
+- (void)setInContext:(NSGraphicsContext *)context {
+  CGContextRef c = [context CGContext];
+  if (!c) return;
+  CGFontRef font = CTFontCopyGraphicsFont(F, NULL);
+  if (!font) return;
+  CGContextSetFont(c, font);
+  CGContextSetFontSize(c, CTFontGetSize(F));
+  CGFontRelease(font);
+}
 // The same font serves for the screen and for paper.
 - (NSFont *)screenFont { return self; }
 - (NSFont *)printerFont { return self; }

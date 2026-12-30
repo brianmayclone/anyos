@@ -177,6 +177,7 @@ typedef NS_ENUM(NSUInteger, NSFontRenderingMode) {
 - (NSSize)advancementForCGGlyph:(CGGlyph)glyph;
 @property (readonly) NSRect boundingRectForFont;
 @property (readonly, getter=isFixedPitch) BOOL fixedPitch;
+- (void)setInContext:(NSGraphicsContext *)context;
 - (void)set;
 @end
 
