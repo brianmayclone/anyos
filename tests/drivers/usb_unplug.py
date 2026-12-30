@@ -146,10 +146,21 @@ def interrupt_copy(guest, image, disk):
     exits = list(re.finditer(finished, after))
     if len(exits) != 1 or b"tid=" + spawned[0] + b" " not in exits[0][0]:
         raise RuntimeError("wrong foreground process exited")
-    if exits[0][1] != b"1" or not re.search(failure, after[:exits[0].start()]):
+    output = after[:exits[0].start()]
+    error = re.search(failure, output)
+    if exits[0][1] != b"1" or not error:
         raise RuntimeError("expected dd I/O failure after unplug")
+    # dd counts bytes accepted by write(), even if fsync or close later fails.
+    # This counter says nothing about how many sectors reached the medium.
+    summaries = list(re.finditer(rb"\b(\d+) bytes \([^\r\n)]*\) copied,", output))
+    if len(summaries) != 1 or summaries[0].start() < error.end():
+        raise RuntimeError("expected one dd summary after the I/O error")
+    accepted = int(summaries[0][1])
+    if accepted > SECTORS * 512:
+        raise RuntimeError("dd reported more bytes than the source contains")
     if not partial_copy(image):
         raise RuntimeError("incomplete copy no longer visible after unplug")
+    return accepted
 
 
 def check_events():

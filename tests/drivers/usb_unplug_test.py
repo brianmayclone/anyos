@@ -9,7 +9,8 @@ from unittest.mock import Mock, patch
 import usb_unplug
 import usb_unplug_vm
 
-ERROR = b"dd: write error\n"
+SUMMARY = b"65536 bytes (64 KiB) copied, 0.10 s\n"
+ERROR = b"dd: write error\n" + SUMMARY
 EXIT = b"lxe exit: tid=10 parent=2 code=1 waiter=0\n"
 REMOVED = b"USB Storage: disk 1 (hd1) removed\n"
 
@@ -34,7 +35,7 @@ class CopyTest(unittest.TestCase):
             guest.wait.side_effect = wait
             with patch.object(usb_unplug, "partial_copy", side_effect=[True, partial]):
                 try:
-                    usb_unplug.interrupt_copy(guest, None, 1)
+                    return usb_unplug.interrupt_copy(guest, None, 1)
                 finally:
                     if early:
                         guest.send.assert_not_called()
@@ -44,6 +45,17 @@ class CopyTest(unittest.TestCase):
     def test_removal_before_or_after_exit(self):
         self.replay(REMOVED + ERROR + EXIT)
         self.replay(ERROR + EXIT + REMOVED)
+
+    def test_accepted_bytes_are_separate_from_media_progress(self):
+        for count in (0, 65536, 2097152):
+            events = ERROR.replace(b"65536 bytes", f"{count} bytes".encode())
+            self.assertEqual(self.replay(events + EXIT + REMOVED), count)
+
+    def test_invalid_copy_summary(self):
+        for bad in (ERROR.replace(SUMMARY, b""), ERROR + SUMMARY,
+                    ERROR.replace(b"65536", b"2097153"), SUMMARY + b"dd: read error\n"):
+            with self.subTest(output=bad), self.assertRaises(RuntimeError):
+                self.replay(bad + EXIT + REMOVED)
 
     def test_inconsistent_events(self):
         for events in (ERROR + EXIT.replace(b"tid=10", b"tid=101") + REMOVED,
@@ -117,6 +129,7 @@ class ReplacementTest(unittest.TestCase):
                 # Leave a stale registration after the last consumed event.
                 with log.open("ab") as stream:
                     stream.write(REMOVED + self.registration(9))
+                return 65536
 
             guest.send.side_effect = plug
             guest.wait.side_effect = wait
