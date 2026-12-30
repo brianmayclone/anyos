@@ -17,6 +17,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows Installer checks property comparisons in launch conditions and accepts validated standard action references from merged modules (#2989, #3012).
 - Windows Installer waits for its worker to close the reply pipe after an installation, removal or error. Windows processes give native helpers already closing files up to 100 ms in total to finish on exit (#2992).
 
+### anyOS Studio
+
+- The shell in anyOS Studio starts every line at the left again, also for pipelines and error messages (#2849).
+
 ## 0.6.10009 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).
