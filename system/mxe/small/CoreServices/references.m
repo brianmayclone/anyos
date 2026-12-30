@@ -14,6 +14,17 @@ OSStatus FSPathMakeRef(const UInt8 *path, FSRef *r, Boolean *folder) {
 OSStatus FSRefMakePath(const FSRef *r, UInt8 *out, UInt32 room) { NSString *p = get(r); if (!p) return NOT_FOUND; return [p getFileSystemRepresentation:(char *)out maxLength:room] ? 0 : BAD_NAME; }
 OSErr FSCompareFSRefs(const FSRef *a, const FSRef *b) { NSString *p = get(a), *q = get(b); return p && q ? ([p isEqual:q] ? 0 : -1420) : NOT_FOUND; }
 OSErr FSFindFolder(SInt16 volume, UInt32 kind, Boolean make, FSRef *out) {
+  // The root of the user domain is the existing home, even with kCreateFolder.
+  // Other domains must not resolve to the current user's home.
+  if (kind == 'dtop') {
+    const SInt16 userDomain = -32763;
+    if (volume != userDomain) return NOT_FOUND;
+    NSString *home = [NSHomeDirectory() stringByStandardizingPath];
+    BOOL folder = NO;
+    if (![home isAbsolutePath] || [home isEqual:@"/"] ||
+        ![[NSFileManager defaultManager] fileExistsAtPath:home isDirectory:&folder] || !folder) return NOT_FOUND;
+    return set(out, home) ? 0 : NOT_FOUND;
+  }
   static const struct { UInt32 kind; NSSearchPathDirectory place; } known[] = {{'desk', NSDesktopDirectory}, {'docs', NSDocumentDirectory}, {'down', NSDownloadsDirectory}, {'dlib', NSLibraryDirectory}, {'asup', NSApplicationSupportDirectory},
       {'cach', NSCachesDirectory}, {'apps', NSApplicationDirectory}, {0xb5646f63, NSMusicDirectory}, {'pdoc', NSPicturesDirectory}, {'mdoc', NSMoviesDirectory}, {'trsh', NSTrashDirectory}};
   NSString *p = nil; if (kind == 'temp') p = NSTemporaryDirectory(); else if (kind == 'cusr') p = NSHomeDirectory(); else if (kind == 'pref') p = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Preferences"];

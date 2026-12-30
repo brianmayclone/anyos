@@ -88,6 +88,11 @@ static void references(void) {
   CHECK(CFURLGetFSRef((__bridge CFURLRef)[NSURL fileURLWithPath:f], &a)); CHECK(!FSPathMakeRef((const UInt8 *)f.fileSystemRepresentation, &b, &folder) && !folder); CHECK(!FSCompareFSRefs(&a, &b));
   CHECK(!FSRefMakePath(&a, (UInt8 *)path, sizeof path) && [@(path).lastPathComponent isEqual:f.lastPathComponent]); CHECK([[(NSURL *)CFBridgingRelease(CFURLCreateFromFSRef(NULL, &a)) lastPathComponent] isEqual:f.lastPathComponent]);
   CHECK(FSRefMakePath(&a, (UInt8 *)path, 3)); CHECK(!FSFindFolder(-32763, 'temp', false, &b) && FSCompareFSRefs(&a, &b)); CHECK(!FSPathMakeRef((const UInt8 *)"/", &b, &folder) && folder); CHECK(FSPathMakeRef((const UInt8 *)"/no/such/file", &b, NULL) == -43);
+  CHECK(!FSFindFolder(-32763, 'dtop', true, &a) && !FSRefMakePath(&a, (UInt8 *)path, sizeof path) &&
+        [@(path) isEqual:NSHomeDirectory().stringByStandardizingPath]);
+  CHECK(!FSFindFolder(-32763, 'dtop', false, &b) && !FSCompareFSRefs(&a, &b));
+  CHECK(!FSFindFolder(-32763, 'cusr', false, &b) && !FSCompareFSRefs(&a, &b));
+  CHECK(FSFindFolder(-32764, 'dtop', false, &b) == -43);
   memset(&b, 0, sizeof b); CHECK(!CFURLCreateFromFSRef(NULL, &b)); [NSFileManager.defaultManager removeItemAtPath:f error:NULL];
 }
 
