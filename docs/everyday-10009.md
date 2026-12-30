@@ -1,0 +1,100 @@
+# Nachtests auf der bestehenden Installation mit 0.6.10009
+
+Die [Erstwertung](everyday-80.md) bleibt erhalten. Die Auswahl umfasst 31 fehlgeschlagene und elf ungeprüfte Installationen sowie zwölf gescheiterte Starts. Neun Programme gehören zu beiden Gruppen. Ein Fragezeichen bedeutet ungeprüft, ein Strich eine Stufe außerhalb der Auswahl. Die Version bezeichnet den geprüften Stand oder, bei offenen Fällen, die bisherige Fassung.
+
+## Reihenfolge und Belege
+
+Erst die Installation prüfen, dann gescheiterte Starts. Bereits auf dieser
+Platte dokumentierte Nachtests auf 0.6.10009 zählen einmal. Die Prüfergebnisse
+stehen jeweils in der Zeile der ursprünglichen ID. „Open“ belegt einen
+vorhandenen Eintrag. Nur ein tatsächlich ausgeführter Paketvorgang kann
+eine erneute Installation bestätigen. Keine Linux-Basis zurücksetzen.
+
+## Erste Fehler je Gruppe
+
+- 20 Installationen L01–L20 brachen bei der Linux-Paketpflege ab (#2873).
+- Bei fünf Installationen endete der Versuch vor einer Lizenzannahme
+  (R009, R014, R015, R019, R046). Das ist kein technischer Defekt.
+- Vier GTK-Starts scheiterten beim Laden von Symbolen (#2904, L01, L06,
+  L10, L15). Zwei Anwendungen meldeten fehlende GSettings-Schemata
+  (#2960, L14, L19).
+- Zwei Mac-Installationen trafen auf gleichnamige Linux-Programme
+  (#2952, M08, M19). Zwei Linux-Programme erreichten ohne Internetrecht
+  das Fenster nicht (#2903, L01 und L20). L01 hat je nach Berechtigung
+  unterschiedliche Fehler gezeigt.
+- Die Windows-MSI-Fälle bleiben unter #2511, #2964 und #7 getrennt.
+  Eine gemeinsame Ursache ist nicht nachgewiesen.
+
+## Installationsstand auf der aktualisierten Platte
+
+Die Suche nach einem erneuten Installationsweg begann im Store unter
+„Installed“. Dort erschienen 106 Einträge. L13 Mousepad bot „Details“
+und meldete dort „Installed“ ohne verfügbaren Desktop-Starter (#2996).
+L17 GParted war als nicht unterstützt gekennzeichnet (#2974). Ein Eintrag
+mit „Open“ kann bei mehreren Ausgaben auch zur anderen Plattform gehören.
+Die vorhandenen Programme bleiben für die weiteren Vergleiche erhalten.
+
+R027 wurde über Surf erneut von der Herstellerseite geladen. Die Datei
+(3 846 144 Bytes) hat dieselbe SHA-256 wie in Versuch 48. Nach Doppelklick
+auf die MSI-Datei im Finder erschien die Systemfrage. Nach der Freigabe
+meldete der Installer den Abschluss. Beide Instanzen von
+`SysWOW64/msiexec.exe` (PE32, T19632 und T19636) endeten mit Status 0.
+Der Hilfsprozess `wxeui` (T19643) endete mit Status 1. Das Protokoll
+bestätigt den dauerhaften Schreibvorgang für `putty.exe` (1 341 080 Bytes).
+Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
+
+## Vergleich mit der Erstwertung
+
+| ID | Programm | Version | Installation | Start | Befund |
+| --- | --- | --- | --- | --- | --- |
+| L01 | Geany | 1.38-1+b1 | ? | ja | Store „Open“. Vor L04 GTK-Abbruch, danach zwei Zeilen gespeichert und erneut geöffnet (#2904). Offline-Vergleich offen. |
+| L02 | VLC | 3.0.23-0+deb12u1 | ? | – | Store „Open“. Clip nach Paketpflege sichtbar abgespielt. |
+| L03 | Firefox ESR | 140.12.0esr-1~deb12u1 | ? | – | Store „Open“. Nach Neustart zeigt „History → Today“ ältere Einträge für calibre und Thunderbird (#2962). |
+| L04 | GIMP | 2.10.34-1+deb12u10 | ja | – | Store „Get“ auf dem Bestand. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0 (#2873). |
+| L05 | LibreOffice | 7.4.7-1+deb12u14 | ? | ja | Nach L04 vorhandenes Profil im normalen Modus gestartet, über „Tile Windows“ sichtbar, ODT gespeichert und erneut geöffnet (#2917, #3018). |
+| L06 | Inkscape | 1.2.2-2+b1 | ? | ja | Vor L04 GTK-Abbruch, danach Rechteck als SVG gespeichert (#2904). |
+| L07 | Thunderbird | 1:140.12.0esr-1~deb12u1 | ? | – | Offen. |
+| L08 | Blender | 3.4.1+dfsg-2+b1 | ? | – | Offen. |
+| L09 | Audacity | 3.2.4+dfsg-1 | ? | – | Offen. |
+| L10 | FileZilla | 3.63.0-1+deb12u3 | ? | ? | Offen. |
+| L11 | Krita | 1:5.1.5+dfsg-2+deb12u1 | ? | – | Offen. |
+| L12 | Kdenlive | 22.12.3-2+deb12u2 | ? | – | Offen. |
+| L13 | Mousepad | 0.5.10-2 | ? | – | „Installed“ ohne Starter (#2996). |
+| L14 | GNOME Calculator | 1:43.0.1-2 | ? | ? | Offen. |
+| L15 | Qalculate! | 4.5.1-1 | ? | ? | Offen. |
+| L16 | Okular | 4:22.12.3-1+deb12u1 | ? | – | Offen. |
+| L17 | GParted (nur Anzeige) | 1.3.1-1 | ? | ? | Store meldet „Not supported yet“ (#2974). |
+| L18 | KeePassXC | 2.7.4+dfsg.1-2 | ? | – | Offen. |
+| L19 | GNOME 2048 | 3.38.2-3 | ? | ja | Nach L04 zwei Zweien zu einer Vier verbunden (#2960). |
+| L20 | Transmission (nur Oberfläche) | 3.00-2.1+deb12u1 | ? | ? | Offen. |
+| M08 | Inkscape | Inkscape 1.4.4 Apple Silicon | ? | – | Offen. |
+| M11 | Cyberduck | Cyberduck 9.7.0 | ? | – | Offen. |
+| M16 | LibreOffice | Store, macOS 26.8.4.1 laut Katalog | ? | – | Offen. |
+| M17 | OBS Studio | Store, OBS Studio 33.0.3 Apple Silicon | – | ? | Offen. |
+| M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ? | Offen. |
+| M19 | Thunderbird | Thunderbird 162.0 Universal | ? | – | Offen. |
+| M20 | Zotero | Zotero 11.0 Universal | – | ? | Offen. |
+| R002 | Chrome | Chrome | ? | – | Offen. |
+| R003 | Firefox | Firefox 162.0.2 Windows x64, Deutsch | ? | – | Offen. |
+| R005 | Zoom Workplace | Zoom Workplace | ? | – | Offen. |
+| R008 | Python (IDLE) | Python Install Manager 26.5 MSIX | ? | – | Offen. |
+| R009 | Notepad++ | Notepad++ 8.9.9.1 x64 | ? | – | Offen. |
+| R012 | Drive for desktop | DriveFS 135.0.1.0 PE32+ | ? | – | Offen. |
+| R013 | Git for Windows (Git GUI) | Git for Windows 2.56.1.2 x64 | ? | – | Offen. |
+| R014 | VLC | VLC für Windows | ? | – | Offen. |
+| R015 | TreeSize Free | TreeSize Free 4.8.1 | ? | – | Offen. |
+| R018 | paint.net | paint.net 5.2.1 x64 | ? | – | Offen. |
+| R019 | WinRAR | WinRAR 7.30 x64 deutsch | ? | – | Offen. |
+| R021 | Visual Studio Code | VS Code User x64 1.151.1 | ? | – | Offen. |
+| R026 | LibreOffice | LibreOffice 26.8.4.1 x64 MSI | ? | – | Offen. |
+| R027 | PuTTY | 0.85 x64 MSI | ja | – | Vorher kein Menütreffer. Nach Systemfreigabe aus dem Finder installiert. PuTTY und PuTTYgen im Appmenü (#2964). |
+| R031 | FileZilla Client | FileZilla Client 3.72.1 x64 | ? | – | Offen. |
+| R032 | WinDirStat | WinDirStat 2.9.3 x64 MSI | ? | – | Offen. |
+| R043 | KeePass | KeePass 2.62 | ? | – | Offen. |
+| R046 | Everything | Everything 1.4.1.1032 x64 | ? | – | Offen. |
+
+
+## Auswertung
+
+`python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
+der 80 Erstversuche und zählt Installation und Start getrennt.
