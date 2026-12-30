@@ -7,7 +7,9 @@ out=$(cd "$1" && pwd)
 src=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-bash "$src/build-pe-msi-database.sh" "$out/action.exe" --action
+client_flags=()
+if [[ ${3:-} == --privilege ]]; then client_flags+=(-DWXE_MSI_PRIVILEGE); fi
+bash "$src/build-pe-msi-database.sh" "$out/action.exe" --action "${client_flags[@]}"
 cd "$work"
 arch=${2:-x64}
 probe_flags=(-DWXE_TEST_UI_GUARD)
@@ -54,7 +56,7 @@ case $arch in
              llvm-dlltool -m i386 -k -d "$lib.def" -l "$lib.lib"
          done
          clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
-             -Wall -Wextra -Werror -c "$src/windows_msi_action.c" -o client.obj
+             -Wall -Wextra -Werror "${client_flags[@]}" -c "$src/windows_msi_action.c" -o client.obj
          lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console \
              /out:"$out/action32.exe" client.obj kernel32.lib client.lib
          options=('/export:SetFlag=_SetFlag@4' '/export:CancelAction=_CancelAction@4' '/export:RequireFlag=_RequireFlag@4') ;;
@@ -72,6 +74,9 @@ clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector
     -Wall -Wextra -Werror "${probe_flags[@]}" -c "$src/windows_msi_action_dll.c" -o probe.obj
 lld-link /machine:"$arch" /nodefaultlib /dll /noentry /out:probe.dll "${options[@]}" probe.obj msi.lib
 cp "$src/windows_msi_action.wxs" probe.wxs
+if [[ ${3:-} == --privilege ]]; then
+    sed -i 's/Seed must equal three/Requires Privileged/; s/>Seed = 3</>Privileged</' probe.wxs
+fi
 wixl -a x64 -o "$out/probe.msi" probe.wxs
 
 # Retain the ordinary client checks for the FirstSequence variants.

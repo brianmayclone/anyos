@@ -504,6 +504,21 @@ the switch, Verify runs and the usual cancellation, failure, installation
 and removal checks apply. The preview can still refuse an installation
 when the condition is already true before any DLL runs.
 
+For the session identity check (#2010), run
+`bash tests/compat/build-pe-msi-action.sh OUT x86 --privilege`.
+Put the resulting `probe.msi` at `C:\probe.msi` in a disposable guest.
+Run both `action32.exe` and `action.exe` against that same x64 package.
+The clients open a session and call LaunchConditions directly. They do
+not install the package or run its custom DLL.
+
+On a standard account both clients must exit **42**. This requires empty
+AdminUser and Privileged properties and a 1603 result for the Privileged
+condition. Under technical root both must exit **0**, requiring both
+properties to be 1 and the condition to pass. Each client checks the same
+results after attempting to reverse both values with MsiSetPropertyW.
+These checks do not exercise Finder, the approval dialog or a separate
+installation worker.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without
