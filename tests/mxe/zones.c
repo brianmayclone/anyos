@@ -48,7 +48,18 @@ static void pages(void) {
     char *all[24]; int right = 0; const size_t lengths[] = {100, 5000, 20000, 4096}; for (int i = 0; i < 24; i++) { const size_t want = lengths[i % 4]; all[i] = mmap(NULL, want, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); right += all[i] != MAP_FAILED && !((size_t)all[i] % page); memset(all[i], i, (want + page - 1) / page * page); }
     CHECK(right == 24); for (int i = 0; i < 24; i += 2) munmap(all[i], lengths[i % 4]); right = 0; for (int i = 1; i < 24; i += 2) { right += all[i][0] == i && all[i][(lengths[i % 4] + page - 1) / page * page - 1] == i; munmap(all[i], lengths[i % 4]); } CHECK(right == 12);
     // As V8 does it: more than needed, then what lies beyond goes back.
-    const size_t part = 7 * page, align = 1 << 18; char *room = mmap(NULL, part + align - page, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0), *at = (char *)(((size_t)room + align - 1) & -align); CHECK((at == room || !munmap(room, at - room)) && !munmap(at + part, room + align - page - at) && !mprotect(at, part, PROT_READ | PROT_WRITE)); at[part - 1] = 1; CHECK(!munmap(at, part));
+    const size_t part = 7 * page, align = 1 << 18, span = part + align - page;
+    char *room = mmap(NULL, span, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (room == MAP_FAILED) { CHECK(0); return; }
+    char *at = (char *)(((size_t)room + align - 1) & -align);
+    size_t prefix = at - room, suffix = span - prefix - part;
+    // Either end can already be aligned. Never unmap an empty range.
+    int ready = (!prefix || !munmap(room, prefix)) && (!suffix || !munmap(at + part, suffix))
+                && !mprotect(at, part, PROT_READ | PROT_WRITE);
+    CHECK(ready);
+    if (!ready) return;
+    at[part - 1] = 1;
+    CHECK(!munmap(at, part));
     char name[] = "/tmp/mxe-pages.XXXXXX"; int f = mkstemp(name); CHECK(write(f, "file", 4) == 4); char *m = mmap(NULL, 4, PROT_READ, MAP_SHARED, f, 0); CHECK(m != MAP_FAILED && !((size_t)m % page) && !memcmp(m, "file", 5) && !m[page - 1]); CHECK(!munmap(m, 4)); close(f); unlink(name);
     vm_address_t v = 0; CHECK(!vm_allocate(mach_task_self(), &v, 100, VM_FLAGS_ANYWHERE) && v && !(v % page)); if (v) { ((char *)v)[page - 1] = 1; CHECK(!vm_deallocate(mach_task_self(), v, 100)); }
 }
