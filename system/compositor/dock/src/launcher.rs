@@ -1,4 +1,4 @@
-//! The app launcher: every program from /Applications with a search field.
+//! The app launcher: system and personal programs with a search field.
 //! It opens above the Dock from its first icon or with the Windows key.
 use alloc::string::String;
 use alloc::vec::Vec;
