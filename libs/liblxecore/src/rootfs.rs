@@ -231,8 +231,8 @@ fn ensure_standard_accounts(rootfs: &str, name: &str, shadow: &str, tail: &str) 
     };
     let added = crate::accounts::missing(&template, &own);
     if !added.is_empty() {
-        append_rootfs_lines(rootfs, &shadow, locked.clone(), &crate::accounts::locked(&added, &locked, tail), 0o640);
-        append_rootfs_lines(rootfs, &path, own, &added, 0o644);
+        append_rootfs_lines(rootfs, &shadow, locked.clone().into_bytes(), &crate::accounts::locked(&added, &locked, tail), 0o640);
+        append_rootfs_lines(rootfs, &path, own.into_bytes(), &added, 0o644);
     }
 }
 
@@ -538,38 +538,45 @@ fn renew_rootfs_file(rootfs: &str, linux_path: &str, earlier: &str, data: &str) 
     }
 }
 
+/// A file that is there but cannot be read stays as it is.
 fn ensure_rootfs_line(rootfs: &str, linux_path: &str, key: &str, line: &str, mode: u16) {
-    let path = linux_path_in_rootfs(rootfs, linux_path);
-    let body = read_text_file(&path).unwrap_or_default();
-    if body.lines().any(|existing| existing.starts_with(key)) {
+    let body = match read_file(&linux_path_in_rootfs(rootfs, linux_path)) {
+        Ok(body) => body,
+        Err(anyos_std::error::Error::NotFound) => Vec::new(),
+        Err(_) => return,
+    };
+    if body.split(|&c| c == b'\n').any(|existing| existing.starts_with(key.as_bytes())) {
         return;
     }
     append_rootfs_lines(rootfs, linux_path, body, line, mode);
 }
 
-fn append_rootfs_lines(rootfs: &str, linux_path: &str, mut body: String, lines: &str, mode: u16) {
+fn append_rootfs_lines(rootfs: &str, linux_path: &str, mut body: Vec<u8>, lines: &str, mode: u16) {
     let path = linux_path_in_rootfs(rootfs, linux_path);
-    if !body.is_empty() && !body.ends_with('\n') {
-        body.push('\n');
+    if !body.is_empty() && !body.ends_with(b"\n") {
+        body.push(b'\n');
     }
-    body.push_str(lines);
-    if write_bytes_atomic(&path, body.as_bytes()) {
+    body.extend_from_slice(lines.as_bytes());
+    if write_bytes_atomic(&path, &body) {
         let _ = fs::chmod(&path, crate::posix::encode(mode, false));
     }
 }
 
-pub(crate) fn read_text_file(path: &str) -> Option<String> {
-    let mut file = fs::File::open(path).ok()?;
+fn read_file(path: &str) -> anyos_std::error::Result<Vec<u8>> {
+    let mut file = fs::File::open(path)?;
     let mut data = Vec::new();
     let mut buf = [0u8; 512];
     loop {
-        let n = file.read(&mut buf).ok()?;
+        let n = file.read(&mut buf)?;
         if n == 0 {
-            break;
+            return Ok(data);
         }
         data.extend_from_slice(&buf[..n]);
     }
-    String::from_utf8(data).ok()
+}
+
+pub(crate) fn read_text_file(path: &str) -> Option<String> {
+    String::from_utf8(read_file(path).ok()?).ok()
 }
 
 fn temp_file_path(path: &str) -> String {

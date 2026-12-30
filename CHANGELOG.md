@@ -64,6 +64,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Linux programs can use `pidfd_open` to watch a process or thread exit while another thread waits for its exit status.
 - Linux programs can ask anyOS to read ahead in exFAT files with `readahead` and `POSIX_FADV_WILLNEED`.
 - Claude Code and other programs still start after hours of work. Once 65536 programs had run since the start of the computer, Claude Code said that its folder does not exist (#2850).
+- After its installation the command `claude` is found at once in the Linux shell, like other programs that put themselves into `~/.local/bin` (#2853).
 - `tmux` works in the Terminal, with several parts of a window next to each other. Programs in them follow when a part changes its size (#2840).
 - **LXE Shell** opens the usual Terminal with a Linux shell, and `lxe shell` stays in the window where you type it (#2844).
 - Lists of running programs show the name `claude` instead of a version number (#2846).
