@@ -125,6 +125,27 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "demo" => stage.settle(demo::town()),
             "sky" => stage.settle(demo::sky()),
+            "evening" => stage.settle(demo::evening()),
+            // Until lamps are lit.
+            "dusk" => {
+                let w = &mut stage.session.world;
+                while w.storm > 0 || libanysky::view::light::Light::now(w, false).night < 0.55 {
+                    w.advance(1000);
+                }
+            }
+            // Makers have an idea ripe.
+            "ripe" => {
+                let w = &mut stage.session.world;
+                while w.choices().is_empty() {
+                    w.sparks += 1000;
+                }
+            }
+            // A feast at the first house.
+            "feast" => {
+                let w = &mut stage.session.world;
+                let homes: Vec<u16> = w.all().filter(|(_, b)| b.kind == kinds::Kind::House).map(|(n, _)| n).collect();
+                w.feast = Some(libanysky::rules::pleas::Feast { house: homes[0], until: w.now + 600_000 });
+            }
             "visit" => {
                 let w = &mut stage.session.world;
                 let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");
@@ -212,7 +233,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 stage.session = Session::open(shelf.into_folder(), &mut stage.host, &mut stage.pen, stage.size);
             }
             "open" => stage.session.act(Act::Open(match word(1) {
-                "Research" => Window::Research, "Trade" => Window::Trade, "Help" => Window::Help, "Isles" => Window::Isles, "Ships" => Window::Ships,
+                "Research" => Window::Research, "Trade" => Window::Trade, "Help" => Window::Help, "Homes" => Window::Homes, "Plants" => Window::Plants, "Isles" => Window::Isles, "Ships" => Window::Ships,
                 "Space" => Window::Space, "Lotse" => Window::Lotse, "Rules" => Window::Rules, "Log" => Window::Log, "Menu" => Window::Menu,
                 "New" => Window::New, "Saves" => Window::Saves, "Settings" => Window::Settings,
                 name => panic!("line {}: no such window: {name}", n + 1),

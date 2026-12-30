@@ -33,9 +33,18 @@ fn cart(m: &Mover) -> bool {
     !matches!(m.who, Who::Walker(..))
 }
 
+struct Seen {
+    hits: [usize; 5],
+    /// Carts that got stuck, and how many of them may.
+    lost: u32,
+    limit: u32,
+    /// Walkers on the road at the end.
+    out: usize,
+}
+
 /// Watch the town for so many seconds. Gives how often a cart hit a cart, a
 /// walker and a train, the longest jump, and trips that came to an end.
-fn watch(w: &mut World, seconds: u32, ms: u64, roller: Option<[f32; 2]>) -> [usize; 5] {
+fn watch(w: &mut World, seconds: u32, ms: u64, roller: Option<[f32; 2]>, night: f32) -> Seen {
     let mut street = Street::default();
     let mut hits = [0; 5];
     let mut old: Vec<(Who, [f32; 3], bool)> = Vec::new();
@@ -45,7 +54,7 @@ fn watch(w: &mut World, seconds: u32, ms: u64, roller: Option<[f32; 2]>) -> [usi
         if let Some([x, y]) = roller {
             street.roller(w, [x, 0.024, y], 0.0);
         }
-        street.step(w, 3, 0.0);
+        street.step(w, 3, night);
         let out: Vec<(&Mover, Box2)> = street.movers.iter().filter(|m| m.out).map(|m| (m, seen(m))).collect();
         let trains: Vec<Box2> = w.trains.iter().flatten().flat_map(|t| rail::parts(t, w.now)).map(|p| ([p.at[0], p.at[2]], [p.turn.cos(), -p.turn.sin()], [0.35, 0.15])).collect();
         for (i, (m, a)) in out.iter().enumerate() {
@@ -58,7 +67,12 @@ fn watch(w: &mut World, seconds: u32, ms: u64, roller: Option<[f32; 2]>) -> [usi
                     hits[walks] += 1;
                 }
             }
-            hits[2] += trains.iter().filter(|t| touch(a, t)).count();
+            for t in trains.iter().filter(|t| touch(a, t)) {
+                if hits[2] < 4 {
+                    println!("{} {:?} {:?} {} / train {t:?}", w.now, m.who, m.at, m.turn);
+                }
+                hits[2] += 1;
+            }
         }
         if let Some(at) = roller {
             hits[2] += out.iter().filter(|(m, b)| cart(m) && touch(b, &(at, [1.0, 0.0], [0.45, 0.17]))).count();
@@ -79,33 +93,70 @@ fn watch(w: &mut World, seconds: u32, ms: u64, roller: Option<[f32; 2]>) -> [usi
     println!("{} movers, carts drove {moved:.0} fields, {} trips, hits {hits:?}, {} lost", street.movers.len(), hits[4], street.lost);
     assert!(street.movers.iter().any(|m| m.out && m.roll > 20.0 && matches!(m.who, Who::Bus(_))), "the omnibus does not drive");
     let cars = street.movers.iter().filter(|m| cart(m)).count();
-    assert!(street.lost <= seconds * cars as u32 / 300, "{} carts got stuck", street.lost);
-    hits
+    Seen { hits, lost: street.lost, limit: seconds * cars as u32 / 300, out: street.movers.iter().filter(|m| !cart(m) && m.out).count() }
+}
+
+/// No hits and no jumps, enough trips and few carts that got stuck.
+fn fine(seen: &Seen) {
+    assert_eq!(seen.hits[..4], [0; 4], "carts, walkers, trains and roller, jumps");
+    assert!(seen.hits[4] > 30, "the carts hardly drive");
 }
 
 #[test]
 fn nobody_is_run_over() {
     let mut w = demo::town();
-    let hits = watch(&mut w, 240, 33, None);
-    assert_eq!(hits[..4], [0; 4], "carts, walkers, trains, jumps");
-    assert!(hits[4] > 30, "the carts hardly drive");
+    let seen = watch(&mut w, 240, 33, None, 0.0);
+    fine(&seen);
+    assert!(seen.lost <= seen.limit, "{} carts got stuck", seen.lost);
     assert!(w.all().any(|(_, b)| b.kind == libanysky::rules::Kind::BusYard && b.runs()), "no omnibus");
 }
 
 #[test]
 fn also_at_triple_speed() {
-    let mut w = demo::town();
-    let hits = watch(&mut w, 240, 100, None);
-    assert_eq!(hits[..4], [0; 4], "carts, walkers, trains, jumps");
+    let seen = watch(&mut demo::town(), 240, 100, None, 0.0);
+    fine(&seen);
+    assert!(seen.lost <= seen.limit, "{} carts got stuck", seen.lost);
 }
 
-/// Carts drive around the steam roller on the other side of the road.
+/// Carts drive around the steam roller on the other side of the road. How many
+/// get stuck there depends much on when one begins to watch, by 2 either way.
+/// So it is the mean of several beginnings that counts.
 #[test]
 fn past_the_roller() {
-    let mut w = demo::town();
-    let hits = watch(&mut w, 240, 33, Some([28.5, 28.7]));
-    assert_eq!(hits[..4], [0; 4], "carts, walkers, trains and roller, jumps");
-    assert!(hits[4] > 30, "the carts hardly drive");
+    let all: Vec<_> = (0..8).map(|k| std::thread::spawn(move || {
+        let mut w = demo::town();
+        w.advance(k * 7000);
+        watch(&mut w, 240, 33, Some([28.5, 28.7]), 0.0)
+    })).collect();
+    let all: Vec<Seen> = all.into_iter().map(|t| t.join().expect("a hit")).collect();
+    all.iter().for_each(fine);
+    let (lost, limit) = all.iter().fold((0, 0), |sum, s| (sum.0 + s.lost, sum.1 + s.limit));
+    println!("{lost} of at most {limit} carts got stuck");
+    assert!(lost <= limit, "{lost} carts got stuck, {limit} may");
+}
+
+/// After work people go to the tavern and the like, and nobody runs them over.
+#[test]
+fn a_walk_in_the_evening() {
+    let mut w = demo::evening();
+    let open = w.all().filter(|(n, b)| b.kind.leisure() && w.opened(*n)).count();
+    assert_eq!(open, 5, "all places are open");
+    let gone = |w: &World| {
+        let mut street = Street::default();
+        for _ in 0..60 {
+            street.step(w, 3, 0.8);
+        }
+        street.movers.iter().filter(|m| !cart(m)).count()
+    };
+    let with = gone(&w);
+    let mut shut = demo::evening();
+    let places: Vec<u16> = shut.all().filter(|(_, b)| b.kind.leisure()).map(|(n, _)| n).collect();
+    places.iter().for_each(|n| shut.buildings[*n as usize].as_mut().unwrap().on = false);
+    assert!(with > gone(&shut), "nobody goes out");
+    let seen = watch(&mut w, 240, 33, None, 0.8);
+    fine(&seen);
+    assert!(seen.out > 0, "nobody is on the road");
+    assert!(seen.lost <= seen.limit, "{} carts got stuck", seen.lost);
 }
 
 /// Roads and houses that disappear take nobody by surprise.

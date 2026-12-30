@@ -25,6 +25,8 @@ impl Session {
             Command::Build { .. } | Command::SetDown { .. } | Command::Upgrade { .. } | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
             Command::Road { .. } | Command::Belt { .. } | Command::Splitter { .. } | Command::Pipe { .. } | Command::Cable { .. } | Command::Rail { .. } => Effect::Lay,
             Command::Clear { .. } | Command::SellTrain { .. } | Command::SellShip { .. } => Effect::Remove,
+            Command::Grant => Effect::Coin,
+            Command::Invent(_) => Effect::Study,
             Command::Launch(_) => Effect::Rocket,
             Command::Found(_) | Command::Ship { .. } | Command::Hoist { .. } | Command::Send { .. } => Effect::Horn,
             _ => Effect::Click,
@@ -32,11 +34,11 @@ impl Session {
     }
     pub(super) fn told(&mut self, note: Note) {
         self.sound.play(match note {
-            Note::Studied(_) | Note::Flown(_) | Note::Sighted(_) => Effect::Study,
+            Note::Studied(_) | Note::Idea | Note::Flown(_) | Note::Sighted(_) => Effect::Study,
             Note::Traded(_) | Note::Found(..) => Effect::Coin,
             Note::Storm(_) => Effect::Storm,
             Note::Settled(_) | Note::Launched(_) => Effect::Horn,
-            Note::Wish(_) | Note::Project(_) => Effect::Wish,
+            Note::Wish(_) | Note::Project(_) | Note::Plea(..) => Effect::Wish,
             Note::Calm => return,
             Note::Broke => Effect::Refuse,
         });

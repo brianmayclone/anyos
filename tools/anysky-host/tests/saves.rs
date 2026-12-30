@@ -3,8 +3,8 @@
 use libanysky::rules::{save, Kind};
 
 /// `v1.save` is from before the railway, `v2.save` from before the other isles,
-/// `v3.save` from before crane ships.
-const OLD: [&[u8]; 3] = [include_bytes!("saves/v1.save"), include_bytes!("saves/v2.save"), include_bytes!("saves/v3.save")];
+/// `v3.save` from before crane ships, `v4.save` from before moods and wishes.
+const OLD: [&[u8]; 4] = [include_bytes!("saves/v1.save"), include_bytes!("saves/v2.save"), include_bytes!("saves/v3.save"), include_bytes!("saves/v4.save")];
 
 #[test]
 fn worlds_of_older_versions_still_open() {

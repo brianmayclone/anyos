@@ -16,6 +16,7 @@ use super::lanes::{cover, field_of, road, Path, Spot, Yard, CELLS, GAP};
 use crate::math::*;
 use crate::rules::carts::{Cart, Trip, LOADING};
 use crate::rules::island::{Top, AROUND};
+use crate::rules::mood::comforts;
 use crate::rules::rails::Train;
 use crate::rules::{Good, Kind, World};
 
@@ -35,8 +36,11 @@ const LOST: f32 = 45.0;
 const RING: f32 = 3.0;
 /// Nobody takes more steps at once, not even on a square.
 const MOST: usize = 90;
-/// Seconds before a train that nobody starts to cross, by cart and on foot.
+/// Seconds before a train that nobody starts to cross: by cart, and
+/// on foot or with the long and slow omnibus.
 const TRAIN: [f32; 2] = [1.5, 3.2];
+/// Fields around a train that is about to leave where nobody starts to cross.
+const NEAR: i32 = 5;
 
 const NOBODY: u16 = 0;
 /// Holds cells for what others put on the road.
@@ -138,7 +142,7 @@ impl Grid {
             }
             if !self.trains.is_empty() {
                 let f = field_of(c);
-                if self.trains.iter().any(|t| t.0 == f && t.1 <= TRAIN[usize::from(walks)]) {
+                if self.trains.iter().any(|t| t.0 == f && t.1 <= TRAIN[usize::from(walks || matches!(m.who, Who::Bus(_)))]) {
                     return Err(NOBODY);
                 }
             }
@@ -169,6 +173,30 @@ impl Grid {
             match m.who {
                 Who::Walker(..) => self.feet[c as usize] -= 1,
                 _ => self.cars[c as usize] = NOBODY,
+            }
+        }
+    }
+    /// Where a train goes is known only once it leaves. So shortly before,
+    /// nobody starts to cross the track around it.
+    fn departs(&mut self, world: &World, t: &Train) {
+        let leaves = match (t.stands, t.shunts) {
+            (true, _) => t.until,
+            (false, 0) => return,
+            _ => t.until + 300,
+        };
+        let soon = leaves.saturating_sub(world.now) as f32 / 1000.0;
+        if soon > TRAIN[1] {
+            return;
+        }
+        let below = &t.way[t.way.len().saturating_sub(Train::length(t.large))..];
+        for [x, y] in below.iter().map(|i| crate::rules::island::place(*i as usize)) {
+            for (a, b) in (-NEAR..=NEAR).flat_map(|a| (a.abs() - NEAR..=NEAR - a.abs()).map(move |b| (a, b))) {
+                let f = [x + a, y + b];
+                // It starts slowly.
+                let ahead = soon + 0.4 * (a.abs() + b.abs()) as f32;
+                if world.field(f[0], f[1]).top == Top::Crossing && !self.trains.iter().any(|t| t.0 == f && t.1 <= ahead) {
+                    self.trains.push((f, ahead));
+                }
             }
         }
     }
@@ -492,6 +520,7 @@ impl Street {
     fn trains(&mut self, world: &World) {
         self.grid.trains.clear();
         for t in world.trains.iter().flatten() {
+            self.grid.departs(world, t);
             let mut near: Vec<[i32; 2]> = t.way.iter().map(|i| crate::rules::island::place(*i as usize)).filter(|[x, y]| world.field(*x, *y).top == Top::Crossing).collect();
             near.dedup();
             if near.is_empty() {
@@ -515,6 +544,7 @@ impl Street {
     /// Who should be there: all carts, and residents by day.
     fn muster(&mut self, world: &World, share: u32, night: f32) {
         let mut wanted: Vec<(Who, Option<&Vec<[i32; 2]>>)> = Vec::new();
+        let evening = evenings(world, night);
         let depots: Vec<_> = world.all().filter(|(_, b)| b.kind == Kind::Depot).collect();
         for (d, depot) in &depots {
             wanted.extend((0..depot.carts.len()).map(|c| (Who::Cart(*d, c as u8), None)));
@@ -523,7 +553,13 @@ impl Street {
             let way = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).min_by_key(|r| r.1).map(|r| &r.2);
             let Some(way) = way.filter(|w| w.iter().all(|f| road(world, *f))) else { continue };
             // At night most stay in.
-            wanted.extend((0..u32::from(house.people).div_ceil(share)).filter(|k| unit(hash(seed(n, *k))) >= night * 0.75).map(|k| (Who::Walker(n, k), Some(way))));
+            let out = evening.iter().find(|e| e.0 == n).map(|e| &e.1);
+            wanted.extend((0..u32::from(house.people).div_ceil(share)).filter_map(|k| {
+                let h = hash(seed(n, k));
+                // One after the other goes out instead of to work.
+                let going = out.filter(|_| night > 0.15 + 0.6 * unit(hash(h ^ 9)));
+                (unit(h) >= night * if going.is_some() { 0.45 } else { 0.75 }).then_some((Who::Walker(n, k), Some(going.unwrap_or(way))))
+            }));
         }
         // The omnibus drives along the longest road there is.
         let longest = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.2.len() > 3 && r.2.iter().all(|f| road(world, *f))).max_by_key(|r| r.2.len());
@@ -556,7 +592,7 @@ impl Street {
             }
             if let (Who::Walker(n, k), Some(way)) = (who, way) {
                 let path = match &last {
-                    Some((house, path)) if *house == n => path.clone(),
+                    Some((house, path)) if *house == n && path.fields == *way => path.clone(),
                     _ => Rc::new(Path::stroll(world, way, n, body)),
                 };
                 last = Some((n, path.clone()));
@@ -572,6 +608,28 @@ impl Street {
             self.movers.push(m);
         }
     }
+}
+
+/// The way from a place to go out to for each house that has one, home last.
+fn evenings(world: &World, night: f32) -> Vec<(u16, Vec<[i32; 2]>)> {
+    if night <= 0.15 {
+        return Vec::new();
+    }
+    let ways: Vec<_> = world.all().filter(|(_, b)| b.kind == Kind::Depot).map(|(_, b)| &b.reach).collect();
+    world.all().filter(|(_, b)| b.kind == Kind::House && b.people > 0).filter_map(|(n, b)| {
+        let open: Vec<u16> = comforts(b.level).iter().filter_map(|c| world.place_for(n, c.place?)).filter(|p| world.opened(*p)).collect();
+        let place = *open.get(seed(n, 0) as usize % open.len().max(1))?;
+        ways.iter().find_map(|reach| {
+            let to = |b: u16| reach.iter().find(|r| r.0 == b).map(|r| &r.2);
+            join(to(place)?, to(n)?)
+        }).filter(|w| w.iter().all(|f| road(world, *f))).map(|w| (n, w))
+    }).collect()
+}
+
+/// Two ways from the same depot as one, from the end of `a` to the end of `b`.
+fn join(a: &[[i32; 2]], b: &[[i32; 2]]) -> Option<Vec<[i32; 2]>> {
+    let same = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    (same > 0).then(|| a[same - 1..].iter().rev().chain(&b[same..]).copied().collect())
 }
 
 /// A resident is always the same.

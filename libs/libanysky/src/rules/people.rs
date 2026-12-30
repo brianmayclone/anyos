@@ -3,6 +3,7 @@
 
 use super::goods::Good::{self, *};
 use super::kinds::Kind;
+use super::mood::{thanks, zeal, LIFT};
 use super::research::Topic;
 use super::time::Event;
 use super::world::World;
@@ -41,13 +42,18 @@ impl World {
         let ride = if self.all().any(|(_, b)| b.kind == Kind::BusYard && b.on && b.work.is_some()) { 1250 } else { 1000 };
         for level in 0..4 {
             let jobs = self.jobs(level as u8).max(1);
-            self.hands[level] = ((self.people(level as u8 + 1) * ride + synths * 1000) / jobs).clamp(250, 1000) as u16;
+            self.hands[level] = ((self.effort(level as u8 + 1) * ride / 1000 + synths * 1000) / jobs).clamp(250, 1000) as u16;
         }
         for (i, (_, use_)) in NEEDS.iter().enumerate() {
             let living = self.all().filter(|(_, b)| b.kind == Kind::House && i < needs(b.level).len());
             // Each house asks for whole pieces.
             self.kept[i] = living.map(|(_, b)| (u32::from(b.people) * use_).div_ceil(1000).max(1) as i32).sum();
         }
+    }
+
+    /// What the people of this level get done, in thousandths of one of them.
+    fn effort(&self, level: u8) -> u32 {
+        self.all().filter(|(_, b)| b.kind == Kind::House && b.level == level).map(|(_, b)| u32::from(b.people) * zeal(b.mood)).sum()
     }
 
     pub(super) fn live(&mut self, n: u16) {
@@ -73,13 +79,15 @@ impl World {
         let all = list.len() as u16;
         let most = beds(level) * (3 * all + 7 * happy) / (10 * all);
         let grown = if served && people < most { (people + 2).min(most) } else { people };
-        let pays = i64::from(grown) * i64::from(2 * all + 6 * happy) * i64::from(level) / i64::from(10 * all);
         if let Some(b) = self.building_mut(n) {
             (b.people, b.hunger, b.content) = (grown, hunger, content);
         }
+        let other = self.ask(n);
+        let mood = self.building(n).map_or(0, |b| b.mood);
+        let pays = i64::from(grown) * i64::from(2 * all + 6 * happy) * i64::from(level) * (100 + thanks(mood)) / i64::from(1000 * all);
         self.crowns += pays;
         self.earned += pays;
-        if grown != people {
+        if grown != people || other {
             self.count_hands();
             self.share_energy();
         }
@@ -95,6 +103,9 @@ impl World {
         let all = (1 << needs(b.level).len()) - 1;
         if b.people < beds(b.level) || b.content & all != all {
             return Err(Refused::Unhappy);
+        }
+        if b.mood < LIFT {
+            return Err(Refused::Gloomy);
         }
         Ok(())
     }

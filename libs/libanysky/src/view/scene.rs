@@ -15,7 +15,7 @@ use super::shape::{Detail, Paint, Shape};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
-use super::{actors, buildings, bus, dress, loco, rail, ship, skin, tractor, vehicles, yards};
+use super::{actors, buildings, bus, dress, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
 use crate::rules::sites::Site;
@@ -301,7 +301,7 @@ impl Painter {
             gl.set(program, "uTurn", &[c, s]);
             let bright = if b.kind == Kind::House {
                 // Windows are lit as far as the people are happy.
-                f32::from(b.people.min(1)) * (0.25 + 0.75 * (b.content.count_ones() as f32 / 2.0).min(1.0))
+                f32::from(b.people.min(1)) * (0.25 + 0.75 * f32::from(b.mood) / 100.0)
             } else if b.on { 1.0 } else { 0.0 };
             if signs {
                 gl.set(program, "uTint", &tint(world, n, b));
@@ -338,6 +338,9 @@ impl Painter {
             let light = if b.runs() { 1.0 } else { 0.0 };
             let m = mul(&moved(middle(b)), &quarter_matrix(b.turn));
             s.within(m, |s| buildings::moving(s, b.kind, b.level, phase, b.progress(world.now), light));
+            if b.kind == Kind::House && world.feasts(n) {
+                s.within(m, |s| leisure::feast(s, t, world.feast.is_some_and(|f| f.house == n)));
+            }
             if b.kind == Kind::Station {
                 let busy = world.line_of(n).and_then(|l| world.train(l.train?)).is_some_and(|t| t.stands && t.shunts == 0 && t.to == n);
                 s.within(m, |s| rail::crane(s, t, if busy { 1.0 } else { 0.0 }));
@@ -628,6 +631,11 @@ fn tint(world: &World, n: u16, b: &Building) -> [f32; 4] {
         return [0.35, 0.40, 0.42, 0.1];
     }
     match goals::trouble(world, n) {
+        None if b.kind == Kind::House => {
+            // From amber to green.
+            let k = ((f32::from(b.mood) - 40.0) / 40.0).clamp(0.0, 1.0);
+            [mix(1.15, 0.10, k), mix(0.62, 1.0, k), mix(0.08, 0.42, k), mix(0.45, 1.0, k)]
+        }
         None => [0.10, 1.0, 0.42, 1.0],
         Some((_, Some(_))) => [1.15, 0.62, 0.08, 0.45],
         Some(_) if b.runs() && b.kind != Kind::House => [0.65, 0.95, 0.15, 0.7],

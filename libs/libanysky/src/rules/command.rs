@@ -49,6 +49,10 @@ pub enum Command {
     SetDown { ship: u16, x: i32, y: i32, turn: u8 },
     /// The drones of this tower carry one good to another isle, or work here.
     Relay { building: u16, order: Option<(u8, Good)> },
+    /// Give the people of this isle what they ask for.
+    Grant,
+    /// Choose one of the ideas that are ripe.
+    Invent(u8),
     Launch(Mission),
     /// How much a task of LOTSE may do.
     Allow { task: u8, mode: Mode },
@@ -61,7 +65,7 @@ pub enum Command {
 pub enum Refused {
     Sky, Taken, Edge, Weight, Crowns, Missing(Good), Unknown, NoLab, Busy, Unhappy, Apart, Nothing, NoTrack, Short, Trains, Rolling,
     Stream, Wet, Soil, Site, NoAir, Heat, NoYard, NoDock, NoIsle, NoPad, NotOrbit, NoCrew,
-    NoCrane, Fixed, TooFar, NoTower, Unseen,
+    NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy,
 }
 
 impl Refused {
@@ -99,6 +103,7 @@ impl Refused {
             Refused::Fixed => "Das lässt sich nicht verladen",
             Refused::TooFar => "So weit fliegen Drohnen nicht",
             Refused::NoTower => "Drüben fehlt ein Drohnenturm",
+            Refused::Gloomy => "Erst muss die Zufriedenheit 70 erreichen",
             Refused::Unseen => "Niemand kennt diesen Ort",
         }
     }
@@ -108,6 +113,12 @@ const DECK_STEEL: u16 = 4;
 
 impl World {
     pub fn run(&mut self, command: Command) -> Result<(), Refused> {
+        self.obey(command)?;
+        self.look_around();
+        Ok(())
+    }
+
+    fn obey(&mut self, command: Command) -> Result<(), Refused> {
         match command {
             Command::Build { kind, x, y, turn } => {
                 self.can_build(kind, x, y, turn)?;
@@ -152,6 +163,8 @@ impl World {
             Command::Send { ship } => self.send(ship)?,
             Command::SetDown { ship, x, y, turn } => self.set_down(ship, x, y, turn)?,
             Command::Relay { building, order } => self.relay(building, order)?,
+            Command::Grant => self.grant()?,
+            Command::Invent(idea) => self.invent(idea)?,
             Command::Launch(mission) => self.launch(mission)?,
             Command::Allow { task, mode } => {
                 if !self.knows(Topic::Lotse) {

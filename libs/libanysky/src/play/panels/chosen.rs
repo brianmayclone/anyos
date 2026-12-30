@@ -14,7 +14,7 @@ impl Draw<'_> {
         let trouble = goals::trouble(w, n);
         let rows = 1.0
             + spec.recipe.as_ref().map_or(0.0, |r| (r.takes.len() + r.gives.len()) as f32 + 1.0)
-            + if house { needs(b.level).len() as f32 + 1.0 } else { 0.0 }
+            + if house { self.house_rows(n) } else { 0.0 }
             + f32::from(u8::from(matches!(b.kind, Kind::Depot | Kind::Drones)))
             + if b.kind == Kind::Station { 7.0 } else { 0.0 }
             + f32::from(u8::from(spec.steam > 0 || spec.power > 0))
@@ -22,6 +22,7 @@ impl Draw<'_> {
         // A door to the window that belongs to it.
         let door = match b.kind {
             Kind::Dock => Some((Window::Trade, "Handel")),
+            Kind::Makerspace => Some((Window::Homes, "Erfindungen")),
             Kind::Yard => Some((Window::Ships, "Luftschiffe")),
             Kind::Lab => Some((Window::Research, "Forschung")),
             Kind::Computer => Some((Window::Lotse, "LOTSE")),
@@ -45,6 +46,15 @@ impl Draw<'_> {
         }
         if b.kind == Kind::TractorYard {
             notes.push(format!("{} von {} Äckern bestellt", b.near.len(), crate::rules::farms::FIELDS));
+        }
+        if w.refined(b.kind) != 1000 {
+            notes.push(String::from(if b.kind == Kind::Boiler { "Erfindung: braucht 5 % weniger" } else { "Erfindung: 5 % schneller" }));
+        }
+        if b.kind.leisure() {
+            notes.push(format!("Häuser im Umkreis: {}", w.guests(n).count()));
+        }
+        if b.kind == Kind::Makerspace {
+            notes.push(format!("Zufriedenheit ringsum: {}", w.spirit(n)));
         }
         if b.kind.dynamo() {
             notes.push(format!("Leistung: {} %", b.rate / 10));
@@ -70,7 +80,8 @@ impl Draw<'_> {
                 let t = good.map_or(String::from(text), |g| format!("{text} {}", g.name()));
                 self.text(Font::Text, x, y, if b.on { RED } else { PALE }, &t);
             }
-            None => { self.text(Font::Text, x, y, GREEN, if house { "Zufrieden" } else { "Läuft" }); }
+            None if house => { self.text(Font::Text, x, y, homes::feeling(b.mood.into()), homes::feeling_name(b.mood)); }
+            None => { self.text(Font::Text, x, y, GREEN, "Läuft"); }
         }
         y += line;
         if let Some(r) = &spec.recipe {
@@ -125,14 +136,7 @@ impl Draw<'_> {
             self.station(x, y, wide - 40.0 * k, line, n);
         }
         if house {
-            self.text(Font::Text, x, y, INK, &format!("{} von {} Bewohnern", b.people, beds(b.level)));
-            y += line;
-            for (i, (good, _)) in needs(b.level).iter().enumerate() {
-                let there = b.content & (1 << i) != 0;
-                self.p.icon(good_icon(*good), Area::new(x, y - 2.0 * k, 20.0 * k, 20.0 * k), if there { 1.0 } else { 0.4 });
-                self.text(Font::Text, x + 26.0 * k, y, if there { INK } else { RED }, good.name());
-                y += line;
-            }
+            y = self.house(x, y, wide - 40.0 * k, line, n);
         }
         if let Some((crowns, goods, _)) = better {
             self.cost(x, y, crowns, &goods, false);

@@ -147,8 +147,8 @@ fn every_building_has_its_button() {
     }
 }
 
-const WINDOWS: [Window; 18] = [
-    Window::Research, Window::Trade, Window::Help, Window::Plants, Window::Isles, Window::Ships, Window::Space, Window::Lotse, Window::Rules, Window::Log,
+const WINDOWS: [Window; 19] = [
+    Window::Research, Window::Trade, Window::Help, Window::Plants, Window::Homes, Window::Isles, Window::Ships, Window::Space, Window::Lotse, Window::Rules, Window::Log,
     Window::Menu, Window::New, Window::Saves, Window::Name, Window::Settings, Window::Sure(Sure::Delete(1)), Window::Sure(Sure::Leave(Leave::Quit)), Window::Report,
 ];
 
@@ -226,6 +226,10 @@ fn the_plate_of_every_building() {
         let n = t.s.world.all().find(|(_, b)| b.kind != Kind::Heart).unwrap().0;
         let mut b = libanysky::rules::world::Building::new(kind, 40, 30, 0);
         b.level = 4;
+        if kind == Kind::House {
+            b.people = 28;
+            t.s.world.plea = Some(libanysky::rules::pleas::Plea { house: n, what: 7, until: u64::MAX });
+        }
         t.s.world.buildings[n as usize] = Some(b);
         t.s.chosen = Some(n);
         t.s.window = None;

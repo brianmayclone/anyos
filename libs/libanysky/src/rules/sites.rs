@@ -13,6 +13,7 @@ use super::island::{self, index, place, Field, Ground, Top, SIDE};
 use super::kinds::Kind;
 use super::lotse::Rule;
 use super::people::NEED;
+use super::pleas::{Feast, Plea};
 use super::rails::{Line, Train};
 use super::research::Topic;
 use super::time::Event;
@@ -151,6 +152,8 @@ pub struct Isle {
     pub storm: u8,
     /// Computing power it gives, and what its machines ask for.
     pub thinks: [i32; 2],
+    pub plea: Option<Plea>,
+    pub feast: Option<Feast>,
 }
 
 impl World {
@@ -170,6 +173,8 @@ impl World {
         swap(&mut self.kept, &mut i.kept);
         swap(&mut self.storm, &mut i.storm);
         swap(&mut self.thinks, &mut i.thinks);
+        swap(&mut self.plea, &mut i.plea);
+        swap(&mut self.feast, &mut i.feast);
     }
     /// Turn to another isle. The place of the present one in the list is empty.
     pub(super) fn enter(&mut self, k: u8) {

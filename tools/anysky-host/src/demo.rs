@@ -71,6 +71,46 @@ pub fn town() -> World {
     w
 }
 
+/// The town with places to go to after work, each where most houses are near.
+pub fn evening() -> World {
+    use Kind::*;
+    let mut w = town();
+    let m = SIDE / 2;
+    let homes: Vec<[i32; 2]> = w.all().filter(|(_, b)| b.kind == House).map(|(_, b)| [b.x, b.y]).collect();
+    for kind in [Tavern, Bath, Makerspace, Cinema, Observatory, Boiler, Turbine, Wind] {
+        let [_, h] = kind.spec().size;
+        let mut spots: Vec<(usize, i32, i32, u8)> = [m - 10, m - 4, m + 2, m + 8].into_iter().flat_map(|row| (m - 19..m + 19).flat_map(move |x| [(x, row - h, 0), (x, row + 1, 2)])).map(|(x, y, turn)| {
+            (homes.iter().filter(|a| (a[0] - x).abs().max((a[1] - y).abs()) > 8).count(), x, y, turn)
+        }).collect();
+        spots.sort();
+        w.crowns = 1_000_000;
+        w.stock = [500; COUNT];
+        if !spots.iter().any(|&(_, x, y, turn)| w.run(Command::Build { kind, x, y, turn }).is_ok()) {
+            println!("no room for {kind:?}");
+        }
+    }
+    for y in [m - 10, m - 4, m + 2, m + 8] {
+        for x in m - 19..m + 19 {
+            for command in [Command::Road { x, y }, Command::Pipe { x, y }, Command::Cable { x, y }] {
+                let _ = w.run(command);
+            }
+        }
+    }
+    for (n, b) in w.buildings.iter_mut().enumerate().filter_map(|(n, b)| Some((n, b.as_mut()?))) {
+        if b.kind == House {
+            b.level = 1 + (n % 4) as u8;
+            b.people = libanysky::rules::people::beds(b.level);
+        }
+    }
+    for _ in 0..12 {
+        w.crowns = 1_000_000;
+        w.stock = [500; COUNT];
+        w.advance(10_000);
+    }
+    w.notes.clear();
+    w
+}
+
 /// A round of track in front of the large depot with three stations, a branch
 /// and a train.
 fn railway(w: &mut World, m: i32) {

@@ -12,7 +12,7 @@ pub struct Goal {
     pub reached: fn(&World) -> bool,
 }
 
-pub static GOALS: [Goal; 29] = [
+pub static GOALS: [Goal; 31] = [
     Goal { title: "Wasser fangen", text: "Baue einen Kondensator an die Straße. Karren holen das Wasser ins Lager.", reached: |w| w.made[Good::Water as usize] >= 1 },
     Goal { title: "Algen züchten", text: "Baue einen Algentank an die Straße. Er bekommt Wasser aus dem Lager.", reached: |w| w.made[Good::Algae as usize] >= 1 },
     Goal { title: "Nahrung kochen", text: "Eine Garküche macht aus Algen und Wasser Nahrung.", reached: |w| w.made[Good::Food as usize] >= 1 },
@@ -22,9 +22,11 @@ pub static GOALS: [Goal; 29] = [
     Goal { title: "Messing schmelzen", text: "Die Messinghütte braucht Buntmetall und Dampf.", reached: |w| w.made[Good::Brass as usize] >= 5 },
     Goal { title: "Das erste Getriebe", text: "Stahl und Messing werden in der Getriebewerkstatt zu Getrieben.", reached: |w| w.made[Good::Gear as usize] >= 1 },
     Goal { title: "Handel treiben", text: "Baue einen Lufthafen an den Rand und lege im Handel fest, was verkauft wird.", reached: |w| w.everyone().any(|b| b.visit.is_some()) },
+    Goal { title: "Feierabend", text: "Baue eine Dampfschänke zwischen die Häuser. Laute Maschinen gehören vier Felder weit weg.", reached: |w| w.everyone().any(|b| b.kind == Kind::House && b.quarter & 2 != 0) },
     Goal { title: "Forschen", text: "Baue ein Labor und erforsche die Werkstätten.", reached: |w| w.knows(Topic::Workshops) },
     Goal { title: "Mechaniker ausbilden", text: "Stelle Kleidung und Werkzeug her und erforsche die Mechaniker.", reached: |w| w.knows(Topic::Mechanics) },
     Goal { title: "Ein besseres Haus", text: "Wähle ein volles, zufriedenes Haus und werte es auf.", reached: |w| w.settlers(2) > 0 },
+    Goal { title: "Tüfteln", text: "Baue einen Makerspace in die Nähe der Mechaniker. Zufriedene Bastler erfinden schneller.", reached: |w| w.ideas > 0 },
     Goal { title: "Auf Schienen", text: "Erforsche die Eisenbahn. Ein Bahnhof beim Lager, einer bei fernen Maschinen, dazwischen Gleise und ein Zug.", reached: |w| w.trains.iter().flatten().any(|t| t.trips > 1) },
     Goal { title: "Unter Strom", text: "Erforsche Windkraft oder Turbinen und baue ein Röhrenwerk. Halte Dampf für Stürme bereit.", reached: |w| w.made[Good::Tube as usize] >= 1 },
     Goal { title: "Feste Straßen", text: "Erforsche den Straßenbau. Ein Walzenschuppen mit Schrott macht alle Wege schneller.", reached: |w| w.fields.iter().filter(|f| f.paved).count() >= 10 },

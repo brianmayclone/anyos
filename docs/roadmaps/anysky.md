@@ -159,6 +159,33 @@ Auftrieb kostet Waren und Energie. An der Grenze lässt sich nichts mehr bauen, 
 
 Fehlt etwas, sinken Einnahmen und Aufstieg. Niemand stirbt oder zieht aus.
 
+**Zufriedenheit** (`rules/mood.rs`): Jedes Haus hat 0 bis 100 Punkte. Bis zu 60 kommen aus den Waren, bis zu 40 aus
+dem Viertel, jeweils gleich verteilt auf das, was die Stufe verlangt. Wer alles bekommt und ruhig wohnt, hat auch ohne
+Dampfschänke 80 Punkte.
+
+| Bedürfnis | Erfüllt durch | Ab Stufe |
+| --- | --- | --- |
+| Ruhe | keine laute Maschine im Umkreis von 3 Feldern | 1 |
+| Geselligkeit | Dampfschänke | 1 |
+| Sauberkeit | Badehaus | 2 |
+| Basteln | Makerspace, selbst laut | 2 |
+| Unterhaltung | Lichtspielhaus | 3 |
+| Fernweh | Sternwarte | 4 |
+
+Die Gebäude wirken im Umkreis von 8 Feldern und nur, solange sie laufen.
+
+| Punkte | Folge |
+| --- | --- |
+| unter 40 | 10 % weniger Arbeit |
+| ab 70 | das Haus darf aufsteigen, wenn auch die übrigen Bedingungen stimmen |
+| ab 80 | 10 % mehr Arbeit und 5 bis 25 % mehr Einnahmen |
+
+**Erfindungen** (`rules/ideas.rs`): Alle Makerspaces füllen einen gemeinsamen Balken, zufriedene Gäste füllen ihn schneller.
+Ist er voll, wählt man eine von drei Ideen. Es gibt zwölf, jede einmal. Während der Abwesenheit wird höchstens eine reif.
+
+**Wünsche und Feste** (`rules/pleas.rs`): Ab 30 Bewohnern bittet ab und zu ein Haus um Waren. Wer den Wunsch erfüllt, bekommt
+ein Fest: 10 Minuten lang 15 Punkte mehr für die Häuser ringsum. Wer ihn übergeht, verliert nichts.
+
 ### Energie, das durchgehende Thema
 
 Fast jede Maschine braucht Energie, vom ersten Hammerwerk bis zum Fernschiff. Die Grundfrage lautet immer:
@@ -352,11 +379,14 @@ Gemessen am 2026-12-29:
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
 
-**Gebaut** (2026-12-30), 25 Waren, 48 Gebäude, 28 Forschungen, 8 Inseln:
+**Gebaut** (2026-12-30), 25 Waren, 54 Gebäude, 28 Forschungen, 8 Inseln:
 
 - Energie: Dampf, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
-- Fahrzeuge: Karren, zwei Loks, Schlepper auf Äckern, Walze für schnelle Straßen, Drohnen, eigene Luftschiffe und Raketenfähre.
-- Bewohner in vier Stufen und Synths.
+- Fahrzeuge: Karren, zwei Loks, Schlepper auf Äckern, Walze für schnelle Straßen, Drohnen, Omnibus, eigene Luftschiffe
+  mit Farben und Wappen, Kran- und Forschungsschiff und Raketenfähre.
+- Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).
+  Abends gehen sie aus, die Fenster leuchten je nach Zufriedenheit, die Signalansicht färbt die Häuser danach.
+- Spielstände in Version 5. Die Versionen 1 bis 4 bleiben lesbar, `tests/saves.rs` prüft das.
 - LOTSE mit sechs Aufgaben, Vorschlägen, eigenen Regeln und eigenen Plänen. Drei Enden der Geschichte.
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
@@ -368,11 +398,9 @@ Gemessen am 2026-12-29:
 - Ein Mensch hat das Spiel noch nicht bis zum Ende gespielt. Preise und Zeiten der späten Stufen sind Schätzungen.
 - Tempo ohne 3D-Karte bei großen Städten.
 - Übersetzungen und App-Katalog.
-- Bewusst einfacher als geplant: Rechenleistung ist ein gemeinsamer Vorrat ohne Leitungen und Wärme. Es gibt
-  kein Kran- und kein Forschungsschiff, keine Drohnen zwischen Inseln, keinen Omnibus und keine eigenen
-  Farben und Wappen für Luftschiffe.
+- Bewusst einfacher als geplant: Rechenleistung ist ein gemeinsamer Vorrat ohne Leitungen und Wärme.
 
-Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren und Fußgänger warten an Übergängen auf den Zug und fahren einander nicht um (`view/street.rs`). Das ist nur das Bild: Lieferzeiten rechnen die Regeln ohne Stau.
+Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren, Omnibus und Fußgänger warten an Übergängen auf den Zug, auch kurz bevor er abfährt, und fahren einander nicht um (`view/street.rs`). Das ist nur das Bild: Lieferzeiten rechnen die Regeln ohne Stau.
 
 ## Testen
 
@@ -383,6 +411,8 @@ Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren und Fußgänger warten
   Startbildschirm und Fenster und schreiben eine WAV-Datei.
 - **Shader:** `libgl` setzt für unbekannte Funktionen still 0 ein, auch für `step` und `smoothstep`.
   `tests/shaders.rs` lässt deshalb nur bekannte zu.
+- **Bewohner ansehen:** `evening` ist die Stadt mit allen Orten für den Feierabend, `dusk` wartet bis zum Abend,
+  `feast` beginnt ein Fest und `ripe` macht eine Erfindung reif.
 - **Fahrzeuge ansehen:** `show LargeEngine x y z drehung rollweg` in einem Script, dazu `SmallEngine`,
   `Tractor`, `Ship`, `Track`, `People` und `Finer`; `train drehung neigung abstand` schaut auf den ersten Zug; `bare` blendet die Tafeln aus.
 - **anyOS selbst:** QEMU am Ende jedes Meilensteins, einmal mit und einmal ohne 3D.

@@ -7,11 +7,13 @@ use alloc::vec::Vec;
 use super::carts::{Cart, Trip};
 use super::errands::Kit;
 use super::goods::{self, Good};
+use super::ideas;
 use super::island::{self, Ground, Item, Top};
 use super::kinds::Kind;
 use super::people::beds;
 use super::lotse::{self, Mode, Rule};
 use super::people::NEED;
+use super::pleas::{Feast, Plea, WISHES};
 use super::rails::Train;
 use super::research;
 use super::ships::{clean_name, Class, Ship, CLASSES, CRESTS, MOST as SHIPS, NAME, PAINTS};
@@ -22,15 +24,18 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
 const SINGLE: u16 = 2;
 /// Without crane ships, research ships, names and the lost isle.
 const PLAIN: u16 = 3;
+/// Without moods, wishes and inventions.
+const DULL: u16 = 4;
 /// Goods, needs, kinds, topics and places there were at that time.
 const OLD: [usize; 5] = [15, 5, 25, 15, 1];
 const THIRD: [usize; 5] = [25, 9, 48, 28, 8];
+const FOURTH: [usize; 5] = [25, 9, 49, 28, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -142,6 +147,8 @@ fn write_isle(o: &mut Out, w: &World) {
         o.num(u64::from(b.paused));
         o.num(b.relay.map_or(0, |r| u64::from(r.0) + 1));
         o.num(b.relay.map_or(0, |r| r.1 as u64));
+        o.num(u64::from(b.quarter));
+        o.num(u64::from(b.mood));
     }
     o.num(w.trains.len() as u64);
     for t in &w.trains {
@@ -158,6 +165,9 @@ fn write_isle(o: &mut Out, w: &World) {
     for r in &w.rules {
         [r.good as u64, u64::from(r.above), u64::from(r.level), r.kind as u64, u64::from(r.on)].iter().for_each(|v| o.num(*v));
     }
+    let plea = w.plea.map_or([0; 3], |p| [p.until, u64::from(p.house), u64::from(p.what)]);
+    let feast = w.feast.map_or([0; 2], |f| [f.until, u64::from(f.house)]);
+    plea.iter().chain(&feast).for_each(|v| o.num(*v));
 }
 
 fn write_span(o: &mut Out, span: Option<(u64, u64)>) {
@@ -205,7 +215,7 @@ pub fn write(w: &mut World) -> Vec<u8> {
         let kit = s.kit.map_or([0; 3], |k| [k.kind as u64 + 1, u64::from(k.level), u64::from(k.people)]);
         kit.iter().for_each(|v| o.num(*v));
     }
-    o.num(u64::from(w.soundings));
+    [w.soundings, w.ideas, w.sparks].iter().for_each(|n| o.num(u64::from(*n)));
     let mut events: Vec<_> = w.calendar.heap.iter().map(|e| e.0).collect();
     events.sort_unstable();
     o.num(events.len() as u64);
@@ -242,7 +252,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -282,6 +292,12 @@ pub fn read(bytes: &[u8]) -> Option<World> {
                 let rule = Rule { good: Good::from(i.upto(goods::COUNT as u64 - 1)? as u8)?, above: i.upto(1)? == 1, level: i.small(2000)?, kind: Kind::from(i.upto(super::kinds::COUNT as u64 - 1)? as u8)?, on: i.upto(1)? == 1 };
                 w.rules.push(rule);
             }
+            if version > DULL {
+                let (until, house, what) = (i.upto(LATEST)?, i.small(65535)?, i.upto(WISHES.len() as u64 - 1)? as u8);
+                w.plea = (until > 0).then_some(Plea { house, what, until });
+                let (until, house) = (i.upto(LATEST)?, i.small(65535)?);
+                w.feast = (until > 0).then_some(Feast { house, until });
+            }
         }
         let here = i.upto(u64::from(count) - 1)? as u8;
         w.enter(here);
@@ -293,6 +309,9 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     }
     w.everywhere(|w| w.storm = w.storm_at(w.now));
     w.everywhere(World::lay_out);
+    if version <= DULL {
+        w.everywhere(World::look_around);
+    }
     Some(w)
 }
 
@@ -394,6 +413,9 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         if version > PLAIN {
             let (to, good) = (i.upto(i.1[4] as u64)?, i.upto(goods::COUNT as u64 - 1)?);
             b.relay = if to == 0 { None } else { Some((to as u8 - 1, Good::from(good as u8)?)) };
+        }
+        if version > DULL {
+            (b.quarter, b.mood) = (i.upto(63)? as u8, i.upto(100)? as u8);
         }
         for [x, y] in b.fields() {
             let f = w.fields.get_mut(if island::inside(x, y) { island::index(x, y) } else { usize::MAX })?;
@@ -517,6 +539,10 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     }
     if version > PLAIN {
         w.soundings = i.upto(u64::from(u32::MAX))? as u32;
+    }
+    if version > DULL {
+        w.ideas = i.upto((1 << ideas::COUNT) - 1)? as u32;
+        w.sparks = i.upto(u64::from(w.riddle().unwrap_or(0)))? as u32;
     }
     Some(())
 }

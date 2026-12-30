@@ -12,6 +12,7 @@ use super::research::Topic;
 use super::time::{Calendar, Event};
 use super::lotse::{Lotse, Rule};
 use super::people::NEED;
+use super::pleas::{Feast, Plea};
 use super::ships::{Class, Ship};
 use super::sites::{self, Isle, Site};
 use super::space::{self, Mission};
@@ -48,6 +49,9 @@ pub struct Building {
     pub people: u16,
     pub hunger: [u32; NEED],
     pub content: u16,
+    /// Which comforts there are around it, and how content they are, 0 to 100.
+    pub quarter: u8,
+    pub mood: u8,
     /// Only in depots.
     pub carts: Vec<Cart>,
     /// Buildings along the roads: number, way in fields and the fields.
@@ -69,7 +73,7 @@ impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
             kind, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1,
-            people: 0, hunger: [0; NEED], content: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), visit: None, charge: 0, paused: 0, relay: None,
+            people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), visit: None, charge: 0, paused: 0, relay: None,
         }
     }
     pub fn size(&self) -> [i32; 2] {
@@ -121,6 +125,10 @@ pub enum Note {
     Wish(u8),
     /// LOTSE began something of its own, or has finished it.
     Project(bool),
+    /// People somewhere ask for something, number in `WISHES`.
+    Plea(Site, u8),
+    /// The makerspaces have an idea.
+    Idea,
 }
 
 pub struct World {
@@ -157,6 +165,8 @@ pub struct World {
     pub here: u8,
     pub isles: Vec<Isle>,
     pub thinks: [i32; 2],
+    pub plea: Option<Plea>,
+    pub feast: Option<Feast>,
     pub rules: Vec<Rule>,
     pub ships: Vec<Option<Ship>>,
     /// Settlers on their way: since when and until when.
@@ -166,6 +176,9 @@ pub struct World {
     pub lotse: Lotse,
     /// Measurements of the research ships.
     pub soundings: u32,
+    /// What was invented, one bit each, and points towards the next idea.
+    pub ideas: u32,
+    pub sparks: u32,
     /// How the story ended, 0 while it goes on.
     pub ending: u8,
     /// The isle the player looks at while time passes on the others too.
@@ -180,8 +193,8 @@ impl World {
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields: island::home(seed), buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
-            site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], rules: Vec::new(), ships: Vec::new(), settling: [None; sites::COUNT],
-            flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), soundings: 0, ending: 0,
+            site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], plea: None, feast: None, rules: Vec::new(), ships: Vec::new(), settling: [None; sites::COUNT],
+            flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), soundings: 0, ideas: 0, sparks: 0, ending: 0,
         };
         for (good, n) in [(Good::Steel, 90), (Good::Water, 20), (Good::Food, 20), (Good::Briquette, 10), (Good::Brass, 12), (Good::Gear, 4)] {
             w.stock[good as usize] = n;
@@ -376,6 +389,7 @@ impl World {
             self.say(Note::Broke);
         }
         self.crowns = (self.crowns - upkeep).max(0);
+        self.hope();
         self.at(self.now + 60_000, Event::Minute);
     }
 
@@ -437,6 +451,9 @@ impl World {
         }
         if kind == Kind::Paver {
             self.pave(n);
+        }
+        if kind == Kind::Makerspace {
+            self.spark(n);
         }
         self.push_out(n);
         self.begin(n);

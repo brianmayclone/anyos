@@ -3,9 +3,9 @@
 use super::*;
 
 /// From the right to the left.
-const SWITCHES: [(&str, Act); 13] = [
+const SWITCHES: [(&str, Act); 14] = [
     ("Menü", Act::Open(Window::Menu)), ("?", Act::Open(Window::Help)), ("Signal", Act::View), ("Logbuch", Act::Open(Window::Log)), ("LOTSE", Act::Open(Window::Lotse)),
-    ("Karte", Act::Open(Window::Isles)), ("Handel", Act::Open(Window::Trade)), ("Gebäude", Act::Open(Window::Plants)), ("Forschung", Act::Open(Window::Research)),
+    ("Karte", Act::Open(Window::Isles)), ("Handel", Act::Open(Window::Trade)), ("Gebäude", Act::Open(Window::Plants)), ("Bewohner", Act::Open(Window::Homes)), ("Forschung", Act::Open(Window::Research)),
     ("×4", Act::Speed(4)), ("×2", Act::Speed(2)), ("×1", Act::Speed(1)), ("II", Act::Speed(0)),
 ];
 

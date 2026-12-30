@@ -5,23 +5,19 @@ use alloc::vec::Vec;
 
 use super::island::{place, Field};
 use super::kinds::Kind;
+use super::mood::apart;
 use super::world::World;
 
 /// How far a tractor drives and how many fields it looks after.
 pub const FAR: i32 = 10;
 pub const FIELDS: usize = 6;
 
-fn gap(a: i32, la: i32, b: i32, lb: i32) -> i32 {
-    (b - a - la).max(a - b - lb).max(0)
-}
-
 impl World {
     /// Give every field to the first tractor near it that has time.
     pub(super) fn share_fields(&mut self) {
         let near = |w: &World, yard: u16, acre: u16| {
             let (Some(a), Some(b)) = (w.building(yard), w.building(acre)) else { return false };
-            let ([aw, ah], [bw, bh]) = (a.size(), b.size());
-            gap(a.x, aw, b.x, bw).max(gap(a.y, ah, b.y, bh)) <= FAR
+            apart(a, b) <= FAR
         };
         let list = |w: &World, kind: Kind| -> Vec<u16> { w.all().filter(|(_, b)| b.kind == kind).map(|(n, _)| n).collect() };
         let mut free = list(self, Kind::Acre);

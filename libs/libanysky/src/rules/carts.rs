@@ -91,7 +91,8 @@ impl World {
         if drones {
             return u64::from(far) * GLIDE * if self.storm > 0 { 2 } else { 1 };
         }
-        way.iter().map(|[x, y]| if self.field(*x, *y).paved { PAVED } else { PACE }).sum()
+        let time: u64 = way.iter().map(|[x, y]| if self.field(*x, *y).paved { PAVED } else { PACE }).sum();
+        if self.invented(super::ideas::CARTS) { time * 95 / 100 } else { time }
     }
 
     /// Search the ways from every depot along the roads.

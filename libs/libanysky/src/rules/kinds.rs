@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 49;
+pub const COUNT: usize = 54;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -14,6 +14,7 @@ pub enum Kind {
     Boiler, Turbine, Wind, Solar, DustTrap, GlassWorks, TubeShop, CoreShop, Lifter, Lab, Station,
     SteamTank, Battery, WaterWheel, Pump, Paver, TractorYard, Acre, Bakery, Drones, Yard, Computer, RadioShop, Greenhouse,
     Pharmacy, SuitShop, HullShop, FuelShop, Pad, SynthHall, Radiator, CrystalOven, Salvage, Fusion, BusYard,
+    Tavern, Bath, Makerspace, Cinema, Observatory,
 }
 
 /// What a machine does over and over again.
@@ -106,6 +107,11 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { recipe: makes(30000, &[(Tool, 1)], &[(Core, 1)]), power: 20, workers: 5, crew: 2, upkeep: 8, only: Some(Site::Archive), needs: Some(Topic::Lotse), ..spec("Bergungsturm", "Birgt Rechenkerne aus dem alten Rechenzentrum.", [3, 3], 30, 1200, &[(Steel, 20), (Gear, 8)]) },
     Spec { recipe: makes(20000, &[(Fuel, 1), (Water, 1)], &[]), workers: 6, crew: 3, upkeep: 20, needs: Some(Topic::Fusion), ..spec("Fusionskammer", "1000 kW Strom. Braucht 10 Einheiten Rechenleistung zur Steuerung.", [4, 4], 80, 12000, &[(Iridium, 20), (Core, 10), (Hull, 20)]) },
     Spec { recipe: makes(20000, &[(Briquette, 1)], &[]), workers: 2, upkeep: 3, needs: Some(Topic::Paving), ..spec("Omnibushof", "Der Dampfomnibus fährt alle zur Arbeit: Auf dieser Insel schafft jeder ein Viertel mehr.", [3, 2], 20, 350, &[(Steel, 14), (Gear, 6)]) },
+    Spec { recipe: makes(30000, &[(Food, 1), (Water, 1)], &[]), workers: 2, upkeep: 2, ..spec("Dampfschänke", "Hier trifft man sich nach der Arbeit. Für Häuser im Umkreis von 8 Feldern.", [2, 2], 14, 120, &[(Steel, 6)]) },
+    Spec { recipe: makes(15000, &[(Water, 2)], &[]), steam: 20, workers: 3, upkeep: 3, needs: Some(Topic::Mechanics), ..spec("Badehaus", "Heißes Wasser für Häuser im Umkreis von 8 Feldern.", [3, 2], 24, 300, &[(Steel, 10), (Brass, 6)]) },
+    Spec { recipe: makes(60000, &[(Steel, 5), (Tool, 1)], &[]), workers: 4, upkeep: 3, needs: Some(Topic::Mechanics), ..spec("Makerspace", "Bewohner basteln, bis eine Erfindung reif ist. Laut, wirkt im Umkreis von 8 Feldern.", [3, 2], 22, 400, &[(Steel, 12), (Gear, 4)]) },
+    Spec { power: 20, workers: 3, crew: 1, upkeep: 6, needs: Some(Topic::Signals), ..spec("Lichtspielhaus", "Bewegte Bilder für Häuser im Umkreis von 8 Feldern. Ohne Strom bleibt es dunkel.", [3, 2], 26, 900, &[(Brass, 10), (Tube, 4), (Cloth, 8)]) },
+    Spec { recipe: makes(60000, &[(Glass, 1)], &[]), power: 15, workers: 2, crew: 2, upkeep: 8, needs: Some(Topic::Orbitals), ..spec("Sternwarte", "Ein Blick zu den Sternen für Häuser im Umkreis von 8 Feldern.", [2, 2], 22, 1800, &[(Glass, 16), (Brass, 12)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -115,7 +121,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::Station, Kind::SteamTank, Kind::Battery, Kind::WaterWheel, Kind::Pump, Kind::Paver, Kind::TractorYard, Kind::Acre,
     Kind::Bakery, Kind::Drones, Kind::Yard, Kind::Computer, Kind::RadioShop, Kind::Greenhouse, Kind::Pharmacy, Kind::SuitShop,
     Kind::HullShop, Kind::FuelShop, Kind::Pad, Kind::SynthHall, Kind::Radiator, Kind::CrystalOven, Kind::Salvage, Kind::Fusion,
-    Kind::BusYard,
+    Kind::BusYard, Kind::Tavern, Kind::Bath, Kind::Makerspace, Kind::Cinema, Kind::Observatory,
 ];
 
 impl Kind {
@@ -140,7 +146,7 @@ impl Kind {
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard)
+        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard) || self.leisure()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

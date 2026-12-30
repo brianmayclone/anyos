@@ -82,7 +82,8 @@ impl Draw<'_> {
         let (state, c) = match goals::trouble(w, n) {
             _ if !b.on => (String::from(match b.paused { 0 => "Abgeschaltet", 9 => "Von einer Regel angehalten", _ => "Von LOTSE angehalten" }), PALE),
             Some((text, good)) => (good.map_or(String::from(text), |g| format!("{text} {}", g.name())), RED),
-            None => (String::from(if b.kind == Kind::House { "Zufrieden" } else { "Läuft" }), GREEN),
+            None if b.kind == Kind::House => (format!("{}: {}", homes::feeling_name(b.mood), b.mood), homes::feeling(b.mood.into())),
+            None => (String::from("Läuft"), GREEN),
         };
         self.text(Font::Small, x, y2, c, &state);
 

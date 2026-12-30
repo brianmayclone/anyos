@@ -13,6 +13,7 @@ use super::{Button, Input, Key, Pocket};
 use crate::math::floor;
 use crate::rules::goods;
 use crate::rules::lotse::LIST;
+use crate::rules::pleas::WISHES;
 use crate::rules::island::{Ground, Top, CABLE, PIPE};
 use crate::rules::research::TOPICS;
 use crate::rules::sites::Site;
@@ -352,11 +353,12 @@ impl Session {
                 'f' => self.act(Act::Open(Window::Research)),
                 'g' => self.act(Act::Open(Window::Plants)),
                 'h' => self.act(Act::Open(Window::Trade)),
+                'z' => self.act(Act::Open(Window::Homes)),
                 'k' => self.act(Act::Open(Window::Isles)),
                 'l' => self.act(Act::Open(Window::Lotse)),
                 'b' => self.act(Act::Open(Window::Log)),
                 '?' => self.act(Act::Open(Window::Help)),
-                '1'..='6' => self.act(Act::Group(c as usize - '1' as usize)),
+                '1'..='7' => self.act(Act::Group(c as usize - '1' as usize)),
                 _ => {}
             },
             _ => {}
@@ -494,6 +496,11 @@ impl Session {
                 Note::Project(done) => self.toast(String::from(if done { "LOTSE hat jetzt einen eigenen Speicher" } else { "LOTSE hat sich einen Rechenkern genommen" }), GREEN),
                 Note::Sighted(site) => self.toast(format!("Das Forschungsschiff meldet eine unbekannte Insel: {}", site.place().name), GREEN),
                 Note::Found(good, n) => self.toast(format!("Wrack gefunden: {n} {}", good.name()), GOLD),
+                Note::Plea(site, what) => {
+                    let w = &WISHES[usize::from(what) % WISHES.len()];
+                    self.toast(format!("{}: Bewohner wünschen sich {} {} {}", site.place().name, w.count, w.good.name(), w.what), GOLD);
+                }
+                Note::Idea => self.toast(String::from("Im Makerspace ist eine Idee reif. Wähle sie unter Bewohner."), GREEN),
                 Note::Broke => self.toast(String::from("Die Kasse ist fast leer"), RED),
             }
         }

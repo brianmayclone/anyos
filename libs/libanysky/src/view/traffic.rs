@@ -73,7 +73,7 @@ impl Painter {
                     }
                     s.within(mul(&moved(at), &turned(1, turn)), |s| actors::person(s, house.level, h, step));
                     if signs {
-                        let need = house.content.count_ones() < crate::rules::people::needs(house.level).len() as u32;
+                        let need = house.mood < crate::rules::mood::LIFT;
                         signals.sign(face, [at[0], 0.58, at[2]], 0.2, h, if need { [1.0, 0.62, 0.12, 1.0] } else { [0.6, 1.0, 0.7, 0.9] });
                     }
                 }

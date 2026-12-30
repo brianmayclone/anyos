@@ -81,7 +81,8 @@ impl World {
             return Err(Refused::NoLab);
         }
         self.pay(e.crowns, e.goods)?;
-        let ready = self.now + u64::from(e.seconds) * 1000 / u64::from(labs.min(4));
+        let part = if self.invented(super::ideas::LABS) { 950 } else { 1000 };
+        let ready = self.now + u64::from(e.seconds) * part / u64::from(labs.min(4));
         self.studying = Some((topic, self.now, ready));
         self.at(ready, Event::Studied);
         Ok(())

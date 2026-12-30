@@ -10,6 +10,7 @@ pub mod dress;
 pub mod gl;
 pub mod ground;
 mod lanes;
+mod leisure;
 pub mod light;
 pub mod loco;
 pub mod letters;

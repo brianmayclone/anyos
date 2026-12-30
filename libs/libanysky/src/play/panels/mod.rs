@@ -31,6 +31,7 @@ mod bar;
 mod books;
 mod chosen;
 mod fleet;
+mod homes;
 mod isles;
 mod mind;
 mod plants;
@@ -70,6 +71,7 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         Some(Window::Report) => d.report(),
         Some(Window::Help) => d.help(),
         Some(Window::Plants) => d.plants(),
+        Some(Window::Homes) => d.homes(),
         Some(Window::Isles) => d.isles(),
         Some(Window::Ships) => d.ships(),
         Some(Window::Space) => d.space(),

@@ -203,7 +203,7 @@ impl World {
                     }
                 }
             }
-            rate = rate * self.site.bonus(b.kind) / 1000;
+            rate = rate * self.site.bonus(b.kind) / 1000 * self.refined(b.kind) / 1000;
             if b.kind == Kind::Acre && !self.tended(n) {
                 rate = 0;
             }
