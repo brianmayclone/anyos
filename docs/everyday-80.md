@@ -81,6 +81,11 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 28 | R008 | [Python Install Manager 26.5 MSIX](https://www.python.org/downloads/release/pymanager-265/), Surf | ja | nein | ? | ? | Finder → Doppelklick. anyOS vertraut der Paketsignatur nicht, appxdeploy endet mit 0x8009200D [#2875](https://github.com/brianmayclone/anyos/issues/2875). |
 | 29 | A07 | Store, F-Droid 3.7.14 | ja | ja | ja | nein | Joplin ohne Netzwerk und Ton. Willkommensliste erscheint. Plus → New note beendet die App mit UnsupportedOperationException in WebViewFactory wie A03 und A06 [#2901](https://github.com/brianmayclone/anyos/issues/2901). |
 | 30 | A19 | Store, F-Droid 5.1.5 | ja | ja | ja | ja | Open Sudoku ohne Netzwerk und Ton. Erstes Basic-Rätsel mit Rechenhilfe über die Bildschirmtasten gelöst. Liste zeigt 1 von 50 gelöst, 01:14, null Fehler. |
+| 31 | R009 | [Notepad++ 8.9.9.1 x64](https://github.com/notepad-plus-plus/notepad-plus-plus/releases/tag/v8.9.9.1), Surf | ja | ? | ? | ? | „Optionen verwalten“ auf der Herstellerseite ohne sichtbare Reaktion [#2876](https://github.com/brianmayclone/anyos/issues/2876). Offizielle Projektveröffentlichung → Assets → EXE. Finder → English → Next → Lizenzdialog, abgebrochen. |
+| 32 | L07 | Store, Debian 1:140.12.0esr-1~deb12u1 | ja | nein | ? | ? | Thunderbird entpackt, Erstellen der temporären Cache-Datei nicht erlaubt. Store meldet ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 33 | M08 | [Inkscape 1.4.4 Apple Silicon](https://inkscape.org/release/inkscape-1.4.4/mac-os-x/dmg-arm64/dl/), Surf | ja | nein | ? | ? | Manueller Downloadlink → Finder → Install. Die Linux-Verknüpfung L06 belegt /Applications/Inkscape.app. Installer meldet Namenskonflikt, keine Änderung [#2952](https://github.com/brianmayclone/anyos/issues/2952). |
+| 34 | A08 | Store, F-Droid 2026.12.23-1-FDroid | ja | ja | ja | ja | Organic Maps ohne Ton. Standort nicht verfügbar. Übersichtskarte geladen, vergrößert, Punkt auf Madagaskar gespeichert und über My Places wieder geöffnet. |
+| 35 | R013 | [Git for Windows 2.56.1.2 x64](https://git-scm.com/install/windows), Surf | ja | ? | ? | ? | Finder → Doppelklick. Leeres Informationsfeld, Fenstertitel „WXE: document not loaded, Ctrl+S disabled“. Abgebrochen [#2880](https://github.com/brianmayclone/anyos/issues/2880). |
 
 ## Erste zehn Versuche
 
@@ -228,6 +233,9 @@ Basic zeigte das erste Rätsel wieder als gelöst mit derselben Zeit.
 - R003, `Firefox Setup 162.0.2.exe`, 97498784 Bytes, SHA-256 in 7-Zip wie bei [Mozilla](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA256SUMS) `7515c7e2ca5e2fb24a602e28c4c781a603a05c8b456704697832afca17d543e4`.
 - M07, `calibre-9.21.0.dmg`, 419078666 Bytes, SHA-256 in 7-Zip wie im [Herstellerrelease](https://github.com/kovidgoyal/calibre/releases/tag/v9.21.0) `43e5f3991a8800ad390463b479c3162334d1ccb895ae9276fe92d2f2b715c59e`.
 - R008, `python-manager-26.5.msix`, 77775874 Bytes, SHA-256 in 7-Zip wie bei [Python](https://www.python.org/downloads/release/pymanager-265/) `d2c237955a362fe6176680f577d0e8bc11fca75d55cf7905da6bea2393139418`.
+- R009, `npp.8.9.9.1.Installer.x64.exe`, 7048536 Bytes, SHA-256 in 7-Zip wie im [Herstellerrelease](https://github.com/notepad-plus-plus/notepad-plus-plus/releases/tag/v8.9.9.1) `ce3267f5c4e7e42f847e00f4b20234da6150647203033cdde34a69593efc3152`.
+- M08, `Inkscape-1.4.4_arm64.dmg`, 156920591 Bytes, SHA-256 in 7-Zip `eacca94ab01e59467cdd5452a2867c3734450f9a4cfb3346956cc9b07f34f3f1`. Finder nennt Rene de Hessele. Kein unabhängiger Hashvergleich.
+- R013, `Git-2.56.1.2-64-bit.exe`, 75244576 Bytes, SHA-256 in 7-Zip `4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f`.
 - Nach zehn Versuchen frühere Programme erneut starten, Dock, Appmenü,
   Symbole und Dateizuordnungen prüfen. Speicher, Platz, Startdauer und
   Abstürze erfassen. Über die Oberfläche herunterfahren und im ausgeschalteten
