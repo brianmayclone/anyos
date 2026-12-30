@@ -1,6 +1,6 @@
 //! Runs the updater step by step for the update page and for the question
 //! about new devices. Drivers and releases of anyOS are items of one list.
-use super::protocol::{Decoder, Driver, Drivers, Outcome, Plan, Reply};
+use super::protocol::{Decoder, Driver, Drivers, Outcome, Plan, Reply, Splitter};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{authorization, ipc, process};
 use libanyui_client as ui;
@@ -50,12 +50,28 @@ enum Reader {
     System(Decoder, Option<String>),
     Driver(Drivers),
 }
+impl Reader {
+    fn push(&mut self, data: &[u8]) {
+        match self {
+            Reader::System(d, _) => d.push(data),
+            Reader::Driver(d) => d.push(data),
+        }
+    }
+}
+/// The items that one process installs after another
+#[derive(Default)]
+struct Several {
+    next: Vec<usize>,
+    lines: Splitter,
+}
 struct Job {
     task: Task,
     tid: u32,
     pipe: u32,
     exit: Option<u32>,
     reader: Reader,
+    /// Only if it installs more than one item
+    several: Option<Several>,
 }
 pub struct Queue {
     pub items: Vec<Item>,
@@ -151,7 +167,23 @@ impl Queue {
         self.error = None;
         (self.changed)();
     }
+    /// Set the item to work. Returns what the updater gets and what reads it.
+    fn begin(&mut self, i: usize) -> Option<(String, Reader)> {
+        let item = self.items.get_mut(i)?;
+        Some(match &item.kind {
+            Kind::System(plan) => {
+                item.state = State::Installing;
+                let version = plan.version.clone();
+                (version.clone(), Reader::System(Decoder::default(), Some(version)))
+            }
+            Kind::Driver(d) => {
+                item.state = State::Searching;
+                (d.address.clone(), Reader::Driver(Drivers::default()))
+            }
+        })
+    }
     fn start(&mut self, task: Task) {
+        let mut several = None;
         let (args, reader) = match task {
             Task::Release => ("sysupdate check".into(), Reader::System(Decoder::default(), None)),
             Task::Drivers => ("sysupdate windows-list".into(), Reader::Driver(Drivers::default())),
@@ -159,24 +191,31 @@ impl Queue {
                 ("sysupdate windows-list new".into(), Reader::Driver(Drivers::default()))
             }
             Task::Install(i) => {
-                let Some(item) = self.items.get_mut(i) else { return };
-                match &item.kind {
-                    Kind::System(plan) => {
-                        item.state = State::Installing;
-                        let version = plan.version.clone();
-                        (
-                            format!("sysupdate install {version}"),
-                            Reader::System(Decoder::default(), Some(version)),
-                        )
-                    }
-                    Kind::Driver(d) => {
-                        item.state = State::Searching;
-                        (
-                            format!("sysupdate windows-install {}", d.address),
-                            Reader::Driver(Drivers::default()),
-                        )
-                    }
+                // One process for all of them, so that there is one question.
+                let next: Vec<usize> = self.todo.iter().filter_map(|t| match t {
+                    Task::Install(n) => Some(*n),
+                    _ => None,
+                }).collect();
+                self.todo.retain(|t| !matches!(t, Task::Install(_)));
+                let Some((first, reader)) = self.begin(i) else { return };
+                let mut args = match (&reader, next.is_empty()) {
+                    (_, false) => format!("sysupdate install-all {first}"),
+                    (Reader::System(..), _) => format!("sysupdate install {first}"),
+                    (Reader::Driver(_), _) => format!("sysupdate windows-install {first}"),
+                };
+                for item in next.iter().filter_map(|n| self.items.get(*n)) {
+                    args.push(' ');
+                    args.push_str(match &item.kind {
+                        Kind::System(plan) => &plan.version,
+                        Kind::Driver(d) => &d.address,
+                    });
                 }
+                if !next.is_empty() {
+                    let mut next = next;
+                    next.insert(0, i);
+                    several = Some(Several { next, lines: Splitter::default() });
+                }
+                (args, reader)
             }
         };
         let pipe = ipc::pipe_create(&format!("settings-update-{}", process::getpid()));
@@ -192,7 +231,7 @@ impl Queue {
                     // Closing the window must not break off an installation.
                     process::detach(tid);
                 }
-                self.job = Some(Job { task, tid, pipe, exit: None, reader });
+                self.job = Some(Job { task, tid, pipe, exit: None, reader, several });
                 return;
             }
             ipc::pipe_close(pipe);
@@ -223,24 +262,32 @@ impl Queue {
                 job.exit = Some(status);
             }
         }
+        let pipe = job.pipe;
         let mut buffer = [0u8; 512];
         let mut drained = false;
         for _ in 0..8 {
-            let n = ipc::pipe_read(job.pipe, &mut buffer) as usize;
+            let n = ipc::pipe_read(pipe, &mut buffer) as usize;
             if n == 0 || n > buffer.len() {
                 drained = true;
                 break;
             }
-            match &mut job.reader {
-                Reader::System(d, _) => d.push(&buffer[..n]),
-                Reader::Driver(d) => d.push(&buffer[..n]),
-            }
+            self.read(&buffer[..n]);
         }
+        let Some(job) = self.job.as_mut() else { return true };
         if let (true, Some(exit)) = (drained, job.exit) {
-            let job = self.job.take().unwrap();
+            let mut job = self.job.take().unwrap();
             ipc::pipe_close(job.pipe);
             self.progress = None;
+            if let Some(s) = &mut job.several {
+                job.reader.push(&s.lines.rest());
+            }
             self.finish(job.task, job.reader, exit);
+            // It ended before their turn.
+            for i in job.several.map(|s| s.next).unwrap_or_default() {
+                if let Some(item) = self.items.get_mut(i).filter(|item| item.state == State::Waiting) {
+                    item.state = State::Failed;
+                }
+            }
             return true;
         }
         match (&job.reader, job.task) {
@@ -256,6 +303,30 @@ impl Queue {
                 true
             }
             _ => false,
+        }
+    }
+    /// Hand output to the item that it belongs to.
+    fn read(&mut self, mut data: &[u8]) {
+        while !data.is_empty() {
+            let Some(job) = self.job.as_mut() else { return };
+            let Some(several) = job.several.as_mut() else { return job.reader.push(data) };
+            match several.lines.line(&mut data) {
+                None => {}
+                Some(Some(line)) => job.reader.push(&line),
+                Some(None) => {
+                    let Some(i) = (!several.next.is_empty()).then(|| several.next.remove(0)) else { continue };
+                    let task = Task::Install(i);
+                    if job.task == task {
+                        continue;
+                    }
+                    let Some((_, reader)) = self.begin(i) else { continue };
+                    let Some(job) = self.job.as_mut() else { return };
+                    let before = core::mem::replace(&mut job.task, task);
+                    let reader = core::mem::replace(&mut job.reader, reader);
+                    self.progress = None;
+                    self.finish(before, reader, 0);
+                }
+            }
         }
     }
     fn finish(&mut self, task: Task, reader: Reader, exit: u32) {

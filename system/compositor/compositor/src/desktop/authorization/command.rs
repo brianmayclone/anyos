@@ -26,7 +26,8 @@ impl Command {
         let direct = format!("{} {}", request.program, rest(&request.args));
         let line = if request.program == "/System/bin/sudo" { rest(&request.args) } else { direct.as_str() };
         let (app, purpose, verb) = purpose(line);
-        let mut text = visible(line);
+        let mut text = devices(line);
+        text.push_str(&visible(line));
         if request.folder != "/" && !request.folder.is_empty() {
             text.push_str(&format!("\n{} {}", tr("Folder:", "Ordner:"), visible(&request.folder)));
         }
@@ -51,6 +52,32 @@ fn rest(args: &str) -> &str {
     args.split_once(' ').map_or("", |(_, rest)| rest)
 }
 
+/// A line for each thing that an update installs. The names of the devices
+/// come from the hardware, the command only has their places.
+fn devices(line: &str) -> String {
+    let mut words = line.split_ascii_whitespace();
+    if words.next() != Some("/System/bin/sysupdate")
+        || !matches!(words.next(), Some("install-all" | "windows-install" | "windows-driver")) {
+        return String::new();
+    }
+    let all = anyos_std::sys::driver_targets();
+    let mut text = String::new();
+    for word in words {
+        let known = all.iter().find(|t| {
+            let [bus, device, function] = t.place;
+            format!("{bus:02x}:{device:02x}.{function}") == word
+        });
+        if let Some(t) = known {
+            let role = if t.usb { libdevices::names::usb_role(t.class) } else { libdevices::names::role(t.class) };
+            let maker = libdevices::names::maker(t.id[0]).unwrap_or("");
+            text.push_str(format!("{maker} {} · {word}\n", tr(role.0, role.1)).trim_start());
+        } else if !word.contains(':') {
+            text.push_str(&format!("anyOS {}\n", visible(word)));
+        }
+    }
+    text
+}
+
 /// Program, purpose and button for commands of the system. Only the full path
 /// counts: a program elsewhere may have any name.
 fn purpose(line: &str) -> (&'static str, String, &'static str) {
@@ -62,6 +89,9 @@ fn purpose(line: &str) -> (&'static str, String, &'static str) {
     match (path, first) {
         ("/System/bin/sysupdate", "install") => {
             (update, tr("Install anyOS {}.", "anyOS {} installieren.").replace("{}", &visible(second)), install)
+        }
+        ("/System/bin/sysupdate", "install-all") => {
+            (update, tr("Install all of these updates.", "Alle diese Updates installieren.").into(), install)
         }
         ("/System/bin/sysupdate", "windows-install" | "windows-driver" | "driver-install") => {
             (update, tr("Install a driver.", "Einen Treiber einrichten.").into(), install)

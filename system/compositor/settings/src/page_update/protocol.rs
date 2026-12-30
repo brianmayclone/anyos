@@ -180,6 +180,25 @@ pub enum Outcome {
     /// It did not run. The device has its former driver again.
     Reverted,
 }
+/// Takes the output for several items apart. Each begins with `DRIVER NEXT`.
+#[derive(Default)]
+pub struct Splitter(alloc::vec::Vec<u8>);
+impl Splitter {
+    /// The next whole line of `data`, which gets shorter. `None` for the start
+    /// of an item.
+    pub fn line(&mut self, data: &mut &[u8]) -> Option<Option<alloc::vec::Vec<u8>>> {
+        let end = data.iter().position(|b| *b == b'\n').map_or(data.len(), |n| n + 1);
+        self.0.extend_from_slice(&data[..end]);
+        *data = &data[end..];
+        // Nobody writes longer lines. The readers drop them.
+        let whole = self.0.ends_with(b"\n") || self.0.len() > 512;
+        whole.then(|| core::mem::take(&mut self.0)).map(|line| (line.trim_ascii() != b"DRIVER NEXT").then_some(line))
+    }
+    /// What is left without an end of the line
+    pub fn rest(&mut self) -> alloc::vec::Vec<u8> {
+        core::mem::take(&mut self.0)
+    }
+}
 /// Lines about drivers. Returns the offers and what the last line said.
 #[derive(Default)]
 pub struct Drivers {
@@ -243,6 +262,24 @@ mod tests {
             "DRIVER ITEM 00:05.0 missing 10EC:8922 028000 - 1 more",
         ] {
             assert_eq!(Driver::parse(bad), None, "{bad}");
+        }
+    }
+    #[test]
+    fn several_items() {
+        let text = b"DRIVER NEXT\nDRIVER SEARCH\nDRIVER DONE 1\nDRIVER NEXT\r\nUPDATE ERROR network\nDRIVER NEXT\nUPDATE DONE 0.7.1";
+        for size in [1, 7, 500] {
+            let (mut s, mut items) = (Splitter::default(), alloc::vec::Vec::<String>::new());
+            for mut part in text.chunks(size) {
+                while !part.is_empty() {
+                    match s.line(&mut part) {
+                        Some(None) => items.push(String::new()),
+                        Some(Some(line)) => items.last_mut().unwrap().push_str(core::str::from_utf8(&line).unwrap()),
+                        None => {}
+                    }
+                }
+            }
+            items.last_mut().unwrap().push_str(core::str::from_utf8(&s.rest()).unwrap());
+            assert_eq!(items, ["DRIVER SEARCH\nDRIVER DONE 1\n", "UPDATE ERROR network\n", "UPDATE DONE 0.7.1"]);
         }
     }
     #[test]
