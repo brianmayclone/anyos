@@ -36,6 +36,23 @@ static void stream_words(void) {
   CHECK(fread(out, 5, 3, f) == 2 && !memcmp(out, "abcdefghij", 10));
   CHECK(fread(out, 1, 1, f) == 0 && feof(f));
   fclose(f);
+
+  // Keep the call even when the compiler knows that one byte is written.
+  size_t (*volatile write_items)(const void *, size_t, size_t, FILE *) = fwrite;
+  unsigned char data[] = {0, 0xff, '\n'};
+  f = tmpfile();
+  CHECK(f != NULL);
+  if (!f) return;
+  CHECK(write_items(data, 0, 1, f) == 0 && write_items(data, 1, 0, f) == 0);
+  for (size_t i = 0; i < sizeof data; ++i) CHECK(write_items(data + i, 1, 1, f) == 1);
+  rewind(f);
+  CHECK(fread(out, 1, sizeof out, f) == sizeof data && !memcmp(data, out, sizeof data));
+  fclose(f);
+  f = fmemopen(data, sizeof data, "r");
+  CHECK(f != NULL);
+  if (!f) return;
+  CHECK(write_items(data, 1, 1, f) == 0 && ferror(f));
+  fclose(f);
 }
 
 int main(void) {
