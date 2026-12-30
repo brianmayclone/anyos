@@ -13,6 +13,7 @@ API(long) RegSetValueExW(H, const W *, U, U, const void *, U);
 API(long) RegCloseKey(H);
 API(long) RegDeleteKeyW(H, const W *);
 API(int) WinHttpGetIEProxyConfigForCurrentUser(void *);
+API(int) WinHttpGetDefaultProxyConfiguration(void *);
 API(int) InternetQueryOptionW(H, U, void *, U *);
 
 typedef struct { int detect; W *url, *proxy, *bypass; } Config;
@@ -35,7 +36,32 @@ static int matches(W *actual, const W *expected) {
 }
 
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
+// An unsupported connection or a later invalid entry must not hand the
+// caller a partially filled list of strings that it would have to free.
+static U rejected_options(void) {
+    W marker[] = L"unchanged", name[] = L"other connection";
+    Option items[2] = {{2, {.text = marker}}, {3, {.text = marker}}};
+    List list = {sizeof(List), name, 2, UINT32_MAX, items};
+    U size = sizeof list;
+    CHECK(!InternetQueryOptionW(0, 75, &list, &size) && GetLastError() == 50);
+    CHECK(items[0].value.text == marker && items[1].value.text == marker);
+    list.name = 0;
+    const U invalid[] = {2, UINT32_MAX}; // duplicate proxy server, unknown option
+    for (U i = 0; i < 2; ++i) {
+        size = sizeof list;
+        list.error = UINT32_MAX;
+        items[1].id = invalid[i];
+        CHECK(!InternetQueryOptionW(0, 75, &list, &size) && GetLastError() == 87);
+        CHECK(list.error == 1 && items[0].value.text == marker && items[1].value.text == marker);
+    }
+    return 0;
+}
+
 static U check_profile(U flags) {
+    // The WXE machine default stays direct even when HKCU names a proxy.
+    struct { U access; W *proxy, *bypass; } defaults = {0};
+    CHECK(WinHttpGetDefaultProxyConfiguration(&defaults));
+    CHECK(defaults.access == 1 && !defaults.proxy && !defaults.bypass);
     Config cfg;
     int ok = WinHttpGetIEProxyConfigForCurrentUser(&cfg);
     CHECK(flags == 1 ? !ok && GetLastError() == 2 : ok);
@@ -65,7 +91,9 @@ static U exercise(H key) {
     CHECK(!RegSetValueExW(key, L"ProxyServer", 0, 1, proxy, sizeof proxy));
     CHECK(!RegSetValueExW(key, L"ProxyOverride", 0, 1, bypass, sizeof bypass));
     CHECK(!RegSetValueExW(key, L"AutoConfigURL", 0, 1, url, sizeof url));
-    U result = check_profile(2 | 4 | 8);
+    U result = rejected_options();
+    if (result) return result;
+    result = check_profile(2 | 4 | 8);
     if (result) return result;
     enabled = 0;
     CHECK(!RegSetValueExW(key, L"ProxyEnable", 0, 4, &enabled, sizeof enabled));

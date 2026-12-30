@@ -29,7 +29,7 @@ build() {
         names=(
             [kernel32]="ExitProcess@4 GetLastError@0 GlobalFree@4"
             [advapi32]="RegCreateKeyExW@36 RegSetValueExW@24 RegCloseKey@4 RegDeleteKeyW@8"
-            [winhttp]="WinHttpGetIEProxyConfigForCurrentUser@4"
+            [winhttp]="WinHttpGetIEProxyConfigForCurrentUser@4 WinHttpGetDefaultProxyConfiguration@4"
             [wininet]="InternetQueryOptionW@16"
         )
     fi
