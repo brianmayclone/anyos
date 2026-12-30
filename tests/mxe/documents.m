@@ -14,6 +14,101 @@
 }
 @end
 
+@interface TestStorage : NSObject <NSGlyphStorage>
+@property (strong) NSAttributedString *text;
+@property NSUInteger inserted;
+@property NSGlyph first;
+@property BOOL misplaced;
+@property BOOL clearText;
+@end
+@implementation TestStorage
+- (NSAttributedString *)attributedString { return _text; }
+- (NSUInteger)layoutOptions { return 0; }
+- (void)setIntAttribute:(NSInteger)attribute value:(NSInteger)value forGlyphAtIndex:(NSUInteger)index { }
+- (void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length
+    forStartingGlyphAtIndex:(NSUInteger)index characterIndex:(NSUInteger)character {
+  if (index != 7 + _inserted || character != 1 + _inserted) _misplaced = YES;
+  if (!_inserted && length) _first = glyphs[0];
+  _inserted += length;
+  if (_clearText) [(NSMutableAttributedString *)_text replaceCharactersInRange:NSMakeRange(0, _text.length) withString:@""];
+}
+@end
+
+@interface TestGenerator : NSGlyphGenerator
+@end
+@implementation TestGenerator
+- (void)generateGlyphsForGlyphStorage:(id<NSGlyphStorage>)storage desiredNumberOfCharacters:(NSUInteger)n
+                          glyphIndex:(NSUInteger *)glyph characterIndex:(NSUInteger *)character {
+  NSGlyph values[] = {71, 72, 73};
+  [storage insertGlyphs:values length:3 forStartingGlyphAtIndex:*glyph characterIndex:*character];
+  *glyph += n;
+  *character += n;
+}
+@end
+
+static int glyphs(void) {
+  NSGlyphGenerator *generator = [NSGlyphGenerator sharedGlyphGenerator];
+  CHECK(19, generator && generator == [NSGlyphGenerator sharedGlyphGenerator]);
+  TestStorage *storage = [TestStorage new];
+  storage.text = [[NSAttributedString alloc] initWithString:@"xAB\nC"];
+  NSUInteger g = 7, c = 1;
+  [generator generateGlyphsForGlyphStorage:storage desiredNumberOfCharacters:2 glyphIndex:&g characterIndex:&c];
+  CHECK(20, g == 9 && c == 3 && storage.inserted == 2);
+  CHECK(21, !storage.misplaced && storage.first != 0);
+  // Only a newline and one printable character remain.
+  [generator generateGlyphsForGlyphStorage:storage desiredNumberOfCharacters:20 glyphIndex:&g characterIndex:&c];
+  CHECK(22, g == 11 && c == 5 && storage.inserted == 4 && !storage.misplaced);
+  [generator generateGlyphsForGlyphStorage:storage desiredNumberOfCharacters:1 glyphIndex:&g characterIndex:&c];
+  CHECK(23, g == 11 && c == 5 && storage.inserted == 4);
+  NSMutableAttributedString *original = [[NSMutableAttributedString alloc] initWithString:@"a"];
+  for (int i = 0; i < 129; i++) [original appendAttributedString:[[NSAttributedString alloc] initWithString:@"b"]];
+  storage.text = original;
+  storage.clearText = YES;
+  storage.inserted = 0; g = 7; c = 1;
+  [generator generateGlyphsForGlyphStorage:storage desiredNumberOfCharacters:129 glyphIndex:&g characterIndex:&c];
+  CHECK(29, g == 136 && c == 130 && !storage.misplaced && storage.inserted == 129 && original.length == 0);
+  NSTextStorage *sample = [[NSTextStorage alloc] initWithString:@"ABC"];
+  NSLayoutManager *layout = [NSLayoutManager new];
+  [sample addLayoutManager:layout];
+  layout.glyphGenerator = [TestGenerator new];
+  NSGlyph out[] = {0, 0, 121};
+  CHECK(30, [layout getGlyphs:out range:NSMakeRange(1, 2)] == 2 && out[0] == 71 && out[1] == 72 && out[2] == 121);
+  return 0;
+}
+
+static int rulers(void) {
+  NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+  NSView *client = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 600)];
+  scroll.documentView = client;
+  NSRulerView *ruler = [[NSRulerView alloc] initWithScrollView:scroll orientation:NSVerticalRuler];
+  CHECK(24, ruler.scrollView == scroll && ruler.orientation == NSVerticalRuler);
+  ruler.clientView = client;
+  ruler.ruleThickness = 37;
+  ruler.originOffset = 11;
+  CHECK(25, ruler.clientView == client && ruler.ruleThickness == 37 && ruler.originOffset == 11);
+  scroll.verticalRulerView = ruler;
+  scroll.hasVerticalRuler = YES;
+  scroll.rulersVisible = YES;
+  CHECK(26, scroll.hasVerticalRuler && scroll.rulersVisible && scroll.verticalRulerView == ruler);
+  scroll.rulersVisible = NO;
+  CHECK(27, !scroll.rulersVisible && scroll.hasVerticalRuler && scroll.verticalRulerView == ruler);
+  CHECK(28, ruler.clientView == client && ruler.ruleThickness == 37 && ruler.originOffset == 11);
+  CHECK(31, scroll.contentSize.width == 300 && !ruler.superview);
+  scroll.rulersVisible = YES;
+  CHECK(32, scroll.contentSize.width == 263 && ruler.frame.size.width == 37);
+  NSScrollView *next = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+  next.verticalRulerView = ruler;
+  next.hasVerticalRuler = YES;
+  next.rulersVisible = YES;
+  scroll.rulersVisible = NO;
+  CHECK(33, !scroll.verticalRulerView && scroll.contentSize.width == 300 && ruler.superview == next && ruler.scrollView == next);
+  next.hasHorizontalRuler = YES;
+  CHECK(34, next.contentSize.width == 63 && next.contentSize.height == 34);
+  [next setFrameSize:NSMakeSize(20, 10)];
+  CHECK(35, next.contentSize.width == 0 && next.contentSize.height == 0);
+  return 0;
+}
+
 int main(void) { @autoreleasepool {
   TestDocument *doc = [[TestDocument alloc] init];
   CHECK(1, doc.marker == 42 && ![doc isDocumentEdited]);
@@ -65,6 +160,11 @@ int main(void) { @autoreleasepool {
     [temporary addWindowController:survivor];
   }
   CHECK(18, !former && !survivor.document && !survivor.window);
-  puts("18 checks, 0 failures");
+  [NSApplication sharedApplication];
+  int failure = glyphs();
+  if (failure) return failure;
+  failure = rulers();
+  if (failure) return failure;
+  puts("35 checks, 0 failures");
   return 0;
 } }
