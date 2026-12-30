@@ -1140,6 +1140,11 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   and checked data availability through EOF. Truncated and corrupt final
   gzip members returned error 12175.
   The encoded controls checked the first byte and total length bounds.
+  A separate synchronous check sends the same request three times, reading
+  to EOF before each reuse. With decoding on, off and on again, only the
+  middle response exposes `Content-Encoding` and `Content-Length`. Its
+  byte count matches the encoded length. Both decoded bodies match the
+  original 32,769 bytes.
   Both probes also passed three asynchronous cases. With a nonzero request
   context, the initial availability query completed on a worker thread for
   multi-member gzip and zlib-wrapped deflate. Both yielded all 32,769 bytes.

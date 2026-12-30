@@ -189,26 +189,8 @@ static void asynchronous(void) {
 }
 // Exercise HTTP decoding independently of the cookie tests.
 enum CodingMode { DEFAULT_RAW, ENABLED, DISABLED, BROKEN, RAW_RESPONSE, MISMATCH, ABSENT };
-static void coding_request(const W *path, enum CodingMode mode, int async) {
-    H r = HttpOpenRequestW(connection, L"GET", path, 0, 0, 0, 0, async ? 77 : 0);
-    U enabled = 1, total = 0, n;
-    CHECK(60, r);
-    if (mode != DEFAULT_RAW && !InternetSetOptionW(r, 65, &enabled, sizeof enabled)) {
-        U error = GetLastError(); // INTERNET_OPTION_HTTP_DECODING
-        ExitProcess(error ? error : 69);
-    }
-    if (mode == DISABLED) {
-        enabled = 0;
-        CHECK(70, InternetSetOptionW(r, 65, &enabled, sizeof enabled));
-    }
-    static const W accept[] = L"Accept-Encoding: gzip, deflate\r\n";
-    static const W other[] = L"Accept-Encoding: deflate\r\n";
-    const W *headers = mode == ABSENT ? 0 : mode == MISMATCH ? other : accept;
-    U length = 0;
-    while (headers && headers[length]) ++length;
-    int sent = HttpSendRequestW(r, headers, length, 0, 0);
-    if (async) CHECK(74, !sent && settle(0) && !a.error && a.request == r);
-    CHECK(61, (async || sent) && status(r) == 200);
+static U coding_body(H r, const W *path, enum CodingMode mode, int async) {
+    U total = 0, n;
     const U size = 32769;
     for (;;) {
         if (mode == ENABLED) {
@@ -247,6 +229,56 @@ static void coding_request(const W *path, enum CodingMode mode, int async) {
     }
     if (mode != BROKEN)
         CHECK(66, mode == ENABLED ? total == size : total && total < size);
+    return total;
+}
+// Reuse one request after EOF. The response headers must describe this
+// transfer even when the previous one used the opposite decoding setting.
+static void reuse_coding(void) {
+    static const W path[] = L"/coding/gzip";
+    static const W accept[] = L"Accept-Encoding: gzip\r\n";
+    H r = HttpOpenRequestW(connection, L"GET", path, 0, 0, 0, 0, 0);
+    CHECK(83, r && HttpAddRequestHeadersW(r, accept, sizeof accept / sizeof *accept - 1, 0x20000000));
+    for (U i = 0; i < 3; ++i) {
+        U enabled = i != 1, value = ~0u, n = sizeof value;
+        CHECK(84, InternetSetOptionW(r, 65, &enabled, sizeof enabled) &&
+                  InternetQueryOptionW(r, 65, &value, &n) && n == sizeof value && value == enabled);
+        CHECK(85, HttpSendRequestW(r, 0, 0, 0, 0) && status(r) == 200);
+        n = sizeof wide;
+        if (enabled) {
+            CHECK(86, !HttpQueryInfoW(r, 29, wide, &n, 0) && GetLastError() == 12150);
+            n = sizeof value;
+            CHECK(87, !HttpQueryInfoW(r, 0x20000005, &value, &n, 0) && GetLastError() == 12150);
+            coding_body(r, path, ENABLED, 0);
+        } else {
+            CHECK(88, HttpQueryInfoW(r, 29, wide, &n, 0) && same(wide, L"gzip"));
+            n = sizeof value;
+            CHECK(89, HttpQueryInfoW(r, 0x20000005, &value, &n, 0) && n == sizeof value);
+            CHECK(90, coding_body(r, path, DISABLED, 0) == value);
+        }
+    }
+    CHECK(91, InternetCloseHandle(r));
+}
+static void coding_request(const W *path, enum CodingMode mode, int async) {
+    H r = HttpOpenRequestW(connection, L"GET", path, 0, 0, 0, 0, async ? 77 : 0);
+    U enabled = 1;
+    CHECK(60, r);
+    if (mode != DEFAULT_RAW && !InternetSetOptionW(r, 65, &enabled, sizeof enabled)) {
+        U error = GetLastError(); // INTERNET_OPTION_HTTP_DECODING
+        ExitProcess(error ? error : 69);
+    }
+    if (mode == DISABLED) {
+        enabled = 0;
+        CHECK(70, InternetSetOptionW(r, 65, &enabled, sizeof enabled));
+    }
+    static const W accept[] = L"Accept-Encoding: gzip, deflate\r\n";
+    static const W other[] = L"Accept-Encoding: deflate\r\n";
+    const W *headers = mode == ABSENT ? 0 : mode == MISMATCH ? other : accept;
+    U length = 0;
+    while (headers && headers[length]) ++length;
+    int sent = HttpSendRequestW(r, headers, length, 0, 0);
+    if (async) CHECK(74, !sent && settle(0) && !a.error && a.request == r);
+    CHECK(61, (async || sent) && status(r) == 200);
+    coding_body(r, path, mode, async);
     CHECK(67, InternetCloseHandle(r));
     if (async) CHECK(79, !WaitForSingleObject(a.closed, 5000) && !a.bad);
 }
@@ -290,6 +322,7 @@ void start(void) {
         coding(L"/coding/gzip/members/corrupt", BROKEN);
         coding(L"/coding/gzip/members/truncated", BROKEN);
         coding(L"/coding/deflate/members", BROKEN);
+        reuse_coding();
         CHECK(68, InternetCloseHandle(connection) && InternetCloseHandle(session));
         async_coding();
         ExitProcess(0);
