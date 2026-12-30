@@ -101,6 +101,11 @@ pub fn evidence(platform: Platform, id: &str, version: &str) -> Option<u8> {
         // The curated Linux source has no upstream version field.
         (Linux, "firefox-esr", "LXE") | (Mac, "org.mozilla.firefox", "162.0.2") => 3,
         (Windows, "Mozilla.Firefox", "162.0.2") => 0,
+        // Personal-account Store checks only reached the first window.
+        (Windows, "XPFNZKSKLBP7RJ", "0.85.0.0")
+        | (Windows, "7zip.7zip", "26.06")
+        | (Windows, "Notepad++.Notepad++", "8.9.9.1")
+        | (Windows, "SumatraPDF.SumatraPDF", "3.6.1") => 1,
         (Android, _, _) => return android_evidence(id, version),
         _ => return None,
     })
@@ -318,6 +323,14 @@ mod tests {
         assert_eq!(category(Android, "com.unciv.app"), Some("games"));
         assert_eq!(category(Mac, "org.videolan.vlc"), Some("media"));
         assert_eq!(category(Android, "org.example.unknown"), None);
+    }
+
+    #[test]
+    fn windows_launches_are_specific_to_the_source_and_release() {
+        assert_eq!(evidence(Windows, "XPFNZKSKLBP7RJ", "0.85.0.0"), Some(1));
+        assert_eq!(evidence(Windows, "PuTTY.PuTTY", "0.85.0.0"), None);
+        assert_eq!(evidence(Windows, "7zip.7zip", "26.07"), None);
+        assert_eq!(evidence(Windows, "SumatraPDF.SumatraPDF", "3.6.1"), Some(1));
     }
 
     #[test]

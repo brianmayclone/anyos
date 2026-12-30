@@ -5,9 +5,12 @@ use crate::identity::{self, Platform::Windows};
 use alloc::{string::String, vec::Vec};
 
 /// The pinned VLC URL redirects to rotating mirrors, including HTTP.
-/// Keep verified receipts, but do not offer a fresh download through it.
+/// The pinned Inkscape MSI exits with 1620 on WXE. Keep existing receipts.
 pub fn snapshot_available(id: &str, version: &str) -> bool {
-    !matches!((id, version), ("VideoLAN.VLC", "3.0.24"))
+    !matches!(
+        (id, version),
+        ("VideoLAN.VLC", "3.0.24") | ("Inkscape.Inkscape", "1.4.4")
+    )
 }
 
 pub struct Offer<'a> {

@@ -82,7 +82,7 @@ fn unsupported_store_package_never_displaces_installable_inkscape() {
         version: "Unknown",
         installable: false,
     };
-    let offers = [available("Inkscape.Inkscape", "1.4.4"), store];
+    let offers = [available("Inkscape.Inkscape", "1.4.5"), store];
     let choice = choose(&offers, &[]);
     assert_eq!(choice.len(), 1);
     assert_eq!(choice[0].index, 0);
@@ -151,9 +151,10 @@ fn unmapped_products_merge_only_by_exact_id() {
 }
 
 #[test]
-fn unavailable_mirror_does_not_remove_existing_shortcuts() {
+fn blocked_snapshots_do_not_remove_existing_shortcuts() {
     assert!(!snapshot_available("VideoLAN.VLC", "3.0.24"));
-    assert!(snapshot_available("Inkscape.Inkscape", "1.4.4"));
+    assert!(!snapshot_available("Inkscape.Inkscape", "1.4.4"));
+    assert!(snapshot_available("Inkscape.Inkscape", "1.4.5"));
     let saved = [receipt("VideoLAN.VLC", "3.0.24", "/Applications/VLC.app")];
     let choice = choose(&[available("VideoLAN.VLC", "3.0.24")], &saved);
     assert_eq!(choice[0].bundle, Some("/Applications/VLC.app"));
