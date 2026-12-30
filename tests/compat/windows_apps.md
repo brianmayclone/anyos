@@ -117,7 +117,8 @@ does not simulate a full disk or a crash during a save.
 ## Office downloads through the desktop
 
 Repeat this online check on disposable guests with the release build. Use
-an existing standard test account and root separately. Record the OS build,
+the first personal account on a copy of the ISO installation. Record its role.
+Keep root diagnostics separate. Record the OS build,
 browser and account type. Keep the installer and captures outside Git.
 
 1. In Surf and Firefox ESR (LXE), open [Microsoft 365 Apps](https://m365.cloud.microsoft/apps).
@@ -126,7 +127,9 @@ browser and account type. Keep the installer and captures outside Git.
    click **Herunterladen**. Save the EXE to the suggested Downloads folder.
    Record the name, byte count and SHA-256. Compare with the publisher's
    digest if available, otherwise identify any separate reference download.
-3. Double-click the file in Finder. Capture the license window and cancel.
+3. Double-click the file in Finder. Capture the first window and cancel.
+   If folder selection appears without the license dialog, cancel without
+   extracting and record the first directory error and license file path.
    Open the same file from the browser's download list. Check the original
    path and the child process in the guest log. A license window proves
    launch only. The deployment tool extracts setup files.
