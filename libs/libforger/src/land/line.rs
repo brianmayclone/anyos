@@ -2,16 +2,20 @@
 //! through its band of the map, with a stop every three kilometres. It keeps
 //! gentle slopes: through cuttings and tunnels, over banks and viaducts.
 
+#[path = "arch.rs"]
+pub mod arch;
 #[path = "bore.rs"]
 pub mod bore;
 
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{OnceCell, RefCell};
 use core::ops::Range;
 
 use super::places::{Kind, Site, INSIDE, SQUARE};
+use super::cove::Cove;
+use super::kept::Kept;
 use super::volcano::{self, Volcano};
 use super::{dice, mix, wild, Column, Origin, Region, campaign, EIKDAL};
 use crate::block;
@@ -317,6 +321,11 @@ impl Leg {
         if (TURN..TURN + self.aside.abs()).contains(&s) { if self.aside < 0 { 0 } else { 2 } } else { 1 }
     }
 
+    /// Whether the bridge goes on for `more` level steps on both sides.
+    fn within(&self, s: i32, more: i32) -> bool {
+        (s - more..=s + more).all(|s| usize::try_from(s).ok().and_then(|s| self.beds.get(s)).is_some_and(|b| b.1 == Way::Bridge))
+    }
+
     /// The rail of a step, with the numbers of `physics::rail`.
     fn shape(&self, s: i32) -> u8 {
         let y = |s: i32| self.beds[s.clamp(0, self.long() - 1) as usize].0;
@@ -384,11 +393,14 @@ pub struct Lines {
     /// What the caves have to offer, by square.
     pub(super) finds: super::karst::Memory,
     volcanoes: RefCell<BTreeMap<(i32, i32), Option<Volcano>>>,
+    cove: OnceCell<Option<Cove>>,
+    /// Where the land stays as an older game made it.
+    pub kept: Kept,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default() }
+        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default() }
     }
 
     /// The place whose ground reaches this column.
@@ -399,6 +411,23 @@ impl Lines {
             sites.clear();
         }
         *sites.entry(key).or_insert_with(|| super::places::near(self.of, x, z))
+    }
+
+    /// The still lake of this world.
+    pub fn cove(&self) -> Option<Cove> {
+        *self.cove.get_or_init(|| if self.of.land < super::cove::SINCE { None } else { super::cove::find(self, &Default::default()) })
+    }
+
+    /// The same land with the lake where a world has it, or without one.
+    pub fn with_lake(of: Origin, pos: Option<[i32; 3]>) -> Self {
+        let lines = Self::new(of);
+        let _ = lines.cove.set(pos.map(|pos| Cove::at(of, pos)));
+        lines
+    }
+
+    /// Whether the ground closes over narrow holes of caves in this chunk.
+    pub fn closes(&self, cx: i32, cz: i32) -> bool {
+        !self.kept.holds(cx, cz) && self.cove().is_none_or(|c| !c.around(cx * 16 + 8, cz * 16 + 8))
     }
 
     /// The volcano in this part of the map.
@@ -600,6 +629,7 @@ impl Lines {
 
     /// Everything of a line in a chunk.
     pub(super) fn build(&self, x0: i32, z0: i32, ground: &dyn Fn(i32, i32) -> i32, chunk: &mut Chunk) {
+        let (mut decks, mut spans) = (Vec::new(), Vec::new());
         for (lx, lz) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
             let (x, z) = (x0 + lx, z0 + lz);
             let Some(bed) = self.bed(x, z) else { continue };
@@ -640,6 +670,9 @@ impl Lines {
                         _ => y - 1,
                     };
                     (down.max(foot)..=y).for_each(|i| put(i, block::COBBLESTONE));
+                    if down > foot + 1 && leg.within(s, 2) {
+                        spans.push((lx as usize, lz as usize));
+                    }
                     if far == 2 {
                         put(y + 1, block::FENCE);
                     }
@@ -654,6 +687,10 @@ impl Lines {
                 // Loose stone has long fallen from the edge of a gap.
                 let edge = !leg.gone.is_empty() && (leg.gone.start - 3..leg.gone.end + 3).contains(&s);
                 put(y, if edge { block::COBBLESTONE } else { block::GRAVEL });
+                // The first steps of a bridge belong to the bank before it.
+                if bed.way == Way::Bridge && leg.within(s, 1) {
+                    decks.push((lx as usize, y, lz as usize));
+                }
             }
             if far == 0 && leg.laid.contains(&s) {
                 put(y + 1, block::rail_cell(leg.shape(s)));
@@ -664,6 +701,11 @@ impl Lines {
             }
             stores(along, bed.beside, y, bed.way, &mut put);
         }
+        for (x, y, z) in decks {
+            chunk.bear(x, y, z);
+            chunk.wall(x, z);
+        }
+        spans.into_iter().for_each(|(x, z)| chunk.span(x, z));
     }
 }
 

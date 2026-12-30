@@ -23,7 +23,7 @@ struct Frame {
     light_mvp: Mat4,
 }
 
-type RichLight = ([f32; 3], [f32; 2], [[f32; 3]; 5]);
+pub(super) type RichLight = ([f32; 3], [f32; 2], [[f32; 3]; 5]);
 
 /// The later passes reuse the terrain projection and its lighting results.
 struct Terrain {
@@ -65,6 +65,7 @@ impl Renderer {
             return;
         }
         self.upload_movers();
+        self.pools.update(world, now);
         let day = day_phase(now);
         let (sun, fog) = self.daylight(eye, day);
         self.draw_shadows(eye, &sun, shadows_enabled, now);
@@ -78,7 +79,7 @@ impl Renderer {
         let window = [width, height];
         let size = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window));
         let mirrored = self.mirror_land(&sun, eye, size, &light_mvp, shadows_ready);
-        let lens = self.draw_sky(eye, &sun, day, size, aspect);
+        let lens = self.draw_sky(now, eye, &sun, day, size, aspect);
         let frame = Frame { eye, now, day, sun, fog, size, lens, shadows_ready, light_mvp };
 
         self.phases.mark(2);
@@ -192,7 +193,7 @@ impl Renderer {
         }
     }
 
-    fn draw_sky(&mut self, eye: [f32; 3], sun: &SunState, day_progress: f32, size: [u32; 2], aspect: f32) -> post::Lens {
+    fn draw_sky(&mut self, now: u32, eye: [f32; 3], sun: &SunState, day_progress: f32, size: [u32; 2], aspect: f32) -> post::Lens {
         let [width, height] = size;
         gl::viewport(0, 0, width as i32, height as i32);
         if let Some(post) = &mut self.post {
@@ -227,6 +228,11 @@ impl Renderer {
             ] {
                 gl::uniform3f(loc, rgb[0], rgb[1], rgb[2]);
             }
+            let fall = if self.falls { falling(now) } else { [[0.0; 3], [0.0, 1.0, 0.0], [0.0; 3]] };
+            let loc = |name| gl::get_uniform_location(self.sky_program, name);
+            gl::uniform3f(loc("uFallFrom"), fall[0][0], fall[0][1], fall[0][2]);
+            gl::uniform3f(loc("uFallTo"), fall[1][0], fall[1][1], fall[1][2]);
+            gl::uniform2f(loc("uFall"), fall[2][0], fall[2][1]);
             gl::uniform1f(self.u_tan_half_fov, tan_half_fov);
             gl::uniform1f(self.u_aspect, aspect);
             let pos = self.a_sky_pos as u32;
@@ -351,6 +357,9 @@ impl Renderer {
         }
         self.look_beyond(eye, &mvp);
         self.draw_distant(Kind::Terrain);
+        if let (false, Some(branches), Some(light)) = (self.bare, &self.branches, rich) {
+            branches.draw(self, &mvp, &frame.light_mvp, frame.shadows_ready, eye, light, now);
+        }
         self.phases.mark(12);
         gl::flush();
         self.phases.mark(3);
@@ -464,6 +473,9 @@ impl Renderer {
         );
         gl::enable(gl::GL_BLEND);
         self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);
+        if self.pools.count > 0 {
+            self.draw_triangles(self.pools.vbo, 0, self.pools.count);
+        }
         self.draw_distant(Kind::Water);
         if let (Some(shore), Some((_, fog, light))) = (&self.shore, rich) {
             let light = [0, 1, 2].map(|k| light[0][k] * 0.5 + light[1][k]);
@@ -633,8 +645,7 @@ impl Renderer {
         gl::uniform2f(self.u_rich[9], w.snow, w.wet);
         // Whole numbers of waves per minute, so nothing jumps when it wraps.
         let turn = (now % 62832) as f32 * (2.0 * gl::PI / 62832.0);
-        let gust = 0.75 + 0.45 * gl::sin(turn * 3.0) * gl::sin(turn * 7.0);
-        gl::uniform3f(self.u_rich[6], turn * 14.0, turn * 31.0, gust * (1.0 + 0.9 * w.fall));
+        super::foliage::wind(self.u_rich[6], turn, w.fall);
         self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, turn);
         (dir, air, [light, sky, bounce, fog, glow])
     }
@@ -643,4 +654,27 @@ impl Renderer {
     fn hidden(&self, clear: f32, thick: f32) -> f32 {
         clear + (thick - clear) * smoothstep(0.0, 0.5, self.mist)
     }
+}
+
+/// The shooting star of this moment: begin and end of its way, how far it has
+/// come and how bright it is. One follows the other after some seconds.
+fn falling(now: u32) -> [[f32; 3]; 3] {
+    use crate::math::{normalize, sin_cos};
+    const EACH: u32 = 3_400;
+    const LASTS: f32 = 1.15;
+    let n = crate::land::mix(now / EACH + 77);
+    let part = |shift: u32| (n >> shift & 255) as f32 / 255.0;
+    let after = (now % EACH) as f32 * 0.001 - part(0) * 2.2;
+    let t = after / LASTS;
+    if !(0.0..1.0).contains(&t) {
+        return [[0.0; 3], [0.0, 1.0, 0.0], [0.0; 3]];
+    }
+    // Most of them over the water, where the bench looks to.
+    let (turn, high) = ((part(8) - 0.5) * 3.4, 0.32 + part(16) * 0.5);
+    let point = |turn: f32, high: f32| {
+        let ((s, c), (up, level)) = (sin_cos(turn), sin_cos(high));
+        normalize([s * level, up, c * level])
+    };
+    let side = 0.24 + part(4) * 0.26;
+    [point(turn, high), point(turn - side, high - side * 0.62), [t, (1.2 + part(12) * 2.6) * (t * 6.0).min(1.0) * (1.0 - t * t), 0.0]]
 }

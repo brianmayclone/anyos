@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::protocol::*;
+use crate::land::kept::{Kept, Rows};
 use crate::angling::{fish::Fish, Line};
 use crate::block;
 use crate::life::Creature;
@@ -65,6 +66,8 @@ pub struct Client {
     pub others: Vec<Other>,
     pub out: Vec<u8>,
     frames: Frames,
+    /// Chunks that stay as they are, until the world begins.
+    kept: Rows,
     beat: f32,
     /// Places to glide to: cubes by key, creatures by number.
     cubes: BTreeMap<u32, V3>,
@@ -90,6 +93,7 @@ impl Client {
             id: 0,
             others: Vec::new(),
             out: ToServer::Hello { name: String::from(name) }.encode(),
+            kept: Rows::new(),
             frames: Frames::default(),
             beat: 0.0,
             cubes: BTreeMap::new(),
@@ -120,7 +124,7 @@ impl Client {
                 Ok(Some(frame)) => ToGuest::decode(&frame),
                 Err(()) => None,
             };
-            let Some(message) = message.filter(|m| self.begun || matches!(m, ToGuest::Welcome { .. } | ToGuest::Refused(_))) else {
+            let Some(message) = message.filter(|m| self.begun || matches!(m, ToGuest::Kept(_) | ToGuest::Welcome { .. } | ToGuest::Refused(_))) else {
                 news.push(News::Lost(String::from("The server sent data this game does not understand.")));
                 return news;
             };
@@ -130,18 +134,27 @@ impl Client {
 
     fn take(&mut self, message: ToGuest, sim: &mut Sim, news: &mut Vec<News>) {
         match message {
-            ToGuest::Welcome { id, seed, land, survival, spawn, day_seconds, hour } => {
-                *sim = Sim::new(World::with_land(seed, land));
+            ToGuest::Welcome { id, seed, land, lake, survival, spawn, day_seconds, hour } => {
+                let mut world = World::with_land(seed, land);
+                world.settle(lake, Kept::of(&core::mem::take(&mut self.kept)));
+                *sim = Sim::new(world);
                 self.id = id;
                 self.begun = true;
                 news.push(News::Begin { survival, spawn, day_seconds, hour });
             }
+            ToGuest::Kept(rows) if !self.begun && self.kept.len() < 1 << 20 => self.kept.extend(rows),
+            ToGuest::Kept(_) => {}
             ToGuest::Refused(why) => news.push(News::Lost(why)),
             ToGuest::Edits(list) => {
                 for ([x, y, z], id) in list {
                     sim.world.set_block(x, y, z, id);
                 }
                 sim.world.journal.clear();
+            }
+            ToGuest::Rain(list) => {
+                for (cell, level) in list {
+                    sim.world.receive_rain(cell, level);
+                }
             }
             ToGuest::Joined { id, name } => {
                 self.others.retain(|o| o.id != id);

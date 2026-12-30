@@ -58,6 +58,14 @@ pub extern "C" fn forger_tap(x: i32, y: i32) -> u32 {
         crate::death::end(s);
         return 1;
     }
+    if s.terminal.open {
+        crate::ui::terminal::click(s, x, y);
+        return 1;
+    }
+    if s.tome.is_some() {
+        crate::ui::tome::click(s, x, y);
+        return 1;
+    }
     if !s.backpack && answers(s) > 0 {
         // The keys with numbers do the same.
         return row_at(x, y).filter(|i| *i < answers(s)).is_some_and(|i| crate::input::typed(s, 0, '1' as u32 + i)) as u32;

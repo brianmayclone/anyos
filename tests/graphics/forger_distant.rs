@@ -1,6 +1,12 @@
 //! The levels of detail of the distant world.
 #![allow(dead_code)]
 extern crate alloc;
+extern crate self as anyos_std;
+pub mod i18n {
+    pub fn lang() -> &'static str {
+        "en"
+    }
+}
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
 #[path = "../../libs/libforger/src/circuit.rs"]
@@ -95,7 +101,7 @@ fn ground_lies_where_the_exact_one_does_and_moves_onto_the_next_level() {
         for (&[x, z], &high) in map {
             // At a cliff the columns around a point end at different heights.
             let around = [(-0.001, -0.001), (0.001, -0.001), (-0.001, 0.001), (0.001, 0.001)];
-            let exact: Vec<f32> = around.iter().filter_map(|(dx, dz)| relief::height(&w, x as f32 + dx, z as f32 + dz)).collect();
+            let exact: Vec<f32> = around.iter().filter_map(|(dx, dz)| relief::height(&w, [x as f32 + dx, 200.0, z as f32 + dz])).collect();
             if exact.len() == 4 {
                 compared += 1;
                 assert!(exact.iter().any(|e| (high - e).abs() < 0.1), "{x} {z}: {high} {exact:?}");

@@ -104,7 +104,7 @@ fn scalar_regs(prog: &Program) -> Vec<bool> {
             let is = |r: &Reg| scalar[*r as usize];
             let (dst, same) = match inst {
                 Inst::StorePosition(_) | Inst::StoreFragColor(_) | Inst::StorePointSize(_)
-                | Inst::StoreVarying(_, _) | Inst::Discard => continue,
+                | Inst::StoreVarying(_, _) | Inst::Discard | Inst::DiscardIf(_) => continue,
                 Inst::LoadConst(d, v) => (d, v.iter().all(|x| x.to_bits() == v[0].to_bits())),
                 Inst::LoadUniform(d, slot) => (d, float_slots.get(*slot as usize) == Some(&true)),
                 Inst::LoadVarying(d, i) => (d, prog.varyings.get(*i as usize).is_some_and(|v| v.components == 1)),
@@ -201,7 +201,7 @@ impl<'a> TgsiCtx<'a> {
                 Inst::LoadConst(_, _) => continue,
                 Inst::StorePosition(_) | Inst::StoreFragColor(_)
                 | Inst::StorePointSize(_) | Inst::StoreVarying(_, _)
-                | Inst::Discard => continue,
+                | Inst::Discard | Inst::DiscardIf(_) => continue,
                 Inst::Mov(d, _) | Inst::Neg(d, _) | Inst::Abs(d, _)
                 | Inst::Floor(d, _) | Inst::Fract(d, _) | Inst::Sqrt(d, _)
                 | Inst::Rsqrt(d, _) | Inst::Sin(d, _) | Inst::Cos(d, _)
@@ -705,6 +705,14 @@ impl<'a> TgsiCtx<'a> {
                 }
             }
 
+            Inst::DiscardIf(condition) => {
+                // Both signed zeros compare equal to their negation. SNE
+                // maps every other x to 1.0 without a zero immediate.
+                let x = swz(&self.src(*condition), "xxxx");
+                let tmp = format!("TEMP[{}]", self.num_temps - 1);
+                self.emit(&fmt3("SNE", &tmp, &x, &negate(&x)));
+                self.emit(&format!("KILL_IF -{tmp}.xxxx"));
+            }
             Inst::Discard => {
                 self.emit("KILL");
             }

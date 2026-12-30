@@ -1,6 +1,12 @@
 //! The rules of the reactor and of the research that leads to it.
 #![allow(dead_code)]
 extern crate alloc;
+extern crate self as anyos_std;
+pub mod i18n {
+    pub fn lang() -> &'static str {
+        "en"
+    }
+}
 #[path = "../../libs/libforger/src/inventory.rs"]
 mod inventory;
 #[path = "../../libs/libforger/src/block.rs"]

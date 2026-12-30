@@ -26,7 +26,7 @@ pub struct Kind {
     few: usize,
 }
 
-pub const LEAVES: Kind = Kind { grow: foliage::leaves, corners: foliage::CORNERS, each: foliage::EACH, none: 38.0, wide: 92.0, close: 36.0, few: 6 };
+pub const LEAVES: Kind = Kind { grow: foliage::leaves, corners: foliage::CORNERS, each: foliage::EACH, none: 38.0, wide: 92.0, close: 36.0, few: 2 };
 pub const TURF: Kind = Kind { grow: turf::blades, corners: turf::CORNERS, each: turf::EACH, none: 15.0, wide: 44.0, close: 16.0, few: 36 };
 
 struct Patch {
@@ -46,7 +46,7 @@ pub struct Foliage {
 }
 
 /// How far a chunk is from the eye.
-fn far((cx, cz): (i32, i32), eye: V3) -> f32 {
+pub fn far((cx, cz): (i32, i32), eye: V3) -> f32 {
     let off = |c: i32, v: f32| ((c * 16) as f32 - v).max(v - (c * 16 + 16) as f32).max(0.0);
     let (x, z) = (off(cx, eye[0]), off(cz, eye[2]));
     crate::math::sqrt(x * x + z * z)
@@ -137,6 +137,115 @@ impl Foliage {
             if count > 0 && in_view(mvp, low, [low[0] + 18.0, p.high, low[2] + 18.0]) {
                 each(p.vbo, count * self.kind.corners as i32);
             }
+        }
+    }
+}
+
+pub(super) fn wind(location: i32, turn: f32, fall: f32) {
+    let gust = 0.75 + 0.45 * gl::sin(turn * 3.0) * gl::sin(turn * 7.0);
+    gl::uniform3f(location, turn * 14.0, turn * 31.0, gust * (1.0 + 0.9 * fall));
+}
+
+/// Only the rasterizer sees these two-sided cards. The folded shoots
+/// in the opaque mesh supply cover for shadows, reflections and rays.
+pub(super) struct Branches {
+    program: u32,
+    texture: u32,
+    attributes: [u32; 5],
+}
+
+impl Branches {
+    pub fn new(image: &[u8]) -> Option<Self> {
+        use super::{gpu_shaders, program};
+        let program = program::compile_program(gpu_shaders::VS_TERRAIN, gpu_shaders::FS_SPRAYS);
+        if !gl::get_program_link_status(program) {
+            return None;
+        }
+        let attributes =
+            ["aPosition", "aTexCoord", "aLight", "aNormal", "aTranslucency"].map(|name| gl::get_attrib_location(program, name) as u32);
+        let side = crate::textures::sprays::SIDE;
+        Some(Self { program, attributes, texture: program::tiles(side, side, image, 5) })
+    }
+
+    pub fn draw(
+        &self,
+        scene: &super::Renderer,
+        mvp: &[f32; 16],
+        shadow: &[f32; 16],
+        shadows: bool,
+        eye: V3,
+        (dir, air, [sun, sky, bounce, fog, glow]): super::frame::RichLight,
+        now: u32,
+    ) {
+        use crate::mesh::Kind;
+        gl::use_program(self.program);
+        let at = |name| gl::get_uniform_location(self.program, name);
+        gl::uniform_matrix4fv(at("uMVP"), false, mvp);
+        gl::uniform_matrix4fv(at("uLightMVP"), false, shadow);
+        gl::uniform1i(at("uShadowMap"), gl::shadow_get_unit() as i32);
+        gl::uniform1f(at("uShadowStrength"), if shadows { scene.shadow_strength } else { 0. });
+        gl::active_texture(gl::GL_TEXTURE0 + 3);
+        gl::bind_texture(gl::GL_TEXTURE_2D, self.texture);
+        gl::uniform1i(at("uSprays"), 3);
+        gl::active_texture(gl::GL_TEXTURE0);
+        for (name, [a, b, c]) in ["uEye", "uSunDir", "uSunLight", "uSkyLight", "uBounce", "uFogColor", "uGlow"]
+            .into_iter()
+            .zip([eye, dir, sun, sky, bounce, fog, glow])
+        {
+            gl::uniform3f(at(name), a, b, c);
+        }
+        gl::uniform2f(at("uFog"), air[0], air[1]);
+        gl::uniform2f(at("uGround"), scene.weather.snow, scene.weather.wet);
+        let tones = scene.weather.tones();
+        let [r, g, b, a] = tones[0];
+        gl::uniform4f(at("uMeadow"), r, g, b, a);
+        let [r, g, b, a] = tones[1];
+        gl::uniform4f(at("uFoliage"), r, g, b, a);
+        wind(at("uWind"), (now % 62832) as f32 * (2.0 * gl::PI / 62832.0), scene.weather.fall);
+        scene.lamps.set_for(self.program, 2);
+        gl::disable(gl::GL_CULL_FACE);
+        for a in self.attributes {
+            gl::enable_vertex_attrib_array(a);
+        }
+        let draw = |vbo, first, count| {
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
+            for (a, (size, offset)) in self.attributes.into_iter().zip([(3, 0), (2, 12), (1, 20), (3, 24), (1, 36)]) {
+                gl::vertex_attrib_pointer(a, size, gl::GL_FLOAT, false, super::chunks::STRIDE, offset);
+            }
+            gl::draw_arrays(gl::GL_TRIANGLES, first as i32, count as i32);
+        };
+        let thinning = at("uThinning");
+        let morph = at("uMorph");
+        gl::uniform3f(morph, 0., 0., 0.);
+        for (&(x, z), chunk) in &scene.chunk_vbos {
+            let dx = (x * 16 + 8) as f32 - eye[0];
+            let dz = (z * 16 + 8) as f32 - eye[2];
+            let d = dx * dx + dz * dz;
+            if d <= scene.fog_distance * scene.fog_distance {
+                // Only split the batch inside the transition band. By 30
+                // blocks none of the extra tips remain to pop out of view.
+                let full = scene.leaves && d <= 18. * 18.;
+                let (first, count) = chunk.ranges.draw(mvp, Kind::Sprays, full, scene.rise);
+                if count > 0 {
+                    draw(chunk.vbo, first, count);
+                }
+                if scene.leaves && !full && d < 30. * 30. {
+                    let (first, count) = chunk.ranges.draw(mvp, Kind::Tips, false, scene.rise);
+                    if count > 0 {
+                        gl::uniform1f(thinning, (crate::math::sqrt(d) - 18.) / 12.);
+                        draw(chunk.vbo, first, count);
+                        gl::uniform1f(thinning, 0.);
+                    }
+                }
+            }
+        }
+        for a in self.attributes {
+            gl::disable_vertex_attrib_array(a);
+        }
+        gl::enable(gl::GL_CULL_FACE);
+        gl::use_program(scene.block_program);
+        for a in [scene.a_position, scene.a_texcoord, scene.a_light, scene.a_normal, scene.a_translucency] {
+            gl::enable_vertex_attrib_array(a as u32);
         }
     }
 }

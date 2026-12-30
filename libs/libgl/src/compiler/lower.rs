@@ -201,7 +201,13 @@ pub fn lower(ast: &TranslationUnit, shader_type: GLenum) -> Result<Program, Stri
     // Second pass: lower function bodies (primarily 'main')
     for decl in &ast.declarations {
         if let Declaration::Function(func) = decl {
+            let first = ctx.insts.len();
             lower_function_body(&mut ctx, func)?;
+            // Until calls are lowered, an inlined helper could kill pixels
+            // even when it was never invoked.
+            if func.name != "main" && ctx.insts[first..].iter().any(Inst::is_discard) {
+                return Err(String::from("discard outside main is unsupported"));
+            }
         }
     }
 
@@ -330,18 +336,22 @@ fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
         }
         Stmt::For(init, cond, inc, body) => {
             // Unrolled loop support would go here; for Phase 1 just execute body once
+            let first = ctx.insts.len();
             lower_stmt(ctx, init)?;
             let _ = lower_expr(ctx, cond)?;
             for s in body {
                 lower_stmt(ctx, s)?;
             }
             lower_stmt(ctx, inc)?;
+            if ctx.insts[first..].iter().any(Inst::is_discard) {
+                return Err(String::from("discard inside a loop is unsupported"));
+            }
         }
-        Stmt::Discard if ctx.predicate.is_some() => {
-            return Err(String::from("conditional discard is unsupported"));
+        Stmt::Discard if ctx.shader_type != GL_FRAGMENT_SHADER => {
+            return Err(String::from("discard requires a fragment shader"));
         }
         Stmt::Discard => {
-            ctx.insts.push(Inst::Discard);
+            ctx.insts.push(ctx.predicate.map_or(Inst::Discard, Inst::DiscardIf));
         }
     }
     ctx.scratch_used = mark;

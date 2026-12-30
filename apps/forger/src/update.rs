@@ -2,7 +2,7 @@
 //! this does something only in the versions for other systems.
 
 #[cfg(feature = "native")]
-pub use anyos_std::update::{look, possible, ready, restart};
+pub use anyos_std::update::{automatic, look, possible, restart, retry, status, Failure, Status};
 
 #[cfg(not(feature = "native"))]
 mod nothing {
@@ -12,13 +12,7 @@ mod nothing {
 
     pub fn look() {}
 
-    pub fn ready() -> bool {
-        false
-    }
-
-    pub fn restart() -> bool {
-        false
-    }
+    pub fn automatic(_: bool) {}
 }
 #[cfg(not(feature = "native"))]
 pub use nothing::*;

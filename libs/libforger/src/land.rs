@@ -32,12 +32,22 @@ pub mod mine;
 pub mod town;
 #[path = "land/karst.rs"]
 pub mod karst;
+#[path = "land/dell.rs"]
+mod dell;
+#[path = "land/kept.rs"]
+pub mod kept;
 #[path = "land/flora.rs"]
 pub mod flora;
 #[path = "land/river.rs"]
 pub mod river;
 #[path = "land/volcano.rs"]
 pub mod volcano;
+#[path = "land/castle.rs"]
+pub mod castle;
+#[path = "land/cove.rs"]
+pub mod cove;
+#[path = "land/clearing.rs"]
+pub mod clearing;
 
 use crate::block;
 use crate::math::sin_cos;
@@ -54,7 +64,8 @@ pub use places::{houses, near, Kind, Site, SQUARE};
 /// 5 has volcanoes, and lava in deep caves.
 /// 6 has wild flowers and nests of bees.
 /// 7 has caves of limestone, see `land/karst.rs`.
-pub const NEWEST: u8 = 7;
+/// 9 has a still lake, see `land/cove.rs`. 8 is a campaign.
+pub const NEWEST: u8 = 9;
 /// The land of the campaign: like 3, but somebody has taken up the rails, a
 /// viaduct is broken and a tunnel buried, and every stop nearby has a village.
 pub const STORY: u8 = 4;
@@ -66,7 +77,7 @@ pub fn campaign(land: u8) -> bool {
 }
 
 pub fn known(value: u64) -> u8 {
-    if value == EIKDAL as u64 { EIKDAL } else { value.min(NEWEST as u64) as u8 }
+    value.min(NEWEST as u64) as u8
 }
 
 /// What a land is made from.
@@ -234,7 +245,26 @@ impl Lines {
         if let Some(volcano) = self.volcano(x, z) {
             volcano.shape(x, z, &mut c);
         }
+        if let Some(cove) = self.cove() {
+            cove.shape(x, z, &mut c);
+        }
         c
+    }
+
+    /// The land of the first versions, which has nothing but the lake.
+    pub fn first_ground(&self, x: i32, z: i32) -> i32 {
+        let height = crate::world::terrain_height(x, z, self.of.seed);
+        let Some(cove) = self.cove() else { return height };
+        let mut c = Column { height, region: Region::Meadow, trees: 0.0, rock: 0.0, fire: 0.0 };
+        cove.shape(x, z, &mut c);
+        c.height
+    }
+
+    /// Put the lake into a chunk of the first land.
+    pub fn first_lake(&self, x0: i32, z0: i32, chunk: &mut Chunk) {
+        if let Some(cove) = self.cove() {
+            cove.build(x0, z0, &|x, z| self.first_ground(x, z), chunk);
+        }
     }
 
     /// The ground without villages, for whoever looks for a place.
@@ -300,6 +330,9 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
         })
         .collect();
     let at = |lx: i32, lz: i32| &columns[((lz + MARGIN) * WIDE + lx + MARGIN) as usize];
+    let near = |v: i32| (-MARGIN..16 + MARGIN).contains(&v);
+    let height = |x: i32, z: i32| if near(x - x0) && near(z - z0) { at(x - x0, z - z0).height } else { lines.height(x, z) };
+    let closes = !shallow && lines.closes(cx, cz);
     for lz in 0..16 {
         for lx in 0..16 {
             let around = [at(lx - 1, lz), at(lx + 1, lz), at(lx, lz - 1), at(lx, lz + 1)];
@@ -312,7 +345,8 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
                 Some(v) if lines.of.land >= karst::SINCE && v.far(x, z) < volcano::FOOT as f32 + 8.0 => v.pos[1] - 26,
                 _ => i32::MAX,
             };
-            let caves = Caves { roof, lava: lines.of.land >= volcano::SINCE };
+            let lid = if closes { dell::lid(lines.of, [x, z], &height).unwrap_or(i32::MAX) } else { i32::MAX };
+            let caves = Caves { roof: roof.min(lid.saturating_sub(1)), lava: lines.of.land >= volcano::SINCE };
             ground(lines.of, x, z, at(lx, lz), steep, site.as_ref(), lines.bed(x, z), shallow, caves, chunk, cell);
             if lines.of.land >= karst::SINCE && !shallow {
                 karst::dress(seed, x, z, at(lx, lz), chunk, cell);
@@ -327,6 +361,14 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     }
     lines.outcrop(x0, z0, chunk);
     chunk.ground = Some(core::array::from_fn(|i| at(i as i32 % 16, i as i32 / 16).height as i16));
+    if lines.of.land >= karst::SINCE && !shallow {
+        for (lx, lz) in (0..256).map(|i| (i % 16, i / 16)) {
+            let h = at(lx, lz).height;
+            if h > SEA_LEVEL + 2 && !block::is_solid(chunk.get(lx as usize, h as usize, lz as usize)) && dell::soft(lines.of, [x0 + lx, z0 + lz], &height) {
+                chunk.soften(lx as usize, lz as usize);
+            }
+        }
+    }
     plant(lines.of, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
     if let Some(site) = &site {
         chunk.survey();
@@ -336,6 +378,9 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     lines.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
     if lines.of.land >= flora::SINCE {
         bloom(seed, [cx, cz], &|lx, lz| *at(lx, lz), chunk);
+    }
+    if let Some(cove) = lines.cove() {
+        cove.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
     }
 }
 

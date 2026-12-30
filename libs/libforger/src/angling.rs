@@ -13,6 +13,8 @@ use crate::world::World;
 use fish::{swim, wet, Kind, Shoal};
 
 /// Blocks of line on the reel.
+/// Persons from here on are rods that lie at the lake, not in a hand.
+pub const RESTS: u32 = u32::MAX - 1;
 pub const LINE: f32 = 24.0;
 /// Seconds to strike after a bite.
 const BITE: f32 = 1.3;
@@ -175,6 +177,16 @@ impl Angling {
         true
     }
 
+    /// Lay a line out from the tip of a rod with a soft swing.
+    pub fn toss(&mut self, world: &World, person: u32, from: V3, ahead: V3) {
+        if self.line(person).is_none() && !dives(world, from) {
+            let [_, tip] = rod(from, ahead);
+            let mut line = Line::shown(person, tip, State::Flying, 0.0);
+            line.vel = add(scale(ahead, 5.6), [0.0, 3.4, 0.0]);
+            self.lines.push(line);
+        }
+    }
+
     /// Hold or let go the handle of the reel. It also strikes.
     pub fn reel(&mut self, person: u32, on: bool) -> Option<News> {
         let line = self.lines.iter_mut().find(|l| l.person == person)?;
@@ -276,6 +288,8 @@ impl Angling {
                         news.push((l.person, News::Bites, l.float));
                     }
                     Some((gap, true)) if gap < 12.0 => {}
+                    // Nobody would strike.
+                    _ if l.person >= RESTS => l.fish = None,
                     _ => {
                         l.fish = None;
                         // It takes a while until one looks this way.

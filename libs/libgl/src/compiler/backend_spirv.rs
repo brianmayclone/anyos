@@ -416,14 +416,7 @@ impl Module {
                 self.leave(after);
             }
             while let Some(guard) = guards.next_if(|g| g.start == pc) {
-                let condition = self.get(guard.condition);
-                let condition = self.lane(condition, 0);
-                let none = self.float_constant(0.0);
-                let is = self.op(F_NOT_EQUAL, self.boolean, &[condition, none]);
-                let (inside, after) = (self.id(), self.id());
-                put(&mut self.code, SELECTION_MERGE, &[after, 0]);
-                put(&mut self.code, BRANCH_CONDITIONAL, &[is, inside, after]);
-                self.label(inside);
+                let after = self.begin_if(guard.condition);
                 blocks.push((guard.end, guard.condition, after));
             }
             if let Inst::Select(dst, condition, value, old) = *inst {
@@ -437,6 +430,18 @@ impl Module {
         while let Some((_, _, after)) = blocks.pop() {
             self.leave(after);
         }
+    }
+
+    fn begin_if(&mut self, reg: Reg) -> u32 {
+        let condition = self.get(reg);
+        let condition = self.lane(condition, 0);
+        let none = self.float_constant(0.0);
+        let is = self.op(F_NOT_EQUAL, self.boolean, &[condition, none]);
+        let (inside, after) = (self.id(), self.id());
+        put(&mut self.code, SELECTION_MERGE, &[after, 0]);
+        put(&mut self.code, BRANCH_CONDITIONAL, &[is, inside, after]);
+        self.label(inside);
+        after
     }
 
     fn leave(&mut self, after: u32) {
@@ -575,6 +580,11 @@ impl Module {
                 let (first, slot) = (self.int_constant(0), self.int_constant(slot));
                 let at = self.op(ACCESS_CHAIN, self.uniform_at, &[self.uniforms, first, slot]);
                 (d, self.op(LOAD, v4, &[at]))
+            }
+            Inst::DiscardIf(condition) => {
+                let after = self.begin_if(condition);
+                put(&mut self.code, KILL, &[]);
+                return self.label(after);
             }
             Inst::Discard => {
                 // Nothing reaches the rest, but it needs a block of its own.

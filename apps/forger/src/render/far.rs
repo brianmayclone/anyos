@@ -44,7 +44,7 @@ pub struct Far {
     /// Region whose changes are looked at next.
     look: usize,
     /// World the regions belong to.
-    of: (u32, u8),
+    of: (u32, u8, Option<[i32; 3]>),
     /// How far there is land in all directions, follows slowly.
     reach: f32,
     /// Regions of this picture and the levels of their chunks.
@@ -52,14 +52,13 @@ pub struct Far {
     ways: [Morph; 3],
 }
 
-/// Where the shapes of a level lie on those of the next one: size of the cubes
-/// for leaves, begin, one by the length of the way, and whether the ground
-/// moves too.
+/// Where the shapes of a level take on those of the next one: begin, one by
+/// the length of the way, and the number of the level from one on.
 pub type Morph = [f32; 3];
 
-fn between(end: f32) -> Morph {
+fn between(end: f32, level: f32) -> Morph {
     let end = end - CORNER;
-    [end * 0.7, 1.0 / (end * 0.3).max(1.0), 1.0]
+    [end * 0.7, 1.0 / (end * 0.3).max(1.0), level]
 }
 
 /// The camera and what is drawn exactly.
@@ -91,7 +90,7 @@ impl View<'_> {
 
 impl Far {
     pub fn new() -> Self {
-        Self { regions: BTreeMap::new(), ordered: None, look: 0, of: (0, 0), reach: 0.0, seen: Vec::new(), ways: [[0.0; 3]; 3] }
+        Self { regions: BTreeMap::new(), ordered: None, look: 0, of: (0, 0, None), reach: 0.0, seen: Vec::new(), ways: [[0.0; 3]; 3] }
     }
 
     /// How far there is land all around.
@@ -101,8 +100,8 @@ impl Far {
 
     /// Order what is missing, the nearest first, and take over what is ready.
     pub fn follow(&mut self, world: &World, x: f32, z: f32, exact: f32) {
-        if self.of != (world.seed, world.land) {
-            self.of = (world.seed, world.land);
+        if self.of != (world.seed, world.land, world.lake()) {
+            self.of = (world.seed, world.land, world.lake());
             self.forget(|_| false);
             self.reach = 0.0;
         }
@@ -140,7 +139,7 @@ impl Far {
         if let Some(key) = next {
             let changes = world.changes([(key.0 * SIDE - 1) * 16, (key.1 * SIDE - 1) * 16], (SIDE + 2) * 16).collect();
             self.ordered = Some((key, stamp(world, key)));
-            worker::order(worker::Order { of: self.of, key, fine: fine(&key), changes });
+            worker::order(worker::Order { of: self.of, key, fine: fine(&key), blooming: world.blooming, changes });
         }
     }
 
@@ -156,7 +155,7 @@ impl Far {
     /// Find out once per picture which regions are in view, and the level of
     /// each of their chunks.
     pub fn look(&mut self, view: &View) {
-        self.ways = [between(view.fine()), between(view.away()), [0.0; 3]];
+        self.ways = [between(view.fine(), 1.0), between(view.away(), 2.0), [0.0, 0.0, 3.0]];
         self.seen.clear();
         for (key, mesh) in &self.regions {
             let (x, z) = ((key.0 * REGION) as f32, (key.1 * REGION) as f32);
@@ -198,7 +197,13 @@ impl Far {
 /// A number that differs once somebody has changed a region.
 fn stamp(world: &World, (rx, rz): (i32, i32)) -> u32 {
     let changes = world.changes([rx * REGION, rz * REGION], REGION);
-    changes.fold(0, |sum, ([x, y, z], id)| (sum ^ (x ^ y << 10 ^ z << 18) as u32 ^ id as u32).wrapping_mul(0x9E37_79B1).rotate_left(7))
+    // April only changes the meadow around the lake. Keep the rest of the
+    // horizon when the flowers come and go, including on a loaded save.
+    let blooming = world.blooming && world.lake().is_some_and(|[x, _, z]| {
+        let near = |p, r| p >= r * REGION - 26 && p < (r + 1) * REGION + 26;
+        near(x, rx) && near(z, rz)
+    });
+    changes.fold(u32::from(blooming), |sum, ([x, y, z], id)| (sum ^ (x ^ y << 10 ^ z << 18) as u32 ^ id as u32).wrapping_mul(0x9E37_79B1).rotate_left(7))
 }
 
 fn upload(vertices: &[f32]) -> u32 {

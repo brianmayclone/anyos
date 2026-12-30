@@ -21,6 +21,8 @@ const TALKS: u32 = 1 << 10;
 const MACHINE: u32 = 1 << 11;
 /// The list of worlds, where the page offers to keep them as a file.
 const WORLDS: u32 = 1 << 12;
+/// The film at the beginning, with a button in the corner of the picture.
+const FILM: u32 = 1 << 13;
 
 /// How many rows of a list there are to choose from.
 pub fn answers(s: &GameState) -> u32 {
@@ -32,7 +34,7 @@ pub fn answers(s: &GameState) -> u32 {
 
 pub fn situation(s: &GameState) -> u32 {
     let flag = |on: bool, bit: u32| on as u32 * bit;
-    if s.intro.is_some() { return 0; }
+    if s.intro.is_some() { return FILM; }
     if s.app_mode != AppMode::InGame {
         return flag(s.menu.writes(), WRITES) | flag(s.app_mode == AppMode::WorldSelect, WORLDS);
     }
@@ -40,7 +42,7 @@ pub fn situation(s: &GameState) -> u32 {
     WORLD
         | flag(s.backpack, BAG)
         | flag(s.chat.is_some() || s.backpack && s.lab.is_none() && s.seek.writes, WRITES)
-        | flag(s.sheet.is_some() || s.diary.is_some() || talks || s.orders, READS)
+        | flag(s.terminal.open || s.tome.is_some() || s.sheet.is_some() || s.diary.is_some() || talks || s.orders, READS)
         | flag(s.player.seat.is_some(), SEAT)
         | flag(session::engine(s).is_some(), ENGINE)
         | flag(!s.vitals.survival, MAY_FLY)

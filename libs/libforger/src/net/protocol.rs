@@ -34,7 +34,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 43;
+pub const VERSION: u16 = 45;
 /// TCP for the game, UDP to find it in the local network.
 pub use super::rules::PORT;
 /// Longest frame a guest may send.
@@ -46,7 +46,7 @@ pub const CHAT: usize = 120;
 /// Cells per message of changes.
 pub const EDITS: usize = 2000;
 /// Places further out do not exist.
-const BORDER: f32 = 1.0e6;
+pub const BORDER: f32 = 1.0e6;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToServer {
@@ -163,9 +163,13 @@ pub struct Pose {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToGuest {
-    Welcome { id: u32, seed: u32, land: u8, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
+    Welcome { id: u32, seed: u32, land: u8, lake: Option<Cell>, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Refused(String),
     Edits(Vec<(Cell, block::Id)>),
+    /// Rows of chunks that stay as an older game made them, before `Welcome`.
+    Kept(Vec<[i32; 3]>),
+    /// A dry excavation is still tracked. None removes it.
+    Rain(Vec<(Cell, Option<f32>)>),
     Joined { id: u32, name: String },
     Left(u32),
     People(Vec<Look>),
@@ -532,8 +536,8 @@ impl ToServer {
 impl ToGuest {
     pub fn encode(&self) -> Vec<u8> {
         match self {
-            Self::Welcome { id, seed, land, survival, spawn, day_seconds, hour } => {
-                Out::new(1).u32(MAGIC).u16(VERSION).u32(*id).u32(*seed).u8(*land).u8(*survival as u8).v3(*spawn).u32(*day_seconds).f32(*hour).done()
+            Self::Welcome { id, seed, land, lake, survival, spawn, day_seconds, hour } => {
+                Out::new(1).u32(MAGIC).u16(VERSION).u32(*id).u32(*seed).u8(*land).u8(lake.is_some() as u8).cell(lake.unwrap_or_default()).u8(*survival as u8).v3(*spawn).u32(*day_seconds).f32(*hour).done()
             }
             Self::Refused(why) => Out::new(2).text(why, CHAT).done(),
             Self::Edits(list) => {
@@ -541,6 +545,25 @@ impl ToGuest {
                 o.u16(list.len() as u16);
                 for (c, id) in list {
                     o.cell(*c).id(*id);
+                }
+                o.done()
+            }
+            Self::Kept(list) => {
+                let mut o = Out::new(46);
+                o.u16(list.len() as u16);
+                for [x, z, n] in list {
+                    o.u32(*x as u32).u32(*z as u32).u16(*n as u16);
+                }
+                o.done()
+            }
+            Self::Rain(list) => {
+                let mut o = Out::new(45);
+                o.u16(list.len() as u16);
+                for (cell, level) in list {
+                    o.cell(*cell).u8(level.is_some() as u8);
+                    if let Some(value) = level {
+                        o.f32(*value);
+                    }
                 }
                 o.done()
             }
@@ -825,6 +848,10 @@ impl ToGuest {
                     id: r.u32()?,
                     seed: r.u32()?,
                     land: crate::land::known(r.u8()? as u64),
+                    lake: {
+                        let (there, at) = (r.flag()?, r.cell()?);
+                        (there && at[1] == crate::world::SEA_LEVEL + 1).then_some(at)
+                    },
                     survival: r.flag()?,
                     spawn: r.place()?,
                     day_seconds: r.u32()?.clamp(60, 86400),
@@ -833,6 +860,12 @@ impl ToGuest {
             }
             2 => Self::Refused(r.text(CHAT)?),
             3 => Self::Edits(r.list(12, |r| Some((r.cell()?, r.block()?)))?),
+            46 => Self::Kept(r.list(10, |r| Some([r.u32()? as i32, r.u32()? as i32, r.u16()? as i32]))?),
+            45 => Self::Rain(r.list(11, |r| {
+                let cell = r.cell()?;
+                let level = if r.flag()? { Some(r.f32().filter(|v| (0.0..=1.0).contains(v))?) } else { None };
+                Some((cell, level))
+            })?),
             4 => Self::Joined { id: r.u32()?, name: r.text(NAME)? },
             5 => Self::Left(r.u32()?),
             6 => Self::People(r.list(25, |r| {

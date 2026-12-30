@@ -705,10 +705,7 @@ fn fill_sub_batch(
     sb.blend_dst = blend_dst;
     sb.fs_ir_ptr = fs_ir;
     // SAFETY: the program belongs to the context and outlives the draw call.
-    sb.discards = unsafe { &*fs_ir }
-        .instructions
-        .iter()
-        .any(|op| matches!(op, crate::compiler::ir::Inst::Discard));
+    sb.discards = unsafe { &*fs_ir }.discards();
     let uni_len = uniforms.len().min(crate::rasterizer::MAX_UNIFORM_SLOTS);
     sb.uniforms_len = uni_len;
     for i in 0..uni_len {

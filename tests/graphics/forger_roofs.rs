@@ -1,6 +1,12 @@
 //! Sloping roofs: closed, on the right height, and only where there is a ridge.
 #![allow(dead_code)]
 extern crate alloc;
+extern crate self as anyos_std;
+pub mod i18n {
+    pub fn lang() -> &'static str {
+        "en"
+    }
+}
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
 #[path = "../../libs/libforger/src/circuit.rs"]

@@ -21,6 +21,8 @@ enum Pose {
     /// The beat of the legs, with fins on them or not.
     Swims(f32, bool),
     Sleeps(Berth),
+    /// On a bench, with a rod in the hands.
+    Sits,
 }
 
 /// How far a swimmer leans forward, in radians.
@@ -51,7 +53,7 @@ impl Movers {
     pub fn person(&mut self, p: &Shown, pull: f32, swims: bool, now: u32) {
         let share = self.footing.swing(Walker::Person(p.id), p.stride, now);
         // Everybody wears another shirt.
-        self.human(p.pos, crate::net::server::turned(p.yaw), (p.stride, share), -p.pitch * 0.7, if p.gear == Outfit::Diving { DARK } else if p.gear == Outfit::Suit { SHIRT + 2 } else { SHIRT + (p.id % 5) as block::Id }, None, Look { covered: p.gear == Outfit::Suit, ..Look::default() }, false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear == Outfit::Diving) } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
+        self.human(p.pos, crate::net::server::turned(p.yaw), (p.stride, share), -p.pitch * 0.7, if p.gear == Outfit::Diving { DARK } else if p.gear == Outfit::Suit { SHIRT + 2 } else { SHIRT + (p.id % 5) as block::Id }, None, Look { covered: p.gear == Outfit::Suit, ..Look::default() }, false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear == Outfit::Diving) } else if self.bench.is_some_and(|c| c.sits(p.pos).is_some()) { Pose::Sits } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
         if p.gear != Outfit::None {
             let (nod, sides) = (-p.pitch * 0.7, if length(sub(p.pos, self.eye)) < 14.0 { 14 } else { 7 });
             let on = Stand { pos: p.pos, turn: Turn::facing(crate::net::server::turned(p.yaw)), size: 1.0, hurt: false, sides };
@@ -110,6 +112,9 @@ impl Movers {
                 // Along the body, only a little to steer with.
                 (swing, bend, inward) = (step * 0.08 * side - 0.12, 0.1, 0.0);
             }
+            if let Pose::Sits = pose {
+                (swing, bend, inward) = if side < 0.0 { (0.62, 0.75, 0.13) } else { (0.45, 0.95, 0.02) };
+            }
             if let Pose::Aims(up, pull) = pose {
                 // One arm holds the bow, the other draws the string.
                 (swing, bend, inward) = if side < 0.0 { (1.5 + up, 0.04, 0.17) } else { (1.25 + up - pull * 0.9, 0.3 + pull * 1.9, 0.06) };
@@ -124,7 +129,8 @@ impl Movers {
             // Legs in trousers and boots.
             let swing = -step * side * if swims { 0.3 } else { 0.55 };
             let forward = lift * -side * 0.9 * (step.abs() < 0.98) as u8 as f32;
-            self.leg(&on, [0.095 * side, 0.86, 0.0], 0.8, [0.092, 0.068, 0.056], swing, if stride > 0.0 && !swims { forward } else { 0.0 }, [trousers, DARK]);
+            let (swing, forward) = if let Pose::Sits = pose { (1.42 + side * 0.03, 1.36) } else { (swing, forward) };
+            self.leg(&on, [0.095 * side, 0.86, 0.0], 0.8, [0.092, 0.068, 0.056], swing, if let Pose::Sits = pose { forward } else if stride > 0.0 && !swims { forward } else { 0.0 }, [trousers, DARK]);
             if let Pose::Swims(_, true) = pose {
                 // A fin lags behind the beat of its leg.
                 let (s, c) = sin_cos(swing);

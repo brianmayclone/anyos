@@ -1,6 +1,12 @@
 //! The mouths of tunnels: a hill with an edge, a wall, an arch and a vault.
 #![allow(dead_code)]
 extern crate alloc;
+extern crate self as anyos_std;
+pub mod i18n {
+    pub fn lang() -> &'static str {
+        "en"
+    }
+}
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
 #[path = "../../libs/libforger/src/circuit.rs"]

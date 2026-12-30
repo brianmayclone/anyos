@@ -270,6 +270,7 @@ Override the auto-detected subpixel rendering setting.
 | 4 | JetBrains Mono | jetbrains-mono.ttf | 0.2 MB | Immediate (via fontd SHM) |
 | 5 | Noto Color Emoji | NotoColorEmoji.ttf | 11 MB | Lazy |
 | 6 | DejaVu Sans | dejavu-sans.ttf | 0.7 MB | Lazy |
+| 7 | EB Garamond | eb-garamond.ttf | 0.9 MB | Lazy, serif for books |
 
 **Immediate fonts** (Inter + mono) are loaded at startup so text rendering works without delay.
 **Lazy fonts** are loaded on first access — bold when bold text is first rendered, emoji when an emoji glyph is first encountered.

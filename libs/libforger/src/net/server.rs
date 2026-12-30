@@ -182,6 +182,28 @@ fn weather(sim: &Sim) -> ToGuest {
     ToGuest::Weather { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow, stage: w.stage }
 }
 
+/// Block edits clear stored rain. Always follow them with the host's levels,
+/// including when undoing a guest's predicted edit.
+fn rain(mut levels: impl Iterator<Item = (Cell, Option<f32>)>, mut send: impl FnMut(ToGuest)) {
+    loop {
+        let part: Vec<_> = levels.by_ref().take(EDITS).collect();
+        if part.is_empty() {
+            break;
+        }
+        send(ToGuest::Rain(part));
+    }
+}
+
+fn correct(out: &mut Vec<u8>, world: &World, edits: Vec<(Cell, block::Id)>) {
+    let levels: Vec<_> = edits.iter().filter_map(|(c, _)| {
+        world.rain.stored.get(c).map(|&level| (*c, Some(level)))
+    }).collect();
+    out.extend(ToGuest::Edits(edits).encode());
+    if !levels.is_empty() {
+        out.extend(ToGuest::Rain(levels).encode());
+    }
+}
+
 /// Holes and cracks, the date tells a guest the rest.
 fn ice(sim: &Sim) -> ToGuest {
     ToGuest::Ice { holes: sim.world.ice.holes.clone(), strains: sim.world.ice.strains.clone(), breaks: sim.world.ice.breaks }
@@ -476,14 +498,14 @@ impl Server {
                 let id = sim.world.get_block(c[0], c[1], c[2]);
                 let tool = guest.inventory.tool();
                 let time = sim.world.ice_time(c, tool == block::ToolKind::Pick).or_else(|| block::break_time_seconds(id, tool));
-                match time.filter(|t| near(c) && guest.dig >= t * 0.75) {
+                match time.filter(|t| near(c) && (id == block::SUNFLOWER || !sim.world.keeps(c)) && guest.dig >= t * 0.75) {
                     Some(time) => {
                         guest.dig -= time * 0.75;
                         let from = guest.pos;
                         sim.dig_as(guest.id, c, from);
                     }
                     // The guest has already taken it away, show the truth.
-                    None => guest.out.extend(ToGuest::Edits(alloc::vec![(c, id)]).encode()),
+                    None => correct(&mut guest.out, &sim.world, alloc::vec![(c, id)]),
                 }
             }
             ToServer::Place(c, id) => {
@@ -506,7 +528,7 @@ impl Server {
                     }
                     let cells = cells.map_or(alloc::vec![c], |all| all.into_iter().map(|(c, _)| c).collect());
                     let real = cells.into_iter().map(|c| (c, sim.world.get_block(c[0], c[1], c[2]))).collect();
-                    guest.out.extend(ToGuest::Edits(real).encode());
+                    correct(&mut guest.out, &sim.world, real);
                     guest.supplies = None;
                 }
             }
@@ -558,6 +580,7 @@ impl Server {
             }
             ToServer::Rise => self.vigil.up(guest.id),
             ToServer::Touch(_) if sim.ride_lift(guest.pos, guest.pitch).is_some() => {}
+            ToServer::Touch(c) if near(c) && sim.sit(guest.id, c) => {}
             ToServer::Touch(c) => {
                 let hand = guest.hand;
                 let used = (near(c) && guest.inventory.count(hand) > 0).then(|| sim.tend(c, hand)).flatten();
@@ -650,7 +673,9 @@ impl Server {
                 }
             }
             ToServer::Cast(look) => {
-                if guest.hand == block::ROD && guest.inventory.count(block::ROD) > 0 && guest.ride.is_none() {
+                if sim.sits(guest.id) {
+                    sim.toss(guest.id);
+                } else if guest.hand == block::ROD && guest.inventory.count(block::ROD) > 0 && guest.ride.is_none() {
                     sim.angling.cast(&sim.world, guest.id, guest.pos, normalize(look));
                 }
             }
@@ -811,20 +836,26 @@ impl Server {
         guest.name = Some(name.clone());
         sim.life.meet(guest.id, &name);
         let id = guest.id;
-        let mut out = ToGuest::Welcome {
+        let mut out = Vec::new();
+        for part in sim.world.lines.kept.rows().chunks(EDITS) {
+            out.extend(ToGuest::Kept(part.to_vec()).encode());
+        }
+        let welcome = ToGuest::Welcome {
             id,
             seed: sim.world.seed,
             land: sim.world.land,
+            lake: sim.world.lake(),
             survival: self.survival,
             spawn: pos,
             day_seconds: self.day_seconds,
             hour,
-        }
-        .encode();
+        };
+        out.extend(welcome.encode());
         let edits: Vec<(Cell, block::Id)> = sim.world.modifications.iter().map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         for part in edits.chunks(EDITS) {
             out.extend(ToGuest::Edits(part.to_vec()).encode());
         }
+        rain(sim.world.rain.stored.iter().map(|(&c, &v)| (c, Some(v))), |m| out.extend(m.encode()));
         if let Some(host) = &self.host {
             out.extend(ToGuest::Joined { id: HOST, name: host.clone() }.encode());
         }
@@ -852,6 +883,8 @@ impl Server {
         for part in edits.chunks(EDITS) {
             self.tell(&ToGuest::Edits(part.to_vec()), 0);
         }
+        let changed = core::mem::take(&mut sim.world.rain.changed);
+        rain(changed.into_iter().map(|c| (c, sim.world.rain.stored.get(&c).copied())), |m| self.tell(&m, 0));
         if core::mem::replace(&mut self.ice, sim.world.ice.changes) != sim.world.ice.changes {
             self.tell(&ice(sim), 0);
         }

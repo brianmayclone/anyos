@@ -35,6 +35,8 @@ pub fn plant(out: &mut Vec<f32>, cell: [i32; 3], id: block::Id) {
         return wheat(out, cell, stage);
     }
     match id {
+        block::SUNFLOWER | block::SPROUT => super::sunflower::one(out, cell, if id == block::SPROUT { 0.3 } else { 1.0 }),
+        block::SEEDS => super::sunflower::seeds(out),
         id if block::is_flower(id) => super::flowers::flower(out, cell, id, &|_, _| cell[1] as f32),
         block::FIELD | block::WET_FIELD => field(out, cell, id == block::WET_FIELD),
         block::SAPLING | block::YOUNG_OAK => oak(out, cell, id == block::YOUNG_OAK),

@@ -88,6 +88,8 @@ mod flesh;
 mod beasts;
 #[path = "render/dents.rs"]
 mod dents;
+#[path = "render/field.rs"]
+mod field;
 #[path = "render/foliage.rs"]
 mod foliage;
 #[path = "render/mirror.rs"]
@@ -120,6 +122,8 @@ mod machines;
 mod bowmen;
 #[path = "render/tackle.rs"]
 mod tackle;
+#[path = "render/cove.rs"]
+pub mod cove;
 #[path = "render/glow.rs"]
 mod glow;
 #[path = "render/ice.rs"]
@@ -187,6 +191,7 @@ pub struct Renderer {
     lamps: lamps::Lamps,
     foliage: foliage::Foliage,
     turf: foliage::Foliage,
+    field: field::Field,
     /// Draws what water mirrors, and the water that shows it. Made for the
     /// first picture that needs it.
     mirror: Option<(mirror::Mirror, Water)>,
@@ -209,6 +214,7 @@ pub struct Renderer {
     upload: Option<layers::Upload>,
     u_near: i32,
     terrain_tex: u32,
+    branches: Option<foliage::Branches>,
     normal_tex: u32,
     pub sky_vbo: u32,
     // Block shader uniform/attrib locations
@@ -236,6 +242,7 @@ pub struct Renderer {
     // Sky shader locations
     sky: Atmosphere,
     water: [Water; 2],
+    pools: water::Pools,
     glass: Water,
     clouds: u32,
     surface: SurfaceMap,
@@ -264,6 +271,8 @@ pub struct Renderer {
     pub under: bool,
     /// The eye is in lava.
     pub molten: bool,
+    /// Shooting stars cross the night.
+    pub falls: bool,
     /// Blocks the rivers stand above their usual level.
     rise: f32,
     sea: crate::world::sea::Sea,
@@ -356,7 +365,7 @@ impl Renderer {
         self.traced.on = on;
         anyos_std::println!("forger: ray tracing {}", if on { "on" } else { "off" });
         self.traced.colours(&self.painted);
-        for chunk in self.chunk_vbos.values() {
+        for chunk in self.chunk_vbos.values().chain(self.field.buffers.values()) {
             if on {
                 self.traced.chunk_from_buffer(chunk.vbo, &chunk.ranges);
             } else {
@@ -387,8 +396,10 @@ impl Renderer {
             gl::delete_buffers(&ids);
         }
         self.chunk_vbos.clear();
+        self.pools.clear();
         self.foliage.clear();
         self.turf.clear();
+        self.field.clear(&self.traced);
         self.surface.chunks.clear();
         self.shade.forget();
         self.surface.origin = None;
@@ -415,6 +426,7 @@ impl Renderer {
         let key = (cx, cz);
         self.foliage.changed(key);
         self.turf.changed(key);
+        self.field.changed(key);
         self.skies.take(key, mesh.sky);
         self.lamps.changed(cx, cz);
         self.shade.changed(cx, cz);
@@ -460,6 +472,7 @@ impl Renderer {
 
     /// Let the light of the torches spread around the camera.
     pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
+        self.field.turn(world, &self.chunk_vbos, &self.traced, eye, crate::clock::hour(now), now);
         if self.post.is_some() && self.leaves && !self.bare {
             let wide = self.fog_distance >= 190.0;
             self.foliage.grow(world, eye, wide);

@@ -49,11 +49,17 @@ pub struct PlayerSnapshot {
     pub yaw: f32,
     pub pitch: f32,
     pub flying: bool,
+    /// Whether they have sat at the still lake before.
+    pub rested: bool,
 }
 
 #[derive(Clone)]
 pub struct WorldSnapshot {
     pub summary: WorldSummary,
+    /// Where the still lake is, unknown in saves of older games.
+    pub lake: Option<[i32; 3]>,
+    /// Chunks that stay as they were, unknown in saves of older games.
+    pub kept: Option<crate::land::kept::Rows>,
     pub player: PlayerSnapshot,
     pub inventory_counts: [u16; block::KINDS],
     pub inventory_hotbar: [block::Id; HOTBAR_SLOTS],
@@ -141,6 +147,8 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         }
     }
     WorldSnapshot {
+        lake: None,
+        kept: Some(Vec::new()),
         favours: BTreeMap::new(),
         markets: Default::default(),
         charts: Vec::new(),
@@ -163,6 +171,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
             yaw: 0.0,
             pitch: 0.22,
             flying: false,
+            rested: false,
         },
         inventory_counts: inventory.counts_snapshot(),
         inventory_hotbar: inventory.hotbar_snapshot(),

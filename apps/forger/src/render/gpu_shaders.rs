@@ -31,11 +31,22 @@ void main() {
     float sunny = clamp((uSunDir.y - ridge) * 14.0 + 1.0, 0.0, 1.0);
     // Towards the next level of detail its shapes are taken on step by step,
     // see mesh::distant. The ground sinks or rises by what stands behind the
-    // point of its tile.
-    if (aTexCoord.x < 0.0 && uMorph.y > 0.0) {
+    // point of its tile. Trees go with it, their normals tell how far.
+    vec3 normal = aNormal;
+    if (aTexCoord.x < 0.0 && uMorph.z > 0.5) {
         float turned = clamp((length(place.xz - uEye.xz) - uMorph.x) * uMorph.y, 0.0, 1.0);
-        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? turned * uMorph.z : 0.0;
-        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * land;
+        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * land * turned;
+        float number = abs(normal.x) + abs(normal.y) + abs(normal.z);
+        if (land < 0.5 && number > 1.9) {
+            normal /= number;
+            number = floor(number - 1.5);
+            float third = floor(number * 0.00048828125);
+            number -= third * 2048.0;
+            float second = floor(number * 0.03125);
+            vec3 off = vec3((number - second * 32.0) * 0.25 - 4.0, second * 0.25 - 8.0, third * 0.5 - 16.0);
+            place.y += uMorph.z < 1.5 ? mix(off.x, off.y, turned) : uMorph.z < 2.5 ? mix(off.y, off.z, turned) : off.z;
+        }
     }
     // Plants have their own texture coordinates, marked by a negative U.
     // Blades bend at the tip, where the light is highest. Crowns sway a bit.
@@ -55,7 +66,7 @@ void main() {
     gl_Position = uMVP * world;
     vTexCoord = aTexCoord;
     vWorld = aPosition;
-    vNormal = aNormal;
+    vNormal = normal;
     vSurface = vec4(light, aTranslucency, gl_Position.w, ridge > 0.0 ? sunny : 1.0);
     vec4 shadow = uLightMVP * world;
     vShadow = vec3(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5);
@@ -105,6 +116,77 @@ macro_rules! flood {
 "
     };
 }
+
+/// A separate pass keeps alpha rejection out of the opaque terrain shader.
+/// VS_TERRAIN already moves the branches with the wind and the land.
+pub const FS_SPRAYS: &str = concat!(
+    "varying vec2 vTexCoord;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec4 vSurface;
+varying vec3 vShadow;
+uniform sampler2D uSprays;
+uniform float uThinning;
+uniform sampler2D uShadowMap;
+uniform float uShadowStrength;
+uniform vec3 uEye;
+uniform vec3 uSunDir;
+uniform vec3 uSunLight;
+uniform vec3 uSkyLight;
+uniform vec3 uBounce;
+uniform vec3 uFogColor;
+uniform vec3 uGlow;
+uniform vec2 uFog;
+uniform vec4 uMeadow;
+uniform vec4 uFoliage;
+uniform vec2 uGround;
+uniform vec4 uLamp0;
+uniform vec4 uLamp1;
+void main() {
+    vec3 n = normalize(vNormal);
+    vec4 twig = texture2D(uSprays, vec2(-vTexCoord.x - 2.0, vTexCoord.y));
+    float cut = mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));
+    float grain = fract(52.982 * fract(dot(floor(vTexCoord * 1024.0), vec2(0.06711, 0.00584))));
+    if (twig.a < cut + (grain - 0.5) * 0.16 || grain < uThinning) discard;
+    vec3 pigment = twig.rgb * twig.rgb;
+    float leaf = clamp((twig.g - twig.r) * 6.0, 0.0, 1.0);
+    float tint = (vSurface.y - (vSurface.y > 0.5 ? 0.65 : 0.44)) * 3.8;
+    pigment *= vec3(1.0 + tint, 1.0, 1.0 - tint);
+    float luma = dot(pigment, vec3(0.3, 0.6, 0.1));
+    pigment = mix(pigment, vec3(luma), 0.22);
+    vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
+    if (vSurface.y > 0.5) pigment *= vec3(0.90, 0.87, 0.90);
+    pigment = mix(pigment, tone.rgb * luma, leaf * tone.a);
+    float snow = clamp((uGround.x * 1.5 - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0);
+    pigment = mix(pigment * (1.0 - 0.22 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
+    float skyward = 0.5 + n.y * 0.5;
+    float sunlit = vSurface.w;
+    if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
+        vShadow.y > 0.0 && vShadow.y < 1.0 && vShadow.z < 1.0) {
+        vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
+        float fade = 1.0 - smoothstep(0.85, 1.0, max(rim.x, rim.y));
+        float lit = step(vShadow.z - 0.0015, texture2D(uShadowMap, vShadow.xy).r);
+        sunlit *= 1.0 - 0.74 * fade * uShadowStrength * (1.0 - lit);
+    }
+    vec3 look = vWorld - uEye;
+    float range = length(look);
+    float back = max(dot(look / max(range, 0.001), uSunDir), 0.0);
+    float glow = back * back * back * back;
+    float light = 0.12 + max(dot(n,uSunDir), 0.0) * 0.86 + glow * leaf * 0.43;
+    vec3 rgb = pigment * vSurface.x * (mix(uBounce, uSkyLight, skyward) +
+        uSunLight * sunlit * light * vec3(1.0, 0.95, 0.84));
+    vec3 bumped = n;
+    vec3 beam;
+    float far;
+    float warm = 0.0;
+", lamp!("uLamp0"), lamp!("uLamp1"), "
+    rgb += pigment * warm * vec3(1.0, 0.46, 0.15);
+    float mist = 1.0 - pow(0.36788, range * range * uFog.x * clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0));
+    mist = max(mist, clamp((range / uFog.y - 0.8) * 5.0, 0.0, 1.0));
+    gl_FragColor = vec4(mix(rgb, uFogColor + uGlow * glow, mist), 1.0);
+}
+"
+);
 
 pub const FS_TERRAIN: &str = concat!(
     "varying vec2 vTexCoord;
@@ -347,6 +429,36 @@ pub fn layered() -> [alloc::string::String; 2] {
     [vs, fs]
 }
 
+/// The land with what only a hall needs: old cloth, and armour that mirrors
+/// its walls, windows and lamps. A driver that takes each program in one piece
+/// of 64 KiB has no room for it and shows both as ordinary cloth and metal.
+pub fn furnished(fs: &str) -> alloc::string::String {
+    fs.replace(CLOTH_BEFORE, &alloc::format!("{CLOTH}{CLOTH_BEFORE}")).replace(ARMOUR_BEFORE, &alloc::format!("{ARMOUR}{ARMOUR_BEFORE}"))
+}
+
+pub const CLOTH_BEFORE: &str = "    // Between the blades of grass it is darker";
+pub const ARMOUR_BEFORE: &str = "        color = color * (1.0 - metal * 0.72)";
+/// See mesh/vault.rs.
+pub const CLOTH: &str = "    // Old cloth has lost much of its colour.
+    float faded = vSurface.y < -0.02 && vSurface.y > -0.045 ? 1.0 : 0.0;
+    albedo = mix(albedo, mix(albedo, vec3(dot(albedo, vec3(0.3, 0.6, 0.1))), 0.38) * 0.55, faded);
+";
+pub const ARMOUR: &str = "        // Armour in a hall mirrors dark walls, high windows and lamps.
+        if (vSurface.y < -1.0) {
+            float scratch = texture2D(uVariation, fract(vec2(vWorld.x * 7.0 + vWorld.z * 5.0, vWorld.y * 0.9))).r + texture2D(uVariation, fract(vec2(vWorld.y * 6.0, vWorld.x * 1.1 - vWorld.z))).r;
+            float worn = texture2D(uVariation, fract(vWorld.xy * 1.7 + vWorld.z * 1.3)).r;
+            float around = fract(mirror.x * 1.4 + 0.5 + (scratch - 0.86) * 0.05);
+            float high = mirror.y * 2.2 - 0.25;
+            float window = clamp(2.2 - abs(around - 0.5) * 11.0, 0.0, 1.0) * clamp(2.4 - abs(high - 0.35) * 5.0, 0.0, 1.0) * clamp(abs(fract(high * 2.5) - 0.5) * 14.0 - 0.6, 0.25, 1.0);
+            float below = clamp(0.5 - mirror.y * 1.6, 0.0, 1.0);
+            seen = uSkyLight * min(vSurface.x, 1.0) * (0.2 + 0.2 * below + window * 2.6 + clamp(1.6 - abs(around - 0.5) * 6.0, 0.0, 1.0) * below * 0.7);
+            float flame = pow(max(dot(mirror, vec3(0.0, 0.45, 0.893)), 0.001), 24.0);
+            tone = (albedo * vec3(0.86, 0.97, 1.1) + rim * 0.22) * (0.72 + 0.3 * worn + 0.22 * (scratch - 0.86));
+            color *= 0.4;
+            warm *= 0.35 + flame * 4.0;
+        }
+";
+
 /// Coloured glass as the sun sees it, for the light behind it.
 pub const VS_TINT: &str = "attribute vec3 aPosition;
 attribute vec3 aNormal;
@@ -386,9 +498,17 @@ pub const SKY_LINEAR: &str =
     moon *= 0.8 + 0.2 * fract(sin(dot(spots, vec3(39.35, 11.13, 83.15))) * 4375.85);
     float halo = pow(max(toward, 0.001), 60.0) * 0.05;
     vec3 dark = vec3(0.008, 0.013, 0.03) + vec3(0.7, 0.8, 1.0) * (star * 1.6 * clamp(ray.y * 5.0, 0.0, 1.0) + halo);
+    // A shooting star: its head has come to uFall.x of the way.
+    vec3 path = uFallTo - uFallFrom;
+    float passed = dot(ray - uFallFrom, path) / max(dot(path, path), 0.0001);
+    // Its way is an arc on the sky.
+    float beside = abs(dot(ray, normalize(cross(uFallFrom, uFallTo) + vec3(0.0, 0.0, 0.00001))));
+    float trail = clamp(1.0 - (uFall.x - passed) * 1.7, 0.0, 1.0);
+    float glint = trail * trail * clamp(1.0 - beside * (300.0 + 500.0 * (uFall.x - passed)), 0.0, 1.0) * step(passed, uFall.x) * step(0.0, passed) * step(0.001, uFall.y);
+    dark += vec3(0.85, 0.93, 1.0) * (uFall.y * glint);
     cover *= edge;
     dark = dark * (1.0 - cover * 0.7) + vec3(2.6, 2.7, 2.5) * moon * (1.0 - cover * 0.6);
-    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0);";
+    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0 - clamp(glint * 4.0, 0.0, 1.0));";
 pub const WATER_END: &str = "gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);";
 /// The haze of the land, or a far lake would stand out of it.
 pub const WATER_HAZE: &str = "clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);";

@@ -173,6 +173,11 @@ fn rich_programs_translate_and_fit_one_submission() {
     assert!(sky.contains(rich::SKY_LINEAR));
     assert!(water.contains(rich::WATER_LINEAR) && water.contains(rich::WATER_AIR) && plain.contains(rich::WATER_AIR) && plain.contains(rich::WATER_LINEAR));
     let [layered_vs, layered_fs] = rich::layered();
+    // What a hall needs has its place in both, and goes with traced light.
+    for fs in [rich::FS_TERRAIN, &layered_fs[..]] {
+        let full = rich::furnished(fs);
+        assert!(full.contains(rich::CLOTH) && full.contains(rich::ARMOUR) && traced::shader(&full).is_some());
+    }
     assert!(!layered_fs.contains("texture2D(uTexture") && !layered_fs.contains("0.0625, 0.2") && layered_vs.contains("vLocal = "));
     assert_eq!(layered_fs.matches("texture2DArray(").count(), 5);
     assert_eq!(layered_fs.matches("vLocal.x").count(), 3);
@@ -182,6 +187,7 @@ fn rich_programs_translate_and_fit_one_submission() {
     for (name, vs, fs) in [
         ("layered", &layered_vs[..], &layered_fs[..]),
         ("terrain", rich::VS_TERRAIN, rich::FS_TERRAIN),
+        ("sprays", rich::VS_TERRAIN, rich::FS_SPRAYS),
         ("tint", rich::VS_TINT, rich::FS_TINT),
         ("sky", forger::VS_SKY, &sky),
         ("reflection", forger::VS_WATER, &water),
@@ -221,6 +227,10 @@ fn rich_programs_translate_and_fit_one_submission() {
         let (_, samplers) = tgsi::sampler_uniforms(&f);
         assert!(samplers <= 8, "{name}");
         let code = tgsi::compile(&f, false, samplers as u32, 0);
+        if name == "sprays" {
+            // An unsupported exp() lowers to zero and hides even nearby leaves in fog.
+            assert!(code.contains("POW "), "missing distance falloff on branches");
+        }
         let bytes = 32 + 6 * 4 + (code.len() + 1).next_multiple_of(4);
         println!("{name}: {bytes} bytes, {} registers", f.num_regs);
         assert!(bytes <= 64 * 1024, "{name} requires {bytes} bytes");
@@ -289,4 +299,15 @@ fn guarded_precision_aliases() {
     for invalid in ["#else", "#endif", "#ifdef X", "#ifdef X\n#else\n#else\n#endif"] {
         assert!(lexer::tokenize(invalid).is_err());
     }
+}
+
+#[test]
+fn discard_is_a_fragment_operation() {
+    let source = "void main() { if (1.0 > 0.0) discard; }";
+    let tree = parser::parse(&lexer::tokenize(source).unwrap(), types::GL_VERTEX_SHADER).unwrap();
+    assert!(lower::lower(&tree, types::GL_VERTEX_SHADER).is_err());
+    let tree = parser::parse(&lexer::tokenize(source).unwrap(), types::GL_FRAGMENT_SHADER).unwrap();
+    let program = lower::lower(&tree, types::GL_FRAGMENT_SHADER).unwrap();
+    assert!(program.discards());
+    assert!(tgsi::compile(&program, false, 0, 0).contains("KILL_IF"));
 }

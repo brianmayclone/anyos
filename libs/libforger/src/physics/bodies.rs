@@ -512,9 +512,9 @@ impl Cube {
         let low = cell(sub(pos, [r; 3]));
         let high = cell(add(pos, [r; 3]));
         // Grown ground does not catch the edges, the middle rests on it.
-        let skin = |x, y, z| match relief::Slope::of(world, x, z) {
+        let skin = |x, y, z| match relief::slope(world, [x, y, z]) {
             Some(s) => y <= s.cell && y as f32 >= s.lowest() - 2.0,
-            None => y as f32 + 1.0 < pos[1] - r + SINK && relief::Column::of(world, x, z).cell() == Some(y),
+            None => y as f32 + 1.0 < pos[1] - r + SINK && relief::floor_of(world, [x, y, z]) == Some(y),
         };
         (low[1]..=high[1]).any(|y| {
             (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| relief::blocks(world, x, y, z) && !skin(x, y, z)))
@@ -527,8 +527,8 @@ impl Cube {
         let foot = sub(self.pos, [0.0, self.half * 0.94, 0.0]);
         let [x, y, z] = cell(foot);
         let (deep, n) = match relief::depth(world, foot) {
-            Some(deep) => (deep, relief::normal(world, foot[0], foot[2])?),
-            None if relief::Column::of(world, x, z).cell() == Some(y) => (y as f32 + 1.0 - foot[1], [0.0, 1.0, 0.0]),
+            Some(deep) => (deep, relief::normal(world, foot)?),
+            None if relief::floor_of(world, [x, y, z]) == Some(y) => (y as f32 + 1.0 - foot[1], [0.0, 1.0, 0.0]),
             None => return None,
         };
         let towards = -dot(self.vel, n);
@@ -621,7 +621,7 @@ impl Cube {
             }
             if length(self.vel) < CALM {
                 self.spin = [0.0; 3];
-                let slope = if on_land { relief::normal(world, self.pos[0], self.pos[2]) } else { None };
+                let slope = if on_land { relief::normal(world, self.pos) } else { None };
                 self.lie(slope.unwrap_or([0.0, 1.0, 0.0]), dt);
             }
         }

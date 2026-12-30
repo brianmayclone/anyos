@@ -60,6 +60,9 @@ pub mod farm;
 #[cfg(feature = "scenes")]
 pub mod fishing;
 #[cfg(feature = "scenes")]
+#[path = "demo/cove.rs"]
+pub mod cove;
+#[cfg(feature = "scenes")]
 pub mod flood;
 #[cfg(feature = "scenes")]
 pub mod fog;

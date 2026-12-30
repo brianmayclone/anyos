@@ -82,6 +82,7 @@ fn every_shader_of_forger_is_valid() {
         check(name, source, types::GL_VERTEX_SHADER);
     }
     for (name, source) in [
+        ("sprays", rich::FS_SPRAYS),
         ("terrain", rich::FS_TERRAIN), ("layered", &land), ("traced", &lit), ("tint", rich::FS_TINT), ("copy", rich::FS_COPY),
         ("occlusion", rich::FS_OCCLUSION), ("bright", rich::FS_BRIGHT), ("blur", rich::FS_BLUR), ("rays", rich::FS_RAYS),
         ("mist", rich::FS_MIST), ("beams", rich::FS_BEAMS), ("focus", rich::FS_FOCUS), ("picture", rich::FS_PICTURE),
@@ -98,6 +99,8 @@ fn every_shader_of_forger_is_valid() {
 fn discarding_blocks_and_every_operation_are_valid() {
     let found = check("discard", "void main() { gl_FragColor = vec4(1.0); discard; gl_FragColor = vec4(0.5); }", types::GL_FRAGMENT_SHADER);
     assert_eq!(found.iter().filter(|o| **o == 252).count(), 1);
+    let found = check("cut", "uniform float a; void main() { if (a < 0.5) discard; gl_FragColor = vec4(1.0); }", types::GL_FRAGMENT_SHADER);
+    assert!(found.contains(&250) && found.contains(&252));
     let found = check("blocks", "uniform float a; uniform sampler2D t; varying vec2 uv;
         void main() { vec4 c = vec4(0.0); if (a > 0.5) { c = texture2D(t, uv); if (a > 0.8) { c.x = 1.0; } else { c.yz = uv; } }
         gl_FragColor = c; }", types::GL_FRAGMENT_SHADER);

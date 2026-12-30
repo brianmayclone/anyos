@@ -22,6 +22,7 @@ pub fn game_tick() {
         _ => run_menu_preview_tick(s),
     }
     crate::advice::tick(s);
+    crate::reader::step(s, anyos_std::sys::uptime_ms());
     crate::voices::tick(s);
     crate::audio::tick(s);
 }
@@ -394,6 +395,21 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     if s.inventory.selected_block() == Some(block::ROD) && s.player.seat.is_none() && !crate::angling::dives(&s.sim.world, me.1) {
         rods.push(me);
     }
+    // Those at the lake: in the hands of who sits there, or in their forks.
+    let cove = s.sim.world.lines.cove().filter(|c| crate::math::length(crate::math::sub(c.pos.map(|v| v as f32), [x, y, z])) < 90.0);
+    if let Some(cove) = cove {
+        for i in 0..2 {
+            let there = |at: [f32; 3]| cove.sits(at) == Some(i);
+            if there(me.1) {
+                rods.push(me);
+            } else if let Some(o) = others.iter().find(|o| there(o.pos)) {
+                rods.retain(|r| r.0 != o.id);
+                rods.push((o.id, o.pos, crate::net::server::turned(o.yaw)));
+            } else {
+                rods.push((crate::sim::pair::RESTS + i as u32, cove.rest(i), crate::land::cove::AHEAD));
+            }
+        }
+    }
     // Bows of everybody who aims, and the own one in the hand.
     let look = |yaw: f32, pitch: f32| {
         let ((sy, cy), (sp, cp)) = (crate::math::sin_cos(yaw), crate::math::sin_cos(pitch));
@@ -495,6 +511,26 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         }
         lights.entry([x >> 2, y >> 2, z >> 2]).or_insert([foot[0], y as f32 + 1.4, foot[2]]);
     }
+    if let Some(cove) = world.lines.cove().filter(|c| crate::math::length(crate::math::sub(c.pos.map(|v| v as f32), eye)) < 160.0) {
+        let lit = crate::render::cove::lit(crate::clock::hour(now));
+        let at = s.renderer.movers.lantern(cove.lantern(), lit, now);
+        if lit {
+            lights.insert([-2, 0, 0], at);
+        }
+    }
+    if let Some([x, y, z]) = world.lines.cove().map(|c| c.castle()).filter(|c| crate::math::length(crate::math::sub(c.map(|v| v as f32), eye)) < 260.0) {
+        let floor = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
+        for shoe in crate::mesh::hall::shoes() {
+            s.renderer.smoke.reek(crate::math::add(floor, shoe), crate::render::cove::lit(crate::clock::hour(now)));
+        }
+        if s.terminal.since.is_some() {
+            let spots = crate::terminal::glimpse(s, now);
+            s.renderer.movers.picture(floor, &spots);
+        }
+        for ([a, b], _, tall, roof) in crate::land::castle::TOWERS {
+            s.renderer.movers.flag([(x + a) as f32 + 0.5, (y + tall + roof) as f32 + 2.3, (z - b) as f32 + 0.5], now);
+        }
+    }
     s.renderer.fires = lights.into_values().collect();
     // Lights on board move along.
     let ships = s.sim.bodies.bodies.iter().filter(|b| b.tips.is_none()).chain(s.sim.bodies.moored.ships.iter().map(|m| &m.body));
@@ -539,6 +575,10 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     }
     s.beacons.look(&s.sim.world, now);
     s.renderer.smoke.beams = crate::render::lighthouse::beams(&s.beacons, eye, crate::clock::hour(now), now);
+    if let Some([x, y, z]) = s.sim.world.lines.cove().map(|c| c.castle()).filter(|c| crate::math::length(crate::math::sub(c.map(|v| v as f32), eye)) < 26.0) {
+        let floor = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
+        s.renderer.smoke.beams.extend(crate::render::cove::daylight(floor, eye, s.renderer.movers.sun, now));
+    }
     let (px, py, pz) = s.player.position();
     let eye = [px, py + crate::player::EYE_HEIGHT, pz];
     let shining = s.sim.reactors.units.iter().map(|(c, u)| {
@@ -655,6 +695,8 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
     s.renderer.set_mist(crate::theatre::mist(s, eye));
     s.renderer.look_far(&s.sim.world, x, z);
+    crate::almanac::step(s, now);
+    s.terminal.step(now);
     s.renderer.spread_light(&s.sim.world, eye, now);
 }
 
@@ -733,6 +775,12 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
         crate::ui::draw_company(s);
         return crate::ui::death::draw(&p, cause, s.vitals.deaths, crate::death::ready(s));
     }
+    if draw_hud && s.terminal.open {
+        return crate::ui::terminal::draw(s);
+    }
+    if let Some(at) = s.tome.filter(|_| draw_hud) {
+        return crate::ui::tome::draw(s, at);
+    }
     if draw_hud {
         crate::ui::draw_company(s);
         if !s.backpack && s.diary.is_none() && s.sheet.is_none() {
@@ -753,7 +801,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.backpack && s.lab.is_none(),
             &s.vitals,
             s.renderer.under,
-            s.mouse_captured || s.chat.is_some() || s.diary.is_some() || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
+            s.mouse_captured || s.terminal.open || s.tome.is_some() || s.chat.is_some() || s.diary.is_some() || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
             s.campaign.is_some(),
             s.rescue_notice > 0 && s.campaign.as_ref().is_none_or(|c| c.tale.is_none()),
             s.settings.show_fps.then_some(s.fps_display),
@@ -824,6 +872,10 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
         s.mining_progress = 0.0;
     }
 
+    if block_id != block::SUNFLOWER && s.sim.world.keeps([target.x, target.y, target.z]) {
+        reset_mining(s);
+        return;
+    }
     let tool = s.inventory.tool();
     let ice = s.sim.world.ice_time([target.x, target.y, target.z], tool == block::ToolKind::Pick);
     let Some(break_time) = ice.or_else(|| block::break_time_seconds(target.block_id, tool)) else {

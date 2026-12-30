@@ -117,6 +117,16 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Songs opened with Fossify Music Player for Android now play once the player has read its library. It closed with an error before.
 - Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
 
+### Forger
+
+- Forger on desktop systems shows update progress and offers a retry when a download fails. (Refs #2836)
+- Forger: water flows. It fills pits, runs from one into the next, and rain gathers in hollows.
+- Forger: oaks and spruces have branches with real leaves and twigs instead of ragged blocks.
+- Forger: the walls of a pit show the soil that is there. Ledges, bridges and the bed of the railway have lost their hard edges, and bushes no longer float beside slopes.
+- Forger: narrow holes in the ground have closed, wide cave mouths stay open. Whatever players have built, planted or dug in old worlds stays as it was.
+- Forger: every world has a still lake with a field of sunflowers and an old castle, also worlds from before. The game keeps a copy of an old world before the first change.
+- Forger in browsers: sound no longer stutters while the picture is slow.
+
 ### anyMail
 
 - If the database rejects a header or its metadata, anyMail keeps the previously saved folder index and flags (#2687).

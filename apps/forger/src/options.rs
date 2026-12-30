@@ -77,6 +77,11 @@ pub fn begin(s: &mut GameState, opts: &str) {
                 s.settings.depth = depth;
             }
         }
+        // --date=40812: month, day and hour of another day.
+        #[cfg(feature = "scenes")]
+        if let Some(date) = number(opts, "--date=") {
+            crate::almanac::choose(date);
+        }
         // --taa: edges from several pictures.
         if has(opts, "--taa") {
             s.settings.smoothing = settings::Smoothing::Pictures;

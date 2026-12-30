@@ -1,6 +1,12 @@
 //! Exercise the atlas and greedy mesher without a GL context.
 #![allow(dead_code)]
 extern crate alloc;
+extern crate self as anyos_std;
+pub mod i18n {
+    pub fn lang() -> &'static str {
+        "en"
+    }
+}
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
 #[path = "../../libs/libforger/src/circuit.rs"]
@@ -945,8 +951,15 @@ fn holes(scene: &world::World, middle: [i32; 3], seen: usize) -> Vec<([f32; 3], 
     let mut faces: Vec<[[f32; 3]; 3]> = Vec::new();
     for i in 0..25 {
         let m = mesh::build_chunk_mesh(scene, cx + i % 5 - 2, cz + i / 5 - 2);
-        let solid = (m.solid_vertex_count - m.detail_vertex_count) as usize * mesh::FLOATS_PER_VERTEX;
-        for t in m.vertices[..solid].chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
+        // The solid prefix also contains grass and two-sided cutout cards.
+        // Test the entire opaque draw, tracing through open leaf folds so
+        // their back faces neither count as holes nor hide holes below them.
+        let (first, count) = m.ranges.all(mesh::Kind::Terrain);
+        let terrain = &m.vertices[first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX];
+        for t in terrain.chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
+            if t[3] < 0.0 && [block::LEAVES, block::NEEDLES].iter().any(|&id| t[9] == block::translucency(id)) {
+                continue;
+            }
             faces.push([0, 1, 2].map(|k| [0, 1, 2].map(|j| t[k * mesh::FLOATS_PER_VERTEX + j])));
         }
     }
@@ -1329,6 +1342,8 @@ fn no_border_is_torn_where_three_materials_meet() {
 #[test]
 fn bare_sandstone_is_ground_and_a_temple_is_not() {
     let mut scene = world::World::with_land(42, 3);
+    // As an older game made it.
+    scene.lines.kept = land::kept::Kept::of(&(-20..0).map(|z| [-10, z, 20]).collect::<Vec<_>>());
     scene.ensure_chunks_around(45, -226, 2);
     let bare: Vec<[i32; 2]> = (30..60).flat_map(|x| (-240..-212).map(move |z| [x, z])).filter(|&[x, z]| scene.get_block(x, scene.height(x, z), z) == block::SANDSTONE || {
         let top = (1..scene.top(x, z) + 1).rev().find(|&y| scene.is_solid(x, y, z)).unwrap();
@@ -1477,15 +1492,23 @@ fn boughs_of_a_spruce_follow_its_needles() {
         let mut scene = world::World::new(0);
         scene.chunks.insert((0, 0), chunk);
         let m = mesh::build_chunk_mesh(&scene, 0, 0);
-        let needles: Vec<_> = m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[9] == block::translucency(block::NEEDLES)).map(|v| [v[0], v[1], v[2]]).collect();
+        // Transparent corners of the cards extend beyond the final needle.
+        // Measure the solid shoots used by shadows and rays instead.
+        let (first, count) = m.ranges.all(mesh::Kind::Terrain);
+        let terrain = &m.vertices[first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX];
+        let needles: Vec<_> = terrain.chunks_exact(mesh::FLOATS_PER_VERTEX)
+            .filter(|v| v[9] == block::translucency(block::NEEDLES))
+            .map(|v| [v[0], v[1], v[2]]).collect();
         let far = |k: usize, sign: f32| needles.iter().map(|p| (p[k] - 8.5) * sign).fold(0.0, f32::max);
         ([far(0, -1.0), far(0, 1.0), far(2, -1.0), far(2, 1.0)], needles.iter().map(|p| p[1]).fold(0.0, f32::max), needles.len() / 3)
     };
     let (sides, high, count) = tree(false);
-    assert!(sides.iter().all(|s| (2.8..4.6).contains(s)) && (11.5..13.0).contains(&high), "{sides:?} {high}");
+    // From the centre of the trunk, the third cell spans 2.5 to 3.5.
+    let reaches_last_cell = |s: &f32| (2.5..=3.5).contains(s);
+    assert!(sides.iter().all(reaches_last_cell) && (12.25..13.0).contains(&high), "{sides:?} {high}");
     assert!((200..900).contains(&count), "{count} triangles");
-    let (sides, ..) = tree(true);
-    assert!(sides[1] < 1.6 && sides[0] > 2.8, "{sides:?}");
+    let (cut, ..) = tree(true);
+    assert!(cut[1] < 1.6 && [cut[0], cut[2], cut[3]].iter().all(reaches_last_cell), "{cut:?}");
 }
 
 /// Looking down at a lake: what stands on its shore is seen upside down just

@@ -10,6 +10,8 @@ pub struct Ranges(Vec<Batch>);
 pub enum Kind {
     Terrain,
     Grass,
+    Sprays,
+    Tips,
     Glass,
     Water,
 }
@@ -55,7 +57,7 @@ impl Batch {
 }
 
 impl Ranges {
-    pub(super) fn append(&mut self, out: &mut Vec<f32>, src: &mut Vec<f32>, kind: Kind) {
+    pub fn append(&mut self, out: &mut Vec<f32>, src: &mut Vec<f32>, kind: Kind) {
         if src.is_empty() {
             return;
         }
@@ -99,12 +101,16 @@ impl Ranges {
 
     /// Return the smallest single range covering all visible batches.
     /// Grass trails the opaque terrain and water is always drawn separately.
-    pub fn draw(&self, m: &[f32; 16], pass: Kind, grass: bool, rise: f32) -> (u32, u32) {
+    pub fn draw(&self, m: &[f32; 16], pass: Kind, detail: bool, rise: f32) -> (u32, u32) {
         let mut first = None;
         let mut end = 0;
         for batch in &self.0 {
-            let own = if batch.kind == Kind::Grass { Kind::Terrain } else { batch.kind };
-            if own != pass || (batch.kind == Kind::Grass && !grass) {
+            let own = match batch.kind {
+                Kind::Grass if detail => Kind::Terrain,
+                Kind::Tips if detail => Kind::Sprays,
+                kind => kind,
+            };
+            if own != pass {
                 continue;
             }
             if batch.visible(m, rise) {

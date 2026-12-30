@@ -1,22 +1,9 @@
 //! The level of the rivers, and snow on roofs that slides when it gets warm.
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../../libs/libforger/src/block.rs"]
-mod block;
-#[path = "../../libs/libforger/src/land.rs"]
-mod land;
-#[path = "../../libs/libforger/src/math.rs"]
-mod math;
-#[path = "../../libs/libforger/src/noise.rs"]
-mod noise;
-#[path = "../../libs/libforger/src/physics.rs"]
-mod physics;
-#[path = "../../libs/libforger/src/relief.rs"]
-mod relief;
-#[path = "../../libs/libforger/src/weather.rs"]
-mod weather;
-#[path = "../../libs/libforger/src/world.rs"]
-mod world;
+#[path = "../../libs/libforger/src/lib.rs"]
+mod core_game;
+pub use core_game::*;
 
 
 use block::{AIR, DIRT, STONE, WATER, WOOD_PLANKS};
@@ -373,8 +360,7 @@ fn loaded_pits_share_a_bounded_round_across_a_weather_change() {
     assert!((last - (0.165 * 2.5 - 0.009 * 5.0)).abs() < 0.0001);
 }
 
-#[test]
-fn a_closed_layer_holds_96_cells_and_drains_at_97() {
+fn full_stone_basin() -> World {
     let mut w = World::new(0);
     w.chunks.insert((0, 0), world::Chunk::new());
     for x in 0..=14 {
@@ -389,11 +375,219 @@ fn a_closed_layer_holds_96_cells_and_drains_at_97() {
     }
     rain(&mut w, 1.0, 12);
     assert_eq!(w.rain.stored.len(), 96);
+    assert!(w.rain.stored.values().all(|&v| v == 1.0));
     assert!(w.rain.stored.keys().all(|&[x, y, z]| w.get_block(x, y, z) == WATER));
+    w
+}
+
+#[test]
+fn a_closed_layer_holds_96_cells_and_drains_at_97() {
+    let mut w = full_stone_basin();
     // The extra cell has a floor and three solid sides. The rim stays closed.
     w.set_block(13, 80, 4, AIR);
     w.catch_rain([13, 80, 4], 0.0);
     rain(&mut w, 1.0, 4);
     assert_eq!(w.rain.stored.len(), 97);
     assert!(w.rain.stored.keys().all(|&[x, y, z]| w.get_block(x, y, z) == AIR));
+}
+
+#[test]
+fn falling_water_changes_the_surface_before_a_layer_fills() {
+    let mut w = pit(STONE, 2);
+    w.catch_rain([8, 80, 8], 0.5);
+    w.set_block(8, 81, 8, WATER);
+    w.catch_rain([8, 81, 8], 0.75);
+    w.flow_rain(1.0 / 32.0);
+    assert_eq!(w.water_top(8, 80, 8), Some(80.75));
+    assert_eq!(w.get_block(8, 80, 8), AIR);
+    assert_eq!(w.water_top(8, 81, 8), Some(81.5));
+    assert!(w.is_under([8.5, 81.49, 8.5]));
+    assert!(!w.is_under([8.5, 81.5, 8.5]));
+    w.flow_rain(1.0 / 32.0);
+    assert_eq!(w.get_block(8, 80, 8), WATER);
+    assert_eq!(w.water_top(8, 80, 8), Some(81.0));
+    assert_eq!(w.water_top(8, 81, 8), Some(81.25));
+}
+
+#[test]
+fn water_crosses_a_dry_channel_one_cell_at_a_time_in_either_direction() {
+    for step in [-1, 1] {
+        let mut w = pit(STONE, 1);
+        w.catch_rain([8, 80, 8], 0.8);
+        for i in 1..=3 {
+            let x = 8 + step * i;
+            w.set_block(x, 79, 8, STONE);
+            w.set_block(x, 80, 8, AIR);
+            w.catch_rain([x, 80, 8], 0.0);
+        }
+        for tick in 1..=180 {
+            w.flow_rain(1.0 / 60.0);
+            let total = w.rain.stored.values().sum::<f32>();
+            assert!((total - 0.8).abs() < 0.00001);
+            for i in 0..=3 {
+                let amount = w.rain.stored[&[8 + step * i, 80, 8]];
+                assert_eq!(amount > 0.0, i <= tick);
+                if tick == 180 {
+                    assert!((amount - 0.2).abs() < 0.0001);
+                }
+            }
+        }
+    }
+}
+
+/// Two adjacent shafts with stone walls. The right one is one block deeper.
+fn stepped_pit() -> World {
+    let mut w = pit(STONE, 1);
+    w.set_block(9, 78, 8, STONE);
+    for y in 79..=80 {
+        for (x, z) in [(9, 7), (9, 9), (10, 8)] {
+            w.set_block(x, y, z, STONE);
+        }
+        w.set_block(9, y, 8, AIR);
+        w.catch_rain([9, y, 8], 0.0);
+    }
+    w
+}
+
+#[test]
+fn overflow_fills_the_deeper_side_before_settling_at_a_common_height() {
+    let mut w = stepped_pit();
+    w.set_block(8, 80, 8, WATER);
+    w.catch_rain([8, 80, 8], 1.0);
+    w.catch_rain([9, 80, 8], 0.5);
+    for _ in 0..180 {
+        w.flow_rain(1.0 / 60.0);
+    }
+    assert_eq!(w.get_block(9, 79, 8), WATER);
+    assert_eq!(w.rain.stored[&[9, 79, 8]], 1.0);
+    for x in [8, 9] {
+        assert!((w.water_top(x, 80, 8).unwrap() - 80.25).abs() < 0.0001);
+    }
+}
+
+#[test]
+fn a_closed_step_is_not_a_drain_while_water_is_falling() {
+    let mut w = stepped_pit();
+    w.catch_rain([8, 80, 8], 0.8);
+    rain(&mut w, 0.0, 1);
+    let total = w.rain.stored.values().sum::<f32>();
+    // At most three exposed cells losing 0.009 each on stone.
+    assert!((0.772..=0.80001).contains(&total), "retained {total}");
+    assert!(w.rain.stored[&[9, 79, 8]] > 0.7);
+}
+
+#[test]
+fn the_first_drop_rises_gradually_and_a_new_neighbour_takes_its_share() {
+    let mut w = pit(STONE, 1);
+    let at = [8, 80, 8];
+    let mut last = 0.0;
+    for _ in 0..100 {
+        w.collect_rain(1.0, 0.05);
+        let v = w.rain.stored[&at];
+        assert!(v > last && v - last < 0.01);
+        last = v;
+    }
+    w.flow_rain(0.1);
+    w.set_block(9, 80, 8, AIR);
+    w.catch_rain([9, 80, 8], 0.0);
+    for tick in 0..100 {
+        w.flow_rain(1.0 / 60.0);
+        let a = w.rain.stored[&at];
+        let b = w.rain.stored[&[9, 80, 8]];
+        assert!((a + b - last).abs() < 0.000001 && b > 0.0);
+        if tick == 0 { assert!(a > b); }
+    }
+    assert!((w.rain.stored[&at] - last * 0.5).abs() < 0.00001);
+}
+
+#[test]
+fn a_late_level_replaces_the_static_surface_only_once() {
+    let mut w = pit(STONE, 1);
+    let at = [8, 80, 8];
+    w.set_block(8, 80, 8, WATER);
+    for (v, dirty) in [(Some(1.0), true), (Some(0.5), false), (None, true)] {
+        w.chunks.get_mut(&(0,0)).unwrap().dirty = false;
+        w.receive_rain(at, v);
+        assert_eq!(w.chunks.get(&(0, 0)).unwrap().dirty, dirty);
+    }
+}
+
+#[test]
+fn a_saturated_basin_stays_still_in_rain_then_dries_as_one_surface() {
+    let mut w = full_stone_basin();
+    let full = w.rain.revision();
+    for fall in [1.0, 0.5] {
+        rain(&mut w, fall, 1);
+        assert_eq!(w.rain.revision(), full);
+        assert_eq!(w.rain.visible().count(), 96);
+        assert!(w.rain.stored.values().all(|&v| v == 1.0));
+    }
+
+    let mut previous = 1.0;
+    for tick in 1..=120 {
+        let revision = w.rain.revision();
+        w.collect_rain(0.0, 1.0 / 60.0);
+        let level = w.rain.stored[&[1, 80, 1]];
+        assert!(level <= previous);
+        assert_eq!(w.rain.revision() != revision, level != previous);
+        assert!(w.rain.stored.values().all(|&v| (v - level).abs() < 0.000001),
+            "uneven surface at tick {tick}");
+        previous = level;
+    }
+    // At most one outstanding round of 96 cells at four visits per tick.
+    assert!((previous - (1.0 - 2.0 * 0.009)).abs() < 0.004);
+}
+
+#[test]
+fn opening_a_wall_wakes_a_full_basin_even_if_the_rain_continues() {
+    let mut w = full_stone_basin();
+    let full = w.rain.revision();
+    for x in [14, 13] {
+        w.set_block(x, 80, 4, AIR);
+    }
+    rain(&mut w, 1.0, 4);
+    assert_ne!(w.rain.revision(), full);
+    assert_eq!(w.rain.stored.len(), 96);
+    assert!(w.rain.stored.values().all(|&v| v == 0.0));
+    assert_eq!(w.rain.visible().count(), 0);
+    assert_eq!(w.get_block(1, 80, 1), AIR);
+}
+
+#[test]
+fn dry_holes_wake_again_and_follow_changes_in_rain_intensity() {
+    let mut w = pit(STONE, 1);
+    let at = [8, 80, 8];
+    let dry = w.rain.revision();
+    rain(&mut w, 0.0, 3);
+    assert_eq!(w.rain.revision(), dry);
+    // A sheltered stone pit gains 0.165 per second in full rain and loses 0.009.
+    let mut expected = 0.0;
+    for fall in [0.5, 1.0, 0.25] {
+        let revision = w.rain.revision();
+        rain(&mut w, fall, 1);
+        expected += fall * 0.165 - 0.009;
+        assert!((w.rain.stored[&at] - expected).abs() < 0.00001);
+        assert_ne!(w.rain.revision(), revision);
+    }
+    rain(&mut w, 0.0, 30);
+    assert_eq!(w.rain.stored[&at], 0.0);
+    let dry = w.rain.revision();
+    rain(&mut w, 0.0, 3);
+    assert_eq!(w.rain.revision(), dry);
+    rain(&mut w, 1.0, 1);
+    assert!((w.rain.stored[&at] - 0.156).abs() < 0.00001);
+    assert_ne!(w.rain.revision(), dry);
+}
+
+#[test]
+fn raising_a_bank_above_the_runoff_limit_wakes_its_neighbour() {
+    let mut w = pit(STONE, 1);
+    let at = [8, 80, 8];
+    w.set_block(8, 80, 8, WATER);
+    w.catch_rain(at, 1.0);
+    rain(&mut w, 0.057, 10);
+    assert_eq!(w.rain.stored[&at], 1.0);
+    w.set_block(9, 85, 8, STONE);
+    rain(&mut w, 0.057, 2);
+    assert!(w.rain.stored[&at] < 0.9995);
 }

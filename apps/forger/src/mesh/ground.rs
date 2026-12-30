@@ -28,6 +28,34 @@ fn upright(face: usize) -> [f32; 3] {
     scale(FACE_NORMALS[face], if face < 4 { FROM_X } else { FROM_Z })
 }
 
+/// What a corner of a face says that shows its own tile wherever it looks. The
+/// shader makes rock of all that is steep, which is right for a cliff and
+/// wrong for the wall of a pit. Its tile lies as on any other block.
+fn plain(out: &mut Vec<f32>, at: [f32; 3], tile: block::Id, light: f32, face: usize) {
+    let (u0, v0, u1, v1) = textures::block_uv(tile);
+    push_vertex(out, at, ((u0 + u1) * 0.5, (v0 + v1) * 0.5), light, FACE_NORMALS[face], 0.0);
+}
+
+/// How far grass hangs over the edge of a pit.
+const FRINGE: f32 = 0.34;
+
+/// Grass along the upper edge of a wall, which may slope. The points are its
+/// ends from left to right, and no part of it hangs below `floor`.
+fn fringe(out: &mut Vec<f32>, ends: [[f32; 3]; 2], floor: f32, light: f32, face: usize) {
+    let (u0, v0, u1, v1) = textures::block_uv(textures::GRASS_BANK);
+    for (k, up) in [(0, false), (1, true), (0, true), (0, false), (1, false), (1, true)] {
+        let deep = if up { 0.0 } else { FRINGE.min(ends[k][1] - floor).max(0.0) };
+        // It starts right at the edge and hangs down in front of the soil.
+        let [x, y, z] = [0, 1, 2].map(|i| ends[k][i] + FACE_NORMALS[face][i] * deep * 0.035);
+        push_vertex(out, [x, y - deep, z], (-[u0, u1][k], v0 + (v1 - v0) * deep), light, FACE_NORMALS[face], 0.0);
+    }
+}
+
+/// The soil below the grass of a wall, and whether some hangs over it.
+fn soil(tile: block::Id) -> (block::Id, bool) {
+    if tile == textures::GRASS_BANK { (block::DIRT, true) } else { (tile, false) }
+}
+
 pub(super) fn mark(tile: block::Id, share: f32) -> f32 {
     MARK + (textures::slot(tile) as f32 + share * 0.9) * TILE
 }
@@ -265,15 +293,42 @@ impl Ground {
                 if beside != Column::Cut || !world.is_solid(nx, y, nz) || world.is_solid(nx, y + 1, nz) {
                     continue;
                 }
-                let tile = textures::face_block_id(world.get_block(x, y, z), textures::Face::North);
-                let (u0, v0, u1, v1) = textures::block_uv(tile);
-                let point = |k: usize, up: bool| {
+                let (tile, green) = soil(textures::face_block_id(world.get_block(x, y, z), textures::Face::North));
+                if green {
+                    fringe(out, [left, right].map(|k| [(x + k as i32 % 2) as f32, slope.corners[k].max(floor), (z + k as i32 / 2) as f32]), floor, FACE_LIGHT[face], face);
+                }
+                for (k, up) in [(left, false), (right, true), (left, true), (left, false), (right, false), (right, true)] {
                     let high = if up { slope.corners[k].max(floor) } else { floor };
-                    ([(x + k as i32 % 2) as f32, high, (z + k as i32 / 2) as f32], v1 + (v0 - v1) * (high - floor).min(1.0))
-                };
-                for (k, u, up) in [(left, u0, false), (right, u1, true), (left, u0, true), (left, u0, false), (right, u1, false), (right, u1, true)] {
-                    let (at, v) = point(k, up);
-                    push_vertex(out, at, (-u, v), FACE_LIGHT[face], upright(face), mark(tile, 0.0));
+                    plain(out, [(x + k as i32 % 2) as f32, high, (z + k as i32 / 2) as f32], tile, FACE_LIGHT[face], face);
+                }
+            }
+        }
+    }
+
+    /// The foot of a wall, where the land beside it sinks below the cells that
+    /// hide it.
+    pub fn feet(&self, world: &World, out: &mut Vec<f32>) {
+        for i in 0..256usize {
+            let (cx, cz) = (i % 16, i / 16);
+            if self.columns[(cz + 1) * WIDE + cx + 1] != Column::Cut {
+                continue;
+            }
+            let (x, z) = (self.from[0] + cx as i32, self.from[1] + cz as i32);
+            for face in 2..6 {
+                let (dx, _, dz) = FACE_DIRS[face];
+                let Some(cell) = self.columns[(cz as i32 + dz + 1) as usize * WIDE + (cx as i32 + dx + 1) as usize].cell() else { continue };
+                let (left, right) = ends(face);
+                let heights = [left, right].map(|k| self.corners[(cz + k / 2) * 17 + cx + k % 2].0.and_then(|c| c.of(cell)).unwrap_or(cell as f32 + 1.0));
+                let mut y = cell;
+                while y > 0 && y as f32 + 1.0 > heights[0].min(heights[1]) + 0.001 {
+                    let id = world.get_block(x, y, z);
+                    if !block::is_transparent(id) && !block::is_transparent(world.get_block(x + dx, y, z + dz)) {
+                        let tile = textures::face_block_id(id, textures::Face::North);
+                        for (k, up) in [(left, 0), (right, 1), (left, 1), (left, 0), (right, 0), (right, 1)] {
+                            plain(out, [(x + k as i32 % 2) as f32, (y + up) as f32, (z + k as i32 / 2) as f32], tile, FACE_LIGHT[face], face);
+                        }
+                    }
+                    y -= 1;
                 }
             }
         }
@@ -376,13 +431,11 @@ impl Ground {
 
     /// A level face of a cave, held below the slope above it.
     fn cut(&self, out: &mut Vec<f32>, [x, y, z]: [i32; 3], slope: &Slope, cell: MaskCell) {
-        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let light = FACE_LIGHT[cell.face] * 0.5;
         let place = |k: usize| [(x + k as i32 % 2) as f32, (y as f32).min(slope.corners[k] - 0.03), (z + k as i32 / 2) as f32];
         let order = if cell.face == 0 { [0, 2, 1, 1, 2, 3] } else { [0, 1, 2, 1, 3, 2] };
-        for (i, k) in order.into_iter().enumerate() {
-            let face = [0, 1, 2].map(|n| place(order[i / 3 * 3 + n]));
-            push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), light, leaning(face, FACE_NORMALS[cell.face]), mark(cell.tex_id, 0.0));
+        for k in order {
+            plain(out, place(k), cell.tex_id, light, cell.face);
         }
     }
 
@@ -401,17 +454,30 @@ impl Ground {
             return true;
         }
         let (low, light) = (y as f32, FACE_LIGHT[cell.face] * cell.sky());
-        let wall = Wall::new(world, [x, y, z], cell);
-        let (u0, v0, u1, v1) = textures::block_uv(wall.tile);
         let point = |k: usize, up: bool| {
             // The uppermost cell has its whole slope, others are cut off by it.
             let high = if y == slope.cell && !cave { slope.corners[k] } else { slope.corners[k].min(low + 1.0) };
             let tall = if up { high } else { low.min(high) };
             ([(x + k as i32 % 2) as f32, tall, (z + k as i32 / 2) as f32], (tall - low).clamp(0.0, 1.0))
         };
-        for (k, u, up) in [(left, u0, false), (right, u1, true), (left, u0, true), (left, u0, false), (right, u1, false), (right, u1, true)] {
+        let order = [(left, false), (right, true), (left, true), (left, false), (right, false), (right, true)];
+        // Only where the land falls by itself its soil has slipped off.
+        if cave || matches!(self.columns[beside], Column::Cut | Column::Heap(_)) {
+            let (tile, green) = soil(cell.tex_id);
+            for (k, up) in order {
+                plain(out, point(k, up).0, tile, light, cell.face);
+            }
+            if green && y == slope.cell && !cave {
+                fringe(out, [left, right].map(|k| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32]), f32::MIN, light, cell.face);
+            }
+            return true;
+        }
+        let wall = Wall::new(world, [x, y, z], cell);
+        let (u0, v0, u1, v1) = textures::block_uv(wall.tile);
+        for (k, up) in order {
             let (at, tall) = point(k, up);
-            push_vertex(out, at, (-u, v1 + (v0 - v1) * tall), light, upright(cell.face), mark(wall.other, wall.share(u == u1, tall)));
+            let u = if k == right { u1 } else { u0 };
+            push_vertex(out, at, (-u, v1 + (v0 - v1) * tall), light, upright(cell.face), mark(wall.other, wall.share(k == right, tall)));
         }
         true
     }

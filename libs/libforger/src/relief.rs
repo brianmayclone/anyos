@@ -18,7 +18,7 @@ pub fn pours(id: block::Id) -> bool {
 
 /// Ground that rounds off in wind and rain.
 #[inline]
-fn grown(id: block::Id) -> bool {
+pub fn grown(id: block::Id) -> bool {
     matches!(
         id,
         block::GRASS | block::DIRT | block::SAND | block::SNOW | block::GRAVEL | block::CLAY | block::SANDSTONE | block::STONE | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::BASALT | block::LIMESTONE | block::MOSS
@@ -29,7 +29,8 @@ fn grown(id: block::Id) -> bool {
 /// or zero below buildings.
 #[inline]
 pub fn surface(cells: impl Iterator<Item = (usize, block::Id)>) -> u8 {
-    let bare = |id: block::Id| matches!(id, block::AIR | block::WATER | block::WOOD_LOG | block::CACTUS | block::FERN) || block::is_leaves(id) || block::is_plant(id) || block::rail(id).is_some();
+    // Nests hang at trees above it.
+    let bare = |id: block::Id| block::item(id) == block::NEST || matches!(id, block::AIR | block::WATER | block::WOOD_LOG | block::CACTUS | block::FERN | block::RODS | block::REEDS) || block::is_leaves(id) || block::is_plant(id) || block::rail(id).is_some();
     cells.into_iter().find(|(_, id)| !bare(*id)).filter(|(_, id)| grown(*id)).map_or(0, |(y, _)| y as u8)
 }
 
@@ -65,6 +66,8 @@ impl Column {
             block::AIR | block::PIPE => Self::Open(y),
             // Flowers stand on the slope as it is.
             // A crown that touches a cliff leaves it as it is too.
+            block::BENCH | block::RODS | block::REEDS | block::SPROUT => Self::Open(y),
+            block::OLD_TREE => Self::Rooted(y),
             id if block::is_flower(id) || block::is_leaves(id) || id == block::FERN => Self::Open(y),
             block::WATER => Self::Wet(y),
             block::WOOD_LOG => Self::Rooted(y),
@@ -263,13 +266,16 @@ fn rim(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<f32> {
 }
 
 /// Whether no dug or built block looks out of a corner of this height. It is
-/// in the way if it ends above the corner and begins below the land.
+/// in the way if it ends above the corner and begins below the land. A wall
+/// that stands higher than the land is not: the land runs along it, and
+/// `mesh/ground.rs` draws its foot.
 #[inline]
 fn clear(world: &World, columns: [Column; 4], [x, z]: [i32; 2], height: f32) -> bool {
     let cells = || columns.iter().filter_map(|c| c.cell());
     let (Some(from), Some(to)) = (cells().min(), cells().max()) else { return false };
     let free = |i: usize| (from..=to + 1).all(|y| (y + 1) as f32 <= height + 0.001 || !world.is_solid(x - 1 + i as i32 % 2, y, z - 1 + i as i32 / 2));
-    (0..4).filter(|&i| columns[i] == Column::Cut).all(free)
+    let wall = |i: usize| (from..=to + 1).all(|y| !block::is_transparent(world.get_block(x - 1 + i as i32 % 2, y, z - 1 + i as i32 / 2)));
+    (0..4).filter(|&i| columns[i] == Column::Cut).all(|i| free(i) || wall(i))
 }
 
 /// Where the shore of a pond meets something built. The land ends there with
@@ -348,11 +354,26 @@ pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Cor
     Some(Corner::new(height, i32::MIN))
 }
 
-/// Height of sloping ground at a place, `None` where blocks are blocks.
+/// The slope of the ground at a cell: the bed of a bridge, or the land.
 #[inline]
-pub fn height(world: &World, x: f32, z: f32) -> Option<f32> {
-    let [cx, _, cz] = cell([x, 0.0, z]);
-    Slope::of(world, cx, cz).map(|s| s.at(x - cx as f32, z - cz as f32))
+pub fn slope(world: &World, [x, y, z]: [i32; 3]) -> Option<Slope> {
+    let Some(deck) = world.deck([x, y, z]) else { return Slope::of(world, x, z) };
+    let corners = world.lines.ramp(x, z)?.map(|up| (deck + 1) as f32 + up);
+    Some(Slope { cell: deck, corners, shared: [true; 4] })
+}
+
+/// The highest cell of the ground at a cell.
+#[inline]
+pub fn floor_of(world: &World, [x, y, z]: [i32; 3]) -> Option<i32> {
+    world.deck([x, y, z]).or_else(|| Column::of(world, x, z).cell())
+}
+
+/// Height of sloping ground above or below a place, `None` where blocks are
+/// blocks.
+#[inline]
+pub fn height(world: &World, [x, y, z]: V3) -> Option<f32> {
+    let [cx, cy, cz] = cell([x, y, z]);
+    slope(world, [cx, cy, cz]).map(|s| s.at(x - cx as f32, z - cz as f32))
 }
 
 /// Material around a buried eye. Slopes can raise the surface into the air
@@ -362,12 +383,12 @@ pub fn buried(world: &World, eye: V3) -> Option<block::Id> {
     let id = world.get_block(x, y, z);
     let top = world.natural(x, z);
     if y > top && matches!(id, block::AIR | block::WATER) {
-        return (top > 0 && eye[1] < height(world, eye[0], eye[2])?).then(|| world.get_block(x, top, z));
+        return (top > 0 && eye[1] < height(world, eye)?).then(|| world.get_block(x, top, z));
     }
     if !grown(id) && !matches!(id, block::BEDROCK | block::LIMESTONE | block::FLOWSTONE | block::OBSIDIAN) {
         return None;
     }
-    if y <= top && height(world, eye[0], eye[2]).is_some_and(|h| eye[1] >= h) {
+    if y <= top && height(world, eye).is_some_and(|h| eye[1] >= h) {
         return None;
     }
     Some(id)
@@ -380,10 +401,10 @@ pub fn blocks(world: &World, x: i32, y: i32, z: i32) -> bool {
     if !world.is_solid(x, y, z) {
         return false;
     }
-    if y > world.natural(x, z) {
+    if y > world.deck([x, y, z]).unwrap_or_else(|| world.natural(x, z)) {
         return true;
     }
-    Slope::of(world, x, z).is_none_or(|s| y as f32 + 1.0 <= s.lowest() + 0.001)
+    slope(world, [x, y, z]).is_none_or(|s| y as f32 + 1.0 <= s.lowest() + 0.001)
 }
 
 /// What feet meet at a place.
@@ -402,7 +423,7 @@ pub enum Tread {
 #[inline]
 pub fn depth(world: &World, p: V3) -> Option<f32> {
     let [x, y, z] = cell(p);
-    let slope = Slope::of(world, x, z)?;
+    let slope = slope(world, [x, y, z])?;
     let deep = slope.at(p[0] - x as f32, p[2] - z as f32) - p[1];
     // Above its uppermost block, or inside of that rock.
     (deep < 1.0 || y > slope.cell || world.is_solid(x, y, z)).then_some(deep)
@@ -410,9 +431,8 @@ pub fn depth(world: &World, p: V3) -> Option<f32> {
 
 /// Which way sloping ground looks at a place.
 #[inline]
-pub fn normal(world: &World, x: f32, z: f32) -> Option<V3> {
-    let [cx, _, cz] = cell([x, 0.0, z]);
-    let [a, b, c, d] = Slope::of(world, cx, cz)?.corners;
+pub fn normal(world: &World, at: V3) -> Option<V3> {
+    let [a, b, c, d] = slope(world, cell(at))?.corners;
     Some(normalize([(a + c - b - d) * 0.5, 1.0, (a + b - c - d) * 0.5]))
 }
 
@@ -422,7 +442,7 @@ pub fn tread(world: &World, from: V3, to: V3) -> Tread {
     let Some(up) = depth(world, to) else { return Tread::Free };
     let ground = to[1] + up;
     let way = sqrt((to[0] - from[0]) * (to[0] - from[0]) + (to[2] - from[2]) * (to[2] - from[2]));
-    let steep = way > 0.0001 && height(world, from[0], from[2]).is_some_and(|before| before - from[1] > -0.05 && ground - before > way * STEEP);
+    let steep = way > 0.0001 && height(world, from).is_some_and(|before| before - from[1] > -0.05 && ground - before > way * STEEP);
     if up > STEP || up > 0.0 && steep {
         return Tread::Wall;
     }
@@ -451,7 +471,7 @@ pub fn way_out(world: &World, at: V3, fits: impl Fn(V3) -> bool) -> Option<V3> {
         let (dx, dz) = ((i % 9 - 4) as f32 * 0.5, (i / 9 - 4) as f32 * 0.5);
         let (px, pz) = (at[0] + dx, at[2] + dz);
         let [cx, _, cz] = cell([px, 0.0, pz]);
-        let ground = height(world, px, pz).unwrap_or(world.natural(cx, cz) as f32 + 1.0);
+        let ground = height(world, [px, at[1], pz]).unwrap_or(world.natural(cx, cz) as f32 + 1.0);
         let feet = [px, ground, pz];
         let far = dx * dx + dz * dz + (ground - at[1]) * (ground - at[1]);
         if (ground - at[1]).abs() < deep.max(2.0) + 0.5 && best.is_none_or(|(b, _)| far < b) && fits(feet) {
@@ -470,7 +490,7 @@ pub fn sill(world: &World, at: V3, half: f32) -> Option<f32> {
     for (sx, sz) in [(-half, -half), (half, -half), (-half, half), (half, half)] {
         let [x, y, z] = cell([at[0] + sx, at[1], at[2] + sz]);
         let end = (y + 1) as f32;
-        let ground = y <= world.natural(x, z) && blocks(world, x, y, z) && !blocks(world, x, y + 1, z);
+        let ground = y <= world.deck([x, y, z]).unwrap_or_else(|| world.natural(x, z)) && blocks(world, x, y, z) && !blocks(world, x, y + 1, z);
         if ground && end - at[1] <= STEP && top.is_none_or(|t| end > t) {
             top = Some(end);
         }
@@ -482,7 +502,7 @@ pub fn sill(world: &World, at: V3, half: f32) -> Option<f32> {
 #[inline]
 pub fn standing(world: &World, pos: V3) -> [i32; 3] {
     let [x, y, z] = cell(add(pos, [0.0, 0.2, 0.0]));
-    match Slope::of(world, x, z) {
+    match slope(world, [x, y, z]) {
         Some(s) if (s.at(pos[0] - x as f32, pos[2] - z as f32) - pos[1]).abs() < 0.8 => [x, s.cell + 1, z],
         _ => [x, y, z],
     }

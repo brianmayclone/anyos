@@ -164,7 +164,7 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
             continue;
         }
         // Up a slope they walk.
-        let ledge = next[1] as f32 > c.pos[1] + 0.5 && far < 1.3 && crate::relief::Slope::of(world, next[0], next[2]).is_none();
+        let ledge = next[1] as f32 > c.pos[1] + 0.5 && far < 1.3 && crate::relief::slope(world, next).is_none();
         return Wish { go: scale(gap, pace / far.max(0.01)), jump: ledge, look: None };
     }
     Wish::default()

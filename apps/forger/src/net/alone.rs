@@ -58,8 +58,7 @@ pub fn run(options: &str) -> bool {
         return false;
     };
     let survival = snapshot.player.vitals.survival;
-    let mut world = World::with_land(snapshot.summary.seed, snapshot.summary.land);
-    world.modifications = core::mem::take(&mut snapshot.modifications);
+    let mut world = snapshot.world();
     world.load_start();
     world.hosting = true;
     let mut sim = Sim::new(world);

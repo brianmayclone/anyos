@@ -133,7 +133,7 @@ fn stepping_onto_ice_and_jumping_from_a_platform() {
     for _ in 0..26 {
         p.update(&w, STEP, false, false);
         let (x, y, z) = p.position();
-        let surface = relief::height(&w, x, z).unwrap();
+        let surface = relief::height(&w, [x, 200.0, z]).unwrap();
         let ground = relief::sill(&w, [x, surface, z], player::PLAYER_WIDTH * 0.5).unwrap_or(surface);
         assert!((y - ground).abs() < 0.01 && p.on_ground(), "x={x} y={y} ground={ground} on_ground={}", p.on_ground());
     }
