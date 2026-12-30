@@ -36,6 +36,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A setup package may contain an empty archive.
 - 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
 - Windows games can take keys and mouse as raw input only. Arma 2 starts and its missions can be played with a graphics card, but the scene is too bright.
+- 64-bit programs can ask how much memory the graphics card has and combine Direct3D 11 with Direct3D 12. Games made with Unity 6 can use Direct3D 12.
 - Windows programs see build 19045 (Windows 10 22H2) instead of 19041. Programs that ask for 21H1 or later start.
 
 ## 0.6.9171 (2026-12-29)

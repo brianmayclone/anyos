@@ -31,6 +31,21 @@ CreateDevice *real_provider(void) {
     else __atomic_store_n(&missing, 1, __ATOMIC_RELAXED);
     return found;
 }
+// A Direct3D 11 device that draws on a queue of Direct3D 12. Only the provider
+// can make one, and only on a device of the Direct3D 12 provider.
+__declspec(dllexport) Hr D3D11On12CreateDevice(void *device12, unsigned flags, const unsigned *levels, unsigned count,
+                                               void *const *queues, unsigned queue_count, unsigned node, void **device,
+                                               void **context, unsigned *level) {
+    typedef Hr Create(void *, unsigned, const unsigned *, unsigned, void *const *, unsigned, unsigned, void **, void **,
+                      unsigned *);
+    if (device) *device = NULL;
+    if (context) *context = NULL;
+    if (level) *level = 0;
+    uintptr_t module = real_provider() ? LoadLibraryW(u"C:\\Windows\\System32\\wxe-d3d11.dll") : 0;
+    Create *create = module ? (Create *)GetProcAddress(module, "D3D11On12CreateDevice") : NULL;
+    if (!create) return UNSUPPORTED;
+    return create(device12, flags, levels, count, queues, queue_count, node, device, context, level);
+}
 // The list is in order of preference, and a device has the first level that is
 // supported. Only a program that asks for 9_1 before all others gets the small
 // built-in device, which needs neither shaders nor a second copy of each frame.
