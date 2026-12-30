@@ -17,6 +17,7 @@ API U GetDlgItem(U, int);
 API U SendMessageW(U, U, U, U);
 API U GetDC(U);
 API int ReleaseDC(U, U);
+API int GetTextExtentPoint32W(U, const uint16_t *, int, int *);
 API U GetCurrentObject(U, U);
 API U GetPixel(U, int, int);
 API int PatBlt(U, int, int, int, int, U);
@@ -186,6 +187,14 @@ void mainCRTStartup(void) {
     // At 96 dpi, 8 and 12 points request character heights of 11 and 16 pixels.
     U small_font = dialog_font(h, -11, 81);
     U large_font = dialog_font(large, -16, 84);
+    // Measure the selected 12 pt font independently of MapDialogRect.
+    static const uint16_t alphabet[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    U measure = CreateCompatibleDC(0);
+    int extent[2];
+    if (!measure || !SelectObject(measure, large_font) ||
+        !GetTextExtentPoint32W(measure, alphabet, 52, extent) || !DeleteDC(measure)) ExitProcess(119);
+    int base_x = (extent[0] / 26 + 1) / 2;
+    if (big[2] != 10 * base_x || big[3] != 2 * extent[1]) ExitProcess(extent[0] * 1000 + extent[1]);
     if (small_font == large_font) ExitProcess(87);
     LogFontW info;
     if (!DestroyWindow(large)) ExitProcess(80);

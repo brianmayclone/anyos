@@ -39,6 +39,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 ### Windows programs
 
 - 32-bit Windows programs can query the font specified by a dialog template on the dialog and its controls (#48).
+- 32-bit Windows dialogs now use measured font dimensions for layout while preserving the legacy 8-point MS Sans Serif and MS Shell Dlg layouts (#48).
 - Closing a window preserves the font selected in an independent 32-bit Windows screen DC (#2945).
 - 64-bit Windows dialogs can load menu resources. Both Windows runtimes provide GDI+ notification hooks and read per-user shell registry values with machine defaults (#2937, #2944).
 - Windows shortcuts saved directly in the Start Menu now appear in Applications alongside those in Programs (#2298).

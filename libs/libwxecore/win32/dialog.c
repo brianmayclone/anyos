@@ -909,24 +909,50 @@ static void first_shown(Session *s, u32 window, u32 x, u32 y) {
 
 u32 __stdcall CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
 
+u32 __stdcall CreateCompatibleDC(u32);
+u32 __stdcall SelectObject(u32, u32);
+int __stdcall GetTextExtentPoint32W(u32, const u16 *, int, int *);
+int __stdcall DeleteDC(u32);
+
+static int face_is(const u16 *face, const u16 *lower) {
+    while (*lower && (*face | 32) == *lower) { ++face; ++lower; }
+    return !*face && !*lower;
+}
+
+static void measure_units(u32 font, int *ux, int *uy) {
+    static const u16 alphabet[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    u32 dc = CreateCompatibleDC(0);
+    if (!dc) return;
+    int size[2];
+    if (SelectObject(dc, font) && GetTextExtentPoint32W(dc, alphabet, 52, size) &&
+        size[0] >= 26 && size[1] > 0) {
+        // Horizontal units are quarters of the rounded alphabet average.
+        // Session stores both axes in eighths.
+        *ux = 2 * ((size[0] / 26 + 1) / 2);
+        *uy = size[1];
+    }
+    DeleteDC(dc);
+}
+
 static int modal(Template *t, Session *s, u32 instance, u32 param) {
     int dpi = GetDpiForSystem();
     if (!dpi) dpi = 96;
     // Keep eighths on both axes. Legacy MS Sans Serif at 8 pt has a
     // 6 x 13 dialog base, unlike the default 8 x 16 fixed-width face.
     int ux = MulDiv(t->font * 2, dpi, 96), uy = ux;
-    if (t->face && t->font == 8) {
-        const u16 *face = t->face, *name = L"ms sans serif";
-        while (*name && (*face | 32) == *name) { ++face; ++name; }
-        if (!*face && !*name) {
-            ux = 2 * MulDiv(6, dpi, 96);
-            uy = MulDiv(13, dpi, 96);
-        }
-    }
     if (t->frame.style & 0x40) {
         s->font = CreateFontW(-MulDiv(t->font, dpi, 72), 0, 0, 0, t->weight, t->italic,
                               0, 0, t->charset, 0, 0, 0, 0, t->face ? t->face : L"MS Shell Dlg");
         if (!s->font) return -1;
+        // Preserve the two legacy 8 pt raster layouts when GDI substitutes
+        // an outline font for the requested face.
+        const u16 *face = t->face ? t->face : L"MS Shell Dlg";
+        if (t->font == 8 && face_is(face, L"ms sans serif")) {
+            ux = 2 * MulDiv(6, dpi, 96);
+            uy = MulDiv(13, dpi, 96);
+        } else if (t->font != 8 || !face_is(face, L"ms shell dlg")) {
+            measure_units(s->font, &ux, &uy);
+        }
     }
     s->unit_x = ux;
     s->unit_y = uy;
