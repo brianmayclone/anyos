@@ -108,6 +108,8 @@ fn main() {
     println!("cargo:rerun-if-changed=registry_hive.h");
     println!("cargo:rerun-if-changed=registry_app.h");
     println!("cargo:rerun-if-changed=registry_user_views.h");
+    println!("cargo:rerun-if-changed=registry_legacy_classes.h");
+    println!("cargo:rerun-if-changed=dll_image.h");
     println!("cargo:rerun-if-changed=user_class_branch.h");
     println!("cargo:rerun-if-changed=registry_store.h");
     println!("cargo:rerun-if-changed=registry_security.h");

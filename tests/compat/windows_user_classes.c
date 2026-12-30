@@ -24,7 +24,8 @@ API long __stdcall RegCloseKey(Key);
 #define ID L"{79991E42-25BC-40E2-8DC9-E6DFB89BD764}"
 #endif
 #define CLASS L"CLSID\\" ID
-#define SERVER CLASS L"\\InprocServer32"
+#define RELATIVE ID L"\\InprocServer32"
+#define SERVER L"CLSID\\" RELATIVE
 #define NEIGHBOUR L"CLSIDNeighbour." ID
 #define UNDER(path) CLASSES L"\\" path
 enum { WOW32 = 0x200, WOW64 = 0x100, READ = 0x20019, ALL = 0xf003f, STRING = 1, MISSING = 2 };
@@ -70,6 +71,21 @@ static U check_view(U view, const W *expected) {
     return 0;
 }
 
+// An explicit child view overrides the open CLSID handle for this lookup only.
+static U switch_view(Key root, const W *path, U view) {
+    Key parent;
+    if (RegOpenKeyExW(root, path, 0, READ | view, &parent)) return 1;
+    U other = view == WOW32 ? WOW64 : WOW32;
+    const W *original = view == WOW32 ? dll32 : dll64;
+    const W *switched = other == WOW32 ? dll32 : dll64;
+    U err = 0;
+    if (!matches(parent, RELATIVE, 0, original)) err = 2;
+    else if (!matches(parent, RELATIVE, other, switched)) err = 3;
+    else if (!matches(parent, RELATIVE, 0, original)) err = 4;
+    if (RegCloseKey(parent) && !err) err = 5;
+    return err;
+}
+
 static int erase(const W *path, U view) {
     Key key;
     long err = RegOpenKeyExW(USER, path, 0, ALL | view, &key);
@@ -82,6 +98,13 @@ static int erase(const W *path, U view) {
 
 static U exercise(void) {
     if (!put(UNDER(SERVER), WOW32, dll32)) return 2;
+    // A failed alternate-view lookup must not retry the physical node
+    // of the parent through the merged classes fallback.
+    Key parent, child;
+    if (RegOpenKeyExW(MERGED, L"CLSID", 0, READ | WOW32, &parent)) return 91;
+    long err64 = RegOpenKeyExW(parent, RELATIVE, 0, READ | WOW64, &child);
+    if (!err64) RegCloseKey(child);
+    if (RegCloseKey(parent) || err64 != MISSING) return 92;
     if (!put(UNDER(SERVER), WOW64, dll64)) return 3;
     if (!put(UNDER(NEIGHBOUR), WOW32, dll32)) return 4;
     if (!matches(USER, UNDER(NEIGHBOUR), WOW64, dll32)) return 5;
@@ -91,7 +114,15 @@ static U exercise(void) {
     err = check_view(WOW64, dll64);
     if (err) return 20 + err;
     err = check_view(0, sizeof(Key) == 4 ? dll32 : dll64);
-    return err ? 30 + err : 0;
+    if (err) return 30 + err;
+    err = switch_view(USER, UNDER(L"CLSID"), WOW32);
+    if (err) return 50 + err;
+    err = switch_view(USER, UNDER(L"CLSID"), WOW64);
+    if (err) return 60 + err;
+    err = switch_view(MERGED, L"CLSID", WOW32);
+    if (err) return 70 + err;
+    err = switch_view(MERGED, L"CLSID", WOW64);
+    return err ? 80 + err : 0;
 }
 
 void mainCRTStartup(void) {
