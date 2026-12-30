@@ -74,6 +74,7 @@ fn a_package_is_named_only_without_doubt() {
     }
     assert!(wording::windows(ENGINE, &format!("/x {number} /qb")).1);
     for args in [
+        "/i a.msi /qff", "/i a.msi /qnb!+-",
         "", "/i", "/i .msi", "/i a.msix", "/p evil.msp A=good.msi", "/i a.msi /p evil.msp", "/i a.msi PATCH=evil.msp",
         "/i a.msi TRANSFORMS=evil.mst", "/i a.msi /i b.msi", "/i evil X=good.msi", "/x {1}", "/i a.msi b.msi",
         "/i \"a\\\" /i b.msi\"", "/i a.msi \"/p\" evil.msp", "/i C:\\evil.msi\tX=C:\\good.msi", "/i a.msi\u{a0}X=1", &format!("/i {number}"), &format!("/x {number} /i evil.msi"),

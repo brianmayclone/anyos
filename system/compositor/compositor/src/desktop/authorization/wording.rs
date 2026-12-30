@@ -65,8 +65,7 @@ fn package(args: &str) -> Option<(&str, bool)> {
                 found = Some((file_name(target), removes));
             }
             "/quiet" | "/passive" | "/norestart" | "/promptrestart" => {}
-            // How much it shows
-            _ if lower.strip_prefix("/q").is_some_and(|how| how.chars().all(|c| "nbrf+-!".contains(c))) => {}
+            "/q" | "/qn" | "/qb" | "/qb!" | "/qb-" | "/qr" | "/qf" | "/qf+" => {}
             // A property. Two of them name more files.
             _ if !lower.starts_with(['/', '"']) && lower.split_once('=')
                 .is_some_and(|(name, _)| !matches!(name, "patch" | "transforms")) => {}
