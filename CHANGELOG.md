@@ -31,6 +31,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- Windows Installer can replace a previous version of a program in a single MSI upgrade and restore its files and registry values if the update fails.
 - 64-bit Visual C++ libraries can allocate, resize and free memory through the C runtime’s `_malloc_base`, `_calloc_base`, `_realloc_base` and `_free_base` functions.
 - 64-bit Windows programs can use the C runtime functions `_splitpath_s` and `_strupr_s` to split file paths and convert ASCII letters to uppercase within the supplied buffer.
 - Windows programs can find the IPv4 loopback interface even without a network card. 64-bit programs can also use `GetModuleBaseNameA` to look up the names of loaded modules.

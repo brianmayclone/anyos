@@ -843,7 +843,7 @@ fn cost_for_user<'a>(
     let mut searched = false;
     let mut refused = false;
     if options.unrelated {
-        // The caller found no related product, so none of these is set.
+        // Keep the match supplied by the worker and default unmatched rows to empty.
         if let Some(table) = db.get("!Upgrade") {
             let rows = table.len() / 16;
             for r in 0..rows {

@@ -21,7 +21,7 @@ pub(super) struct Options {
     pub empty_native_schedule: bool,
     /// Rows that these actions added to the Registry table.
     pub rows: Vec<super::registry::Row>,
-    /// No product that the Upgrade table names is installed.
+    /// The worker has resolved the Upgrade table before planning.
     pub unrelated: bool,
 }
 

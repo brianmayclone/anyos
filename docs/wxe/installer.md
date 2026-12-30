@@ -448,8 +448,33 @@ again with `/uninstall`. This needs the following rules:
 - `MsiSourceListAddSourceExW` checks its arguments and succeeds for an
   installed product. The kept package makes another source unnecessary.
 
-Two products that install the same file to the same place are not supported
-yet. The second one stops before it changes anything.
+### Replacing a related product
+
+The MSI worker can replace one older product when the Upgrade table selects
+the entire product and the execute sequence calls FindRelatedProducts before
+RemoveExistingProducts. The worker checks the cached package against the
+receipt, product code, upgrade code, version and installed files. It keeps
+the file and registry changes reversible until the new package succeeds.
+A failed replacement can therefore restore the old files, values, cached
+package and ownership records. This transaction covers one MSI at a time.
+It does not cover a whole installer bundle or a power failure.
+
+The worker still refuses downgrades, detection-only matches, partial removal,
+language filters and multiple matches. It requires the old MSI to fit in the
+in-memory package limit. An external cabinet can be restored from installed
+files. Services, self-registration, fonts, read-only files and deferred
+scripts in the old package are outside this path. Unrelated products still
+cannot both take ownership of the same file.
+
+Run the ignored `windows_msi_upgrade` tests in `windows_msi_engine.rs` with
+`wixl`, `msiinfo` and `msibuild` on PATH. The tests interrupt a file write
+and deny the second registry write, then check recovery and removal.
+For `external_media_upgrade`, point `WXE_MEDIA_OLD` and `WXE_MEDIA_NEW` to
+the x64 minimum runtime MSIs, and the same variables with suffix `_EXTRA`
+to the additional runtime MSIs. Each needs its own adjacent `cab1.cab`.
+The host test processes each pair separately with a simulated registry.
+With versions 14.0.24215 and 14.44.35211, the minimum runtime adds
+`Windows/System32/vcruntime140_1.dll` after a successful retry.
 
 To repeat the host test, set `WXE_MEDIA_RUNTIME=1` in addition to the
 variables named in `tests/compat/windows_msi_media.rs`. The test then starts

@@ -18,7 +18,9 @@ struct Client {
 
 thread_local! {
     static CALLS: std::cell::RefCell<Vec<String>> = Default::default();
-    static REGISTRY: std::cell::RefCell<BTreeMap<String, Vec<u8>>> = Default::default();
+    // Refuse the Nth value write once, allowing both journals to undo their changes.
+    pub(super) static FAIL_SET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static REGISTRY: std::cell::RefCell<BTreeMap<String, Vec<u8>>> = Default::default();
     static FAIL: std::cell::RefCell<Option<&'static str>> = Default::default();
 }
 
@@ -90,6 +92,9 @@ impl Client {
                             None => words(&[2, 0, 0]),
                         },
                         0x52564732 => {
+                            if FAIL_SET.with(|n| n.replace(n.get().saturating_sub(1)) == 1) {
+                                return words(&[5, 0, 0]); // ERROR_ACCESS_DENIED
+                            }
                             assert!(registry.insert(key, value).is_none());
                             words(&[0, 0, 0])
                         }
@@ -116,7 +121,7 @@ impl Read for Client {
     }
 }
 
-fn exchange(op: u16, data: Vec<u8>, properties: &str) -> u32 {
+pub(super) fn exchange(op: u16, data: Vec<u8>, properties: &str) -> u32 {
     let mut request = op.to_le_bytes().to_vec();
     request.extend_from_slice(&(properties.encode_utf16().count() as u16).to_le_bytes());
     request.extend_from_slice(&(data.len() as u32).to_le_bytes());
@@ -203,5 +208,59 @@ fn external_media_round_trip() {
     assert_eq!((status, tree(&root)), (0, before));
     assert_eq!(content(&root), original);
     assert!(REGISTRY.with(|registry| registry.borrow().is_empty()));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Test two versions of an external-cabinet runtime without running vendor code.
+#[test]
+#[ignore = "WXE_MEDIA_OLD, WXE_MEDIA_NEW and their _EXTRA counterparts name x64 runtime MSIs"]
+fn external_media_upgrade() {
+    // The test client models one owner per registry value. Test each MSI
+    // pair separately, with its own registry and scratch drive.
+    for (from, to, file) in [
+        ("WXE_MEDIA_OLD", "WXE_MEDIA_NEW", "vcruntime140.dll"),
+        ("WXE_MEDIA_OLD_EXTRA", "WXE_MEDIA_NEW_EXTRA", "mfc140.dll"),
+    ] {
+        upgrade_pair(from, to, file);
+    }
+}
+
+fn upgrade_pair(from: &str, to: &str, file: &str) {
+    let root = std::env::temp_dir().join(format!("wxe-runtime-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    for dir in ["Windows/Temp", "Windows/System32", "Program Files (x86)"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let previous = fs::DRIVE.replace(root.to_str().unwrap().into());
+    let runtime = root.join("Windows/System32").join(file);
+    let handler = root.join("Windows/System32/vcruntime140_1.dll");
+    if file == "vcruntime140.dll" { std::fs::write(&runtime, b"generated").unwrap(); }
+    let setup = root.join("Setup");
+    let install = |key| {
+        let path = std::fs::canonicalize(std::env::var(key).unwrap()).unwrap();
+        std::os::unix::fs::symlink(path.parent().unwrap(), &setup).unwrap();
+        let status = exchange(1, std::fs::read(path).unwrap(), "MSIFASTINSTALL=7 NOVSUI=1");
+        std::fs::remove_file(&setup).unwrap();
+        status
+    };
+    assert_eq!(install(from), 0);
+    let old = std::fs::read(&runtime).unwrap();
+    assert!(old.starts_with(b"MZ") && !handler.exists());
+    let files = tree(&root);
+    let values = REGISTRY.with(|v| v.borrow().clone());
+    FAIL_SET.set(2);
+    assert_eq!(install(to), 1603);
+    assert_eq!(FAIL_SET.take(), 0);
+    assert_eq!(tree(&root), files);
+    assert!(REGISTRY.with(|v| *v.borrow() == values));
+    assert!(std::fs::read(&runtime).unwrap() == old && !handler.exists());
+    assert_eq!(install(to), 0);
+
+    assert!(std::fs::read(&runtime).unwrap() != old);
+    if file == "vcruntime140.dll" {
+        assert!(std::fs::read(handler).unwrap().starts_with(b"MZ"));
+    }
+    REGISTRY.with(|v| v.borrow_mut().clear());
+    fs::DRIVE.set(previous);
     std::fs::remove_dir_all(root).unwrap();
 }
