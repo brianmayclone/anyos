@@ -184,7 +184,8 @@ Programs that use Vulkan themselves load `vulkan-1.dll`. On Windows it comes wit
 graphics driver. Here it is the loader of Khronos, for programs with 64 and with 32 bits.
 It reads its drivers from `HKLM\SOFTWARE\Khronos\Vulkan\Drivers`, where
 `libs/libwxecore/src/vulkan_registry.rs` enters those of Direct3D 11 below. A `vulkan-1.dll`
-in the folder of a program or placed in System32 by someone else comes first.
+in the folder of a program or placed in System32 by someone else comes first. The loaders
+for 64 and for 32 bits are installed on their own, so another one replaces only its kind.
 
 `scripts/wxe-mesa/build-vulkan-loader.sh` names the version and the checksums of the
 sources. The build needs both MinGW compilers and CMake, and keeps its result in
