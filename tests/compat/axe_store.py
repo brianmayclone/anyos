@@ -44,7 +44,8 @@ class Store:
         time.sleep(1)
         guest.screenshot("found")
         self.click(*FIRST_ACTION)
-        time.sleep(1)
+        # Allow the initial gallery downloads to finish rebuilding the detail page.
+        time.sleep(5)
         guest.screenshot("detail")
         self.click(*DETAIL_ACTION)
         time.sleep(1)
@@ -53,7 +54,16 @@ class Store:
         guest.screenshot("install")
         # Updating one catalog row does not print the full catalog again.
         published = rb"AXE_FINDER_PUBLISHED " + re.escape(package.encode()) + rb"\r?\n"
-        log += guest.wait(published, 240)
+        # A cold signed catalog alone can take more than four minutes.
+        # Keep the stall limit, allowing up to 15 minutes while AXE progresses.
+        deadline = time.monotonic() + 900
+        chunks = [log]
+        while True:
+            chunk = guest.wait(published + rb"|AXE-PROGRESS \d+ ", min(240, deadline - time.monotonic()))
+            chunks.append(chunk)
+            if re.search(published, chunk):
+                break
+        log = b"".join(chunks)
         time.sleep(2)
         guest.screenshot("installed-detail")
         # Installation keeps the selected edition open. Return to the results
