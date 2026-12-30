@@ -111,6 +111,22 @@ def monitor(guest, command):
         raise RuntimeError(f"monitor failed: {response[-256:]!r}")
 
 
+DD_START = rb"spawn: '/System/bin/dd' -> T(\d+) "
+DD_SUMMARY = rb"\b(\d+) bytes \([^\r\n)]*\) copied,"
+
+
+def replacement_complete(output, done):
+    # Guest.command checks the shell child's status. Also tie the success
+    # to this dd and require its final count between spawn and exit.
+    starts = list(re.finditer(DD_START, output))
+    totals = list(re.finditer(DD_SUMMARY, output))
+    exits = list(re.finditer(done, output))
+    return (len(starts) == len(totals) == len(exits) == 1
+            and starts[0].end() <= totals[0].start() < exits[0].start()
+            and b"tid=" + starts[0][1] + b" " in exits[0][0]
+            and int(totals[0][1]) == SECTORS * 512 and b"dd: " not in output)
+
+
 def interrupt_copy(guest, image, disk):
     """Remove only the fixture named old, while its foreground copy is incomplete."""
     folder = f"/Volumes/disk{disk}"
@@ -132,7 +148,7 @@ def interrupt_copy(guest, image, disk):
 
     # The driver may report removal before or after dd returns its error.
     # Require both in a fresh slice, never consume one while awaiting the other.
-    spawned = re.findall(rb"spawn: '/System/bin/dd' -> T(\d+) ", log[start:])
+    spawned = re.findall(DD_START, log[start:])
     if len(spawned) != 1:
         raise RuntimeError("expected exactly one foreground dd")
     offset = len(log)
@@ -152,7 +168,7 @@ def interrupt_copy(guest, image, disk):
         raise RuntimeError("expected dd I/O failure after unplug")
     # dd counts only complete write_all calls. A partial final block can be missing.
     # This counter says nothing about how many sectors reached the medium.
-    summaries = list(re.finditer(rb"\b(\d+) bytes \([^\r\n)]*\) copied,", output))
+    summaries = list(re.finditer(DD_SUMMARY, output))
     if len(summaries) != 1 or summaries[0].start() < error.end():
         raise RuntimeError("expected one dd summary after the I/O error")
     reported = int(summaries[0][1])

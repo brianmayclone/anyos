@@ -11,12 +11,12 @@ from copy import copy
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
 
-from usb_unplug import REGISTER, SECTORS, check_replacement, interrupt_copy, media, monitor, mounted_disk
+from usb_unplug import (REGISTER, SECTORS, check_replacement, interrupt_copy, media,
+                        monitor, mounted_disk, replacement_complete)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
 from common_base import DISK, overlay
@@ -51,8 +51,7 @@ def exercise(guest, old):
     replacement = attach("new", "second")
     folder = f"/Volumes/disk{replacement}"
     output = guest.command(f"dd if={folder}/SOURCE.BIN of={folder}/COPY.BIN bs=64k conv=fsync")
-    check(re.search(rb"\b%d bytes\b" % (SECTORS * 512), output) and b"dd: " not in output,
-          "replacement copy failed")
+    check(replacement_complete(output, guest.done), "replacement copy failed")
     guest.command("sync")
     print(f"Removed disk {disk}, copied on replacement disk {replacement}", flush=True)
 

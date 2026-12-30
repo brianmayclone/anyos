@@ -76,6 +76,19 @@ class CopyTest(unittest.TestCase):
 
 
 class ReplacementTest(unittest.TestCase):
+    START = b"spawn: '/System/bin/dd' -> T12 (flat)\n"
+    TOTAL = b"2097152 bytes (2 MiB) copied, 0.10 s\n"
+    SUCCESS = b"lxe exit: tid=12 parent=2 code=0 "
+
+    def test_replacement_requires_own_complete_dd_summary(self):
+        for output in (self.START + self.TOTAL + self.SUCCESS.replace(b"tid=12", b"tid=123"),
+                       self.START + self.TOTAL + self.SUCCESS.replace(b"parent=2", b"parent=3"),
+                       self.START + self.TOTAL + SUMMARY + self.SUCCESS,
+                       self.TOTAL + self.START + self.SUCCESS,
+                       self.START + b"buffer 2097152 bytes allocated\n" + self.SUCCESS):
+            with self.subTest(output=output), self.assertRaisesRegex(RuntimeError, "replacement copy"):
+                self.exchange(self.registration(1), output)
+
     def test_private_overlay_without_global_snapshot(self):
         with tempfile.TemporaryDirectory() as output:
             args = usb_unplug_vm.parser().parse_args(["--output", output])
@@ -120,11 +133,11 @@ class ReplacementTest(unittest.TestCase):
                 f"[auto-mount] {name} -> /Volumes/disk{disk} (7)\n"
                 f"USB Storage: registered as disk {disk} (hd{disk})\n").encode()
 
-    def exchange(self, replacement):
+    def exchange(self, replacement, output=None):
         with tempfile.TemporaryDirectory() as work:
             log = Path(work) / "guest.log"
             log.write_bytes(self.registration(8))
-            guest = Mock(log=log, offset=0)
+            guest = Mock(log=log, offset=0, done=rb"lxe exit: tid=\d+ parent=2 code=0 ")
             old = Path(work) / "old.img"
             arrivals = iter([("old", "first", self.registration(1)), ("new", "second", replacement)])
 
@@ -155,7 +168,7 @@ class ReplacementTest(unittest.TestCase):
 
             guest.send.side_effect = plug
             guest.wait.side_effect = wait
-            guest.command.side_effect = [b"2097152 bytes copied\n", b""]
+            guest.command.side_effect = [output if output is not None else self.START + self.TOTAL + self.SUCCESS, b""]
             with patch.object(usb_unplug_vm, "interrupt_copy", side_effect=interrupt) as copy:
                 try:
                     usb_unplug_vm.exercise(guest, old)
