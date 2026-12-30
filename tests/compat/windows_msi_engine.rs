@@ -116,7 +116,7 @@ mod msft;
 mod automation_abi;
 #[path = "../../libs/libwxecore/src/apartment_abi.rs"]
 mod apartment_abi;
-#[path = "../../libs/libwxecore/src/shell_link.rs"]
+#[path = "../../libs/libshelllink/src/codec.rs"]
 mod shell_link;
 
 // Host fixture for the generated WXE DLL. The production resolver verifies

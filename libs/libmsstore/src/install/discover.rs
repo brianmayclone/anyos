@@ -4,10 +4,7 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
 
-// Reuse the standalone MS-SHLLINK codec without linking the PE loader.
-#[allow(dead_code)]
-#[path = "../../../libwxecore/src/shell_link.rs"]
-mod shell_link;
+use libshelllink as shell_link;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Entry {

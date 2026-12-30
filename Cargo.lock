@@ -2483,6 +2483,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libshelllink"
+version = "0.1.0"
+
+[[package]]
 name = "libssh"
 version = "0.1.0"
 dependencies = [
@@ -2714,6 +2718,7 @@ dependencies = [
  "libhttp_client",
  "libhttps",
  "libpeinfo",
+ "libshelllink",
  "libtls",
  "libuserdirs",
  "libwxeui",

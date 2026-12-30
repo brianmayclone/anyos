@@ -16,7 +16,7 @@ pub struct Link {
     pub hotkey: u16,
 }
 
-pub(crate) fn encode(link: &Link) -> Option<Vec<u8>> {
+pub fn encode(link: &Link) -> Option<Vec<u8>> {
     // The ANSI path of LinkInfo is mandatory. All paths here are ASCII.
     if !link.target.is_ascii() || link.target.len() >= 260 {
         return None;

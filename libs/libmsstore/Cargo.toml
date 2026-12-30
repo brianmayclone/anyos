@@ -6,10 +6,11 @@ license = "MIT"
 
 [features]
 host = ["anyos_std/host", "libhttps/host", "libtls/host"]
-installation = []
+installation = ["dep:libshelllink"]
 
 [dependencies]
 anyos_std = { path = "../stdlib" }
 libhttpwire = { path = "../libhttpwire" }
 libhttps = { path = "../libhttps" }
+libshelllink = { path = "../libshelllink", optional = true }
 libtls = { path = "../libtls" }

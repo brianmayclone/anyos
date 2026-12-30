@@ -10,6 +10,7 @@ anyos_std = { path = "../stdlib" }
 libuserdirs = { path = "../libuserdirs" }
 libconf_schema = { path = "../libconf_schema" }
 libpeinfo = { path = "../libpeinfo" }
+libshelllink = { path = "../libshelllink" }
 libhttps = { path = "../libhttps" }
 libhttp_client = { path = "../libhttp_client" }
 libtls = { path = "../libtls" }
