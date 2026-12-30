@@ -112,6 +112,10 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
     for i in 0..table.len() {
         if table[i].as_mut().is_some_and(|tcb| super::stream::expire_connect(tcb, now)) {
             remove_slot_hash(stack, table, i);
+            // The others follow at the next call.
+            drop(conns);
+            crate::ipc::watch::notify(crate::ipc::watch::Source::Tcp(i as u32));
+            return;
         }
         if table[i].as_mut().is_some_and(|tcb| super::stream::forgotten(tcb, now)) {
             remove_slot_hash(stack, table, i);

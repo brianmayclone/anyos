@@ -23,7 +23,7 @@ use mount_table::{linux_proc_mountinfo, linux_proc_mounts};
 pub(super) use open::{anonymous_executable, executable_path, linux_open_proc_fd_entry, linux_open_proc_file};
 use open::{open_proc_file_on, stat_anonymous_exe};
 use process_files::{linux_proc_auxv, linux_proc_maps, linux_proc_pid_cmdline, linux_proc_pid_comm, linux_proc_pid_stat, linux_proc_pid_statm, linux_proc_pid_status, same_address_space};
-use system::{linux_blockdev_name, linux_proc_cpuinfo, linux_proc_loadavg, linux_proc_meminfo, linux_proc_partitions, linux_proc_system_stat, linux_proc_uptime};
+use system::{linux_blockdev_name, linux_proc_cpuinfo, linux_proc_loadavg, linux_proc_meminfo, linux_proc_partitions, linux_proc_system_stat, linux_proc_uptime, network_devices, vmstat};
 
 const LINUX_PROC_SELF_LINK: u16 = 130;
 const LINUX_PROC_SYS_KERNEL_DIR: u16 = 131;
@@ -38,6 +38,8 @@ const LINUX_PROC_PID_ROOT_TARGET: u16 = 137;
 const LINUX_PROC_NET: u16 = 138;
 const LINUX_PROC_NET_TCP: u16 = 139;
 const LINUX_PROC_NET_TCP6: u16 = 140;
+const NET_DEV: u16 = 170;
+const VMSTAT: u16 = 171;
 const LINUX_PROC_RANDOM_DIR: u16 = 141;
 const LINUX_PROC_BOOT_ID: u16 = 142;
 pub(super) const LINUX_PROC_NS_NET: u16 = 143;
@@ -456,6 +458,8 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         "net" | "self/net" => Some((LINUX_PROC_NET, 0)),
         "net/tcp" | "self/net/tcp" => Some((LINUX_PROC_NET_TCP, 0)),
         "net/tcp6" | "self/net/tcp6" => Some((LINUX_PROC_NET_TCP6, 0)),
+        "net/dev" | "self/net/dev" => Some((NET_DEV, 0)),
+        "vmstat" => Some((VMSTAT, 0)),
         "filesystems" => Some((LINUX_PROC_FILESYSTEMS, 0)),
         "mounts" => Some((LINUX_PROC_MOUNTS, 0)),
         "partitions" => Some((LINUX_PROC_PARTITIONS, 0)),
@@ -674,6 +678,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_NET => Some(String::from("/proc/net")),
         LINUX_PROC_NET_TCP => Some(String::from("/proc/net/tcp")),
         LINUX_PROC_NET_TCP6 => Some(String::from("/proc/net/tcp6")),
+        NET_DEV => Some(String::from("/proc/net/dev")),
         LINUX_PROC_SELF_DIR => Some(String::from("/proc/self")),
         LINUX_PROC_PID_DIR => Some(format!("/proc/{}", crate::task::scheduler::linux_pid_translate(pid, false)?)),
         LINUX_PROC_THREAD_DIR => {
@@ -881,6 +886,8 @@ fuseblk\n"
         LINUX_PROC_STAT => linux_proc_system_stat().into_bytes(),
         LINUX_PROC_UPTIME => linux_proc_uptime().into_bytes(),
         LINUX_PROC_MEMINFO => linux_proc_meminfo().into_bytes(),
+        VMSTAT => vmstat().into_bytes(),
+        NET_DEV => network_devices().into_bytes(),
         LINUX_PROC_CPUINFO => linux_proc_cpuinfo().into_bytes(),
         LINUX_PROC_LOADAVG => linux_proc_loadavg().into_bytes(),
         LINUX_PROC_VERSION => alloc::format!("Linux version {} (anyOS)\n", super::process::RELEASE).into_bytes(),

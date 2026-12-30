@@ -848,6 +848,11 @@ pub(crate) fn arm_signal_sleep(until: Option<u32>) -> bool {
     arm_sleep(until, 0, None)
 }
 
+/// The same, where one of `set` ends the sleep even if it is blocked.
+pub(crate) fn arm_sleep_with_signals(until: u32, set: u64) -> bool {
+    arm_sleep(Some(until), set, None)
+}
+
 fn arm_sleep(until: Option<u32>, set: u64, exact: Option<u64>) -> bool {
     let mut guard = SCHEDULER.lock();
     let cpu_id = get_cpu_id();

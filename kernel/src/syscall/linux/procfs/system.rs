@@ -1,6 +1,7 @@
 //! What /proc says about the whole computer: memory, processors, load and disks.
 use super::*;
 
+/// Shmem and Slab are not counted. Programs that expect the names get zero.
 pub(super) fn linux_proc_meminfo() -> String {
     let total_kb =
         (crate::memory::physical::total_frames() as u64 * crate::memory::FRAME_SIZE as u64) / 1024;
@@ -24,28 +25,56 @@ SwapCached:            0 kB\n\
 Active:                0 kB\n\
 Inactive:              0 kB\n\
 SwapTotal:      {:>8} kB\n\
-SwapFree:       {:>8} kB\n",
+SwapFree:       {:>8} kB\n\
+Shmem:                 0 kB\n\
+Slab:                  0 kB\n",
         total_kb, free_kb, available_kb, buffers_kb, swap_total_kb, swap_free_kb
     )
 }
 
+pub(super) fn vmstat() -> String {
+    let (read, written) = crate::memory::swap::moved_pages();
+    format!("nr_free_pages {}\npswpin {read}\npswpout {written}\n", crate::memory::physical::free_frame_count())
+}
+
+/// The interfaces that programs also find through sockets
+pub(super) fn network_devices() -> String {
+    let mut out = String::from(
+        "Inter-|   Receive                                                |  Transmit\n \
+face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n",
+    );
+    let mut line = |name, rx_bytes: u64, rx_packets: u64, tx_bytes: u64, tx_packets: u64| {
+        let _ = writeln!(out, "{name:>6}: {rx_bytes:>7} {rx_packets:>7}    0    0    0     0          0         0 \
+            {tx_bytes:>8} {tx_packets:>7}    0    0    0     0       0          0");
+    };
+    line("lo", 0, 0, 0, 0);
+    #[cfg(target_arch = "x86_64")]
+    if netns::current_id() == 0 && crate::drivers::network::is_available() {
+        let io = crate::net::io_stats();
+        line("eth0", io.rx_bytes, io.rx_packets, io.tx_bytes, io.tx_packets);
+    }
+    out
+}
+
+/// Busy and idle time of a processor in hundredths of a second
+fn processor_times(cpu: usize) -> (u64, u64) {
+    use crate::task::scheduler::{per_cpu_idle_ticks, per_cpu_total_ticks};
+    let hz = crate::arch::hal::timer_frequency_hz().max(1);
+    let (total, idle) = (u64::from(per_cpu_total_ticks(cpu)), u64::from(per_cpu_idle_ticks(cpu)));
+    (total.saturating_sub(idle) * 100 / hz, idle * 100 / hz)
+}
+
 pub(super) fn linux_proc_system_stat() -> String {
     let threads = crate::task::scheduler::list_threads();
-    let ticks: u64 = threads.iter().map(|thread| thread.cpu_ticks as u64).sum();
     let running = threads
         .iter()
         .filter(|thread| thread.state == "running" || thread.state == "ready")
         .count();
-    let cpu_count = crate::arch::hal::cpu_count().max(1);
-    let per_cpu_ticks = ticks / cpu_count as u64;
-    let mut out = format!("cpu  {} 0 0 0 0 0 0 0 0 0\n", ticks,);
-    for cpu in 0..cpu_count {
-        let cpu_ticks = if cpu + 1 == cpu_count {
-            ticks.saturating_sub(per_cpu_ticks * (cpu_count.saturating_sub(1) as u64))
-        } else {
-            per_cpu_ticks
-        };
-        let _ = writeln!(out, "cpu{} {} 0 0 0 0 0 0 0 0 0", cpu, cpu_ticks);
+    let times: Vec<_> = (0..crate::arch::hal::cpu_count().max(1)).map(processor_times).collect();
+    let (busy, idle) = times.iter().fold((0, 0), |sum, time| (sum.0 + time.0, sum.1 + time.1));
+    let mut out = format!("cpu  {busy} 0 0 {idle} 0 0 0 0 0 0\n");
+    for (cpu, (busy, idle)) in times.iter().enumerate() {
+        let _ = writeln!(out, "cpu{cpu} {busy} 0 0 {idle} 0 0 0 0 0 0");
     }
     let _ = writeln!(out, "intr 0");
     let _ = writeln!(out, "ctxt {}", threads.len());
@@ -56,11 +85,11 @@ pub(super) fn linux_proc_system_stat() -> String {
     out
 }
 
+/// Time since the start, and the idle time of all processors together
 pub(super) fn linux_proc_uptime() -> String {
-    let ms = crate::syscall::handlers::sys_uptime_ms() as u64;
-    let seconds = ms / 1000;
-    let centis = (ms % 1000) / 10;
-    format!("{}.{:02} {}.{:02}\n", seconds, centis, seconds, centis)
+    let centis = crate::syscall::handlers::sys_uptime_ms() as u64 / 10;
+    let idle: u64 = (0..crate::arch::hal::cpu_count().max(1)).map(|cpu| processor_times(cpu).1).sum();
+    format!("{}.{:02} {}.{:02}\n", centis / 100, centis % 100, idle / 100, idle % 100)
 }
 
 /// Split the APIC IDs of the online processors at the SMT and package

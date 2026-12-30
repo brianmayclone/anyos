@@ -27,12 +27,13 @@ mod software;
 mod present;
 mod protocol;
 mod record;
+mod shaped;
 pub(crate) mod shared;
 pub(crate) mod shm;
 mod size;
 mod tray_menu;
 use core::cell::{Cell, RefCell};
-use drawable::{value, Drawables, GraphicsContext};
+use drawable::{shape, value, Drawables, GraphicsContext};
 use protocol::{coord, id, put16, put32, word, State};
 
 const DISPLAY_CLOSED: &str = "display connection closed";
@@ -419,9 +420,13 @@ impl Display {
         let title = if flags & ui::WIN_FLAG_BORDERLESS != 0 { 0 } else {
             dpi::scale_size(28, self.desktop.scale)
         };
-        if surface.depth == 32 && flags & ui::WIN_FLAG_BORDERLESS != 0 {
-            win.set_color(0);
+        if flags & ui::WIN_FLAG_BORDERLESS != 0 {
+            if surface.depth == 32 || self.tree.shapes.is_cut(xid) {
+                win.set_color(0);
+            }
+            self.tree.shapes.frameless.insert(xid);
         }
+        let surface = self.tree.get(xid)?;
         let canvas = ui::Canvas::new(lw, lh);
         if !canvas.set_pixel_size(cw, ch) && (lw, lh) != (cw, ch) {
             win.destroy();
@@ -1429,6 +1434,7 @@ impl Display {
                     Err(code) => return error(code, xid),
                 };
                 self.release_grabs(xid);
+                self.xi.release_hidden(&self.tree);
                 self.close_view(xid);
                 if let Some(item) = self.tray.get_mut(&xid) {
                     item.native = None;
@@ -2231,6 +2237,8 @@ impl Display {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 send(fd, &self.state.cursor_name(seq, b))?;
             }
+            shape::OPCODE => self.reshape(fd, b)?,
+            protocol::XFIXES if b[1] == 21 && b.len() == 20 => self.reshape(fd, b)?,
             protocol::XFIXES => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 send(fd, &self.regions.request(seq, b, self.base))?;

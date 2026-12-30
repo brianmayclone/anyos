@@ -177,6 +177,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
     };
     anyos_std::user_dirs::ensure(); // The home folder leads to them.
     let path = alloc::format!("{}/usr/bin/env", config.rootfs);
+    liblxecore::running::clear(&config, display.into());
     let tid = process::lxe_spawn(&path, &cmd);
     if tid == u32::MAX {
         return Err("cannot launch /usr/bin/env, run lxe init first");

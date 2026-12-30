@@ -683,7 +683,7 @@ fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let answer = protocol::query_extension(7, &ext, false);
     assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
     let names = protocol::query_extension(8, &req(99, 0, 4), false);
-    assert_eq!(names[1], 10);
+    assert_eq!(names[1], 11);
     assert_eq!(&names[51..70], b"\x0cBIG-REQUESTS\x05RANDR");
     assert_eq!(&names[70..110], b"\x0fXInputExtension\x17Generic Event Extension");
     assert_eq!(&names[110..129], b"\x08XINERAMA\x09XKEYBOARD");
@@ -2327,6 +2327,28 @@ fn a_release_goes_the_way_of_its_press() {
 }
 
 #[test]
+fn a_hidden_window_does_not_hold_the_pointer() {
+    let (mut tree, mut input) = pointer_windows(&[4], 0);
+    let mut grab = req(xi::OPCODE, 51, 28);
+    put32(&mut grab, 4, 5);
+    put16(&mut grab, 16, 2);
+    grab[18..20].copy_from_slice(&[1, 1]);
+    put16(&mut grab, 22, 1);
+    put32(&mut grab, 24, 0b1110000);
+    assert_eq!(input.request(1, &grab, &tree, (0, 0, 0), 0, 4).unwrap()[8], 0);
+    input.release_hidden(&tree);
+    assert!(input.grabbed());
+    // The window itself or one around it may go.
+    for hidden in [5, 4] {
+        input.request(1, &grab, &tree, (0, 0, 0), 0, 4);
+        tree.get_mut(hidden).unwrap().mapped = false;
+        input.release_hidden(&tree);
+        assert!(!input.grabbed());
+        tree.get_mut(hidden).unwrap().mapped = true;
+    }
+}
+
+#[test]
 fn passive_button_grabs_track_modifiers_and_wildcard_exceptions() {
     let mut buttons = buttons::Buttons::default();
     let mut state = State::default();
@@ -3115,7 +3137,7 @@ mod buffers {
             assert_eq!(protocol::query_extension(1, &ext, true)[8..12], answer);
         }
         let names = protocol::query_extension(1, &req(99, 0, 4), true);
-        assert_eq!(names[1], 12);
+        assert_eq!(names[1], 13);
         assert_eq!(names.len(), 32 + id(&names, 4) as usize * 4);
     }
 }
@@ -3526,6 +3548,9 @@ fn a_client_below_its_title_bar_stays_where_it_asks_to_be() {
     assert_eq!(place((3, 25)), (3, 53));
     assert_eq!(place((0, 0)), (0, 53));
 }
+
+#[path = "x11_shape.rs"]
+mod shape;
 
 #[path = "x11_dashes.rs"]
 mod dashes;
