@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
 import linux_gui
-from fat_files import add, files
+from fat_files import add, files, payload
 from run import check
 
 # Name, size in MiB, format, device in front of the drive
@@ -42,12 +42,12 @@ sync
 
 
 def marker(name):
-    return f"anyOS FAT fixture {name}\n".encode()
+    return payload(f"anyOS FAT fixture {name}\n".encode())
 
 
 def check_exchange(found):
-    # All four copies of node are identical. A separate marker distinguishes
-    # a cross-volume copy from copying the same file within one volume.
+    # node is identical on all four media. The second copy identifies its
+    # source in every sector, so mixed or reordered sectors also fail.
     destinations = []
     for name, have in found.items():
         check(have.get("ID.BIN") == marker(name), f"{name}: wrong medium marker")
@@ -56,7 +56,7 @@ def check_exchange(found):
     check(len(destinations) == 1, f"unexpected copy destinations: {destinations}")
     dest = destinations[0]
     received = found[dest]
-    sources = [name for name in found if received.get("source medium.bin") == marker(name)]
+    sources = [name for name in found if received.get("source medium.bin") == found[name]["ID.BIN"]]
     check(len(sources) == 1 and sources[0] != dest, f"{dest}: missing or invalid source marker")
     source = sources[0]
     check(received.get("from another.bin") == found[source]["renamed file.bin"],

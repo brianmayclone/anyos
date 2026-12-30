@@ -41,6 +41,25 @@ class Exchange(unittest.TestCase):
                 check_exchange(self.media)
             self.dest[key] = self.media["card"].pop(key)
 
+    def test_source_has_numbered_sectors_on_every_medium(self):
+        for name, have in self.media.items():
+            raw = have["ID.BIN"]
+            self.assertEqual(len(raw), 2 << 20)
+            prefix = f"anyOS FAT fixture {name}\n".encode()
+            for index in range(4096):
+                start = index * 512
+                self.assertEqual(raw[start:start + 512],
+                                 (prefix + index.to_bytes(4, "little")).ljust(512, b"\0"))
+
+    def test_mixed_and_repeated_sectors(self):
+        raw = self.dest["source medium.bin"]
+        other = self.media["xhci"]["ID.BIN"]
+        for offset in (0, 512, len(raw) // 2, len(raw) - 512):
+            for sector in (other[offset:offset + 512], raw[512:1024] if not offset else raw[:512]):
+                self.dest["source medium.bin"] = raw[:offset] + sector + raw[offset + 512:]
+                with self.subTest(offset=offset), self.assertRaises(RuntimeError):
+                    check_exchange(self.media)
+
     def test_source_marker_must_survive(self):
         self.media["uas"]["ID.BIN"] = marker("xhci")
         with self.assertRaises(RuntimeError):

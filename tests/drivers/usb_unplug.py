@@ -11,16 +11,10 @@ import subprocess
 import tempfile
 import time
 
-from fat_files import add, files
+from fat_files import SECTORS, add, files, payload
 
-SECTORS = 4096
 OLD = b"anyOS detached source sector"
 NEW = b"anyOS replacement source sector"
-
-
-def payload(marker):
-    return b"".join(marker + i.to_bytes(4, "little").ljust(512 - len(marker), b"\0")
-                    for i in range(SECTORS))
 
 
 @contextmanager

@@ -1,6 +1,15 @@
-"""Read all files of a FAT16 or FAT32 image without changing it."""
+"""Prepare and inspect disposable FAT16 and FAT32 test images."""
 from pathlib import Path
 import struct
+
+
+SECTORS = 4096
+
+
+def payload(marker):
+    """Identify both the medium and the position of each synthetic sector."""
+    return b"".join(marker + i.to_bytes(4, "little").ljust(512 - len(marker), b"\0")
+                    for i in range(SECTORS))
 
 
 def files(path):
