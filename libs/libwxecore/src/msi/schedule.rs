@@ -684,13 +684,23 @@ pub(super) fn early(db: &Streams) -> Option<Vec<&str>> {
     early_for(db, &Default::default(), |_| None)
 }
 
+#[cfg(test)]
 pub(super) fn early_for<'a>(
     db: &'a Streams,
     options: &super::options::Options,
     fresh: impl FnOnce(&str) -> Option<bool>,
 ) -> Option<Vec<&'a str>> {
+    early_plan(db, options, fresh).map(|(names, _)| names)
+}
+
+pub(super) fn early_plan<'a>(
+    db: &'a Streams,
+    options: &super::options::Options,
+    fresh: impl FnOnce(&str) -> Option<bool>,
+) -> Option<(Vec<&'a str>, BTreeMap<&'a str, &'a str>)> {
+    let mut stops = BTreeMap::new();
     let Some(table) = db.get("!CustomAction") else {
-        return Some(Vec::new());
+        return Some((Vec::new(), stops));
     };
     let pool = strings(db)?;
     let actions = index(db, &pool, table)?;
@@ -707,7 +717,7 @@ pub(super) fn early_for<'a>(
                 && super::sequence::given_condition(db, &pool, options, s.condition) != Some(false)
         })
     else {
-        return Some(Vec::new());
+        return Some((Vec::new(), stops));
     };
     // No action may be dispatched while its order relative to costing
     // or another prefix action is ambiguous, including at the boundary.
@@ -727,6 +737,14 @@ pub(super) fn early_for<'a>(
     let mut called_dll = false;
     for step in &ordered[..=last] {
         if step.order <= 0 {
+            continue;
+        }
+        // A DLL can change the input of an error action. Evaluate it at
+        // its original position, even when the initial value was false.
+        if called_dll && matches!(actions.get(step.name), Some((19, 0, _))) {
+            if step.name == "LaunchConditions" { return None; }
+            stops.insert(step.name, step.condition);
+            plan.push(step.name);
             continue;
         }
         // Only resolve installation state against the local product cache.
@@ -786,7 +804,7 @@ pub(super) fn early_for<'a>(
             _ => return None,
         }
     }
-    (plan.len() <= 128).then_some(plan)
+    (plan.len() <= 128).then_some((plan, stops))
 }
 
 #[cfg(test)]
@@ -916,6 +934,28 @@ mod tests {
             assert!(early(&db).is_none());
             assert!(super::super::sequence::steps(&db, &strings(&db).unwrap(), &Default::default()).is_none());
         }
+    }
+
+    #[test]
+    fn early_stop_uses_live_properties_only_after_a_dll() {
+        let package = |order: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Set", "Stop", "Verify"], &["#1", "#19", "#1"],
+                &["Lib", "", "Lib"], &["Set", "Blocked", "Verify"], &["", "", "", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["Set", "Stop", "Verify", "CostFinalize"],
+                &["", "Flag = 7", "", ""], &["#31", order, "#33", "#1000"],
+            ]),
+        ]);
+        let db = package("#32");
+        let (names, stops) = early_plan(&db, &Default::default(), |_| None).unwrap();
+        assert_eq!(names, ["Set", "Stop", "Verify"]);
+        assert_eq!(stops.get("Stop"), Some(&"Flag = 7"));
+        assert!(early(&package("#30")).is_none());
+        assert!(early(&package("#31")).is_none());
+        assert_eq!(early(&package("#34")).unwrap(), ["Set", "Verify"]);
     }
 
     #[test]
@@ -1410,68 +1450,7 @@ mod tests {
         db.get_mut("!CustomAction").unwrap()[4] = 0x81;
         assert!(early_for(&db, &Default::default(), |_| Some(true)).is_none());
     }
-
-    #[test]
-    #[ignore = "WXE_TEST_STORAGES_MSI must point to a package"]
-    fn steps_of_a_package() {
-        use std::os::unix::fs::FileExt;
-        let file = std::fs::File::open(std::env::var("WXE_TEST_STORAGES_MSI").unwrap()).unwrap();
-        let size = file.metadata().unwrap().len() as usize;
-        let db = super::super::compound::decode_metadata(size, |at, out: &mut [u8]| file.read_exact_at(out, at as u64).ok()).unwrap();
-        let pool = strings(&db).unwrap();
-        let options = super::super::options::Options::default();
-        std::println!("installshield {:?}", super::super::installshield::validate(&db, &pool).is_some());
-        std::println!("source {:?}", super::super::properties::reads_source(&db, &pool));
-        let table = db.get("!CustomAction").unwrap();
-        let actions = index(&db, &pool, table);
-        let steps = ordered_steps(&db, &pool);
-        std::println!("index {:?}", actions.is_some());
-        std::println!("steps {:?}", steps.is_some());
-        if let (Some(actions), Some(steps)) = (&actions, &steps) {
-            let cost = steps.iter().find(|s| s.order > 0 && s.name == "CostFinalize");
-            let mut recognized = Vec::new();
-            for group in steps.chunk_by(|a, b| a.order == b.order) {
-                if group.len() > 1 && group[0].order > 0 && cost.is_some_and(|c| group[0].order < c.order)
-                    && module_inputs(&db, &pool, table, actions, group) == Some(true)
-                {
-                    recognized.push(group[0].order);
-                }
-            }
-            // Bound diagnostic output even when every row shares one number.
-            let mut shown = 0;
-            'groups: for (i, step) in steps.iter().enumerate() {
-                if step.order <= 0 {
-                    continue;
-                }
-                let peers = steps[i + 1..].iter().take_while(|s| s.order == step.order);
-                for other in peers {
-                    if shown == 128 {
-                        std::println!("additional sequence pairs omitted");
-                        break 'groups;
-                    }
-                    shown += 1;
-                    let result = if recognized.contains(&step.order) {
-                        "module inputs"
-                    } else if disabled_dll(actions, step) || disabled_dll(actions, other) {
-                        "disabled"
-                    } else {
-                        match independent(&pool, table, actions, step, other) {
-                            Some(true) => "independent",
-                            Some(false) => "unresolved",
-                            None => "invalid",
-                        }
-                    };
-                    std::println!("tie {} {} {} {}", step.order, step.name, other.name, result);
-                }
-            }
-        }
-        std::println!("early {:?}", early_for(&db, &options, |_| Some(true)));
-        std::println!("late {:?}", before_files(&db, &options, &[], |_| Some(true)));
-        std::println!("after {:?}", after_commit(&db));
-        for step in steps.unwrap_or_default() {
-            std::println!("{} {} {:?} first={:?} given={:?}", step.order, step.name, step.condition,
-                super::super::sequence::first_condition(&db, &pool, step.condition),
-                super::super::sequence::given_condition(&db, &pool, &options, step.condition));
-        }
-    }
 }
+
+#[cfg(test)]
+mod diagnostic;

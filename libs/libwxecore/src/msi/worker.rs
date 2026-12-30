@@ -374,7 +374,7 @@ fn run_early(
         options.rows = stored_rows(stored).ok_or(FAILED)?;
     }
     super::installshield::validate(db, &pool).ok_or(BAD_PACKAGE)?;
-    let actions = super::schedule::early_for(db, options, |_| Some(true)).ok_or(BAD_PACKAGE)?;
+    let (actions, stops) = super::schedule::early_plan(db, options, |_| Some(true)).ok_or(BAD_PACKAGE)?;
     let mut cost = Vec::new();
     if let Some(last) = actions.last() {
         cost = super::schedule::cost_prefix(db, last, |_| Some(true)).ok_or(BAD_PACKAGE)?;
@@ -401,20 +401,21 @@ fn run_early(
     if !install || stored.is_some() {
         return Ok(());
     }
-    let mut initial = Vec::new();
-    for (name, value) in &options.values {
-        for field in [name, value] {
-            for unit in field.encode_utf16().chain(core::iter::once(0)) {
-                initial.extend_from_slice(&unit.to_le_bytes());
-            }
-        }
-    }
+    let mut initial = options.session_input();
     let mut changes = super::options::Options::default();
     let names = super::schedule::terminal(db).ok_or(BAD_PACKAGE)?;
     terminal.0 = names.map(|name| name.map(String::from));
     // Without InstallExecute the entire deferred script runs at
     // InstallFinalize. Both generation hooks precede its first file change.
     for name in done.into_iter().chain(generate) {
+        if let Some(text) = stops.get(name) {
+            if text.trim().is_empty() || live_condition(text, &initial)? {
+                fs::write(2, b"[wxe-msi] the package ends the installation with a message\n");
+                return Err(FAILED);
+            }
+            options.checked_stops.push(String::from(name));
+            continue;
+        }
         changes = immediate_call(name, &initial)?;
         options.launch_checked |= name == "LaunchConditions" && actions.contains(&name);
         initial.clear();

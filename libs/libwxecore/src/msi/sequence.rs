@@ -897,7 +897,7 @@ fn cost_for_user<'a>(
         if ty == 19 {
             // Display a message and end the installation. Removal and
             // recovery replay a session that has already passed this point.
-            if !options.replay {
+            if !options.replay && !options.checked_stops.iter().any(|name| name == action.name) {
                 let mut input = props.clone();
                 absent_inputs(action.condition, &mut input);
                 match condition(action.condition, &input) {

@@ -1,0 +1,66 @@
+//! Read-only inspection of a package supplied to the host test.
+use super::*;
+
+#[test]
+#[ignore = "WXE_TEST_STORAGES_MSI must point to a package"]
+fn steps_of_a_package() {
+    use std::os::unix::fs::FileExt;
+    let file = std::fs::File::open(std::env::var("WXE_TEST_STORAGES_MSI").unwrap()).unwrap();
+    let size = file.metadata().unwrap().len() as usize;
+    let db = super::super::compound::decode_metadata(size, |at, out: &mut [u8]| file.read_exact_at(out, at as u64).ok()).unwrap();
+    let pool = strings(&db).unwrap();
+    let options = super::super::options::Options::default();
+    std::println!("installshield {:?}", super::super::installshield::validate(&db, &pool).is_some());
+    std::println!("source {:?}", super::super::properties::reads_source(&db, &pool));
+    let table = db.get("!CustomAction").unwrap();
+    let actions = index(&db, &pool, table);
+    let steps = ordered_steps(&db, &pool);
+    std::println!("index {:?}", actions.is_some());
+    std::println!("steps {:?}", steps.is_some());
+    if let (Some(actions), Some(steps)) = (&actions, &steps) {
+        let cost = steps.iter().find(|s| s.order > 0 && s.name == "CostFinalize");
+        let mut recognized = Vec::new();
+        for group in steps.chunk_by(|a, b| a.order == b.order) {
+            if group.len() > 1 && group[0].order > 0 && cost.is_some_and(|c| group[0].order < c.order)
+                && module_inputs(&db, &pool, table, actions, group) == Some(true)
+            {
+                recognized.push(group[0].order);
+            }
+        }
+        // Bound diagnostic output even when every row shares one number.
+        let mut shown = 0;
+        'groups: for (i, step) in steps.iter().enumerate() {
+            if step.order <= 0 {
+                continue;
+            }
+            let peers = steps[i + 1..].iter().take_while(|s| s.order == step.order);
+            for other in peers {
+                if shown == 128 {
+                    std::println!("additional sequence pairs omitted");
+                    break 'groups;
+                }
+                shown += 1;
+                let result = if recognized.contains(&step.order) {
+                    "module inputs"
+                } else if disabled_dll(actions, step) || disabled_dll(actions, other) {
+                    "disabled"
+                } else {
+                    match independent(&pool, table, actions, step, other) {
+                        Some(true) => "independent",
+                        Some(false) => "unresolved",
+                        None => "invalid",
+                    }
+                };
+                std::println!("tie {} {} {} {}", step.order, step.name, other.name, result);
+            }
+        }
+    }
+    std::println!("early {:?}", early_for(&db, &options, |_| Some(true)));
+    std::println!("late {:?}", before_files(&db, &options, &[], |_| Some(true)));
+    std::println!("after {:?}", after_commit(&db));
+    for step in steps.unwrap_or_default() {
+        std::println!("{} {} {:?} first={:?} given={:?}", step.order, step.name, step.condition,
+            super::super::sequence::first_condition(&db, &pool, step.condition),
+            super::super::sequence::given_condition(&db, &pool, &options, step.condition));
+    }
+}

@@ -379,6 +379,14 @@ probe as well. Place `RequireFlag.msi` at `C:\multi.msi` and
 `CancelAction.msi` at `C:\CancelAction.msi`. Run `scheduled.exe` to
 check cancellation, property propagation, installation and removal.
 
+Use `--scheduled-stop` with the same file layout. The first DLL sets
+`Flag` to 7. A type 19 error action between that DLL and Verify tests
+`Flag = 7 AND BLOCK_ACTION` in the live session. With `BLOCK_ACTION=1`,
+installation must return 1603 before Verify can cancel with 1602. Without
+the switch, Verify runs and the usual cancellation, failure, installation
+and removal checks apply. The preview can still refuse an installation
+when the condition is already true before any DLL runs.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without

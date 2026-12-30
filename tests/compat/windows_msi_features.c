@@ -160,6 +160,10 @@ void mainCRTStartup(void) {
     if (MsiInstallProductW(L"C:\\CancelAction.msi", L"BLOCK_LAUNCH=1") != 1603 ||
         GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(82);
+#elif defined(WXE_SCHEDULED_STOP)
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"BLOCK_ACTION=1") != 1603 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(83);
 #endif
     if (MsiInstallProductW(L"C:\\CancelAction.msi", 0) != 1602 ||
         GetFileAttributesW(BASE) != UINT32_MAX)

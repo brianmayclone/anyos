@@ -12,6 +12,8 @@ pub(super) struct Options {
     pub immediate: bool,
     /// The live session passed LaunchConditions before the first DLL.
     pub launch_checked: bool,
+    /// Type 19 conditions already false at their position in the live session.
+    pub checked_stops: Vec<String>,
     pub cost_action: Option<String>,
     /// DLL actions between CostFinalize and the start of the script that the
     /// live session has already run or passed over.
@@ -28,6 +30,18 @@ pub(super) struct Options {
 }
 
 impl Options {
+    pub(super) fn session_input(&self) -> Vec<u8> {
+        let mut initial = Vec::new();
+        for (name, value) in &self.values {
+            for field in [name, value] {
+                for unit in field.encode_utf16().chain(core::iter::once(0)) {
+                    initial.extend_from_slice(&unit.to_le_bytes());
+                }
+            }
+        }
+        initial
+    }
+
     pub fn parse(line: &str) -> Result<Self, u32> {
         Self::parse_detailed(line).map_err(|_| 1639)
     }
