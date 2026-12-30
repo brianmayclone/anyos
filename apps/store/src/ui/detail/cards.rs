@@ -23,6 +23,11 @@ pub(super) fn cards(
     let (x, w) = (l.right_x, l.right);
     heading(view, "Choose a version", x, y, w);
     y += 34;
+    let multiple_windows = options
+        .iter()
+        .filter(|&&i| state.packages[i].product.is_some())
+        .count()
+        > 1;
     for (pos, i) in options.into_iter().enumerate() {
         let pkg = &state.packages[i];
         let selected = i == index;
@@ -35,7 +40,7 @@ pub(super) fn cards(
             Platform::Windows => "Windows",
         };
         let title = match id {
-            _ if p == Platform::Windows && pkg.present => format!("{} · {}", name, pkg.pkg_type),
+            _ if p == Platform::Windows && multiple_windows => pkg.pkg_type.clone(),
             "kid3" => format!("{} · KDE", name),
             "kid3-qt" | "transmission-qt" => format!("{} · Qt", name),
             "transmission-gtk" => format!("{} · GTK", name),
