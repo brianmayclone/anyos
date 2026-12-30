@@ -17,7 +17,7 @@ fn every_water_takes_traced_light() {
     for (name, text) in [("plain", shaders::FS_WATER), ("reflecting", shaders::FS_REFLECT), ("mirroring", shaders::FS_MIRRORED)] {
         assert!(traced_shader::water(text).is_some(), "{name}");
         // As `Water::linear` does it.
-        let linear = text.replace(gpu_shaders::WATER_HAZE, gpu_shaders::WATER_AIR).replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR);
+        let linear = gpu_shaders::linear_water(text);
         assert!(linear != text && traced_shader::water(&linear).is_some(), "{name}, linear");
     }
 }

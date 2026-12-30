@@ -163,15 +163,15 @@ fn roots_and_powers_of_vectors_keep_all_components() {
 #[test]
 fn rich_programs_translate_and_fit_one_submission() {
     let sky = forger::FS_SKY.replace(rich::SKY_END, rich::SKY_LINEAR);
-    let water = forger::FS_REFLECT.replace(rich::WATER_HAZE, rich::WATER_AIR).replace(rich::WATER_END, rich::WATER_LINEAR);
+    let water = rich::linear_water(forger::FS_REFLECT);
     // The water with a mirror image has a place in it for every point.
     let place = |s: &str| s.replace("varying float vBed;\n", "varying float vBed;\nvarying vec3 vPlace;\n").replace("    vSurface = place;\n", "    vSurface = place;\n    vPlace = (uMVP * vec4(place, 1.0)).xyw;\n");
     let mirrored_vs = place(forger::VS_WATER);
-    let mirrored = forger::FS_MIRRORED.replace("varying float vBed;\n", "varying float vBed;\nvarying vec3 vPlace;\nuniform sampler2D uMirror;\nuniform vec3 uAcross;\n").replace(rich::WATER_HAZE, rich::WATER_AIR).replace(rich::WATER_END, rich::WATER_LINEAR);
-    assert!(mirrored_vs.contains("vPlace = ") && mirrored.contains("uniform sampler2D uMirror") && mirrored.contains(rich::WATER_LINEAR));
-    let plain = forger::FS_WATER.replace(rich::WATER_HAZE, rich::WATER_AIR).replace(rich::WATER_END, rich::WATER_LINEAR);
+    let mirrored = rich::linear_water(&forger::FS_MIRRORED.replace("varying float vBed;\n", "varying float vBed;\nvarying vec3 vPlace;\nuniform sampler2D uMirror;\nuniform vec3 uAcross;\n"));
+    assert!(mirrored_vs.contains("vPlace = ") && mirrored.contains("uniform sampler2D uMirror") && mirrored.contains("float glitter"));
+    let plain = rich::linear_water(forger::FS_WATER);
     assert!(sky.contains(rich::SKY_LINEAR));
-    assert!(water.contains(rich::WATER_LINEAR) && water.contains(rich::WATER_AIR) && plain.contains(rich::WATER_AIR) && plain.contains(rich::WATER_LINEAR));
+    assert!(water.contains(rich::WATER_LINEAR) && water.contains(rich::WATER_AIR) && plain.contains(rich::WATER_AIR) && plain.contains("float glitter"));
     let [layered_vs, layered_fs] = rich::layered();
     // What a hall needs has its place in both, and goes with traced light.
     for fs in [rich::FS_TERRAIN, &layered_fs[..]] {

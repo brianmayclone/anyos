@@ -135,7 +135,7 @@ impl Water {
 
     /// The shader for the linear light of the high quality picture.
     pub(super) fn linear(fragment: &str) -> String {
-        fragment.replace(gpu_shaders::WATER_HAZE, gpu_shaders::WATER_AIR).replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR)
+        gpu_shaders::linear_water(fragment)
     }
 
     /// The uniforms glass and water have in common.

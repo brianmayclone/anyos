@@ -515,9 +515,27 @@ pub const WATER_HAZE: &str = "clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1
 pub const WATER_AIR: &str = "length(vSurface - uEye);
     haze = max(1.0 - pow(0.36788, haze * haze * uFog.x), clamp(haze / uFog.y * 5.0 - 4.0, 0.0, 1.0));";
 pub const WATER_LINEAR: &str = "color = color * color * clamp(uBrightness * 2.4, 0.0, 1.25);
-    float moon = clamp(-dot(ray, uSunDir) * 60.0 - 59.0, 0.0, 1.0) * (1.0 - uSunOpacity);
-    color += sparkle * 3.0 + moon * 0.5;
+    // A wide soft path below the moon that glitters close by. A narrow bright
+    // one would turn every wave into a white stripe.
+    float moon = clamp(-13.0 - 14.0 * toward, 0.0, 1.0) * (1.0 - uSunOpacity);
+    color += sparkle * 3.0 + moon * moon * (0.045 + moon * 0.08);
     gl_FragColor = vec4(mix(color, uSkyHorizon * uSkyHorizon * 1.25, haze), alpha);";
+
+/// Close by the path of the moon glitters.
+const MOON: &str = "moon * 0.08";
+const MOON_GLITTER: &str = "moon * mix(0.08, glitter * glitter * 0.14, clamp(1.4 - vDist * 0.02, 0.0, 1.0))";
+const GLITTER: &str = "float glitter = max(sin(dot(vSurface, vec3(9.7, 0.0, 3.1)) + a * 2.0) + sin(dot(vSurface, vec3(-4.1, 0.0, 12.3)) + b * 2.0) + c - 0.7, 0.0);
+    color += sparkle";
+
+/// Water for the picture in linear light. The one that follows rays through
+/// the blocks has no room left for the glitter.
+pub fn linear_water(fragment: &str) -> alloc::string::String {
+    let linear = fragment.replace(WATER_HAZE, WATER_AIR).replace(WATER_END, WATER_LINEAR);
+    if fragment.contains("vec4 voxel;") {
+        return linear;
+    }
+    linear.replace(MOON, MOON_GLITTER).replace("color += sparkle", GLITTER)
+}
 
 pub const VS_SCREEN: &str = "attribute vec2 aPosition;
 varying vec2 vUv;
