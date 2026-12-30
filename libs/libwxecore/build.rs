@@ -209,6 +209,7 @@ fn main() {
     println!("cargo:rerun-if-changed=dwrite_file.h");
     println!("cargo:rerun-if-changed=dwrite_outline.h");
     println!("cargo:rerun-if-changed=dwrite_custom.h");
+    println!("cargo:rerun-if-changed=dwrite_collected.h");
     println!("cargo:rerun-if-changed=dwrite_color.h");
     println!("cargo:rerun-if-changed=dwrite_color_runs.h");
     println!("cargo:rerun-if-changed=dwrite_local.h");

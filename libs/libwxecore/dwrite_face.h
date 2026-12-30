@@ -265,7 +265,10 @@ static Hr dw_gdi_glyphs(Object *o, float em, float dpi, const Matrix *m, int nat
 #include "dwrite_color.h"
 #include "dwrite_face3.h"
 static Object dw_face = {dw_face_methods, 1, NULL};
+static Object *dw_collected_face(Object *);
 static Object *dw_face_of(Object *o) {
+    Object *collected = dw_collected_face(o);
+    if (collected) return collected;
     if (!dw_is_installed(o)) return o;
     Object *fixed = dw_entry(o) < DW_FIXED ? NULL : dw_fixed_face();
     return fixed ? fixed : &dw_face;
