@@ -25,6 +25,27 @@ eine erneute Installation bestätigen. Keine Linux-Basis zurücksetzen.
 - Die Windows-MSI-Fälle bleiben unter #2511, #2964 und #7 getrennt.
   Eine gemeinsame Ursache ist nicht nachgewiesen.
 
+## Einordnung der Nachtests
+
+Bei den 42 Installationen auf der Alltagsplatte stehen fünf Abschlüsse
+sechs erneuten Fehlern gegenüber. Die 31 offenen Fälle verteilen sich so:
+
+- 19 Linux-Programme waren schon vorhanden oder im Store gesperrt.
+  Der Paketvorgang für L04 wurde auf dieser Platte tatsächlich ausgeführt.
+  Die separate Prüfung auf einer frischen Kopie steht unten.
+- Acht Windows-Fälle bleiben vor der Lizenzannahme oder am Informationsdialog
+  stehen. Bei R013, R021 und R043 ist der Dialog jetzt lesbar erreichbar.
+  Für R009, R014, R015, R019 und R046 steht der Nachtest noch aus.
+- Drei Herstellerseiten ergaben keinen Download (R002, R005, R031).
+  Die beobachteten Hindernisse unterscheiden sich.
+- R012 bleibt wegen Treiber und Anmeldung auf den Setup-Dialog begrenzt.
+
+Unter den sechs erneuten Fehlern ist keine gemeinsame Ursache gesichert.
+R026 und R032 enden beide im Windows Installer, aber an unterschiedlichen
+Stellen. Für R008, R018, M11 und M16 stehen die Einzelbefunde in der Tabelle.
+Ein sichtbares Hauptfenster zählt als Start. Ein Fehler eines Hilfsprozesses
+bleibt dabei vermerkt und die Nutzbarkeit ist gesondert zu prüfen.
+
 ## Installationsstand auf der aktualisierten Platte
 
 Die Suche nach einem erneuten Installationsweg begann im Store unter
