@@ -81,7 +81,7 @@ fn environment() -> Result<Vec<String>, String> {
 
 /// The status of the program. An error if it was not started, because its
 /// settings would not be safe.
-fn run(words: &[&str]) -> Result<u32, String> {
+fn run(words: &[&str], script: Option<(&str, usize)>) -> Result<u32, String> {
     let mut stat = [0u32; 7];
     for (path, message) in [(HOST, "the macOS runtime is not installed"), (words[0], "no such file")] {
         if fs::stat(path, &mut stat) != 0 {
@@ -91,6 +91,11 @@ fn run(words: &[&str]) -> Result<u32, String> {
     }
     anyos_std::i18n::init(); // before the environment, which names the language
     let mut env = environment()?;
+    // A script may restart its interpreter with different options. Only the
+    // final arguments supplied by the caller are document candidates.
+    if let Some((bundle, documents)) = script {
+        env.push(format!("MXE_SCRIPT_DOCUMENTS={documents}:{bundle}/Contents/"));
+    }
     let (listener, name) = desktop::listen().unzip();
     let mut keys = None;
     if let Some(name) = name {
@@ -120,7 +125,7 @@ fn run(words: &[&str]) -> Result<u32, String> {
 
 /// The same for the command line.
 fn run_here(words: &[&str]) -> ! {
-    process::exit(run(words).unwrap_or_else(|message| {
+    process::exit(run(words, None).unwrap_or_else(|message| {
         println!("mxe: {}", message);
         126
     }))
@@ -218,7 +223,10 @@ fn run_bundle(program: &str, files: &[&str]) -> Result<u32, String> {
     image.read_at(0, &mut head[..len]).map_err(|e| format!("{}", e))?;
     drop(image);
     let args = libmxecore::arguments(&head[..len], program, files).map_err(|e| format!("{}", e))?;
-    run(&args.iter().map(String::as_str).collect::<Vec<_>>())
+    let script = program.split_once("/Contents/")
+        .filter(|_| head[..len].starts_with(b"#!"))
+        .map(|(bundle, _)| (bundle, files.len()));
+    run(&args.iter().map(String::as_str).collect::<Vec<_>>(), script)
 }
 
 fn main() {

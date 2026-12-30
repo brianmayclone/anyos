@@ -147,9 +147,34 @@ KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMe
   else if ([_delegate respondsToSelector:@selector(application:openFiles:)]) [_delegate application:self openFiles:files];
   else if ([_delegate respondsToSelector:@selector(application:openFile:)]) for (NSString *f in files) [_delegate application:self openFile:f];
 }
+// Keep interpreter arguments out of the open-documents event. The launcher
+// supplies the number of trailing documents, including zero, for script apps.
+static NSUInteger firstDocument(NSArray *args) {
+  const char *entry = getenv("MXE_SCRIPT_DOCUMENTS");
+  if (!entry || !args.count) return 1;
+  char *end;
+  unsigned long count = strtoul(entry, &end, 10);
+  if (end == entry || *end != ':' || end[1] != '/' || count >= args.count) return 1;
+  NSString *prefix = [NSString stringWithUTF8String:end + 1];
+  // Ignore a marker inherited by an unrelated helper.
+  for (NSUInteger i = 1; i < args.count - count; ++i) {
+    if ([[args objectAtIndex:i] hasPrefix:prefix]) {
+      unsetenv("MXE_SCRIPT_DOCUMENTS");
+      return args.count - count;
+    }
+  }
+  return 1;
+}
 - (void)_launched {
-  NSMutableArray *files = [NSMutableArray array]; NSArray *a = [[NSProcessInfo processInfo] arguments]; NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-  if (![d objectForKey:@"NSTreatUnknownArgumentsAsOpen"] || [d boolForKey:@"NSTreatUnknownArgumentsAsOpen"]) for (NSUInteger i = 1; i < [a count]; i++) if ([[a objectAtIndex:i] hasPrefix:@"/"]) [files addObject:[a objectAtIndex:i]];
+  NSMutableArray *files = [NSMutableArray array];
+  NSArray *args = [[NSProcessInfo processInfo] arguments];
+  NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+  if (![d objectForKey:@"NSTreatUnknownArgumentsAsOpen"] || [d boolForKey:@"NSTreatUnknownArgumentsAsOpen"]) {
+    for (NSUInteger i = firstDocument(args); i < args.count; ++i) {
+      NSString *arg = [args objectAtIndex:i];
+      if ([arg hasPrefix:@"/"]) [files addObject:arg];
+    }
+  }
   if ([files count]) [self _openFiles:files];
   else if (![_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)] || [_delegate applicationShouldOpenUntitledFile:self]) { if ([_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) [_delegate applicationOpenUntitledFile:self]; }
   [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidFinishLaunchingNotification object:self];
