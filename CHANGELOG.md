@@ -19,6 +19,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Files and folders
 
+- Finder asks for approval when copying to the shared Applications or Library folder, regardless of capitalization. It reports when the copy was cancelled (#2813).
 - In Finder, Ctrl+A now selects all files in icon view. Dragging a selected row in list view carries the whole selection. Clicking without dragging selects just that row (#2870, #2871).
 
 ### Drivers
@@ -44,6 +45,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- Win64 console hosts can attach child processes to separate pseudo consoles, resize them and close them even when their pipes are idle or full (#3016).
 - Windows Installer checks the current session when a deferred action tests its own missing property alongside a removal action (#7).
 - Visual Studio Code for Windows opens with 8 GB of memory. You can edit and save text files and search the Extensions view. The integrated terminal and installation of the German language pack failed in testing (#2955).
 - DirectWrite keeps fonts with the same matching score in their original order, including collections with more than 1,024 fonts in one family (#2955).
