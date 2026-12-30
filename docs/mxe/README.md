@@ -56,6 +56,7 @@ tracked in issue #2224.
 | Bluetooth, location, MIDI, screen recording, text recognition, `AVAssetReader`, voices, printers through CUPS | the interfaces exist and report that nothing is there |
 | `SMAppService`, `FileProvider`, GSS | the interfaces exist and report that nothing is there |
 | `Network` | the state of the network, connections over TCP can be opened and closed; no transfer of data, no TLS |
+| `SystemConfiguration` | Dynamic store sessions accept options and retain the callback context. The store is empty and sends no change notifications. |
 | Libraries of macOS: libcurl, zlib, ncurses, ICU, libxml2, libxslt, expat, SQLite, libffi | built from the free sources |
 | `AVAudioPlayer` | uncompressed WAV files |
 | Installer packages (`.pkg`, also inside a `.dmg`) | after a check of the signature their applications are installed, and the files that all users share go to `/Library/Application Support`; scripts, drivers, services and command line tools of a package are left out; no packages in Apple's newer archive format |

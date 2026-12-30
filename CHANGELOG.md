@@ -222,6 +222,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Mac programs can query the top of the main thread’s stack from any thread, including on Apple silicon (#2946).
 - Mac programs can read and write XDR integers, floating-point values, byte sequences and strings in memory and files (#2949).
 - Mac apps can select the drawing font and point size in an explicit or current graphics context (#2947).
+- Mac programs can now open a SystemConfiguration session with options. Network settings in this store remain empty (#2969).
 - MXE preserves menu and menu item subclasses when copying nested menus (#2935).
 - Mac apps can query menu sizes. The calculation includes separators and skips hidden items (#2942).
 - Mac apps using legacy WebKit views can connect their frame load delegates during startup. Embedded pages remain unsupported (#2924).

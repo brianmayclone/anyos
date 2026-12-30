@@ -523,7 +523,8 @@ class Builder:
         run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "encode")
         for name in ("network", "remote", "service", "undo", "xmltree", "xpc"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-            run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
+            extra = [self.root / f"{FRAMEWORKS}/SystemConfiguration.framework/SystemConfiguration".lstrip("/")] if name == "network" else []
+            run("ld64.lld", *common, *parts, *extra, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *extra]), "-o", out / name)
         services = self.root / f"{FRAMEWORKS}/CoreServices.framework/CoreServices".lstrip("/")
         parts = self.objects("test", [source / "watch.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, services, core, objc, self.libsystem(parts, [cxx, abi, objc, core, services]), "-o", out / "watch")
