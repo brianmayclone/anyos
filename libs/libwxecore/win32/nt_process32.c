@@ -8,6 +8,7 @@ u32 __stdcall GetCurrentProcessId(void);
 u32 __stdcall GetProcessId(u32);
 u32 __stdcall OpenProcess(u32, int, u32);
 int __stdcall GetExitCodeProcess(u32, u32 *);
+int __stdcall IsWow64Process(u32, int *);
 int __stdcall GetProcessAffinityMask(u32, u32 *, u32 *);
 int __stdcall TerminateProcess(u32, u32);
 u32 __stdcall CreateToolhelp32Snapshot(u32, u32);
@@ -114,13 +115,17 @@ u32 WIN(NtQueryInformationProcess, 20) NtQueryInformationProcess(u32 process, u3
     if (size != bytes) return NT_SIZE_MISMATCH;
     if (!out) return NT_FAULT;
     if (!id) return NT_BAD_HANDLE;
-    const u32 peb = own(process) ? *(u32 *)PTR(U(teb()) + 0x30) : 0;
+    // The process block has the same place in every program with 32 bits. Of
+    // the others, such a program does not learn it.
+    int narrow = own(process);
+    if (!narrow && !IsWow64Process(process, &narrow)) narrow = 0;
+    const u32 peb = narrow ? *(u32 *)PTR(U(teb()) + 0x30) : 0;
     if (used) *used = bytes;
     switch (class) {
     case DEBUG_PORT: *out = 0; return 0; // No debugger can attach to a PE32 process yet.
     case DEBUG_FLAGS: *out = 1; return 0;
     case DEBUG_OBJECT: *out = 0; return NT_NO_DEBUG_PORT;
-    case WOW64: *out = peb ? peb : 1; return 0;
+    case WOW64: *out = peb; return 0;
     }
     u32 code = 259, mask = 1, system;
     GetExitCodeProcess(process, &code);

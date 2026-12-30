@@ -321,12 +321,14 @@ u32 WIN(InterlockedCompareExchange, 12) InterlockedCompareExchange(volatile u32 
 }
 int WIN(IsDebuggerPresent, 0) IsDebuggerPresent(void) { return *(u8 *)PTR(DWORD(teb() + 0x30) + 2); }
 int WIN(IsWow64Process, 8) IsWow64Process(u32 handle, int *out) {
-    if (handle != UINT32_MAX || !out) {
-        SetLastError(handle != UINT32_MAX ? 6 : 87);
+    if (!out) {
+        SetLastError(87);
         return 0;
     }
-    *out = 1;
-    return 1;
+    // The kernel answers 1 for a program with 64 bits and 2 for one with 32.
+    const u32 kind = handle == UINT32_MAX ? 2 : wxe_call(0x2dd, handle, 4, 0, 0);
+    if (kind) *out = kind == 2;
+    return kind != 0;
 }
 int WIN(IsWow64Process2, 12) IsWow64Process2(uintptr_t process, uint16_t *machine, uint16_t *native) {
     int wow;
@@ -847,7 +849,7 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
 u32 WIN(GetProcessId, 4) GetProcessId(u32);
 #include "application_restart.h"
 
-// Memory of other processes is not reachable from PE32 programs.
+// Memory of other processes can only be read from PE32 programs.
 static int own_process(u32 process) {
     const u32 id = process == UINT32_MAX ? 0 : GetProcessId(process);
     if (!id && process != UINT32_MAX) return 0; // ERROR_INVALID_HANDLE
@@ -860,7 +862,14 @@ int WIN(VirtualProtectEx, 20) VirtualProtectEx(u32 process, void *address, u32 s
 }
 int WIN(ReadProcessMemory, 20) ReadProcessMemory(u32 process, const void *address, void *out, u32 size, u32 *done) {
     if (done) *done = 0;
-    if (!own_process(process)) return 0;
+    if (process != UINT32_MAX && GetProcessId(process) != GetCurrentProcessId()) {
+        // The kernel checks the rights of the handle.
+        uint64_t copied = 0;
+        const uint64_t args[4] = {U(address), U(out), size, U(&copied)};
+        const u32 read = wxe_call(0x31c, process, 0, U(args), 0);
+        if (done) *done = (u32)copied;
+        return read != 0;
+    }
     if (IsBadReadPtr(address, size) || IsBadWritePtr(out, size)) {
         SetLastError(299); // ERROR_PARTIAL_COPY
         return 0;
