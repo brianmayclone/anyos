@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "${1:?usage: build-msi-property-compare.sh OUT [--mixed]}"
-[[ $# == 1 || ( $# == 2 && $2 == --mixed ) ]] || exit 2
+mkdir -p "${1:?usage: build-msi-property-compare.sh OUT [--mixed|--registry]}"
+[[ $# == 1 || ( $# == 2 && ( $2 == --mixed || $2 == --registry ) ) ]] || exit 2
 out=$(cd "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -12,7 +12,9 @@ printf 'core\n' >hello.txt
 printf 'optional\n' >second.txt
 printf 'shared\n' >shared.txt
 
-for name in pass block; do
+cases=(pass block)
+if [[ ${2:-} == --registry ]]; then cases+=(missing); fi
+for name in "${cases[@]}"; do
     minimum=10
     if [[ $name == block ]]; then minimum=11; fi
     condition='Installed Or (CURRENT >= MinVersion)'
@@ -31,6 +33,8 @@ for name in pass block; do
     if [[ ${2:-} == --mixed ]]; then
         sed -i '/<Media /a\
     <Property Id="Label" Value="ä"/>' "$name.wxs"
+    elif [[ ${2:-} == --registry ]]; then
+        sed -i '/<Property Id="CURRENT"/d' "$name.wxs"
     fi
     wixl -o "$out/$name.msi" "$name.wxs"
     if [[ ${2:-} == --mixed ]]; then
@@ -38,5 +42,17 @@ for name in pass block; do
         printf '\r\n\r\n1252\t_ForceCodepage\r\n' >_ForceCodepage.idt
         msibuild "$out/$name.msi" -i _ForceCodepage.idt
         msiinfo export "$out/$name.msi" _ForceCodepage | grep -a '^1252'
+    elif [[ ${2:-} == --registry ]]; then
+        package="$out/$name.msi"
+        value=CurrentMajorVersionNumber
+        if [[ $name == missing ]]; then value=MissingMajorVersionProbe; fi
+        for table in AppSearch RegLocator InstallExecuteSequence; do
+            msiinfo export "$package" "$table" >"$table.idt"
+        done
+        printf 'CURRENT\tMajorVersion\r\n' >>AppSearch.idt
+        printf 'MajorVersion\t2\tSoftware\\Microsoft\\Windows NT\\CurrentVersion\t%s\t18\r\n' "$value" >>RegLocator.idt
+        sed -i '/^AppSearch\t/d' InstallExecuteSequence.idt
+        printf 'AppSearch\t\t25\r\n' >>InstallExecuteSequence.idt
+        msibuild "$package" -i RegLocator.idt -i AppSearch.idt -i InstallExecuteSequence.idt
     fi
 done

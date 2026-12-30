@@ -564,6 +564,23 @@ case-insensitive equality. Expect the same three exit codes. The worker
 evaluates conditions containing non-ASCII text with the PE UTF-16 ordering
 and limited case folding, requiring both branches to be understood.
 
+For registry discovery (#7), use `--registry` instead and copy all three
+packages to a fresh guest. This variant omits CURRENT from the Property
+table. AppSearch at 25 requests the raw HKLM value CurrentMajorVersionNumber
+from the 64-bit Windows NT CurrentVersion key before LaunchConditions at
+100. Run the following with SysWOW64 msiexec and `/qn` in order.
+
+| Command | Registry input | Minimum | Expected exit |
+| --- | --- | --- | --- |
+| `/i c:/missing.msi` | Missing value | #10 | 1603 |
+| `/i c:/block.msi` | CurrentMajorVersionNumber | #11 | 1603 |
+| `/i c:/pass.msi` | CurrentMajorVersionNumber | #10 | 0 |
+| `/x c:/pass.msi` | Installed product | — | 0 |
+
+Only the successful install should publish MsiFeatures/hello.txt (5 bytes).
+This checks the two comparison thresholds without writing registry values
+or distinguishing views that expose the same version.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without
