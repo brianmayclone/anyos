@@ -71,6 +71,8 @@ fn homes() -> Result<bool, FsError> {
         ("half", 0, 0xF00, (OWNER, 0xF00)),
         ("owned", CALLER, 0xFFF, (CALLER, 0xFFF)),
         ("custom", 0, 0xF11, (0, 0xF11)),
+        ("grouped", OWNER, 0xFF0, (OWNER, 0xF00)),
+        ("grouped-other", CALLER, 0xFF0, (CALLER, 0xFF0)),
     ] {
         let path = format!("{MOUNT}/{name}");
         mkdir(&path)?;
@@ -81,6 +83,12 @@ fn homes() -> Result<bool, FsError> {
             let st = lstat(&path)?;
             right &= (st.uid, st.mode) == after;
         }
+    }
+    let new = format!("{MOUNT}/new-account");
+    crate::task::users::make_home(&new, OWNER, OWNER);
+    for path in [&new, &format!("{new}/Documents")] {
+        let st = lstat(path)?;
+        right &= (st.uid, st.gid, st.mode) == (OWNER, OWNER, 0xF00);
     }
     Ok(right)
 }

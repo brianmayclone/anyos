@@ -16,6 +16,7 @@ pub use numbers::next_uid;
 pub(crate) use numbers::{after as number_after, parse as parse_highest};
 pub use provision::secret as system_secret;
 pub use provision::{configure, disable, disabled_profile, domain, sync_rights};
+pub(crate) use provision::make_home;
 #[cfg(feature = "kunit")]
 pub(crate) use provision::{claim_home, keep_apart};
 use crate::sync::spinlock::Spinlock;

@@ -371,10 +371,25 @@ pub(super) fn claim_homes() {
     }
 }
 
+/// The folder of a new account
+pub(crate) fn make_home(home: &str, uid: u16, gid: u16) {
+    let docs = alloc::format!("{home}/Documents");
+    for folder in [home, &docs] {
+        let _ = vfs::mkdir_with_mode(folder, Some(0xF00));
+        // It may have been there already.
+        let _ = vfs::set_mode(folder, 0xF00);
+        let _ = vfs::set_owner(folder, uid, gid);
+    }
+}
+
 /// Folders with an owner stay as they are. One that is closed but has no
 /// owner yet was left behind when the computer stopped between the two steps.
 pub(crate) fn claim_home(home: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     let Ok(st) = vfs::lstat(home) else { return Ok(()) };
+    if (st.uid, st.mode) == (uid, 0xFF0) && !st.is_symlink {
+        // Earlier versions made it so, also for the group.
+        return vfs::set_mode(home, 0xF00);
+    }
     if st.uid != 0 || !matches!(st.mode, 0xFFF | 0xF00) || st.is_symlink || st.file_type != FileType::Directory {
         return Ok(());
     }
