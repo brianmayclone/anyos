@@ -338,6 +338,14 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
         status = 1601;
     }
+    // A native worker sends a final error without a payload, then exits.
+    // Let it close its sole pipe writer before msiexec can tear it down.
+    // Preserve the reported MSI status even if the pipe has already closed.
+    if (ok && status) {
+        Byte unused;
+        unsigned count = 0;
+        ReadFile(out[0], &unused, 1, &count, NULL);
+    }
     if (status == 1639)
         OutputDebugStringA("[wxe-msi] worker rejected property list\n");
     if (!status && session) {

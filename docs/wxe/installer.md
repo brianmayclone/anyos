@@ -283,6 +283,12 @@ bash tests/compat/build-pe-msi-session.sh game/test32.exe game/test64.exe -DWXE_
 
 The installation worker runs with the caller's identity and receives package
 bytes or a product code and bounded UTF-16 installation properties over pipes.
+The worker sends a final error as a status word without a payload. After
+reading that word the caller closes its request writer and reads for the
+end of the reply pipe before returning the original MSI error (#2992).
+An interrupted exchange skips this read. Pipe closure occurs during cleanup
+and does not prove process exit. Check the worker exits separately with
+the two-account probe.
 The [native installer guide](README.md#windows-installer-packages) covers
 the supported file transactions, registry updates and AppSearch lookups.
 PE64 installations store the original package and its receipt alongside
@@ -598,6 +604,11 @@ Compare plain and gate on UID 1000 to isolate the privilege check.
 Compare gate and high on root to isolate the version check. Both conditions
 fail for high on UID 1000. A 1602 result requires the deliberate Verify
 cancellation. A 1603 result requires refusal before Verify.
+For #2992 repeat with System32 and `--registry --check-x64` on separate
+fresh overlays. Require one worker for refusal and two for the live search
+and DLL path. Each must have exactly one successful exit with the installer
+as parent between worker start and installer exit. A cascade message alone
+cannot identify a worker.
 
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
