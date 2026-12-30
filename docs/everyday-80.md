@@ -123,6 +123,10 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 70 | A20 | Store, F-Droid v2026.07.1 | ja | ja | ja | ja | KOReader ohne Netzwerk und Ton. Im achtseitigen Quickstart Guide von der Einleitung über „User Interface“ zu „User Interface Tips“ geblättert und zurück auf Seite 2. |
 | 71 | L11 | Store, Debian 1:5.1.5+dfsg-2+deb12u1 | ja | nein | ? | ? | Krita entpackt, ldconfig kann die temporäre Cache-Datei nicht anlegen [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 72 | M15 | [Krita 5.3.5 Universal](https://krita.org/en/download/), Surf | ja | ja | ja | ja | Ohne Netzwerk und Ton Punkte.png aus M06 geöffnet, links drei schwarze Punkte untereinander gezeichnet. Als Probe72.png gespeichert, Dokument geschlossen und über Recent Images mit allen drei Punkten erneut geöffnet. |
+| 73 | R026 | [LibreOffice 26.8.4.1 x64 MSI](https://www.libreoffice.org/download/), Surf | ja | nein | ? | ? | SHA-256 bestätigt. Finder → Windows Installer → Yes. „The installation could not be completed“. SysWOW64 PE32 meldet zuerst unzureichende Administratorrechte, LaunchConditions 1603. Später CostFinalize 1620, Prozessende 1603 [#7](https://github.com/brianmayclone/anyos/issues/7). |
+| 74 | L08 | Store, Debian 3.4.1+dfsg-2+b1 | ja | nein | ? | ? | Blender entpackt. Nach ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873) meldet der Store unvollständige Einrichtung und schlägt eine Terminaleingabe vor. Keine manuelle Reparatur. |
+| 75 | M13 | [DBeaver Community 26.3.1 Apple Silicon](https://dbeaver.io/download/), Surf | ja | ja | ja | nein | Ohne Netzwerk und Ton. Zusatzdownload für SQLite abgebrochen. New SQL script zweimal geöffnet. Eingegebener Text unsichtbar, Save deaktiviert, Script.sql laut Protokoll zweimal leer [#2987](https://github.com/brianmayclone/anyos/issues/2987). |
+| 76 | L12 | Store, Debian 22.12.3-2+deb12u2 | ja | nein | ? | ? | Kdenlive entpackt. ldconfig kann die temporäre Cachedatei nicht schreiben, Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 
 ## Erste zehn Versuche
 
@@ -405,8 +409,30 @@ L16 und L20 erfolgte nach diesem Neustart. Okular zeigte die Test-PDF.
 Beim Doppelklick im Finder erschien die Programmauswahl. Der frühere
 MuPDF viewer für Android öffnete dieselbe Seite erneut.
 
+## Zwischenstand nach 76 Versuchen
+
+| Stufe | Ja | Nein | Ungeprüft |
+| --- | ---: | ---: | ---: |
+| Laden | 73 | 3 | 0 |
+| Installieren | 36 | 30 | 10 |
+| Start | 41 | 12 | 23 |
+| Aufgabe | 29 | 6 | 41 |
+
+19 Windows-, 20 Linux-, 17 Mac- und 20 Android-Programme.
+Bei allen 20 Linux-Programmen scheiterte die Paketpflege an
+[#2873](https://github.com/brianmayclone/anyos/issues/2873).
+Acht davon starteten dennoch, bei sechs gelang die Aufgabe.
+Der Start von Krita, Blender und Kdenlive für Linux steht noch aus.
+
+Der Store zeigte keine App-Updates an. Das System wurde wegen des
+knappen Platzes auf dem Host regulär heruntergefahren. Die Sicherungen
+60 und 70 bleiben erhalten. Offen sind R012 Drive for desktop und die
+Mac-Versionen M10 FreeCAD, M14 darktable und M16 LibreOffice.
+
 ## Kontrollen
 
+- M13, `dbeaver-ce-26.3.1-macos-aarch64.dmg`, 132 136 544 Bytes. SHA-256 im installierten 7-Zip wie im [Herstellerrelease](https://github.com/dbeaver/dbeaver/releases/tag/26.3.1) `e05a8c547893919976edf3b0db167d7d977befbf9af9a352cdb24ba4721e5552`.
+- R026, `LibreOffice_26.8.4_Win_x86-64.msi`, 376 360 960 Bytes. SHA-256 im installierten 7-Zip wie bei [The Document Foundation](https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi.mirrorlist) `ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db`.
 - R043, `KeePass-2.62-Setup.exe`, 4 598 984 Bytes. SHA-256 im installierten 7-Zip wie auf der [Projektseite](https://sourceforge.net/projects/keepass/files/KeePass%202.x/2.62/KeePass-2.62-Setup.exe/download) `84cd9829fc4dbb04320db69d7bc78dbe29a70142c16b474d4acd7463dc45409e`.
 - R018, `paint.net.5.2.1.install.x64.zip`, 90 504 314 Bytes. SHA-256 im installierten 7-Zip wie im [Herstellerrelease](https://github.com/paintdotnet/release/releases/tag/v5.2.1) `8ea8fd2b72cd658cfe1b1e4702cc462bb90121c48247724e836143c8bdb4dfbd`.
 
