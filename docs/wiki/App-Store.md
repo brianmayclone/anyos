@@ -1,14 +1,19 @@
 # App Store
 
-![App Store with search and categories](../../assets/screenshots/anyos-store-discover.png)
-
 1. Open **App Store** from the Dock or the launcher.
-2. Search, or choose **anyOS**, **Debian** (Linux), **Android** or **macOS** on the left.
-3. Open the details and read what was tested.
-4. Choose **Get**. When it is done, choose **Open**. The program is also in
-   **Applications**.
+2. Search or choose a category. **Discover** shows a selection of apps.
+3. Choose **Get** to see what was tested. When several versions are available,
+   **Version** lets you change the recommendation before you install.
+4. Choose **Install**, then **Open**. Desktop apps also appear in **Applications**.
 
-The apps on the page **Android** cannot be installed yet in the published versions of
+For example, search for **Firefox**. One result offers both Firefox ESR for
+Linux and Firefox for Mac when both are available. The recommendation uses
+the strongest recorded test. Read the notes to see which tasks worked.
+
+**Updates** and **Installed** show apps together across sources. When you
+have more than one version installed, select the one you want to manage.
+
+Android apps cannot be installed yet in the published versions of
 anyOS. [Details](../axe/README.md#published-versions)
 
 ## What the labels mean
@@ -27,7 +32,7 @@ needs the internet and takes longer than later installations.
 ## Remove a program
 
 - Android and macOS programs: open them in the App Store and choose **Remove**.
-- Linux programs, in Terminal: `lxe apt remove PACKAGE`
+- For Linux programs, use **Remove** where available or `lxe apt remove PACKAGE` in Terminal.
 - Programs in **Settings → Apps**: open **Details** and choose **Uninstall**, if it is
   offered. Your documents stay.
 

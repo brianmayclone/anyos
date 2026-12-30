@@ -1,19 +1,34 @@
 # App Store
 
 Open **App Store** in Applications. Discover shows two featured apps and a
-selection of editorial recommendations. Search covers programs for anyOS, Linux and macOS.
-To browse one source, choose **anyOS**, **Debian**, **Android** or **macOS** in the sidebar. Use the
-arrows next to the page number to see more entries.
+selection of editorial recommendations. Search, categories, **Updates** and
+**Installed** cover all available sources. Use the arrows beside the page number
+to see more entries.
 
-![Discover featuring Blender and Visual Studio Code](../assets/screenshots/anyos-store-vscode.png)
+## Choosing a version
+
+The Store groups editions by [reviewed package identifiers](../apps/store/src/identity.rs).
+Matching display names alone cannot join editions. A search for a known product
+such as Firefox shows the product ahead of add-ons and mentions in descriptions.
+Use a more specific query such as Firefox Klar to find a different product.
+
+Choose **Get** to review the recommended edition. Open **Version** to choose
+another one. The recommendation uses the strongest recorded test for that
+edition. For equal results the order is anyOS, Linux, Windows, Mac, Android.
+An app that only started ranks below one with a tested task. An untested app
+ranks above a known failure. Check the notes for limitations.
+
+**Installed** selects an installed edition, **Updates** one with an update.
+The version picker still shows the other editions. Installing or removing
+one edition leaves the others in place.
 
 ## Installing software
 
 Native apps can be opened from their installed bundles. The Store uses
 `apkg` to install, upgrade and remove packages it manages. **Refresh**
 updates the native index and checks the configured source for LXE metadata. The
-**Updates** view covers native packages, Android apps and the macOS programs
-of the list.
+**Updates** view also checks supported Linux vendor packages, Android apps and
+Mac programs from the catalog.
 
 Linux apps show a status based on checks performed under LXE.
 
@@ -49,13 +64,11 @@ network access to the Debian mirror before retrying.
 The published versions of anyOS [cannot install Android apps yet](axe/README.md#published-versions).
 This section describes images with the Android system files.
 
-anyOS comes with a list of about 6,000 Android apps, so the **Android** page is
-never empty. In the background, `/System/storekeeper` loads the signed catalogs
+The local index includes about 6,000 Android apps. Search can hide unsupported apps. In the background, `/System/storekeeper` loads the signed catalogs
 ten minutes after you sign in and then every six hours. If a source cannot be
 reached, it tries again after two minutes, then after longer and longer pauses.
 It first loads only a small signature. The large catalogs are read only if this
-signature, your Android apps or anyOS changed since the last time. Opening the
-App Store checks for a new list at once.
+signature, your Android apps or anyOS changed since the last time. Opening the Store checks local profiles. **Refresh** requests a new list.
 
 F-Droid's catalog has 80 MB. After the first time only the changes are loaded,
 about 2 MB for three days. Catalogs that offer no changes are loaded whole.
@@ -102,8 +115,7 @@ results and system information to the vendor.
 
 ## macOS programs
 
-The page **macOS** offers free programs that were used by hand in anyOS. They
-run through [MXE](mxe/README.md) and carry its name. [What was tried](app-compatibility.md#macos-apps)
+Free Mac programs in search and categories run through [MXE](mxe/README.md). [What was tried](app-compatibility.md#macos-apps)
 lists what works in each of them and what does not.
 
 **Get** and then **Install** download the program from its maker, not from
@@ -113,7 +125,7 @@ installed. The program then appears in **Applications** and shows **Open**.
 **Remove** deletes it, but keeps the documents and settings in the home folder.
 
 Mac programs that you installed yourself from a disk image are shown under
-**macOS** and **Installed** too. The Store can open and remove them, not update them.
+**Installed** too. The Store can open and remove them, not update them.
 
 The same works in the Terminal:
 
@@ -359,7 +371,7 @@ test covers denial and retry,
 opening and reopening package details, both administrator approvals and the
 first XZoom window. [Desktop magnification remains open](https://github.com/brianmayclone/anyos/issues/486).
 
-`store_mxe.py` installs a small Mac program from the macOS page, opens it, and
+`store_mxe.py` installs a small Mac program from search, opens it, and
 removes it again. It downloads the program from its maker.
 
 The Claude progress check uses a fresh image without a preinstalled LXE

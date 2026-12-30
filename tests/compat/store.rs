@@ -7,6 +7,14 @@ mod axe_source;
 pub use axe_source::{shared_icon, source, UPSTREAM};
 #[path = "../../apps/store/src/catalog.rs"]
 mod catalog;
+#[path = "../../apps/store/src/categories.rs"]
+mod categories;
+#[path = "../../apps/store/src/native.rs"]
+mod native;
+#[path = "../../apps/store/src/identity.rs"]
+mod identity;
+#[path = "../../apps/store/src/grouping.rs"]
+mod grouping;
 #[path = "../../apps/store/src/reason.rs"]
 mod reason;
 #[path = "../../apps/store/src/vendor.rs"]

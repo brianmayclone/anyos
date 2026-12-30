@@ -6,6 +6,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).
 
+### App Store
+
+- Search and categories now group editions of the same app. You can choose a version or use the recommendation based on recorded tests (#2898).
+
 ### Files and folders
 
 - Desktop, Documents, Downloads, Music, Pictures and Videos are now the same folders in anyOS and in Linux, Windows, Android and macOS programs. A file that Firefox for Linux has downloaded opens in the Finder with a double click, whether it is for Windows, Linux, Android or macOS.

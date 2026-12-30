@@ -10,10 +10,13 @@ use anyos_std::fs::{self, Read};
 /// installation always uses the signed catalog.
 pub const BUNDLED: &str = "/System/share/store/android.tsv";
 
+pub fn available() -> bool {
+    libaxe::bundle::installed() != libaxe::bundle::Presence::Missing
+}
+
 pub fn catalog() -> Option<Vec<PackageInfo>> {
     stored(&format!("{}/catalog.tsv", libaxe::store_dir()?)).or_else(|| {
-        let ready = libaxe::bundle::installed() != libaxe::bundle::Presence::Missing;
-        if ready { stored(BUNDLED) } else { None }
+        if available() { stored(BUNDLED) } else { None }
     })
 }
 
@@ -50,6 +53,7 @@ fn stored(path: &str) -> Option<Vec<PackageInfo>> {
                 android: Some(app),
                 linux: None,
                 mac: None,
+                windows: None,
                 bundle: None,
                 present,
                 outdated: false,

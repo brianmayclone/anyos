@@ -5,7 +5,7 @@ each program: whether it can be installed, and whether a real task worked.
 
 ## Linux (release candidate)
 
-- Easiest: the page **Debian** in the [App Store](App-Store.md).
+- Easiest: search in the [App Store](App-Store.md).
 - Or double-click a download in Finder. anyOS asks first, then it installs a **.deb**
   package with everything it needs, or starts an **AppImage**.
 - In Terminal: `lxe apt install PACKAGE`
@@ -36,7 +36,7 @@ Get programs only from their makers. You need your own license.
 > the Android system files. Only the game Orbit is included. The steps below work only with an image that
 > [you build yourself](../building.md). [Details](../axe/README.md#published-versions)
 
-- Easiest: the page **Android** in the App Store.
+- Easiest: search in the App Store.
 - Or double-click an **.apk**, **.apks**, **.apkm** or **.xapk** file in Finder.
 
 Programs that need Google services may not work.
@@ -44,7 +44,7 @@ Programs that need Google services may not work.
 
 ## macOS (beta)
 
-- Easiest: the page **macOS** in the App Store.
+- Easiest: search in the App Store.
 - Or double-click a **.dmg** or **.pkg** file, or an unpacked Mac app.
 - Afterwards, documents of the app open with a double click too.
 - Since anyOS 0.6, a program with translations appears in the language of the desktop.

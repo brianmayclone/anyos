@@ -6,6 +6,8 @@
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
+Native [App Store](app-store.md) · 30 December 2026 · On an installed 0.6.9436 guest with the updated Store and a personal account, Firefox appeared once. Switching between Linux and Mac changed the package details and installation action. Transmission for Mac installed, launched to its welcome dialog and was removed. No transfer was attempted. The Updates list was empty.
+
 Native [Surf start page](../tests/browser/guest_start_page.py) · 30 December 2026 · Surf 0.6.9193 on the clean x86-64 guest a71286e53c96. Local waiting pages, a challenge header and HTTP 503 left three existing tiles unchanged. Moving, removing and reopening tiles worked across restart. This native check is outside the platform totals.
 
 Native [Surf browser identification](../tests/browser/surf-agent-comparison.md) · 30 December 2026 · A Surf 0.6.9202 test build on a71286e53c96 received matching initial HTTP statuses with two Surf identifiers on 15 public sites. Canva requested a browser update with both. This comparison covered main documents with JavaScript off.

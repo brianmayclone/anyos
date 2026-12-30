@@ -14,16 +14,16 @@ wait 1
 type "app store"
 expect "PERM_NEEDED for '/Applications/App Store.app'" 30
 wait 1
+key tab
 key ret
 expect "spawn: '/Applications/App Store.app' -> T" 30
 wait 20
-# macOS in the sidebar, its second page, Transmission
-click 100 284
-wait 1
-click 954 155
-wait 1
+# Search across sources. The tested Mac version precedes the Debian editions.
+click 120 105
+text "transmission"
+wait 2
 shot list
-click 552 500
+click 552 205
 wait 1
 shot page
 click 329 489
@@ -36,9 +36,10 @@ shot progress
 expect "/Applications/Transmission.app" 120
 wait 6
 shot installed
-click 552 500
+click 552 205
 expect "PERM_NEEDED for '/Applications/Transmission.app'" 30
 wait 1
+key tab
 key ret
 wait 15
 shot running
@@ -46,7 +47,7 @@ key ctrl-q
 wait 4
 shot quit
 # the page of the program, Remove
-click 353 483
+click 353 205
 wait 1
 shot page2
 click 453 489
