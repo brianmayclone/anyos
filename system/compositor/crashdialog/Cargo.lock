@@ -7,6 +7,7 @@ name = "anyos_std"
 version = "0.1.0"
 dependencies = [
  "libheap",
+ "libuserdirs",
  "libwifi",
 ]
 
@@ -54,6 +55,10 @@ version = "0.1.0"
 
 [[package]]
 name = "libpixel"
+version = "0.1.0"
+
+[[package]]
+name = "libuserdirs"
 version = "0.1.0"
 
 [[package]]

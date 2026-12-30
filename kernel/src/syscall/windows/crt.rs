@@ -635,7 +635,7 @@ pub(super) fn expand_profile(src: u64, dst: u64, cap: u32, profile: bool) -> Res
     let bytes = super::files::terminated(src, LIMIT * 2, true).ok_or(87u32)?;
     let units: Vec<u16> = bytes[..bytes.len() - 2].chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
-    let env = crate::task::loader::windows_profile_environment(is_pe32(), profile);
+    let env = crate::task::loader::windows_profile_environment(is_pe32(), profile.then(crate::task::loader::windows_own_profile).as_deref());
     let mut out = Vec::new();
     let mut pos = 0;
     while pos < units.len() {
@@ -1207,25 +1207,10 @@ fn write_user_u16(ptr: u64, value: u16) -> bool {
     crate::syscall::handlers::helpers::copy_to_user_bytes(ptr, &value.to_le_bytes(), 2)
 }
 
-/// Best-effort native → DOS path mapping (inverse of `dos_path_to_native`).
-pub(super) fn native_to_dos_path(native: &str) -> String {
-    if let Some(rest) = native.strip_prefix(WXE_DRIVE_C_ROOT) {
-        let mut out = String::from("C:");
-        if rest.is_empty() {
-            out.push('\\');
-        } else {
-            for ch in rest.chars() {
-                out.push(if ch == '/' { '\\' } else { ch });
-            }
-        }
-        out
-    } else {
-        let mut out = String::from("C:");
-        for ch in native.chars() {
-            out.push(if ch == '/' { '\\' } else { ch });
-        }
-        out
-    }
+/// The one name that a path of anyOS has for Windows programs, see `places`.
+pub(crate) fn native_to_dos_path(native: &str) -> String {
+    let rest = super::places::shown(native).replace('/', "\\");
+    alloc::format!("C:{}", if rest.is_empty() { "\\" } else { &rest })
 }
 
 // __iob_func() returns an array of the legacy x64 MSVCRT FILE structures.

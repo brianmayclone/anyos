@@ -915,3 +915,28 @@ Android version line. The two files contain synthetic data.
 | 0.5.6143 | Passed | Matched | Preserved | Preserved | 20,326 ms |
 | 0.5.5874 | Passed | Matched | Preserved | Preserved | 37,601 ms |
 | 0.5.5768 | Passed | Matched | Preserved | Preserved | 13,691 ms |
+
+## own
+
+An app keeps files in Pictures, Download and DCIM. In anyOS they have to be in
+`/Users/NAME/Pictures`, `Downloads` and `Pictures/DCIM`. Put a file
+`Downloads/taken.txt` there first: it stays as it is, the one of the app is
+called `taken (1).txt`. The first start ends with `OWN_DONE FIRST good`, its
+second process with `OWN_DONE OTHER good`. Then delete
+`Pictures/Own/user deletes this.txt`, write `newer` into `Pictures/Own/old.txt`
+and open the app again. After `OWN_ASK` allow the pictures: `OWN_DONE SECOND good`.
+The lines with `speed` tell how long 500 small files take.
+
+Before the first start there also have to be files as the update leaves them:
+
+    Pictures/of-user.png                      any picture, one of the user
+    Pictures/Own files/of-before.png          any picture
+    Downloads/Own files/7-before.txt          a line that starts with `before`
+
+and in the store of the account (`~/.axe-store/apps`, for the administrator
+`/System/axe/store/apps`) the record `org.anyos.test.own.files`, with a tab
+between name and place:
+
+    AXE-FILES-1
+    0/Pictures/Before/of-before.png	Pictures/Own files/of-before.png
+    downloads/7-before.txt	Downloads/Own files/7-before.txt

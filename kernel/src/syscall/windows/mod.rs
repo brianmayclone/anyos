@@ -31,7 +31,9 @@ mod frees;
 pub(crate) mod samples;
 mod stalls;
 mod crt;
+pub(crate) use crt::native_to_dos_path;
 mod files;
+pub(crate) mod places;
 mod event;
 pub(crate) mod waits;
 mod handles;
@@ -2192,8 +2194,7 @@ fn wxe_get_module_handle(name_ptr: u64, wide: bool) -> u64 {
         if !path.rsplit('/').next().unwrap_or("").contains('.') {
             path.push_str(".dll");
         }
-        let Some(suffix) = path.strip_prefix(WXE_DRIVE_C_ROOT) else { return 0 };
-        Some(alloc::format!("C:{}", suffix.replace('/', "\\")))
+        Some(crt::native_to_dos_path(&path))
     } else {
         None
     };
@@ -2360,7 +2361,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     let dll = normalize_module_name(name);
     let path = if name.contains(['/', '\\', ':']) {
         let path = dos_path_to_native(name)?;
-        if !path.starts_with("/System/var/wxe/drive_c/") {
+        if !places::editable(&path) {
             return None;
         }
         path
@@ -2400,7 +2401,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     if let Some((mut imports, end, slot)) = pe32 {
         // PE32 system imports are supplied by the already mapped runtime.
         // Dynamic plug-ins must name an explicit application file on drive C.
-        if !path.starts_with("/System/var/wxe/drive_c/") || !dll.ends_with(".dll")
+        if !places::editable(&path) || !dll.ends_with(".dll")
             || !name.contains(['/', '\\']) {
             return None;
         }
@@ -3660,13 +3661,15 @@ fn dos_path_to_native(path: &str) -> Option<String> {
             native = alloc::format!("{}/Windows/System32{}", WXE_DRIVE_C_ROOT, rest);
         }
     }
+    let native = places::real(native);
     #[cfg(target_arch = "x86_64")]
     let native = appv::view(native);
     Some(native)
 }
 
 /// The same without a look at the files, for calls that only change the text.
-/// The alias `Sysnative` stays, since its target has another name.
+/// The alias `Sysnative` stays, since its target has another name. So do the
+/// folders of the user: everything is still below the folder of drive C.
 fn dos_path_as_written(path: &str) -> Option<String> {
     let mut raw = path.trim();
     if raw.is_empty() {
@@ -3696,26 +3699,14 @@ fn dos_path_as_written(path: &str) -> Option<String> {
             native.push_str(WXE_DRIVE_C_ROOT);
             raw = &raw[1..];
         } else {
-            // C: and C:name use the working directory on that drive.
-            // A native directory outside drive C has no DOS equivalent.
-            let mut buf = [0u8; 512];
-            let n = crate::task::scheduler::current_thread_cwd(&mut buf);
-            let dir = core::str::from_utf8(&buf[..n]).ok()?;
-            let on_drive = dir.strip_prefix(WXE_DRIVE_C_ROOT)
-                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'));
-            native.push_str(if on_drive { dir } else { WXE_DRIVE_C_ROOT });
+            // C: and C:name use the working directory, there is no other drive.
+            native.push_str(&working_directory()?);
         }
     } else if raw.starts_with('\\') {
         native.push_str(WXE_DRIVE_C_ROOT);
         raw = &raw[1..];
     } else {
-        let mut cwd_buf = [0u8; 512];
-        let cwd_len = crate::task::scheduler::current_thread_cwd(&mut cwd_buf);
-        let cwd = core::str::from_utf8(&cwd_buf[..cwd_len]).unwrap_or(WXE_DRIVE_C_ROOT);
-        native.push_str(cwd);
-        if !native.ends_with('/') {
-            native.push('/');
-        }
+        native.push_str(&working_directory()?);
     }
 
     if !raw.is_empty() {
@@ -3727,6 +3718,15 @@ fn dos_path_as_written(path: &str) -> Option<String> {
         }
     }
     Some(crate::fs::path::normalize(&native))
+}
+
+/// The working directory as if everything was on drive C, so that `..` leads
+/// where the program expects it.
+fn working_directory() -> Option<String> {
+    let mut buf = [0u8; 512];
+    let n = crate::task::scheduler::current_thread_cwd(&mut buf);
+    let dir = core::str::from_utf8(&buf[..n]).ok()?;
+    Some(alloc::format!("{WXE_DRIVE_C_ROOT}{}", places::shown(dir)))
 }
 
 /// The part after `C:\Windows\Sysnative`. This alias exists only for 32-bit

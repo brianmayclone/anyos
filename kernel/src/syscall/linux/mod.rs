@@ -20,6 +20,7 @@ mod fifo;
 mod fs;
 mod utime;
 mod advice;
+mod user_folders;
 mod io;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod i386;
@@ -36,6 +37,9 @@ mod mqueue;
 mod memory;
 mod mounts;
 pub(crate) mod loopdev;
+pub(crate) use user_folders::{in_home, working_folder};
+#[cfg(feature = "kunit")]
+pub(crate) use user_folders::in_program;
 pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod case_names;
@@ -74,6 +78,8 @@ use memory::*;
 #[cfg(feature = "kunit")]
 pub(crate) use memory::region_for;
 pub(crate) use path::{invalidate_native_paths, link_leads_out};
+#[cfg(feature = "kunit")]
+pub(crate) use path::resolved;
 use path::*;
 use process::*;
 use procfs::*;

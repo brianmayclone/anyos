@@ -104,6 +104,18 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::vfs::follow_test::test,
         },
         TestCase {
+            name: "vfs_links_in_user_folders",
+            run: crate::fs::vfs::home_links_test::test,
+        },
+        TestCase {
+            name: "vfs_rename_to_free_name",
+            run: crate::fs::vfs::rename_new_test::test,
+        },
+        TestCase {
+            name: "vfs_changes_of_open_files",
+            run: crate::fs::vfs::open_change_test::test,
+        },
+        TestCase {
             name: "spawn_output_files",
             run: crate::task::scheduler::outputs_test::test,
         },
@@ -193,6 +205,10 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "writer_ends_with_its_last_reader",
             run: test_last_reader,
+        },
+        TestCase {
+            name: "native_programs_sleep_until_a_channel_has_something",
+            run: test_wait_for_channel,
         },
         TestCase {
             name: "desktop_keys_stay_with_compositor",
@@ -594,6 +610,102 @@ fn test_last_reader(ctx: &mut TestContext) {
     }
     ctx.expect_true(!pipe::write_all(input, b"x", false), "nobody reads");
     pipe::close(input);
+}
+
+/// What the threads below wait for, and what became of it.
+static WAITED_FOR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static WAITING: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static WOKEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+extern "C" fn wait_for_channel() {
+    use core::sync::atomic::Ordering;
+    let id = WAITED_FOR.load(Ordering::Acquire);
+    let end = crate::arch::hal::timer_current_ticks().wrapping_add(10_000);
+    WAITING.fetch_add(1, Ordering::Release);
+    if crate::ipc::anon_pipe::wait_readable(id, end) == Some(true) {
+        WOKEN.fetch_add(1, Ordering::Release);
+    }
+    scheduler::exit_current(0);
+}
+
+/// A native program sleeps until a Linux program has written something.
+fn test_wait_for_channel(ctx: &mut TestContext) {
+    use crate::ipc::anon_pipe as pipe;
+    use core::sync::atomic::Ordering;
+    let now = crate::arch::hal::timer_current_ticks;
+    let hz = crate::arch::hal::timer_frequency_hz() as u32;
+    let id = pipe::create_socket(false);
+    let wait = |ticks: u32| pipe::wait_readable(id, now().wrapping_add(ticks));
+    let start = now();
+    ctx.expect_true(wait(0) == Some(false) && now().wrapping_sub(start) < 5, "no time, no sleep");
+    let start = now();
+    ctx.expect_eq(wait(20), Some(false), "nothing came");
+    ctx.expect_true(now().wrapping_sub(start) >= 20, "slept for the whole time");
+    pipe::write_with_mode(id, b"x", true, false);
+    let start = now();
+    ctx.expect_true(wait(hz) == Some(true) && now().wrapping_sub(start) < hz / 2, "it was there before");
+    let mut byte = [0; 1];
+    pipe::read_with_mode(id, &mut byte, true, false);
+    ctx.expect_eq(pipe::waiting_readers(id), 0, "nobody is left in the list");
+
+    let begin = |count: u32| {
+        WAITED_FOR.store(id, Ordering::Release);
+        WAITING.store(0, Ordering::Release);
+        WOKEN.store(0, Ordering::Release);
+        let tids: Vec<u32> = (0..count).map(|_| scheduler::spawn(wait_for_channel, 100, "kunit/channel")).collect();
+        let start = now();
+        while pipe::waiting_readers(id) < count as usize && now().wrapping_sub(start) < 3 * hz {
+            scheduler::sleep_until(now().wrapping_add(1));
+        }
+        tids
+    };
+    // More threads than the list has room for: the others look by themselves.
+    for count in [1, 3, 70] {
+        let tids = begin(count.min(64));
+        let more: Vec<u32> = (tids.len() as u32..count).map(|_| scheduler::spawn(wait_for_channel, 100, "kunit/channel")).collect();
+        let start = now();
+        while WAITING.load(Ordering::Acquire) < count && now().wrapping_sub(start) < 3 * hz {
+            scheduler::sleep_until(now().wrapping_add(1));
+        }
+        ctx.expect_eq(WOKEN.load(Ordering::Acquire), 0, "all of them sleep");
+        if count == 3 {
+            // One of them wakes for nothing and sleeps again, in a list with
+            // a free place before its own.
+            scheduler::kill_thread(tids[0]);
+            scheduler::waitpid(tids[0]);
+            scheduler::wake_thread(tids[2]);
+            scheduler::sleep_until(now().wrapping_add(hz / 10));
+        }
+        let start = now();
+        pipe::write_with_mode(id, b"x", true, false);
+        tids.into_iter().chain(more).for_each(|tid| { scheduler::waitpid(tid); });
+        ctx.expect_eq(WOKEN.load(Ordering::Acquire), if count == 3 { 2 } else { count }, "one write wakes them all");
+        ctx.expect_eq(pipe::sleepers(), 0, "and leaves no note of them");
+        ctx.expect_true(now().wrapping_sub(start) < 2 * hz, "at once");
+        pipe::read_with_mode(id, &mut byte, true, false);
+    }
+    // A program that ends while it waits leaves the others alone.
+    let tids = begin(2);
+    scheduler::kill_thread(tids[0]);
+    scheduler::waitpid(tids[0]);
+    let start = now();
+    while pipe::waiting_readers(id) > 1 && now().wrapping_sub(start) < hz {
+        scheduler::sleep_until(now().wrapping_add(1));
+    }
+    ctx.expect_eq(pipe::waiting_readers(id), 1, "it is no longer in the list");
+    pipe::write_with_mode(id, b"x", true, false);
+    scheduler::waitpid(tids[1]);
+    ctx.expect_eq(WOKEN.load(Ordering::Acquire), 1, "the other one still wakes");
+    pipe::read_with_mode(id, &mut byte, true, false);
+    // The Linux program ends.
+    let tids = begin(2);
+    let start = now();
+    pipe::decref_write(id);
+    tids.into_iter().for_each(|tid| { scheduler::waitpid(tid); });
+    ctx.expect_eq(WOKEN.load(Ordering::Acquire), 2, "the end of the peer wakes too");
+    ctx.expect_true(now().wrapping_sub(start) < 2 * hz, "at once");
+    pipe::decref_read(id);
+    ctx.expect_eq(pipe::wait_readable(id, now().wrapping_add(hz)), Some(true), "a channel that is gone");
 }
 
 static BUSY_LOCK: crate::sync::mutex::Mutex<u32> = crate::sync::mutex::Mutex::new(0);

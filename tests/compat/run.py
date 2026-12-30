@@ -95,7 +95,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                     "-lXdmcp", "-o", opt / "linux_x11_fullscreen"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_spawn_registers", "linux_crash_wait", "linux_crash_writers", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
-                "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge", "linux_wakeups", "linux_thread_name",
+                "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge", "linux_wakeups", "linux_user_folders", "linux_thread_name",
                 "linux_blocking_socket", "linux_connect_closed", "linux_reuse_address", "linux_socket_type", "linux_unix_datagram", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
                 "linux_sysv", "linux_shared_files", "linux_shared_view", "linux_shared_kill", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_nameless", "lxe_loopback", "linux_service", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts", "linux_kvm_memory",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_swap", "linux_fork_order", "linux_fork_snapshot",
@@ -434,7 +434,7 @@ class Guest:
         # repeats it. Then there is no such command, or another path than the
         # wanted one is missing.
         name = command.split()[0]
-        windows = command.startswith("wxe run ")
+        windows = command.rsplit("&& ")[-1].startswith("wxe run ")
         repeated = rf"sys_spawn: FAILED path='/System/bin/(?!{re.escape(name)}')".encode() \
             + b"".join(re.escape(char).encode() + b"+" for char in name) + b"'"
         out = self.wait(finished + b"|" + repeated, timeout)
@@ -505,7 +505,8 @@ class Guest:
         check(b"exited with status 75" in out, "Linux child status")
 
     def windows(self):
-        out = self.command("wxe run /system/bin/hello.exe")
+        # Programs begin in their own folder, and nobody writes to /System/bin.
+        out = self.command("cd /System/var/wxe/drive_c && wxe run /system/bin/hello.exe")
         marker = re.search(rb"WXE_OK pid=(\d+)", out)
         status = re.search(rb"wxe run: process (\d+) exited with 37", out)
         check(marker and status and int(marker[1]) == int(status[1]), "PE test failed")
@@ -560,7 +561,7 @@ class Guest:
         services = self.command("wxe run /System/var/wxe/drive_c/coreclr.exe")
         check(b"coreclr services passed" in services and re.search(rb"wxe run: process \d+ exited with 0\b", services),
               "services of CoreCLR and the .NET SDK failed")
-        late = self.command("cd /System/var/wxe/drive_c && wxe run /System/var/wxe/drive_c/late.exe")
+        late = self.command("wxe run /System/var/wxe/drive_c/late.exe")
         check(b"late library passed" in late and re.search(rb"wxe run: process \d+ exited with 0\b", late),
               "a large library that is loaded page by page failed")
         pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
@@ -919,11 +920,21 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                         check(b"failed: pthread_create" in out, "ended for another reason")
                 guest.passes(b"linux_wakeups OK", "lxe run /opt/linux_wakeups" + (" few" if args.pressure else ""),
                              "waiting threads wake for every change")
+                guest.passes(b"USER FOLDERS PASS", "lxe run --user /opt/linux_user_folders root",
+                             "the folders of the account in the Linux home folder")
+                # The first account gets the number 1000.
+                for command in ("adduser brian", "mkdir -p /Users/brian", "chown 1000 /Users/brian", "chmod 700 /Users/brian"):
+                    guest.command(command)
+                for step in range(1, 5):
+                    guest.passes(b"USER ACCOUNTS PASS",
+                                 f"lxe run {'--user ' if step % 2 else ''}/opt/linux_user_folders accounts {step}",
+                                 "accounts are kept apart in /Users")
                 guest.passes(b"linux_thread_name OK", "lxe run /opt/linux_thread_name", "names of threads")
                 # An environment from before the service made the private folders.
                 if not args.pressure:
                     with guest.step("private home folders"):
-                        guest.command("lxe run /bin/rm -rf /home/lxe-0")
+                        # Linux programs cannot remove the folders of the user in it.
+                        guest.command("rm -rf /System/var/lxe/rootfs/home/lxe-0")
                         guest.command("lxe run /bin/chmod 755 /home")
                         guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
                     # Other programs ask for write access before they save.

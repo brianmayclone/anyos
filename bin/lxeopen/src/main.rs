@@ -14,7 +14,7 @@ fn main() {
     let mut buf = [0u8; process::ARGS_MAX];
     // One whole path, spaces included
     let raw = process::args(&mut buf);
-    if !raw.starts_with('/') {
+    if !raw.starts_with('/') && raw != window::UNSEEN {
         anyos_std::println!("Usage: lxeopen /PATH");
         process::exit(1);
     }

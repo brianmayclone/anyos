@@ -59,9 +59,6 @@ pub fn home() -> String {
     {
         return String::from(path);
     }
-    if uid == 0 {
-        return String::from("/");
-    }
     let len = anyos_std::env::get("HOME", &mut bytes) as usize;
     String::from(
         bytes

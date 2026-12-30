@@ -158,9 +158,9 @@ void mainCRTStartup(void) {
     CHECK(IsWow64GuestMachineSupported(0x14c, &value) == 0 && value && IsWow64GuestMachineSupported(0xaa64, &value) == 0 && !value);
 
     // Folders.
-    static const W folder[] = L"C:\\Users\\Default\\AppData\\Local\\Temp\\prepare\\one";
-    static const W outer[] = L"C:\\Users\\Default\\AppData\\Local\\Temp\\prepare";
-    static const W file[] = L"C:\\Users\\Default\\AppData\\Local\\Temp\\prepare\\one\\file.txt";
+    static const W folder[] = L"C:\\Users\\root\\AppData\\Local\\Temp\\prepare\\one";
+    static const W outer[] = L"C:\\Users\\root\\AppData\\Local\\Temp\\prepare";
+    static const W file[] = L"C:\\Users\\root\\AppData\\Local\\Temp\\prepare\\one\\file.txt";
     RemoveDirectoryW(folder), RemoveDirectoryW(outer);
     CHECK(SHPathPrepareForWriteW(0, 0, L"C:\\", 0) == 0);
     CHECK(SHPathPrepareForWriteW(0, 0, folder, 0) == 0x80070003);

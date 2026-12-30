@@ -2618,6 +2618,15 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
     let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) as u32; };
     let Some(entry) = socket_entry(id) else { return linux_err(EBADF) as u32; };
     let result = match (op, entry.state) {
+        // Sleep until there is something to read or the peer has gone, at most
+        // for `len` milliseconds. 1 for both, 0 after the time.
+        (21, LinuxSocketState::UnixPair { rx, packet: false, .. }) => {
+            let ticks = (len.min(1000) * crate::arch::hal::timer_frequency_hz() as u64).div_ceil(1000) as u32;
+            match anon_pipe::wait_readable(rx, crate::arch::hal::timer_current_ticks().wrapping_add(ticks)) {
+                Some(ready) => ready as u64,
+                None => linux_err(EINTR),
+            }
+        }
         // Bytes together with descriptors, see NativeMessage.
         #[cfg(target_arch = "x86_64")]
         (6, LinuxSocketState::UnixPair { rx, packet: false, .. }) =>

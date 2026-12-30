@@ -1260,10 +1260,7 @@ pub fn sys_lxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
     let (stdio, _held) = crate::task::loader::SpawnStdio::of_caller();
 
     match crate::task::loader::load_and_run_linux_with_args_stdio(path, name, args, stdio) {
-        Ok(tid) => {
-            crate::task::scheduler::set_thread_cwd(tid, "/");
-            tid
-        }
+        Ok(tid) => tid,
         Err(e) => {
             crate::serial_verbose_println!("sys_lxe_spawn: FAILED path='{}': {}", path, e);
             u32::MAX

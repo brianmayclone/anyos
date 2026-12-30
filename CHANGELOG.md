@@ -7,6 +7,14 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### anyMail
 
 - If the database rejects a header or its metadata, anyMail keeps the previously saved folder index and flags (#2687).
+### Android apps
+
+- What an Android app saves in Pictures, Download, Documents, Movies, Music or DCIM is now in the folders of the user, where every other program finds it. The app can change and delete its own files there. For all others it has to ask, as before.
+- An app that looks at a picture it has just saved no longer makes anyOS ask for all pictures of the user.
+
+### Linux programs
+
+- A double click opens a document in the Linux program made for it, for example an ODT file in LibreOffice Writer. anyOS asked for a program before.
 
 ### Surf
 

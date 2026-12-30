@@ -102,6 +102,14 @@ first `/` to the end is the path. The starter of a layer hands it on to the
 program in the notation of that system. The layers take installers the same
 way: `/System/bin/wxe`, `mxe`, `lxe` and `axe` with one full path.
 
+The starter of a Linux program writes the path like an address
+(`anyos-file:/Users/anna/Mein%20Bild.png`), because the arguments of Linux programs are
+divided at their spaces. `lxe-user` turns it back into the real name and puts it where the
+`.desktop` file has `%f`, `%F`, `%u` or `%U`. An entry without such a place opens no files. A
+browser that already runs gets the file in its window. Linux programs see the files below
+`/Users` of their own account and their own system. For a file elsewhere, such as on a USB
+drive, a window asks the user to copy it.
+
 ## Web addresses
 
 Links from programs open in the browser that the user chose under **Settings →
@@ -154,9 +162,10 @@ the MIME type that a server sent. The path is the rest of the line as it is. The
 caller detaches the process with `process::detach`, because it would end together
 with the caller otherwise.
 
-## Documents and Downloads
+## The folders of a user
 
-`anyos_std::user_dirs::ensure()` creates `Documents` and `Downloads` in the folder
-of the current user if they are missing. Only the user can read them. The desktop
+`anyos_std::user_dirs::ensure()` creates Desktop, Documents, Downloads, Music, Pictures
+and Videos in the folder of the current user if they are missing. All layers share
+them, see [The folders of a user](user-folders.md). Only the user can read them. The desktop
 calls it after signing in and about every 18 seconds, the Finder at its start and
 the file dialog when it opens. Existing folders stay as they are.

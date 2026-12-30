@@ -32,6 +32,8 @@ static UNIT_SUITES: &[&TestSuite] = &[
     &super::tests::restriction_tests::SUITE,
     #[cfg(target_arch = "x86_64")]
     &super::tests::open_file_tests::SUITE,
+    #[cfg(target_arch = "x86_64")]
+    &super::tests::places_tests::SUITE,
     &super::tests::windows_setup_tests::SUITE,
     &super::tests::driver_visit_tests::SUITE,
     &super::tests::linux_admin_tests::SUITE,

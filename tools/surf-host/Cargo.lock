@@ -96,6 +96,7 @@ name = "anyos_std"
 version = "0.1.0"
 dependencies = [
  "libheap",
+ "libuserdirs",
  "libwifi",
 ]
 
@@ -1964,6 +1965,10 @@ dependencies = [
  "rustls-pki-types",
  "rustls-webpki",
 ]
+
+[[package]]
+name = "libuserdirs"
+version = "0.1.0"
 
 [[package]]
 name = "libwasm"

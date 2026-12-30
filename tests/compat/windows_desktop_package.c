@@ -101,7 +101,7 @@ static void settings(int active) {
     const Unit *dir = WindowsGetStringRawBuffer(path, 0);
     U32 attr = GetFileAttributesW(dir);
     if (attr == UINT32_MAX || !(attr & 16) ||
-        !same(dir, L"C:\\Users\\Default\\AppData\\Local\\Packages\\Example.App_s2ne61n4j7kre\\LocalCache") ||
+        !same(dir, L"C:\\Users\\root\\AppData\\Local\\Packages\\Example.App_s2ne61n4j7kre\\LocalCache") ||
         WindowsDeleteString(path)) ExitProcess(20);
     METHOD(current, Release, 2)(current);
     METHOD(local, Release, 2)(local);

@@ -92,7 +92,7 @@ static const Unit *dir_standard(const Unit *key, Unit *buf) {
     static const struct { const Unit *name, *path; } more[] = {
         {L"System16Folder", L"C:\\Windows\\System"},
         {L"TempFolder", L"C:\\Users\\Default\\AppData\\Local\\Temp"},
-        {L"AdminToolsFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools"},
+        {L"AdminToolsFolder", L"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools"},
         {L"StartupFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"},
         {L"SendToFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\SendTo"},
         {L"TemplateFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Templates"},
@@ -120,7 +120,7 @@ static const Unit *dir_standard(const Unit *key, Unit *buf) {
         }
     }
     for (unsigned j = 0; j < sizeof more / sizeof more[0]; ++j)
-        if (same_property(base, more[j].name)) return more[j].path;
+        if (same_property(base, more[j].name)) return own_path(more[j].path, buf);
     return standard_property(base, buf);
 }
 

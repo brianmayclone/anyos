@@ -117,6 +117,37 @@ fn target(dirfd: i32, path_ptr: u64, flags: u64) -> Result<String, i32> {
     linux_resolve_translated_path(&translated, follow, false)
 }
 
+fn fields(values: [(i64, i64); 2]) -> Result<TimeUpdate, i32> {
+    let now = crate::time::wall_clock_unix_ns();
+    let mut fields = [None; 2];
+    for (field, (sec, ns)) in fields.iter_mut().zip(values) {
+        let (sec, ns) = match ns {
+            OMIT => continue,
+            NOW => ((now / 1_000_000_000) as i64, (now % 1_000_000_000) as i64),
+            _ => (sec, ns),
+        };
+        *field = Some((u32::try_from(sec).map_err(|_| EOVERFLOW)?, ns as u32));
+    }
+    Ok(TimeUpdate { atime: fields[0].map(|(s, _)| s), mtime: fields[1] })
+}
+
+/// An open file that this program cannot reach by a name: a native program has
+/// handed it over, and says with that what may be done with this one file.
+/// Files in the folders of a user have a Linux name, too, but a program with
+/// mounts of its own may find nothing there, or another file.
+fn handed_over(dirfd: i32) -> Option<u32> {
+    let FdKind::File { global_id } = crate::task::scheduler::current_fd_get(u32::try_from(dirfd).ok()?)?.kind else { return None };
+    let real = vfs::real_name(global_id)?;
+    if linux_path_under_rootfs(&current_linux_rootfs(), &real) {
+        return None;
+    }
+    let reached = vfs::path_for_times(global_id, false).ok()
+        .and_then(|name| linux_resolve_translated_path(&name, false, false).ok())
+        .and_then(|name| mounts::private_mount(&name))
+        .is_some_and(|route| matches!(route, vfs::tmpfs::Route::Disk { backing, .. } if backing == real));
+    (!reached).then_some(global_id)
+}
+
 fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: bool) -> u64 {
     if flags & !(LINUX_AT_SYMLINK_NOFOLLOW | LINUX_AT_EMPTY_PATH) != 0 {
         return linux_err(EINVAL);
@@ -127,6 +158,12 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
     };
     if values.iter().all(|v| v.1 == OMIT) {
         return 0;
+    }
+    if let Some(file) = (path == 0 && flags == 0).then(|| handed_over(dirfd)).flatten() {
+        return match fields(values) {
+            Ok(change) => vfs::set_open_times(file, change).map_or_else(linux_fs_err, |_| 0),
+            Err(e) => linux_err(e),
+        };
     }
     // futimens uses a NULL path. A tmpfs handle can outlive its name,
     // so the inode must be the authority even after unlink or replacement.
@@ -165,22 +202,9 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
         }
     }
 
-    let now = crate::time::wall_clock_unix_ns();
-    let mut fields = [None; 2];
-    for (field, (sec, ns)) in fields.iter_mut().zip(values) {
-        let (sec, ns) = match ns {
-            OMIT => continue,
-            NOW => ((now / 1_000_000_000) as i64, (now % 1_000_000_000) as i64),
-            _ => (sec, ns),
-        };
-        let Ok(seconds) = u32::try_from(sec) else {
-            return linux_err(EOVERFLOW);
-        };
-        *field = Some((seconds, ns as u32));
-    }
-    let change = TimeUpdate {
-        atime: fields[0].map(|(s, _)| s),
-        mtime: fields[1],
+    let change = match fields(values) {
+        Ok(change) => change,
+        Err(e) => return linux_err(e),
     };
     let checked = (st.uid, st.gid, st.mode);
     let result = match (&ram, path.as_deref()) {

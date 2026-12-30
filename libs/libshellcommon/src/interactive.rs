@@ -330,7 +330,10 @@ pub fn load_dotenv() -> Vec<AliasDef> {
     let nlen = anyos_std::process::getusername(uid, &mut name_buf);
     if nlen != u32::MAX && nlen > 0 {
         if let Ok(username) = core::str::from_utf8(&name_buf[..nlen as usize]) {
-            if username != "root" {
+            if uid == 0 {
+                // Files of older versions say `/`.
+                anyos_std::env::set("HOME", &anyos_std::user_dirs::home().unwrap_or_default());
+            } else {
                 let user_env = format!("/Users/{}/env", username);
                 source_env_file(&user_env, 0, Some(&mut aliases));
                 let home = format!("/Users/{}", username);

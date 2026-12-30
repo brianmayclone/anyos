@@ -834,8 +834,11 @@ pub(super) fn load_and_run_with_args_x86_64(
     let exe = load_path.strip_prefix(&linux_rootfs).unwrap_or(&load_path);
     crate::task::scheduler::set_thread_linux_exe(tid, alloc::sync::Arc::from(exe));
     let mut cwd = [0u8; 512];
-    let len = if is_mac { crate::task::scheduler::current_thread_cwd(&mut cwd) } else { 0 };
+    let len = crate::task::scheduler::current_thread_cwd(&mut cwd);
     let cwd = core::str::from_utf8(&cwd[..len]).ok().filter(|dir| dir.starts_with('/')).unwrap_or("/");
+    // Linux programs know only the folders of the user by a name of their own.
+    let linux = if is_mac { None } else { crate::syscall::linux::working_folder(&linux_rootfs, cwd) };
+    let cwd = if is_mac { cwd } else { linux.as_deref().unwrap_or("/") };
     crate::task::scheduler::set_thread_cwd(tid, cwd);
     if result.user_pages > 0 {
         crate::task::scheduler::adjust_thread_user_pages(tid, result.user_pages as i32);

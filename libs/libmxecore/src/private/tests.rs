@@ -190,6 +190,19 @@ fn mode(disk: &Disk, path: &str) -> u16 {
 }
 
 #[test]
+fn the_documents_of_the_administrator_stay() {
+    let disk = Disk::new(ROOT, &OLD);
+    for (path, owner) in [("/Users/root/Documents", 59999), ("/Users/root/Documents/a", 59999), ("/Users/root/Other", 59999), ("/Users/root/Music", OTHER)] {
+        disk.all.borrow_mut().insert(path.into(), (Kind::Folder, owner, MINE));
+    }
+    let moved = prepare(&disk, ROOT_HOME, ROOT).unwrap().moved;
+    let mut moved: Vec<_> = moved.iter().map(|(from, _)| from.as_str()).collect();
+    moved.sort();
+    assert_eq!(moved, ["/Users/root/Music", "/Users/root/Other"]);
+    assert!(disk.all.borrow().contains_key("/Users/root/Documents/a"));
+}
+
+#[test]
 fn an_old_folder_of_the_administrator_is_closed_and_cleaned() {
     let disk = Disk::new(ROOT, &OLD);
     for (path, kind) in [("/Users/root/Library/Agents", Kind::Folder), ("/Users/root/Library/Agents/a.plist", Kind::File),
@@ -202,7 +215,7 @@ fn an_old_folder_of_the_administrator_is_closed_and_cleaned() {
     assert!(found.exposed && found.unchecked.is_empty());
     assert_eq!(found.moved.len(), 4, "{:?}", found.moved);
     for (path, ..) in OLD {
-        assert_eq!(mode(&disk, path), MINE);
+        assert_eq!(mode(&disk, path), if path == ROOT_HOME { PASS } else { MINE });
     }
     // Nothing of the other account is left where programs look, and nothing is lost.
     let all = disk.all.borrow();
@@ -250,7 +263,7 @@ fn what_cannot_be_looked_at_is_told_at_every_start() {
         disk.broken.clear();
         disk.all.borrow_mut().retain(|p, _| p.len() < 200);
         assert!(prepare(&disk, ROOT_HOME, ROOT).unwrap().unchecked.is_empty());
-        assert_eq!(mode(&disk, ROOT_HOME), MINE);
+        assert_eq!(mode(&disk, ROOT_HOME), PASS);
     }
 }
 
@@ -258,7 +271,7 @@ fn what_cannot_be_looked_at_is_told_at_every_start() {
 fn a_start_that_was_interrupted_is_finished_by_the_next_one() {
     let disk = Disk::new(ROOT, &[("/Users/root", ROOT, UNCHECKED), ("/Users/root/Library", ROOT, MINE), ("/Users/root/Library/a.plist", OTHER, 0xFFF)]);
     assert_eq!(prepare(&disk, ROOT_HOME, ROOT).unwrap().moved.len(), 1);
-    assert_eq!(mode(&disk, ROOT_HOME), MINE);
+    assert_eq!(mode(&disk, ROOT_HOME), PASS);
 }
 
 #[test]

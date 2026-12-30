@@ -158,6 +158,34 @@ fn area(at: &str) -> Option<&'static str> {
     AREAS.into_iter().find(|area| below(at, area))
 }
 
+/// Whether a link leads out of a folder in `/Users/NAME` where somebody else than
+/// the system or the caller has put it. Otherwise it could take a program of an
+/// administrator or of another account to a file of that one. Native changes
+/// refuse all links of others. Programs of Linux and macOS may use those within
+/// the folder. Both paths are normalized ones on the volume.
+pub(super) fn leaves_home(link: &str, owner: u16, target: &str) -> bool {
+    if owner == 0 || owner == scheduler::current_thread_uid() {
+        return false;
+    }
+    let mut way = parts(link);
+    if !way.next().is_some_and(|part| part.eq_ignore_ascii_case("Users")) {
+        return false;
+    }
+    let (Some(name), Some(folder)) = (way.next(), way.next()) else { return false };
+    // Without another part the link is in `/Users/NAME` itself.
+    way.next().is_none() || !below(target, &alloc::format!("/Users/{name}/{folder}"))
+}
+
+/// The same for the names that programs use, on any volume
+pub(crate) fn leads_home_out(link: &str, owner: u16, target: &str) -> bool {
+    if owner == 0 || owner == scheduler::current_thread_uid() {
+        return false;
+    }
+    let Some((mount, _)) = vfs_lock().as_ref().and_then(|vfs| links::volume(vfs, link)) else { return false };
+    let target = if below(target, &mount) { &target[mount.len()..] } else { "/" };
+    leaves_home(&link[mount.len()..], owner, target)
+}
+
 fn elsewhere(place: &str) -> bool {
     ELSEWHERE.iter().any(|folder| below(place, folder))
 }

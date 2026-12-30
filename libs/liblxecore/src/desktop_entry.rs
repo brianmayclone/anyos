@@ -11,6 +11,10 @@ pub(crate) struct Entry {
     pub terminal: bool,
     /// The kinds of addresses it opens, such as `https`.
     pub schemes: Vec<String>,
+    /// The MIME types of the files it opens.
+    pub types: Vec<String>,
+    /// Where a file belongs in `argv`, and the text before it, such as `--file=`.
+    pub document: Option<(usize, String)>,
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -73,6 +77,13 @@ fn plain_command(exec: &str) -> &str {
         .unwrap_or(exec)
 }
 
+/// Folders, media in a drive and files of unknown kind belong to no program.
+fn names_files(kind: &str) -> bool {
+    libopen::types::is_mime(kind)
+        && kind != "application/octet-stream"
+        && !["x-scheme-handler/", "x-content/", "inode/"].iter().any(|other| kind.starts_with(other))
+}
+
 pub(crate) fn parse(
     text: &str,
     id: &str,
@@ -83,7 +94,7 @@ pub(crate) fn parse(
     }
     let mut inside = false;
     let mut terminal = false;
-    let mut schemes = Vec::new();
+    let (mut schemes, mut types) = (Vec::new(), Vec::new());
     let (mut name, mut icon, mut exec, mut kind) = ("", "", "", "");
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -108,6 +119,8 @@ pub(crate) fn parse(
             "MimeType" => {
                 let named = v.split(';').filter_map(|kind| kind.trim().strip_prefix("x-scheme-handler/"));
                 schemes = named.filter(|scheme| leaf(scheme)).take(32).map(str::to_ascii_lowercase).collect();
+                let files = v.split(';').map(|kind| kind.trim().to_ascii_lowercase());
+                types = files.filter(|kind| names_files(kind)).collect();
             }
             "Hidden" | "NoDisplay" if v.eq_ignore_ascii_case("true") || v == "1" => return None,
             "Terminal" => terminal = v.eq_ignore_ascii_case("true") || v == "1",
@@ -145,16 +158,22 @@ pub(crate) fn parse(
         argv[program] = resolve(argv.get(program)?)?;
     }
     let mut result = argv[..=program].to_vec();
+    let mut document = None;
     for arg in &argv[program + 1..] {
         let value = match arg.as_str() {
-            "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => continue,
+            "%f" | "%F" | "%u" | "%U" => {
+                document.get_or_insert((result.len(), String::new()));
+                continue;
+            }
+            "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => continue,
             // An option for the document, as --startup-script=%f of Stellarium.
             _ if arg.starts_with('-')
                 && arg.split_once('=').is_some_and(|(_, value)| {
                     matches!(value, "%f" | "%F" | "%u" | "%U")
                 }) =>
             {
-                continue
+                document.get_or_insert((result.len(), arg[..arg.len() - 2].into()));
+                continue;
             }
             "%i" if icon.is_empty() => continue,
             "%i" => {
@@ -174,6 +193,8 @@ pub(crate) fn parse(
         argv: result,
         terminal,
         schemes,
+        types: if document.is_some() { types } else { Vec::new() },
+        document,
     })
 }
 
@@ -269,6 +290,19 @@ mod tests {
         let e = entry("Exec=editor %u\nMimeType=text/html;x-scheme-handler/http;x-scheme-handler/HTTPS; x-scheme-handler/a b;");
         assert_eq!(e.unwrap().schemes, ["http", "https"]);
         assert!(entry("Exec=editor").unwrap().schemes.is_empty());
+    }
+
+    #[test]
+    fn files() {
+        let kinds = "MimeType=text/html;x-scheme-handler/http;Image/PNG;inode/directory;application/octet-stream;a b/c;";
+        let e = entry(&format!("Exec=editor --new %U --end\n{kinds}")).unwrap();
+        assert_eq!(e.types, ["text/html", "image/png"]);
+        assert_eq!(e.document, Some((2, String::new())));
+        let e = entry(&format!("Exec=editor --file=%f\n{kinds}")).unwrap();
+        assert_eq!(e.document, Some((1, "--file=".into())));
+        // It has no place for a file.
+        let e = entry(&format!("Exec=editor\n{kinds}")).unwrap();
+        assert!(e.types.is_empty() && e.document.is_none());
     }
 
     #[test]

@@ -650,13 +650,18 @@ void test_runtime(void) {
         ExitProcess(586);
     int (*profile_dir)(uintptr_t, Unit *, unsigned *) = GetProcAddress(userenv, "GetUserProfileDirectoryW");
     uintptr_t profile_token;
-    Unit user_dir[48];
+    static Unit user_dir[48], own_dir[48];
     unsigned user_chars = 0;
-    if (!profile_dir || !OpenProcessToken(GetCurrentProcess(), 8, &profile_token) ||
+    // Each account has its own profile.
+    unsigned own_chars = ExpandEnvironmentStringsW(L"%USERPROFILE%", own_dir, 48);
+    if (own_chars < 11 || own_chars > 48 || own_dir[0] != 'C' || own_dir[8] != '\\' ||
+        !profile_dir || !OpenProcessToken(GetCurrentProcess(), 8, &profile_token) ||
         profile_dir(profile_token, NULL, &user_chars) || GetLastError() != 122 ||
-        user_chars != 17 || !profile_dir(profile_token, user_dir, &user_chars) ||
-        user_dir[9] != 'D' || user_dir[16] || !CloseHandle(profile_token))
+        user_chars != own_chars || !profile_dir(profile_token, user_dir, &user_chars) ||
+        !CloseHandle(profile_token))
         ExitProcess(587);
+    for (unsigned i = 0; i < own_chars; ++i)
+        if (user_dir[i] != own_dir[i]) ExitProcess(587);
     int (*release)(uintptr_t) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "FreeLibrary");
     if (!release || release(userenv + 1) || GetLastError() != 6 ||
         LoadLibraryA("userenv.dll") != userenv)

@@ -175,6 +175,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
             listener => Socket(listener),
         },
     };
+    anyos_std::user_dirs::ensure(); // The home folder leads to them.
     let path = alloc::format!("{}/usr/bin/env", config.rootfs);
     let tid = process::lxe_spawn(&path, &cmd);
     if tid == u32::MAX {

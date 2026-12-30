@@ -37,7 +37,8 @@ static u32 app_folder(const u16 *leaf, void **out) {
     int err = GetCurrentPackageFamilyName(&n, family);
     if (err) return local_status(err);
     if (!package_family_split(family)) return BAD_ARG;
-    const u16 *parts[] = {folder_path(28), L"Packages", family, leaf};
+    u16 own[260];
+    const u16 *parts[] = {folder_path(28, own), L"Packages", family, leaf};
     AppFolder *folder = malloc(sizeof *folder);
     if (!folder) return NOMEM;
     folder->base = (Object){methods(STORAGE_FOLDER), 1, STORAGE_FOLDER, NULL, NULL};

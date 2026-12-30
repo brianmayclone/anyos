@@ -31,6 +31,7 @@ macro_rules! log_fatal {
 
 pub fn run_cli(raw: &str) {
     if raw == "--msi-pipe" {
+        crate::msi::use_profile(&crate::profile::folder());
         crate::msi::worker::run();
         return;
     }
@@ -543,6 +544,17 @@ fn wait_for_start(handed_over: bool) {
 }
 
 fn ensure_runtime(config: &WxeConfig) -> bool {
+    if !drive_ready(config) {
+        return false;
+    }
+    if !crate::profile::ensure(config) {
+        log_error!("wxe: {}/{} cannot be used, it has to belong to you alone", config.drive_c, crate::profile::folder());
+        return false;
+    }
+    true
+}
+
+fn drive_ready(config: &WxeConfig) -> bool {
     if crate::rootfs::runtime_unchanged(config) {
         install_providers(config);
         return true;
@@ -651,7 +663,7 @@ fn libreoffice(config: &WxeConfig, args: &[&str]) -> bool {
         }
         // A missing user registry triggers a C++ exception during the UNO
         // bootstrap. Provision an empty registry for new profiles only.
-        let mut profile = join_native(&config.drive_c, "Users/Default/AppData/Roaming");
+        let mut profile = crate::profile::native(config, "Users/Default/AppData/Roaming");
         for component in ["LibreOffice", "4", "user"] {
             profile = join_native(&profile, component);
             if !crate::rootfs::ensure_dir(&profile) {
@@ -763,11 +775,7 @@ fn open_link(config: &WxeConfig, path: &str, file: Option<&str>) -> Result<(), &
     let program = crate::start_menu::program(config, &link).ok_or("The program of this shortcut is missing.")?;
     let mut arguments = link.arguments.clone();
     if let Some(file) = file {
-        // Programs take a path apart at its backslashes. A file outside of drive C keeps its path.
-        let file = match file.strip_prefix(config.drive_c.trim_end_matches('/')) {
-            Some(rest) if rest.starts_with('/') => alloc::format!("C:{}", rest.replace('/', "\\")),
-            _ => String::from(file),
-        };
+        let file = crate::profile::shown(config, file);
         arguments = crate::file_types::arguments(&crate::start_menu::file_types(config), &link.target, &file);
     }
     launch(&program, &[&arguments]).map(|_| ()).ok_or("WXE could not start this Windows program.")
@@ -874,12 +882,8 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> Option<u32> {
     // cmd.exe runs batch files, as it does for programs that start them.
     let kind = native_path.len().checked_sub(4).and_then(|at| native_path.get(at..)).unwrap_or("");
     let (native_path, batch) = if kind.eq_ignore_ascii_case(".cmd") || kind.eq_ignore_ascii_case(".bat") {
-        let Some(inside) = native_path.strip_prefix(config.drive_c.trim_end_matches('/')) else {
-            log_error!("wxe run: a batch file must be on drive C:");
-            return None;
-        };
-        let file = inside.replace('/', "\\");
-        (join_native(&config.system32(), "cmd.exe"), Some(alloc::format!("/c \"\"C:{}\" {}\"", file, join_args(&args[1..]))))
+        let file = crate::profile::shown(config, &native_path);
+        (join_native(&config.system32(), "cmd.exe"), Some(alloc::format!("/c \"\"{}\" {}\"", file, join_args(&args[1..]))))
     } else {
         (native_path, None)
     };
@@ -1320,7 +1324,7 @@ fn shell_set(config: &WxeConfig, drive: &str, cwd: &str, args: &[String]) {
         println!("COMSPEC={}", config.comspec);
         println!("SystemDrive=C:");
         println!("SystemRoot=C:\\Windows");
-        println!("USERPROFILE=C:\\Users\\Default");
+        println!("USERPROFILE=C:\\{}", crate::profile::folder().replace('/', "\\"));
         println!("CD={}{}", drive, cwd);
         print!("PATH={}{}", drive, cwd);
         for path in executable_search_paths() {
@@ -1510,21 +1514,12 @@ fn resolve_windows_path(
         normalize_windows_cwd(current_cwd, without_drive)
     };
 
-    let mut native = String::from(root);
-    if !native.ends_with('/') {
-        native.push('/');
+    let parts: Vec<&str> = win_path.split(['\\', '/']).filter(|part| !part.is_empty()).collect();
+    let path = parts.join("/");
+    if drive == "C:" {
+        return Some(crate::profile::native(config, &path));
     }
-    for (idx, part) in win_path
-        .split(|c| c == '\\' || c == '/')
-        .filter(|part| !part.is_empty())
-        .enumerate()
-    {
-        if idx > 0 {
-            native.push('/');
-        }
-        native.push_str(part);
-    }
-    Some(native)
+    Some(join_native(root, &path))
 }
 
 fn normalize_windows_cwd(current: &str, raw: &str) -> String {

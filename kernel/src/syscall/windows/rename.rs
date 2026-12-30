@@ -2,7 +2,7 @@
 //! SetFileInformationByHandle with FileRenameInfo: an open file gets another
 //! name. Programs that save into a temporary file and put it in the place of
 //! the old one do it this way, so that nobody else can exchange the file.
-use super::{crt, files, sharing, WXE_DRIVE_C_ROOT, MAX_WXE_STRING};
+use super::{crt, files, sharing, MAX_WXE_STRING};
 use crate::fs::{file::{FileDescriptor, FileType}, vfs::{self, FsError}};
 use crate::syscall::handlers::helpers;
 use alloc::string::String;
@@ -62,7 +62,6 @@ fn to(id: FileDescriptor, old: &str, name: &str, replace: bool) -> Result<u64, u
     files::may_edit(old, false)?;
     files::plain_file(old)?;
     let new = files::valid_path(name)?;
-    if !new.starts_with(WXE_DRIVE_C_ROOT) { return Err(17); }
     files::may_edit(&new, true)?;
     if old == new { return Ok(1); }
     let same = old.eq_ignore_ascii_case(&new);

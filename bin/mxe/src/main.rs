@@ -49,6 +49,8 @@ fn environment() -> Result<Vec<String>, String> {
     let len = process::getusername(process::getuid(), &mut name) as usize;
     let user = name.get(..len).and_then(|n| core::str::from_utf8(n).ok()).unwrap_or("root").trim_end_matches('\0');
     let home = private::home(variable("HOME"), user);
+    // Before the program makes them with other rights.
+    anyos_std::user_dirs::ensure();
     private::prepare(&home)?;
     let mut list = Vec::from([
         format!("HOME={}", home),

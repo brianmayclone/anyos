@@ -3,7 +3,6 @@
 # Supports: KEY=VALUE, export KEY=VALUE, source /path/to/file, # comments
 
 export PATH=/System/bin:/System/sbin
-export HOME=/
 export USER=root
 export SHELL=/System/terminal
 export TERM=anyos

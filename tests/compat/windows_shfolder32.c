@@ -20,7 +20,7 @@ static U probe(void) {
     static const struct { U folder; const char *path; } cases[] = {
         {37, "C:\\Windows\\SysWOW64"},
         {38, "C:\\Program Files (x86)"},
-        {5 | 0x4000, "C:\\Users\\Default\\Documents"}
+        {5 | 0x4000, "C:\\Users\\root\\Documents"}
     };
     W wide[260];
     char narrow[260];

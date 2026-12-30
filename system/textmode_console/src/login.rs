@@ -50,9 +50,8 @@ pub fn print_banner() {
 pub fn setup_environment(username: &str) {
     let uid = process::getuid();
 
-    // root lives at /, everyone else at /Users/<name>.
     let home = if uid == 0 {
-        String::from("/")
+        anyos_std::user_dirs::home().unwrap_or_default()
     } else {
         format!("/Users/{}", username)
     };

@@ -4,6 +4,7 @@
 extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
 pub mod bundle;
+pub mod files;
 mod manifest;
 mod source;
 pub use source::{shared_icon, source, Source, SOURCES, UPSTREAM};

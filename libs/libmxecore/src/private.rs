@@ -8,6 +8,9 @@ pub use keeper::{home, prepare, Files, Keeper, Outcome, OWN, ROOT_HOME};
 
 /// Reading, changing, deleting and creating for the owner, nothing for others.
 pub const MINE: u16 = 0xF00;
+/// Others can only go through to what they may use there, 0711. Linux programs
+/// of the administrator run as another user and need the way to the documents.
+pub const PASS: u16 = 0xFB00;
 /// The same for a folder below which is still something to look at. Programs see
 /// 0700 in both cases. As it is in the rights, it cannot get lost in between.
 pub const UNCHECKED: u16 = 0x9B00;

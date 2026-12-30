@@ -252,6 +252,7 @@ pub(super) fn cleanup_thread_resources(tid: u32) {
     crate::ipc::shared_memory::owner_exited(tid);
     crate::fs::vfs::enter::thread_gone(tid);
     crate::ipc::pipe::cancel_wait(tid);
+    crate::ipc::anon_pipe::cancel_wait(tid);
     crate::syscall::linux::cancel_futex_wait(tid);
     crate::syscall::windows::waits::forget(tid);
     crate::syscall::linux::cancel_semaphore_wait(tid);

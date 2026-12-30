@@ -439,6 +439,24 @@ pub fn sys_rename(old_ptr: u64, new_ptr: u64) -> u32 {
     }
 }
 
+/// SYS_RENAME_NEW: Nothing is replaced, and no link is followed, also none on
+/// the way. The rights of both folders are checked together with the change.
+pub fn sys_rename_new(old_ptr: u64, new_ptr: u64) -> u32 {
+    if old_ptr == 0 || new_ptr == 0 {
+        return (-14i32) as u32; // EFAULT
+    }
+    let old = resolve_path(unsafe { read_user_str(old_ptr) });
+    let new = resolve_path(unsafe { read_user_str(new_ptr) });
+    match crate::fs::vfs::rename_new(&old, &new) {
+        Ok(()) => {
+            crate::syscall::linux::invalidate_native_paths(&[&old, &new]);
+            0
+        }
+        Err(crate::fs::vfs::FsError::NotSupported) => (-18i32) as u32, // EXDEV
+        Err(e) => fs_err(e),
+    }
+}
+
 pub fn sys_mount(mount_path_ptr: u64, device_path_ptr: u64, fs_type: u32) -> u32 {
     if matches!(fs_type,9|10) && crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_NETWORK == 0 {return fs_err(crate::fs::vfs::FsError::PermissionDenied);}
     if mount_path_ptr == 0 {

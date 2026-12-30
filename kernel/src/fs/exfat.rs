@@ -2553,12 +2553,12 @@ impl ExFatFs {
         &mut self,
         path: &str,
         change: TimeUpdate,
-        checked_permissions: (u16, u16, u16),
+        checked_permissions: Option<(u16, u16, u16)>,
     ) -> Result<FileTimes, FsError> {
         self.patch_metadata(path, |entry, found| {
             // Revalidate the caller's ownership / access check while holding
             // the volume lock, before touching the directory entry.
-            if checked_permissions != (found.uid, found.gid, found.mode) {
+            if checked_permissions.is_some_and(|checked| checked != (found.uid, found.gid, found.mode)) {
                 return Err(FsError::PermissionDenied);
             }
             if !timestamps::apply(entry, change) {
@@ -4186,29 +4186,7 @@ impl Filesystem for ExFatFsDriver {
     }
 
     fn rename(&self, old_path: &str, new_path: &str) -> Result<(), VfsFsError> {
-        // exFAT's rename_entry takes (parent_cluster, name) × 2.  We
-        // resolve both sides under a single lock to keep the op atomic.
-        fn split<'a>(p: &'a str) -> Result<(&'a str, &'a str), VfsFsError> {
-            let trimmed = p.trim_end_matches('/');
-            let (parent, name) = match trimmed.rfind('/') {
-                Some(0) => ("/", &trimmed[1..]),
-                Some(pos) => (&trimmed[..pos], &trimmed[pos + 1..]),
-                None => ("/", trimmed),
-            };
-            if name.is_empty() {
-                return Err(VfsFsError::InvalidPath);
-            }
-            Ok((parent, name))
-        }
-        let (old_parent, old_name) = split(old_path)?;
-        let (new_parent, new_name) = split(new_path)?;
-        let mut fs = self.inner.lock();
-        let op_cluster = fs.checked_parent(old_parent, old_name, false)?;
-        let np_cluster = fs.checked_parent(new_parent, new_name, true)?;
-        if crate::fs::path::below_any_case(new_path, old_path) {
-            return Err(VfsFsError::InvalidPath);
-        }
-        fs.rename_entry(op_cluster, old_name, np_cluster, new_name)
+        self.rename_entry_of(old_path, new_path, true)
     }
 
     fn set_mode(&self, _inode: u32, _mode: u16) -> Result<(), VfsFsError> {

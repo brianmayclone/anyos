@@ -1862,26 +1862,32 @@ int WIN(ExpandEnvironmentStringsForUserW, 16)
 #endif
 }
 
-// WXE provisions one persistent local profile. Keep this path consistent
-// with CSIDL_PROFILE and never map an unrelated token to the default user.
-static const u16 local_profile[] = L"C:\\Users\\Default";
+// Each account has one local profile. Never give an unrelated token the one of
+// the current user.
+static int expand_profile(const u16 *text, u16 *out, u32 count) {
+#ifdef _M_IX86
+    return wxe_call(0x02d9, U(text), U(out), count, 1);
+#else
+    return WxeExpandProfileEnvironment(text, out, count, 1);
+#endif
+}
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
-static int current_profile(void) {
+static int current_profile(u16 path[260]) {
     u32 identity;
-    if (!WxeCurrentPrincipal(&identity))
+    if (!WxeCurrentPrincipal(&identity) || !expand_profile(L"%USERPROFILE%", path, 260))
         return error(5);
-    u32 attrs = GetFileAttributesW(local_profile);
+    u32 attrs = GetFileAttributesW(path);
     return (attrs != UINT32_MAX && (attrs & 16)) ? 1 : error(2);
 }
 int WIN(GetProfileType, 4) GetProfileType(u32 *flags) {
     if (!flags)
         return error(87);
-    if (!current_profile())
+    u16 path[260];
+    if (!current_profile(path))
         return 0;
     *flags = 0; // No temporary, mandatory or roaming policy.
     return 1;
 }
-#ifndef _M_IX86
 int WIN(GetUserProfileDirectoryW, 12) GetUserProfileDirectoryW(uintptr_t handle, u16 *dst, u32 *count) {
     Token token;
     if (!count)
@@ -1891,17 +1897,18 @@ int WIN(GetUserProfileDirectoryW, 12) GetUserProfileDirectoryW(uintptr_t handle,
     u32 identity;
     if (!(token.rights & 8) || !WxeCurrentPrincipal(&identity) || token.principal != identity)
         return error(5);
-    if (!current_profile())
+    u16 path[260];
+    if (!current_profile(path))
         return 0;
-    u32 capacity = *count;
-    *count = sizeof(local_profile) / sizeof(*local_profile);
+    u32 capacity = *count, length = 0;
+    while (path[length++]) {}
+    *count = length;
     if (!dst || capacity < *count)
         return error(122);
-    for (u32 i = 0; i < sizeof(local_profile) / sizeof(*local_profile); ++i)
-        dst[i] = local_profile[i];
+    for (u32 i = 0; i < length; ++i)
+        dst[i] = path[i];
     return 1;
 }
-#endif
 
 int WIN(IsUserAnAdmin, 0) IsUserAnAdmin(void) {
     u32 admins[4];

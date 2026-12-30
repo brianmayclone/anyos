@@ -11,6 +11,7 @@
 // peer.h. It reaches one object there that was offered to such peers.
 #include "binder.h"
 #include "library.h"
+#include "shared.h"
 #include "peer.h"
 
 #include <dlfcn.h>
@@ -768,11 +769,13 @@ EXPORT int open(const char *path, int flags, ...) {
   if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); mode = va_arg(a, int); va_end(a); }
   if (is_binder(path)) return open_binder(path);
   if (axe_of_user(path)) if (int fd = axe_open_of_user(path, flags); fd != -2) return fd;
+  if (int fd = axe_shared_open(path, flags); fd != -2) return fd;
   return __openat(AT_FDCWD, path, flags, mode);
 }
 EXPORT int __open_2(const char *path, int flags) {
   if (is_binder(path)) return open_binder(path);
   if (axe_of_user(path)) if (int fd = axe_open_of_user(path, flags); fd != -2) return fd;
+  if (int fd = axe_shared_open(path, flags); fd != -2) return fd;
   return __openat(AT_FDCWD, path, flags, 0);
 }
 EXPORT int ioctl(int fd, int op, ...) {

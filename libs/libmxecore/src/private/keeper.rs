@@ -7,7 +7,7 @@
 //! The rights of a path are set without following a link at its end, but links
 //! before that are followed. So everything goes from the outside to the inside:
 //! a folder is only touched when nobody else can replace a part of the way to it.
-use super::{judge, replaceable, stick, Found, Judgement, MINE, UNCHECKED};
+use super::{judge, replaceable, stick, Found, Judgement, MINE, PASS, UNCHECKED};
 use alloc::{format, string::String, vec::Vec};
 
 /// Every home folder of macOS has these. Many programs make only their own
@@ -170,6 +170,10 @@ impl<'a, F: Files> Keeper<'a, F> {
                     unclear |= self.files.list(&folder).is_none_or(|now| now.contains(name));
                     continue;
                 };
+                // The files of the administrator, which Linux programs share.
+                if folder == ROOT_HOME && found.owner == libuserdirs::LINUX_ADMIN && libuserdirs::FOLDERS.contains(&name.as_str()) {
+                    continue;
+                }
                 let judgement = judge(found, self.user);
                 if judgement == Judgement::Foreign {
                     self.set_aside(&path)?;
@@ -228,6 +232,7 @@ pub fn prepare(files: &impl Files, home: &str, user: u16) -> Result<Outcome, Str
     // replaced.
     let whole = home == ROOT_HOME || before.is_none();
     let top = if whole { home } else { &folders[0] };
+    let goal = if top == ROOT_HOME { PASS } else { MINE };
     let suspect = [top].into_iter().chain(folders.iter().map(|f| f.as_str())).filter_map(|path| files.look(path))
         .any(|f| judge(f, user) != Judgement::Fine || f.mode == UNCHECKED);
     let unfinished = files.look(top).is_some_and(|f| f.mode == UNCHECKED);
@@ -246,13 +251,13 @@ pub fn prepare(files: &impl Files, home: &str, user: u16) -> Result<Outcome, Str
             keeper.sweep(top)?;
         }
     } else {
-        keeper.close(top)?;
+        keeper.close_as(top, goal)?;
     }
     for folder in folders.iter().filter(|f| *f != top) {
         keeper.close(folder)?;
     }
     if keeper.outcome.unchecked.is_empty() {
-        keeper.close(top)?;
+        keeper.close_as(top, goal)?;
     }
     Ok(keeper.outcome)
 }

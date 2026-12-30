@@ -42,6 +42,18 @@ pub(crate) use follow::link_root;
 pub(crate) use links::shown_owner;
 #[cfg(feature = "kunit")]
 pub(crate) mod follow_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod home_links_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod open_change_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod rename_new_test;
+mod rename_ways;
+pub(crate) use rename_ways::rename_new;
+use rename_ways::{rename_description, still_named};
+mod open_change;
+pub(crate) use open_change::{real_name, set_open_times};
+use open_change::Opened;
 pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;
@@ -1754,10 +1766,10 @@ fn prepare_detached_rename(
     }
 }
 
-fn execute_detached_rename(plan: DetachedRename) -> Result<(), FsError> {
+fn execute_detached_rename(plan: DetachedRename, replace: bool) -> Result<(), FsError> {
     match plan.backend {
         DetachedRenameBackend::ExFat(driver) => {
-            Filesystem::rename(driver.as_ref(), &plan.old_path, &plan.new_path)
+            driver.rename_entry_of(&plan.old_path, &plan.new_path, replace)
         }
     }
 }
@@ -2104,9 +2116,16 @@ impl ResolvedEntry {
     /// The rights of something new in this folder. Native programs name none,
     /// and it is open to all. In a folder that everybody shares, like `/tmp`,
     /// only its owner may change it, as the sticky bit already keeps its name.
+    /// Where others pass through without seeing the names, like the folder of
+    /// the administrator, it is for its owner alone.
     pub(crate) fn mode_of_new(&self, mode: Option<u16>) -> u16 {
-        use crate::fs::permissions::{posix::sticky, DEFAULT_MODE};
-        mode.unwrap_or(if sticky(self.mode) { 0xF11 } else { DEFAULT_MODE })
+        use crate::fs::permissions::{posix, DEFAULT_MODE};
+        let passage = posix::decode(self.mode).is_some_and(|bits| bits & 0o5 == 0o1);
+        mode.unwrap_or(match () {
+            _ if posix::sticky(self.mode) => 0xF11,
+            _ if passage => 0xF00,
+            _ => DEFAULT_MODE,
+        })
     }
 
     /// Whom a new name in this folder belongs to. What LXE installs belongs to
@@ -2116,7 +2135,7 @@ impl ResolvedEntry {
     /// volume, so nobody can put something else in its place. This counts only
     /// on the volume of the `system`: a removable drive can name any owner.
     pub(crate) fn owner_of_new(&self, system: bool) -> (u16, u16) {
-        use crate::task::{scheduler, users::windows_setup};
+        use crate::task::{abi::AbiPersonality, scheduler, users::{linux_admin, windows_setup}};
         if self.maintained && !scheduler::current_thread_abi().is_linux() {
             return (0, 0);
         }
@@ -2124,6 +2143,14 @@ impl ResolvedEntry {
             && windows_setup::available()
         {
             return (windows_setup::UID, windows_setup::GID);
+        }
+        // The files of an administrator are for the Linux programs as well,
+        // which do not run as root. A Linux program of root keeps its own.
+        if system && linux_admin::keeps(self.uid, self.mode) && scheduler::current_thread_is_root()
+            && linux_admin::available()
+            && !matches!(scheduler::current_thread_abi(), AbiPersonality::LinuxX86_64 | AbiPersonality::LinuxI386)
+        {
+            return (linux_admin::UID, linux_admin::GID);
         }
         (scheduler::current_thread_uid(), scheduler::current_thread_gid())
     }
@@ -2461,7 +2488,7 @@ pub(crate) fn open_registry(path: &str, flags: FileFlags) -> Result<FileDescript
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn resize_registry(path: &str, size: u64) -> Result<(), FsError> {
     let _internal = enter::Internal::begin();
-    truncate_backing(path, size)
+    truncate_backing(path, size, None)
 }
 /// Whether this is the volume that the system runs from
 pub(crate) fn system_volume(fs: &ExFatFs) -> bool {
@@ -5672,22 +5699,10 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
-    rename_file(None, old_path, new_path)
+    rename_file(None, old_path, new_path, true)
 }
 
-/// Rename the file behind an open description, on exFAT only. The check of its
-/// name and the rename happen under the same gates, as every rename and
-/// removal of a name takes them.
-fn rename_description(id: FileDescriptor, old_path: &str, new_path: &str) -> Result<(), FsError> {
-    rename_file(Some(id), old_path, new_path)
-}
-
-fn still_named(id: FileDescriptor, path: &str) -> bool {
-    vfs_lock().as_ref().and_then(|state| state.open_files.get(id as usize)?.as_ref())
-        .is_some_and(|file| !file.name_gone() && file.name().eq_ignore_ascii_case(path))
-}
-
-fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> Result<(), FsError> {
+fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str, replace: bool) -> Result<(), FsError> {
     confined::change(old_path)?;
     confined::change(new_path)?;
     confinement::rename(old_path, new_path)?;
@@ -5716,7 +5731,8 @@ fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> 
         return Err(FsError::PermissionDenied);
     }
     if let Some(result) = links::rename(old_path, new_path) {
-        return if open.is_some() { Err(FsError::NotSupported) } else { result };
+        // Two names of one file: the new one is not free.
+        return if open.is_some() { Err(FsError::NotSupported) } else if replace { result } else { result.and(Err(FsError::AlreadyExists)) };
     }
     sync_open_exfat_path(old_path, Reach::Disk)?;
     sync_open_exfat_path(new_path, Reach::Disk)?;
@@ -5726,17 +5742,16 @@ fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> 
             return Err(FsError::PermissionDenied);
         }
         #[cfg(target_arch = "x86_64")]
-        let _leaving = (!old_path.eq_ignore_ascii_case(new_path)).then(|| shm::content_leaves(new_path));
-        execute_detached_rename(plan)?;
+        let _leaving = (replace && !old_path.eq_ignore_ascii_case(new_path)).then(|| shm::content_leaves(new_path));
+        execute_detached_rename(plan, replace)?;
         retarget_open_exfat_paths_after_rename(old_path, new_path);
         return Ok(());
     }
-    if open.is_some() {
+    if open.is_some() || !replace {
         return Err(FsError::NotSupported);
     }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
-
 
     // --- FUSE rename (same-mount only) -----------------------------------
     let fuse_old = enter_submount(old_path, &state.mount_points)
@@ -6477,19 +6492,19 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
-    links::following(path, |path| truncate_backing(path, new_size))
+    links::following(path, |path| truncate_backing(path, new_size, None))
 }
 
-fn truncate_backing(path: &str, new_size: u64) -> Result<(), FsError> {
+fn truncate_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(), FsError> {
     #[cfg(target_arch = "x86_64")]
     mapped::finish(path);
-    resize_backing(path, new_size)?;
+    resize_backing(path, new_size, opened)?;
     #[cfg(target_arch = "x86_64")]
     file_pages::truncated(path, new_size);
     Ok(())
 }
 
-fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
+fn resize_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(), FsError> {
     // Flush every open writer's append buffer for this path BEFORE mutating the
     // directory entry / FAT chain — exactly as rename/stat/read_at already do.
     // Without this, a writer that still holds an unflushed append buffer (with a
@@ -6501,6 +6516,7 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
         = prepare_detached_stat(path, true)
     {
         let _gate = extent::gate(path);
+        opened.map_or(Ok(()), |opened| opened.check())?;
         extent::settle(path)?;
         // Resolve the current directory entry even after rename. Large
         // zero-fill writes must not hold the global VFS lock.
@@ -6603,15 +6619,15 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
             let object = file.path.clone();
             drop(vfs);
             protected::descriptor(slot_id)?;
-            return truncate_backing(&object, new_size);
+            return truncate_backing(&object, new_size, None);
         }
         (file.path.clone(), file.fs_id, file.mount_pin.clone())
     };
 
-    truncate_to(&tmpfs::disk_name(path.clone(), pin)?, new_size)?;
     if matches!(fs_id, 3 | 6) {
-        return Ok(()); // Already updated all matching descriptions.
+        return open_change::truncate(slot_id, path, new_size);
     }
+    truncate_to(&tmpfs::disk_name(path.clone(), pin)?, new_size)?;
 
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -7663,13 +7679,14 @@ pub(crate) fn set_times(
     if let Some((drive, rest)) = fat_drive::volume(path) {
         return fat_drive::set_times(&drive, path, rest, change);
     }
-    with_attributes(path, |path| set_stored_times(path, change, checked_permissions))
+    with_attributes(path, |path| set_stored_times(path, change, Some(checked_permissions), None))
 }
 
 fn set_stored_times(
     path: &str,
     change: TimeUpdate,
-    checked_permissions: (u16, u16, u16),
+    checked_permissions: Option<(u16, u16, u16)>,
+    opened: Option<Opened>,
 ) -> Result<FileTimes, FsError> {
     let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, false)
@@ -7682,6 +7699,8 @@ fn set_stored_times(
     // A later close must not overwrite an explicit mtime with the timestamp
     // of an earlier buffered write. No global VFS lock during disk I/O.
     sync_open_exfat_path(path, Reach::Others)?;
+    let _gate = opened.is_some().then(|| extent::gate(path));
+    opened.map_or(Ok(()), |opened| opened.check())?;
     let times = driver.lock_inner().set_times(&relative, change, checked_permissions)?;
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {

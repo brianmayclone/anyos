@@ -258,6 +258,7 @@ dependencies = [
  "libinf",
  "libiso",
  "libregstore",
+ "libuserdirs",
  "libwifi",
  "libwxeui",
  "md-5",
@@ -273,6 +274,7 @@ name = "anyos_std"
 version = "0.1.0"
 dependencies = [
  "libheap",
+ "libuserdirs",
  "libwifi",
 ]
 
@@ -470,6 +472,7 @@ dependencies = [
  "libopen",
  "libsyscall",
  "libtls",
+ "libuserdirs",
  "libwebwire",
  "libzip",
 ]
@@ -1853,6 +1856,8 @@ dependencies = [
  "libimage_client",
  "libinstall",
  "libupdate",
+ "libuserdirs",
+ "libusermove",
 ]
 
 [[package]]
@@ -2358,6 +2363,7 @@ dependencies = [
  "libdmg",
  "libmacho",
  "libtls",
+ "libuserdirs",
 ]
 
 [[package]]
@@ -2574,6 +2580,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "libuserdirs"
+version = "0.1.0"
+
+[[package]]
+name = "libusermove"
+version = "0.1.0"
+dependencies = [
+ "libaxe",
+ "libuserdirs",
+]
+
+[[package]]
 name = "libuv"
 version = "0.1.0"
 dependencies = [
@@ -2696,6 +2714,7 @@ dependencies = [
  "libhttps",
  "libpeinfo",
  "libtls",
+ "libuserdirs",
  "libwxeui",
  "libzip_client",
  "webpki-root-certs",

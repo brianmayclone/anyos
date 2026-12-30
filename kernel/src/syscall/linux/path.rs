@@ -146,6 +146,8 @@ pub(super) fn linux_translate_absolute_path(abs: &str) -> String {
     if abs == "/" {
         return String::from(if root.is_empty() { "/" } else { root });
     }
+    let one = user_folders::one_name(root, abs);
+    let abs = one.as_deref().unwrap_or(abs);
     let bound = mounts::translate(abs);
     let suffix = bound.as_deref().unwrap_or(abs);
     let mut path = String::with_capacity(root.len() + suffix.len());
@@ -192,6 +194,12 @@ pub(super) fn linux_strip_rootfs(path: &str) -> String {
     }
 }
 
+/// Where a program of the calling thread gets with a native path
+#[cfg(feature = "kunit")]
+pub(crate) fn resolved(path: &str) -> Result<String, i32> {
+    linux_resolve_translated_path(path, true, true)
+}
+
 pub(super) fn linux_resolve_translated_path(
     path: &str,
     follow_last: bool,
@@ -209,7 +217,7 @@ pub(super) fn linux_resolve_translated_path(
     // with an unrelated task or leave stale results across unmount.
     if mounts::current().is_some() || rootfs.is_empty() {
         return linux_resolve_translated_path_inner(
-            rootfs, &normalized, follow_last, allow_missing_final, 0,
+            rootfs, &normalized, follow_last, allow_missing_final, 0, &mut false,
         );
     }
     // A lookup racing a mount may still finish after it. Tag results
@@ -221,13 +229,16 @@ pub(super) fn linux_resolve_translated_path(
     {
         return result;
     }
+    let mut personal = false;
     let result = linux_resolve_translated_path_inner(
         rootfs,
         &normalized,
         follow_last,
         allow_missing_final,
         0,
+        &mut personal,
     );
+    if personal { return result; }
     linux_resolve_cache_put(
         removals,
         generation,
@@ -322,6 +333,7 @@ fn linux_negative_path_cache_contains(generation: u64, rootfs: &str, path: &str)
 }
 
 fn linux_negative_path_cache_put(removals: u64, generation: u64, rootfs: &str, path: &str) {
+    if user_folders::shared(path) { return; }
     let index = Negative::bucket(path);
     let item = LxeNegativePathEntry { generation, rootfs: String::from(rootfs), path: String::from(path) };
     let mut cache = LXE_NEGATIVE_PATH_CACHE.lock();
@@ -331,12 +343,15 @@ fn linux_negative_path_cache_put(removals: u64, generation: u64, rootfs: &str, p
     });
 }
 
+/// `personal` is set if a part of the way lies in the folders of a user. Then
+/// the result depends on the caller, and other programs change what is there.
 fn linux_resolve_translated_path_inner(
     rootfs: &str,
     path: &str,
     follow_last: bool,
     allow_missing_final: bool,
     depth: u32,
+    personal: &mut bool,
 ) -> Result<String, i32> {
     if depth > 16 {
         return Err(ELOOP);
@@ -370,6 +385,8 @@ fn linux_resolve_translated_path_inner(
             Some(cases) => cases.push(rootfs, &mut candidate, component),
             None => candidate.push_str(component),
         }
+        // They begin at `/Users` or `/home/lxe-UID/Downloads`.
+        *personal |= matches!(idx, 0 | 2) && user_folders::shared(&candidate);
         if cacheable && linux_negative_path_cache_contains(generation, rootfs, &candidate) {
             if is_last && allow_missing_final {
                 return Ok(candidate);
@@ -392,12 +409,16 @@ fn linux_resolve_translated_path_inner(
                 } else {
                     linux_resolve_link_target(rootfs, &parent, &target, &components[idx + 1..])
                 };
+                if user_folders::link_refused(&candidate, st.uid, &next) {
+                    return Err(EACCES);
+                }
                 return linux_resolve_translated_path_inner(
                     rootfs,
                     &next,
                     follow_last,
                     allow_missing_final,
                     depth + 1,
+                    personal,
                 );
             }
             Ok(_) => {}
@@ -486,7 +507,9 @@ pub(super) fn linux_resolve_link_target(
     for component in remaining {
         path = linux_join_path(&path, component);
     }
-    crate::fs::path::normalize(&path)
+    let path = crate::fs::path::normalize(&path);
+    let one = path.strip_prefix(rootfs).and_then(|local| user_folders::one_name(rootfs, local));
+    one.map_or(path, |name| if rootfs == "/" { name } else { alloc::format!("{rootfs}{name}") })
 }
 
 pub(super) fn linux_log_path_error(
@@ -511,6 +534,7 @@ pub(super) fn linux_log_path_error(
 /// A link of a Linux base would take the VFS to a native path outside of it.
 /// Links are resolved here before the VFS gets a name. If it still meets one,
 /// the program has put it there in between, and must not get past its root.
+/// The same is true for the folders of users, which lie beside that root.
 /// `link` has no slash in front.
 pub(crate) fn link_leads_out(link: &str, target: &str) -> bool {
     if !crate::task::scheduler::current_thread_abi().is_linux() {
@@ -519,7 +543,8 @@ pub(crate) fn link_leads_out(link: &str, target: &str) -> bool {
     let mut buf = [0; 512];
     let root = linux_rootfs_in(&mut buf);
     let Some(inside) = root.strip_prefix('/').filter(|root| !root.is_empty()) else { return false };
-    linux_path_under_rootfs(inside, link) && !linux_path_under_rootfs(root, target)
+    (linux_path_under_rootfs(inside, link) || linux_path_under_rootfs("Users", link))
+        && !linux_path_under_rootfs(root, target)
 }
 
 pub(super) fn current_linux_rootfs() -> String {
@@ -599,7 +624,9 @@ fn named_identity(path: &str) -> (u64, u64) {
         return node.identity();
     }
     if let Some(crate::fs::vfs::tmpfs::Route::Disk { backing, .. }) = mounts::private_mount(path) {
-        let dev = if backing.starts_with(LXE_ROOTFS) { 0x1cf } else { 1 };
+        // Programs that look for the trash or move files expect the disk of
+        // the home folder in all of it.
+        let dev = if backing.starts_with(LXE_ROOTFS) || user_folders::shared(path) { 0x1cf } else { 1 };
         return (dev, linux_path_inode(&backing));
     }
     let dev = if path.starts_with(LXE_ROOTFS) {

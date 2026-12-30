@@ -403,6 +403,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libuserdirs"
+version = "0.1.0"
+
+[[package]]
 name = "libzip"
 version = "0.1.0"
 dependencies = [
@@ -420,6 +424,7 @@ dependencies = [
  "libmacho",
  "libpdf",
  "libtls",
+ "libuserdirs",
 ]
 
 [[package]]

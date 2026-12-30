@@ -55,12 +55,7 @@ fn native_file(name: &str) -> Option<String> {
     {
         return None;
     }
-    let path = dos_path_to_native(name)?;
-    let relative = path.strip_prefix(WXE_DRIVE_C_ROOT)?.strip_prefix('/')?;
-    if relative.is_empty() || !relative.chars().eq(name[3..].chars().map(|c| if c == '\\' { '/' } else { c })) {
-        return None;
-    }
-    Some(path)
+    dos_path_to_native(name)
 }
 
 fn map_files(input: &str, to_native: bool) -> Result<String, u32> {

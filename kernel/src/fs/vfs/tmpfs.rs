@@ -1258,7 +1258,8 @@ pub(super) fn route(path: &str) -> Route {
     if let Some(route) = crate::syscall::windows::registry::route(path) {
         return route;
     }
-    if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") || path.contains("/sys/") || path.ends_with("/sys") {
+    if crate::task::linux_identity::MountNamespace::active() || path.contains("/dev/shm") || path.contains("/sys/") || path.ends_with("/sys")
+        || crate::syscall::linux::in_home(path) {
         if let Some(route) = crate::syscall::linux::private_mount(path) {
             return match &route {
                 Route::Disk { backing, .. } if crate::syscall::windows::hives::hidden(backing) => Route::Hidden,

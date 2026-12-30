@@ -1262,6 +1262,12 @@ impl LxeStream {
         (n >= 0).then_some(n as usize)
     }
 
+    /// Sleep until there is something to read or the peer has gone, at most for
+    /// `ms`, 1000 at most. False after the time and after a signal.
+    pub fn wait_readable(&self, ms: u32) -> bool {
+        syscall4(SYS_LXE_UNIX, 21, self.0 as u64, 0, ms as u64) == 1
+    }
+
     /// Read bytes and the descriptors that came with the first of them.
     /// Returns the number of both. The caller owns the descriptors.
     pub fn receive(&self, out: &mut [u8], fds: &mut [u32; LXE_MAX_FDS]) -> Result<(usize, usize), i32> {

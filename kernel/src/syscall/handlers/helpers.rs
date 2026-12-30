@@ -22,7 +22,21 @@ pub(crate) fn resolve_path(path: &str) -> String {
             alloc::format!("{}/{}", cwd, path)
         }
     };
-    crate::fs::path::normalize(&abs)
+    let path = crate::fs::path::normalize(&abs);
+    former_place(&path).unwrap_or(path)
+}
+
+/// The personal folders of the administrator were in `/` before. The old names
+/// lead to the new place. A folder that is still there has not been taken over
+/// yet and stays reachable.
+fn former_place(path: &str) -> Option<String> {
+    use crate::task::{abi::AbiPersonality, scheduler};
+    let real = libuserdirs::former(path)?;
+    if scheduler::current_thread_uid() != 0 || scheduler::current_thread_abi() != AbiPersonality::AnyOs {
+        return None;
+    }
+    let end = path[1..].find('/').map_or(path.len(), |at| at + 1);
+    matches!(crate::fs::vfs::lstat(&path[..end]), Err(crate::fs::vfs::FsError::NotFound)).then_some(real)
 }
 
 /// The same for a file whose content a program changes. Links are
