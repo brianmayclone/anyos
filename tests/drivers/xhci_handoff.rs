@@ -7,6 +7,13 @@ use std::cell::RefCell;
 mod access;
 #[path = "../../drivers/usb/xhci/hotplug/apply.rs"]
 mod dispatch;
+#[path = "../../drivers/usb/xhci/recover/fresh.rs"]
+mod fresh;
+type ResultHC<T> = Result<T, &'static str>;
+#[derive(Debug)]
+enum StartError {
+    Retry,
+}
 #[path = "../../drivers/usb/xhci/handoff.rs"]
 mod handoff;
 #[path = "../../drivers/usb/xhci/init.rs"]
@@ -144,7 +151,11 @@ mod hotplug {
     pub(super) fn mapping(bar: u64) -> Option<u64> {
         Some(bar)
     }
-    pub(super) fn start<T>(_: &PciDevice, _: T, _: impl FnOnce(&mut T) -> bool) -> Result<T, ()> {
+    pub(super) fn start<T>(
+        _: &PciDevice,
+        _: T,
+        _: impl FnOnce(&mut T) -> bool,
+    ) -> Result<T, StartError> {
         unreachable!()
     }
 }
@@ -244,4 +255,34 @@ fn refused_os_semaphore_blocks_reset_and_fallback() {
     let m = MODEL.take();
     assert_eq!(m.command, 6);
     assert_eq!(m.events, ["request"]);
+}
+
+#[test]
+fn wake_defers_bus_master_changes_until_firmware_releases_controller() {
+    for command in [4, 6] {
+        for release in [false, true] {
+            MODEL.set(Model {
+                command,
+                release,
+                support: 1 | legacy::BIOS_OWNED,
+                ..Default::default()
+            });
+            let result = fresh::fresh(BASE, BASE + 0x40, &PCI, |_| {
+                panic!("allocated before reset")
+            });
+            assert!(matches!(result, Err(StartError::Retry)));
+            let m = MODEL.take();
+            let mut expected = Vec::new();
+            if command == 4 {
+                expected.push("command");
+            }
+            expected.push("request");
+            if release {
+                expected.extend(["smi", "command", "reset"]);
+            }
+            assert_eq!(m.events, expected);
+            assert_eq!(m.command, if release { 2 } else { 6 });
+            assert_eq!(m.waited, if release { 0 } else { 2000 });
+        }
+    }
 }

@@ -83,9 +83,13 @@ fn reset(op: u64) -> bool {
 fn pci_config_read32(bus: u8, dev: u8, func: u8, offset: u8) -> u32 {
     assert_eq!((bus, dev, func, offset), (3, 4, 1, 4));
     MODEL.with_borrow_mut(|m| {
-        if !m.trace.contains(&"reset") {
+        if m.trace.contains(&"handoff") && !m.trace.contains(&"reset") {
+            m.trace.push("ownership");
+            m.command
+        } else if !m.trace.contains(&"reset") {
             if m.trace.contains(&"decode") {
                 m.trace.push("decoded");
+                m.command = m.decoded;
                 m.decoded
             } else {
                 m.trace.push("wake");
@@ -105,6 +109,10 @@ fn pci_config_write32(bus: u8, dev: u8, func: u8, offset: u8, value: u32) {
     if MODEL.with_borrow(|m| m.trace.contains(&"reset")) {
         assert_eq!(value, 0x106);
         record("write");
+    } else if MODEL.with_borrow(|m| m.trace.contains(&"handoff")) {
+        assert_eq!(value, 0x102);
+        record("disable");
+        MODEL.with_borrow_mut(|m| m.command = value);
     } else {
         assert_eq!(value, MODEL.with_borrow(|m| m.expected_write));
         record("decode");
@@ -136,7 +144,7 @@ fn simulate(
 ) -> (Result<XhciController, StartError>, Vec<&'static str>) {
     MODEL.set(Model {
         decoded,
-        expected_write: 0x102,
+        expected_write: (command & 0xffff) | 2,
         lost_after,
         slots,
         command,
@@ -203,21 +211,37 @@ fn confirmed_command_allows_new_rings() {
     assert_eq!(
         trace,
         [
-            "before", "wake", "decode", "decoded", "mmio", "mmio", "mmio", "handoff", "reset",
-            "allocate", "read", "write", "readback", "run"
+            "before",
+            "wake",
+            "decode",
+            "decoded",
+            "mmio",
+            "mmio",
+            "mmio",
+            "handoff",
+            "ownership",
+            "reset",
+            "allocate",
+            "read",
+            "write",
+            "readback",
+            "run"
         ]
     );
 }
 
 #[test]
-fn memory_decoding_precedes_register_access_without_bus_mastering() {
+fn bus_master_is_disabled_between_handoff_and_reset() {
     let (result, trace) = attempt(None, 8, 0x106, 0x106);
     assert_eq!(result, Ok(XhciController));
-    assert!(trace.starts_with(&["before", "wake", "decode", "decoded", "mmio"]));
+    assert!(trace.starts_with(&["before", "wake", "mmio"]));
+    assert!(trace
+        .windows(5)
+        .any(|s| s == ["handoff", "ownership", "disable", "ownership", "reset"]));
     let (result, trace) = attempt(None, 8, 0x102, 0x106);
     assert_eq!(result, Ok(XhciController));
     assert!(trace.starts_with(&["before", "wake", "mmio"]));
-    for decoded in [0x100, 0x104, 0x106, u32::MAX] {
+    for decoded in [0x100, 0x104, 0x102, u32::MAX] {
         let (result, trace) = simulate(None, 8, 0x104, decoded, 0x106);
         assert_eq!(result, Err(StartError::Retry));
         assert_eq!(trace, ["before", "wake", "decode", "decoded"]);

@@ -9,7 +9,7 @@ pub(super) fn fresh(
 ) -> Result<XhciController, StartError> {
     // The topology lock serializes workers, not physical slot changes.
     // Recheck the mapping before MMIO and after each long wait.
-    if !Access::Reset.set(pci) {
+    if !Access::Firmware.set(pci) {
         return Err(StartError::Retry);
     }
     let slots = rd32(base, CAP_HCSPARAMS1);
@@ -22,7 +22,7 @@ pub(super) fn fresh(
         return Err(StartError::Retry);
     }
     let buffers = (buffers >> 21 & 31) << 5 | buffers >> 27 & 31;
-    if !take_from_firmware(base, hccparams1) || !hotplug::current(pci) || !reset(op) {
+    if !take_from_firmware(base, hccparams1) || !Access::Reset.set(pci) || !reset(op) {
         return Err(StartError::Retry);
     }
     let ctrl = new(buffers).map_err(|_| StartError::Retry)?;
