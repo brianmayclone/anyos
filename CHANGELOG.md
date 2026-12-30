@@ -6,6 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Linux, Mac and Android programs
 
+- The Store recognizes the updated LibreOffice 26.8.4 download for Apple Silicon and verifies its new size and checksum (#3020).
 - LXE reuses file names and a path buffer when Linux programs read directories, reducing temporary allocations (#2802).
 - Mac programs can use the existing single-byte output routine for one-byte writes. In host tests, jq 1.8.1 used less CPU time for JSON output on both Intel and ARM64 (#2224).
 - The experimental Android WebView reports vertical scroll positions and handles scrollTo, scrollBy and clearing a scrolled page (#2483).
