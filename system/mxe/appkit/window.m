@@ -62,6 +62,24 @@ SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _
 - (NSSize)minSize { return _least; } - (void)setMinSize:(NSSize)s { _least = s; [self _limits]; }
 - (NSSize)contentMinSize { return NSMakeSize(_least.width, fmax(0, _least.height - bar(_style) - _top)); } - (void)setContentMinSize:(NSSize)s { [self setMinSize:NSMakeSize(s.width, s.height + bar(_style) + _top)]; }
 - (NSSize)contentMaxSize { return NSMakeSize(_most.width, _most.height - bar(_style) - _top); } - (void)setContentMaxSize:(NSSize)s { _most = NSMakeSize(s.width, s.height + bar(_style) + _top); }
+// These sizes describe eligibility for a full-screen tile. They are
+// independent of zoom and of the normal desktop resize limits.
+- (NSSize)minFullScreenContentSize {
+  if (_hasTileMin) return _tileMin;
+  NSSize minimum = self.contentMinSize;
+  return NSMakeSize(fmax(minimum.width, _fitting.width), fmax(minimum.height, _fitting.height));
+}
+- (void)setMinFullScreenContentSize:(NSSize)size {
+  _tileMin = size;
+  _hasTileMin = YES;
+}
+- (NSSize)maxFullScreenContentSize {
+  return _hasTileMax ? _tileMax : self.contentMaxSize;
+}
+- (void)setMaxFullScreenContentSize:(NSSize)size {
+  _tileMax = size;
+  _hasTileMax = YES;
+}
 - (void)_limits { int w = (int)fmax(_least.width, _fitting.width), h = (int)fmax(_least.height - bar(_style), _fitting.height > 0 ? _fitting.height + _top : 0); if (_exists && w >= 1 && h >= 1) display_words(MESSAGE_LIMITS, (uint32_t)_number, 2, w, h); }
 - (NSColor *)backgroundColor { return _background ? _background : [NSColor windowBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_background autorelease]; _background = [c copy]; if (_content && c) control_set(_content, SET_COLOR, argb(c)); }
 

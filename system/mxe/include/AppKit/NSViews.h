@@ -55,6 +55,7 @@ typedef NS_OPTIONS(NSUInteger, NSWindowOcclusionState) { NSWindowOcclusionStateV
 @property NSWindowStyleMask styleMask;
 @property NSInteger level;
 @property NSSize minSize, maxSize, contentMinSize, contentMaxSize;
+@property NSSize minFullScreenContentSize, maxFullScreenContentSize;
 @property (copy, nullable) NSColor *backgroundColor;
 @property CGFloat alphaValue;
 @property BOOL releasedWhenClosed, hasShadow, acceptsMouseMovedEvents, documentEdited, canHide, hidesOnDeactivate, opaque;

@@ -53,6 +53,36 @@ static NSWindow *testWindow(Class cls, CGFloat x) {
     return w;
 }
 
+static void checkFullScreenSizes(void) {
+    NSWindow *a = testWindow([NSWindow class], 100), *b = testWindow([OwnWindow class], 300);
+    NSSize small = NSMakeSize(80, 40), large = NSMakeSize(800, 600);
+    NSSize low = NSMakeSize(91.25, 55.5), high = NSMakeSize(1200.5, 720.75);
+    a.contentMinSize = small;
+    b.contentMaxSize = large;
+    CHECK(NSEqualSizes(a.minFullScreenContentSize, small) && NSEqualSizes(a.maxFullScreenContentSize, a.contentMaxSize));
+    CHECK(NSEqualSizes(b.minFullScreenContentSize, b.contentMinSize) && NSEqualSizes(b.maxFullScreenContentSize, large));
+    a.minFullScreenContentSize = low;
+    b.maxFullScreenContentSize = high;
+    a.contentMaxSize = large;
+    b.contentMinSize = small;
+    CHECK(NSEqualSizes(a.minFullScreenContentSize, low) && NSEqualSizes(a.maxFullScreenContentSize, large));
+    CHECK(NSEqualSizes(b.minFullScreenContentSize, small) && NSEqualSizes(b.maxFullScreenContentSize, high));
+    CHECK(NSEqualSizes(a.contentMinSize, small) && NSEqualSizes(b.contentMaxSize, large));
+    b.minFullScreenContentSize = low;
+    a.maxFullScreenContentSize = high;
+    CHECK(NSEqualSizes(b.minFullScreenContentSize, low) && NSEqualSizes(a.maxFullScreenContentSize, high));
+    a.minFullScreenContentSize = NSZeroSize;
+    a.maxFullScreenContentSize = NSZeroSize;
+    CHECK(NSEqualSizes(b.minFullScreenContentSize, low) && NSEqualSizes(b.maxFullScreenContentSize, high));
+    b.minFullScreenContentSize = NSZeroSize;
+    b.contentMinSize = low;
+    b.contentMaxSize = NSMakeSize(900, 650);
+    CHECK(NSEqualSizes(a.minFullScreenContentSize, NSZeroSize) && NSEqualSizes(a.maxFullScreenContentSize, NSZeroSize));
+    CHECK(NSEqualSizes(b.minFullScreenContentSize, NSZeroSize) && NSEqualSizes(b.maxFullScreenContentSize, high));
+    CHECK(NSEqualSizes(a.contentMinSize, small) && NSEqualSizes(a.contentMaxSize, large));
+    [a close]; [b close];
+}
+
 static void checkHiding(void) {
     [NSApplication sharedApplication];
     NSWindow *normal = testWindow([NSWindow class], 100), *fixed = testWindow([OwnWindow class], 300), *unseen = testWindow([NSWindow class], 500);
@@ -211,6 +241,7 @@ int main(void) {
             CHECK(![NSColor performSelector:NSSelectorFromString(@"colorNamed:") withObject:@"nothing"]); [k performSelector:NSSelectorFromString(@"invalidateRestorableState")];
         }
         checkHiding();
+        checkFullScreenSizes();
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;
