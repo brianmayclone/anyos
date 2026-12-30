@@ -90,8 +90,12 @@ fn redirect(from: &Url, location: &str) -> Option<Url> {
         return None;
     }
     let next = from.follow(location).ok()?;
-    let github = from.host == "github.com" && next.host == "release-assets.githubusercontent.com";
-    (safe_server(&next) && (github || from.same_server(&next))).then_some(next)
+    let known = matches!(
+        (from.host.as_str(), next.host.as_str()),
+        ("github.com", "release-assets.githubusercontent.com")
+            | ("www.sumatrapdfreader.org", "files.sumatrapdfreader.org")
+    );
+    (safe_server(&next) && (known || from.same_server(&next))).then_some(next)
 }
 
 fn framing(head: &Head) -> Option<Body> {
@@ -267,6 +271,21 @@ mod tests {
         ] {
             assert!(redirect(&from, bad).is_none());
         }
+    }
+
+    #[test]
+    fn only_the_publisher_can_redirect_to_its_file_host() {
+        let publisher = Url::parse("https://www.sumatrapdfreader.org/download").unwrap();
+        let other = Url::parse("https://example.org/download").unwrap();
+        let asset = "https://files.sumatrapdfreader.org/setup.exe";
+        assert!(redirect(&publisher, asset).is_some());
+        assert!(redirect(&other, asset).is_none());
+        assert!(redirect(&publisher, "http://files.sumatrapdfreader.org/setup.exe").is_none());
+        assert!(redirect(
+            &publisher,
+            "https://files.sumatrapdfreader.org.example.org/setup.exe"
+        )
+        .is_none());
     }
 
     #[test]
