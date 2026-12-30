@@ -31,6 +31,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- Windows shortcuts saved directly in the Start Menu now appear in Applications alongside those in Programs (#2298).
+
 - The Visual Studio Code installer now shows readable license text. Some 32-bit Windows installers previously displayed raw RTF when a document included large numeric identifiers.
 - Windows Installer can keep existing shortcuts when another installer encoded the same launch settings differently (#2419).
 - The 32-bit 7-Zip File Manager can show the SHA-256 checksum of a downloaded file (#2858).
