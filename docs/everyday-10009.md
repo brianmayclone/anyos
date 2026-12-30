@@ -70,8 +70,8 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | M08 | Inkscape | Inkscape 1.4.4 Apple Silicon | ja | – | Surf, SHA-256 unverändert. Finder bietet „Inkscape (Mac)“ an. Nach Systemfreigabe „Installed“, Status 0. „Inkscape“ und „Inkscape (Mac)“ getrennt im Appmenü (#2952). |
 | M11 | Cyberduck | Cyberduck 9.7.0 | nein | – | Gleiches ZIP in 7-Zip, neun Fehler beim Entpacken, darunter symbolische Links. Finder verweigert das unvollständige Paket (#2958). Originalsignatur damit ungeklärt. |
 | M16 | LibreOffice | Store, macOS 26.8.4.1 laut Katalog | nein | – | Erneuter Store-Versuch auf unveränderter 10009. 301958954 Bytes, Abbruch beim Prüfen des Downloads (#3020). Neuer Katalog auf dieser Platte noch nicht vorhanden. |
-| M17 | OBS Studio | Store, OBS Studio 33.0.3 Apple Silicon | – | ? | Offen. |
-| M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ? | Offen. |
+| M17 | OBS Studio | Store, OBS Studio 33.0.3 Apple Silicon | – | ja | Normal Mode → Continue → Hauptfenster und Einrichtungsassistent. Abgebrochen, regulär geschlossen, Status 0. Audio blieb gesperrt. Keine Aufnahme (#2979). |
+| M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ja | Nach zunächst dunklem Fenster erschienen Menü und Startseite. Ein mxe-host-Prozess endete zwischenzeitlich mit SIGSEGV. Bearbeiten ungeprüft (#2969). |
 | M19 | Thunderbird | Thunderbird 162.0 Universal | ja | – | Surf behält „macOS“ bei und liefert die DMG (#2978). Finder → Systemfreigabe → „Installed“, Status 0. Zwei Einträge „Thunderbird“ und zusätzlich „Thunderbird (Mac)“ im Appmenü (#2952). Die beiden gleichnamigen Einträge nennen keine Plattform (#3028). |
 | M20 | Zotero | Zotero 11.0 Universal | – | ? | Offen. |
 | R002 | Chrome | Chrome | ? | – | Surf, kein Download nach Klick. „Andere Plattformen“ zeigt zweimal „Default label“, die erste Liste enthält nur eine Leerzeile (#2867). |
