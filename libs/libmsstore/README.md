@@ -28,6 +28,11 @@ search even when online search fails.
   The two progress values are the received and expected byte counts. Zero for
   the expected count means the length is unknown. A full progress bar does
   not signal that the file is ready.
+- Installer downloads start with a five-minute budget. Each 64 bytes accepted
+  by the file writer adds one millisecond, up to just under 75 minutes
+  for 256 MiB. Headers, redirect responses and advertised sizes do not earn
+  extra time. The 20-second receive idle timeout remains in force. Search
+  and product lookups retain their own fixed deadlines.
 - Only a successful return permits handoff. The library writes at most 256 MiB,
   synchronizes and closes the temporary file, and reads all bytes back through
   EOF to verify the length and SHA-256 digest. It publishes the verified file

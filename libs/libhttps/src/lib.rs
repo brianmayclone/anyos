@@ -62,6 +62,9 @@ mod native {
             let now = sys::uptime_ms();
             (self.start, self.last, self.limits, self.late) = (now, now, limits, false);
         }
+        pub(super) fn extend_total(&mut self, ms: u32) {
+            self.limits.total = self.limits.total.saturating_add(ms);
+        }
         /// Open, and the server sent nothing that nobody asked for.
         pub fn quiet(&mut self) -> bool {
             net::tcp_recv_available(self.fd) == 0
@@ -335,6 +338,13 @@ impl Connection {
     #[cfg(not(feature = "host"))]
     pub fn enable_interruptible_reads(&mut self) {
         self.socket.interruptible = true;
+    }
+
+    /// Credit an active native transfer with additional time after progress.
+    /// Keep the original start, idle timeouts and cancellation callback.
+    #[cfg(not(feature = "host"))]
+    pub fn extend_total_timeout(&mut self, ms: u32) {
+        self.socket.extend_total(ms);
     }
 
     /// Whether the next request may go over this connection, with new limits.

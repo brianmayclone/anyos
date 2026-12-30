@@ -14,6 +14,10 @@ use libhttpwire::{
 const BASE: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/";
 const MAX_HEAD: usize = 32 * 1024;
 pub(crate) const MAX_FILE: usize = 256 * 1024 * 1024;
+const DOWNLOAD_BASE_MS: u32 = 300_000;
+// Allow one extra millisecond per 64 accepted bytes. The cap for a 256 MiB
+// file is just under 75 minutes. A trickle cannot reset the whole deadline.
+const BYTES_PER_MS: usize = 64;
 
 pub fn catalog(
     path: &str,
@@ -53,7 +57,7 @@ pub fn download(url: &str, chunk: impl FnMut(&[u8], Option<u64>) -> bool) -> boo
     let Ok(url) = Url::parse(url) else {
         return false;
     };
-    Transfer::new(MAX_FILE, 300_000, || true, false)
+    Transfer::new(MAX_FILE, DOWNLOAD_BASE_MS, || true, false)
         .run(url, None, chunk)
         .is_some()
 }
@@ -117,6 +121,7 @@ fn framing(head: &Head) -> Option<Body> {
 struct Transfer {
     max: usize,
     start: u32,
+    accepted: usize,
     budget: u32,
     wanted: fn() -> bool,
     catalog: bool,
@@ -128,15 +133,32 @@ impl Transfer {
             max,
             budget,
             start: uptime_ms(),
+            accepted: 0,
             wanted,
             catalog,
         }
     }
 
-    fn remaining(&self) -> Option<u32> {
+    // Use cumulative counts so small fragments get the same allowance.
+    fn accept(&mut self, received: usize) -> u32 {
+        if self.catalog {
+            return 0;
+        }
+        let bytes = received.min(MAX_FILE);
+        let extra = (bytes / BYTES_PER_MS).saturating_sub(self.accepted / BYTES_PER_MS) as u32;
+        self.accepted = self.accepted.max(bytes);
+        self.budget = self.budget.saturating_add(extra);
+        extra
+    }
+
+    fn time_left(&self, now: u32) -> Option<u32> {
         self.budget
-            .checked_sub(uptime_ms().wrapping_sub(self.start))
+            .checked_sub(now.wrapping_sub(self.start))
             .filter(|&n| n > 0 && (self.wanted)())
+    }
+
+    fn remaining(&self) -> Option<u32> {
+        self.time_left(uptime_ms())
     }
 
     fn request(&self, url: &Url, post: Option<&str>) -> Option<Connection> {
@@ -191,7 +213,7 @@ impl Transfer {
     }
 
     fn run(
-        &self,
+        mut self,
         mut url: Url,
         post: Option<&str>,
         mut chunk: impl FnMut(&[u8], Option<u64>) -> bool,
@@ -236,6 +258,13 @@ impl Transfer {
                 if received > self.max || (!decoded.is_empty() && !chunk(&decoded, total)) {
                     return None;
                 }
+                let extra = self.accept(received);
+                #[cfg(target_os = "none")]
+                if extra != 0 {
+                    conn.extend_total_timeout(extra);
+                }
+                #[cfg(not(target_os = "none"))]
+                let _ = extra;
                 if body.done() {
                     self.remaining()?;
                     return (received > 0).then_some(());
@@ -251,6 +280,29 @@ impl Transfer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_payload_bytes_extend_download_time() {
+        let mut file = Transfer::new(MAX_FILE, DOWNLOAD_BASE_MS, || true, false);
+        file.start = u32::MAX - 100;
+        let edge = file.start.wrapping_add(DOWNLOAD_BASE_MS);
+        assert_eq!(file.time_left(edge), None);
+        assert_eq!(file.accept(63), 0);
+        assert_eq!(file.accept(64), 1);
+        assert_eq!(file.accept(64), 0);
+        assert_eq!(file.time_left(edge), Some(1));
+        assert_eq!(file.time_left(edge + 1), None);
+        assert_eq!(file.accept(3_846_144), 60_095);
+        assert_eq!(file.time_left(edge + 30_000), Some(30_096));
+        file.accept(usize::MAX);
+        assert_eq!(file.time_left(edge + 4_194_304), None);
+        let mut catalog = Transfer::new(524288, 20_000, || true, true);
+        catalog.start = 100;
+        assert_eq!(catalog.accept(catalog.max), 0);
+        assert_eq!(catalog.time_left(20_100), None);
+        file.wanted = || false;
+        assert_eq!(file.time_left(edge), None);
+    }
 
     #[test]
     fn only_known_https_hops_without_credentials() {

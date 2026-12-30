@@ -13,6 +13,22 @@ below. Record the build, account role, package ID, source, version and full
 digest. Keep the system prompt and final Store state in separate screenshots.
 Do not include account details or credentials in reports.
 
+## Slow transfers
+
+On a disposable personal account, request a verified classic package into a
+private temporary directory. In the progress callback pace the file writer
+to about 12,000 bytes per second for a 3,846,144-byte package. This takes
+more than five minutes and stays within the additional time earned by those
+bytes. Verify the download succeeded, then remove the file without running
+it. Disconnect the guest network and repeat the download. Verify a bounded
+failure and absence of the final file.
+
+Start a fresh download online and disconnect the network after the first
+64 KiB. Allow buffered bytes to drain. Check that the transfer fails, that
+neither the final file nor its temporary part remains, and that the time
+from the last progress event stays bounded. The host test separately exercises
+split payloads, the clock wrapping around and unchanged catalog deadlines.
+
 ## Install and reopen
 
 1. Choose a classic EXE from WinGet, such as 7-Zip. Install it and check the
