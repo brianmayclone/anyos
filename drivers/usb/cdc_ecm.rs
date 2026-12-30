@@ -498,8 +498,9 @@ fn ecm_get_mac() -> [u8; 6] {
 
 /// Only the first ECM function supplies both RX and TX to the network
 /// stack. Do not mix frames from other USB ports into a PCI adapter.
-/// Let a pending OHCI receive finish before the next PHY
-/// control sequence. Some controllers share transfer storage between lists.
+/// Let a pending OHCI receive finish before the next PHY control sequence.
+/// The OHCI controller of QEMU has one buffer for all endpoints and writes a
+/// control request over a receive that waits in it. Real ones do not.
 fn refresh_vendor() -> Refresh {
     use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
     let (bus, old, tag) = {

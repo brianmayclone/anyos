@@ -85,6 +85,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### USB
 
 - A printer at a USB 3 controller that takes a rest, for example without paper, goes on where it stopped, for up to 15 minutes. Before, it was given up after a second until it was plugged in again. The job can be cancelled meanwhile. Tested with an imitated printer (#2808).
+- In QEMU, a USB network adapter at a USB 1.1 controller (OHCI) keeps packets that are up to a second late while its link is checked. QEMU overwrote them. Tested with an emulated ASIX AX88772 (#1919).
 
 ### Kernel
 
