@@ -178,6 +178,21 @@ sources. The build needs `gcc-mingw-w64-x86-64-posix`, `gcc-mingw-w64-i686-posix
 `bash tests/graphics/build-d3dcompiler.sh` builds the probes. `tests/compat/build-pe-own-library.sh`
 builds one that brings its own copy.
 
+## Vulkan
+
+Programs that use Vulkan themselves load `vulkan-1.dll`. On Windows it comes with the
+graphics driver. Here it is the loader of Khronos, for programs with 64 and with 32 bits.
+It reads its drivers from `HKLM\SOFTWARE\Khronos\Vulkan\Drivers`, where
+`libs/libwxecore/src/vulkan_registry.rs` enters those of Direct3D 11 below. A `vulkan-1.dll`
+in the folder of a program or placed in System32 by someone else comes first. The loaders
+for 64 and for 32 bits are installed on their own, so another one replaces only its kind.
+
+`scripts/wxe-mesa/build-vulkan-loader.sh` names the version and the checksums of the
+sources. The build needs both MinGW compilers and CMake, and keeps its result in
+`~/.cache/anyos/wxe-vulkan-loader`. Set `-DANYOS_WXE_VULKAN_LOADER=OFF` to leave it out.
+The 32-bit loader cannot forward functions of extensions that are newer than itself.
+Test: `tests/compat/windows_vulkan_loader.c`.
+
 ## Direct3D 11 for PE32+
 
 `D3D11CreateDevice` loads a provider on first use: DXVK translates Direct3D 11

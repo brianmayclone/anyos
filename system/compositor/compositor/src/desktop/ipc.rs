@@ -428,6 +428,9 @@ impl Desktop {
                 let (index, window) = owned.next()?;
                 if owned.next().is_some() || window.fullscreen { return None; }
                 let id = window.id;
+                if traits & WIN_FLAG_OWN_F10 != 0 {
+                    self.windows[index].flags |= WIN_FLAG_OWN_F10;
+                }
                 if traits & proto::TASK_FRAME_TRAITS != 0 {
                     const MASK: u32 = WIN_FLAG_NOT_RESIZABLE | WIN_FLAG_NO_MINIMIZE
                         | WIN_FLAG_NO_MAXIMIZE | WIN_FLAG_ALPHA_HIT_TEST | WIN_FLAG_NO_FOCUS_ON_CLICK;

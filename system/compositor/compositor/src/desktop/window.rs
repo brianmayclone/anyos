@@ -50,6 +50,9 @@ pub const WIN_FLAG_NO_FOCUS_ON_CLICK: u32 = 0x4000;
 pub const WIN_FLAG_SKIP_TASKBAR: u32 = 0x8000;
 /// The client supplies a title surface with system commands on the right.
 pub const WIN_FLAG_CLIENT_CAPTION: u32 = 0x10000;
+/// F10 goes to the program. The menu bar is on Alt+F10 instead. Set by the host
+/// of a window with CMD_SET_TASK_FRAME, since creation passes only 16 bits.
+pub const WIN_FLAG_OWN_F10: u32 = 0x20000;
 
 /// Menubar height in physical pixels (DPI-scaled).
 #[inline(always)]
@@ -255,6 +258,10 @@ impl WindowInfo {
 
     pub fn is_resizable(&self) -> bool {
         self.flags & WIN_FLAG_NOT_RESIZABLE == 0
+    }
+
+    pub fn keeps_f10(&self) -> bool {
+        self.flags & WIN_FLAG_OWN_F10 != 0
     }
 
     pub fn is_always_on_top(&self) -> bool {

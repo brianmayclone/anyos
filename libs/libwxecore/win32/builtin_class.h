@@ -51,23 +51,27 @@ int wxe_base_class(u32 proc) {
     return -1;
 }
 enum { LISTBOX_ATOM = 0x83, SCROLLBAR_ATOM = 0x84 };
+static int names_class(u32 cls, int wide, const u16 *name) {
+    for (unsigned j = 0;; ++j) {
+        unsigned c = wide ? ((const u16 *)cls)[j] : ((const u8 *)cls)[j], n = name[j];
+        if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (n >= 'A' && n <= 'Z' ? n + 32 : n)) return 0;
+        if (!c) return 1;
+    }
+}
 // The number of a control's own class, given by atom or name, or -1.
 static int builtin_index(u32 cls, int wide) {
     if (cls <= 65535) return cls >= 0x80 && cls <= 0x85 && cls != LISTBOX_ATOM && cls != SCROLLBAR_ATOM ? (int)cls - 0x80 : -1;
-    for (int i = 0; i < BUILTIN_CLASSES; ++i) {
-        for (unsigned j = 0; builtin_classes[i].proc; ++j) {
-            unsigned c = wide ? ((const u16 *)cls)[j] : ((const u8 *)cls)[j];
-            unsigned expected = builtin_classes[i].name[j];
-            if (c >= 'A' && c <= 'Z') c += 32;
-            if (expected >= 'A' && expected <= 'Z') expected += 32;
-            if (c != expected) break;
-            if (!c) return i;
-        }
-    }
+    for (int i = 0; i < BUILTIN_CLASSES; ++i)
+        if (builtin_classes[i].proc && names_class(cls, wide, builtin_classes[i].name)) return i;
     return -1;
 }
 // Do not retain pointers into the application or its temporary template.
 static const u16 *builtin_name(u32 cls, int wide) {
     int i = builtin_index(cls, wide);
-    return i < 0 ? NULL : builtin_classes[i].name;
+    if (i >= 0) return builtin_classes[i].name;
+    // Drawn by the desktop as well, but no program derives classes from them.
+    static const u16 *const others[] = {L"msctls_progress32", L"SysLink", L"SysTabControl32", L"SysAnimate32", L"tooltips_class32"};
+    for (unsigned n = 0; cls > 65535 && n < sizeof others / sizeof *others; ++n)
+        if (names_class(cls, wide, others[n])) return others[n];
+    return NULL;
 }

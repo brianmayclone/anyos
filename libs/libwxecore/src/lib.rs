@@ -51,6 +51,8 @@ mod typelib_registry;
 mod keyboard_layouts;
 #[cfg(not(feature = "host"))]
 mod time_zones;
+#[cfg(not(feature = "host"))]
+mod vulkan_registry;
 pub mod native_images;
 #[cfg(not(feature = "host"))]
 pub mod rootfs;

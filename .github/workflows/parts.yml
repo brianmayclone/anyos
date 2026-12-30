@@ -41,7 +41,7 @@ jobs:
           cmake -S . -B build -G Ninja -DANYOS_AXE_RUNTIME=OFF
           wxe=sysroot/System/share/wxe
           ninja -C build $wxe/d3d9.dll $wxe/d3d11.dll $wxe/d3d11_32.dll $wxe/d3d12.dll $wxe/opengl32.dll $wxe/opengl32_32.dll \
-            $wxe/d3dcompiler_47.dll \
+            $wxe/d3dcompiler_47.dll $wxe/vulkan_loader.dll \
             mxe-mesa/libmesa.a sysroot/System/bin/graphics-service \
             sysroot/System/share/lxe/vulkan/libvulkan_anyos.so sysroot/Libraries/libvulkan.so
           # The licenses of vkd3d-proton and vkd3d ask for their sources in the same place.
