@@ -16,6 +16,8 @@ pub mod distant;
 mod crops;
 #[path = "mesh/apiary.rs"]
 mod apiary;
+#[path = "mesh/castle.rs"]
+mod castle;
 #[path = "mesh/cove.rs"]
 mod cove;
 #[path = "mesh/sunflower.rs"]
@@ -417,6 +419,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     }
 
     tunnel::build(world, cx, cz, far, &mut plants.trees);
+    castle::build(world, cx, cz, &mut plants.trees);
     spruce::build(&mut plants.trees, world, cx, cz, far);
     if far {
         oak::build(&mut plants.trees, world, cx, cz);
@@ -672,7 +675,7 @@ fn greedy_mask<F>(
     }
 }
 
-fn push_vertex(
+pub fn push_vertex(
     vertices: &mut Vec<f32>,
     pos: [f32; 3],
     uv: (f32, f32),

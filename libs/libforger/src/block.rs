@@ -277,6 +277,9 @@ const COVE_END: Id = CAVES_END + 6;
 /// A sunflower that grows, and the seeds of one.
 pub const SPROUT: Id = CAVES_END + 6;
 pub const SEEDS: Id = CAVES_END + 7;
+/// What the castle above it has besides its blocks, see `land/castle.rs`.
+pub const CASTLE: Id = CAVES_END + 8;
+const CASTLE_END: Id = CASTLE + 1;
 
 /// What hangs from a ceiling and comes down with it.
 #[inline]
@@ -420,7 +423,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = SEEDS as usize + 1;
+pub const KINDS: usize = CASTLE_END as usize;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -555,6 +558,7 @@ pub fn name(id: Id) -> &'static str {
         REEDS => return "Reeds",
         SPROUT => return "Young sunflower",
         SEEDS => return "Sunflower seeds",
+        CASTLE..CASTLE_END => return "Old castle",
         id if is_flower(id) => return FLOWER_NAMES[(id - FLOWERS) as usize],
         id if dye(id).is_some() => return DYE_NAMES[(id - DYES) as usize],
         id if dyed(id).is_some() => return WOOL_NAMES[(id - WOOLS) as usize],
@@ -680,7 +684,7 @@ pub fn is_barrier(id: Id) -> bool {
 /// Whether something is left of a cell that is broken. Things of several
 /// cells count once.
 pub fn yields(id: Id) -> bool {
-    !matches!(id, BENCH..COVE_END | DRIPSTONE..CAVES_END | CHEST..CHESTS_END | MELT | JOURNAL | SLAG | GANTRY | SHAFT | SHAFT_ON | NEST..NESTS_END | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
+    !matches!(id, BENCH..COVE_END | CASTLE..CASTLE_END | DRIPSTONE..CAVES_END | CHEST..CHESTS_END | MELT | JOURNAL | SLAG | GANTRY | SHAFT | SHAFT_ON | NEST..NESTS_END | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
 }
 
 /// Things with a shape of their own when they lie around, no small blocks.
@@ -808,14 +812,14 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE | LIMESTONE..=SPROUT | WOOLS..NESTS_END | CANDLE | LANTERN | LAVA..=OBSIDIAN)
+        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE | LIMESTONE..=SPROUT | CASTLE..CASTLE_END | WOOLS..NESTS_END | CANDLE | LANTERN | LAVA..=OBSIDIAN)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 
 /// Small things on the ground that nobody bumps into.
 #[inline]
 pub fn is_slim(id: Id) -> bool {
-    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT | STAKE | SHED..=SHED_HUGE | GLOWCAP | STALACTITE..=ICICLE | BONES..=CASCADE | FLOWERS..FLOWERS_END | CANDLE | LANTERN | RODS | REEDS | SEEDS)
+    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT | STAKE | SHED..=SHED_HUGE | GLOWCAP | STALACTITE..=ICICLE | BONES..=CASCADE | FLOWERS..FLOWERS_END | CANDLE | LANTERN | RODS | REEDS | SEEDS | CASTLE)
 }
 
 #[inline]
@@ -950,7 +954,7 @@ pub fn is_collectible(id: Id) -> bool {
 #[inline]
 pub fn is_breakable(id: Id) -> bool {
     // A closed chest is opened first.
-    known(id) && !matches!(id, AIR | WATER | LAVA | BEDROCK | MELT | JOURNAL | CASCADE | CHEST..CHESTS_OPEN | BENCH..COVE_END)
+    known(id) && !matches!(id, AIR | WATER | LAVA | BEDROCK | MELT | JOURNAL | CASCADE | CHEST..CHESTS_OPEN | BENCH..COVE_END | CASTLE..CASTLE_END)
 }
 
 #[inline]

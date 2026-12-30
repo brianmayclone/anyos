@@ -1,6 +1,7 @@
 //! A still lake with a place for two at its shore, once in every world. It
 //! looks to where the sun goes down.
 
+use super::castle;
 use super::{dice, mix, noise2d, smooth, unit, wild, Column, Lines, Origin, Region};
 use crate::block;
 use crate::math::{sin_cos, sqrt, V3};
@@ -13,16 +14,16 @@ const HALF: [f32; 2] = [38.0, 30.0];
 /// Blocks from the bench to the water.
 const BANK: f32 = 3.0;
 /// Farthest column the lake shapes, from its middle.
-const REACH: i32 = 130;
+const REACH: i32 = 152;
 /// How far from the first station it lies.
 const NEAR: f32 = 340.0;
 /// Blocks from the bench to the far end of the sunflowers.
-const FIELD: f32 = 54.0;
+const FIELD: f32 = 63.0;
 /// The level ground above the field: blocks behind the bench, its half width
 /// and how high it is over the shore.
-const HEIGHT: f32 = 71.0;
-const COURT: f32 = 14.0;
-const UP: f32 = 9.0;
+const HEIGHT: f32 = 76.0;
+const COURT: f32 = 19.0;
+const UP: f32 = 12.0;
 /// Ground around the bench nobody changes.
 const KEPT: i32 = 13;
 /// Blocks of the trunk, and the middle of the crown above its foot.
@@ -74,12 +75,12 @@ fn fits(lines: &Lines, x: i32, z: i32, rough: i32) -> bool {
     green(x, z)
         && ring(30.0, 6, &green)
         && ring(58.0, 12, &green)
-        && [(-20, 60), (20, 60), (0, 75), (-14, 104), (14, 104)].into_iter().all(|(a, b)| green(x + a, z - b))
-        && ring(24.0, 8, &|x, z| lines.bed(x, z - 104).is_none())
+        && [(-20, 60), (20, 60), (0, 75), (-20, 109), (20, 109), (0, 128)].into_iter().all(|(a, b)| green(x + a, z - b))
+        && ring(30.0, 8, &|x, z| lines.bed(x, z - 109).is_none())
         && lines.bed(x, z).is_none()
         && ring(40.0, 8, &|x, z| lines.bed(x, z).is_none())
         && ring(80.0, 16, &|x, z| lines.bed(x, z).is_none() && lines.near(x, z).is_none_or(|s| s.reach(x, z) <= 0.0))
-        && lines.near(x, z).is_none_or(|s| (s.pos[0] - x).abs().max((s.pos[2] - z).abs()) > 150)
+        && lines.near(x, z).is_none_or(|s| (s.pos[0] - x).abs().max((s.pos[2] - z).abs()) > 170)
         && ring(80.0, 8, &|x, z| lines.volcano(x, z).is_none_or(|v| v.far(x, z) > 130.0))
 }
 
@@ -141,7 +142,7 @@ impl Cove {
 
     /// Whether nobody may change a cell.
     pub fn keeps(&self, [x, y, z]: [i32; 3]) -> bool {
-        y >= SEA_LEVEL - 9 && self.around(x, z) && (self.far(x, z) < KEPT as f32 || self.edge(x, z) < 1.06 || y > SEA_LEVEL && self.open(x, z, 0))
+        y >= SEA_LEVEL - 9 && self.around(x, z) && (self.far(x, z) < KEPT as f32 || self.edge(x, z) < 1.06 || y > SEA_LEVEL && (self.open(x, z, 0) || self.court(x, z) < COURT))
     }
 
     /// The land of the sunflowers with their path, and `more` blocks around it.
@@ -159,7 +160,7 @@ impl Cove {
     fn outside(&self, x: i32, z: i32) -> f32 {
         let (dx, back) = ((x - self.pos[0]) as f32, (self.pos[2] - z) as f32);
         // It begins narrow behind the bench and gets wide.
-        let wide = 9.0 + 17.0 * smooth(3.0, 24.0, back) - 9.0 * smooth(40.0, FIELD, back) + noise2d(x as f32 * 0.09, z as f32 * 0.09 + 31.0) * 4.0;
+        let wide = 9.0 + 17.0 * smooth(3.0, 24.0, back) - 6.0 * smooth(44.0, FIELD, back) + noise2d(x as f32 * 0.09, z as f32 * 0.09 + 31.0) * 4.0;
         (dx.abs() - wide).max(8.0 - back).max(back - FIELD)
     }
 
@@ -167,12 +168,19 @@ impl Cove {
     fn beside(&self, x: i32, z: i32) -> f32 {
         let back = (self.pos[2] - z) as f32;
         let way = sin_cos(back * 0.13 + 0.4).0 * 4.2 * smooth(4.0, 16.0, back);
+        // It ends at the gate.
+        let way = way + (castle::GATE[0] as f32 + 1.0 - way) * smooth(46.0, 60.0, back);
         ((x - self.pos[0]) as f32 + 0.5 - way).abs()
     }
 
     /// Whether a sunflower stands in a column.
     fn flower(&self, x: i32, z: i32) -> bool {
         self.open(x, z, 0) && self.beside(x, z) > 1.15 && dice(self.seed, x, z, 123) % 100 < 88
+    }
+
+    /// The middle of the castle, in its floor.
+    pub fn castle(&self) -> [i32; 3] {
+        [self.pos[0], self.pos[1] + UP as i32, self.pos[2] - HEIGHT as i32]
     }
 
     /// Nothing that hunts comes to be here.
@@ -268,6 +276,15 @@ impl Cove {
             if self.flower(x, z) && far > 5.5 && edge > 1.1 && h > SEA_LEVEL {
                 put(h, block::GRASS);
                 put(h + 1, block::SUNFLOWER);
+            }
+            let [cx, cy, cz] = self.castle();
+            let (a, b) = (x - cx, cz - z);
+            if castle::beside(a, b) <= 7 {
+                for y in castle::DEEP..=castle::TOP {
+                    if let Some(id) = castle::cell(self.seed, a, b, y) {
+                        put(cy + y, id);
+                    }
+                }
             }
             let [tx, ty, tz] = self.tree();
             if (x, z) == (tx, tz) {

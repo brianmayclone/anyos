@@ -108,7 +108,7 @@ pub fn plant(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3, ripe: f32) {
             let turn = (i as f32 + row as f32 * 0.5 + 0.3 * (unit(own, 0) - 0.5)) / PETALS as f32 * core::f32::consts::TAU;
             let long = 0.245 + 0.035 * unit(own, 8) - 0.025 * row as f32;
             let rise = 0.012 + 0.022 * row as f32 + 0.05 * (unit(own, 16) - 0.4);
-            let tone = 0.86 + 0.08 * unit(own, 24);
+            let tone = 0.76 + 0.08 * unit(own, 24);
             let bright = |r: f32| light(1.0) * (0.93 + 0.25 * r) * tone;
             let half = 0.2;
             let petal = [(on(turn, 0.09, 0.0), bright(0.05)), (on(turn - half, 0.16, rise * 0.7), bright(0.15)), (on(turn, long, rise), bright(0.26)), (on(turn + half, 0.16, rise * 0.7), bright(0.15))];
@@ -128,7 +128,7 @@ pub fn plant(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3, ripe: f32) {
         let n = |t: f32, k: f32| normalize(add(up, scale(sub(on(t, 1.0, 0.0), middle), k)));
         let l = light(1.0);
         face(out, &[(on(a, 0.108, 0.012), l), (on(b, 0.108, 0.012), l), (on(b, 0.066, 0.034), l), (on(a, 0.066, 0.034), l)], n(a, 0.5), textures::DARK, [0.3, 0.5], SWAYS);
-        face(out, &[(on(a, 0.066, 0.034), l), (on(b, 0.066, 0.034), l), (on(0.0, 0.0, 0.024), l)], up, textures::HAIR, [0.6, 0.2], SWAYS);
+        face(out, &[(on(a, 0.066, 0.034), l), (on(b, 0.066, 0.034), l), (on(0.0, 0.0, 0.024), l)], up, block::DIRT, [0.6, 0.2], SWAYS);
         // Green behind, seen from the other side of the field.
         face(out, &[(on(b, 0.12, -0.006), l), (on(a, 0.12, -0.006), l), (on(a, 0.05, -0.05), l), (on(b, 0.05, -0.05), l)], scale(n(a, -0.8), -1.0), block::LEAVES, [0.5, 0.5], SWAYS);
     }
@@ -163,7 +163,7 @@ fn medium(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3) {
     }
     let ring = |r: f32, h: f32, way: f32| -> [(V3, f32); 7] { core::array::from_fn(|i| on(way * i as f32 / 7.0, r, h)) };
     face(out, &ring(0.108, 0.055, 1.0), up, textures::DARK, [0.4, 0.4], SWAYS);
-    face(out, &ring(0.06, 0.065, 1.0), up, textures::HAIR, [0.4, 0.4], SWAYS);
+    face(out, &ring(0.06, 0.065, 1.0), up, block::DIRT, [0.4, 0.4], SWAYS);
     face(out, &ring(0.13, 0.03, -1.0), scale(up, -1.0), block::LEAVES, [0.4, 0.4], SWAYS);
 }
 

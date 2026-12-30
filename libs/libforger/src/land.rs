@@ -38,6 +38,8 @@ pub mod flora;
 pub mod river;
 #[path = "land/volcano.rs"]
 pub mod volcano;
+#[path = "land/castle.rs"]
+pub mod castle;
 #[path = "land/cove.rs"]
 pub mod cove;
 

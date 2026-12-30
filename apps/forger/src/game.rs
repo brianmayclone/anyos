@@ -517,6 +517,11 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
             lights.insert([-2, 0, 0], at);
         }
     }
+    if let Some([x, y, z]) = world.lines.cove().map(|c| c.castle()).filter(|c| crate::math::length(crate::math::sub(c.map(|v| v as f32), eye)) < 260.0) {
+        for ([a, b], _, tall, roof) in crate::land::castle::TOWERS {
+            s.renderer.movers.flag([(x + a) as f32 + 0.5, (y + tall + roof) as f32 + 2.3, (z - b) as f32 + 0.5], now);
+        }
+    }
     s.renderer.fires = lights.into_values().collect();
     // Lights on board move along.
     let ships = s.sim.bodies.bodies.iter().filter(|b| b.tips.is_none()).chain(s.sim.bodies.moored.ships.iter().map(|m| &m.body));
