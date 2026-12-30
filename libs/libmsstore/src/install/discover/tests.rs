@@ -193,6 +193,30 @@ fn menu_scopes_and_direct_links() {
     }
 }
 
+fn scan_apps(root: &std::path::Path, user: Option<&str>) -> Vec<Entry> {
+    let mut out = Vec::new();
+    bundles(
+        root.join("Applications").to_str().unwrap(),
+        root.to_str().unwrap(),
+        user,
+        0,
+        &mut out,
+    )
+    .unwrap();
+    out
+}
+
+fn write_link(root: &std::path::Path, link: &str, target: &str) {
+    let shortcut = root.join(link);
+    std::fs::create_dir_all(shortcut.parent().unwrap()).unwrap();
+    let data = shell_link::encode(&shell_link::Link {
+        target: target.into(),
+        ..Default::default()
+    })
+    .unwrap();
+    std::fs::write(shortcut, data).unwrap();
+}
+
 #[test]
 fn only_complete_wxe_bundles_and_local_program_links() {
     use std::fs;
@@ -202,33 +226,13 @@ fn only_complete_wxe_bundles_and_local_program_links() {
     let app = apps.join("Tools/Demo.app");
     fs::create_dir_all(&app).unwrap();
     let link = "ProgramData/Microsoft/Windows/Start Menu/Programs/Demo.lnk";
-    let shortcut = root.join(link);
-    fs::create_dir_all(shortcut.parent().unwrap()).unwrap();
     fs::write(
         app.join("Info.conf"),
         format!("id=org.wxe.demo\nname=Demo\nexec=Launch\nversion=1.0\nwxe_link={link}\n"),
     )
     .unwrap();
-    let scan = || {
-        let mut out = Vec::new();
-        bundles(
-            apps.to_str().unwrap(),
-            root.to_str().unwrap(),
-            None,
-            0,
-            &mut out,
-        )
-        .unwrap();
-        out
-    };
-    let write = |target: &str| {
-        let data = shell_link::encode(&shell_link::Link {
-            target: target.into(),
-            ..Default::default()
-        })
-        .unwrap();
-        fs::write(&shortcut, data).unwrap();
-    };
+    let scan = || scan_apps(&root, None);
+    let write = |target: &str| write_link(&root, link, target);
     write(r"C:\Tools\Demo.exe");
     assert!(scan().is_empty());
     fs::write(app.join("Launch"), b"stub").unwrap();
@@ -244,5 +248,43 @@ fn only_complete_wxe_bundles_and_local_program_links() {
         write(invalid);
         assert!(scan().is_empty());
     }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn direct_personal_menu_link_to_appdata() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("personal-menu-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let apps = root.join("Applications");
+    let app = apps.join("Viewer.app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("Launch"), b"stub").unwrap();
+    let profile = "Users/Ada/AppData";
+    let link = format!("{profile}/Roaming/Microsoft/Windows/Start Menu/Viewer.lnk");
+    let target = r"C:\Users\Ada\AppData\Local\Viewer\Viewer.exe";
+    let publish = |source: &str| {
+        write_link(&root, source, target);
+        fs::write(
+            app.join("Info.conf"),
+            format!("id=org.wxe.viewer\nname=Viewer\nexec=Launch\nwxe_link={source}\n"),
+        )
+        .unwrap();
+    };
+    publish(&link);
+    let scan = |owner: &str| scan_apps(&root, Some(owner));
+    assert!(scan("Ada").is_empty());
+    let exe = root.join(format!("{profile}/Local/Viewer/Viewer.exe"));
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(exe, b"fixture").unwrap();
+    let entries = scan("Ada");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].target, target);
+    assert_eq!(entries[0].bundle, app.to_str().unwrap());
+    assert!(scan("Bob").is_empty());
+
+    let desktop = format!("{profile}/Roaming/Microsoft/Windows/Desktop/Viewer.lnk");
+    publish(&desktop);
+    assert!(scan("Ada").is_empty());
     fs::remove_dir_all(&root).unwrap();
 }
