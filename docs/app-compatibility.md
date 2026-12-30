@@ -4,7 +4,7 @@ The [mixed desktop run](everyday-80.md) keeps one personal installation across a
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**735 app and platform combinations** · 241 Linux · 108 Windows · 335 Android · 51 macOS
+**736 app and platform combinations** · 241 Linux · 108 Windows · 335 Android · 52 macOS
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
