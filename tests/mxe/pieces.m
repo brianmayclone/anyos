@@ -207,6 +207,31 @@ static void checkMenuCopy(void) {
     CHECK(![root copy]);
 }
 
+static void checkMenuSize(void) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Menu"];
+    CHECK(NSEqualSizes(menu.size, NSZeroSize));
+    NSMenuItem *first = [menu addItemWithTitle:@"One" action:NULL keyEquivalent:@""];
+    NSSize row = menu.size;
+    CHECK(row.width == 148 && row.height == 38);
+    first.enabled = NO;
+    CHECK(NSEqualSizes(row, menu.size));
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *last = [menu addItemWithTitle:@"A much longer title for the last menu entry" action:NULL keyEquivalent:@""];
+    NSSize all = menu.size;
+    CHECK(all.width > row.width && all.height == row.height + 9 + 28);
+    last.hidden = YES;
+    CHECK(menu.size.width == row.width && menu.size.height == row.height + 9);
+    menu.minimumWidth = all.width + 10;
+    CHECK(menu.size.width == all.width + 10);
+    [menu removeAllItems];
+    CHECK(menu.size.height == 0 && menu.size.width == all.width + 10);
+    NSMenuItem *dash = [menu addItemWithTitle:@"-" action:NULL keyEquivalent:@""];
+    dash.enabled = YES;
+    CHECK(menu.size.height == 19);
+    dash.enabled = NO;
+    CHECK(menu.size.height == row.height);
+}
+
 static void checkMainWindow(void) {
     NSWindow *a = testWindow([NSWindow class], 100), *b = testWindow([OwnWindow class], 300);
     [b orderFront:nil]; [a makeKeyAndOrderFront:nil];
@@ -476,6 +501,7 @@ int main(void) {
         checkKeyWindow();
         checkMainWindow();
         checkMenuCopy();
+        checkMenuSize();
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

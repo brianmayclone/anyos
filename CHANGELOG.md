@@ -40,6 +40,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - 32-bit Windows programs can query the font specified by a dialog template on the dialog and its controls (#48).
 - Closing a window preserves the font selected in an independent 32-bit Windows screen DC (#2945).
+- 64-bit Windows dialogs can load menu resources. Both Windows runtimes provide GDI+ notification hooks and read per-user shell registry values with machine defaults (#2937, #2944).
 - Windows shortcuts saved directly in the Start Menu now appear in Applications alongside those in Programs (#2298).
 - Windows programs measuring text in the built-in proportional font now get the same line height before and after opening their first window (#309).
 - 64-bit Windows programs can redirect error messages to a file and keep writing after closing the original file handle.
@@ -201,6 +202,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Mac apps can reuse the regular and bold default system fonts across autorelease pools (#2933).
 - Mac text views update their layout and selection when an app reports changes to its own text storage (#2943).
 - MXE preserves menu and menu item subclasses when copying nested menus (#2935).
+- Mac apps can query menu sizes. The calculation includes separators and skips hidden items (#2942).
 - Mac apps using legacy WebKit views can connect their frame load delegates during startup. Embedded pages remain unsupported (#2924).
 - Mac apps using the older file manager API can list the immediate contents of a directory (#2929).
 - AppKit exposes dynamic light and dark colours through the System colour list (#2907).

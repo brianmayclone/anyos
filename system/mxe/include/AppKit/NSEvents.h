@@ -99,6 +99,8 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 @property (copy) NSString *title;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
 @property (readonly) NSInteger numberOfItems;
+@property (readonly) NSSize size;
+@property CGFloat minimumWidth;
 @property (assign, nullable) NSMenu *supermenu;
 @property (assign, nullable) id delegate;
 @property BOOL autoenablesItems;

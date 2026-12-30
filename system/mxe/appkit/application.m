@@ -328,9 +328,36 @@ ITEM(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierMa
 - (NSAttributedString *)attributedTitle { return objc_getAssociatedObject(self, @selector(attributedTitle)); }
 - (void)setAttributedTitle:(NSAttributedString *)s { objc_setAssociatedObject(self, @selector(attributedTitle), s, OBJC_ASSOCIATION_COPY); if ([s length]) [self setTitle:[s string]]; }
 @end
+enum { PopupItemLimit = 501 };
+static NSString *popup_label(NSMenuItem *i) {
+  NSString *t = [i.title length] ? [i.title stringByReplacingOccurrencesOfString:@"|" withString:@"\u00a6"] : @" ";
+  return [NSString stringWithFormat:@"%@%@%@", i.state ? @"\u2713 " : @"", t, i.submenu ? @"  \u203a" : @""];
+}
+
 @implementation NSMenu { NSString *_title; NSMutableArray *_items; NSMenu *_super; __weak id _delegate; BOOL _manual, _main; }
+@dynamic minimumWidth; // Implemented by the NSToolkit category.
 - (id)init { return [self initWithTitle:@""]; } - (id)initWithTitle:(NSString *)t { if ((self = [super init])) { _title = [t copy]; _items = [[NSMutableArray alloc] init]; } return self; }
 - (void)dealloc { for (NSMenuItem *i in _items) i.menu = nil; [_items release]; [_title release]; [super dealloc]; }
+// Natural size before scrolling, in logical points. Match the desktop
+// ContextMenu padding and row heights without invoking menu delegates.
+- (NSSize)size {
+  CGFloat width = fmax(0, self.minimumWidth), height = 0;
+  NSDictionary *attributes = [NSDictionary dictionaryWithObject:self.font forKey:NSFontAttributeName];
+  NSUInteger count = 0;
+  for (NSMenuItem *item in self.itemArray) {
+    if (item.hidden) continue;
+    if (++count > PopupItemLimit) break;
+    NSString *label = item.separatorItem ? nil : popup_label(item);
+    // The popup protocol also treats a bare hyphen as a divider.
+    if (!label || (item.enabled && [label isEqual:@"-"])) {
+      height += 9;
+      continue;
+    }
+    height += 28;
+    width = fmax(width, ceil([label sizeWithAttributes:attributes].width) + 28);
+  }
+  return count ? NSMakeSize(fmax(148, width), height + 10) : NSMakeSize(width, 0);
+}
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_title forKey:@"NSTitle"]; [c encodeObject:_items forKey:@"NSMenuItems"]; } - (id)initWithCoder:(NSCoder *)c { NSString *t = [c decodeObjectForKey:@"NSTitle"]; if ((self = [self initWithTitle:t ? t : @""])) { _manual = [c decodeBoolForKey:@"NSNoAutoenable"]; for (NSMenuItem *i in [c decodeObjectForKey:@"NSMenuItems"]) if ([i isKindOfClass:[NSMenuItem class]]) [self addItem:i]; _main = [[c decodeObjectForKey:@"NSName"] isEqual:@"_NSMainMenu"]; } return self; } - (BOOL)_isMain { return _main; }
 - (id)copyWithZone:(NSZone *)z {
   NSMenu *m = [[[self class] allocWithZone:z] initWithTitle:_title];
@@ -370,7 +397,7 @@ static uint32_t items(NSMutableData *d, NSMenu *m, NSMutableArray *shown, uint32
 // A menu under the pointer. It is asked for its items when it opens. An item
 // with a menu of its own opens that one in the same place.
 static NSMutableArray *offered; static NSMenu *popped; static struct { NSInteger window; int x, y; } opened;
-static void popup_items(NSMutableString *s, NSMenu *m, int skip) { [m update]; for (NSMenuItem *i in [m itemArray]) { if (skip-- > 0 || i.hidden || [offered count] > 500) continue; [offered addObject:i]; if ([s length]) [s appendString:@"|"]; if (i.separatorItem) { [s appendString:@"-"]; continue; } NSString *t = [i.title length] ? [i.title stringByReplacingOccurrencesOfString:@"|" withString:@"\u00a6"] : @" "; [s appendFormat:@"%@%@%@%@", i.submenu || i.enabled ? @"" : @"\x1d", i.state ? @"\u2713 " : @"", t, i.submenu ? @"  \u203a" : @""]; } }
+static void popup_items(NSMutableString *s, NSMenu *m, int skip) { [m update]; for (NSMenuItem *i in [m itemArray]) { if (skip-- > 0 || i.hidden || [offered count] >= PopupItemLimit) continue; [offered addObject:i]; if ([s length]) [s appendString:@"|"]; if (i.separatorItem) { [s appendString:@"-"]; continue; } if (!i.submenu && !i.enabled) [s appendString:@"\x1d"]; [s appendString:popup_label(i)]; } }
 void popup_menu(NSMenu *m, int skip, NSWindow *w, int x, int y) {
   if (!m || !w) return; opened.window = [w windowNumber]; opened.x = x; opened.y = y; id d = [[m.delegate retain] autorelease]; [popped autorelease]; popped = [m retain]; [offered release]; offered = [[NSMutableArray alloc] init]; if ([d respondsToSelector:@selector(menuWillOpen:)]) [d performSelector:@selector(menuWillOpen:) withObject:m]; NSMutableString *s = [NSMutableString string]; asking = YES; popup_items(s, m, skip); asking = NO; if (![offered count]) return;
   NSMutableData *b = [NSMutableData data]; number(b, (uint32_t)x); number(b, (uint32_t)y); const char *t = [s UTF8String]; [b appendBytes:t length:strlen(t)]; display_send(22, (uint32_t)[w windowNumber], [b bytes], [b length]);
