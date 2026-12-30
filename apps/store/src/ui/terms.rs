@@ -31,6 +31,7 @@ fn current(index: usize, shown: &Product) -> bool {
         && a.kind == b.kind
         && a.scope == b.scope
         && a.silent == b.silent
+        && a.registration == b.registration
         && libmsstore::valid_installer(b)
 }
 
