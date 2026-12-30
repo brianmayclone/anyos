@@ -1,3 +1,5 @@
+mod time;
+
 use alloc::{
     format,
     string::{String, ToString},
@@ -455,11 +457,11 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:long-path-w" => priv_syscall_stub(0x0294),
         "win32:handle:close" => nt_status_bool_stub(3),
         "win32:time:sleep" => sleep_stub(),
-        "win32:time:qpc" => qpc_stub(),
-        "win32:time:qpf" => qpf_stub(),
+        "win32:time:qpc" => time::qpc_stub(),
+        "win32:time:qpf" => time::qpf_stub(),
         "win32:time:process" => priv_syscall_stub(0x0304),
         "win32:time:thread" => priv_syscall_stub(0x0305),
-        "win32:time:filetime" => system_time_stub(),
+        "win32:time:filetime" => time::system_time_stub(),
         "win32:memory:alloc" => virtual_alloc_stub(),
         "win32:memory:free" => virtual_free_stub(),
         "win32:mutex:create-w" => priv_syscall_stub(0x029c),
@@ -1052,37 +1054,6 @@ fn exit_process_stub() -> Vec<u8> {
     out.extend_from_slice(&[0x4C, 0x8B, 0xD1]); // mov r10, rcx
     out.push(0xB8);
     out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05, 0xC3]);
-    out
-}
-
-fn qpc_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x4C, 0x8B, 0xD1]); // mov r10, rcx
-    out.extend_from_slice(&[0x31, 0xD2]); // xor edx, edx
-    out.push(0xB8);
-    out.extend_from_slice(&8u32.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05]); // syscall
-    out.extend_from_slice(&[0x85, 0xC0]); // test eax, eax
-    out.extend_from_slice(&[0x0F, 0x94, 0xC0]); // sete al
-    out.extend_from_slice(&[0x0F, 0xB6, 0xC0, 0xC3]); // movzx eax, al; ret
-    out
-}
-
-fn qpf_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x48, 0xB8]);
-    out.extend_from_slice(&10_000_000u64.to_le_bytes());
-    out.extend_from_slice(&[0x48, 0x89, 0x01]); // mov [rcx], rax
-    out.extend_from_slice(&[0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3]);
-    out
-}
-
-fn system_time_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x4C, 0x8B, 0xD1]);
-    out.push(0xB8);
-    out.extend_from_slice(&7u32.to_le_bytes());
     out.extend_from_slice(&[0x0F, 0x05, 0xC3]);
     out
 }
