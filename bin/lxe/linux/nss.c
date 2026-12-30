@@ -27,36 +27,24 @@ struct identity {
     char user[24], home[32], group[24], name[33];
 };
 
-// Debian's own accounts come first, so theirs is not the name of this one.
-static int taken(const char *name) {
-    FILE *file = fopen("/etc/passwd", "re");
-    if (!file) return 1;
-    char buf[1024];
-    struct passwd entry, *found;
-    int same = 0, end = 0;
-    while (!same && !(end = fgetpwent_r(file, &entry, buf, sizeof(buf), &found)))
-        same = !strcmp(entry.pw_name, name);
-    fclose(file);
-    // Whatever is behind a line that does not fit could be this name.
-    return same || end != ENOENT;
-}
-
-// The name of the account at the sign-in screen, if Linux programs can use it.
+// The name of the account at the sign-in screen, if Linux programs can use it and
+// Debian has no user or group with it, see linux_name.rs in the kernel.
 static void own_name(struct identity *id) {
     strcpy(id->name, id->user);
     // A filter could end the program for a call that it does not know.
-    if (id->uid == ADMINISTRATOR || prctl(PR_GET_SECCOMP, 0L, 0L, 0L, 0L)) return;
+    if (prctl(PR_GET_SECCOMP, 0L, 0L, 0L, 0L)) return;
     char name[33] = {0};
     int before = errno;
     long length = syscall(SYS_AOS, OWN_NAME, name, sizeof(name) - 1);
     errno = before;
-    if (length < 1 || length >= (long)sizeof(name)) return;
-    for (long i = 0; i < length; i++) {
-        char c = name[i];
-        int letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-        if (!letter && (!i || !((c >= '0' && c <= '9') || c == '-' || c == '.'))) return;
-    }
-    if (!taken(name)) memcpy(id->name, name, sizeof(name));
+    if (length > 0 && length < (long)sizeof(name)) memcpy(id->name, name, sizeof(name));
+}
+
+// Every account has a group of its own with the same number and name.
+static const char *group_name(struct identity *id) {
+    if (id->gid != id->uid) return id->group;
+    own_name(id);
+    return id->name;
 }
 
 static int current(struct identity *id) {
@@ -117,15 +105,15 @@ enum nss_status _nss_lxe_getpwnam_r(const char *name, struct passwd *out, char *
     return account(&id, id.name, out, buf, size, error);
 }
 
-static enum nss_status primary_group(const struct identity *id, struct group *out,
+static enum nss_status primary_group(const struct identity *id, const char *called, struct group *out,
                                      char *buf, size_t size, int *error) {
     size_t pad = -(uintptr_t)buf % _Alignof(char *);
-    size_t name = strlen(id->group) + 1;
+    size_t name = strlen(called) + 1;
     if (size < pad + sizeof(char *) + name + 2) return small(error);
     out->gr_gid = id->gid;
     out->gr_mem = (char **)(buf + pad);
     out->gr_mem[0] = NULL;
-    out->gr_name = memcpy(buf + pad + sizeof(char *), id->group, name);
+    out->gr_name = memcpy(buf + pad + sizeof(char *), called, name);
     out->gr_passwd = memcpy(out->gr_name + name, "!", 2);
     return NSS_STATUS_SUCCESS;
 }
@@ -134,12 +122,15 @@ enum nss_status _nss_lxe_getgrgid_r(gid_t gid, struct group *out, char *buf,
                                     size_t size, int *error) {
     struct identity id;
     if (!current(&id) || id.gid != gid) return NSS_STATUS_NOTFOUND;
-    return primary_group(&id, out, buf, size, error);
+    return primary_group(&id, group_name(&id), out, buf, size, error);
 }
 
 enum nss_status _nss_lxe_getgrnam_r(const char *name, struct group *out, char *buf,
                                     size_t size, int *error) {
     struct identity id;
-    if (!current(&id) || strcmp(name, id.group)) return NSS_STATUS_NOTFOUND;
-    return primary_group(&id, out, buf, size, error);
+    if (!current(&id)) return NSS_STATUS_NOTFOUND;
+    if (!strcmp(name, id.group)) return primary_group(&id, id.group, out, buf, size, error);
+    const char *own = group_name(&id);
+    if (strcmp(name, own)) return NSS_STATUS_NOTFOUND;
+    return primary_group(&id, own, out, buf, size, error);
 }

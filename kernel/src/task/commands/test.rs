@@ -21,6 +21,7 @@ pub(crate) fn who(ctx: &mut TestContext) {
         ctx.expect_false(belongs(1001, session(1001), session(1001), &caller), "a sandbox");
     }
 
+    ctx.expect_true(users::linux_name::check(), "the name in Linux programs");
     ctx.expect_true(identity(0, 0) == (users::linux_admin::UID, users::linux_admin::GID), "never root");
     ctx.expect_true(identity(1001, 0) == (1001, 1001), "not in the group of the administrators");
     ctx.expect_true(identity(1002, 1002) == (1002, 1002), "an ordinary account stays as it is");

@@ -29,10 +29,14 @@ static void check_identity(const char *name_shown) {
     assert(pw->pw_uid == getuid() && !strcmp(pw->pw_name, always));
     assert(!getgrgid_r(getgid(), &group, buf + 1, sizeof(buf)-1, &gr) && gr);
     assert(gr->gr_gid == getgid() && !gr->gr_mem[0]);
-    char name[32];
+    assert(!strcmp(gr->gr_name, getuid() == getgid() ? name_shown : always));
+    char name[32], own[33];
     snprintf(name, sizeof(name), "lxe-%u", getgid());
-    assert(!getgrnam_r(name, &group, buf, sizeof(buf), &gr) && gr);
-    assert(gr->gr_gid == getgid());
+    snprintf(own, sizeof(own), "%s", gr->gr_name);
+    for (int i = 0; i < 2; ++i) {
+        assert(!getgrnam_r(i ? own : name, &group, buf, sizeof(buf), &gr) && gr);
+        assert(gr->gr_gid == getgid());
+    }
 }
 
 int main(int argc, char **argv) {
@@ -57,6 +61,7 @@ int main(int argc, char **argv) {
         }
     } else {
         assert(argc == 2);
+        assert(!strcmp(getenv("USER"), argv[1]) && !strcmp(getenv("LOGNAME"), argv[1]));
         check_identity(argv[1]);
         struct passwd *root = getpwuid(0);
         assert(root && !strcmp(root->pw_name, "root"));

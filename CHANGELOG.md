@@ -16,7 +16,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Your own account
 
-- The Linux shell shows the name of your account. It said `I have no name!` for everybody but the administrator.
+- The Linux shell shows the name of your account, also in `USER` and for your group. It said `I have no name!` for everybody but the administrator.
 - After a new installation the guide opens before anybody signs in and ends with **Your account**: name, user name, password and a hint. You sign in with it from then on, and it manages the computer. Wi-Fi, look and time zone from the guide belong to it.
 - **root** is now the rescue account with the password from the installer. It leaves the sign-in screen once another account manages the computer. It stays in the power menu there: **Use rescue account**. Existing installations keep their accounts.
 - Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window shows the whole command.
