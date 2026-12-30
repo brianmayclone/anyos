@@ -205,6 +205,25 @@ fn icons_of_packages_with_several_programs() {
 }
 
 #[test]
+fn linux_retry_matches_the_install_action() {
+    let get = reason::linux_install(reason::NOT_APPROVED, false);
+    let local = reason::linux_install(reason::NOT_APPROVED, true);
+    assert!(get.contains("Get"));
+    assert!(local.contains("file") && !local.contains("Get"));
+    assert_eq!(reason::linux_install("Other", true), "Other");
+    for dictionary in [
+        include_str!("../../sysroot/System/translations/de.json"),
+        include_str!("../../sysroot/System/translations/fr.json"),
+        include_str!("../../sysroot/System/translations/it.json"),
+        include_str!("../../sysroot/System/translations/gsw.json"),
+    ] {
+        for key in [get, local] {
+            assert!(dictionary.contains(&format!("\"{key}\": ")));
+        }
+    }
+}
+
+#[test]
 fn windows_status_messages_are_translated() {
     for (language, dictionary) in [
         ("de", include_str!("../../sysroot/System/translations/de.json")),

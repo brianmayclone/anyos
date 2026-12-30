@@ -1,6 +1,7 @@
 //! Store install transactions and LXE setup. The worker never accesses anyUI.
 //! Windows setup and removal are owned by libmsstore, including confirmation.
 use crate::catalog::{self, Entry, Gate};
+use crate::reason::NOT_APPROVED;
 use crate::{
     apkg,
     progress::{self, Phase},
@@ -272,7 +273,8 @@ fn worker() {
         _ => None,
     };
     let result = match *request {
-        Job::Linux(request) => install(&request),
+        Job::Linux(request) => install(&request)
+            .map_err(|error| crate::reason::linux_install(error, request.local.is_some())),
         Job::LinuxRemove(app) => remove(&app),
         Job::Windows { product, remove } => windows(&product, remove),
         Job::Android { id, remove } => {
@@ -302,8 +304,6 @@ fn worker() {
     };
     RESULT.store(Box::into_raw(Box::new(result)), Ordering::Release);
 }
-
-const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
 
 pub fn finish() -> Result {
     take(&RESULT)

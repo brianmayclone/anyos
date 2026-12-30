@@ -4,6 +4,15 @@ use alloc::string::String;
 
 pub const OFFLINE: &str = "Check your internet connection and try again.";
 
+pub const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
+
+pub fn linux_install(error: &'static str, local_file: bool) -> &'static str {
+    match error {
+        NOT_APPROVED if local_file => "Administrator approval was not granted. Select the file again to retry.",
+        _ => error,
+    }
+}
+
 /// Skip the final generic worker summary and look for the actual diagnostic of
 /// the tool.
 fn diagnostic(log: &str) -> Option<&str> {

@@ -349,6 +349,7 @@
   "Less": "Weniger",
   "Installation details": "Installationsdetails",
   "Administrator approval was not granted.": "Die Administratorfreigabe fehlt.",
+  "Administrator approval was not granted. Select the file again to retry.": "Die Administratorfreigabe fehlt. Wählen Sie die Datei erneut aus.",
   "Administrator approval was not granted. Choose Get to try again.": "Die Administratorfreigabe fehlt. Wählen Sie „Laden“, um es erneut zu versuchen.",
   "Animations": "Animationen",
   "Automatic": "Automatisch",

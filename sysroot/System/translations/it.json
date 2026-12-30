@@ -191,6 +191,7 @@
   "Less": "Meno",
   "Installation details": "Dettagli installazione",
   "Administrator approval was not granted.": "Approvazione amministrativa mancante.",
+  "Administrator approval was not granted. Select the file again to retry.": "Approvazione amministrativa mancante. Seleziona di nuovo il file per riprovare.",
   "Administrator approval was not granted. Choose Get to try again.": "Approvazione amministrativa mancante. Scelga “Ottieni” per riprovare.",
   "Animations": "Animazioni",
   "Automatic": "Automatico",

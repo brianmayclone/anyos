@@ -191,6 +191,7 @@
   "Less": "Moins",
   "Installation details": "Détails de l’installation",
   "Administrator approval was not granted.": "L’autorisation de l’administrateur manque.",
+  "Administrator approval was not granted. Select the file again to retry.": "Autorisation manquante. Sélectionnez à nouveau le fichier pour réessayer.",
   "Administrator approval was not granted. Choose Get to try again.": "L’autorisation de l’administrateur manque. Choisissez « Obtenir » pour réessayer.",
   "Animations": "Animations",
   "Automatic": "Automatique",
