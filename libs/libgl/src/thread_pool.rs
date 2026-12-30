@@ -14,6 +14,7 @@ use crate::rasterizer::ClipVertex;
 use crate::rasterizer::FastPathInfo;
 use crate::state::MAX_TEXTURE_UNITS;
 use crate::syscall;
+use crate::worker::*;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Maximum number of worker threads (hard cap).
@@ -106,35 +107,6 @@ struct SubBatch {
 unsafe impl Send for SubBatch {}
 unsafe impl Sync for SubBatch {}
 
-/// Worker state machine.
-const WORKER_IDLE: u32 = 0;
-const WORKER_WORK: u32 = 1;
-const WORKER_BUSY: u32 = 2;
-const WORKER_EXIT: u32 = 3;
-/// Idle, and only a wake-up brings it back.
-const WORKER_ASLEEP: u32 = 4;
-
-/// Per-worker control block.
-#[repr(C)]
-struct WorkerCtl {
-    state: AtomicU32,
-}
-
-impl WorkerCtl {
-    /// Work or the end, for a worker that may be asleep.
-    fn call(&self, state: u32) {
-        if self.state.swap(state, Ordering::AcqRel) == WORKER_ASLEEP {
-            syscall::wake_word(&self.state);
-        }
-    }
-
-    /// Sleeps until `call`. May return early.
-    fn sleep(&self) {
-        let _ = self.state.compare_exchange(WORKER_IDLE, WORKER_ASLEEP, Ordering::AcqRel, Ordering::Acquire);
-        syscall::wait_word(&self.state, WORKER_ASLEEP);
-    }
-}
-
 /// Global thread pool state.
 static mut POOL: Option<ThreadPool> = None;
 
@@ -203,6 +175,8 @@ fn band_height(fb_h: u32) -> u32 {
 // Worker thread IDs and stacks
 static mut WORKER_TIDS: [u32; MAX_WORKERS] = [0; MAX_WORKERS];
 static mut WORKER_STACKS: [u64; MAX_WORKERS] = [0; MAX_WORKERS];
+/// This program may not wait for threads, so it draws alone after a close.
+static mut ALONE: bool = false;
 static CURRENT_SUB_BATCH: [AtomicU32; MAX_WORKERS + 1] = [
     AtomicU32::new(u32::MAX),
     AtomicU32::new(u32::MAX),
@@ -215,11 +189,9 @@ static CURRENT_SUB_BATCH: [AtomicU32; MAX_WORKERS + 1] = [
 ];
 
 fn worker_exit_stub() {
-    let tid = syscall::getpid();
-    let _ = syscall::kill(tid, 9);
-    loop {
-        syscall::sleep_us(1000);
-    }
+    let _ = syscall::kill(syscall::getpid(), 9);
+    // An app without the capability `process` may not kill, but it may end.
+    syscall::exit(0);
 }
 
 /// Initialize the thread pool with `n` workers.
@@ -338,7 +310,10 @@ fn worker_main(id: usize) {
             // The caller takes the order back if it finishes first.
             match ctl.state.compare_exchange(WORKER_WORK, WORKER_BUSY, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => break,
-                Err(WORKER_EXIT) => return,
+                Err(WORKER_EXIT) => {
+                    ctl.state.store(WORKER_GONE, Ordering::Release);
+                    return;
+                }
                 Err(_) => {}
             }
             if idle_spins < 2000 {
@@ -501,6 +476,9 @@ pub fn ensure_pool(_fb_h: u32) {}
 #[cfg(not(feature = "axe"))]
 pub fn ensure_pool(fb_h: u32) {
     unsafe {
+        if ALONE {
+            return;
+        }
         if POOL.is_none() {
             let n = optimal_worker_count();
             crate::serial_println!("[libgl] thread_pool: spawning {} workers", n);
@@ -525,12 +503,14 @@ pub fn shutdown_pool() {
             for i in 0..n {
                 pool.workers[i].call(WORKER_EXIT);
             }
-            syscall::sleep_us(2000);
             for i in 0..n {
-                if WORKER_STACKS[i] != 0 {
+                if pool.workers[i].ended(WORKER_TIDS[i]) {
                     syscall::munmap(WORKER_STACKS[i], WORKER_STACK_MAPPING_SIZE as u32);
-                    WORKER_STACKS[i] = 0;
+                } else {
+                    // Its stack stays. Another pool would leave more of them.
+                    ALONE = true;
                 }
+                WORKER_STACKS[i] = 0;
                 WORKER_TIDS[i] = 0;
             }
             pool.num_workers = 0;

@@ -504,6 +504,11 @@ on the [shared VM base](compat-vms.md) with a fresh output directory.
 python3 tests/graphics/named_buffers.py --output build/gl-buffer-check
 ```
 
+[`gl_restart.py`](../tests/graphics/gl_restart.py) takes the same options. It
+opens, uses and closes the software renderer 60 times while all processors are
+busy, and fails if a drawing thread is left after a close. An app without the
+capability `process` has to pass as well.
+
 The runner uses `build/common-base/current` by default. To select a
 different published base, pass its directory with `--build`. If FATtools
 is installed outside the checkout, add its directory to `PYTHONPATH`. To try a

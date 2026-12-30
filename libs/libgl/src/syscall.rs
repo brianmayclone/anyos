@@ -14,6 +14,7 @@ pub use libsyscall::{exit, serial_print, uptime_ms, write_bytes};
 use core::sync::atomic::AtomicU32;
 
 const SYS_GETPID: u32 = 6;
+const SYS_WAITPID: u32 = 12;
 const SYS_KILL: u32 = 13;
 const SYS_SYSINFO: u32 = 32;
 const SYS_YIELD: u32 = 7;
@@ -71,6 +72,11 @@ pub fn kill(tid: u32, sig: u32) -> u32 {
     } else {
         ret as u32
     }
+}
+
+/// Waits for the end of a thread. False if this program may not wait.
+pub fn wait_thread(tid: u32) -> bool {
+    syscall3(SYS_WAITPID, tid as u64, 0, 0) as u32 != u32::MAX
 }
 
 /// Create a new thread in the current process.

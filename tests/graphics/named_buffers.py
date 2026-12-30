@@ -12,15 +12,20 @@ from guest_probe import build_probe
 from run import check, guest_diagnostics
 
 
-def stage(args):
+def stage(args, source=Path(__file__).with_suffix(".rs"), app=None):
+    """`app` is the name of an app that gets the probe and few rights."""
     base = args.build.resolve(strict=True)
     manifest = json.loads((base / "manifest.json").read_text())
     print("VM base", manifest["commit"], manifest["flavor"], manifest["sha256"], flush=True)
     disk = args.output / "probe.qcow2"
     check(not disk.exists(), "use a fresh output directory to preserve the previous guest")
-    probe = build_probe(args.output, base / "buildsystem/anyelf", Path(__file__).with_suffix(".rs"),
+    probe = build_probe(args.output, base / "buildsystem/anyelf", source,
                         "glprobe", libraries=("libgl_client", "dynlink"))
     files = [(probe, "/System/bin/glprobe")]
+    if app:
+        info = args.output / "Info.conf"
+        info.write_text(f"id=com.anyos.test.{app.lower()}\nname={app}\nexec={app}\nversion=1.0\ncapabilities=dll,thread\n")
+        files += [(probe, f"/Applications/{app}.app/{app}"), (info, f"/Applications/{app}.app/Info.conf")]
     if args.sysroot:
         files.append((args.sysroot / "Libraries/libgl.so", "/Libraries/libgl.so"))
     for source, target in files:
