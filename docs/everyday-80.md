@@ -114,12 +114,12 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 61 | A10 | Store, F-Droid 0.29.1 | ja | ja | ja | ? | NewPipe ohne Netzwerk und Ton. Subscriptions → New → Create meldet für eine leere Kanalgruppe „No subscription selected“. Keine Abos hinzugefügt, Wiedergabe ungeprüft. |
 | 62 | R043 | [KeePass 2.62](https://keepass.info/download.html), Surf | ja | nein | ? | ? | Herstellerlink zu SourceForge. Beide Einwilligungen abgelehnt. Nach Prüfsummenvergleich zweimal Finder-Doppelklick. ShellExecuteEx verweigert Zugriff mit Code 5 wie bei CutePDF [#2882](https://github.com/brianmayclone/anyos/issues/2882). |
 | 63 | M20 | [Zotero 11.0 Universal](https://www.zotero.org/download/), Surf | ja | ja | nein | ? | Other versions → macOS. Nach Installation ohne Netzwerk und Ton beim Öffnen und erneut über das Appmenü Fehler in FileUtils_getDir beim Ermitteln des Datenordners [#2977](https://github.com/brianmayclone/anyos/issues/2977). |
-| 64 | L16 | Store, Debian 4:22.12.3-1+deb12u1 | ja | nein | ? | ? | Okular entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 64 | L16 | Store, Debian 4:22.12.3-1+deb12u1 | ja | nein | ja | ja | Okular entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Nach Neustart über Open Document → Downloads → dummy.pdf geöffnet. Eine Seite mit „Dummy PDF file“ sichtbar. |
 | 65 | M19 | [Thunderbird 162.0 Universal](https://www.thunderbird.net/en-US/thunderbird/all/), Surf und Firefox ESR | ja | nein | ? | ? | Surf behält Windows trotz Wahl von macOS bei, EXE abgebrochen [#2978](https://github.com/brianmayclone/anyos/issues/2978). Firefox ESR lädt die DMG. Finder meldet nach Install einen Namenskonflikt bei /Applications/Thunderbird.app [#2952](https://github.com/brianmayclone/anyos/issues/2952). L07 und A12 vorhanden. |
 | 66 | A15 | Store, F-Droid 4.0.4 | ja | ja | ja | ja | Shattered Pixel Dungeon ohne Netzwerk und Ton. Als Warrior auf Ebene 1 zur Brücke gelaufen, rotes Buch aufgenommen und die Einführung im Journal geöffnet. |
 | 67 | A17 | Store, F-Droid 26.8.4.1 | ja | ja | ja | ja | LibreOffice Viewer ohne Netzwerk und Ton. Über Select File to Open aus Downloads dummy.pdf geöffnet. Die Suche nach „Dummy“ markiert das Wort in „Dummy PDF file“. |
-| 68 | L20 | Store, Debian 3.00-2.1+deb12u1 | ja | nein | ? | ? | Transmission GTK entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Kein Dateiaustausch. |
-| 69 | M17 | Store, OBS Studio 33.0.3 Apple Silicon | ja | ja | nein | ? | Ohne Netzwerk und Ton nach Continue vor der Aufnahme zweimal abgebrochen. Das Protokoll zeigt zuerst Signal 5 im Hauptthread bei einer Speicheranforderung von 0 Bytes, danach Meldungen aus dem Grafikthread. Ursache offen [#2979](https://github.com/brianmayclone/anyos/issues/2979). |
+| 68 | L20 | Store, Debian 3.00-2.1+deb12u1 | ja | nein | nein | ? | Transmission GTK entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Kein Dateiaustausch. Nach Neustart ohne Netzwerk und Ton vor dem ersten Fenster tcp_listen verweigert, Status 1 [#2903](https://github.com/brianmayclone/anyos/issues/2903). |
+| 69 | M17 | Store, OBS Studio 33.0.3 Apple Silicon | ja | ja | nein | ? | Ohne Netzwerk und Ton nach Continue zweimal Abbruch vor der Aufnahme. Nach verweigertem Audiozugriff meldet libobs im Hauptthread eine Anforderung von 0 Byte und Signal 5. Erst danach folgt der Grafikfehler [#2979](https://github.com/brianmayclone/anyos/issues/2979). |
 | 70 | A20 | Store, F-Droid v2026.07.1 | ja | ja | ja | ja | KOReader ohne Netzwerk und Ton. Im achtseitigen Quickstart Guide von der Einleitung über „User Interface“ zu „User Interface Tips“ geblättert und zurück auf Seite 2. |
 
 ## Erste zehn Versuche
@@ -372,14 +372,14 @@ Beim Doppelklick im Finder erschienen zwei gleichnamige KeePassXC-Einträge
 mit verschiedenen Symbolen. Der erste öffnete die Mac-Version, in der
 „Probe 60“ wieder sichtbar war. Die Datei enthält keine Zugangsdaten.
 
-## Stand nach 70 Versuchen vor dem Neustart
+## Stand nach 70 Versuchen
 
 | Stufe | Ja | Nein | Ungeprüft |
 | --- | ---: | ---: | ---: |
 | Laden | 67 | 3 | 0 |
 | Installieren | 34 | 26 | 10 |
-| Start | 38 | 11 | 21 |
-| Aufgabe | 27 | 5 | 38 |
+| Start | 39 | 12 | 19 |
+| Aufgabe | 28 | 5 | 37 |
 
 18 Windows-, 17 Linux-, 15 Mac- und alle 20 Android-Programme.
 Die Paketpflege scheiterte bei allen 17 Linux-Installationen
@@ -393,6 +393,15 @@ Downloads durchsuchen, die bereits in anderen Anwendungen geöffnet wurde.
 Nach rund 29 Minuten waren 19,2 von 39,9 GB auf der Systemplatte frei.
 Activity Monitor meldete 1,7 von 5,9 GiB RAM belegt. Der Store bot
 keine Updates an. Die VM fuhr über das Systemmenü herunter.
+
+Für Stand 70 wurde die ausgeschaltete Arbeitsplatte nach der Prüfung
+schreibgeschützt. Die SHA-256-Prüfsumme blieb gleich. Vor dem Start
+bestätigte `qemu-img compare` identische Inhalte mit dem neuen Overlay.
+Die komprimierte Sicherung für Stand 60 blieb erhalten.
+Der Schreibtisch erschien nach rund 16 Sekunden. Der erste Start von
+L16 und L20 erfolgte nach diesem Neustart. Okular zeigte die Test-PDF.
+Beim Doppelklick im Finder erschien die Programmauswahl. Der frühere
+MuPDF viewer für Android öffnete dieselbe Seite erneut.
 
 ## Kontrollen
 
