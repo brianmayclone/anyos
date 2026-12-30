@@ -12,6 +12,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Surf
 
+- The address bar starts a new progress indicator when another page starts loading while the previous indicator fades (#2792).
 - Scripts can write into an empty frame of a page. A script on samsung.com stopped with an error there.
 - Required dropdowns now show the correct validity after a script or a click changes the selection. When a page removes the selected option, Surf selects the first available option instead of restoring an earlier scripted choice (#2980).
 
@@ -35,6 +36,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- The Debian catalog now shows Dust Racing 2D and KDE Connect instead of their level editor and SMS helper (#2322).
 - Use the keyboard to search the Microsoft Store, switch between editions and review an installation (#2899).
 - The Store opens Mousepad when its package also installs a settings tool. App icons can load again when the network returns (#2996, #2997, #2998).
 - For Chrome and Minecraft, the Store asks once for Linux setup and dependencies, then separately for the selected file. File names can contain spaces. LXE checks the package name before installing the local file (#2417, #3003, #3007, #3008).
