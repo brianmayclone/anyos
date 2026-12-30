@@ -77,6 +77,7 @@ fn version(state: &AppState, view: &ui::View, index: usize, inner: u32) -> i32 {
                 let item = &state.packages[i];
                 let mut label = String::from(platform(item));
                 match item.source_id() {
+                    (crate::identity::Platform::Linux, "firefox-esr") => label.push_str(" (ESR)"),
                     (crate::identity::Platform::Linux, "transmission-gtk") => {
                         label.push_str(" (GTK)")
                     }
@@ -137,7 +138,12 @@ fn version(state: &AppState, view: &ui::View, index: usize, inner: u32) -> i32 {
     } else {
         &pkg.version
     };
-    let parts = [platform(pkg), evidence(pkg), status(index), number, source];
+    let edition = if pkg.title() != pkg.product_title() {
+        pkg.title()
+    } else {
+        platform(pkg)
+    };
+    let parts = [edition, evidence(pkg), status(index), number, source];
     let metadata = parts
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -199,7 +205,7 @@ fn body(state: &AppState, view: &ui::View, index: usize, inner: u32, flow: &Flow
     icon.set_position(x, 86);
     view.add(&icon);
     view.add(&text(
-        &fit(pkg.title(), inner - 110, 24),
+        &fit(pkg.product_title(), inner - 110, 24),
         x + 110,
         89,
         inner - 110,
@@ -266,7 +272,7 @@ fn body(state: &AppState, view: &ui::View, index: usize, inner: u32, flow: &Flow
         let message = if app.runnable {
             t("Your data stays on this computer until you remove the app.")
         } else {
-            t("AXE cannot run this app yet.")
+            t("Not supported yet")
         };
         line(message, 310, 14, tc.text_secondary);
         if state.catalog_job.is_some() {
@@ -313,8 +319,8 @@ fn body(state: &AppState, view: &ui::View, index: usize, inner: u32, flow: &Flow
         let note=match entry.id.as_str(){
             "audacity"=>"A plug-in helper can close unexpectedly on exit.",
             "teams-web"=>"Installs Firefox ESR and a Teams web shortcut. Firefox reports reduced protection on LXE. Avoid sensitive accounts.",
-            "chatgpt"|"claude-desktop"|"code"|"slack-desktop"=>"LXE downloads the official Linux package and verifies it before installation.",
-            "claude-code"=>"Opens in Terminal. LXE downloads the official Linux package and verifies it. Requires an Anthropic account.",
+            "chatgpt"|"claude-desktop"|"code"|"slack-desktop"=>"The Store verifies the official package before installation.",
+            "claude-code"=>"Opens in Terminal. Requires an Anthropic account.",
             "geekbench"=>"Downloaded from Primate Labs. Use lxe geekbench in Terminal. Benchmarks may upload system details.",
             "google-chrome-stable"=>"Select your original Linux x64 package. Use Chrome for local files in an isolated environment.",
             "minecraft-launcher"=>"Choose the official Minecraft.deb package. Playing requires an account and a game license.",
@@ -323,9 +329,11 @@ fn body(state: &AppState, view: &ui::View, index: usize, inner: u32, flow: &Flow
             "feh"|"xloadimage"=>"Open images with this viewer from the LXE shell.",
             "default-jre"|"nodejs"|"gh"|"rustc"|"cargo"=>"Use this command-line tool in LXE Shell.",
             _ if entry.coverage==Coverage::Experimental=>"This Debian package has not been tested on anyOS. It may fail to install or run.",
-            _=>"Desktop launchers appear directly in Applications.",
+            _=>"",
         };
-        line(t(note), 213, 13, tc.text_secondary);
+        if !note.is_empty() {
+            line(t(note), 213, 13, tc.text_secondary);
+        }
         let config = liblxecore::config::LxeConfig::load();
         let ready = lxe::ready(&config);
         if pkg.present && ready {
@@ -369,32 +377,22 @@ fn body(state: &AppState, view: &ui::View, index: usize, inner: u32, flow: &Flow
             }
             return;
         }
-        let choice = if !ready {
-            line(t("This app needs LXE. Set it up first?"), 310, 16, tc.text);
+        if !ready {
             line(
-                t("The store will download the Linux environment, then install this app."),
-                340,
-                13,
+                t("The first installation takes longer and downloads about 61 MB extra."),
+                324,
+                14,
                 tc.text_secondary,
             );
-            t("Install LXE and app")
-        } else {
-            line(t("LXE is ready"), 310, 15, tc.text).set_mark(ui::Mark::Success);
-            line(
-                t("Installation may download additional packages."),
-                340,
-                13,
-                tc.text_secondary,
-            );
-            match entry.id.as_str() {
-                "google-chrome-stable" | "minecraft-launcher" | "mosaic" => t("Choose file"),
-                _ => t("Install"),
-            }
+        }
+        let choice = match entry.id.as_str() {
+            "google-chrome-stable" | "minecraft-launcher" | "mosaic" => t("Choose file"),
+            _ => t("Install"),
         };
         let confirm = ui::Button::new(choice);
-        let (left, top) = flow.button(399, 232);
+        let (left, top) = flow.button(399, 130);
         confirm.set_position(left, top);
-        confirm.set_size(232, 34);
+        confirm.set_size(130, 34);
         confirm.set_color(tc.accent);
         confirm.set_enabled(state.install.is_none());
         view.add(&confirm);

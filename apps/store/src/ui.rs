@@ -373,7 +373,7 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     icon.set_position(x, y + 9);
     view.add(&icon);
     let label_width = width - 156;
-    let mut name = String::from(pkg.title());
+    let mut name = String::from(pkg.product_title());
     if ui::measure_text(&name, 1, 14).0 > label_width {
         while ui::measure_text(&name, 1, 14).0 + 15 > label_width && !name.is_empty() {
             name.pop();

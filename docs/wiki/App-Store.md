@@ -26,8 +26,8 @@ anyOS. [Details](../axe/README.md#published-versions)
 
 ## The first Linux program
 
-anyOS downloads the Linux environment once. The App Store asks before it does. This
-needs the internet and takes longer than later installations.
+Choose **Install** as usual. The first installation downloads about 61 MB of
+additional components and takes longer.
 
 ## Remove a program
 
