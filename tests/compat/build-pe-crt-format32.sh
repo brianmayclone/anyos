@@ -13,7 +13,7 @@ imports() {
     printf '%s\n' "LIBRARY api-ms-win-crt-$set-l1-1-0.dll" EXPORTS "$@" >"$work/$set.def"
     llvm-dlltool -m i386 -d "$work/$set.def" -l "$work/$set.lib"
 }
-imports stdio __stdio_common_vsprintf_p __stdio_common_vfprintf_s __stdio_common_vfwprintf_s fopen fread fclose
+imports stdio __stdio_common_vswprintf_p __stdio_common_vsprintf_p __stdio_common_vfprintf_s __stdio_common_vfwprintf_s fopen fread fclose
 imports runtime _errno _set_invalid_parameter_handler
 clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -fno-builtin \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_crt_format32.c" -o "$work/client.obj"
