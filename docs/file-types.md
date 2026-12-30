@@ -102,6 +102,14 @@ first `/` to the end is the path. The starter of a layer hands it on to the
 program in the notation of that system. The layers take installers the same
 way: `/System/bin/wxe`, `mxe`, `lxe` and `axe` with one full path.
 
+The starter of a Linux program writes the path like an address
+(`anyos-file:/Users/anna/Mein%20Bild.png`), because the arguments of Linux programs are
+divided at their spaces. `lxe-user` turns it back into the real name and puts it where the
+`.desktop` file has `%f`, `%F`, `%u` or `%U`. An entry without such a place opens no files. A
+browser that already runs gets the file in its window. Linux programs see the files below
+`/Users` of their own account and their own system. For a file elsewhere, such as on a USB
+drive, a window asks the user to copy it.
+
 ## Web addresses
 
 Links from programs open in the browser that the user chose under **Settings →

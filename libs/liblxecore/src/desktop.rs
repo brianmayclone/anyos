@@ -151,7 +151,7 @@ fn icon(root: &str, name: &str) -> Option<Vec<u8>> {
         .or_else(|| read(&format!("/usr/share/pixmaps/{stem}.svg")))
 }
 
-fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
+fn publish(config: &LxeConfig, id: &str, app: &Entry, endings: &Endings) -> bool {
     let mut name = app.name.clone();
     while name.len() > 80 {
         name.pop();
@@ -172,7 +172,8 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
         return false;
     }
     let mut info = format!("id=org.lxe.{id}\nname={name}\nexec=Launch\nversion=1.0\ncapabilities=filesystem,network,display,dll,event,thread,pipe,shm,process,audio\nlxe_desktop={id}\n");
-    info.push_str(&addresses::line(app));
+    let opens = addresses::line(app, endings);
+    info.push_str(&opens);
     let ready = copy_file(LAUNCHER, &format!("{stage}/Launch"))
         && fs::write_bytes(&format!("{stage}/Info.conf"), info.as_bytes()).is_ok();
     if ready {
@@ -182,7 +183,9 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
         }
         if !path_exists_no_follow(&path) && fs::rename(&stage, &path) == 0 {
             println!("lxe: installed {}", path);
-            addresses::announce(&path, app);
+            if !opens.is_empty() {
+                libopen::registry::refresh(&path);
+            }
             return true;
         }
     }
@@ -194,6 +197,9 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
 }
 
 pub(crate) mod addresses;
+mod documents;
+mod file_types;
+use file_types::Endings;
 
 /// Applications made from desktop entries, as pairs of entry and bundle path.
 fn existing(dir: &str, depth: usize, found: &mut Vec<(String, String)>) {
@@ -213,7 +219,7 @@ fn existing(dir: &str, depth: usize, found: &mut Vec<(String, String)>) {
             continue;
         }
         let info = format!("{path}/Info.conf");
-        if info.len() > 255 || !(1..=16384).contains(&file_size(&info)) {
+        if info.len() > 255 || !(1..=32768).contains(&file_size(&info)) {
             continue;
         }
         if let Ok(text) = fs::read_to_string(&info) {
@@ -284,13 +290,14 @@ pub(crate) fn sync(config: &LxeConfig, restore: bool) -> bool {
     }
     let mut present = Vec::new();
     existing(APPLICATIONS, 0, &mut present);
+    let endings = addresses::endings(config);
     let mut ok = true;
     for id in names {
         if !present.iter().any(|(name, _)| *name == id) {
             let Some(app) = lookup(config, &id) else {
                 continue;
             };
-            if !publish(config, &id, &app) {
+            if !publish(config, &id, &app, &endings) {
                 println!("lxe: cannot create application for {}", id);
                 ok = false;
                 continue;

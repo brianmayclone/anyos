@@ -44,6 +44,35 @@ static int starts_with(const char *s, const char *prefix) {
     return 1;
 }
 
+static int digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    return c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+// anyOS divides a command line at its spaces. The name of a file that the user
+// opens comes as anyos-file:/a%20b, also behind an option like --file=, see
+// libs/liblxecore/src/desktop/documents.rs. The program gets the real name.
+static void real_name(char *arg) {
+    static const char mark[] = "anyos-file:/";
+    if (*arg == '-') {
+        while (*arg && *arg != '=') ++arg;
+        if (*arg) ++arg;
+    }
+    if (!starts_with(arg, mark)) return;
+    const char *from = arg + sizeof(mark) - 2;
+    while (*from) {
+        int high = *from == '%' ? digit(from[1]) : -1;
+        int low = high < 0 ? -1 : digit(from[2]);
+        if (low < 0) {
+            *arg++ = *from++;
+        } else {
+            *arg++ = (char)(high * 16 + low);
+            from += 3;
+        }
+    }
+    *arg = 0;
+}
+
 // Whether an argument, also one like --file=NAME, means an existing file in
 // the working directory.
 static int names_relative_file(char **args) {
@@ -86,6 +115,7 @@ __attribute__((noreturn)) void launch(long *stack) {
     char **env = argv + argc + 1;
     if (argc < 2 || argv[1][0] != '/')
         die("lxe --user: expected an absolute Linux executable path\n");
+    for (long i = 2; i < argc; ++i) real_name(argv[i]);
 
     unsigned caller = call(SYS_getuid, 0, 0, 0);
     unsigned uid = caller ? caller : ADMINISTRATOR;

@@ -1,50 +1,55 @@
-//! Linux programs that open addresses: browsers, and programs that a browser
-//! calls after a sign-in, such as `claude://`.
+//! What Linux programs open: files, and addresses as browsers do, or programs
+//! that a browser calls after a sign-in, such as `claude://`.
 use super::*;
 use libopen::address;
 
 const REFUSED: u32 = 1;
 
 /// The line for `Info.conf`, or nothing.
-pub(super) fn line(app: &Entry) -> String {
-    if app.schemes.is_empty() || app.terminal {
+pub(super) fn line(app: &Entry, endings: &Endings) -> String {
+    let mut kinds: Vec<String> = app.schemes.iter().map(|scheme| address::kind(scheme)).collect();
+    kinds.extend(endings.entries(&app.types));
+    if kinds.is_empty() || app.terminal {
         return String::new();
     }
-    let kinds: Vec<String> = app.schemes.iter().map(|scheme| address::kind(scheme)).collect();
     format!("opens={}\n", kinds.join(" "))
 }
 
-pub(super) fn announce(bundle: &str, app: &Entry) {
-    if !line(app).is_empty() {
-        libopen::registry::refresh(bundle);
+/// What the packages say about the endings of files.
+pub(super) fn endings(config: &LxeConfig) -> Endings {
+    let mut endings = Endings::default();
+    let folder = linux_path_in_rootfs(&config.rootfs, "/usr/share/mime/packages");
+    for item in fs::read_dir(&folder).into_iter().flatten().filter(|item| item.name.ends_with(".xml")) {
+        let file = guest_file(&config.rootfs, &format!("/usr/share/mime/packages/{}", item.name), 8 * 1024 * 1024);
+        if let Some(text) = file.and_then(|file| fs::read_to_string(&file).ok()) {
+            endings.add(&text);
+        }
     }
+    endings
 }
 
-/// Applications of older versions know no addresses, and their starter drops
-/// them. Renewed once, since it reads every installed entry.
+/// Applications of older versions know no files, some also no addresses, and
+/// their starter drops them. Renewed once, since it reads every installed entry.
 pub(super) fn add_to_older(config: &LxeConfig) {
-    let done = format!("{}/desktop-addresses", config.db);
+    let done = format!("{}/desktop-files", config.db);
     if path_exists_no_follow(&done) {
         return;
     }
+    let endings = endings(config);
     let mut present = Vec::new();
     existing(APPLICATIONS, 0, &mut present);
     let mut complete = true;
     for (id, bundle) in present {
-        let Some(app) = lookup(config, &id).filter(|app| !line(app).is_empty()) else { continue };
+        let Some(opens) = lookup(config, &id).map(|app| line(&app, &endings)).filter(|line| !line.is_empty()) else { continue };
         let info = format!("{bundle}/Info.conf");
-        let Ok(mut text) = fs::read_to_string(&info) else { continue };
-        if text.lines().any(|line| line.starts_with("opens=")) {
-            continue;
-        }
-        if !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&line(&app));
+        let Ok(old) = fs::read_to_string(&info) else { continue };
+        let kept = old.lines().filter(|line| !line.starts_with("opens="));
+        let mut text: String = kept.flat_map(|line| [line, "\n"]).collect();
+        text.push_str(&opens);
         let (starter, new) = (format!("{bundle}/Launch"), format!("{bundle}/.Launch-new"));
         let ready = copy_file(LAUNCHER, &new) && fs::rename(&new, &starter) == 0;
         if ready && write_bytes_atomic(&info, text.as_bytes()) {
-            announce(&bundle, &app);
+            libopen::registry::refresh(&bundle);
         } else {
             let _ = fs::unlink(&new);
             complete = false;
@@ -55,32 +60,42 @@ pub(super) fn add_to_older(config: &LxeConfig) {
     }
 }
 
-/// Starts the program of an entry with an address and returns its status. A
-/// program that runs already gets the address on its own display and session
-/// bus: browsers look there for their first copy and refuse to start a second.
+/// Starts the program of an entry with a file or an address and returns its status.
 pub(crate) fn open(config: &mut LxeConfig, app: &Entry, given: &str) -> u32 {
+    if let Some(path) = documents::given(given) {
+        return documents::open(config, app, &path);
+    }
     let known = address::scheme(given).is_some_and(|scheme| app.schemes.contains(&scheme));
     let Some(url) = address::clean(given).filter(|_| known && !app.terminal) else {
         println!("lxe: this program does not open such an address");
         return REFUSED;
     };
-    for first in running::copies(config, &app.argv[0]) {
+    let mut argv = app.argv.clone();
+    argv.push(url);
+    if hand_over(config, &app.argv[0], &argv) {
+        return 0;
+    }
+    let mut command = alloc::vec!["--user"];
+    command.extend(argv.iter().map(String::as_str));
+    u32::from(!crate::cli::gui(config, &command))
+}
+
+/// A program that runs already gets the command on its own display and session
+/// bus: browsers look there for their first copy and refuse to start a second.
+pub(super) fn hand_over(config: &mut LxeConfig, program: &str, argv: &[String]) -> bool {
+    for first in running::copies(config, program) {
         let display = format!("DISPLAY={}", first.display);
         let bus = format!("DBUS_SESSION_BUS_ADDRESS={}", first.bus);
         let mut command = alloc::vec!["--user", "/usr/bin/env", &*display, &*bus];
-        command.extend(app.argv.iter().map(String::as_str));
-        command.push(&url);
+        command.extend(argv.iter().map(String::as_str));
         if crate::cli::run(config, &command) == Some(0) {
             first.show();
-            return 0;
+            return true;
         }
         // Its display is gone.
         first.forget();
     }
-    let mut command = alloc::vec!["--user"];
-    command.extend(app.argv.iter().map(String::as_str));
-    command.push(&url);
-    u32::from(!crate::cli::gui(config, &command))
+    false
 }
 
 /// Which program has which display and session bus. For each display lxegui
