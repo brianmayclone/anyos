@@ -76,7 +76,6 @@ struct State {
     requests: Vec<String>,
     running: Option<Running>,
     failure: String,
-    clipboard: String,
     scale: u32,
     frame: u32,
     /// When the first frame came, and whether the frames are visible.
@@ -136,7 +135,6 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
         }
         message::CLIPBOARD => {
             if let Ok(text) = core::str::from_utf8(data) {
-                a.clipboard = String::from(text);
                 ui::clipboard_set(text);
             }
         }
@@ -438,7 +436,6 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             requests: Vec::new(),
             running: Some(running),
             failure: String::new(),
-            clipboard: String::new(),
             scale,
             frame: 0,
             first: 0,
