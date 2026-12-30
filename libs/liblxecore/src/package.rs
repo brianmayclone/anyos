@@ -2173,6 +2173,11 @@ fn write_dpkg_info_list(rootfs: &str, marker: &str) {
         list.push_str(rel);
         list.push('\n');
     }
+    // Every shell and installation comes here for all packages. Writing waits for
+    // the disk each time.
+    if fs::read_to_vec(&list_path).is_ok_and(|old| old == list.as_bytes()) {
+        return;
+    }
     let _ = write_bytes_atomic(&list_path, list.as_bytes());
 }
 

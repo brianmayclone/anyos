@@ -113,6 +113,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Linux programs can ask anyOS to read ahead in exFAT files with `readahead` and `POSIX_FADV_WILLNEED`.
 - Claude Code and other programs still start after hours of work. Once 65536 programs had run since the start of the computer, Claude Code said that its folder does not exist (#2850).
 - After its installation the command `claude` is found at once in the Linux shell, like other programs that put themselves into `~/.local/bin` (#2853).
+- The Linux shell opens at once and installations end sooner when many packages are installed (#2920).
 - Codex CLI and other programs no longer stop taking keys in the Terminal when you type quickly (#2857).
 - `tmux` works in the Terminal, with several parts of a window next to each other. Programs in them follow when a part changes its size (#2840).
 - **LXE Shell** opens the usual Terminal with a Linux shell, and `lxe shell` stays in the window where you type it (#2844).
