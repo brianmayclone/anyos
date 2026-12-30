@@ -100,6 +100,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - Android apps installed from Downloads now appear in the app launcher for the user who installed them.
 - Press Ctrl+V to paste desktop text into an Android app. Switching to the app or selecting text no longer forwards the clipboard. You can paste the same text again after the app clears its copy.
+- In Fossify Calendar, clicking an event near the bottom of the month now opens the correct day.
 - What an Android app saves in Pictures, Download, Documents, Movies, Music or DCIM is now in the folders of the user, where every other program finds it. The app can change and delete its own files there. For all others it has to ask, as before.
 - An app that looks at a picture it has just saved no longer makes anyOS ask for all pictures of the user.
 - Songs opened with Fossify Music Player for Android now play once the player has read its library. It closed with an error before.
