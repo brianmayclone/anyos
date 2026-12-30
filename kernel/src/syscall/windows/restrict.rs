@@ -40,6 +40,7 @@ const ACTING_SHIFT: u32 = 20;
 /// 20 protects the process `handle` from others before it runs.
 /// 17 finds the job with the name at `bits`, or creates it if `handle` is not 0. Bit 32
 /// of the answer says that it was there.
+/// 21 is like 13 but leaves out this process, which can belong to its own job.
 pub(super) fn dispatch(op: u32, handle: u64, bits: u64) -> u64 {
     match run(op, handle, bits) {
         Ok(value) => value,
@@ -118,9 +119,10 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
         10 => scheduler::join_job(space()?, bits as u32, handles::first_thread(handle, JOIN_JOB)?).map(|()| 1),
         11 => if jobs::limit(space()?, handle as u32, bits as u32) { Ok(1) } else { Err(6) },
         12 => scheduler::active_in_job(space()?, handle as u32).map(|count| u64::from(count) | VALID).ok_or(6),
-        13 => {
-            scheduler::active_in_job(space()?, handle as u32).ok_or(6u32)?;
-            scheduler::terminate_job(handle as u32, bits as u32);
+        13 | 21 => {
+            let caller = space()?;
+            scheduler::active_in_job(caller, handle as u32).ok_or(6u32)?;
+            scheduler::terminate_job(handle as u32, bits as u32, (op == 21).then_some(caller));
             Ok(1)
         }
         16 => if jobs::release_children(space()?, handle as u32, bits != 0) { Ok(1) } else { Err(6) },

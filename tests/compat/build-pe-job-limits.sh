@@ -11,7 +11,7 @@ library() {
     llvm-dlltool -m i386:x86-64 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 library ntdll NtClose
-library kernel32 SetProcessMitigationPolicy AddVectoredExceptionHandler TerminateJobObject CreateIoCompletionPort GetQueuedCompletionStatus Sleep ExitProcess GetCommandLineW CloseHandle GetModuleFileNameW CreateProcessW WaitForSingleObject \
+library kernel32 OpenProcess SetProcessMitigationPolicy AddVectoredExceptionHandler TerminateJobObject CreateIoCompletionPort GetQueuedCompletionStatus Sleep ExitProcess GetCommandLineW CloseHandle GetModuleFileNameW CreateProcessW WaitForSingleObject \
     GetExitCodeProcess TerminateProcess ResumeThread SetPriorityClass GetPriorityClass GetThreadPriority SetThreadPriority GetProcessInformation SetProcessInformation GetProcessMitigationPolicy GetStdHandle GetConsoleMode GetLastError CreateJobObjectW OpenJobObjectW CreateEventW SetInformationJobObject \
     QueryInformationJobObject AssignProcessToJobObject InitializeProcThreadAttributeList UpdateProcThreadAttribute \
     DeleteProcThreadAttributeList VirtualAlloc VirtualFree GlobalAddAtomW GlobalDeleteAtom

@@ -1318,7 +1318,8 @@ void release_children(void) {
     enter();
 #ifdef _WIN64
     for (unsigned i = 0; i < JOB_COUNT; ++i)
-        if (jobs[i].flags & KILL_ON_CLOSE) terminate_members(jobs + i, 0);
+        // This process may be a member and keeps the status that it ends with.
+        if (jobs[i].flags & KILL_ON_CLOSE) WxeRestrict(JOB_END_OTHERS, jobs[i].id, 0);
 #endif
     for (unsigned i = 0; i < COUNT; ++i) {
         Child *c = &children[i];

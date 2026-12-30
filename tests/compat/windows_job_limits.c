@@ -23,6 +23,7 @@ I int GetProcessInformation(P, u32, void *, u32);
 I int SetThreadPriority(P, int);
 I u32 GetLastError(void);
 I P CreateJobObjectW(void *, const W *);
+I P OpenProcess(u32, int, u32);
 I P OpenJobObjectW(u32, int, const W *);
 I P CreateEventW(void *, int, int, const W *);
 I int SetInformationJobObject(P, u32, const void *, u32);
@@ -141,6 +142,18 @@ void mainCRTStartup(void) {
             CHECK(start('w', 0, 0, 0, &(Child){0}));
             CHECK(!start('x', 0, 0, 0, &(Child){0}) && GetLastError() == 1816);
             ExitProcess(43);
+        }
+        if (s[n - 17] == 's') { // a member of its own job, as Node.js is
+            step = 200;
+            Limits limits = {.flags = 0x3c00};
+            Child other;
+            P job = CreateJobObjectW(0, 0);
+            CHECK(job && SetInformationJobObject(job, 9, &limits, sizeof limits));
+            CHECK(AssignProcessToJobObject(job, (P)-1));
+            CHECK(!AssignProcessToJobObject(job, (P)-1) && GetLastError() == 5);
+            CHECK(start('w', 0, 0, 0, &other) && AssignProcessToJobObject(job, other.process));
+            CHECK(WaitForSingleObject(other.process, 100) == 258);
+            ExitProcess(0x10000 + other.pid);
         }
         if (s[n - 17] == 'd') { // detached, so no standard handle is a console
             u32 mode;
@@ -271,6 +284,12 @@ void mainCRTStartup(void) {
     CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 7);
     CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 4 && !pid);
     CHECK(CloseHandle(job) && CloseHandle(port));
+
+    // The end of a member of its own job ends the others and keeps its status.
+    CHECK(start('s', 0, 0, 0, &child) && (code = finish(&child)));
+    if (code < 0x10000) ExitProcess(code);
+    P left = OpenProcess(0x100000, 0, code - 0x10000);
+    CHECK(!left || (WaitForSingleObject(left, 5000) == 0 && CloseHandle(left)));
 
     // A name leads to the same job until its last handle is closed, and no
     // other kind of object can have it meanwhile.

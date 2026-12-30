@@ -1274,13 +1274,15 @@ pub(crate) fn terminate_windows_process(pid: u32, pd: u64, code: u32) -> bool {
     })
 }
 
-/// End all processes of a job and of the jobs inside it.
+/// End all processes of a job and of the jobs inside it, except for the one with
+/// the address space `keep`, which is ending with a status of its own.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn terminate_job(id: u32, code: u32) {
+pub(crate) fn terminate_job(id: u32, code: u32, keep: Option<u64>) {
     let member = |sched: &super::Scheduler| {
         sched.threads.iter().position(|t| {
             t.limits.member != 0 && t.windows_generation != 0 && !t.pd_shared && t.page_directory.is_some()
                 && t.state != ThreadState::Terminated && !t.retirement_requested()
+                && t.page_directory.map(|p| p.as_u64()) != keep
                 && crate::task::jobs::contains(id, t.limits.member)
         })
     };
