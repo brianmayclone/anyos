@@ -284,7 +284,7 @@ this round. The other seven apps ran from staged APKs.
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenMultiMaps | 1.3.0 | ? | ? | **✗** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. In two guests the app closed before displaying a map because Android WebView was unavailable. A second Store error dialog interrupted the first removal test. The Store confirmed removal on a later attempt. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
-| Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. |
+| Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. In a [separate guest test](https://github.com/brianmayclone/anyos/issues/2884) on 0.6.9436, the Store installed 2026.12.23-1-FDroid. With location services disabled, the tester zoomed the world map, saved a point in Madagascar and reopened it from My Places. |
 | OsmAnd~ | 5.5.4 | ARM64 | ✓ | **✓** Loaded the detailed map of Liechtenstein and showed a place in Vaduz. |
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **✓** Found the sheet in a photo, straightened and cut it out. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
