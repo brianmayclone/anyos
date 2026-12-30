@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Release setup checks without Microsoft media or a live guest."""
+import shlex
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +26,9 @@ class CommunitySetup(unittest.TestCase):
         self.assertEqual(commands[0], "wxe setup")
         self.assertIn("ndp48.exe /q /norestart", commands[1])
         self.assertIn("vs_community.exe --quiet --wait", commands[2])
+        # For this unquoted command anysh consumes one level of escapes.
+        words = shlex.split(commands[2])
+        self.assertEqual(words[words.index("--installPath") + 1], r"C:\VSProbe")
         self.assertIn("Microsoft.VisualStudio.Workload.ManagedDesktop", commands[2])
         self.assertEqual(commands[3], "sync")
 

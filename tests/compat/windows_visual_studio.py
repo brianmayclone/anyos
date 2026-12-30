@@ -34,7 +34,8 @@ def install(guest):
     guest.command("wxe setup", timeout=120)
     for name, options, timeout in (
         ("ndp48.exe", "/q /norestart", 1200),
-        ("vs_community.exe", r"--quiet --wait --norestart --installPath C:\VSProbe "
+        # anysh consumes one backslash before passing the absolute path to WXE.
+        ("vs_community.exe", r"--quiet --wait --norestart --installPath C:\\VSProbe "
          "--add Microsoft.VisualStudio.Workload.ManagedDesktop", 7200),
     ):
         path = DRIVE + name
