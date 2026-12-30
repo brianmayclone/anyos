@@ -82,6 +82,44 @@ class Exchange(unittest.TestCase):
                 subprocess.run(["fsck.fat", "-n", image], check=True)
 
 
+class MountTest(unittest.TestCase):
+    @staticmethod
+    def log(mbr):
+        # Arrival order differs from MEDIA. Public IDs need not match disk IDs.
+        lines = []
+        for public, disk, size, bits in [(3, 10, 512, 32), (5, 14, 300, 32),
+                                        (6, 12, 64, 16), (8, 13, 256, 32)]:
+            part = mbr and disk == 12
+            extent = "Some(0) start=2048" if part else "None start=0"
+            node = "sd" + chr(97 + disk) + ("1" if part else "")
+            path = f"/Volumes/disk{disk}" + ("p1" if part else "")
+            lines.extend([f"[123] [blockdev] registered: id={public} disk={disk} "
+                          f"part={extent} size={size * 2048}",
+                          f"[124] vfs: {path} has Fat{bits}",
+                          f"[125]   [auto-mount] {node} -> {path} ({public})"])
+        return "\r\n".join(lines).encode()
+
+    def test_arrival_order_does_not_choose_copy_direction(self):
+        for mbr in (False, True):
+            paths = fat_sticks.mounted_media(self.log(mbr), mbr)
+            self.assertEqual(paths, {"ehci": "/Volumes/disk12" + ("p1" if mbr else ""),
+                                     "uas": "/Volumes/disk14", "xhci": "/Volumes/disk13",
+                                     "card": "/Volumes/disk10"})
+
+    def test_four_paths_alone_do_not_identify_a_medium(self):
+        log = self.log(True)
+        for old, new in [(b"size=614400", b"size=614401"), (b"start=2048", b"start=1"),
+                         (b"disk14 (5)", b"disk14 (8)"), (b"sdo ->", b"sdn ->"),
+                         (b"disk13 has Fat32", b"disk13 has Fat16"),
+                         (b"id=8 disk=13", b"id=5 disk=13"), (b"disk=10", b"disk=15")]:
+            with self.subTest(field=old), self.assertRaises(RuntimeError):
+                fat_sticks.mounted_media(log.replace(old, new), True)
+        lines = log.splitlines()
+        lines[0], lines[1] = lines[1], lines[0]
+        with self.assertRaises(RuntimeError):
+            fat_sticks.mounted_media(b"\n".join(lines), True)
+
+
 class BootTest(unittest.TestCase):
     def test_only_the_private_kernel_overlay_is_writable(self):
         for kernel in (None, Path("kernel.elf")):

@@ -12,6 +12,7 @@ renames and deletes. Then the host compares every file and runs fsck.fat.
 import argparse
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,52 @@ def check_exchange(found):
     return source, dest
 
 
+def mounted_media(log, mbr):
+    # The four fixtures have distinct volume sizes. Match the registration,
+    # filesystem and public mount ID before sending a command to any path.
+    expected = {mib * 2048: (name, bits) for name, mib, bits, *_ in MEDIA}
+    check(len(expected) == len(MEDIA), "ambiguous fixture capacities")
+    devices = {}
+    paths = {}
+    disks = set()
+    opened = set()
+    for line in log.splitlines():
+        entry = re.search(rb"\[blockdev\] registered: id=(\d+) disk=(\d+) "
+                          rb"part=(None|Some\(0\)) start=(\d+) size=(\d+)\b", line)
+        if entry:
+            public, disk, part, start, size = entry.groups()
+            disk = int(disk)
+            if int(size) not in expected or not (disk == 10 or 12 <= disk <= 25):
+                continue
+            name, bits = expected[int(size)]
+            partitioned = mbr and name == "ehci"
+            check((name == "card") == (disk == 10), f"{name}: wrong disk class")
+            check((part, int(start)) == ((b"Some(0)", START) if partitioned else (b"None", 0)),
+                  f"{name}: unexpected extent")
+            check(public not in devices and disk not in disks, f"{name}: repeated device")
+            disks.add(disk)
+            suffix = "p1" if partitioned else ""
+            node = "sd" + chr(97 + disk) + ("1" if partitioned else "")
+            path = f"/Volumes/disk{disk}{suffix}"
+            devices[public] = (name, path, node, bits)
+        mount = re.search(rb"\[auto-mount\] (\S+) -> (\S+) \((\d+)\)", line)
+        if mount and mount[3] in devices:
+            name, path, node, bits = devices[mount[3]]
+            check(name not in paths and (mount[1], mount[2]) == (node.encode(), path.encode()),
+                  f"{name}: unexpected mount")
+            check((path, bits) in opened, f"{name}: missing FAT{bits} open")
+            paths[name] = path
+        volume = re.search(rb"vfs: (\S+) has Fat(16|32)\b", line)
+        if volume:
+            for _, path, _, bits in devices.values():
+                if volume[1] == path.encode() and int(volume[2]) == bits:
+                    opened.add((path, bits))
+    check(len(paths) == len(MEDIA), f"mounted {paths}")
+    if mbr:
+        check(mounted_partition(log) == paths["ehci"], "wrong partitioned stick")
+    return paths
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("disk", type=Path)
@@ -90,7 +137,7 @@ def run(disk, out, work, kernel=None, mbr=False):
         disk = kernel_disk(disk, kernel, work)
     log_path = retain_log(work, out, "fat-sticks-")
     partition = None
-    extra = []
+    extra = ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"]
     for name, size, bits, before, device in MEDIA:
         image = work / f"{name}.img"
         with image.open("xb") as f:
@@ -110,13 +157,11 @@ def run(disk, out, work, kernel=None, mbr=False):
                                  host_gpu=None, adjust_qemu=lambda command: command + extra)
     with linux_gui.boot(args, disk, fresh=True) as guest:
         log = guest.log.read_bytes()
-        paths = sorted(set(line.split()[2].decode() for line in log.splitlines() if b"vfs: /Volumes/" in line and b" has Fat" in line))
-        check(len(paths) == len(MEDIA), f"mounted {paths}")
-        if partition:
-            check(mounted_partition(log) in paths, "FAT16 partition absent from copy paths")
-        for path in paths:
-            # The last one also copies to the first one.
-            guest.command(f"sh {path}/DO.SH {path}" + (f" {paths[0]}" if path == paths[-1] else ""))
+        paths = mounted_media(log, mbr)
+        for name, *_ in MEDIA:
+            path = paths[name]
+            target = " " + paths["ehci"] if name == "uas" else ""
+            guest.command(f"sh {path}/DO.SH {path}{target}")
         # The media are read while the guest is on: sync has to be enough.
         images = {name: work / f"{name}.img" for name, *_ in MEDIA}
         if partition:
@@ -128,6 +173,7 @@ def run(disk, out, work, kernel=None, mbr=False):
         images["ehci"] = partition.extract(work / "stopped.img")
         check(files(images["ehci"]) == found["ehci"], "FAT16 files changed after sync")
     source, dest = check_exchange(found)
+    check((source, dest) == ("uas", "ehci"), f"unexpected copy from {source} to {dest}")
     for name, *_ in MEDIA:
         have = found[name]
         wanted = {"A folder with a long name/The copy.bin", "renamed file.bin", "program"}
