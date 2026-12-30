@@ -20,6 +20,10 @@ const MAX_SCREENSHOTS: usize = 1024;
 // and the screenshot list starts with a u32 element count.
 const HEADER: &[u8] = b"MSSTORE\x01";
 
+// Version 2 adds the selected installer’s AppsAndFeatures entry. Continue
+// writing the original format for packages without that information.
+const REGISTERED: &[u8] = b"MSSTORE\x02";
+
 struct Writer(Vec<u8>);
 
 impl Writer {
@@ -55,7 +59,12 @@ pub(super) fn encode(r: &Receipt) -> Option<Vec<u8>> {
         return None;
     }
     let mut w = Writer(Vec::new());
-    w.bytes(HEADER)?;
+    let metadata = p.installer.as_ref().and_then(|i| i.registration.as_ref());
+    w.bytes(if metadata.is_some() {
+        REGISTERED
+    } else {
+        HEADER
+    })?;
     w.text(&p.source)?;
     w.text(&p.id)?;
     w.text(&p.name)?;
@@ -81,6 +90,12 @@ pub(super) fn encode(r: &Receipt) -> Option<Vec<u8>> {
         w.text(&i.locale)?;
     } else {
         w.bytes(&[0])?;
+    }
+    if let Some(reg) = metadata {
+        w.text(&reg.name)?;
+        w.text(&reg.version)?;
+        w.text(&reg.publisher)?;
+        w.text(&reg.code)?;
     }
     w.entry(&r.menu)?;
     w.entry(&r.registration)?;
@@ -123,7 +138,8 @@ pub(super) fn decode(b: &[u8]) -> Option<Receipt> {
     if b.len() > LIMIT {
         return None;
     }
-    let mut rd = Reader(b.strip_prefix(HEADER)?);
+    let registered = b.starts_with(REGISTERED);
+    let mut rd = Reader(b.strip_prefix(if registered { REGISTERED } else { HEADER })?);
     let mut product = Product {
         source: rd.text()?,
         id: rd.text()?,
@@ -154,9 +170,18 @@ pub(super) fn decode(b: &[u8]) -> Option<Receipt> {
             scope: rd.text()?,
             silent: rd.text()?,
             locale: rd.text()?,
+            registration: None,
         }),
         _ => return None,
     };
+    if registered {
+        product.installer.as_mut()?.registration = Some(crate::Registration {
+            name: rd.text()?,
+            version: rd.text()?,
+            publisher: rd.text()?,
+            code: rd.text()?,
+        });
+    }
     let menu = rd.entry()?;
     let registration = rd.entry()?;
     if !rd.0.is_empty() {
@@ -207,12 +232,35 @@ mod tests {
                 scope: "user".into(),
                 silent: "/silent".into(),
                 locale: "de-DE".into(),
+                registration: None,
             }),
         };
         Receipt {
             product,
             menu,
             registration,
+        }
+    }
+
+    #[test]
+    fn installer_registration_survives_reload() {
+        let mut r = sample();
+        assert!(encode(&r).unwrap().starts_with(HEADER));
+        r.product.installer.as_mut().unwrap().registration = Some(crate::Registration {
+            name: "Viewer 1.0".into(),
+            publisher: "Viewer Team".into(),
+            version: "1.0".into(),
+            code: "Viewer_is1".into(),
+        });
+        let bytes = encode(&r).unwrap();
+        assert!(bytes.starts_with(REGISTERED));
+        let copy = decode(&bytes).unwrap();
+        assert_eq!(
+            copy.product.installer.unwrap().registration,
+            r.product.installer.unwrap().registration
+        );
+        for n in 0..bytes.len() {
+            assert!(decode(&bytes[..n]).is_none());
         }
     }
 
@@ -245,7 +293,7 @@ mod tests {
         b.push(0);
         assert!(decode(&b).is_none());
         b.pop();
-        b[HEADER.len() - 1] = 2;
+        b[HEADER.len() - 1] = 3;
         assert!(decode(&b).is_none());
     }
 

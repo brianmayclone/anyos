@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Bind a catalog entry to observable changes, never to the last item scanned.
+mod registration;
+#[cfg(test)]
+#[path = "matching/tests.rs"]
+mod registration_tests;
+
 use super::discover::Entry;
 use super::receipt::Receipt;
 use crate::Product;
@@ -157,7 +162,7 @@ fn select<'a>(
             continue;
         };
         if wrong_arch(p, &e.name)
-            || !compatible(&p.publisher, &e.publisher)
+            || (!compatible(&p.publisher, &e.publisher) && !registration::verified(p, e, entries))
             || !same_version(&p.version, &e.version)
             || !same_version(&p.version, version)
             || !same_version(&e.version, version)
