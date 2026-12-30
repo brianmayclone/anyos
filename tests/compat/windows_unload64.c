@@ -72,6 +72,8 @@ void mainCRTStartup(void) {
     CHECK(forward(&explicit_load) == 1);
     CHECK(FreeLibrary(importer));
     CHECK(!GetModuleHandleA("uses64.dll"));
+    CHECK(explicit_load.detaches == 1);
+    CHECK(!GetModuleHandleA("drop64.dll"));
 #else
     CHECK(!FreeLibrary(first + 0x1000));
     CHECK(LoadLibraryA("drop64.dll") == first);

@@ -11,7 +11,7 @@ import tempfile
 
 from common_base import ROOT, overlay
 from linux_gui import boot
-from run import check
+from run import GuestLost, check
 
 
 def build_probes(work, sip_only):
@@ -61,7 +61,16 @@ def run_unload64(args, work):
         guest.command("wxe setup")
         for program in programs:
             path = drive + program
-            output = guest.command("wxe run --status " + path)
+            try:
+                output = guest.command("wxe run --status " + path)
+            except GuestLost:
+                raise
+            except RuntimeError as error:
+                # The shell returned a mismatched status or logged an error.
+                # Keep the failure, but still exercise the other process.
+                print(program, error, flush=True)
+                failed.append(program)
+                continue
             pids = re.findall(rb"wxe spawn: '" + re.escape(path.encode()) + rb"' -> T(\d+) \(pe32\+,", output)
             exits = re.findall(rb"wxe run: process (\d+) exited with (\d+)\b", output)
             print(program, pids, exits, flush=True)
