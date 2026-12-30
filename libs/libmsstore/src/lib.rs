@@ -52,4 +52,17 @@ pub struct Installer {
     pub locale: String,
     /// Only known option sequences. Never interpret this as a command.
     pub silent: String,
+    /// Optional uninstall record of this exact installer variant.
+    pub registration: Option<Registration>,
+}
+
+/// Expected Windows registration. Compare all four fields as a unit.
+/// The catalog publisher and package version can differ from these values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Registration {
+    pub name: String,
+    pub version: String,
+    pub publisher: String,
+    /// A single product key component, never a registry path.
+    pub code: String,
 }

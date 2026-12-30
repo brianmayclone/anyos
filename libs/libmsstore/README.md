@@ -19,6 +19,10 @@ search even when online search fails.
   together. Never merge by title alone. Only free products with the required
   terms qualify. Show the terms before installation. A product without an
   installer cannot be installed by this library. This includes Store-only apps.
+- `installer.registration` describes the expected Windows uninstall record
+  for the selected installer. Use its name, version, publisher and product code
+  together. They may differ from the catalog metadata. Missing, incomplete
+  or multiple records provide no additional evidence for matching an installation.
 - `download(installer, path, progress)` expects a new absolute file name in a
   private directory. Use an MSI suffix for MSI packages and EXE otherwise.
   The two progress values are the received and expected byte counts. Zero for

@@ -1,7 +1,7 @@
 //! Microsoft Store catalog responses. The first version supplies the terms
 //! and installer candidates. Store-only products have no downloadable file.
 
-use crate::{Installer, Product};
+use crate::{Installer, Product, Registration};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::json::Value;
 
@@ -266,6 +266,32 @@ fn locale_rank(locale: &str, market: &str) -> u8 {
     }
 }
 
+// Never merge partial records or borrow identity from a different architecture.
+fn registration(entry: &Value) -> Option<Registration> {
+    let [row] = entry["AppsAndFeaturesEntries"].as_array()?.as_slice() else {
+        return None;
+    };
+    if let Some(kind) = row.as_object()?.get("InstallerType") {
+        if kind.as_str()? != entry["InstallerType"].as_str()? {
+            return None;
+        }
+    }
+    let field = |key: &str| {
+        let value = row[key].as_str()?;
+        (plain(value, 128)? == value).then_some(value)
+    };
+    let code = field("ProductCode")?;
+    if matches!(code, "." | "..") || code.contains(['/', '\\']) {
+        return None;
+    }
+    Some(Registration {
+        name: field("DisplayName")?.into(),
+        version: field("DisplayVersion")?.into(),
+        publisher: field("Publisher")?.into(),
+        code: code.into(),
+    })
+}
+
 fn candidate(entry: &Value, market: &str) -> Option<((u8, u8), Installer, u64)> {
     if !available(entry, market) || entry["DownloadCommandProhibited"].as_bool()? {
         return None;
@@ -310,6 +336,7 @@ fn candidate(entry: &Value, market: &str) -> Option<((u8, u8), Installer, u64)> 
         scope: scope.into(),
         locale: locale.into(),
         silent: silent.into(),
+        registration: registration(entry),
     };
     if !crate::valid_installer(&installer) {
         return None;
@@ -383,8 +410,8 @@ pub fn manifest(id: &str, market: &str, bytes: &[u8]) -> Option<Product> {
 mod tests {
     use super::*;
 
-    const ID: &str = "XP000000000001";
-    const SAMPLE: &str = r#"{"Data":{"PackageIdentifier":"XP000000000001","Versions":[{
+    pub(super) const ID: &str = "XP000000000001";
+    pub(super) const SAMPLE: &str = r#"{"Data":{"PackageIdentifier":"XP000000000001","Versions":[{
       "PackageVersion":"1.0","DefaultLocale":{"PublisherUrl":"https://example.org/","PackageName":"Test","Publisher":"Example","ShortDescription":"Sample",
         "License":"https://example.org/license","Agreements":[
           {"AgreementLabel":"Category","Agreement":"Utilities"},{"AgreementLabel":"Pricing","Agreement":"Free"},
@@ -632,3 +659,7 @@ mod tests {
         assert!(!product.license.contains("ms-windows-store:"));
     }
 }
+
+#[cfg(test)]
+#[path = "microsoft/registration_tests.rs"]
+mod registration_tests;

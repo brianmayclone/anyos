@@ -14,6 +14,7 @@ fn sample() -> Installer {
         scope: "user".into(),
         silent: "/quiet".into(),
         locale: "en-US".into(),
+        registration: None,
     }
 }
 
