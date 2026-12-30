@@ -172,7 +172,7 @@ fn android_evidence(id: &str, version: &str) -> Option<u8> {
         | ("org.koreader.launcher.fdroid", "v2026.07.1")
         | ("org.lettucepie.flickybee", "1.3")
         | ("org.lichess.mobileV2", "0.32.4")
-        | ("org.moire.opensudoku", "5.0.6")
+        | ("org.moire.opensudoku", "5.0.6" | "5.1.5")
         | ("org.mozilla.fennec_fdroid", "162.0.0")
         | ("org.openttd.fdroid", "14.1.rev128")
         | ("org.ppsspp.ppsspp", "v2.0")
@@ -371,6 +371,10 @@ mod tests {
             ("org.fossify.musicplayer", "1.8.6", Some(3)),
             ("org.wikipedia", "r/50625-r-2026-12-14", Some(0)),
             ("org.mozilla.fennec_fdroid", "162.0.1", None),
+            ("org.moire.opensudoku", "5.0.6", Some(3)),
+            ("org.moire.opensudoku", "5.1.5", Some(3)),
+            ("org.moire.opensudoku", "5.1.4", None),
+            ("org.moire.opensudoku", "5.1.6", None),
             ("com.unciv.app", "5.0.8", None),
             ("com.unciv.app", "5.0.9", Some(3)),
         ] {
