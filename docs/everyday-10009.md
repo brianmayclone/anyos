@@ -80,12 +80,12 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | R008 | Python (IDLE) | Python Install Manager 26.5 MSIX | ? | – | Offen. |
 | R009 | Notepad++ | Notepad++ 8.9.9.1 x64 | ? | – | Offen. |
 | R012 | Drive for desktop | DriveFS 135.0.1.0 PE32+ | ? | – | Offen. |
-| R013 | Git for Windows (Git GUI) | Git for Windows 2.56.1.2 x64 | ? | – | Offen. |
+| R013 | Git for Windows (Git GUI) | Git for Windows 2.56.1.2 x64 | ? | – | SHA-256 unverändert. Finder → lesbare GPL v2 mit Präambel statt leerem Informationsfeld. Keine Ladewarnung mehr (#2880). Vor Fortsetzung abgebrochen. |
 | R014 | VLC | VLC für Windows | ? | – | Offen. |
 | R015 | TreeSize Free | TreeSize Free 4.8.1 | ? | – | Offen. |
 | R018 | paint.net | paint.net 5.2.1 x64 | ? | – | Offen. |
 | R019 | WinRAR | WinRAR 7.30 x64 deutsch | ? | – | Offen. |
-| R021 | Visual Studio Code | VS Code User x64 1.151.1 | ? | – | Offen. |
+| R021 | Visual Studio Code | VS Code User x64 1.151.1 | ? | – | Surf, 261851472 Bytes. Finder → PE32-Setup. Lizenztext mit Absätzen und Überschriften statt RTF-Steuerzeichen (#2886). Ohne Zustimmung abgebrochen. |
 | R026 | LibreOffice | LibreOffice 26.8.4.1 x64 MSI | nein | – | Surf, SHA-256 unverändert. Finder → Systemfreigabe. Zuerst SetupInitialization (50), dann Abbruch bei Shellextensionsdll5 (1633). Beide SysWOW64-msiexec (PE32) enden mit 1603 (#7). |
 | R027 | PuTTY | 0.85 x64 MSI | ja | – | Vorher kein Menütreffer. Nach Systemfreigabe aus dem Finder installiert. PuTTY und PuTTYgen im Appmenü (#2964). |
 | R031 | FileZilla Client | FileZilla Client 3.72.1 x64 | ? | – | Offen. |
