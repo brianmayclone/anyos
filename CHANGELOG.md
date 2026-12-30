@@ -12,6 +12,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- Microsoft's Visual C++ package of 2008 installs and can be removed. Many older games bring it along (#2965).
 - The 64-bit SumatraPDF installer now shows both button labels in full (#2893).
 - More 32-bit programs can reopen standard streams, handle Unicode paths, read environment variables, format numbered arguments and read console keys without echo (#2990, #2991, #2993, #2841).
 - Windows Installer checks property comparisons in launch conditions and accepts validated standard action references from merged modules (#2989, #3012).
