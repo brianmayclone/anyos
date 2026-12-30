@@ -589,7 +589,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded the world map, moved and enlarged it and opened the details of a country. |
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
 | [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ✓ | ✓ | Played a live video with picture and used its controls. |
-| [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ✓ | ✓ | Earlier test — Entered an event with a title, the month shows it. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Switched from December 2026 to January 2027 and back. Reopened and removed the app. No events were created in this run. |
+| [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ✓ | ✓ | On 0.6.9436 the month could [open the following week](https://github.com/brianmayclone/anyos/issues/2897) on a personal account and as root. On 9436-LXE as root with the canvas fix, the Store app showed all six rows. Clicking the saved all-day event or its date opened December 30, 2026. Clicking the Wednesday below opened January 6, 2027. |
 | [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
 | [Nextcloud 35.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [Tor VPN Beta 1.10.0Beta](axe/apps.md) | Android · AXE | ? | ? | ARM64. Go and Rust. Opened the welcome page. No connection was made. |

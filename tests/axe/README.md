@@ -17,6 +17,19 @@ for a different set of pinned apps. The test minimizes the window after
 the first hit, clicks the icon and checks the score bar and planet motion
 in two screenshots after restoration.
 
+### Drawing inside a smaller view (#2897)
+
+Run the host case in `layers-host/ViewBoundsTest.java` with its header commands.
+Install the `viewbounds` test app on AXE and check for `VIEW_BOUNDS_OK`.
+It compares the canvas with a nested view, including a smaller application clip,
+restoration of the enclosing view, a resize and a request for a partial redraw.
+
+In Fossify Calendar 1.12.2 on the 420 × 629 desktop window, select December
+2026 with Sunday as the first day of the week. Add an all-day event on the
+30th. Check that the sixth row is visible. Click the event and then the date,
+returning to the month after each. Both must open December 30 with the event.
+Click the Wednesday one row below and check January 6, 2027.
+
 ### Orbit launch timing (#2789)
 
 In the coordinated quiet window, use the same test checkout for both
