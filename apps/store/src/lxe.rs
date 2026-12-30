@@ -532,16 +532,25 @@ fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     {
         return Err("Choose a local .deb file with no spaces in the path.");
     }
-    if id == "minecraft-launcher" {
-        run_first("lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libopengl0 libgl1-mesa-dri libglx-mesa0", setup)?;
-        progress::advance();
-        run("lxe apt install -y libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers")?;
-    } else {
-        // Same dependency groups as the Chrome compatibility test.
-        run_first("lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1", setup)?;
-        progress::advance();
-        run("lxe apt install -y fonts-liberation ca-certificates libcups2 libatk-bridge2.0-0 libatspi2.0-0 libcurl4 libdbus-1-3 libexpat1 libnspr4 libpango-1.0-0 wget xdg-utils")?;
-    }
+    // Reserve room for both flags added by run_first and run_subsystem.
+    const MINECRAFT: [&str; 2] = [
+        "lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates",
+        "lxe apt install -y libopengl0 libgl1-mesa-dri libglx-mesa0 libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers",
+    ];
+    // Same dependency groups as the Chrome compatibility test.
+    const CHROME: [&str; 2] = [
+        "lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1",
+        "lxe apt install -y fonts-liberation ca-certificates libcups2 libatk-bridge2.0-0 libatspi2.0-0 libcurl4 libdbus-1-3 libexpat1 libnspr4 libpango-1.0-0 wget xdg-utils",
+    ];
+    const _: () = {
+        const LIMIT: usize = 255 - " --with-setup --progress".len();
+        assert!(MINECRAFT[0].len() <= LIMIT && MINECRAFT[1].len() <= LIMIT);
+        assert!(CHROME[0].len() <= LIMIT && CHROME[1].len() <= LIMIT);
+    };
+    let [first, second] = if id == "minecraft-launcher" { MINECRAFT } else { CHROME };
+    run_first(first, setup)?;
+    progress::advance();
+    run(second)?;
     progress::advance();
     run(&format!("lxe pkg install {path}"))
 }
