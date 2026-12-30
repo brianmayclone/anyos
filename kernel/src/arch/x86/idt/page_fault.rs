@@ -93,10 +93,23 @@ pub(super) fn handle(frame: &mut InterruptFrame, is_user_mode: bool) {
     unsafe {
         core::arch::asm!("mov {}, cr2", out(reg) cr2);
     }
+    let mut last = false;
+    resolve(frame, is_user_mode, cr2, &mut last);
+    if last {
+        resolve(frame, is_user_mode, cr2, &mut last);
+    }
+}
+
+/// `last` turns true if there was no memory, even after a wait, but one more
+/// try is worth it. With it already set the fault does not wait again.
+fn resolve(frame: &mut InterruptFrame, is_user_mode: bool, cr2: u64, last: &mut bool) {
     if is_user_mode {
         crate::task::scheduler::stop_retired_user_thread();
     }
 
+    let faulting = if is_user_mode { crate::task::scheduler::current_tid() } else { 0 };
+    // Only what this fault misses counts, not an earlier system call.
+    crate::memory::shortage::take(faulting);
     // While another thread forks, wait and run the instruction again.
     let change = if is_user_mode {
         let Some(change) = crate::memory::virtual_mem::LayoutChange::for_user_fault() else {
@@ -195,6 +208,17 @@ pub(super) fn handle(frame: &mut InterruptFrame, is_user_mode: bool) {
 
     // The thread may end from here on.
     drop(change);
+
+    if crate::memory::shortage::take(faulting) && !*last {
+        use crate::memory::shortage::{wait, Next};
+        crate::arch::hal::enable_interrupts();
+        let next = wait();
+        crate::arch::hal::disable_interrupts();
+        *last = next == Next::LastTry;
+        if *last || next == Next::TryAgain {
+            return;
+        }
+    }
 
     // User-mode page fault: print diagnostics and kill the thread
     if is_user_mode {

@@ -1389,6 +1389,7 @@ pub(crate) fn sys_fork_scoped(
     use crate::task::loader::{fork_child_trampoline, ForkChildRegs};
     use crate::task::scheduler;
 
+    crate::memory::shortage::before_fork();
     // 1. Capture parent state in a single lock
     // The other threads change neither pages nor mappings until all is copied.
     let gate = scheduler::current_thread_page_directory().map(virtual_mem::ForkGate::close);

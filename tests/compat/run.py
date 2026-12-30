@@ -1013,6 +1013,9 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                              "all threads see a write to a page copied after a fork")
                 guest.passes(b"linux_fork_snapshot: PASS", "lxe run /opt/linux_fork_snapshot 4",
                              "the child of a fork sees one moment of all threads")
+                if args.pressure:
+                    guest.passes(b"linux_fork_snapshot: PASS", "lxe run /opt/linux_fork_snapshot 4 60",
+                                 "many short copies of a program with little memory left")
                 for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_shared_view", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_nameless", "lxe_loopback", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_program_pages_pie", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_reuse_address", "linux_socket_type", "linux_unix_datagram", "linux_kvm_interrupts", "linux_kvm_memory"):
                     # They return 0 only on success. Kernel messages can split
                     # the printed result on the shared serial port.

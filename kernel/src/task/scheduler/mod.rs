@@ -32,7 +32,7 @@ mod debug_trace;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod desktop_watch;
 mod rescue;
-mod deferred;
+pub(crate) mod deferred;
 mod diagnostics;
 mod fd_table;
 mod fork;
@@ -3169,12 +3169,14 @@ fn drain_deferred_scheduler_work() {
         };
         if active {
             DEFERRED_PD_DESTROY.lock().push(pd, tid);
+            deferred::handled();
             continue;
         }
         // VMA and swap records are keyed by this physical address. Remove
         // them before the allocator can hand the same frame to a new process.
         crate::memory::vma::destroy_process(pd);
         crate::memory::virtual_mem::destroy_user_page_directory(pd);
+        deferred::handled();
     }
 
     // Only this reaper drops terminated thread records. Process bounded

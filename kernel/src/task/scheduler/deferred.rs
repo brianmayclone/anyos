@@ -6,6 +6,15 @@
 
 use crate::memory::address::PhysAddr;
 use crate::sync::spinlock::Spinlock;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+/// Address spaces that wait for their release, or are being released.
+static ENDED: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn ended_spaces() -> u32 {
+    ENDED.load(Ordering::Acquire)
+}
 
 /// Deferred page-directory destruction queue.
 ///
@@ -26,6 +35,7 @@ impl DeferredPdQueue {
     }
 
     pub(super) fn push(&mut self, pd: PhysAddr, tid: u32) {
+        ENDED.fetch_add(1, Ordering::AcqRel);
         if let Some(slot) = self.entries.iter_mut().find(|e| e.is_none()) {
             *slot = Some((pd, tid));
         } else {
@@ -33,10 +43,15 @@ impl DeferredPdQueue {
         }
     }
 
+    /// Call `handled` for each of them, also if it had to be put back.
     pub(super) fn drain(&mut self) -> impl Iterator<Item = (PhysAddr, u32)> + use<> {
         let old = core::mem::replace(self, Self::new());
         old.entries.into_iter().flatten().chain(old.overflow)
     }
+}
+
+pub(super) fn handled() {
+    ENDED.fetch_sub(1, Ordering::AcqRel);
 }
 
 pub(super) static DEFERRED_PD_DESTROY: Spinlock<DeferredPdQueue> =
