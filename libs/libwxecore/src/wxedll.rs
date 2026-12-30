@@ -373,8 +373,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:module:proc" => raw_syscall_stub(0x0102),
         "win32:module:load-a" => load_library_stub(0x0103),
         "win32:module:load-w" | "win32:module:load-ex-w" => load_library_stub(0x0104),
-        "win32:console:std-handle" => sign_extend_ecx_stub(),
-        "win32:console:set-std-handle" => return_u32(1),
         "win32:file:create-a" => raw_syscall_stub(0x0105),
         "win32:file:create-w" => raw_syscall_stub(0x0106),
         "win32:console:read-a" | "win32:console:read-w" => nt_io_file_stub(4),
@@ -632,7 +630,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:startup-info-w" => priv_syscall_stub(0x0220),
         "win32:dir:get-w" => priv_syscall_stub(0x0225),
         "win32:dir:set-w" => priv_syscall_stub(0x0226),
-        "win32:osf-handle" => priv_syscall_stub(0x0240),
         "win32:acp" => return_u32(1252),
         "stub:one" => return_u32(1),
         "stub:zero" => return_u32(0),
@@ -1083,10 +1080,6 @@ fn system_time_stub() -> Vec<u8> {
     out.extend_from_slice(&7u32.to_le_bytes());
     out.extend_from_slice(&[0x0F, 0x05, 0xC3]);
     out
-}
-
-fn sign_extend_ecx_stub() -> Vec<u8> {
-    Vec::from([0x48, 0x63, 0xC1, 0xC3])
 }
 
 fn nt_status_bool_stub(id: u32) -> Vec<u8> {

@@ -23,6 +23,27 @@ static int WxeConsoleScreen(uintptr_t console, Screen *s) {
 #else
 DISPATCH_IMPORT int WxeConsoleScreen(uintptr_t, Screen *);
 #define OUTPUT ((uintptr_t)-11)
+
+// Each process starts with the kernel's three console handles. Replacing a
+// slot does not transfer ownership of the previous handle to SetStdHandle.
+static uintptr_t standard_handles[] = {(uintptr_t)-10, OUTPUT, (uintptr_t)-12};
+
+uintptr_t WIN(WxeGetStdHandle, 4) WxeGetStdHandle(int id) {
+    if (id < -12 || id > -10) {
+        SetLastError(87);
+        return UINTPTR_MAX;
+    }
+    return __atomic_load_n(&standard_handles[-10 - id], __ATOMIC_ACQUIRE);
+}
+
+int WIN(WxeSetStdHandle, 8) WxeSetStdHandle(int id, uintptr_t handle) {
+    if (id < -12 || id > -10) {
+        SetLastError(87);
+        return 0;
+    }
+    __atomic_store_n(&standard_handles[-10 - id], handle, __ATOMIC_RELEASE);
+    return 1;
+}
 #endif
 DISPATCH_IMPORT int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, void *);
 DISPATCH_IMPORT int __stdcall WriteConsoleW(uintptr_t, const u16 *, u32, u32 *, void *);

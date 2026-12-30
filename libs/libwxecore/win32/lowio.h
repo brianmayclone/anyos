@@ -147,15 +147,16 @@ CRT int _open(const char *path, int flags, ...) {
 
 #ifdef _M_IX86
 CRT intptr_t _get_osfhandle(int fd) {
-    u32 handle = (unsigned)fd < 3 ? GetStdHandle(-10 - fd) : (u32)fd;
+#else
+CRT intptr_t WxeGetOsfHandle(int fd) {
+#endif
+    uintptr_t handle = handle_of(fd);
     if (fd < 0 || !GetFileType(handle)) {
         crt_errno = 9;
         return -1;
     }
     return handle;
 }
-
-#endif
 
 CRT int _close(int fd) {
     if ((unsigned)fd < 3) return fclose(standard + fd);
