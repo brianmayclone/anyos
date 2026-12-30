@@ -881,6 +881,7 @@ impl Controls {
                 }
                 BUTTON if matches!(button_type, 2 | 5) => {
                     let check = ui::Checkbox::new(text);
+                    check.set_pass_enter(true); // As for a radio button.
                     let (id, mark) = (check.id(), mark.clone());
                     check.on_checked_changed(move |_| {
                         ui::Control::from_id(id).set_state((mark.get() != 0) as u32);
@@ -902,6 +903,7 @@ impl Controls {
                 }
                 BUTTON if matches!(button_type, 3 | 6) => {
                     let check = ui::Checkbox::new(text);
+                    check.set_pass_enter(true); // As for a radio button.
                     check.on_checked_changed(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
                     *check
                 }

@@ -58,6 +58,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- Enter confirms a Windows dialog even when a check box has the focus. Until now it changed the mark (#3011).
 - The virtual Direct3D 9 adapter for 32-bit Windows games reports driver version 9.18.13.4052 (#3005).
 - Large-address-aware 32-bit Windows programs can use addresses up to the last 64 KiB below 4 GiB. Other 32-bit programs stay below 2 GiB (#3004).
 - 32-bit programs can create controls under a message-only window and move them into a form (#3009).

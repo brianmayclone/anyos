@@ -701,3 +701,16 @@ pub extern "C" fn anyui_radiobutton_set_pass_enter(id: ControlId, enabled: u32) 
     radio.pass_enter = enabled != 0;
     1
 }
+
+/// The same for a check box: Space still changes its mark.
+#[no_mangle]
+pub extern "C" fn anyui_checkbox_set_pass_enter(id: ControlId, enabled: u32) -> u32 {
+    let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == id) else {
+        return 0;
+    };
+    let Some(check) = control::cast_mut::<controls::checkbox::Checkbox>(ctrl, ControlKind::Checkbox) else {
+        return 0;
+    };
+    check.pass_enter = enabled != 0;
+    1
+}

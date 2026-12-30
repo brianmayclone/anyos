@@ -605,6 +605,7 @@ impl Widget for Checkbox {
 }
 
 impl Checkbox {
+    pub fn set_pass_enter(&self, _enabled: bool) -> bool { false }
     pub fn new(_label: &str) -> Self {
         Checkbox {
             ctrl: Control { id: next_id() },

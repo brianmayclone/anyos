@@ -663,8 +663,12 @@ Checkbox with label. State: 0=unchecked, non-zero=checked.
 
 ```rust
 Checkbox::new(label: &str) -> Self
+fn set_pass_enter(&self, enabled: bool) -> bool
 fn on_checked_changed(&self, f: impl FnMut(&CheckedChangedEvent) + 'static)
 ```
+
+Enter and Space both change the mark. After `set_pass_enter(true)` only
+Space does, and the window gets Enter, as described for the radio button.
 
 ### RadioButton
 
