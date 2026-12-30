@@ -1537,13 +1537,13 @@ Requires interface FF:FF:00. USB redirection fixture, physical adapters unverifi
 <a id="driver-net-ax88772"></a>
 ### ASIX AX88772
 
-Embedded PHY only. Excludes A and B variants. One pci-ohci USB redirection run on clean a71286e53c96 with kernel cc1fa97032 passed DHCP, cable reconnect, renewed DHCP, local DNS, four guest pings, 4096 variable-size echoes and removal. Host tests track the first missing sequence through the fixture queue, the final USB IN fragment sent to QEMU and decoded replies. Sending a fragment does not confirm guest receipt. A separate 16384-echo run on the same setup timed out with 271 replies from the first 272 requests. The fixture sent the final USB IN fragment for sequence 270 and saw no decoded reply for it by timeout. The loss location remains open (#1919). Physical adapters unverified.
+Embedded PHY only. Excludes A and B variants. One pci-ohci USB redirection run on clean a71286e53c96 with kernel cc1fa97032 passed DHCP, cable reconnect, renewed DHCP, local DNS, four guest pings, 4096 variable-size echoes and removal. Host tests track the first missing sequence through the fixture queue, the final USB IN fragment sent to QEMU and decoded replies. Sending a fragment does not confirm guest receipt. A separate 16384-echo run on the same setup timed out with 271 replies from the first 272 requests. The fixture sent the final USB IN fragment for sequence 270 and saw no decoded reply for it by timeout. In a separate instrumented OHCI run, the simulator sent sequence 14. The guest rejected a 1366-byte aggregate before the receive queue. Decoded input, network delivery, queued output and completed output all skipped from 13 to 15. The rejected block length matches the expected length for 14, but its contents were not captured. Host tests cover all five aggregate sizes and truncated second frames. The cause and the guest path for sequence 270 remain open (#1919). Physical adapters unverified.
 
 - **Models** `ASIX AX88772`
 - **Device IDs** `0B95:7720`
 - **License** MIT
 - **Source** [drivers/usb/cdc_ecm/vendor.rs](../drivers/usb/cdc_ecm/vendor.rs)
-- **Evidence** [tests/drivers/asix.py](../tests/drivers/asix.py), [tests/drivers/asix_test.py](../tests/drivers/asix_test.py), [tests/drivers/ethernet_peer.py](../tests/drivers/ethernet_peer.py)
+- **Evidence** [tests/drivers/asix.py](../tests/drivers/asix.py), [tests/drivers/asix_test.py](../tests/drivers/asix_test.py), [tests/drivers/asix_frames.rs](../tests/drivers/asix_frames.rs), [tests/drivers/ethernet_peer.py](../tests/drivers/ethernet_peer.py)
 
 <a id="driver-win-ena"></a>
 ### Amazon Elastic Network Adapter
