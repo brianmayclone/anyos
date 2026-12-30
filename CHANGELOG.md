@@ -32,6 +32,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- Windows programs that need an administrator ask for one, as on Windows. Before, they ended without a question in every account but root, for example the Visual C++ runtime. The approved program runs with a restricted account and not as root (#2352, #2882).
 - Setup programs that unpack into a private temporary folder also work with the own account and not only with root (#2883).
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
