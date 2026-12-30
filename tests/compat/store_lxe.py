@@ -25,6 +25,7 @@ import time
 from linux_gui import boot
 from qmp_mouse import pointer
 from run import check
+from store_icons import installed_icons
 
 
 # Programs found by their name, with the Debian package that has them.
@@ -177,27 +178,6 @@ def icon_retry(guest, click, mouse, variant):
             print(f"PASS {query} icon appeared in the same row after reconnecting")
             return
     raise TimeoutError(f"{query} icon did not appear after reconnecting")
-
-
-def installed_icons(guest, click, mouse, query):
-    """Capture the installed icon in the launcher and Finder for visual comparison."""
-    click(332, 724)
-    mouse((948, 110))  # Keep the Dock tooltip off the selected Finder row.
-    time.sleep(1)
-    guest.text(query)
-    time.sleep(1)
-    guest.screenshot("launcher")
-    guest.key("esc")
-    time.sleep(1)
-    guest.open_terminal()
-    guest.enter("/applications/finder.app/finder /applications")
-    launch = rb"spawn: '/applications/finder\.app/finder' -> T(\d+) "
-    tid = re.search(launch, guest.wait(launch, 45))[1]
-    guest.wait(rb"first_present tid=" + tid + rb" win=\d+ size=", 45)
-    time.sleep(2)
-    guest.text(query)
-    time.sleep(1)
-    guest.screenshot("finder")
 
 
 def wait_for_code(guest):
