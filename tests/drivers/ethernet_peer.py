@@ -40,6 +40,7 @@ class Peer:
         self.dns = False
         self.pings = 0
         self.leases = 0
+        self.reply_sources = {}
         self.replies = set()
 
     def send(self, data):
@@ -73,6 +74,7 @@ class Peer:
                 if packet[0] == 0:
                     seq, = unpack_from('!H', packet, 6)
                     assert packet == echo(0, seq, self.variable_count)
+                    self.reply_sources[seq] = frame[26:30]
                     self.replies.add(seq)
                 elif packet[0] == 8:
                     reply = bytes(4) + packet[4:]

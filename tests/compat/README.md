@@ -106,6 +106,7 @@ beim Abziehen zuerst die nachgelagerten Geräte entfernt.
 python3 tests/compat/xhci_hub.py --output build/usb-control --direct
 python3 tests/compat/xhci_hub.py --output build/usb-hotplug --ethernet
 python3 tests/compat/xhci_hub.py --output build/usb-dhcp --nested --dhcp
+python3 tests/compat/xhci_hub.py --output build/usb-reconnect --nested --reconnect
 python3 tests/compat/xhci_hub.py --output build/usb-nested --ethernet --nested --at-boot \
   --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf
 ```
@@ -129,7 +130,12 @@ mit einem isolierten QEMU-Netz. Jeder Durchgang verwendet eine neue
 MAC-Adresse und ein eigenes Subnetz, damit eine bestehende Adresse nicht
 genügt. Der Test verlangt ein Angebot für 10.77.N.15 (N ab 1), die passende
 Anfrage und eine DHCP-Bestätigung.
-Der Test misst keinen Durchsatz. `--at-boot` ist mit `--dhcp` ausgeschlossen.
+`--reconnect` verwendet dieselbe MAC-Adresse bei jedem Anschluss. Eine
+lokale Gegenstelle über einen Unix-Socket vergibt die Adresse 192.0.2.8.
+Sie erwartet pro Durchgang vier ICMP-Echoantworten von dieser Adresse
+mit neuen Sequenznummern. Die Gegenstelle zählt DHCP-Bestätigungen auch
+bei erneuter Vergabe derselben Adresse. Beide Netztests setzen Hotplug voraus
+und messen keinen Durchsatz.
 QEMUs `usb-hub` arbeitet mit 12 Mbit/s. SuperSpeed,
 USB-C-Stromversorgung und Display-Ausgabe benötigen separate Hardwaretests.
 

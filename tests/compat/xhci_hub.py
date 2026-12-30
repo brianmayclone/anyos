@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Exercise xHCI USB 2 hub hotplug, child removal and HID input in an offline guest."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
+import select
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -13,6 +17,33 @@ from common_base import DISK, ROOT, overlay
 from linux_gui import boot
 from overlay_files import inject_esp_kernel
 from run import check, guest_diagnostics
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "drivers"))
+from ethernet_peer import CLIENT, LEASE, Peer, echo, ip_packet
+
+
+@contextmanager
+def ethernet_peer(path):
+    if not path:
+        yield None
+        return
+    with socket.socket(socket.AF_UNIX) as link:
+        link.settimeout(10)
+        link.connect(path)
+        peer = Peer(link)
+        with peer.sockfile:
+            yield peer
+
+
+def check_reconnect(peer, cycle):
+    # Use distinct sequences so delayed replies cannot satisfy a later cycle.
+    for seq in range(4 * (cycle - 1), 4 * cycle):
+        peer.send(ip_packet(1, echo(8, seq)))
+        peer.serve(lambda: seq in peer.replies, timeout=5)
+        check(peer.reply_sources[seq] == LEASE, "USB echo from unexpected address")
+    print(f"PASS USB Ethernet cycle {cycle}, four echoes from the original address, "
+          f"{peer.leases} DHCP ACKs so far", flush=True)
 
 
 class Qmp:
@@ -45,13 +76,15 @@ def check_dhcp(guest, cycle):
         check(re.search(event, data)[1] == expected, f"USB DHCP expected {expected}: {data[-160:]!r}")
 
 
-def attach(guest, qmp, name, driver, port, cold=False, bus="usbx.0", dhcp=0):
+def attach(guest, qmp, name, driver, port, cold=False, bus="usbx.0", dhcp=0, reconnect=False):
     print(f"{'Boot' if cold else 'Attach'} {driver} on {port}", flush=True)
     if not cold:
         guest.offset = guest.log.stat().st_size
         options = {}
         if dhcp:
             options = {"netdev": f"hubnet{dhcp}", "mac": f"52:54:00:aa:bb:{dhcp:02x}"}
+        if reconnect:
+            options = {"netdev": "peer", "mac": CLIENT.hex(":")}
         qmp.command("device_add", driver=driver, id=name, bus=bus, port=port, **options)
     marker = {
         "usb-hub": rb"Hub: probing hub at address (\d+)",
@@ -146,7 +179,7 @@ def check_addresses(ids):
     check(len(set(ids)) == len(ids), f"duplicate device addresses {ids}")
 
 
-def exercise(args, guest, qmp):
+def exercise(args, guest, qmp, peer=None):
     if args.dual_xhci:
         # Same route and hardware slot numbers on independent controllers.
         first = attach(guest, qmp, "left", "usb-hub", "1")
@@ -170,7 +203,8 @@ def exercise(args, guest, qmp):
 
     def attach_all(entries, cold=False, live=()):
         cycle = len(ethernet_events) // 2 + 1 if args.dhcp else 0
-        ids = [attach(guest, qmp, *entry, cold=cold, dhcp=cycle if entry[1] == "usb-net" else 0)
+        ids = [attach(guest, qmp, *entry, cold=cold, dhcp=cycle if entry[1] == "usb-net" else 0,
+                      reconnect=peer is not None and entry[1] == "usb-net")
                for entry in entries]
         check_addresses([*live, *ids])
         for entry, addr in zip(entries, ids):
@@ -178,6 +212,26 @@ def exercise(args, guest, qmp):
                 ethernet_events.extend([(b"registered USB Ethernet", addr),
                                         (b"USB Ethernet removed", addr)])
         return ids
+
+    def check_devices(ids, cycle):
+        if peer and cycle == 1:
+            peer.lease()
+            guest.wait(rb"DHCP: ACK received", 10)
+        if not peer:
+            return input_check(guest, qmp, *ids[:2], cycle)
+        # Keep answering DHCP and ARP while HID checks wait for the desktop.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            hid = pool.submit(input_check, guest, qmp, *ids[:2], cycle)
+
+            def done():
+                while not hid.done():
+                    if select.select([peer.socket], [], [], .1)[0]:
+                        return False
+                return True
+
+            peer.serve(done, timeout=90)
+            hid.result()
+        check_reconnect(peer, cycle)
 
     def unplug(ids):
         for entry, addr in zip(devices, ids):
@@ -190,17 +244,17 @@ def exercise(args, guest, qmp):
         guest.offset = 0
     parents = attach_all(hubs, args.at_boot)
     ids = attach_all(devices, args.at_boot, live=parents)
-    input_check(guest, qmp, *ids[:2], 1)
+    check_devices(ids, 1)
     unplug(ids)
     ids = attach_all(devices, live=parents)
-    input_check(guest, qmp, *ids[:2], 2)
+    check_devices(ids, 2)
     if args.direct:
         unplug(ids)
     else:
         remove_tree(ids, parents)
         parents = attach_all(hubs)
         ids = attach_all(devices, live=parents)
-        input_check(guest, qmp, *ids[:2], 3)
+        check_devices(ids, 3)
         remove_tree(ids, parents)
     if args.ethernet:
         events = [(event, int(addr)) for event, addr in re.findall(
@@ -225,14 +279,16 @@ def main():
     parser.add_argument("--at-boot", action="store_true", help="attach initial tree before boot")
     group.add_argument("--direct", action="store_true", help="control run without a hub")
     parser.add_argument("--ethernet", action="store_true", help="also check usb-net binding and removal")
-    parser.add_argument("--dhcp", action="store_true", help="hotplug USB Ethernet and require isolated DHCP on every connection")
+    network = parser.add_mutually_exclusive_group()
+    network.add_argument("--reconnect", action="store_true", help="check the original USB address with isolated echoes after replug")
+    network.add_argument("--dhcp", action="store_true", help="hotplug USB Ethernet and require isolated DHCP on every connection")
     parser.add_argument("--root", action="store_true", help="the image has no standard user, as after a build")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
     args = parser.parse_args()
-    if args.dhcp:
+    if args.dhcp or args.reconnect:
         if args.at_boot:
-            parser.error("--dhcp requires hotplug")
+            parser.error("--dhcp and --reconnect require hotplug")
         args.ethernet = True
     if args.dual_xhci and (args.at_boot or args.ethernet):
         parser.error("--dual-xhci uses a fixed hotplug fixture")
@@ -244,7 +300,15 @@ def main():
         # A reconnected MAC may keep its lease. Use a fresh adapter and subnet each time.
         for cycle in range(1, 3 if args.direct else 4):
             extra += ["-netdev", f"user,id=hubnet{cycle},restrict=on,net=10.77.{cycle}.0/24,ipv6=off"]
-    args.adjust_qemu = lambda cmd: cmd + extra
+
+    def adjust(cmd):
+        if args.reconnect:
+            # The peer fixture uses QEMU's default MAC for its USB client.
+            boot_nic = cmd.index("virtio-net-pci,netdev=n0")
+            cmd[boot_nic] += ",mac=52:54:00:ab:cd:01"
+        return cmd + extra
+
+    args.adjust_qemu = adjust
     if args.at_boot:
         hubs, devices = topology(args)
         args.usb_boot_devices = hubs + devices
@@ -270,12 +334,15 @@ def main():
                 overlay(base, disk, [])
             print("Kernel diagnostic on published baseline", flush=True)
         path = str(Path(sockets) / "qmp")
+        link = str(Path(sockets) / "lan") if args.reconnect else None
+        if link:
+            extra += ["-netdev", f"stream,id=peer,server=on,addr.type=unix,addr.path={link}"]
         with boot(args, disk, fresh=True, standard_user=not args.root, qmp=path, cpus=2) as guest, \
                 socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(10)
             sock.connect(path)
-            with sock.makefile("rb") as stream:
-                exercise(args, guest, Qmp(sock, stream))
+            with sock.makefile("rb") as stream, ethernet_peer(link) as peer:
+                exercise(args, guest, Qmp(sock, stream), peer)
 
 
 if __name__ == "__main__":

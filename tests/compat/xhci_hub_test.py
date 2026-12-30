@@ -1,10 +1,51 @@
 # SPDX-License-Identifier: MIT
 """Replay guest address assignments without launching QEMU."""
+import socket
+from struct import pack
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import xhci_hub as hub
+
+
+class Reconnect(unittest.TestCase):
+    def replay(self, sequences, source=hub.LEASE, leases=1):
+        from ethernet_peer import SERVER, IP, checksum
+
+        local, remote = socket.socketpair()
+        with local, remote:
+            peer = hub.Peer(local)
+            peer.leases = leases
+            with peer.sockfile:
+                for seq in sequences:
+                    packet = bytearray(hub.ip_packet(1, hub.echo(0, seq)))
+                    packet[:12] = SERVER + hub.CLIENT
+                    packet[26:34] = source + IP
+                    packet[24:26] = bytes(2)
+                    packet[24:26] = checksum(packet[14:34])
+                    remote.sendall(pack("!I", len(packet)) + packet)
+                remote.shutdown(socket.SHUT_WR)
+                hub.check_reconnect(peer, 2)
+
+    def test_second_cycle_ignores_old_replies(self):
+        self.replay(range(8))
+
+    def test_rejects_foreign_address(self):
+        with self.assertRaisesRegex(RuntimeError, "unexpected address"):
+            self.replay([4], source=bytes([192, 0, 2, 9]))
+
+    def test_old_cycle_cannot_satisfy_next_request(self):
+        peer = Mock(replies=set(range(4)))
+        def no_new_frames(done, timeout):
+            self.assertFalse(done())
+            raise TimeoutError
+        peer.serve.side_effect = no_new_frames
+        with self.assertRaises(TimeoutError):
+            hub.check_reconnect(peer, 2)
+
+    def test_same_address_after_renewal(self):
+        self.replay(range(4, 8), leases=2)
 
 
 class DhcpExchange(unittest.TestCase):
