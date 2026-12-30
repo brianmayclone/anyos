@@ -163,8 +163,11 @@ impl Canvas {
         let buf_h = self.height() as i32;
         let x0 = x.max(0);
         let y0 = y.max(0);
-        let x1 = (x + w as i32).min(stride);
-        let y1 = (y + h as i32).min(buf_h);
+        let x1 = x.saturating_add_unsigned(w).min(stride);
+        let y1 = y.saturating_add_unsigned(h).min(buf_h);
+        if x0 >= x1 {
+            return; // Beside the canvas
+        }
 
         for row in y0..y1 {
             let start = row as usize * stride as usize + x0 as usize;
