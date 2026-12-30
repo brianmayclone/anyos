@@ -87,6 +87,10 @@ void mainCRTStartup(void) {
             if (all[1] != 3 || all[at + 1] != 0x1f01ff) ExitProcess(100 + i);
         LocalFree(sd);
     }
+    // A folder that is closed to everybody else: what is created in it needs no list,
+    // because nobody gets there. Rights of others have to be passed on as before.
+    if ((status = give(L"rights570\\open", L"D:P(A;;FA;;;BA)(A;;FA;;;SY)", 0x80000000))) ExitProcess(110);
+    if (give(L"rights570\\open", L"D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;WD)", 0x80000000) != 50) ExitProcess(111);
     if (give(L"rights570\\none", L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", 0) != 2) ExitProcess(70);
     if (!RemoveDirectoryW(L"rights570\\b\\child") || !RemoveDirectoryW(L"rights570\\a") ||
         !RemoveDirectoryW(L"rights570\\b") || !RemoveDirectoryW(L"rights570\\open") || !RemoveDirectoryW(L"rights570"))

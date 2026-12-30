@@ -776,6 +776,8 @@ pub fn build() {
                 "/export:MsiRecordSetStreamA=_MsiRecordSetStreamA@12",
                 "/export:MsiSetComponentStateA=_MsiSetComponentStateA@12",
                 "/export:MsiSetFeatureStateA=_MsiSetFeatureStateA@12",
+                "/export:MsiSetFeatureStateW=_MsiSetFeatureStateW@12",
+                "/export:MsiSequenceW=_MsiSequenceW@12",
                 "/export:MsiSetInstallLevel=_MsiSetInstallLevel@8",
                 "/export:MsiVerifyDiskSpace=_MsiVerifyDiskSpace@4",
                 "/export:MsiSetMode=_MsiSetMode@12",

@@ -89,7 +89,10 @@ u32 wxe_list_mode(const void *list, int directory, u32 group, u32 *mode) {
     }
     for (u32 i = 0; i <= GROUP; ++i) {
         if (!directory) rights[i][CHILDREN] = rights[i][SELF];
-        if (rights[i][SELF] != rights[i][CHILDREN]) return 50;
+        // Entries for administrators alone need no heirs: nobody else gets through
+        // the folder to what is created in it.
+        int closed = (i == ADMINS || i == SYSTEM || i == ROOT) && rights[i][CHILDREN] == NONE;
+        if (rights[i][SELF] != rights[i][CHILDREN] && !closed) return 50;
     }
 #define right_of(one) rights[one][SELF]
     // Root passes every check, a list that says otherwise is not in force.

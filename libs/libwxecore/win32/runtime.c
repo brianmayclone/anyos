@@ -14,6 +14,7 @@ CRT void *memchr(const void *, int, size_t);
 CRT size_t strlen(const char *);
 CRT size_t wcslen(const u16 *);
 extern void Wxe32Missing(void);
+extern u32 __stdcall MsiDllGetVersion(void *);
 // The primary control block immediately precedes the PEB. Worker
 // threads have a private TEB but share this block for process data.
 static u32 process_block(void) { return DWORD(teb() + 0x30) - 0x1000; }
@@ -1547,6 +1548,7 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         SetLastError(127);
         return NULL;
     }
+    if (base == U(&msi_module) && U(name) > 65535 && equals(name, "DllGetVersion")) return MsiDllGetVersion;
     const int sockets = base == U(&ws2_32_module) || base == U(&wsock32_module);
     if (sockets || base == U(&oleaut32_module) || base == U(&msi_module)) {
         if (U(name) <= 65535) {

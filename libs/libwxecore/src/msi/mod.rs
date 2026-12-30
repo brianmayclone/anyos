@@ -811,6 +811,8 @@ fn plan_with<T: Content>(
                     // Notes of the authoring tool without an effect at run time.
                     | "!ISCustomActionReference" | "!ISDFLInfo" | "!FileSaid"
                     | "!InitializationSequence" | "!SxsMsmGenComponents"
+                    // Texts for the setup program and the signers of later patches.
+                    | "!FeatureExtensionData" | "!MsiPatchCertificate"
                     // Hints for the taskbar of Windows. The shortcut works without them.
                     | "!MsiShortcutProperty"
                     // Dependencies of merged modules and hints for file protection.
@@ -1157,7 +1159,7 @@ fn plan_with<T: Content>(
     let table = db.get("!File").map_or(&[][..], |t| &t[..]);
     let sequences = media::sequences(db, &pool)?;
     let rows = sequences.len();
-    if data.len() != rows || media.last().map_or(0, |m| m.last) < rows {
+    if data.len() > rows || media.last().map_or(0, |m| m.last) < rows {
         return None;
     }
     let mut hashes = file_hashes(db, &pool, rows)?;
@@ -1194,7 +1196,12 @@ fn plan_with<T: Content>(
         {
             return None;
         }
-        let bytes = data.remove(id)?;
+        // A file without data may only belong to a part that stays out.
+        let Some(bytes) = data.remove(id) else {
+            hashes.remove(id);
+            if *active { return None; }
+            continue;
+        };
         if long(table, 6 * rows + 4 * r)? ^ 0x80000000 != bytes.len() {
             return None;
         }
@@ -1202,7 +1209,7 @@ fn plan_with<T: Content>(
             if !matches_file_hash(bytes.len(), bytes.digest()?, hash) {
                 return None;
             }
-        } else if require_hash && text(table, 10 * rows + 2 * r)?.is_empty() {
+        } else if *active && require_hash && text(table, 10 * rows + 2 * r)?.is_empty() {
             return None;
         }
         if *active {
