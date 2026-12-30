@@ -38,7 +38,9 @@ static void reject(int dir, const char *path, const void *how, size_t size,
 #define expect(d, p, h, n, e) reject(d, p, h, n, e, 0, __LINE__)
 #define policy(d, p, r, e) reject(d, p, &(struct open_how){.resolve = r}, sizeof(struct open_how), e, 1, __LINE__)
 
-int main(void) {
+int main(int argc, char **argv) {
+    int lxe = argc == 2 && !strcmp(argv[1], "--lxe");
+    if (argc != 1 && !lxe) return 2;
     char name[] = "/tmp/openat2-XXXXXX";
     if (!mkdtemp(name)) { perror("mkdtemp"); return 1; }
     int dir = open(name, O_RDONLY | O_DIRECTORY);
@@ -122,6 +124,29 @@ int main(void) {
     char proc[64];
     snprintf(proc, sizeof proc, "/proc/self/fd/%d", dir);
     policy(dir, proc, RESOLVE_NO_MAGICLINKS, ELOOP);
+
+    // The Debian browser probe asks for the root of the supplied directory.
+    how = (struct open_how){.flags = O_PATH, .resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS};
+    if (lxe) {
+        expect(dir, "/", &how, sizeof how, EOPNOTSUPP);
+    } else {
+        struct stat root;
+        int fd = request(dir, "/", &how, sizeof how);
+        check(fd >= 0);
+        if (fd >= 0) {
+            check(fstat(fd, &root) == 0 && fstat(dir, &st) == 0 &&
+                  root.st_dev == st.st_dev && root.st_ino == st.st_ino);
+            check(close(fd) == 0);
+        }
+    }
+    how = (struct open_how){.flags = O_CREAT | O_WRONLY, .mode = 0600, .resolve = RESOLVE_BENEATH};
+    int child = openat(dir, "sub", O_DIRECTORY | O_RDONLY);
+    check(child >= 0);
+    if (child >= 0) {
+        expect(child, "../invalid", &how, sizeof how, lxe ? EOPNOTSUPP : EXDEV);
+        check(fstatat(dir, "invalid", &st, 0) == -1 && errno == ENOENT);
+        check(close(child) == 0);
+    }
 
     check(unlinkat(dir, "sub", AT_REMOVEDIR) == 0);
     check(unlinkat(dir, "data", 0) == 0);

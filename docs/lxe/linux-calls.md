@@ -12,22 +12,23 @@ It does not run guest programs.
 
 ## What Debian 13 needs
 
-Debian 13.8 "trixie" is the current stable release. 33 programs and tools of it ran in a
-container on Linux, where every call that LXE lacked answered "not implemented" (ENOSYS).
-This shows which calls they ask for and whether they go on without them. It does not show
-whether the calls that LXE does have behave well enough for them.
+The Debian 13.8 "trixie" survey used 33 Linux container runs with a filter
+requesting ENOSYS for calls missing from LXE at the time. Each trace includes
+helpers and child processes. Node.js and npm can share a runtime. A call in
+two traces need not affect two independent implementations. These runs
+cannot establish that the programs work in an LXE guest.
 
 | Call | Who asks | Without it |
 |---|---|---|
 | `pidfd_open` | all of them, as the message bus and its launcher ask | go on |
 | `fchmodat2` | `cp -a`, `rsync`, `tar`, `chmod -R` through the C library | go on. LXE has it now |
 | `io_uring_setup` | Node.js, npm | go on with threads |
-| `pkey_alloc` | Chromium, Node.js | go on |
+| `pkey_alloc` | Chromium, Node.js, npm | go on |
 | `landlock_create_ruleset` | Chromium | goes on |
-| `openat2` | Epiphany | goes on |
+| `openat2` | Epiphany run | The single request used `O_PATH` with `IN_ROOT \| NO_MAGICLINKS`. It received ENOSYS. The run reported sandboxing disabled. |
 | `quotactl`, `readahead` | Firefox | goes on. LXE now has `readahead` |
 | `personality` | GDB, Maxima 5.46 of Debian 12 | GDB warns, Maxima does not start. LXE has it now, and Maxima gets the large heap it needs |
-| `ptrace` | GDB, strace | **do not work** |
+| `ptrace` | GDB under strace | GDB failed. The traced request returned EPERM, so this run cannot establish the effect of ENOSYS. |
 
 Installing a package with `apt`, compiling and running with Go, Cargo and Java, and
 converting a text with LibreOffice succeeded. Firefox, Chromium, Thunderbird, GIMP,
@@ -57,7 +58,10 @@ See `tests/compat/linux_pidfd_open.c`. Creating a descriptor through
 restrictions return `EOPNOTSUPP` before lookup. Unknown bits and the
 combination of `RESOLVE_BENEATH` and `RESOLVE_IN_ROOT` return `EINVAL`.
 The restricted namespace keeps its existing syscall filter.
-See `tests/compat/linux_openat2.c`.
+Run `tests/compat/linux_openat2.c` without arguments on Linux. In LXE pass
+`--lxe` to check the explicit refusal of the directory-root request seen in
+the Epiphany trace. Both modes also verify that a refused creation leaves
+the parent directory unchanged.
 
 ## File read hints
 
