@@ -179,14 +179,14 @@ impl Question {
             Action::LinuxSetup if local => (tr("wants to set up Linux and install a program from a file.", "möchte Linux einrichten und ein Programm aus einer Datei installieren."), install, ""),
             Action::LinuxPackages if local => (tr("wants to install a Linux program from a file.", "möchte ein Linux-Programm aus einer Datei installieren."), install, ""),
             Action::LinuxSetup if deed == "install" && count > 1 => (
-                tr("wants to set up Linux and install # Linux packages.",
-                   "möchte Linux einrichten und # Linux-Pakete installieren."), install, "",
+                tr("wants to set up Linux and install # packages with their dependencies.",
+                   "möchte Linux einrichten und # Pakete samt Abhängigkeiten installieren."), install, "",
             ),
             Action::LinuxSetup if one => (tr("wants to set up Linux and install {}.", "möchte Linux einrichten und {} installieren."), install, ""),
             Action::LinuxSetup => (tr("wants to set up Linux and install a program.", "möchte Linux einrichten und ein Programm installieren."), install, ""),
             Action::LinuxPackages => match (deed, one) {
                 ("install", true) => (tr("wants to install {} for Linux.", "möchte {} für Linux installieren."), install, ""),
-                ("install", _) => (tr("wants to install # Linux packages.", "möchte # Linux-Pakete installieren."), install, ""),
+                ("install", _) => (tr("wants to install # Linux packages with their dependencies.", "möchte # Linux-Pakete samt Abhängigkeiten installieren."), install, ""),
                 ("remove", true) => (tr("wants to remove {} from Linux.", "möchte {} aus Linux entfernen."), remove, ""),
                 ("remove", _) => (tr("wants to remove # Linux packages.", "möchte # Linux-Pakete entfernen."), remove, ""),
                 _ => (tr("wants to change the Linux programs of all users.", "möchte Linux-Programme für alle Benutzer ändern."), allow, ""),
