@@ -1,0 +1,303 @@
+//! HTTPS transport for the Store worker. Catalog queries stay on Microsoft's
+//! server. Installer bytes go to a temporary sink whose caller must verify the
+//! digest before use. This module never logs queries or signed URLs.
+
+use alloc::{format, vec, vec::Vec};
+use anyos_std::sys::uptime_ms;
+use libhttps::{Connection, Timeouts};
+use libhttpwire::{
+    request::Request,
+    response::{head_end, Body, Head},
+    url::Url,
+};
+
+const BASE: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/";
+const MAX_HEAD: usize = 32 * 1024;
+pub(crate) const MAX_FILE: usize = 256 * 1024 * 1024;
+
+pub fn catalog(
+    path: &str,
+    post: Option<&str>,
+    max: usize,
+    budget: u32,
+    wanted: fn() -> bool,
+) -> Option<Vec<u8>> {
+    if path.is_empty()
+        || path.len() > 256
+        || path.starts_with('/')
+        || path.contains("..")
+        || !path
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"/?=-_.&".contains(&c))
+        || post.is_some_and(|s| s.len() > 8192)
+    {
+        return None;
+    }
+    let url = Url::parse(&format!("{BASE}{path}")).ok()?;
+    let transfer = Transfer::new(max.min(512 * 1024), budget.min(20_000), wanted, true);
+    let mut result = Vec::new();
+    transfer.run(url, post, |part, _| {
+        if result.try_reserve(part.len()).is_err() {
+            return false;
+        }
+        result.extend_from_slice(part);
+        true
+    })?;
+    Some(result)
+}
+
+pub fn download(url: &str, chunk: impl FnMut(&[u8], Option<u64>) -> bool) -> bool {
+    if !valid_address(url) || !url.starts_with("https://") {
+        return false;
+    }
+    let Ok(url) = Url::parse(url) else {
+        return false;
+    };
+    Transfer::new(MAX_FILE, 300_000, || true, false)
+        .run(url, None, chunk)
+        .is_some()
+}
+
+fn valid_address(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 8192
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"\\#".contains(&b))
+}
+
+pub(crate) fn safe_server(url: &Url) -> bool {
+    url.https
+        && url.port == 443
+        && url.user.is_none()
+        && url.host.contains('.')
+        && url
+            .host
+            .rsplit('.')
+            .next()
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic()))
+        && url.host.split('.').all(|s| {
+            !s.is_empty()
+                && s.len() <= 63
+                && !s.starts_with('-')
+                && !s.ends_with('-')
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+fn redirect(from: &Url, location: &str) -> Option<Url> {
+    if !valid_address(location) {
+        return None;
+    }
+    let next = from.follow(location).ok()?;
+    let known = matches!(
+        (from.host.as_str(), next.host.as_str()),
+        ("github.com", "release-assets.githubusercontent.com")
+            | ("www.sumatrapdfreader.org", "files.sumatrapdfreader.org")
+    );
+    (safe_server(&next) && (known || from.same_server(&next))).then_some(next)
+}
+
+fn framing(head: &Head) -> Option<Body> {
+    if head.status != 200
+        || head
+            .values("content-encoding")
+            .any(|v| !v.eq_ignore_ascii_case("identity"))
+        || head.values("transfer-encoding").count() > 1
+        || head.value("transfer-encoding").is_some_and(|v| {
+            !v.eq_ignore_ascii_case("chunked") || head.value("content-length").is_some()
+        })
+    {
+        return None;
+    }
+    // A close alone cannot distinguish truncation from a complete response.
+    head.body("GET").filter(|b| !matches!(b, Body::Open))
+}
+
+struct Transfer {
+    max: usize,
+    start: u32,
+    budget: u32,
+    wanted: fn() -> bool,
+    catalog: bool,
+}
+
+impl Transfer {
+    fn new(max: usize, budget: u32, wanted: fn() -> bool, catalog: bool) -> Self {
+        Self {
+            max,
+            budget,
+            start: uptime_ms(),
+            wanted,
+            catalog,
+        }
+    }
+
+    fn remaining(&self) -> Option<u32> {
+        self.budget
+            .checked_sub(uptime_ms().wrapping_sub(self.start))
+            .filter(|&n| n > 0 && (self.wanted)())
+    }
+
+    fn request(&self, url: &Url, post: Option<&str>) -> Option<Connection> {
+        if !safe_server(url) {
+            return None;
+        }
+        let total = self.remaining()?;
+        let limits = Timeouts {
+            resolve: total.min(5000),
+            connect: total.min(5000),
+            send: total.min(5000),
+            receive: total.min(if self.catalog { 8000 } else { 20_000 }),
+            total,
+        };
+        let mut connection = Connection::open(&url.host, 443, true, limits, self.wanted).ok()?;
+        #[cfg(target_os = "none")]
+        connection.enable_interruptible_reads();
+        self.remaining()?;
+        let mut defaults = vec![
+            ("User-Agent", "anyOS Store/0.6".into()),
+            ("Accept-Encoding", "identity".into()),
+            ("Connection", "close".into()),
+        ];
+        if self.catalog {
+            defaults.push(("Version", "1.6.0".into()));
+            defaults.push(("Accept", "application/json".into()));
+        }
+        if let Some(body) = post {
+            defaults.push(("Content-Type", "application/json".into()));
+            defaults.push(("Content-Length", format!("{}", body.len())));
+        }
+        let request = Request {
+            method: if post.is_some() { "POST" } else { "GET" },
+            url,
+            headers: &[],
+            defaults,
+            foreign: false,
+        };
+        connection.send(request.head().as_bytes()).ok()?;
+        if let Some(body) = post {
+            self.remaining()?;
+            connection.send(body.as_bytes()).ok()?;
+        }
+        Some(connection)
+    }
+
+    fn read(&self, conn: &mut Connection, data: &mut [u8]) -> Option<usize> {
+        self.remaining()?;
+        let n = conn.read(data);
+        self.remaining()?;
+        (n > 0).then_some(n as usize)
+    }
+
+    fn run(
+        &self,
+        mut url: Url,
+        post: Option<&str>,
+        mut chunk: impl FnMut(&[u8], Option<u64>) -> bool,
+    ) -> Option<()> {
+        let mut buf = vec![0; MAX_HEAD];
+        for hop in 0..=4 {
+            let mut conn = self.request(&url, post)?;
+            let mut used = 0;
+            let end = loop {
+                if used == MAX_HEAD {
+                    return None;
+                }
+                let old = used;
+                used += self.read(&mut conn, &mut buf[used..])?;
+                // Recheck the last CRLF if the separator straddled two reads.
+                let start = old.saturating_sub(4);
+                if let Some(n) = head_end(&buf[start..used]) {
+                    break start + n;
+                }
+            };
+            let head = Head::parse(&buf[..end])?;
+            if let Some(location) = head.redirect() {
+                if self.catalog || hop == 4 || head.values("location").count() != 1 {
+                    return None;
+                }
+                url = redirect(&url, location)?;
+                continue;
+            }
+            let mut body = framing(&head)?;
+            let total = match &body {
+                Body::Length(n) if *n > self.max as u64 => return None,
+                Body::Length(n) => Some(*n),
+                _ => None,
+            };
+            let mut received = 0;
+            let mut decoded = Vec::with_capacity(MAX_HEAD);
+            let mut input = &buf[end..used];
+            loop {
+                decoded.clear();
+                body.feed(input, &mut decoded)?;
+                received += decoded.len();
+                if received > self.max || (!decoded.is_empty() && !chunk(&decoded, total)) {
+                    return None;
+                }
+                if body.done() {
+                    self.remaining()?;
+                    return (received > 0).then_some(());
+                }
+                let n = self.read(&mut conn, &mut buf)?;
+                input = &buf[..n];
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_known_https_hops_without_credentials() {
+        let from = Url::parse("https://github.com/project/download").unwrap();
+        let asset = redirect(
+            &from,
+            "https://release-assets.githubusercontent.com/a?sig=x%2By&v=1",
+        )
+        .unwrap();
+        assert_eq!(asset.target, "/a?sig=x%2By&v=1");
+        assert!(redirect(&from, "/next").is_some());
+        for bad in [
+            "http://github.com/a",
+            "https://github.com:81/a",
+            "//evil.example/file",
+            "https://u@github.com/a",
+            "/a\r\nX: y",
+        ] {
+            assert!(redirect(&from, bad).is_none());
+        }
+    }
+
+    #[test]
+    fn only_the_publisher_can_redirect_to_its_file_host() {
+        let publisher = Url::parse("https://www.sumatrapdfreader.org/download").unwrap();
+        let other = Url::parse("https://example.org/download").unwrap();
+        let asset = "https://files.sumatrapdfreader.org/setup.exe";
+        assert!(redirect(&publisher, asset).is_some());
+        assert!(redirect(&other, asset).is_none());
+        assert!(redirect(&publisher, "http://files.sumatrapdfreader.org/setup.exe").is_none());
+        assert!(redirect(
+            &publisher,
+            "https://files.sumatrapdfreader.org.example.org/setup.exe"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn only_complete_uncompressed_bodies() {
+        for fields in [
+            "",
+            "Content-Encoding: gzip\r\nContent-Length: 3",
+            "Transfer-Encoding: chunked\r\nContent-Length: 3",
+        ] {
+            let head =
+                Head::parse(format!("HTTP/1.1 200 OK\r\n{fields}\r\n\r\n").as_bytes()).unwrap();
+            assert!(framing(&head).is_none());
+        }
+    }
+}
