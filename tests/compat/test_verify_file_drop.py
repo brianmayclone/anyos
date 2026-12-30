@@ -22,6 +22,11 @@ class FileDrop(TestCase):
              patch("guest_files.read", return_value=self.data), patch("builtins.print"):
             verify(None, self.files, "/in", "/out", self.selected)
 
+    def test_same_directory_is_not_a_copy(self):
+        for target in ("/in", "/IN", "/in/", "In"):
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "different directories"):
+                verify(None, self.files, "/in", target, list(self.files))
+
     def test_exact_copy(self):
         self.check(self.selected)
 

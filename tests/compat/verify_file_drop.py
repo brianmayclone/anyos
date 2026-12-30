@@ -12,6 +12,9 @@ import guest_files
 
 
 def verify(disk, fixtures, source, target, selected):
+    # Match the exFAT reader's path lookup, including case folding.
+    if source.strip("/").casefold() == target.strip("/").casefold():
+        raise ValueError("source and target must be different directories")
     if not fixtures or not set(selected) <= fixtures.keys() or len(set(selected)) != len(selected):
         raise ValueError("expected unique names from the fixture set")
     paths = []
