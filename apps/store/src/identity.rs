@@ -123,6 +123,7 @@ pub fn evidence(platform: Platform, id: &str, version: &str) -> Option<u8> {
 fn android_evidence(id: &str, version: &str) -> Option<u8> {
     Some(match (id, version) {
         ("org.wikipedia", "r/50625-r-2026-12-14")
+        | ("net.cozic.joplin", "3.7.14")
         | ("de.danoeh.antennapod", "3.13.0")
         | ("app.fedilab.openmaps", "1.3.0")
         | ("com.duckduckgo.mobile.android", "5.306.0")
@@ -156,7 +157,6 @@ fn android_evidence(id: &str, version: &str) -> Option<u8> {
         | ("io.anuke.mindustry", "8-fdroid-160.8")
         | ("is.xyz.mpv", "2026-09-17-release")
         | ("me.zhanghai.android.files", "1.7.5")
-        | ("net.cozic.joplin", "3.7.14")
         | ("net.minetest.minetest", "5.18.1")
         | ("net.osmand.plus", "5.5.4")
         | ("net.sourceforge.opencamera", "1.57")
@@ -342,6 +342,16 @@ mod tests {
         assert_eq!(evidence(Windows, "XPDDTSC128HMRW", "0.85.125"), Some(0));
         assert_eq!(evidence(Windows, "XP8K4RGX25G3GM", "9.9.6"), Some(0));
         assert_eq!(evidence(Windows, "SumatraPDF.SumatraPDF", "3.6.1"), Some(1));
+    }
+
+    #[test]
+    fn joplin_note_failure_is_scoped_to_the_android_release() {
+        let id = "net.cozic.joplin";
+        assert_eq!(evidence(Android, id, "3.7.14"), Some(0));
+        assert_eq!(evidence(Android, id, "3.7.15"), None);
+        assert_eq!(category(Android, id), Some("office"));
+        assert_eq!(evidence(Mac, "net.cozic.joplin-desktop", "3.7.14"), None);
+        assert_eq!(lookup(Mac, "net.cozic.joplin-desktop"), Some("joplin"));
     }
 
     #[test]

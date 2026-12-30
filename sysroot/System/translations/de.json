@@ -1338,6 +1338,7 @@
   "The catalog does not include the full license text.": "Der Katalog enthält keinen vollständigen Lizenztext.",
   "Installation cancelled": "Installation abgebrochen",
   "Administrator approval required": "Zustimmung eines Administrators erforderlich",
+  "The welcome screen opened. Creating a note closed the app before any text could be entered.": "Die Willkommensseite wurde angezeigt. Beim Anlegen einer Notiz schloss sich die App vor der Texteingabe.",
   "Search and the episode list worked. Opening episode details closed the app.": "Suche und Folgenliste funktionierten. Beim Öffnen der Details einer Folge stürzte die App ab.",
   "Version": "Version",
   "Video Player": "Videospieler",
