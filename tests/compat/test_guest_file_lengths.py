@@ -4,7 +4,7 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from guest_files import entry_types, read
+from guest_files import entry_types, metadata, names, read
 
 
 class Disk(io.BytesIO):
@@ -50,6 +50,28 @@ class GuestFileLengths(unittest.TestCase):
             self.assertEqual(entry_types(None, ["/X", "/missing"]), {"/X": "file", "/missing": None})
         self.assertTrue(disk.closed)
 
+    def test_metadata_preserves_spelling_and_native_mode(self):
+        disk = Disk(4, 4)
+        with disk.getbuffer() as image:
+            struct.pack_into("<HHH", image, 16 * 512 + 6, 1000, 42, 0xF11)
+            image[16 * 512 + 66:16 * 512 + 68] = "Ä".encode("utf-16le")
+        with patch("guest_files.Overlay", return_value=disk):
+            self.assertEqual(metadata(None, ["/ä", "/missing"]),
+                             {"/ä": ("Ä", 1000, 42, 0xF11), "/missing": None})
+        self.assertTrue(disk.closed)
+
+    def test_directory_lists_duplicate_names_and_skips_deleted_entries(self):
+        disk = Disk(0, 0)
+        with disk.getbuffer() as image:
+            root = 16 * 512
+            for index in (1, 2):
+                start = root + 96 * index
+                image[start:start + 96] = image[root:root + 96]
+            image[root + 96] = 0x05
+        with patch("guest_files.Overlay", return_value=disk):
+            self.assertEqual(names(None, "/"), ["x", "x"])
+        self.assertTrue(disk.closed)
+
     def test_type_lookup_rejects_partial_directory(self):
         disk = Disk(1, 4096)
         with disk.getbuffer() as image:
@@ -72,6 +94,15 @@ class GuestFileLengths(unittest.TestCase):
             image[child + 4] = 0
             struct.pack_into("<I", image, child + 52, 0)
             image[child + 66] = ord("y")
+        listing = Disk(0, 0)
+        listing.write(disk.getvalue())
+        with patch("guest_files.Overlay", return_value=listing):
+            self.assertEqual(names(None, "/x"), ["y"])
+        nested = Disk(0, 0)
+        nested.write(disk.getvalue())
+        with patch("guest_files.Overlay", return_value=nested):
+            self.assertEqual(metadata(None, ["/x/Y", "/x/missing"]),
+                             {"/x/Y": ("y", 0, 0, 0), "/x/missing": None})
         copy = Disk(0, 0)
         copy.write(disk.getvalue())
         with patch("guest_files.Overlay", return_value=copy):

@@ -11,7 +11,7 @@ import tempfile
 import types
 from pathlib import Path
 
-from selfhost.extract import entry_type, extract
+from selfhost.extract import directory_entries, entry_metadata, entry_type, extract
 
 
 class Overlay:
@@ -96,10 +96,24 @@ class Image:
 
 def entry_types(disk, paths):
     """Classify paths on a stopped overlay without reading file contents."""
+    return _lookup(disk, paths, entry_type)
+
+
+def names(disk, directory):
+    """List a directory on a stopped overlay, preserving case and duplicates."""
+    return _lookup(disk, [directory], directory_entries)[directory]
+
+
+def metadata(disk, paths):
+    """Read exact basenames, uid, gid and raw anyOS mode on a stopped overlay."""
+    return _lookup(disk, paths, entry_metadata)
+
+
+def _lookup(disk, paths, lookup):
     overlay = Overlay(disk)
     try:
         image = Image(overlay)
-        return {path: entry_type(image, path) for path in paths}
+        return {path: lookup(image, path) for path in paths}
     finally:
         overlay.close()
 
