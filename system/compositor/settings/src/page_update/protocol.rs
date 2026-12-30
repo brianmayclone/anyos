@@ -180,6 +180,13 @@ pub enum Outcome {
     /// It did not run. The device has its former driver again.
     Reverted,
 }
+/// The order in which the updater takes several items: anyOS itself last, as
+/// it needs a restart and ends the list. Each item comes with whether it is that.
+pub fn system_last(mut items: alloc::vec::Vec<(usize, bool)>) -> alloc::vec::Vec<usize> {
+    items.sort_by_key(|(_, system)| *system);
+    items.into_iter().map(|(i, _)| i).collect()
+}
+
 /// Takes the output for several items apart. Each begins with `DRIVER NEXT`.
 #[derive(Default)]
 pub struct Splitter(alloc::vec::Vec<u8>);
@@ -263,6 +270,10 @@ mod tests {
         ] {
             assert_eq!(Driver::parse(bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn a_driver_chosen_after_the_system_still_comes_first() {
+        assert_eq!(system_last(alloc::vec![(0, true), (2, false), (1, false)]), [2, 1, 0]);
     }
     #[test]
     fn several_items() {

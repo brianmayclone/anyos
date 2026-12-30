@@ -1,6 +1,6 @@
 //! Runs the updater step by step for the update page and for the question
 //! about new devices. Drivers and releases of anyOS are items of one list.
-use super::protocol::{Decoder, Driver, Drivers, Outcome, Plan, Reply, Splitter};
+use super::protocol::{Decoder, Driver, Drivers, Outcome, Plan, Reply, Splitter, system_last};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{authorization, ipc, process};
 use libanyui_client as ui;
@@ -182,7 +182,7 @@ impl Queue {
             }
         })
     }
-    fn start(&mut self, task: Task) {
+    fn start(&mut self, mut task: Task) {
         let mut several = None;
         let (args, reader) = match task {
             Task::Release => ("sysupdate check".into(), Reader::System(Decoder::default(), None)),
@@ -192,10 +192,14 @@ impl Queue {
             }
             Task::Install(i) => {
                 // One process for all of them, so that there is one question.
-                let next: Vec<usize> = self.todo.iter().filter_map(|t| match t {
+                let more = self.todo.iter().filter_map(|t| match t {
                     Task::Install(n) => Some(*n),
                     _ => None,
-                }).collect();
+                });
+                let system = |n: usize| matches!(self.items.get(n), Some(Item { kind: Kind::System(_), .. }));
+                let mut next = system_last(core::iter::once(i).chain(more).map(|n| (n, system(n))).collect());
+                let i = next.remove(0);
+                task = Task::Install(i);
                 self.todo.retain(|t| !matches!(t, Task::Install(_)));
                 let Some((first, reader)) = self.begin(i) else { return };
                 let mut args = match (&reader, next.is_empty()) {
@@ -211,7 +215,6 @@ impl Queue {
                     });
                 }
                 if !next.is_empty() {
-                    let mut next = next;
                     next.insert(0, i);
                     several = Some(Several { next, lines: Splitter::default() });
                 }
