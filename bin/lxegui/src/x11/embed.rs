@@ -126,9 +126,10 @@ pub(super) fn request(
     }
     if !foreign {
         // Into an own window or back to the desktop, as an ordinary one.
-        if window == ROOT || place(&peers[0].display.tree, window).is_some() {
-            release(&mut peers, xid);
+        if window != ROOT && place(&peers[0].display.tree, window).is_none() {
+            return refuse(3, window);
         }
+        release(&mut peers, xid);
         return Ok(false);
     }
     let host = owner(&peers, window);

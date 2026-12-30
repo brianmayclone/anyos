@@ -19,7 +19,8 @@ impl Drawables {
 
     /// Whether a mirror with so many pixels fits, after `freed` others go.
     pub fn has_room(&self, pixels: usize, freed: usize) -> bool {
-        pixels <= self.available() + freed && self.surfaces.values().filter(|s| s.parent > 1).count() < 1024
+        let children = self.surfaces.values().filter(|s| s.parent > 1).count();
+        pixels <= self.available() + freed && children < 1024 + (freed > 0) as usize
     }
 
     /// The window without a parent in this tree that contains this one

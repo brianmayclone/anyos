@@ -142,10 +142,21 @@ int main(void) {
     check(code(b, xcb_create_window_checked(b, XCB_COPY_FROM_PARENT, xcb_generate_id(b), top + 77, 0, 0, 1, 1, 0,
         XCB_WINDOW_CLASS_INPUT_OUTPUT, visual, 0, NULL)) == XCB_WINDOW);
 
-    // A move that fails leaves everything as it was.
+    // A move that fails leaves everything as it was, also the picture.
+    xcb_gcontext_t gc = xcb_generate_id(b);
+    xcb_create_gc(b, gc, guest, XCB_GC_FOREGROUND, (uint32_t[]){0x123456});
+    xcb_poly_fill_rectangle(b, guest, gc, 1, &(xcb_rectangle_t){20, 20, 4, 4});
+    xcb_flush(b);
+    check(shows(top, 37, 0x123456) && parent_of(guest) == top);
+    for (xcb_generic_event_t *e; (e = xcb_poll_for_event(b));) free(e);
     check(code(b, xcb_reparent_window_checked(b, guest, guest, 0, 0)) == XCB_MATCH);
     check(code(b, xcb_reparent_window_checked(b, guest, guest + 77, 0, 0)) == XCB_WINDOW);
     check(parent_of(guest) == top && children(top) == 1);
+    for (xcb_generic_event_t *e; (e = xcb_poll_for_event(b)); free(e)) {
+        int kind = e->response_type & 0x7f;
+        check(kind != XCB_UNMAP_NOTIFY && kind != XCB_MAP_NOTIFY && kind != XCB_REPARENT_NOTIFY);
+    }
+    check(shows(top, 37, 0x123456));
 
     // The first connection has a window inside that of the second one, first
     // directly and then in a child that the first one does not know.
