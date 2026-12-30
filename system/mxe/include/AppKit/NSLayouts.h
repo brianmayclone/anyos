@@ -105,7 +105,21 @@ typedef NS_ENUM(NSInteger, NSScrollerStyle) { NSScrollerStyleLegacy, NSScrollerS
 @property (readonly) NSRect documentVisibleRect;
 - (void)scrollToPoint:(NSPoint)p;
 @end
+@class NSScrollView;
+typedef NS_ENUM(NSUInteger, NSRulerOrientation) { NSHorizontalRuler, NSVerticalRuler };
+@interface NSRulerView : NSView
+- (instancetype)initWithScrollView:(nullable NSScrollView *)scroll orientation:(NSRulerOrientation)orientation;
+@property (weak, nullable) NSScrollView *scrollView;
+@property (weak, nullable) NSView *clientView;
+@property (readonly) NSRulerOrientation orientation;
+@property CGFloat ruleThickness, originOffset;
+- (void)drawHashMarksAndLabelsInRect:(NSRect)dirty;
+@end
+
 @interface NSScrollView : NSView
+@property (strong, nullable) NSRulerView *verticalRulerView, *horizontalRulerView;
+@property BOOL hasVerticalRuler, hasHorizontalRuler, rulersVisible;
+- (void)tile;
 @property (strong) NSClipView *contentView;
 @property (strong, nullable) NSView *documentView;
 @property (strong, nullable) NSScroller *verticalScroller, *horizontalScroller;

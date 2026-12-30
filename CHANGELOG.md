@@ -158,6 +158,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 ### Mac programs
 
 - Mac apps can now subclass `NSDocument`, track edits and link a document to its windows (#2900).
+- Mac text editors can supply a glyph generator and attach horizontal or vertical rulers to scroll views (#2905).
 - Carbon maps standard theme fonts to Core Text font roles (#2902).
 - Mac package installers now keep directly required frameworks inside each app bundle (#2896).
 - Newly installed Mac apps with Display access now explain when missing System access prevents MXE from starting (#2890).

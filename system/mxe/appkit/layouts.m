@@ -5,7 +5,6 @@
 #import "textsystem.h"
 
 typedef struct { NSRange range; NSRect fragment, used; CGFloat start, base; CTLineRef line; } Line;
-enum { CONTROL_GLYPH = 0xffffff };
 static const CGFloat ENDLESS = 1e7;
 
 @interface MXELayout : NSObject { @public CTFrameRef frame; Line *lines; NSUInteger count; NSRect last; CGFloat width, padding; NSFont *font; }
@@ -109,20 +108,6 @@ static CGFloat offset(const Line *l, NSUInteger i) { return CTLineGetOffsetForSt
 - (NSUInteger)firstUnlaidCharacterIndex { return [_storage length]; }
 - (NSUInteger)firstUnlaidGlyphIndex { return [_storage length]; }
 
-- (NSUInteger)getGlyphs:(uint32_t *)out range:(NSRange)r {
-  r = inside(r, [_storage length]);
-  NSString *s = [_storage string];
-  for (NSUInteger i = r.location; i < NSMaxRange(r); i++) {
-    unichar c[2] = {[s characterAtIndex:i], 0};
-    CGGlyph g[2] = {0, 0};
-    NSFont *f = [_storage attribute:NSFontAttributeName atIndex:i effectiveRange:NULL];
-    const BOOL pair = (c[0] & 0xfc00) == 0xd800 && i + 1 < [s length];
-    if (pair) c[1] = [s characterAtIndex:i + 1];
-    if (c[0] >= 32) CTFontGetGlyphsForCharacters((CTFontRef)(f ? f : [NSFont fontWithName:@"Helvetica" size:12]), c, g, pair ? 2 : 1);
-    *out++ = c[0] < 32 ? CONTROL_GLYPH : g[0];
-  }
-  return r.length;
-}
 - (uint32_t)glyphAtIndex:(NSUInteger)i { uint32_t g = 0; [self getGlyphs:&g range:NSMakeRange(i, 1)]; return g; }
 - (NSUInteger)getGlyphsInRange:(NSRange)r glyphs:(uint32_t *)g characterIndexes:(NSUInteger *)c glyphInscriptions:(NSUInteger *)how elasticBits:(BOOL *)e bidiLevels:(unsigned char *)levels {
   r = inside(r, [_storage length]);

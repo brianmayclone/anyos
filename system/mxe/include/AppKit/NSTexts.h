@@ -27,6 +27,20 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 @property (copy, nullable) NSColor *foregroundColor;
 - (void)addLayoutManager:(NSLayoutManager *)m; - (void)removeLayoutManager:(NSLayoutManager *)m;
 @end
+typedef uint32_t NSGlyph;
+@protocol NSGlyphStorage <NSObject>
+@property (readonly) NSAttributedString *attributedString;
+@property (readonly) NSUInteger layoutOptions;
+- (void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)index characterIndex:(NSUInteger)character;
+- (void)setIntAttribute:(NSInteger)attribute value:(NSInteger)value forGlyphAtIndex:(NSUInteger)index;
+@end
+
+@interface NSGlyphGenerator : NSObject
++ (NSGlyphGenerator *)sharedGlyphGenerator;
+- (void)generateGlyphsForGlyphStorage:(id<NSGlyphStorage>)storage desiredNumberOfCharacters:(NSUInteger)count
+                          glyphIndex:(NSUInteger *)glyph characterIndex:(NSUInteger *)character;
+@end
+
 @interface NSLayoutManager : NSObject <NSCoding>
 @property (assign, nullable) NSTextStorage *textStorage;
 @property (readonly) NSArray<NSTextContainer *> *textContainers;
@@ -38,6 +52,7 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 @end
 // Every UTF-16 unit counts as one glyph.
 @interface NSLayoutManager (NSGlyphs)
+@property (strong) NSGlyphGenerator *glyphGenerator;
 @property (readonly) NSUInteger numberOfGlyphs, firstUnlaidCharacterIndex, firstUnlaidGlyphIndex;
 @property (readonly) NSRect extraLineFragmentRect, extraLineFragmentUsedRect;
 @property (readonly, nullable) NSTextContainer *extraLineFragmentTextContainer;
