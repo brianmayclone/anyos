@@ -26,6 +26,7 @@ pub mod network_iscsi;
 pub mod network_spec;
 pub mod network_block;
 mod recent_writes;
+mod removable;
 mod sd_csd;
 pub mod sdhci;
 
@@ -1430,11 +1431,7 @@ fn flush_disk_now(disk_id: u8) -> bool {
         return done;
     }
     if blockdev::is_removable(disk_id) {
-        if ahci::hotplug::owns(disk_id) {
-            return ahci::flush_disk(disk_id);
-        }
-        return crate::drivers::usb::storage::flush(disk_id)
-            .unwrap_or_else(|| has_io_override(disk_id));
+        return removable::flush(disk_id);
     }
     if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
         return ata::flush();

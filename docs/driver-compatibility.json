@@ -4760,7 +4760,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then. A host-only fixture checks a contiguous, sector-aligned FAT16 payload prefix byte for byte, rejects duplicate, out-of-order or damaged sectors and detects stale markers on replacement media. Synthetic logs check whole-disk names, reused and changed disk numbers, and both orders of removal and failed copy exit with the original process ID. Host replays distinguish the dd byte count from the partial payload on disk and require a single full copy summary between replacement dd startup and successful exit of the same process. Host tests check the QEMU command for a private system overlay and two raw sticks without global snapshot mode, and preserve both logs when a repeated run fails. In a technical root VM on clean a71286e53c96 with the combined PCI hotplug kernel, unplug during FAT16 writeback changed dd conv=fsync from false success to a write error and exit 1. The old medium held only a prefix despite the full 2 MiB count. A new synthetic medium on the same port passed a complete copy, byte comparison and read-only fsck. Removal after successful writeback and physical devices remain unverified (#1034).",
+    "scope": "Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then. A host-only fixture checks a contiguous, sector-aligned FAT16 payload prefix byte for byte, rejects duplicate, out-of-order or damaged sectors and detects stale markers on replacement media. Synthetic logs check whole-disk names, reused and changed disk numbers, and both orders of removal and failed copy exit with the original process ID. Host replays distinguish the dd byte count from the partial payload on disk and require a single full copy summary between replacement dd startup and successful exit of the same process. Host tests check the QEMU command for a private system overlay and two raw sticks without global snapshot mode, and preserve both logs when a repeated run fails. In a technical root VM on clean a71286e53c96 with the combined PCI hotplug kernel, unplug during FAT16 writeback changed dd conv=fsync from false success to a write error and exit 1. The old medium held only a prefix despite the full 2 MiB count. A new synthetic medium on the same port passed a complete copy, byte comparison and read-only fsck. Host models reject a missing USB target with a remaining I/O handler and a changed attachment during removable device flush. The repeated VM test used different disk numbers (12 and 13). Reuse before flush dispatch and physical devices remain unverified (#1034).",
     "source": "drivers/usb/storage.rs",
     "evidence": [
       "tests/drivers/fat_sticks.py",
@@ -4768,7 +4768,8 @@
       "kernel/src/fs/vfs/fat_drive.rs",
       "tests/drivers/usb_unplug.py",
       "tests/drivers/usb_unplug_test.py",
-      "tests/drivers/usb_unplug_vm.py"
+      "tests/drivers/usb_unplug_vm.py",
+      "tests/storage/removable.rs"
     ],
     "basis": "anyos",
     "shipped": true,
