@@ -178,6 +178,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `power_off` | `fn power_off(restart: bool) -> !` | Like `shutdown` and `reboot`, but leaves the last picture of the caller on the screen. |
 | `shutdown` | `fn shutdown() -> !` | Power off the system. Requires `CAP_SYSTEM`. Does not return. |
 | `reboot` | `fn reboot() -> !` | Reboot the system. Requires `CAP_SYSTEM`. Does not return. |
+| `request_power_off` | `fn request_power_off(restart: bool)` | Restart or power off the system. Returns when the kernel refuses it. |
 | `sleep_us` | `fn sleep_us(us: u32)` | Block for the whole milliseconds. For the remaining microseconds, the kernel busy-waits on x86-64 with a calibrated TSC or yields otherwise. |
 
 ### Thread

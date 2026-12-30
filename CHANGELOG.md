@@ -51,6 +51,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - You can use anyOS in Polish. File, folder and message counts use Polish plural forms (#3063).
 - In the App Store, Get keeps keyboard focus and responds to clicks even when screenshots finish loading while the mouse button is down (#3027).
 - When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings back its windows, including any dialog that blocks input (#2941).
+- Shell scripts can restart the computer and switch it off with `reboot` and `shutdown`.
 
 ### Files and folders
 

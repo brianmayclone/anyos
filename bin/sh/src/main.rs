@@ -263,7 +263,8 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
                 foreground("/System/bin/su", &format!("su {}", username), None, None)
             }
             ShellAction::Reboot | ShellAction::Shutdown => {
-                println!("sh: use the system terminal for this action");
+                process::request_power_off(matches!(action, ShellAction::Reboot));
+                eprintln!("sh: not permitted");
                 1
             }
         };
