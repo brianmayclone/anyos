@@ -114,7 +114,10 @@ public class Main extends Activity {
         if (path == null) return;
         check("the same path again", path.equals(text(u, "_data")));
         File f = new File(path);
-        check("its size", f.length() == Long.parseLong(text(u, "_size")) && f.length() > 0 && !f.canWrite());
+        check("its size", f.length() == Long.parseLong(text(u, "_size")) && f.length() > 0);
+        // One that the app has made itself stays its own. It is not a second one.
+        boolean own = !path.startsWith("/data/media/0/anyOS/");
+        check("only its own can be changed", f.canWrite() == own);
         check("in the collection once", count(SONGS, "_display_name=?", name) == 1);
         try (Cursor c = r.query(SONGS, new String[] {"_id", "duration", "is_pending"}, "_data=?", new String[] {path}, null)) {
             check("found by path", c.moveToFirst() && c.getLong(0) > 1000 && c.getLong(1) > 0 && c.getInt(2) == 0);
@@ -123,7 +126,7 @@ public class Main extends Activity {
                 check("same by all three ways", in.read(a) == 4096 && too.read(b) == 4096 && row.read(d) == 4096 && java.util.Arrays.equals(a, b) && java.util.Arrays.equals(a, d));
             }
         }
-        check("not deleted", !f.delete() && f.exists());
+        if (!own) check("not deleted", !f.delete() && f.exists());
         SynchronousQueue<Bundle> answer = new SynchronousQueue<>();
         android.os.HandlerThread thread = new android.os.HandlerThread("answer");
         thread.start();

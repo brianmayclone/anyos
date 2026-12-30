@@ -64,6 +64,12 @@ final class Gallery extends ContentProvider {
     private String opened(Documents.Entry e, android.system.StructStat stat, String[] added) {
         for (Map.Entry<String, Documents.Entry> known : opened.entrySet()) if (known.getValue() == e) return known.getKey();
         if (e.name.indexOf('/') >= 0) return null;
+        // Made by the app itself: it has a path and an entry already.
+        walk();
+        try (Cursor c = table().rawQuery("SELECT _data FROM files WHERE _data NOT LIKE '" + USER + "%' AND _display_name=? AND _size=" + stat.st_size
+                + " AND date_modified=" + stat.st_mtime + " AND is_pending=0 AND is_trashed=0", new String[] {e.name})) {
+            while (c.moveToNext()) if (new File(c.getString(0)).length() == stat.st_size) return c.getString(0);
+        }
         String path = null;
         // Perhaps it is in the collection from the last time, with the number that the app knows.
         try (Cursor c = table().rawQuery("SELECT _data FROM files WHERE _data LIKE '" + USER + "%' AND _display_name=? AND _size=" + stat.st_size
