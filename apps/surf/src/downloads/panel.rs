@@ -59,16 +59,19 @@ struct Activation {
     timer: u32,
 }
 
+fn disarm() -> Option<u32> {
+    let first = super::all().panel.as_mut()?.pending.take()?;
+    ui::kill_timer(first.timer);
+    Some(first.item)
+}
+
 // Keep the list over the page until the second click has landed. Otherwise
 // it can follow a link underneath or take focus from the newly opened app.
 fn activate(item: u32) {
-    let Some(panel) = super::all().panel.as_mut() else { return };
-    if let Some(first) = panel.pending.take() {
-        ui::kill_timer(first.timer);
-        if first.item == item {
-            return launch(item);
-        }
+    if disarm() == Some(item) {
+        return launch(item);
     }
+    let Some(panel) = super::all().panel.as_mut() else { return };
     let timer = ui::set_timer_raw(ui::theme::double_click_ms(), single_click, 0);
     panel.pending = Some(Activation { item, timer });
 }
@@ -145,7 +148,10 @@ impl Panel {
         clear.set_position(WIDTH as i32 - 92, 7);
         clear.set_size(80, 26);
         clear.set_enabled(items.iter().any(|i| !i.running()));
-        clear.on_click(|_| super::clear());
+        clear.on_click(|_| {
+            let _ = disarm();
+            super::clear();
+        });
         content.add(&clear);
 
         // The newest is on top.
@@ -203,13 +209,16 @@ impl Panel {
             button.set_system_icon(icon, ui::IconType::Outline, tc.text_secondary, 18);
             button.set_tooltip(t(tip));
             let path = item.path.clone();
-            button.on_click(move |_| match icon {
-                "folder" => {
-                    show_folder(&path);
-                    super::close_panel();
+            button.on_click(move |_| {
+                let _ = disarm();
+                match icon {
+                    "folder" => {
+                        show_folder(&path);
+                        super::close_panel();
+                    }
+                    "refresh" => super::retry(id),
+                    _ => super::cancel(id),
                 }
-                "refresh" => super::retry(id),
-                _ => super::cancel(id),
             });
             content.add(&button);
             // The whole line answers, not only the letters of the name.
