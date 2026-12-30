@@ -15,6 +15,8 @@ enum Guard {
     Ordered,
     RemovalFirst,
     RemovalLast,
+    Triple,
+    TripleAssigned,
 }
 
 fn package(root: &Path, guard: Guard) -> Vec<u8> {
@@ -67,6 +69,11 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
         sequence.extend_from_slice(b"Prepare\t\t31\r\n");
         actions.push_str("Prepare\t1\tProbe\tPrepare\t\r\n");
     }
+    let triple = matches!(guard, Guard::Triple | Guard::TripleAssigned);
+    if matches!(guard, Guard::TripleAssigned) {
+        sequence.extend_from_slice(b"ClearFlag\t\t39\r\n");
+        actions.push_str("ClearFlag\t51\tPrivateFlag\t[REMOVE]\t\r\n");
+    }
     if !matches!(guard, Guard::None) {
         let mut add = |name: &str, condition: &str| {
             sequence.extend_from_slice(format!("{name}\t{condition}\t1501\r\n").as_bytes());
@@ -76,7 +83,14 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
         if matches!(guard, Guard::RemovalFirst) {
             add("RemoveOnly", removal);
         }
+        let selected = r#"(&Main=3 Or (!Main=3 And &Main=-1)) And Not REMOVE="ALL""#;
+        if triple {
+            add("Selected", selected);
+        }
         add("Optional", "PrivateFlag");
+        if triple {
+            add("Unselected", &format!("Not {selected}"));
+        }
         if matches!(guard, Guard::RemovalLast) {
             add("RemoveOnly", removal);
         }
@@ -107,17 +121,18 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
             "InstallExecuteSequence.idt",
         ],
     );
-    if matches!(guard, Guard::RemovalFirst | Guard::RemovalLast) {
+    if triple || matches!(guard, Guard::RemovalFirst | Guard::RemovalLast) {
         // Import can reorder rows by string ID. Check the resulting database.
         let table = run("msiinfo", &["export", "probe.msi", "InstallExecuteSequence"]);
         let peers = std::str::from_utf8(&table).unwrap().lines()
             .filter(|line| line.ends_with("\t1501"))
             .map(|line| line.split_once('\t').unwrap().0)
             .collect::<Vec<_>>();
-        let mut expected = ["RemoveOnly", "Optional"];
-        if matches!(guard, Guard::RemovalLast) {
-            expected.reverse();
-        }
+        let expected: &[&str] = match guard {
+            Guard::RemovalFirst => &["RemoveOnly", "Optional"],
+            Guard::RemovalLast => &["Optional", "RemoveOnly"],
+            _ => &["Selected", "Optional", "Unselected"],
+        };
         assert_eq!(peers, expected);
     }
     std::fs::read(root.join("probe.msi")).unwrap()
@@ -244,6 +259,13 @@ fn deferred_removal_peer_preserves_private_guard_in_both_orders() {
     check_snapshot(Guard::RemovalLast, "removal-last");
 }
 
+#[test]
+#[ignore = "requires wixl, msiinfo and msibuild on PATH"]
+fn deferred_triple_distinguishes_session_clear_from_replayed_assignment() {
+    check_snapshot(Guard::Triple, "triple");
+    check_snapshot(Guard::TripleAssigned, "assigned");
+}
+
 fn check_snapshot(guard: Guard, label: &str) {
     let root = std::env::temp_dir().join(format!("wxe-worker-{label}-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
@@ -254,7 +276,17 @@ fn check_snapshot(guard: Guard, label: &str) {
     let previous = fs::DRIVE.replace(drive.to_str().unwrap().into());
     // A private override alone cannot resolve a tie for receipt replay.
     // The ordered control uses the same replies and the same two DLLs.
-    let cases: &[(&str, Option<&[&str]>)] = if matches!(guard, Guard::Tied | Guard::Ordered) {
+    let cases: &[(&str, Option<&[&str]>)] = if matches!(guard, Guard::Triple) {
+        // Receipt replay lacks the session-only override.
+        &[("", None), ("PrivateFlag\0\0", None), ("PrivateFlag\0yes\0", None)]
+    } else if matches!(guard, Guard::TripleAssigned) {
+        // The unconditional assignment follows Prepare on initial installation.
+        &[
+            ("", Some(&["Selected"])),
+            ("PrivateFlag\0\0", Some(&["Selected"])),
+            ("PrivateFlag\0yes\0", Some(&["Selected"])),
+        ]
+    } else if matches!(guard, Guard::Tied | Guard::Ordered) {
         &[
             ("PrivateFlag\0yes\0OtherFlag\0\0", Some(&["Optional"])),
             ("PrivateFlag\0\0OtherFlag\0yes\0", Some(&["Alternate"])),

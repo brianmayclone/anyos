@@ -414,6 +414,18 @@ A missing private key still yields 1620. Empty and nonempty values select
 zero and one optional calls respectively before cancellation. This test
 does not exercise uninstallation.
 
+The host test
+`deferred_triple_distinguishes_session_clear_from_replayed_assignment`
+puts a private condition between two complementary feature branches at
+1501. The test verifies the imported order. A simulated Prepare reply at
+31 with the key missing, empty or set yields 1620 in all three cases.
+An empty session override alone is unavailable when costing replays the
+receipt inputs. In a separate fixture a type 51 action at 39 copies the
+empty REMOVE value into the private property before CostFinalize. The
+worker then requests Selected exactly once and reaches the deliberate
+cancellation at BeforeFolders for all three replies. The snapshot trace
+still describes the original reply in slot 2. It precedes the assignment.
+
 For a diagnostic WXE build add `--features libwxecore/msi-snapshot-trace`
 to the Cargo build of `wxe`. This feature is off by default. After the
 live prefix completes with at least one successful action reply, the
