@@ -26,6 +26,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Files and folders
 
 - Finder asks for approval when copying to the shared Applications or Library folder, regardless of capitalization. It reports when the copy was cancelled (#2813).
+- Finder and the desktop keep file permissions when copying between locations on exFAT, subject to stricter destination permissions (#3024).
 - In Finder, Ctrl+A now selects all files in icon view. Dragging a selected row in list view carries the whole selection. Clicking without dragging selects just that row (#2870, #2871).
 
 ### Drivers

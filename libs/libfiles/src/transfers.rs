@@ -103,12 +103,7 @@ pub fn move_to(src: &str, dir: &str) -> bool {
     if !allowed(src, &dst) {
         return false;
     }
-    let mut buffer = [0; 16384];
-    let len = fs::list_mounts(&mut buffer) as usize;
-    let Some(mounts) = buffer.get(..len).and_then(|b| core::str::from_utf8(b).ok()) else {
-        return false;
-    };
-    let Some(cross) = crosses_mount(src, &dst, mounts) else {
+    let Some(cross) = crate::volumes::with_mounts(|mounts| crosses_mount(src, &dst, mounts)) else {
         return false;
     };
     if !cross {
@@ -229,7 +224,11 @@ fn copy_tree(src: &str, dst: &str) -> Option<alloc::vec::Vec<String>> {
     }
     let mut created = alloc::vec::Vec::new();
     let mut buf = alloc::vec![0u8; BLOCK];
-    let ok = copy_entry(src, dst, 0, &mut buf, &mut created).is_some();
+    // A source tree can cross mount points. Resolve each regular file
+    // against one snapshot of the mounts for this transfer.
+    let ok = crate::volumes::with_mounts(|mounts| {
+        copy_entry(src, dst, 0, &mut buf, &mut created, mounts)
+    }).is_some();
     if !ok {
         undo(&created);
     }
@@ -252,6 +251,7 @@ fn copy_entry(
     depth: usize,
     buf: &mut [u8],
     created: &mut alloc::vec::Vec<String>,
+    mounts: &str,
 ) -> Option<()> {
     let mut stat = [0; 7];
     if depth >= 48
@@ -283,6 +283,7 @@ fn copy_entry(
                     depth + 1,
                     buf,
                     created,
+                    mounts,
                 )?;
             }
         }
@@ -290,6 +291,18 @@ fn copy_entry(
             let mut input = fs::File::open(src).ok()?;
             let mut output = fs::File::create(dst).ok()?;
             created.push(String::from(dst));
+            // Restrict the new file before writing any data. Its owner and group
+            // are assigned by the destination. Other volumes manage their own modes.
+            if crate::volumes::native_copy(mounts, src, dst)? {
+                let mut new = [0; 7];
+                if fs::lstat(dst, &mut new) != 0 || new[0] != 0 || new[2] & 1 != 0 {
+                    return None;
+                }
+                let mode = copy_mode(stat[5] as u16, new[5] as u16);
+                if mode != new[5] as u16 && fs::chmod(dst, mode) != 0 {
+                    return None;
+                }
+            }
             let mut size = 0u64;
             loop {
                 let n = input.read(buf).ok()?;
@@ -311,9 +324,31 @@ fn copy_entry(
     Some(())
 }
 
+// Keep the source's POSIX marker and execute bits on ordinary files.
+// Never grant access to classes excluded by the destination folder.
+fn copy_mode(source: u16, created: u16) -> u16 {
+    let mut mode = source & (0xf000 | created);
+    for class in 0..3 {
+        if created & (0xf << (4 * class)) == 0 {
+            mode &= !(1 << (12 + class));
+        }
+    }
+    // A stored zero means unrestricted access on exFAT. Encode POSIX 000.
+    if mode == 0 { 0x8000 } else { mode }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn regular_file_modes() {
+        for mode in [0xf11, 0xf00, 0xfff, 0xf311, 0x8300, 0xc300, 0x8000] {
+            assert_eq!(copy_mode(mode, 0xfff), mode);
+        }
+        assert_eq!(copy_mode(0xfff, 0xf11), 0xf11);
+        assert_eq!(copy_mode(0xf311, 0xf00), 0xc300);
+        assert_eq!(copy_mode(0x011, 0xf00), 0x8000);
+    }
     #[test]
     fn no_recursive_drop_or_path_truncation() {
         assert!(!allowed("/Users/Ann", "/users/ann/Desktop/Ann"));
