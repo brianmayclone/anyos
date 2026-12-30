@@ -202,37 +202,39 @@ mod file_types;
 use file_types::Endings;
 
 /// Applications made from desktop entries, as pairs of entry and bundle path.
-fn existing(dir: &str, depth: usize, found: &mut Vec<(String, String)>) {
+/// False if something could not be read, so that one may be missing.
+fn existing(dir: &str, depth: usize, found: &mut Vec<(String, String)>) -> bool {
     if depth > 12 || dir.len() > 220 {
-        return;
+        return true;
     }
     let Ok(items) = fs::read_dir(dir) else {
-        return;
+        return false;
     };
+    let mut complete = true;
     for item in items {
         if !item.is_dir() || item.is_symlink || item.name.starts_with('.') {
             continue;
         }
         let path = format!("{dir}/{}", item.name);
         if !item.name.ends_with(".app") {
-            existing(&path, depth + 1, found);
+            complete &= existing(&path, depth + 1, found);
             continue;
         }
         let info = format!("{path}/Info.conf");
         if info.len() > 255 || !(1..=32768).contains(&file_size(&info)) {
             continue;
         }
-        if let Ok(text) = fs::read_to_string(&info) {
-            if let Some(id) = text
-                .lines()
-                .find_map(|line| line.strip_prefix("lxe_desktop="))
-            {
-                if entry::valid_id(id) {
-                    found.push((id.into(), path));
-                }
+        let Ok(text) = fs::read_to_string(&info) else {
+            complete = false;
+            continue;
+        };
+        if let Some(id) = text.lines().find_map(|line| line.strip_prefix("lxe_desktop=")) {
+            if entry::valid_id(id) {
+                found.push((id.into(), path));
             }
         }
     }
+    complete
 }
 
 /// The bundle of a desktop entry, wherever it was moved to.

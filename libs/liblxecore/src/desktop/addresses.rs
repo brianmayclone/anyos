@@ -37,8 +37,7 @@ pub(super) fn add_to_older(config: &LxeConfig) {
     }
     let endings = endings(config);
     let mut present = Vec::new();
-    existing(APPLICATIONS, 0, &mut present);
-    let mut complete = true;
+    let mut complete = existing(APPLICATIONS, 0, &mut present);
     for (id, bundle) in present {
         let Some(opens) = lookup(config, &id).map(|app| line(&app, &endings)).filter(|line| !line.is_empty()) else { continue };
         let info = format!("{bundle}/Info.conf");
