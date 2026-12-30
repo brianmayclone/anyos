@@ -29,8 +29,6 @@ struct SiteConfig {
     filename: String,
     name: String,
     port: u16,
-    ssl: bool,
-    ssl_port: u16,
     root: String,
     index: String,
     enabled: bool,
@@ -45,8 +43,6 @@ impl SiteConfig {
             filename: String::from(filename),
             name: String::from(i18n::t("New Site")),
             port: 80,
-            ssl: false,
-            ssl_port: 443,
             root: String::from("/Users/Shared/www"),
             index: String::from("index.html,index.htm"),
             enabled: true,
@@ -66,8 +62,6 @@ struct AppState {
     tree: ui::TreeView,
     name_field: ui::TextField,
     port_field: ui::TextField,
-    ssl_check: ui::Checkbox,
-    ssl_port_field: ui::TextField,
     root_field: ui::TextField,
     index_field: ui::TextField,
     enabled_check: ui::Checkbox,
@@ -155,12 +149,6 @@ fn load_site_from_registry(client: &mut ConfClient, filename: &str) -> Option<Si
     if let Some(value) = conf_bool(client, &format!("{}/enabled", base)) {
         site.enabled = value;
     }
-    if let Some(value) = conf_bool(client, &format!("{}/ssl", base)) {
-        site.ssl = value;
-    }
-    if let Some(value) = conf_string(client, &format!("{}/ssl_port", base)) {
-        site.ssl_port = parse_u16(&value).unwrap_or(443);
-    }
     if let Some(value) = conf_string(client, &format!("{}/rewrites_blob", base)) {
         for line in value.split('\n') {
             let line = line.trim();
@@ -207,8 +195,6 @@ fn save_site(site: &SiteConfig, enabled: bool, done: impl FnOnce() + 'static) {
     add("folder", &site.root);
     add("index", &site.index);
     add("port", &format!("{}", site.port));
-    add("tls", switch(site.ssl));
-    add("tls-port", &format!("{}", site.ssl_port));
     add("active", switch(enabled));
     for rule in &site.rewrites {
         add("rewrite", &format!("{} {}", rule.pattern, rule.target));
@@ -374,9 +360,6 @@ fn load_site_into_form() {
 
     s.name_field.set_text(&site.name);
     s.port_field.set_text(&format!("{}", site.port));
-    s.ssl_check.set_state(if site.ssl { 1 } else { 0 });
-    s.ssl_port_field.set_text(&format!("{}", site.ssl_port));
-    s.ssl_port_field.set_enabled(site.ssl);
     s.root_field.set_text(&site.root);
     s.index_field.set_text(&site.index);
     s.enabled_check.set_state(if site.enabled { 1 } else { 0 });
@@ -407,12 +390,6 @@ fn save_form_to_site() {
     let len = s.port_field.get_text(&mut buf);
     let port_str = core::str::from_utf8(&buf[..len as usize]).unwrap_or("80");
     s.sites[idx].port = parse_u16(port_str).unwrap_or(80);
-
-    s.sites[idx].ssl = s.ssl_check.get_state() == 1;
-
-    let len = s.ssl_port_field.get_text(&mut buf);
-    let ssl_port_str = core::str::from_utf8(&buf[..len as usize]).unwrap_or("443");
-    s.sites[idx].ssl_port = parse_u16(ssl_port_str).unwrap_or(443);
 
     let len = s.root_field.get_text(&mut buf);
     if len > 0 {
@@ -582,7 +559,7 @@ fn main() {
     // ── Site Configuration Card ──
     let props_card = ui::Card::new();
     props_card.set_dock(ui::DOCK_TOP);
-    props_card.set_size(0, 262);
+    props_card.set_size(0, 226);
     props_card.set_padding(16, 12, 16, 12);
     right_panel.add(&props_card);
 
@@ -626,30 +603,6 @@ fn main() {
     port_field.set_size(80, 26);
     port_field.set_placeholder("80");
     props_card.add(&port_field);
-    y += row_h;
-
-    // SSL + SSL Port
-    let lbl = ui::Label::new(i18n::t("SSL:"));
-    lbl.set_position(form_x, y + 4);
-    lbl.set_size(label_w, 20);
-    lbl.set_text_color(tc.text);
-    props_card.add(&lbl);
-    let ssl_check = ui::Checkbox::new(i18n::t("Enable SSL"));
-    ssl_check.set_position(field_x, y + 2);
-    ssl_check.set_size(150, 22);
-    props_card.add(&ssl_check);
-
-    let ssl_port_lbl = ui::Label::new(i18n::t("SSL Port:"));
-    ssl_port_lbl.set_position(field_x + 160, y + 4);
-    ssl_port_lbl.set_size(80, 20);
-    ssl_port_lbl.set_text_color(tc.text);
-    props_card.add(&ssl_port_lbl);
-    let ssl_port_field = ui::TextField::new();
-    ssl_port_field.set_position(field_x + 245, y);
-    ssl_port_field.set_size(80, 26);
-    ssl_port_field.set_placeholder("443");
-    ssl_port_field.set_enabled(false);
-    props_card.add(&ssl_port_field);
     y += row_h;
 
     // Document Root
@@ -744,8 +697,6 @@ fn main() {
             tree,
             name_field,
             port_field,
-            ssl_check,
-            ssl_port_field,
             root_field,
             index_field,
             enabled_check,
@@ -797,12 +748,6 @@ fn main() {
             4 => apply_site(Some(false)),
             _ => {}
         }
-    });
-
-    // SSL checkbox toggles SSL port field
-    ssl_check.on_checked_changed(|e| {
-        let s = app();
-        s.ssl_port_field.set_enabled(e.checked);
     });
 
     // Browse button for document root

@@ -428,7 +428,6 @@
   "Email Address": "E-Mail-Adrässe",
   "Empty": "Leer",
   "Enable": "Aktiviere",
-  "Enable SSL": "SSL aktiviere",
   "End LBA": "Ändi-LBA",
   "Enter a new name for this computer:": "Gib en neue Name für de Computer ii:",
   "Enter password": "Passwort iigeh",
@@ -6902,5 +6901,6 @@
   "Stop a system service?": "En Systemdienscht beände?",
   "Restart a system service?": "En Systemdienscht neu starte?",
   "Remove a system service?": "En Systemdienscht entferne?",
-  "Change a system service?": "En Systemdienscht ändere?"
+  "Change a system service?": "En Systemdienscht ändere?",
+  "The web server cannot read this folder. Choose one that everybody may read, for example in /Users/Shared.": "De Webserver cha de Ordner nöd läse. Wähl eine, wo alli läse dörfed, zum Bispil in /Users/Shared."
 }

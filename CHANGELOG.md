@@ -29,6 +29,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Finder and the desktop keep file permissions when copying between locations on exFAT, subject to stricter destination permissions (#3024).
 - In Finder, Ctrl+A now selects all files in icon view. Dragging a selected row in list view carries the whole selection. Clicking without dragging selects just that row (#2870, #2871).
 
+### Services and web server
+
+- The service manager and the web manager ask for the password of an administrator. Changes no longer need the rescue account (#2813).
+- The web server gives up administrator rights before it answers visitors. It publishes only folders that everybody may read (#2813).
+- A new website is no longer hidden behind the default one, so its rewrite rules work. The SSL switch is gone, the web server has no encryption yet (#2813).
+
 ### Drivers
 
 - FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).

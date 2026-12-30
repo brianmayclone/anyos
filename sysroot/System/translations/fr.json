@@ -453,7 +453,6 @@
   "Email Address": "Adresse e-mail",
   "Empty": "Vide",
   "Enable": "Activer",
-  "Enable SSL": "Activer SSL",
   "End LBA": "LBA fin",
   "Enter a new name for this computer:": "Saisissez un nouveau nom pour cet ordinateur :",
   "Enter password": "Saisir le mot de passe",
@@ -8218,7 +8217,6 @@
   "Index Files:": "Fichiers d’index :",
   "Name:": "Nom :",
   "Port:": "Port :",
-  "SSL:": "SSL :",
   "Status:": "État :",
   "Benchmark": "Test de performance",
   "Benchmark complete!": "Test terminé",
@@ -8497,7 +8495,6 @@
   "Starting 3D benchmark tests...": "Démarrage des tests 3D…",
   "Starting 3D tests...": "Démarrage des tests 3D…",
   "Starting Disk I/O tests...": "Démarrage des tests du disque…",
-  "SSL Port:": "Port SSL :",
   "Score": "Score",
   "Throughput": "Débit",
   "Software rasteriser (libgl)": "Rendu logiciel (libgl)",
@@ -9533,5 +9530,6 @@
   "Stop a system service?": "Arrêter un service système ?",
   "Restart a system service?": "Redémarrer un service système ?",
   "Remove a system service?": "Supprimer un service système ?",
-  "Change a system service?": "Modifier un service système ?"
+  "Change a system service?": "Modifier un service système ?",
+  "The web server cannot read this folder. Choose one that everybody may read, for example in /Users/Shared.": "Le serveur web ne peut pas lire ce dossier. Choisissez-en un que tout le monde peut lire, par exemple dans /Users/Shared."
 }

@@ -1,12 +1,13 @@
 //! Services and the sites of the web server. Each value is a word of its own,
 //! `key=value`, so that the question of the desktop can be read.
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::{ipc, process};
+use anyos_std::{args::quoted, fs, ipc, process};
 use libconf::{ConfClient, ConfValue, NodeKind, RegistryScope::System};
 
 type Done = Result<(), &'static str>;
 const SERVICE: &str = "Failed to save service configuration.";
 const SITE: &str = "The website could not be saved.";
+const PRIVATE: &str = "The web server cannot read this folder. Choose one that everybody may read, for example in /Users/Shared.";
 const SERVER: &str = "The web server could not be changed.";
 
 /// Only a plain name can be a place in the registry.
@@ -67,6 +68,21 @@ pub fn service(name: &str, words: &[&str]) -> Done {
 
 const SITES: &str = "services/httpd/sites";
 
+/// The kernel decides, as it does for the server. A folder that does not exist
+/// yet may be made later.
+fn server_reads(folder: &str) -> bool {
+    if fs::stat(folder, &mut [0; 7]) != 0 {
+        return true;
+    }
+    let tid = process::spawn("/System/bin/settingsctl", &format!("settingsctl can-publish {}", quoted(folder)));
+    tid != 0 && tid < process::STOPPED && process::waitpid(tid) == 0
+}
+
+/// Whether the folder can be read with the rights that the server keeps.
+pub fn can_publish(folder: &str) -> bool {
+    process::give_up_administrator() && fs::readdir(folder, &mut [0; 64]) != u32::MAX
+}
+
 pub fn website(name: &str, words: &[&str]) -> Done {
     if !plain(name) {
         return Err(SITE);
@@ -86,12 +102,15 @@ pub fn website(name: &str, words: &[&str]) -> Done {
     for word in words {
         values.push(match word.split_once('=').ok_or(SITE)? {
             ("name", value) if !value.is_empty() => ("name", text(value)),
-            ("folder", value) if value.starts_with('/') => ("root", text(value)),
+            ("folder", value) if value.starts_with('/') => {
+                if !server_reads(value) {
+                    return Err(PRIVATE);
+                }
+                ("root", text(value))
+            }
             ("folder", _) => return Err("Enter the full path of the folder."),
             ("index", value) => ("index_csv", text(value)),
             ("port", value) => ("port", port(value)?),
-            ("tls-port", value) => ("ssl_port", port(value)?),
-            ("tls", value) => ("ssl", switch(value, SITE)?),
             ("active", value) => ("enabled", switch(value, SITE)?),
             ("rewrite", value) if !value.contains(['\n', '\r']) => {
                 rewrites.push_str(&format!("rewrite={value}\n"));

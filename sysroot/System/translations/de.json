@@ -782,7 +782,6 @@
   "Email Address": "E-Mail-Adresse",
   "Empty": "Leer",
   "Enable": "Aktivieren",
-  "Enable SSL": "SSL aktivieren",
   "End LBA": "End-LBA",
   "Enter a new name for this computer:": "Gib einen neuen Namen für diesen Computer ein:",
   "Enter password": "Passwort eingeben",
@@ -2473,7 +2472,6 @@
   "Index Files:": "Indexdateien:",
   "Name:": "Name:",
   "Port:": "Port:",
-  "SSL:": "SSL:",
   "Status:": "Status:",
   "Checking directory account…": "Verzeichniskonto wird geprüft …",
   "Directory login failed": "Anmeldung am Verzeichnis fehlgeschlagen",
@@ -3815,7 +3813,6 @@
   "Starting 3D benchmark tests...": "3D-Messung startet …",
   "Starting 3D tests...": "3D-Tests starten …",
   "Starting Disk I/O tests...": "Laufwerkstests starten …",
-  "SSL Port:": "SSL-Port:",
   "Score": "Punkte",
   "Throughput": "Durchsatz",
   "Software rasteriser (libgl)": "Software-Berechnung (libgl)",
@@ -9372,5 +9369,6 @@
   "The website could not be saved.": "Die Website konnte nicht gespeichert werden.",
   "The website could not be removed.": "Die Website konnte nicht entfernt werden.",
   "The web server could not be changed.": "Der Webserver konnte nicht geändert werden.",
-  "Enter the full path of the folder.": "Gib den vollständigen Pfad des Ordners ein."
+  "Enter the full path of the folder.": "Gib den vollständigen Pfad des Ordners ein.",
+  "The web server cannot read this folder. Choose one that everybody may read, for example in /Users/Shared.": "Der Webserver kann diesen Ordner nicht lesen. Wähle einen, den alle lesen dürfen, zum Beispiel in /Users/Shared."
 }
