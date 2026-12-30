@@ -6,6 +6,8 @@
         --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf --output build/pci-usb
 
 Use --inventory-only for a kernel that detects the PCI function without starting xHCI.
+With --boot-controller, keep a second controller and keyboard attached throughout
+the removal of the boot controller and both subsequent hot-plug cycles.
 """
 import json
 import os
@@ -43,6 +45,25 @@ def change(guest, command, marker):
     reply = guest.send(command)
     check(b"Error:" not in reply, f"{command} failed: {reply[-300:]!r}")
     return re.search(marker, guest.wait(marker, 15))
+
+
+def attach_peer(guest):
+    # Removing the first controller moves this one in the host registry.
+    peer = change(guest, "device_add qemu-xhci,id=peer,bus=socket1,addr=0.0", PLUG)[1]
+    guest.wait(RUNNING, 15)
+    keyboard = change(guest, "device_add usb-kbd,id=kept,bus=peer.0,port=1", KEYBOARD)[1]
+    return peer, keyboard, guest.log.stat().st_size
+
+
+def check_peer(guest, peer, keyboard, offset):
+    guest.offset = guest.log.stat().st_size
+    guest.key("shift")
+    guest.wait(rb"\[USB-HID\] dev " + keyboard + rb" \(Keyboard\) data: n=8\b", 6)
+    events = guest.log.read_bytes()[offset:]
+    check(keyboard not in re.findall(KEYBOARD, events), "peer keyboard registered twice")
+    check(not re.search(rb"USB: removed device " + keyboard + rb" \(port ", events), "peer keyboard removed")
+    check(b"HAL: unregistered PCI " + peer not in events, "peer controller removed")
+    print(f"PASS keyboard {keyboard.decode()} at {peer.decode()} still receives input", flush=True)
 
 
 def remove_boot_controller(guest):
@@ -110,7 +131,8 @@ def main():
     args.adjust_qemu = machine
     if args.boot_controller:
         args.adjust_qemu = lambda cmd: machine(cmd) + [
-            "-device", "qemu-xhci,id=bootusb,bus=socket0,addr=0.0"]
+            "-device", "qemu-xhci,id=bootusb,bus=socket0,addr=0.0",
+            "-device", "pcie-root-port,id=socket1,addr=8.0,chassis=2,slot=2,mem-reserve=8M"]
     with tempfile.TemporaryDirectory(dir=args.output) as work:
         disk, flat = Path(work) / "vm.qcow2", Path(work) / "kernel.bin"
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
@@ -118,8 +140,11 @@ def main():
         inject_esp_kernel(base / DISK, disk, flat)
         with boot(args, disk, fresh=True, cpus=2) as guest:
             if args.boot_controller:
+                peer = attach_peer(guest)
                 remove_boot_controller(guest)
             exercise(guest, args.inventory_only)
+            if args.boot_controller:
+                check_peer(guest, *peer)
     print("PASS PCI inventory only" if args.inventory_only else "PASS PCI xHCI and USB keyboard hotplug")
 
 
