@@ -28,7 +28,7 @@ int ShowWindow(Hwnd, int);
 DISPATCH_IMPORT Hwnd GetForegroundWindow(void);
 int SetForegroundWindow(Hwnd);
 int GetWindowRect(Hwnd, Rect *);
-int GetCursorPos(Point *);
+int __stdcall GetCursorPos(Point *);
 int InvalidateRect(Hwnd, const Rect *, int);
 uintptr_t SendMessageW(Hwnd, u32, uintptr_t, uintptr_t);
 int PostMessageW(Hwnd, u32, uintptr_t, uintptr_t);
@@ -59,7 +59,7 @@ uintptr_t CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32
 uintptr_t SelectObject(uintptr_t, uintptr_t);
 int DeleteObject(uintptr_t);
 uintptr_t LoadCursorW(uintptr_t, uintptr_t);
-u32 GetDpiForWindow(Hwnd);
+u32 __stdcall GetDpiForWindow(Hwnd);
 
 enum { SEPARATOR = 0x800, OWNER_DRAWN = 0x100, RADIO = 0x200, DISABLED = 3, CHECKED = 8 };
 enum { CENTER = 4, RIGHT = 8, MIDDLE = 0x10, BOTTOM = 0x20, QUIET = 0x80, RETURN = 0x100 };
@@ -70,6 +70,7 @@ typedef struct Level {
     Hwnd window;
     uintptr_t menu;
     int count, selected, width, height;
+    int scrolling;     // the mouse rests on an arrow
     int whole, hidden; // height of all rows, and how much of it is above the window
     Row *rows;
 } Level;
@@ -241,10 +242,8 @@ static void select_row(Track *t, Level *l, int i) {
     tell(t, 0x11f, !m ? 0xffff0000u : (m->submenu ? (u32)i : m->id & 0xffff) | state << 16, m ? l->menu : 0); // WM_MENUSELECT
 }
 // After the wheel another row is under the mouse, or none.
-static void select_under_mouse(Track *t, Level *l) {
-    Point at;
+static void select_at(Track *t, Level *l, Point at) {
     Rect place;
-    GetCursorPos(&at);
     GetWindowRect(l->window, &place);
     select_row(t, l, at.x < place.left || at.x >= place.right ? -1 : row_at(t, l, at.y - place.top));
 }
@@ -297,7 +296,8 @@ static uintptr_t popup_proc(Hwnd h, u32 message, uintptr_t w, uintptr_t l) {
     }
     case 0x200: { // WM_MOUSEMOVE
         int row = x < 0 || x >= level->width ? -1 : row_at(t, level, y);
-        if (on_strip(t, level, y)) SetTimer(h, SCROLL, 40, NULL);
+        level->scrolling = on_strip(t, level, y);
+        if (level->scrolling) SetTimer(h, SCROLL, 40, NULL);
         else KillTimer(h, SCROLL);
         if (row == level->selected) return 0;
         select_row(t, level, row);
@@ -314,7 +314,7 @@ static uintptr_t popup_proc(Hwnd h, u32 message, uintptr_t w, uintptr_t l) {
         close_from(t, (int)(level - t->levels) + 1);
         if (scroll(level, (short)(w >> 16) > 0 ? -px(t, 3 * LINE) : px(t, 3 * LINE))) {
             KillTimer(h, OPEN);
-            select_under_mouse(t, level);
+            select_at(t, level, (Point){x, y}); // the wheel tells the place on the screen
         }
         return 0;
     case 0x113: // WM_TIMER
@@ -323,7 +323,7 @@ static uintptr_t popup_proc(Hwnd h, u32 message, uintptr_t w, uintptr_t l) {
             Rect place;
             GetCursorPos(&at);
             GetWindowRect(h, &place);
-            int way = at.x < place.left || at.x >= place.right || at.y < place.top || at.y >= place.bottom ? 0 : on_strip(t, level, at.y - place.top);
+            int way = !level->scrolling || at.x < place.left || at.x >= place.right || at.y < place.top || at.y >= place.bottom ? 0 : on_strip(t, level, at.y - place.top);
             if (way) scroll(level, way * px(t, 10));
             else KillTimer(h, SCROLL);
             return 0;
@@ -401,6 +401,7 @@ static void step(Track *t, Level *l, int by) {
 }
 static void key(Track *t, u32 code) {
     Level *l = &t->levels[t->depth - 1];
+    l->scrolling = 0; // or the row that a key selects would move out of sight
     switch (code) {
     case 0x26: step(t, l, -1); break;
     case 0x28: step(t, l, 1); break;
