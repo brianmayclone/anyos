@@ -259,13 +259,15 @@ void main() {
             // tear the rim into hard crumbs on steep slopes.
             float code = (vSurface.y - 0.01) * 1428.5714;
             float other = floor(code + 0.02);
-            float bent = (texture2D(uVariation, fract(vWorld.xz * 0.27 + vWorld.y * 0.19)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 1.9)).r - 0.43) * 0.22;
-            float edge = (texture2D(uVariation, fract(vWorld.xz * 0.09 + vWorld.y * 0.05)).r - 0.43) * 1.1 + bent * 0.22;
+            float bent = (texture2D(uVariation, fract(vWorld.xz * 0.27)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 1.9)).r - 0.43) * 0.22;
+            float edge = (texture2D(uVariation, fract(vWorld.xz * 0.09)).r - 0.43) * 1.1 + bent * 0.22;
             edge *= other > face.x + face.y * 16.0 ? 1.0 : -1.0;
             share = clamp(((code - other) * 1.1111 - 0.5 - edge * 0.75) * 2.4 + 0.5, 0.0, 1.0);
             vec2 next = vec2(fract(other * 0.0625) * 16.0, floor(other * 0.0625));
             // Soil and snow slip off where it is too steep, below lies rock.
-            bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11 + vWorld.y * 0.07)).r - 0.43) * 0.4;
+            // These patterns leave out the height, it would cancel the way
+            // down a slope and draw streaks.
+            bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11)).r - 0.43) * 0.4;
             bare = clamp(bare * 4.5 + 0.5, 0.0, 1.0);
             // Sandstone below sand, both kinds run into each other as well.
             sandy = mix(face.x > 6.5 && face.x < 7.5 && face.y < 0.5 ? 1.0 : 0.0, next.x > 6.5 && next.x < 7.5 && next.y < 0.5 ? 1.0 : 0.0, share);
@@ -285,7 +287,11 @@ void main() {
             down = vec3(0.0, side.y - 1.0, side.y);
         }
     }
-    vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy), bare);
+    vec4 tex = mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share);
+    vec4 bedrock = mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy);
+    // Stones come through one by one, the dark joints between them stay green.
+    bare = clamp(bare * 3.0 - 1.0 + (bedrock.g - 0.5) * 3.0 * bare, 0.0, 1.0);
+    tex = mix(tex, bedrock, bare);
     vec4 material = texture2D(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? grit : ledge) : share > 0.5 ? beside : uv);
     // A blade of grass has one colour, not the pattern of the whole meadow.
     if (vTexCoord.x < 0.0 && vSurface.y > 0.25 && vSurface.y < 0.43) {
@@ -424,7 +430,8 @@ pub fn layered() -> [alloc::string::String; 2] {
         .replace(&alloc::format!("ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1){CELL}"), "ledge = large;")
         .replace("vec2((vWorld.x + vWorld.z) * 0.7, bent * 0.16 - vWorld.y)", "vec2((vLocal.x + vLocal.z) * 0.7, bent * 0.16 - vLocal.y)")
         .replace(&alloc::format!("grit = (vec2(15.0, 1.0) + fract(strata) * 0.8 + 0.1){CELL}"), "grit = strata;")
-        .replace("vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy), bare);", "layers.x = face.x + face.y * 16.0;\n    vec4 tex = mix(mix(texture2DArray(uTexture, vec3(uv, layers.x), uFine), texture2DArray(uTexture, vec3(beside, layers.y), uFine), share), mix(texture2DArray(uTexture, vec3(ledge, 1.0), uFine), texture2DArray(uTexture, vec3(grit, 31.0), uFine), sandy), bare);")
+        .replace("vec4 tex = mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share);", "layers.x = face.x + face.y * 16.0;\n    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, layers.x), uFine), texture2DArray(uTexture, vec3(beside, layers.y), uFine), share);")
+        .replace("mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy)", "mix(texture2DArray(uTexture, vec3(ledge, 1.0), uFine), texture2DArray(uTexture, vec3(grit, 31.0), uFine), sandy)")
         .replace("vec4 material = texture2D(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? grit : ledge) : share > 0.5 ? beside : uv);", "vec4 material = vec4(texture2DArray(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? vec3(grit, 31.0) : vec3(ledge, 1.0)) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x), uFine).rg, 0.0, tex.a);");
     [vs, fs]
 }
