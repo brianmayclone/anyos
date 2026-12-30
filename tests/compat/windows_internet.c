@@ -187,10 +187,10 @@ static void asynchronous(void) {
     CHECK(55, !WaitForSingleObject(a.closed, 5000) && !a.bad); // The failed handle closes itself.
     CHECK(56, InternetCloseHandle(c) && InternetCloseHandle(s));
 }
-// Exercise HTTP decoding independently of the cookie and callback tests.
+// Exercise HTTP decoding independently of the cookie tests.
 enum CodingMode { DEFAULT_RAW, ENABLED, DISABLED, BROKEN, RAW_RESPONSE, MISMATCH, ABSENT };
-static void coding(const W *path, enum CodingMode mode) {
-    H r = HttpOpenRequestW(connection, L"GET", path, 0, 0, 0, 0, 0);
+static void coding_request(const W *path, enum CodingMode mode, int async) {
+    H r = HttpOpenRequestW(connection, L"GET", path, 0, 0, 0, 0, async ? 77 : 0);
     U enabled = 1, total = 0, n;
     CHECK(60, r);
     if (mode != DEFAULT_RAW && !InternetSetOptionW(r, 65, &enabled, sizeof enabled)) {
@@ -206,17 +206,30 @@ static void coding(const W *path, enum CodingMode mode) {
     const W *headers = mode == ABSENT ? 0 : mode == MISMATCH ? other : accept;
     U length = 0;
     while (headers && headers[length]) ++length;
-    CHECK(61, HttpSendRequestW(r, headers, length, 0, 0) && status(r) == 200);
+    int sent = HttpSendRequestW(r, headers, length, 0, 0);
+    if (async) CHECK(74, !sent && settle(0) && !a.error && a.request == r);
+    CHECK(61, (async || sent) && status(r) == 200);
     const U size = 32769;
     for (;;) {
         if (mode == ENABLED) {
             U available = ~0u;
-            CHECK(73, InternetQueryDataAvailable(r, &available, 0, 0) &&
+            int ready = InternetQueryDataAvailable(r, &available, 0, 0);
+            if (async && !total) CHECK(75, !ready);
+            CHECK(73, (async ? settle(ready) : ready) &&
                       available <= size - total && (!!available == (total < size)));
         }
         if (!InternetReadFile(r, text, 73, &n)) {
-            CHECK(71, mode == BROKEN && GetLastError() == 12175); // ERROR_INTERNET_DECODING_FAILED
-            break;
+            if (async) {
+                CHECK(76, GetLastError() == 997 && !WaitForSingleObject(a.done, 20000));
+                if (!a.result) {
+                    CHECK(77, mode == BROKEN && a.error == 12175 && !n && total >= 8192);
+                    break;
+                }
+                CHECK(78, !a.error);
+            } else {
+                CHECK(71, mode == BROKEN && GetLastError() == 12175);
+                break;
+            }
         }
         CHECK(62, n <= 73);
         if (!n) {
@@ -235,6 +248,23 @@ static void coding(const W *path, enum CodingMode mode) {
     if (mode != BROKEN)
         CHECK(66, mode == ENABLED ? total == size : total && total < size);
     CHECK(67, InternetCloseHandle(r));
+    if (async) CHECK(79, !WaitForSingleObject(a.closed, 5000) && !a.bad);
+}
+static void coding(const W *path, enum CodingMode mode) {
+    coding_request(path, mode, 0);
+}
+static void async_coding(void) {
+    a.thread = GetCurrentThreadId();
+    a.done = CreateEventW(0, 0, 0, 0);
+    a.closed = CreateEventW(0, 0, 0, 0);
+    session = InternetOpenW(L"WXE probe", 1, 0, 0, 0x10000000);
+    CHECK(80, a.done && a.closed && session && !InternetSetStatusCallbackW(session, notify));
+    connection = InternetConnectW(session, L"10.0.2.2", 8791, 0, 0, 3, 0, 77);
+    CHECK(81, connection);
+    coding_request(L"/coding/gzip/members", ENABLED, 1);
+    coding_request(L"/coding/deflate", ENABLED, 1);
+    coding_request(L"/coding/gzip/members/corrupt", BROKEN, 1);
+    CHECK(82, a.handles == 4 && InternetCloseHandle(connection) && InternetCloseHandle(session));
 }
 
 #ifndef DECODING_ONLY
@@ -261,6 +291,7 @@ void start(void) {
         coding(L"/coding/gzip/members/truncated", BROKEN);
         coding(L"/coding/deflate/members", BROKEN);
         CHECK(68, InternetCloseHandle(connection) && InternetCloseHandle(session));
+        async_coding();
         ExitProcess(0);
     }
     synchronous();

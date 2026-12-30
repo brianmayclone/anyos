@@ -1140,7 +1140,12 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   and checked data availability through EOF. Truncated and corrupt final
   gzip members returned error 12175.
   The encoded controls checked the first byte and total length bounds.
-  Asynchronous decoding and application installers remain untested here.
+  Both probes also passed three asynchronous cases. With a nonzero request
+  context, the initial availability query completed on a worker thread for
+  multi-member gzip and zlib-wrapped deflate. Both yielded all 32,769 bytes.
+  A read of a gzip response with a corrupt final member delivered error
+  12175 through the completion callback after at least 8,192 decoded bytes.
+  These probes use a local server. They do not exercise an installer.
 - [Volatile registry keys](https://github.com/brianmayclone/anyos/issues/234)
   use bounded in-memory storage. A PE32 parent exchanged values with a
   Win64 child. After rebooting the same disk the persistent reply remained
