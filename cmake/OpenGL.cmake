@@ -1,6 +1,5 @@
-# OpenGL for 32-bit and 64-bit Windows programs. Mesa draws on VirGL, or on the processor
-# without a graphics card for the guest. It is compiled from the pinned source in
-# scripts/wxe-mesa. Finished builds are kept in the user's cache.
+# One Mesa WGL provider per Windows architecture. Prefer Zink on a Vulkan GPU,
+# then try VirGL and softpipe. Cache builds from the pinned Mesa sources.
 if(NOT ANYOS_ARCH STREQUAL "x86_64")
   return()
 endif()
@@ -32,6 +31,7 @@ foreach(_bits IN ITEMS 64 32)
     OUTPUT ${_opengl_files}
     COMMAND ${CMAKE_COMMAND} -E env "WXE_WGL_BITS=${_bits}" "JOBS=${ANYOS_HEAVY_JOBS}" bash "${_opengl_src}/stage-opengl.sh" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/wxe-opengl${_suffix}"
     DEPENDS "${_opengl_src}/stage-opengl.sh" "${_opengl_src}/place_dll.py" "${_opengl_src}/build.sh" "${_opengl_src}/mingw${_bits}.ini"
+        "${_opengl_src}/zink.patch" "${_opengl_src}/wgl-select.patch"
         "${_opengl_src}/virpipe.patch" "${_opengl_src}/wxe_pipe.h" "${_opengl_src}/mingw-names.sh"
     JOB_POOL heavy
     VERBATIM

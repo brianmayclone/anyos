@@ -4,9 +4,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 case ${WXE_WGL_DRIVER:-virgl} in
+    combined) drivers=virgl,softpipe,zink; backend=wxe_gallium_wgl; default=build/wxe-wgl ;;
     virgl) drivers=virgl,softpipe; backend=wxe_gallium_wgl; default=build/wxe-mesa ;;
     zink)  drivers=zink; backend=wxe_zink_wgl; default=build/wxe-zink ;;
-    *) echo "WXE_WGL_DRIVER must be virgl or zink" >&2; exit 1 ;;
+    *) echo "WXE_WGL_DRIVER must be combined, virgl or zink" >&2; exit 1 ;;
 esac
 case ${WXE_WGL_BITS:-64} in
     64) cross=mingw64.ini ;;
@@ -28,11 +29,20 @@ if [[ ! -d $source_dir ]]; then
     tar -xf "$archive" -C unpack
     if [[ $drivers != zink ]]; then
         patch --fuzz=0 -p1 -d "unpack/$source_dir" <"$here/virpipe.patch"
-    else
+    fi
+    if [[ $drivers == *zink ]]; then
         patch --fuzz=0 -p1 -d "unpack/$source_dir" <"$here/zink.patch"
     fi
+    if [[ $drivers == *,zink ]]; then
+        patch --fuzz=0 -p1 -d "unpack/$source_dir" <"$here/wgl-select.patch"
+    fi
+    echo "$drivers" > "unpack/$source_dir/.wxe-drivers"
     mv "unpack/$source_dir" .
     rmdir unpack
+fi
+if [[ ! -f $source_dir/.wxe-drivers || $(<"$source_dir/.wxe-drivers") != "$drivers" ]]; then
+    echo "Use a fresh work directory for the $drivers build." >&2
+    exit 1
 fi
 if [[ $drivers != zink ]]; then
     grep -q wxe_pipe.h "$source_dir/src/gallium/winsys/virgl/vtest/virgl_vtest_socket.c" || {

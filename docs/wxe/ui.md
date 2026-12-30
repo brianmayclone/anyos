@@ -435,9 +435,8 @@ subset. The tables below describe the intended extended API.
 
 The image contains OpenGL libraries for 32-bit and 64-bit programs: Mesa 25.0.7 under
 the MIT license, built from source by
-[stage-opengl.sh](../../scripts/wxe-mesa/stage-opengl.sh). It draws on the
-graphics card through VirGL, or on the processor (`softpipe`, slow) when the
-guest has none. `/System/share/wxe` holds `opengl32.dll` and
+[stage-opengl.sh](../../scripts/wxe-mesa/stage-opengl.sh). Both widths use one WGL provider
+with Zink, VirGL and softpipe. `/System/share/wxe` holds `opengl32.dll` and
 `wxe_gallium_wgl.dll`. `C:\Windows\System32` has links to them that every start
 of a program checks. A library in the folder of a program comes first, and a
 file that someone else put into `System32` stays.
@@ -453,10 +452,39 @@ GDI forwards pixel format selection and buffer swaps to the loaded
 `opengl32.dll`. The WXE window host presents the resulting DIB surface on a
 successful swap.
 
+### Choosing an OpenGL renderer
+
+When opening the first WGL screen, Mesa tries Zink on an integrated or
+discrete Vulkan GPU. The graphics queue must support Windows presentation
+and the device must offer a swapchain. A CPU device behind Venus is still
+a CPU. Without a suitable device or when Zink initialization fails, WGL
+tries VirGL and then softpipe. It keeps the chosen renderer for the process.
+This does not migrate a running context after a device is lost.
+
+To try a renderer for one program, put the option before its path.
+
+```text
+wxe run --env WXE_OPENGL=direct c:/t/gears.exe
+wxe run --env WXE_OPENGL=zink c:/t/gears.exe
+```
+
+`direct` skips Vulkan. `zink` also allows a software Vulkan device for
+testing. If it cannot start, the same direct fallback applies. Omit the
+option to use automatic selection. The two processes can use different
+renderers without changing the links in the Windows system directories.
+
 ### 32-bit OpenGL on the Windows desktop
 
 Compile [windows_wgl32.c](../../tests/graphics/windows_wgl32.c) with i686
-and x86_64 MinGW GCC and `-Os -static -lgdi32 -luser32`. On the 0.6.9171
+and x86_64 MinGW GCC and `-Os -static -lgdi32 -luser32`. Pass `direct` or
+`zink` to the probe to require the corresponding GL renderer (exit 24 on
+mismatch). Without an argument it reports the renderer and checks the
+pixels for either path. For example, with the Khronos loader installed,
+run `wxe run --env WXE_OPENGL=zink c:/t/route32.exe zink`. To test
+fallback in an image without the loader, keep the same environment and
+change only the last argument to `direct`.
+
+On the 0.6.9171
 base (`a71286e53c96`, QEMU VGA), PE32 failed loading OpenGL with error 126.
 With the development WXE and the PE32 Mesa provider, both probes selected
 a pixel format, read blue and red from GL and the window DC across swaps,
@@ -471,11 +499,29 @@ i686-w64-mingw32-gcc -Os -static -s -Iglad/include wgl/wglgears.c \
     glad/src/glad.c glad/src/glad_wgl.c -o gears.exe -lopengl32 -lgdi32 -lwinmm
 ```
 
-With no application-local DLLs, run
-`wxe run c:/t/gears.exe -geometry 320x320+120+100`. Three screenshots
-five seconds apart showed moving red, green and blue gears. Escape ended
-the program with exit 0. This checks software rendering and window
-presentation. Hardware acceleration and games remain untested.
+After `wxe setup`, use the same executable without application-local DLLs.
+
+```text
+wxe run --env WXE_OPENGL=direct c:/t/gears.exe -geometry 320x320+120+100
+wxe run --env WXE_OPENGL=zink c:/t/gears.exe -geometry 320x320+120+100
+```
+
+On the same QEMU VGA base with the combined Mesa build, development WXE
+and the Khronos loader, the 32-bit demo reported the following frame rates.
+Each mean uses five consecutive five-second intervals with vertical sync.
+
+| Requested path | Mean FPS | Range |
+| --- | ---: | ---: |
+| Direct (softpipe) | 65.7 | 65.3–66.0 |
+| Zink (Venus with llvmpipe) | 62.4 | 61.4–63.6 |
+
+Three screenshots per run showed moving red, green and blue gears.
+Escape closed each run with exit 0. The separate renderer and pixel probes
+passed at both widths. Automatic selection used softpipe. Explicit Zink
+used Venus with llvmpipe at 32 bits and llvmpipe at 64 bits.
+Without the loader, both probes fell back to softpipe even when requesting
+Zink, and again passed both color checks. These are synchronized software runs. GPU throughput and games remain
+untested.
 
 ### WGL symbol lookup
 
@@ -668,7 +714,7 @@ check does not establish Cycles GPU support or installer compatibility.
 
 ### Zink on Vulkan
 
-The Zink alternative uses the Win64 Venus provider described below. Use
+The standalone Zink diagnostic build uses the Win64 Venus provider described below. Use
 a separate directory for each backend. Zink needs a working Vulkan driver
 and has no software OpenGL fallback in this build.
 

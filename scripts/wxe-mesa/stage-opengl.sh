@@ -14,12 +14,7 @@ case $bits in
     32) arch=i686; package=i686; suffix=_32 ;;
     *) echo "WXE_WGL_BITS must be 32 or 64" >&2; exit 1 ;;
 esac
-id=$(cd "$here" && sha256sum build.sh "mingw$bits.ini" virpipe.patch wxe_pipe.h | sha256sum | cut -c1-32)
-# Selecting a cross file left the x86-64 recipe and all its inputs
-# unchanged. Keep using the published archive for exactly this revision.
-if [[ $bits == 64 && $id == 57c65dd3e7130f59ee03dd3406d0a803 ]]; then
-    id=7a37fb01fc7ea204a71b030b44adb0de
-fi
+id=$(cd "$here" && sha256sum build.sh "mingw$bits.ini" virpipe.patch zink.patch wgl-select.patch wxe_pipe.h | sha256sum | cut -c1-32)
 # prebuilt.py groups archives by everything before their final dash.
 part_name="wxe-opengl${suffix/_/-}-$id"
 store=${ANYOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/anyos}/wxe-opengl/$id
@@ -59,7 +54,7 @@ if ! intact; then
     fi
     work=$(cd "$2" && pwd)/$id
     PYTHONDONTWRITEBYTECODE=1 python3 "$here/../fetch_source.py" "$work" mesa
-    WXE_WGL_DRIVER=virgl bash "$here/build.sh" "$work"
+    WXE_WGL_DRIVER=combined bash "$here/build.sh" "$work"
     "$arch"-w64-mingw32-strip "$work"/provider/{opengl32,wxe_gallium_wgl}.dll
     mkdir -p "$(dirname "$store")"
     # Publish the complete directory at once. Another build may do the same.

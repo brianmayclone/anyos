@@ -13,6 +13,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Windows graphics
 
 - 32-bit Windows programs can draw with OpenGL and swap window buffers. The Mesa wglgears demo now shows its moving gears.
+- Both 32-bit and 64-bit Windows programs can use Zink on a Vulkan GPU. Set `WXE_OPENGL=direct` or `WXE_OPENGL=zink` for one program to override automatic selection.
 
 ### Surf
 

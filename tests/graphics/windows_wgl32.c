@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <GL/gl.h>
 #include <stdio.h>
+#include <string.h>
 
 static void fail(unsigned code, const char *what) {
     DWORD error = GetLastError();
@@ -23,7 +24,9 @@ static LRESULT CALLBACK procedure(HWND window, UINT msg, WPARAM w, LPARAM l) {
     return msg == WM_NCCREATE ? TRUE : DefWindowProcW(window, msg, w, l);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "direct") && strcmp(argv[1], "zink")))
+        fail(23, "usage: wglpixel [direct|zink]");
     HMODULE gdi = LoadLibraryW(L"gdi32.dll");
     NEED(1, gdi);
     HMODULE gl = LoadLibraryW(L"opengl32.dll");
@@ -67,9 +70,17 @@ int main(void) {
     HGLRC rc = p_wglCreateContext(dc);
     NEED(12, rc);
     NEED(13, p_wglMakeCurrent(dc, rc) && p_wglGetCurrentContext() == rc);
-    const GLubyte *renderer = p_glGetString(GL_RENDERER);
+    const char *renderer = (const char *)p_glGetString(GL_RENDERER);
     NEED(14, renderer && *renderer);
-    OutputDebugStringA((const char *)renderer);
+    // Zink can include the underlying driver name in parentheses.
+    const char *backend = !strncmp(renderer, "zink", 4) ? "zink" :
+        (!strncmp(renderer, "virgl", 5) || !strcmp(renderer, "softpipe")) ? "direct" : "unknown";
+    char line[512];
+    snprintf(line, sizeof line, "WGLPIXEL class=%s expected=%s renderer=%.400s\n",
+        backend, argc == 2 ? argv[1] : "any", renderer);
+    OutputDebugStringA(line);
+    if (argc == 2 && strcmp(argv[1], backend))
+        fail(24, "GL_RENDERER mismatch");
 
     // Invert red and blue on the second frame so a stale surface fails.
     for (unsigned frame = 0; frame < 2; ++frame) {
