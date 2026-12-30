@@ -4,7 +4,9 @@
 usage: fat_sticks.py DISK OUTPUT [--kernel KERNEL.elf] [--mbr]
 
 With --kernel, DISK must be the published clean anyos-uefi.img. Both kernel
-copies go into a disposable overlay. Without it, boot DISK in snapshot mode.
+copies go into a disposable overlay. The kernel must log controller and
+protocol at registration. Without --kernel, boot DISK in snapshot mode and
+check only the file operations and volume identities.
 
 One medium each at EHCI, xHCI, a USB SCSI drive and an SD card reader. anyOS copies,
 renames and deletes. Then the host compares every file and runs fsck.fat.
@@ -118,6 +120,23 @@ def mounted_media(log, mbr):
     return paths
 
 
+def check_transports(log, paths):
+    # The driver registers a disk after its auto-mount. Do not infer the
+    # selected transport from a detection message for an earlier probe.
+    for name, controller, protocol in (("ehci", b"Ehci", b"0x50"),
+                                       ("xhci", b"Xhci", b"0x50"),
+                                       ("uas", b"Xhci", b"0x62")):
+        path = paths[name].encode()
+        disk = path.removeprefix(b"/Volumes/disk").split(b"p")[0]
+        mounts = list(re.finditer(rb"\[auto-mount\] \S+ -> " + path + rb" \(\d+\)", log))
+        events = list(re.finditer(rb"USB Storage: (?:registered as )?disk " + disk +
+                                  rb" \(hd(\d+)\)([^\r\n]*)", log))
+        check(len(mounts) == len(events) == 1 and mounts[0].end() < events[0].start(),
+              f"{name}: missing or ambiguous USB registration")
+        check(events[0][1] == disk and events[0][2] == b" controller=" + controller +
+              b" protocol=" + protocol, f"{name}: unexpected USB transport")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("disk", type=Path)
@@ -158,6 +177,10 @@ def run(disk, out, work, kernel=None, mbr=False):
     with linux_gui.boot(args, disk, fresh=True) as guest:
         log = guest.log.read_bytes()
         paths = mounted_media(log, mbr)
+        if kernel:
+            check_transports(log, paths)
+        else:
+            print("Snapshot file check only, USB transports unverified", flush=True)
         for name, *_ in MEDIA:
             path = paths[name]
             target = " " + paths["ehci"] if name == "uas" else ""
@@ -167,7 +190,10 @@ def run(disk, out, work, kernel=None, mbr=False):
         if partition:
             images["ehci"] = partition.extract(work / "synced.img")
         found = {name: files(image) for name, image in images.items()}
-    errors = guest_diagnostics(log_path.read_bytes())
+    final_log = log_path.read_bytes()
+    if kernel:
+        check_transports(final_log, paths)
+    errors = guest_diagnostics(final_log)
     check(not errors, f"guest diagnostics: {errors}")
     if partition:
         images["ehci"] = partition.extract(work / "stopped.img")

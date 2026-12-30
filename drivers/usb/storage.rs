@@ -1090,9 +1090,11 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         blockdev::auto_mount_removable(disk_id);
 
         crate::serial_verbose_println!(
-            "  USB Storage: registered as disk {} (hd{})",
+            "  USB Storage: registered as disk {} (hd{}) controller={:?} protocol={:#04x}",
             disk_id,
-            disk_id
+            disk_id,
+            dev.controller,
+            iface.protocol
         );
     }
     true

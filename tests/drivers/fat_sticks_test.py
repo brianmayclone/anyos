@@ -106,6 +106,22 @@ class MountTest(unittest.TestCase):
                                      "uas": "/Volumes/disk14", "xhci": "/Volumes/disk13",
                                      "card": "/Volumes/disk10"})
 
+    def test_registration_confirms_transport_until_shutdown(self):
+        for mbr in (False, True):
+            mounts = self.log(mbr)
+            paths = fat_sticks.mounted_media(mounts, mbr)
+            events = (b"\r\nUSB Storage: registered as disk 12 (hd12) controller=Ehci protocol=0x50"
+                      b"\r\nUSB Storage: registered as disk 13 (hd13) controller=Xhci protocol=0x50"
+                      b"\r\nUSB Storage: registered as disk 14 (hd14) controller=Xhci protocol=0x62\r\n")
+            log = mounts + events
+            fat_sticks.check_transports(log, paths)
+            for bad in (mounts, events + mounts, log + events,
+                        log.replace(b"Ehci", b"Xhci"), log.replace(b"hd13", b"hd12"),
+                        log.replace(b"0x62", b"0x50"), log.replace(b"0x50", b"0x500"),
+                        log + b"USB Storage: disk 14 (hd14) removed\n"):
+                with self.subTest(mbr=mbr, log=bad), self.assertRaises(RuntimeError):
+                    fat_sticks.check_transports(bad, paths)
+
     def test_four_paths_alone_do_not_identify_a_medium(self):
         log = self.log(True)
         for old, new in [(b"size=614400", b"size=614401"), (b"start=2048", b"start=1"),
