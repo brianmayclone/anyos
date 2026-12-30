@@ -31,12 +31,18 @@ license and source before installing. The installer may ask for additional
 steps. Apps that need Microsoft's package delivery service have no install
 button. The Store supports free programs only.
 
+For Windows apps, **Remove** appears when the Store recognizes a supported
+uninstall command or can verify the original MSI package. Removal may still
+require system authorization.
+
 ## What the labels mean
 
 | Label | Meaning |
 | --- | --- |
 | Tested | The task in the description worked in anyOS. |
 | Tested, limited | Only a part was checked, or something does not work. Read the details. |
+| Started | The app opened. Further tasks have not been verified. |
+| Not supported yet | The Store cannot install this edition on the current system. |
 | Not tested | Nobody has recorded a test. It may not start. |
 
 ## The first Linux program

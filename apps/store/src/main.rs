@@ -261,7 +261,11 @@ fn install_package(index: usize, remove: bool) {
     state.installing = pkg.name.clone();
     state.removing = remove;
     let job = if let Some(product)=&pkg.product{
-        if remove && !pkg.present || !remove && (pkg.level()==Some(0) || product.installer.is_none()){return;}
+        if remove && (!pkg.present || !state.inventory.can_remove(product))
+            || !remove && (pkg.level() == Some(0) || product.installer.is_none())
+        {
+            return;
+        }
         lxe::Job::Windows{product:(**product).clone(),remove}
     }else if let Some(android) = &pkg.android {
         let allowed = if remove { pkg.present } else { android.runnable && (!pkg.present || android.update) };

@@ -210,14 +210,23 @@ pub fn package(product: &Product) -> PackageInfo {
 pub struct Inventory {
     offline: Vec<Product>,
     installed: Vec<(String, String, String)>,
+    removable: Vec<String>,
 }
 
 impl Inventory {
+    pub fn can_remove(&self, product: &Product) -> bool {
+        self.removable.contains(&product.id)
+    }
+
     pub fn reload(&mut self, packages: &mut Vec<PackageInfo>) {
-        let entries = libmsstore::installed_entries();
+        let entries = libmsstore::installed_actions();
+        self.removable.clear();
         self.installed.clear();
         self.offline.clear();
-        for (product, path) in entries {
+        for (product, path, removable) in entries {
+            if removable {
+                self.removable.push(product.id.clone());
+            }
             self.installed
                 .push((product.id.clone(), product.version.clone(), path));
             self.offline.push(product);

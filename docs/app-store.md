@@ -98,8 +98,9 @@ HTTPS and 256 MiB. It reads the saved file back and verifies the entire SHA-256
 digest before handing it to WXE. The Store runs under your account.
 Cancelling authorization does not start another installer. A successful
 setup must also produce an identifiable shortcut. Opening, updating and
-removal use the recorded product and installation evidence. A missing
-uninstall registration can prevent removal. See [Windows Store checks](../tests/compat/windows_store.md).
+removal use the recorded product and installation evidence. The Store shows **Remove**
+only for a supported EXE uninstall command or a verified cached MSI. The
+worker checks the current installation again when removal starts. See [Windows Store checks](../tests/compat/windows_store.md).
 
 ### Windows installer checks
 
