@@ -64,6 +64,14 @@ Der Hilfsprozess `wxeui` (T19643) endete mit Status 1. Das Protokoll
 bestätigt den dauerhaften Schreibvorgang für `putty.exe` (1 341 080 Bytes).
 Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 
+## Wiederholte Starts
+
+Von zwölf Programmen erreichten elf ein sichtbares Hauptfenster.
+Bei GParted endete `pkexec` mit Status 127, der Starter mit Status 1 (#2974). Bei VS Code
+trat trotz sichtbarer Startseite ein Fehler in mehreren Prozessen auf
+(#2969). Bei Zotero funktionierte das Dateimenü, die Werkzeugleiste
+zeigte keine weiteren Einträge (#2985).
+
 ## Vergleich mit der Erstwertung
 
 | ID | Programm | Version | Installation | Start | Befund |
@@ -94,7 +102,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | M17 | OBS Studio | Store, OBS Studio 33.0.3 Apple Silicon | – | ja | Normal Mode → Continue → Hauptfenster und Einrichtungsassistent. Abgebrochen, regulär geschlossen, Status 0. Audio blieb gesperrt. Keine Aufnahme (#2979). |
 | M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ja | Nach zunächst dunklem Fenster erschienen Menü und Startseite. Das Protokoll enthält fünf SIGSEGV bei mxe-host. Beim ersten meldete der Gast 162 MiB freien Speicher, bei den vier späteren jeweils 0 MiB. Ursache offen. Bearbeiten ungeprüft (#2969). |
 | M19 | Thunderbird | Thunderbird 162.0 Universal | ja | – | Surf behält „macOS“ bei und liefert die DMG (#2978). Finder → Systemfreigabe → „Installed“, Status 0. Zwei Einträge „Thunderbird“ und zusätzlich „Thunderbird (Mac)“ im Appmenü (#2952). Die beiden gleichnamigen Einträge nennen keine Plattform (#3028). |
-| M20 | Zotero | Zotero 11.0 Universal | – | ? | Offen. |
+| M20 | Zotero | Zotero 11.0 Universal | – | ja | „File → New Item → Book“ speichert „Buch M20 Datei“. Nach Kaltstart genau dieser eine Eintrag, Typ Book. „Quit Zotero“ endet mit Status 0 (#2977). Über die Werkzeugleiste erzeugten „Book“ und „Journal Article“ keinen sichtbaren Eintrag (#2985). |
 | R002 | Chrome | Chrome | ? | – | Surf, kein Download nach Klick. „Andere Plattformen“ zeigt zweimal „Default label“, die erste Liste enthält nur eine Leerzeile (#2867). |
 | R003 | Firefox | Firefox 162.0.2 Windows x64, Deutsch | ja | – | Surf, SHA-256 unverändert. Finder → Standardinstallation abgeschlossen, automatischen Start abgewählt. Beide Setup-Prozesse Status 0, Schreibtischsymbol sichtbar (#2866). regsvr32 endet mit 3, default-browser-agent mit 2147549183. Start offen (#2889). |
 | R005 | Zoom Workplace | Zoom Workplace | ? | – | Surf zeigt nach „Client“ in der Fußzeile weiterhin keine Paketauswahl (#2869). Kein Download. |
