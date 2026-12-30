@@ -1,9 +1,52 @@
 //! Loads package sources and maintains the current selection.
 //! AppState keeps indices valid until the next catalog reload.
 use super::*;
+use crate::{
+    catalog::Coverage,
+    grouping::{self, matches_search, Group, Offer},
+    identity::{self, Platform},
+};
 
 impl PackageInfo {
+    pub(super) fn source_id(&self) -> (Platform, &str) {
+        if let Some(id) = &self.windows {
+            (Platform::Windows, id)
+        } else if let Some(app) = &self.android {
+            (Platform::Android, &app.id)
+        } else if let Some(mac) = &self.mac {
+            (Platform::Mac, &mac.bundle)
+        } else if let Some(entry) = &self.linux {
+            (Platform::Linux, &entry.id)
+        } else {
+            (Platform::Native, &self.name)
+        }
+    }
+
+    pub(super) fn level(&self) -> Option<u8> {
+        let (platform, id) = self.source_id();
+        if self.android.as_ref().is_some_and(|app| !app.runnable) {
+            return Some(0);
+        }
+        identity::evidence(platform, id).or_else(|| {
+            if let Some(entry) = &self.linux {
+                match entry.coverage {
+                    Coverage::Tested => Some(3),
+                    Coverage::Limited => Some(2),
+                    Coverage::Experimental => None,
+                }
+            } else {
+                self.mac
+                    .as_ref()
+                    .filter(|mac| mac.offered.is_some())
+                    .map(|mac| if mac.tested { 3 } else { 2 })
+            }
+        })
+    }
+
     pub(super) fn key(&self) -> PackageKey {
+        if let Some(id) = &self.windows {
+            return PackageKey::Windows(id.clone());
+        }
         if let Some(app) = &self.android {
             return PackageKey::Android(app.id.clone());
         }
@@ -47,7 +90,8 @@ impl AppState {
     pub(super) fn reload(&mut self) {
         self.packages = apkg::load_index();
         self.installed = apkg::load_installed();
-        (self.known, self.debian) = feed::load();
+        let (known, debian) = feed::load();
+        self.known = known;
         let config = LxeConfig::load();
         // Keep thousands of filesystem checks out of the search input handler.
         self.linux_ids = fs::read_to_string(&format!("{}/var/lib/dpkg/status", config.rootfs))
@@ -65,8 +109,15 @@ impl AppState {
                 entry.clone(),
                 !self.incomplete.contains(&entry.id) && lxe::installed(&config, &entry.id),
             );
-            package.outdated = package.present && liblxecore::runtime::update_available(&config, &entry.id);
+            package.outdated =
+                package.present && liblxecore::runtime::update_available(&config, &entry.id);
             self.packages.push(package);
+        }
+        // Keep every edition available for searches by another edition's alias.
+        for entry in catalog::search_debian(&debian, &self.known, "") {
+            let present =
+                self.linux_ids.contains(&entry.id) && !self.incomplete.contains(&entry.id);
+            self.packages.push(PackageInfo::linux(entry, present));
         }
         self.packages.extend(mac::offers());
         self.bundles.clear();
@@ -77,6 +128,19 @@ impl AppState {
         }
         self.launchers.clear();
         for pkg in &mut self.packages {
+            let (platform, id) = pkg.source_id();
+            let category = identity::category(platform, id).or_else(|| {
+                if platform == Platform::Android {
+                    categories::android(id)
+                } else {
+                    None
+                }
+            });
+            if let Some(category) = category {
+                pkg.category = category.into();
+            } else if matches!(pkg.category.as_str(), "android" | "macos") {
+                pkg.category = "misc".into();
+            }
             if let Some(app) = &pkg.linux {
                 if pkg.present {
                     pkg.bundle = resolve_launcher(app, &self.bundles, &mut self.launchers);
@@ -108,24 +172,18 @@ impl AppState {
                 pkg.bundle = self.launchers.get(&entry.id).cloned().flatten();
             }
         }
-        if matches!(self.tab, DEBIAN | INSTALLED) || !self.search.is_empty() || self.tab > UPDATES {
-            for entry in catalog::search_debian(&self.debian, &self.known, &self.search) {
+        self.rows = self.results();
+        // Preserve manual apt package entry only when no catalog contains a match.
+        if self.rows.is_empty() && !self.search.is_empty() && !self.hide_unsupported {
+            if let Some(entry) = catalog::search_debian("", &self.known, &self.search).pop() {
                 let present =
                     self.linux_ids.contains(&entry.id) && !self.incomplete.contains(&entry.id);
-                if self.tab == INSTALLED && !present {
-                    continue;
-                }
-                if self.tab > UPDATES && !ui::matches(self.tab, &entry.category) {
-                    continue;
-                }
-                let bundle = if present {
-                    resolve_launcher(&entry, &self.bundles, &mut self.launchers)
-                } else {
-                    None
-                };
                 let mut pkg = PackageInfo::linux(entry, present);
-                pkg.bundle = bundle;
+                if let Some(app) = pkg.linux.as_ref().filter(|_| present) {
+                    pkg.bundle = resolve_launcher(app, &self.bundles, &mut self.launchers);
+                }
                 self.packages.push(pkg);
+                self.rows = self.results();
             }
         }
         self.detail = None;
@@ -146,80 +204,72 @@ impl AppState {
         }
     }
 
-    pub(super) fn results(&self) -> Vec<usize> {
-        if self.discover() {
-            let rows: Vec<usize> = PICKS
-                .iter()
-                .filter_map(|name| {
-                    self.packages
-                        .iter()
-                        .position(|p| p.android.is_none() && p.mac.is_none() && p.name.eq_ignore_ascii_case(name))
-                })
-                .collect();
-            return rows;
-        }
-        let mut rows: Vec<usize> = self
+    fn results(&self) -> Vec<Group> {
+        let query = self.search.as_str();
+        let offers: Vec<_> = self
             .packages
             .iter()
-            .enumerate()
-            .filter_map(|(i, pkg)| {
-                match self.tab {
-                    ANDROID if !pkg.android.as_ref().is_some_and(|app| {
-                        app.visible(self.hide_unsupported)
-                    }) => return None,
-                    NATIVE if pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() => return None,
-                    MACOS if pkg.mac.is_none() => return None,
-                    DEBIAN if pkg.linux.is_none() => return None,
-                    INSTALLED if apkg::get_status(pkg, &self.installed) == PkgStatus::Available => {
-                        return None
-                    }
-                    UPDATES if apkg::get_status(pkg, &self.installed) != PkgStatus::Updatable => {
-                        return None
-                    }
-                    idx if idx > UPDATES && !ui::matches(idx, &pkg.category) => return None,
-                    _ => {}
-                }
-                if self.search.is_empty()
-                    || pkg
-                        .linux
-                        .as_ref()
-                        .is_some_and(|app| app.matches(&self.search))
-                    || pkg
-                        .android
-                        .as_ref()
-                        .is_some_and(|app| apkg::matches_search(&app.id, &self.search))
-                    || apkg::matches_search(&pkg.name, &self.search)
-                    || apkg::matches_search(pkg.title(), &self.search)
-                    || apkg::matches_search(&pkg.description, &self.search)
+            .map(|pkg| {
+                let (platform, id) = pkg.source_id();
+                let level = pkg.level();
+                let eligible = match self.tab {
+                    INSTALLED => apkg::get_status(pkg, &self.installed) != PkgStatus::Available,
+                    UPDATES => apkg::get_status(pkg, &self.installed) == PkgStatus::Updatable,
+                    DISCOVER => true,
+                    tab => ui::matches(tab, &pkg.category),
+                } && (pkg.present || !self.hide_unsupported || level != Some(0));
+                let rank = if self.discover() {
+                    PICKS
+                        .iter()
+                        .position(|name| {
+                            pkg.android.is_none()
+                                && pkg.mac.is_none()
+                                && pkg.name.eq_ignore_ascii_case(name)
+                        })
+                        .map(|i| i as u8)
+                } else if query.is_empty() {
+                    Some(0)
+                } else if identity::lookup(platform, id)
+                    .is_some_and(|key| key.eq_ignore_ascii_case(query))
                 {
-                    Some(i)
+                    Some(0)
+                } else if pkg.linux.as_ref().is_some_and(|app| app.matches(query))
+                    || matches_search(id, query)
+                    || matches_search(pkg.title(), query)
+                    || matches_search(&pkg.description, query)
+                {
+                    let names = pkg.linux.as_ref().map_or(id, |app| app.aliases.as_str());
+                    Some(catalog::rank(pkg.title(), names, query))
                 } else {
                     None
+                };
+                Offer {
+                    platform,
+                    id,
+                    eligible,
+                    rank,
+                    level,
                 }
             })
             .collect();
-        if !self.search.is_empty() {
-            rows.sort_by_cached_key(|&i| {
-                let pkg = &self.packages[i];
-                let names = pkg.linux.as_ref().map_or(pkg.name.as_str(), |app| app.aliases.as_str());
-                catalog::rank(pkg.title(), names, &self.search)
-            });
+        grouping::search(&offers, query)
+    }
+
+    pub(super) fn variants(&self, index: usize) -> Vec<usize> {
+        let (platform, id) = self.packages[index].source_id();
+        if identity::lookup(platform, id).is_some() {
+            if let Some(row) = self.rows.iter().find(|row| row.variants.contains(&index)) {
+                return row.variants.clone();
+            }
         }
-        if self.tab == ANDROID {
-            rows.sort_by_key(|&i| {
-                !self.packages[i]
-                    .android
-                    .as_ref()
-                    .is_some_and(|app| app.runnable)
-            });
-        }
-        rows
+        alloc::vec![index]
     }
 
     pub(super) fn render(&mut self) {
         // Keep only installation rings for the current page.
         self.catalog_ring = None;
-        self.android_filter.set_visible(self.tab == ANDROID && self.detail.is_none() && !self.starting);
+        self.android_filter
+            .set_visible(!self.search.is_empty() && self.detail.is_none() && !self.starting);
         self.rings.get_mut().clear();
         self.artwork.originals.get_mut().forget();
         self.content.clear();

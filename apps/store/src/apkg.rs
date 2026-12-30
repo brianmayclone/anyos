@@ -21,6 +21,8 @@ pub struct PackageInfo {
     pub android: Option<crate::android::Android>,
     pub linux: Option<crate::catalog::Entry>,
     pub mac: Option<crate::mac::Mac>,
+    /// A shortcut published by WXE, independent of the native package index.
+    pub windows: Option<String>,
     pub present: bool,
     /// Linux only: the store knows another version than the installed one.
     pub outdated: bool,
@@ -51,6 +53,7 @@ impl PackageInfo {
             android: None,
             linux: Some(app),
             mac: None,
+            windows: None,
             present,
             outdated: false,
             bundle: None,
@@ -64,7 +67,7 @@ impl PackageInfo {
     pub fn title(&self) -> &str {
         if self.name == "surf" {
             "Surf"
-        } else if self.linux.is_none() && self.android.is_none() && self.mac.is_none() && self.bundle.is_some() {
+        } else if self.linux.is_none() && self.android.is_none() && self.mac.is_none() && self.windows.is_none() && self.bundle.is_some() {
             anyos_std::i18n::t(&self.name)
         } else {
             &self.name
@@ -146,6 +149,7 @@ pub fn load_index() -> Vec<PackageInfo> {
             android: None,
             linux: None,
             mac: None,
+            windows: None,
             present: false,
             outdated: false,
             bundle: None,
@@ -195,7 +199,7 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
 /// Determine installation status of a package.
 pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus {
-    if pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
+    if pkg.windows.is_some() || pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
     {
         return if pkg.present && (pkg.outdated || pkg.android.as_ref().is_some_and(|app| app.update)) {
             PkgStatus::Updatable
@@ -354,16 +358,6 @@ pub fn format_size(bytes: u64) -> String {
     anyos_std::i18n::size(bytes)
 }
 
-/// Search thousands of package summaries without allocating two Strings per row.
-pub fn matches_search(text: &str, query: &str) -> bool {
-    if query.is_empty() { return true; }
-    if query.is_ascii() {
-        return text.as_bytes().windows(query.len())
-            .any(|candidate| candidate.eq_ignore_ascii_case(query.as_bytes()));
-    }
-    text.to_lowercase().contains(query.to_lowercase().as_str())
-}
-
 /// Resolve icon paths late. A user can move bundles into personal subfolders.
 pub fn discover(
     entries: &mut Vec<PackageInfo>,
@@ -424,11 +418,12 @@ pub fn discover(
             crate::mac::installed(entries, id, name, prop("version=").unwrap_or(""), path);
             continue;
         }
+        let windows = prop("wxe_link=").and_then(|_| prop("id=")).map(String::from);
         let description = anyos_std::i18n::t(prop("description=").unwrap_or(""));
         let version = prop("version=").unwrap_or("");
         if let Some(pkg) = entries
             .iter_mut()
-            .find(|e| e.linux.is_none() && e.mac.is_none() && e.name.eq_ignore_ascii_case(name))
+            .find(|e| windows.is_none() && e.windows.is_none() && e.bundle.is_none() && e.linux.is_none() && e.mac.is_none() && e.name.eq_ignore_ascii_case(name))
         {
             if !description.is_empty() { pkg.description = description.into(); }
             pkg.bundle = Some(path);
@@ -458,6 +453,7 @@ pub fn discover(
             android: None,
             linux: None,
             mac: None,
+            windows,
             present: true,
             outdated: false,
             bundle: Some(path),

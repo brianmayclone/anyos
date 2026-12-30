@@ -66,12 +66,8 @@ const LIST_TOP: i32 = 54;
 const M: u32 = 26;
 const NAV: &[(&str, &str, &[&str])] = &[
     ("Discover", "compass", &[]),
-    ("anyOS", "apps", &[]),
-    ("Debian", "package", &[]),
-    ("Android", "brand-android", &[]),
-    ("macOS", "device-laptop", &[]),
-    ("Installed", "circle-check", &[]),
     ("Updates", "refresh", &[]),
+    ("Installed", "circle-check", &[]),
     (
         "Creativity",
         "palette",
@@ -202,9 +198,9 @@ impl Sidebar {
         self.scroll.set_size(SIDE, h - LIST_TOP as u32 - 48);
         // Next to it is room for the scroll bar.
         self.list.set_size(SIDE - 12, (stride * NAV.len() as i32 + 40) as u32);
-        self.header.set_position(22, 13 + stride * (crate::UPDATES as i32 + 1));
+        self.header.set_position(22, 13 + stride * (crate::INSTALLED as i32 + 1));
         for (i, (bg, icon, label, hit)) in self.items.iter().enumerate() {
-            let y = 6 + stride * i as i32 + if i > crate::UPDATES { 36 } else { 0 };
+            let y = 6 + stride * i as i32 + if i > crate::INSTALLED { 36 } else { 0 };
             bg.set_position(8, y);
             bg.set_visible(i == tab);
             icon.set_position(20, y + 5);
@@ -246,7 +242,7 @@ fn remove_pill(view: &ui::View, x: i32, y: i32, click: impl FnMut(&ui::ClickEven
     button.set_mark(ui::Mark::Delete);
 }
 
-fn activity(state: &AppState, index: usize, x: i32, y: i32, color: u32) -> bool {
+fn activity(view: &ui::View, state: &AppState, index: usize, x: i32, y: i32, color: u32) -> bool {
     if !state
         .active
         .as_ref()
@@ -259,7 +255,7 @@ fn activity(state: &AppState, index: usize, x: i32, y: i32, color: u32) -> bool 
     ring.set_position(x, y);
     ring.set_spinner_color(color);
     ring.set_progress(crate::progress::read());
-    state.content.add(&ring);
+    view.add(&ring);
     state.rings.borrow_mut().push(ring);
     true
 }
@@ -308,7 +304,7 @@ fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
         icon.set_position(x + (w - size) as i32 - 12, y + ((h - size) / 2) as i32);
     }
     view.add(&icon);
-    if activity(state, index, x + inset + 37, y + h as i32 - 46, 0xffffffff) {
+    if activity(view, state, index, x + inset + 37, y + h as i32 - 46, 0xffffffff) {
         return;
     }
     pill(
@@ -368,30 +364,6 @@ fn category_name(pkg: &apkg::PackageInfo) -> &'static str {
     })
 }
 
-fn badge(view: &ui::View, pkg: &apkg::PackageInfo, x: i32, y: i32, available: u32) {
-    let tc = ui::theme::colors();
-    let (platform, status) = if let Some(app) = &pkg.android {
-        ("AXE", if app.runnable { "Beta" } else { "Not supported yet" })
-    } else if let Some(entry) = &pkg.linux {
-        ("LXE", entry.coverage.label())
-    } else if let Some(mac) = &pkg.mac {
-        let coverage = if mac.tested { Coverage::Tested } else { Coverage::Limited };
-        ("MXE", if mac.offered.is_some() { coverage.label() } else { "" })
-    } else {
-        ("anyOS", "")
-    };
-    let label = if status.is_empty() { platform.into() } else { format!("{platform} · {}", t(status)) };
-    let label = fit(&label, available.saturating_sub(14), 10);
-    let width = (ui::measure_text(&label, 0, 10).0 + 14).min(available);
-    let bg = art::rounded(width, 17, 7, tc.control_bg);
-    bg.set_position(x, y);
-    view.add(&bg);
-    let tag = text(&label, x, y, width, 10, tc.text_secondary, false);
-    tag.set_size(width, 17);
-    tag.set_text_align(ui::TEXT_ALIGN_CENTER);
-    view.add(&tag);
-}
-
 fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     let pkg = &state.packages[index];
     let status = apkg::get_status(pkg, &state.installed);
@@ -408,10 +380,9 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
         }
         name.push('…');
     }
-    view.add(&text(&name, x + 60, y + 1, label_width, 14, tc.text, true));
+    view.add(&text(&name, x + 60, y + 9, label_width, 14, tc.text, true));
     let subtitle = fit(summary(pkg), label_width, 12);
-    view.add(&text(&subtitle, x + 60, y + 23, label_width, 12, tc.text_secondary, false));
-    badge(view, pkg, x + 60, y + 46, width - 65);
+    view.add(&text(&subtitle, x + 60, y + 31, label_width, 12, tc.text_secondary, false));
     // Icon, name and description all lead to the details.
     let hit = text("", x, y, width - 92, 12, tc.text, false);
     hit.set_size(width - 92, 64);
@@ -432,7 +403,7 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
             PkgStatus::Updatable => t("Update"),
         }
     };
-    if !activity(state, index, x + width as i32 - 54, y + 16, link()) {
+    if !activity(view, state, index, x + width as i32 - 54, y + 16, link()) {
         pill(
             view,
             x + width as i32 - 84,
@@ -477,9 +448,9 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         t(NAV[state.tab].0)
     };
     view.add(&text(title, M as i32, 14, inner, 28, tc.text, true));
-    let rows = state.results();
+    let rows = &state.rows;
     let mut top = 68;
-    if state.tab == crate::ANDROID {
+    if !state.search.is_empty() {
         let label = t("Hide unsupported apps");
         let width = ui::measure_text(label, 0, 14).0 + 42;
         let filter = &state.android_filter;
@@ -490,13 +461,7 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         } else { 20 };
         filter.set_position((SIDE + w - M - width) as i32, y);
     }
-    if state.tab == crate::ANDROID && state.catalog_job.is_some()
-        && state.search.is_empty() && rows.is_empty()
-    {
-        loading(state, w, h, t("Loading Android apps…"));
-        return;
-    }
-    if discover {
+    if discover && h >= 450 {
         let hero_h = (h / 3).clamp(160, 208);
         if inner >= 635 {
             let first = (inner - 14) * 56 / 100;
@@ -521,11 +486,6 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     state.page = state.page.min(pages - 1);
     let header = if discover {
         t("Editor’s picks").into()
-    } else if state.tab == crate::ANDROID {
-        match rows.len() {
-            1 => format!("Android  ·  {}", t("1 app")),
-            n => format!("Android  ·  {n} {}", t("apps")),
-        }
     } else if rows.len() == 1 {
         t("1 app").into()
     } else {
@@ -588,13 +548,15 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     }
     top += 36;
     let col_width = (inner + 26) / cols;
-    for (pos, &index) in rows
+    for (pos, group) in rows
         .iter()
         .skip(state.page * page_size as usize)
         .take(page_size as usize)
         .enumerate()
     {
         let i = pos as u32;
+        let index = state.active.as_ref().and_then(|key| group.variants.iter()
+            .copied().find(|&i| state.packages[i].key() == *key)).unwrap_or(group.selected);
         row(
             state,
             index,
@@ -604,9 +566,7 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         );
     }
     if rows.is_empty() {
-        let empty = if state.tab == crate::ANDROID && !state.hide_unsupported && state.search.is_empty() {
-            t("No verified Android apps available. Try Refresh.")
-        } else if state.tab == crate::UPDATES {
+        let empty = if state.tab == crate::UPDATES {
             t("No updates available.")
         } else {
             t("No matching apps.")

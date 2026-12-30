@@ -2,6 +2,10 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
+## Next version
+
+- App Store brings editions of the same program together in search and categories. Choose a version before installing or use the recommendation based on recorded tests. [#2898](https://github.com/brianmayclone/anyos/issues/2898)
+
 ## 0.6.9436 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).

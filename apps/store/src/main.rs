@@ -9,8 +9,11 @@ mod apkg;
 mod art;
 mod axe;
 mod catalog;
+mod categories;
 mod feed;
 mod library;
+mod identity;
+mod grouping;
 mod lxe;
 mod mac;
 mod originals;
@@ -34,12 +37,8 @@ use libanyui_client as anyui;
 use liblxecore::config::LxeConfig;
 
 const DISCOVER: usize = 0;
-const NATIVE: usize = 1;
-const DEBIAN: usize = 2;
-const ANDROID: usize = 3;
-const MACOS: usize = 4;
-const INSTALLED: usize = 5;
-const UPDATES: usize = 6;
+const UPDATES: usize = 1;
+const INSTALLED: usize = 2;
 const PICKS: &[&str] = &[
     "Visual Studio Code",
     "GIMP",
@@ -60,7 +59,7 @@ struct AppState {
     packages: Vec<PackageInfo>,
     installed: Vec<InstalledEntry>,
     known: Vec<catalog::Entry>,
-    debian: String,
+    rows: Vec<grouping::Group>,
     linux_ids: BTreeSet<String>,
     // dpkg can record a package before a cache builder fails. Keep Retry
     // available across navigation and feed refreshes until the worker succeeds.
@@ -86,8 +85,6 @@ struct AppState {
     catalog_job: Option<axe::Refresh>,
     catalog_ring: Option<anyui::Spinner>,
     android_filter: anyui::Checkbox,
-    android_checked: bool,
-    android_cached: bool,
     hide_unsupported: bool,
     /// AXE requests awaiting the result from sessionhost.
     opening: Vec<u32>,
@@ -244,6 +241,7 @@ fn install_package(index: usize, remove: bool) {
         return;
     }
     let status = apkg::get_status(pkg, &state.installed);
+    if pkg.windows.is_some() { return; }
     if remove && pkg.mac.is_none() && pkg.bundle.is_some() && !state.installed.iter().any(|p| p.name == pkg.name) {
         return;
     }
@@ -411,6 +409,10 @@ fn poll() {
     // Present the initial window before scanning package databases.
     if state.starting {
         state.starting = false;
+        // Recheck local runtime profiles. Network refresh stays explicit.
+        if state.catalog_job.is_none() && axe::available() {
+            state.catalog_job = axe::refresh(true);
+        }
         state.reload();
         return;
     }
@@ -526,12 +528,7 @@ fn poll() {
         let code = process::try_waitpid(pid);
         if code != process::STILL_RUNNING {
             state.catalog_job = None;
-            state.android_checked = code == 0;
-            if state.android_cached && code != 0 && state.install.is_none() {
-                state.catalog_job = axe::refresh(false);
-            }
-            state.android_cached = false;
-            reload |= code == 0 || state.catalog_job.is_none();
+            reload = true;
         }
     }
     if let Some(pid) = state.refresh_pid {
@@ -563,22 +560,6 @@ fn poll() {
 fn select(tab: usize) {
     let state = app();
     state.tab = tab;
-    // Leave the large F-Droid index off the normal Store startup path.
-    if tab == ANDROID
-        && state.catalog_job.is_none()
-        && state.install.is_none()
-        && !state.android_checked
-    {
-        // Runtime profiles may have changed since the last system update.
-        // Re-evaluate the signed local index once, before fetching a new one.
-        if state.packages.iter().any(|pkg| pkg.android.is_some()) {
-            state.catalog_job = axe::refresh(true);
-            state.android_cached = state.catalog_job.is_some();
-        }
-        if state.catalog_job.is_none() {
-            state.catalog_job = axe::refresh(false);
-        }
-    }
     if !state.search.is_empty() {
         state.search.clear();
         state.sidebar.search.set_text("");
@@ -615,7 +596,7 @@ fn main() {
         let state = app();
         state.hide_unsupported = event.checked;
         state.page = 0;
-        state.render();
+        state.filter();
     });
     win.add(&android_filter);
     let status = anyui::Label::new("");
@@ -635,7 +616,7 @@ fn main() {
             packages: Vec::new(),
             installed: Vec::new(),
             known: Vec::new(),
-            debian: String::new(),
+            rows: Vec::new(),
             linux_ids: BTreeSet::new(),
             incomplete: BTreeSet::new(),
             bundles: BTreeMap::new(),
@@ -657,8 +638,6 @@ fn main() {
             catalog_job: None,
             catalog_ring: None,
             android_filter,
-            android_checked: false,
-            android_cached: false,
             hide_unsupported: false,
             opening: Vec::new(),
             install: None,
@@ -682,7 +661,7 @@ fn main() {
         if query != app().search {
             let state = app();
             state.search = query.into();
-            if !state.search.is_empty() && state.tab != ANDROID {
+            if !state.search.is_empty() {
                 state.tab = DISCOVER;
             }
             state.filter();

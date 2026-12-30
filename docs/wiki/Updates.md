@@ -29,7 +29,7 @@ The first command prints the newest version. In the second one, write its number
 - **Android** programs update themselves. You can turn that off in
   **Settings → Software Update**. In the published versions of anyOS, they
   [cannot be installed yet](../axe/README.md#published-versions).
-- **App Store → Updates** lists new versions of native, Android and macOS programs.
+- **App Store → Updates** lists new versions from all supported sources.
 - **Linux** programs are not updated there yet.
 
 ## Older versions

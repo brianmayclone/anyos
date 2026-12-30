@@ -1,14 +1,13 @@
 """The App Store on the stock English 1024x768 desktop, shared by the Android Store tests.
 
 All positions in the Store are here. After a change of its layout check them
-with the pictures "store", "catalog", "found" and "detail".
+with the pictures "store", "found" and "detail".
 """
 import re
 import time
 
-CATALOG = rb"AXE catalog: [1-9][0-9]* authenticated packages"
-ANDROID, SEARCH = (100, 256), (120, 105)
-FIRST_ACTION, FIRST_TITLE = (552, 210), (377, 187)
+SEARCH = (120, 105)
+FIRST_ACTION, FIRST_TITLE = (552, 210), (377, 196)
 DETAIL_ACTION = (309, 485)
 # Apps open upright, some then turn their window to landscape.
 CLOSE_APP, CLOSE_WIDE = (316, 51), (33, 115)
@@ -34,10 +33,6 @@ class Store:
         guest.wait(rb"first_present tid=.*size=964x\d+")
         time.sleep(2)
         guest.screenshot("store")
-        self.click(*ANDROID)
-        guest.wait(CATALOG, 180)
-        time.sleep(2)
-        guest.screenshot("catalog")
 
     def install(self, search, package):
         """Install the first hit. Returns the log since the click."""

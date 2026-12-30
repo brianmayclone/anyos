@@ -17,12 +17,19 @@ struct Flow {
 
 impl Flow {
     fn at(&self, usual: i32) -> i32 {
-        if self.low { self.bottom.get() } else { self.bottom.get().max(usual) }
+        if self.low {
+            self.bottom.get()
+        } else {
+            self.bottom.get().max(usual)
+        }
     }
 
     /// The next button, in a row of its own if this one is full.
     fn button(&self, usual: i32, width: u32) -> (i32, i32) {
-        let (mut x, mut y) = self.button.get().unwrap_or_else(|| (self.x, self.at(usual).max(self.bottom.get() + 8)));
+        let (mut x, mut y) = self
+            .button
+            .get()
+            .unwrap_or_else(|| (self.x, self.at(usual).max(self.bottom.get() + 8)));
         if x > self.x && x + width as i32 > self.x + self.width as i32 {
             (x, y) = (self.x, y + 42);
         }
@@ -32,11 +39,147 @@ impl Flow {
     }
 }
 
+fn platform(pkg: &apkg::PackageInfo) -> &'static str {
+    use crate::identity::Platform::*;
+    match pkg.source_id().0 {
+        Native => "anyOS",
+        Linux => "Linux",
+        Windows => "Windows",
+        Mac => "Mac",
+        Android => "Android",
+    }
+}
+
+fn version(state: &AppState, view: &ui::View, index: usize, inner: u32) -> i32 {
+    let tc = ui::theme::colors();
+    let pkg = &state.packages[index];
+    let variants = state.variants(index);
+    let status = |i| match apkg::get_status(&state.packages[i], &state.installed) {
+        PkgStatus::Available => "",
+        PkgStatus::Installed => t("Installed"),
+        PkgStatus::Updatable => t("Update available"),
+    };
+    let evidence = |item: &apkg::PackageInfo| match item.level() {
+        Some(3) => t(Coverage::Tested.label()),
+        Some(2) => t(Coverage::Limited.label()),
+        Some(1) => t("Started"),
+        Some(0) if item.android.as_ref().is_some_and(|app| !app.runnable) => t("Not supported yet"),
+        Some(0) => t("Launch failed"),
+        _ => t(Coverage::Experimental.label()),
+    };
+    let x = M as i32;
+    let mut y = 184;
+    if variants.len() > 1 {
+        let options: Vec<_> = variants
+            .iter()
+            .enumerate()
+            .map(|(pos, &i)| {
+                let item = &state.packages[i];
+                let mut label = String::from(platform(item));
+                match item.source_id() {
+                    (crate::identity::Platform::Linux, "transmission-gtk") => {
+                        label.push_str(" (GTK)")
+                    }
+                    (crate::identity::Platform::Linux, "kid3-qt" | "transmission-qt") => {
+                        label.push_str(" (Qt)")
+                    }
+                    (crate::identity::Platform::Linux, "kid3") => label.push_str(" (KDE)"),
+                    _ => {}
+                }
+                if pos == 0 && item.level() != Some(0) {
+                    label.push_str(" · ");
+                    label.push_str(t("Recommended"));
+                }
+                if !status(i).is_empty() {
+                    label.push_str(" · ");
+                    label.push_str(status(i));
+                }
+                let extra = format!(" · {}", evidence(item));
+                if ui::measure_text(&label, 0, 14).0 + ui::measure_text(&extra, 0, 14).0 + 48
+                    < inner.saturating_sub(88).min(440)
+                {
+                    label.push_str(&extra);
+                }
+                label
+            })
+            .collect();
+        let dropdown = ui::DropDown::new(&options.join("|"));
+        let selected = variants.iter().position(|&i| i == index).unwrap_or(0);
+        dropdown.set_selected_index(selected as u32);
+        let offset = if inner >= 420 { 88 } else { 0 };
+        view.add(&text(t("Version"), x, y + 3, 84, 14, tc.text, true));
+        if offset == 0 {
+            y += 28;
+        }
+        dropdown.set_position(x + offset, y);
+        dropdown.set_size((inner - offset as u32).min(440), 30);
+        dropdown.on_selection_changed(move |event| {
+            if let Some(&next) = variants.get(event.index as usize) {
+                let state = crate::app();
+                if state.detail == Some(index) && next != index {
+                    state.detail = Some(next);
+                    state.render();
+                }
+            }
+        });
+        view.add(&dropdown);
+        y += 38;
+    }
+    let source = if let Some(app) = &pkg.android {
+        libaxe::source(app.source).map_or_else(|| t("Official release"), |s| s.name)
+    } else if let Some(mac) = &pkg.mac {
+        mac.source
+    } else {
+        ""
+    };
+    let number = if pkg.linux.is_some() {
+        ""
+    } else {
+        &pkg.version
+    };
+    let parts = [platform(pkg), evidence(pkg), status(index), number, source];
+    let metadata = parts
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    view.add(&text(
+        &fit(&metadata, inner, 13),
+        x,
+        y,
+        inner,
+        13,
+        tc.text_secondary,
+        false,
+    ));
+    y + 32
+}
+
 pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
-    let view = &state.content;
+    let scroll = ui::ScrollView::new();
+    scroll.set_size(w, h.saturating_sub(54));
+    scroll.set_color(ui::theme::colors().window_bg);
+    let page = ui::View::new();
+    page.set_color(ui::theme::colors().window_bg);
+    let w = w - 12;
+    let inner = w - 2 * M;
+    let flow = Flow {
+        x: M as i32,
+        width: inner,
+        low: h < 520,
+        bottom: Cell::new(0),
+        button: Cell::new(None),
+    };
+    page.set_size(w, h);
+    scroll.add(&page);
+    state.content.add(&scroll);
+    body(state, &page, index, inner, &flow);
+    page.set_size(w, (flow.bottom.get() as u32 + 16).max(h - 54));
+}
+
+fn body(state: &AppState, view: &ui::View, index: usize, inner: u32, flow: &Flow) {
     let pkg = &state.packages[index];
     let tc = ui::theme::colors();
-    let inner = w - 2 * M;
     let x = M as i32;
     pill(
         view,
@@ -56,7 +199,7 @@ pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
     icon.set_position(x, 86);
     view.add(&icon);
     view.add(&text(
-        pkg.title(),
+        &fit(pkg.title(), inner - 110, 24),
         x + 110,
         89,
         inner - 110,
@@ -65,21 +208,16 @@ pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
         true,
     ));
     let width = inner - 110;
-    view.add(&text(&fit(summary(pkg), width, 14), x + 110, 123, width, 14, tc.text_secondary, false));
-    badge(view, pkg, x + 110, 154, width);
-    let metadata = if let Some(app) = &pkg.android {
-        let source = libaxe::source(app.source).map_or_else(|| t("Official release"), |s| s.name);
-        format!("{}  ·  {}  ·  {}", source, pkg.version, app.id)
-    } else if let Some(app) = &pkg.linux {
-        format!("{}  ·  {}", category_name(pkg), app.id)
-    } else if let Some(mac) = &pkg.mac {
-        let parts = [mac.source, pkg.version.as_str(), mac.bundle.as_str()];
-        parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("  ·  ")
-    } else {
-        format!("{}  ·  {}", pkg.version, category_name(pkg))
-    };
-    view.add(&text(&fit(&metadata, inner, 12), x, 185, inner, 12, tc.text_secondary, false));
-    let flow = Flow { x, width: inner, low: h < 480, bottom: Cell::new(213), button: Cell::new(None) };
+    view.add(&text(
+        &fit(summary(pkg), width, 14),
+        x + 110,
+        123,
+        width,
+        14,
+        tc.text_secondary,
+        false,
+    ));
+    flow.bottom.set(version(state, view, index, inner));
     let line = |s: &str, y: i32, sz: u32, color: u32| {
         let y = flow.at(y);
         let mut part = String::new();
@@ -102,11 +240,15 @@ pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
     };
     let body = pkg.description.trim();
     let remaining = body.split_once(". ").map_or("", |(_, rest)| rest);
-    let notes = if ui::measure_text(summary(pkg), 0, 14).0 > width { body } else { remaining };
+    let notes = if ui::measure_text(summary(pkg), 0, 14).0 > width {
+        body
+    } else {
+        remaining
+    };
     if !notes.is_empty() {
         line(&fit(notes, inner * 2 - 60, 15), 213, 15, tc.text);
     }
-    if activity(state, index, x, flow.at(311), link()) {
+    if activity(view, state, index, x, flow.at(311), link()) {
         flow.bottom.set(flow.at(311) + 32);
         line(
             t(if state.removing {
@@ -133,19 +275,38 @@ pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
         }
         if app.runnable {
             let (x, y) = flow.button(398, 122);
-            pill(view, x, y, 122, if pkg.present { t("Open") } else { t("Install") },
-                tc.accent, 0xffffffff, move |_| {
-                    if crate::app().packages[index].present { crate::action(index); }
-                    else { crate::install_package(index, false); }
-                });
+            pill(
+                view,
+                x,
+                y,
+                122,
+                if pkg.present { t("Open") } else { t("Install") },
+                tc.accent,
+                0xffffffff,
+                move |_| {
+                    if crate::app().packages[index].present {
+                        crate::action(index);
+                    } else {
+                        crate::install_package(index, false);
+                    }
+                },
+            );
         }
         if pkg.present {
             let (x, y) = flow.button(398, 130);
             remove_pill(view, x, y, move |_| crate::install_package(index, true));
             if app.runnable && app.update {
                 let (x, y) = flow.button(398, 130);
-                pill(view, x, y, 130, t("Update"), tc.control_hover, link(),
-                    move |_| crate::install_package(index, false));
+                pill(
+                    view,
+                    x,
+                    y,
+                    130,
+                    t("Update"),
+                    tc.control_hover,
+                    link(),
+                    move |_| crate::install_package(index, false),
+                );
             }
         }
     } else if let Some(entry) = &pkg.linux {
@@ -191,8 +352,16 @@ pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
             }
             if pkg.outdated {
                 let (x, y) = flow.button(398, 130);
-                pill(view, x, y, 130, t("Update"), tc.control_hover, link(),
-                    move |_| crate::install_linux(index, false));
+                pill(
+                    view,
+                    x,
+                    y,
+                    130,
+                    t("Update"),
+                    tc.control_hover,
+                    link(),
+                    move |_| crate::install_linux(index, false),
+                );
             }
             if lxe::removable(&config, entry) {
                 let (x, y) = flow.button(398, 130);
@@ -241,7 +410,7 @@ pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
             s.render();
         });
     } else if pkg.mac.is_some() {
-        mac_detail(state, index, &flow, &line);
+        mac_detail(state, view, index, flow, &line);
     } else {
         let status = apkg::get_status(pkg, &state.installed);
         if pkg.size != 0 {
@@ -293,37 +462,65 @@ pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
                 tc.text_secondary,
             );
         }
-        if state.installed.iter().any(|p| p.name == pkg.name) {
+        if pkg.windows.is_none() && state.installed.iter().any(|p| p.name == pkg.name) {
             let (x, y) = flow.button(312, 130);
             remove_pill(view, x, y, move |_| crate::install_package(index, true));
         }
     }
 }
 
-fn mac_detail(state: &AppState, index: usize, flow: &Flow, line: &dyn Fn(&str, i32, u32, u32) -> ui::Label) {
-    let view = &state.content;
+fn mac_detail(
+    state: &AppState,
+    view: &ui::View,
+    index: usize,
+    flow: &Flow,
+    line: &dyn Fn(&str, i32, u32, u32) -> ui::Label,
+) {
     let pkg = &state.packages[index];
     let tc = ui::theme::colors();
     let offered = pkg.mac.as_ref().is_some_and(|mac| mac.offered.is_some());
     if offered {
         line(t("anyOS downloads this app from its maker and checks it before installation. The first start takes longer."), 262, 13, tc.text_secondary);
-        line(&format!("{}: {}", t("Download"), format_size(pkg.size)), 316, 13, tc.text_secondary);
+        line(
+            &format!("{}: {}", t("Download"), format_size(pkg.size)),
+            316,
+            13,
+            tc.text_secondary,
+        );
     }
     let first = if pkg.present { "Open" } else { "Install" };
     let (x, y) = flow.button(398, 122);
-    pill(view, x, y, 122, t(first), tc.accent, 0xffffffff, move |_| {
-        let pkg = &crate::app().packages[index];
-        match &pkg.bundle {
-            Some(path) if pkg.present => crate::open_bundle(&path.clone()),
-            _ => crate::install_package(index, false),
-        }
-    });
+    pill(
+        view,
+        x,
+        y,
+        122,
+        t(first),
+        tc.accent,
+        0xffffffff,
+        move |_| {
+            let pkg = &crate::app().packages[index];
+            match &pkg.bundle {
+                Some(path) if pkg.present => crate::open_bundle(&path.clone()),
+                _ => crate::install_package(index, false),
+            }
+        },
+    );
     if pkg.present {
         let (x, y) = flow.button(398, 130);
         remove_pill(view, x, y, move |_| crate::install_package(index, true));
         if offered && pkg.outdated {
             let (x, y) = flow.button(398, 130);
-            pill(view, x, y, 130, t("Update"), tc.control_hover, link(), move |_| crate::install_package(index, false));
+            pill(
+                view,
+                x,
+                y,
+                130,
+                t("Update"),
+                tc.control_hover,
+                link(),
+                move |_| crate::install_package(index, false),
+            );
         }
     }
 }
