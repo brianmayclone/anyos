@@ -288,7 +288,8 @@ def main():
                 if local:
                     guest.open_terminal()
                     # Longer than the old 230-byte limit with the Downloads path.
-                    guest.enter("echo fixture > $HOME/Downloads/" + "x" * 216 + ".deb")
+                    name = "local file " + "x" * 205
+                    guest.enter(f'echo fixture > "$HOME/Downloads/{name}.deb"')
                     time.sleep(1)
                 if args.package in ICON_QUERIES:
                     guest.send("set_link n0 off")

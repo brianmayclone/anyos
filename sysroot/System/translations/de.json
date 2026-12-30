@@ -1661,7 +1661,7 @@
   "LXE is unavailable. Reopen this app to set up LXE.": "LXE fehlt. Öffne die App erneut, um LXE einzurichten.",
   "Invalid Debian package name.": "Ungültiger Debian-Paketname.",
   "LXE could not verify the installed files.": "LXE konnte die installierten Dateien nicht prüfen.",
-  "Choose a local .deb file with no spaces in the path.": "Wähle ein lokales .deb-Paket ohne Leerzeichen im Dateipfad aus.",
+  "Choose a local .deb file.": "Wähle eine lokale .deb-Datei aus.",
   "Could not save the application files.": "Die Programmdateien konnten nicht gespeichert werden.",
   "The Linux environment is not available. Try again.": "Die Linux-Umgebung ist nicht verfügbar. Versuche es erneut.",
   "A file already exists at the installation path.": "Am Installationsort ist bereits eine Datei vorhanden.",

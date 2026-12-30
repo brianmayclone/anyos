@@ -522,10 +522,10 @@ fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     if !path.starts_with('/')
         || !path.ends_with(".deb")
         || path.len() > fs::PATH_MAX
-        || path.chars().any(|c| c.is_whitespace() || c.is_control())
+        || path.chars().any(char::is_control)
         || !file(path)
     {
-        return Err("Choose a local .deb file with no spaces in the path.");
+        return Err("Choose a local .deb file.");
     }
     // Resolve all dependencies in one LXE transaction before the local package.
     const MINECRAFT: &str = concat!(

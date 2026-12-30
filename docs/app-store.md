@@ -454,7 +454,7 @@ python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --packa
 ```
 
 The two cancellation checks use an empty Downloads folder and a dummy
-file with a long name. They decline the first LXE request, then check
+file with a long name containing spaces. They decline the first LXE request, then check
 that retrying opens the file picker before a second LXE invocation.
 Add `--install-dependencies` to either command for the online test. It
 approves LXE setup and Debian dependencies together, checks that the last
