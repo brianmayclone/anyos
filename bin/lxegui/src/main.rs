@@ -129,9 +129,18 @@ fn launch(args: &str) -> Result<(), &'static str> {
     // and the Linux root actually has the Gallium DRI module.
     // A card with a driver of ours is better than either. Its buffers need
     // a local socket.
-    let card = if mode.is_empty() { transport::listen(&config.rootfs, display).map(Socket) } else { None };
+    const NETWORK: u32 = 1 << 1;
+    let offline = process::get_capabilities() & NETWORK == 0;
+    let card = mode.is_empty() && net::open_render_node().map(|fd| {
+        anyos_std::fs::close(fd);
+    }).is_ok();
+    let local = if card || offline { transport::listen(&config.rootfs, display).map(Socket) } else { None };
+    if offline && local.is_none() {
+        return Err("local display unavailable");
+    }
+    let direct = card && local.is_some();
     let mesa = match mode {
-        _ if card.is_some() => None,
+        _ if direct => None,
         "--virgl" => Some(virpipe::Server::new()?),
         "" if libsyscall::gpu_3d_isolated() && anyos_std::fs::stat(
             &alloc::format!("{}/usr/lib/x86_64-linux-gnu/dri/swrast_dri.so", config.rootfs),
@@ -148,7 +157,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
         .split_ascii_whitespace().next().unwrap_or("");
     // Debian puts games and their helper programs outside the default
     // shell PATH. Keep existing precedence and allow long argv as before.
-    let mut cmd = alloc::format!("DISPLAY={}:{} {}", if card.is_some() { "" } else { "127.0.0.1" }, display, render);
+    let mut cmd = alloc::format!("DISPLAY={}:{} {}", if local.is_some() { "" } else { "127.0.0.1" }, display, render);
     const GAME_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games ";
     if program.starts_with("/usr/games/") {
         cmd.push_str(GAME_PATH);
@@ -168,7 +177,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
     if mesa.is_some() {
         anyos_std::println!("lxe gui: Mesa virpipe on isolated VirGL context");
     }
-    let listener = match card {
+    let listener = match local {
         Some(listener) => listener,
         None => match net::tcp_listen((6000 + display) as u16, 8) {
             u32::MAX => return Err("display unavailable"),
@@ -190,7 +199,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
     });
     let screen = alloc::format!("{}:{}", if transport::is_local(listener.0) { "" } else { "127.0.0.1" }, display);
     liblxecore::running::announce(&config, program, &screen);
-    let result = x11::serve(listener, mesa, &mut client, application, program);
+    let result = x11::serve(listener, direct, mesa, &mut client, application, program);
     liblxecore::running::forget(&config, program, &screen);
     let code = client.exit.unwrap_or_else(|| {
         if let Err(message) = &result {

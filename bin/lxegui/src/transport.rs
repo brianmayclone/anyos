@@ -24,15 +24,14 @@ pub fn is_local(handle: u32) -> bool {
     local(handle).is_some()
 }
 
-/// Only with a graphics card do clients need more than TCP.
+/// Local displays work without Internet access and can also carry graphics buffers.
 pub fn listen(rootfs: &str, display: u32) -> Option<u32> {
-    fs::close(net::open_render_node().ok()?);
     liblxecore::prepare_display_directory(rootfs);
     let path = alloc::format!("/tmp/.X11-unix/X{}", display);
     match LxeStream::listen(&path) {
         Ok(listener) => Some(listener.into_raw() | LOCAL),
         Err(code) => {
-            anyos_std::println!("lxe gui: no graphics card for programs, socket error {}", code);
+            anyos_std::println!("lxe gui: local display socket error {}", code);
             None
         }
     }
@@ -112,7 +111,7 @@ pub fn send(handle: u32, mut data: &[u8], fd: Option<u32>) -> bool {
 
 /// Sleep for `ms`, or until a client has sent something.
 pub fn wait(handles: &[u32], ms: u32) {
-    // Local sockets are only there with a graphics card.
+    // The TCP wait cannot watch Unix sockets.
     if handles.iter().any(|&h| is_local(h)) || !net::tcp_wait_readable(handles, ms) {
         process::sleep(ms);
     }

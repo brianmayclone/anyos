@@ -98,7 +98,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Fritzing 0.9.6](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Placed a resistor on the breadboard and saved the sketch. |
 | [galculator 2.1.4-1.2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 and displayed 42. |
 | [GCompris 3.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [Geany 1.38-1+b1](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Opened a file from Mousepad, added a second line and saved. Both lines were verified in Mousepad and on disk. |
+| [Geany 1.38-1+b1](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Opened a file from Mousepad, added a second line and saved. Both lines were verified in Mousepad and on disk. With Internet and audio access off, saved a document and reopened it after restarting Geany. |
 | [gedit 44.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved and reopened UTF-8 text. The updated X11 display accepted Bell requests and the editor exited cleanly. |
 | [Geeqie 1:2.0.1-8+b1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Browsed copies in the temporary directory. Originals under `/opt` showed broken-image symbols. |
 | [GHex 43.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Changed the first byte from 0x73 to 0x53 using [XInput2](https://github.com/brianmayclone/anyos/issues/1961), saved and reopened the file. |

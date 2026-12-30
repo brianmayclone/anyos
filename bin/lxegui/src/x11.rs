@@ -226,7 +226,7 @@ struct Display {
     base: u32,
     glx: glx::Glx,
     present_events: present::Present,
-    /// The client can pass descriptors, so it may use the graphics card.
+    /// Direct rendering needs both a local socket and a render node.
     local: bool,
     descriptors: transport::Descriptors,
     shared: shared::Shared,
@@ -2579,11 +2579,6 @@ fn shared_memory(
 }
 
 impl Connection {
-    fn new(socket: Socket, base: u32) -> Self {
-        let local = transport::is_local(socket.0);
-        Self::with(Some(socket), local, base)
-    }
-
     fn with(socket: Option<Socket>, local: bool, base: u32) -> Self {
         Self {
             socket,
@@ -2866,6 +2861,7 @@ fn sockets(clients: &[Connection]) -> Vec<u32> {
 
 pub(super) fn serve(
     listener: Socket,
+    direct: bool,
     mut mesa: Option<crate::virpipe::Server>,
     child: &mut super::Client,
     application: &str,
@@ -2906,7 +2902,7 @@ pub(super) fn serve(
                     next = (next - 1) % 126 + 2;
                 }
                 idle_ms = 5;
-                let mut connection = Connection::new(socket, next << 21);
+                let mut connection = Connection::with(Some(socket), direct, next << 21);
                 connection.display.application = String::from(application);
                 connection.display.program = String::from(program);
                 if let Some(first) = clients.first() {
