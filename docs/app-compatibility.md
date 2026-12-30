@@ -21,7 +21,8 @@ A [regression run](lxe/everyday-apps.md#regression-run) on 22 December 2026 open
 The bundled **Contacts** and **anyMail** apps passed the [offline desktop MCP test](mcp-registry.md#contacts-and-anymail-integration-test)
 on anyOS 0.6.9171. Contacts found a sample contact. In a fresh local mailbox,
 anyMail opened the full message returned by both preview limits (one and three).
-The deleted message was excluded from both results. This test used no network
+The deleted message was excluded from both results. Dropping mail on empty space left the inbox unchanged.
+Dragging messages to Sent and Trash preserved all four originals byte for byte. This test used no network
 and did not send mail. Bundled apps are separate from the totals above.
 
 The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test records include launch results and remaining UI issues. [Applications inside AVM](avm/everyday-apps.md) run under a guest OS and are counted separately, like the [guest systems](avm/guests.md) themselves.

@@ -10,11 +10,40 @@ from compat.desktop import options, desktop
 from compat.run import check
 
 
+def folder_drops(guest, mouse):
+    """Use the second inbox row each time on the clean 1024x768 desktop."""
+    mouse.drag(276, 148)  # Return from the tab to the mailbox.
+    time.sleep(.6)
+    guest.screenshot("inbox")
+    for label, y in (("blank", 450), ("sent", 220), ("trash", 322)):
+        mouse.drag(320, 303)
+        time.sleep(.5)
+        # Enter the folder tree near Sent and traverse it before release.
+        with mouse.at(320, 303) as (move, press):
+            press("left", True)
+            try:
+                for x, py in [(300, 290), (250, 245), (190, 220),
+                              *[(100, n) for n in range(220, y, 17)], (100, y)]:
+                    move(x, py)
+                    time.sleep(.1)
+            finally:
+                press("left", False)
+        time.sleep(.8)
+        guest.screenshot(label)
+    for _ in range(3):  # Close both anyMail windows and Contacts to return to Terminal.
+        guest.key("alt-f4")
+        time.sleep(.8)
+    result = guest.command("pimtest verify-drops", expected_status=0)
+    check(b"pim: folder drops verified" in result, "folder contents differ")
+    print("PASS anyMail folder drops and stored message bodies")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--folder-drops", action="store_true")
     options(parser, "build/test-live-pim")
     args = parser.parse_args()
-    with desktop(args, memory_mib=3072) as (guest, _):
+    with desktop(args, memory_mib=3072) as (guest, mouse):
         guest.enter("pimtest")
         finished = guest.done.replace(b"code=0 ", rb"code=(\d+) ")
         for app, marker in [(b"contacts", b"pim: contacts verified"),
@@ -34,6 +63,8 @@ def main():
         if b"anyMail: cached message opened" not in guest.log.read_bytes():
             guest.wait(rb"anyMail: cached message opened", 15)
         guest.screenshot("anymail")
+        if args.folder_drops:
+            folder_drops(guest, mouse)
     print("PASS Contacts and anyMail desktop and data tools")
 
 

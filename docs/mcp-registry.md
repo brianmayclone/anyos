@@ -181,3 +181,10 @@ The host waits for anyMail to confirm opening the cached original independently
 of the provider's acknowledgment. Check the anyMail screenshot for the full
 message about the 14:00 meeting in Raum Nord. The preview alone says
 “Änderung für heute”.
+
+For the optional anyMail mouse test, add `--folder-drops` on a clean
+1024×768 desktop at 100% scale. It drops the second inbox row on empty
+space, then on Sent. It drags the next message past the intervening
+folders to Trash. After closing both mail windows and Contacts, a new
+process checks all six folder indexes and compares each stored message
+with its original bytes. The screenshots record each drop.
