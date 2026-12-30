@@ -154,7 +154,7 @@ pub fn run_cli(raw: &str) {
             // programs may receive their own "--" as a normal argument.
             // Options for the Windows environment come before either form.
             let mut skip = 1;
-            let mut build = DEFAULT_BUILD;
+            let mut build = crate::environment::DEFAULT_BUILD;
             loop {
                 if argv.get(skip) == Some(&"--status") {
                     SHOW_STATUS.store(true, core::sync::atomic::Ordering::Relaxed);
@@ -164,7 +164,7 @@ pub fn run_cli(raw: &str) {
                 match (argv.get(skip).copied(), argv.get(skip + 1).copied()) {
                     (Some("--env"), Some(entry)) if windows_env(entry) => {}
                     (Some("--env"), _) => {
-                        log_error!("wxe run: expected --env NAME=VALUE");
+                        log_error!("wxe run: cannot set environment variable, expected --env NAME=VALUE and permission to set it");
                         process::exit(1);
                     }
                     (Some("--compat-build"), Some(wanted @ ("17763" | "19041" | "19045"))) => build = wanted,
@@ -854,9 +854,6 @@ fn windows_env(entry: &str) -> bool {
         && anyos_std::env::set(&anyos_std::format!("WXE_ENV_{}", name), value) == 0
 }
 
-/// The Windows build that programs see unless the caller selects another.
-const DEFAULT_BUILD: &str = "19045";
-
 /// `wxe run --status`: the line with the exit code is wanted in any case.
 static SHOW_STATUS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
@@ -891,7 +888,11 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> Option<u32> {
     let arguments = line.as_ref().map_or(&args[1..], |line| &line[..]);
     // The launcher is short-lived. Keep this selector out of the Windows
     // arguments, the persistent configuration and the shared DLL directory.
-    if !ensure_runtime(config) || anyos_std::env::set("WXE_COMPAT_BUILD", build) != 0 {
+    if !ensure_runtime(config) {
+        return None;
+    }
+    if !crate::environment::select_build(build) {
+        log_error!("wxe run: cannot select compatibility build {}", build);
         return None;
     }
     launch(&native_path, arguments)
