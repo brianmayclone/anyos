@@ -18,15 +18,15 @@ const ROWS: usize = usize::MAX;
 /// The width of the pages, less on a small screen, see `page_width`
 const WIDEST: u32 = 560;
 const H: u32 = 580;
+/// With the page for the first account. All pages have the same height.
+const H_FIRST: u32 = 648;
 /// The buttons below the page
 const FOOT: u32 = 66;
-const PAGE: u32 = H - FOOT;
 /// Room for the scroll bar on a low screen
 const BAR: u32 = 14;
 /// Two controls side by side need this.
 const NARROWEST: u32 = 440;
 const HERO: u32 = 200;
-const BODY: u32 = HERO + 96;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Page {
@@ -78,6 +78,26 @@ fn page_width() -> u32 {
     if screen < WIDEST + BAR { screen.saturating_sub(BAR).max(NARROWEST) } else { WIDEST }
 }
 
+fn height() -> u32 {
+    if unsafe { FIRST } { H_FIRST } else { H }
+}
+static mut FIRST: bool = false;
+
+/// The height of the pages above the buttons
+fn page_height() -> u32 {
+    height() - FOOT
+}
+
+/// The height of the picture. On a low screen it leaves room for what is below.
+fn hero() -> u32 {
+    if intro().is_some_and(|i| (i.foot as u32) < page_height()) { 120 } else { HERO }
+}
+
+/// Where the part below the picture and its texts starts, and how high it is
+fn body() -> (u32, u32) {
+    (hero() + 96, page_height() - HERO - 96)
+}
+
 fn intro() -> Option<&'static mut Intro> {
     unsafe { (*core::ptr::addr_of_mut!(INTRO)).as_mut() }
 }
@@ -104,6 +124,7 @@ pub fn run(first: bool) -> Option<u16> {
         | ui::WIN_FLAG_NOT_RESIZABLE
         | ui::WIN_FLAG_SKIP_TASKBAR
         | ui::WIN_FLAG_SHADOW;
+    unsafe { FIRST = first };
     let (width, height) = window_size();
     let win = ui::Window::new_with_flags(t("Welcome to anyOS"), -1, -1, width, height, flags);
     let scroll = ui::ScrollView::new();
@@ -172,8 +193,9 @@ static mut MADE: Option<u16> = None;
 
 /// With a large scale the buttons stay in view and the page scrolls.
 fn window_size() -> (u32, u32) {
-    let height = H.min(ui::work_area().3).max(FOOT + 200);
-    (if height < H { page_width() + BAR } else { page_width() }, height)
+    let whole = height();
+    let height = whole.min(ui::work_area().3).max(FOOT + 200);
+    (if height < whole { page_width() + BAR } else { page_width() }, height)
 }
 
 /// Lay the window out for the screen. Its saved scale may come only after the
@@ -194,7 +216,7 @@ fn fit() -> bool {
         i.win.move_to(middle(x, w, width), middle(y, h, height));
     }
     i.scroll.set_size(width, i.foot as u32);
-    i.page.set_size(page_width(), PAGE);
+    i.page.set_size(page_width(), page_height());
     i.next.set_position((width as i32 - 220) / 2, i.foot + 14);
     if let Some(button) = unsafe { POWER } {
         button.set_position(width as i32 - 48, 14);
@@ -319,12 +341,17 @@ fn build() {
         new_devices::detach();
     }
     i.page.clear();
+    let lower = match i.current {
+        Page::Wifi | Page::Appearance | Page::Account => HERO - hero(),
+        _ => 0,
+    };
+    i.page.set_size(page_width(), page_height() - lower);
     let mut skip = false;
     let mut next = "Continue";
     match i.current {
         Page::Welcome => {
             // The texts below the picture fit on a low screen too.
-            let height = (i.foot as u32 - 96).min(372);
+            let height = (i.foot as u32 - 96).min(page_height() - 142);
             heading(&i.page, include_bytes!("introduction/welcome.png"), height,
                 t("Welcome to anyOS"), t("Just a few steps and your computer is ready."));
             let hello = label(&i.page, t("Hello"), height / 2 - 54, 96, 72, 0xFFFF_FFFF);
@@ -340,7 +367,7 @@ fn build() {
                 } else {
                     i.wifi.message
                 };
-                let note = heading(&i.page, include_bytes!("introduction/wifi.png"), HERO, &name, t(note));
+                let note = heading(&i.page, include_bytes!("introduction/wifi.png"), hero(), &name, t(note));
                 if !i.wifi.message.is_empty() {
                     note.set_mark(ui::Mark::Error);
                     note.set_text_color(ui::theme::colors().text);
@@ -349,7 +376,7 @@ fn build() {
                 field.set_password_mode(true);
                 field.set_max_length(64);
                 field.set_placeholder(t("Password"));
-                field.set_position((page_width() as i32 - 320) / 2, BODY as i32 + 18);
+                field.set_position((page_width() as i32 - 320) / 2, body().0 as i32 + 18);
                 field.set_size(320, 34);
                 field.set_font_size(15);
                 field.on_submit(|_| join());
@@ -358,11 +385,11 @@ fn build() {
                 i.password = Some(field);
                 next = "Connect";
             } else {
-                let note = heading(&i.page, include_bytes!("introduction/wifi.png"), HERO,
+                let note = heading(&i.page, include_bytes!("introduction/wifi.png"), hero(),
                     t("Choose a Wi-Fi network"), "");
                 let scroll = ui::ScrollView::new();
-                scroll.set_position(0, BODY as i32 - 4);
-                scroll.set_size(page_width(), PAGE - BODY - 4);
+                scroll.set_position(0, body().0 as i32 - 4);
+                scroll.set_size(page_width(), body().1 - 4);
                 i.page.add(&scroll);
                 let panel = ui::View::new();
                 panel.set_dock(ui::DOCK_TOP);
@@ -370,7 +397,7 @@ fn build() {
                 scroll.add(&panel);
                 let ring = ui::Spinner::new();
                 ring.set_size(28, 28);
-                ring.set_position((page_width() as i32 - 28) / 2, BODY as i32 + 60);
+                ring.set_position((page_width() as i32 - 28) / 2, body().0 as i32 + 60);
                 ring.set_progress(None);
                 i.page.add(&ring);
                 i.ring = Some(ring);
@@ -379,7 +406,7 @@ fn build() {
                 networks();
             }
         }
-        Page::Drivers => new_devices::attach(&i.page, PAGE),
+        Page::Drivers => new_devices::attach(&i.page, page_height()),
         Page::TimeZone => i.clock = Some(time_zone(&i.page)),
         Page::Appearance => appearance(&i.page),
         Page::Account => i.form = Some(account::build(&i.page, &i.draft)),
@@ -568,9 +595,11 @@ const MAP: u32 = 259;
 
 fn time_zone(page: &ui::View) -> (ui::Label, Option<Map>) {
     let tc = ui::theme::colors();
-    label(page, t("Where are you?"), MAP + 18, 34, 24, tc.text).set_font(1);
-    label(page, t("Click your region on the map. The clock also follows summer time."), MAP + 54, 22, 14, tc.text_secondary);
-    let time = label(page, &zone_picker::time_text(), MAP + 82, 56, 44, tc.text);
+    // A higher page has more air between the parts.
+    let air = (page_height() + FOOT - H) / 2;
+    label(page, t("Where are you?"), MAP + 20, 34, 24, tc.text).set_font(1);
+    label(page, t("Click your region on the map. The clock also follows summer time."), MAP + 58, 22, 14, tc.text_secondary);
+    let time = label(page, &zone_picker::time_text(), MAP + 84 + air / 2, 56, 44, tc.text);
     time.set_font(2);
     let lists = alloc::rc::Rc::new(core::cell::Cell::new(None));
     let shown = lists.clone();
@@ -592,7 +621,7 @@ fn time_zone(page: &ui::View) -> (ui::Label, Option<Map>) {
     for (n, (title, list)) in [("Time zone", area), ("City", city)].into_iter().enumerate() {
         let wide = (page_width() - 100) / 2;
         let x = 44 + n as i32 * (wide as i32 + 12);
-        let y = MAP as i32 + 150;
+        let y = (MAP + 152 + air) as i32;
         let title = label(page, t(title), 0, 20, 13, tc.text_secondary);
         title.set_position(x + 2, y);
         title.set_size(wide - 2, 20);
@@ -607,10 +636,13 @@ fn time_zone(page: &ui::View) -> (ui::Label, Option<Map>) {
 fn appearance(page: &ui::View) {
     let tc = ui::theme::colors();
     let light = ui::theme::is_light();
-    label(page, t("Choose your look"), 84, 34, 24, tc.text).set_font(1);
-    label(page, t("You can change it at any time in Settings under Display."), 122, 22, 14, tc.text_secondary);
+    heading(page, include_bytes!("introduction/look.png"), hero(),
+        t("Choose your look"), t("You can change it at any time in Settings under Display."));
     let wide = (page_width() - 120) / 2;
     let size = (wide, wide * 142 / 220);
+    // The picture and its name are in the middle of the room below the texts.
+    let (start, room) = body();
+    let top = (start + room.saturating_sub(size.1 + 40) / 2) as i32;
     let looks: [(&str, &[u8], bool); 2] = [
         ("Light", include_bytes!("introduction/look-light.png"), true),
         ("Dark", include_bytes!("introduction/look-dark.png"), false),
@@ -620,29 +652,29 @@ fn appearance(page: &ui::View) {
         let chosen = value == light;
         // A ring around the chosen picture
         let ring = ui::View::new();
-        ring.set_position(x - 5, 203);
+        ring.set_position(x - 5, top - 5);
         ring.set_size(size.0 + 10, size.1 + 10);
         ring.set_style(ui::STYLE_RADIUS, 14);
         ring.set_color(if chosen { tc.accent } else { tc.window_bg });
         page.add(&ring);
         let gap = ui::View::new();
-        gap.set_position(x - 2, 206);
+        gap.set_position(x - 2, top - 2);
         gap.set_size(size.0 + 4, size.1 + 4);
         gap.set_style(ui::STYLE_RADIUS, 12);
         gap.set_color(tc.window_bg);
         page.add(&gap);
         let image = ui::ImageView::new(size.0, size.1);
-        image.set_position(x, 208);
+        image.set_position(x, top);
         if let Some(picture) = ui::Icon::from_bytes(picture) {
             picture.apply_to(&image);
         }
         image.set_scale_mode(ui::SCALE_STRETCH);
         page.add(&image);
-        let name = label(page, t(name), 224 + size.1, 24, 15, if chosen { tc.text } else { tc.text_secondary });
-        name.set_position(x, 224 + size.1 as i32);
+        let name = label(page, t(name), 0, 24, 15, if chosen { tc.text } else { tc.text_secondary });
+        name.set_position(x, top + 16 + size.1 as i32);
         name.set_size(size.0, 24);
         let hit = ui::Label::new("");
-        hit.set_position(x, 208);
+        hit.set_position(x, top);
         hit.set_size(size.0, size.1 + 40);
         hit.on_click(move |_| {
             if ui::theme::is_light() != value {
