@@ -3203,6 +3203,20 @@ fn main() {
             edit_path();
             return;
         }
+        // The icon view owns its selection independently of the hidden grid.
+        if ke.ctrl() && matches!(ke.char_code, 0x41 | 0x61) && app().view_mode == VIEW_ICONS {
+            if !app().rename_active && !app().icon_selected.is_empty() {
+                let anchor = icon_focused_index().unwrap_or(0);
+                for idx in 0..app().icon_selected.len() {
+                    icon_set_selected(idx, true);
+                }
+                app().icon_anchor = anchor;
+                app().grid.set_selected_row(anchor as u32);
+                update_selection_status_multi();
+            }
+            return;
+        }
+
         // Ctrl+C: copy selected entries
         if ke.ctrl() && ke.char_code == 'c' as u32 {
             copy_selected();
