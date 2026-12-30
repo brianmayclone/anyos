@@ -63,7 +63,7 @@ impl Plates {
             _ => self.runs.push((page, 6)),
         }
     }
-    fn sheet(&mut self, page: u8, a: Area, uv: [f32; 4], top: Color, low: Color) {
+    pub(super) fn sheet(&mut self, page: u8, a: Area, uv: [f32; 4], top: Color, low: Color) {
         let c = [([a.x, a.y], [uv[0], uv[1]], top), ([a.x, a.y + a.h], [uv[0], uv[3]], low), ([a.x + a.w, a.y + a.h], [uv[2], uv[3]], low), ([a.x + a.w, a.y], [uv[2], uv[1]], top)];
         self.corners(page, [c[0], c[1], c[2], c[0], c[2], c[3]]);
     }

@@ -50,7 +50,7 @@ impl Draw<'_> {
         for (part, x, y) in [(Part::Gear, 46.0, 432.0), (Part::Small, 88.0, 442.0), (Part::Gear, 302.0, 432.0), (Part::Small, 260.0, 442.0)] {
             self.p.piece(part, [a.x + x * k, a.y + y * k], 0.95);
         }
-        self.p.piece(Part::Tube, [a.x + a.w / 2.0, a.y + 440.0 * k], 0.9 + 0.1 * sin(self.s.clock * 5.0));
+        self.p.vessel([a.x + a.w / 2.0, a.y + 436.0 * k], 120.0 * k, self.s.clock);
         self.p.frame(a, true);
     }
 
