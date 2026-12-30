@@ -15,6 +15,7 @@ use libdesktop::dock_icon;
 mod background;
 mod buttons;
 mod clipboard;
+mod file_paths;
 mod crossing;
 mod xi;
 mod drawable;
@@ -163,6 +164,7 @@ struct View {
     window: ui::Window,
     canvas: ui::Canvas,
     inputs: Events,
+    drop_target: clipboard::drop::Target,
     locked: Rc<Cell<bool>>,
     changes: size::Changes,
 }
@@ -563,6 +565,7 @@ impl Display {
             let maximized = changes.maximized.clone();
             win.on_maximized(move |on| maximized.set(Some(on)));
         }
+        let drop_target = clipboard::drop::Target::attach(&canvas);
         self.views.insert(
             xid,
             View {
@@ -575,6 +578,7 @@ impl Display {
                 display_size: Cell::new((cw, ch)),
                 canvas,
                 inputs,
+                drop_target,
                 locked,
                 changes,
             },
@@ -2696,12 +2700,16 @@ impl Connection {
                 }
                 if clipboard::is_for_bridge(request) && before.iter_mut().chain(after.iter_mut())
                     .find(|c| c.base == clipboard::BASE)
-                    .is_some_and(|c| clipboard::request(&mut c.display, request))
+                    .is_some_and(|c| clipboard::request(&mut c.display, self.base, request))
                 {
                     // Done.
                 } else if matches!(request[0], 22..=24) {
+                    let to_bridge = request[0] == 24 && request.len() == 24
+                        && selections.owner(id(request, 8)).is_some_and(|o| o.0 == clipboard::BASE);
                     let valid = |win| {
                         let base = win & !protocol::RESOURCE_MASK;
+                        // The toolkit may own a helper window on this connection.
+                        if to_bridge && base != self.base { return false; }
                         let is_window = |d: &Display| {
                             d.base == base && d.tree.get(win).is_ok_and(|s| s.parent != 0)
                         };
