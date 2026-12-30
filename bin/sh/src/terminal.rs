@@ -2,7 +2,7 @@
 //! keys on as they are; the line, its history and Ctrl+C are handled here. A
 //! new size arrives between the keys, as `ESC [ 8 ; rows ; columns t`.
 use anyos_std::{format, fs, ipc, process, String, Vec};
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use libshellcommon::{
     interpreter::{AppBuiltins, ShellOutput, ShellState},
     CompletionResult,
@@ -48,8 +48,32 @@ impl AppBuiltins for Screen {
     }
 }
 
+/// The view is connected by a pipe, so nobody else completes the line ends.
+static PIPE: AtomicBool = AtomicBool::new(false);
+/// What was written last.
+static LAST: AtomicU8 = AtomicU8::new(0);
+
+/// Text of the shell, and of programs that have no terminal.
+pub fn show(fd: u32, text: &[u8]) {
+    if !PIPE.load(Ordering::Relaxed) {
+        fs::write(fd, text);
+        return;
+    }
+    let mut last = LAST.load(Ordering::Relaxed);
+    fs::write(fd, &libshellcommon::complete_line_ends(text, &mut last));
+    LAST.store(last, Ordering::Relaxed);
+}
+
+/// What the terminal of a program sends. There a bare LF only goes down.
+pub fn pass_on(bytes: &[u8]) {
+    fs::write(1, bytes);
+    if let Some(&last) = bytes.last() {
+        LAST.store(last, Ordering::Relaxed);
+    }
+}
+
 fn write(text: &str) {
-    fs::write(1, text.as_bytes());
+    show(1, text.as_bytes());
 }
 
 /// What was typed since the last time, without the messages about the size.
@@ -221,6 +245,7 @@ pub fn run(state: &mut ShellState, given: &str) -> u32 {
     let mut numbers = given.split_whitespace().filter_map(|n| n.parse().ok());
     set_size(numbers.next().unwrap_or(80), numbers.next().unwrap_or(24));
     fs::set_fd_nonblock(0, true);
+    PIPE.store(fs::isatty(1) == 0, Ordering::Relaxed);
     for alias in libshellcommon::load_dotenv() {
         state.aliases.push((alias.name, alias.value));
     }

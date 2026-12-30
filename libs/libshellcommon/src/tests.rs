@@ -96,3 +96,15 @@ fn a_pipeline_expands_its_words_later() {
     assert_eq!(shell::expand_line("echo '$HOME' \"a b\"", "/"), ["echo", "$HOME", "a b"]);
     assert_eq!(shell::expand_line("echo $(date) | cat", "/").join(" "), "echo $(date) | cat");
 }
+
+#[test]
+fn line_ends_are_completed_once() {
+    let all = b"one\ntwo\r\n\n\x0b\x0c\rthree \xc3\xa4\n";
+    let complete = b"one\r\ntwo\r\n\r\n\x0b\x0c\rthree \xc3\xa4\r\n";
+    for at in 0..=all.len() {
+        let mut last = 0;
+        let mut out = crate::complete_line_ends(&all[..at], &mut last);
+        out.extend(crate::complete_line_ends(&all[at..], &mut last));
+        assert_eq!(out, complete, "{at}");
+    }
+}
