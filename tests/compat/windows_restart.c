@@ -55,8 +55,30 @@ static void registration(void) {
     CHECK(15, GetApplicationRestartSettings(UINTPTR_MAX, line, &n, &flags) == 0x80070490u);
 }
 
+static void length_limit(void) {
+    // The limit counts UTF-16 units including the terminator. End the
+    // valid command with a surrogate pair and change the rejected prefix.
+    static W command[1025], result[1025];
+    for (U i = 0; i < 1021; ++i) command[i] = 'a' + i % 26;
+    command[1021] = 0xd83d;
+    command[1022] = 0xde80;
+    CHECK(30, !RegisterApplicationRestart(command, 5));
+    command[0] = '!';
+    command[1023] = 'x';
+    CHECK(31, RegisterApplicationRestart(command, 2) == 0x80070057u);
+    U n = 0, flags = 0;
+    CHECK(32, !GetApplicationRestartSettings(UINTPTR_MAX, 0, &n, &flags) && n == 1024 && flags == 5);
+    result[1023] = result[1024] = 0xabcd;
+    flags = 0;
+    CHECK(33, !GetApplicationRestartSettings(UINTPTR_MAX, result, &n, &flags) && n == 1024 && flags == 5);
+    for (U i = 0; i < 1021; ++i) CHECK(34, result[i] == 'a' + i % 26);
+    CHECK(35, result[1021] == 0xd83d && result[1022] == 0xde80 && !result[1023] && result[1024] == 0xabcd);
+    CHECK(36, !UnregisterApplicationRestart());
+}
+
 void mainCRTStartup(void) {
     registration();
+    length_limit();
     H module = LoadLibraryW(L"api-ms-win-appmodel-runtime-l1-1-2.dll");
     CHECK(20, module);
     TerminationPolicy query = (TerminationPolicy)GetProcAddress(module, "AppPolicyGetProcessTerminationMethod");
