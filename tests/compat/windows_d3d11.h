@@ -75,8 +75,11 @@ static int test_d3d_adapter(D3Create create, unsigned driver, D2Object *d, D2Obj
         if (((unsigned char *)&one)[i] != ((unsigned char *)&base)[i]) return 0;
     uint64_t version = 1;
     if (D2_FN(a,9,unsigned,const void *,uint64_t *)(a,device,&version) != 0x887a0004 ||
-        version || D2_FN(a,7,unsigned,unsigned,D2Object **)(a,0,&tmp) != 0x887a0002 || tmp)
+        version || D2_FN(a,7,unsigned,unsigned,D2Object **)(a,1,&tmp) != 0x887a0002 || tmp)
         return 0;
+    // Only one adapter has the monitor, see windows_dxgi_output.c.
+    unsigned monitor = D2_FN(a,7,unsigned,unsigned,D2Object **)(a,0,&tmp);
+    if (monitor ? monitor != 0x887a0002 || tmp : !tmp || D2_DROP(tmp)) return 0;
     if (D2_FN(a,6,unsigned,const void *,D2Object **)(a,factory1,&f) || !f ||
         D2_FN(a,6,unsigned,const void *,D2Object **)(a,factory,&tmp) || tmp != f) return 0;
     D2_DROP(tmp);
