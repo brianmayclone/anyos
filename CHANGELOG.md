@@ -23,6 +23,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Power
 
+- Fixed incorrect offline reports when multiple ACPI power adapters are present and firmware methods cannot run (#2829).
 - Fixed intermittent missing ACPI temperature readings and inconsistent CPU power reports during driver fallback.
 - `sysinfo --power` shows what keeps the processors from resting: interrupts by device, events of the firmware by source, and the threads that end idle time most often. It only counts. One line in the log names a firmware event that does not stop.
 
