@@ -2,7 +2,7 @@
 """Check the LibreOffice macOS download through Store on a clean English desktop.
 
 Use an installed NVMe image with MXE and Store built from the same catalog.
-The test installs in a disposable snapshot and does not launch Writer.
+The test installs in a disposable snapshot and optionally opens the installed app.
 """
 from pathlib import Path
 import re
@@ -14,7 +14,7 @@ from qmp_mouse import pointer
 from run import check
 
 
-def exercise(guest, mouse):
+def exercise(guest, mouse, open_app=False):
     catalog = Path(__file__).resolve().parents[2] / "libs/libmxecore/catalog.tsv"
     item, = (row.split("\t") for row in catalog.read_text().splitlines()
              if row.startswith("libreoffice\t\t"))
@@ -58,10 +58,21 @@ def exercise(guest, mouse):
           "missing verification, unpacking or installation record")
     print(f"PASS Store installed {name} {version} via MXE")
 
+    if open_app:
+        click(896, 167)
+        guest.wait(rb"PERM_NEEDED for '/Applications/LibreOffice\.app'", 30)
+        guest.screenshot("permission")
+        guest.allow()
+        guest.wait(rb"spawn: '/Applications/LibreOffice\.app' -> T\d+ ", 30)
+        time.sleep(75)
+        guest.screenshot("opened")
+        print("PASS Store launched LibreOffice, inspect the opened screenshot")
+
 
 if __name__ == "__main__":
     cli = parser()
     cli.description = __doc__
+    cli.add_argument("--open-app", action="store_true", help="open LibreOffice and capture its first screen")
     args = cli.parse_args()
     if not args.image:
         cli.error("--image is required")
@@ -71,4 +82,4 @@ if __name__ == "__main__":
         qmp = str(Path(work) / "qmp")
         with boot(args, args.image, fresh=True, online=True, qmp=qmp, standard_user=True) as guest:
             with pointer(guest, qmp) as mouse:
-                exercise(guest, mouse)
+                exercise(guest, mouse, args.open_app)
