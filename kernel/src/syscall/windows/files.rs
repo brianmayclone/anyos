@@ -1226,7 +1226,8 @@ pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
 pub(super) fn restricted_directory(ptr: u64, mode: u64, existing: bool) -> Result<u64, u32> {
     use crate::task::users::windows_setup;
     // The account alone is not enough: a sandbox has no such right.
-    let may = windows_setup::manages();
+    let (uid, _, limits) = crate::task::scheduler::current_thread_credentials();
+    let may = windows_setup::manages() || windows_setup::own_private(uid, limits.is_none(), mode, existing);
     if !super::super::syscall_capability_allowed(super::super::SYS_MKDIR) || !may {
         return Err(5);
     }
