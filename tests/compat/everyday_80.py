@@ -18,7 +18,7 @@ def parse_report(text):
     for line in text.splitlines():
         if line.startswith("## "):
             section = None
-        if line.startswith("| Windows |"):
+        if line.strip() == "| Windows | Linux | Android | macOS |":
             section = "plan"
         elif line.startswith("| Nr. |"):
             section = "attempts"

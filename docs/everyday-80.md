@@ -2,11 +2,34 @@
 
 [Prüfreihe #2884](https://github.com/brianmayclone/anyos/issues/2884) · 30.12.2026 · [Einzeltests für Windows](wxe/popular-programs.md)
 
+## Stand nach 80 Erstversuchen
+
+25 Programme bestanden alle vier Stufen. Bei neun weiteren lief die
+Aufgabe trotz unvollständiger Linux-Installation. Die Nachtests auf
+0.6.10009 verändern die Erstwertung auf 0.6.9436 nicht.
+
+| Plattform | Laden | Installieren | Start | Aufgabe |
+| --- | ---: | ---: | ---: | ---: |
+| Windows | 17 / 3 / 0 | 2 / 7 / 11 | 2 / 0 / 18 | 2 / 0 / 18 |
+| Linux | 20 / 0 / 0 | 0 / 20 / 0 | 11 / 9 / 0 | 9 / 2 / 9 |
+| macOS | 20 / 0 / 0 | 16 / 4 / 0 | 13 / 3 / 4 | 11 / 1 / 8 |
+| Android | 20 / 0 / 0 | 20 / 0 / 0 | 20 / 0 / 0 | 12 / 3 / 5 |
+| Gesamt | 77 / 3 / 0 | 38 / 31 / 11 | 46 / 12 / 22 | 34 / 6 / 40 |
+
+Je Zelle steht zuerst die Zahl der erfolgreichen, dann der gescheiterten
+und zuletzt der ungeprüften Fälle. Alle 20 Linux-Installationen scheiterten
+an der Paketpflege (#2873). Nach dem Systemupdate und der ersten erfolgreichen
+Paketpflege öffneten Geany und Inkscape. In drei Android-Apps fehlten weiterhin
+Webinhalte (#2901). Bei Windows blieben elf Installationen ungeprüft,
+unter anderem wegen Lizenzdialogen.
+
 ## Umgebung und Wertung
 
 Eine einzige fortlaufende Kopie der aus dem ISO installierten Version
 0.6.9436 (`84c2e0fd67`), persönliches Erstkonto mit Administratorrolle,
 VGA 1024 × 768, vier virtuelle CPUs und 6 GiB RAM. Kein vorinstalliertes LXE.
+Die Versuche 1–76 liefen auf 0.6.9436, die Versuche 77–80 nach dem
+[Systemupdate](#nachtest-auf-derselben-installation) auf 0.6.10009.
 Die installierten Programme bleiben auf der Platte. Alle Bedienung erfolgt
 mit Maus und Tastatur. Ein erfolgreicher Download oder eine Meldung des
 Installers allein belegt keine Benutzbarkeit.
@@ -130,6 +153,10 @@ der Erstwertung.
 | 74 | L08 | Store, Debian 3.4.1+dfsg-2+b1 | ja | nein | ja | ja | Blender entpackt. Nach ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873) meldet der Store unvollständige Einrichtung und schlägt eine Terminaleingabe vor. Keine manuelle Reparatur. Würfel auf X = 2 verschoben. Blender bestätigte das Speichern von Cube74.blend im Ordner Dokumente (866 560 Bytes). Nach Strg+Q erschien „Blender quit“ im Protokoll, der Prozess endete mit Status 1. |
 | 75 | M13 | [DBeaver Community 26.3.1 Apple Silicon](https://dbeaver.io/download/), Surf | ja | ja | ja | nein | Ohne Netzwerk und Ton. Zusatzdownload für SQLite abgebrochen. New SQL script zweimal geöffnet. Eingegebener Text unsichtbar, Save deaktiviert, Script.sql laut Protokoll zweimal leer [#2987](https://github.com/brianmayclone/anyos/issues/2987). |
 | 76 | L12 | Store, Debian 22.12.3-2+deb12u2 | ja | nein | ja | ja | Kdenlive entpackt. ldconfig kann die temporäre Cachedatei nicht schreiben, Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Den von M02 erzeugten Clip pattern.mp4 importiert und im Clipmonitor bis zum Ende abgespielt. Kein Exportversuch. |
+| 77 | M14 | Store, macOS 5.8.0 | ja | ja | ja | ja | darktable ohne Netzwerk und Ton. Probe71.png aus Linux-Krita im Finder nach Bilder kopiert, über „Öffnen mit“ in der Dunkelkammer angezeigt. Vier Sterne vergeben, XMP-Datei im Finder sichtbar. |
+| 78 | R012 | [DriveFS 135.0.1.0 PE32+](https://support.google.com/drive/answer/10838124), Surf | ja | ? | ? | ? | „Für Windows herunterladen“ gespeichert (#2879). Finder-Doppelklick, Systemfreigabe. Herausgeber laut System ungeprüft. Überschrift und erste Option überlagert, beide Schaltflächen leer [#3019](https://github.com/brianmayclone/anyos/issues/3019). Vor Treiberinstallation und Anmeldung abgebrochen. |
+| 79 | M16 | Store, macOS 26.8.4.1 laut Katalog | ja | nein | ? | ? | LibreOffice bei vorhandener Linux-Fassung ausgewählt. 301 958 954 Bytes geladen, wie in der [Herstellerliste](https://download.documentfoundation.org/libreoffice/stable/26.8.4/mac/aarch64/LibreOffice_26.8.4_MacOS_aarch64.dmg.mirrorlist). Der Katalog erwartet 300 784 028 Bytes. Abbruch bei „Checking the download“ vor dem Hashvergleich [#3020](https://github.com/brianmayclone/anyos/issues/3020). |
+| 80 | M10 | [FreeCAD 26.3.0 Apple Silicon](https://www.freecad.org/download/), Surf | ja | ja | ja | ja | Finder nennt The FreeCAD project association. Aus dem Appmenü ohne Netzwerk und Ton geöffnet. Neues Dokument → Part → Würfel. Nach V, F verdeckten Qt-Tastaturwarnungen die Ansicht [#3021](https://github.com/brianmayclone/anyos/issues/3021). Außerhalb geklickt, Cube80.FCStd gespeichert, Dokument geschlossen und über „Open Recent“ geöffnet. Würfel sichtbar. |
 
 ## Erste zehn Versuche
 
@@ -431,8 +458,22 @@ Update-Downloads abgeschlossen.
 
 Der Store zeigte keine App-Updates an. Das System wurde wegen des
 knappen Platzes auf dem Host regulär heruntergefahren. Die Sicherungen
-60 und 70 blieben bis zum bestätigten Update erhalten. Offen sind R012 Drive for desktop und die
+60 und 70 blieben bis zum bestätigten Update erhalten. Zu diesem Zeitpunkt fehlten R012 Drive for desktop und die
 Mac-Versionen M10 FreeCAD, M14 darktable und M16 LibreOffice.
+
+## Abschlusskontrolle nach Versuch 80
+
+Der Schreibtisch erschien beim Start nach dem Update nach rund 13 Sekunden.
+Nach rund 38 Minuten waren 10,7 von 39,9 GB frei und 2,0 von 5,9 GiB RAM
+belegt. Der Store meldete keine Updates. In der Appsuche erschienen zwei
+Kalendersymbole und beide Joplin-Versionen. PuTTY fehlte weiterhin.
+Die PDF-Auswahl enthielt nun SumatraPDF. 7-Zip aus Versuch 2 berechnete
+die Prüfsummen von Drive und FreeCAD. Beide Installationsdateien wurden
+im Finder in den Papierkorb gelegt.
+
+Während der FreeCAD-Installation meldete der Kernel einmal eine Wartezeit
+von 181 ms an der VirtIO-Netzwerksperre (#2936). Der Gast lief weiter und
+fuhr über das Systemmenü herunter. Die Ursache der Wartezeit ist offen.
 
 ## Stichprobe auf frischer Installation 0.6.10007
 
@@ -468,6 +509,10 @@ SQLite-`quick_check`. Die H.264-Datei hatte 94 647 Bytes. Alle 45 Bilder
 mit 320 × 180 Pixeln ließen sich dekodieren.
 
 ## Kontrollen
+
+- M10, `FreeCAD_26.3-macOS15-arm64.dmg`, 605 994 537 Bytes, SHA-256 im installierten 7-Zip wie im [Herstellerrelease](https://github.com/FreeCAD/FreeCAD/releases/tag/26.3) `ae6e50eac61e826b7beb48502f612f7ab7b28c0306a79f4e6c9625f047dfbb42`.
+
+- R012, `GoogleDriveSetup.exe`, 275 387 544 Bytes. SHA-256 in 7-Zip `4484fa4b9276ce9181783aa8c74ec26bcf80dfc9477aa29f60000b7a86cbc23a`. Kein unabhängiger Hashvergleich. Surf zeigte während der Übertragung 254,5 MB, danach wie der Finder 262,6 MB. Die Kodierung des früheren Einzelversuchs ist unbekannt.
 
 - M13, `dbeaver-ce-26.3.1-macos-aarch64.dmg`, 132 136 544 Bytes. SHA-256 im installierten 7-Zip wie im [Herstellerrelease](https://github.com/dbeaver/dbeaver/releases/tag/26.3.1) `e05a8c547893919976edf3b0db167d7d977befbf9af9a352cdb24ba4721e5552`.
 - R026, `LibreOffice_26.8.4_Win_x86-64.msi`, 376 360 960 Bytes. SHA-256 im installierten 7-Zip wie bei [The Document Foundation](https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi.mirrorlist) `ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db`.
@@ -536,8 +581,17 @@ Die Erstwertungen und die Stichprobe auf 0.6.10007 bleiben getrennt.
   Über den Finder zeigte dieselbe Datei X = 2. Strg+Q ohne Bearbeitung
   ergab Status 0 (#3015).
 
-Offen bleiben Wiedergabe in VLC, Verlauf in Firefox ESR, Symbole in GIMP,
-Speicherdialog in Audacity, ein Spielzug in GNOME 2048 und der getrennte
+- **L02 VLC** spielte den bereits vorhandenen Videoclip aus M02 sichtbar
+  ab. Nach Strg+Q erschien kurz ein Hinweis auf den weiterlaufenden
+  Prozess. Der Player endete mit Status 0.
+- **L19 GNOME 2048** zeigte das Brett. Pfeil nach oben vereinte zwei
+  Zweien zur Vier. Der Punktestand stieg auf vier (#2960).
+- **L09 Audacity** stellte das 30-Sekunden-Projekt aus Versuch 36 wieder
+  her. Strg+S und Bestätigung des Projekthinweises öffneten diesmal den
+  Speicherdialog. Audacity bestätigte das Speichern von `Ton36.aup3`
+  (5 701 632 Bytes, #2959).
+
+Offen bleiben Verlauf in Firefox ESR, Symbole in GIMP und der getrennte
 Offline-Start von Geany (#2903).
 
 ### SumatraPDF im bestehenden Konto
@@ -557,10 +611,9 @@ Der Dateizugriff der Mac-Version von Firefox wurde dabei nicht geprüft.
 | --- | --- |
 | R027, R026 | Bei PuTTY und LibreOffice nach Finder-Doppelklick die Rechtefrage und den ersten Aktionsfehler getrennt erfassen. Für den ersten und jeden weiteren Start von `msiexec` jeweils Pfad, PE32 oder PE32+, Prozesskennung und ausführendes Konto festhalten, soweit belegt. Ein Klick auf „Ja“ allein belegt keinen Rechtewechsel (#2298, #2964, #2010, #7). |
 | R003, R018, R043 | Firefox bis zum ersten Browserfenster prüfen. Bei paint.net und KeePass auf Rechtefrage, zweite Instanz und Fortschritt achten (#2866, #2889, #2972, #2882). |
-| R012 | Beim offiziellen Download die gespeicherte Größe erfassen. Den früheren Einzelversuch außerhalb der 80 getrennt halten. Vor einer Anmeldung stoppen (#2879). |
 | R013, R021 | Lizenztext auf Lesbarkeit prüfen und ohne Zustimmung abbrechen (#2880, #2886). |
-| A02 | Im vorhandenen Kalender Dezember 2026 mit Sonntag zuerst einstellen. „Testtermin“ und Datum 30.12. einzeln anklicken. Die Zelle darunter muss den 06.01. zeigen (#2897). |
-| A03, A06, A07 | Artikel, Episodendetails und neue Notiz erneut öffnen. Einen besseren Fehlerhinweis getrennt von einer funktionierenden WebView erfassen (#2901). |
+| A02 | Fossify Calendar 1.12.2 mit dem vorhandenen „Testtermin“ und Sonntag zuerst. Nach dem Update öffneten sowohl der Titel als auch das Datum den 30.12.2026 mit Termin. Die Zelle darunter öffnete den 06.01.2027 ohne Termin (#2897). |
+| A03, A06, A07 | Nach dem Update blieben alle drei Apps geöffnet. Wikipedia zeigte ein Bild von Berlin, AntennaPod die Bedienelemente einer anderen Folge (11KM). Anstelle von Artikel und Folgenbeschreibung erschien der Hinweis auf fehlende Webseiten in Android-Apps. Joplin meldete bei „New note“ einen Ladefehler mit demselben Hinweis. WebView bleibt offen (#2901). |
 | M08, M19 | In Surf bei Thunderbird die macOS-Auswahl und den Dateityp prüfen. Nach Installation beide Mac-Programme und die jeweiligen Linux-Einträge aufrufen (#2978, #2952). |
 | M06, M18 | Während des GIMP-Starts zu einer anderen Anwendung wechseln. Startbild und später erscheinende Fenster getrennt erfassen. In VS Code prüfen, ob der Editor auf Eingaben reagiert (#2934, #2941, #2969). |
 | M13 | In DBeaver ohne Datenbankverbindung ein SQL-Skript schreiben, speichern und wieder öffnen (#2987). |

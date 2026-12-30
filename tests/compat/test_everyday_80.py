@@ -30,6 +30,16 @@ class EverydayTests(unittest.TestCase):
             self.assertEqual(len(marks), 4)
             self.assertLessEqual(set(marks), {"ja", "nein", "?"})
 
+    def test_summary_matches_all_first_attempts(self):
+        plan, results = parse_report(self.text)
+        self.assertEqual(plan.keys(), results.keys())
+        summary = self.text.split("## Umgebung und Wertung", 1)[0].splitlines()
+        for code, label in (("R", "Windows"), ("L", "Linux"), ("M", "macOS"),
+                            ("A", "Android"), (None, "Gesamt")):
+            counts = stage_counts(results, code)
+            cells = [" / ".join(map(str, triple)) for triple in counts.values()]
+            self.assertIn("| " + " | ".join([label, *cells]) + " |", summary)
+
     def test_vlc_plays_after_failed_installation(self):
         self.assertEqual(parse(self.text)["L02"][1:], ("nein", "ja", "ja"))
 
