@@ -556,6 +556,14 @@ The packages compare CURRENT (#10) to MinVersion (#11 or #10) as UTF-16
 strings. A numeric literal on the right still requests numeric comparison.
 The fixture supplies both values directly and does not test AppSearch.
 
+Repeat on a fresh guest with `--mixed` after the output directory.
+This variant uses msibuild and msiinfo to set and check code page 1252.
+Both properties contain #10. The block condition also requires Label
+(ä) to differ from "Ä" ignoring case. The pass condition accepts their
+case-insensitive equality. Expect the same three exit codes. The worker
+evaluates conditions containing non-ASCII text with the PE UTF-16 ordering
+and limited case folding, requiring both branches to be understood.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without

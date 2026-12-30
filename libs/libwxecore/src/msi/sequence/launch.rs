@@ -4,14 +4,17 @@ use super::{condition, expr, identifier, Props};
 use core::cmp::Ordering;
 
 pub(super) fn evaluate(text: &str, props: &Props) -> Option<bool> {
-    condition(text, props).or_else(|| {
-        // The general evaluator already checked literal-only expressions.
-        // Require an explicit parse of both branches on this second pass.
-        if text.bytes().any(|b| b.is_ascii_control()) {
-            return None;
+    // A non-ASCII literal can decide an AND or OR before the general
+    // evaluator reaches the other operand. Use PE text ordering throughout.
+    if text.is_ascii() {
+        if let Some(result) = condition(text, props) {
+            return Some(result);
         }
-        expr(text, props, 0, true)
-    })
+    }
+    if text.bytes().any(|b| b.is_ascii_control()) {
+        return None;
+    }
+    expr(text, props, 0, true)
 }
 
 fn keyword(s: &str, words: &[&str]) -> bool {
@@ -24,7 +27,7 @@ pub(super) fn property(s: &str) -> bool {
         && !keyword(s, &["AND", "OR", "NOT", "XOR", "EQV", "IMP"])
 }
 
-// Both operands are property strings, even if they look like numbers.
+// Both operands are strings, even if they look like numbers.
 // Match the UTF-16 ordering and limited case fold of msi_condition.h.
 pub(super) fn compare(left: &str, right: &str, insensitive: bool) -> Option<Ordering> {
     if left.encode_utf16().count() > 32767 || right.encode_utf16().count() > 32767 {
@@ -48,6 +51,31 @@ pub(super) fn compare(left: &str, right: &str, insensitive: bool) -> Option<Orde
 mod tests {
     use super::*;
     use alloc::borrow::Cow;
+
+    #[test]
+    fn launch_property_and_literal_use_the_same_text_order() {
+        let mut props = Props::from([
+            ("Label", Cow::Borrowed("ä")),
+            ("CURRENT", Cow::Borrowed("#10")),
+            ("MinVersion", Cow::Borrowed("#10")),
+        ]);
+        for (text, expected) in [
+            (r#"Label ~<> "Ä" AND CURRENT = MinVersion"#, false),
+            (r#"Label ~= "Ä" OR CURRENT <> MinVersion"#, true),
+        ] {
+            assert_eq!(condition(text, &props), None);
+            assert_eq!(evaluate(text, &props), Some(expected));
+        }
+        assert_eq!(
+            evaluate(r#"1XOR 0 OR Label ~= "Ä" OR CURRENT <> MinVersion"#, &props),
+            None
+        );
+        props.insert("Label", Cow::Borrowed("𐀀"));
+        assert_eq!(
+            evaluate("Label < \"\u{e000}\" AND CURRENT = MinVersion", &props),
+            Some(true)
+        );
+    }
 
     #[test]
     fn launch_property_comparison_uses_known_text() {

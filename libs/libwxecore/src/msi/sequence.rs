@@ -106,7 +106,9 @@ fn atom(s: &str, props: &Props, launch: bool) -> Option<bool> {
         if value.contains('"') {
             return None;
         }
-        if insensitive {
+        if launch {
+            launch::compare(left, value, insensitive)?
+        } else if insensitive {
             left.to_ascii_uppercase().cmp(&value.to_ascii_uppercase())
         } else {
             left.as_ref().cmp(value)
