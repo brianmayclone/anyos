@@ -85,7 +85,7 @@ fn reads_for_asker(ctx: &mut TestContext) {
 
 #[cfg(target_arch = "x86_64")]
 fn execution_level(ctx: &mut TestContext) {
-    use crate::task::loader::windows_approval::{level, setup_name, Level};
+    use crate::task::loader::windows::approval::{level, setup_name, Level};
     for (xml, wanted) in [
         (r#"<requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>"#, Level::Administrator),
         ("<ms:requestedExecutionLevel\r\n uiAccess='false' level = 'highestAvailable' />", Level::Highest),

@@ -25,6 +25,27 @@ pub(crate) struct Approved {
 pub(crate) const NEEDED: &str = "wxe: the program needs an administrator";
 pub(crate) const CHANGED: &str = "wxe: the program is not the one that was approved";
 
+/// A Windows program that an administrator has agreed to. It gets nothing of
+/// its creator but the language: no variables, handles, streams or jobs.
+/// Returns its number and a handle with which the creator can wait for it.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn start(
+    path: &str, args: &str, folder: &str, approved: Approved, show: Option<u8>,
+) -> Result<(u32, u64), &'static str> {
+    if !windows_setup::available() {
+        return Err("the account of installations is taken");
+    }
+    let environment = crate::syscall::windows::elevate::environment().ok_or("its variables cannot be read")?;
+    let mut handle = 0;
+    let name = path.rsplit('/').next().unwrap_or("windows");
+    let tid = load_and_run_with_args_x86_64(
+        path, name, args::CommandLine::of(args), super::super::SpawnStdio::NONE, None, Some(folder), Some(environment), 0,
+        Some(&mut handle), false, None, show, None,
+        Some(Account { ids: (windows_setup::UID, windows_setup::GID), approved: Some(approved) }), false,
+    )?;
+    Ok((tid, handle))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Level {
     /// The manifest says nothing.

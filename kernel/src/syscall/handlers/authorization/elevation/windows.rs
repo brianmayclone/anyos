@@ -6,8 +6,8 @@
 //! program then runs with the account of approved installations, never as root.
 //! Its creator can wait for it, but not control it.
 use super::*;
-use crate::syscall::windows::windows_name;
-use crate::task::loader::windows_approval::{candidate, Approved};
+use crate::syscall::windows::native_to_dos_path;
+use crate::task::loader::windows::approval::{candidate, Approved};
 
 /// What `Command` has for such a program
 pub(super) struct Program {
@@ -59,7 +59,7 @@ pub(crate) fn request(path: &str, args: &str, folder: &str, show: Option<u8>) ->
     let own = found.path.rsplit_once('/').map_or("/", |(folder, _)| folder);
     let folder = if folder.is_empty() { own } else { folder };
     let command = Command {
-        program: windows_name(&found.path),
+        program: native_to_dos_path(&found.path),
         args: args.into(),
         folder: folder.into(),
         asker: None,
@@ -95,7 +95,7 @@ pub(crate) fn start() -> Option<(u32, u64)> {
 
 pub(super) fn launch(command: &Command) -> Option<(u32, u64)> {
     let program = command.windows.as_ref()?;
-    let started = crate::task::loader::load_approved_windows(
+    let started = crate::task::loader::windows::approval::start(
         &program.path, &command.args, &command.folder, program.approved, program.show,
     );
     if let Err(why) = started {

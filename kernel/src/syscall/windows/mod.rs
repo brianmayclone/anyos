@@ -35,7 +35,8 @@ pub(crate) use crt::native_to_dos_path;
 mod files;
 pub(crate) mod places;
 #[cfg(target_arch = "x86_64")]
-mod elevate;
+pub(crate) mod elevate;
+mod tools;
 mod event;
 pub(crate) mod waits;
 mod handles;
@@ -467,12 +468,6 @@ pub(crate) fn open_child(pd: u64, foreign: bool) -> u64 {
     handles::open_child(pd, foreign)
 }
 
-/// How a Windows program names this file, for a question.
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn windows_name(path: &str) -> String {
-    crt::native_to_dos_path(path)
-}
-
 /// Place of a window inside a window of another process, for the compositor.
 pub(crate) fn embedded_placement(host: u32, out: u64) -> bool {
     ui::peers::placement(host, out)
@@ -762,10 +757,10 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         }),
-        0x0301 => return scheduled_task_command(a1),
-        0x0324 => return run_tool("wxe install-powershell"),
+        0x0301 => return tools::scheduled_tasks(a1),
+        0x0324 => return tools::run("wxe install-powershell"),
         #[cfg(target_arch = "x86_64")]
-        ELEVATE => return elevate::dispatch(a1, a2, a3 as u32),
+        elevate::CALL => return elevate::dispatch(a1, a2, a3 as u32),
         AOS => {
             let folder = || {
                 let mut buf = [0u8; 512];
@@ -3398,41 +3393,8 @@ pub(crate) fn normalize_module_name(name: &str) -> String {
     }
 }
 
-// schtasks.exe supplies only its UTF-16 argument tail. Keep task storage,
-// scheduling and command parsing in the calling user's WXE process.
 /// `aos`, see `handlers::commands`
 const AOS: u32 = 0x0340;
-/// "runas", see `elevate`
-const ELEVATE: u32 = 0x0341;
-
-fn scheduled_task_command(tail: u64) -> u64 {
-    let Some(line) = read_user_utf16_z(tail, 256) else { return 87 };
-    let args = alloc::format!("wxe --schtasks {}", line);
-    if line.contains(['\r', '\n']) {
-        return 87;
-    }
-    run_tool(&args)
-}
-
-/// Run a command of wxe with the output of the caller and wait for its status.
-fn run_tool(args: &str) -> u64 {
-    use crate::task::{loader, scheduler};
-    if !super::syscall_capability_allowed(super::SYS_SPAWN)
-        || !super::syscall_capability_allowed(super::SYS_PIPE2)
-    {
-        return 5;
-    }
-    let streams = loader::SpawnStdio {
-        stdout_pipe: scheduler::current_thread_stdout_pipe(),
-        stdin_pipe: 0,
-        pty_id: scheduler::current_thread_pty_id(),
-        ..loader::SpawnStdio::NONE
-    };
-    match loader::load_and_run_with_args_stdio("/System/bin/wxe", "wxe", args, streams) {
-        Ok(tid) => scheduler::waitpid(tid) as u64,
-        Err(_) => 1,
-    }
-}
 
 #[cfg(target_arch = "x86_64")]
 // Windows limits single variables to 32767 characters, not the block.
@@ -3467,17 +3429,6 @@ fn inherited_environment() -> Option<Vec<String>> {
     let entries: Vec<String> = core::str::from_utf8(&variables_of(current_process_pd()?)).ok()?
         .split_terminator('\0').map(String::from).collect();
     entries.iter().all(|entry| entry.trim_start_matches('=').contains('=')).then_some(entries)
-}
-
-/// The variables of an approved installation: those of the machine.
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn environment_of_approved() -> Option<Vec<String>> {
-    use crate::task::loader;
-    let own = core::str::from_utf8(&variables_of(crate::task::scheduler::current_thread_page_directory()?.as_u64())).ok()?
-        .split_terminator('\0').filter(|entry| entry.contains('=')).map(String::from).collect();
-    let mut entries = loader::service_environment(own);
-    loader::windows_temp::ExecutionTemp::default().apply(&mut entries);
-    Some(entries)
 }
 
 /// All variables of a process as "NAME=value", each with a terminator.
@@ -3657,7 +3608,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             (mode & 512 != 0).then_some((mode >> 10 & 15) as u8),
             (mode & 0x4000 != 0).then_some(
                 if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }),
-            service.map(|ids| loader::windows_approval::Account { ids, approved: None }),
+            service.map(|ids| loader::windows::approval::Account { ids, approved: None }),
             mode & 0x40000 != 0)
     };
     #[cfg(not(target_arch = "x86_64"))]
@@ -3671,7 +3622,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             #[cfg(target_arch = "x86_64")]
             if e == loader::JOB_FULL {
                 write_user_u32(last_error_address(), 1816); // ERROR_NOT_ENOUGH_QUOTA
-            } else if e == loader::windows_approval::NEEDED {
+            } else if e == loader::windows::approval::NEEDED {
                 write_user_u32(last_error_address(), 740); // ERROR_ELEVATION_REQUIRED
             }
             0

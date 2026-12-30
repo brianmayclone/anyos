@@ -296,7 +296,7 @@ pub(super) fn shown(id: u32, owner: u16, ptr: u64) -> u32 {
     let folder = command.folder.clone();
     // The program is a Windows path then, so the folder is shown as one too.
     #[cfg(target_arch = "x86_64")]
-    let folder = if command.windows.is_some() { crate::syscall::windows::windows_name(&folder) } else { folder };
+    let folder = if command.windows.is_some() { crate::syscall::windows::native_to_dos_path(&folder) } else { folder };
     for part in [command.program.as_str(), &command.args, &folder, account, &asker] {
         text.extend_from_slice(part.as_bytes());
         text.push(0);

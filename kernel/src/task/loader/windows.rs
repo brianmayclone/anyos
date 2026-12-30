@@ -174,7 +174,7 @@ pub fn load_and_run_with_args_stdio(
     name: &str,
     args: &str,
     stdio: super::SpawnStdio,
-    account: Option<approval::Account>,
+    account: Option<(u16, u16)>,
 ) -> Result<u32, &'static str> {
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -183,7 +183,8 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args::CommandLine::of(args), stdio, None, None, None, 0, None, false, None, None, None, account, false)
+    load_and_run_with_args_x86_64(path, name, args::CommandLine::of(args), stdio, None, None, None, 0, None, false, None, None, None,
+        account.map(|ids| approval::Account { ids, approved: None }), false)
 }
 
 #[cfg(target_arch = "x86_64")]

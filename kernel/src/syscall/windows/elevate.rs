@@ -4,6 +4,7 @@
 use super::{last_error_address, read_command_line, read_user_u64, read_wxe_string, write_user_u32, dos_path_to_native};
 use crate::syscall::handlers::authorization::{elevation::{windows, LATER}, ALLOWED, BUSY, WAIT};
 
+pub(super) const CALL: u32 = 0x0341;
 const ASK: u64 = 1;
 const STATE: u64 = 2;
 const START: u64 = 3;
@@ -80,4 +81,14 @@ fn ask(packet: u64, flags: u32) -> Result<u32, u32> {
             .ok_or(267u32)? // ERROR_DIRECTORY
     };
     Ok(windows::request(&path, &args, &folder, (flags & 512 != 0).then_some((flags >> 10 & 15) as u8)))
+}
+
+/// The variables of an approved installation: those of the machine.
+pub(crate) fn environment() -> Option<alloc::vec::Vec<alloc::string::String>> {
+    use crate::task::loader;
+    let own = core::str::from_utf8(&super::variables_of(crate::task::scheduler::current_thread_page_directory()?.as_u64())).ok()?
+        .split_terminator('\0').filter(|entry| entry.contains('=')).map(alloc::string::String::from).collect();
+    let mut entries = loader::service_environment(own);
+    loader::windows_temp::ExecutionTemp::default().apply(&mut entries);
+    Some(entries)
 }
