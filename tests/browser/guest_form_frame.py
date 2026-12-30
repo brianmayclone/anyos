@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A targeted POST must respect frame changes and leave the parent usable."""
+"""A targeted form submission must respect frame changes and leave the parent usable."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
@@ -40,15 +40,20 @@ class Site(BaseHTTPRequestHandler):
                 child.src = "about:blank";
             };
             </script>""" if self.server.stale else b""
-            frame = b'width="280" height="130"' if self.server.stale else b'style="display:none"'
+            visible = self.server.stale or self.server.get_form
+            frame = b'width="280" height="130"' if visible else b'style="display:none"'
+            action = b'action="/submit?old=1" method="get"' if self.server.get_form else b'action="/submit" method="post"'
             self.reply(b"""<!doctype html><title>Parent</title>
             <style>body{margin:0} a{display:block;height:260px;background:#ddebfa}</style>""" + controls + b"""
             <a href="/done">Continue in parent</a>
             <iframe id="child" name="receipt" """ + frame + b"""></iframe>
-            <form id="order" action="/submit" method="post" target="receipt">
+            <form id="order" """ + action + b""" target="receipt">
               <input type="hidden" name="sample" value="one">
             </form>
             <script>setTimeout(function(){document.getElementById('order').submit()}, 400)</script>""")
+        elif self.path == "/submit?sample=one" and self.server.get_form:
+            self.server.submitted.set()
+            self.reply(b'<body style="background:#e312a9">Receipt</body>')
         elif self.path == "/blank" and self.server.stale:
             self.reply(b"OK")
             self.server.blank.set()
@@ -60,7 +65,7 @@ class Site(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.visits.append(("POST", self.path, body))
-        self.server.posted.set()
+        self.server.submitted.set()
         if self.server.stale:
             if not self.server.release.wait(35):
                 return
@@ -78,7 +83,7 @@ def exercise(args, disk, server):
         guest.key("ctrl-l")
         guest.enter("http://10.0.2.100:8795/")
         guest.wait(rb"nav done: tab=0 status=200", 30)
-        check(server.posted.wait(20), f"Missing form POST {server.visits}")
+        check(server.submitted.wait(20), f"Missing form submission {server.visits}")
         if server.stale:
             mouse((190, 165), "left-down", "left-up")
             check(server.blank.wait(20), "Missing about:blank load event")
@@ -87,7 +92,7 @@ def exercise(args, disk, server):
             marker = b"FrameFile" if server.attachment else b"IframeSnapshotDone"
             guest.wait(b"received " + marker + b": tab=0", 25)
         time.sleep(3)
-        capture(guest, "after-post")
+        capture(guest, "after-get" if server.get_form else "after-post")
         mouse((380, 335), "left-down", "left-up")
         time.sleep(3)
         capture(guest, "after-link")
@@ -96,7 +101,14 @@ def exercise(args, disk, server):
     frames = log.count(b"received IframeSnapshotDone: tab=0")
     completed = log.count(b"completed frame navigation tab=0")
     print("Requests", server.visits, "pages", pages, "frame responses", frames, "attached", completed)
-    expected = ["/", ("POST", "/submit", b"sample=one")]
+    expected = ["/", "/submit?sample=one" if server.get_form else ("POST", "/submit", b"sample=one")]
+    if server.get_form:
+        with Image.open(args.output / "after-get.png") as image:
+            rgb = image.convert("RGB")
+            check(rgb.getpixel((190, 450)) == (227, 18, 169), "Missing frame response")
+            check(rgb.getpixel((380, 335)) == (221, 235, 250), "Missing parent link")
+        with Image.open(args.output / "after-link.png") as image:
+            check(image.convert("RGB").getpixel((450, 300)) == (36, 115, 92), "Missing destination")
     if server.stale:
         expected.append("/blank")
         with Image.open(args.output / "after-post.png") as image:
@@ -106,7 +118,7 @@ def exercise(args, disk, server):
         check(count == 0, "Late frame replaced about:blank")
         check(not re.search(rb"download \d+ starts", log), "Stale attachment started a download")
     check(server.visits == expected + ["/done"],
-          "Expected one targeted POST followed by the parent link")
+          "Expected one targeted submission followed by the parent link")
     check(log.count(b"received FrameFile: tab=0") == int(server.attachment),
           "Unexpected number of frame files")
     check(len(pages) == 2, "Unexpected top-level navigation")
@@ -117,6 +129,7 @@ def main():
     cli = linux_gui.parser()
     cli.add_argument("--surf", type=Path, help="override only the Surf executable")
     mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--get", action="store_true", help="Replace the query and show the result in a visible frame")
     mode.add_argument("--empty", action="store_true", help="Respond with HTTP 200 and zero bytes")
     mode.add_argument("--stale", action="store_true", help="Clear the frame before the POST response")
     mode.add_argument("--stale-file", action="store_true", help="Clear the frame before an attachment")
@@ -130,13 +143,14 @@ def main():
     with TemporaryDirectory(dir=args.output) as work, ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
         disk = Path(work) / "guest.qcow2"
         overlay(image.parent, disk, files)
+        server.get_form = args.get
         server.empty = args.empty
         server.stale = args.stale or args.stale_file
         server.attachment = args.stale_file
         server.blank = Event()
         server.release = Event()
         server.visits = []
-        server.posted = Event()
+        server.submitted = Event()
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -145,7 +159,7 @@ def main():
             server.release.set()
             server.shutdown()
             thread.join()
-    print("PASS named frame POST and parent navigation")
+    print("PASS named frame", "GET" if args.get else "POST", "and parent navigation")
 
 
 if __name__ == "__main__":
