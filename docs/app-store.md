@@ -470,17 +470,20 @@ XZoom. This terminal test checks that LXE receives the full path with spaces.
 The Store also requests runtime libraries that a vendor may omit from the
 package metadata.
 
-To check the full file path through the Store, use a fresh disposable
-guest without Chrome. Copy the same generated fixture into Downloads as
-`local setup probe.deb`. On the Chrome page select that file and approve
-both the Linux dependencies and the local package. This intentionally
-installs a different package to exercise the final check.
+Add `--check-package-name` to test `lxe pkg install-for <package> <file.deb>`.
+The test first requests a different name, then retries the same file with
+`setup-probe`. LXE compares the Debian control field `Package` with the
+requested name before resolving dependencies from the file. The check
+uses the bytes LXE will install. A name match cannot verify the publisher.
 
-On clean baseline `72189c53e8eb` both LXE processes exited successfully.
-The installation details showed the complete path, XZoom and the installed
-`setup-probe` package. The Store reported that it could not verify the
-expected files and returned to **Choose file** after dismissal. A successful
-local package installation alone does not establish that Chrome is present.
+To check the Store, copy the generated fixture into Downloads as
+`local setup probe.deb` in a fresh disposable guest without Chrome.
+Select it on the Chrome page and approve both requests. On clean baseline
+`72189c53e8eb` the first invocation installed the separately requested Linux
+libraries. The second returned exit 1 and the Store asked for the correct
+file. Check that neither XZoom nor `setup-probe` was installed and that
+**Choose file** is available again. The Store still checks the expected
+application files after a successful install.
 
 To check two pending updates for one app, use a disposable overlay with a
 fresh personal account and no personal Android catalog. Copy the Logseq row

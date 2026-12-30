@@ -53,6 +53,9 @@ pub fn of(log: &str) -> Option<String> {
     if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
         return Some(INCOMPLETE.into());
     }
+    if reason == "lxe pkg: package name does not match" {
+        return Some("This file is for a different package. Choose the file for this app.".into());
+    }
     if offline(log, reason) {
         return Some(OFFLINE.into());
     }
@@ -60,6 +63,12 @@ pub fn of(log: &str) -> Option<String> {
         return Some(INCOMPLETE.into());
     }
     Some(reason.chars().take(180).collect())
+}
+
+#[test]
+fn a_different_package_requires_another_file() {
+    let log = "[ERROR] libhttp failed with status 0\n[ERROR] lxe pkg: package name does not match\n";
+    assert_eq!(of(log).as_deref(), Some("This file is for a different package. Choose the file for this app."));
 }
 
 #[test]

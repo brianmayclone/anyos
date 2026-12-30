@@ -543,7 +543,7 @@ fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     let dependencies = if id == "minecraft-launcher" { MINECRAFT } else { CHROME };
     run_first(dependencies, setup)?;
     progress::advance();
-    run(&format!("lxe pkg install {path}"))
+    run(&format!("lxe pkg install-for {id} {path}"))
 }
 
 const WRITE_ERROR: &str = "Could not save the application files.";

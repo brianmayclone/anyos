@@ -4982,6 +4982,7 @@
   "LXE is unavailable. Reopen this app to set up LXE.": "LXE est absent. Rouvrez l'application pour le configurer.",
   "Invalid Debian package name.": "Nom de paquet Debian invalide.",
   "LXE could not verify the installed files.": "LXE n'a pas pu vérifier les fichiers installés.",
+  "This file is for a different package. Choose the file for this app.": "Ce fichier contient un autre paquet. Choisissez le fichier de cette application.",
   "Choose a local .deb file.": "Choisissez un fichier .deb local.",
   "Could not save the application files.": "Impossible d'enregistrer les fichiers de l'application.",
   "The Linux environment is not available. Try again.": "L’environnement Linux n’est pas disponible. Réessayez.",

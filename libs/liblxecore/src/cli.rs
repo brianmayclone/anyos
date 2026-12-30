@@ -76,6 +76,10 @@ pub fn run_cli(raw: &str) {
     }
     let argv: Vec<&str> = args.collect();
     let local_file = crate::subject::local_file(&argv, raw);
+    if argv.first() == Some(&"pkg") && local_file.is_none() {
+        log_error!("lxe pkg: expected install <file.deb> or install-for <package> <file.deb>");
+        process::exit(1);
+    }
     daemon::set_subject(if local_file.is_some() {
         String::from("local deb")
     } else {
@@ -212,7 +216,7 @@ pub fn run_cli(raw: &str) {
                 process::exit(status);
             }
         }
-        Some("pkg") => pkg(&mut config, argv.get(1).copied(), local_file, verbose),
+        Some("pkg") => pkg(&mut config, local_file.unwrap(), verbose),
         Some(path) if path.starts_with('/') => {
             // A file that the user opens. The path is everything that is left.
             let child = process::spawn("/System/bin/lxeopen", &alloc::format!("lxeopen {}", raw.trim_start()));
@@ -263,6 +267,7 @@ fn usage() {
     println!("  lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]");
     println!("  lxe [--verbose] shell [bash-args...]");
     println!("  lxe [--verbose] pkg install <file.deb>");
+    println!("  lxe [--verbose] pkg install-for <package> <file.deb>");
     println!("  lxe snap info <file.snap>  (read an unverified local manifest)");
     println!("  lxe snap ls <file.snap> [directory]  (list without following links)");
     println!("  lxe [--verbose] apt install <package> [package...]");
@@ -785,40 +790,35 @@ fn resolve_run_path(rootfs: &str, path: &str) -> String {
     }
 }
 
-fn pkg(config: &mut LxeConfig, command: Option<&str>, path: Option<&str>, verbose: bool) {
-    match command {
-        Some("install") => {
-            if let Some(path) = path {
-                let lease = match daemon::acquire_write(config, "pkg") {
-                    Ok(lease) => lease,
-                    Err(err) => {
-                        log_fatal!("lxe pkg: {}", err);
-                        process::exit(1);
-                    }
-                };
-                ensure_rootfs_layout(config);
-                let result = install_file(config, path, verbose);
-                lease.release();
-                match result {
-                    Ok(name) => log_ok!("lxe pkg: installed '{}'", name),
-                    Err(reason) => {
-                        log_error!("lxe pkg: {}", reason);
-                        process::exit(1);
-                    }
-                }
-            } else {
-                log_error!("lxe pkg install: missing .deb path");
-            }
+fn pkg(config: &mut LxeConfig, file: crate::subject::LocalFile<'_>, verbose: bool) {
+    let lease = match daemon::acquire_write(config, "pkg") {
+        Ok(lease) => lease,
+        Err(err) => {
+            log_fatal!("lxe pkg: {}", err);
+            process::exit(1);
         }
-        _ => log_error!("lxe pkg: expected install <file.deb>"),
+    };
+    ensure_rootfs_layout(config);
+    let result = install_file(config, file, verbose);
+    lease.release();
+    match result {
+        Ok(name) => log_ok!("lxe pkg: installed '{}'", name),
+        Err(reason) => {
+            log_error!("lxe pkg: {}", reason);
+            process::exit(1);
+        }
     }
 }
 
 /// Installs a package file with everything that it needs. The caller holds the
 /// lease.
-fn install_file(config: &mut LxeConfig, path: &str, verbose: bool) -> Result<String, &'static str> {
+fn install_file(config: &mut LxeConfig, file: crate::subject::LocalFile<'_>, verbose: bool) -> Result<String, &'static str> {
+    let path = file.path;
     let data = crate::package::read_file(path, usize::MAX).ok_or("cannot read the file")?;
     let info = crate::package::file_info(config, &data, path)?;
+    if file.expected.is_some_and(|name| name != info.package) {
+        return Err("package name does not match");
+    }
     let mut progress = InstallProgress::new(verbose, 1, "package");
     let Some(plan) = crate::package::resolve_file_plan(config, &info, &config.rootfs, &mut progress) else {
         progress.finish();

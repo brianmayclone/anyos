@@ -4828,6 +4828,7 @@
   "LXE is unavailable. Reopen this app to set up LXE.": "LXE fählt. Öffne d App nomal zum LXE iirichte.",
   "Invalid Debian package name.": "Ungültige Debian-Paketname.",
   "LXE could not verify the installed files.": "LXE het d installierte Dateie nöd chönne prüefe.",
+  "This file is for a different package. Choose the file for this app.": "D Datei enthält es anders Paket. Wähl d Datei für die App us.",
   "Choose a local .deb file.": "Wähl e lokali .deb-Datei us.",
   "Could not save the application files.": "D Programmdateie hei nöd chönne gspeicheret werde.",
   "The Linux environment is not available. Try again.": "D Linux-Umgäbig isch nöd verfüegbar. Probier's nomal.",
