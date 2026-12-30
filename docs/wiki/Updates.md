@@ -26,9 +26,9 @@ The first command prints the newest version. In the second one, write its number
 
 ## Programs
 
-- **Android** programs update themselves. You can turn that off in
-  **Settings → Software Update**. In the published versions of anyOS, they
-  [cannot be installed yet](../axe/README.md#published-versions).
+- The App Store updates **Android** apps automatically by default.
+  To manage them yourself, turn off **Update Android apps automatically**
+  in **Settings → Software Update**.
 - **App Store → Updates** lists new versions from all supported sources.
 - **Linux** programs are not updated there yet.
 

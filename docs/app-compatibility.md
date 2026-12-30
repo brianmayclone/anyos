@@ -567,10 +567,9 @@ In separate fresh anyOS 0.6.8685 VMs, German x64 Office [installed from local me
 
 ## Android apps
 
-> **These results do not apply to the published versions of anyOS.** They come from test
-> images with the Android system files, which the published versions do not contain. There,
-> no Android app can be installed. Only the game Orbit is included.
-> [Details](axe/README.md#published-versions)
+Since 0.6.8798, anyOS on x86-64 supports [Android app installation](axe/README.md#published-versions).
+The table includes results from earlier test images. Check the version and task in each row.
+In 0.6.10009, apps that use Android WebView can still have missing content.
 
 **AXE · Beta** · [APK installation and launch profiles](axe/README.md)
 

@@ -21,7 +21,7 @@ with Linux programs yet. [More about the clipboard](../lxe/cli.md#clipboard)
 ## Windows (beta)
 
 - Double-click an **.exe** file in Finder to start it. No setup is needed first.
-- Double-click an **.msi** file, check the target and choose **Install**.
+- Double-click an **.msi** file, check the file name and choose **Authorize**.
 - Afterwards, the file types of an installed program appear in **Open With**. Your own
   choice for a file type stays.
 - In Terminal: `wxe run tool.exe`. It ends with the exit code of the program and works with
@@ -32,11 +32,9 @@ Get programs only from their makers. You need your own license.
 
 ## Android (beta)
 
-> **Android apps cannot be installed yet in the published versions of anyOS.** They lack
-> the Android system files. Only the game Orbit is included. The steps below work only with an image that
-> [you build yourself](../building.md). [Details](../axe/README.md#published-versions)
+Since 0.6.8798, anyOS on x86-64 includes [Android 14](../axe/README.md#published-versions).
 
-- Easiest: search in the App Store.
+- Search for the app in the App Store and choose **Get**.
 - Or double-click an **.apk**, **.apks**, **.apkm** or **.xapk** file in Finder.
 
 Programs that need Google services may not work.

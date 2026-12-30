@@ -43,7 +43,7 @@ covers Windows Server installation and startup from a virtual disk.
 | [LXE](docs/lxe/README.md) · Release candidate | A Debian environment for Linux ELF applications. |
 | [WXE](docs/wxe/README.md) · Beta | A Windows PE loader and Win32 APIs. |
 | [AVM](docs/avm-control-center.md) | Runs a guest operating system in a window with its own virtual disk. |
-| [AXE](docs/axe/README.md) · Beta | Desktop windows for Android apps. In the published versions, [no Android apps can be installed yet](docs/axe/README.md#published-versions). |
+| [AXE](docs/axe/README.md) · Beta | Run Android apps in desktop windows on x86-64. [Install from the App Store or open a signed APK in Finder](docs/axe/README.md#published-versions). |
 | [MXE](docs/mxe/README.md) · Beta | Runs selected macOS applications for Apple silicon and Intel Macs. |
 
 ## Build and contribute

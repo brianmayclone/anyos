@@ -136,8 +136,8 @@ Neither installer restarted.
 
 ## Android apps stay current
 
-The published versions of anyOS [cannot install Android apps yet](axe/README.md#published-versions).
-This section describes images with the Android system files.
+On x86-64, you can [install Android apps](axe/README.md#published-versions)
+from the App Store or open a signed APK in Finder.
 
 The local index includes about 6,000 Android apps. Search can hide unsupported apps. In the background, `/System/storekeeper` loads the signed catalogs
 ten minutes after you sign in and then every six hours. If a source cannot be
@@ -156,7 +156,7 @@ Installed Android apps are updated in the background, too:
 - An update has to come from the same publisher as the installed app.
 - An app that is open is not touched. It is updated the next time.
 - To update apps yourself, turn off **Update Android apps automatically** in
-  Settings, **Update**. The list still stays current.
+  **Settings → Software Update**. The list still stays current.
 
 `axe update` does the same in the Terminal. Before a release,
 `apps/store/generate_android.sh` renews the list that comes with anyOS. An

@@ -17,8 +17,9 @@ can show a different release. Read **What works on anyOS** for limitations.
 **Updates** and **Installed** show apps together across sources. When you
 have more than one version installed, select the one you want to manage.
 
-Android apps cannot be installed yet in the published versions of
-anyOS. [Details](../axe/README.md#published-versions)
+On x86-64, search for an Android app and choose **Get**. Check
+[Android compatibility](../app-compatibility.md#android-apps) for limitations,
+including missing web content inside apps.
 
 ## Searching Microsoft Store
 
