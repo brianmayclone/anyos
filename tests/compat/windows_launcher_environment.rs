@@ -23,8 +23,17 @@ mod registry_store {
     pub fn exists(_: &str, _: &str) -> bool {
         true
     }
-    pub fn create(_: &str, _: &str) -> bool {
-        unreachable!()
+    thread_local! {
+        static CLASSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    pub fn create(_: &str, key: &str) -> bool {
+        // Only the current user's Classes key may be initialized here.
+        assert_eq!(key, "80000001-000003E8/KSOFTWARE/KClasses");
+        CLASSES.set(true);
+        true
+    }
+    pub fn classes_created() -> bool {
+        CLASSES.get()
     }
     pub fn write(_: &str, _: &str, _: &[u8]) -> bool {
         unreachable!()
@@ -120,5 +129,13 @@ fn truncated_list_cannot_prove_a_variable_is_missing() {
     env::MAY_WRITE.set(true);
     env::LIST.set(Some(&[b'x'; 8193]));
     environment::publish("");
+    assert!(env::WRITES.take().is_empty());
+}
+
+#[test]
+fn initializes_current_user_classes_even_when_listing_is_denied() {
+    env::LIST.set(None);
+    environment::publish("");
+    assert!(registry_store::classes_created());
     assert!(env::WRITES.take().is_empty());
 }
