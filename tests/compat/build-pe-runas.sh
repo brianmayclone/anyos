@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-runas.sh FOLDER: runas32.exe, runas64.exe and needs.exe of both kinds
+# build-pe-runas.sh FOLDER: runas and needs in 32 and 64 bits, and oldsetup.exe
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
@@ -37,6 +37,8 @@ build() {
             /manifest:embed /manifestuac:no /manifestinput:"$work/${kind#*:}.manifest" \
             /out:"$out/${kind%:*}$bits.exe" "$work/test.obj" "$work"/{kernel32,advapi32,shell32,user32}.lib
     done
+    [[ $bits == 64 ]] || lld-link /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console /timestamp:0 \
+        /manifest:no /out:"$out/oldsetup.exe" "$work/test.obj" "$work"/{kernel32,advapi32,shell32,user32}.lib
 }
 out=$1
 mkdir -p "$out"

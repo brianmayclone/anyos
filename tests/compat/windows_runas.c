@@ -9,7 +9,8 @@
 //   runas.exe stay       the approved part stays until somebody signs out
 //   runas.exe part NAME  the approved part, which this program starts itself
 // Exit code 0, or the number of the failed step. needs.exe beside it has the
-// manifest of a program that requires an administrator.
+// manifest of a program that requires an administrator. oldsetup.exe has none
+// and is only known by its name.
 #include <stdint.h>
 typedef uint16_t W;
 typedef unsigned U;
@@ -225,7 +226,7 @@ static U run(const W *command) {
 void mainCRTStartup(void) {
     W *command = GetCommandLineW();
     GetModuleFileNameW(0, own, 512);
-    if (ends(own, L"needs.exe")) ExitProcess(elevated() == 0 ? 80 : 81);
+    if (ends(own, L"needs.exe") || ends(own, L"oldsetup.exe")) ExitProcess(elevated() == 0 ? 80 : 81);
     for (W *at = command; *at; ++at)
         if (at[0] == ' ' && at[1] == 'p' && at[2] == 'a' && at[3] == 'r' && at[4] == 't' && at[5] == ' ') ExitProcess(part(at + 6));
     ExitProcess(run(command));

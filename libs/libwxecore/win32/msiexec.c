@@ -33,6 +33,7 @@ API U CALL GetLastError(void) NAME(GetLastError);
 API U CALL WaitForSingleObject(H, U) NAME(WaitForSingleObject);
 API int CALL GetExitCodeProcess(H, U *) NAME(GetExitCodeProcess);
 API int CALL IsUserAnAdmin(void) NAME(IsUserAnAdmin);
+API int CALL GetUserNameW(W *, U *) NAME(GetUserNameW);
 typedef struct { U size, mask; H window; const W *verb, *file, *parameters, *directory; int show;
                  H instance; void *list; const W *class; H key; U hot; H icon, process; } Shell;
 API int CALL ShellExecuteExW(Shell *) NAME(ShellExecuteExW);
@@ -303,9 +304,20 @@ static const W *sentence(const W *before, const W *after) {
     out[n] = 0;
     return out;
 }
+// The account of approved installations, see windows_setup.rs. Somebody has just
+// agreed to exactly this command and need not do it again.
+static int runs_approved(void) {
+    static const W account[] = L"windows-setup";
+    W name[64];
+    U n = 64, i = 0;
+    if (!GetUserNameW(name, &n)) return 0;
+    while (name[i] == account[i])
+        if (!account[i++]) return 1;
+    return 0;
+}
 // The dialogs of the package are not shown. A user who opened it is asked here.
 static int agreed(void) {
-    if (!report || quiet || reduced) return 1;
+    if (!report || quiet || reduced || runs_approved()) return 1;
     return MessageBoxW(0, action == INSTALL ? sentence(L"Do you want to install ", L"?\n\nInstall programs only from sources you trust.")
                                             : sentence(L"Do you want to remove ", L"?"), title, 0x24) == 6;
 }

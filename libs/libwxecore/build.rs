@@ -1251,6 +1251,7 @@ fn build_programs(dir: &std::path::Path) {
         ("kernel32", "GetCommandLineW ExitProcess CreateThread CloseHandle CreateFileW WriteFile WideCharToMultiByte GetCurrentDirectoryW GetLastError WaitForSingleObject GetExitCodeProcess"),
         ("msi", "MsiInstallProductW MsiSetInternalUI MsiConfigureProductExW MsiOpenPackageW MsiOpenProductW MsiGetPropertyW MsiCloseHandle"),
         ("shell32", "ShellExecuteExW IsUserAnAdmin"),
+        ("advapi32", "GetUserNameW"),
         ("user32", "RegisterClassExW CreateWindowExW DefWindowProcW GetMessageW DispatchMessageW PostMessageW DestroyWindow MessageBoxW GetSystemMetrics BeginPaint EndPaint FillRect DrawTextW InvalidateRect SetTimer"),
         ("gdi32", "CreateSolidBrush SetBkMode SetTextColor"),
     ]);
