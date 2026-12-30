@@ -2003,8 +2003,13 @@ local error handling changes. Runtime 159.0.4402.72 loaded the first
 page, exchanged messages, followed a 302 to a second page and showed
 the title of the 404 response. Both processes exited with 0.
 
-The [WebBrowser control probe](../../tests/compat/windows_webpage.c)
-uses runtime discovery instead. In separate tests on both guest configurations,
+Add `--control` to test [WebBrowser runtime discovery](../../tests/compat/windows_webpage.c)
+before the direct WebView2 test. Use a disposable clean guest without an
+existing WebView2 policy. The [helper](../../tests/compat/windows_webview2_policy.c)
+only writes a newly created policy key in that guest. It exits with 183
+if the key already exists. The runner deletes the overlay at the end.
+
+In separate tests on both guest configurations,
 copying the fixed runtime alone left the control without a registered
 folder. It reported `0x800c000d` before any HTTP request. Setting the
 `*` string under `HKCU\Software\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder`

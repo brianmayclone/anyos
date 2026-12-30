@@ -15,10 +15,32 @@ from run import check
 from webpage_server import Handler, ThreadingHTTPServer
 
 
+def check_control(guest, visits):
+    def run(name, expected):
+        output = guest.command(f"wxe run /system/bin/{name}.exe", timeout=180)
+        exits = re.findall(rb"wxe run: process (\d+) exited with (\d+)\b", output)
+        print(name, exits, visits, flush=True)
+        check(len(exits) == 1 and int(exits[0][1]) == expected, f"Unexpected exit for {name}")
+        return output
+
+    first = run("webpage", 7)
+    check(b"webpage: error 800c000d" in first, "Expected a runtime discovery failure")
+    run("policy", 0)
+    check(not visits, "Unexpected request before registration")
+    second = run("webpage", 0)
+    check(b"webpage: first page complete" in second, "Missing WebBrowser completion")
+    expected = [("GET", "/start", 200), ("GET", "/leave", 200), ("GET", "/redirect", 302),
+                ("GET", "/nowhere", 404), ("POST", "/form", 200)]
+    # The control closes during the final navigation. Its GET can still reach the server.
+    check(visits == expected or visits == expected + expected[:1], "Unexpected control requests")
+    print("PASS WebBrowser discovery, redirect, error and form")
+
+
 def main():
     cli = parser()
     cli.add_argument("--runtime", required=True, type=Path, help="directory with msedgewebview2.exe")
     cli.add_argument("--loader", required=True, type=Path, help="Win64 WebView2Loader.dll")
+    cli.add_argument("--control", action="store_true", help="Also test WebBrowser before and after registration")
     cli.add_argument("--wxe", type=Path)
     cli.add_argument("--wxeui", type=Path)
     args = cli.parse_args()
@@ -30,19 +52,26 @@ def main():
     for name in ("msedgewebview2.exe", "EBWebView/x64/EmbeddedBrowserWebView.dll"):
         check((runtime / name).is_file(), f"Missing {name}")
     visits = []
+    control_visits = []
 
     class LocalPages(Handler):
         def log_request(self, code, size="-"):
             if self.path.startswith("/bridge-"):
                 visits.append((self.path, int(code)))
+            elif self.path != "/favicon.ico":
+                control_visits.append((self.command, self.path, int(code)))
 
     with TemporaryDirectory(dir=args.output) as tmp, ThreadingHTTPServer(("127.0.0.1", 0), LocalPages) as server:
         work = Path(tmp)
-        program = work / "bridge.exe"
-        subprocess.run(["bash", Path(__file__).with_name("build-pe-webpage.sh"), program, "webview2"], check=True)
         drive = "/System/var/wxe/drive_c/"
-        files = [(program, "/System/bin/bridge.exe"), (runtime, drive + "WebView2"),
-                 (args.loader.resolve(strict=True), drive + "WebView2Loader.dll")]
+        files = [(runtime, drive + "WebView2"), (args.loader.resolve(strict=True), drive + "WebView2Loader.dll")]
+        probes = {"bridge": "webview2"}
+        if args.control:
+            probes.update(webpage="isolated", policy="policy")
+        for name, kind in probes.items():
+            program = work / f"{name}.exe"
+            subprocess.run(["bash", Path(__file__).with_name("build-pe-webpage.sh"), program, kind], check=True)
+            files.append((program, "/System/bin/" + program.name))
         for name in ("wxe", "wxeui"):
             if path := getattr(args, name):
                 files.append((path.resolve(strict=True), "/System/bin/" + name))
@@ -60,6 +89,8 @@ def main():
         try:
             with boot(args, disk, fresh=True, online=False) as guest:
                 guest.command("wxe setup")
+                if args.control:
+                    check_control(guest, control_visits)
                 output = guest.command("wxe run /system/bin/bridge.exe", timeout=300)
         finally:
             server.shutdown()
