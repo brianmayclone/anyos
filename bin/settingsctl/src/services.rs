@@ -25,7 +25,14 @@ fn write(folders: &[String], base: &str, values: Vec<(&str, ConfValue)>, failed:
             return Err(failed);
         }
     }
-    for (key, value) in values {
+    // Without this value something new counts as switched on. It stays off until
+    // all others are written, and the wanted state comes last.
+    let switch = format!("{base}/enabled");
+    if !client.get(System, &switch).is_ok_and(|item| item.value.is_some()) {
+        client.set(System, &switch, ConfValue::Bool(false)).map_err(|_| failed)?;
+    }
+    let (last, first): (Vec<_>, Vec<_>) = values.into_iter().partition(|(key, _)| *key == "enabled");
+    for (key, value) in first.into_iter().chain(last) {
         client.set(System, &format!("{base}/{key}"), value).map_err(|_| failed)?;
     }
     Ok(())
@@ -58,8 +65,6 @@ pub fn service(name: &str, words: &[&str]) -> Done {
         });
     }
     values.push(("removed", ConfValue::Bool(false)));
-    // Last, so that a loss of power never leaves half a service switched on.
-    values.sort_by_key(|(key, _)| *key == "enabled");
     let base = format!("services/{name}");
     // The fields of a service are in its folder `config`, as `svc` reads them.
     let config = format!("{base}/config");
@@ -68,19 +73,16 @@ pub fn service(name: &str, words: &[&str]) -> Done {
 
 const SITES: &str = "services/httpd/sites";
 
-/// The kernel decides, as it does for the server. A folder that does not exist
-/// yet may be made later.
+/// The kernel decides, as it does for the server.
 fn server_reads(folder: &str) -> bool {
-    if fs::stat(folder, &mut [0; 7]) != 0 {
-        return true;
-    }
     let tid = process::spawn("/System/bin/settingsctl", &format!("settingsctl can-publish {}", quoted(folder)));
     tid != 0 && tid < process::STOPPED && process::waitpid(tid) == 0
 }
 
-/// Whether the folder can be read with the rights that the server keeps.
+/// Whether the folder opens with the rights that the server keeps. The list of
+/// its files would not tell: it is empty for a folder without access.
 pub fn can_publish(folder: &str) -> bool {
-    process::give_up_administrator() && fs::readdir(folder, &mut [0; 64]) != u32::MAX
+    process::give_up_administrator() && fs::chdir(folder) == 0
 }
 
 pub fn website(name: &str, words: &[&str]) -> Done {
@@ -99,13 +101,12 @@ pub fn website(name: &str, words: &[&str]) -> Done {
     };
     let mut values = Vec::new();
     let mut rewrites = String::new();
+    let mut folder = None;
     for word in words {
         values.push(match word.split_once('=').ok_or(SITE)? {
             ("name", value) if !value.is_empty() => ("name", text(value)),
             ("folder", value) if value.starts_with('/') => {
-                if !server_reads(value) {
-                    return Err(PRIVATE);
-                }
+                folder = Some(value);
                 ("root", text(value))
             }
             ("folder", _) => return Err("Enter the full path of the folder."),
@@ -118,6 +119,10 @@ pub fn website(name: &str, words: &[&str]) -> Done {
             }
             _ => return Err(SITE),
         });
+    }
+    let active = !words.contains(&"active=off");
+    if active && folder.is_some_and(|folder| !server_reads(folder)) {
+        return Err(PRIVATE);
     }
     values.push(("rewrites_blob", text(&rewrites)));
     write(&["services/httpd".into(), SITES.into(), base.clone()], &base, values, SITE)?;
