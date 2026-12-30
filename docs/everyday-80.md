@@ -15,7 +15,7 @@ Die vier Spalten enthalten je 20 Kandidaten. Für Windows gelten die
 [festen R-Nummern](wxe/popular-programs.md). Die übrigen Spalten sind eine
 Auswahl bekannter Programme nach Verfügbarkeit und Aufgabenvielfalt aus
 [Store](../apps/store/catalog.tsv) und [Kompatibilitätsübersicht](app-compatibility.md).
-Für diese drei Spalten fehlen vergleichbare Nutzungszahlen. Jede Zeile
+Die öffentlichen [Verbreitungszahlen](#verbreitung) sind je Plattform unterschiedlich erhoben. Jede Zeile
 steht für vier getrennte Versuche. Programme derselben Marke auf zwei
 Plattformen werden getrennt erfasst.
 
@@ -71,6 +71,14 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 18 | L05 | Store, Debian 7.4.7-1+deb12u14 | ja | nein | nein | ? | LibreOffice meldet unvollständiges Setup und empfiehlt einen Terminalbefehl. Vorher ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Kein manueller Eingriff. |
 | 19 | R032 | [WinDirStat 2.9.3 x64 MSI](https://windirstat.net/download.html), Surf | ja | nein | ? | ? | Finder → Windows Installer → Yes. Nicht unterstützte Funktionen, msiexec endet mit 1620 [#2511](https://github.com/brianmayclone/anyos/issues/2511). |
 | 20 | M05 | [KeePassXC 2.8.0 Intel](https://keepassxc.org/download/#macos), Surf | ja | ja | ja | ja | Ohne Netzwerk und Ton eine lokale Testdatenbank mit Standardparametern angelegt. Nach Sperren und Entsperren ist der Eintrag „Probeeintrag“ ohne Zugangsdaten wieder sichtbar. |
+| 21 | A06 | Store, F-Droid 3.13.0 | ja | ja | ja | nein | AntennaPod → Suche tagesschau → Search online → Die 20 Uhr Nachrichten (Audio). Vorschau sichtbar. Erste Folge öffnet Fehlerfenster statt Detailansicht, WebViewFactory wie A03 [#2901](https://github.com/brianmayclone/anyos/issues/2901). Wiedergabe ungeprüft. |
+| 22 | R002 | [Chrome](https://www.google.com/chrome/), Surf | nein | ? | ? | ? | Download Chrome ohne Aktion. Chrome-Familie → Andere Plattformen zeigt zweimal „Default label“, erste Liste nur eine Leerzeile [#2867](https://github.com/brianmayclone/anyos/issues/2867). |
+| 23 | M06 | [GIMP 3.2.8 Apple Silicon](https://www.gimp.org/downloads/), Firefox ESR | ja | ja | ? | ? | macOS → Apple Silicon direkt. Finder nennt GNOME Foundation. |
+| 24 | L06 | Store, Debian 1.2.2-2+b1 | ja | nein | ? | ? | Inkscape mit 43 Paketen. Nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 25 | R003 | [Firefox 162.0.2 Windows x64, Deutsch](https://www.firefox.com/de/download/all/desktop-release/win64/de/), Surf | ja | nein | ? | ? | Finder-Doppelklick startet PE32-Lader. Kein Fenster. Meldung zu `_EH_prolog`, danach Status 0 [#2866](https://github.com/brianmayclone/anyos/issues/2866). |
+| 26 | R005 | [Zoom Workplace](https://zoom.us/download), Surf | nein | ? | ? | ? | Downloadbereich zwischen Kopf und Fuß leer, auch nach Klick auf „Client“ und Ablehnung der Cookies [#2869](https://github.com/brianmayclone/anyos/issues/2869). |
+| 27 | M07 | [calibre 9.21.0](https://calibre-ebook.com/download_osx), Firefox ESR | ja | ? | ? | ? | Nach Einfügen der Adresse aus Surf über Download calibre geladen und in 7-Zip geprüft. |
+| 28 | R008 | [Python Install Manager 26.5 MSIX](https://www.python.org/downloads/release/pymanager-265/), Surf | ja | nein | ? | ? | Finder → Doppelklick. appxdeploy endet mit 0x8009200D [#2875](https://github.com/brianmayclone/anyos/issues/2875). |
 
 ## Erste zehn Versuche
 
@@ -146,6 +154,20 @@ einschließlich Anmeldung. Kein Update und keine manuelle Reparatur.
   R011 7-Zip öffnete das Archiv mit dummy.pdf. Während diese Programme und
   Firefox ESR liefen, öffnete der Store A01 OpenCalc erneut. 2 × 3 ergab 6.
 
+## Beobachtungen ab Versuch 21
+
+Beim gleichzeitigen Kopieren von GIMP für macOS und Entpacken von
+Inkscape kamen bei zwei Eingaben der calibre-Adresse in Firefox ESR nur
+„http“ bzw. „httpx“ an. Der erste Versuch löste eine Suche aus. Dieselben
+simulierten Tastendrücke in Surf und anschließendes Kopieren und Einfügen
+in Firefox ESR ergaben die vollständige Adresse. Einfluss des Eingabehelfers
+offen. Bei einem dritten Versuch nach dem Download kam die vollständige Adresse an [#2925](https://github.com/brianmayclone/anyos/issues/2925).
+
+Beim parallelen Schreiben dauerte es vom Start des Activity Monitor bis
+zum ersten Fenster rund 31 Sekunden. Im Gast wurden 4,3 von 5,9 GiB RAM
+belegt. Die IO-Wartezeit des Hosts war gleichzeitig hoch. Aus diesem
+Versuch lässt sich kein Zeitwert für ein unbelastetes System ableiten.
+
 ## Kontrollen
 
 - R011, `7z2607-x64.exe`, 1662272 Bytes, SHA-256 wie im [Herstellerrelease](https://github.com/ip7z/7zip/releases/tag/26.07) `8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49`.
@@ -156,7 +178,90 @@ einschließlich Anmeldung. Kein Update und keine manuelle Reparatur.
 - M04, `draw.io-universal-33.0.9.dmg`, 259514890 Bytes, SHA-256 in 7-Zip wie im [Herstellerrelease](https://github.com/jgraph/drawio-desktop/releases/tag/v33.0.9) `d237c37b027efe2102d8a7100f8d8004bffd8c150c3e9d08cd87564e43affc70`.
 - R032, `WinDirStat-2.9.3-x64.msi`, 2486272 Bytes, SHA-256 in 7-Zip wie im [Herstellerrelease](https://github.com/windirstat/windirstat/releases/tag/release/v2.9.3) `96c4c4beb63c7c5ad6b1a206f96560d7a9a2b6063f3cd175a82f392977a9af5d`.
 - M05, `KeePassXC-2.8.0-1-x86_64.dmg`, 49791713 Bytes, SHA-256 in 7-Zip wie im [Herstellerrelease](https://github.com/keepassxreboot/keepassxc/releases/tag/2.8.0) `28492c5535570020179150b2871b3c54abd032cbb8cdee2f1b3fa7c46cdba43e`.
+- M06, `gimp-3.2.8-arm64.dmg`, 185827254 Bytes, SHA-256 in 7-Zip wie bei [GIMP](https://www.gimp.org/downloads/) `06404a375106b7613ba3a14c7d8d9a7cbe18b9b9e2b2050bb72f3162cbcfc395`.
+- R003, `Firefox Setup 162.0.2.exe`, 97498784 Bytes, SHA-256 in 7-Zip wie bei [Mozilla](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA256SUMS) `7515c7e2ca5e2fb24a602e28c4c781a603a05c8b456704697832afca17d543e4`.
+- M07, `calibre-9.21.0.dmg`, 419078666 Bytes, SHA-256 in 7-Zip wie im [Herstellerrelease](https://github.com/kovidgoyal/calibre/releases/tag/v9.21.0) `43e5f3991a8800ad390463b479c3162334d1ccb895ae9276fe92d2f2b715c59e`.
+- R008, `python-manager-26.5.msix`, 77775874 Bytes, SHA-256 in 7-Zip wie bei [Python](https://www.python.org/downloads/release/pymanager-265/) `d2c237955a362fe6176680f577d0e8bc11fca75d55cf7905da6bea2393139418`.
 - Nach zehn Versuchen frühere Programme erneut starten, Dock, Appmenü,
   Symbole und Dateizuordnungen prüfen. Speicher, Platz, Startdauer und
   Abstürze erfassen. Über die Oberfläche herunterfahren und im ausgeschalteten
   Zustand sichern. Die letzten zwei Sicherungen behalten.
+
+## Wiederholen
+
+Für einen neuen Durchgang eine eigene Serienkennung und eine eigenständige,
+schreibgeschützte qcow2-Basis aus der ISO-Installation mit persönlichem
+Erstkonto (UID 1000) verwenden. Der Anmeldebildschirm muss wie in 9436 nach
+der Eingabetaste das Kennwortfeld dieses Kontos zeigen. Die lokale Datei
+mit dem einzeiligen Testkennwort außerhalb von Git halten. Basis und
+Anmeldedaten über die ganze Reihe unverändert lassen.
+
+```sh
+python3 "$TEAM" queue "Codex Programme" -- python3 tests/compat/everyday_guest.py \
+  --base "$BASIS" --login-file "$LOKALE_DATEI" --series "$SERIE"
+```
+
+Der lokale Teamhelfer steht in `TEAM`. Der Auftrag startet eine VM und
+gibt bei jedem Start den Pfad zur neuen Datei `steps` aus. Dort pro Zeile
+eine Bedienaktion ergänzen. `shot name` erzeugt ein Bild, `click 200 300`
+und `double 200 300` verwenden Bildschirmkoordinaten, `key ctrl-l` sendet
+eine Tastenkombination. `url` mit einer HTTPS-Adresse oder `wxe 11` für
+den Katalogeintrag R011 nur bei aktivem Browser verwenden. Nie blind über
+Rückfragen hinwegklicken. Schritte, Protokolle und Bilder bleiben lokal.
+
+Im Verzeichnis `build/everyday-80/$SERIE` liegt die Arbeitsplatte
+`guest.qcow2`. Vor dem Herunterfahren nach zehn Versuchen die Zahl
+`10` in die Datei `checkpoint` schreiben, danach entsprechend 20 bis 80.
+Im Gast über das Systemmenü herunterfahren. Der Helfer prüft die
+ausgeschaltete Platte, hält zwei Sicherungen vor und startet die
+Arbeitsplatte erneut. Vor dem letzten Herunterfahren zusätzlich eine
+leere Datei `finish` anlegen. Die Sicherungen benötigen die unveränderte
+Basis. Für einen Wiederanlauf nach Unterbrechung dieselbe Kennung verwenden.
+
+Der laufende Durchgang verwendet die lokale Vorfassung. Die wiederverwendbare
+Fassung wurde mit Testplatten und simuliertem Anmeldedialog geprüft.
+
+## Verbreitung
+
+Abruf am 30.12.2026. Die Auswahl ist keine amtliche Top 20. Die Zahlen
+ergänzen die bereits verteilten Testnummern. Sie messen weder eindeutige
+aktive Nutzer noch eine gemeinsame Rangfolge über alle Plattformen.
+Windows verwendet die [Chocolatey-Abrufzahlen](wxe/popular-programs.md).
+
+- L steht für die Zahl der [Debian-Popcon](https://popcon.debian.org/)-Meldungen
+  mit installiertem Paket, Spalte `inst` aus [by_inst.gz](https://popcon.debian.org/by_inst.gz).
+  Die Teilnahme ist freiwillig. Für LibreOffice steht hier Writer.
+- A zählt für den 14. bis 20.12.2026 die veröffentlichten APK-Abrufe aus
+  [http02](https://fdroid.gitlab.io/metrics/http02.fdroid.net/2026-12-14.json),
+  [http03](https://fdroid.gitlab.io/metrics/http03.fdroid.net/2026-12-14.json)
+  und [http04](https://fdroid.gitlab.io/metrics/http04.fdroid.net/2026-12-14.json).
+  Summe von `paths[path].hits` für `/repo/<Paket>_<Versionsnummer>.apk`
+  einschließlich verschiedener Versionen und Aktualisierungen. Spiegelserver
+  fehlen, siehe [F-Droid FAQ](https://f-droid.org/en/docs/FAQ_-_Client/).
+- M verwendet die gemeldeten Installationen im
+  [Homebrew-Cask-Jahresbericht](https://formulae.brew.sh/api/analytics/cask-install/365d.json)
+  vom 30.12.2025 bis 30.12.2026. Direkte Downloads auf Herstellerseiten
+  sind darin nicht enthalten.
+
+| ID ohne Buchstaben | Debian-Paket | L | F-Droid-Paket | A | Homebrew Cask | M |
+| --- | --- | ---: | --- | ---: | --- | ---: |
+| 01 | geany | 6002 | com.darkempire78.opencalculator | 837 | firefox | 257485 |
+| 02 | vlc | 45353 | org.fossify.calendar | 11262 | handbrake-app | 30605 |
+| 03 | firefox-esr | 123803 | org.wikipedia | 6049 | audacity | 37475 |
+| 04 | gimp | 61082 | org.videolan.vlc | 31571 | drawio | 92221 |
+| 05 | libreoffice-writer | 122684 | com.artifex.mupdf.viewer.app | 3400 | keepassxc | 34287 |
+| 06 | inkscape | 21854 | de.danoeh.antennapod | 10835 | gimp | 52222 |
+| 07 | thunderbird | 29750 | net.cozic.joplin | 3806 | calibre | 66576 |
+| 08 | blender | 6022 | app.organicmaps | 18322 | inkscape | 54915 |
+| 09 | audacity | 15319 | org.mozilla.fennec_fdroid | 58495 | joplin | 10375 |
+| 10 | filezilla | 9955 | org.schabi.newpipe | 26626 | freecad | 38297 |
+| 11 | krita | 5903 | me.zhanghai.android.files | 9812 | cyberduck | 41308 |
+| 12 | kdenlive | 6345 | net.thunderbird.android | 14119 | db-browser-for-sqlite | 46432 |
+| 13 | mousepad | 35559 | com.kunzisoft.keepass.libre | 24509 | dbeaver-community | 156284 |
+| 14 | gnome-calculator | 75200 | com.nextcloud.client | 9020 | darktable | 7158 |
+| 15 | qalculate-gtk | 1450 | com.shatteredpixel.shatteredpixeldungeon | 2853 | krita | 10699 |
+| 16 | okular | 37704 | net.sourceforge.opencamera | 16151 | libreoffice | 507283 |
+| 17 | gparted | 24370 | org.documentfoundation.libreoffice | 9108 | obs | 70506 |
+| 18 | keepassxc | 9551 | org.lichess.mobileV2 | 6009 | visual-studio-code | 633661 |
+| 19 | gnome-2048 | 31852 | org.moire.opensudoku | 5205 | thunderbird | 24486 |
+| 20 | transmission-gtk | 38768 | org.koreader.launcher.fdroid | 5210 | zotero | 29919 |
