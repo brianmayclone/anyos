@@ -428,10 +428,20 @@ usable client login window.
 `CLSID_FilterGraph` plays MPEG audio and PCM WAV files through DirectSound.
 `RenderFile`, `IMediaControl`, `IMediaEventEx`, `IMediaSeeking`,
 `IMediaPosition` and `IBasicAudio` are available. A graph holds one file.
-There are no pins, custom filters, video renderers or type information. The
+There are no video renderers, filters of other makers or type information. The
 decoder is [minimp3](../../third_party/minimp3), built into the PE32 runtime,
 because a 32-bit process cannot load the [native codecs](../video-codecs.md).
 `tests/compat/build-pe-quartz32.sh` builds the probe.
+
+A program can also join the filters itself: File Source (Async.), MPEG-1 Stream
+Splitter, Wave Parser, DMO Wrapper Filter and the DirectSound output. The
+wrapper offers one media object, the MP3 decoder of Windows Media
+(`CLSID_CMP3DecMediaObject`). The filters have pins, media types and
+enumerators, but no samples pass through them: once the way from a file to the
+sound output is complete, the graph plays that file. Age of Empires III needs
+this and ends with an access violation when the wrapper is missing, but only on
+a computer with a sound card. `tests/compat/build-pe-sound-filters32.sh` builds
+the probe.
 
 ## DirectSound (PE32)
 

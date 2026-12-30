@@ -744,6 +744,8 @@ static u32 inproc_class(const Guid *, const Guid *, void **, u32);
 #include "win32/dxdiag.h"
 int wxe_graph_class(const void *id);
 u32 wxe_graph_factory(const void *iid, void **out);
+int wxe_sound_filter_class(const void *id);
+u32 wxe_sound_filter_factory(const void *id, const void *iid, void **out);
 int wxe_sound_class(const void *id);
 u32 wxe_sound_factory(const void *id, const void *iid, void **out);
 #endif
@@ -846,6 +848,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return dx_make(DX_FACTORY, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_graph_class(id))
         return wxe_graph_factory(iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_sound_filter_class(id))
+        return wxe_sound_filter_factory(id, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_sound_class(id))
         return wxe_sound_factory(id, iid, out);
 #endif
