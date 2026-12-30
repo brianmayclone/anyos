@@ -270,9 +270,23 @@ fn command_entry_alone_does_not_confirm_the_addressed_slot() {
             let ticket = table.expect(RING, owner).unwrap();
             table.complete(RING, SUCCESS, returned);
             let answer = table.finish(ticket).unwrap();
-            assert_eq!(answer.confirmed_slot(Some(7)).ok(), (returned == 7).then_some(7));
-            assert_eq!(answer.confirmed_slot(None).ok(), (returned != 0).then_some(returned));
-            assert!(answer.confirmed_slot(Some(0)).is_err());
+            assert_eq!(answer.confirmed_slot(Some(7), 8).ok(), (returned == 7).then_some(7));
+            assert_eq!(answer.confirmed_slot(None, 8).ok(), (returned != 0).then_some(returned));
+            assert!(answer.confirmed_slot(Some(0), 8).is_err());
+        }
+    }
+}
+
+#[test]
+fn enable_slot_must_stay_inside_the_programmed_limit() {
+    for (reported, limit) in [(8, 8), (64, 32), (32, 32), (255, 32), (1, 1), (0, 0)] {
+        let enabled = slot_limit(reported);
+        assert_eq!(enabled, limit);
+        for slot in 0..=u8::MAX {
+            let answer = Answer { code: SUCCESS, slot };
+            let expected = (1..=limit).contains(&slot).then_some(slot);
+            assert_eq!(answer.confirmed_slot(None, enabled).ok(), expected);
+            assert_eq!(answer.confirmed_slot(Some(slot), enabled).ok(), expected);
         }
     }
 }

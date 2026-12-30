@@ -20,11 +20,16 @@ pub(super) struct Answer {
     pub slot: u8,
 }
 
+/// MaxSlotsEn is the highest ID the driver lets this controller use.
+pub(super) fn slot_limit(reported: u8) -> u8 {
+    reported.min(32)
+}
+
 impl Answer {
     /// Enable Slot allocates an ID. Every other slot command must confirm
     /// the addressed slot before the caller can use or release its context.
-    pub(super) fn confirmed_slot(self, expected: Option<u8>) -> Result<u8, &'static str> {
-        if self.slot == 0 || expected.is_some_and(|id| id != self.slot) {
+    pub(super) fn confirmed_slot(self, expected: Option<u8>, enabled: u8) -> Result<u8, &'static str> {
+        if self.slot == 0 || self.slot > enabled || expected.is_some_and(|id| id != self.slot) {
             // Distinct from a refusal: the controller may own the new ring.
             return Err("xHCI: unexpected command slot");
         }

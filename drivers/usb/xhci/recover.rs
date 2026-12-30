@@ -65,5 +65,6 @@ fn fresh(base: u64, op: u64, [bus, device, function]: [u8; 3], new: impl FnOnce(
     // It may have lost its right to use memory, see `silence`.
     let command = pci_config_read32(bus, device, function, 4) & 0xffff;
     pci_config_write32(bus, device, function, 4, command | 6);
-    new(buffers).ok().filter(|c| c.run(slots as u8, hccparams1))
+    let mut ctrl = new(buffers).ok()?;
+    ctrl.run(slots as u8, hccparams1).then_some(ctrl)
 }

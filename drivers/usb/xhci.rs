@@ -415,6 +415,7 @@ struct XhciController {
     n_ports: u8,
     ctx_size: usize,
     cmd: Ring,
+    enabled_slots: u8,
     commands: commands::Commands,
     /// The command that is taken back, since when, and how long that may take
     abort: Option<(commands::Ticket, talk::Wait, u64)>,
@@ -487,6 +488,7 @@ impl XhciController {
             n_ports: n_ports.min(32),
             ctx_size,
             cmd: Ring::new()?,
+            enabled_slots: 0,
             commands: Default::default(),
             abort: None,
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
@@ -1249,10 +1251,14 @@ fn reset(op_base: u64) -> bool {
 
 impl XhciController {
     /// Give the controller its memory and start it.
-    fn run(&self, max_slots: u8, hccparams1: u32) -> bool {
+    fn run(&mut self, max_slots: u8, hccparams1: u32) -> bool {
+        self.enabled_slots = commands::slot_limit(max_slots);
+        if self.enabled_slots == 0 {
+            return false;
+        }
         let (op_base, rt_base, n_ports) = (self.op_base, self.rt_base, self.n_ports);
         fence(Ordering::Release);
-        wr32(op_base, OP_CONFIG, max_slots.min(32) as u32);
+        wr32(op_base, OP_CONFIG, u32::from(self.enabled_slots));
         wr64(op_base, OP_DCBAAP, self.dcbaa.0);
         wr64(op_base, OP_CRCR, self.cmd.page.0 | 1);
         wr32(rt_base, RT_IMAN0, 0);
