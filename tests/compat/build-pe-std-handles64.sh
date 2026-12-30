@@ -4,7 +4,7 @@ set -euo pipefail
 out=${1:?expected an output executable}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess DeleteFileA GetStdHandle SetStdHandle GetLastError >"$work/k.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess DeleteFileA GetStdHandle SetStdHandle GetFileType GetLastError >"$work/k.def"
 printf '%s\n' 'LIBRARY ucrtbase.dll' EXPORTS _get_osfhandle _open _close _read _write _lseek _setmode _dup2 >"$work/crt.def"
 for lib in k crt; do
     llvm-dlltool -m i386:x86-64 -d "$work/$lib.def" -l "$work/$lib.lib"

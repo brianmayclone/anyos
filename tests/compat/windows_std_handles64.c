@@ -7,6 +7,7 @@ I int __stdcall DeleteFileA(const char *);
 I uintptr_t __stdcall GetStdHandle(int);
 I int __stdcall SetStdHandle(int, uintptr_t);
 I unsigned __stdcall GetLastError(void);
+I unsigned __stdcall GetFileType(uintptr_t);
 I uintptr_t _get_osfhandle(int);
 I int _open(const char *, int, ...);
 I int _close(int);
@@ -40,6 +41,12 @@ void mainCRTStartup(void) {
     uintptr_t copy = GetStdHandle(ERR);
     CHECK(copy && copy != UINTPTR_MAX && copy != source && copy != original);
     CHECK(_get_osfhandle(2) == copy);
+    uintptr_t previous = copy;
+    CHECK(!_dup2(fd, 2));
+    copy = GetStdHandle(ERR);
+    CHECK(copy != previous && copy != source && GetFileType(copy) == 1);
+    CHECK(!GetFileType(previous));
+    CHECK(_get_osfhandle(2) == copy);
     CHECK(_setmode(fd, BINARY) == TEXT);
     CHECK(!_close(fd));
     CHECK(GetStdHandle(ERR) == copy);
@@ -49,6 +56,9 @@ void mainCRTStartup(void) {
     CHECK(_lseek(2, 0, 0) == 0);
     CHECK(_write(2, "C\n", 2) == 2);
     CHECK(!_close(2));
+    CHECK(!GetFileType(copy));
+    CHECK(GetStdHandle(ERR) == UINTPTR_MAX);
+    CHECK(_get_osfhandle(2) == UINTPTR_MAX);
     CHECK(SetStdHandle(ERR, original));
     CHECK(GetStdHandle(ERR) == original);
 
