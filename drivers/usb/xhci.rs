@@ -1057,57 +1057,6 @@ impl talk::Device {
         }
         self.part_end(dci, limit)
     }
-
-    /// Wait for the end of the transfer that this thread began or inherited.
-    fn part_end(self, dci: usize, limit: u64) -> ResultHC<usize> {
-        let wait = talk::Wait::new();
-        loop {
-            let mut resume_cancel = false;
-            let got = self.with(|ctrl, idx| {
-                ctrl.attend()?;
-                let id = ctrl.slots[idx].id;
-                let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
-                // A former owner may have left between Stop and Set Dequeue.
-                if ring.cancelling {
-                    resume_cancel = true;
-                    return Ok(None);
-                }
-                match ring.receive {
-                    Receive::Ready(n) => {
-                        ring.receive = Receive::Idle;
-                        return Ok(Some(n));
-                    }
-                    Receive::Failed => {
-                        // The endpoint stands still. Skip the request, so that the
-                        // next one runs once the device is ready again.
-                        ring.receive = Receive::Idle;
-                        let dequeue = ring.next_ptr() | ring.cycle as u64;
-                        if ring.stream_contexts.is_none() {
-                            ctrl.endpoint_command(TRB_RESET_ENDPOINT, id, dci, 0)?;
-                            ctrl.endpoint_command(TRB_SET_DEQUEUE, id, dci, dequeue)?;
-                        }
-                        return Err("xHCI: bulk transfer failed");
-                    }
-                    _ => Ok(None),
-                }
-            });
-            if got == Err(GONE) {
-                self.wait_disabled();
-            }
-            if let Some(n) = got? {
-                return Ok(n);
-            }
-            if resume_cancel || wait.passed(limit) {
-                match self.cancel_bulk(dci) {
-                    Ok(Some(bytes)) => return Ok(bytes),
-                    Ok(None) => {}
-                    Err(_) => self.give_up(),
-                }
-                return Err("xHCI: completion timeout");
-            }
-            wait.rest();
-        }
-    }
 }
 
 /// Submit one packet on an exclusively owned bulk OUT endpoint.

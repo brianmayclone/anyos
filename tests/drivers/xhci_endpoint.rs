@@ -71,6 +71,9 @@ impl XhciController {
             removed: false,
         }
     }
+    fn attend(&mut self) -> ResultHC<()> {
+        Ok(())
+    }
     fn ring(&mut self) -> &mut Ring {
         self.slots[0].endpoints[4].as_mut().unwrap()
     }
@@ -95,7 +98,30 @@ mod talk {
     }
     #[derive(Clone, Copy)]
     pub struct Host;
+    pub struct Wait;
+    impl Wait {
+        pub fn new() -> Self {
+            Self
+        }
+        pub fn passed(&self, _: u64) -> bool {
+            panic!("unexpected timeout check")
+        }
+        pub fn rest(&self) {
+            panic!("unexpected sleep")
+        }
+    }
     impl Device {
+        pub fn give_up(self) {
+            CTRL.with_borrow_mut(|ctrl| {
+                assert!(ctrl.ring().cancelling);
+                assert_ne!(ctrl.ring().receive, Receive::Idle);
+                ctrl.removed = true;
+            })
+        }
+        pub fn wait_disabled(self) {
+            panic!("unexpected concurrent removal")
+        }
+
         pub fn with<R>(
             self,
             action: impl FnOnce(&mut XhciController, usize) -> ResultHC<R>,
@@ -184,4 +210,24 @@ fn inherited_stopped_ring_requires_a_confirmed_dequeue() {
     assert_eq!(ctrl.commands[2].0, 0x07044000);
     assert_eq!(ctrl.ring().receive, Receive::Idle);
     assert!(!ctrl.ring().cancelling);
+}
+
+#[test]
+fn failed_bulk_keeps_ring_busy_until_dequeue_or_disable() {
+    for reply in [Err(COMMAND_REFUSED), Ok(6), Ok(7)] {
+        CTRL.with_borrow_mut(|ctrl| {
+            *ctrl = XhciController::new(&[Ok(7), reply]);
+            ctrl.ring().receive = Receive::Failed;
+        });
+        let device = talk::Device { host: talk::Host };
+        assert_eq!(device.part_end(4, 1000), Err("xHCI: bulk transfer failed"));
+        CTRL.with_borrow_mut(|ctrl| {
+            assert_eq!(
+                ctrl.commands,
+                [(0x07043800, 0), (0x07044000, 0x1_0000_0041)]
+            );
+            assert_eq!(ctrl.removed, reply != Ok(7));
+            assert_eq!(ctrl.ring().receive == Receive::Idle, reply == Ok(7));
+        });
+    }
 }

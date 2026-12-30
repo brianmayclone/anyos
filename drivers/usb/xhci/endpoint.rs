@@ -36,21 +36,64 @@ impl XhciController {
 }
 
 impl talk::Device {
+    /// Wait for the transfer this thread began or inherited. A former owner
+    /// may have left between Stop and Set Dequeue, even with a reply ready.
+    pub(super) fn part_end(self, dci: usize, limit: u64) -> ResultHC<usize> {
+        let wait = talk::Wait::new();
+        loop {
+            let state = self.with(|ctrl, idx| {
+                ctrl.attend()?;
+                let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
+                let result = ring.receive;
+                if !ring.cancelling {
+                    match result {
+                        Receive::Ready(_) => ring.receive = Receive::Idle,
+                        Receive::Failed if ring.stream_contexts.is_some() => {
+                            // Stream recovery belongs to the stream owner.
+                            ring.receive = Receive::Idle;
+                            return Err("xHCI: bulk transfer failed");
+                        }
+                        _ => {}
+                    }
+                }
+                Ok((result, ring.cancelling))
+            });
+            if state == Err(GONE) {
+                self.wait_disabled();
+            }
+            let (result, interrupted) = state?;
+            if let (Receive::Ready(n), false) = (result, interrupted) {
+                return Ok(n);
+            }
+            let failed = result == Receive::Failed;
+            if failed || interrupted || wait.passed(limit) {
+                match self.cancel_bulk(dci) {
+                    Ok(Some(bytes)) => return Ok(bytes),
+                    Ok(None) => {}
+                    Err(_) => self.give_up(),
+                }
+                return Err(if failed { "xHCI: bulk transfer failed" } else { "xHCI: completion timeout" });
+            }
+            wait.rest();
+        }
+    }
+
     /// Keep ownership across both commands, but sleep without the controller
     /// lock. A successor that inherits the ring repeats the sequence.
     pub(super) fn cancel_bulk(self, dci: usize) -> ResultHC<Option<usize>> {
         let owner = crate::task::scheduler::current_tid();
-        let (id, dequeue) = self.with(|ctrl, idx| {
+        let (id, dequeue, how) = self.with(|ctrl, idx| {
             let slot = &mut ctrl.slots[idx];
             let ring = slot.endpoints[dci].as_mut().ok_or(GONE)?;
             if ring.stream_contexts.is_some() || ring.receiver != owner || ring.receive == Receive::Idle {
                 return Err("xHCI: cannot skip bulk request");
             }
+            let how = if ring.receive == Receive::Failed { TRB_RESET_ENDPOINT } else { STOP_ENDPOINT };
             ring.cancelling = true;
-            Ok((slot.id, ring.next_ptr() | ring.cycle as u64))
+            Ok((slot.id, ring.next_ptr() | ring.cycle as u64, how))
         })?;
         let owns = |ring: &Ring| ring.cancelling && ring.receiver == owner;
-        skip(id, STOP_ENDPOINT, dequeue, |kind, param| {
+        skip(id, how, dequeue, |kind, param| {
             let ticket = self.with(|ctrl, idx| {
                 if !ctrl.slots[idx].endpoints[dci].as_ref().is_some_and(owns) {
                     return Err(GONE);
