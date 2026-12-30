@@ -1259,4 +1259,5 @@ for example `TXT File`. `SHGFI_ADDOVERLAYS`,
 `SHGFI_LINKOVERLAY` and other options fail with `ERROR_NOT_SUPPORTED`.
 
 `tests/compat/windows_long_menu.c` opens a context menu with 120 entries. It has
-to stay in the work area, scroll with the wheel, and return the last entry.
+to stay in the work area and return the last entry. After the wheel, Enter takes the
+entry under the mouse, or none.
