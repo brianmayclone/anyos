@@ -306,6 +306,7 @@ EXPORT int K32EnumProcessModulesEx(uintptr_t process, uintptr_t *out, unsigned b
     if (filter > 3) return reject(87);
     if (filter != 1) return K32EnumProcessModules(process, out, bytes, needed);
     if (!needed) return reject(998);
+    if (!WxeObjectInfo(process, 3)) return 0;
     *needed = 0; // LIST_MODULES_32BIT, of which a Win64 process has none
     return 1;
 }

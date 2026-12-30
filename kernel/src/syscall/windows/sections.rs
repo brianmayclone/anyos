@@ -168,11 +168,22 @@ pub(super) fn open(regs: &SyscallRegs, nr: u32) -> Result<u64, u32> {
     publish(object, regs.rdx as u32 != 0, 0)
 }
 
+/// The protection of a new section. Runtimes ask for PAGE_EXECUTE_READ to read
+/// a library. A section of a file then has PAGE_READONLY: its views stay NX.
+fn readable(protection: u32, of_file: bool) -> u32 {
+    match protection {
+        0x20 if of_file => 2,
+        other => other,
+    }
+}
+
 fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
     const SEC_RESERVE: u32 = 0x0400_0000;
     const SEC_COMMIT: u32 = 0x0800_0000;
     const SEC_IMAGE_NO_EXECUTE: u32 = 0x1100_0000;
     let flags = regs.r8 as u32;
+    let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+    let invalid_handle = if narrow { u32::MAX as u64 } else { u64::MAX };
     let image = matches!(flags & !2, SEC_IMAGE | SEC_IMAGE_NO_EXECUTE) && flags & 2 != 0;
     let reserved = flags & SEC_RESERVE != 0;
     if reserved && flags & SEC_COMMIT != 0 {
@@ -181,12 +192,11 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
     let protection = if image {
         2
     } else {
-        flags & !(SEC_COMMIT | SEC_RESERVE)
+        readable(flags & !(SEC_COMMIT | SEC_RESERVE), regs.r10 != invalid_handle)
     };
     if !matches!(protection, 2 | 4 | PAGE_WRITECOPY) {
         return Err(87);
     }
-    let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let (descriptor, inherit) = security::attributes(regs.rdx)?;
     let kind = security::Kind::Section;
     let access = kind.all();
@@ -205,7 +215,6 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
     };
     let policy = security::Policy::capture(descriptor, kind)?;
     let limit = pair(regs.r9, stack_arg(regs, 5).ok_or(87u32)?);
-    let invalid_handle = if narrow { u32::MAX as u64 } else { u64::MAX };
     if (image && (regs.r10 == invalid_handle || limit != 0))
         || (protection == PAGE_WRITECOPY && regs.r10 == invalid_handle)
     {
@@ -769,6 +778,15 @@ mod tests {
         }
         for kind in [SEC_FILE, 0x0400_0000, 0x0800_0000] {
             assert_eq!(ViewMode::select(0, 0xf001f, kind, true), None);
+        }
+    }
+
+    #[test]
+    fn only_a_file_can_be_read_with_the_right_to_execute() {
+        assert_eq!(readable(0x20, true), 2);
+        assert_eq!(readable(0x20, false), 0x20); // refused by its caller
+        for protection in [0x10, 0x40, 0x80, 0x22] {
+            assert_eq!(readable(protection, true), protection);
         }
     }
 

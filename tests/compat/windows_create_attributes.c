@@ -37,6 +37,10 @@ void mainCRTStartup(void) {
     CHECK(make(ALWAYS, NORMAL) == NONE && GetLastError() == 5 && make(ALWAYS, READ_ONLY) == NONE && GetLastError() == 5);
     CHECK(make(EXISTING, NORMAL) == NONE && GetLastError() == 5 && size(3) && marks() == READ_ONLY);
     clean();
+    // Security attributes of zeros, as .NET 8 passes them.
+    static uintptr_t nothing[3];
+    CHECK((h = CreateFileW(FILE_W, 0x40000000, 3, nothing, NEW, NORMAL, 0)) != NONE && CloseHandle(h));
+    clean();
     // An existing file keeps what it has.
     h = make(NEW, NORMAL);
     CHECK(h != NONE && !marks() && WriteFile(h, "abc", 3, &n, 0) && CloseHandle(h));

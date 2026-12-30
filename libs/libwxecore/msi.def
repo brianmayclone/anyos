@@ -75,3 +75,8 @@ EXPORTS
     MsiGetProductInfoExW
     MsiSourceListAddSourceExW
     MsiSetExternalUIRecord
+    MsiDatabaseApplyTransformW @19
+    MsiRecordDataSize @114
+    MsiSourceListClearAllW @209
+    MsiOpenPackageExW @232
+    MsiSourceListGetInfoW @266

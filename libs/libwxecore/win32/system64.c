@@ -221,7 +221,6 @@ EXPORT u32 PowerReadFriendlyName(uintptr_t root, const void *scheme, const void 
 
 // Other libraries
 
-EXPORT u32 GetIfEntry(void *row) { return row ? 50 : 87; }
 int LCMapStringW(u32, u32, const u16 *, int, u16 *, int);
 EXPORT int LCMapStringA(u32 locale, u32 flags, const char *src, int n, char *out, int cap) {
     if (!src || !n || cap < 0 || (cap && !out)) return fail(87);

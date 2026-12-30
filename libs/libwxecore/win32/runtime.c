@@ -605,7 +605,7 @@ u32 WIN(CreateThread, 24)
         SetLastError(87);
         return 0;
     }
-    if (attrs && (*attrs != 12 || attrs[1] || attrs[2])) {
+    if (attrs && (attrs[1] || attrs[2])) {
         SetLastError(50);
         return 0;
     }
@@ -991,6 +991,7 @@ static const char *msi_export(u32 ordinal) {
     case 17: return "MsiCreateRecord";
     case 18: return "MsiDatabaseApplyTransformA";
     case 31: return "MsiDatabaseOpenViewA";
+    case 19: return "MsiDatabaseApplyTransformW";
     case 32: return "MsiDatabaseOpenViewW";
     case 33: return "MsiDoActionA";
     case 34: return "MsiDoActionW";
@@ -1081,10 +1082,13 @@ static const char *msi_export(u32 ordinal) {
     case 203: return "MsiProvideQualifiedComponentExW";
     case 205: return "MsiEnumRelatedProductsW";
     case 206: return "MsiSetFeatureAttributesA";
+    case 209: return "MsiSourceListClearAllW";
+    case 232: return "MsiOpenPackageExW";
     case 238: return "MsiRemovePatchesW";
     case 246: return "MsiEnumProductsExW";
     case 248: return "MsiGetProductInfoExW";
     case 256: return "MsiSourceListAddSourceExW";
+    case 266: return "MsiSourceListGetInfoW";
     case 281: return "MsiSetExternalUIRecord";
     default: return NULL;
     }
@@ -2184,7 +2188,8 @@ u32 WIN(GetTempFileNameW, 16) GetTempFileNameW(const u16 *dir, const u16 *prefix
 }
 static u32 open_file(const u16 *name, u32 access, u32 share, const u32 *attrs,
                      u32 mode, u32 flags, u32 source) {
-    if ((attrs && (attrs[0] < 12 || attrs[1])) || source) {
+    // Windows does not look at the length. .NET 8 passes zeros throughout.
+    if ((attrs && attrs[1]) || source) {
         SetLastError(50);
         return UINT32_MAX;
     }

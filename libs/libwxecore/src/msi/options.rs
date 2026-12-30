@@ -141,10 +141,6 @@ impl Options {
                             })
                 }
                 "REBOOT" => matches!(value.as_bytes().first(), Some(b'R' | b'r' | b'S' | b's')),
-                "MSIRESTARTMANAGERCONTROL" => {
-                    value.eq_ignore_ascii_case("Disable")
-                        || value.eq_ignore_ascii_case("DisableShutdown")
-                }
                 "MSIFASTINSTALL" => value.parse::<u32>().is_ok_and(|v| v <= 7),
                 "REINSTALLMODE" => {
                     !value.is_empty()
@@ -222,6 +218,12 @@ mod tests {
             let o = Options::parse(&alloc::format!("SETUPEXEDIR={dir}")).unwrap();
             assert_eq!(o.validate_install(false), Err(1639));
         }
+    }
+
+    #[test]
+    fn other_values_leave_the_restart_manager_as_it_is() {
+        let line = "REBOOT=ReallySuppress MSIDISABLERMRESTART=0 MSIRESTARTMANAGERCONTROL=0  ALLUSERS=1";
+        assert_eq!(Options::parse(line).unwrap().validate_install(false), Ok(()));
     }
 
     #[test]

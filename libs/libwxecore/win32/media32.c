@@ -79,4 +79,3 @@ u32 WIN(InternetSetStatusCallback, 8) InternetSetStatusCallback(u32 h, void *rou
     return UINT32_MAX; // INTERNET_INVALID_STATUS_CALLBACK
 }
 u32 WIN(GetInterfaceInfo, 8) GetInterfaceInfo(void *out, u32 *bytes) { return (void)out, (void)bytes, 232; } // ERROR_NO_DATA
-u32 WIN(GetIfEntry, 4) GetIfEntry(void *row) { return row ? 50 : 87; }

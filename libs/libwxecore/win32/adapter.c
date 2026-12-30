@@ -233,6 +233,8 @@ u32 WIN(GetIfEntry2, 4) GetIfEntry2(InterfaceRow *row) {
     return 0;
 }
 
+#include "interface_table.h"
+
 // WinRT uses the same capability-checked interface inventory as IP Helper.
 // Changes in link, IPv4 address or gateway are observable without probing
 // external hosts. A configured route does not establish Internet access.

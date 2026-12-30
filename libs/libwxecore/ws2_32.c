@@ -979,16 +979,6 @@ int API WSADuplicateSocketW(Socket h, unsigned pid, void *info) {
     (void)h; (void)pid;
     return SetLastError(info ? 10045 : WSAEFAULT), -1; // WSAEOPNOTSUPP
 }
-#ifdef _M_IX86
-// Overlapped calls are refused here, so there is nothing to wait for.
-int API WSAGetOverlappedResult(Socket h, unsigned *ov, unsigned *bytes, int wait, unsigned *flags) {
-    (void)h; (void)wait;
-    if (!ov || !bytes || !flags) return SetLastError(WSAEFAULT), 0;
-    if (ov[0]) return SetLastError(ov[0] == 0x103 ? 996 : 10022), 0;
-    *bytes = ov[1], *flags = 0;
-    return 1;
-}
-#endif
 #include "win32/winsock_messages.h"
 #endif
 

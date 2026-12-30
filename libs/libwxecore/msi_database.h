@@ -16,6 +16,7 @@ struct Database {
     int backed;
     unsigned *offsets;
     unsigned size, sector, sectors, codepage, refs;
+    Unit *path; // absolute, of a database that the program opened itself
 };
 static unsigned u16(const Byte *p) { return p[0] | p[1] << 8; }
 static unsigned u32(const Byte *p) { return u16(p) | u16(p + 2) << 16; }
@@ -36,6 +37,7 @@ static void release_db(struct Database *db) {
     discard(db->tables.p);
     discard(db->columns.p);
     discard(db->offsets);
+    discard(db->path);
     if (db->backed)
         CloseHandle(db->file);
     discard(db->fat);
@@ -416,6 +418,18 @@ unsigned API MsiCloseAllHandles(void) {
 }
 #endif
 
+IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
+// Later changes of the working directory must not redirect a source.
+static Unit *absolute_path(const Unit *file) {
+    enum { LONGEST = 32768 };
+    Unit *path = allocate(LONGEST * sizeof(Unit));
+    unsigned n = path ? GetFullPathNameW(file, LONGEST, path, NULL) : 0;
+    if (n && n < LONGEST)
+        return path;
+    discard(path);
+    return NULL;
+}
+
 static unsigned load_storage(const Unit *file, struct Database **out) {
     uintptr_t f = CreateFileW(file, 0x80000000u, 1, NULL, 3, 0, 0);
     if (f == UINTPTR_MAX)
@@ -446,14 +460,16 @@ static unsigned load_storage(const Unit *file, struct Database **out) {
                 db->backed = 1;
                 db->file = f;
             }
-            *out = db;
-            result = 0;
+            db->path = absolute_path(file);
+            result = db->path ? 0 : NO_MEMORY;
         }
     }
     if (!db->backed)
         CloseHandle(f);
     if (result)
         release_db(db);
+    else
+        *out = db;
     return result;
 }
 
@@ -1289,30 +1305,39 @@ static unsigned load_object(struct Slot *s, struct Stream *out) {
     return keys && find_stream(s->db, name, out, 0) ? 0 : OPEN_FAILED;
 }
 
-unsigned API MsiRecordReadStream(unsigned h, unsigned field, Byte *out, unsigned *size) {
-    if (!size)
-        return INVALID;
-    lock_slots();
-    struct Slot *s = lookup(h, RECORD);
+// Called with the lock held. The record keeps the data it has loaded.
+static unsigned open_cursor(struct Slot *s, unsigned field, struct Cursor **out) {
     if (!s || !binary_field(s, field))
-        return finish(s ? INVALID : BAD_HANDLE);
+        return s ? INVALID : BAD_HANDLE;
     struct Cursor *cursor = s->streams;
     while (cursor && cursor->field != field)
         cursor = cursor->next;
     if (!cursor) {
         cursor = allocate(sizeof(*cursor));
         if (!cursor)
-            return finish(NO_MEMORY);
+            return NO_MEMORY;
         unsigned status = load_object(s, &cursor->data);
         if (status) {
             discard(cursor->data.p);
             discard(cursor);
-            return finish(status);
+            return status;
         }
         cursor->field = field;
         cursor->next = s->streams;
         s->streams = cursor;
     }
+    *out = cursor;
+    return 0;
+}
+
+unsigned API MsiRecordReadStream(unsigned h, unsigned field, Byte *out, unsigned *size) {
+    if (!size)
+        return INVALID;
+    lock_slots();
+    struct Cursor *cursor;
+    unsigned status = open_cursor(lookup(h, RECORD), field, &cursor);
+    if (status)
+        return finish(status);
     unsigned remaining = cursor->data.n - cursor->pos;
     if (out) {
         if (remaining > *size)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Overlapped WSASend, WSARecv, WSASendTo, WSARecvFrom and ConnectEx for PE32+. A request
+// Overlapped WSASend, WSARecv, WSASendTo, WSARecvFrom and ConnectEx. A request
 // that can finish at once does so in the call. The others wait in one list that
 // a worker serves in the order they were made; it exists while there are any.
 typedef struct Transfer {
@@ -32,20 +32,12 @@ static unsigned transfer_status(unsigned error, unsigned *file) {
 // Called with the accept lock held. The program may free its storage as soon as
 // the event or the packet arrives, so the status goes first.
 static void transfer_finish(Transfer *t, unsigned error) {
-    uintptr_t *ov = t->ov, tag = ov[3];
+    uintptr_t *ov = t->ov, tag = ov[OV_EVENT];
     unsigned file_error, status = transfer_status(error, &file_error);
     ov[1] = t->done;
     __atomic_store_n(ov, status, __ATOMIC_RELEASE);
-    if (t->port && !(tag & 1)) {
-        typedef int (*Post)(Socket, unsigned, Socket, uintptr_t, unsigned);
-        static Post post;
-        if (!post) {
-            uintptr_t module = GetModuleHandleW((const uint16_t *)L"wxegdi.dll");
-            post = module ? (Post)GetProcAddress(module, "WxeSocketPacket") : NULL;
-        }
-        // Completion ports report the errors of files.
-        if (post) post(t->port, t->done, t->key, (uintptr_t)ov, file_error);
-    }
+    // Completion ports report the errors of files.
+    if (t->port && !(tag & 1)) WxeSocketPacket(t->port, t->done, t->key, (uintptr_t)ov, file_error);
     if (tag & ~(uintptr_t)1) SetEvent(tag & ~(uintptr_t)1);
     HeapFree(GetProcessHeap(), 0, t);
 }
@@ -87,7 +79,7 @@ static int transfer_waits(const Transfer *end, Socket h, unsigned write) {
         if (t->h == h && t->write == write) return 1;
     return 0;
 }
-static unsigned transfer_worker(void *unused) {
+static unsigned API transfer_worker(void *unused) {
     (void)unused;
     for (unsigned quiet = 0;; ++quiet) {
         enter_accept();
@@ -163,7 +155,7 @@ static int transfer(Socket h, const WsaBuffer *b, unsigned n, unsigned *done, un
     Endpoint s = endpoints[h & (SOCKET_COUNT - 1)];
     leave_endpoints();
     if (!h || h != s.handle) return socket_error(10038);
-    uintptr_t event = ov[3] & ~(uintptr_t)1;
+    uintptr_t event = ov[OV_EVENT] & ~(uintptr_t)1;
     if (event && !ResetEvent(event)) return socket_error(6);
     if (write && !s.nonblock) { // a blocking socket takes everything in the call
         unsigned total = 0;
@@ -208,7 +200,7 @@ static int transfer(Socket h, const WsaBuffer *b, unsigned n, unsigned *done, un
 
 // ConnectEx on a socket that does not block
 static int transfer_connect(Socket h, const void *addr, int size, const void *data, unsigned count, uintptr_t *ov) {
-    uintptr_t event = ov[3] & ~(uintptr_t)1;
+    uintptr_t event = ov[OV_EVENT] & ~(uintptr_t)1;
     if (event && !ResetEvent(event)) return !socket_error(6);
     Transfer *t = HeapAlloc(GetProcessHeap(), 8, sizeof *t + sizeof(WsaBuffer));
     if (!t) return !socket_error(10055);
@@ -228,7 +220,7 @@ static int transfer_connect(Socket h, const void *addr, int size, const void *da
     return !socket_error(997); // WSA_IO_PENDING
 }
 
-int WSAGetOverlappedResult(Socket h, uintptr_t *ov, unsigned *bytes, int wait, unsigned *flags) {
+int API WSAGetOverlappedResult(Socket h, uintptr_t *ov, unsigned *bytes, int wait, unsigned *flags) {
     if (!ov || !bytes || !flags) return !socket_error(WSAEFAULT);
     enter_endpoints();
     int known = h && endpoints[h & (SOCKET_COUNT - 1)].handle == h;

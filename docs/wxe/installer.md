@@ -1221,6 +1221,22 @@ those five missing modules or the missing thread policy function. Three
 MSI patch queries still failed to resolve. All four desktop runtime MSI
 packages still installed successfully.
 
+On 30 December 2026 the same setup ran online on a guest based on 0.6.9436.
+.NET Framework 4.8 and every other prerequisite installed with status 0. The
+main program starts with the 32-bit runtime of .NET 8 and reads the packages of
+Workspace. Its window shows the welcome page, the license and the choice of
+add-ons, and all of them can be used with the mouse. The installation then ends
+at the first package, `RIInstaller.msi`, with status 1620: the installer of WXE
+does not know every action that this package uses. Workspace is not installed.
+The test ran as root on a prepared disk.
+
+A section of a file accepts `PAGE_EXECUTE_READ` like `PAGE_READONLY`. Its
+views stay without the right to execute. `LoadLibrary` maps a 32-bit program
+as it does a 64-bit one: without running it and without its imports.
+`MsiOpenPackage` takes `#` and the handle of an open database. Transforms
+are refused, and the list of sources of a product is always empty.
+Sockets of 32-bit programs can be bound to a completion port.
+
 The WXE probes cover the task dialog by ordinal, drawing, structured
 storage and both widths of popup menus, accessibility objects, restart
 settings and GDI+ codecs. The restart probes register, query and clear a

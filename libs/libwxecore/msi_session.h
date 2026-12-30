@@ -162,11 +162,57 @@ static unsigned open_session(struct Database *db, unsigned *out) {
     return finish(status);
 }
 
-IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
+// The session owns the path from here on.
+static unsigned take_source(unsigned handle, Unit *path, unsigned *out) {
+    if (!path) {
+        MsiCloseHandle(handle);
+        return NO_MEMORY;
+    }
+    lock_slots();
+    struct Slot *s = lookup(handle, SESSION);
+    if (!s)
+        discard(path);
+    else
+        s->session->props->source_file = path;
+    *out = handle;
+    return finish(s ? 0 : BAD_HANDLE);
+}
+
+// "#n" names the package of the open database with the handle n.
+static unsigned open_shared_package(const Unit *digits, unsigned *out) {
+    unsigned handle = 0;
+    for (; *digits >= '0' && *digits <= '9'; ++digits) {
+        if (handle > (UINT32_MAX - 9) / 10)
+            return BAD_HANDLE;
+        handle = handle * 10 + *digits - '0';
+    }
+    if (*digits)
+        return INVALID;
+    lock_slots();
+    struct Slot *s = lookup(handle, DATABASE);
+    struct Database *db = s ? s->db : NULL;
+    if (!db)
+        return finish(BAD_HANDLE);
+    ++db->refs;
+    finish(0);
+    unsigned status = open_decoded_session(db, &handle);
+    // The package of a running installation has no file of its own here.
+    const int named = !status && db->path;
+    Unit *path = named ? absolute_path(db->path) : NULL;
+    if (!status && !named)
+        *out = handle;
+    lock_slots();
+    release_db(db);
+    finish(0);
+    return named ? take_source(handle, path, out) : status;
+}
+
 unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
     if (!out || !file || !*file)
         return INVALID;
     *out = 0;
+    if (*file == '#')
+        return open_shared_package(file + 1, out);
     struct Database *db;
     unsigned result = load_storage(file, &db);
     if (result)
@@ -175,22 +221,12 @@ unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
     result = open_session(db, &handle);
     if (result)
         return result;
-    // Keep a private absolute path. Later working-directory or property
-    // changes must not redirect a source availability check.
-    Unit *path = allocate(32768 * sizeof(Unit));
-    if (!path) {
-        MsiCloseHandle(handle);
-        return NO_MEMORY;
-    }
-    unsigned n = GetFullPathNameW(file, 32768, path, NULL);
-    lock_slots();
-    struct Slot *s = lookup(handle, SESSION);
-    if (!s || !n || n >= 32768)
-        discard(path);
-    else
-        s->session->props->source_file = path;
-    *out = handle;
-    return finish(s ? 0 : BAD_HANDLE);
+    return take_source(handle, absolute_path(file), out);
+}
+
+// The state of the computer changes nothing about opening a package here.
+unsigned API MsiOpenPackageExW(const Unit *file, unsigned options, unsigned *out) {
+    return options > 1 ? INVALID : MsiOpenPackageW(file, out);
 }
 
 unsigned API MsiGetActiveDatabase(unsigned handle) {

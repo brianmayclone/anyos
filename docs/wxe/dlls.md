@@ -1749,8 +1749,8 @@ accepted, but `ConnectivityChanged` is not raised yet, and network objects are
 not available. `InternetGetConnectedState` uses the same state.
 
 The adapter has a GUID that is derived from its index. IP Helper converts
-between GUID, LUID and index, and `GetIfEntry2` describes the adapter without
-traffic counters. `tests/compat/build-pe-netlist.sh OUT32 OUT64` builds the
+between GUID, LUID and index, and `GetIfEntry2`, `GetIfEntry` and `GetIfTable`
+describe the adapter without traffic counters. `tests/compat/build-pe-netlist.sh OUT32 OUT64` builds the
 test, exit code 0. It needs a guest with a gateway and a name server; QEMU user
 networking with `restrict=on` hands out neither.
 

@@ -1,6 +1,7 @@
 GetExtendedTcpTable=forward:wxegdi.dll!GetExtendedTcpTable
 GetTcpTable=forward:wxegdi.dll!GetTcpTable
 GetIfEntry=forward:wxegdi.dll!GetIfEntry
+GetIfTable=forward:wxegdi.dll!GetIfTable
 NotifyAddrChange=forward:wxegdi.dll!NotifyAddrChange
 CancelIPChangeNotify=forward:wxegdi.dll!CancelIPChangeNotify
 GetAdaptersAddresses=forward:wxegdi.dll!GetAdaptersAddresses

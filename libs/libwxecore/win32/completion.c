@@ -54,7 +54,17 @@ static int fail(u32 e) {
     return 0;
 }
 
-#ifndef _M_IX86
+#ifdef _M_IX86
+u32 WxeSocketCompletionModes(uintptr_t, u32);
+u32 WxeBindCompletionPort(uintptr_t, uintptr_t, uintptr_t);
+int WIN(SetFileCompletionNotificationModes, 8)
+    SetFileCompletionNotificationModes(DispatchHandle file, uint8_t modes) {
+    if (modes & ~3u) return fail(87);
+    if ((file >> 24) != 0x4e) return fail(50);
+    u32 error = WxeSocketCompletionModes(file, modes);
+    return error ? fail(error) : 1;
+}
+#else
 static void *socket_provider(const char *entry) {
     uintptr_t module = GetModuleHandleW((const u16 *)L"ws2_32.dll");
     return module ? GetProcAddress(module, entry) : NULL;
@@ -84,13 +94,15 @@ DispatchHandle WIN(CreateIoCompletionPort, 16)
     (void)concurrency; // This implementation does not throttle worker threads.
     if (file != UINTPTR_MAX) {
 #ifdef _M_IX86
-        // Named pipes and files complete at a port here.
-        if (!WxeNamedPipe(15, file, 0, NULL) && GetFileType(file) != 1) return fail(50);
+        // Sockets, named pipes and files complete at a port here.
+        int socket = (file >> 24) == 0x4e;
+        if (!socket && !WxeNamedPipe(15, file, 0, NULL) && GetFileType(file) != 1) return fail(50);
         DispatchHandle h = existing ? existing : CreateIoCompletionPort(UINTPTR_MAX, 0, 0, concurrency);
         if (!h) return 0;
         uint64_t binding[2] = {h, key};
         enter();
-        u32 error = ports[h % COUNT].handle == h ? WxeDescriptor(file, 3, U(binding)) : 6;
+        u32 error = ports[h % COUNT].handle != h ? 6 :
+                    socket ? WxeBindCompletionPort(file, h, key) : WxeDescriptor(file, 3, U(binding));
         leave();
         if (!error) return h;
         if (!existing) close_port(h);
@@ -179,9 +191,12 @@ int WIN(PostQueuedCompletionStatus, 16)
 }
 
 #ifndef _M_IX86
-__declspec(dllexport) int WxeSocketPacket(DispatchHandle port, u32 bytes, uintptr_t key, uintptr_t ov, u32 error) {
+__declspec(dllexport)
+#endif
+int WxeSocketPacket(DispatchHandle port, u32 bytes, uintptr_t key, uintptr_t ov, u32 error) {
     return post_packet(port, bytes, key, ov, error);
 }
+#ifndef _M_IX86
 DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
 DISPATCH_IMPORT uintptr_t CreateThread(const u32 *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);
 DISPATCH_IMPORT u32 GetCurrentThreadId(void);

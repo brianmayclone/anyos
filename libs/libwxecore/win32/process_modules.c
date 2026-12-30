@@ -25,8 +25,8 @@ static int known(u32 process) { return process == GetCurrentProcess() || GetProc
 int WIN(K32EnumProcessModules, 16) K32EnumProcessModules(u32 process, u32 *out, u32 bytes, u32 *needed) {
     if (!needed || (bytes && !out)) return fail(998);
     u32 own = process, count = 0;
-    // Handles from CreateProcess belong to the runtime.
-    if (process >> 24 == 0x51) own = OpenProcess(0x410, 0, GetProcessId(process));
+    // Handles from CreateProcess belong to the runtime, and so does the one of the process itself.
+    if (process >> 24 == 0x51 || process == GetCurrentProcess()) own = OpenProcess(0x410, 0, GetProcessId(process));
     if (!own) return 0;
     for (;; ++count) {
         u32 base = wxe_call(0x311, own, 3 + 256 * count, 0, 0);
@@ -38,6 +38,20 @@ int WIN(K32EnumProcessModules, 16) K32EnumProcessModules(u32 process, u32 *out, 
     if (!count || error != 259) return fail(error);
     *needed = count * 4;
     return 1;
+}
+int WIN(K32EnumProcessModulesEx, 20)
+K32EnumProcessModulesEx(u32 process, u32 *out, u32 bytes, u32 *needed, u32 filter) {
+    enum { BITS_64 = 2, ALL = 3 };
+    if (filter > ALL) return fail(87);
+    if (filter != BITS_64) return K32EnumProcessModules(process, out, bytes, needed);
+    if (!needed) return fail(998);
+    if (!known(process)) return fail(6);
+    *needed = 0; // The other libraries of a program under WOW64 are not shown.
+    return 1;
+}
+int WIN(EnumProcessModulesEx, 20)
+EnumProcessModulesEx(u32 process, u32 *out, u32 bytes, u32 *needed, u32 filter) {
+    return K32EnumProcessModulesEx(process, out, bytes, needed, filter);
 }
 int WIN(EnumProcessModules, 16) EnumProcessModules(u32 process, u32 *out, u32 bytes, u32 *needed) {
     return K32EnumProcessModules(process, out, bytes, needed);

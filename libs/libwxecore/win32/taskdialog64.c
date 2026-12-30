@@ -30,6 +30,10 @@ extern void *calloc(size_t, size_t);
 extern void free(void *);
 u16 __stdcall RegisterClassExW(const void *);
 int __stdcall IsWindow(Hwnd);
+int __stdcall PostMessageW(Hwnd, u32, uintptr_t, uintptr_t);
+int __stdcall GetClassNameW(Hwnd, u16 *, int);
+u32 __stdcall GetWindowThreadProcessId(Hwnd, u32 *);
+u32 __stdcall GetCurrentProcessId(void);
 int __stdcall EnableWindow(Hwnd, int);
 int __stdcall SetWindowTextW(Hwnd, const u16 *);
 int __stdcall GetWindowRect(Hwnd, Rect *);
@@ -56,7 +60,7 @@ enum { LINKS = 1, HANDLE_ICON = 2, CANCELLABLE = 8, COMMAND_LINKS = 0x10, LINKS_
        MARQUEE = 0x400, TIMER = 0x800, NO_DEFAULT_RADIO = 0x4000, CAN_MINIMIZE = 0x8000 };
 enum { CREATED, NAVIGATED, CLICKED, LINK, TICK, DESTROYED, RADIO, CONSTRUCTED, CHECK };
 enum { ID_HEADING = 0xfe00, ID_CONTENT, ID_ICON, ID_CHECK, ID_PROGRESS, ID_EXPANDED, ID_FOOTER, ID_RADIO = 0xfd00 };
-enum { TEXT = 2048 };
+enum { TEXT = 2048, END_DIALOG = 0x400 + 0x3a5 };
 typedef struct {
     const Config *c;
     Hwnd window;
@@ -95,10 +99,16 @@ static void plain(const u16 *s, u16 *out) {
     }
     out[n] = 0;
 }
-static int press(Dialog *d, int id) {
-    if (notify_dialog(d, CLICKED, (uintptr_t)id, 0) == 1 || d->done) return 0; // S_FALSE keeps the dialog
+// A message of another thread is handled inside GetMessage, which then waits
+// on. The posted one lets the loop see that the dialog has ended.
+static void end(Dialog *d, int id) {
     d->pressed = id;
     d->done = 1;
+    PostMessageW(d->window, 0, 0, 0);
+}
+static int press(Dialog *d, int id) {
+    if (notify_dialog(d, CLICKED, (uintptr_t)id, 0) == 1 || d->done) return 0; // S_FALSE keeps the dialog
+    end(d, id);
     return 1;
 }
 static int has_button(Dialog *d, int id) { return GetDlgItem(d->window, id) != 0; }
@@ -138,6 +148,10 @@ static uintptr_t __stdcall dialog_proc(Hwnd h, u32 message, uintptr_t w, uintptr
         if (notify_dialog(d, TICK, GetTickCount() - d->started, 0) == 1) d->started = GetTickCount();
         return 0;
     case 0x400 + 102: press(d, (int)w); return 0; // TDM_CLICK_BUTTON
+    case END_DIALOG: // by a program: without asking the callback
+        if (d->done) return 0;
+        end(d, (int)w);
+        return 1;
     case 0x400 + 104: return SendMessageW(GetDlgItem(h, ID_PROGRESS), 0x410, w, l);
     case 0x400 + 103: case 0x400 + 107: return SendMessageW(GetDlgItem(h, ID_PROGRESS), 0x40a, w, l); // marquee
     case 0x400 + 105: return SendMessageW(GetDlgItem(h, ID_PROGRESS), 0x401, w, l);
@@ -171,6 +185,16 @@ static uintptr_t __stdcall dialog_proc(Hwnd h, u32 message, uintptr_t w, uintptr
     case 0x02: d->done = 1; break; // WM_DESTROY
     }
     return DefWindowProcW(h, message, w, l);
+}
+// Windows builds task dialogs as dialogs, so programs close them with
+// EndDialog, also from another thread. Returns 0 for any other window.
+int wxe_end_task_dialog(uintptr_t h, int result) {
+    static const u16 own[] = L"WxeTaskDialog";
+    u16 name[16];
+    u32 process = 0;
+    if (GetClassNameW(h, name, 16) != 13 || __builtin_memcmp(name, own, sizeof own)) return 0;
+    if (!GetWindowThreadProcessId(h, &process) || process != GetCurrentProcessId()) return 0;
+    return (int)SendMessageW(h, END_DIALOG, (uintptr_t)result, 0);
 }
 static int register_class(void) {
     static int ready;

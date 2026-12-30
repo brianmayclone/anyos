@@ -14,6 +14,9 @@ build() {
     if [[ $machine == x86 ]]; then kernel+=(LoadLibraryA@4 GetProcAddress@8 FreeLibrary@4); fi
     local msi=('MsiSetExternalUIA@12 @136 NONAME' 'MsiCloseHandle@4 @8 NONAME' 'MsiGetActiveDatabase@4 @49 NONAME'
                'MsiGetPropertyW@16 @74 NONAME' 'MsiOpenPackageW@8 @94 NONAME'
+               'MsiOpenDatabaseW@12 @92 NONAME' 'MsiDatabaseOpenViewW@12 @32 NONAME'
+               'MsiViewExecute@8 @159 NONAME' 'MsiViewFetch@8 @160 NONAME' 'MsiRecordReadStream@16 @120 NONAME'
+               'MsiRecordSetStringW@12 @125 NONAME' 'MsiRecordDataSize@8 @114 NONAME'
                'MsiOpenProductA@8 @95 NONAME' 'MsiOpenProductW@8 @96 NONAME'
                'MsiGetProductInfoA@16 @67 NONAME'
                'MsiSetPropertyW@12 @145 NONAME' 'MsiGetProductInfoW@16 @70 NONAME'

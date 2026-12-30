@@ -772,8 +772,10 @@ int WIN(CheckDlgButton, 12) CheckDlgButton(u32 hwnd, int id, u32 state) {
     SendMessageW(child, 0xf1, state, 0);
     return IsDlgButtonChecked(hwnd, id) == state;
 }
+extern int wxe_end_task_dialog(uintptr_t, int);
 int WIN(EndDialog, 8) EndDialog(u32 hwnd, int result) {
     Session *s = dialog_for(hwnd);
+    if (!s && wxe_end_task_dialog(hwnd, result)) return 1;
     if (!s || s->parent || s->done) {
         SetLastError(1400);
         return 0;

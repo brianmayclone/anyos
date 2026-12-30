@@ -84,3 +84,35 @@ unsigned API MsiSourceListAddSourceExW(const Unit *product, const Unit *sid, uns
         return status;
     return actual == context ? 0 : UNKNOWN_PRODUCT;
 }
+
+// WXE keeps the package itself and no list of places to find it again.
+unsigned API MsiSourceListClearAllW(const Unit *product, const Unit *user, unsigned reserved) {
+    (void)user;
+    unsigned context;
+    return !guid(product) || reserved ? INVALID : product_context(product, &context);
+}
+unsigned API MsiSourceListGetInfoW(const Unit *product, const Unit *sid, unsigned context, unsigned options,
+                                   const Unit *property, Unit *out, unsigned *size) {
+    static const Unit *const none[] = {L"MediaPackagePath", L"DiskPrompt", L"LastUsedSource", L"LastUsedType"};
+    if (options != 0x40000000 && options)
+        return INVALID;
+    unsigned status = MsiSourceListAddSourceExW(product, sid, context, options | 1, L".", 0);
+    if (status)
+        return status;
+    if (!property || (out && !size))
+        return INVALID;
+    for (unsigned i = 0; i < 4; ++i)
+        if (!compare(property, none[i]))
+            return copy(L"", out, size) ? 0 : MORE_DATA;
+    if (compare(property, L"PackageName"))
+        return UNKNOWN_PROPERTY;
+    Unit package[256];
+    status = local_package(product, package);
+    if (status)
+        return status;
+    unsigned name = 0;
+    for (unsigned i = 0; package[i]; ++i)
+        if (package[i] == '\\')
+            name = i + 1;
+    return copy(package + name, out, size) ? 0 : MORE_DATA;
+}

@@ -928,7 +928,9 @@ long API(RegCreateKeyExW, 36)
                     unsigned access, void *security, Handle *out, unsigned *disp) {
     if (reserved)
         return INVALID;
-    if (options > 1 || security || (cls && *cls))
+    // Without a descriptor the attributes only ask for a handle to inherit.
+    // .NET always passes them, with every field zero.
+    if (options > 1 || (security && ((void **)security)[1]) || (cls && *cls))
         return UNSUPPORTED;
     return open_key(key, name, access, options ? VOLATILE : 1, out, disp);
 }

@@ -66,6 +66,37 @@ NetGetJoinInformation(const uint16_t *server, uint16_t **out, unsigned *status) 
     return 0;
 }
 
+// WKSTA_INFO_100, _101 and _102 with the texts behind them in one buffer.
+unsigned JOIN_API(NetWkstaGetInfo, 12)
+NetWkstaGetInfo(const uint16_t *server, unsigned level, void **out) {
+    static const uint16_t group[] = L"WORKGROUP"; // of a computer without a domain
+    typedef struct {
+        unsigned platform;
+        uint16_t *computer, *group;
+        unsigned major, minor;
+        uint16_t *root;
+        unsigned users;
+    } Info;
+    if (!out) return 87;
+    *out = NULL;
+    if (level < 100 || level > 102) return 124; // ERROR_INVALID_LEVEL
+    if (!local_machine(server)) return 53;      // ERROR_BAD_NETPATH
+    uint16_t name[257];
+    unsigned n = 257;
+    if (!GetComputerNameW(name, &n)) return 50;
+    Info *info = malloc(sizeof *info + (n + 2) * sizeof *name + sizeof group);
+    if (!info) return 8;
+    uint16_t *text = (uint16_t *)(info + 1);
+    *info = (Info){.platform = 500, .computer = text, .group = text + n + 1, .major = 10, .users = 1};
+    for (unsigned i = 0; i < n; ++i) text[i] = name[i];
+    text[n] = 0;
+    for (unsigned i = 0; i < sizeof group / sizeof *group; ++i) info->group[i] = group[i];
+    info->root = info->group + sizeof group / sizeof *group;
+    *info->root = 0;
+    *out = info;
+    return 0;
+}
+
 unsigned JOIN_API(NetApiBufferFree, 4) NetApiBufferFree(void *buffer) {
     free(buffer);
     return 0;

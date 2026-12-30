@@ -56,6 +56,15 @@ static void check_writes(void) {
     unsigned disposition;
     if (RegCreateKeyExW(user, path, 0, 0, 0, 7, 0, &key, &disposition) || disposition != 1)
         ExitProcess(10);
+    // Attributes without a descriptor, as .NET passes them. One is refused.
+    void *attributes[3] = {0};
+    H again;
+    if (RegCreateKeyExW(user, path, 0, 0, 0, 7, attributes, &again, &disposition) || disposition != 2 || RegCloseKey(again)) {
+        RegDeleteKeyW(user, path); // or the next run finds it
+        ExitProcess(24);
+    }
+    attributes[1] = attributes;
+    if (!RegCreateKeyExW(user, path, 0, 0, 0, 7, attributes, &again, &disposition)) ExitProcess(25);
     // Keep an unrelated file at the first candidate name. A collision
     // must not truncate, modify or remove it.
     W name[260];

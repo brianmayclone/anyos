@@ -172,6 +172,7 @@ u32 WIN(GetPixel, 12) GetPixel(u32 dc, int x, int y) {
 // Its frames become visible at once, like a copy to the screen in Windows.
 u32 __stdcall GetWindowThreadProcessId(uintptr_t, u32 *);
 static int send_frame(u32 window, u32 w, u32 h, const u32 *pixels);
+static void keep_frame(u32 dc, u32 window, const u32 *frame, int w, int h);
 static int presents(const Context *d) {
     if (d->local_pixels || d->bitmap || !d->owner) return 0;
     u32 owner = GetWindowThreadProcessId(d->owner, NULL);
@@ -209,7 +210,10 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         const u32 *frame = s->local_pixels;
         if (whole) wxe_dib_load(s->mirror);
         leave_dc();
-        if (whole && !updates_locked(d->surface) && !canvas_has_caret(d->surface) && send_frame(d->surface, w, h, frame)) return 1;
+        if (whole && !updates_locked(d->surface) && !canvas_has_caret(d->surface) && send_frame(d->surface, w, h, frame)) {
+            keep_frame(dst, d->surface, frame, w, h);
+            return 1;
+        }
     }
     int dw, dh, sw, sh;
     u32 *to = wxe_dc_pixels(dst, &dw, &dh);

@@ -260,6 +260,7 @@ int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *, uintptr_t, u32, u32, u32);
 void WIN(PostQuitMessage, 4) PostQuitMessage(int);
 
+extern int wxe_end_task_dialog(uintptr_t, int);
 int WIN(EndDialog, 8) EndDialog(uintptr_t h, uintptr_t result) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -271,7 +272,7 @@ int WIN(EndDialog, 8) EndDialog(uintptr_t h, uintptr_t result) {
     u32 tid = live && b->tid != me() ? b->tid : 0;
     leave();
     if (tid) news_tell(tid);
-    return live ? 1 : fail(1400);
+    return live || wxe_end_task_dialog(h, (int)result) ? 1 : fail(1400);
 }
 
 // Shows a modal dialog until EndDialog and destroys it.

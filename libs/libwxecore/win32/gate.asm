@@ -149,6 +149,9 @@ _wxe_continue:
 extern _%1
 global __libm_sse2_%1_precise
 __libm_sse2_%1_precise:
+; The universal CRT has the same functions under a shorter name.
+global ___libm_sse2_%1
+___libm_sse2_%1:
     pushad
     sub esp, 128
     movsd [esp], xmm0
@@ -181,6 +184,7 @@ sse2_math tan
 sse2_math asin
 sse2_math acos
 sse2_math atan
+sse2_math atan2
 
 ; Immutable WNDPROC entries. Only replace HWND, preserving the original
 ; stack, return address and remaining arguments for the stdcall dispatcher.

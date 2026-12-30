@@ -1087,6 +1087,18 @@ static int flush_window(u32 window) {
     Canvas *c = find_canvas(window);
     return !c || flush_canvas(c);
 }
+// The window shows this frame now. Programs such as those with WPF draw only
+// the changed parts from then on, so the canvas has to hold the rest.
+static void keep_frame(u32 dc, u32 window, const u32 *frame, int w, int h) {
+    int columns, rows;
+    u32 *kept = wxe_dc_pixels(dc, &columns, &rows);
+    if (!kept || columns != w || rows != h) {
+        discard_canvas(window);
+        return;
+    }
+    for (int i = 0; i < w * h; ++i) kept[i] = frame[i] | 0xff000000;
+    find_canvas(window)->dirty = 0;
+}
 #include "../gdi_wgl.h"
 
 // Present the same pixels again after the window changed its look.
@@ -1672,7 +1684,7 @@ int wxe_draw_icon(uintptr_t dc, int x, int y, int w, int h, uintptr_t brush, u32
 }
 
 // Uncompressed 24 and 32-bit rows with point sampling. An unscaled frame that
-// covers the client area goes to the window host without a canvas copy.
+// covers the client area goes to the window host at once.
 int WIN(StretchDIBits, 52)
 StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh,
               const u8 *bits, const u32 *info, u32 usage, u32 op) {
@@ -1693,8 +1705,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
     if (depth == 32 && down && !x && !y && !sx && !sy && w == sw && h == sh && w == columns &&
         !d->local_pixels && !d->bitmap && !d->clipped && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
         send_frame(d->surface, w, h, (const u32 *)bits)) {
-        // The frame replaced everything this thread had drawn before.
-        discard_canvas(d->surface);
+        keep_frame(dc, d->surface, (const u32 *)bits, w, h);
         wxe_window_drawn(d->owner);
         return sh;
     }

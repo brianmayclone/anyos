@@ -10,8 +10,22 @@ typedef struct {
 } PendingAccept;
 static PendingAccept accepts[SOCKET_COUNT];
 static int accept_running;
+// A packet with an error comes from the dispatcher of the process.
+#ifdef _M_IX86
+int WxeSocketPacket(uintptr_t, unsigned, uintptr_t, uintptr_t, unsigned);
+#else
 IMPORT uintptr_t GetModuleHandleW(const uint16_t *);
 IMPORT void *GetProcAddress(uintptr_t, const char *);
+static void WxeSocketPacket(uintptr_t port, unsigned bytes, uintptr_t key, uintptr_t ov, unsigned error) {
+    typedef int (*Post)(Socket, unsigned, Socket, uintptr_t, unsigned);
+    static Post post;
+    if (!post) {
+        uintptr_t module = GetModuleHandleW((const uint16_t *)L"wxegdi.dll");
+        post = module ? (Post)GetProcAddress(module, "WxeSocketPacket") : NULL;
+    }
+    if (post) post(port, bytes, key, ov, error);
+}
+#endif
 
 // Final WSACleanup cancels outstanding requests without delivering events.
 // Do not dereference OVERLAPPED storage after cleanup has returned.
@@ -36,7 +50,7 @@ static unsigned try_accept(const PendingAccept *p, int already_empty) {
     return 0;
 }
 
-static unsigned accept_worker(void *arg) {
+static unsigned API accept_worker(void *arg) {
     (void)arg;
     for (;;) {
         // An application may post dozens of accepts to one listener. Once
@@ -60,7 +74,7 @@ static unsigned accept_worker(void *arg) {
                 continue;
             }
             accepts[i].ov = NULL;
-            uintptr_t tag = request.ov[3];
+            uintptr_t tag = request.ov[OV_EVENT];
             request.ov[1] = 0;
             __atomic_store_n(request.ov, error ? 0xc0000120u : 0, __ATOMIC_RELEASE);
             leave_accept();
@@ -68,12 +82,7 @@ static unsigned accept_worker(void *arg) {
             if (tag & ~(uintptr_t)1) SetEvent(tag & ~(uintptr_t)1);
             if (request.port && !(tag & 1)) {
                 if (!error) PostQueuedCompletionStatus(request.port, 0, request.key, (uintptr_t)request.ov);
-                else {
-                    typedef int (*Post)(Socket, unsigned, Socket, uintptr_t, unsigned);
-                    uintptr_t module = GetModuleHandleW((const uint16_t *)L"wxegdi.dll");
-                    Post post = module ? (Post)GetProcAddress(module, "WxeSocketPacket") : NULL;
-                    if (post) post(request.port, 0, request.key, (uintptr_t)request.ov, 995);
-                }
+                else WxeSocketPacket(request.port, 0, request.key, (uintptr_t)request.ov, 995);
             }
         }
         enter_accept();
@@ -100,7 +109,7 @@ static unsigned begin_accept(PendingAccept p) {
     }
     unsigned error = try_accept(&p, 0);
     if (error != 10035) return error;
-    uintptr_t event = p.ov[3] & ~(uintptr_t)1;
+    uintptr_t event = p.ov[OV_EVENT] & ~(uintptr_t)1;
     // Leave unassociated event-only polling to the synchronous provider.
     if (!p.port) return error;
     if (index < 0) return 10055;
