@@ -58,7 +58,11 @@ impl Disk {
     fn id(&self, path: &str) -> Option<usize> {
         let path = self.way(path);
         let nodes = self.nodes.borrow();
-        path.split('/').skip(1).try_fold(0, |at: usize, part| Some(nodes[at].folder.as_ref()?.get(&part.to_lowercase())?.1))
+        path.split('/').skip(1).try_fold(0, |at: usize, part| {
+            // Like the kernel, a link on the way is followed.
+            let at = nodes[at].link.as_ref().filter(|to| to.starts_with('/')).map_or(Some(at), |to| self.id(to))?;
+            Some(nodes[at].folder.as_ref()?.get(&part.to_lowercase())?.1)
+        })
     }
 
     fn parent(&self, path: &str) -> Option<(usize, String)> {

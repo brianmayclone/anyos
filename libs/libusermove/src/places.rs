@@ -173,7 +173,12 @@ impl<'a, F: Files> Mover<'a, F> {
             self.take(&Source { path: &format!("{home}/{to}"), to, tag: "Linux", owners, strangers: true });
         }
         // Desktops name the folders in the language of the user.
-        let settings = format!("{home}/.config/user-dirs.dirs");
+        // A link instead of the folder may lead anywhere.
+        let config = format!("{home}/.config");
+        if self.folder_at(&config).is_none() {
+            return;
+        }
+        let settings = format!("{config}/user-dirs.dirs");
         let is_file = matches!(self.files.look(&settings), Ok(Some(found)) if found.kind == Kind::File);
         let Some(text) = is_file.then(|| self.files.read(&settings)).flatten() else { return };
         let mut done = true;

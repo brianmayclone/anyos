@@ -240,3 +240,17 @@ fn settings_of_the_administrator_are_closed() {
     // A link says nothing about what it leads to.
     assert_eq!((mode("/Users/root/public"), mode("/System/shared")), (0xF11, 0xFFF));
 }
+
+#[test]
+fn settings_behind_a_link_are_left_alone() {
+    let disk = Disk::new();
+    let settings = "XDG_PICTURES_DIR=\"$HOME/Bilder\"\n";
+    disk.add("/System/theirs/user-dirs.dirs", Node { text: settings.into(), ..Node::default() });
+    disk.file("/lxe/home/lxe-1001/Bilder/a.jpg", 1001);
+    assert!(disk.link("/System/theirs", "/lxe/home/lxe-1001/.config", 1001));
+    let outcome = start(&disk);
+    assert!(outcome.left.is_empty(), "{:?}", outcome.left);
+    let id = disk.id("/System/theirs/user-dirs.dirs").unwrap();
+    assert_eq!(disk.nodes.borrow()[id].text, settings);
+    assert!(disk.id("/lxe/home/lxe-1001/Bilder/a.jpg").is_some());
+}
