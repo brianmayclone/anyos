@@ -115,6 +115,13 @@ impl Smoke {
         }
     }
 
+    /// A thin thread that hardly anybody notices.
+    pub fn thread(&mut self, at: V3) {
+        if self.random.unit() < self.passed * 3.0 {
+            self.puff(at, [0.0, 0.25, 0.05], 2.4, 0.018, 0.07, 0.8, 0.3);
+        }
+    }
+
     /// Tongues, sparks and dark smoke over everything that burns. A fire is
     /// its foot, the half of its width and the size of its flames.
     pub fn burn(&mut self, fires: &[(V3, f32, f32)], eye: V3, wind: [f32; 2]) {

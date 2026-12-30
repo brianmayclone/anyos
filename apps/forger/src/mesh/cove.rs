@@ -1,6 +1,7 @@
 //! Shapes of the place at the still lake: the bench, the old tree, the forks
 //! for two rods, and reeds.
 
+use super::letters::carve;
 use super::vegetation::{hash, unit};
 use super::{push_vertex, textures, Vec};
 use crate::block::{self, *};
@@ -8,7 +9,14 @@ use crate::math::*;
 use crate::physics::Cell;
 
 /// What is carved into the bench.
-const WORDS: &str = "Lieber mit dir.";
+fn words() -> &'static str {
+    match anyos_std::i18n::lang() {
+        "en" => "Better with you.",
+        "fr" => "Mieux avec toi.",
+        "it" => "Meglio con te.",
+        _ => "Lieber mit dir.",
+    }
+}
 /// Height of a capital letter.
 const TALL: f32 = 0.074;
 
@@ -108,66 +116,7 @@ fn bench(out: &mut Vec<f32>, foot: V3) {
         plank(out, at(x, 0.385, 0.5), level, [0.035, 0.028, 0.23], WOOD_LOG, 0.8);
         plank(out, add(lean(0.19, -0.04), [x, 0.0, 0.0]), back, [0.035, 0.27, 0.022], WOOD_LOG, 0.8);
     }
-    carve(out, lean(0.35, 0.0195), back);
-}
-
-/// Letters cut with a knife, in the middle of a board.
-fn carve(out: &mut Vec<f32>, middle: V3, axes: [V3; 3]) {
-    let wide: f32 = WORDS.chars().map(|c| letter(c).0 + GAP).sum::<f32>() - GAP;
-    // A cut has a steep wall in the shadow and one of fresh wood that takes the
-    // light.
-    let spot = |tile| { let (u0, v0, u1, v1) = textures::block_uv(tile); (-(u0 + (u1 - u0) * 0.52), v0 + (v1 - v0) * 0.12) };
-    let walls = [(spot(textures::DARK), 0.42, 1.0), (spot(textures::STRAW), 1.0, -0.62)];
-    let mut x = -wide * 0.5;
-    for (i, c) in WORDS.chars().enumerate() {
-        let (width, strokes) = letter(c);
-        // No hand cuts every letter alike.
-        let n = hash(i as i32, c as i32, 5);
-        let (rise, tilt) = ((unit(n, 0) - 0.5) * 0.09, (unit(n, 8) - 0.5) * 0.12);
-        for stroke in strokes {
-            for pair in stroke.windows(2) {
-                let point = |[a, b]: [f32; 2]| [(x + a + tilt * b) * TALL, (b + rise - 0.4) * TALL];
-                let (a, b) = (point(pair[0]), point(pair[1]));
-                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                let long = sqrt(dx * dx + dy * dy).max(1e-5);
-                // The blade goes in and comes out in a point.
-                let over = 0.0035 / long;
-                let deep = 0.0052 * (0.85 + 0.3 * unit(n, 16));
-                // To the upper side of the board.
-                let (sx, sy) = if dx > 0.0 { (-dy / long, dx / long) } else { (dy / long, -dx / long) };
-                let on = |t: f32, k: f32| add(middle, add(scale(axes[0], a[0] + dx * t + sx * k * deep), scale(axes[1], a[1] + dy * t + sy * k * deep)));
-                for (uv, light, side) in walls {
-                    let p = [on(-over, 0.0), on(1.0 + over, 0.0), on(0.86, side), on(0.12, side)];
-                    let tilt = add(scale(axes[0], -sx * side), scale(axes[1], -sy * side));
-                    let n = normalize(add(axes[2], scale(tilt, 0.9)));
-                    let faces = dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), axes[2]) > 0.0;
-                    for i in if faces { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] } {
-                        push_vertex(out, p[i], uv, light, n, 0.0);
-                    }
-                }
-            }
-        }
-        x += width + GAP;
-    }
-}
-
-/// Between two letters, as a part of their height.
-const GAP: f32 = 0.2;
-
-/// Width and cuts of a letter, for a capital of the height 1.
-fn letter(c: char) -> (f32, &'static [&'static [[f32; 2]]]) {
-    match c {
-        'L' => (0.5, &[&[[0.0, 1.0], [0.02, 0.0], [0.5, 0.03]]]),
-        'i' => (0.04, &[&[[0.0, 0.62], [0.02, 0.0]], &[[0.0, 0.84], [0.01, 0.92]]]),
-        'e' => (0.42, &[&[[0.05, 0.32], [0.42, 0.37], [0.35, 0.6], [0.15, 0.62], [0.02, 0.34], [0.1, 0.05], [0.4, 0.06]]]),
-        'b' => (0.42, &[&[[0.0, 1.0], [0.02, 0.0]], &[[0.02, 0.48], [0.24, 0.62], [0.42, 0.36], [0.3, 0.03], [0.02, 0.04]]]),
-        'r' => (0.32, &[&[[0.0, 0.62], [0.02, 0.0]], &[[0.02, 0.42], [0.16, 0.61], [0.32, 0.57]]]),
-        'm' => (0.6, &[&[[0.0, 0.62], [0.02, 0.0]], &[[0.02, 0.48], [0.18, 0.62], [0.3, 0.5], [0.31, 0.0]], &[[0.31, 0.48], [0.46, 0.62], [0.58, 0.5], [0.6, 0.0]]]),
-        't' => (0.3, &[&[[0.13, 0.92], [0.13, 0.1], [0.3, 0.02]], &[[0.0, 0.62], [0.3, 0.63]]]),
-        'd' => (0.42, &[&[[0.42, 1.0], [0.41, 0.0]], &[[0.41, 0.48], [0.18, 0.62], [0.0, 0.34], [0.12, 0.03], [0.41, 0.07]]]),
-        '.' => (0.04, &[&[[0.0, 0.0], [0.01, 0.07]]]),
-        _ => (0.2, &[]),
-    }
+    carve(out, words(), TALL, lean(0.35, 0.0195), back);
 }
 
 fn tree(out: &mut Vec<f32>, foot: V3) {
@@ -237,14 +186,14 @@ fn reeds(out: &mut Vec<f32>, [x, y, z]: Cell) {
 
 /// Blossoms on a face of a crown, given by its corners and their normals.
 pub(super) fn blossoms(out: &mut Vec<f32>, corners: [(V3, V3); 4], seed: u32) {
-    for i in 0..3 {
+    for i in 0..11 {
         let own = hash(seed as i32, i, 21);
         let (a, b) = (unit(own, 0), unit(own, 8));
         let mix = |p: [V3; 4]| add(scale(add(scale(p[0], 1.0 - a), scale(p[1], a)), 1.0 - b), scale(add(scale(p[3], 1.0 - a), scale(p[2], a)), b));
         let up = normalize(mix(corners.map(|c| c.1)));
         let at = add(mix(corners.map(|c| c.0)), scale(up, 0.03));
         let u = normalize(cross(up, if up[1].abs() > 0.8 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }));
-        let long = 0.075 + unit(own, 16) * 0.035;
+        let long = 0.095 + unit(own, 16) * 0.05;
         let tile = if own >> 24 & 3 == 0 { block::FOXGLOVE } else { textures::WOOL };
         super::flowers::star(out, at, [u, cross(up, u), up], unit(own, 4) * 6.0, (5, long, long * 1.1, 0.35), tile);
     }

@@ -18,12 +18,12 @@ pub const BESIDE: i32 = -1;
 /// The gate, two blocks wide, and the way into the hall behind it.
 pub const GATE: [i32; 2] = [3, 4];
 /// Middle, radius and height of the round towers, then the height of the roof.
-pub const TOWERS: [([i32; 2], f32, i32, i32); 2] = [([-10, -10], 3.9, 12, 7), ([9, 9], 2.9, 15, 6)];
+pub const TOWERS: [([i32; 2], f32, i32, i32); 2] = [([-11, -10], 3.9, 12, 7), ([10, 10], 2.9, 15, 6)];
 /// Highest cell of the plan, and the lowest of the foundation.
 pub const TOP: i32 = 24;
 pub const DEEP: i32 = -7;
 
-/// The plan's windows: wall, first cell along it, width, sill and height.
+/// Windows have a lattice and no glass, nobody gets through: wall, first cell along it, width, sill and height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Window {
     /// Cells of the wall: `a` or `b` stays the same.
@@ -84,8 +84,38 @@ fn tower(a: i32, b: i32, y: i32) -> Option<Id> {
     })
 }
 
+/// The computer on the bench, and the glass at the window beside it.
+pub const COMPUTER: [i32; 3] = [-3, -7, 2];
+pub const GLASS: [f32; 3] = [-5.1, -7.2, 1.95];
+
+/// The four in the hall, from the west, and the book before them.
+pub const KNIGHTS: [i32; 4] = [-5, -2, 2, 5];
+pub const ROW: i32 = 6;
+pub const BOOK: [i32; 3] = [0, 2, 1];
+
+/// What stands in the rooms.
+fn fitting(a: i32, b: i32, y: i32) -> Option<Id> {
+    match (a, b, y) {
+        // The bench goes around the corner.
+        (-7..=-3, -7, 1) | (-7, -6..=-5, 1) => Some(block::CASTLE),
+        _ if [a, b, y] == COMPUTER => Some(block::CASTLE),
+        (-7, -7, 2) | (-6, -2, 3) => Some(block::LANTERN),
+        // Books at the wall to the hall.
+        (-7..=-5, -2, 1..=2) => Some(block::SHELF),
+        (-3, -6, 1) => Some(block::turned(block::CHAIR, 2)),
+        (_, ROW, 1..=3) if KNIGHTS.contains(&a) => Some(block::CASTLE),
+        _ if [a, b, y] == BOOK => Some(block::CASTLE),
+        // They hang from the beams.
+        (-6 | -2 | 2 | 6, 3, 5) => Some(block::LANTERN),
+        _ => None,
+    }
+}
+
 /// What stands in a cell, `None` where the land stays as it is.
 pub fn cell(seed: u32, a: i32, b: i32, y: i32) -> Option<Id> {
+    if let Some(id) = fitting(a, b, y) {
+        return Some(id);
+    }
     let luck = unit(dice(seed ^ (y as u32).wrapping_mul(0x9E37), a, b, 124));
     let wall = block::COBBLESTONE;
     if let Some(id) = tower(a, b, y) {
@@ -110,7 +140,7 @@ pub fn cell(seed: u32, a: i32, b: i32, y: i32) -> Option<Id> {
         return match y {
             _ if y > top => Some(AIR),
             _ if b == -HALF && gate && (1..=3).contains(&y) => Some(AIR),
-            _ if WINDOWS.iter().any(|w| w.holds(a, b, y)) => Some(block::GLASS),
+            _ if WINDOWS.iter().any(|w| w.holds(a, b, y)) => Some(block::CASTLE),
             _ => Some(wall),
         };
     }

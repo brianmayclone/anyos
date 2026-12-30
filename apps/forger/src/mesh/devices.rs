@@ -156,6 +156,10 @@ pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: block::Id) 
     if block::is_grown(id) {
         return super::caves::draw(out, world, cell, id);
     }
+    if id == CASTLE {
+        // See `castle::build`.
+        return;
+    }
     if (BENCH..=REEDS).contains(&id) {
         return super::cove::draw(out, cell, id);
     }

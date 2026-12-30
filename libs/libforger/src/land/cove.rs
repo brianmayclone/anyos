@@ -50,22 +50,24 @@ pub(super) fn find(lines: &Lines) -> Option<Cove> {
     let [x0, _, z0] = super::line::first(o).map_or([0; 3], |s| s.pos);
     let turn = unit(dice(o.seed, 0, 0, 120)) * core::f32::consts::TAU;
     // Level land first, whatever is dry after that.
-    [9, 18, 40].into_iter().find_map(|rough| {
+    [(9, true), (18, true), (40, true), (18, false), (40, false), (90, false)].into_iter().find_map(|(rough, wide)| {
         (0..9000).find_map(|i| {
             let (s, c) = sin_cos((i as f32 * 2.4 + turn) % core::f32::consts::TAU);
             let far = NEAR + i as f32 * 0.16;
             let (x, z) = (x0 + (s * far) as i32, z0 + (c * far) as i32);
-            fits(lines, x, z, rough).then(|| Cove { pos: [x, SEA_LEVEL + 1, z - (HALF[1] + BANK) as i32], seed: mix(o.seed ^ 0x51) })
+            fits(lines, x, z, rough, wide).then(|| Cove { pos: [x, SEA_LEVEL + 1, z - (HALF[1] + BANK) as i32], seed: mix(o.seed ^ 0x51) })
         })
     })
 }
 
 /// Whether a lake may lie around this place.
-fn fits(lines: &Lines, x: i32, z: i32, rough: i32) -> bool {
+fn fits(lines: &Lines, x: i32, z: i32, rough: i32, wide: bool) -> bool {
     let green = |x: i32, z: i32| {
         let c = wild(lines.of.seed, x, z);
         matches!(c.region, Region::Meadow | Region::Forest) && (SEA_LEVEL + 2..=SEA_LEVEL + 4 + rough).contains(&c.height)
     };
+    // The rise above the field is levelled, any dry land will do for it.
+    let dry = |x: i32, z: i32| if wide { green(x, z) } else { wild(lines.of.seed, x, z).height > SEA_LEVEL };
     let ring = |far: f32, n: i32, ok: &dyn Fn(i32, i32) -> bool| {
         (0..n).all(|i| {
             let (s, c) = sin_cos(i as f32 / n as f32 * core::f32::consts::TAU);
@@ -75,7 +77,8 @@ fn fits(lines: &Lines, x: i32, z: i32, rough: i32) -> bool {
     green(x, z)
         && ring(30.0, 6, &green)
         && ring(58.0, 12, &green)
-        && [(-20, 60), (20, 60), (0, 75), (-20, 109), (20, 109), (0, 128)].into_iter().all(|(a, b)| green(x + a, z - b))
+        && [(-20, 60), (20, 60), (0, 75)].into_iter().all(|(a, b)| green(x + a, z - b))
+        && [(-20, 109), (20, 109), (0, 128)].into_iter().all(|(a, b)| dry(x + a, z - b))
         && ring(30.0, 8, &|x, z| lines.bed(x, z - 109).is_none())
         && lines.bed(x, z).is_none()
         && ring(40.0, 8, &|x, z| lines.bed(x, z).is_none())

@@ -81,4 +81,21 @@ impl Movers {
         }
         self.shape(&cloth, at, &Turn([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]), 1.0);
     }
+
+    /// The green light on the old screen in the castle, whose floor has its
+    /// middle at `foot`.
+    pub fn picture(&mut self, foot: V3, spots: &[([f32; 2], [f32; 2], f32)]) {
+        use crate::mesh::study::{screen, PICTURE};
+        let middle = add(foot, screen());
+        let (u0, v0, u1, v1) = crate::textures::block_uv(crate::textures::SHIRT + 1);
+        let uv = [-(u0 + u1) * 0.5, (v0 + v1) * 0.5];
+        self.mark(super::motion::Whose::Group(6));
+        for &([x, y], [w, h], light) in spots {
+            // Who sits before it has the west at the right hand.
+            let at = |i: f32, j: f32| add(middle, [-(x + w * i) * PICTURE[0], (y + h * j) * PICTURE[1], 0.0]);
+            for p in [at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0)] {
+                self.vertex(p, uv, 1.6 + 3.4 * light, [0.0, 0.0, -1.0], 0.0);
+            }
+        }
+    }
 }

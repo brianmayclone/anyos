@@ -277,7 +277,7 @@ const COVE_END: Id = CAVES_END + 6;
 /// A sunflower that grows, and the seeds of one.
 pub const SPROUT: Id = CAVES_END + 6;
 pub const SEEDS: Id = CAVES_END + 7;
-/// What the castle above it has besides its blocks, see `land/castle.rs`.
+/// What stands in the castle above it and is no block of its own, see `land/castle.rs`.
 pub const CASTLE: Id = CAVES_END + 8;
 const CASTLE_END: Id = CASTLE + 1;
 
@@ -696,7 +696,7 @@ pub fn is_thing(id: Id) -> bool {
 /// Things with a shape of their own that stand in a room.
 #[inline]
 pub fn is_furniture(id: Id) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER | GANTRY | SUBSTATION | SHED..=SHED_HUGE | DRIPSTONE | CRYSTAL | HIVE | NEST | CANDLE | LANTERN | BENCH..RODS)
+    matches!(item(id), CASTLE | LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER | GANTRY | SUBSTATION | SHED..=SHED_HUGE | DRIPSTONE | CRYSTAL | HIVE | NEST | CANDLE | LANTERN | BENCH..RODS)
 }
 
 /// Not a full cube.
@@ -819,7 +819,7 @@ pub fn known(id: Id) -> bool {
 /// Small things on the ground that nobody bumps into.
 #[inline]
 pub fn is_slim(id: Id) -> bool {
-    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT | STAKE | SHED..=SHED_HUGE | GLOWCAP | STALACTITE..=ICICLE | BONES..=CASCADE | FLOWERS..FLOWERS_END | CANDLE | LANTERN | RODS | REEDS | SEEDS | CASTLE)
+    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT | STAKE | SHED..=SHED_HUGE | GLOWCAP | STALACTITE..=ICICLE | BONES..=CASCADE | FLOWERS..FLOWERS_END | CANDLE | LANTERN | RODS | REEDS | SEEDS)
 }
 
 #[inline]

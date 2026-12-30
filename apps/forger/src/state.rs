@@ -104,6 +104,9 @@ pub struct GameState {
     pub feast: u32,
     /// When somebody last looked at the calendar.
     pub almanac: u32,
+    pub terminal: crate::terminal::Terminal,
+    /// The open pages of the book in the hall.
+    pub tome: Option<usize>,
     pub caverns: crate::caverns::Caverns,
     /// Fades from one after a blow.
     pub struck: f32,
@@ -243,6 +246,8 @@ impl GameState {
             night: Default::default(),
             feast: 0,
             almanac: 0,
+            terminal: Default::default(),
+            tome: None,
             caverns: Default::default(),
             struck: 0.0,
             rattle: 0.0,
@@ -401,6 +406,8 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.deal = None;
     s.sheet = None;
     s.diary = None;
+    s.terminal = Default::default();
+    s.tome = None;
     s.chat = None;
     s.talk.clear();
     s.struck = 0.0;

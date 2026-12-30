@@ -518,6 +518,14 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         }
     }
     if let Some([x, y, z]) = world.lines.cove().map(|c| c.castle()).filter(|c| crate::math::length(crate::math::sub(c.map(|v| v as f32), eye)) < 260.0) {
+        let floor = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
+        for shoe in crate::mesh::hall::shoes() {
+            s.renderer.smoke.thread(crate::math::add(floor, shoe));
+        }
+        if s.terminal.since.is_some() {
+            let spots = crate::terminal::glimpse(s, now);
+            s.renderer.movers.picture(floor, &spots);
+        }
         for ([a, b], _, tall, roof) in crate::land::castle::TOWERS {
             s.renderer.movers.flag([(x + a) as f32 + 0.5, (y + tall + roof) as f32 + 2.3, (z - b) as f32 + 0.5], now);
         }
@@ -683,6 +691,7 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     s.renderer.set_mist(crate::theatre::mist(s, eye));
     s.renderer.look_far(&s.sim.world, x, z);
     crate::almanac::step(s, now);
+    s.terminal.step(now);
     s.renderer.spread_light(&s.sim.world, eye, now);
 }
 
@@ -761,6 +770,12 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
         crate::ui::draw_company(s);
         return crate::ui::death::draw(&p, cause, s.vitals.deaths, crate::death::ready(s));
     }
+    if draw_hud && s.terminal.open {
+        return crate::ui::terminal::draw(s);
+    }
+    if let Some(at) = s.tome.filter(|_| draw_hud) {
+        return crate::ui::tome::draw(s, at);
+    }
     if draw_hud {
         crate::ui::draw_company(s);
         if !s.backpack && s.diary.is_none() && s.sheet.is_none() {
@@ -781,7 +796,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.backpack && s.lab.is_none(),
             &s.vitals,
             s.renderer.under,
-            s.mouse_captured || s.chat.is_some() || s.diary.is_some() || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
+            s.mouse_captured || s.terminal.open || s.tome.is_some() || s.chat.is_some() || s.diary.is_some() || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
             s.campaign.is_some(),
             s.rescue_notice > 0 && s.campaign.as_ref().is_none_or(|c| c.tale.is_none()),
             s.settings.show_fps.then_some(s.fps_display),

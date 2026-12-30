@@ -27,6 +27,44 @@ pub fn facing(step: u8) -> V3 {
 /// a blade of grass of it.
 const SWAYS: f32 = 0.2;
 
+/// A cut one with a short stalk, in a room without wind.
+pub(super) fn cut(out: &mut Vec<f32>, foot: V3, look: V3) {
+    const SEED: u32 = 0x1200_0000;
+    const SIZE: f32 = 0.85;
+    const TALL: f32 = 0.5;
+    let mut whole = Vec::new();
+    plant(&mut whole, [0.0; 3], SEED, look, 1.0);
+    const POINT: usize = super::FLOATS_PER_VERTEX;
+    // Its head sits on another stalk.
+    let top = 1.45 + 0.6 * unit(SEED, 0);
+    let (s, c) = sin_cos(unit(SEED, 8) * core::f32::consts::TAU);
+    let lean = [s * 0.12 * unit(SEED, 16), top, c * 0.12 * unit(SEED, 16)];
+    let still = |v: &[f32], p: V3, out: &mut Vec<f32>| {
+        out.extend_from_slice(&p);
+        out.extend_from_slice(&v[3..POINT - 1]);
+        out.push(0.09);
+    };
+    let middle = add(foot, [0.03, TALL, -0.04]);
+    for side in whole.chunks_exact(3 * POINT).filter(|t| t.chunks_exact(POINT).all(|v| v[1] > top - 0.3)) {
+        for v in side.chunks_exact(POINT) {
+            still(v, add(middle, scale(sub([v[0], v[1], v[2]], lean), SIZE)), out);
+        }
+    }
+    let mut rest = Vec::new();
+    stalk(&mut rest, foot, middle, [1.0, 0.0, 0.0]);
+    stalk(&mut rest, foot, middle, [0.0, 0.0, 1.0]);
+    for (up, side, long) in [(0.62f32, [0.9f32, 0.0, -0.44f32], 0.15f32), (0.74, [-0.8, 0.0, -0.6], 0.12)] {
+        let from = add(foot, scale(sub(middle, foot), up));
+        let beside = [side[2], 0.0, -side[0]];
+        let p = |far: f32, rise: f32, wide: f32| (add(from, add(add(scale(side, long * far), scale(beside, long * wide)), [0.0, long * rise, 0.0])), 0.85);
+        let leaf = [p(0.0, 0.0, 0.0), p(0.45, 0.24, 0.32), p(1.1, 0.02, 0.0), p(0.45, 0.24, -0.32)];
+        let [a, b, c, d] = leaf;
+        face(&mut rest, &leaf, [0.0, 1.0, 0.0], block::LEAVES, [0.3, 0.3], SWAYS);
+        face(&mut rest, &[a, d, c, b], [0.0, -1.0, 0.0], block::LEAVES, [0.3, 0.3], SWAYS);
+    }
+    rest.chunks_exact(POINT).for_each(|v| still(v, [v[0], v[1], v[2]], out));
+}
+
 /// Triangles of one material. Light is given per corner.
 fn face(out: &mut Vec<f32>, points: &[(V3, f32)], n: V3, tile: block::Id, spot: [f32; 2], thin: f32) {
     let (u0, v0, u1, v1) = textures::block_uv(tile);

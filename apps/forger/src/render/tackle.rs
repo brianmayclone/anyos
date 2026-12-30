@@ -11,7 +11,7 @@ use crate::angling::fish::{Fish, Kind};
 use crate::angling::{rod, surface, Angling, Line, State};
 use crate::block;
 use crate::math::*;
-use crate::textures::{DARK, FUR, HAIR, METAL, RED, SHIRT, WOOL};
+use crate::textures::{DARK, FUR, HAIR, METAL, STRAW, RED, SHIRT, WOOL};
 use crate::world::World;
 
 const KNOTS: usize = 15;
@@ -255,8 +255,11 @@ impl Movers {
             let way = normalize(sub(p[1], p[0]));
             let below = |k: f32| sub(p[0], scale(way, k));
             self.tube(&on, &[(below(0.3), 0.022, 0.022), (below(0.1), 0.019, 0.019), (p[0], 0.023, 0.023), (add(p[0], scale(way, 0.12)), 0.016, 0.016)], DARK, 0.0);
-            let cane: [_; 9] = core::array::from_fn(|i| (p[i], 0.0135 - i as f32 * 0.0012, 0.0135 - i as f32 * 0.0012));
-            self.tube(&on, &cane, FUR, 0.0);
+            // Never thinner than the picture can show it.
+            let least = length(sub(p[4], self.eye)) * 0.0013;
+            let cane: [_; 9] = core::array::from_fn(|i| { let r = (0.0135 - i as f32 * 0.0012).max(least); (p[i], r, r) });
+            // Those that rest in a fork are of light cane.
+            self.tube(&on, &cane, if id >= crate::sim::pair::RESTS { STRAW } else { FUR }, 0.0);
             // The reel hangs below, its handle turns.
             let reel = add(below(0.02), [0.0, -0.065, 0.0]);
             let drum = |x: f32, r: f32| (add(reel, [x, 0.0, 0.0]), r, r);

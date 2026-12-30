@@ -40,7 +40,7 @@ pub fn situation(s: &GameState) -> u32 {
     WORLD
         | flag(s.backpack, BAG)
         | flag(s.chat.is_some() || s.backpack && s.lab.is_none() && s.seek.writes, WRITES)
-        | flag(s.sheet.is_some() || s.diary.is_some() || talks || s.orders, READS)
+        | flag(s.terminal.open || s.tome.is_some() || s.sheet.is_some() || s.diary.is_some() || talks || s.orders, READS)
         | flag(s.player.seat.is_some(), SEAT)
         | flag(session::engine(s).is_some(), ENGINE)
         | flag(!s.vitals.survival, MAY_FLY)

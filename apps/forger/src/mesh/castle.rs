@@ -13,7 +13,7 @@ const TAU: f32 = core::f32::consts::TAU;
 const ROOF: block::Id = BRICK;
 
 /// What of it stands in a chunk.
-pub(super) fn build(world: &World, cx: i32, cz: i32, out: &mut Vec<f32>) {
+pub(super) fn build(world: &World, cx: i32, cz: i32, far: bool, out: &mut Vec<f32>) {
     let Some([x, y, z]) = world.lines.cove().map(|c| c.castle()) else { return };
     let from = [cx * 16, cz * 16];
     let near = |a: i32, b: i32, far: i32| (from[0] - far..from[0] + 16 + far).contains(&(x + a)) && (from[1] - far..from[1] + 16 + far).contains(&(z - b));
@@ -38,12 +38,16 @@ pub(super) fn build(world: &World, cx: i32, cz: i32, out: &mut Vec<f32>) {
         }
     }
     ivy(&mut all, foot);
-    // Every triangle belongs to the chunk of its middle, whose light it gets.
-    const SIDE: usize = 3 * super::FLOATS_PER_VERTEX;
-    for side in all.chunks_exact(SIDE) {
-        let middle = |k: usize| floor((side[k] + side[k + SIDE / 3] + side[k + SIDE / 3 * 2]) / 3.0) >> 4;
+    if !far {
+        super::study::build(&mut all, foot);
+        super::hall::build(&mut all, foot);
+    }
+    // Every piece belongs to the chunk of its middle, whose light it gets.
+    const POINT: usize = super::FLOATS_PER_VERTEX;
+    for piece in all.chunks_exact(3 * POINT) {
+        let middle = |k: usize| floor((piece[k] + piece[k + POINT] + piece[k + POINT * 2]) / 3.0) >> 4;
         if [middle(0), middle(2)] == [cx, cz] {
-            out.extend_from_slice(side);
+            out.extend_from_slice(piece);
         }
     }
 }
@@ -291,7 +295,7 @@ fn leaf(out: &mut Vec<f32>, foot: V3, up: f32, look: V3, side: V3, own: u32, mor
     quad(out, [at(-0.7, 0.0), at(0.1, 0.85), at(1.25, 0.0), at(0.1, -0.85)], uv, 0.72 + 0.3 * unit(more, 8), normal);
 }
 
-fn quad(out: &mut Vec<f32>, p: [V3; 4], uv: [(f32, f32); 4], light: f32, normal: V3) {
+pub(super) fn quad(out: &mut Vec<f32>, p: [V3; 4], uv: [(f32, f32); 4], light: f32, normal: V3) {
     let faces = dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), normal) > 0.0;
     for i in if faces { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] } {
         push_vertex(out, p[i], uv[i], light, normal, 0.0);
@@ -299,7 +303,7 @@ fn quad(out: &mut Vec<f32>, p: [V3; 4], uv: [(f32, f32); 4], light: f32, normal:
 }
 
 /// A box with its own axes, its picture goes on every block of its length.
-fn cube(out: &mut Vec<f32>, middle: V3, axes: [V3; 3], half: V3, tile: block::Id, light: f32) {
+pub(super) fn cube(out: &mut Vec<f32>, middle: V3, axes: [V3; 3], half: V3, tile: block::Id, light: f32) {
     let _ = light;
     for k in 0..3 {
         let (a, b) = [(2, 1), (0, 2), (0, 1)][k];

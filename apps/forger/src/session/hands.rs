@@ -66,6 +66,16 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         super::ride::sit(s, at);
         return true;
     }
+    if id == block::CASTLE {
+        let floor = s.sim.world.lines.cove().map(|c| c.castle());
+        let there = |[a, b, up]: [i32; 3]| floor.is_some_and(|c| at == [c[0] + a, c[1] + up, c[2] - b]);
+        if there(crate::land::castle::COMPUTER) {
+            crate::terminal::open(s);
+        } else if there(crate::land::castle::BOOK) {
+            crate::tome::open(s);
+        }
+        return true;
+    }
     if id == block::JOURNAL {
         crate::theatre::read(s, at);
         return true;

@@ -56,6 +56,8 @@ mod state;
 mod surface;
 #[allow(dead_code)] // The tool that paints them uses more of it.
 mod textures;
+mod terminal;
+mod tome;
 mod theatre;
 #[cfg_attr(not(target_family = "wasm"), path = "touch/none.rs")]
 mod touch;
