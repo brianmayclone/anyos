@@ -9465,6 +9465,7 @@
   "App Installer": "Installazione app",
   "An unknown program": "Un programma sconosciuto",
   "wants to set up Linux programs on this computer.": "vuole configurare i programmi Linux su questo computer.",
+  "wants to set up Linux and install # requested packages.": "vuole configurare Linux e installare i # pacchetti richiesti.",
   "wants to set up Linux and install {}.": "vuole configurare Linux e installare {}.",
   "wants to set up Linux and install a program from a file.": "vuole configurare Linux e installare un programma da un file.",
   "wants to install a Linux program from a file.": "vuole installare un programma Linux da un file.",
