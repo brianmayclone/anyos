@@ -5,6 +5,10 @@
 extern int *_errno(void);
 extern int iswctype(u16, u16);
 extern int strerror_s(char *, size_t, int);
+extern char *strerror(int);
+extern void *__acrt_iob_func(unsigned);
+extern int fprintf(void *, const char *, ...);
+extern __declspec(noreturn) void abort(void);
 int __stdcall DeleteFileW(const u16 *);
 int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
 u32 __stdcall GetLastError(void);
@@ -38,3 +42,15 @@ CRT int _wcserror_s(u16 *out, size_t room, int error) {
     return 0;
 }
 CRT int _flushall(void) { return 0; } // streams write through
+
+CRT void perror(const char *prefix) {
+    const int code = *_errno();
+    void *err = __acrt_iob_func(2);
+    if (prefix && *prefix) fprintf(err, "%s: %s\n", prefix, strerror(code));
+    else fprintf(err, "%s\n", strerror(code));
+}
+
+CRT __declspec(noreturn) void _wassert(const u16 *expression, const u16 *file, unsigned line) {
+    fprintf(__acrt_iob_func(2), "Assertion failed: %ls, file %ls, line %u\n", expression, file, line);
+    abort();
+}
