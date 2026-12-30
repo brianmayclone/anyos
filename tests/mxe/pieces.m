@@ -132,8 +132,21 @@ int main(void) {
             NSBezierPath *p = [NSBezierPath bezierPath]; [p moveToPoint:NSMakePoint(0, 0)]; [p appendBezierPathWithArcFromPoint:NSMakePoint(10, 0) toPoint:NSMakePoint(10, 10) radius:5]; CHECK(fabs(p.currentPoint.x - 10) < 1e-9 && fabs(p.currentPoint.y - 5) < 1e-9);
             NSFont *font = [NSFont systemFontOfSize:12]; CHECK([[font performSelector:NSSelectorFromString(@"printerFont")] pointSize] == 12 && [[font performSelector:NSSelectorFromString(@"coveredCharacterSet")] characterIsMember:'a'] && [k performSelector:NSSelectorFromString(@"selectedCell")] == k.cell);
             NSString *no = nil; CHECK(![NSFontManager.sharedFontManager availableMembersOfFontFamily:@"No such family"] && ![NSFontManager.sharedFontManager availableMembersOfFontFamily:no] && [NSFontManager.sharedFontManager availableMembersOfFontFamily:@"Inter"].count);
-            // A program that wants to be light or dark, whatever the desktop is.
-            for (int i = 0; i < 2; i++) { [NSApp setAppearance:[NSAppearance appearanceNamed:i ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]]; CGFloat w = [[NSColor.windowBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] redComponent]; CHECK([NSApp.effectiveAppearance.name isEqual:i ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] && (i ? w < .3 : w > .7)); }
+            NSColorList *system = [NSColorList colorListNamed:@"System"];
+            CHECK(system && ![system isEditable] && [[system allKeys] containsObject:@"textColor"]);
+            NSColor *ink = [system colorWithKey:@"textColor"];
+            CHECK([ink isEqual:NSColor.textColor]);
+            NSColorList *own = [[NSColorList alloc] initWithName:@"Private"];
+            [own setColor:NSColor.redColor forKey:@"textColor"];
+            CHECK([own isEditable] && [[own colorWithKey:@"textColor"] isEqual:NSColor.redColor]);
+            // Keep the same colour while the program switches appearance.
+            for (int i = 0; i < 2; i++) {
+                [NSApp setAppearance:[NSAppearance appearanceNamed:i ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
+                CGFloat w = [[NSColor.windowBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] redComponent];
+                CHECK([NSApp.effectiveAppearance.name isEqual:i ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] && (i ? w < .3 : w > .7));
+                NSColor *resolved = [ink colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                CHECK([resolved isEqual:[NSColor.textColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace]] && (i ? resolved.redComponent > .7 : resolved.redComponent < .3));
+            }
             NSApp.appearance = nil; CHECK(!NSApp.appearance && NSApp.effectiveAppearance);
             CHECK(![NSColor performSelector:NSSelectorFromString(@"colorNamed:") withObject:@"nothing"]); [k performSelector:NSSelectorFromString(@"invalidateRestorableState")];
         }

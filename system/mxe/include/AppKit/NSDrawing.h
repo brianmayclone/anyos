@@ -41,6 +41,20 @@ APPKIT_EXTERN NSColorSpaceName const NSCalibratedRGBColorSpace, NSDeviceRGBColor
 @property (class, readonly) NSColor *labelColor, *secondaryLabelColor, *tertiaryLabelColor, *quaternaryLabelColor, *linkColor, *placeholderTextColor, *windowFrameTextColor, *selectedMenuItemTextColor, *alternateSelectedControlTextColor, *headerTextColor, *separatorColor, *gridColor, *windowBackgroundColor, *underPageBackgroundColor, *controlBackgroundColor, *selectedContentBackgroundColor, *unemphasizedSelectedContentBackgroundColor, *unemphasizedSelectedTextBackgroundColor, *unemphasizedSelectedTextColor, *secondarySelectedControlColor, *alternateSelectedControlColor, *highlightColor, *shadowColor, *controlHighlightColor, *controlLightHighlightColor, *controlShadowColor, *controlDarkShadowColor, *findHighlightColor, *textColor, *textBackgroundColor, *selectedTextColor, *selectedTextBackgroundColor, *controlColor, *controlTextColor, *selectedControlColor, *selectedControlTextColor, *disabledControlTextColor, *keyboardFocusIndicatorColor, *controlAccentColor;
 @end
 
+@interface NSColorList : NSObject
++ (NSArray<NSColorList *> *)availableColorLists;
++ (nullable NSColorList *)colorListNamed:(NSString *)name;
+- (instancetype)initWithName:(NSString *)name;
+- (instancetype)initWithName:(NSString *)name fromFile:(nullable NSString *)path;
+@property (readonly, copy) NSString *name;
+@property (readonly, copy) NSArray<NSString *> *allKeys;
+@property (readonly, getter=isEditable) BOOL editable;
+- (nullable NSColor *)colorWithKey:(NSString *)key;
+- (void)setColor:(NSColor *)color forKey:(NSString *)key;
+- (void)insertColor:(NSColor *)color key:(NSString *)key atIndex:(NSUInteger)index;
+- (void)removeColorWithKey:(NSString *)key;
+@end
+
 typedef NS_ENUM(NSUInteger, NSCompositingOperation) { NSCompositingOperationClear, NSCompositingOperationCopy, NSCompositingOperationSourceOver, NSCompositingOperationSourceIn, NSCompositingOperationSourceOut, NSCompositingOperationSourceAtop, NSCompositingOperationDestinationOver, NSCompositingOperationDestinationIn, NSCompositingOperationDestinationOut, NSCompositingOperationDestinationAtop, NSCompositingOperationXOR };
 @interface NSGraphicsContext : NSObject
 @property (class, strong, nullable) NSGraphicsContext *currentContext;
