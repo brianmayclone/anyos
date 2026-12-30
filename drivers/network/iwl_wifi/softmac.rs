@@ -212,6 +212,9 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         if let Client::Protected(worker) = &mut self.client {
+            if worker.key_rejected() {
+                crate::net::wifi::key_rejected(self.pending.id);
+            }
             worker.disconnect(&mut self.pending)
         }
     }

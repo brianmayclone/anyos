@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -50,6 +51,7 @@ public class Main extends Activity {
     }
     private void run2() throws Exception {
         r = getContentResolver();
+        if (Intent.ACTION_VIEW.equals(getIntent().getAction())) { opened(getIntent().getData()); return; }
         // Save a picture as apps have done it since Android 10.
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, "Ein Bild.png");
@@ -58,6 +60,9 @@ public class Main extends Activity {
         v.put(MediaStore.Images.Media.IS_PENDING, 1);
         Uri u = r.insert(IMAGES, v);
         check("insert", u != null && ContentUris.parseId(u) > 0);
+        File user = new File("/data/media/0/anyOS");
+        if (user.exists()) check("the folder of the user stays closed after a restart", !user.canWrite());
+        check("small numbers stay free for lists of the app", ContentUris.parseId(u) > 1000);
         Bitmap bitmap = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888);
         bitmap.eraseColor(Color.GREEN);
         try (OutputStream out = r.openOutputStream(u)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
@@ -101,6 +106,38 @@ public class Main extends Activity {
         check("nothing internal", count(MediaStore.Audio.Media.INTERNAL_CONTENT_URI, null) == 0);
         r.delete(u, null, null);
         user();
+    }
+    /** A song the user opened with the app: players ask for its path and look it up in the collection. */
+    private void opened(Uri u) throws Exception {
+        String path = text(u, "_data"), name = text(u, "_display_name");
+        check("an opened song has a path", path != null && path.endsWith("/" + name));
+        if (path == null) return;
+        check("the same path again", path.equals(text(u, "_data")));
+        File f = new File(path);
+        check("its size", f.length() == Long.parseLong(text(u, "_size")) && f.length() > 0);
+        // One that the app has made itself stays its own. It is not a second one.
+        boolean own = !path.startsWith("/data/media/0/anyOS/");
+        check("only its own can be changed", f.canWrite() == own);
+        check("in the collection once", count(SONGS, "_display_name=?", name) == 1);
+        try (Cursor c = r.query(SONGS, new String[] {"_id", "duration", "is_pending"}, "_data=?", new String[] {path}, null)) {
+            check("found by path", c.moveToFirst() && c.getLong(0) > 1000 && c.getLong(1) > 0 && c.getInt(2) == 0);
+            byte[] a = new byte[4096], b = new byte[4096], d = new byte[4096];
+            try (InputStream in = r.openInputStream(u); InputStream too = new FileInputStream(f); InputStream row = r.openInputStream(ContentUris.withAppendedId(SONGS, c.getLong(0)))) {
+                check("same by all three ways", in.read(a) == 4096 && too.read(b) == 4096 && row.read(d) == 4096 && java.util.Arrays.equals(a, b) && java.util.Arrays.equals(a, d));
+            }
+        }
+        if (!own) check("not deleted", !f.delete() && f.exists());
+        SynchronousQueue<Bundle> answer = new SynchronousQueue<>();
+        android.os.HandlerThread thread = new android.os.HandlerThread("answer");
+        thread.start();
+        android.os.Messenger back = new android.os.Messenger(new android.os.Handler(thread.getLooper(), m -> {
+            try { answer.offer(m.getData(), 5, TimeUnit.SECONDS); } catch (InterruptedException x) { }
+            return true;
+        }));
+        startService(new Intent(this, Other.class).putExtra("name", name).putExtra("back", back));
+        Bundle b = answer.poll(20, TimeUnit.SECONDS);
+        check("another process of the app", b != null && b.getInt("pid") != android.os.Process.myPid() && b.getInt("count") == 1);
+        check("still there after it", f.length() > 0 && count(SONGS, "_display_name=?", name) == 1 && path.equals(text(u, "_data")));
     }
     /** Songs of the user, if the tester allows it and there are any. */
     private void user() throws Exception {

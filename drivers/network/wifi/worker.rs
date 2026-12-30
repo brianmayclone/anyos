@@ -144,6 +144,11 @@ impl<R: NonceSource> Worker<R> {
         Error::Radio
     }
 
+    /// See `Station::key_rejected`.
+    pub fn key_rejected(&self) -> bool {
+        self.station.key_rejected()
+    }
+
     pub fn ready(&self) -> bool {
         matches!(self.phase, Phase::Online(_)) && self.station.ready()
     }

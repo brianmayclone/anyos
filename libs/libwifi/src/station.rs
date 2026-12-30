@@ -200,6 +200,10 @@ pub struct Station<R> {
     software: Option<ccmp::Port>,
     core: Supplicant<R>,
     active: Option<(AssociationId, [u8; 6])>,
+    /// Replies sent in this attempt before the access point proved that it
+    /// has the same key, and whether it did
+    replies: u8,
+    agreed: bool,
 }
 
 impl<R: NonceSource> Station<R> {
@@ -208,6 +212,8 @@ impl<R: NonceSource> Station<R> {
             core: Supplicant::new(source).map_err(|_| Error::Authentication)?,
             active: None,
             software: None,
+            replies: 0,
+            agreed: false,
         })
     }
 
@@ -226,6 +232,7 @@ impl<R: NonceSource> Station<R> {
             .map_err(|_| Error::Authentication)?;
         self.software = attempt.software;
         self.active = Some((id, peer));
+        (self.replies, self.agreed) = (0, false);
         Ok(id)
     }
 
@@ -259,9 +266,25 @@ impl<R: NonceSource> Station<R> {
                 return Err(self.abort());
             }
         }
+        let reply = result == Submission::Submitted
+            && matches!(self.core.pending(), Some((_, Action::Transmit(_))));
         self.core
             .confirm(id, result, now_ms)
-            .map_err(|_| self.abort())
+            .map_err(|_| self.abort())?;
+        // Keys to install follow only a message that was made with our key.
+        if self.ready() || matches!(self.core.pending(), Some((_, Action::Install(_)))) {
+            self.agreed = true;
+        } else if reply {
+            self.replies = self.replies.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    /// The access point asked again after a reply, instead of going on. Most
+    /// likely it has another key, from another password. Replies that got lost
+    /// or came late look the same. Also known after the end of the attempt.
+    pub fn key_rejected(&self) -> bool {
+        self.replies >= 2 && !self.agreed
     }
 
     pub fn tick(&mut self, now_ms: u64) -> Result<(), Error> {

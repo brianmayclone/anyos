@@ -281,6 +281,7 @@ pub fn run(case: &str) -> Result<(), &'static str> {
             );
         }
     }
+    check!(!station.key_rejected(), "key taken for a wrong one");
     station.disconnect();
     if case == "ccmp" {
         check!(
@@ -462,4 +463,38 @@ fn raw_exchange(target: Target<'_>) -> Result<(), &'static str> {
         return Err("raw deauth");
     }
     Ok(())
+}
+
+/// An access point with another key repeats its first message, with a higher
+/// counter, as it cannot use the reply.
+#[test]
+fn only_a_repeated_question_speaks_against_the_password() {
+    let v = |field: &str| bytes(&format!("ccmp_{field}"));
+    let ies = v("ie");
+    let bss = Beacon::parse(16, &ies).unwrap();
+    let prepared = || {
+        let target = Target { station: STA, peer: AP, ssid: b"IEEE", beacon: &bss, radio: Capabilities::default() };
+        target.software_wpa2(b"another password", || true).unwrap()
+    };
+    let mut station = Station::new(|out: &mut [u8; 32]| {
+        out.copy_from_slice(&bytes("snonce"));
+        Ok(())
+    })
+    .unwrap();
+    let id = station.associated(AP, prepared(), 0).unwrap();
+    assert!(!station.key_rejected());
+    for round in 1..=3u8 {
+        let mut question = v("m1");
+        question[16] = question[16].wrapping_add(round);
+        assert_eq!(station.receive(id, AP, &question, round.into()), Ok(Disposition::Accepted));
+        while let Some((token, _)) = station.pending() {
+            station.confirm(token, Submission::Submitted, round.into()).unwrap();
+        }
+        assert_eq!(station.key_rejected(), round >= 2);
+    }
+    // Still known after the end, but not in the next attempt
+    station.disconnect();
+    assert!(station.key_rejected());
+    station.associated(AP, prepared(), 10).unwrap();
+    assert!(!station.key_rejected());
 }

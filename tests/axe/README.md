@@ -233,6 +233,14 @@ folder of an app that ran on the host. Put it as `axe-import` into the empty dat
 new run: the app has to show the same accounts, the log says `AXE_IMPORTED`, and the archive is
 gone. An archive that was cut short must end the app and stay where it is.
 
+## edit
+
+Adds a line to a text file of the user. Start it and pick a file in Documents, then open
+the same file with it from the Finder: each time the log shows `EDIT_DONE good`, no line
+with `FAILED`, and the Finder shows the file with the new lines. The first start also
+saves `Music/of the app.wav`. Open that with the app too: `EDIT_DONE good song`, listed 1.
+For another account the files do not exist.
+
 ## ARM64 translators
 
 `scripts/build_a64.py OUT` builds the library. `arm64/check.sh` tests it,
@@ -603,11 +611,14 @@ These tests did not cover an update with the same package name.
 ## Media collection
 
 `media/` is a small app too. Build `paths.c` as `lib/ABI/libpaths.so`, once for x86-64 and
-once for ARM64, and package it with `Main.java`. It saves, finds, renames and deletes a
+once for ARM64, and package it with `Main.java` and `Other.java`. It saves, finds, renames and deletes a
 picture, announces a file and then looks for music of the user. With songs in the home
 folder and permission given, it also reads one by address, by path and from native code, and
 checks that it cannot change or delete it. The window shows `Passed`, the log ends with
-`MEDIA_TEST failures=0`.
+`MEDIA_TEST failures=0`. Open a song with it too, once without permission for music and once
+with a song that is in the home folder, and with a file from its own `Music`: it has a path and is in the collection once, also for a
+second process of the app. Start it once more after a run in which it saw songs of the user but
+opened none: their folder has to stay closed.
 
 ## Drag and drop
 

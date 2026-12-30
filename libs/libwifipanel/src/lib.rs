@@ -69,6 +69,7 @@ fn refusal() -> &'static str {
     match radio::wifi_refusal() {
         Some(WifiRefusal::Password) => "The password does not fit this network.",
         Some(WifiRefusal::Handshake) => "Not connected. Check the password.",
+        Some(WifiRefusal::Interrupted) => "The sign-in did not finish. Try again.",
         Some(WifiRefusal::Association) => "No answer. Move closer to the router.",
         Some(WifiRefusal::Name | WifiRefusal::Protection) => {
             "The network has changed. Search again."
@@ -311,7 +312,11 @@ impl<const ROWS: usize> Wireless<ROWS> {
         if let Some((profile, remember)) = self.pending.take() {
             if !self.current(&profile.ap) {
                 self.message = refusal();
-                if profile.ap.security.personal() && password_to_blame() {
+                let again = radio::wifi_refusal() == Some(WifiRefusal::Interrupted);
+                if again && profile.ap.security.personal() {
+                    // The password may be right, so nobody has to type it again.
+                    self.view = View::Prompt { ap: profile.ap, key: profile.key, remember };
+                } else if profile.ap.security.personal() && password_to_blame() {
                     self.view = View::Prompt { ap: profile.ap, key: Secret::new(), remember };
                 }
             } else if remember {

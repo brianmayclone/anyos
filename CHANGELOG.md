@@ -17,6 +17,19 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - `sysinfo --power` shows what keeps the processors from resting: interrupts by device, events of the firmware by source, and the threads that end idle time most often. It only counts. One line in the log names a firmware event that does not stop.
 
+### Wi-Fi
+
+- When connecting to a Wi-Fi network fails, the window asks to check the password only if the router did not accept it. Otherwise it says that there is no connection yet, and the password stays in the field for another try.
+
+### USB
+
+- A USB 3 controller asks a new device up to three times how it is set up, and then the way Windows asks. If a device still does not answer, the log names it. Tested with emulated devices.
+
+### Android apps
+
+- Songs and videos opened with Android players such as Fossify Music Player now play. The player closed with an error before.
+- Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
+
 ## 0.6.9171 (2026-12-29)
 
 Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases follow each other](docs/releases.md)).

@@ -18,11 +18,10 @@ import time
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "tests/compat"), str(REPO / "tests/network")]
 from run import Guest
-from download import guest_parser
-from probe_disk import make_disk
+from probe_disk import make_disk, probe_parser
 sys.path.append(str(REPO / "tests/drivers"))
 from bt_radio import (BULK, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, SET_CONFIG)
-from fat_files import add
+from fat_files import add, files
 from qmp_mouse import pointer
 import usb_camera
 
@@ -120,7 +119,7 @@ def boot(args, disk, log, tmp, extra):
         args.qemu, "-enable-kvm", "-cpu", "host", "-m", "1200", "-smp", "2", "-display", "none", "-vga", "std",
         "-fw_cfg", "name=opt/org.anyos/verbose,string=1",
         "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
-        "-drive", f"id=os,if=none,format=raw,file={disk},snapshot=on,cache=unsafe",
+        "-drive", f"id=os,if=none,format=qcow2,file={disk},snapshot=on,cache=unsafe",
         "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-nic", "none", "-no-reboot",
         "-device", "qemu-xhci,id=usb", *extra,
         "-serial", f"file:{log}", "-monitor", f"unix:{tmp}/monitor,server=on,wait=off",
@@ -182,27 +181,63 @@ def rounds(args, guest, log, name, mouse):
     return True
 
 
+def cut_off(guest, command):
+    """End this dd in the middle. On a busy host it may be done before that."""
+    for _ in range(5):
+        guest.enter(command + " &")
+        time.sleep(.8)
+        if b"Killed" in guest.command("killall dd"):
+            return
+    raise RuntimeError("no dd could be ended in time")
+
+
 def stick(args, guest, log):
     folder = re.search(rb"vfs: (/Volumes/\S+)[^\n]* has Fat", log.read_bytes())[1].decode()
     read = f"dd if={folder}/BIG.BIN of=/dev/null bs=64k"
     for n in range(1, args.rounds + 1):
-        guest.enter(read + " &")
-        time.sleep(1.5)
-        while b"Killed" not in guest.command("killall dd"):
-            pass
+        cut_off(guest, read)
         begin = time.monotonic()
         if b"12582912 bytes" not in guest.command(read, timeout=60):
             print(f"FAIL round {n}: the stick cannot be read any more")
             return False
         print(f"round {n}: read whole after {time.monotonic() - begin:.1f} s", flush=True)
+        write = f"dd if={folder}/BIG.BIN bs=64k conv=fsync of={folder}/"
+        cut_off(guest, f"{write}HALF{n}.BIN")
+        begin = time.monotonic()
+        out = guest.command(f"{write}WHOLE{n}.BIN", timeout=90)
+        if b"12582912 bytes" not in out or b"error" in out:
+            print(f"FAIL round {n}: the stick cannot be written any more")
+            return False
+        print(f"round {n}: written whole after {time.monotonic() - begin:.1f} s", flush=True)
+    guest.command("sync", timeout=60)
     return True
 
 
+def intact(image, content, rounds):
+    """What the stick holds in the end, seen from outside"""
+    found, good = files(image), True
+    for n in range(1, rounds + 1):
+        half, whole = (found.get(f"{kind}{n}.BIN") for kind in ("HALF", "WHOLE"))
+        if whole != content:
+            print(f"FAIL round {n}: the whole file is damaged")
+            good = False
+        # The ended program may not have written anything, but nothing else.
+        if half is not None and not content.startswith(half):
+            print(f"FAIL round {n}: the file of the ended program holds something else")
+            good = False
+        print(f"round {n}: of the ended program {len(half or b'') >> 10} KiB are there")
+    if found.get("BIG.BIN") != content:
+        print("FAIL: the file that was only read is damaged")
+        good = False
+    check = subprocess.run(["/usr/sbin/fsck.fat", "-n", image], capture_output=True, text=True)
+    print(check.stdout)
+    return good and not check.returncode
+
+
 def main():
-    parser = guest_parser(__doc__)
+    parser = probe_parser(__doc__)
     parser.add_argument("device", choices=("printer", "camera", "stick"))
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--work", type=Path, default=REPO / "build")
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix=f"usb-ended-{args.device}-", dir=args.work))
     print("Logs in", work, flush=True)
@@ -216,10 +251,11 @@ def main():
         if args.device == "stick":
             image = work / "stick.img"
             with image.open("wb") as f:
-                f.truncate(64 << 20)
+                f.truncate(192 << 20)
             subprocess.run(["/usr/sbin/mkfs.fat", "-F", "32", image], check=True, stdout=subprocess.DEVNULL)
-            add(image, "BIG.BIN", os.urandom(12 << 20))
-            extra = ["-drive", f"if=none,id=stick,format=raw,snapshot=on,file={image},throttling.bps-read=4000000",
+            content = os.urandom(12 << 20)
+            add(image, "BIG.BIN", content)
+            extra = ["-drive", f"if=none,id=stick,format=raw,file={image},throttling.bps-total=3000000",
                      "-device", "usb-storage,bus=usb.0,drive=stick,removable=on"]
         else:
             listener.bind(f"{tmp}/device")
@@ -246,6 +282,9 @@ def main():
     if wire and wire.device.wrong or b"DAMAGED" in log.read_bytes():
         print("FAIL: damaged data", wire.device.wrong[:3])
         return 1
+    if good and not wire:
+        good = intact(image, content, args.rounds)
+        image.unlink()
     if good:
         print(f"PASS {args.device}: {args.rounds} programs ended")
     return not good

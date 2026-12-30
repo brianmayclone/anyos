@@ -98,8 +98,9 @@ pub fn wifi_refusal() -> Option<WifiRefusal> {
     }
     Some(match INDEX.load(Relaxed) {
         0 => WifiRefusal::Handshake,
-        1 => WifiRefusal::Association,
+        1 => WifiRefusal::Interrupted,
         2 => WifiRefusal::Password,
+        4 => WifiRefusal::Association,
         5 => WifiRefusal::Unsupported,
         _ => WifiRefusal::Name,
     })

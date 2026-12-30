@@ -325,6 +325,17 @@ pub(super) unsafe fn control(h: &'static Host) {
     if h.state().cx.wdi.link.is_some() {
         if let Err(why) = keep(h) {
             crate::serial_println!("NT driver: Wi-Fi {}", why);
+            if let Some(link) = h.state().cx.wdi.link.as_ref().filter(|l| !l.online) {
+                // Tells a wrong password from frames that never arrived.
+                let rejected = link.keys.as_ref().is_some_and(|(s, _)| s.key_rejected());
+                crate::serial_println!(
+                    "NT driver: Wi-Fi handshake ended after {} frames in, {} out, key rejected: {}",
+                    link.steps.0, link.steps.1, rejected
+                );
+                if rejected {
+                    wifi::key_rejected(link.id);
+                }
+            }
             leave(h);
         }
         return;

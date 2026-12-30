@@ -33,6 +33,7 @@ impl New {
     fn address(host: Host, path: Path, psi: u32, [addr, port]: [u8; 2], silent: bool, packet: u16) -> ResultHC<Self> {
         host.with(|ctrl| {
             ctrl.step = "address";
+            ctrl.named = Named(None);
             if ctrl.slots.iter().any(|s| s.path == path) { Err("xHCI: unavailable route") } else { Ok(()) }
         })?;
         let context = Page::new()?;
@@ -94,25 +95,38 @@ impl New {
         Ok(data)
     }
 
-    /// Ask again while it does not answer. It may still be busy with its address.
-    fn patient_descriptor(&self, bytes: u16) -> ResultHC<Vec<u8>> {
+    /// Ask again while it does not answer. It may still be busy with its
+    /// address, or with its own start.
+    fn patient_descriptor(&self, kind: u16, bytes: u16) -> ResultHC<Vec<u8>> {
         for _ in 0..2 {
-            match self.descriptor(DESC_DEVICE, bytes) {
+            match self.descriptor(kind, bytes) {
                 Err(NO_ANSWER) => settle_ms(ADDRESS_MS),
                 other => return other,
             }
         }
-        self.descriptor(DESC_DEVICE, bytes)
+        self.descriptor(kind, bytes)
     }
 
     fn configuration(&self, number: u8) -> ResultHC<Vec<u8>> {
         let kind = DESC_CONFIG | u16::from(number);
-        let head = self.descriptor(kind, 9)?;
-        let total = u16::from_le_bytes([head[2], head[3]]);
-        if head[0] != 9 || !(9..=4096).contains(&total) || head[5] == 0 {
+        let head = match self.patient_descriptor(kind, 9) {
+            // Windows asks for so much at once. Some devices were never tried
+            // with anything else.
+            Err(NO_ANSWER) => self.device.ask(&question(kind, 255), &[])?,
+            other => other?,
+        };
+        if head.len() < 9 || head[..2] != [9, (DESC_CONFIG >> 8) as u8] {
             return Err("xHCI: invalid configuration");
         }
-        let data = self.descriptor(kind, total)?;
+        let total = u16::from_le_bytes([head[2], head[3]]);
+        if !(9..=4096).contains(&total) || head[5] == 0 {
+            return Err("xHCI: invalid configuration");
+        }
+        if head.len() >= total as usize {
+            return Ok(head[..total as usize].to_vec());
+        }
+        self.step("whole configuration")?;
+        let data = self.patient_descriptor(kind, total)?;
         if data[..9] != head[..9] {
             return Err("xHCI: inconsistent configuration");
         }
@@ -210,7 +224,7 @@ fn enumerate(host: Host, path: Path, psi: u32, [addr, port]: [u8; 2], known: Opt
         Some(_) => initial,
         None => {
             new.step("packet size")?;
-            let head = new.patient_descriptor(8)?;
+            let head = new.patient_descriptor(DESC_DEVICE, 8)?;
             link::packet_size(psi, &head).ok_or("xHCI: invalid control packet size")?
         }
     };
@@ -225,8 +239,13 @@ fn enumerate(host: Host, path: Path, psi: u32, [addr, port]: [u8; 2], known: Opt
         new.command(TRB_EVALUATE_CONTEXT, 0, input)?;
     }
     new.step("description")?;
-    let raw = new.patient_descriptor(18)?;
+    let raw = new.patient_descriptor(DESC_DEVICE, 18)?;
     let desc = unsafe { core::ptr::read_unaligned(raw.as_ptr() as *const DeviceDescriptor) };
+    let named = Named(Some((desc.id_vendor, desc.id_product)));
+    new.device.with(|ctrl, _| {
+        ctrl.named = named;
+        Ok(())
+    })?;
     new.step("configuration")?;
     let mut config_raw = new.configuration(0)?;
     let mut interfaces = parse_config(&config_raw);
