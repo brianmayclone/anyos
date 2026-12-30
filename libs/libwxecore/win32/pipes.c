@@ -105,6 +105,21 @@ int WIN(CreatePipe, 16) CreatePipe(uintptr_t *read, uintptr_t *write, const Secu
     return 1;
 }
 int wxe_token_flags(uintptr_t, int change, u32 value);
+
+// Sockets belong to their process and are never inherited.
+#ifdef _M_IX86
+u32 WxeSocketCompletionModes(uintptr_t, u32);
+static int is_socket(uintptr_t h) { return (h >> 24) == 0x4e && !WxeSocketCompletionModes(h, 0); }
+#else
+DISPATCH_IMPORT uintptr_t GetModuleHandleW(const u16 *);
+DISPATCH_IMPORT void *GetProcAddress(uintptr_t, const char *);
+static int is_socket(uintptr_t h) {
+    if ((h >> 24) != 0x4e) return 0;
+    uintptr_t module = GetModuleHandleW((const u16 *)L"ws2_32.dll");
+    u32 (*modes)(uintptr_t, u32) = module ? GetProcAddress(module, "WxeSocketCompletionModes") : NULL;
+    return modes && !modes(h, 0); // adds no mode, so this only looks the socket up
+}
+#endif
 int WIN(GetHandleInformation, 8) GetHandleInformation(uintptr_t h, u32 *flags) {
     if (!flags) {
         SetLastError(87);
@@ -113,6 +128,10 @@ int WIN(GetHandleInformation, 8) GetHandleInformation(uintptr_t h, u32 *flags) {
     int token = wxe_token_flags(h, 0, 0);
     if (token >= 0) {
         *flags = (u32)token;
+        return 1;
+    }
+    if (is_socket(h)) {
+        *flags = 0;
         return 1;
     }
     u32 value = WxeDescriptor(h, 1, 0);
@@ -131,6 +150,11 @@ int WIN(SetHandleInformation, 12) SetHandleInformation(uintptr_t h, u32 mask, u3
     if (!mask)
         return GetHandleInformation(h, &flags);
     if (wxe_token_flags(h, 1, flags) >= 0) return 1;
+    if (is_socket(h)) {
+        if (!(flags & 1)) return 1;
+        SetLastError(50);
+        return 0;
+    }
     if (WxeDescriptor(h, 2, (flags & 1) ^ 1)) {
         SetLastError(6);
         return 0;

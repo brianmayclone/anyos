@@ -7,6 +7,8 @@ typedef uintptr_t Handle;
 typedef struct { uint16_t family, port; U address, zero[2]; } Address;
 #define API __declspec(dllimport) __stdcall
 API __declspec(noreturn) void ExitProcess(U);
+API int SetHandleInformation(uintptr_t, U, U);
+API int GetHandleInformation(uintptr_t, U *);
 API int WSAStartup(uint16_t, void *);
 API int WSACleanup(void);
 API int WSAGetLastError(void);
@@ -501,7 +503,11 @@ static void protocol_list(void) {
         if (WSASocketW(-1, -1, -1, wide, 0, 1) != UINTPTR_MAX || WSAGetLastError() != 10045) ExitProcess(137);
         wide[changed[i]] = old;
     }
-    if ((h = WSASocketW(-1, -1, -1, wide, 0, 1)) == UINTPTR_MAX || closesocket(h)) ExitProcess(138);
+    if ((h = WSASocketW(-1, -1, -1, wide, 0, 1)) == UINTPTR_MAX) ExitProcess(138);
+    // libuv turns inheritance off for every socket. It is always off.
+    U inherit = 9;
+    if (!SetHandleInformation(h, 1, 0) || !GetHandleInformation(h, &inherit) || inherit ||
+        SetHandleInformation(h, 1, 1) || closesocket(h) || SetHandleInformation(h, 1, 0)) ExitProcess(139);
 }
 
 void mainCRTStartup(void) {
