@@ -114,6 +114,9 @@ pub struct TerminalBuffer {
     pub osc_buf: Vec<u8>,
     pub activity: activity::Activity,
     pub child_output: bool,
+    /// The program writes into a pipe without a terminal, for example as the
+    /// last one of `a | b`. Nothing has made CR LF of its line ends.
+    pub plain_output: bool,
     edit: edit::State,
     pub auto_wrap: bool,
     utf8_tail: Vec<u8>,
@@ -190,6 +193,7 @@ impl TerminalBuffer {
             osc_buf: Vec::new(),
             activity: activity::Activity::new(),
             child_output: false,
+            plain_output: false,
             edit: edit::State::default(),
             auto_wrap: true,
             utf8_tail: Vec::new(),
@@ -491,7 +495,7 @@ impl TerminalBuffer {
                 self.cursor_col = next_tab;
             }
             '\n' | '\x0B' | '\x0C' => {
-                if self.edit.program {
+                if self.edit.program && !(ch == '\n' && self.plain_output) {
                     self.leave_wrap();
                 } else {
                     self.cursor_col = 0;
@@ -1243,6 +1247,18 @@ mod tests {
         assert_eq!(line(&screen(&["漢字\x1b[2Gx".as_bytes()]), 0), " x字\0");
         let t = screen(&[b"ab\x1b[44m\x1b[K"]);
         assert_eq!((t.lines[0].len(), t.lines[0][1].bg, t.lines[0][19].bg), (20, 0, 5));
+    }
+
+    #[test]
+    fn lines_without_a_terminal_start_at_the_left() {
+        let mut t = screen(&[]);
+        t.plain_output = true;
+        t.child_bytes(b"one\ntwo\r\nthree\n", false);
+        assert_eq!((0..3).map(|row| line(&t, row)).collect::<Vec<_>>(), ["one", "two", "three"]);
+        assert_eq!(t.cursor_col, 0);
+        t.plain_output = false;
+        t.child_bytes(b"ab\nc", false);
+        assert_eq!(line(&t, 4), "  c");
     }
 
     #[test]
