@@ -22,6 +22,9 @@ typedef struct {
     u16 weight;
     u8 italic, charset;
     const u16 *face;
+#ifndef _M_IX86
+    const u16 *menu;
+#endif
 } Template;
 static void skip(Reader *r, u32 n) {
     if (r->bad || n > r->remaining) {
@@ -82,9 +85,14 @@ static int parse(Reader r, Template *t) {
     f->class_name = field(&r);
     f->title = field(&r);
     // A named class is dispatched separately by the Win64 dialog manager.
-    if (r.bad || (uintptr_t)(menu) <= 65535 || *menu || (uintptr_t)(f->class_name) <= 65535 ||
+    if (r.bad || (uintptr_t)(f->class_name) <= 65535 ||
         (uintptr_t)(f->title) <= 65535)
         return 0;
+#ifdef _M_IX86
+    if ((uintptr_t)menu <= 65535 || *menu) return 0;
+#else
+    t->menu = (uintptr_t)menu <= 65535 || *menu ? menu : NULL;
+#endif
     t->font = 8;
     t->weight = 400;
     t->italic = 0;

@@ -95,9 +95,13 @@ static void destroy_tree(Menu *m, Entry **release) {
         }
     }
 }
-int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t h) {
+static int destroy_menu(uintptr_t h, int only_root) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
+    if (only_root && m->parent) {
+        leave_tree();
+        return 0;
+    }
     Entry *release = NULL;
     if (m->parent) {
         Entry **p = &menus[m->parent & 255].items;
@@ -114,6 +118,11 @@ int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t h) {
     free_entries(release);
     return 1;
 }
+
+int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t h) { return destroy_menu(h, 0); }
+#ifndef _M_IX86
+void wxe_discard_root_menu(uintptr_t h) { destroy_menu(h, 1); }
+#endif
 
 void wxe_init_system_menu(uintptr_t menu, u32 style) {
     Menu *m = lock_menu(menu);

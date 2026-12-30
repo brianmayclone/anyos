@@ -116,6 +116,24 @@ static void share_dialog_font(uintptr_t child, uintptr_t font) {
     leave();
     if (!native) SendMessageW(child, 0x30, font, 0);
 }
+uintptr_t LoadMenuW(uintptr_t, const u16 *);
+void wxe_discard_root_menu(uintptr_t);
+
+// A creation callback may have transferred the menu to another window
+// before rejecting WM_NCCREATE. Leave the new owner in charge of it.
+static void discard_dialog_menu(uintptr_t menu) {
+    enter();
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        Window64 *b = &bindings[i];
+        if (b->h && !child_parent(b) && b->id == menu) {
+            leave();
+            return;
+        }
+    }
+    wxe_discard_root_menu(menu);
+    leave();
+}
+
 // Takes over the template.
 static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
                               WindowProc64 proc, uintptr_t param, int modal) {
@@ -130,11 +148,20 @@ static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
         free(t);
         return fail(87);
     }
+    // A child window uses the menu slot for its identifier.
+    uintptr_t menu = 0;
+    if (t->menu && !(f->style & 0x40000000u)) {
+        menu = LoadMenuW(instance, t->menu);
+        if (!menu) {
+            free(t);
+            return 0;
+        }
+    }
     // The template describes the client area. Windows with a caption are
     // created by their outer size.
     if ((f->style & 0x40c00000u) == 0x00c00000u) {
         int r[4] = {0, 0, width, height};
-        if (AdjustWindowRectEx(r, f->style, 0, f->extended)) {
+        if (AdjustWindowRectEx(r, f->style, menu != 0, f->extended)) {
             width = r[2] - r[0];
             height = r[3] - r[1];
         }
@@ -142,9 +169,13 @@ static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
     uintptr_t atom = *f->class_name ? (uintptr_t)f->class_name : dialog_atom();
     uintptr_t h = atom ? CreateWindowExW(f->extended, atom, f->title, f->style,
         dialog_pixel(f->x, unit), dialog_pixel(f->y, unit), width, height,
-        parent, 0, instance, NULL) : 0;
+        parent, menu, instance, NULL) : 0;
     if (!h) {
+        // Creation can fail before binding or after window teardown.
+        u32 error = GetLastError();
+        if (menu) discard_dialog_menu(menu);
         free(t);
+        SetLastError(error);
         return 0;
     }
     if (*f->class_name) {
