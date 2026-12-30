@@ -289,9 +289,13 @@ reply pipe before returning that status (#2992). An interrupted exchange
 skips this read. Successful package path and session queries read their
 payloads instead. Pipe closure occurs during cleanup
 and does not prove process exit. On normal exit a Windows process leader
-gives its own native helpers that have already released their descriptor
-tables up to 100 ms in total to finish before child termination proceeds.
-Active helpers get no separate wait. The scheduler can wake the parent
+waits only for its own unwatched native helpers that have begun releasing
+their descriptor tables. Individual file closes can still be in progress.
+All such helpers share one 100 ms deadline, computed as a tenth of the timer frequency
+in ticks and rounded down to at least one tick. Waking for another thread's
+exit does not restart this interval. At expiry the normal child termination
+path resumes. Scheduling delays can extend elapsed time beyond this budget.
+The scheduler can wake the parent
 before the child's exit line is printed. Check serial ordering separately
 with the two-account probe.
 The [native installer guide](README.md#windows-installer-packages) covers
@@ -555,7 +559,9 @@ To check the 64-bit engine, repeat both runs on fresh overlays with
 `c:/windows/system32/msiexec.exe` and use `--check-x64 STANDARD_LOG ROOT_LOG`.
 Keep the same MSI files. Their two x86 custom actions require separate
 PE32 helper processes under the 64-bit engine. The checker verifies each
-helper’s parent and successful exit. Refusal before the actions must start
+helper’s parent and requires exactly one successful exit before both the
+installer exit and the launcher report. It also checks the rest of the
+invocation for conflicting exit records. Refusal before the actions must start
 no helpers. The 32-bit engine runs the x86 actions in process.
 
 For a comparison between two known properties in LaunchCondition (#2989),
