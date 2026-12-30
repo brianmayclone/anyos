@@ -423,6 +423,7 @@ QueryInterruptTime=forward:wxegdi.dll!QueryInterruptTime
 QueryUnbiasedInterruptTime=forward:wxegdi.dll!QueryUnbiasedInterruptTime
 QueryActCtxW=forward:wxegdi.dll!QueryActCtxW
 CreateActCtxW=forward:wxegdi.dll!CreateActCtxW
+CreateActCtxA=forward:wxegdi.dll!CreateActCtxA
 AddRefActCtx=forward:wxegdi.dll!AddRefActCtx
 ReleaseActCtx=forward:wxegdi.dll!ReleaseActCtx
 GetCurrentActCtx=forward:wxegdi.dll!GetCurrentActCtx
