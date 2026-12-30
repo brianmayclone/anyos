@@ -17,6 +17,25 @@ asks an administrator, LXE tells the kernel when its work begins and ends
 (`authorization::LinuxWork`). `lxe run` does not do that, so an ordinary Linux
 program cannot change the caches of all accounts.
 
+## What the dialog shows
+
+The dialog opens with one sentence that everybody understands, the account and the password.
+Everything technical is behind "Details": the whole command, its folder, who asks and with which
+rights it runs. It comes from the kernel, long text scrolls. Tab reaches the switch, Space or
+Enter open and close it there, and that never agrees to anything.
+
+| Always visible | Rule |
+| --- | --- |
+| Names | In quotes, because a program chooses its own. Long ones lose their middle and keep the ending, characters that cannot be seen appear as `<U+202E>` |
+| Windows packages | The name of the package or batch file instead of `msiexec.exe` or `cmd.exe`, only if the command leaves no doubt which file it is |
+| What is lost | A command that erases a disk, a partition or files says so with a sign, and its button is called Delete or Format. The name of the program decides, in any spelling and folder |
+| Shells and the like | That they run further commands, which are in the details |
+| Unknown commands | Their name, and that they want administrator rights |
+| `aos` | Which program asks |
+
+The sentences are in `purpose.rs` and `question.rs`, the handling of names in `wording.rs`, all in
+`system/compositor/compositor/src/desktop/authorization/`. `tests/authorization_text.rs` checks them.
+
 ## Native applications
 
 Use `anyos_std::authorization::Action` in the thread doing the maintenance.
@@ -56,8 +75,7 @@ Other users enter the name and password of an administrator.
 
 The caller does not become root. The kernel copies the program and its arguments, shows
 them to the compositor and starts exactly them. Environment, open files and limits of the
-caller do not go along. The question shows the whole command, characters that cannot be
-seen appear as `<U+202E>`, and long commands scroll. What the command is for is derived
+caller do not go along. The details of the question show the whole command. What the command is for is derived
 from the command, never from the program that asks.
 
 Programs of the desktop use `anyos_std::authorization::as_admin(program, args)`. It
@@ -100,7 +118,7 @@ The program does not run as root, but as `windows-setup`, see
 | The caller | Can wait for the program and read its exit code. It cannot end, open or debug it, or send it messages. The program can open a pipe that the caller offers |
 | End | Signing out ends the program and all that it has started. Services go on |
 
-The question says that the publisher is not verified. Nothing in that place can check a
+The question always says that the publisher is not verified. Nothing in that place can check a
 signature yet, and what a program claims about itself proves nothing.
 
 `wxe run`, and with it Finder and App Store, uses

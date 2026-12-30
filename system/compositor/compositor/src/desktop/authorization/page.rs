@@ -46,23 +46,39 @@ pub(super) fn text(p: &mut Page, x: i32, y: i32, size: u16, color: u32, label: &
     );
 }
 
-/// Cross in a circle for a failed attempt, around a point
-pub(super) fn mark(p: &mut Page, cx: i32, cy: i32) {
+/// A small sign around a point. `inside` gets hundredths of a pixel at 100 %.
+fn sign(p: &mut Page, (cx, cy): (i32, i32), reach: i32, color: u32, inside: impl Fn(i32, i32) -> bool) {
     let scale = p.scale as i32;
-    let (cx, cy, reach) = (px(cx, p.scale), px(cy, p.scale), px(marks::REACH, p.scale));
+    let (cx, cy, reach) = (px(cx, p.scale), px(cy, p.scale), px(reach, p.scale));
     let row = px(p.w as i32, p.scale);
+    let at = |pixel: i32, part: i32| (pixel * 8 + part * 2 - 3) * 1250 / scale;
     for y in -reach..=reach {
         for x in -reach..=reach {
-            let hits = (0..16)
-                .filter(|n| {
-                    let at = |pixel: i32, part: i32| (pixel * 16 + part * 4 + 2) * 100 / scale;
-                    marks::failed(at(x, n % 4), at(y, n / 4))
-                })
-                .count() as u32;
+            let hits = (0..16).filter(|n| inside(at(x, n % 4), at(y, n / 4))).count() as u32;
             let at = ((cy + y) * row + cx + x) as usize;
-            p.pixels[at] = alpha_blend(hits * 255 / 16 << 24 | 0xff453a, p.pixels[at]);
+            p.pixels[at] = alpha_blend(hits * 255 / 16 << 24 | color & 0xffffff, p.pixels[at]);
         }
     }
+}
+
+/// Cross in a circle for a failed attempt
+pub(super) fn mark(p: &mut Page, cx: i32, cy: i32) {
+    // The shape counts in sixteenths of a pixel.
+    sign(p, (cx, cy), marks::REACH, 0xff453a, |x, y| marks::failed(x * 4 / 25, y * 4 / 25));
+}
+
+/// The arrow of a part that opens: to the right, or down when it is open
+pub(super) fn arrow(p: &mut Page, cx: i32, cy: i32, open: bool, color: u32) {
+    sign(p, (cx, cy), 6, color, |x, y| {
+        let (along, across) = if open { (y, x.abs()) } else { (x, y.abs()) };
+        across <= 430 && (along + across - 210).abs() <= 105
+    });
+}
+
+/// A triangle with an exclamation mark, where something is lost
+pub(super) fn caution(p: &mut Page, cx: i32, cy: i32) {
+    let bar = |x: i32, y: i32| x.abs() <= 85 && ((-250..=180).contains(&y) || (300..=470).contains(&y));
+    sign(p, (cx, cy), 9, 0xe8a33d, |x, y| y <= 650 && x.abs() * 100 <= (y + 750) * 58 && !bar(x, y));
 }
 
 pub(super) fn lock(p: &mut Page, x: i32, y: i32, fg: u32, bg: u32) {

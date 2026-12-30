@@ -26,7 +26,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - The Linux shell shows the name of your account, also in `USER` and for your group. It said `I have no name!` for everybody but the administrator.
 - After a new installation the guide opens before anybody signs in and ends with **Your account**: name, user name, password and a hint. You sign in with it from then on, and it manages the computer. Wi-Fi, look and time zone from the guide belong to it.
 - **root** is now the rescue account with the password from the installer. It leaves the sign-in screen once another account manages the computer. It stays in the power menu there: **Use rescue account**. Existing installations keep their accounts.
-- Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window shows the whole command.
+- Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window says in one sentence what is about to happen, and **Details** opens the whole command. If data is erased, it says so at once.
 - The default printer, remote access, fixed network addresses and changes in **Disk Utility** also work with the own account. Each change asks once. Before anything is erased, the question names the disk with its model and size. If its number, model or size, or the place of the chosen partition, has changed since then, nothing happens.
 - **Install all** in System Update asks once for everything and names each device.
 - The hint appears after a wrong password.
