@@ -643,6 +643,7 @@ pub fn create_linux_clone_thread(
             thread.limits = parent.limits.inherited();
                 thread.parent_tid = parent.tid;
                 thread.batch = parent.batch;
+                thread.process_serial = parent.process_serial;
                 thread.linux_job = parent.linux_job;
                 thread.linux_subreaper = parent.linux_subreaper;
                 thread.fd_table = copied.map_or(parent_fd_table, InheritedFiles::into_shared);

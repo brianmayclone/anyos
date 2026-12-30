@@ -381,6 +381,10 @@ pub struct Thread {
     pub pty_id: u32,
     /// Monotonic boot ticks at creation, retained across exec.
     pub created_ticks: u64,
+    /// Stable across exec and independent of recycled TIDs and page tables.
+    pub(crate) task_serial: u64,
+    /// Linux workers share the serial of their process leader.
+    pub(crate) process_serial: u64,
     /// CPU ticks consumed by this thread (incremented each scheduler tick while running).
     pub cpu_ticks: u32,
     /// CPU samples taken in kernel mode, a subset of cpu_ticks.
@@ -711,8 +715,12 @@ impl Thread {
         let len = bytes.len().min(31);
         name_buf[..len].copy_from_slice(&bytes[..len]);
 
+        static NEXT_SERIAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+        let task_serial = NEXT_SERIAL.fetch_add(1, Ordering::Relaxed);
         Some(Thread {
             tid,
+            task_serial,
+            process_serial: task_serial,
             state: AtomicThreadState::new(ThreadState::Ready),
             context,
             kernel_stack: stack,

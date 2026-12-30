@@ -31,6 +31,7 @@ struct Handle {
 }
 
 enum Object {
+    Pid(scheduler::pidfd::Target, core::sync::atomic::AtomicBool),
     Inotify(inotify::Notify),
     Signal(signalfd::SignalFd),
     Timer(timerfd::Timer),
@@ -115,12 +116,29 @@ pub(crate) fn event_decref(id: u32) {
 
 pub(super) fn name(id: u32) -> &'static str {
     match lookup(id).as_deref() {
+        Some(Object::Pid(..)) => "anon_inode:[pidfd]",
         Some(Object::Epoll(_)) => "anon_inode:[eventpoll]",
         Some(Object::Inotify(_)) => "anon_inode:inotify",
         Some(Object::Signal(_)) => "anon_inode:[signalfd]",
         Some(Object::Timer(_)) => "anon_inode:[timerfd]",
         _ => "anon_inode:[eventfd]",
     }
+}
+
+const PIDFD_THREAD: u32 = 0x80;
+
+pub(super) fn pidfd_open(pid: i32, flags: u32) -> u64 {
+    if pid <= 0 || flags & !(NONBLOCK | PIDFD_THREAD) != 0 {
+        return linux_err(EINVAL);
+    }
+    use scheduler::pidfd::Error;
+    let target = match scheduler::pidfd::open(pid as u32, flags & PIDFD_THREAD != 0) {
+        Ok(target) => target,
+        Err(Error::Missing) => return linux_err(ESRCH),
+        Err(Error::NotLeader) => return linux_err(ENOENT),
+    };
+    let nonblock = core::sync::atomic::AtomicBool::new(flags & NONBLOCK != 0);
+    install(Arc::new(Object::Pid(target, nonblock)), flags | CLOEXEC)
 }
 
 pub(super) fn legacy_create(size: i32) -> u64 {
@@ -186,6 +204,7 @@ impl Object {
     // O_NONBLOCK belongs to the open file description, FD_CLOEXEC to the FD.
     fn nonblock(&self) -> Option<&core::sync::atomic::AtomicBool> {
         match self {
+            Object::Pid(_, flag) => Some(flag),
             Object::Signal(signal) => Some(&signal.nonblock),
             Object::Timer(timer) => Some(&timer.nonblock),
             _ => None,
@@ -196,7 +215,11 @@ impl Object {
 pub(super) fn status(id: u32) -> Option<u64> {
     let obj = lookup(id)?;
     let nonblock = obj.nonblock()?.load(Ordering::Acquire);
-    Some(2 | if nonblock { NONBLOCK as u64 } else { 0 })
+    let thread = matches!(&*obj, Object::Pid(target, _) if target.thread_only);
+    let mut flags = 2; // O_RDWR
+    if thread { flags |= PIDFD_THREAD; }
+    if nonblock { flags |= NONBLOCK; }
+    Some(flags as u64)
 }
 
 pub(super) fn set_nonblock(fd: u32, enabled: bool) {
@@ -322,6 +345,15 @@ fn object_ready(id: u32, events: i16, depth: u8) -> (i16, u64) {
                 }
             }
             (0, 0)
+        }
+        Some(Object::Pid(target, _)) => {
+            use scheduler::pidfd::State;
+            let readable = events & 0x41; // POLLIN | POLLRDNORM
+            match target.state() {
+                State::Live => (0, 0),
+                State::Exited => (readable, 1),
+                State::Reaped => (readable | 0x10, 2), // POLLHUP even if not requested
+            }
         }
         Some(Object::Inotify(notify)) => notify.ready(events),
         Some(Object::Timer(timer)) => timer.ready(events),

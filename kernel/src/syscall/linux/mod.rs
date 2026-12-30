@@ -423,6 +423,7 @@ const LINUX_SYS_EXECVEAT: u64 = 322;
 const LINUX_SYS_COPY_FILE_RANGE: u64 = 326;
 const LINUX_SYS_STATX: u64 = 332;
 const LINUX_SYS_RSEQ: u64 = 334;
+const LINUX_SYS_PIDFD_OPEN: u64 = 434;
 const LINUX_SYS_CLONE3: u64 = 435;
 const LINUX_SYS_CLOSE_RANGE: u64 = 436;
 const LINUX_SYS_FACCESSAT2: u64 = 439;
@@ -737,6 +738,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_MOUNT => mounts::mount(a1, a2, a3, a4, a5),
         LINUX_SYS_MOUNT_SETATTR => mounts::setattr(linux_i32_arg(a1), a2, linux_u32_arg(a3) as u64, a4, a5),
         LINUX_SYS_UMOUNT2 => mounts::umount(a1, a2),
+        LINUX_SYS_PIDFD_OPEN => event::pidfd_open(linux_i32_arg(a1), linux_u32_arg(a2)),
         LINUX_SYS_CLONE3 => linux_clone3(regs, a1, a2),
         LINUX_SYS_FORK => linux_fork(regs),
         LINUX_SYS_VFORK => linux_vfork(regs),
