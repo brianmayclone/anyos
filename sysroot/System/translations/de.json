@@ -1306,6 +1306,7 @@
   "The app closed before displaying a map.": "Die App schloss sich, bevor sie eine Karte anzeigte.",
   "The game advanced to the next turn and resumed from a saved game after a restart.": "Das Spiel wechselte zur nächsten Runde. Nach einem Neustart ließ sich der gespeicherte Spielstand fortsetzen.",
   "Removing this app also deletes its local app data.": "Beim Entfernen dieser App werden auch ihre lokalen App-Daten gelöscht.",
+  "The app opened a window. We did not test its features.": "Die App öffnete ein Fenster. Ihre Funktionen haben wir nicht getestet.",
   "The installer finished, but Firefox failed to start.": "Die Installation wurde abgeschlossen, aber Firefox startete nicht.",
   "On disk": "Belegt",
   "Compatibility": "Teststand",

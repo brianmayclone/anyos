@@ -69,6 +69,9 @@ pub(super) fn notes(pkg: &apkg::PackageInfo) -> String {
             }
             add("Removing this app also deletes its local app data.");
         }
+        Platform::Windows if pkg.level() == Some(1) => {
+            add("The app opened a window. We did not test its features.");
+        }
         Platform::Windows if id == "Mozilla.Firefox" && pkg.version == "162.0.2" => {
             add("The installer finished, but Firefox failed to start.");
         }

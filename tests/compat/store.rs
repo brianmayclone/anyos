@@ -219,6 +219,7 @@ fn windows_status_messages_are_translated() {
                 assert!(dictionary.contains(&format!("\"{key}\": ")), "{language}: {key}");
             }
         }
+        assert!(dictionary.contains("\"The app opened a window. We did not test its features.\": "));
         assert!(dictionary.contains("\"Removal cancelled\": "));
     }
 }
