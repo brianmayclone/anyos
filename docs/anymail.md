@@ -10,6 +10,12 @@ In der Symbolleiste kannst du Nachrichten abrufen, eine neue Nachricht verfassen
 
 Im Nachrichtenkopf öffnet **…** die Textansicht, Kopier- und Exportfunktionen. Anhänge haben ein eigenes Menü zum Öffnen und Speichern. Ein Klick auf die Überschrift zeigt alle Anhänge als Liste oder in einer niedrigen Vorschau als Auswahlmenü. Auch **+2** oder eine andere Zahl öffnet das Menü. Ein Häkchen kennzeichnet ausgewählte Dateien. Ein weiterer Klick hebt die Auswahl der jeweiligen Datei auf.
 
+Beim Schreiben kannst du Dateien aus dem Finder oder vom Schreibtisch
+ins Nachrichtenfenster ziehen. Die Dateinamen bleiben dabei erhalten.
+So kannst du etwa `Brief neu.txt` und `Brief%20neu.txt` als zwei verschiedene
+Anhänge hinzufügen. Mit `Strg+S` speicherst du die Nachricht samt Anhängen
+als Entwurf.
+
 Der [MCP-Zugang](anymail-mcp.md) ist separat dokumentiert.
 
 ## Suche und Filter
