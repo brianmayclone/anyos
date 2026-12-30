@@ -196,3 +196,54 @@ Median paint times were 12.229, 19.989 and 6.163 ms respectively. The
 baseline skipped the gradient. Both corrected versions produced identical
 pixel hashes and ID rectangles on all eight captures. These timings only
 describe the CPU paint path on this host for this one document.
+
+## Large CSS themes on 30 December 2026
+
+Seven of the eight 200 responses from the [identifier comparison](surf-agent-comparison.md)
+could be captured again for static replay. The separate fetch used the proposed
+Surf identifier, a simpler Accept header and only same-host HTTPS stylesheets
+without queries. The New York Times returned 403 on this fetch. Twitch had no
+linked sheets included out of one, Apple eight out of nine and Brave three out
+of three. The other four documents used inline styles alone. Reddit and Twitch
+showed little besides a loading screen. These frames exclude page scripts,
+external images and web fonts.
+
+The initial CSS variable list used to move all later entries on every insertion
+into a sorted vector. For a large first block, the new implementation sorts
+references once before copying the winning values. To compare release builds,
+pass the two surf-frame executables and optionally private snapshot folders.
+
+```bash
+python3 tests/browser/compare_theme.py "$before" "$after" "$snapshot"
+```
+
+On one pinned CPU, eight cycles in after/before/before/after order produced
+16 samples per build. Times below are medians for style resolution in µs.
+The generated cases declare names in descending order and override the first
+name. They exercise an expensive insertion order.
+
+| Sample | Before | After |
+|---|---:|---:|
+| 256 variables | 222 | 218.5 |
+| 1,024 variables | 561 | 359 |
+| 4,096 variables | 3,871 | 805.5 |
+| Brave | 23,061 | 27,754.5 |
+| DuckDuckGo | 1,459 | 1,485.5 |
+| Apple | 12,485 | 13,026.5 |
+| Bing | 2,084.5 | 2,128.5 |
+| Reddit | 322 | 326 |
+| Wikipedia | 2,636.5 | 2,500.5 |
+| Twitch | 462.5 | 468.5 |
+
+Pixels and all 106 reported ID rectangles across the seven captures matched
+between builds. The 4,096-variable case also improved from 4,093.5 to 802 µs
+in the reverse order. The public pages showed no consistent speedup. Brave
+was slower in the table above and nearly tied in the reverse run (27,692.5
+to 27,538.5 µs). These timings do not predict network load time.
+
+In the clean a71286e53c96 guest, the generated 4,096-variable page produced
+the expected 47 × 46 teal rectangle (2,162 pixels). The same local test showed
+missing glyphs for 日本語 and 中文, matching the Wikipedia replay. Each of the
+seven fonts in sysroot/System/fonts lacks those five characters according to
+fc-query. [Issue 2822](https://github.com/brianmayclone/anyos/issues/2822)
+tracks font coverage separately.

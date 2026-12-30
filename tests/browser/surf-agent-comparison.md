@@ -31,3 +31,6 @@ No redirects were followed, cookies saved, scripts run or subresources
 requested. This measures the first HTTP response with the host TLS stack.
 It does not establish full page rendering, sign-in or service availability
 in anyOS. The test excluded Google services.
+
+See the [static rendering and timing measurements](top50.md#large-css-themes-on-30-december-2026)
+for a separate capture with different request headers.
