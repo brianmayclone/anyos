@@ -183,7 +183,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [SuperTux 0.6.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Walked in the first level with music and effects, without a graphics card. A whole level was not played. |
 | [SuperTuxKart 1.4](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Showed its menu and a race of four computer-driven karts with Vulkan over the [graphics service](graphics-api.md#programs-with-windows) without a card, at 103 and 112 FPS in 800×600. Nobody steered, and sound was off. |
 | [sxiv 26-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between images using N and P. |
-| [TeXstudio 4.3.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window. A message with two buttons does not close with Alt+F4. No task was tested. |
+| [TeXstudio 4.3.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Wrote a text, saved it and created a PDF, which it shows next to the text. It needs the version after 0.6.9171. It suggests the folder /home for saving, which is not writable. Choose your own folder on the left. |
 | [Thunar 4.18.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file with F2 and verified the new name in PCManFM. |
 | [Thunderbird](../assets/screenshots/anyos-thunderbird-lxe.png) | Linux · LXE | ✓ | ? | Account setup opened. Sending and receiving remain untested. |
 | [Totem 43.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
