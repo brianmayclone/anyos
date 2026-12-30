@@ -150,7 +150,10 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
     icon.set_position(x, 42);
     view.add(&icon);
     let tx = x + l.icon as i32 + 13;
-    let tw = l.inner - l.icon - 13 - if l.compact { 0 } else { 143 };
+    let notice = pkg.unavailable().then(|| t("Not supported yet"));
+    let action_width = notice.map_or(130, |s| ui::measure_text(s, 1, 12).0 + 8);
+    let inline = !l.compact && action_width + l.icon + 26 + 120 <= l.inner;
+    let tw = l.inner - l.icon - 13 - if inline { action_width + 13 } else { 0 };
     let fs = if l.compact { 20 } else { 27 };
     view.add(&text(
         &fit(pkg.product_title(), tw, fs),
@@ -180,13 +183,22 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
         false,
     ));
     let mut y = 42 + l.icon as i32 + 13;
-    let (ax, ay) = if l.compact {
-        y += 47;
-        (tx, y - 47)
+    let right_edge = x + l.inner as i32;
+    let ay = if inline {
+        42 + (l.icon as i32 - 34) / 2
     } else {
-        (x + l.inner as i32 - 130, 42 + (l.icon as i32 - 34) / 2)
+        y += 47;
+        y - 47
     };
-    actions::primary(state, &view, index, ax, ay, ready);
+    if let Some(notice) = notice {
+        let w = action_width.min(l.inner);
+        let label = text(notice, right_edge - w as i32, ay + 5, w, 12, tc.text_secondary, true);
+        label.set_text_align(ui::TEXT_ALIGN_RIGHT);
+        view.add(&label);
+    } else {
+        let ax = if inline { right_edge - 130 } else { tx };
+        actions::primary(state, &view, index, ax, ay, ready);
+    }
     y = sections::stats(&view, &l, pkg, &m, y);
     let mut right = cards::cards(state, &view, &l, index, y, ready);
     if !l.split {

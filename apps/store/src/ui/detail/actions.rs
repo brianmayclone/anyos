@@ -25,18 +25,6 @@ pub(super) fn primary(
 ) {
     let pkg = &state.packages[index];
     let tc = ui::theme::colors();
-    if pkg.unavailable() {
-        view.add(&text(
-            t("Not supported yet"),
-            x,
-            y + 5,
-            130,
-            12,
-            tc.text_secondary,
-            true,
-        ));
-        return;
-    }
     let active = state.active.as_ref().is_some_and(|key| *key == pkg.key());
     let loading = waiting(state, pkg);
     let status = apkg::get_status(pkg, &state.installed);
