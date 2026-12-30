@@ -189,3 +189,11 @@ CRT long _lseek(int fd, long offset, int method) {
     }
     return (long)result;
 }
+
+// Resolve standard descriptors through the current redirection, too.
+CRT int _isatty(int fd) {
+    uintptr_t h = handle_of(fd);
+    u32 kind = h == UINTPTR_MAX ? 0 : GetFileType(h);
+    if (!kind && (h == UINTPTR_MAX || GetLastError() == 6)) crt_errno = 9;
+    return kind == 2 ? 0x40 : 0;
+}
