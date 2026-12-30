@@ -706,25 +706,27 @@ mod tests {
     #[test]
     fn first_sequence_property_precedes_costing() {
         use super::super::sequence::{cost, preview};
-        let package = |kind: &str, position: &str, extra: &str| sample(&[
+        let package = |kind: &str, position: &str, condition: &str, extra: &str| sample(&[
             ("Directory", &[&["TARGETDIR"], &[""], &["SourceDir"]]),
             ("CustomAction", &[&["Set"], &[kind], &["MODERN"], &["TRUE"], &[extra, ""]]),
             ("Component", &[&["Test"], &[""], &["TARGETDIR"], &["#0"], &["NOT MODERN"], &[""]]),
             ("InstallExecuteSequence", &[
-                &["Set", "CostFinalize"], &["VersionNT>=602", ""], &[position, "#1000"],
+                &["Set", "CostFinalize"], &[condition, ""], &[position, "#1000"],
             ]),
         ]);
         let options = Default::default();
         for kind in ["#51", "#307"] {
-            let db = package(kind, "#797", "");
+            let db = package(kind, "#797", "VersionNT>=602", "");
             assert_eq!(preview(&db).unwrap().components, [("Test", Some(false))]);
             assert_eq!(cost(&db, &options, true).unwrap().components, [("Test", Some(false))]);
-            let late = package(kind, "#1001", "");
+            let skipped = package(kind, "#797", "VersionNT<602", "");
+            assert_eq!(cost(&skipped, &options, true).unwrap().components, [("Test", None)]);
+            let late = package(kind, "#1001", "VersionNT>=602", "");
             assert_eq!(preview(&late).unwrap().components, [("Test", None)]);
         }
         // OncePerProcess, combined flags and non-null ExtendedType remain unsupported.
         for (kind, extra) in [("#563", ""), ("#371", ""), ("#307", "#1")] {
-            assert!(cost(&package(kind, "#797", extra), &options, true).is_none());
+            assert!(cost(&package(kind, "#797", "1", extra), &options, true).is_none());
         }
     }
 
