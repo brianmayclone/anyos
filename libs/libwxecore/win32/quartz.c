@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // PE32 DirectShow filter graph for audio files (CLSID_FilterGraph).
 // RenderFile accepts MPEG audio and PCM WAV and plays through DirectSound.
-// There are no pins, custom filters, video renderers or type libraries.
-#include "runtime.h"
+// A program can also build the way of the sound from filters itself (audio_filters.h).
+// There are no filters of others, video renderers or type libraries.
+#include "audio_filters.h"
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Weverything"
@@ -11,8 +12,6 @@
 #include "../../../third_party/minimp3/minimp3.h"
 #pragma clang diagnostic pop
 
-void *malloc(size_t);
-void free(void *);
 u32 __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, u32);
 int __stdcall ReadFile(u32, void *, u32, u32 *, void *);
 int __stdcall GetFileSizeEx(u32, int64_t *);
@@ -28,17 +27,6 @@ void __stdcall AcquireSRWLockExclusive(u32 *);
 void __stdcall ReleaseSRWLockExclusive(u32 *);
 u32 __stdcall DirectSoundCreate8(const u32 *, void **, void *);
 
-#define CALL __stdcall
-#define POINTER 0x80004003u
-#define BAD 0x80070057u
-#define OOM 0x8007000eu
-#define UNSUPPORTED 0x80004001u
-#define NO_INTERFACE 0x80004002u
-#define ABORTED 0x80004004u
-#define FAILED 0x80004005u
-#define NOT_CONNECTED 0x80040209u
-#define NOT_FOUND 0x80040216u
-#define CANNOT_RENDER 0x80040218u
 #define WRONG_STATE 0x80040227u
 #define UNKNOWN_TYPE 0x80040240u
 #define NO_HARDWARE 0x80040256u
@@ -53,10 +41,6 @@ enum {
 };
 #define SECOND 1e7 // reference time units
 
-typedef struct {
-    void **vt;
-} Object;
-#define M(o, n, ...) ((u32(CALL *)(Object *, ##__VA_ARGS__))((o)->vt[n]))
 typedef struct Graph Graph;
 typedef struct {
     void *const *vt;
@@ -81,6 +65,8 @@ struct Graph {
     double base, played, written, stop, speed;
     int volume, balance;
     Event events[MAX_EVENTS];
+    Chain chain;
+    u32 chained; // the sound comes from the chain and ends with it
     u32 event_count, notify_window, notify_message, notify_data, notify_flags;
 };
 static void *const graph_vt[18], *const control_vt[16], *const event_vt[16], *const seeking_vt[20], *const position_vt[18],
@@ -99,136 +85,8 @@ static u32 leave(Graph *g, u32 result) {
     ReleaseSRWLockExclusive(&g->lock);
     return result;
 }
-static int same(const u32 *a, const u32 *b) { return !__builtin_memcmp(a, b, 16); }
 
-// Skip one MPEG frame, or decode it when pcm is set. Returns its length in
-// sample frames, 0 at the end. Bytes between frames are skipped.
-static u32 mpeg(Graph *g, u32 *at, int16_t *pcm, mp3dec_frame_info_t *info) {
-    while (*at < g->size) {
-        *info = (mp3dec_frame_info_t){0};
-        int n = mp3dec_decode_frame(&g->decoder, g->file + g->data + *at, (int)(g->size - *at), pcm, info);
-        if (info->frame_bytes <= 0) break;
-        *at += (u32)info->frame_bytes;
-        if (!info->hz) continue;
-        u32 length = info->layer == 1 ? 384 : info->layer == 3 && info->hz < 32000 ? 576 : 1152;
-        // A frame whose reservoir is missing still occupies its time.
-        if (pcm && !n) __builtin_memset(pcm, 0, length * (u32)info->channels * 2);
-        return length;
-    }
-    return 0;
-}
-static u32 word(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
-static u32 open_wave(Graph *g) {
-    const u8 *p = g->file;
-    u32 align = 0;
-    for (u32 at = 12; at + 8 <= g->bytes;) {
-        u32 size = word(p + at + 4), left = g->bytes - at - 8;
-        const u8 *chunk = p + at + 8;
-        if (size > left) size = left;
-        if (word(p + at) == 0x20746d66 && size >= 16) { // "fmt "
-            u32 tag = chunk[0] | chunk[1] << 8;
-            if (tag == 0xfffe && size >= 40) tag = chunk[24] | chunk[25] << 8;
-            g->channels = chunk[2] | chunk[3] << 8;
-            g->rate = word(chunk + 4);
-            align = chunk[12] | chunk[13] << 8;
-            g->bits = chunk[14] | chunk[15] << 8;
-            if (tag != 1 || !g->channels || g->channels > 2 || (g->bits != 8 && g->bits != 16) ||
-                align != g->channels * g->bits / 8 || g->rate < 1000 || g->rate > 192000)
-                return CANNOT_RENDER;
-        } else if (word(p + at) == 0x61746164) { // "data"
-            if (!align) return UNKNOWN_TYPE;
-            g->data = at + 8;
-            g->size = size;
-            g->total = size / align;
-            return g->total > 0 ? 0 : CANNOT_RENDER;
-        }
-        if (size + 1 >= left) break;
-        at += 8 + size + (size & 1);
-    }
-    return UNKNOWN_TYPE;
-}
-static u32 open_source(Graph *g) {
-    const u8 *p = g->file;
-    if (g->bytes >= 12 && word(p) == 0x46464952 && word(p + 8) == 0x45564157) return open_wave(g);
-    g->data = 0;
-    // An ID3v2 tag can hold pictures that look like frames.
-    if (g->bytes > 10 && p[0] == 'I' && p[1] == 'D' && p[2] == '3')
-        g->data = 10 + (u32)((p[6] & 127) << 21 | (p[7] & 127) << 14 | (p[8] & 127) << 7 | (p[9] & 127)) +
-                  (p[5] & 16 ? 10 : 0);
-    if (g->data >= g->bytes) return UNKNOWN_TYPE;
-    g->size = g->bytes - g->data;
-    g->compressed = 1;
-    mp3dec_frame_info_t info;
-    mp3dec_init(&g->decoder);
-    u32 at = 0, n = mpeg(g, &at, NULL, &info);
-    if (!n || at > 65536) return UNKNOWN_TYPE;
-    g->rate = (u32)info.hz;
-    g->channels = (u32)info.channels;
-    g->bits = 16;
-    do g->total += n;
-    while ((n = mpeg(g, &at, NULL, &info)));
-    return 0;
-}
-static void seek_source(Graph *g, u32 target) {
-    g->block = g->taken = g->skip = 0;
-    if (!g->compressed) {
-        g->at = target;
-        return;
-    }
-    u32 offset[PREROLL], start[PREROLL], at = 0, frame = 0, i = 0;
-    mp3dec_frame_info_t info;
-    mp3dec_init(&g->decoder);
-    for (;; ++i) {
-        offset[i % PREROLL] = at;
-        start[i % PREROLL] = frame;
-        u32 n = mpeg(g, &at, NULL, &info);
-        if (!n || frame + n > target) break;
-        frame += n;
-    }
-    i = i >= PREROLL ? (i + 1) % PREROLL : 0;
-    g->at = offset[i];
-    g->skip = target - start[i];
-    mp3dec_init(&g->decoder);
-}
-// Write count frames in the source format. The tail is silence.
-static void read_source(Graph *g, u8 *out, u32 count) {
-    u32 align = g->channels * g->bits / 8;
-    if (!g->compressed) {
-        u32 total = g->size / align, n = g->at < total ? total - g->at : 0;
-        if (n > count) n = count;
-        __builtin_memcpy(out, g->file + g->data + g->at * align, n * align);
-        __builtin_memset(out + n * align, g->bits == 8 ? 128 : 0, (count - n) * align);
-        g->at += n;
-        return;
-    }
-    while (count) {
-        if (g->taken == g->block) {
-            mp3dec_frame_info_t info;
-            g->taken = 0;
-            g->block = mpeg(g, &g->at, g->pcm, &info);
-            if (!g->block) {
-                __builtin_memset(out, 0, count * align);
-                return;
-            }
-            // Later frames may switch between mono and stereo.
-            if ((u32)info.channels < g->channels)
-                for (u32 i = g->block; i--;) g->pcm[2 * i] = g->pcm[2 * i + 1] = g->pcm[i];
-            else if ((u32)info.channels > g->channels)
-                for (u32 i = 0; i < g->block; ++i) g->pcm[i] = (int16_t)((g->pcm[2 * i] + g->pcm[2 * i + 1]) / 2);
-        }
-        u32 n = g->block - g->taken;
-        if (g->skip) {
-            if (n > g->skip) n = g->skip;
-            g->skip -= n;
-        } else {
-            if (n > count) n = count;
-            __builtin_memcpy(out, g->pcm + g->taken * g->channels, n * align);
-            out += n * align;
-            count -= n;
-        }
-        g->taken += n;
-    }
-}
+#include "quartz_source.h"
 
 // The sound buffer is a ring of one second. Callers hold the lock.
 static void track(Graph *g) {
@@ -329,9 +187,7 @@ static u32 change(Graph *g, u32 state) {
 }
 static void set_rate(Graph *g) { M(g->sound, 17, u32)(g->sound, (u32)(g->rate * g->speed)); }
 
-static u32 render(Graph *g, const u16 *name) {
-    if (!name) return POINTER;
-    if (g->sound) return UNSUPPORTED; // One source for each graph.
+static u32 load(Graph *g, const u16 *name) {
     u32 h = CreateFileW(name, 0x80000000u, 1, NULL, 3, 0, 0);
     if (h == UINT32_MAX) return NOT_FOUND;
     int64_t size = 0;
@@ -345,7 +201,32 @@ static u32 render(Graph *g, const u16 *name) {
         g->bytes += done;
     }
     CloseHandle(h);
-    if (!status) status = open_source(g);
+    return status ? status : open_source(g);
+}
+u32 wxe_sound_file_format(const u16 *path, SoundFormat *out) {
+    Graph *g = malloc(sizeof *g);
+    if (!g) return OOM;
+    __builtin_memset(g, 0, sizeof *g);
+    u32 status = load(g, path);
+    *out = (SoundFormat){g->rate, g->channels, g->bits, g->compressed};
+    free(g->file);
+    free(g);
+    return status == NOT_FOUND ? NO_FILE : status;
+}
+static void unload(Graph *g) {
+    if (g->sound) silence(g), M(g->sound, 2)(g->sound);
+    if (g->device) M(g->device, 2)(g->device);
+    free(g->file);
+    g->device = g->sound = NULL;
+    g->file = NULL;
+    g->bytes = g->compressed = g->ready = g->chained = 0;
+    g->total = g->base = g->played = g->written = 0;
+    g->done = 1;
+}
+static u32 render(Graph *g, const u16 *name) {
+    if (!name) return POINTER;
+    if (g->sound) return UNSUPPORTED; // One source for each graph.
+    u32 status = load(g, name);
     if (!status && DirectSoundCreate8(NULL, (void **)&g->device, NULL)) status = NO_HARDWARE;
     if (!status) {
         u32 align = g->channels * g->bits / 8;
@@ -359,12 +240,7 @@ static u32 render(Graph *g, const u16 *name) {
         if (M(g->device, 3, u32 *, Object **, void *)(g->device, desc, &g->sound, NULL)) status = CANNOT_RENDER;
     }
     if (status) {
-        if (g->device) M(g->device, 2)(g->device);
-        free(g->file);
-        g->device = NULL;
-        g->file = NULL;
-        g->bytes = g->compressed = 0;
-        g->total = 0;
+        unload(g);
         return status;
     }
     g->stop = g->total;
@@ -387,11 +263,10 @@ static u32 CALL release(Face *f) {
         WaitForSingleObject(g->thread, UINT32_MAX);
         CloseHandle(g->thread);
     }
-    if (g->sound) M(g->sound, 2)(g->sound);
-    if (g->device) M(g->device, 2)(g->device);
+    unload(g);
+    while (g->chain.count) chain_remove(&g->chain, g->chain.filter[0]);
     CloseHandle(g->wake);
     CloseHandle(g->signal);
-    free(g->file);
     free(g);
     return 0;
 }
@@ -423,26 +298,100 @@ static u32 CALL query(Face *f, const u32 *iid, void **out) {
 }
 
 // IFilterGraph and IGraphBuilder
-static u32 CALL no_filter(Face *f, void *filter, const u16 *name) { return (void)f, (void)filter, (void)name, UNSUPPORTED; }
-static u32 CALL no_pin(Face *f, void *pin) { return (void)f, (void)pin, UNSUPPORTED; }
-static u32 CALL no_link(Face *f, void *from, void *to, void *type) {
-    return (void)f, (void)from, (void)to, (void)type, UNSUPPORTED;
-}
 static u32 CALL no_enum(Face *f, void **out) {
     (void)f;
     if (!out) return POINTER;
     *out = NULL;
     return UNSUPPORTED;
 }
-static u32 CALL no_find(Face *f, const u16 *name, void **out) {
-    (void)f;
+static u32 CALL add_filter(Face *f, Object *filter, const u16 *name) {
+    if (!filter) return POINTER;
+    Filter *own = filter_of(filter);
+    if (!own) return UNSUPPORTED;
+    enter(f->graph);
+    return leave(f->graph, chain_add(&f->graph->chain, f, own, name));
+}
+static u32 CALL remove_filter(Face *f, Object *filter) {
+    Graph *g = f->graph;
+    if (!filter) return POINTER;
+    Filter *own = filter_of(filter);
+    if (!own) return NOT_FOUND;
+    enter(g);
+    u32 result = chain_remove(&g->chain, own);
+    if (g->chained && !chain_file(&g->chain)) unload(g);
+    return leave(g, result);
+}
+static u32 CALL enum_filters(Face *f, void **out) {
+    enter(f->graph);
+    return leave(f->graph, list_make(LIST_FILTERS, (Object *const *)f->graph->chain.filter, f->graph->chain.count, out));
+}
+static u32 CALL find_filter(Face *f, const u16 *name, void **out) {
+    Chain *c = &f->graph->chain;
     if (!name || !out) return POINTER;
     *out = NULL;
-    return NOT_FOUND;
+    enter(f->graph);
+    for (u32 i = 0; i < c->count && !*out; ++i) {
+        u32 n = 0;
+        while (name[n] && name[n] == c->filter[i]->name[n]) ++n;
+        if (name[n] != c->filter[i]->name[n]) continue;
+        *out = c->filter[i];
+        M((Object *)*out, 1)(*out);
+    }
+    return leave(f->graph, *out ? 0 : NOT_FOUND);
 }
-static u32 CALL no_source(Face *f, const u16 *file, const u16 *name, void **out) {
-    (void)file, (void)name;
-    return no_enum(f, out);
+// The sound of a complete chain is ready before the call returns.
+static u32 chained(Graph *g, u32 result, Steps *steps) {
+    const u16 *name = result ? NULL : chain_file(&g->chain);
+    if (name && !g->sound) {
+        result = render(g, name);
+        g->chained = !result;
+        if (result) chain_undo(&g->chain, steps);
+    }
+    return leave(g, result);
+}
+static u32 join(Face *f, Object *from, Object *to, int directly) {
+    Pin *out = pin_of(from), *in = pin_of(to);
+    if (!from || (directly && !to)) return POINTER;
+    if (!out || (to && !in)) return directly ? NO_TYPES : to ? CANNOT_CONNECT : CANNOT_RENDER;
+    Steps steps = {0};
+    enter(f->graph);
+    u32 result = directly ? chain_join(out, in, &steps) : chain_connect(&f->graph->chain, f, out, in, &steps);
+    return chained(f->graph, result, &steps);
+}
+static u32 CALL connect_directly(Face *f, Object *from, Object *to, const u32 *type) {
+    Pin *out = pin_of(from);
+    return out && !media_type_fits(type, pin_offers(out)) ? NO_TYPES : join(f, from, to, 1);
+}
+static u32 CALL connect_pins(Face *f, Object *from, Object *to) { return to ? join(f, from, to, 0) : POINTER; }
+static u32 CALL render_pin(Face *f, Object *from) { return join(f, from, NULL, 0); }
+static u32 CALL reconnect(Face *f, Object *pin) { return (void)f, pin ? 0 : POINTER; }
+static u32 CALL disconnect(Face *f, Object *object) {
+    Graph *g = f->graph;
+    Pin *pin = pin_of(object);
+    if (!pin) return object ? NOT_FOUND : POINTER;
+    if (!pin->peer) return 1;
+    enter(g);
+    pin_part(pin);
+    if (g->chained && !chain_file(&g->chain)) unload(g);
+    return leave(g, 0);
+}
+static u32 CALL add_source(Face *f, const u16 *file, const u16 *name, void **out) {
+    Object *load_face;
+    static const u32 loader[4] = {0x56a868a6, 0x11ce0ad4, 0x20003ab0, 0x70a70baf};
+    if (!file || !out) return POINTER;
+    Filter *source;
+    *out = NULL;
+    if (filter_make(SOURCE, &source)) return OOM;
+    Object *object = (Object *)source;
+    u32 result = M(object, 0, const u32 *, Object **)(object, loader, &load_face);
+    if (!result) {
+        result = M(load_face, 3, const u16 *, const u32 *)(load_face, file, NULL);
+        M(load_face, 2)(load_face);
+    }
+    if (!result) result = add_filter(f, object, name);
+    if (result) M(object, 2)(object);
+    else *out = object;
+    return result;
 }
 static u32 CALL sync_source(Face *f, void *clock) { return (void)f, (void)clock, 0; }
 static u32 CALL proceed(Face *f) { return (void)f, 0; }
@@ -482,6 +431,7 @@ static u32 CALL get_state(Face *f, u32 wait, u32 *out) {
     return leave(f->graph, 0);
 }
 static u32 CALL control_render(Face *f, const u16 *name) { return render_file(f, name, NULL); }
+static u32 CALL control_source(Face *f, const u16 *name, void **out) { return (void)name, no_enum(f, out); }
 
 // IMediaEventEx
 static u32 CALL event_handle(Face *f, u32 *out) {
@@ -721,11 +671,11 @@ LEVEL(balance, balance, 16, -10000, 10000)
 #define UNKNOWN query, retain, release
 #define DISPATCH UNKNOWN, type_count, no_type, no_names, no_invoke
 static void *const graph_vt[18] = {
-    UNKNOWN,       no_filter, no_pin,  no_enum,     no_find,   no_link,  no_pin,      no_pin,
-    sync_source,   no_filter, no_pin,  render_file, no_source, log_file, proceed, proceed,
+    UNKNOWN,     add_filter,   remove_filter, enum_filters, find_filter, connect_directly, reconnect, disconnect,
+    sync_source, connect_pins, render_pin,    render_file,  add_source,  log_file,         proceed,   proceed,
 };
 static void *const control_vt[16] = {
-    DISPATCH, run, pause, stop, get_state, control_render, no_find, no_enum, no_enum, stop,
+    DISPATCH, run, pause, stop, get_state, control_render, control_source, no_enum, no_enum, stop,
 };
 static void *const event_vt[16] = {
     DISPATCH, event_handle, get_event, wait_complete, handling, handling, free_params, notify_window, set_flags, get_flags,

@@ -70,6 +70,22 @@ textured triangle before swap, presentation and resource cleanup. Only
 report acceleration after checking the actual renderer string and the
 native VirGL context on the test machine.
 
+## Direct3D 9 for 64-bit programs on a graphics card
+
+With a graphics card that has Vulkan, `Direct3DCreate9` loads DXVK from
+`C:\Windows\System32\wxe-d3d9.dll`. It uses the same driver for the card as
+Direct3D 11. `scripts/wxe-mesa/stage-d3d9-64.sh` builds it. Without a card,
+or with `WXE_D3D9_PROVIDER=builtin`, programs get the device described above,
+which has no shaders. WPF always gets that one and draws its windows itself.
+`Direct3DCreate9Ex` is not offered to 64-bit programs yet.
+
+The 64-bit D3DX libraries of Microsoft also import `__pioinfo`, `new` and
+`delete` from `msvcrt.dll`. `tests/compat/build-pe-msvcrt-d3dx.sh` checks them.
+
+Build the probe with `bash tests/compat/build-pe-d3d9_shaders64.sh shaders.exe`.
+It asks for the abilities of the card, draws with shaders of version 3 and
+reads the picture back. Expect exit 0 with a card.
+
 ## Direct3D 9 for PE32 on VirGL
 
 The built-in PE32 device has no shaders. The x86-64 image also carries a
@@ -428,10 +444,20 @@ usable client login window.
 `CLSID_FilterGraph` plays MPEG audio and PCM WAV files through DirectSound.
 `RenderFile`, `IMediaControl`, `IMediaEventEx`, `IMediaSeeking`,
 `IMediaPosition` and `IBasicAudio` are available. A graph holds one file.
-There are no pins, custom filters, video renderers or type information. The
+There are no video renderers, filters of other makers or type information. The
 decoder is [minimp3](../../third_party/minimp3), built into the PE32 runtime,
 because a 32-bit process cannot load the [native codecs](../video-codecs.md).
 `tests/compat/build-pe-quartz32.sh` builds the probe.
+
+A program can also join the filters itself: File Source (Async.), MPEG-1 Stream
+Splitter, Wave Parser, DMO Wrapper Filter and the DirectSound output. The
+wrapper offers one media object, the MP3 decoder of Windows Media
+(`CLSID_CMP3DecMediaObject`). The filters have pins, media types and
+enumerators, but no samples pass through them: once the way from a file to the
+sound output is complete, the graph plays that file. Age of Empires III needs
+this and ends with an access violation when the wrapper is missing, but only on
+a computer with a sound card. `tests/compat/build-pe-sound-filters32.sh` builds
+the probe.
 
 ## DirectSound (PE32)
 

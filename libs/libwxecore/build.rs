@@ -802,6 +802,7 @@ fn build_graphics() {
         "dcomp/value",
         "dcomp/visual",
         "d3d9",
+        "d3d9_card",
         "profile",
         "crt_exit",
         "strings",

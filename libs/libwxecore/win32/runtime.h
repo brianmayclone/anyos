@@ -20,6 +20,8 @@ static inline u32 teb(void) {
     __asm__ volatile("movl %%fs:0x18, %0" : "=r"(t));
     return t;
 }
+// Set while Wow64DisableWow64FsRedirection is active on this thread.
+#define NATIVE_FOLDER (*(u32 *)PTR(teb() + 0x850))
 void __stdcall Sleep(u32);
 u32 __stdcall GetTickCount(void);
 extern u32 wxe_call8(u32, u32, u32, u32, u32, u32, u32, u32, u32);
