@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**724 app and platform combinations** · 239 Linux · 103 Windows · 335 Android · 47 macOS
+**725 app and platform combinations** · 239 Linux · 103 Windows · 335 Android · 48 macOS
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -928,6 +928,7 @@ A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmis
 | [PrusaSlicer 2.9.8](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ? | Universal app, ARM64 selected in an offline anyOS 0.6.7900 VM. The extracted app displayed the empty build plate. At 60 seconds, Opening Configuration Wizard still showed “Initializing”. Online metadata requests failed in the offline guest. Installation, setup completion, slicing and printing were not tested. |
 | [Python 3.13.5](mxe/README.md#manufacturer-downloads) | macOS · MXE | ✗ | ? | Surf downloaded the universal macOS package. The installer rejected IDLE.app from both Surf and Finder on 0.6.9436. Its script requires a Python framework outside the bundle. |
 | [QOwnNotes 26.12.11](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ✓ | ✓ | Universal program, used with its Intel half. Wrote a note, it was there after the next start. The keychain does not answer it yet, so it keeps passwords with its own encryption. Nextcloud and the browser extension are untested. |
+| [R 4.6.2](https://github.com/brianmayclone/anyos/issues/2896) | macOS · MXE | ✓ | ✗ | ARM64, GUI 1.84. On 0.6.9436 with updated Surf and MXE, a user downloaded the CRAN package and installed R.app under a personal account. The console failed to open even after granting System access. The executable requires libR.dylib from R.framework. The separate R-fw.pkg lists this library, but it was missing from the installed system. |
 | [rclone 1.76.1](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ✓ | ARM64 (translated), command line. Downloaded a file over HTTPS, refused a server with an expired certificate, copied a folder with blanks and umlauts in its name and compared both copies. Cloud storage and mounting are untested. |
 | [Rectangle 2.0.7](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ✗ | Intel. Does not start: it needs the Swift runtime and SwiftUI, which MXE does not have yet. |
 | [ripgrep 16.0.0](../tests/compat/mxe_guest.py) | macOS · MXE | ? | ✓ | Intel, command line. Searched a file and a folder. |
@@ -936,7 +937,7 @@ A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmis
 | [Thunderbird 162.0](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ? | In an offline anyOS 0.6.7900 VM, the extracted ARM64 app reached account setup with updated MXE AppKit ([#2581](https://github.com/brianmayclone/anyos/issues/2581)). The earlier unknown selector `setPreferredImageVisibility:` and subsequent signal 11 did not recur. The cause of the signal remains unconfirmed. In a separate offline anyOS 0.6.8685 VM, closing setup with its close button exposed the main window. The gear button opened General settings without an account. The online start page was unavailable. Installation and sending or receiving mail were not tested. |
 | [Transmission 4.1.5](../tests/compat/mxe_transmission.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Added a torrent, downloaded 2 MB from a web seed, paused it from the context menu and quit. The checksum of the file matched. Trackers and peers are untested. |
 | [UltiMaker Cura 5.14.1](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ✓ | ? | ARM64 (translated). Starts up to its user agreement, which was not accepted in the test. Loading and slicing a model is untested. |
-| [VLC 3.0.24](../tests/compat/mxe_vlc.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Played videos in H.264 and MPEG-4 with AAC sound: the picture moved and the sound card recorded the tone without a gap. Full screen, streams, discs and the browser for media servers are untested. |
+| [VLC 3.0.24](../tests/compat/mxe_vlc.py) | macOS · MXE | ✓ | ✓ | ARM64 (translated). On 0.6.9436, a user downloaded the VideoLAN disk image in Surf, installed VLC from Finder, declined online metadata and typed in the playlist search field. In a separate test, VLC played H.264 and MPEG-4 videos with AAC audio. The picture moved and the sound card recorded the tone without a gap. Full screen, streams, discs and the browser for media servers are untested. |
 | [VSCodium 1.143.17232](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ✓ | ✓ | ARM64 (translated), built with Electron. Wrote and saved a file and used the terminal inside the editor. Give it 8 GB of memory, with 6 GB it can lose its picture. Extensions, debugging and Git are untested. |
 
 ## Test environments
