@@ -387,6 +387,14 @@ action with 1602 before folder creation. Run the MSI host tests with
 `--ignored windows_msi_phases` and wixl, msiinfo and msibuild on PATH.
 The probe checks worker messages without executing a package DLL.
 
+The companion test `deferred_private_guard_uses_the_last_post_cost_reply`
+schedules two type 65 actions at the same position after CostFinalize.
+It checks both calls in table order. The second simulated reply replaces
+the first snapshot. Omitting a previously set key in this control yields
+1620. Explicitly clearing or setting it selects the corresponding branch.
+The omission tests the worker protocol. It does not show that a real
+session drops earlier overrides.
+
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.

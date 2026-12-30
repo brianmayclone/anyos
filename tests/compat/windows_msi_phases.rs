@@ -6,7 +6,14 @@ use std::path::{Path, PathBuf};
 
 const KEY: &str = r"Software\anyOSPhaseProbe";
 
-fn package(root: &Path, private_guard: bool) -> Vec<u8> {
+#[derive(Clone, Copy)]
+enum Guard {
+    None,
+    Early,
+    Pair,
+}
+
+fn package(root: &Path, guard: Guard) -> Vec<u8> {
     let run = |program: &str, args: &[&str]| {
         let output = std::process::Command::new(program)
             .current_dir(root)
@@ -48,9 +55,17 @@ fn package(root: &Path, private_guard: bool) -> Vec<u8> {
     let mut actions = String::from(
         "Action\tType\tSource\tTarget\tExtendedType\r\ns72\ti2\tS72\tS255\tI4\r\nCustomAction\tAction\r\n",
     );
-    if private_guard {
-        sequence.extend_from_slice(b"Prepare\t\t31\r\nOptional\tPrivateFlag\t1501\r\n");
-        actions.push_str("Prepare\t1\tProbe\tPrepare\t\r\nOptional\t3137\tProbe\tOptional\t\r\n");
+    if matches!(guard, Guard::Pair) {
+        sequence.extend_from_slice(b"Prepare\t\t1002\r\nAmend\t\t1002\r\n");
+        actions.push_str("Prepare\t65\tProbe\tPrepare\t\r\nAmend\t65\tProbe\tAmend\t\r\n");
+    }
+    if matches!(guard, Guard::Early) {
+        sequence.extend_from_slice(b"Prepare\t\t31\r\n");
+        actions.push_str("Prepare\t1\tProbe\tPrepare\t\r\n");
+    }
+    if !matches!(guard, Guard::None) {
+        sequence.extend_from_slice(b"Optional\tPrivateFlag\t1501\r\n");
+        actions.push_str("Optional\t3137\tProbe\tOptional\t\r\n");
     }
     for (name, order) in [
         ("BeforeFolders", 1502),
@@ -140,7 +155,7 @@ impl Read for Host {
 fn deferred_actions_observe_file_and_registry_phases() {
     let root = std::env::temp_dir().join(format!("wxe-worker-phases-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
-    let data = package(&root, false);
+    let data = package(&root, Guard::None);
     let drive = root.join("drive");
     let base = drive.join("Program Files (x86)");
     let dir = base.join("MsiDemo");
@@ -174,9 +189,19 @@ fn deferred_actions_observe_file_and_registry_phases() {
 #[test]
 #[ignore = "requires wixl, msiinfo and msibuild on PATH"]
 fn deferred_private_guard_uses_the_immediate_snapshot() {
-    let root = std::env::temp_dir().join(format!("wxe-worker-private-{}", std::process::id()));
+    check_snapshot(Guard::Early, "early");
+}
+
+#[test]
+#[ignore = "requires wixl, msiinfo and msibuild on PATH"]
+fn deferred_private_guard_uses_the_last_post_cost_reply() {
+    check_snapshot(Guard::Pair, "pair");
+}
+
+fn check_snapshot(guard: Guard, label: &str) {
+    let root = std::env::temp_dir().join(format!("wxe-worker-{label}-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
-    let data = package(&root, true);
+    let data = package(&root, guard);
     let drive = root.join("drive");
     let base = drive.join("Program Files (x86)");
     std::fs::create_dir_all(&base).unwrap();
@@ -186,10 +211,25 @@ fn deferred_private_guard_uses_the_immediate_snapshot() {
         ("PrivateFlag\0\0", Some(false)),
         ("PrivateFlag\0yes\0", Some(true)),
     ] {
-        let mut reply = words(&[0, snapshot.encode_utf16().count() as u32]);
-        reply.extend(snapshot.encode_utf16().flat_map(u16::to_le_bytes));
-        let mut expected = words(&[0x52564735, 7, 0]);
-        expected.extend("Prepare".encode_utf16().flat_map(u16::to_le_bytes));
+        let mut reply = Vec::new();
+        let mut expected = Vec::new();
+        let mut immediate = |name: &str, values: &str| {
+            expected.extend(words(&[0x52564735, name.len() as u32, 0]));
+            expected.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+            reply.extend(words(&[0, values.encode_utf16().count() as u32]));
+            reply.extend(values.encode_utf16().flat_map(u16::to_le_bytes));
+        };
+        if matches!(guard, Guard::Pair) {
+            for name in ["ValidateProductID", "CostInitialize", "FileCost", "CostFinalize"] {
+                immediate(name, "");
+            }
+            // Give the first callback a different state. Keeping or merging
+            // that snapshot would incorrectly enable the omitted case.
+            immediate("Prepare", if active == Some(true) { "PrivateFlag\0\0" } else { "PrivateFlag\0yes\0" });
+            immediate("Amend", snapshot);
+        } else {
+            immediate("Prepare", snapshot);
+        }
         if let Some(enabled) = active {
             if enabled {
                 expected.extend(words(&[0x52564736, 3137, 8, 0]));
