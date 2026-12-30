@@ -43,9 +43,10 @@ fn main() {
                 assert_eq!(anyos_std::sys::sysinfo(25, &mut data), 40);
                 let source = u32::from_le_bytes(data[12..16].try_into().unwrap());
                 let expected = if step < 3 { 2 } else { 1 };
-                let after = anyos_std::sys::power_sources()
-                    .map(|s| (s.present, s.plugged_in, s.state, s.percent));
-                if source == expected && after == Some(reading) {
+                let after = anyos_std::sys::power_sources().expect("battery slot disappeared");
+                assert_eq!(after.slots, 1);
+                let next = (after.present, after.plugged_in, after.state, after.percent);
+                if source == expected && next == reading {
                     confirmed = true;
                     anyos_std::println!("CPU source {} at step {}", source, step);
                     if changes == cycle.len() {
