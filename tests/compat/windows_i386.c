@@ -966,6 +966,16 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
     return 0;
 }
 static u32 (__stdcall *dialog_focus)(void);
+static u32 (__stdcall *dialog_foreground)(void);
+// A command posted during WM_INITDIALOG can precede desktop activation.
+// Wait for the surface, then sample keyboard focus without moving it.
+static int focused_control(u32 window, u32 control) {
+    for (unsigned i = 0; i < 200; ++i) {
+        if (dialog_foreground() == window) return dialog_focus() == control;
+        Sleep(10);
+    }
+    return 0;
+}
 static int __stdcall owned_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
     if (msg == 0x110) {
         if (GetWindowLongW(h, -8) != lp || IsWindowEnabled(lp) ||
@@ -974,8 +984,20 @@ static int __stdcall owned_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
         return 1;
     }
     if (msg == 0x111 && wp == 4)
-        return EndDialog(h, lp && lp == GetDlgItem(h, 4) && dialog_focus() == lp ? 34 : 62);
+        return EndDialog(h, lp && lp == GetDlgItem(h, 4) && focused_control(h, lp) ? 34 : 62);
     return 0;
+}
+static int __stdcall nested_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
+    if (msg == 0x111 && wp == 4) {
+        u32 owner = GetWindowLongW(h, -8);
+        if (!owner || IsWindowEnabled(owner) || !IsWindowEnabled(h) || !focused_control(h, lp))
+            return EndDialog(h, 68);
+        int inner = DialogBoxParamW(loaded, L"DETAILSPANEL", h, owned_dialog, h);
+        if (inner != 34) return EndDialog(h, 69);
+        // Only this popup regains input. The original owner is still blocked.
+        if (IsWindowEnabled(owner) || !IsWindowEnabled(h)) return EndDialog(h, 70);
+    }
+    return owned_dialog(h, msg, wp, lp);
 }
 static int template_test(void) {
     if (DialogBoxParamW(loaded, (const uint16_t *)999, 0, on_dialog, 0) != -1 || GetLastError() != 1814)
@@ -1011,14 +1033,25 @@ static int template_test(void) {
         return 51;
     // A modal popup takes focus and temporarily disables its owner.
     dialog_focus = GetProcAddress(GetModuleHandleA("user32.dll"), "GetFocus");
+    dialog_foreground = GetProcAddress(GetModuleHandleA("user32.dll"), "GetForegroundWindow");
+    if (!dialog_foreground || !dialog_focus) return 76;
     ShowWindow(second, 5);
     SetFocus(details);
-    if (!dialog_focus || dialog_focus() != details || !IsWindowEnabled(second)) return 63;
+    if (!focused_control(second, details) || !IsWindowEnabled(second)) return 63;
     result = DialogBoxParamW(loaded, L"DETAILSPANEL", second, owned_dialog, second);
     if (result != 34) return result == -1 ? 64 : result;
     if (!IsWindowEnabled(second)) return 65;
-    if (dialog_focus() != details) return 66;
+    if (!focused_control(second, details)) return 66;
     if (!IsDialogMessageW(second, enter) || details_commands != 4) return 67;
+    // A nested dialog restores focus one owner at a time.
+    result = DialogBoxParamW(loaded, L"DETAILSPANEL", second, nested_dialog, second);
+    if (result != 34) return result == -1 ? 71 : result;
+    if (!IsWindowEnabled(second) || !focused_control(second, details)) return 72;
+    // A dialog must not undo a disablement that preceded it.
+    if (EnableWindow(second, 0) || IsWindowEnabled(second)) return 73;
+    result = DialogBoxParamW(loaded, L"DETAILSPANEL", second, owned_dialog, second);
+    if (result != 34) return result == -1 ? 74 : result;
+    if (IsWindowEnabled(second) || !EnableWindow(second, 1)) return 75;
     // A named modeless popup leaves its owner enabled and dies with it.
     u32 popup = CreateDialogParamW(loaded, L"DETAILSPANEL", second, on_dialog, 456);
     if (!popup || init_count != 3 || !GetDlgItem(popup, 4) ||
