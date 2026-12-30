@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
-// PE32+: sound recording and the media control strings of winmm. No device
-// for either is offered, see media32.c for PE32.
+// PE32+: WinMM queries for absent recording, joystick and media devices.
+// See media32.c for the corresponding PE32 entry points.
 #include "calls64.h"
 enum { BAD_DEVICE = 2, BAD_HANDLE = 5, NOT_INSTALLED = 306, NO_OPEN = 259 };
 EXPORT u32 waveInGetNumDevs(void) { return 0; }
+#define NO_CAPS(name, error) \
+    EXPORT u32 name(uintptr_t id, void *caps, u32 bytes) { return (void)id, (void)caps, (void)bytes, error; }
+NO_CAPS(waveInGetDevCapsA, BAD_DEVICE)
+NO_CAPS(waveInGetDevCapsW, BAD_DEVICE)
 EXPORT u32 waveInOpen(Handle *out, u32 id, const void *form, uintptr_t callback, uintptr_t own, u32 flags) {
     (void)id, (void)form, (void)callback, (void)own, (void)flags;
     if (out) *out = 0;
@@ -20,6 +24,23 @@ NO_WAVE(waveInReset)
 NO_BUFFER(waveInPrepareHeader)
 NO_BUFFER(waveInUnprepareHeader)
 NO_BUFFER(waveInAddBuffer)
+NO_BUFFER(waveInGetPosition)
+EXPORT u32 waveInMessage(Handle wave, u32 message, uintptr_t a, uintptr_t b) {
+    return (void)wave, (void)message, (void)a, (void)b, BAD_HANDLE;
+}
+
+// WinMM counts addressable slots. A valid slot can still be unplugged.
+enum { JOYSTICKS = 16, JOY_PARAMETER = 165, UNPLUGGED = 167 };
+EXPORT u32 joyGetNumDevs(void) { return JOYSTICKS; }
+NO_CAPS(joyGetDevCapsA, JOY_PARAMETER)
+NO_CAPS(joyGetDevCapsW, JOY_PARAMETER)
+EXPORT u32 joyGetPos(u32 id, void *state) {
+    return id < JOYSTICKS && state ? UNPLUGGED : JOY_PARAMETER;
+}
+EXPORT u32 joyGetPosEx(u32 id, void *state) {
+    return joyGetPos(id, state);
+}
+
 EXPORT u32 mciSendStringW(const u16 *command, u16 *answer, u32 units, Handle window) {
     (void)command, (void)window;
     if (answer && units) *answer = 0;

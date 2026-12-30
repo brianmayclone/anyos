@@ -1048,7 +1048,13 @@ fn build_graphics() {
             println!("cargo:rerun-if-changed=win32/sound_mixer.h");
             dll.arg("wave_out.obj");
             dll.args(["/export:timeSetEvent=wxegdi.timeSetEvent", "/export:timeKillEvent=wxegdi.timeKillEvent"]);
-            for name in ["waveInGetNumDevs", "waveInOpen", "mciSendStringW", "mciGetErrorStringW", "mmioOpenW", "mmioClose", "mmioDescend", "waveInClose", "waveInStart", "waveInStop", "waveInReset", "waveInPrepareHeader", "waveInUnprepareHeader", "waveInAddBuffer"] {
+            for name in [
+                "waveInGetNumDevs", "waveInGetDevCapsA", "waveInGetDevCapsW", "waveInOpen",
+                "waveInClose", "waveInStart", "waveInStop", "waveInReset", "waveInPrepareHeader",
+                "waveInUnprepareHeader", "waveInAddBuffer", "waveInGetPosition", "waveInMessage",
+                "joyGetNumDevs", "joyGetDevCapsA", "joyGetDevCapsW", "joyGetPos", "joyGetPosEx",
+                "mciSendStringW", "mciGetErrorStringW", "mmioOpenW", "mmioClose", "mmioDescend",
+            ] {
                 dll.arg(format!("/export:{name}=wxegdi.{name}"));
             }
             // Both APIs expose the low 32 bits of monotonic milliseconds.
