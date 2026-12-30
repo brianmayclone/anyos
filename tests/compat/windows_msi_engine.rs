@@ -57,19 +57,14 @@ mod fs {
         pub static DRIVE: RefCell<String> = RefCell::new(String::new());
         pub static INPUT: RefCell<Option<Box<dyn Read>>> = RefCell::new(None);
         pub static OUTPUT: RefCell<Vec<u8>> = RefCell::new(Vec::new());
+        pub static STDERR: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     }
     pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
         if fd != 0 {
             return super::host::read(fd, buf);
         }
         let count = buf.len().min(4093);
-        INPUT.with(|pipe| {
-            pipe.borrow_mut()
-                .as_mut()
-                .unwrap()
-                .read(&mut buf[..count])
-                .unwrap() as u32
-        })
+        INPUT.with_borrow_mut(|pipe| pipe.as_mut().unwrap().read(&mut buf[..count]).unwrap() as u32)
     }
 
     thread_local! {
@@ -81,6 +76,11 @@ mod fs {
         if fd == 1 {
             OUTPUT.with(|pipe| pipe.borrow_mut().extend_from_slice(bytes));
             return bytes.len() as u32;
+        }
+        if fd == 2 {
+            STDERR.with_borrow_mut(|log| {
+                if let Some(log) = log { log.extend_from_slice(bytes); }
+            });
         }
         // Fail once during publication, after validation and staging.
         if FAIL_PAYLOAD.with(|fail| fail.get() == Some(bytes)) {

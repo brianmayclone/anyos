@@ -435,6 +435,13 @@ on replay succeeds only in that case. Features, components,
 aliases, directory overrides and advertised features agree in each pair.
 This check models replay inputs without installing or removing files.
 
+For the host tests, add `--cfg 'feature="msi-snapshot-trace"'` to the
+rustc command for `windows_msi_engine.rs`. Each snapshot case checks the
+diagnostic lines from its own worker call, including their order, reply
+count, slot and state. Only the empty reply in the triple without the
+assignment should report two lost entries. The default build checks
+that both kinds of diagnostic lines are absent. Tests may run in parallel.
+
 For a diagnostic WXE build add `--features libwxecore/msi-snapshot-trace`
 to the Cargo build of `wxe`. This feature is off by default. After the
 live prefix completes with at least one successful action reply, the

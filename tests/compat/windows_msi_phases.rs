@@ -266,6 +266,46 @@ fn deferred_triple_distinguishes_session_clear_from_replayed_assignment() {
     check_snapshot(Guard::TripleAssigned, "assigned");
 }
 
+// Check this invocation independently of the test runner's output order.
+fn check_trace(guard: Guard, reply: &str, log: &[u8]) {
+    let mut expected = String::new();
+    if cfg!(feature = "msi-snapshot-trace") {
+        let replies = if matches!(guard, Guard::Pair) { 6 } else { 1 };
+        let (first, second) = match reply {
+            "" => ("missing", "missing"),
+            "PrivateFlag\0\0" => ("empty", "missing"),
+            "PrivateFlag\0yes\0" => ("set", "missing"),
+            "PrivateFlag\0yes\0OtherFlag\0\0" => ("set", "empty"),
+            "PrivateFlag\0\0OtherFlag\0yes\0" => ("empty", "set"),
+            "PrivateFlag\0yes\0OtherFlag\0yes\0" => ("set", "set"),
+            "PrivateFlag\0\0OtherFlag\0\0" => ("empty", "empty"),
+            _ => panic!("unexpected fixture reply"),
+        };
+        let mut line = |state: &str, position: u32, slot: u32| {
+            expected.push_str(&format!(
+                "[wxe-msi] snapshot replies={replies} position={position} slot={slot} override={state}\n"
+            ));
+        };
+        let slot = match guard {
+            Guard::RemovalFirst | Guard::Triple | Guard::TripleAssigned => 2,
+            _ => 1,
+        };
+        line(first, 1501, slot);
+        match guard {
+            Guard::Tied => line(second, 1501, 2),
+            Guard::Ordered => line(second, 1502, 1),
+            _ => {}
+        }
+        if matches!(guard, Guard::Triple) && reply == "PrivateFlag\0\0" {
+            expected.push_str("[wxe-msi] inactive replay lost=2 added=0\n");
+        }
+    }
+    let actual = log.split_inclusive(|&byte| byte == b'\n')
+        .filter(|s| s.starts_with(b"[wxe-msi] snapshot ") || s.starts_with(b"[wxe-msi] inactive replay "))
+        .flatten().copied().collect::<Vec<_>>();
+    assert_eq!(std::str::from_utf8(&actual).unwrap(), expected);
+}
+
 fn check_snapshot(guard: Guard, label: &str) {
     let root = std::env::temp_dir().join(format!("wxe-worker-{label}-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
@@ -340,7 +380,9 @@ fn check_snapshot(guard: Guard, label: &str) {
         } else {
             expected.extend(words(&[1620]));
         }
+        fs::STDERR.set(Some(Vec::new()));
         let output = worker_exchange(1, data.len() as u32, Cursor::new(data.clone()), "", reply);
+        check_trace(guard, snapshot, &fs::STDERR.take().unwrap());
         assert_eq!(output, expected, "private guard {snapshot:?} expects {active:?}");
         assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
     }
