@@ -493,8 +493,15 @@ static void protocol_list(void) {
     Handle h = WSASocketW(-1, -1, -1, wide + 157, 0, 1);
     if (h == UINTPTR_MAX || getsockopt(h, 0xffff, 0x1008, &kind, &len) || kind != 2 || closesocket(h))
         ExitProcess(136);
-    wide[9] = 7;
-    if (WSASocketW(-1, -1, -1, wide, 0, 1) != UINTPTR_MAX || WSAGetLastError() != 10045) ExitProcess(137);
+    // Another number, provider, family, type or protocol is no entry of this list.
+    static const U changed[] = {9, 5, 8, 19, 22, 23};
+    for (U i = 0; i < sizeof changed / sizeof *changed; ++i) {
+        U old = wide[changed[i]];
+        wide[changed[i]] ^= 3;
+        if (WSASocketW(-1, -1, -1, wide, 0, 1) != UINTPTR_MAX || WSAGetLastError() != 10045) ExitProcess(137);
+        wide[changed[i]] = old;
+    }
+    if ((h = WSASocketW(-1, -1, -1, wide, 0, 1)) == UINTPTR_MAX || closesocket(h)) ExitProcess(138);
 }
 
 void mainCRTStartup(void) {

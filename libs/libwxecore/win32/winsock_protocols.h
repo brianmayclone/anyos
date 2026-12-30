@@ -31,14 +31,14 @@ static const struct { int type, protocol; unsigned flags, message_size; const ch
 enum { PROTOCOLS = sizeof protocols / sizeof *protocols };
 
 // Both forms are the same up to the name.
+static const uint8_t protocol_provider[16] = {0xa0, 0x1a, 0x0f, 0xe7, 0x8b, 0xab, 0xcf, 0x11,
+                                              0x8c, 0xa3, 0x00, 0x80, 0x5f, 0x48, 0xa1, 0x92};
 static void describe_protocol(unsigned i, uint8_t *out, unsigned bytes, int wide) {
-    static const uint8_t provider[16] = {0xa0, 0x1a, 0x0f, 0xe7, 0x8b, 0xab, 0xcf, 0x11,
-                                         0x8c, 0xa3, 0x00, 0x80, 0x5f, 0x48, 0xa1, 0x92};
     for (unsigned n = 0; n < bytes; ++n) ((volatile uint8_t *)out)[n] = 0;
     ProtocolInfoW *info = (ProtocolInfoW *)out;
     info->services[0] = protocols[i].flags;
     info->provider = MATCHES_ZERO;
-    for (unsigned n = 0; n < sizeof provider; ++n) info->id[n] = provider[n];
+    for (unsigned n = 0; n < sizeof protocol_provider; ++n) info->id[n] = protocol_provider[n];
     info->entry = FIRST_ENTRY + i;
     info->chain.length = 1;
     info->version = 2;
@@ -81,7 +81,11 @@ int API WSAEnumProtocolsA(const int *wanted, void *out, unsigned *bytes) {
 // takes a value from there. Entries of WSADuplicateSocket have `reserved` set.
 static int use_protocol(const void *entry, int *family, int *kind, int *protocol) {
     const ProtocolInfoW *info = entry; // The same up to the name
-    if (info->reserved || info->entry - FIRST_ENTRY >= PROTOCOLS) return 0;
+    const unsigned i = info->entry - FIRST_ENTRY;
+    if (info->reserved || i >= PROTOCOLS || info->family != INET || info->type != protocols[i].type ||
+        info->protocol != protocols[i].protocol) return 0;
+    for (unsigned n = 0; n < sizeof protocol_provider; ++n)
+        if (info->id[n] != protocol_provider[n]) return 0;
     if (*family == -1) *family = info->family;
     if (*kind == -1) *kind = info->type;
     if (*protocol == -1) *protocol = info->protocol;
