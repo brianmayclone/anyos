@@ -67,7 +67,9 @@ pub fn of(log: &str) -> Option<String> {
 
 #[test]
 fn a_different_package_requires_another_file() {
-    let log = "[ERROR] libhttp failed with status 0\n[ERROR] lxe pkg: package name does not match\n";
+    let log = "[ERROR] libhttp failed with status 0\n\
+               [ERROR] lxe pkg: package name does not match\n\
+               lxe exited with code 1\nERROR: The installation failed.\n";
     assert_eq!(of(log).as_deref(), Some("This file is for a different package. Choose the file for this app."));
 }
 
@@ -78,7 +80,7 @@ fn a_missing_network_is_named() {
          [ERROR]\tdownload: failed after 4 attempts: wget exited with status 4\n\
          [ERROR]\tdownload: failed after 4 attempts: libhttp failed with status {status} error 2\n\
          [ERROR]\tlxe init: bootstrap incomplete; see diagnostics above\n\
-         ERROR: LXE could not complete installation.\n");
+         ERROR: The installation failed.\n");
     assert_eq!(of(&setup(0)).as_deref(), Some(OFFLINE));
     assert_eq!(of(&setup(404)).as_deref(), Some("lxe init: bootstrap incomplete; see diagnostics above"));
     assert_eq!(of("axe: Refresh the app catalog first\n").as_deref(), Some(OFFLINE));

@@ -4978,7 +4978,6 @@
   "Downloading Geekbench": "Téléchargement de Geekbench",
   "Updating Applications": "Mise à jour des applications",
   "The file path is too long.": "Le chemin du fichier est trop long.",
-  "LXE could not complete installation. Check the network and available space.": "LXE n'a pas pu terminer l'installation. Vérifiez le réseau et l'espace disponible.",
   "LXE is unavailable. Reopen this app to set up LXE.": "LXE est absent. Rouvrez l'application pour le configurer.",
   "Invalid Debian package name.": "Nom de paquet Debian invalide.",
   "LXE could not verify the installed files.": "LXE n'a pas pu vérifier les fichiers installés.",

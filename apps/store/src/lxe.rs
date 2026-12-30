@@ -376,7 +376,7 @@ const LXE: Subsystem = Subsystem {
     path: "/System/bin/lxe",
     ask: true,
     start: "Could not start LXE.",
-    failed: "LXE could not complete installation. Check the network and available space.",
+    failed: "The installation failed.",
 };
 const AXE: Subsystem = Subsystem {
     name: "axe",
