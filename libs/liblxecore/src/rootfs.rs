@@ -437,6 +437,15 @@ fn ensure_linux_terminal_files(rootfs: &str) {
         "# anyOS LXE terminal\ncase \"$TERM\" in\n  \"\"|anyos|unknown|xterm-256-color) export TERM=xterm-256color ;;\nesac\n",
         0o644,
     );
+    // Installers such as that of Claude Code put programs there. Debian looks in
+    // this folder from the next sign-in on, which a window does not have.
+    ensure_rootfs_line(
+        rootfs,
+        "/etc/bash.bashrc",
+        "# anyOS LXE own programs",
+        "# anyOS LXE own programs\ncase \":$PATH:\" in *:\"$HOME/.local/bin\":*) ;; *) case \"$HOME\" in /home/*|/root) PATH=\"$HOME/.local/bin:$PATH\" ;; esac ;; esac\n",
+        0o644,
+    );
 
     let canonical = linux_path_in_rootfs(rootfs, "/usr/share/terminfo/x/xterm-256color");
     let dashed = linux_path_in_rootfs(rootfs, "/usr/share/terminfo/x/xterm-256-color");
