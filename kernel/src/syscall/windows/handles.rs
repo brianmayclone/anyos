@@ -650,15 +650,17 @@ impl Handles {
 }
 
 /// Handle with all rights to the process in address space `pd`, 0 for none.
+/// A `foreign` child runs as another account. Its creator can only wait for it
+/// and ask how it ended.
 #[cfg(target_arch = "x86_64")]
-pub(super) fn open_child(pd: u64) -> u64 {
+pub(super) fn open_child(pd: u64, foreign: bool) -> u64 {
     if base() != BASE64 {
         return 0;
     }
     let found = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)
         .and_then(|p| Some((p.identity?.0, p.handles.status.clone())));
     let Some((pid, status)) = found else { return 0 };
-    open_slot(Object::Process { access: PROCESS_ALL, pid, status }, Some(false))
+    open_slot(Object::Process { access: if foreign { LOOKS } else { PROCESS_ALL }, pid, status }, Some(false))
 }
 
 /// Address space of a live process if the handle grants `required`.

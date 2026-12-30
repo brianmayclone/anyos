@@ -1240,7 +1240,25 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
 /// Request cooperative process termination through a WXE job or child handle.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn terminate_windows_child(tid: u32, code: u32) -> bool {
-    terminate_windows(code, |sched| super::wait::owned_windows_child(sched, tid))
+    terminate_windows(code, |sched| {
+        let idx = super::wait::owned_windows_child(sched, tid)?;
+        // An approved installation belongs to another account than its creator.
+        let own = sched.threads[sched.current_idx(get_cpu_id())?].home_identity().0;
+        (own == 0 || sched.threads[idx].home_identity().0 == own).then_some(idx)
+    })
+}
+
+/// End the approved installations that this account has asked for, with all
+/// that they have started. Services go on.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn terminate_approved(asker: u16) {
+    let theirs = |sched: &super::Scheduler| {
+        sched.threads.iter().position(|t| {
+            t.limits.asker == asker && asker != 0 && t.windows_generation != 0 && !t.pd_shared && t.page_directory.is_some()
+                && t.state != ThreadState::Terminated && !t.retirement_requested()
+        })
+    };
+    while terminate_windows(0x4001_0004, theirs) {}
 }
 
 /// The same for a process whose handle grants it, named by its first thread

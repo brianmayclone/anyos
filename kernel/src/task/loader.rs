@@ -45,6 +45,8 @@ pub(crate) use windows::shared::{forget as forget_image, reclaim as reclaim_imag
 #[cfg(feature = "kunit")]
 pub(crate) use windows::gaps::test as test_image_gaps;
 pub(crate) use windows::temp as windows_temp;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use windows::approval as windows_approval;
 pub(crate) use windows::profile_environment as windows_profile_environment;
 pub(crate) use windows::own_profile as windows_own_profile;
 #[cfg(target_arch = "x86_64")]
@@ -1152,9 +1154,35 @@ pub fn load_and_run_windows_with_args_stdio(
     name: &str,
     args: &str,
     stdio: SpawnStdio,
-    account: Option<(u16, u16)>,
+    service: Option<(u16, u16)>,
 ) -> Result<u32, &'static str> {
+    #[cfg(target_arch = "x86_64")]
+    let account = service.map(|ids| windows::approval::Account { ids, approved: None });
+    #[cfg(not(target_arch = "x86_64"))]
+    let account = service;
     windows::load_and_run_with_args_stdio(path, name, args, stdio, account)
+}
+
+/// A Windows program that an administrator has agreed to. It gets nothing of
+/// its creator but the language: no variables, handles, streams or jobs.
+/// Returns its number and a handle with which the creator can wait for it.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn load_approved_windows(
+    path: &str, args: &str, folder: &str, approved: windows::approval::Approved, show: Option<u8>,
+) -> Result<(u32, u64), &'static str> {
+    use crate::task::users::windows_setup::{available, GID, UID};
+    if !available() {
+        return Err("the account of installations is taken");
+    }
+    let environment = crate::syscall::windows::environment_of_approved().ok_or("its variables cannot be read")?;
+    let mut handle = 0;
+    let name = path.rsplit('/').next().unwrap_or("windows");
+    let tid = windows::load_and_run_with_args_x86_64(
+        path, name, CommandLine::of(args), SpawnStdio::NONE, None, Some(folder), Some(environment), 0,
+        Some(&mut handle), false, None, show, None,
+        Some(windows::approval::Account { ids: (UID, GID), approved: Some(approved) }), false,
+    )?;
+    Ok((tid, handle))
 }
 
 fn load_and_run_with_args_abi_stdio(

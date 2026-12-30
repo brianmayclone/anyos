@@ -13,6 +13,7 @@ mod reloc;
 pub(crate) mod gaps;
 #[cfg(target_arch = "x86_64")]
 mod api_set;
+pub(crate) mod approval;
 pub(crate) use args::split as split_command_line;
 
 #[cfg(target_arch = "x86_64")]
@@ -173,7 +174,7 @@ pub fn load_and_run_with_args_stdio(
     name: &str,
     args: &str,
     stdio: super::SpawnStdio,
-    account: Option<(u16, u16)>,
+    account: Option<approval::Account>,
 ) -> Result<u32, &'static str> {
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -203,7 +204,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     show: Option<u8>,
     new_console: Option<crate::syscall::windows::console::Streams>,
     // Runs as this account and not as the one of the creator.
-    account: Option<(u16, u16)>,
+    account: Option<approval::Account>,
     // Begins a process group, see `console_events`.
     new_group: bool,
 ) -> Result<u32, &'static str> {
@@ -227,6 +228,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
     }
+
+    approval::check(account.as_ref(), &data, &info, path, environment.as_deref())?;
+    let approved = account.and_then(|account| account.approved);
 
     // An IL-only program has no native 64-bit code of its own. As in Windows
     // it becomes the main image, and the thread starts in the shim of the
@@ -283,7 +287,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let mmap_start = low.0 + mmap_rand as u64 * PAGE_SIZE;
     crate::memory::vma::init_process_in(pd_phys, mmap_start, low);
     let environment = environment.map(|vars| wow64_environment(vars, info.i386));
-    let place = crate::syscall::windows::background::Place::of_child(account.is_some());
+    let place = crate::syscall::windows::background::Place::of_child(account.is_some() && approved.is_none());
     // First, so that nothing else takes its fixed address.
     let loaded = if let Err(why) = crate::syscall::windows::shared_data::show(pd_phys) {
         Err(why)
@@ -401,7 +405,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
 
     // As on Windows, a thread that runs as a caller starts programs of its
     // own process.
-    let (uid, gid) = account.unwrap_or_else(crate::task::scheduler::current_process_identity);
+    let (uid, gid) = account.map_or_else(crate::task::scheduler::current_process_identity, |account| account.ids);
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
     if !windows_parent {
         crate::task::commands::note(tid, path, args);
@@ -410,6 +414,12 @@ pub(crate) fn load_and_run_with_args_x86_64(
     }
     if let Some(limits) = limits {
         crate::task::scheduler::install_limits(tid, limits);
+    }
+    if account.is_some() {
+        // Neither a job of the creator nor whom that one works for
+        crate::task::scheduler::install_limits(tid, crate::task::restriction::Limits {
+            asker: approved.map_or(0, |approved| approved.asker), ..crate::task::restriction::Limits::NONE
+        });
     }
     if !scheduler::job_admits(tid) {
         scheduler::kill_thread(tid);
@@ -427,7 +437,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     }
     // The child may end at once. Only a handle from before its start is certain.
     if let Some(handle) = handle {
-        *handle = crate::syscall::windows::open_child(pd_phys.as_u64());
+        *handle = crate::syscall::windows::open_child(pd_phys.as_u64(), approved.is_some());
     }
 
     crate::serial_verbose_println!(

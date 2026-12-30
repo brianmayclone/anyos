@@ -490,7 +490,12 @@ impl Dialog {
         }
         panel(p, 28, 106, 400, 1, 0, border);
         if let Some(command) = &self.command {
-            self.draw_command(p, command, (118, tr("This runs as root:", "Das wird als root ausgeführt:")), fg, secondary, field, border);
+            let caption = if command.windows {
+                tr("This runs with the rights of an administrator:", "Das läuft mit Administratorrechten:")
+            } else {
+                tr("This runs as root:", "Das wird als root ausgeführt:")
+            };
+            self.draw_command(p, command, (118, caption), fg, secondary, field, border);
         }
         let own = match &self.command {
             Some(command) if self.fixed() => tr("Password of {}", "Passwort von {}").replace("{}", &command.account),

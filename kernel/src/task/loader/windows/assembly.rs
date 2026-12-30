@@ -27,7 +27,7 @@ fn child(dir: &[u8], at: usize, id: Option<u32>, branch: bool) -> Option<usize> 
     None
 }
 
-fn embedded<'a>(data: &'a [u8], info: &PeImageInfo) -> Option<&'a str> {
+pub(super) fn embedded<'a>(data: &'a [u8], info: &PeImageInfo) -> Option<&'a str> {
     let (rva, size) = info.resources;
     if rva == 0 || size == 0 {
         return None;

@@ -117,6 +117,13 @@ pub struct Command {
     pub asker: alloc::string::String,
 }
 
+impl Command {
+    /// A Windows program, with its path on drive C. It does not run as root.
+    pub fn windows(&self) -> bool {
+        !self.program.starts_with('/')
+    }
+}
+
 /// What to start so that a program of the system runs as root: the program
 /// itself for root, otherwise sudo, which asks. `args` starts with a name.
 /// sudo ends with `NOT_ALLOWED` if nobody agreed.
@@ -252,9 +259,27 @@ pub enum Refused {
 /// its child. The caller itself gets no further rights. Which programs can
 /// start so is fixed in the kernel. Blocks until there is an answer.
 pub fn run_as_admin(program: &str, args: &str) -> Result<u32, Refused> {
+    ask_and_start(1, program, args)
+}
+
+/// Whether a Windows program does not start for this user without an
+/// administrator, as its manifest says.
+pub fn windows_needs_admin(path: &str) -> bool {
+    let text = alloc::format!("{path}\0");
+    syscall3(SYS_RUN_AS_ADMIN, 6, text.as_ptr() as u64, text.len() as u64) == 1
+}
+
+/// The same as `run_as_admin` for any Windows program. It runs with the
+/// restricted account of approved installations, not as root, and gets
+/// neither streams nor variables of the caller.
+pub fn run_windows_as_admin(path: &str, args: &str) -> Result<u32, Refused> {
+    ask_and_start(5, path, args)
+}
+
+fn ask_and_start(ask: u64, program: &str, args: &str) -> Result<u32, Refused> {
     let elevate = |op: u64, ptr: u64, len: u64| syscall3(SYS_RUN_AS_ADMIN, op, ptr, len);
     let text = alloc::format!("{program}\0{args}");
-    let mut state = elevate(1, text.as_ptr() as u64, text.len() as u64);
+    let mut state = elevate(ask, text.as_ptr() as u64, text.len() as u64);
     let start = crate::sys::uptime_ms();
     while state == WAIT {
         if crate::sys::uptime_ms().wrapping_sub(start) > 91_000 {
@@ -272,6 +297,7 @@ pub fn run_as_admin(program: &str, args: &str) -> Result<u32, Refused> {
         BUSY => Err(Refused::Busy),
         5 => Err(Refused::Later),
         6 => Err(Refused::OpenPlace),
+        7 => Err(Refused::Failed),
         _ => Err(Refused::Denied),
     }
 }

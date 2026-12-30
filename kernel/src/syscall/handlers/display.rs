@@ -84,7 +84,10 @@ pub fn sys_desktop_session(op: u32) -> u32 {
         }
         2 => {
             CLIPBOARD.store(0, Ordering::Release);
-            SESSION.store(0, Ordering::Release);
+            let ended = SESSION.swap(0, Ordering::AcqRel);
+            // What somebody approved for this user does not outlive the sign-in.
+            #[cfg(target_arch = "x86_64")]
+            scheduler::terminate_approved(ended as u16);
             0
         }
         4 => FRAME.fetch_add(1, Ordering::Release).wrapping_add(1),
