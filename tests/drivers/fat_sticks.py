@@ -121,8 +121,8 @@ def mounted_media(log, mbr):
 
 
 def check_transports(log, paths):
-    # The driver registers a disk after its auto-mount. Do not infer the
-    # selected transport from a detection message for an earlier probe.
+    # At boot the disks are registered first and mounted together later. Do not
+    # infer the transport from a detection message for an earlier probe.
     for name, controller, protocol in (("ehci", b"Ehci", b"0x50"),
                                        ("xhci", b"Xhci", b"0x50"),
                                        ("uas", b"Xhci", b"0x62")):
@@ -131,7 +131,7 @@ def check_transports(log, paths):
         mounts = list(re.finditer(rb"\[auto-mount\] \S+ -> " + path + rb" \(\d+\)", log))
         events = list(re.finditer(rb"USB Storage: (?:registered as )?disk " + disk +
                                   rb" \(hd(\d+)\)([^\r\n]*)", log))
-        check(len(mounts) == len(events) == 1 and mounts[0].end() < events[0].start(),
+        check(len(mounts) == len(events) == 1,
               f"{name}: missing or ambiguous USB registration")
         check(events[0][1] == disk and events[0][2] == b" controller=" + controller +
               b" protocol=" + protocol, f"{name}: unexpected USB transport")

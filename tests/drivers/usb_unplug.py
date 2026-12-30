@@ -85,13 +85,14 @@ def registration(data):
     return match
 
 
-def mounted_disk(data, *, bits=16, sectors=None):
+def mounted_disk(data, *, bits=16, sectors=None, boot=False):
+    """A stick that is there at boot is mounted later, together with the system disk."""
     match = registration(data)
     disk = match[1]
     path = rb"/Volumes/disk" + disk
     # Match the whole-disk names emitted by BlockDevice::name().
     name = b"sd" + (b"a" if int(disk) >= 26 else b"") + bytes([97 + int(disk) % 26])
-    before = data[:match.start()]
+    before = data if boot else data[:match.start()]
     opens = list(re.finditer(rb"vfs: " + path + rb" has Fat" + str(bits).encode() + rb"\b", before))
     mounts = list(re.finditer(rb"\[auto-mount\] " + name + rb" -> " + path + rb" \(([0-9]+)\)", before))
     if len(opens) != 1 or len(mounts) != 1 or opens[0].end() > mounts[0].start():

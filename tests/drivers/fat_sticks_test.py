@@ -115,7 +115,8 @@ class MountTest(unittest.TestCase):
                       b"\r\nUSB Storage: registered as disk 14 (hd14) controller=Xhci protocol=0x62\r\n")
             log = mounts + events
             fat_sticks.check_transports(log, paths)
-            for bad in (mounts, events + mounts, log + events,
+            fat_sticks.check_transports(events + mounts, paths)
+            for bad in (mounts, log + events,
                         log.replace(b"Ehci", b"Xhci"), log.replace(b"hd13", b"hd12"),
                         log.replace(b"0x62", b"0x50"), log.replace(b"0x50", b"0x500"),
                         log + b"USB Storage: disk 14 (hd14) removed\n"):
