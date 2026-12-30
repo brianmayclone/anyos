@@ -4,15 +4,12 @@
 
 ## Published versions
 
-The published versions from 0.5.6893 up to the present one cannot install Android apps. They
-contain only the game Orbit, because the Android system files of earlier versions were made by
-Google. AXE now has Android system files of its own, compiled from the free sources of Android 14.
-The next version brings them, see [the recipe](../../scripts/android/README.md).
+Since 0.6.8798, anyOS on x86-64 includes [Android 14 built from source](../../scripts/android/README.md).
+Install apps from the Store or open a signed APK in Finder.
 
-Compared with the earlier files, one thing is missing for now: **web pages inside apps**
-(WebView). About one app in ten needs them. The App Store says so before you install such an app,
-and the [list of apps](apps.md) names those that were tested. anyOS will show these pages with the
-engine of its own browser.
+In 0.6.10009, **web pages inside Android apps** (WebView) are still unavailable.
+Wikipedia, AntennaPod and Joplin stay open and show a notice where the web content
+would appear. See the [app list](apps.md) for the tasks tested in each app.
 
 ## Play Orbit
 
