@@ -76,6 +76,44 @@ static UINT32 advance(IDWriteFontFace *face, UINT32 letter) {
     return glyph.advanceWidth;
 }
 
+// Every file exposes the same bytes but owns a distinct face. Matching must
+// preserve the family order even when the index no longer fits in ten bits.
+static void equal_ranks(IDWriteFactory *factory) {
+    IDWriteFontCollection *own;
+    IDWriteFontFamily *family;
+    IDWriteFontList *list;
+    enum { COUNT = 1025 };
+    files = COUNT;
+    CHECK(!IDWriteFactory_CreateCustomFontCollection(factory, &collector, NULL, 0, &own));
+    CHECK(IDWriteFontCollection_GetFontFamilyCount(own) == 1);
+    CHECK(!IDWriteFontCollection_GetFontFamily(own, 0, &family));
+    CHECK(IDWriteFontFamily_GetFontCount(family) == COUNT);
+    CHECK(!IDWriteFontFamily_GetMatchingFonts(family, 400, 5, DWRITE_FONT_STYLE_NORMAL, &list));
+    CHECK(IDWriteFontList_GetFontCount(list) == COUNT);
+    IDWriteFontFace *first = NULL;
+    for (UINT32 i = 0; i < COUNT; ++i) {
+        IDWriteFont *original, *matched;
+        IDWriteFontFace *expected, *actual;
+        CHECK(!IDWriteFontFamily_GetFont(family, i, &original));
+        CHECK(!IDWriteFontList_GetFont(list, i, &matched));
+        CHECK(!IDWriteFont_CreateFontFace(original, &expected));
+        CHECK(!IDWriteFont_CreateFontFace(matched, &actual));
+        CHECK(actual == expected);
+        IDWriteFontFace_Release(actual);
+        if (!i) first = expected;
+        else {
+            CHECK(expected != first);
+            IDWriteFontFace_Release(expected);
+        }
+        IDWriteFont_Release(matched);
+        IDWriteFont_Release(original);
+    }
+    IDWriteFontFace_Release(first);
+    IDWriteFontList_Release(list);
+    IDWriteFontFamily_Release(family);
+    IDWriteFontCollection_Release(own);
+}
+
 void start(void) {
     IDWriteFactory *factory;
     IDWriteFontCollection *system, *own;
@@ -157,6 +195,8 @@ void start(void) {
     CHECK(!IDWriteFontCollection_GetFontFamily(own, 0, &family) && IDWriteFontFamily_GetFontCount(family) == 2);
     CHECK(!IDWriteFontFamily_GetMatchingFonts(family, 400, 5, DWRITE_FONT_STYLE_NORMAL, &list));
     CHECK(IDWriteFontList_GetFontCount(list) == 2 && !IDWriteFontList_GetFont(list, 1, &font));
+
+    equal_ranks(factory);
 
     // Damaged and empty files are refused.
     files = 1;

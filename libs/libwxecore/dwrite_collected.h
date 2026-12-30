@@ -146,17 +146,19 @@ static Hr dw_collected_matching(DwCollectedPart *p, unsigned weight, unsigned st
     DwCollectedPart *list;
     Hr hr = dw_collected_part(p->owner, dw_collected_list, p->count, &list);
     if (hr) return hr;
-    unsigned before = 0;
+    uint64_t before = 0;
     for (unsigned done = 0; done < p->count; ++done) {
-        unsigned best = UINT32_MAX, found = 0;
+        uint64_t best = UINT64_MAX;
+        unsigned found = 0;
         for (unsigned i = 0; i < p->count; ++i) {
             Object *face = p->owner->faces[p->faces[i]].face;
             unsigned slant = dw_face_style(face);
             unsigned far = dw_apart(dw_face_stretch(face), stretch ? stretch : 5) * 4 +
                 (slant == style ? 0 : slant && style ? 1 : 2);
-            far = (far * 1024 + dw_apart(dw_face_weight(face), weight)) * 1024 + (i < 1023 ? i : 1023);
-            // The number of the font keeps equal ones apart and in order.
-            if (far < best && (!done || far > before)) { best = far; found = i; }
+            far = far * 1024 + dw_apart(dw_face_weight(face), weight);
+            // Break ties by the full family index, even for large collections.
+            uint64_t rank = ((uint64_t)far << 32) | i;
+            if (rank < best && (!done || rank > before)) { best = rank; found = i; }
         }
         before = best;
         list->faces[done] = p->faces[found];
