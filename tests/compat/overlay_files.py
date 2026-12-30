@@ -274,6 +274,18 @@ class EspPartition(Partition):
         self.data, self.offset = data, offset
         self.size, self.position, self.pages = (end - start + 1) * 512, 0, set()
 
+    def mirror(self):
+        """FATtools writes the first FAT only. anyOS opens a partition whose copies
+        differ for reading only, and then an update cannot replace the kernel."""
+        sector, = struct.unpack_from("<H", self.data, self.offset + 11)
+        reserved, copies = struct.unpack_from("<HB", self.data, self.offset + 14)
+        length = (struct.unpack_from("<H", self.data, self.offset + 22)[0]
+                  or struct.unpack_from("<I", self.data, self.offset + 36)[0]) * sector
+        self.seek(reserved * sector)
+        table = self.read(length)
+        for _ in range(1, copies):
+            self.write(table)
+
 
 def _replace_esp_file(root, path: str, name: str, source: Path):
     folder = root
@@ -299,7 +311,7 @@ def _replace_esp_file(root, path: str, name: str, source: Path):
         with source.open("rb") as binary:
             while chunk := binary.read(1024 * 1024):
                 target.write(chunk)
-        target.ftruncate(source.stat().st_size)
+        target.ftruncate(source.stat().st_size, free=1)
         target.seek(0)
         if target.read(source.stat().st_size) != source.read_bytes():
             raise ValueError(f"ESP verification of {name} failed")
@@ -343,4 +355,5 @@ def inject_esp_kernel(base: Path, overlay: Path, kernel: Path, loader: Path | No
                 _replace_esp_file(root, path, name, source)
         finally:
             root.close()
+        part.mirror()
         part.commit(overlay)
