@@ -102,6 +102,8 @@ pub fn evidence(platform: Platform, id: &str, version: &str) -> Option<u8> {
     Some(match (platform, id, version) {
         // The curated Linux source has no upstream version field.
         (Linux, "firefox-esr", "LXE") | (Mac, "org.mozilla.firefox", "162.0.2") => 3,
+        // The curated notes only establish that the account screen opened.
+        (Linux, "thunderbird" | "teams-web" | "slack-desktop" | "chatgpt", "LXE") => 1,
         (Windows, "Mozilla.Firefox", "162.0.2") => 0,
         // Failed setup, receipt or launch checks, documented in app-store.md.
         (Windows, "XP8K0J757HHRDW", "3.7.9")
@@ -336,6 +338,15 @@ mod tests {
         assert_eq!(category(Android, "com.unciv.app"), Some("games"));
         assert_eq!(category(Mac, "org.videolan.vlc"), Some("media"));
         assert_eq!(category(Android, "org.example.unknown"), None);
+    }
+
+    #[test]
+    fn opening_account_setup_only_establishes_launch() {
+        for id in ["thunderbird", "teams-web", "slack-desktop", "chatgpt"] {
+            assert_eq!(evidence(Linux, id, "LXE"), Some(1));
+            assert_eq!(evidence(Linux, id, "other"), None);
+        }
+        assert_eq!(evidence(Android, "net.thunderbird.android", "26.1"), Some(1));
     }
 
     #[test]

@@ -35,10 +35,8 @@ impl Page {
 }
 
 fn evidence(pkg: &apkg::PackageInfo) -> &'static str {
-    if pkg
-        .linux
-        .as_ref()
-        .is_some_and(|app| app.coverage == Coverage::Limited)
+    if pkg.level() == Some(3)
+        && pkg.linux.as_ref().is_some_and(|app| app.coverage == Coverage::Limited)
     {
         return t(Coverage::Limited.label());
     }
