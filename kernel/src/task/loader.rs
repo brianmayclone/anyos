@@ -44,8 +44,6 @@ pub(crate) const JOB_FULL: &str = "wxe: job is full";
 pub(crate) use windows::shared::{forget as forget_image, reclaim as reclaim_images};
 #[cfg(feature = "kunit")]
 pub(crate) use windows::gaps::test as test_image_gaps;
-#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
-pub(crate) use windows::test_relocations;
 pub(crate) use windows::temp as windows_temp;
 pub(crate) use windows::profile_environment as windows_profile_environment;
 pub(crate) use windows::own_profile as windows_own_profile;

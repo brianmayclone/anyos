@@ -54,7 +54,7 @@ pub static SUITE: TestSuite = TestSuite {
         #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_relocation_words",
-            run: crate::task::loader::test_relocations,
+            run: crate::task::loader::windows::test_relocations,
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
