@@ -1,5 +1,15 @@
 # Offline WebView experiment (#2483)
 
+## Missing WebView on the regular build (#2901)
+
+With the experimental provider off, install the test APK from this directory and open its
+main activity. Its first WebView construction should fail. Check the user
+message about web pages in Android apps, the Android exception from
+`WebViewFactory.getProvider`, `AXE_WINDOW_CLOSED 70` and
+`AXE_FAILURE no web view`. This checks the explanation for the failure.
+
+## Experimental provider
+
 Use only a disposable guest with synthetic data. The service does not yet
 enforce the Android app's file and network permissions. Keep this experiment
 out of release builds.

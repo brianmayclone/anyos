@@ -69,7 +69,8 @@ public final class Main {
             ActivityThread.main(new String[] {"seq=1"});
         } catch (Throwable t) {
             Log.e("AXE", "AXE_START_FAILED", t);
-            Activities.failed(String.valueOf(t));
+            Activities.failed(WebFailure.unavailable(t, Packages.hasFeature("android.software.webview"))
+                    ? Host.NO_WEB_VIEW : String.valueOf(t));
             Runtime.getRuntime().halt(70);
         }
     }
