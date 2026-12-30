@@ -35,6 +35,11 @@ fn may_ask(limits: &crate::task::restriction::Limits, uid: u16, sign_in: u32, se
         && limits.acting == 0 && limits.loan == 0 && limits.job == 0 && !limits.lent && !limits.command
 }
 
+/// Whether the caller can ask at all
+pub(crate) fn allowed() -> bool {
+    asker().is_some()
+}
+
 /// `path` as anyOS names it, `folder` empty for the one of the program.
 pub(crate) fn request(path: &str, args: &str, folder: &str, show: Option<u8>) -> u32 {
     let Some(owner) = asker() else { return DENIED };

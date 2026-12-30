@@ -63,6 +63,10 @@ fn ask(packet: u64, flags: u32) -> Result<u32, u32> {
     if super::background::refuses_question() {
         return Err(1459);
     }
+    // A sandbox gets no question, which is something else than a no.
+    if !windows::allowed() {
+        return Err(ACCESS_DENIED);
+    }
     let wide = flags & 1 != 0;
     let field = |at: u64| packet.checked_add(at * 8).and_then(read_user_u64).ok_or(87u32);
     let (file, args, folder) = (field(0)?, field(1)?, field(2)?);
