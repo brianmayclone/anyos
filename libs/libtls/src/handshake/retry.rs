@@ -54,8 +54,8 @@ fn parse(message: &[u8]) -> Option<Request<'_>> {
                 }
                 request.cookie = Some(data);
             }
-            EXT_SUPPORTED_VERSIONS if !versions => versions = true,
-            // Twice, or nothing that belongs here
+            EXT_SUPPORTED_VERSIONS if !versions && data == [3, 4] => versions = true,
+            // Twice, malformed, or nothing that belongs here
             _ => return None,
         }
         rest = &tail[length..];
@@ -171,8 +171,12 @@ mod tests {
         ] {
             assert!(ask(bad).is_err(), "{bad:?}");
         }
-        // Without a version, and with more behind the announced extensions
-        assert!(client_hello(&keys(), &[7; 32], "localhost", &message(&share)).is_err());
+        // Without a version, with another one or a longer field
+        for version in [&[][..], &[0, 43, 0, 2, 3, 3], &[0, 43, 0, 3, 3, 4, 0], &[0, 43, 0, 1, 3]] {
+            let retry = message(&[version, &share].concat());
+            assert!(client_hello(&keys(), &[7; 32], "localhost", &retry).is_err(), "{version:?}");
+        }
+        // More behind the announced extensions
         let mut longer = message(&[&VERSION[..], &share].concat());
         longer.push(0);
         assert!(client_hello(&keys(), &[7; 32], "localhost", &longer).is_err());
