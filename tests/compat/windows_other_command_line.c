@@ -12,10 +12,11 @@ API(U) OpenProcess(U, int, U);
 API(int) TerminateProcess(U, U);
 API(U) WaitForSingleObject(U, U);
 API(int) CloseHandle(U);
+API(U) GetLastError(void);
 API(void) Sleep(U);
 API(void) ExitProcess(U);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
-enum { QUERY_AND_READ = 0x410 };
+enum { QUERY = 0x400, QUERY_AND_READ = 0x410 };
 
 void mainCRTStartup(void) {
     static const W mark[] = L" /waiting-child";
@@ -42,6 +43,12 @@ void mainCRTStartup(void) {
     CHECK(string.bytes == 2 * (n + MARK - 1) && string.text);
     CHECK(ReadProcessMemory(other, string.text, seen, string.bytes, &done) && done == string.bytes);
     for (U i = 0; i < n + MARK - 1; ++i) CHECK(seen[i] == line[i]);
+    // The right to ask for the state does not include the memory.
+    U asking = OpenProcess(QUERY, 0, child[2]);
+    CHECK(asking && !NtQueryInformationProcess(asking, 0, basic, sizeof basic, &done) && basic[1]);
+    done = 77;
+    CHECK(!ReadProcessMemory(asking, basic[1] + 0x10, &parameters, 4, &done) && GetLastError() == 5 && !done);
+    CloseHandle(asking);
     CHECK(TerminateProcess(child[0], 0) && !WaitForSingleObject(child[0], 5000));
     CloseHandle(other);
     ExitProcess(0);

@@ -10,7 +10,7 @@ exports() { # DLL NAME@BYTES...
 }
 exports ntdll NtQueryInformationProcess@20
 exports kernel32 ReadProcessMemory@20 CreateProcessW@40 GetCommandLineW@0 OpenProcess@12 TerminateProcess@8 WaitForSingleObject@8 \
-    CloseHandle@4 Sleep@4 ExitProcess@4
+    CloseHandle@4 GetLastError@0 Sleep@4 ExitProcess@4
 clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-builtin -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_other_command_line.c" -o "$work/test.obj"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /timestamp:0 /safeseh:no \
