@@ -4,7 +4,43 @@ import unittest
 from struct import pack, unpack_from
 from unittest.mock import Mock, patch
 
-from asix import Cable, EchoTrace, Peer, echo, ip_packet, packet, unpack_ax88772
+from asix import Cable, DelayedReceive, EchoTrace, Peer, echo, ip_packet, packet, unpack_ax88772
+
+
+class DelayTest(unittest.TestCase):
+    def test_only_first_echo_is_held_once(self):
+        for ms in (50, 600):
+            delay = DelayedReceive(ms)
+            self.assertFalse(delay.hold(None, 0))
+            self.assertFalse(delay.hold(1, 0))
+            self.assertEqual(delay.timeout(0), 45)
+            self.assertTrue(delay.hold(0, 1))
+            end = 1 + ms / 1000
+            self.assertTrue(delay.hold(0, end - .001))
+            self.assertAlmostEqual(delay.timeout(end - .001), .001)
+            self.assertEqual(delay.timeout(end + 1), 0)
+            self.assertFalse(delay.hold(0, end))
+            self.assertFalse(delay.hold(0, end + .1))
+            self.assertEqual(delay.timeout(end), 45)
+
+    def test_requires_fresh_complete_poll(self):
+        poll = [(64, 6, 0, 0, 0), (192, 7, 16, 1, 2), (192, 7, 16, 1, 2),
+                (192, 7, 16, 4, 2), (192, 7, 16, 5, 2), (64, 10, 0, 0, 0)]
+        for split in range(1, len(poll) + 1):
+            delay = DelayedReceive(600)
+            delay.hold(0, 0)
+            for req in poll[:split]:
+                delay.control(req, .5)
+            delay.hold(0, .6)
+            for req in poll[split:]:
+                delay.control(req, .7)
+            self.assertFalse(delay.status.is_set())
+            for req in poll[:1] + poll[2:] + poll[:-1] + [(64, 10, 0, 0, 1)]:
+                delay.control(req, .8)
+            self.assertFalse(delay.status.is_set())
+            for req in poll:
+                delay.control(req, .9)
+            self.assertTrue(delay.status.is_set())
 
 
 class BatchTest(unittest.TestCase):

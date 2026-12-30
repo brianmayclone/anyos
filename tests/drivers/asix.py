@@ -105,9 +105,56 @@ class EchoTrace:
         return f"{sum(stage == 'reply decoded' for stage in self.stages.values())} replies decoded"
 
 
+class DelayedReceive:
+    """Hold the first variable echo on the USB side while still serving control."""
+    poll = ((64, 6, 0, 0, 0), (192, 7, 16, 1, 2), (192, 7, 16, 1, 2),
+            (192, 7, 16, 4, 2), (192, 7, 16, 5, 2), (64, 10, 0, 0, 0))
+
+    def __init__(self, milliseconds):
+        self.seconds = milliseconds / 1000
+        self.start = None
+        self.released = None
+        self.status = Event()
+        self.position = 0
+
+    def hold(self, seq, now):
+        if seq != 0 or self.released is not None:
+            return False
+        if self.start is None:
+            self.start = now
+        if now < self.start + self.seconds:
+            return True
+        self.released = now
+        print(f"USB IN echo 0 held for {now - self.start:.3f}s", flush=True)
+        return False
+
+    def timeout(self, now):
+        if self.start is not None and self.released is None:
+            return max(0, self.start + self.seconds - now)
+        return 45
+
+    def control(self, request, now):
+        if self.start is None or self.status.is_set():
+            return
+        if request == self.poll[0]:
+            print(f"PHY start +{now - self.start:.3f}s from hold", flush=True)
+        if self.released is None:
+            return
+        # Ignore partial polls straddling release. Both latched status reads
+        # and the final handoff to hardware MII control must be observed.
+        if request == self.poll[self.position]:
+            self.position += 1
+        else:
+            self.position = int(request == self.poll[0])
+        if self.position == len(self.poll):
+            print(f"PHY poll served +{now - self.released:.3f}s after release", flush=True)
+            self.status.set()
+
+
 class Cable(Peer):
     def __init__(self, sock, benchmark, transport, variable_count):
         self.transport = transport
+        self.delay = None
         self.trace = EchoTrace(variable_count)
         self.name = {ax88179_peer: b"AX88179", smsc95xx_peer: b"LAN95xx", None: b"AX88772"}[transport]
         self.benchmark = benchmark
@@ -124,6 +171,9 @@ class Cable(Peer):
 
     def exercise(self, guest):
         super().exercise(guest)
+        if self.delay:
+            check(self.delay.status.wait(2), 'no complete PHY poll after delayed receive')
+            print("PASS PHY poll after delayed USB IN")
         if not self.benchmark:
             return
 
@@ -217,8 +267,9 @@ def emulate(listener, controller, lan, cable):
         header_size = 12
         burst = []
         while True:
-            ready = select.select([sock, lan], [], [], 45)[0]
-            check(ready, 'timeout')
+            timeout = cable.delay.timeout(time.monotonic()) if cable.delay else 45
+            ready = select.select([sock, lan], [], [], timeout)[0]
+            check(ready or timeout < 45, 'timeout')
             if lan in ready:
                 length, = unpack('!I', lan.recv(4, socket.MSG_WAITALL))
                 frame = lan.recv(length, socket.MSG_WAITALL)
@@ -257,6 +308,8 @@ def emulate(listener, controller, lan, cable):
                     result = (result or b'')[:size]
                     n = len(result) if bm & 128 else size
                     send(100, pack('<4B3H', ep, req, bm, status, value, index, n) + result, ident)
+                    if cable.delay and status == 0:
+                        cable.delay.control((bm, req, value, index, size), time.monotonic())
                 elif kind == 101:
                     ep, _, n, stream, high = unpack('<BBHIH', data[:10])
                     if ep == 129:
@@ -286,8 +339,10 @@ def emulate(listener, controller, lan, cable):
                                 outgoing.clear()
                         send(101, data[:10], ident)
             while incoming and replies:
-                token, limit = incoming.pop(0)
                 block, seq = replies[0]
+                if cable.delay and cable.delay.hold(seq, time.monotonic()):
+                    break
+                token, limit = incoming.pop(0)
                 data = block[:limit]
                 send(101, pack('<BBHIH', 129, 0, len(data), 0, 0) + data, token)
                 if len(data) == len(block):
@@ -308,6 +363,8 @@ if __name__ == '__main__':
     family.add_argument('--smsc95xx', action='store_const', dest='transport', const=smsc95xx_peer)
     parser.add_argument('--variable-count', type=int, choices=(256, 4096, 16384, 61440), default=256,
                         help='variable-size echoes in batches of eight after reconnect (default 256, reserve 4096 IDs for benchmark)')
+    parser.add_argument('--delay-in', type=int, choices=(50, 600),
+                        help='hold the first AX88772 echo on pci-ohci (milliseconds)')
     parser.add_argument('--benchmark', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
@@ -315,12 +372,16 @@ if __name__ == '__main__':
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     parser.add_argument('--controller', choices=('qemu-xhci','pci-ohci'), default='qemu-xhci')
     args = parser.parse_args()
+    if args.delay_in and (args.transport or args.controller != 'pci-ohci'):
+        parser.error('--delay-in requires AX88772 on pci-ohci')
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(Path(tmp)/'device'))
         listener.listen()
         left,right=socket.socketpair()
         with left,right,ThreadPoolExecutor(max_workers=1) as pool:
             peer = Cable(left, args.benchmark, args.transport, args.variable_count)
+            if args.delay_in:
+                peer.delay = DelayedReceive(args.delay_in)
             fixture=pool.submit(emulate,listener,args.controller,right,peer)
             try:
                 run(args,Path(tmp)/'monitor',peer)
