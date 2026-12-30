@@ -137,10 +137,14 @@ pub mod running {
         format!("{}/home/lxe-{}/.runtime/bus-{number}", config.rootfs, process::getuid())
     }
 
+    /// Before a session starts: an older one can have had this number. Later the
+    /// file can already be the one of the new session.
+    pub fn clear(config: &LxeConfig, display: u32) {
+        let _ = fs::unlink(&bus_file(config, display));
+    }
+
     pub fn announce(config: &LxeConfig, program: &str, display: &str) {
-        let Some([file, bus]) = files(config, program, display) else { return };
-        // An older session can have had this number.
-        let _ = fs::unlink(&bus);
+        let Some([file, _]) = files(config, program, display) else { return };
         let text = format!("{} {} {display}", sys::uptime_ms(), process::getpid());
         let _ = fs::write_bytes(&file, text.as_bytes());
     }
