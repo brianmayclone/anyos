@@ -3,6 +3,8 @@
 from contextlib import contextmanager, redirect_stdout
 from io import StringIO
 from pathlib import Path
+import socket
+import struct
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -249,6 +251,72 @@ class PrintWindowTest(unittest.TestCase):
         with patch.object(usb_ended.time, "sleep", lambda _: events.append(("delay", self.printer.active))):
             self.printer.message(usb_ended.BULK, 123, bytes(10 + 4096))
         self.assertEqual(events, [("delay", 1), ("reply", None)])
+
+
+class WireTest(unittest.TestCase):
+    def setUp(self):
+        listener = socket.socket(socket.AF_UNIX)
+        self.addCleanup(listener.close)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.address = str(Path(folder.name) / "device")
+        listener.bind(self.address)
+        listener.listen()
+        self.device = Mock()
+        self.wire = usb_ended.Wire(listener, lambda sock: self.device)
+        self.header = struct.pack("<III", usb_ended.HELLO, 3, 10)
+
+    def transfer(self, packet, closing=True):
+        with self.wire, socket.socket(socket.AF_UNIX) as peer:
+            peer.connect(self.address)
+            if closing:
+                self.wire.closing.set()
+            peer.sendall(packet)
+
+    def test_complete_messages_before_shutdown(self):
+        self.transfer(self.header + b"abc" + struct.pack("<IIQ", usb_ended.BULK, 1, 2**40) + b"x")
+        self.assertFalse(self.wire.is_alive())
+        self.assertEqual(self.device.message.call_count, 2)
+        self.device.message.assert_called_with(usb_ended.BULK, 2**40, b"x")
+
+    def test_short_header(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.transfer(self.header[:5])
+        self.assertIsInstance(caught.exception.__cause__, struct.error)
+
+    def test_short_body_never_reaches_device(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.transfer(self.header + b"ab")
+        self.assertIsInstance(caught.exception.__cause__, EOFError)
+        self.device.message.assert_not_called()
+
+    def test_device_failure_survives_shutdown(self):
+        self.device.message.side_effect = ValueError("invalid transfer")
+        with self.assertRaises(RuntimeError) as caught:
+            self.transfer(self.header + b"abc")
+        self.assertIsInstance(caught.exception.__cause__, ValueError)
+
+    def test_early_eof(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.transfer(self.header + b"abc", closing=False)
+        self.assertIsInstance(caught.exception.__cause__, EOFError)
+
+    def test_early_broken_pipe(self):
+        self.device.message.side_effect = BrokenPipeError()
+        with self.assertRaises(RuntimeError) as caught:
+            self.transfer(self.header + b"abc", closing=False)
+        self.assertIsInstance(caught.exception.__cause__, BrokenPipeError)
+
+    def test_delayed_reply_at_shutdown(self):
+        self.device.message.side_effect = BrokenPipeError()
+        self.transfer(self.header + b"abc")
+        self.device.message.assert_called_once()
+
+    def test_no_connection_preserves_boot_error(self):
+        with self.assertRaisesRegex(ValueError, "boot"):
+            with self.wire:
+                raise ValueError("boot")
+        self.assertFalse(self.wire.is_alive())
 
 
 class CleanupTest(unittest.TestCase):

@@ -4,7 +4,7 @@ must be able to use the device, and everything must arrive as it was sent.
 
     python3 tests/drivers/usb_ended.py printer|camera|stick [--build build] [--kernel anyos_kernel.elf]
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import re
@@ -156,16 +156,45 @@ class Wire(threading.Thread):
     def __init__(self, listener, kind):
         super().__init__(daemon=True)
         self.listener, self.kind, self.device = listener, kind, None
+        self.closing = threading.Event()
+        self.error = None
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        # The VM has stopped. Also wake accept if boot failed before connect.
+        if self.device is None:
+            self.listener.shutdown(socket.SHUT_RDWR)
+        self.join(timeout=3)
+        if exc_type is None:
+            if self.is_alive():
+                raise TimeoutError("USB simulator did not stop")
+            if self.error is not None:
+                raise RuntimeError("USB simulator failed") from self.error
 
     def run(self):
-        sock = self.listener.accept()[0]
-        self.device = self.kind(sock)
-        self.device.send(HELLO, struct.pack("<64sI", b"late device", 0x72))
-        stream, head = sock.makefile("rb"), 12
-        while header := stream.read(head):
-            kind, length, ident = struct.unpack("<III" if head == 12 else "<IIQ", header)
-            head = 16
-            self.device.message(kind, ident, stream.read(length))
+        try:
+            with self.listener.accept()[0] as sock, sock.makefile("rb") as stream:
+                self.device = self.kind(sock)
+                self.device.send(HELLO, struct.pack("<64sI", b"late device", 0x72))
+                head = 12
+                while header := stream.read(head):
+                    kind, length, ident = struct.unpack("<III" if head == 12 else "<IIQ", header)
+                    head = 16
+                    body = stream.read(length)
+                    if len(body) != length:
+                        raise EOFError(f"short USB message: {len(body)} of {length} bytes")
+                    self.device.message(kind, ident, body)
+                if not self.closing.is_set():
+                    raise EOFError("USB simulator disconnected during test")
+        except (BrokenPipeError, ConnectionResetError) as error:
+            # A delayed reply may race QEMU closing its socket at shutdown.
+            if not self.closing.is_set():
+                self.error = error
+        except Exception as error:
+            self.error = error
 
 
 @contextmanager
@@ -396,9 +425,8 @@ def exercise(args, work, media):
             if args.stall_printer:
                 kind = lambda sock: Printer(sock, log)
             wire = Wire(listener, kind)
-            wire.start()
             extra = ["-chardev", f"socket,id=red,path={tmp}/device", "-device", "usb-redir,chardev=red,bus=usb.0"]
-        with boot(args, disk, log, tmp, extra) as vm:
+        with wire or nullcontext(), boot(args, disk, log, tmp, extra) as vm:
             monitor.settimeout(8)
             monitor.connect(f"{tmp}/monitor")
             guest = Guest(vm, monitor, log, False)
@@ -412,6 +440,8 @@ def exercise(args, work, media):
                     good = rounds(args, guest, log, name, mouse)
             else:
                 good = rounds(args, guest, log, name, None, wire) if wire else stick(args, guest, log)
+            if wire:
+                wire.closing.set()
     if wire and wire.device is None:
         print("FAIL: no USB device connected")
         return 1
