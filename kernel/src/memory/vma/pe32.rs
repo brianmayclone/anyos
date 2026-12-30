@@ -1,5 +1,6 @@
 //! Snapshot the low address window once when a PE32 mmap search fails.
-//! These are virtual bytes. Backing types can overlap, so they are not added.
+//! Virtual byte counts can overlap. Only tracked shared files and device
+//! areas have separate totals. Direct device PTEs count towards used only.
 use super::{ProcessVmas, Ranges};
 
 #[derive(Debug)]
@@ -37,8 +38,8 @@ pub(super) fn occupancy(proc: &ProcessVmas) -> Occupancy {
 impl Occupancy {
     pub(super) fn report(self, request: u64) {
         crate::serial_verbose_println!(
-            "PE32 mmap: request={} used={} reservations={} files={} devices={} largest_gap={}",
-            request, self.used, self.reserved, self.files, self.devices, self.largest_gap
+            "PE32 mmap: tid={} request={} used={} reservations={} shared_files={} device_areas={} largest_gap={}",
+            crate::task::scheduler::debug_current_tid(), request, self.used, self.reserved, self.files, self.devices, self.largest_gap
         );
     }
 }
