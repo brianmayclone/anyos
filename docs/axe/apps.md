@@ -260,7 +260,7 @@ this round. The other seven apps ran from staged APKs.
 | MapFlip | 1.5.6 | x86-64 | ✓ | **✓** Turned a link of Apple Maps into coordinates. |
 | Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. Saved “test 7945” in QuickNote and read it back on the third app launch. The VM stayed running. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
-| Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
+| Material Files | 1.7.5 | x86-64 | ✓ | **✓** Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account. With network and audio disabled, the tester created an empty `Probe38.txt` in Documents and used **Save file** to copy it to Download. Both folders listed the file as 0 B. |
 | MeteoCompare | 1.28.0 | x86-64 | ✓ | **✓** Searched a town and compared the forecasts of nine weather models. |
 | Money Manager Ex | 5.6.3-release | x86-64 | ✓ | **✓** Created a database and an account and booked an expense, the balance was right after the second start. |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ | **✓** Played a film with sound that was opened from Finder. |
