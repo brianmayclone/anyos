@@ -2,6 +2,28 @@
 
 [Windows compatibility matrix](../app-compatibility.md#windows-apps) · [Reproduce the offline check](#reproduce-the-offline-check)
 
+## Opening Office installers from Downloads
+
+On 30 December 2026 we used Surf as root on a disposable anyOS 0.6.9436
+LXE image. Its metadata named an older commit. We compared the kernel ELF,
+Surf, Finder, compositor, WXE and WXE UI in the base build with the release
+build at `84c2e0fd67`. All six matched. We used the
+[desktop download procedure](../../tests/compat/windows_apps.md#office-downloads-through-the-desktop)
+without a guest terminal or a manual copy into drive C.
+
+- Microsoft 365 Apps required sign-in to install the desktop suite. We
+  stopped there.
+- The Office Deployment Tool 16.0.20527.20150 opened its license dialog
+  from both Finder and Surf's download list. We cancelled both launches.
+- For Microsoft 365 Access Runtime, the German 64-bit link downloaded
+  `OfficeSetup.exe`. Double-clicking it in Surf's download list started
+  the 32-bit bootstrapper from `/Users/root/Downloads`. WXE logged a
+  successful open of `C:\Users\root\Downloads\OfficeSetup.exe`. The
+  64-bit Click-to-Run service and client started and the download window
+  showed the Access icon.
+- We saved the German 32-bit download as `OfficeSetup für Access (1).exe`.
+  Finder and Surf displayed the same name.
+
 ## Word startup and App-V reads on 30 December 2026
 
 We compared WXE at `9f9a86548be4` (A) with a private experiment (B) that
