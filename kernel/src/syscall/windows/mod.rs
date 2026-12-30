@@ -23,6 +23,8 @@ mod codepage;
 pub(crate) mod console;
 pub(crate) mod console_events;
 mod processor_times;
+#[cfg(target_arch = "x86_64")]
+mod pseudo_console;
 mod trace;
 #[cfg(target_arch = "x86_64")]
 mod durations;
@@ -572,6 +574,7 @@ fn detach_process(pd: u64) -> Remains {
         services::cleanup(pd);
         console::cleanup(pd);
         console_events::cleanup(pd);
+        pseudo_console::cleanup(pd);
         crate::task::jobs::cleanup(pd);
         debugger::process_ended(pd);
         handles::record_times(pd);
@@ -1383,6 +1386,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CONSOLE_OPEN => return console::open(),
         WXE_PRIV_CONSOLE_CLOSE => return console::close(),
         WXE_PRIV_CONSOLE_KEYS => return console::keys(a1 as u32 != 0),
+        0x0342 => return pseudo_console::dispatch(a1 as u32, a2 as u32, a3, a4 as u32),
         WXE_PRIV_CONSOLE_PROCESSES => return console::processes(a1, a2 as u32),
         WXE_PRIV_CONSOLE_EVENTS => return console_events::dispatch(a1 as u32, a2 as u32, a3 as u32),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),
@@ -2384,7 +2388,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
         if !places::editable(&path) {
             return None;
         }
-        path
+        pseudo_console::library(&dll, path)
     } else if bare && application_d3d11(pd, &dll) {
         if app_dir.is_empty() { return None; }
         alloc::format!("{app_dir}/{dll}")
@@ -3612,8 +3616,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             priority::of_child(mode, priority_boost(current_process_pd())),
             (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits,
             (mode & 512 != 0).then_some((mode >> 10 & 15) as u8),
-            (mode & 0x4000 != 0).then_some(
-                if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }),
+            console::Streams::of_mode(mode),
             service.map(|ids| loader::windows::approval::Account { ids, approved: None }),
             mode & 0x40000 != 0)
     };

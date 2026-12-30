@@ -5,6 +5,7 @@
 // PE32+ returns the kernel's process handle, which other processes can take
 // over. There a record only serves the first thread and the job.
 #include "dispatcher.h"
+#include "pseudo_console.h"
 
 #ifdef _M_IX86
 #define WxeSpawnChild(app, args, wide, fds) wxe_call(0x29f, U(app), U(args), wide, U(fds))
@@ -338,13 +339,14 @@ typedef struct {
     u32 single; // attributes that are one number, by bit
     u32 childless;
     uintptr_t job;
+    const WxePseudo *console;
 } StartupAttributes;
 #ifdef _WIN64
 u32 ResumeThread(uintptr_t);
 enum { STARTUP_MAGIC = 0x57584541 };
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 static int used(const StartupAttributes *list) {
-    return (list->handles != NULL) + list->mitigations + (list->job != 0) + (list->single >> 14 & 1) +
+    return (list->handles != NULL) + list->mitigations + (list->job != 0) + (list->console != NULL) + (list->single >> 14 & 1) +
            (list->single >> 15 & 1) + (list->single >> 18 & 1) + (list->single >> 26 & 1);
 }
 int WIN(InitializeProcThreadAttributeList, 16)
@@ -435,6 +437,16 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
         if (key == 0x2000e) list->childless = *(const u32 *)value & 1;
         return 1;
     }
+#ifdef _WIN64
+    if (key == 0x20016) { // PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, the value is the HPCON itself
+        if (bytes != sizeof(uintptr_t) || list->console || list->capacity <= (u32)used(list)) {
+            SetLastError(list->console ? 698 : 87);
+            return 0;
+        }
+        list->console = value;
+        return 1;
+    }
+#endif
     if (key != 0x20002) { // PROC_THREAD_ATTRIBUTE_HANDLE_LIST
         // Never discard an unsupported mitigation or security request.
         SetLastError(50);
@@ -762,6 +774,19 @@ static int launch(const void *app, const void *tail, const void *exact, const vo
 #ifdef _M_IX86
     u16 system[512];
     app = redirect_system(app, wide, system, 512);
+#endif
+#ifdef _WIN64
+    if (attributes && attributes->console) {
+        // Bit 15 alone. A window of its own is not wanted then.
+        mode = (mode & ~0xc000u) | 0x8000;
+        if (!wxe_pseudo_next_child(attributes->console)) {
+            enter();
+            child->open = 0;
+            leave();
+            SetLastError(6);
+            return 0;
+        }
+    }
 #endif
     SetLastError(0);
     uint64_t spawned = flags & BY_ADMINISTRATOR ? start_approved()

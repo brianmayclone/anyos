@@ -621,7 +621,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:console:screen-info" => priv_syscall_stub(0x0213),
         "win32:console:get-mode" => priv_syscall_stub(0x0214),
         "win32:console:set-mode" => priv_syscall_stub(0x0215),
-        "win32:console:open" => priv_syscall_stub(0x0217),
+        "win32:console:open" => priv_syscall_stub(0x0217), "win32:console:pseudo" => priv_syscall_stub(0x0342),
         "win32:console:close" => priv_syscall_stub(0x0218),
         "win32:console:keys" => priv_syscall_stub(0x0219),
         "win32:console:processes" => priv_syscall_stub(0x0328),
