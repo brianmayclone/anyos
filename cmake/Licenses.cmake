@@ -31,6 +31,7 @@ set(ANYOS_LICENSES
   "toybox|third_party/toybox/LICENSE"
   "uacpi|third_party/uacpi/LICENSE"
   "webp|libs/libimage/src/webp/codec/LICENSE-MIT"
+  "winget-pkgs|libs/libmsstore/winget/LICENSE"
   "wpa_core|third_party/wpa_core/LICENSE"
   "wpa_core|third_party/wpa_core/PATENTS"
   "zlib|third_party/zlib/LICENSE"
