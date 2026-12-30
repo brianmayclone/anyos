@@ -43,7 +43,7 @@ pub(crate) mod fontd_client;
 
 // ── System font paths (loaded at runtime via fontd or disk fallback) ────
 
-const FONT_PATHS: [&[u8]; 7] = [
+const FONT_PATHS: [&[u8]; 8] = [
     b"/System/fonts/inter-regular.ttf",
     b"/System/fonts/inter-bold.ttf",
     b"/System/fonts/inter-light.ttf",
@@ -51,6 +51,7 @@ const FONT_PATHS: [&[u8]; 7] = [
     b"/System/fonts/jetbrains-mono.ttf",
     b"/System/fonts/NotoColorEmoji.ttf",
     b"/System/fonts/dejavu-sans.ttf",
+    b"/System/fonts/eb-garamond.ttf",
 ];
 
 /// Get the full disk path for a system font by ID.

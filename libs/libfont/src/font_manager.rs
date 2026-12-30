@@ -733,8 +733,8 @@ impl Drop for ManagerLock {
 
 // ─── Public API (called from extern "C" exports) ────────────────────────
 
-/// System font filenames (indexed by font ID 0-6).
-const FONT_FILENAMES: [&[u8]; 7] = [
+/// System font filenames (indexed by font ID 0-7).
+const FONT_FILENAMES: [&[u8]; 8] = [
     b"inter-regular.ttf",           // ID 0 — primary UI font
     b"inter-bold.ttf",      // ID 1
     b"inter-light.ttf",      // ID 2
@@ -742,6 +742,7 @@ const FONT_FILENAMES: [&[u8]; 7] = [
     b"jetbrains-mono.ttf",     // ID 4 — monospace
     b"NotoColorEmoji.ttf",  // ID 5 — emoji
     b"dejavu-sans.ttf",     // ID 6 — symbols and further scripts
+    b"eb-garamond.ttf",     // ID 7 — serif for books, lazy
 ];
 
 /// Initialize the font manager.

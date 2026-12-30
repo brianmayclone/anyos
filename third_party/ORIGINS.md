@@ -87,6 +87,7 @@ are part of the image.
 | `jetbrains-mono.ttf` | `fonts/ttf/JetBrainsMonoNL-Regular.ttf` of [JetBrains Mono 2.304](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304) |
 | `NotoColorEmoji.ttf` | [Noto Emoji](https://github.com/googlefonts/noto-emoji) |
 | `dejavu-sans.ttf` | `ttf/DejaVuSans.ttf` of [DejaVu 2.37](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37) |
+| `eb-garamond.ttf` | `ofl/ebgaramond/EBGaramond[wght].ttf` of [Google Fonts](https://github.com/google/fonts/tree/main/ofl/ebgaramond), SIL Open Font License 1.1 |
 
 ## Intel wireless firmware
 
