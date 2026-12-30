@@ -126,6 +126,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Mac programs
 
+- MXE can open Mac apps whose startup script names a Mach-O interpreter inside the same app bundle.
 - Mac apps for Apple silicon can pass up to four arguments directly in registers for common memory, string and file operations. This reduces argument copying when tools such as jq write JSON.
 
 ## 0.6.9171 (2026-12-29)
