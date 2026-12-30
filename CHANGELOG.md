@@ -2,6 +2,21 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
+## Next version
+
+### App Store
+
+- Use the keyboard to search the Microsoft Store, switch between editions and review an installation (#2899).
+- The Store opens Mousepad when its package also installs a settings tool. App icons can load again when the network returns (#2996, #2997, #2998).
+- For Chrome and Minecraft, the Store asks once for Linux setup and dependencies, then separately for the selected file. File names can contain spaces. LXE checks the package name before installing the local file (#2417, #3003, #3007, #3008).
+
+### Windows programs
+
+- The 64-bit SumatraPDF installer now shows both button labels in full (#2893).
+- More 32-bit programs can reopen standard streams, handle Unicode paths, read environment variables, format numbered arguments and read console keys without echo (#2990, #2991, #2993, #2841).
+- Windows Installer checks property comparisons in launch conditions and accepts validated standard action references from merged modules (#2989, #3012).
+- Windows Installer waits for its worker to close the reply pipe after an installation, removal or error. Windows processes give native helpers already closing files up to 100 ms in total to finish on exit (#2992).
+
 ## 0.6.10009 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).
