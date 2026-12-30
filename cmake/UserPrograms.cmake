@@ -432,6 +432,16 @@ file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
 )
 
 list(APPEND _WS_RS "${CMAKE_SOURCE_DIR}/apps/contacts/mcp.json" ${_GPU_API} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
+# Store and mxe embed these inputs at compile time. The runtime tables
+# copied by store-data below do not need a workspace rebuild.
+list(APPEND _WS_RS
+  "${CMAKE_SOURCE_DIR}/libs/libmxecore/catalog.tsv"
+  "${CMAKE_SOURCE_DIR}/libs/libmsstore/winget/catalog.tsv"
+  "${CMAKE_SOURCE_DIR}/apps/store/android-categories.tsv"
+  "${CMAKE_SOURCE_DIR}/apps/store/debian-companions.tsv"
+  "${CMAKE_SOURCE_DIR}/apps/store/debian-icons.tsv"
+  "${CMAKE_SOURCE_DIR}/apps/store/vendor-icons.tsv"
+  "${CMAKE_SOURCE_DIR}/assets/screenshots/anyos-blender-cycles.png")
 # The certificate tool embeds its CA bundle and compiles a defensive C adapter.
 list(APPEND _WS_RS
   "${CMAKE_SOURCE_DIR}/apps/anysonar/cert_validate.c"
