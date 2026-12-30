@@ -420,6 +420,11 @@ impl PageLoadState {
 }
 
 impl TabState {
+    pub(crate) fn accepts_frame_response(&self, node: usize, revision: u64, src: &str) -> bool {
+        self.frame_revisions.get(&node) == Some(&revision)
+            && self.webview.accepts_frame_response(node, src)
+    }
+
     pub(crate) fn begin_frame_navigation(&mut self, node: usize) -> u64 {
         let revision = self.frame_revisions.entry(node).or_default();
         *revision += 1;

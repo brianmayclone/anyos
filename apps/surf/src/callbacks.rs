@@ -422,6 +422,11 @@ pub(crate) fn submit_form(tab_index: usize, submitter: usize) -> bool {
         if !matches!(url.scheme.as_str(), "http" | "https") {
             return false;
         }
+        // An inline document is managed by the srcdoc renderer. Do not
+        // consume its request key or send a form into the main tab.
+        if tab.webview.dom().is_none_or(|dom| dom.attr(node_id, "srcdoc").is_some()) {
+            return false;
+        }
         crate::resources::claim_frame_source(tab, node_id);
         let revision = tab.begin_frame_navigation(node_id);
         let page = &tab.webview;

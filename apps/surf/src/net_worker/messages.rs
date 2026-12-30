@@ -146,6 +146,7 @@ pub(crate) enum FetchResult {
     },
     /// The address of an embedded page leads to a file to keep.
     FrameFile {
+        src: String,
         node_id: usize,
         revision: u64,
         post: bool,

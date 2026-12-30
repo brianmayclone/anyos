@@ -511,13 +511,19 @@ pub(crate) fn image_backlog_full(tab_index: usize, limit: usize) -> bool {
 /// Give results of one page back, so that the next UI poll sees them first.
 /// Processing an earlier one may have started another page in the tab.
 pub(crate) fn put_results_back(results: Vec<FetchResult>) {
+    defer_results(results);
+    notify_result_ready();
+}
+
+// When a script holds the DOM, let the poll timer retry without repeatedly
+// waking the UI while the same script still runs.
+pub(crate) fn defer_results(results: Vec<FetchResult>) {
     let Some(page) = results.first().map(FetchResult::page) else { return };
     with_mailboxes(|boxes| {
         if PAGES.is_valid(page) {
             boxes.put_back(page, results);
         }
     });
-    notify_result_ready();
 }
 
 /// The number of the page that follows `previous` in its tab. Pending

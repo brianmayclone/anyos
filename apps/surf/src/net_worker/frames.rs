@@ -311,7 +311,7 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
                 tab_index,
                 within,
                 node_id,
-                src,
+                src: src.clone(),
                 url,
                 body_len: resp.body.len(),
                 child_frame: None,
@@ -329,7 +329,7 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
             });
             if saves_files && resp.transfer.is_some() && http::download::kept_from_frame(&resp.headers) {
                 enqueue_result(FetchResult::FrameFile {
-                    tab_index, node_id, revision, post: posted.is_some(), response: resp, generation,
+                    tab_index, node_id, revision, src, post: posted.is_some(), response: resp, generation,
                 });
             }
         }
