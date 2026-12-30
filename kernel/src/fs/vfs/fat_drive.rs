@@ -317,9 +317,18 @@ pub(super) fn put_away(drive: &Drive, clean: bool) -> u8 {
 
 /// Everything written so far is on the medium.
 pub(super) fn settle(drive: &Drive) -> Result<(), FsError> {
-    let disk = put_away(drive, true);
-    flush_blockcache_for_disks(&[disk]);
-    if crate::drivers::storage::flush_disk_checked(disk) { Ok(()) } else { Err(FsError::IoError) }
+    let disk = {
+        let mut volume = drive.lock();
+        volume.close()?;
+        volume.medium().disk
+    };
+    // A device flush cannot recover sectors that failed to leave the cache.
+    if !crate::fs::blockcache::writeback_flush_checked(disk).1
+        || !crate::drivers::storage::flush_disk_checked(disk)
+    {
+        return Err(FsError::IoError);
+    }
+    Ok(())
 }
 
 pub(super) fn space(drive: &Drive) -> StatFs {

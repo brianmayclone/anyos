@@ -210,6 +210,13 @@ def check_events():
 def host_check():
     check_events()
     with media() as (old, new):
+        # On this fresh FAT16 volume the guest allocates from cluster 2.
+        # Require the source to occupy it so the remaining space is contiguous.
+        data = old.read_bytes()
+        word = lambda i: int.from_bytes(data[i:i + 2], "little")
+        first = (word(14) + data[16] * word(22)) * word(11) + word(17) * 32
+        if not data.startswith(payload(OLD), first):
+            raise RuntimeError("gap before FAT16 source")
         if partial_copy(old):
             raise RuntimeError("untouched source counted as a copy")
         add(old, "COPY.BIN", payload(OLD)[:65536])

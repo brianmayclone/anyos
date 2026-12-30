@@ -66,7 +66,10 @@ def add(path, name, content):
     start = root + slots * 32
     form, step, end = ("<I", 4, 0x0FFFFFFF) if wide else ("<H", 2, 0xFFFF)
     count = -(-len(content) // cluster)
-    first = next(n for n in range(3, 1000) if struct.unpack_from(form, data, reserved * 512 + n * step)[0] == 0)
+    # FAT16 has a fixed root outside the data area. Skipping cluster 2
+    # would leave a hole before the source and split the guest's first copy.
+    first_data = 3 if wide else 2
+    first = next(n for n in range(first_data, 1000) if struct.unpack_from(form, data, reserved * 512 + n * step)[0] == 0)
     for table in range(tables):
         for i in range(count):
             at = (reserved + table * length) * 512 + (first + i) * step
