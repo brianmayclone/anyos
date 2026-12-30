@@ -16,6 +16,7 @@ use core::ops::Range;
 use super::places::{Kind, Site, INSIDE, SQUARE};
 use super::cove::Cove;
 use super::kept::Kept;
+use super::wayside::Wayside;
 use super::volcano::{self, Volcano};
 use super::{dice, mix, wild, Column, Origin, Region, campaign, EIKDAL};
 use crate::block;
@@ -396,11 +397,14 @@ pub struct Lines {
     cove: OnceCell<Option<Cove>>,
     /// Where the land stays as an older game made it.
     pub kept: Kept,
+    /// Where somebody had changed something before sunflowers led to the lake.
+    pub trodden: Kept,
+    wayside: OnceCell<Wayside>,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default() }
+        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default(), trodden: Default::default(), wayside: Default::default() }
     }
 
     /// The place whose ground reaches this column.
@@ -416,6 +420,11 @@ impl Lines {
     /// The still lake of this world.
     pub fn cove(&self) -> Option<Cove> {
         *self.cove.get_or_init(|| if self.of.land < super::cove::SINCE { None } else { super::cove::find(self, &Default::default()) })
+    }
+
+    /// The sunflowers on the way to it.
+    pub(super) fn wayside(&self) -> &Wayside {
+        self.wayside.get_or_init(|| Wayside::new(self))
     }
 
     /// The same land with the lake where a world has it, or without one.

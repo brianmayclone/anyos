@@ -270,7 +270,7 @@ pub(super) fn shoots(
 fn the_old_tree_keeps_its_shade_when_the_sprays_go() {
     use super::{build_chunk_mesh, Kind, World, FLOATS_PER_VERTEX};
     let mut world = World::with_land(1, crate::land::NEWEST);
-    world.settle(Some([13, 65, 9]), Default::default());
+    world.settle(Some([13, 65, 9]), Default::default(), Default::default());
     let [x, y, z] = world.lines.cove().unwrap().tree();
     let [x, y, z] = [x, y, z].map(|i| i as usize);
     let mut chunk = crate::world::Chunk::new();

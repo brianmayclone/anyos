@@ -65,6 +65,11 @@ fn lake_of(v: &Value) -> Option<[i32; 3]> {
     Some([x as i32, crate::world::SEA_LEVEL + 1, z as i32])
 }
 
+/// Rows of chunks.
+fn rows_of(v: &Value) -> Option<Vec<[i32; 3]>> {
+    v.as_array().map(|_| lore::numbers(v).chunks_exact(3).map(|r| [r[0], r[1], r[2]].map(|n| n as i32)).collect())
+}
+
 pub(super) fn write_index(items: &[WorldSummary]) -> String {
     let mut root = Value::new_object();
     let mut worlds = Value::new_array();
@@ -301,7 +306,8 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
 
     let snapshot = WorldSnapshot {
         lake: lake_of(&root["lake"]),
-        kept: root["kept"].as_array().map(|_| lore::numbers(&root["kept"]).chunks_exact(3).map(|r| [r[0], r[1], r[2]].map(|n| n as i32)).collect()),
+        kept: rows_of(&root["kept"]),
+        trodden: rows_of(&root["trodden"]),
         lore: lore::read(&root["lore"]),
         markets: market::read(&root["markets"]),
         charts: charts::read(&root["charts"]),
@@ -367,10 +373,11 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
         root.set("lake", place);
     }
 
-    if let Some(rows) = &snapshot.kept {
-        let mut kept = Value::new_array();
-        rows.iter().flatten().for_each(|n| kept.push((*n as i64).into()));
-        root.set("kept", kept);
+    for (name, rows) in [("kept", &snapshot.kept), ("trodden", &snapshot.trodden)] {
+        let Some(rows) = rows else { continue };
+        let mut all = Value::new_array();
+        rows.iter().flatten().for_each(|n| all.push((*n as i64).into()));
+        root.set(name, all);
     }
 
     let mut player = Value::new_object();

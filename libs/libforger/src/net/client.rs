@@ -68,6 +68,7 @@ pub struct Client {
     frames: Frames,
     /// Chunks that stay as they are, until the world begins.
     kept: Rows,
+    trodden: Rows,
     beat: f32,
     /// Places to glide to: cubes by key, creatures by number.
     cubes: BTreeMap<u32, V3>,
@@ -94,6 +95,7 @@ impl Client {
             others: Vec::new(),
             out: ToServer::Hello { name: String::from(name) }.encode(),
             kept: Rows::new(),
+            trodden: Rows::new(),
             frames: Frames::default(),
             beat: 0.0,
             cubes: BTreeMap::new(),
@@ -124,7 +126,7 @@ impl Client {
                 Ok(Some(frame)) => ToGuest::decode(&frame),
                 Err(()) => None,
             };
-            let Some(message) = message.filter(|m| self.begun || matches!(m, ToGuest::Kept(_) | ToGuest::Welcome { .. } | ToGuest::Refused(_))) else {
+            let Some(message) = message.filter(|m| self.begun || matches!(m, ToGuest::Kept(_) | ToGuest::Trodden(_) | ToGuest::Welcome { .. } | ToGuest::Refused(_))) else {
                 news.push(News::Lost(String::from("The server sent data this game does not understand.")));
                 return news;
             };
@@ -136,14 +138,16 @@ impl Client {
         match message {
             ToGuest::Welcome { id, seed, land, lake, survival, spawn, day_seconds, hour } => {
                 let mut world = World::with_land(seed, land);
-                world.settle(lake, Kept::of(&core::mem::take(&mut self.kept)));
+                let [kept, trodden] = [&mut self.kept, &mut self.trodden].map(|rows| Kept::of(&core::mem::take(rows)));
+                world.settle(lake, kept, trodden);
                 *sim = Sim::new(world);
                 self.id = id;
                 self.begun = true;
                 news.push(News::Begin { survival, spawn, day_seconds, hour });
             }
             ToGuest::Kept(rows) if !self.begun && self.kept.len() < 1 << 20 => self.kept.extend(rows),
-            ToGuest::Kept(_) => {}
+            ToGuest::Trodden(rows) if !self.begun && self.trodden.len() < 1 << 20 => self.trodden.extend(rows),
+            ToGuest::Kept(_) | ToGuest::Trodden(_) => {}
             ToGuest::Refused(why) => news.push(News::Lost(why)),
             ToGuest::Edits(list) => {
                 for ([x, y, z], id) in list {

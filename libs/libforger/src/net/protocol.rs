@@ -34,7 +34,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 45;
+pub const VERSION: u16 = 46;
 /// TCP for the game, UDP to find it in the local network.
 pub use super::rules::PORT;
 /// Longest frame a guest may send.
@@ -168,6 +168,8 @@ pub enum ToGuest {
     Edits(Vec<(Cell, block::Id)>),
     /// Rows of chunks that stay as an older game made them, before `Welcome`.
     Kept(Vec<[i32; 3]>),
+    /// The same for places without new flowers.
+    Trodden(Vec<[i32; 3]>),
     /// A dry excavation is still tracked. None removes it.
     Rain(Vec<(Cell, Option<f32>)>),
     Joined { id: u32, name: String },
@@ -548,8 +550,8 @@ impl ToGuest {
                 }
                 o.done()
             }
-            Self::Kept(list) => {
-                let mut o = Out::new(46);
+            Self::Kept(list) | Self::Trodden(list) => {
+                let mut o = Out::new(if matches!(self, Self::Kept(_)) { 46 } else { 47 });
                 o.u16(list.len() as u16);
                 for [x, z, n] in list {
                     o.u32(*x as u32).u32(*z as u32).u16(*n as u16);
@@ -861,6 +863,7 @@ impl ToGuest {
             2 => Self::Refused(r.text(CHAT)?),
             3 => Self::Edits(r.list(12, |r| Some((r.cell()?, r.block()?)))?),
             46 => Self::Kept(r.list(10, |r| Some([r.u32()? as i32, r.u32()? as i32, r.u16()? as i32]))?),
+            47 => Self::Trodden(r.list(10, |r| Some([r.u32()? as i32, r.u32()? as i32, r.u16()? as i32]))?),
             45 => Self::Rain(r.list(11, |r| {
                 let cell = r.cell()?;
                 let level = if r.flag()? { Some(r.f32().filter(|v| (0.0..=1.0).contains(v))?) } else { None };

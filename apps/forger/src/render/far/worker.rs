@@ -7,20 +7,23 @@ use core::sync::atomic::{AtomicBool, AtomicU8, Ordering::*};
 use anyos_std::process::Thread;
 
 use crate::block;
+use crate::land::kept::Kept;
 use crate::mesh::distant::{self, Region, SIDE};
-use crate::world::World;
+use crate::world::{Made, World};
 
 /// What to build: a region of a world with the changes people made there.
 pub struct Order {
-    pub of: (u32, u8, Option<[i32; 3]>),
+    pub of: Made,
     pub key: (i32, i32),
     pub fine: bool,
     pub blooming: bool,
     pub changes: Vec<([i32; 3], block::Id)>,
+    /// Chunks without new flowers.
+    pub trodden: Vec<[i32; 3]>,
 }
 
 pub struct Done {
-    pub of: (u32, u8, Option<[i32; 3]>),
+    pub of: Made,
     pub key: (i32, i32),
     pub region: Region,
 }
@@ -89,19 +92,19 @@ pub fn done() -> Option<Done> {
 }
 
 fn run() {
-    let mut world: Option<World> = None;
+    let mut last: Option<(Made, World)> = None;
     loop {
         let Some(order) = ORDER.take() else {
             anyos_std::process::sleep(4);
             continue;
         };
-        if world.as_ref().is_none_or(|w| (w.seed, w.land, w.lake()) != order.of) {
-            let mut fresh = World::with_land(order.of.0, order.of.1);
-            fresh.settle(order.of.2, Default::default());
+        // Chunks of another world look like those of this one.
+        if last.as_ref().is_none_or(|(of, _)| *of != order.of) {
+            let mut fresh = order.of.again();
             fresh.shallow = true;
-            world = Some(fresh);
+            last = Some((order.of, fresh));
         }
-        let Some(world) = &mut world else { continue };
+        let Some((_, world)) = &mut last else { continue };
         world.blooming = order.blooming;
         let region = build(world, &order);
         while !DONE.free() {
@@ -122,6 +125,7 @@ fn build(world: &mut World, order: &Order) -> Region {
     if differs(world) {
         world.chunks.clear();
     }
+    world.lines.trodden = Kept::of(&order.trodden);
     world.modifications = order.changes.iter().map(|&([x, y, z], id)| ((x, y, z), id)).collect();
     world.chunks.retain(|&(x, z), _| around(x, x0) && around(z, z0));
     for (z, x) in (z0..z0 + SIDE + 2).flat_map(|z| (x0..x0 + SIDE + 2).map(move |x| (z, x))) {

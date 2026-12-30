@@ -264,6 +264,27 @@ const BUILT: u8 = 255;
 /// The same for one below a bridge.
 const SPANNED: u8 = 254;
 
+/// What the untouched land of a world is made from. Land of the same makes
+/// is the same wherever it is made.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Made {
+    pub seed: u32,
+    pub land: u8,
+    pub lake: Option<[i32; 3]>,
+    /// Stands for the chunks without new flowers.
+    pub trodden: u32,
+}
+
+impl Made {
+    /// A world that is made so, still without any chunk. It has to be told
+    /// which chunks go without new flowers before it makes them.
+    pub fn again(&self) -> World {
+        let mut world = World::with_land(self.seed, self.land);
+        world.settle(self.lake, Default::default(), Default::default());
+        world
+    }
+}
+
 pub struct World {
     pub chunks: chunks::Chunks,
     pub seed: u32,
@@ -420,11 +441,18 @@ impl World {
     }
 
     /// Put the still lake where this world has it, before any land is made.
-    /// Chunks in `kept` stay as an older game made them.
-    pub fn settle(&mut self, lake: Option<[i32; 3]>, kept: land::kept::Kept) {
+    /// Chunks in `kept` stay as an older game made them, no new flowers come
+    /// up in those that are `trodden`.
+    pub fn settle(&mut self, lake: Option<[i32; 3]>, kept: land::kept::Kept, trodden: land::kept::Kept) {
         debug_assert!(self.chunks.is_empty());
         self.lines = land::Lines::with_lake(self.lines.of, lake);
         self.lines.kept = kept;
+        self.lines.trodden = trodden;
+    }
+
+    /// What the untouched land is made from.
+    pub fn made(&self) -> Made {
+        Made { seed: self.seed, land: self.land, lake: self.lake(), trodden: self.lines.trodden.mark() }
     }
 
     /// Where the still lake is, for whoever makes the same world again.

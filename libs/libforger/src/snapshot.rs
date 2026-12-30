@@ -60,6 +60,8 @@ pub struct WorldSnapshot {
     pub lake: Option<[i32; 3]>,
     /// Chunks that stay as they were, unknown in saves of older games.
     pub kept: Option<crate::land::kept::Rows>,
+    /// The same for places without new flowers.
+    pub trodden: Option<crate::land::kept::Rows>,
     pub player: PlayerSnapshot,
     pub inventory_counts: [u16; block::KINDS],
     pub inventory_hotbar: [block::Id; HOTBAR_SLOTS],
@@ -149,6 +151,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
     WorldSnapshot {
         lake: None,
         kept: Some(Vec::new()),
+        trodden: Some(Vec::new()),
         favours: BTreeMap::new(),
         markets: Default::default(),
         charts: Vec::new(),

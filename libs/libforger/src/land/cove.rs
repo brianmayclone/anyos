@@ -44,7 +44,7 @@ pub struct Cove {
 pub const AHEAD: V3 = [0.0, 0.0, 1.0];
 
 /// The land as it was before anybody, in the way of each world.
-fn raw(o: Origin, x: i32, z: i32) -> Column {
+pub(super) fn raw(o: Origin, x: i32, z: i32) -> Column {
     if o.land > 0 {
         return wild(o.seed, x, z);
     }
@@ -123,6 +123,11 @@ impl Cove {
         let shift = (self.seed & 511) as f32;
         let wild = smooth(7.0, 24.0, sqrt(dx * dx + dz * dz));
         sqrt(u * u + v * v) + noise2d(x as f32 * 0.043 + shift, z as f32 * 0.043) * 0.17 * wild
+    }
+
+    /// Whether a column is part of the water.
+    pub(super) fn wet(&self, x: i32, z: i32) -> bool {
+        self.around(x, z) && self.edge(x, z) < 1.0
     }
 
     /// Whether a column is near enough to ask for more.
@@ -220,6 +225,11 @@ impl Cove {
     /// The middle of the castle, in its floor.
     pub fn castle(&self) -> [i32; 3] {
         [self.pos[0], self.pos[1] + UP as i32, self.pos[2] - HEIGHT as i32]
+    }
+
+    /// The middle of the sunflowers.
+    pub fn field(&self) -> [i32; 2] {
+        [self.pos[0], self.pos[2] - FIELD as i32 / 2]
     }
 
     /// Nothing that hunts comes to be here.
