@@ -41,6 +41,7 @@ API(int) CreateRestrictedToken(Handle, unsigned, unsigned, void *, unsigned, voi
 API(int) CreateProcessAsUserW(Handle, const wchar_t *, wchar_t *, void *, void *, int, unsigned, void *, const wchar_t *, void *, void *);
 API(int) CreateDirectoryW(const wchar_t *, void *);
 API(int) RemoveDirectoryW(const wchar_t *);
+API(int) CopyFileW(const wchar_t *, const wchar_t *, int);
 __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(unsigned);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 #define USER ((Handle)(intptr_t)(int32_t)0x80000001u)
@@ -112,6 +113,16 @@ void mainCRTStartup(void) {
     CHECK(ShellExecuteExW(&info) && result(info.process) == 42);
     info = (Info){.size = sizeof info, .mask = 0x40, .file = batch, .parameters = L"7", .show = 1};
     CHECK(ShellExecuteExW(&info) && result(info.process) == 7);
+    // So does the name of a program, which starts with that folder as its own.
+    CreateDirectoryW(L"C:\\wxe folder", 0);
+    CHECK(CopyFileW(self, L"C:\\wxe folder\\wxe here.exe", 0));
+    info = (Info){.size = sizeof info, .mask = 0x40, .file = L"wxe here.exe", .parameters = L"--opened", .directory = L"C:\\wxe folder", .show = 1};
+    CHECK(ShellExecuteExW(&info) && result(info.process) == 3);
+    info = (Info){.size = sizeof info, .mask = 0x40, .file = "\"wxe folder\\wxe here.exe\"", .parameters = "--opened", .directory = "C:\\", .show = 1};
+    CHECK(ShellExecuteExA(&info) && result(info.process) == 3);
+    info = (Info){.size = sizeof info, .mask = 0x40, .file = L"wxe here.exe", .directory = L"C:\\", .show = 1};
+    CHECK(!ShellExecuteExW(&info) && GetLastError() == 2 && info.instance == 2);
+    CHECK(DeleteFileW(L"C:\\wxe folder\\wxe here.exe") && RemoveDirectoryW(L"C:\\wxe folder"));
     // SEE_MASK_IDLIST: the list counts and the name does not.
     info = (Info){.size = sizeof info, .mask = 0x44, .file = L"C:\\nothing.exe", .show = 1};
     CHECK(!SHParseDisplayName(document, 0, &info.list, 0, 0));

@@ -64,6 +64,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- Windows programs can start another program by its name when they say in which folder it is (#3032).
 - Enter confirms a Windows dialog even when a check box has the focus. Until now it changed the mark (#3011).
 - Windows programs can read file lists copied in Finder when the path to drive C uses a different capitalization (#3026).
 - Git for Windows Setup displays its logo in place of a black square. The 64-bit bitmap reader accepts the RGB masks returned for native 32-bit bitmap sections (#3029).

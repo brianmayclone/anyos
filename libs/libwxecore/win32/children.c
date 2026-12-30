@@ -1077,7 +1077,7 @@ static int execute(ShellInfo *info, int wide) {
     while (first < end && unit(file, first, wide) == ' ') first++;
     while (end > first && unit(file, end - 1, wide) == ' ') end--;
     if (end - first > 1 && unit(file, first, wide) == '"' && unit(file, end - 1, wide) == '"') first++, end--;
-    union { u16 wide[512]; char narrow[1024]; } name;
+    ShellName name;
     if (end - first != n) {
         n = end - first;
         if (n >= (wide ? 512u : 1024u))
@@ -1089,6 +1089,8 @@ static int execute(ShellInfo *info, int wide) {
         else name.narrow[n] = 0;
         file = &name;
     }
+    const u32 found = in_folder(file, dir, wide, &name);
+    if (found) file = &name, n = found;
     if (runas && !(n > 4 && shell_equal(file, n - 4, wide, ".lnk"))) return run_as(info, file, dir, wide);
     int page = open_page(file, n, wide);
     if (page > 0) {
