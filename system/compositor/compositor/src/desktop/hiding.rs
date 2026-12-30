@@ -19,14 +19,27 @@ impl Desktop {
         }
         let shown: Vec<u32> = self.windows.iter()
             .filter(|w| w.owner_tid == tid && w.minimized_at.is_none()).map(|w| w.id).collect();
+        if self.dragging.as_ref().is_some_and(|drag| shown.contains(&drag.window_id)) {
+            self.dragging = None;
+        }
+        if self.resizing.as_ref().is_some_and(|resize| shown.contains(&resize.window_id)) {
+            self.resizing = None;
+            if let Some(outline) = self.compositor.resize_outline.take() {
+                self.compositor.add_damage(outline.expand(2));
+            }
+        }
         for id in &shown {
             if let Some(idx) = self.windows.iter().position(|w| w.id == *id) {
                 self.hide_window(idx);
             }
         }
         self.hidden_apps.hide(tid, shown);
-        // Hiding a program in the background must preserve the current focus.
-        let focused = self.focused_window.filter(|id| self.owner_of(*id) == tid);
+        self.refocus_if_hidden();
+    }
+
+    /// The focused window may live inside another process's hidden window.
+    pub(in crate::desktop) fn refocus_if_hidden(&mut self) {
+        let focused = self.focused_window.filter(|id| !self.focus_allowed(*id));
         if let Some(id) = focused {
             if let Some(next) = self.next_in_focus(id) {
                 self.focus_window(next);
@@ -39,14 +52,27 @@ impl Desktop {
         }
     }
 
+    /// A blocking dialog still prevents its owner from accepting keys even
+    /// when minimized. Bring it back with the owner on an explicit Show.
+    pub(super) fn show_with_dialogs(&mut self, id: u32) {
+        let mut target = id;
+        for _ in 0..16 {
+            let Some(idx) = self.windows.iter().position(|w| w.id == target) else { break };
+            self.restore_window(idx);
+            let owner = self.windows[idx].owner_tid;
+            let Some(child) = self.windows.iter().rev().find(|w| {
+                w.modal_owner == target && !w.owner_usable && w.owner_tid == owner
+            }) else { break };
+            target = child.id;
+        }
+    }
+
     /// Bring back what `hide_app` hid. True if the program was hidden.
     pub(super) fn show_app(&mut self, tid: u32) -> bool {
         let Some(windows) = self.hidden_apps.show(tid) else { return false };
         for id in windows {
-            if let Some(idx) = self.windows.iter().position(|w| w.id == id) {
-                self.restore_window(idx);
-                self.raise_with_dialogs(id);
-            }
+            self.show_with_dialogs(id);
+            self.raise_with_dialogs(id);
         }
         self.ensure_top_layers();
         true
@@ -55,25 +81,22 @@ impl Desktop {
     /// The user chose this window, which may be minimized or hidden.
     pub(super) fn bring_back(&mut self, id: u32) {
         self.show_app(self.owner_of(id));
-        if let Some(idx) = self.windows.iter().position(|w| w.id == id) {
-            self.restore_window(idx);
-        }
+        self.show_with_dialogs(id);
     }
 
     pub(super) fn focus_app(&mut self, tid: u32) {
         let hidden = self.show_app(tid);
-        let mut visible = self.windows.iter().filter(|w| {
-            w.owner_tid == tid && (!hidden || w.minimized_at.is_none())
-        });
-        let Some(first) = visible.next() else { return };
+        let mut owned = self.windows.iter().filter(|w| w.owner_tid == tid);
+        let Some(first) = owned.clone().next() else { return };
+        // With only minimized windows, an explicit Show still opens one.
         let id = if hidden {
-            visible.rev().find(|w| w.listed_in_dock()).unwrap_or(first).id
+            owned.rfind(|w| w.minimized_at.is_none() && w.listed_in_dock())
+                .or_else(|| self.windows.iter().find(|w| w.owner_tid == tid && w.minimized_at.is_none()))
+                .unwrap_or(first).id
         } else {
             first.id
         };
-        if !hidden {
-            self.bring_back(id);
-        }
+        self.show_with_dialogs(id);
         self.focus_window(id);
     }
 
@@ -107,7 +130,9 @@ impl Desktop {
             _ => return self.handle_ipc_command(cmd),
         };
         let mut saved = None;
-        if self.hidden_apps.quiet(tid) {
+        // A status icon click admits new answers, but the saved windows
+        // still need their geometry updated off screen.
+        if self.hidden_apps.owners().any(|owner| owner == tid) {
             let mut owned = self.windows.iter_mut()
                 .filter(|w| w.owner_tid == tid && id.is_none_or(|id| w.id == id));
             if let Some(win) = owned.next().filter(|_| owned.next().is_none()) {

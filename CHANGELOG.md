@@ -19,7 +19,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
-- When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings its windows back and leaves previously minimized windows minimized (#2941).
+- When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings back its windows, including any dialog that blocks input (#2941).
 
 ### Files and folders
 
