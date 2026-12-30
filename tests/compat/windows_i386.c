@@ -987,13 +987,25 @@ static int __stdcall owned_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
         return EndDialog(h, lp && lp == GetDlgItem(h, 4) && focused_control(h, lp) ? 34 : 62);
     return 0;
 }
+static int __stdcall inner_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
+    // Check both levels while the inner popup is live, before EndDialog
+    // can restore input to the intermediate owner.
+    if (msg == 0x110 || (msg == 0x111 && wp == 4)) {
+        u32 parent = GetWindowLongW(h, -8);
+        u32 root = GetWindowLongW(parent, -8);
+        if (!parent || !root || IsWindowEnabled(parent) || IsWindowEnabled(root) ||
+            !IsWindowEnabled(h))
+            return EndDialog(h, 77);
+    }
+    return owned_dialog(h, msg, wp, lp);
+}
 static int __stdcall nested_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
     if (msg == 0x111 && wp == 4) {
         u32 owner = GetWindowLongW(h, -8);
         if (!owner || IsWindowEnabled(owner) || !IsWindowEnabled(h) || !focused_control(h, lp))
             return EndDialog(h, 68);
-        int inner = DialogBoxParamW(loaded, L"DETAILSPANEL", h, owned_dialog, h);
-        if (inner != 34) return EndDialog(h, 69);
+        int inner = DialogBoxParamW(loaded, L"DETAILSPANEL", h, inner_dialog, h);
+        if (inner != 34) return EndDialog(h, inner == 77 ? 77 : 69);
         // Only this popup regains input. The original owner is still blocked.
         if (IsWindowEnabled(owner) || !IsWindowEnabled(h)) return EndDialog(h, 70);
     }
