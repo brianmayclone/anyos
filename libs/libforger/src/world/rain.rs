@@ -13,6 +13,11 @@ use crate::block::{self, AIR, WATER};
 
 type Cell = [i32; 3];
 
+/// Exchange y and z for column queries, and back for the world.
+fn column([x, y, z]: Cell) -> Cell {
+    [x, z, y]
+}
+
 fn sides([x, y, z]: Cell) -> [Cell; 4] {
     [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]]
 }
@@ -50,6 +55,8 @@ pub struct Rain {
     clock: Clock,
     queue: BTreeSet<(u64, Key)>,
     sleeping: BTreeSet<Cell>,
+    pending: BTreeSet<Cell>,
+    transition: Clock,
     fall: f32,
     revision: u64,
 }
@@ -66,7 +73,7 @@ impl Rain {
         self.edit(cell);
         if self.stored.remove(&cell).is_some() {
             self.remove_clock(cell);
-            self.wet.remove(&cell);
+            self.wet.remove(&column(cell));
             self.moving.remove(&cell);
             if hosting {
                 self.changed.insert(cell);
@@ -78,7 +85,7 @@ impl Rain {
         let span = (chunk, [i32::MIN; 3])..=(chunk, [i32::MAX; 3]);
         while let Some((&k, _)) = self.active.range(span.clone()).next() {
             self.remove_clock(k.1);
-            if self.wet.remove(&k.1) {
+            if self.wet.remove(&column(k.1)) {
                 self.revision = self.revision.wrapping_add(1);
             }
             self.moving.remove(&k.1);
@@ -103,7 +110,7 @@ impl World {
         if dt <= 0.0 || self.rain.active.is_empty() {
             return;
         }
-        if self.rain.queue.is_empty() && self.rain.fall == fall {
+        if self.rain.queue.is_empty() && self.rain.pending.is_empty() && self.rain.fall == fall {
             self.flow_rain(dt);
             return;
         }
@@ -151,7 +158,7 @@ impl World {
             let (elapsed, rain) = if self.rain.parked(at) { sample } else { self.rain.elapsed(at) };
             steady &= (rain - elapsed * self.rain.fall).abs() < 1e-7;
             let bed = self.rain_bed(at);
-            let covered = self.get_block(a, b + 1, d) == WATER || self.rain.wet.contains(&[a, b + 1, d]);
+            let covered = self.get_block(a, b + 1, d) == WATER || self.rain.wet.contains(&column([a, b + 1, d]));
             let falling = bed.is_none() && self.rain.stored.get(&[a, b - 1, d]).is_some_and(|&v| v < 1.0);
             if covered || falling {
                 levels[i] = old;
@@ -265,5 +272,63 @@ mod tests {
         assert!(world.rain.parked([10, 80, 8]));
         world.collect_rain(1.0, 0.05);
         assert!(world.rain.stored[&[3, 80, 8]] < 1.0);
+    }
+
+    #[test]
+    fn a_rain_front_wakes_a_bounded_batch_and_keeps_the_first_drop() {
+        let mut r = Rain::default();
+        for z in 0..1200 {
+            let c = [3, 80, z];
+            r.stored.insert(c, 0.0);
+            r.schedule(c, true);
+        }
+        r.advance(1.0, 0.01);
+        assert_eq!(r.queue.len(), WORK);
+        assert_eq!(r.pending.len(), 1200 - WORK);
+        r.advance(0.0, 0.02);
+        assert_eq!(r.queue.len(), 2 * WORK);
+        for _ in 2..300 {
+            r.advance(0.0, 0.01);
+        }
+        assert!(r.pending.is_empty());
+        assert_eq!(r.queue.len(), 1200);
+        assert_eq!(r.elapsed([3, 80, 1199]), r.elapsed([3, 80, 0]));
+        assert_eq!(r.elapsed([3, 80, 1199]).1, 0.01);
+    }
+
+    #[test]
+    fn opening_a_roof_mid_front_does_not_collect_earlier_rain() {
+        let mut world = World::new(0);
+        world.chunks.insert((0, 0), Chunk::new());
+        let c = [10, 80, 8];
+        world.set_block(10, 79, 8, block::STONE);
+        world.set_block(10, 90, 8, block::STONE);
+        for [a, b, d] in sides(c) {
+            world.set_block(a, b, d, block::STONE);
+        }
+        world.catch_rain(c, 0.0);
+        world.collect_rain(0.0, 0.25);
+        for z in 0..16 {
+            world.rain.stored.insert([1, 80, z], 0.0);
+            world.rain.schedule([1, 80, z], true);
+        }
+        world.rain.advance(1.0, 1.0);
+        assert!(world.rain.pending.contains(&column(c)));
+        world.set_block(10, 90, 8, AIR);
+        world.rain.advance(1.0, 0.05);
+        world.weather_layer(c);
+        assert!((world.rain.stored[&c] - 0.156 * 0.05).abs() < 0.00001);
+    }
+
+    #[test]
+    fn repeated_network_levels_leave_the_cached_surface_intact() {
+        let mut world = World::new(0);
+        world.chunks.insert((0, 0), Chunk::new());
+        world.receive_rain([2, 80, 2], Some(0.5));
+        world.flow_rain(0.05);
+        let before = world.rain.revision();
+        world.receive_rain([2, 80, 2], Some(0.5));
+        assert_eq!(before, world.rain.revision());
+        assert!(world.rain.moving.is_empty());
     }
 }

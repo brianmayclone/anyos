@@ -1,6 +1,6 @@
 //! Conservative exchange only between loaded excavations. The ordinary
 //! block remains a compatibility marker for old saves and full layers.
-use super::{key, sides, Cell, Rain, World, AIR, WATER};
+use super::{column, key, sides, Cell, Rain, World, AIR, WATER};
 use core::ops::Bound::{Excluded, Unbounded};
 
 const BUDGET: usize = 96;
@@ -8,7 +8,7 @@ const STILL: f32 = 0.00001;
 
 impl Rain {
     pub fn visible(&self) -> impl Iterator<Item = (Cell, f32)> + '_ {
-        self.wet.iter().map(|&c| (c, self.stored[&c]))
+        self.wet.iter().copied().map(column).map(|c| (c, self.stored[&c]))
     }
 
     fn level(&self, cell: Cell) -> Option<f32> {
@@ -16,17 +16,17 @@ impl Rain {
     }
 
     pub(super) fn stir(&mut self, cell @ [x, y, z]: Cell) {
-        if self.stored[&cell] > 0.0 || self.wet.contains(&cell) {
+        if self.stored[&cell] > 0.0 || self.wet.contains(&column(cell)) {
             self.revision = self.revision.wrapping_add(1);
         }
         if self.stored[&cell] > 0.0 {
-            self.wet.insert(cell);
+            self.wet.insert(column(cell));
             self.moving.insert(cell);
         } else {
-            self.wet.remove(&cell);
+            self.wet.remove(&column(cell));
         }
         for c in sides(cell).into_iter().chain([[x, y + 1, z]]) {
-            if self.wet.contains(&c) {
+            if self.wet.contains(&column(c)) {
                 self.moving.insert(c);
             }
         }
@@ -36,6 +36,9 @@ impl Rain {
 impl World {
     /// Block edits precede this message. Never echo a received level.
     pub fn receive_rain(&mut self, cell @ [x, y, z]: Cell, amount: Option<f32>) {
+        if self.rain.stored.get(&cell).copied() == amount {
+            return;
+        }
         // A guest may already have meshed the preceding edit as lake water.
         if self.rain.stored.contains_key(&cell) != amount.is_some() && self.get_block(x, y, z) == WATER {
             if let Some(chunk) = self.chunks.get_mut(&key(cell).0) {
@@ -57,6 +60,7 @@ impl World {
         if old == level {
             return;
         }
+        self.rain.resume(cell);
         let id = self.get_block(x, y, z);
         if (level == 1.0 && id == AIR) || (level == 0.0 && id == WATER) {
             // Conversion must not reset the precipitation clock mid-transfer.
@@ -73,13 +77,12 @@ impl World {
             self.rain.resume([x, y + 1, z]);
         }
         if moving {
-            self.rain.resume(cell);
             self.rain.stir(cell);
         } else {
             if level > 0.0 {
-                self.rain.wet.insert(cell);
+                self.rain.wet.insert(column(cell));
             } else {
-                self.rain.wet.remove(&cell);
+                self.rain.wet.remove(&column(cell));
             }
             self.rain.revision = self.rain.revision.wrapping_add(1);
         }
