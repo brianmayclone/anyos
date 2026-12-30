@@ -625,9 +625,17 @@ fn check_db_body_import(base: &str) {
     let encoded = base64::encode_str(&raw);
     let source = "SELECT raw_message FROM msg_body WHERE folder = 'Drafts' AND uid = 14";
     let chunks = "SELECT chunk_idx FROM msg_body_chunk WHERE folder = 'Drafts' AND uid = 14";
+    // UIDs are folder-local. A successful migration must retire only the Drafts row.
+    let neighbor = base64::encode_str(b"same UID in Sent");
+    let check_neighbor = |db: &libdb_client::Database| {
+        let rows = db.query("SELECT raw_message FROM msg_body WHERE folder = 'Sent' AND uid = 14").unwrap();
+        assert_eq!(rows.row_count(), 1);
+        assert_eq!(rows.get_text(0, 0).as_ref(), Some(&neighbor));
+    };
     {
         let db = open();
         db.exec(&alloc::format!("INSERT INTO msg_body (folder, uid, raw_message) VALUES ('Drafts', 14, '{encoded}')")).unwrap();
+        db.exec(&alloc::format!("INSERT INTO msg_body (folder, uid, raw_message) VALUES ('Sent', 14, '{neighbor}')")).unwrap();
         block_second_chunk(&db);
         db.flush().unwrap();
     }
@@ -641,6 +649,7 @@ fn check_db_body_import(base: &str) {
         assert_eq!(old.get_text(0, 0).as_ref(), Some(&encoded));
         assert_eq!(count, 0);
         assert_eq!(loaded.as_deref(), Some(raw.as_slice()));
+        check_neighbor(&db);
     }
     {
         let db = open();
@@ -652,12 +661,14 @@ fn check_db_body_import(base: &str) {
         let db = open();
         assert_eq!(db.query(source).unwrap().row_count(), 0);
         assert_eq!(db.query(chunks).unwrap().row_count(), 2);
+        check_neighbor(&db);
     }
     anyos_std::println!("MAIL_DB_BODY_IMPORT_OK");
 }
 
 fn check_body_write(base: &str) {
     for (account, replace) in [("00000011", false), ("00000012", true)] {
+        let chunks = "SELECT chunk_idx FROM msg_body_chunk WHERE folder = 'INBOX' AND uid = 16";
         assert!(maildir::ensure_dirs(base, account));
         let path = maildir::message_path(base, account, "INBOX", 16);
         let db_path = alloc::format!("{base}/accounts/{account}/mailindex.db");
@@ -683,6 +694,7 @@ fn check_body_write(base: &str) {
             assert_eq!(loaded.len(), expected.len());
             assert_eq!(loaded, expected);
             assert_eq!(file, raw);
+            assert_eq!(open().query(chunks).unwrap().row_count(), if replace { 1 } else { 0 });
         }
         {
             let db = open();
@@ -692,6 +704,7 @@ fn check_body_write(base: &str) {
         maildir::save_message(&path, &raw);
         assert!(anyos_std::fs::read_to_vec(&path).is_err());
         assert_eq!(maildir::load_message(&path).unwrap(), raw);
+        assert_eq!(open().query(chunks).unwrap().row_count(), 2);
         anyos_std::println!("MAIL_BODY_WRITE_RETRY_OK replace={}", replace);
     }
     anyos_std::println!("MAIL_BODY_WRITE_OK");
