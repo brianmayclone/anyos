@@ -167,6 +167,12 @@ fn glassy_state() -> u32 {
     { 0 }
 }
 
+/// Double-click interval shared with libanyui's mouse event dispatcher.
+pub fn double_click_ms() -> u32 {
+    let ms = glassy_state() >> 16;
+    if (100..=1000).contains(&ms) { ms } else { 400 }
+}
+
 /// The compositor verified a physical shader and read back correct pixels.
 pub fn glassy_available() -> bool {
     matches!(glassy_state() & 3, 1 | 3)

@@ -22,6 +22,7 @@ pub(super) struct Panel {
     win: ui::Window,
     content: Option<ui::View>,
     rows: Vec<Row>,
+    pending: Option<Activation>,
 }
 
 fn describe(item: &Item) -> String {
@@ -53,6 +54,49 @@ fn describe(item: &Item) -> String {
     }
 }
 
+struct Activation {
+    item: u32,
+    timer: u32,
+}
+
+// Keep the list over the page until the second click has landed. Otherwise
+// it can follow a link underneath or take focus from the newly opened app.
+fn activate(item: u32) {
+    let Some(panel) = super::all().panel.as_mut() else { return };
+    if let Some(first) = panel.pending.take() {
+        ui::kill_timer(first.timer);
+        if first.item == item {
+            return launch(item);
+        }
+    }
+    let timer = ui::set_timer_raw(ui::theme::double_click_ms(), single_click, 0);
+    panel.pending = Some(Activation { item, timer });
+}
+
+extern "C" fn single_click(timer: u32, _: u32, _: u64) {
+    // Timers are collected before input. Let Esc, blur and clicks from
+    // this frame run before committing to a single click.
+    ui::marshal_dispatch(finish_single, timer as u64);
+}
+
+extern "C" fn finish_single(timer: u64) {
+    let timer = timer as u32;
+    let Some(panel) = super::all().panel.as_mut() else { return };
+    if let Some(first) = panel.pending.take_if(|first| first.timer == timer) {
+        ui::kill_timer(timer);
+        launch(first.item);
+    }
+}
+
+fn launch(id: u32) {
+    let Some(item) = super::all().items.iter().find(|item| item.id == id && item.shared.phase() == Phase::Done)
+        else { return };
+    let path = item.path.clone();
+    let kind = item.shared.kind.with_queue(|kinds| kinds.front().cloned()).unwrap_or_default();
+    super::close_panel();
+    open(&path, &kind);
+}
+
 impl Panel {
     pub fn open() -> Self {
         let app = crate::state();
@@ -71,10 +115,13 @@ impl Panel {
                 super::close_panel();
             }
         });
-        Self { win, content: None, rows: Vec::new() }
+        Self { win, content: None, rows: Vec::new(), pending: None }
     }
 
     pub fn close(self) {
+        if let Some(first) = self.pending {
+            ui::kill_timer(first.timer);
+        }
         self.win.destroy();
     }
 
@@ -178,12 +225,7 @@ impl Panel {
                 let left = glow;
                 line.on_mouse_enter(move |_| glow.set_color(hover));
                 line.on_mouse_leave(move |_| left.set_color(0));
-                let path = item.path.clone();
-                let kind = item.shared.kind.with_queue(|kinds| kinds.front().cloned()).unwrap_or_default();
-                line.on_click(move |_| {
-                    open(&path, &kind);
-                    super::close_panel();
-                });
+                line.on_click(move |_| activate(id));
             }
             self.rows.push(Row { id, phase, state, bar });
         }
