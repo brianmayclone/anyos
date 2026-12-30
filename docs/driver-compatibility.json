@@ -4793,9 +4793,10 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "One outstanding command on LUN 0. Requires compatible endpoint and stream support.",
+    "scope": "One outstanding command on LUN 0. Requires compatible endpoint and stream support. Host tests exercise tag 1 with synthetic replies. Missing or foreign status, a Ready reply instead of completion and a wrong data direction keep the tag reserved. A matching completion releases it even on SCSI error. These cases have no guest or hardware evidence.",
     "source": "drivers/usb/uas.rs",
     "evidence": [
+      "tests/drivers/uas.rs",
       "tests/drivers/fat_sticks.py"
     ],
     "basis": "anyos",

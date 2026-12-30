@@ -58,7 +58,7 @@ const BOUNCE_SIZE: usize = BOUNCE_PAGES * 4096;
 /// Per-device state for a USB mass storage device.
 struct UsbStorageDevice {
     uas: Option<uas::Pipes>,
-    uas_pending: bool,
+    uas_slot: uas::CommandSlot,
     usb_addr: u8,
     controller: ControllerType,
     speed: UsbSpeed,
@@ -194,14 +194,7 @@ fn uas_reply(dev: &UsbStorageDevice, endpoint: u8) -> Result<uas::Reply, &'stati
 
 fn send_command(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static str> {
     if let Some(pipes) = dev.uas {
-        // USB_STORAGE_DEVICES serializes I/O. Only reuse tag 1 after
-        // consuming the matching completion. A failed transfer remains
-        // quarantined until unplug instead of retrying an ambiguous write.
-        if dev.uas_pending {
-            return Err("UAS previous command incomplete");
-        }
-        dev.uas_pending = true;
-        let command = uas::command(cbw.cb);
+        let command = dev.uas_slot.begin(cbw.cb)?;
         unsafe {
             core::ptr::copy_nonoverlapping(
                 command.as_ptr(),
@@ -223,19 +216,8 @@ fn send_command(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static st
             return Err("UAS short command");
         }
         if dev.speed == UsbSpeed::High && cbw.data_transfer_length != 0 {
-            let expected = if cbw.flags == CBW_FLAG_IN {
-                uas::Reply::ReadReady
-            } else {
-                uas::Reply::WriteReady
-            };
-            match uas_reply(dev, pipes.status)? {
-                response if response == expected => (),
-                uas::Reply::Complete(_) => {
-                    dev.uas_pending = false;
-                    return Err("UAS missing data phase");
-                }
-                _ => return Err("UAS wrong data direction"),
-            }
+            let response = uas_reply(dev, pipes.status)?;
+            dev.uas_slot.ready(response, cbw.flags == CBW_FLAG_IN)?;
         }
         return Ok(());
     }
@@ -267,17 +249,8 @@ fn send_command(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static st
 /// transfer length and the final SCSI status separately.
 fn finish_command(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<u32, &'static str> {
     if let Some(pipes) = dev.uas {
-        match uas_reply(dev, pipes.status)? {
-            uas::Reply::Complete(status) => {
-                dev.uas_pending = false;
-                return if status == 0 {
-                    Ok(0)
-                } else {
-                    Err("UAS SCSI status")
-                };
-            }
-            _ => return Err("UAS missing completion"),
-        }
+        let response = uas_reply(dev, pipes.status)?;
+        return dev.uas_slot.finish(response);
     }
     // CSW at cbw_csw_phys + 64 (avoid overlap with CBW)
     let csw_phys = dev.cbw_csw_phys + 64;
@@ -936,7 +909,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 
     let mut stor_dev = UsbStorageDevice {
         uas,
-        uas_pending: false,
+        uas_slot: uas::CommandSlot::default(),
         usb_addr: dev.address,
         controller: dev.controller,
         speed: dev.speed,
@@ -968,7 +941,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             ready = true;
             break;
         }
-        if stor_dev.uas_pending {
+        if stor_dev.uas_slot.pending() {
             // No valid completion, so retrying the same tag is unsafe.
             return false;
         }

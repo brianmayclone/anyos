@@ -3229,12 +3229,12 @@ USB host controller probe and enumeration. Any number of controllers. Device fun
 <a id="driver-usb-uas"></a>
 ### USB Attached SCSI
 
-One outstanding command on LUN 0. Requires compatible endpoint and stream support.
+One outstanding command on LUN 0. Requires compatible endpoint and stream support. Host tests exercise tag 1 with synthetic replies. Missing or foreign status, a Ready reply instead of completion and a wrong data direction keep the tag reserved. A matching completion releases it even on SCSI error. These cases have no guest or hardware evidence.
 
 - **Class codes** `08:06:62`
 - **License** MIT
 - **Source** [drivers/usb/uas.rs](../drivers/usb/uas.rs)
-- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py)
+- **Evidence** [tests/drivers/uas.rs](../tests/drivers/uas.rs), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py)
 
 <a id="driver-usb-audio"></a>
 ### USB Audio Class

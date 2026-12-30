@@ -106,3 +106,58 @@ fn validate_status_tag_direction_and_sense_length() {
         assert_eq!(reply(&invalid), None);
     }
 }
+
+fn completion(status: u8) -> [u8; 16] {
+    let mut iu = [0; 16];
+    iu[0] = 3;
+    iu[3] = 1;
+    iu[6] = status;
+    iu
+}
+
+#[test]
+fn incomplete_flush_keeps_tag_reserved_until_detach() {
+    let mut flush = [0; 16];
+    flush[0] = 0x35;
+    let mut foreign = completion(0);
+    foreign[3] = 2;
+    for bytes in [&[][..], &foreign, &[6, 0, 0, 1], &[7, 0, 0, 1]] {
+        let mut slot = uas::CommandSlot::default();
+        assert_eq!(slot.begin(flush).unwrap()[16..], flush);
+        if let Some(response) = reply(bytes) {
+            assert!(slot.finish(response).is_err());
+        }
+        assert!(slot.pending());
+        assert!(slot.begin(flush).is_err());
+    }
+}
+
+#[test]
+fn failed_scsi_status_releases_tag_without_confirming_success() {
+    let mut slot = uas::CommandSlot::default();
+    for status in [2, 8, 0] {
+        slot.begin([0; 16]).unwrap();
+        let result = slot.finish(reply(&completion(status)).unwrap());
+        assert_eq!(result.is_ok(), status == 0);
+        assert!(!slot.pending());
+    }
+}
+
+#[test]
+fn high_speed_data_phase_needs_matching_direction() {
+    for input in [true, false] {
+        let mut slot = uas::CommandSlot::default();
+        let good = if input { 6 } else { 7 };
+        let ready = || reply(&[good, 0, 0, 1]).unwrap();
+        slot.begin([0; 16]).unwrap();
+        assert!(slot.ready(reply(&completion(0)).unwrap(), input).is_err());
+        assert!(!slot.pending());
+        slot.begin([0; 16]).unwrap();
+        slot.ready(ready(), input).unwrap();
+        assert!(slot.begin([0; 16]).is_err());
+        assert_eq!(slot.finish(reply(&completion(0)).unwrap()), Ok(0));
+        slot.begin([0; 16]).unwrap();
+        assert!(slot.ready(ready(), !input).is_err());
+        assert!(slot.begin([0; 16]).is_err());
+    }
+}
