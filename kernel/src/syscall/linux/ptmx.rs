@@ -91,8 +91,9 @@ fn open_window(path: &str, id: u32, flags: u64) -> u64 {
         return linux_err(ENOTDIR);
     }
     if flags & opath::O_PATH != 0 {
-        let device = linux_translate_absolute_path("/dev/tty");
-        return opath::open_as(&device, flags, Some(linux_strip_rootfs(path))).map_or_else(linux_err, u64::from);
+        // The native device, as for a bound /dev/null. Every path in the root
+        // of a sandbox can lead to a /dev/pts that has no such file.
+        return opath::open_as("/dev/console", flags, Some(linux_strip_rootfs(path))).map_or_else(linux_err, u64::from);
     }
     if flags & 0o300 == 0o300 {
         return linux_err(EEXIST);

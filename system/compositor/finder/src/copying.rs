@@ -1,7 +1,7 @@
 //! Copying and moving in the background, with a window that shows how far it is.
 use super::transfers::{self, going_on, BYTES, CHECKING, STOP};
 use super::{app, i18n, refresh_current, ui, Widget};
-use anyos_std::{fs, process::Thread, Box, String, Vec};
+use anyos_std::{authorization::Action, fs, process::Thread, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 /// Small copies are done before a window would be of use.
@@ -35,6 +35,8 @@ struct Shown {
 
 static JOB: AtomicPtr<Job> = AtomicPtr::new(core::ptr::null_mut());
 static FINISHED: AtomicBool = AtomicBool::new(false);
+/// The password prompt is open.
+static ASKING: AtomicBool = AtomicBool::new(false);
 static CURRENT: AtomicU32 = AtomicU32::new(0);
 static SUCCEEDED: AtomicU32 = AtomicU32::new(0);
 static TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -43,6 +45,17 @@ fn work() {
     let job = JOB.swap(core::ptr::null_mut(), Ordering::Acquire);
     if !job.is_null() {
         let job = unsafe { Box::from_raw(job) };
+        // The approval belongs to this thread and ends with the copy.
+        let approval = shared(&job.folder).then(|| {
+            ASKING.store(true, Ordering::Relaxed);
+            let answer = Action::Applications.request();
+            ASKING.store(false, Ordering::Relaxed);
+            answer
+        });
+        if matches!(approval, Some(Err(_))) {
+            FINISHED.store(true, Ordering::Release);
+            return;
+        }
         TOTAL.store(job.sources.iter().map(|path| size(path, 0)).sum(), Ordering::Relaxed);
         for (i, path) in job.sources.iter().enumerate() {
             if going_on().is_none() {
@@ -58,6 +71,14 @@ fn work() {
         }
     }
     FINISHED.store(true, Ordering::Release);
+}
+
+/// Whether something new comes to the applications of all users. `refused`
+/// in Finder explains why the ones that are there stay.
+fn shared(folder: &str) -> bool {
+    ["/Applications", "/Library"].iter().any(|root| {
+        folder.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
 }
 
 fn size(path: &str, depth: u32) -> u64 {
@@ -82,7 +103,7 @@ pub fn start(sources: Vec<String>, folder: String, moving: bool) {
     if sources.is_empty() || app().copying.is_some() {
         return;
     }
-    for flag in [&STOP, &FINISHED, &CHECKING] {
+    for flag in [&STOP, &FINISHED, &CHECKING, &ASKING] {
         flag.store(false, Ordering::Relaxed);
     }
     for count in [&CURRENT, &SUCCEEDED] {
@@ -128,6 +149,10 @@ fn tick() {
         return;
     }
     if operation.window.is_none() {
+        if ASKING.load(Ordering::Relaxed) {
+            operation.started = anyos_std::sys::uptime_ms();
+            return;
+        }
         if anyos_std::sys::uptime_ms().wrapping_sub(operation.started) < WINDOW_AFTER_MS {
             return;
         }

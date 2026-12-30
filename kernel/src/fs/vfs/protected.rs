@@ -25,7 +25,7 @@ pub(crate) const SETTINGS: u32 = 14;
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 29] = [
+const IMAGES: [(&str, u32); 30] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -55,6 +55,7 @@ const IMAGES: [(&str, u32); 29] = [
     ("/System/bin/confd", 29),
     ("/System/bin/axe", AXE_HOST),
     ("/System/login", LOGIN),
+    ("/Applications/Finder.app/Finder", 33),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.
@@ -392,6 +393,13 @@ fn may_grant(path: &str, uid: u16) -> bool {
     own_grants(path, uid) && crate::task::scheduler::current_thread_capabilities() & CAP_MANAGE_PERMS != 0
 }
 
+/// Settings of the computer that an administrator changes without a question.
+/// Nothing in them names a program or an account.
+fn may_set(path: &str) -> bool {
+    ["language.conf", "timezone.conf", "network-time.conf"].iter().any(|name| path.strip_prefix("/System/settings/") == Some(*name))
+        && authorization::allowed(SYSTEM_PARENT)
+}
+
 fn own_grants(path: &str, uid: u16) -> bool {
     let Some(rest) = path.strip_prefix("/System/users/perm/") else { return false };
     let mut parts = rest.split('/');
@@ -400,6 +408,8 @@ fn own_grants(path: &str, uid: u16) -> bool {
 
 #[cfg(any(test, feature = "kunit"))]
 pub(crate) mod setup_tests;
+#[cfg(feature = "kunit")]
+pub(crate) mod places_test;
 
 enum SetupOperation {
     CreateDirectory,
@@ -489,6 +499,11 @@ fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
         if action == APPLICATIONS {
             return if authorization::applications() { Ok(()) } else { Err(FsError::PermissionDenied) };
         }
+        // An administrator starts a program as root for this, after a question.
+        // The kernel keeps the accounts while it runs a call of theirs.
+        if action == SYSTEM_PARENT && crate::task::scheduler::current_thread_uid() != 0 && !super::enter::internal() {
+            return Err(FsError::PermissionDenied);
+        }
         if !authorization::allowed(action)
             && (tools.is_empty() || !authorization::cache_worker(tools))
         {
@@ -520,7 +535,7 @@ fn allowed_change(path: &str) -> Result<(), FsError> {
     super::confined::change(path)?;
     super::fat_drive::change(path)?;
     let uid = crate::task::scheduler::current_thread_uid();
-    if may_grant(path, uid) || setup_may(path, uid) {
+    if may_grant(path, uid) || may_set(path) || setup_may(path, uid) {
         return Ok(());
     }
     if setup_sandbox(path, uid) {
@@ -542,7 +557,7 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
             .ok_or(FsError::BadFd)?;
         let path = file.name();
         // Files without a place in the tree have no folder to protect.
-        if !path.contains('/') || may_grant(path, uid) || setup_may(path, uid) {
+        if !path.contains('/') || may_grant(path, uid) || may_set(path) || setup_may(path, uid) {
             return Ok(());
         }
         if setup_sandbox(path, uid) {

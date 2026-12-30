@@ -36,6 +36,14 @@ pub(crate) struct ForegroundProcess {
     pub(crate) command: String,
 }
 
+impl ForegroundProcess {
+    /// Input from a file and pipelines use pipes only, with no terminal that
+    /// completes the line ends.
+    fn plain_output(&self) -> bool {
+        self.input.is_some() || !self.others.is_empty()
+    }
+}
+
 /// Tells the program with this input how much room it has.
 pub(crate) fn fit(stdin_pipe: u32, buf: &TerminalBuffer) {
     ipc::pty_set_winsize(stdin_pipe, buf.cols.min(1000) as u16, buf.visible_rows.min(1000) as u16);
@@ -171,6 +179,7 @@ pub(crate) fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, l
     }
     let mut bytes = [0u8; READ];
     let mut changed = false;
+    buf.plain_output = fp.plain_output();
     for _ in 0..limit {
         let n = ipc::pipe_read(fp.pipe_id, &mut bytes);
         if n == 0 || n == u32::MAX {

@@ -1031,6 +1031,8 @@ fn linux_readlink_translated(path: String, buf_ptr: u64, buf_size: u64) -> u64 {
     if buf_ptr == 0 || buf_size == 0 {
         return linux_err(EFAULT);
     }
+    // realpath() asks this for every part of a path.
+    if ptmx::access(&path, 0) == Some(0) { return linux_err(EINVAL); }
     // A case-insensitive lookup can succeed on a different link.
     // Select the directory entry before reading its target.
     let path = match namespace_entry(path) {

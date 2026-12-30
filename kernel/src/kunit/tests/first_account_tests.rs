@@ -74,8 +74,64 @@ fn changes(ctx: &mut TestContext) {
 
     ctx.expect_true(users::change_password("kunit-a", "two"), "it works again");
     ctx.expect_true(users::authenticate("kunit-a", "two").is_some(), "with the new password");
+    own_password(ctx, uid);
     ctx.expect_true(users::remove_user(uid) && users::remove_group(1777), "cleaned up");
     ctx.expect_true(!text(PASSWD).contains("kunit-a") && !text(GROUP).contains("kunit-g"), "on the disk as well");
+}
+
+/// Everybody changes the own password, whether they manage the computer or not.
+fn own_password(ctx: &mut TestContext, uid: u16) {
+    use crate::task::{scheduler, users::NewPassword};
+    let tid = scheduler::current_tid();
+    // Others never take the thread for the system, only its own calls do.
+    let others = || (scheduler::thread_owner(tid), scheduler::thread_app_identity(tid).map(|t| t.1), scheduler::current_process_identity());
+    let itself = || (scheduler::current_thread_uid(), scheduler::current_thread_gid(), scheduler::current_thread_is_root());
+    scheduler::set_thread_identity(tid, uid, uid);
+    let (seen, before) = (others(), itself());
+    let during = scheduler::AsSystem::begin().map(|_system| (others(), itself()));
+    let after = (others(), itself());
+    scheduler::set_thread_identity(tid, 0, 0);
+    ctx.expect_true(seen == (Some((uid, uid)), Some(uid), (uid, uid)) && before == (uid, uid, false), "an ordinary account");
+    ctx.expect_true(during == Some((seen, (0, 0, true))), "others see the account while the thread writes for the system");
+    ctx.expect_true(after == (seen, before), "and it ends");
+    ctx.expect_true(users::add_user("kunit-c", "three", uid + 1, uid + 1, "", "/"), "one more account");
+    for (name, other, id, gid, old) in [("kunit-a", "kunit-c", uid, 0, "two"), ("kunit-c", "kunit-a", uid + 1, uid + 1, "three")] {
+        let before = text(PASSWD);
+        scheduler::set_thread_identity(tid, id, gid);
+        let tries = [(name, "wrong"), (name, ""), (other, "two"), (other, "three"), ("root", old), ("nobody-here", old)];
+        let refused = tries.iter().all(|(name, old)| users::new_password(name, old, "x") == NewPassword::Refused);
+        let same = (scheduler::current_thread_uid(), scheduler::current_thread_credentials().1) == (id, gid);
+        scheduler::set_thread_identity(tid, 0, 0);
+        ctx.expect_true(refused && same && text(PASSWD) == before, "not with a wrong password and not for others");
+
+        scheduler::set_thread_identity(tid, id, gid);
+        let changed = users::new_password(name, old, "new") == NewPassword::Stored;
+        let same = (scheduler::current_thread_uid(), scheduler::current_thread_credentials().1) == (id, gid);
+        scheduler::set_thread_identity(tid, 0, 0);
+        ctx.expect_true(changed && same, "the own password, and no other rights afterwards");
+        ctx.expect_true(users::authenticate(name, "new").is_some() && users::authenticate(name, old).is_none(), "only the new one counts");
+        let after = text(PASSWD);
+        let rest = |list: &str| -> alloc::vec::Vec<alloc::string::String> {
+            list.lines().map(|line| {
+                let mut parts: alloc::vec::Vec<&str> = line.split(':').collect();
+                if parts[0] == name { parts[1] = ""; }
+                parts.join(":")
+            }).collect()
+        };
+        ctx.expect_true(after != before && rest(&after) == rest(&before), "nothing else in the list changes");
+        ctx.expect_true(vfs::lstat(PASSWD).is_ok_and(|s| s.mode == 0xF00 && s.uid == 0), "still a file of the system");
+        let not_saved = {
+            let _ = vfs::mkdir(NEXT);
+            scheduler::set_thread_identity(tid, id, gid);
+            let result = users::new_password(name, "new", "x");
+            scheduler::set_thread_identity(tid, 0, 0);
+            let _ = vfs::delete(NEXT);
+            result
+        };
+        ctx.expect_true(not_saved == NewPassword::NotSaved && text(PASSWD) == after, "a full disk is no wrong password");
+        ctx.expect_true(users::change_password(name, old), "back to the old one");
+    }
+    ctx.expect_true(users::remove_user(uid + 1), "one account less");
 }
 
 /// Root without a password is only for a system that never had a list.

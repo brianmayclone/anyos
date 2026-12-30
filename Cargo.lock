@@ -3740,6 +3740,7 @@ dependencies = [
  "libaccounts",
  "libanyui_client",
  "libaxe",
+ "libconf",
  "libconf_schema",
  "libdevices",
  "libdisplay_client",

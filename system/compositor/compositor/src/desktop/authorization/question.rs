@@ -158,6 +158,7 @@ impl Question {
             15 => tr("macOS Apps", "macOS-Programme"),
             16 => "anyOS Studio",
             30 => "Remote Driver Assistance",
+            33 => "Finder",
             20 => tr("App Installer", "App-Installation"),
             _ => "",
         };

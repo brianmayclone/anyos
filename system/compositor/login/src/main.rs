@@ -38,6 +38,7 @@ fn read_avatar_path(uid: u32) -> Option<String> {
 
 mod accounts;
 mod avatar;
+mod forgotten;
 mod motion;
 use avatar::Portrait;
 use motion::{ease, interpolate, Layout};
@@ -48,6 +49,7 @@ const SUBMIT: u32 = 30;
 /// Translucent white that works on any wallpaper.
 const GLASS: u32 = 0x26FFFFFF;
 const ACCENT: u32 = 0xFF2F7CF6;
+const HINT: &str = "profiles/password_hint";
 
 static mut LOGIN_UID: u32 = u32::MAX;
 /// Lock screen of a running session: only its user, and success is reported
@@ -111,6 +113,12 @@ struct Screen {
     field: ui::TextField,
     back: ui::IconButton,
     back_width: u32,
+    /// "Forgot password?", and after a click the way to the rescue account
+    forgot: ui::IconButton,
+    help: forgotten::Help,
+    helped: u32,
+    /// The hint of the selected account
+    aid: Option<String>,
     submit: ui::IconButton,
     prev: ui::IconButton,
     next: ui::IconButton,
@@ -328,6 +336,7 @@ fn main() -> u32 {
     let back_width = ui::measure_text(other, 0, 13).0 + 42;
     back.set_size(back_width, 28);
     win.add(&back);
+    let forgot = forgotten::button(&win);
     let error = label(&win, "", 0, 0, sw, 24, 14, 1);
     error.set_mark(ui::Mark::Error);
     let hint = label(&win, "", 0, 0, sw, 22, 13, 0);
@@ -343,6 +352,10 @@ fn main() -> u32 {
             field,
             back,
             back_width,
+            forgot,
+            help: forgotten::Help::None,
+            helped: 0,
+            aid: None,
             submit,
             prev,
             next,
@@ -371,6 +384,7 @@ fn main() -> u32 {
             screen().field.set_enabled(true);
             screen().submit.set_enabled(true);
             screen().back.set_enabled(true);
+            screen().forgot.set_enabled(true);
             set_login_error(i18n::t("Directory login failed"));
             screen().field.focus();
         }
@@ -381,6 +395,7 @@ fn main() -> u32 {
         set_login_error("");
     });
     back.on_click(|_| screen().close());
+    forgot.on_click(|_| screen().forgotten());
     win.on_key_down(move |key| {
         if key.keycode != ui::KEY_POWER {
             screen().key(key);
@@ -441,7 +456,11 @@ fn current_displayname() -> &'static str {
 
 fn set_login_error(message: &str) {
     screen().hint.set_text("");
+    screen().error.set_mark(ui::Mark::Error);
     screen().error.set_text(message);
+    if message.is_empty() {
+        screen().show_help();
+    }
     screen().mark_submit();
 }
 
@@ -504,7 +523,6 @@ impl Screen {
         let y = name_y + 46;
         let inset = (PASS_H - SUBMIT) as i32 / 2;
         self.submit.set_position(x + layout.field_width as i32 - SUBMIT as i32 - inset, y + inset);
-        self.back.set_position(layout.center - self.back_width as i32 / 2, y + PASS_H as i32 + 12);
         self.field.set_position(x, y);
         self.field.set_size(layout.field_width, PASS_H);
         self.error.set_position(0, y + PASS_H as i32 + 46);
@@ -512,6 +530,7 @@ impl Screen {
         self.hint.set_position(0, y + PASS_H as i32 + 70);
         self.hint.set_size(w, 22);
         self.layout = layout;
+        self.below_field();
         if let Some(i) = self.selected {
             self.name.set_text(&fitted(current_displayname(), layout.field_width + 60, 1, 20));
             let portrait = &mut self.accounts[i].portrait;
@@ -533,9 +552,9 @@ impl Screen {
     fn set_form(&self, visible: bool) {
         self.name.set_visible(visible);
         self.field.set_visible(visible);
-        // With one account there is nobody else, except behind the rescue account.
-        let others = self.count > 1 || self.selected == Some(self.count);
-        self.back.set_visible(visible && others && !lock());
+        self.back.set_visible(visible && self.others());
+        self.forgot.set_visible(visible && self.can_help());
+        self.below_field();
         self.submit.set_visible(visible);
         self.error.set_visible(visible);
         self.hint.set_visible(visible);
@@ -659,6 +678,8 @@ impl Screen {
         let full = current_displayname();
         let name = fitted(full, self.layout.field_width + 60, 1, 20);
         self.name.set_text(&name);
+        self.help = forgotten::Help::None;
+        self.aid = accounts::setting(user_list()[idx].0, HINT);
         self.error.set_text("");
         self.hint.set_text("");
         self.field.set_text("");
@@ -708,6 +729,7 @@ impl Screen {
         let Some(idx) = self.selected.take() else {
             return;
         };
+        self.help = forgotten::Help::None;
         self.set_form(false);
         let active = &self.accounts[idx];
         let (x, y) = active.portrait.canvas.get_position();
@@ -852,6 +874,7 @@ fn attempt_login(pf_id: u32) -> bool {
             field.set_enabled(false);
             screen().submit.set_enabled(false);
             screen().back.set_enabled(false);
+            screen().forgot.set_enabled(false);
             set_login_error(i18n::t("Checking directory account…"));
         } else {
             set_login_error(i18n::t("Directory login failed"));
@@ -870,7 +893,7 @@ fn attempt_login(pf_id: u32) -> bool {
     } else {
         ui::Control::from_id(pf_id).set_text("");
         set_login_error(i18n::t("Invalid password. Please try again."));
-        if let Some(hint) = accounts::setting(uid, "profiles/password_hint") {
+        if let Some(hint) = accounts::setting(uid, HINT) {
             let text = format!("{} {hint}", i18n::t("Hint:"));
             screen().hint.set_text(&fitted(&text, ui::screen_size().0.saturating_sub(40), 0, 13));
         }

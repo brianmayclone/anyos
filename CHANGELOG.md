@@ -2,7 +2,7 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
-## 0.6.9436 (2026-12-30)
+## 0.6.10009 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).
 
@@ -26,12 +26,15 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - **Updating from 0.6.9171?** Sign in as `root` to install this update, even if your own account is an administrator. After the restart, sign back in to your own account.
 - The Linux shell shows the name of your account, also in `USER` and for your group. It said `I have no name!` for everybody but the administrator.
-- After a new installation the guide opens before anybody signs in and ends with **Your account**: name, user name, password and a hint. You sign in with it from then on, and it manages the computer. Wi-Fi, look and time zone from the guide belong to it.
+- After a new installation the guide opens before anybody signs in and ends with **Your account**: name, user name, password and a memory aid for it. You sign in with it from then on, and it manages the computer. Wi-Fi, look and time zone from the guide belong to it.
 - **root** is now the rescue account with the password from the installer. It leaves the sign-in screen once another account manages the computer. It stays in the power menu there: **Use rescue account**. Existing installations keep their accounts.
 - Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window says in one sentence what is about to happen, and **Details** opens the whole command. If data is erased, it says so at once.
 - The default printer, remote access, fixed network addresses and changes in **Disk Utility** also work with the own account. Each change asks once. Before anything is erased, the question names the disk with its model and size. If its number, model or size, or the place of the chosen partition, has changed since then, nothing happens.
 - **Install all** in System Update asks once for everything and names each device.
-- The hint appears after a wrong password.
+- **Forgot password?** below the password field shows the memory aid of the account and leads to the rescue account. There, **Settings > Profile > Other accounts** sets a new password (#2813).
+- The memory aid also appears after a wrong password.
+- Every account changes its own password in **Settings** and with `passwd`. If the new one cannot be saved, the message says so instead of blaming the old password.
+- Changes to the system folders and to **Applications** need the password, also for an administrator. Finder asks when you put an app into **Applications**.
 - If an account without administrator rights needs an approval, the window suggests the account that manages the computer and no longer root (#2352).
 - When an account or a password changes, a copy of the old list of accounts is kept until the new one is saved.
 
@@ -92,7 +95,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - The Windows app installer now tells you when it cannot read an MSIX package signature (#2875).
 - Windows programs that need administrator approval now prompt for it. Approved programs run under a restricted account (#2352, #2882).
 - With an ordinary account, Windows programs can start the services that their installation allows users to start. Steam needs this from its second start on (#2971).
-- Known limit: with an ordinary account, Steam says at each start that its registry path is not writable. The first time, choose **Repair** and enter the password of an administrator, or Steam stays at its logo. The message comes back after that. Then choose **Ignore** (#2971, #2983).
+- Known limit: with an ordinary account, Steam says at each start that its registry path is not writable. The first time, choose **Repair** and enter the password of an administrator. If you choose **Ignore** first, Steam stays at its logo and has to be ended. The message comes back after that. Then choose **Ignore** (#2971, #2983).
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.

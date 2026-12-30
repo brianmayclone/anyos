@@ -1,6 +1,7 @@
 /* The sandbox of WebKitGTK and Flatpak: bubblewrap as a normal user, with
  * its own root, processes, devices, terminals and loopback. */
 #define _GNU_SOURCE
+#include <limits.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -70,6 +71,12 @@ static void loopback(void) {
 /* Tighten a bind as listed in mountinfo. */
 static void restrict_bind(const char *at, unsigned long flags) {
     char line[1024], point[512], link[64], name[512];
+    /* bwrap asks for the real path first. */
+    struct stat st;
+    char real[PATH_MAX];
+    CHECK(lstat(at, &st) == 0 && !S_ISLNK(st.st_mode));
+    CHECK(readlink(at, name, sizeof name) == -1 && errno == EINVAL);
+    CHECK(realpath(at, real) && !strcmp(real, at));
     int held = open(at, O_PATH | O_CLOEXEC);
     CHECK(held >= 0);
     snprintf(link, sizeof link, "/oldroot/proc/self/fd/%d", held);

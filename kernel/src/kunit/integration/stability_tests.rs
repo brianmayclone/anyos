@@ -113,6 +113,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::vfs::enter_test::test,
         },
         TestCase {
+            name: "vfs_places_of_the_system",
+            run: crate::fs::vfs::protected::places_test::test,
+        },
+        TestCase {
             name: "vfs_changes_through_links",
             run: crate::fs::vfs::follow_test::test,
         },

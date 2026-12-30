@@ -274,7 +274,7 @@ pub fn current_thread_uid() -> u16 {
         None => return 0,
     };
     if let Some(idx) = sched.current_idx(cpu_id) {
-        return sched.threads[idx].uid;
+        return sched.threads[idx].acts().0;
     }
     0
 }
@@ -283,7 +283,7 @@ pub fn current_thread_uid() -> u16 {
 pub(crate) fn current_thread_credentials() -> (u16, u16, Restriction) {
     let guard = SCHEDULER.lock();
     guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| &s.threads[i]))
-        .map_or((0, 0, Restriction::NONE), |t| (t.uid, t.gid, t.limits.current))
+        .map_or((0, 0, Restriction::NONE), |t| (t.acts().0, t.acts().1, t.limits.current))
 }
 
 /// Is the running thread uid 0 with all its rights?
@@ -512,7 +512,7 @@ pub fn current_thread_gid() -> u16 {
         None => return 0,
     };
     if let Some(idx) = sched.current_idx(cpu_id) {
-        return sched.threads[idx].gid;
+        return sched.threads[idx].acts().1;
     }
     0
 }
@@ -557,6 +557,36 @@ pub fn set_thread_identity(tid: u32, uid: u16, gid: u16) {
     };
     if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.set_identity(uid, gid);
+    }
+}
+
+/// The running thread of a user writes a file of the system, after the kernel
+/// has checked what the user wants. Only for paths and data of the kernel. The
+/// thread does not get back to its program before this ends, and all others
+/// still see its user. `None` for a thread with limits or one that acts for
+/// somebody else.
+pub(crate) struct AsSystem(u32);
+
+impl AsSystem {
+    pub(crate) fn begin() -> Option<Self> {
+        let mut guard = SCHEDULER.lock();
+        let sched = guard.as_mut()?;
+        let index = sched.current_idx(get_cpu_id())?;
+        let thread = &mut sched.threads[index];
+        let limits = &thread.limits;
+        if !limits.process.is_none() || !limits.current.is_none() || limits.home.is_some() || limits.acting != 0 {
+            return None;
+        }
+        thread.as_system = true;
+        Some(Self(thread.tid))
+    }
+}
+
+impl Drop for AsSystem {
+    fn drop(&mut self) {
+        if let Some(thread) = SCHEDULER.lock().as_mut().and_then(|s| s.thread_by_tid_mut(self.0)) {
+            thread.as_system = false;
+        }
     }
 }
 

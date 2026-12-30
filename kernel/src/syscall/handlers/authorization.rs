@@ -152,7 +152,8 @@ fn unasked(action: u32) -> bool {
     if action == DRIVER_VISIT {
         return false;
     }
-    if scope(action) == OWN_DRIVERS {
+    // Every account starts the applications, and root as well.
+    if matches!(scope(action), OWN_DRIVERS | APPLICATIONS) {
         return scheduler::current_thread_uid() == 0 && existing_right();
     }
     existing_right()
@@ -183,7 +184,10 @@ pub(crate) fn applications() -> bool {
     if scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::AnyOs {
         return false;
     }
+    // LXE has the right to install either way: from an answer or, for an
+    // administrator, without one.
     scheduler::current_system_image() == WINDOWS_TOOL
+        || linux_tool()
         || granted(|r| scope(r.action) == LINUX_RUNTIME && LINUX_TOOLS.contains(&r.image))
 }
 
