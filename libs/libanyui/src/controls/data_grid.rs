@@ -173,6 +173,7 @@ pub struct DataGrid {
     selection_mode: SelectionMode,
     selected_rows: Vec<u8>,
     anchor_row: Option<usize>,
+    collapse_on_click: bool,
     drag_mode: DragMode,
     hovered_row: Option<usize>,
     pub(crate) header_height: u32,
@@ -247,6 +248,7 @@ impl DataGrid {
             selection_mode: SelectionMode::Single,
             selected_rows: Vec::new(),
             anchor_row: None,
+            collapse_on_click: false,
             drag_mode: DragMode::None,
             hovered_row: None,
             header_height: 32,
@@ -930,6 +932,7 @@ impl DataGrid {
     }
 
     pub(crate) fn clear_selection(&mut self) {
+        self.collapse_on_click = false;
         self.selected_rows.fill(0);
     }
 
@@ -952,13 +955,14 @@ impl DataGrid {
     }
 
     fn selected_count(&self) -> usize {
-        let mut count = 0usize;
-        for row in 0..self.row_count {
-            if self.is_row_selected(row) {
-                count += 1;
-            }
-        }
-        count
+        (0..self.row_count).filter(|&row| self.is_row_selected(row)).count()
+    }
+
+    fn select_only(&mut self, data_row: usize) {
+        self.clear_selection();
+        self.set_row_selected(data_row, true);
+        self.anchor_row = Some(data_row);
+        self.base.state = data_row as u32;
     }
 
     fn apply_row_selection(&mut self, data_row: usize, modifiers: u32) -> bool {
@@ -968,16 +972,14 @@ impl DataGrid {
 
         let ctrl = modifiers & crate::control::MOD_CTRL != 0;
         let shift = modifiers & crate::control::MOD_SHIFT != 0;
-        let changed_before = self.selected_count() != 1
+        let count = self.selected_count();
+        let changed_before = count != 1
             || !self.is_row_selected(data_row)
             || self.base.state != data_row as u32;
 
         match self.selection_mode {
             SelectionMode::Single => {
-                self.clear_selection();
-                self.set_row_selected(data_row, true);
-                self.anchor_row = Some(data_row);
-                self.base.state = data_row as u32;
+                self.select_only(data_row);
                 changed_before
             }
             SelectionMode::Multi => {
@@ -993,11 +995,13 @@ impl DataGrid {
                     self.select_up_to(data_row);
                     self.base.state = data_row as u32;
                     true
-                } else {
-                    self.clear_selection();
-                    self.set_row_selected(data_row, true);
-                    self.anchor_row = Some(data_row);
+                } else if self.base.draggable && count > 1 && self.is_row_selected(data_row) {
+                    // Drag start reads the selection before a click is delivered.
+                    self.collapse_on_click = true;
                     self.base.state = data_row as u32;
+                    false
+                } else {
+                    self.select_only(data_row);
                     changed_before
                 }
             }
@@ -1856,6 +1860,7 @@ impl Control for DataGrid {
 
     fn handle_mouse_down(&mut self, lx: i32, ly: i32, button: u32) -> EventResponse {
         self.ended_edit = false;
+        self.collapse_on_click = false;
         if let Some(hit_y) = self.scrollbar_hit_y() {
             if ly >= hit_y {
                 if let Some((track_w, thumb_w, max_scroll)) = self.h_scrollbar_metrics() {
@@ -1964,8 +1969,7 @@ impl Control for DataGrid {
             }
         }
 
-        // Select on mouse-down, not mouse-up. This makes first-click selection
-        // stable even if a tiny pointer movement starts a drag before click.
+        // A drag on an unselected row needs the new selection immediately.
         if button & 0x01 != 0 {
             if let Some(vis_row) = self.row_at_y(ly) {
                 let data_row = self.data_row(vis_row);
@@ -2106,11 +2110,16 @@ impl Control for DataGrid {
             if core::mem::take(&mut self.ended_edit) {
                 return EventResponse::CONSUMED;
             }
+            let collapse = core::mem::take(&mut self.collapse_on_click)
+                && self.is_row_selected(self.base.state as usize);
+            if collapse {
+                self.select_only(self.base.state as usize);
+            }
             if let Some((row, column)) = self.check_box_at(lx, ly) {
                 self.toggle_bool_cell(row, column);
-                return EventResponse::SUBMIT;
+                return EventResponse { fire_change: collapse, ..EventResponse::SUBMIT };
             }
-            EventResponse::CONSUMED
+            if collapse { EventResponse::CHANGED } else { EventResponse::CONSUMED }
         }
     }
 
