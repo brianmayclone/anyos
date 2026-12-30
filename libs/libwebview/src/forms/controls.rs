@@ -1164,4 +1164,79 @@ mod tests {
         "#.into()]);
         assert_eq!(page.js_console().join("|"), "-1 false true|0 true true");
     }
+
+    #[test]
+    fn required_select_falls_back_when_scripts_supply_options_after_clearing() {
+        for clear in ["menu.value = 'x';", "menu.selectedIndex = -1;"] {
+            for fill in [
+                "menu.innerHTML = '<option value=a>A</option><option value=b>B</option>';",
+                "for (const value of ['a','b']) {
+                    const item = document.createElement('option');
+                    item.value = value;
+                    item.textContent = value;
+                    menu.appendChild(item);
+                }",
+            ] {
+                let mut page = WebView::new_headless(400, 300);
+                page.set_html_no_js("<form><select name=r required id=route></select></form>");
+                let route = page.find_node_by_id("route").unwrap();
+                page.execute_js(&[alloc::format!(
+                    "const menu = document.getElementById('route'); {clear}"
+                )]);
+                assert_required(&page, route, false);
+                page.execute_js(&[alloc::format!(
+                    "{fill} function report() {{
+                        console.log(menu.length, menu.selectedIndex, '[' + menu.value + ']',
+                            menu.checkValidity(), menu.matches(':valid'));
+                    }} report();"
+                )]);
+                page.execute_js(&["report();".into()]);
+                let selected = "2 0 [a] true true";
+                assert_eq!(page.js_console(), &[selected, selected], "{clear} {fill}");
+                assert_required(&page, route, true);
+                assert_eq!(page.collect_form_data_for_node(route), [("r".into(), "a".into())]);
+
+                page.execute_js(&["menu.selectedIndex = -1;".into()]);
+                page.execute_js(&[r#"
+                    menu.options[0].textContent = 'New';
+                    report();
+                    menu.options[1].setAttribute('label', 'Other');
+                    report();
+                "#.into()]);
+                let empty = "2 -1 [] false false";
+                assert_eq!(page.js_console(), &[selected, selected, empty, empty]);
+                assert_required(&page, route, false);
+                assert!(page.collect_form_data_for_node(route).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn required_select_reconsiders_cleared_choice_after_group_insert_and_removal() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<form><select name=r required id=route><optgroup id=group label=Routes>\
+             <option value=b>B</option></optgroup></select></form>",
+        );
+        let route = page.find_node_by_id("route").unwrap();
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route'), group = document.getElementById('group');
+            menu.selectedIndex = -1;
+            const first = document.createElement('option');
+            first.value = 'a';
+            group.insertBefore(first, menu.options[0]);
+            console.log(menu.length, menu.selectedIndex, menu.value);
+        "#.into()]);
+        assert_eq!(page.js_console().join("|"), "2 0 a");
+        assert_required(&page, route, true);
+        assert_eq!(page.collect_form_data_for_node(route), [("r".into(), "a".into())]);
+        page.execute_js(&[r#"
+            menu.selectedIndex = -1;
+            menu.options[0].remove();
+            console.log(menu.length, menu.selectedIndex, menu.value);
+        "#.into()]);
+        assert_eq!(page.js_console().join("|"), "2 0 a|1 0 b");
+        assert_required(&page, route, true);
+        assert_eq!(page.collect_form_data_for_node(route), [("r".into(), "b".into())]);
+    }
 }

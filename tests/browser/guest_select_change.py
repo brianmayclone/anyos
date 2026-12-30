@@ -41,6 +41,21 @@ list.addEventListener('change',function(){
 </script>"""
 
 
+LATE = """<!doctype html><title>Late options</title>
+<style>select{width:520px;height:40px}button{display:block;width:300px;height:90px}</style>
+<form action="/filled"><select required id="route" name="r"></select>
+<button type="submit">Submit</button></form>
+<script>
+var menu=document.getElementById('route');
+menu.value='x';
+setTimeout(function(){
+    menu.innerHTML='<option value="a">North</option><option value="b">East</option>';
+    var chosen=menu.selectedIndex===0 && menu.value==='a' && menu.matches(':valid');
+    document.body.style.backgroundColor=chosen ? '#316779' : '#b83535';
+},100);
+</script>"""
+
+
 class Site(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -58,7 +73,7 @@ class Site(BaseHTTPRequestHandler):
             setup += "list.value='two';"
         action = '<button type="submit">Submit</button>' if remove else '<a id="next" href="/unchanged">Continue</a>'
         page = PAGE if self.path != "/first" else PAGE.replace('value="one"', 'value=""')
-        body = (page % (action, setup)).encode()
+        body = (LATE if self.path.startswith("/remaining?") else page % (action, setup)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Cache-Control", "no-store")
@@ -99,7 +114,14 @@ def exercise(args, server):
                   "Incorrect :valid or :invalid marker")
             mouse((180, 218), "left-down", "left-up")
         time.sleep(2)
-    check(server.visits == ["/first", "/picked/four", "/picked/four", "/remaining?edition=one"],
+        capture(guest, "filled")
+        with Image.open(args.output / "filled.png") as image:
+            late = bytes(image.convert("RGB").getpixel((650, 310))).hex()
+        print("filled", late, flush=True)
+        check(late == "316779", "Missing selection after delayed insertion")
+        mouse((180, 218), "left-down", "left-up")
+        time.sleep(2)
+    check(server.visits == ["/first", "/picked/four", "/picked/four", "/remaining?edition=one", "/filled?r=a"],
           "Wrong target")
     check(colors == ["24735c", "24735c", "8651af"], "Selection mismatch after change")
 
