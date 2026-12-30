@@ -106,6 +106,11 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 53 | L10 | Store, Debian 3.63.0-1+deb12u3 | ja | nein | ? | ? | FileZilla entpackt. ldconfig darf die temporäre Cache-Datei nicht anlegen [#2873](https://github.com/brianmayclone/anyos/issues/2873). Direkt danach kein Treffer im Appmenü. |
 | 54 | M18 | [VS Code 1.151.1 Apple Silicon](https://code.visualstudio.com/Download), Surf | ja | ja | nein | ? | Finder zeigt Microsoft als Signierer. Ohne Netzwerk und Ton beim Öffnen und erneut über das Appmenü dunkles Fenster, dann Abbruch. MXE meldet fehlendes SCDynamicStoreCreateWithOptions [#2969](https://github.com/brianmayclone/anyos/issues/2969). |
 | 55 | A14 | Store, F-Droid 35.1.1 | ja | ja | ja | ? | Nextcloud ohne Netzwerk und Ton. Zugriff auf Bilder und Videos abgelehnt. Startseite mit Anmeldung, Registrierung und eigenem Server. Keine Anmeldung, Synchronisierung ungeprüft. |
+| 56 | L17 | Store, Debian 1.3.1-1 | ja | nein | ? | ? | GParted entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Keine Änderungen an Partitionen. |
+| 57 | R018 | [paint.net 5.2.1 x64](https://github.com/paintdotnet/release/releases/tag/v5.2.1), Surf | ja | nein | ? | ? | Auf der Downloadseite reagierte die Verwaltung der Werbeeinwilligung nicht [#2876](https://github.com/brianmayclone/anyos/issues/2876). Offizielles ZIP über GitHub geladen, mit R011 geprüft und entpackt. EXE im Finder zweimal „Cannot secure output file“ [#2972](https://github.com/brianmayclone/anyos/issues/2972). |
+| 58 | A12 | Store, F-Droid 26.1 | ja | ja | ja | ? | Thunderbird ohne Netzwerk und Ton. Get started öffnet Add Account. Ohne E-Mail-Adresse oder Anmeldung beendet. |
+| 59 | L18 | Store, Debian 2.7.4+dfsg.1-2 | ja | nein | ? | ? | KeePassXC für Linux neben installiertem M05 ausgewählt. ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 60 | R031 | [FileZilla Client 3.72.1 x64](https://filezilla-project.org/download.php?type=client), Surf | nein | ? | ? | ? | Hauptknopf kündigt mögliche Zusatzangebote an. „Show additional download options“ führt zu HTTP 403 mit ausdrücklicher Ablehnung automatisierter Zugriffe. Hier beendet. |
 
 ## Erste zehn Versuche
 
@@ -320,7 +325,32 @@ PuTTY fehlte im Appmenü, in beiden Windows-Programmordnern und im
 gemeinsamen Startmenü. Die Registrierung blieb ungeprüft.
 Die ersten Starts von L13 bis L15 erfolgten nach diesem Neustart.
 
+## Stand nach 60 Versuchen vor dem Neustart
+
+| Stufe | Ja | Nein | Ungeprüft |
+| --- | ---: | ---: | ---: |
+| Laden | 57 | 3 | 0 |
+| Installieren | 28 | 22 | 10 |
+| Start | 33 | 7 | 20 |
+| Aufgabe | 23 | 5 | 32 |
+
+17 Windows-, 15 Linux-, zwölf Mac- und 16 Android-Programme.
+Alle 15 Linux-Installationen endeten mit dem Fehler bei ldconfig
+[#2873](https://github.com/brianmayclone/anyos/issues/2873).
+Bei den beiden Ausgaben von Visual Studio Code war die erste Hürde
+unterschiedlich. Unter Windows war der Lizenztext unlesbar, unter macOS
+schlug der Start nach erfolgreicher Installation zweimal fehl.
+Bei der Eingabe der GitHub-Adresse für paint.net gelangte das Ende der
+Adresse in die Seitensuche. Nach erneutem Klick ins Adressfeld und
+Sichtprüfung vor der Eingabetaste öffnete Surf die gewünschte Seite.
+
+Nach rund 26 Minuten waren 21,2 von 39,9 GB auf der Systemplatte frei
+und 1,5 von 5,9 GiB RAM belegt. Der Store bot keine Updates an.
+Nach dem Herunterfahren meldete die Prüfung der Arbeitsplatte keine Fehler.
+
 ## Kontrollen
+
+- R018, `paint.net.5.2.1.install.x64.zip`, 90 504 314 Bytes. SHA-256 im installierten 7-Zip wie im [Herstellerrelease](https://github.com/paintdotnet/release/releases/tag/v5.2.1) `8ea8fd2b72cd658cfe1b1e4702cc462bb90121c48247724e836143c8bdb4dfbd`.
 
 - R011, `7z2607-x64.exe`, 1662272 Bytes, SHA-256 wie im [Herstellerrelease](https://github.com/ip7z/7zip/releases/tag/26.07) `8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49`.
 - M01, `Firefox 162.0.2.dmg`, 168998104 Bytes, SHA-256 wie in [Mozillas Liste](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA256SUMS) `dd0d2ce3505f8b7a603dc8ff6318b9cf22186659a3a7e3756b9df61795c944e0`.
