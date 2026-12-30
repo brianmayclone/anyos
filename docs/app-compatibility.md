@@ -8,6 +8,8 @@ Reviewed 29 December 2026 on x86-64 development builds. See [native anyOS apps](
 
 Native [Surf start page](../tests/browser/guest_start_page.py) · 30 December 2026 · Surf 0.6.9193 on the clean x86-64 guest a71286e53c96. Local waiting pages, a challenge header and HTTP 503 left three existing tiles unchanged. Moving, removing and reopening tiles worked across restart. This native check is outside the platform totals.
 
+Native [Surf browser identification](../tests/browser/surf-agent-comparison.md) · 30 December 2026 · A Surf 0.6.9202 test build on a71286e53c96 received matching initial HTTP statuses with two Surf identifiers on 15 public sites. Canva requested a browser update with both. This comparison covered main documents with JavaScript off.
+
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
 | Mark | Installable | Usable |
