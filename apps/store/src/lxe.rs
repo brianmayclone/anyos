@@ -395,29 +395,24 @@ const MXE: Subsystem = Subsystem {
 
 fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
     let (path, error) = (tool.path, tool.start);
-    if command.len() > 255 {
+    // LXE also uses --progress to report a denied request as exit 77.
+    // Keep it even if the progress pipe cannot be created.
+    let progress_args = tool.ask.then(|| command.replacen("lxe ", "lxe --progress ", 1));
+    let args = progress_args.as_deref().unwrap_or(command);
+    if args.len() >= process::ARGS_MAX {
         return Err("The file path is too long.");
     }
-    let pipe = if command.len() + " --progress".len() <= 255 {
-        ipc::pipe_create(&format!("store-lxe-{}", process::getpid()))
-    } else {
-        0
-    };
+    let pipe = ipc::pipe_create(&format!("store-lxe-{}", process::getpid()));
     log_line(&format!("$ {command}"));
     let code = if pipe == 0 || pipe == u32::MAX {
-        let tid = process::spawn(path, command);
+        let tid = process::spawn(path, args);
         if matches!(tid, 0 | u32::MAX) {
             log_line(error);
             return Err(error);
         }
         process::waitpid(tid)
     } else {
-        let args = if tool.ask {
-            command.replacen("lxe ", "lxe --progress ", 1)
-        } else {
-            String::from(command)
-        };
-        let tid = process::spawn_piped(path, &args, pipe);
+        let tid = process::spawn_piped(path, args, pipe);
         if matches!(tid, 0 | u32::MAX) {
             ipc::pipe_close(pipe);
             log_line(error);
@@ -526,7 +521,7 @@ fn remove(app: &Entry) -> Result {
 fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     if !path.starts_with('/')
         || !path.ends_with(".deb")
-        || path.len() > 230
+        || path.len() > fs::PATH_MAX
         || path.chars().any(|c| c.is_whitespace() || c.is_control())
         || !file(path)
     {
@@ -543,7 +538,7 @@ fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
         "lxe apt install -y fonts-liberation ca-certificates libcups2 libatk-bridge2.0-0 libatspi2.0-0 libcurl4 libdbus-1-3 libexpat1 libnspr4 libpango-1.0-0 wget xdg-utils",
     ];
     const _: () = {
-        const LIMIT: usize = 255 - " --with-setup --progress".len();
+        const LIMIT: usize = process::ARGS_MAX - 1 - " --with-setup --progress".len();
         assert!(MINECRAFT[0].len() <= LIMIT && MINECRAFT[1].len() <= LIMIT);
         assert!(CHROME[0].len() <= LIMIT && CHROME[1].len() <= LIMIT);
     };
