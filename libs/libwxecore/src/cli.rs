@@ -166,9 +166,9 @@ pub fn run_cli(raw: &str) {
                         log_error!("wxe run: expected --env NAME=VALUE");
                         process::exit(1);
                     }
-                    (Some("--compat-build"), Some(wanted @ ("17763" | "19041"))) => build = wanted,
+                    (Some("--compat-build"), Some(wanted @ ("17763" | "19041" | "19045"))) => build = wanted,
                     (Some("--compat-build"), _) => {
-                        log_error!("wxe run: expected compatibility build 17763 or 19041");
+                        log_error!("wxe run: expected compatibility build 17763, 19041 or 19045");
                         process::exit(1);
                     }
                     _ => break,
@@ -271,7 +271,7 @@ fn usage() {
     println!("  wxe msi /i|/x|/inspect|/verify <native-package-path>");
     println!("  wxe package info|add <native-package-path> | remove <full-name>    (MSIX)");
     println!("  wxe inspect <windows-pe>");
-    println!("  wxe run [--compat-build 17763|19041] <windows-pe> [args...]");
+    println!("  wxe run [--compat-build 17763|19041|19045] <windows-pe> [args...]");
     println!("  wxe run -- <path with spaces> [-- args...]");
     println!("  wxe run --env NAME=VALUE ...    (repeatable, before the other options)");
     println!("  wxe run --status ...    (print the exit code of the program into a pipe or file, too)");
@@ -847,7 +847,7 @@ fn windows_env(entry: &str) -> bool {
 }
 
 /// The Windows build that programs see unless the caller selects another.
-const DEFAULT_BUILD: &str = "19041";
+const DEFAULT_BUILD: &str = "19045";
 
 /// `wxe run --status`: the line with the exit code is wanted in any case.
 static SHOW_STATUS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
