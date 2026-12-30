@@ -31,18 +31,9 @@ struct Cbw {
     cb: [u8; 16],  // SCSI command block
 }
 
-/// USB mass storage Command Status Wrapper (13 bytes).
-#[repr(C, packed)]
-#[derive(Clone, Copy)]
-struct Csw {
-    signature: u32, // 0x53425355
-    tag: u32,
-    data_residue: u32,
-    status: u8, // 0=Passed, 1=Failed, 2=Phase Error
-}
+mod csw;
 
 const CBW_SIGNATURE: u32 = 0x43425355;
-const CSW_SIGNATURE: u32 = 0x53425355;
 const CBW_FLAG_IN: u8 = 0x80;
 const CBW_FLAG_OUT: u8 = 0x00;
 
@@ -298,22 +289,14 @@ fn finish_command(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<u32, 
         dev.max_packet_in,
         &mut dev.toggle_in,
         csw_phys,
-        13,
+        csw::SIZE,
     )?;
-    if read != 13 {
-        return Err("CSW short read");
+    if read > csw::SIZE {
+        return Err("CSW oversized read");
     }
-    let csw: Csw = unsafe { core::ptr::read_unaligned(dma_ptr(csw_phys).cast::<Csw>()) };
-    if csw.signature != CSW_SIGNATURE {
-        return Err("CSW bad signature");
-    }
-    if csw.tag != expected_tag {
-        return Err("CSW tag mismatch");
-    }
-    if csw.status != 0 {
-        return Err("CSW command failed");
-    }
-    Ok(csw.data_residue)
+    // Only expose bytes returned by this transfer, never a previous status.
+    let bytes = unsafe { core::slice::from_raw_parts(dma_ptr(csw_phys), read) };
+    csw::residue(bytes, expected_tag)
 }
 
 // ── SCSI Commands ────────────────────────────────
