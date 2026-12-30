@@ -137,7 +137,7 @@ pub fn daylight(floor: V3, eye: V3, sun: V3, now: u32) -> Vec<Disc> {
         // Dust that floats and shines only in the light.
         for i in 0..34 {
             let own = |s: u32| (((i as u32 * 7919 + n as u32 * 104_729 + s * 31_337).wrapping_mul(2_654_435_761) >> 12) & 1023) as f32 / 1023.0;
-            let k = (own(1) + t * 0.006 * (0.5 + own(2))).fract();
+            let k = (own(1) + t * 0.006 * (0.5 + own(2))) % 1.0;
             let sway = sin_cos(t * (0.12 + 0.2 * own(3)) + own(4) * 6.3).0 * 0.16;
             let aside = (own(5) * 2.0 - 1.0) * half + sway;
             let across = if w.along_a { [aside, 0.0, 0.0] } else { [0.0, 0.0, aside] };

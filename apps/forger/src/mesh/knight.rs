@@ -104,7 +104,7 @@ pub(super) fn limb(out: &mut Vec<f32>, points: &[(V3, f32)], tile: block::Id) {
 /// Place on the tile: around a body from 0 to 1 and along it in metres.
 fn skin(tile: block::Id, around: f32, along: f32) -> (f32, f32) {
     // There and back, so the ends meet.
-    let turn = |x: f32| 1.0 - (x.rem_euclid(1.0) * 2.0 - 1.0).abs();
+    let turn = |x: f32| 1.0 - ((x - floor(x) as f32) * 2.0 - 1.0).abs();
     match tile {
         // Between two seams of the plates.
         STEEL => (0.55 + 0.4 * turn(around), 0.55 + 0.4 * turn(along * 1.1)),
@@ -358,7 +358,7 @@ fn sword(out: &mut Vec<f32>, foot: V3, z: f32) {
             let n = normalize([side * 0.27, 0.0, face]);
             let faces = dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), n) > 0.0;
             for i in if faces { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] } {
-                push_vertex(out, p[i], (-(u0 + (u1 - u0) * 0.7), v0 + (v1 - v0) * (0.55 + 0.4 * p[i][1].fract().abs())), 1.0, n, SHINE);
+                push_vertex(out, p[i], (-(u0 + (u1 - u0) * 0.7), v0 + (v1 - v0) * (0.55 + 0.4 * (p[i][1] % 1.0).abs())), 1.0, n, SHINE);
             }
         }
     }

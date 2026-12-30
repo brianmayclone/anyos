@@ -335,7 +335,7 @@ fn banner(out: &mut Vec<f32>, top: V3, right: V3, look: V3, cloth: block::Id) {
     bar(out, at(-0.72, 0.03, 0.05), at(0.72, 0.03, 0.05), 0.022, WOOD_LOG);
     // Deep folds that get softer towards the rod.
     let fold = |x: f32, y: f32| { let k = (0.35 - y * 0.35).min(1.0); 0.075 + (sin_cos(x * 11.0 + y * 0.25).0 * 0.034 + sin_cos(x * 23.0 - y * 0.4).0 * 0.01) * k };
-    let tile = |id| { let (u0, v0, u1, v1) = textures::block_uv(id); move |u: f32, v: f32| (-(u0 + (u1 - u0) * (0.05 + 0.9 * u.rem_euclid(1.0))), v0 + (v1 - v0) * (0.05 + 0.9 * v.rem_euclid(1.0))) };
+    let tile = |id| { let (u0, v0, u1, v1) = textures::block_uv(id); move |u: f32, v: f32| (-(u0 + (u1 - u0) * (0.05 + 0.9 * (u - floor(u) as f32))), v0 + (v1 - v0) * (0.05 + 0.9 * (v - floor(v) as f32))) };
     const PARTS: usize = 40;
     for (id, half, more, shift) in [(GOLD, 0.62f32, 0.0f32, 0.0f32), (cloth, 0.56, 0.06, 0.022)] {
         let uv = tile(id);
