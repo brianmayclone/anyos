@@ -716,6 +716,7 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
     u32 layout = wxe_child_layout(h, p.after, p.flags) | (popup ? 0x80000000u : 0);
     int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
     if (result && layout & SWP_BEHIND_SIBLINGS) wxe_child_layer(h, 0);
+    if (result && layout & SWP_ABOVE_SIBLINGS) wxe_child_layer(h, 1);
     if (result && measure_later && (p.flags & 0x20)) client_frame(h, root, style);
     if (result && serial) {
         if (measured && GetWindowRect(h, after_rect)) {

@@ -23,6 +23,7 @@ struct Tool {
 // draws just the single row of labels, leaving the page to the client.
 const TAB_ROW_HEIGHT: u32 = 28;
 const COMBO_HEIGHT: u32 = 26;
+const ABOVE_SIBLINGS: u32 = 0x2000_0000; // sibling_order.h
 const BEHIND_SIBLINGS: u32 = 0x4000_0000; // sibling_order.h
 struct Child {
     tab_height: u32,
@@ -575,6 +576,14 @@ impl Controls {
         Some(())
     }
 
+    // HWND_TOP changes sibling order without activating the host window.
+    fn raise_child(&mut self, target: u32) -> Option<()> {
+        let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
+        Self::in_front(&mut self.children, idx);
+        self.children[idx].z_order = self.children.iter().map(|ch| ch.z_order).max()? + 1;
+        Some(())
+    }
+
     /// Draws a child in front of its siblings.
     fn in_front(children: &mut [Child], idx: usize) {
         let next = children.iter().map(|c| c.drawn).max().unwrap_or(0) + 1;
@@ -665,11 +674,7 @@ impl Controls {
         if op == BRING_TO_TOP {
             // A PE can only address this host's window or one of its controls.
             if target != self.parent {
-                // Keep keyboard traversal and dialog IDs independent of stacking.
-                let next = self.children.iter().map(|ch| ch.z_order).max().unwrap_or(0) + 1;
-                let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
-                Self::in_front(&mut self.children, idx);
-                self.children[idx].z_order = next;
+                self.raise_child(target)?;
             }
             // The desktop keeps a hidden window like a minimized one and would
             // put it on the screen. In Windows it stays hidden.
@@ -1419,6 +1424,7 @@ impl Controls {
             SET_POS => {
                 self.labels_changed = true;
                 if e & BEHIND_SIBLINGS != 0 { let _ = self.behind(target); }
+                else if e & ABOVE_SIBLINGS != 0 { self.raise_child(target)?; }
                 let child = self.children.iter_mut().find(|ch| ch.hwnd == target)?;
                 if e & 2 == 0 {
                     ctrl.set_position(pos(a), pos(b));
