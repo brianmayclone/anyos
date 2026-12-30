@@ -26,6 +26,7 @@ impl Renderer {
         let layered = post.is_some() && reader.pictures == Pictures::Layers;
         if post.is_some() {
             let [vs, fs] = if layered { gpu_shaders::layered() } else { [gpu_shaders::VS_TERRAIN, gpu_shaders::FS_TERRAIN].map(String::from) };
+            let fs = if cfg!(target_os = "none") { fs } else { gpu_shaders::furnished(&fs) };
             if traced::available() {
                 if let Some(fs) = traced::shader(&fs) {
                     block_program = compile_program(&vs, &fs);
