@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Host checks for the cross-volume copy in fat_sticks.py."""
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -76,6 +77,51 @@ class Exchange(unittest.TestCase):
                 add(image, "ID.BIN", marker("uas"))
                 self.assertEqual(files(image), {"DO.SH": SCRIPT, "ID.BIN": marker("uas")})
                 subprocess.run(["fsck.fat", "-n", image], check=True)
+
+
+class ChainTest(unittest.TestCase):
+    def check_links(self, bits, links):
+        with tempfile.TemporaryDirectory() as work:
+            image = Path(work) / "chain.img"
+            with image.open("xb") as stream:
+                stream.truncate((16 if bits == 16 else 64) << 20)
+            subprocess.run(["mkfs.fat", "-F", str(bits), image], check=True)
+            with image.open("rb") as stream:
+                boot = stream.read(512)
+            cluster = boot[13] * 512
+            first = 2 if bits == 16 else 3
+            reserved = struct.unpack_from("<H", boot, 14)[0]
+            length = (struct.unpack_from("<H", boot, 22)[0] if bits == 16
+                      else struct.unpack_from("<I", boot, 36)[0])
+            content = b"x" * (cluster + 1)
+            add(image, "TEST.BIN", content)
+            add(image, "NEXT.BIN", b"next")
+            self.assertEqual(files(image), {"TEST.BIN": content, "NEXT.BIN": b"next"})
+            for link, reason in links:
+                with self.subTest(bits=bits, link=link):
+                    with image.open("r+b") as stream:
+                        for table in range(boot[16]):
+                            stream.seek((reserved + table * length) * 512 + first * (bits // 8))
+                            stream.write(link.to_bytes(bits // 8, "little"))
+                    with self.assertRaisesRegex(ValueError, reason):
+                        files(image)
+
+    def test_premature_end_of_chain(self):
+        for bits in (16, 32):
+            self.check_links(bits, [((1 << bits) - 1, "short chain")])
+
+    def test_invalid_links(self):
+        for bits in (16, 32):
+            first = 2 if bits == 16 else 3
+            bad = 0xfff7 if bits == 16 else 0xffffff7
+            self.check_links(bits, [
+                (first, "repeated cluster"),
+                (first + 2, "repeated cluster"),  # NEXT.BIN owns this cluster
+                (0, "invalid cluster"),
+                (1, "invalid cluster"),
+                (bad, "invalid cluster"),
+                (bad - 8, "invalid cluster"),  # beyond the image
+            ])
 
 
 if __name__ == "__main__":
