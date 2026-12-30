@@ -95,7 +95,10 @@ no installable alternative. They have no install button.
 
 The [catalog library](../libs/libmsstore/README.md) restricts downloads to
 HTTPS and 256 MiB. It reads the saved file back and verifies the entire SHA-256
-digest before handing it to WXE. The Store runs under your account.
+digest before handing it to WXE. The percentage shows the fraction of
+installer bytes downloaded when the server provides the size. Verification
+and setup use a moving indicator because the installer reports no percentage.
+The Store runs under your account.
 Cancelling authorization does not start another installer. A successful
 setup must also produce an identifiable shortcut. Opening, updating and
 removal use the recorded product and installation evidence. The Store shows **Remove**

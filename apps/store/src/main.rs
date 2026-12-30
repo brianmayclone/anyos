@@ -309,11 +309,15 @@ fn show_progress(state: &mut AppState) {
         state.dock_progress = task;
     }
     // The installers try again for minutes when the connection breaks.
-    let waiting = state.stall.check(percent, anyos_std::sys::uptime_ms())
+    let windows = matches!(&state.active, Some(PackageKey::Windows(_)));
+    let waiting = !windows
+        && state.stall.check(percent, anyos_std::sys::uptime_ms())
         && !state.removing
         && !connected();
     let phase = if waiting {
         "Waiting for the internet connection"
+    } else if windows && percent.is_some() {
+        "Downloading…"
     } else if lxe::setting_up() {
         "Preparing installation"
     } else if state.removing {

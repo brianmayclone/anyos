@@ -311,13 +311,12 @@ fn windows(product: &libmsstore::Product, remove: bool) -> Result {
     } else {
         log_line("Downloading the Windows installer and checking its SHA-256 digest.");
         libmsstore::install(product, |done, total| {
-            progress::publish(Phase::Download, done, total);
+            progress::windows_download(done, total);
             if done == total && total != 0 {
                 log_line("Download complete. Waiting for verification and setup.");
             }
         })?;
     }
-    progress::busy(Phase::Finish);
     Ok(())
 }
 
