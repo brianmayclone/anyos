@@ -1079,6 +1079,9 @@ fn finish_install(config: &LxeConfig, changed: bool) -> bool {
             }
         }
     }
+    if let Err(tool) = crate::tex::configure(config, |path, args| run_linux_process(config, "lxe apt", path, args) == Some(0)) {
+        log_warn!("lxe apt: {} failed, LaTeX may not work", tool);
+    }
     // These tools ran with the account that installs. The files are for all.
     for cache in ["/etc/ld.so.cache", "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
         "/usr/share/glib-2.0/schemas/gschemas.compiled", "/usr/share/mime", "/var/cache/fontconfig"] {

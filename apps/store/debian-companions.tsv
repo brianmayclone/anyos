@@ -4,6 +4,8 @@ gnome-builder	git
 gnome-builder	meson
 kdevelop	build-essential
 kdevelop	cmake
+lyx	texlive-fonts-recommended
+lyx	texlive-latex-recommended
 octave	fonts-freefont-otf
 openttd	openttd-opengfx
 prusa-slicer	locales-all

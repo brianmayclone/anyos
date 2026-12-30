@@ -20,6 +20,8 @@ mod accounts;
 #[cfg(any(not(feature = "host"), test))]
 mod exit_status;
 #[cfg(any(not(feature = "host"), test))]
+mod tex;
+#[cfg(any(not(feature = "host"), test))]
 mod vendor;
 #[cfg(any(not(feature = "host"), test))]
 mod vendor_archive;
