@@ -7,11 +7,11 @@
 #include "gdiplus/emfplus.h"
 #ifndef _M_IX86
 int wxe_read_image(void *, u8 **, u32 *);
-int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
 u32 *wxe_dc_pixels(uintptr_t, int *, int *, int *);
 int wxe_dc_valid(uintptr_t, const u32 *, u32, u32);
 int GdiFlush(void);
 #endif
+int wxe_png_stream(const u8 *, u32, u32, u32 *, u32 *, u32 **);
 void wxe_dc_begin(uintptr_t);
 void wxe_dc_end(uintptr_t);
 
@@ -112,7 +112,7 @@ int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap
     if (status)
         return status;
     int bmp = size >= 2 && bytes[0] == 'B' && bytes[1] == 'M';
-    status = (bmp ? bmp_decode : wxe_png)(bytes, size, MAX_SIDE, &width, &height, &pixels);
+    status = (bmp ? bmp_decode : wxe_png_stream)(bytes, size, MAX_SIDE, &width, &height, &pixels);
     Bitmap about = {0};
     gp_image_about(bytes, size, &about);
     free(bytes);

@@ -40,7 +40,7 @@ static int unfilter(u8 *row, const u8 *prev, u32 width, u32 step) {
 }
 
 // GDI+ status codes. Only publish pixels after validating every row.
-int wxe_png(const u8 *p, u32 size, u32 max_side, u32 *width, u32 *height, u32 **pixels) {
+static int decode_png(const u8 *p, u32 size, u32 max_side, u32 *width, u32 *height, u32 **pixels, int stream) {
     enum { OOM = 3, BAD = 13 };
     *pixels = NULL;
     if (size < 45 || size > 32 * 1024 * 1024 || be(p) != 0x89504e47 || be(p + 4) != 0x0d0a1a0a ||
@@ -90,7 +90,7 @@ int wxe_png(const u8 *p, u32 size, u32 max_side, u32 *width, u32 *height, u32 **
                 alpha = chunk;
                 alphas = n;
             } else if (type == 0x49454e44) {
-                if (n || !used || off + 12 != size)
+                if (n || !used || (!stream && off + 12 != size))
                     goto done;
                 ended = 1;
                 break;
@@ -170,6 +170,16 @@ done:
     if (argb)
         free(argb);
     return result;
+}
+
+int wxe_png(const u8 *p, u32 size, u32 max_side, u32 *width, u32 *height, u32 **pixels) {
+    return decode_png(p, size, max_side, width, height, pixels, 0);
+}
+
+// A GDI+ stream may extend past the image. Stop at the first validated
+// IEND, keeping the exact length requirement for icon resources.
+int wxe_png_stream(const u8 *p, u32 size, u32 max_side, u32 *width, u32 *height, u32 **pixels) {
+    return decode_png(p, size, max_side, width, height, pixels, 1);
 }
 
 static void put_be(u8 *p, u32 value) {
