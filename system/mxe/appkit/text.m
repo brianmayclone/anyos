@@ -32,7 +32,7 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 - (void)_changed:(NSRange)r by:(NSInteger)d { for (NSLayoutManager *m in _managers) [m _forget]; for (NSLayoutManager *m in _managers) for (NSTextContainer *c in m->_containers) [c->_view _storageChanged:r by:d]; }
 - (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s { [_inner replaceCharactersInRange:r withString:s]; [self _changed:r by:(NSInteger)[s length] - (NSInteger)r.length]; } - (void)setAttributes:(NSDictionary *)a range:(NSRange)r { [_inner setAttributes:a range:r]; for (NSLayoutManager *m in _managers) [m _forget]; }
 - (NSArray *)layoutManagers { return [NSArray arrayWithArray:_managers]; } VALUE(id, delegate, setDelegate, _delegate)
-- (void)addLayoutManager:(NSLayoutManager *)m { if (!m || m->_storage == self) return; [[m retain] autorelease]; [m->_storage removeLayoutManager:m]; [_managers addObject:m]; m->_storage = self; [self _changed:NSMakeRange(0, 0) by:0]; } - (void)removeLayoutManager:(NSLayoutManager *)m { if (m->_storage != self) return; m->_storage = nil; [_managers removeObjectIdenticalTo:m]; }
+- (void)addLayoutManager:(NSLayoutManager *)m { if (!m || m->_storage == self) return; [[m retain] autorelease]; [m->_storage removeLayoutManager:m]; [_managers addObject:m]; m->_storage = self; [self _changed:NSMakeRange(0, 0) by:0]; } - (void)removeLayoutManager:(NSLayoutManager *)m { if (m->_storage != self) return; m->_storage = nil; [m _forget]; [_managers removeObjectIdenticalTo:m]; }
 - (void)_all:(NSString *)k value:(id)v { NSRange r = NSMakeRange(0, [self length]); if (!r.length) return; v ? [self addAttribute:k value:v range:r] : [self removeAttribute:k range:r]; }
 - (NSFont *)font { return [self length] ? [self attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] : nil; } - (void)setFont:(NSFont *)f { [self _all:NSFontAttributeName value:f]; } - (NSColor *)foregroundColor { return [self length] ? [self attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] : nil; } - (void)setForegroundColor:(NSColor *)c { [self _all:NSForegroundColorAttributeName value:c]; }
 @end
@@ -41,7 +41,17 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 - (id)init { if ((self = [super init])) _containers = [[NSMutableArray alloc] init]; return self; } - (void)dealloc { [self _forget]; [_rects release]; for (NSTextContainer *c in _containers) c->_manager = nil; [_containers release]; [super dealloc]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [self init])) { id s = [c decodeObjectForKey:@"NSTextStorage"]; if ([s isKindOfClass:[NSTextStorage class]]) [s addLayoutManager:self]; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
 - (NSTextStorage *)textStorage { return _storage; } - (void)setTextStorage:(NSTextStorage *)s { s ? [s addLayoutManager:self] : [_storage removeLayoutManager:self]; } - (NSArray *)textContainers { return [NSArray arrayWithArray:_containers]; } VALUE(id, delegate, setDelegate, _delegate)
-- (void)addTextContainer:(NSTextContainer *)c { if (!c || c->_manager == self) return; [_containers addObject:c]; if (c->_manager) [c->_manager->_containers removeObjectIdenticalTo:c]; c->_manager = self; } - (void)ensureLayoutForTextContainer:(NSTextContainer *)c { }
+- (void)addTextContainer:(NSTextContainer *)c { if (!c || c->_manager == self) return;
+  if (!_containers.count) [self _forget];
+  [_containers addObject:c];
+  [c setLayoutManager:nil];
+  c->_manager = self;
+}
+// Allowing gaps does not require making them. CoreText builds one frame.
+- (BOOL)hasNonContiguousLayout { return NO; }
+- (void)ensureLayoutForTextContainer:(NSTextContainer *)c {
+  if (c && c == _containers.firstObject) [self ensureLayoutForCharacterRange:NSMakeRange(0, _storage.length)];
+}
 - (NSRect)usedRectForTextContainer:(NSTextContainer *)c {
   if (![_storage length]) return NSMakeRect(0, 0, 2 * c->_padding, 0); NSMutableAttributedString *s = [[[NSMutableAttributedString alloc] initWithAttributedString:_storage] autorelease]; NSFont *f = c->_view ? [c->_view font] : nil; if (!f) f = [NSFont userFontOfSize:0];
   for (NSUInteger i = 0; i < [s length];) { NSRange r; if (![s attribute:NSFontAttributeName atIndex:i effectiveRange:&r]) [s addAttribute:NSFontAttributeName value:f range:r]; i = NSMaxRange(r); }
@@ -56,7 +66,7 @@ VALUE(NSInteger, typesetterBehavior, setTypesetterBehavior, _behavior) VALUE(BOO
 - (id)initWithSize:(NSSize)s { if ((self = [super init])) { _size = s; _padding = 5; } return self; } - (id)initWithContainerSize:(NSSize)s { return [self initWithSize:s]; } - (id)init { return [self initWithSize:NSZeroSize]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [self initWithSize:NSMakeSize([c decodeDoubleForKey:@"NSWidth"], 1e7)])) { id m = [c decodeObjectForKey:@"NSLayoutManager"]; if ([m isKindOfClass:[NSLayoutManager class]]) [m addTextContainer:self]; _wide = [c decodeIntegerForKey:@"NSTCFlags"] & 1; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
 VALUE(NSSize, size, setSize, _size) VALUE(NSSize, containerSize, setContainerSize, _size) VALUE(CGFloat, lineFragmentPadding, setLineFragmentPadding, _padding) VALUE(BOOL, widthTracksTextView, setWidthTracksTextView, _wide) VALUE(BOOL, heightTracksTextView, setHeightTracksTextView, _high) VALUE(NSTextView *, textView, setTextView, _view)
-- (NSLayoutManager *)layoutManager { return _manager; } - (void)setLayoutManager:(NSLayoutManager *)m { if (m) [m addTextContainer:self]; else if (_manager) { NSLayoutManager *o = _manager; _manager = nil; [o->_containers removeObjectIdenticalTo:self]; } }
+- (NSLayoutManager *)layoutManager { return _manager; } - (void)setLayoutManager:(NSLayoutManager *)m { if (m) [m addTextContainer:self]; else if (_manager) { NSLayoutManager *o = _manager; _manager = nil; if (o->_containers.firstObject == self) [o _forget]; [o->_containers removeObjectIdenticalTo:self]; } }
 @end
 
 // Places in the text area are counted in bytes of UTF-8.
