@@ -4,7 +4,7 @@ import unittest
 from struct import unpack_from
 from unittest.mock import Mock, patch
 
-from asix import Cable, EchoTrace, Peer, echo, ip_packet
+from asix import Cable, EchoTrace, Peer, echo, ip_packet, packet
 
 
 class BatchTest(unittest.TestCase):
@@ -74,6 +74,23 @@ class TraceTest(unittest.TestCase):
             self.assertIsNone(trace.record(other, 8))
         trace.sent(None, 1)
         self.assertFalse(trace.stages)
+
+    def test_headers_follow_first_missing_sequence(self):
+        trace = EchoTrace(4096)
+        for seq in (14, 270):
+            frame = ip_packet(1, echo(8, seq, trace.count))
+            trace.aggregate(trace.record(frame, 8), packet(bytes(59)) + packet(frame))
+            trace.sent(seq, 1)
+        self.assertIn("n=1366 h0=3b00c4ff h64=1105eefa", trace.report(set(range(14))))
+        self.assertIn("n=362 h0=3b00c4ff h64=2501dafe", trace.report(set(range(270))))
+
+    def test_report_uses_observed_header_bytes(self):
+        trace = EchoTrace(2)
+        block = bytearray(packet(bytes(59)) + packet(bytes(293)))
+        block[64] ^= 1
+        trace.aggregate(0, bytes(block))
+        self.assertIn("h64=2401dafe", trace.report(set()))
+        self.assertNotIn("h64=", trace.report({0}))
 
     def test_all_replies(self):
         trace = EchoTrace(2)

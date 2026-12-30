@@ -50,3 +50,25 @@ fn full_speed_probe_aggregates() {
         }
     }
 }
+
+#[test]
+fn observed_first_header_rejects_both_frames() {
+    // Reconstruct the observed lengths, header words and echo sequence only.
+    let mut block = Vec::new();
+    append(&mut block, &[0; 59]);
+    let mut probe = [0; 544];
+    probe[40..42].copy_from_slice(&2871u16.to_be_bytes());
+    append(&mut block, &probe);
+    assert_eq!(block.len(), 612);
+    assert_eq!(&block[..4], &[0x3b, 0, 0xc4, 0xff]);
+    assert_eq!(&block[64..68], &[0x20, 2, 0xdf, 0xfd]);
+    let mut lengths = Vec::new();
+    frame::decode(&block, |data| lengths.push(data.len())).unwrap();
+    assert_eq!(lengths, [59, 544]);
+
+    block[..4].copy_from_slice(&[0xc0, 7, 0x10, 0]);
+    assert_eq!(
+        frame::decode(&block, |_| panic!("published corrupt block")),
+        None
+    );
+}

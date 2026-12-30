@@ -18,11 +18,17 @@ from ethernet_peer import CLIENT, SERVER, Peer, echo, ip_packet
 DEVICE = bytes.fromhex('12 01 0002 ff ff 00 40 950b 2077 0100 000000 01')
 
 
+def packet(frame):
+    n = len(frame)
+    return pack('<HH', n, n ^ 65535) + frame + bytes(n % 2)
+
+
 class EchoTrace:
     """Track variable-size probes at the two ends of the usbredir fixture."""
     def __init__(self, count):
         self.count = count
         self.stages = {}
+        self.headers = {}
 
     def record(self, frame, kind):
         if (len(frame) < 42 or frame[12:15] != b'\x08\x00\x45' or frame[23] != 1
@@ -34,6 +40,11 @@ class EchoTrace:
         self.stages[seq] = 'queued' if kind == 8 else 'reply decoded'
         return seq
 
+    def aggregate(self, seq, block):
+        # The AX88772 fixture prepends one padded 64-byte record.
+        if seq is not None:
+            self.headers[seq] = (len(block), block[:4], block[64:68])
+
     def sent(self, seq, token):
         if seq is not None:
             self.stages[seq] = f'last USB IN fragment sent (token {token})'
@@ -41,7 +52,11 @@ class EchoTrace:
     def report(self, replies):
         seq = next((i for i in range(self.count) if i not in replies), None)
         if seq is not None:
-            return f"first missing echo {seq}: {self.stages.get(seq, 'not seen by fixture')}"
+            result = f"first missing echo {seq}: {self.stages.get(seq, 'not seen by fixture')}"
+            if seq in self.headers:
+                size, first, second = self.headers[seq]
+                result += f" AX88772 n={size} h0={first.hex()} h64={second.hex()}"
+            return result
         return f"{sum(stage == 'reply decoded' for stage in self.stages.values())} replies decoded"
 
 
@@ -126,10 +141,6 @@ def emulate(listener, controller, lan, cable):
                 types[ep], packets[ep] = 2, mps
             send(5, types + intervals + bytes(32) + pack('<32H', *packets))
 
-        def packet(frame):
-            n = len(frame)
-            return pack('<HH', n, n ^ 65535) + frame + bytes(n % 2)
-
         def control(req, bm, value, index, payload):
             if req == 6 and bm == 128:
                 return {0x100: device, 0x200: config}.get(value)
@@ -175,7 +186,10 @@ def emulate(listener, controller, lan, cable):
                 else:
                     filler = CLIENT + SERVER + b'\x88\xb5' + bytes(45)
                     block = transport.block([filler, frame]) if transport else packet(filler) + packet(frame)
-                    replies.append((block, cable.trace.record(frame, 8)))
+                    seq = cable.trace.record(frame, 8)
+                    if transport is None:
+                        cable.trace.aggregate(seq, block)
+                    replies.append((block, seq))
             if sock in ready:
                 header = sock.recv(header_size, socket.MSG_WAITALL)
                 if not header:
