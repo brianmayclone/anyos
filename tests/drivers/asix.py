@@ -23,6 +23,18 @@ def packet(frame):
     return pack('<HH', n, n ^ 65535) + frame + bytes(n % 2)
 
 
+def unpack_ax88772(block, mps):
+    """Return a frame only after validating the complete USB OUT transfer."""
+    check(len(block) >= 4, 'short TX header')
+    size, inverse = unpack('<HH', block[:4])
+    check(size ^ inverse == 65535 and 14 <= size <= 1514, 'TX length')
+    end = 4 + size
+    check(len(block) >= end, f'short TX frame: buffered {len(block)}, expected at least {end}')
+    padding = bytes.fromhex('0000ffff') if end % mps == 0 else b''
+    check(block[end:] == padding, 'TX padding')
+    return bytes(block[4:end])
+
+
 class EchoTrace:
     """Track variable-size probes at the two ends of the usbredir fixture."""
     def __init__(self, count):
@@ -30,14 +42,27 @@ class EchoTrace:
         self.stages = {}
         self.headers = {}
 
-    def record(self, frame, kind):
+    def sequence(self, frame, kind):
         if (len(frame) < 42 or frame[12:15] != b'\x08\x00\x45' or frame[23] != 1
                 or frame[34:36] != bytes([kind, 0]) or frame[38:40] != b'\x00\x05'):
             return None
         seq, = unpack('!H', frame[40:42])
         if seq >= self.count:
             return None
-        self.stages[seq] = 'queued' if kind == 8 else 'reply decoded'
+        return seq
+
+    def outgoing(self, block, token):
+        if len(block) < 46:
+            return
+        seq = self.sequence(block[4:46], 0)
+        if seq is not None:
+            # After an aborted transfer this buffer may contain a later write.
+            self.stages[seq] = f'USB OUT buffered ({len(block)} bytes, token {token})'
+
+    def record(self, frame, kind):
+        seq = self.sequence(frame, kind)
+        if seq is not None:
+            self.stages[seq] = 'queued' if kind == 8 else 'reply decoded'
         return seq
 
     def aggregate(self, seq, block):
@@ -228,13 +253,13 @@ def emulate(listener, controller, lan, cable):
                                 cable.trace.record(frame, 0)
                                 lan.sendall(pack('!I', len(frame)) + frame)
                                 outgoing.clear()
-                        elif n % mps:
-                            size, inverse = unpack('<HH', outgoing[:4])
-                            check(size ^ inverse == 65535 and 14 <= size <= 1514, 'TX length')
-                            check(outgoing[4+size:] == (bytes.fromhex('0000ffff') if (size+4)%mps == 0 else b''), 'padding')
-                            cable.trace.record(outgoing[4:4+size], 0)
-                            lan.sendall(pack('!I', size) + outgoing[4:4+size])
-                            outgoing.clear()
+                        else:
+                            cable.trace.outgoing(outgoing, ident)
+                            if n % mps:
+                                frame = unpack_ax88772(outgoing, mps)
+                                cable.trace.record(frame, 0)
+                                lan.sendall(pack('!I', len(frame)) + frame)
+                                outgoing.clear()
                         send(101, data[:10], ident)
             while incoming and replies:
                 token, limit = incoming.pop(0)

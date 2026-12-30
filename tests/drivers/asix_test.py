@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 """Echo diagnostics for the private USB redirection fixture."""
 import unittest
-from struct import unpack_from
+from struct import pack, unpack_from
 from unittest.mock import Mock, patch
 
-from asix import Cable, EchoTrace, Peer, echo, ip_packet, packet
+from asix import Cable, EchoTrace, Peer, echo, ip_packet, packet, unpack_ax88772
 
 
 class BatchTest(unittest.TestCase):
@@ -50,6 +50,45 @@ class BatchTest(unittest.TestCase):
         peer.send, peer.serve = send, serve
         peer.variable_echoes()
         self.assertEqual(batches, list(range(16384)))
+
+
+class OutgoingTest(unittest.TestCase):
+    def test_short_transfer_cannot_look_complete(self):
+        for mps in (64, 512):
+            for size in (59, mps - 4, mps - 3, 1297):
+                frame = bytes(size)
+                data = pack("<HH", size, size ^ 65535) + frame
+                padding = bytes.fromhex("0000ffff") if len(data) % mps == 0 else b""
+                self.assertEqual(unpack_ax88772(data + padding, mps), frame)
+                for bad in (data[:3], data[:-1], data + padding + bytes(1)):
+                    with self.assertRaises(RuntimeError):
+                        unpack_ax88772(bad, mps)
+                if padding:
+                    with self.assertRaises(RuntimeError):
+                        unpack_ax88772(data, mps)
+
+    def test_cut_transfer_followed_by_another_block(self):
+        # A possible 361-byte buffer layout, not a reconstruction of the wire.
+        first = pack("<HH", 1297, 1297 ^ 65535) + ip_packet(1, echo(0, 6739, 16384))
+        second = pack("<HH", 293, 293 ^ 65535) + ip_packet(1, echo(0, 6740, 16384))
+        with self.assertRaisesRegex(RuntimeError, "buffered 361, expected at least 1301"):
+            unpack_ax88772(first[:64] + second, 64)
+
+    def test_partial_out_is_distinct_from_decoded_reply(self):
+        trace = EchoTrace(16384)
+        reply = ip_packet(1, echo(0, 8339, trace.count))
+        block = pack("<HH", len(reply), len(reply) ^ 65535) + reply
+        self.assertEqual(len(block), 1301)
+        prior = set(range(8339))
+        trace.sent(8339, 17)
+        trace.outgoing(block[:45], 18)
+        self.assertIn("last USB IN", trace.report(prior))
+        trace.outgoing(block[:64], 19)
+        self.assertIn("USB OUT buffered (64 bytes, token 19)", trace.report(prior))
+        trace.outgoing(block[:1280], 20)
+        self.assertIn("USB OUT buffered (1280 bytes, token 20)", trace.report(prior))
+        trace.record(unpack_ax88772(block, 64), 0)
+        self.assertIn("reply decoded", trace.report(prior))
 
 
 class TraceTest(unittest.TestCase):
