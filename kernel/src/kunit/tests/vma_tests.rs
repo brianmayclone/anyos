@@ -361,7 +361,7 @@ fn test_shared_file_fork_and_hole(ctx: &mut TestContext) {
 }
 
 fn test_pe32_window(ctx: &mut TestContext) {
-    use crate::memory::user_vmap::{MMAP_LIMIT, PE32_BASE, PE32_LIMIT, PE32_LOW};
+    use crate::memory::user_vmap::{PE32_BASE, PE32_LARGE_LIMIT, PE32_LIMIT, PE32_LOW};
     let (pd, child) = (PhysAddr::new(0xDEAD_0001_1000), PhysAddr::new(0xDEAD_0001_2000));
     vma::init_process_in(pd, PE32_LOW, (PE32_LOW, PE32_LIMIT));
     ctx.expect_true(vma::alloc_fixed_region64(pd, 0x3000_0000, 0x12_3000), "library image reserved");
@@ -394,13 +394,19 @@ fn test_pe32_window(ctx: &mut TestContext) {
         vma::destroy_process(pd);
     }
     // A large-address aware program gets high addresses last.
-    vma::init_process_in(pd, PE32_LOW, (PE32_LOW, MMAP_LIMIT));
-    let (mut below, mut high) = (0, false);
+    vma::init_process_in(pd, PE32_LOW, (PE32_LOW, PE32_LARGE_LIMIT));
+    let (mut below, mut high, mut total) = (0, false, 0);
     while let Some(addr) = vma::alloc_region(pd, 0x100_0000) {
         ctx.expect_true(!high || addr >= 0x8000_0000, "no low address after a high one");
         high |= addr >= 0x8000_0000;
+        total += 1;
         below += u32::from(!high);
     }
     ctx.expect_true(high && below >= 118, "everything below 2 GiB is used first");
+    ctx.expect_true(total >= 245, "nearly 4 GiB are usable");
+    ctx.expect_true(vma::alloc_region(pd, 0x200_0000).is_none(), "larger request still fails");
+    ctx.expect_true(vma::alloc_region(pd, 4096).is_some(), "a smaller request can still fit");
+    vma::free_region(pd, PE32_BASE as u32, 0x100_0000);
+    ctx.expect_eq(vma::alloc_region(pd, 0x100_0000), Some(PE32_BASE as u32), "freed gap is searchable");
     vma::destroy_process(pd);
 }

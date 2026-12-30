@@ -49,6 +49,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- Large-address-aware 32-bit Windows programs can use addresses up to the last 64 KiB below 4 GiB. Other 32-bit programs stay below 2 GiB (#3004).
 - 32-bit programs can create controls under a message-only window and move them into a form (#3009).
 - Windows Forms programs can load visual styles using CreateActCtxA (#3006).
 - Win64 console hosts can attach child processes to separate pseudo consoles, resize them and close them even when their pipes are idle or full (#3016).

@@ -1862,7 +1862,7 @@ static void system_info(u32 *out, int native) {
     out[0] = native ? wide[0] : 0;
     out[1] = wide[1];
     out[2] = wide[2];
-    out[3] = 0x7ffeffff;
+    out[3] = wide[5] ? 0x7ffeffff : wide[4];
     out[4] = wide[6];
     out[5] = wide[8] > 32 ? 32 : wide[8];
     out[6] = native ? wide[9] : 586;

@@ -1569,13 +1569,21 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
     status as u64
 }
 
+// Both the Win32 and NT views use the loader's actual address window.
+fn highest_user_address() -> u64 {
+    crate::task::scheduler::current_thread_page_directory()
+        .map(crate::memory::vma::low_window)
+        .filter(|&(base, _)| base == crate::memory::user_vmap::PE32_LOW)
+        .map_or(0x7fff_fffe_ffff, |(_, end)| end - 1)
+}
+
 fn system_info(out: u64) -> u64 {
     let count = (crate::arch::hal::cpu_count() as u32).clamp(1, 64);
     let mut info = [0u8; 48];
     info[0] = 9; // PROCESSOR_ARCHITECTURE_AMD64
     info[4..8].copy_from_slice(&(PAGE_SIZE as u32).to_le_bytes());
     info[8..16].copy_from_slice(&0x10000u64.to_le_bytes());
-    info[16..24].copy_from_slice(&0x7fff_fffe_ffffu64.to_le_bytes());
+    info[16..24].copy_from_slice(&highest_user_address().to_le_bytes());
     info[24..32].copy_from_slice(&(u64::MAX >> (64 - count)).to_le_bytes());
     info[32..36].copy_from_slice(&count.to_le_bytes());
     info[36..40].copy_from_slice(&8664u32.to_le_bytes());
@@ -1692,7 +1700,7 @@ fn nt_query_system_information(class: u32, out: u64, length: u32, returned: u64)
     info[20..24].copy_from_slice(&pages.saturating_sub(1).to_le_bytes());
     info[24..28].copy_from_slice(&65536u32.to_le_bytes());
     info[32..40].copy_from_slice(&0x10000u64.to_le_bytes());
-    info[40..48].copy_from_slice(&0x7fff_fffe_ffffu64.to_le_bytes());
+    info[40..48].copy_from_slice(&highest_user_address().to_le_bytes());
     info[48..56].copy_from_slice(&(u64::MAX >> (64 - count)).to_le_bytes());
     info[56] = count as u8;
     if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, info.len()) {
