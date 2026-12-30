@@ -15,6 +15,9 @@ API(H) CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, 
 API(H) DefWindowProcW(H, U, H, H);
 API(H) GetDC(H);
 API(H) CreateCompatibleDC(H);
+API(H) CreateDIBSection(H, const void *, U, void **, H, U);
+API(int) GdiFlush(void);
+API(int) DeleteDC(H);
 API(int) ReleaseDC(H, H);
 API(H) CreateFontW(int, int, int, int, int, U, U, U, U, U, U, U, U, const W *);
 API(H) SelectObject(H, H);
@@ -67,6 +70,35 @@ static void caption(H font, Caption *out) {
     CHECK(ReleaseDC(0, dc));
 }
 
+// A capital H has a flat bottom at the baseline. At 16 px the built-in
+// face has 16 pixels above and 4 below it. Check ink, not antialias weights.
+static void baseline(H font) {
+    enum { width = 32, height = 44 };
+    const struct { U size; int w, h; W planes, bits; U rest[6]; } info =
+        {.size = 40, .w = width, .h = -height, .planes = 1, .bits = 32};
+    H dc = CreateCompatibleDC(0);
+    CHECK(dc);
+    void *bits = 0;
+    H bitmap = CreateDIBSection(dc, &info, 0, &bits, 0, 0);
+    CHECK(bitmap && bits);
+    H old = SelectObject(dc, bitmap);
+    H previous = SelectObject(dc, font);
+    CHECK(old && previous);
+    U *pixels = bits;
+    for (int i = 0; i < width * height; ++i) pixels[i] = 0xffffffff;
+    int rect[4] = {0, 0, width, height};
+    CHECK(DrawTextW(dc, L"H\r\ng", 4, rect, 0) > 0);
+    CHECK(GdiFlush());
+    int bottom[2] = {-1, -1};
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if ((pixels[y * width + x] & 255) < 128) bottom[y >= 20] = y;
+    CHECK(bottom[0] == 15);
+    CHECK(bottom[1] >= 36 && bottom[1] < 40);
+    CHECK(SelectObject(dc, previous) == font && SelectObject(dc, old) == bitmap);
+    CHECK(DeleteObject(bitmap) && DeleteDC(dc));
+}
+
 static void measure(H dc) {
     static const int widths[] = {400, 0};
     CHECK(dc);
@@ -94,6 +126,7 @@ void mainCRTStartup(void) {
     CHECK(font);
     Caption before = {0}, after = {0};
     caption(font, &before);
+    baseline(font);
     measure(CreateCompatibleDC(0));
     WC c = {.proc = DefWindowProcW, .inst = instance, .name = L"Measure"};
     CHECK(RegisterClassW(&c));
@@ -104,6 +137,7 @@ void mainCRTStartup(void) {
     H list = CreateWindowExW(0, L"LISTBOX", L"", 0x40210151, 0, 0, 200, 90, top, 0, instance, 0);
     CHECK(top && list);
     caption(font, &after);
+    baseline(font);
     report(&before);
     report(&after);
     for (int i = 0; i < 2; ++i) {
