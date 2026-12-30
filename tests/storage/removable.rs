@@ -12,6 +12,7 @@ static SERIAL: Mutex<()> = Mutex::new(());
 
 #[path = "../../kernel/src/drivers/storage/removable.rs"]
 mod removable;
+mod fat_attachment;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Transport {
@@ -49,6 +50,7 @@ fn replace(at: &str) {
 
 mod fs {
     pub mod blockcache {
+        pub(crate) use crate::fat_attachment::writeback_flush_checked;
         pub mod order {
             pub fn before_flush(_: u8) -> u64 {
                 crate::replace("before dispatch");
@@ -97,6 +99,14 @@ mod ahci {
 }
 
 mod drivers {
+    pub mod storage {
+        pub(crate) use crate::Attachment;
+        pub mod blockdev {
+            pub(crate) use crate::fat_attachment::get_device;
+        }
+        pub(crate) use crate::fat_attachment::{read_sectors_on_disk, write_sectors_on_disk};
+    }
+
     pub mod usb {
         pub mod storage {
             pub fn flush(expected: crate::Attachment) -> Option<bool> {
