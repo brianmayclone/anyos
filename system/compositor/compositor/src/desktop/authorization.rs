@@ -1,6 +1,7 @@
 //! Trusted system prompt. It has no client window, IPC input, accessibility
 //! text, clipboard or command line. Credential bytes stay in the compositor.
 mod command;
+mod purpose;
 mod visible_text;
 
 use super::{

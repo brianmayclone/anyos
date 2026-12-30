@@ -1,7 +1,17 @@
 //! The command in the question for root: rustc --test --edition=2021 tests/authorization_text.rs
 extern crate alloc;
+extern crate self as anyos_std;
 #[path = "../system/compositor/compositor/src/desktop/authorization/visible_text.rs"]
 mod visible_text;
+#[path = "../system/compositor/compositor/src/desktop/authorization/purpose.rs"]
+mod purpose;
+
+/// The texts in English
+pub mod i18n {
+    pub fn either(english: &'static str, _: &'static str) -> &'static str {
+        english
+    }
+}
 use visible_text::*;
 
 #[test]

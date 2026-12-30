@@ -1,7 +1,7 @@
 //! The question whether one command may run as root. Everything on it comes
 //! from the kernel. What the command is for follows from the command itself,
 //! never from the program that asks.
-use super::{commands, px, visible_text::{visible, wrap}, width};
+use super::{commands, purpose::purpose, px, visible_text::{visible, wrap}, width};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::i18n::either as tr;
 
@@ -97,16 +97,6 @@ fn devices(line: &str) -> String {
     text
 }
 
-/// What a change of a disk means
-fn disk(action: &str) -> String {
-    String::from(match action {
-        "initialize" | "format" | "delete" => tr("Erase data for good.", "Daten endgültig löschen."),
-        "create" => tr("Create a partition.", "Eine Partition anlegen."),
-        "resize" => tr("Change the size of a partition.", "Eine Partition vergrößern oder verkleinern."),
-        _ => tr("Change a disk.", "Einen Datenträger ändern."),
-    })
-}
-
 /// A line with the disk, its model and size and what is lost. Model and size come
 /// from `--expect`, and the disk editor stops if they are not those of the disk.
 fn erased(line: &str) -> Option<String> {
@@ -132,54 +122,4 @@ fn erased(line: &str) -> Option<String> {
         tr("Everything on {} ({}) is erased.", "Alles auf {} ({}) wird gelöscht.")
     };
     Some(text.replacen("{}", &name, 1).replacen("{}", &size, 1))
-}
-
-/// Program, purpose and button for commands of the system. Only the full path
-/// counts: a program elsewhere may have any name.
-fn purpose(line: &str) -> (&'static str, String, &'static str) {
-    let mut words = line.split_ascii_whitespace();
-    let (path, first, second) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or(""));
-    let update = tr("System Update", "Systemupdate");
-    let (install, allow) = (tr("Install", "Installieren"), tr("Authorize", "Erlauben"));
-    let accounts = |text: &str| (tr("User Accounts", "Benutzerkonten"), String::from(text), allow);
-    match (path, first) {
-        ("/System/bin/sysupdate", "install") => {
-            (update, tr("Install anyOS {}.", "anyOS {} installieren.").replace("{}", &visible(second)), install)
-        }
-        ("/System/bin/sysupdate", "install-all") => {
-            (update, tr("Install all of these updates.", "Alle diese Updates installieren.").into(), install)
-        }
-        ("/System/bin/sysupdate", "windows-install" | "windows-driver" | "driver-install") => {
-            (update, tr("Install a driver.", "Einen Treiber einrichten.").into(), install)
-        }
-        ("/System/bin/driverctl", _) => {
-            (tr("Own Drivers", "Eigene Treiber"), tr("Change drivers.", "Treiber des Computers ändern.").into(), allow)
-        }
-        ("/System/bin/settingsctl", "printer") => {
-            (tr("Printers", "Drucker"), tr("Change the default printer.", "Den Standarddrucker ändern.").into(), allow)
-        }
-        ("/System/bin/settingsctl", "remote-desktop") => {
-            let text = if second == "on" {
-                tr("Turn remote access on.", "Den Fernzugriff einschalten.")
-            } else {
-                tr("Turn remote access off.", "Den Fernzugriff ausschalten.")
-            };
-            (tr("Remote Desktop", "Remotedesktop"), text.into(), allow)
-        }
-        ("/System/bin/settingsctl", "network") => {
-            (tr("Network", "Netzwerk"), tr("Change the network settings.", "Die Netzwerkeinstellungen ändern.").into(), allow)
-        }
-        ("/System/sbin/fdisk", action) => (tr("Disk Utility", "Festplattendienstprogramm"), disk(action), allow),
-        ("/System/sbin/adduser", _) => accounts(tr("Add a user account.", "Ein Benutzerkonto anlegen.")),
-        ("/System/sbin/deluser", _) => accounts(tr("Remove a user account.", "Ein Benutzerkonto löschen.")),
-        ("/System/bin/passwd", _) => accounts(tr("Change a password.", "Ein Passwort ändern.")),
-        ("/Applications/Settings.app/Settings", "--directory") => {
-            accounts(tr("Manage directory accounts.", "Domänenkonten verwalten."))
-        }
-        _ => (
-            tr("Administrator Rights", "Administratorrechte"),
-            tr("Run with full access to this computer.", "Mit vollem Zugriff ausführen.").into(),
-            allow,
-        ),
-    }
 }
