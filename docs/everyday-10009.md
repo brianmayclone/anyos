@@ -49,7 +49,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | --- | --- | --- | --- | --- | --- |
 | L01 | Geany | 1.38-1+b1 | ? | ja | Store „Open“. Vor L04 GTK-Abbruch, danach zwei Zeilen gespeichert und erneut geöffnet (#2904). Offline-Vergleich offen. |
 | L02 | VLC | 3.0.23-0+deb12u1 | ? | – | Store „Open“. Clip nach Paketpflege sichtbar abgespielt. |
-| L03 | Firefox ESR | 140.12.0esr-1~deb12u1 | ? | – | Store „Open“. Nach Neustart zeigt „History → Today“ ältere Einträge für calibre und Thunderbird (#2962). |
+| L03 | Firefox ESR | 140.12.0esr-1~deb12u1 | ? | – | Store „Open“. Neue VideoLAN-Seite als Lesezeichen gespeichert. Nach Kaltstart dieselbe URL in Lesezeichenleiste und Verlauf, keine Warnung (#2962). |
 | L04 | GIMP | 2.10.34-1+deb12u10 | ja | – | Store „Get“ auf dem Bestand. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0 (#2873). |
 | L05 | LibreOffice | 7.4.7-1+deb12u14 | ? | ja | Nach L04 vorhandenes Profil im normalen Modus gestartet, über „Tile Windows“ sichtbar, ODT gespeichert und erneut geöffnet (#2917, #3018). |
 | L06 | Inkscape | 1.2.2-2+b1 | ? | ja | Vor L04 GTK-Abbruch, danach Rechteck als SVG gespeichert (#2904). |
