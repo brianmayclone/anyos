@@ -93,7 +93,10 @@ fn network(adapter: &str, how: &[&str]) -> Result<(), &'static str> {
     // Replace only the entry of this adapter.
     let mut table = [0u8; 1024];
     let count = (net::get_interfaces(&mut table) as usize).min(8);
-    let place = net::interface_place(&table, count, adapter).unwrap_or(count).min(7);
+    let place = net::interface_place(&table, count, adapter).unwrap_or(count);
+    if place >= table.len() / ENTRY {
+        return Err(FAILED);
+    }
     table[place * ENTRY..][..ENTRY].copy_from_slice(&entry);
     let count = count.max(place + 1);
     let mut request = [0u8; 4 + 1024];
