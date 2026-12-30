@@ -8,7 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 DeleteFileA@4 GetStdHandle@4 SetStdHandle@8 >"$work/k.def"
 printf '%s\n' 'LIBRARY ucrtbase.dll' EXPORTS _errno _set_invalid_parameter_handler _fdopen _fileno _open _close _read _write _lseek \
-    _setmode _dup2 __acrt_iob_func fopen fputs fflush feof ungetc fgetc setbuf fclose signal raise >"$work/crt.def"
+    _setmode _dup2 __acrt_iob_func fopen fputwc fputs fflush feof ungetc fgetc setbuf fclose signal raise >"$work/crt.def"
 for bits in 32 64; do
     target=i686; machine=x86; cpu=i386
     if [[ $bits == 64 ]]; then

@@ -24,6 +24,7 @@ I int _dup2(int, int);
 I Stream *__acrt_iob_func(U);
 I Stream *fopen(const char *, const char *);
 I int fputs(const char *, Stream *);
+I unsigned short fputwc(unsigned short, Stream *);
 I void setbuf(Stream *, char *);
 I int fclose(Stream *);
 I Handler signal(int, Handler);
@@ -70,7 +71,9 @@ static void descriptors(void) {
     int next = _open(name, WRITE | APPEND | TEXT);
     CHECK(next > 2 && !_dup2(next, 2) && !_close(next));
     CHECK(_lseek(2, 0, 0) == 0);
-    CHECK(fputs("H\n", alias) >= 0);
+    CHECK(fputwc('H', alias) == 'H');
+    CHECK(fputwc('Z', alias) == 'Z');
+    CHECK(fputs("\n", alias) >= 0);
     uintptr_t out = GetStdHandle(-11);
     CHECK(SetStdHandle(-11, GetStdHandle(-12)));
     CHECK(!fclose(alias));
@@ -100,7 +103,7 @@ static void streams(void) {
     CHECK(fputs("F\n", s) >= 0 && !fclose(s));
 
     // Check the physical bytes including every inserted CR and the exact EOF.
-    static const char expected[] = "A\r\nB\nC\r\nD\nG\nH\r\nIE\nF\n";
+    static const char expected[] = "A\r\nB\nC\r\nD\nG\nHZ\r\nIE\nF\n";
     int fd = _open(name, BINARY);
     CHECK(fd >= 0);
     char data[sizeof expected];

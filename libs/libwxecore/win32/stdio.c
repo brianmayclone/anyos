@@ -234,9 +234,7 @@ CRT int __stdio_common_vfprintf(uint64_t opts, Stream *s, const char *fmt, void 
 
 IMPORT int API WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 
-static int write_wide(Stream *s, const u16 *text, int len) {
-    if (!s)
-        return -1;
+static int write_wide_locked(Stream *s, const u16 *text, int len) {
     if (!s->text && s != standard + 1 && s != standard + 2)
         return fwrite(text, sizeof(u16), len, s) == (size_t)len ? len : -1;
     // Binary file streams store UTF-16 code units verbatim. Convert text
@@ -255,6 +253,16 @@ static int write_wide(Stream *s, const u16 *text, int len) {
              fwrite(bytes, 1, n, s) == (size_t)n;
     free(bytes);
     return ok ? len : -1;
+}
+
+static int write_wide(Stream *s, const u16 *text, int len) {
+    if (!s) return -1;
+    // Resolve a redirected stream before choosing the encoding. fwrite
+    // recursively takes the same lock while writing the converted bytes.
+    _lock_file(s);
+    int result = write_wide_locked(s, text, len);
+    _unlock_file(s);
+    return result;
 }
 
 CRT u16 fputwc(u16 c, Stream *s) {
