@@ -4,7 +4,24 @@
 
 ## Opening Office installers from Downloads
 
-On 30 December 2026 we used Surf as root on a disposable anyOS 0.6.9436
+On 30 December 2026 we used Surf on a disposable copy of an anyOS
+0.6.9436 ISO installation with its first personal administrator account.
+Microsoft 365 Apps required sign-in before the desktop suite download.
+We stopped at that page.
+
+The Office Deployment Tool 16.0.20527.20150 started from Downloads in
+both Finder and Surf. Both launches showed the extraction folder picker
+without showing the license dialog first. We cancelled both. The EXE
+matched the root test and a separate Microsoft download (3,308,152 bytes,
+SHA-256 `28bc762075c758b5ef841fe94487565168deeed59f78ded5d5dfdfb08a9e827a`).
+
+In each launch WXE logged a temporary file followed by error 5 from
+`restricted_directory` (mode `0xf00`) and error 123 from `create_directory`.
+The first launch then tried to open `\eula.txt` and got error 2. The log
+does not identify the path or operation requested from the first service.
+Both parent and child exited with code 0 after cancellation.
+
+For comparison we used Surf as root on a disposable anyOS 0.6.9436
 LXE image. Its metadata named an older commit. We compared the kernel ELF,
 Surf, Finder, compositor, WXE and WXE UI in the base build with the release
 build at `84c2e0fd67`. All six matched. We used the
