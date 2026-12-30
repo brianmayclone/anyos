@@ -334,7 +334,11 @@ the follow-up changes to WXE. The tests used separate development builds.
   is at offset `0x218` within a page each time. The owner and lifetime
   of that page remain unknown. Check the assertion and exit 100 separately.
 - [Empire at War](https://github.com/brianmayclone/anyos/issues/2832).
-  The loader reports a missing `VCRUNTIME140_1.dll`. The game then opens
+  Three calls from `msvcp140.dll+0x1bc1` hit an unresolved import before
+  the logger fails. Slot 2 in that library maps to `_calloc_base`. The
+  executable also has a slot 2 for `_strupr_s`, but the return address
+  belongs to the library. Recheck the calls with the CRT exports present.
+  The loader also reports a missing `VCRUNTIME140_1.dll`. The game opens
   `PGCrashCollector.logger.properties`. Opening the relative path
   `log/CrashLog.txt` fails with error 3 (path not found) just before
   a log4cxx `IOException`. Check the working directory and the presence
