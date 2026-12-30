@@ -16,6 +16,9 @@ impl Rain {
     }
 
     pub(super) fn stir(&mut self, cell @ [x, y, z]: Cell) {
+        if self.stored[&cell] > 0.0 || self.wet.contains(&cell) {
+            self.revision = self.revision.wrapping_add(1);
+        }
         if self.stored[&cell] > 0.0 {
             self.wet.insert(cell);
             self.moving.insert(cell);
@@ -49,8 +52,9 @@ impl World {
         }
     }
 
-    pub(super) fn rain_level(&mut self, cell @ [x, y, z]: Cell, level: f32) {
-        if self.rain.stored[&cell] == level {
+    pub(super) fn rain_level(&mut self, cell @ [x, y, z]: Cell, level: f32, moving: bool) {
+        let old = self.rain.stored[&cell];
+        if old == level {
             return;
         }
         let id = self.get_block(x, y, z);
@@ -59,9 +63,26 @@ impl World {
             let before = self.rain.active[&key(cell)];
             self.set_block(x, y, z, if level == 1.0 { WATER } else { AIR });
             self.rain.active.insert(key(cell), before);
+            self.rain.queue.insert((before.time.to_bits(), key(cell)));
         }
         self.rain.stored.insert(cell, level);
-        self.rain.stir(cell);
+        if level == 0.0 {
+            self.rain.resume([x, y - 1, z]);
+        }
+        if level == 1.0 {
+            self.rain.resume([x, y + 1, z]);
+        }
+        if moving {
+            self.rain.resume(cell);
+            self.rain.stir(cell);
+        } else {
+            if level > 0.0 {
+                self.rain.wet.insert(cell);
+            } else {
+                self.rain.wet.remove(&cell);
+            }
+            self.rain.revision = self.rain.revision.wrapping_add(1);
+        }
         if self.hosting {
             self.rain.changed.insert(cell);
         }
@@ -92,10 +113,10 @@ impl World {
             if let Some(lower) = self.rain.level(below) {
                 if lower < 1.0 {
                     let drop = amount.min(1.0 - lower).min(dt * 8.0);
-                    self.rain_level(below, lower + drop);
+                    self.rain_level(below, lower + drop, true);
                     amount -= drop;
                     if lower + drop < 1.0 {
-                        self.rain_level(c, amount);
+                        self.rain_level(c, amount, true);
                         continue;
                     }
                 }
@@ -116,11 +137,11 @@ impl World {
             for (near, difference) in sides(c).into_iter().zip(out) {
                 if difference > 0.0 {
                     let portion = difference * rate;
-                    self.rain_level(near, self.rain.stored[&near] + portion);
+                    self.rain_level(near, self.rain.stored[&near] + portion, true);
                     amount -= portion;
                 }
             }
-            self.rain_level(c, amount);
+            self.rain_level(c, amount, true);
         }
     }
 }

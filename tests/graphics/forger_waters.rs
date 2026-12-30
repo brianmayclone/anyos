@@ -360,8 +360,7 @@ fn loaded_pits_share_a_bounded_round_across_a_weather_change() {
     assert!((last - (0.165 * 2.5 - 0.009 * 5.0)).abs() < 0.0001);
 }
 
-#[test]
-fn a_closed_layer_holds_96_cells_and_drains_at_97() {
+fn full_stone_basin() -> World {
     let mut w = World::new(0);
     w.chunks.insert((0, 0), world::Chunk::new());
     for x in 0..=14 {
@@ -376,7 +375,14 @@ fn a_closed_layer_holds_96_cells_and_drains_at_97() {
     }
     rain(&mut w, 1.0, 12);
     assert_eq!(w.rain.stored.len(), 96);
+    assert!(w.rain.stored.values().all(|&v| v == 1.0));
     assert!(w.rain.stored.keys().all(|&[x, y, z]| w.get_block(x, y, z) == WATER));
+    w
+}
+
+#[test]
+fn a_closed_layer_holds_96_cells_and_drains_at_97() {
+    let mut w = full_stone_basin();
     // The extra cell has a floor and three solid sides. The rim stays closed.
     w.set_block(13, 80, 4, AIR);
     w.catch_rain([13, 80, 4], 0.0);
@@ -504,4 +510,84 @@ fn a_late_level_replaces_the_static_surface_only_once() {
         w.receive_rain(at, v);
         assert_eq!(w.chunks.get(&(0, 0)).unwrap().dirty, dirty);
     }
+}
+
+#[test]
+fn a_saturated_basin_stays_still_in_rain_then_dries_as_one_surface() {
+    let mut w = full_stone_basin();
+    let full = w.rain.revision();
+    for fall in [1.0, 0.5] {
+        rain(&mut w, fall, 1);
+        assert_eq!(w.rain.revision(), full);
+        assert_eq!(w.rain.visible().count(), 96);
+        assert!(w.rain.stored.values().all(|&v| v == 1.0));
+    }
+
+    let mut previous = 1.0;
+    for tick in 1..=120 {
+        let revision = w.rain.revision();
+        w.collect_rain(0.0, 1.0 / 60.0);
+        let level = w.rain.stored[&[1, 80, 1]];
+        assert!(level <= previous);
+        assert_eq!(w.rain.revision() != revision, level != previous);
+        assert!(w.rain.stored.values().all(|&v| (v - level).abs() < 0.000001),
+            "uneven surface at tick {tick}");
+        previous = level;
+    }
+    // At most one outstanding round of 96 cells at four visits per tick.
+    assert!((previous - (1.0 - 2.0 * 0.009)).abs() < 0.004);
+}
+
+#[test]
+fn opening_a_wall_wakes_a_full_basin_even_if_the_rain_continues() {
+    let mut w = full_stone_basin();
+    let full = w.rain.revision();
+    for x in [14, 13] {
+        w.set_block(x, 80, 4, AIR);
+    }
+    rain(&mut w, 1.0, 4);
+    assert_ne!(w.rain.revision(), full);
+    assert_eq!(w.rain.stored.len(), 96);
+    assert!(w.rain.stored.values().all(|&v| v == 0.0));
+    assert_eq!(w.rain.visible().count(), 0);
+    assert_eq!(w.get_block(1, 80, 1), AIR);
+}
+
+#[test]
+fn dry_holes_wake_again_and_follow_changes_in_rain_intensity() {
+    let mut w = pit(STONE, 1);
+    let at = [8, 80, 8];
+    let dry = w.rain.revision();
+    rain(&mut w, 0.0, 3);
+    assert_eq!(w.rain.revision(), dry);
+    // A sheltered stone pit gains 0.165 per second in full rain and loses 0.009.
+    let mut expected = 0.0;
+    for fall in [0.5, 1.0, 0.25] {
+        let revision = w.rain.revision();
+        rain(&mut w, fall, 1);
+        expected += fall * 0.165 - 0.009;
+        assert!((w.rain.stored[&at] - expected).abs() < 0.00001);
+        assert_ne!(w.rain.revision(), revision);
+    }
+    rain(&mut w, 0.0, 30);
+    assert_eq!(w.rain.stored[&at], 0.0);
+    let dry = w.rain.revision();
+    rain(&mut w, 0.0, 3);
+    assert_eq!(w.rain.revision(), dry);
+    rain(&mut w, 1.0, 1);
+    assert!((w.rain.stored[&at] - 0.156).abs() < 0.00001);
+    assert_ne!(w.rain.revision(), dry);
+}
+
+#[test]
+fn raising_a_bank_above_the_runoff_limit_wakes_its_neighbour() {
+    let mut w = pit(STONE, 1);
+    let at = [8, 80, 8];
+    w.set_block(8, 80, 8, WATER);
+    w.catch_rain(at, 1.0);
+    rain(&mut w, 0.057, 10);
+    assert_eq!(w.rain.stored[&at], 1.0);
+    w.set_block(9, 85, 8, STONE);
+    rain(&mut w, 0.057, 2);
+    assert!(w.rain.stored[&at] < 0.9995);
 }

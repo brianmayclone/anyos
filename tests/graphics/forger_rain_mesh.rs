@@ -75,7 +75,7 @@ fn moving_corners_match_across_a_chunk_boundary() {
     let mut sheet = Sheet::default();
     let mut heights = Vec::new();
     for time in [0, 600] {
-        sheet.update(&world, time);
+        assert!(sheet.update(&world, time));
         assert_eq!(sheet.vertices.len(), 12 * F);
         let (left, right) = sheet.vertices.split_at(6 * F);
         for z in [0.0, 1.0] {
@@ -97,10 +97,61 @@ fn the_next_world_starts_at_its_own_level_at_the_same_position() {
         let mut world = World::new(time);
         world.chunks.insert((0, 0), Chunk::new());
         world.catch_rain([2, 15, 3], amount);
-        sheet.update(&world, time);
+        assert!(sheet.update(&world, time));
         assert_eq!(sheet.vertices.len(), 6 * F);
         assert!(sheet.vertices.chunks_exact(F).all(|p| (p[1] - 15.0 - amount).abs() < 0.01));
         sheet.clear();
         assert!(sheet.vertices.is_empty());
     }
+}
+
+#[test]
+fn settled_water_keeps_the_buffer_until_the_next_change() {
+    let mut world = World::new(0);
+    world.chunks.insert((0, 0), Chunk::new());
+    let cell = [2, 15, 3];
+    let mut sheet = Sheet::default();
+    assert!(!sheet.update(&world, 0));
+    world.catch_rain(cell, 0.25);
+    assert!(sheet.update(&world, 10));
+    assert!(!sheet.update(&world, 10));
+    assert!(sheet.update(&world, 260));
+    assert!(sheet.update(&world, 2010));
+    let still = sheet.vertices.clone();
+    let buffer = sheet.vertices.as_ptr();
+    assert!(still.chunks_exact(F).all(|p| p[1] == 15.25));
+    for now in [2100, 5000, 21000] {
+        assert!(!sheet.update(&world, now));
+        assert_eq!(sheet.vertices.as_ptr(), buffer);
+        assert_eq!(sheet.vertices, still);
+    }
+
+    world.catch_rain(cell, 0.75);
+    assert!(sheet.update(&world, 21200));
+    assert!(sheet.vertices.chunks_exact(F).all(|p| (15.48..15.52).contains(&p[1])));
+    assert!(sheet.update(&world, 23200));
+    assert!(sheet.vertices.chunks_exact(F).all(|p| p[1] == 15.75));
+    assert!(!sheet.update(&world, 24000));
+    world.catch_rain(cell, 0.0);
+    assert!(sheet.update(&world, 25000));
+    assert!(sheet.vertices.is_empty());
+    assert!(!sheet.update(&world, 26000));
+}
+
+#[test]
+fn a_full_pool_can_start_draining_in_the_same_picture() {
+    let mut world = World::new(0);
+    world.chunks.insert((0, 0), Chunk::new());
+    let cell = [2, 15, 3];
+    world.catch_rain(cell, 1.0);
+    let mut sheet = Sheet::default();
+    assert!(sheet.update(&world, u32::MAX));
+    world.catch_rain(cell, 0.5);
+    // At zero elapsed time all vertices are still at the brim.
+    assert!(!sheet.update(&world, u32::MAX));
+    assert!(sheet.update(&world, 149));
+    assert!(sheet.vertices.chunks_exact(F).all(|p| (15.73..15.77).contains(&p[1])));
+    assert!(sheet.update(&world, 2000));
+    assert!(sheet.vertices.chunks_exact(F).all(|p| p[1] == 15.5));
+    assert!(!sheet.update(&world, 2100));
 }

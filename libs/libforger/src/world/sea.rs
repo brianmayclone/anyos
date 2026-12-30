@@ -60,6 +60,7 @@ impl World {
         let before = core::mem::replace(&mut self.moored, cells);
         let other = |a: &BTreeMap<[i32; 3], block::Id>, b: &BTreeMap<[i32; 3], block::Id>| a.iter().filter(|(c, id)| b.get(*c) != Some(*id)).map(|(c, _)| *c).collect::<Vec<_>>();
         for [x, _, z] in other(&before, &self.moored).into_iter().chain(other(&self.moored, &before)) {
+            self.rain.column_changed(x, z);
             if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x), chunk_coord(z))) {
                 chunk.dirty = true;
             }

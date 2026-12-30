@@ -25,7 +25,9 @@ impl Pools {
     }
 
     pub(super) fn update(&mut self, world: &crate::world::World, now: u32) {
-        self.sheet.update(world, now);
+        if !self.sheet.update(world, now) {
+            return;
+        }
         let vertices = &self.sheet.vertices;
         self.count = (vertices.len() / crate::mesh::FLOATS_PER_VERTEX) as i32;
         if self.count > 0 {
