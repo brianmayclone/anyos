@@ -33,7 +33,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - Windows Installer can keep existing shortcuts when another installer encoded the same launch settings differently (#2419).
 - The 32-bit 7-Zip File Manager can show the SHA-256 checksum of a downloaded file (#2858).
-- The Firefox 162.0.2 installer for Windows now opens its setup wizard from Downloads (#2866).
+- The Firefox 162.0.2 installer for Windows now finishes its setup wizard from Downloads (#2866). The browser still fails to load XPCOM on first launch (#2889).
 - Windows Installer can replace one older product in a supported MSI upgrade and restore its files and registry values if the upgrade fails (#2832).
 - When an MSI package requests a PE checksum, WXE now checks the file before installing it from an embedded cabinet. A mismatch stops the installation.
 - Windows programs using the WebBrowser control can cancel a navigation error on a local page or open a replacement page without the old error taking over (#2215).
