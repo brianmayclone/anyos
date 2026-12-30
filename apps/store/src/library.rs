@@ -52,6 +52,11 @@ impl PackageInfo {
         })
     }
 
+    pub(super) fn unavailable(&self) -> bool {
+        (self.linux.is_some() || (self.product.is_some() && !self.present))
+            && self.level() == Some(0)
+    }
+
     pub(super) fn key(&self) -> PackageKey {
         if let Some(id) = &self.windows {
             return PackageKey::Windows(id.clone());

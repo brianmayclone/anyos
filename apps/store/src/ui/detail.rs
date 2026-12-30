@@ -223,7 +223,7 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
         }
         y += 21;
     }
-    let note = notes::notes(pkg);
+    let note = notes::notes(pkg, &m.version);
     if !note.is_empty() {
         heading(&view, "What works on anyOS", x, y, l.left);
         y += 34;

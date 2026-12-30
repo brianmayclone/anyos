@@ -104,6 +104,8 @@ pub fn evidence(platform: Platform, id: &str, version: &str) -> Option<u8> {
     Some(match (platform, id, version) {
         // The curated Linux source has no upstream version field.
         (Linux, "firefox-esr", "LXE") | (Mac, "org.mozilla.firefox", "162.0.2") => 3,
+        // The Debian launcher requires privileged pkexec, unavailable in LXE.
+        (Linux, "gparted", "LXE") => 0,
         // The curated notes only establish that the account screen opened.
         (Linux, "thunderbird" | "teams-web" | "slack-desktop" | "chatgpt", "LXE") => 1,
         (Windows, "Mozilla.Firefox", "162.0.2") => 0,
@@ -344,6 +346,14 @@ mod tests {
         assert_eq!(category(Android, "com.unciv.app"), Some("games"));
         assert_eq!(category(Mac, "org.videolan.vlc"), Some("media"));
         assert_eq!(category(Android, "org.example.unknown"), None);
+    }
+
+    #[test]
+    fn privileged_launcher_failure_is_specific_to_the_linux_package() {
+        assert_eq!(evidence(Linux, "gparted", "LXE"), Some(0));
+        assert_eq!(evidence(Linux, "gparted-common", "LXE"), None);
+        assert_eq!(evidence(Native, "gparted", "LXE"), None);
+        assert_eq!(evidence(Linux, "filezilla", "LXE"), None);
     }
 
     #[test]

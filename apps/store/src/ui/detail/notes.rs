@@ -3,7 +3,7 @@
 //! another package sharing the product name passed the same test.
 use super::*;
 
-pub(super) fn notes(pkg: &apkg::PackageInfo) -> String {
+pub(super) fn notes(pkg: &apkg::PackageInfo, version: &str) -> String {
     let (platform, id) = pkg.source_id();
     let mut result = String::new();
     let mut add = |key: &str| {
@@ -17,6 +17,8 @@ pub(super) fn notes(pkg: &apkg::PackageInfo) -> String {
     match platform {
         Platform::Linux => {
             add(match id {
+                "gparted" => "GParted needs privileges that anyOS does not provide to this Linux app. It cannot open the partition editor.",
+                "filezilla" if version == "3.63.0-1+deb12u3" => "After an incomplete installation, FileZilla closed while loading an icon.",
                 "firefox-esr" => "Tests covered typing on a page, downloading files and reopening Firefox. Firefox reported reduced protection. Avoid sensitive accounts.",
                 "gimp" => "Tests covered opening a picture, creating a blank image and pasting a picture into a new image. Editing and export remain untested.",
                 "thunderbird" => "Account setup opened. Sending and receiving mail remain untested.",

@@ -387,7 +387,7 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     let icon = state.artwork.icon(pkg, 48);
     icon.set_position(x, y + 9);
     view.add(&icon);
-    let unsupported=pkg.product.is_some() && pkg.level()==Some(0) && !pkg.present;
+    let unsupported = pkg.unavailable();
     let suffix=if unsupported{0}else{92};
     let label_width = width - 64 - suffix;
     let mut name = String::from(pkg.product_title());

@@ -4143,6 +4143,8 @@
   "Play local videos, music and network streams.": "Lire des vidéos et de la musique en local ainsi que des flux réseau.",
   "Draw and edit scalable vector illustrations in SVG.": "Dessiner et modifier des illustrations vectorielles au format SVG.",
   "The app opened a window. We did not test its features.": "L’application a ouvert une fenêtre. Nous n’avons pas testé ses fonctionnalités.",
+  "GParted needs privileges that anyOS does not provide to this Linux app. It cannot open the partition editor.": "GParted nécessite des droits que cette application Linux ne reçoit pas sous anyOS. L’éditeur de partitions ne peut donc pas démarrer.",
+  "After an incomplete installation, FileZilla closed while loading an icon.": "Après une installation incomplète, FileZilla s’est fermé au chargement d’une icône.",
   "The installer finished, but Firefox failed to start.": "L’installation s’est terminée, mais Firefox n’a pas démarré.",
   "On disk": "Sur disque",
   "Compatibility": "Compatibilité",

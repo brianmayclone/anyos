@@ -25,7 +25,7 @@ pub(super) fn primary(
 ) {
     let pkg = &state.packages[index];
     let tc = ui::theme::colors();
-    if pkg.product.is_some() && pkg.level() == Some(0) && !pkg.present {
+    if pkg.unavailable() {
         view.add(&text(
             t("Not supported yet"),
             x,
@@ -154,7 +154,7 @@ pub(super) fn secondary(
         }
         y += 8;
     }
-    let open = status == PkgStatus::Updatable && launch;
+    let open = status == PkgStatus::Updatable && launch && !pkg.unavailable();
     let remove = state.install.is_none()
         && if let Some(entry) = &pkg.linux {
             ready && pkg.present && lxe::removable(&liblxecore::config::LxeConfig::load(), entry)

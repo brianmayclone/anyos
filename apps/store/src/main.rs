@@ -186,6 +186,9 @@ fn install_linux(index: usize, allow_setup: bool) {
     if state.install.is_some() || state.detail != Some(index) {
         return;
     }
+    if state.packages[index].unavailable() {
+        return;
+    }
     let Some(entry) = state.packages[index].linux.clone() else {
         return;
     };
