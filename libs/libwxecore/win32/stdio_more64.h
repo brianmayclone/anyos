@@ -75,12 +75,6 @@ CRT u16 ungetwc(u16 unit, Stream *s) {
     return _fseeki64(s, -2, 1) ? UINT16_MAX : unit;
 }
 
-CRT int _isatty(int fd) {
-    uintptr_t h = descriptor_handle(fd);
-    if (h == UINTPTR_MAX) crt_errno = 9;
-    else if (GetFileType(h) == 2) return 0x40;
-    return 0;
-}
 CRT int64_t _filelengthi64(int fd) {
     int64_t size;
     if (GetFileSizeEx(descriptor_handle(fd), &size)) return size;
