@@ -114,7 +114,6 @@ NAME(NSGeneralPboard, "Apple CFPasteboard general") NAME(NSDragPboard, "Apple CF
 @implementation NSView (Asked)
 - (void)displayRect:(NSRect)r { [self setNeedsDisplayInRect:r]; [self displayIfNeeded]; }
 // Drawing outside of `drawRect:` has no surface here, only the colors can be asked for.
-- (void)lockFocus { [NSGraphicsContext saveGraphicsState]; } - (BOOL)lockFocusIfCanDraw { if (![self window]) return NO; [self lockFocus]; return YES; } - (void)unlockFocus { [NSGraphicsContext restoreGraphicsState]; }
 @end
 @implementation NSColor (Asked)
 + (NSColor *)colorWithDisplayP3Red:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a { return [self colorWithSRGBRed:r green:g blue:b alpha:a]; } // colours are not matched

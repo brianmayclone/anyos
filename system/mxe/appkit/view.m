@@ -139,6 +139,37 @@ static CGAffineTransform between(NSView *a, NSView *b) { if (a == b) return CGAf
 - (NSView *)hitTest:(NSPoint)p { if (_hidden || !NSPointInRect(p, _frame)) return nil; NSPoint q = CGPointApplyAffineTransform(p, CGAffineTransformInvert(to_parent(self))); for (NSView *v in [_subviews reverseObjectEnumerator]) { NSView *h = [v hitTest:q]; if (h) return h; } return self; }
 
 // ---- Drawing
+// Drawing focus follows the current thread, independently of first responder.
+// A draw callback can nest another draw or temporarily lock a different view.
+static _Thread_local NSView *drawing;
+static _Thread_local NSMutableArray *focusStack;
+void draw_view(NSView *view, NSRect rect) {
+  NSView *previous = drawing;
+  drawing = view;
+  @try { [view drawRect:rect]; }
+  @finally { drawing = previous; }
+}
++ (NSView *)focusView { return drawing; }
+- (void)lockFocus {
+  [NSGraphicsContext saveGraphicsState];
+  if (!focusStack) focusStack = [[NSMutableArray alloc] init];
+  [focusStack addObject:drawing ? (id)drawing : (id)[NSNull null]];
+  drawing = [self retain];
+}
+- (BOOL)lockFocusIfCanDraw {
+  if (![self window] || [self isHiddenOrHasHiddenAncestor]) return NO;
+  [self lockFocus];
+  return YES;
+}
+- (void)unlockFocus {
+  if (drawing != self || !focusStack.count) return;
+  id previous = focusStack.lastObject;
+  drawing = previous == [NSNull null] ? nil : previous;
+  [focusStack removeLastObject];
+  if (!focusStack.count) { [focusStack release]; focusStack = nil; }
+  [NSGraphicsContext restoreGraphicsState];
+  [self release];
+}
 - (void)drawRect:(NSRect)r { }
 - (BOOL)needsDisplay { return _dirty; } - (void)_display:(BOOL)y { _dirty = y; if (y) { if ([self _fillsLayer]) [_layer setNeedsDisplay]; redraw_later(); } }
 // Subclasses may call either one from the other. Views answer to the name of layers too.
@@ -156,7 +187,7 @@ static void sheet_done(uint32_t *p, size_t n) { free(spare); spare = p; spare_si
   size_t size = (size_t)w * (size_t)h * 4; uint32_t *pixels = sheet(size); if (!pixels) return; CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(pixels, (size_t)w, (size_t)h, 8, (size_t)w * 4, s, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); CGColorSpaceRelease(s); if (!c) { free(pixels); return; }
   if ([self isFlipped]) { CGContextTranslateCTM(c, 0, h); CGContextScaleCTM(c, 1, -1); } else CGContextTranslateCTM(c, 0, h - _frame.size.height * k); CGContextScaleCTM(c, k * (_bounds.size.width > 0 ? _frame.size.width / _bounds.size.width : 1), k * (_bounds.size.height > 0 ? _frame.size.height / _bounds.size.height : 1)); CGContextTranslateCTM(c, -_bounds.origin.x, -_bounds.origin.y);
   if (layered) [_layer _drawBack:c]; if (draws)
-  @autoreleasepool { [NSGraphicsContext saveGraphicsState]; [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:[self isFlipped]]]; @try { [self drawRect:_bounds]; } @finally { [NSGraphicsContext restoreGraphicsState]; } } if (layered) [_layer _drawFront:c down:[self isFlipped]]; CGContextRelease(c);
+  @autoreleasepool { [NSGraphicsContext saveGraphicsState]; [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:[self isFlipped]]]; @try { draw_view(self, _bounds); } @finally { [NSGraphicsContext restoreGraphicsState]; } } if (layered) [_layer _drawFront:c down:[self isFlipped]]; CGContextRelease(c);
   // Drawing may have changed the view itself.
   if (_canvas && _surface.pixels && _surface.width == w && _surface.height == h) { memcpy(_surface.pixels, pixels, size); pulse_frame(); display_words(MESSAGE_FRAME, _canvas, 4, 0, 0, w, h); } sheet_done(pixels, size);
 }

@@ -53,6 +53,49 @@ static NSWindow *testWindow(Class cls, CGFloat x) {
     return w;
 }
 
+@interface NSView (DrawingProbe)
+- (void)displayRectIgnoringOpacity:(NSRect)r inContext:(NSGraphicsContext *)g;
+@end
+@interface FocusProbe : NSView { @public NSView *peer; BOOL entered, nested, restored; } @end
+@implementation FocusProbe
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)drawRect:(NSRect)r {
+    entered = [NSView focusView] == self;
+    [peer lockFocus];
+    nested = [NSView focusView] == peer && self.window.firstResponder == self;
+    [peer unlockFocus];
+    restored = [NSView focusView] == self;
+}
+@end
+
+static void checkDrawingFocus(CGContextRef bitmap) {
+    NSWindow *w = testWindow([NSWindow class], 100);
+    FocusProbe *probe = [[FocusProbe alloc] initWithFrame:NSMakeRect(0, 0, 100, 4)];
+    NSView *peer = [[NSView alloc] initWithFrame:NSMakeRect(0, 8, 100, 4)];
+    probe->peer = peer;
+    [w.contentView addSubview:probe]; [w.contentView addSubview:peer];
+    CHECK([w makeFirstResponder:probe] && w.firstResponder == probe && ![NSView focusView]);
+    NSGraphicsContext *before = NSGraphicsContext.currentContext;
+    [w.contentView lockFocus];
+    CHECK([NSView focusView] == w.contentView && w.firstResponder == probe);
+    peer.hidden = YES;
+    BOOL locked = [peer lockFocusIfCanDraw];
+    CHECK(!locked && [NSView focusView] == w.contentView);
+    if (locked) [peer unlockFocus];
+    peer.hidden = NO;
+    locked = [peer lockFocusIfCanDraw];
+    CHECK(locked && [NSView focusView] == peer && w.firstResponder == probe);
+    if (locked) [peer unlockFocus];
+    CHECK([NSView focusView] == w.contentView);
+    NSGraphicsContext *outer = NSGraphicsContext.currentContext;
+    [probe displayRectIgnoringOpacity:probe.bounds inContext:[NSGraphicsContext graphicsContextWithCGContext:bitmap flipped:NO]];
+    CHECK(probe->entered && probe->nested && probe->restored);
+    CHECK([NSView focusView] == w.contentView && NSGraphicsContext.currentContext == outer);
+    [w.contentView unlockFocus];
+    CHECK(![NSView focusView] && NSGraphicsContext.currentContext == before && w.firstResponder == probe);
+    [w close];
+}
+
 static void checkFullScreenSizes(void) {
     NSWindow *a = testWindow([NSWindow class], 100), *b = testWindow([OwnWindow class], 300);
     NSSize small = NSMakeSize(80, 40), large = NSMakeSize(800, 600);
@@ -242,6 +285,7 @@ int main(void) {
         }
         checkHiding();
         checkFullScreenSizes();
+        checkDrawingFocus(g);
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

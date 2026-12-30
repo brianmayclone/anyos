@@ -89,7 +89,7 @@ static char wish;
 - (CGFloat)menuBarHeight { return self == [NSApp mainMenu] ? 24 : 0; }
 @end
 @implementation NSView (NSOldDrawing)
-- (BOOL)lockFocusIfCanDraw { if (![self window] || [self isHiddenOrHasHiddenAncestor]) return NO; [self lockFocus]; return YES; } - (void)getRectsBeingDrawn:(const NSRect **)r count:(NSInteger *)n { static NSRect all; all = [self visibleRect]; if (r) *r = &all; if (n) *n = 1; }
+- (void)getRectsBeingDrawn:(const NSRect **)r count:(NSInteger *)n { static NSRect all; all = [self visibleRect]; if (r) *r = &all; if (n) *n = 1; }
 @end
 
 // Colours of the system panel without their opacity.
