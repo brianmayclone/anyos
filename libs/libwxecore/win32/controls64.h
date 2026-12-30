@@ -65,6 +65,7 @@ DISPATCH_IMPORT int WxeRaiseWindow(uintptr_t);
 int WIN(BringWindowToTop, 4) BringWindowToTop(uintptr_t h) {
     if (!h || GetWindowThreadProcessId(h, NULL) != me() || !WxeRaiseWindow(h))
         return fail(1400);
+    wxe_child_layer(h, 1);
     return 1;
 }
 int WIN(SetForegroundWindow, 4) SetForegroundWindow(uintptr_t h) {
@@ -114,7 +115,7 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
         if (!++next_serial)
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
-                        .style = style, .extended = extended, .tid = me(), .serial = next_serial,
+                        .style = style, .extended = extended, .tid = me(), .serial = next_serial, .drawn = ++highest_layer,
                         .owner_button = owner_button, .edit = edit, .class_name = class_name};
     }
     leave();
@@ -273,7 +274,9 @@ static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
         if (carrier) h = settle_carrier(h, parent, carrier); \
         h = keep_parent(h, parent, above); \
         if (!h) return h; \
-        if (wxe_starts_behind(h, style)) WxeSetWindowPos(h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS); \
+        if (wxe_starts_behind(h, style)) { \
+            if (WxeSetWindowPos(h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS)) wxe_child_layer(h, 0); \
+        } \
         const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, asked, ex}; \
         if (own.base < 0 && derived_class(asked, #S[0] == 'W', module, style).base >= 0) { \
             /* The first window of the class told us what it is. Replace it. */ \
@@ -657,6 +660,7 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
     }
     u32 layout = wxe_child_layout(h, p.after, p.flags) | (popup ? 0x80000000u : 0);
     int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
+    if (result && layout & SWP_BEHIND_SIBLINGS) wxe_child_layer(h, 0);
     if (result && measure_later && (p.flags & 0x20)) client_frame(h, root, style);
     if (result && serial) {
         if (measured && GetWindowRect(h, after_rect)) {

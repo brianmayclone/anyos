@@ -59,6 +59,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.
 - 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
+- Windows programs that use Vulkan themselves now find the usual `vulkan-1.dll` and with it the graphics drivers of anyOS (#2805).
+- Windows programs now get F10 and learn of keys pressed together with Alt the way Windows reports them (#2702). Alt+F10 opens the menu bar of the desktop instead.
+- Windows programs whose windows overlap get the mouse where it points. In Notepad++ and other programs with the same text field, clicking, dragging, double-clicking and the wheel work in the text, and the right button opens the menu (#1957).
+- A context menu of a Windows program that is longer than the screen can be scrolled and no longer ends behind the Dock (#1957).
+- Programs that draw their text through Direct2D line by line, for example SciTE, no longer stay black (#1957).
+- Context menus and status bars of Windows programs grow with the display scale. Parts of a status bar that do not fit no longer cover each other (#1957).
 
 ## 0.6.9171 (2026-12-29)
 
@@ -138,6 +144,10 @@ Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases fo
 - Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
 - On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
 - A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.
+- Visual Studio 2026 closes without a crash. A program may still draw to a window while it closes, as on Windows, and calls on a window that is gone name the reason (#2671).
+- Visual Studio 2026 stops at a breakpoint in a C# program, continues and ends the program (#2702). Stepping with F10 and the lists of variables and calls do not work yet.
+- Windows programs that use Vulkan themselves now find the usual `vulkan-1.dll` and with it the graphics drivers of anyOS (#2805).
+- Windows programs now get F10 and learn of keys pressed together with Alt the way Windows reports them (#2702). Alt+F10 opens the menu bar of the desktop instead.
 
 ### Graphics drivers
 

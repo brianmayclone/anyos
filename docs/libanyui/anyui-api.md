@@ -1572,8 +1572,8 @@ fn update_item(&self, item_id: u32, new_flags: u32)      // Update item flags at
 
 `item_with_keys(id, label, keys, flags)` shows the keys of a command at the right
 of its item. The program handles the keys itself. The desktop opens the menu bar
-with F10; if a menu names F10, that key goes to the program and Alt+F10 opens the
-menu bar. Ctrl+F1 to F12 choose a window, with Shift they go to the program.
+with F10; if a menu names F10 or the host of a Windows program asked for it, that key goes to
+the program and Alt+F10 opens the menu bar. Ctrl+F1 to F12 choose a window, with Shift they go to the program.
 
 **Builder:**
 

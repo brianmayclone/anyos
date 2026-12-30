@@ -9,7 +9,7 @@ use crate::dialogs::tr;
 use crate::event_loop::callbacks::{PendingCallback, fire_event_callback, fire_key_callback};
 use crate::event_loop::drag::maybe_begin_drag;
 use crate::event_loop::menus::{combo_row, dismiss_popup, open_dropdown};
-use crate::event_loop::pointer::{canvas_wheel, is_point_in_control, locked_viewport_wheel};
+use crate::event_loop::pointer::{canvas_wheel, hover_target, is_point_in_control, locked_viewport_wheel};
 use crate::event_loop::tooltip::dismiss_tooltip;
 use crate::state::AnyuiState;
 
@@ -44,7 +44,7 @@ fn update_pointer(
     st.last_mouse_y = my;
 
     // Update hover tracking (MouseEnter / MouseLeave)
-    let new_hover = control::hit_test_any(&st.controls, win_id, mx, my, 0, 0);
+    let new_hover = hover_target(&st.controls, win_id, mx, my);
     let old_hover = st.hovered;
 
     if new_hover != old_hover {
@@ -745,9 +745,7 @@ pub(crate) fn wheel_turned(
     // The control under a resting pointer may be gone, for
     // example after a page was built again.
     if st.hovered.is_none_or(|id| control::find_idx(&st.controls, id).is_none()) {
-        st.hovered = control::hit_test_any(
-            &st.controls, win_id, st.last_mouse_x, st.last_mouse_y, 0, 0,
-        );
+        st.hovered = hover_target(&st.controls, win_id, st.last_mouse_x, st.last_mouse_y);
     }
 
     // Shift + wheel → horizontal scroll. Bubble up from

@@ -268,7 +268,7 @@ static void raw_removed(uintptr_t token) {
 }
 // `motion` is set while the pointer reports relative motion.
 static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
-    int key = msg == 0x100 || msg == 0x101;
+    int key = msg == 0x100 || msg == 0x101 || msg == 0x104 || msg == 0x105;
     int wheel = msg == 0x20a;
     if (!key && !wheel && (msg < 0x200 || msg > 0x208 || msg == 0x203 || msg == 0x206))
         return;
@@ -286,7 +286,7 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
         input.key.scan = (l >> 16) & 255;
         input.key.vk = w;
         input.key.message = msg;
-        input.key.flags = (msg == 0x101) | (((l >> 24) & 1) << 1);
+        input.key.flags = (msg & 1) | (((l >> 24) & 1) << 1);
     } else {
         static const u32 button[] = {0, 1, 2, 0, 4, 8, 0, 16, 32};
         // RI_MOUSE_WHEEL carries the signed delta in the high word.
@@ -372,6 +372,10 @@ static uintptr_t default_erase(uintptr_t, uintptr_t);
 static void default_paint(uintptr_t);
 static uintptr_t icon_message64(uintptr_t, int, uintptr_t, uintptr_t);
 #include "print_window.h"
+DISPATCH_IMPORT uintptr_t GetAncestor(uintptr_t, u32);
+int WIN(GetWindowLongW, 8) GetWindowLongW(uintptr_t, int);
+short WIN(GetKeyState, 4) GetKeyState(int);
+#include "default_input.h"
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     (void)w;
     if (msg == 0x83 && l) { // WM_NCCALCSIZE
@@ -391,6 +395,8 @@ uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t
     if (msg == 0x0e) return WxeNativeTextLengthW(h);
     if (msg == 0x0f) return default_paint(h), 0;
     if (msg == 0x14) return default_erase(h, w);
+    uintptr_t answer;
+    if (default_input(h, msg, w, l, &answer)) return answer;
     if (msg == 0x317) return wxe_print_window(h, w, (u32)l), 0;
     if (msg == 0x7f || msg == 0x80) return icon_message64(h, msg == 0x80, w, l);
     if (msg == 0x47)

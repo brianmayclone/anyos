@@ -705,6 +705,10 @@ impl Desktop {
         self.menubar_visible && self.fullscreen_window.is_none() && self.lock.is_none()
     }
 
+    pub(crate) fn focused_window_keeps_f10(&self) -> bool {
+        self.windows.iter().any(|w| Some(w.id) == self.focused_window && w.keeps_f10())
+    }
+
     pub(crate) fn menubar_reserved_height(&self) -> u32 {
         if self.menubar_effective_visible() {
             menubar_height() + 1

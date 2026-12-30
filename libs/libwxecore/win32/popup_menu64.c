@@ -65,15 +65,20 @@ uintptr_t __stdcall CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32
 uintptr_t __stdcall SelectObject(uintptr_t, uintptr_t);
 int __stdcall DeleteObject(uintptr_t);
 uintptr_t __stdcall LoadCursorW(uintptr_t, uintptr_t);
+int __stdcall GetCursorPos(Point *);
+u32 __stdcall GetDpiForWindow(Hwnd);
 
 enum { SEPARATOR = 0x800, OWNER_DRAWN = 0x100, RADIO = 0x200, DISABLED = 3, CHECKED = 8 };
 enum { CENTER = 4, RIGHT = 8, MIDDLE = 0x10, BOTTOM = 0x20, QUIET = 0x80, RETURN = 0x100 };
-enum { EDGE = 5, LINE = 26, GAP = 9, LEFT = 30, SIDE = 26, LEVELS = 12, ITEMS = 400, WATCH = 1, OPEN = 2 };
+enum { EDGE = 5, LINE = 26, GAP = 9, LEFT = 30, SIDE = 26 }; // at 96 dpi, see px
+enum { LEVELS = 12, ITEMS = 400, WATCH = 1, OPEN = 2, SCROLL = 3 };
 typedef struct { MenuItem item; int top, height; } Row;
 typedef struct Level {
     Hwnd window;
     uintptr_t menu;
     int count, selected, width, height;
+    int scrolling;     // the mouse rests on an arrow
+    int whole, hidden; // height of all rows, and how much of it is above the window
     Row *rows;
 } Level;
 typedef struct {
@@ -82,12 +87,14 @@ typedef struct {
     int depth, done; // 1 dismissed, 2 chosen
     int seen;        // was in front
     uintptr_t font;
+    int dpi; // of the owner, which gets its menus as large as its own window
     Level levels[LEVELS];
 } Track;
 static Track *tracking;
 static u32 tracking_lock;
 DISPATCH_IMPORT u32 __stdcall GetCurrentThreadId(void);
 
+static int px(const Track *t, int size) { return (size * t->dpi + 48) / 96; }
 static int fail(u32 error) {
     SetLastError(error);
     return 0;
@@ -110,11 +117,11 @@ static void close_from(Track *t, int depth) {
 }
 static void measure(Track *t, Level *l) {
     uintptr_t dc = GetDC(0), old = SelectObject(dc, t->font);
-    int text = 60, keys = 0, y = EDGE;
+    int text = px(t, 60), keys = 0, y = px(t, EDGE);
     for (int i = 0; i < l->count; ++i) {
         Row *r = &l->rows[i];
         r->top = y;
-        r->height = r->item.type & SEPARATOR ? GAP : LINE;
+        r->height = px(t, r->item.type & SEPARATOR ? GAP : LINE);
         if (r->item.type & OWNER_DRAWN) {
             Measure m = {1, 0, r->item.id, 0, (u32)r->height, r->item.data};
             SendMessageW(t->owner, 0x2c, 0, (uintptr_t)&m); // WM_MEASUREITEM
@@ -133,11 +140,39 @@ static void measure(Track *t, Level *l) {
     }
     SelectObject(dc, old);
     ReleaseDC(0, dc);
-    l->width = LEFT + text + (keys ? keys + 24 : 0) + SIDE;
-    l->height = y + EDGE;
+    l->width = px(t, LEFT + SIDE) + text + (keys ? keys + px(t, 24) : 0);
+    l->height = l->whole = y + px(t, EDGE);
 }
-static void mark(uintptr_t dc, u32 color, const Point *p, int n) {
-    uintptr_t pen = CreatePen(0, 2, color), old = SelectObject(dc, pen);
+// A menu that is higher than the screen moves below an arrow at each end.
+static int strip(const Track *t) { return px(t, 16); }
+static int more_above(const Level *l) { return l->hidden > 0; }
+static int more_below(const Level *l) { return l->hidden + l->height < l->whole; }
+static int on_strip(const Track *t, const Level *l, int y) {
+    return more_above(l) && y < strip(t) ? -1 : more_below(l) && y >= l->height - strip(t) ? 1 : 0;
+}
+static int scroll(Level *l, int by) {
+    int last = l->whole - l->height, to = l->hidden + by;
+    to = to > last ? last : to;
+    to = to < 0 ? 0 : to;
+    if (to == l->hidden) return 0;
+    for (int i = 0; i < l->count; ++i) l->rows[i].top -= to - l->hidden;
+    l->hidden = to;
+    InvalidateRect(l->window, NULL, 0);
+    return 1;
+}
+// A row that an arrow covers in part is neither shown nor chosen.
+static int in_view(const Track *t, const Level *l, int i) {
+    const Row *r = &l->rows[i];
+    return (!more_above(l) || r->top >= strip(t)) && (!more_below(l) || r->top + r->height <= l->height - strip(t));
+}
+static void show_row(const Track *t, Level *l, int i) {
+    const Row *r = &l->rows[i];
+    int low = r->top - strip(t), high = r->top + r->height + strip(t);
+    if (low < 0) scroll(l, low);
+    else if (high > l->height) scroll(l, high - l->height);
+}
+static void mark(const Track *t, uintptr_t dc, u32 color, const Point *p, int n) {
+    uintptr_t pen = CreatePen(0, px(t, 2), color), old = SelectObject(dc, pen);
     Polyline(dc, p, n);
     SelectObject(dc, old);
     DeleteObject(pen);
@@ -155,7 +190,8 @@ static u32 quiet(void) {
 }
 static void draw_row(Track *t, Level *l, uintptr_t dc, int i) {
     const Row *r = &l->rows[i];
-    Rect at = {EDGE, r->top, l->width - EDGE, r->top + r->height};
+    const int edge = px(t, EDGE), inset = px(t, EDGE + 6), arm = px(t, 4);
+    Rect at = {edge, r->top, l->width - edge, r->top + r->height};
     int hot = i == l->selected && usable(r), middle = r->top + r->height / 2;
     if (r->item.type & OWNER_DRAWN) {
         Draw d = {1, 0, r->item.id, 1, (u32)((i == l->selected) | (r->item.state & DISABLED ? 6 : 0) | (r->item.state & CHECKED)),
@@ -164,7 +200,7 @@ static void draw_row(Track *t, Level *l, uintptr_t dc, int i) {
         return;
     }
     if (r->item.type & SEPARATOR) {
-        fill(dc, (Rect){EDGE + 6, middle, l->width - EDGE - 6, middle + 1}, quiet());
+        fill(dc, (Rect){inset, middle, l->width - inset, middle + px(t, 1)}, quiet());
         return;
     }
     if (hot) fill(dc, at, GetSysColor(13));
@@ -173,25 +209,35 @@ static void draw_row(Track *t, Level *l, uintptr_t dc, int i) {
     if (r->item.state & CHECKED) {
         if (r->item.type & RADIO) {
             uintptr_t brush = CreateSolidBrush(color), old = SelectObject(dc, brush);
-            Ellipse(dc, 14, middle - 3, 21, middle + 4);
+            Ellipse(dc, px(t, 14), middle - px(t, 3), px(t, 21), middle + arm);
             SelectObject(dc, old);
             DeleteObject(brush);
-        } else mark(dc, color, (Point[]){{12, middle}, {16, middle + 4}, {23, middle - 4}}, 3);
+        } else mark(t, dc, color, (Point[]){{px(t, 12), middle}, {px(t, 16), middle + arm}, {px(t, 23), middle - arm}}, 3);
     }
     if (r->item.submenu) {
-        int x = l->width - 18;
-        mark(dc, color, (Point[]){{x, middle - 4}, {x + 4, middle}, {x, middle + 4}}, 3);
+        int x = l->width - px(t, 18);
+        mark(t, dc, color, (Point[]){{x, middle - arm}, {x + arm, middle}, {x, middle + arm}}, 3);
     }
     u32 tab = 0;
     while (r->item.text[tab] && r->item.text[tab] != '\t') ++tab;
-    at.left = LEFT;
-    at.right = l->width - SIDE;
+    at.left = px(t, LEFT);
+    at.right = l->width - px(t, SIDE);
     DrawTextW(dc, r->item.text, (int)tab, &at, 0x24); // one line, centered in height
     if (r->item.text[tab]) DrawTextW(dc, r->item.text + tab + 1, -1, &at, 0x826);
 }
-static int row_at(const Level *l, int y) {
+static void draw_strips(Track *t, const Level *l, uintptr_t dc) {
+    const int arm = px(t, 4), x = l->width / 2, high = strip(t);
+    for (int below = 0; below < 2; ++below) {
+        if (!(below ? more_below(l) : more_above(l))) continue;
+        int top = below ? l->height - high : 1, y = top + high / 2, tip = below ? arm / 2 : -arm / 2;
+        fill(dc, (Rect){1, top, l->width - 1, below ? l->height - 1 : high}, GetSysColor(4));
+        mark(t, dc, GetSysColor(7), (Point[]){{x - arm, y - tip}, {x, y + tip}, {x + arm, y - tip}}, 3);
+    }
+}
+static int row_at(const Track *t, const Level *l, int y) {
+    if (y < 0 || y >= l->height || on_strip(t, l, y)) return -1;
     for (int i = 0; i < l->count; ++i)
-        if (y >= l->rows[i].top && y < l->rows[i].top + l->rows[i].height) return i;
+        if (y >= l->rows[i].top && y < l->rows[i].top + l->rows[i].height) return in_view(t, l, i) ? i : -1;
     return -1;
 }
 static void select_row(Track *t, Level *l, int i) {
@@ -201,6 +247,12 @@ static void select_row(Track *t, Level *l, int i) {
     const MenuItem *m = i < 0 ? NULL : &l->rows[i].item;
     u32 state = !m ? 0 : (m->state & (DISABLED | CHECKED)) | (m->submenu ? 0x10 : 0) | (m->type & (SEPARATOR | OWNER_DRAWN)) | 0x80;
     tell(t, 0x11f, !m ? 0xffff0000u : (m->submenu ? (u32)i : m->id & 0xffff) | state << 16, m ? l->menu : 0); // WM_MENUSELECT
+}
+// After the wheel another row is under the mouse, or none.
+static void select_at(Track *t, Level *l, Point at) {
+    Rect place;
+    GetWindowRect(l->window, &place);
+    select_row(t, l, at.x < place.left || at.x >= place.right ? -1 : row_at(t, l, at.y - place.top));
 }
 static Level *open_level(Track *t, uintptr_t menu, u32 index, Point at, const Rect *beside);
 static void open_selected(Track *t, Level *l, int by_key) {
@@ -212,7 +264,7 @@ static void open_selected(Track *t, Level *l, int by_key) {
     Rect w;
     GetWindowRect(l->window, &w);
     Rect side = {w.left, w.top, w.right, w.bottom};
-    Level *next = open_level(t, r->item.submenu, (u32)l->selected, (Point){w.right - 3, w.top + r->top - EDGE}, &side);
+    Level *next = open_level(t, r->item.submenu, (u32)l->selected, (Point){w.right - 3, w.top + r->top - px(t, EDGE)}, &side);
     if (next && by_key)
         for (int i = 0; i < next->count; ++i)
             if (usable(&next->rows[i])) { select_row(t, next, i); break; }
@@ -242,13 +294,18 @@ static uintptr_t __stdcall popup_proc(Hwnd h, u32 message, uintptr_t w, uintptr_
         fill(dc, (Rect){0, 0, level->width, level->height}, quiet());
         fill(dc, (Rect){1, 1, level->width - 1, level->height - 1}, GetSysColor(4));
         SetBkMode(dc, 1);
-        for (int i = 0; i < level->count; ++i) draw_row(t, level, dc, i);
+        for (int i = 0; i < level->count; ++i)
+            if (in_view(t, level, i)) draw_row(t, level, dc, i);
+        draw_strips(t, level, dc);
         SelectObject(dc, old);
         EndPaint(h, &p);
         return 0;
     }
     case 0x200: { // WM_MOUSEMOVE
-        int row = x < 0 || x >= level->width ? -1 : row_at(level, y);
+        int row = x < 0 || x >= level->width ? -1 : row_at(t, level, y);
+        level->scrolling = on_strip(t, level, y);
+        if (level->scrolling) SetTimer(h, SCROLL, 40, NULL);
+        else KillTimer(h, SCROLL);
         if (row == level->selected) return 0;
         select_row(t, level, row);
         SetTimer(h, OPEN, 250, NULL);
@@ -256,10 +313,28 @@ static uintptr_t __stdcall popup_proc(Hwnd h, u32 message, uintptr_t w, uintptr_
     }
     case 0x202: case 0x205: // button up
         if (x < 0 || x >= level->width) return 0;
-        select_row(t, level, row_at(level, y));
+        if (on_strip(t, level, y)) return 0;
+        select_row(t, level, row_at(t, level, y));
         choose(t, level);
         return 0;
+    case 0x20a: // WM_MOUSEWHEEL
+        close_from(t, (int)(level - t->levels) + 1);
+        if (scroll(level, (short)(w >> 16) > 0 ? -px(t, 3 * LINE) : px(t, 3 * LINE))) {
+            KillTimer(h, OPEN);
+            select_at(t, level, (Point){x, y}); // the wheel tells the place on the screen
+        }
+        return 0;
     case 0x113: // WM_TIMER
+        if (w == SCROLL) {
+            Point at;
+            Rect place;
+            GetCursorPos(&at);
+            GetWindowRect(h, &place);
+            int way = !level->scrolling || at.x < place.left || at.x >= place.right || at.y < place.top || at.y >= place.bottom ? 0 : on_strip(t, level, at.y - place.top);
+            if (way) scroll(level, way * px(t, 10));
+            else KillTimer(h, SCROLL);
+            return 0;
+        }
         if (w == OPEN) {
             KillTimer(h, OPEN);
             open_selected(t, level, 0);
@@ -293,6 +368,7 @@ static Level *open_level(Track *t, uintptr_t menu, u32 index, Point at, const Re
     Monitor m = {.size = sizeof m};
     Rect area = {0, 0, 1024, 768};
     if (GetMonitorInfoW(MonitorFromPoint(at, 2), &m)) area = m.work;
+    if (l->height > area.bottom - area.top) l->height = area.bottom - area.top;
     int x = at.x, y = at.y;
     if (!beside) {
         x -= t->flags & RIGHT ? l->width : t->flags & CENTER ? l->width / 2 : 0;
@@ -327,11 +403,12 @@ static void step(Track *t, Level *l, int by) {
     int i = l->selected < 0 && by < 0 ? 0 : l->selected;
     for (int n = 0; n < l->count; ++n) {
         i = (i + by + l->count) % l->count;
-        if (usable(&l->rows[i])) { select_row(t, l, i); return; }
+        if (usable(&l->rows[i])) { show_row(t, l, i); select_row(t, l, i); return; }
     }
 }
 static void key(Track *t, u32 code) {
     Level *l = &t->levels[t->depth - 1];
+    l->scrolling = 0; // or the row that a key selects would move out of sight
     switch (code) {
     case 0x26: step(t, l, -1); break;
     case 0x28: step(t, l, 1); break;
@@ -375,6 +452,8 @@ int WIN(TrackPopupMenuEx, 24) TrackPopupMenuEx(uintptr_t menu, u32 flags, int x,
     Track *t = calloc(1, sizeof *t);
     if (!t) return fail(8);
     *t = (Track){.owner = owner, .flags = flags, .thread = GetCurrentThreadId()};
+    t->dpi = (int)GetDpiForWindow(owner);
+    if (t->dpi < 96) t->dpi = 96;
     while (__atomic_exchange_n(&tracking_lock, 1, __ATOMIC_ACQUIRE)) __asm__ volatile("pause");
     int busy = tracking != NULL;
     if (!busy) tracking = t;
@@ -383,7 +462,7 @@ int WIN(TrackPopupMenuEx, 24) TrackPopupMenuEx(uintptr_t menu, u32 flags, int x,
         free(t);
         return fail(1446); // ERROR_POPUP_ALREADY_ACTIVE
     }
-    t->font = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, L"Segoe UI");
+    t->font = CreateFontW(-px(t, 13), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, L"Segoe UI");
     Hwnd front = GetForegroundWindow();
     tell(t, 0x211, 1, 0);    // WM_ENTERMENULOOP
     tell(t, 0x116, menu, 0); // WM_INITMENU

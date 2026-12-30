@@ -105,6 +105,7 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     if (b->proc) {
         b->parent = parent;
         b->child_of = parent;
+        b->drawn = ++highest_layer;
         b->reparented = 1;
     }
     leave();

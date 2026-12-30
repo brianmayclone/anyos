@@ -79,7 +79,10 @@ pub(super) struct WindowState {
     clipboard_seen: Option<u32>,
     pointers: Option<pointer_devices::Watch>,
     key: Option<(u32, u32, u32, u32)>,
-    pending_char: Option<(u32, u32)>,
+    /// Character, window, and whether Alt made it a WM_SYSCHAR
+    pending_char: Option<(u32, u32, bool)>,
+    /// Alt went down and no other key since
+    alt_alone: bool,
     staged_paint: bool,
     last_polled: bool,
     /// Last surface to handle SetFocus on this thread, including a release.
@@ -1388,7 +1391,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             };
             let msg = regs.r8;
             if read_user_u64(msg) != Some(hwnd as u64)
-                || msg.checked_add(8).and_then(read_user_u32) != Some(WM_KEYDOWN)
+                || !msg.checked_add(8).and_then(read_user_u32).is_some_and(|m| matches!(m, WM_KEYDOWN | WM_SYSKEYDOWN))
                 || msg.checked_add(16).and_then(read_user_u32) != Some(vk)
             {
                 return 0;
@@ -1400,20 +1403,20 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             (1 << 16) | command as u64
         }
         TRANSLATE => {
-            let Some((vk, ch, _, hwnd)) = s.key else {
+            let Some((vk, ch, flags, hwnd)) = s.key else {
                 return 0;
             };
             if ch == 0
                 || ch > 0xffff
                 || read_user_u64(arg) != Some(hwnd as u64)
-                || arg.checked_add(8).and_then(read_user_u32) != Some(WM_KEYDOWN)
+                || !arg.checked_add(8).and_then(read_user_u32).is_some_and(|m| matches!(m, WM_KEYDOWN | WM_SYSKEYDOWN))
                 || arg.checked_add(16).and_then(read_user_u32) != Some(vk)
             {
                 return 0;
             }
             state(pd, s.shm, |s| {
                 s.key = None;
-                s.pending_char = Some((ch, hwnd));
+                s.pending_char = Some((ch, hwnd, keys::system(vk, flags)));
             });
             1
         }

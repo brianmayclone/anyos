@@ -13,7 +13,7 @@ struct Provider {
     id: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
-const PROVIDERS: [Provider; 7] = [
+const PROVIDERS: [Provider; 9] = [
     Provider {
         name: "Direct3D 9",
         id: "/System/share/wxe/d3d9.id",
@@ -45,6 +45,25 @@ const PROVIDERS: [Provider; 7] = [
         files: &[
             ("/System/share/wxe/d3d12.dll", "Windows/System32/d3d12.dll"),
             ("/System/share/wxe/d3d12core.dll", "Windows/System32/d3d12core.dll"),
+        ],
+    },
+    // Programs that use Vulkan themselves. vulkan_registry.rs names the drivers.
+    Provider {
+        name: "The Vulkan loader",
+        id: "/System/share/wxe/vulkan_loader.id",
+        files: &[
+            ("/System/share/wxe/vulkan_loader.dll", "Windows/System32/vulkan-1.dll"),
+            ("/System/share/wxe/wxe-vulkan.json", "Windows/System32/wxe-vulkan.json"),
+            ("/System/share/wxe/wxe-vulkan-card.json", "Windows/System32/wxe-vulkan-card.json"),
+        ],
+    },
+    // On its own: a program may have brought a loader for one kind of programs only.
+    Provider {
+        name: "The Vulkan loader for 32-bit programs",
+        id: "/System/share/wxe/vulkan_loader.id",
+        files: &[
+            ("/System/share/wxe/vulkan_loader_32.dll", "Windows/SysWOW64/vulkan-1.dll"),
+            ("/System/share/wxe/wxe-vulkan.json", "Windows/SysWOW64/wxe-vulkan.json"),
         ],
     },
     // The same compiler for both kinds of programs.
