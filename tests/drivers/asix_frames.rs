@@ -72,3 +72,31 @@ fn observed_first_header_rejects_both_frames() {
         None
     );
 }
+
+#[test]
+fn setup_prefix_during_receive_invalidates_the_aggregate() {
+    // At completion of the PHY control request, the first two words
+    // observed in the OHCI receive page matched its setup packet.
+    let mut block = Vec::new();
+    let mut filler = [0; 59];
+    filler[..4].copy_from_slice(&0x12005452u32.to_le_bytes());
+    append(&mut block, &filler);
+    let mut probe = [0; 293];
+    probe[40..42].copy_from_slice(&445u16.to_be_bytes());
+    append(&mut block, &probe);
+    assert_eq!(block.len(), 362);
+    assert_eq!(&block[..4], &[0x3b, 0, 0xc4, 0xff]);
+    assert_eq!(&block[64..68], &[0x25, 1, 0xda, 0xfe]);
+    let mut count = 0;
+    frame::decode(&block, |_| count += 1).unwrap();
+    assert_eq!(count, 2);
+
+    block[..8].copy_from_slice(&[0x40, 6, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        frame::decode(&block, |_| panic!("published corrupt block")),
+        None
+    );
+    // The second record remains valid on its own. Never resynchronize
+    // inside a rejected aggregate in the production decoder.
+    frame::decode(&block[64..], |data| assert_eq!(data, probe)).unwrap();
+}
