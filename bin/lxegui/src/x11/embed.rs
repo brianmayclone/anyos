@@ -71,21 +71,28 @@ fn owner(peers: &[Peer], xid: u32) -> Option<usize> {
     peers.iter().position(|p| p.display.base == xid & !RESOURCE_MASK)
 }
 
-/// Whether `xid` contains `window`, over all connections. Too deep counts.
-fn contains(peers: &[Peer], xid: u32, mut window: u32) -> bool {
-    for _ in 0..DEEPEST {
-        let Some(display) = owner(peers, window).map(|i| &peers[i].display) else { return false };
+/// Go from a window to the outermost one over all connections, or until one is
+/// inside `xid`. Tells whether it was, and through how many connections it went.
+fn climb(peers: &[Peer], mut window: u32, xid: u32) -> (bool, usize) {
+    let mut levels = 0;
+    while let Some(display) = owner(peers, window).map(|i| &peers[i].display) {
         if display.tree.belongs(window, xid) {
-            return true;
+            return (true, levels);
         }
-        let mut top = window;
-        while let Some(s) = display.tree.surfaces.get(&top).filter(|s| s.parent > ROOT) {
-            top = s.parent;
-        }
-        let Some(parent) = display.embed.parent(top) else { return false };
+        let Some(parent) = display.embed.parent(display.tree.outermost(window)) else { break };
         window = parent;
+        levels += 1;
     }
-    true
+    (false, levels)
+}
+
+/// Whether windows are inside each other over too many connections if `xid`
+/// goes into `window`, `more` levels below it.
+fn too_deep(peers: &[Peer], xid: u32, window: u32, more: usize) -> bool {
+    let guests = peers.iter().flat_map(|p| p.display.embed.guests.values());
+    let inside = guests.map(|guest| climb(peers, guest.parent, xid)).filter(|(inside, _)| *inside);
+    let below = inside.map(|(_, levels)| levels + 1).max().unwrap_or(0);
+    climb(peers, window, 0).1 + more + below > DEEPEST
 }
 
 /// Requests about windows of another connection: create or move a window into
@@ -100,15 +107,28 @@ pub(super) fn request(
         _ => return Ok(false),
     };
     let xid = id(b, 4);
-    let foreign = window != ROOT && window & !RESOURCE_MASK != own.base && own.tree.get(window).is_err();
-    if !foreign && (b[0] != 7 || own.embed.parent(xid).is_none()) {
+    // A mirror in the own tree is a window of another connection too.
+    let foreign = window != ROOT && window & !RESOURCE_MASK != own.base;
+    if !foreign && (b[0] != 7 || own.embed.is_empty()) {
         return Ok(false);
     }
     let refuse = |code, value| send(fd, &error(sequence, code, b[0], value)).map(|()| true);
+    if b[0] == 7 && xid & !RESOURCE_MASK != own.base {
+        return refuse(3, xid);
+    }
     let mut peers = with_peers(fd, sequence, own, before, after);
+    // Check everything first: after an error all is as before.
+    if b[0] == 7 && climb(&peers, window, xid).0 {
+        return refuse(8, window);
+    }
+    if b[0] != 2 && too_deep(&peers, xid, window, foreign as usize) {
+        return refuse(11, 0);
+    }
     if !foreign {
-        // Back to an own window or the desktop, as an ordinary one.
-        release(&mut peers, xid);
+        // Into an own window or back to the desktop, as an ordinary one.
+        if window == ROOT || place(&peers[0].display.tree, window).is_some() {
+            release(&mut peers, xid);
+        }
         return Ok(false);
     }
     let host = owner(&peers, window);
@@ -126,14 +146,21 @@ pub(super) fn request(
         }
         return Ok(true);
     }
-    let known = peers[0].display.embed.parent(xid).is_some();
-    if peers[0].display.embed.guests.len() >= MOST && !known || peers[host].display.embed.mirrors.len() >= MOST {
+    let (guest, there) = (peers[0].display.embed.parent(xid).is_some(), &*peers[host].display);
+    let stays = there.embed.mirrors.contains(&xid);
+    let freed = there.tree.get(xid).map_or(0, |mirror| mirror.pixels.len());
+    let pixels = match peers[0].display.tree.get(xid) {
+        Ok(_) if b[0] == 1 => return refuse(14, xid),
+        Ok(s) => s.w as usize * s.h as usize,
+        Err(_) => u16::from_le_bytes([b[16], b[17]]) as usize * u16::from_le_bytes([b[18], b[19]]) as usize,
+    };
+    if peers[0].display.embed.guests.len() >= MOST && !guest
+        || there.embed.mirrors.len() >= MOST && !stays
+        || !there.tree.has_room(pixels, freed)
+    {
         return refuse(11, 0);
     }
     if b[0] == 7 {
-        if contains(&peers, xid, window) {
-            return refuse(8, window);
-        }
         release(&mut peers, xid);
         drop(peers);
         let mapped = own.leave_for(fd, sequence, b)?;
@@ -145,10 +172,7 @@ pub(super) fn request(
         }
         return Ok(true);
     }
-    if peers[0].display.tree.get(xid).is_ok() {
-        return refuse(14, xid);
-    }
-    let Some(mine) = peers[host].display.tree.guest(b) else { return refuse(8, xid) };
+    let Some(mine) = there.tree.guest(b) else { return refuse(8, xid) };
     drop(peers);
     own.request(fd, &mine, None, (fd, sequence), (&mut *before, &mut *after))?;
     if own.tree.get(xid).is_ok() && !settle_in(&mut with_peers(fd, sequence, own, before, after), xid, window) {
@@ -208,7 +232,7 @@ fn follow(peers: &mut [Peer]) {
         return;
     }
     // A window that goes can take others along.
-    for _ in 0..DEEPEST {
+    for _ in 0..=DEEPEST {
         drop_mirrors(peers);
         let mut again = false;
         for i in 0..peers.len() {
@@ -335,15 +359,20 @@ fn show_guests(peers: &mut [Peer], me: usize) -> bool {
         let Some(host) = owner(peers, parent) else { continue };
         let Ok([own, host]) = peers.get_disjoint_mut([me, host]) else { continue };
         let (own, host) = (&mut *own.display, &mut *host.display);
-        if map_state(&host.tree, xid) != 2 || !host.tree.reflect(xid, &mut own.tree, &mut own.pixels) {
+        if map_state(&host.tree, xid) != 2 {
             continue;
         }
-        host.dirty = true;
-        host.embed.guests.values_mut().for_each(|guest| guest.stale = true);
+        let Some(changed) = host.tree.reflect(xid, &mut own.tree, &mut own.pixels) else { continue };
+        if changed {
+            host.dirty = true;
+            if let Some(guest) = host.embed.guests.get_mut(&host.tree.outermost(xid)) {
+                guest.stale = true;
+                shown = true;
+            }
+        }
         if let Some(guest) = own.embed.guests.get_mut(&xid) {
             guest.stale = false;
         }
-        shown = true;
     }
     shown
 }

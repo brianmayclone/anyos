@@ -17,6 +17,19 @@ impl Drawables {
         Some(own)
     }
 
+    /// Whether a mirror with so many pixels fits, after `freed` others go.
+    pub fn has_room(&self, pixels: usize, freed: usize) -> bool {
+        pixels <= self.available() + freed && self.surfaces.values().filter(|s| s.parent > 1).count() < 1024
+    }
+
+    /// The window without a parent in this tree that contains this one
+    pub fn outermost(&self, mut window: u32) -> u32 {
+        while let Some(s) = self.surfaces.get(&window).filter(|s| s.parent > 1) {
+            window = s.parent;
+        }
+        window
+    }
+
     /// Make a hidden mirror of a window of the other tree inside `parent`.
     pub fn mirror(&mut self, xid: u32, parent: u32, from: &Drawables) -> Result<()> {
         let s = from.get(xid)?;
@@ -40,23 +53,23 @@ impl Drawables {
     }
 
     /// Give the mirror the picture of the window with everything inside it.
-    /// False if there is no room for it.
-    pub fn reflect(&mut self, xid: u32, from: &mut Drawables, scratch: &mut Vec<u32>) -> bool {
+    /// True if it is another one, None if there is no room for it.
+    pub fn reflect(&mut self, xid: u32, from: &mut Drawables, scratch: &mut Vec<u32>) -> Option<bool> {
         let free = self.available();
-        let (Ok(mirror), Ok(s)) = (self.get_mut(xid), from.get(xid)) else { return false };
+        let (Ok(mirror), Ok(s)) = (self.get_mut(xid), from.get(xid)) else { return None };
         let (w, h) = (s.w, s.h);
         if s.pixels.len() > free + mirror.pixels.len() {
-            return false;
+            return None;
         }
         let top = core::mem::replace(&mut from.top, xid);
         let picture = from.compose(scratch);
-        if let Some(picture) = picture {
+        let changed = picture.map(|picture| (mirror.w, mirror.h) != (w, h) || mirror.pixels != picture);
+        if let Some(picture) = picture.filter(|_| changed == Some(true)) {
             mirror.pixels.clear();
             mirror.pixels.extend_from_slice(picture);
             (mirror.w, mirror.h) = (w, h);
         }
-        let shown = picture.is_some();
         from.top = top;
-        shown
+        changed
     }
 }

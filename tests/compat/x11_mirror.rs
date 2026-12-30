@@ -33,7 +33,8 @@ fn a_window_appears_inside_the_window_of_another_program() {
     }
 
     let mut scratch = Vec::new();
-    assert!(host.reflect(GUEST, &mut own, &mut scratch));
+    assert_eq!(host.reflect(GUEST, &mut own, &mut scratch), Some(true));
+    assert_eq!(host.reflect(GUEST, &mut own, &mut scratch), Some(false), "the same picture");
     assert_eq!(host.compose(&mut Vec::new()).unwrap(), [0xff000001; 8], "still hidden");
     assert!(host.follow(GUEST, (3, 0, true)));
     assert!(!host.follow(GUEST, (3, 0, true)));
@@ -45,7 +46,7 @@ fn a_window_appears_inside_the_window_of_another_program() {
     // Another size, and a picture that was not brought over yet
     own.resize(GUEST, 1, 2).unwrap();
     host.compose(&mut buffer).unwrap();
-    assert!(host.reflect(GUEST, &mut own, &mut scratch));
+    assert_eq!(host.reflect(GUEST, &mut own, &mut scratch), Some(true));
     assert_eq!(host.get(GUEST).unwrap().pixels.len(), 2);
     host.follow(GUEST, (0, 0, true));
     assert_eq!(host.compose(&mut buffer).unwrap()[..2], [0xff000003, 0xff000001]);
@@ -76,8 +77,9 @@ fn a_mirror_counts_against_the_memory_of_the_parent() {
     host.mirror(GUEST, TOP, &own).unwrap();
     host.create(&window(TOP + 1, TOP, (0, 0, 4096, 4096), 0)).unwrap();
     own.resize(GUEST, 4096, 4096).unwrap();
-    assert!(!host.reflect(GUEST, &mut own, &mut Vec::new()));
+    assert!(!host.has_room(4096 * 4096, 1) && host.reflect(GUEST, &mut own, &mut Vec::new()).is_none());
     assert_eq!(host.get(GUEST).unwrap().pixels.len(), 1, "the old picture stays");
     host.remove(TOP + 1);
-    assert!(host.reflect(GUEST, &mut own, &mut Vec::new()));
+    assert!(host.has_room(4096 * 4096, 1));
+    assert_eq!(host.reflect(GUEST, &mut own, &mut Vec::new()), Some(true));
 }

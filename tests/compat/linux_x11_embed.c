@@ -46,12 +46,14 @@ static xcb_window_t parent_of(xcb_window_t w) {
     return parent;
 }
 
-static int children(xcb_window_t w) {
-    xcb_query_tree_reply_t *r = xcb_query_tree_reply(a, xcb_query_tree(a, w), NULL);
+static int children_of(xcb_connection_t *x, xcb_window_t w) {
+    xcb_query_tree_reply_t *r = xcb_query_tree_reply(x, xcb_query_tree(x, w), NULL);
     int n = r ? xcb_query_tree_children_length(r) : -1;
     free(r);
     return n;
 }
+
+static int children(xcb_window_t w) { return children_of(a, w); }
 
 // A picture needs a moment to come through all connections.
 static int shows(xcb_window_t top, int at, uint32_t color) {
@@ -140,11 +142,47 @@ int main(void) {
     check(code(b, xcb_create_window_checked(b, XCB_COPY_FROM_PARENT, xcb_generate_id(b), top + 77, 0, 0, 1, 1, 0,
         XCB_WINDOW_CLASS_INPUT_OUTPUT, visual, 0, NULL)) == XCB_WINDOW);
 
+    // A move that fails leaves everything as it was.
+    check(code(b, xcb_reparent_window_checked(b, guest, guest, 0, 0)) == XCB_MATCH);
+    check(code(b, xcb_reparent_window_checked(b, guest, guest + 77, 0, 0)) == XCB_WINDOW);
+    check(parent_of(guest) == top && children(top) == 1);
+
+    // The first connection has a window inside that of the second one, first
+    // directly and then in a child that the first one does not know.
+    xcb_window_t second = xcb_generate_id(a), child = xcb_generate_id(b);
+    create(a, second, guest, 0, 4, 0x008080);
+    xcb_map_window(a, second);
+    check(event(a, XCB_EXPOSE, second));
+    check(parent_of(second) == guest && children_of(b, guest) == 2 && shows(top, 17, 0x008080));
+    check(code(a, xcb_reparent_window_checked(a, top, second, 0, 0)) == XCB_MATCH);
+    create(b, child, guest, 16, 8, 0x800080);
+    xcb_map_window(b, child);
+    check(event(b, XCB_EXPOSE, child));
+    xcb_reparent_window(a, second, child, 0, 0);
+    check(event(a, XCB_REPARENT_NOTIFY, second));
+    check(parent_of(second) == child && children_of(b, child) == 1 && children_of(b, guest) == 2);
+    check(shows(top, 17, 0x000081) && shows(top, 33, 0x008080) && shows(top, 38, 0x800080));
+    check(code(a, xcb_reparent_window_checked(a, top, second, 0, 0)) == XCB_MATCH);
+    check(parent_of(second) == child && children(top) == 1);
+
+    // A server can refuse for lack of memory. Then the window stays too.
+    xcb_pixmap_t full[3];
+    for (int i = 0; i < 3; i++) {
+        full[i] = xcb_generate_id(a);
+        check(!code(a, xcb_create_pixmap_checked(a, s->root_depth, full[i], root, 4096, i < 2 ? 4096 : 1920)));
+    }
+    xcb_window_t large = xcb_generate_id(b);
+    create(b, large, root, 0, 1000, 0);
+    int refused = code(b, xcb_reparent_window_checked(b, large, top, 0, 0));
+    check(refused ? refused == XCB_ALLOC && parent_of(large) == root : parent_of(large) == top);
+    xcb_destroy_window(b, large);
+    for (int i = 0; i < 3; i++) xcb_free_pixmap(a, full[i]);
+
     // The top window takes all of them along, also if its number comes back.
     xcb_destroy_window(a, top);
     create(a, top, root, 0, SIZE, 0x800000);
     xcb_flush(a);
-    check(event(c, XCB_DESTROY_NOTIFY, inner));
+    check(event(c, XCB_DESTROY_NOTIFY, inner) && event(a, XCB_DESTROY_NOTIFY, second));
     // The order of these two depends on the server.
     int seen = 0;
     xcb_flush(b);
@@ -156,7 +194,7 @@ int main(void) {
         usleep(10000);
     }
     check(seen == 3);
-    check(parent_of(guest) == 0 && children(top) == 0);
+    check(parent_of(guest) == 0 && parent_of(second) == 0 && children(top) == 0);
 
     // A connection that ends takes its window out of the others.
     xcb_map_window(a, top);
