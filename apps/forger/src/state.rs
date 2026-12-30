@@ -107,6 +107,8 @@ pub struct GameState {
     pub terminal: crate::terminal::Terminal,
     /// The open pages of the book in the hall.
     pub tome: Option<usize>,
+    /// Its pages as a picture, made when they are first seen.
+    pub paper: core::cell::RefCell<crate::ui::tome::Paper>,
     pub caverns: crate::caverns::Caverns,
     /// Fades from one after a blow.
     pub struck: f32,
@@ -248,6 +250,7 @@ impl GameState {
             almanac: 0,
             terminal: Default::default(),
             tome: None,
+            paper: Default::default(),
             caverns: Default::default(),
             struck: 0.0,
             rattle: 0.0,

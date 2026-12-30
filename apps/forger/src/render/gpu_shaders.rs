@@ -228,6 +228,9 @@ void main() {
     vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
     vec3 dyed = dot(albedo, vec3(0.3, 0.6, 0.1)) * tone.rgb * (vec3(1.0) + vec3(0.7, -0.5, 0.2) * (wide - 0.43));
     albedo = mix(albedo, dyed, green * tone.a);
+    // Old cloth has lost much of its colour, see mesh/vault.rs.
+    float faded = vSurface.y < -0.02 && vSurface.y > -0.045 ? 1.0 : 0.0;
+    albedo = mix(albedo, mix(albedo, vec3(dot(albedo, vec3(0.3, 0.6, 0.1))), 0.38) * 0.55, faded);
     // Between the blades of grass it is darker, see mesh/turf.rs.
     float deep = n.y > 0.5 && vSurface.y > -0.01 && vSurface.y < 0.09 && uBelowTurf > 0.0 ? clamp(1.0 - vSurface.z * uBelowTurf, 0.0, 1.0) : 0.0;
     albedo *= 1.0 - 0.45 * green * deep;
@@ -301,6 +304,20 @@ void main() {
         vec3 seen = mix(uBounce * 0.7, uSkyLight * (1.0 + line * 0.9), up) * min(vSurface.x, 1.0);
         float glint = pow(max(dot(mirror, uSunDir), 0.001), mix(220.0, 60.0, metal)) * lit;
         vec3 tone = mix(vec3(0.05 + rim * 0.75), albedo * 1.5 + rim * 0.3, metal);
+        // Armour in a hall mirrors dark walls, high windows and lamps.
+        if (vSurface.y < -1.0) {
+            float scratch = texture2D(uVariation, fract(vec2(vWorld.x * 7.0 + vWorld.z * 5.0, vWorld.y * 0.9))).r + texture2D(uVariation, fract(vec2(vWorld.y * 6.0, vWorld.x * 1.1 - vWorld.z))).r;
+            float worn = texture2D(uVariation, fract(vWorld.xy * 1.7 + vWorld.z * 1.3)).r;
+            float around = fract(mirror.x * 1.4 + 0.5 + (scratch - 0.86) * 0.05);
+            float high = mirror.y * 2.2 - 0.25;
+            float window = clamp(2.2 - abs(around - 0.5) * 11.0, 0.0, 1.0) * clamp(2.4 - abs(high - 0.35) * 5.0, 0.0, 1.0) * clamp(abs(fract(high * 2.5) - 0.5) * 14.0 - 0.6, 0.25, 1.0);
+            float below = clamp(0.5 - mirror.y * 1.6, 0.0, 1.0);
+            seen = uSkyLight * min(vSurface.x, 1.0) * (0.2 + 0.2 * below + window * 2.6 + clamp(1.6 - abs(around - 0.5) * 6.0, 0.0, 1.0) * below * 0.7);
+            float flame = pow(max(dot(mirror, vec3(0.0, 0.45, 0.893)), 0.001), 24.0);
+            tone = (albedo * vec3(0.86, 0.97, 1.1) + rim * 0.22) * (0.72 + 0.3 * worn + 0.22 * (scratch - 0.86));
+            color *= 0.4;
+            warm *= 0.35 + flame * 4.0;
+        }
         color = color * (1.0 - metal * 0.72) + tone * (seen * 1.35 + uSunLight * glint * 5.0 + vec3(1.0, 0.46, 0.15) * warm * 1.2);
     }
 

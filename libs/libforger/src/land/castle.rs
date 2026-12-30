@@ -46,8 +46,8 @@ pub const WINDOWS: [Window; 10] = [
     window(false, HALF, -5, 2, 2, 2),
     window(false, -HALF, -4, 1, 2, 2),
     window(true, HALF, -5, 1, 3, 3),
-    window(true, HALF, -1, 2, 3, 3),
-    window(true, HALF, 4, 1, 3, 3),
+    window(true, HALF, -1, 3, 3, 3),
+    window(true, HALF, 5, 1, 3, 3),
     window(false, -HALF, 2, 1, 3, 3),
     window(false, -HALF, 5, 1, 3, 3),
     window(false, HALF, 3, 1, 3, 3),
@@ -88,9 +88,10 @@ fn tower(a: i32, b: i32, y: i32) -> Option<Id> {
 pub const COMPUTER: [i32; 3] = [-3, -7, 2];
 pub const GLASS: [f32; 3] = [-5.1, -7.2, 1.95];
 
-/// The four in the hall, from the west, and the book before them.
-pub const KNIGHTS: [i32; 4] = [-5, -2, 2, 5];
-pub const ROW: i32 = 6;
+/// The stone in the hall that the four stand on: half its width and its first
+/// row, then the lamps beside it and the book before it.
+pub const STONE: [i32; 2] = [2, 6];
+pub const STAND: [i32; 2] = [4, 5];
 pub const BOOK: [i32; 3] = [0, 2, 1];
 
 /// What stands in the rooms.
@@ -103,10 +104,12 @@ fn fitting(a: i32, b: i32, y: i32) -> Option<Id> {
         // Books at the wall to the hall.
         (-7..=-5, -2, 1..=2) => Some(block::SHELF),
         (-3, -6, 1) => Some(block::turned(block::CHAIR, 2)),
-        (_, ROW, 1..=3) if KNIGHTS.contains(&a) => Some(block::CASTLE),
+        (_, _, 1..=4) if a.abs() <= STONE[0] && (STONE[1]..HALF).contains(&b) => Some(block::CASTLE),
+        (_, _, 1..=2) if a.abs() == STAND[0] && b == STAND[1] => Some(block::CASTLE),
+        (_, _, 3) if a.abs() == STAND[0] && b == STAND[1] => Some(block::LANTERN),
         _ if [a, b, y] == BOOK => Some(block::CASTLE),
         // They hang from the beams.
-        (-6 | -2 | 2 | 6, 3, 5) => Some(block::LANTERN),
+        (-6 | 6, 3, 5) => Some(block::LANTERN),
         _ => None,
     }
 }

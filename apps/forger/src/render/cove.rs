@@ -1,5 +1,7 @@
 //! The lantern at the still lake. It is lit as long as the sun is down.
 
+use super::smoke::Disc;
+use crate::land::castle::{CROSS, WINDOWS};
 use alloc::vec::Vec;
 
 use super::flesh::Stand;
@@ -98,4 +100,56 @@ impl Movers {
             }
         }
     }
+}
+
+/// Light that falls through the windows of the hall, with dust in it.
+pub fn daylight(floor: V3, eye: V3, sun: V3, now: u32) -> Vec<Disc> {
+    let day = (sun[1] * 4.0 + 0.3).clamp(0.0, 1.0);
+    let mut out = Vec::new();
+    if day <= 0.0 {
+        return out;
+    }
+    let t = (now % 3_600_000) as f32 * 0.001;
+    let windows = WINDOWS.iter().filter(|w| if w.along_a { w.at > 0 } else { w.from > CROSS });
+    for (n, w) in windows.enumerate() {
+        let along = w.from as f32 + (w.wide - 1) as f32 * 0.5;
+        let up = w.sill as f32 - 1.0 + w.tall as f32 * 0.5;
+        let side = w.at.signum() as f32;
+        let (from, into) = if w.along_a { ([along, up, -(w.at as f32) + 0.5], [0.0, 0.0, 1.0]) } else { ([w.at as f32 - side * 0.5, up, -along], [-side, 0.0, 0.0]) };
+        // The sun itself, or else the bright sky.
+        let direct = smooth((-dot(sun, into) - 0.12) * 5.0);
+        let sky = normalize(add(into, [0.0, -0.72, 0.0]));
+        let way = normalize(add(scale(sky, 1.0 - direct), scale(sun, -direct)));
+        let long = ((from[1] - 0.1) / (-way[1]).max(0.2)).min(7.5);
+        let (half, tall) = (w.wide as f32 * 0.5, w.tall as f32 * 0.5);
+        let strong = day * (0.02 + 0.006 * direct);
+        let steps = (long / 0.35) as usize;
+        for i in 0..steps {
+            let k = i as f32 / steps as f32;
+            for lane in 0..w.wide {
+                let aside = lane as f32 - half + 0.5;
+                let across = if w.along_a { [aside, 0.0, 0.0] } else { [0.0, 0.0, aside] };
+                let pos = add(floor, add(from, add(across, scale(way, k * long))));
+                let near = ((length(sub(eye, pos)) - 0.8) / 2.0).clamp(0.0, 1.0);
+                out.push(Disc { pos, wide: 0.62 + 0.12 * k, high: tall * 0.66 + 0.1 * k, light: 10.0, dense: strong * (1.0 - k * 0.75) * near });
+            }
+        }
+        // Dust that floats and shines only in the light.
+        for i in 0..34 {
+            let own = |s: u32| (((i as u32 * 7919 + n as u32 * 104_729 + s * 31_337).wrapping_mul(2_654_435_761) >> 12) & 1023) as f32 / 1023.0;
+            let k = (own(1) + t * 0.006 * (0.5 + own(2))).fract();
+            let sway = sin_cos(t * (0.12 + 0.2 * own(3)) + own(4) * 6.3).0 * 0.16;
+            let aside = (own(5) * 2.0 - 1.0) * half + sway;
+            let across = if w.along_a { [aside, 0.0, 0.0] } else { [0.0, 0.0, aside] };
+            let pos = add(floor, add(from, add(add(across, scale(way, k * long)), [0.0, (own(6) - 0.5) * tall + sway * 0.4, 0.0])));
+            let size = 0.006 + 0.006 * own(7);
+            out.push(Disc { pos, wide: size, high: size, light: 10.0, dense: day * (0.35 + 0.4 * direct) * (1.0 - k) * (k * 8.0).min(1.0) });
+        }
+    }
+    out
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
 }

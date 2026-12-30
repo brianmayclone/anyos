@@ -520,7 +520,7 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     if let Some([x, y, z]) = world.lines.cove().map(|c| c.castle()).filter(|c| crate::math::length(crate::math::sub(c.map(|v| v as f32), eye)) < 260.0) {
         let floor = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
         for shoe in crate::mesh::hall::shoes() {
-            s.renderer.smoke.thread(crate::math::add(floor, shoe));
+            s.renderer.smoke.reek(crate::math::add(floor, shoe), crate::render::cove::lit(crate::clock::hour(now)));
         }
         if s.terminal.since.is_some() {
             let spots = crate::terminal::glimpse(s, now);
@@ -574,6 +574,10 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     }
     s.beacons.look(&s.sim.world, now);
     s.renderer.smoke.beams = crate::render::lighthouse::beams(&s.beacons, eye, crate::clock::hour(now), now);
+    if let Some([x, y, z]) = s.sim.world.lines.cove().map(|c| c.castle()).filter(|c| crate::math::length(crate::math::sub(c.map(|v| v as f32), eye)) < 26.0) {
+        let floor = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
+        s.renderer.smoke.beams.extend(crate::render::cove::daylight(floor, eye, s.renderer.movers.sun, now));
+    }
     let (px, py, pz) = s.player.position();
     let eye = [px, py + crate::player::EYE_HEIGHT, pz];
     let shining = s.sim.reactors.units.iter().map(|(c, u)| {

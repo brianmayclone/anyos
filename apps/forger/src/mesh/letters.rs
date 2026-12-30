@@ -6,11 +6,20 @@ use crate::math::*;
 
 /// Letters cut with a knife, in the middle of a board.
 pub fn carve(out: &mut Vec<f32>, words: &str, tall: f32, middle: V3, axes: [V3; 3]) {
+    cut(out, words, tall, middle, axes, 0.07, [(textures::DARK, 0.42), (textures::STRAW, 1.0)]);
+}
+
+/// Broad letters filled with black, in a plate of metal.
+pub fn engrave(out: &mut Vec<f32>, words: &str, tall: f32, middle: V3, axes: [V3; 3]) {
+    cut(out, words, tall, middle, axes, 0.085, [(textures::DARK, 0.3), (textures::DARK, 0.3)]);
+}
+
+fn cut(out: &mut Vec<f32>, words: &str, tall: f32, middle: V3, axes: [V3; 3], broad: f32, sides: [(crate::block::Id, f32); 2]) {
     let wide: f32 = words.chars().map(|c| letter(c).0 + GAP).sum::<f32>() - GAP;
     // A cut has a steep wall in the shadow and one of fresh wood that takes the
     // light.
     let spot = |tile| { let (u0, v0, u1, v1) = textures::block_uv(tile); (-(u0 + (u1 - u0) * 0.52), v0 + (v1 - v0) * 0.12) };
-    let walls = [(spot(textures::DARK), 0.42, 1.0), (spot(textures::STRAW), 1.0, -0.62)];
+    let walls = [(spot(sides[0].0), sides[0].1, 1.0), (spot(sides[1].0), sides[1].1, -0.62)];
     let mut x = -wide * 0.5;
     for (i, c) in words.chars().enumerate() {
         let (width, strokes) = letter(c);
@@ -25,7 +34,7 @@ pub fn carve(out: &mut Vec<f32>, words: &str, tall: f32, middle: V3, axes: [V3; 
                 let long = sqrt(dx * dx + dy * dy).max(1e-5);
                 // The blade goes in and comes out in a point.
                 let over = 0.047 * tall / long;
-                let deep = 0.07 * tall * (0.85 + 0.3 * unit(n, 16));
+                let deep = broad * tall * (0.85 + 0.3 * unit(n, 16));
                 // To the upper side of the board.
                 let (sx, sy) = if dx > 0.0 { (-dy / long, dx / long) } else { (dy / long, -dx / long) };
                 let on = |t: f32, k: f32| add(middle, add(scale(axes[0], a[0] + dx * t + sx * k * deep), scale(axes[1], a[1] + dy * t + sy * k * deep)));

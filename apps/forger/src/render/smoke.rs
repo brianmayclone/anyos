@@ -31,6 +31,8 @@ struct Puff {
     /// White steam is 1, coal smoke is dark.
     light: f32,
     dense: f32,
+    /// Out of the wind.
+    calm: bool,
 }
 
 pub struct Smoke {
@@ -65,7 +67,7 @@ impl Smoke {
             self.puffs.remove(0);
         }
         let vel = add(vel, self.random.vector(0.45));
-        self.puffs.push(Puff { pos: add(pos, self.random.vector(0.03)), vel, age: 0.0, life, size, grows, light, dense });
+        self.puffs.push(Puff { pos: add(pos, self.random.vector(0.03)), vel, age: 0.0, life, size, grows, light, dense, calm: false });
     }
 
     /// Let the engines breathe. `eye` is where somebody looks from.
@@ -76,7 +78,8 @@ impl Smoke {
         for p in &mut self.puffs {
             p.age += dt;
             let slow = 1.0 - (1.6 * dt).min(1.0);
-            p.vel = [wind[0] + (p.vel[0] - wind[0]) * slow, 0.55 + (p.vel[1] - 0.55) * slow, wind[1] + (p.vel[2] - wind[1]) * slow];
+            let (wind, up) = if p.calm { ([0.0; 2], 0.32) } else { (wind, 0.55) };
+            p.vel = [wind[0] + (p.vel[0] - wind[0]) * slow, up + (p.vel[1] - up) * slow, wind[1] + (p.vel[2] - wind[1]) * slow];
             p.pos = add(p.pos, scale(p.vel, dt));
         }
         self.puffs.retain(|p| p.age < p.life);
@@ -115,10 +118,21 @@ impl Smoke {
         }
     }
 
-    /// A thin thread that hardly anybody notices.
-    pub fn thread(&mut self, at: V3) {
-        if self.random.unit() < self.passed * 3.0 {
-            self.puff(at, [0.0, 0.25, 0.05], 2.4, 0.018, 0.07, 0.8, 0.3);
+    /// Small swathes that rise indoors, now and then a whole cloud.
+    pub fn reek(&mut self, at: V3, night: bool) {
+        // By night the lamps light it.
+        let (light, thin) = if night { (10.0, 0.4) } else { (1.1, 1.0) };
+        let part = self.passed;
+        let cloud = self.random.unit() < part * 0.22;
+        let many = if cloud { 7 } else { (self.random.unit() < part * 8.0) as usize };
+        for _ in 0..many {
+            if self.puffs.len() >= MOST {
+                self.puffs.remove(0);
+            }
+            let side = self.random.vector(if cloud { 0.16 } else { 0.07 });
+            let from = add(at, self.random.vector(0.05));
+            let size = if cloud { 0.06 } else { 0.035 };
+            self.puffs.push(Puff { pos: from, vel: [side[0], 0.3 + side[1], side[2] + 0.05], age: 0.0, life: 2.6 + self.random.unit() * 1.4, size, grows: 0.07 + size, light, dense: thin * if cloud { 0.26 } else { 0.2 }, calm: true });
         }
     }
 
@@ -144,12 +158,12 @@ impl Smoke {
                 // The middle burns highest.
                 let tall = size * (1.15 - (x.abs() + z.abs()) / (half * 2.0) * 0.7);
                 let vel = [-x * 0.9, 0.7 + tall * 1.3, -z * 0.9];
-                self.tongues.push(Puff { pos: add(foot, [x, 0.0, z]), vel, age: 0.0, life: 0.3 + 0.45 * tall, size: 0.09 + half * 0.55 * tall, grows: 0.0, light: HOT, dense: 0.72 });
+                self.tongues.push(Puff { pos: add(foot, [x, 0.0, z]), vel, age: 0.0, life: 0.3 + 0.45 * tall, size: 0.09 + half * 0.55 * tall, grows: 0.0, light: HOT, dense: 0.72, calm: false });
             }
             if self.random.unit() < dt * rate * 0.09 && self.tongues.len() < TONGUES {
                 // A spark.
                 let vel = add([wind[0] * 0.5, 2.2 + size, wind[1] * 0.5], self.random.vector(0.8));
-                self.tongues.push(Puff { pos: add(foot, [0.0, 0.4, 0.0]), vel, age: 0.0, life: 1.3, size: 0.016, grows: 0.0, light: HOT, dense: 1.0 });
+                self.tongues.push(Puff { pos: add(foot, [0.0, 0.4, 0.0]), vel, age: 0.0, life: 1.3, size: 0.016, grows: 0.0, light: HOT, dense: 1.0, calm: false });
             }
             if self.random.unit() < dt * (rate * 0.14).min(2.4) * size {
                 self.puff(add(foot, [0.0, 0.7 + size * 0.5, 0.0]), [wind[0] * 0.3, 1.5, wind[1] * 0.3], 3.6, 0.16 + half * 0.2, 0.5 + half * 0.4, 0.3, 0.3 + half * 0.2);
@@ -189,7 +203,7 @@ impl Smoke {
             if self.random.unit() < part * 38.0 && self.tongues.len() < TONGUES {
                 let vel = [self.random.around(7.0), 9.0 + 17.0 * self.random.unit(), self.random.around(7.0)];
                 let from = add(mouth, [self.random.around(3.0), 0.0, self.random.around(3.0)]);
-                self.tongues.push(Puff { pos: from, vel, age: 0.0, life: 0.7 + self.random.unit() * 0.8, size: 0.25 + self.random.unit() * 0.7, grows: 0.0, light: HOT, dense: 0.85 });
+                self.tongues.push(Puff { pos: from, vel, age: 0.0, life: 0.7 + self.random.unit() * 0.8, size: 0.25 + self.random.unit() * 0.7, grows: 0.0, light: HOT, dense: 0.85, calm: false });
             }
         }
     }

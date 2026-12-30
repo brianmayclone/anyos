@@ -22,6 +22,10 @@ mod castle;
 pub mod study;
 #[path = "mesh/hall.rs"]
 pub mod hall;
+#[path = "mesh/knight.rs"]
+mod knight;
+#[path = "mesh/vault.rs"]
+mod vault;
 #[path = "mesh/letters.rs"]
 mod letters;
 #[path = "mesh/cove.rs"]
