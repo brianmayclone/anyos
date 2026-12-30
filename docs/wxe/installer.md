@@ -762,6 +762,16 @@ after the VM has stopped. Pass all four output directories in any order to
 This checks that the baseline commit, disk digest and injected file hashes
 match, requires each account and engine pair once and rechecks every log.
 
+The #2992 regression run used LXE baseline `a71286e53c96`, kernel
+SHA-256 prefix `3466d1d7b713` and WXE prefix `7088ceb5906b`. Six fresh
+overlays used the same disk and input hashes. Each engine ran twice as
+UID 1000 and once as root. In package order (plain, gate, high), UID 1000
+returned 1602, 1603, 1603 and root returned 1602, 1602, 1603. The eight
+intentional cancellations started two workers each and the ten refusals
+started one each. All 26 workers had exactly one successful exit with
+the expected parent before its installer exit in the serial log. This
+observation does not guarantee log ordering under other scheduling loads.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without
