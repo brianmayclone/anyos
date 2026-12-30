@@ -1985,6 +1985,24 @@ installed for the width of the program. In a 32-bit program every COM method rem
 arguments from the stack. Methods without a function therefore come from `win32/com_stubs.h`,
 where the number of arguments is part of the name. Test: `build-pe-webbrowser.sh OUTPUT [32]`.
 
+When the control shows “This page cannot be displayed”, check the
+`wxe browser:` debug messages. They distinguish an unsupported address type,
+a missing runtime registration, a DLL load or entry point failure, a data
+folder problem, environment or controller creation failure and a rejected
+navigation request. These messages omit the address and local paths.
+A missing runtime and an unsupported protocol can both produce
+`NavigateError` with `0x800c000d`.
+
+Run the windowless probe in both widths with `wxe run` after `wxe setup`.
+The probe writes a document into `about:blank`, cancels an unsupported
+navigation in `NavigateError`, then starts a replacement from the same
+event. It checks the original document, location, title, busy state,
+completion events and history. It also checks the uncancelled error path.
+On the clean 0.6.9171 guest both probes exited with 30 using WXE from
+0.6.9436 and with 0 after the correction. This exercises the local
+control. It does not test a sign-in or restore an already accepted
+WebView2 navigation.
+
 ### WebBrowser clipping
 
 The embedded window covers the intersection of the object and clip rectangles.
