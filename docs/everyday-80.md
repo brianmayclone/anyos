@@ -465,6 +465,60 @@ Mac-Versionen M10 FreeCAD, M14 darktable und M16 LibreOffice.
   Abstürze erfassen. Über die Oberfläche herunterfahren und im ausgeschalteten
   Zustand sichern. Die letzten zwei Sicherungen behalten.
 
+## Nachtest auf derselben Installation
+
+Diese Schritte sind noch offen. Für jede Beobachtung Systemversion, Programm-ID,
+Programmversion, letzten sichtbaren Schritt und Ergebnis festhalten. Belege
+lokal ablegen. Die Erstwertung bleibt unverändert. Eine andere Paketversion
+als eigenen Vergleich kennzeichnen.
+
+### Vor dem Systemupdate
+
+- Im Appmenü nach PuTTY (R027) und SumatraPDF (R050) suchen. Im Finder
+  vorhandene Verknüpfungen und sichtbare Installationsreste prüfen. Festhalten,
+  welches Programm beim Doppelklick auf `dummy.pdf` startet.
+- L11 Krita, L08 Blender und L12 Kdenlive nach dem Neustart erstmals öffnen.
+  In Krita die mit M15 gespeicherte `Probe72.png` bearbeiten und als Kopie
+  wieder öffnen. In Blender den Würfel verschieben und die Szene speichern.
+  In Kdenlive den vorhandenen Videoclip importieren und die Vorschau starten.
+- Freien Platz und Systemversion erfassen. Das signierte Update über
+  System Update einspielen. Nach dem Neustart die neue Version prüfen.
+
+### Linux vor und nach der nächsten Paketinstallation
+
+1. Vor jeder weiteren Installation den Zustand im Store erfassen. Bei L01
+   Geany und L02 VLC zwischen „Öffnen“ und „Installieren“ unterscheiden.
+   Geany und L06 Inkscape mit denselben Berechtigungen wie zuvor starten.
+   L03 Firefox ESR auf Verlauf und Warnhinweise prüfen. Bei L04 GIMP
+   auf die Werkzeugsymbole achten. Einen möglichen Start getrennt vom
+   Abschluss der Paketpflege bewerten.
+2. Im Store die nächste Paketinstallation anstoßen. Falls L04 noch
+   „Installieren“ anbietet, zuerst diesen Weg versuchen. Falls keine
+   Paketpflege stattfindet, ein zusätzliches Linux-Programm wie galculator
+   installieren und außerhalb der 80 zählen. Den ersten tatsächlich
+   ausgeführten Paketvorgang und sein Ergebnis festhalten (#2873).
+   LXE und entpackte Pakete erhalten.
+3. Die gleichen Anwendungen erneut öffnen. In Geany Text speichern und
+   wieder öffnen, in Inkscape ein Rechteck zeichnen, in VLC den bisherigen
+   Clip abspielen. Mit L05 Writer ein ODT speichern und nach erneutem Start
+   öffnen (#2917). Bei L09 Audacity den Speicherdialog und bei L19 GNOME
+   2048 einen Spielzug prüfen. Den Offline-Start von Geany getrennt mit
+   ausgeschaltetem Internetzugriff prüfen (#2903).
+
+### Weitere Vergleiche nach dem Update
+
+| IDs | Prüfung |
+| --- | --- |
+| R050, R027, R026 | Menü und PDF-Zuordnung vor einer Neuinstallation erneut prüfen. Bei PuTTY und LibreOffice nach Finder-Doppelklick Rechtefrage, tatsächlichen Start der MSI-Engine und ersten Aktionsfehler getrennt erfassen (#2298, #2964, #7). |
+| R003, R018, R043 | Firefox bis zum ersten Browserfenster prüfen. Bei paint.net und KeePass auf Rechtefrage, zweite Instanz und Fortschritt achten (#2866, #2889, #2972, #2882). |
+| R012 | Beim offiziellen Download die gespeicherte Größe erfassen. Den früheren Einzelversuch außerhalb der 80 getrennt halten. Vor einer Anmeldung stoppen (#2879). |
+| R013, R021 | Lizenztext auf Lesbarkeit prüfen und ohne Zustimmung abbrechen (#2880, #2886). |
+| A02 | Im vorhandenen Kalender Dezember 2026 mit Sonntag zuerst einstellen. „Testtermin“ und Datum 30.12. einzeln anklicken. Die Zelle darunter muss den 06.01. zeigen (#2897). |
+| A03, A06, A07 | Artikel, Episodendetails und neue Notiz erneut öffnen. Einen besseren Fehlerhinweis getrennt von einer funktionierenden WebView erfassen (#2901). |
+| M08, M19 | In Surf bei Thunderbird die macOS-Auswahl und den Dateityp prüfen. Nach Installation beide Mac-Programme und die jeweiligen Linux-Einträge aufrufen (#2978, #2952). |
+| M06, M18 | Während des GIMP-Starts zu einer anderen Anwendung wechseln. Startbild und später erscheinende Fenster getrennt erfassen. In VS Code prüfen, ob der Editor auf Eingaben reagiert (#2934, #2941, #2969). |
+| M13, M20 | In DBeaver ohne Datenbankverbindung ein SQL-Skript schreiben, speichern und wieder öffnen. In Zotero einen lokalen Bucheintrag nach Neustart suchen (#2987, #2977). |
+
 ## Wiederholen
 
 Für einen neuen Durchgang eine eigene Serienkennung und eine eigenständige,
