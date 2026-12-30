@@ -109,6 +109,46 @@ fn below(volume: &Volume, folder: usize, path: &str) -> Option<usize> {
     path.split('/').try_fold(folder, |at, part| volume.child(at, part))
 }
 
+/// Only an application entry point may be a script. Do not search PATH,
+/// follow links in the image or run installer scripts.
+fn interpreter<'a>(head: &'a [u8], bundle: &str) -> Result<Option<(&'a str, Option<&'a str>)>> {
+    let Some(rest) = head.strip_prefix(b"#!") else { return Ok(None) };
+    let end = rest.iter().position(|&b| b == b'\n').ok_or(Error::Damaged("script first line"))?;
+    let line = core::str::from_utf8(rest[..end].trim_ascii()).map_err(|_| Error::Damaged("script first line"))?;
+    let rest = line.strip_prefix(bundle)
+        .ok_or(Error::Unsupported("the startup script needs an interpreter outside the app bundle"))?;
+    let (path, arg) = line.split_at(bundle.len() + rest.find(|c: char| c.is_ascii_whitespace()).unwrap_or(rest.len()));
+    let relative = path[bundle.len()..].strip_prefix("/Contents/")
+        .ok_or(Error::Unsupported("the startup script needs an interpreter outside the app bundle"))?;
+    if line.contains('\0') || relative.split('/').any(|p| matches!(p, "" | "." | "..")) {
+        return Err(Error::Damaged("script interpreter path"));
+    }
+    let arg = arg.trim_ascii();
+    Ok(Some((path, (!arg.is_empty()).then_some(arg))))
+}
+
+/// Pass each document as one argument even when its name contains spaces.
+pub fn arguments<'a>(head: &'a [u8], program: &'a str, files: &[&'a str]) -> Result<Vec<&'a str>> {
+    let bundle = program.split_once("/Contents/").ok_or(Error::Damaged("missing bundle contents"))?.0;
+    let mut args = Vec::new();
+    if let Some((path, arg)) = interpreter(head, bundle)? {
+        args.push(path);
+        args.extend(arg);
+    }
+    args.push(program);
+    args.extend_from_slice(files);
+    Ok(args)
+}
+
+fn header(volume: &Volume, node: usize, path: &str) -> Result<(Vec<u8>, u64)> {
+    let file = below(volume, node, path).filter(|&n| volume.nodes[n].kind == Kind::File)
+        .ok_or(Error::Damaged("the program of the bundle is missing"))?;
+    let size = volume.nodes[file].size;
+    let mut head = alloc::vec![0; size.min(4096) as usize];
+    volume.read(file, 0, &mut head)?;
+    Ok((head, size))
+}
+
 pub fn inspect(volume: &Volume, node: usize) -> Result<App> {
     let info = below(volume, node, "Contents/Info.plist").ok_or(Error::Unsupported("bundle without Info.plist"))?;
     let info = plist::parse(&volume.content(info, 4 << 20)?)?;
@@ -120,11 +160,12 @@ pub fn inspect(volume: &Volume, node: usize) -> Result<App> {
         return Err(Error::Damaged("program name"));
     }
     let executable = format!("Contents/MacOS/{program}");
-    let file = below(volume, node, &executable).filter(|&n| volume.nodes[n].kind == Kind::File)
-        .ok_or(Error::Damaged("the program of the bundle is missing"))?;
-    let size = volume.nodes[file].size;
-    let mut head = alloc::vec![0; size.min(4096) as usize];
-    volume.read(file, 0, &mut head)?;
+    let name = line(bundle, 80);
+    let (mut head, mut size) = header(volume, node, &executable)?;
+    let installed = format!("/Applications/{name}.app");
+    if let Some((path, _)) = interpreter(&head, &installed)? {
+        (head, size) = header(volume, node, &path[installed.len() + 1..])?;
+    }
     let slices = libmacho::slices_in(&head, size).map_err(|_| Error::Unsupported("the program is not a Mach-O file"))?;
     let has = |cpu| slices.iter().any(|s| s.cpu == cpu);
 
@@ -144,7 +185,7 @@ pub fn inspect(volume: &Volume, node: usize) -> Result<App> {
     })?;
     Ok(App {
         node,
-        name: line(bundle, 80),
+        name,
         id,
         version: line(version, 40),
         executable,

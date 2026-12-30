@@ -193,8 +193,17 @@ fn open(app: &str, files: &[&str]) -> Result<u32, String> {
             return Ok(0);
         }
     }
-    let mut args = Vec::from([program.as_str()]);
-    args.extend_from_slice(files);
+    run_bundle(&program, files)
+}
+
+fn run_bundle(program: &str, files: &[&str]) -> Result<u32, String> {
+    use libdmg::Source;
+    let mut head = [0; 4096];
+    let image = install::Image::open(program)?;
+    let len = image.len().min(head.len() as u64) as usize;
+    image.read_at(0, &mut head[..len]).map_err(|e| format!("{}", e))?;
+    drop(image);
+    let args = libmxecore::arguments(&head[..len], program, files).map_err(|e| format!("{}", e))?;
     run(&args)
 }
 
@@ -220,11 +229,9 @@ fn main() {
     let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let result = match words[..] {
         ["run", _, ..] => run_here(&words[1..]),
-        ["open", app, ..] => install::program(app).map(|program| {
-            let mut args = Vec::from([program.as_str()]);
-            args.extend_from_slice(&words[2..]);
-            run_here(&args)
-        }),
+        ["open", app, ..] => install::program(app)
+            .and_then(|program| run_bundle(&program, &words[2..]))
+            .map(|status| process::exit(status)),
         ["helper", name, program] => {
             desktop::help(name, program);
             Ok(())

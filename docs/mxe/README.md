@@ -133,7 +133,16 @@ The bundle keeps its macOS layout. MXE adds `Info.conf`, `Icon.ico` and
 bundle is then written to a hidden folder and renamed when it is complete, so
 an interrupted installation leaves no half application under its name.
 
-Of an installer package MXE takes the applications and nothing else. On macOS a
+An app can start with a script if its first line names a Mach-O interpreter
+inside the same bundle, for example
+`#!/Applications/Reader.app/Contents/MacOS/Helper -f`. MXE checks the
+architecture of that file. It passes the optional argument, the script path
+and each document path separately. The interpreter must be a regular file.
+A reference to a framework installed separately under `/Library/Frameworks`
+does not qualify, even when the package contains both components.
+
+MXE takes applications and shared files under `/Library/Application Support`.
+On macOS a
 package may bring drivers, services and scripts that run with the rights of the
 system. MXE never unpacks or runs those scripts, and the window says so
 before and after the installation. `mxe info` lists what is left out. A package without an application is refused.

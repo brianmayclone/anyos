@@ -2,12 +2,25 @@
 use libdmg::{Error, Kind, Result, Source, Volume};
 use libmxecore::{apps, inspect, plan, signature::{self, Signature}, Entry};
 
+fn editor_volume(files: &[(&str, &[u8])]) -> Volume {
+    use libdmg::folder::{self, Item};
+
+    let mut data = Vec::new();
+    let mut items = Vec::new();
+    for &(path, bytes) in files {
+        data.extend_from_slice(bytes);
+        items.push(Item {
+            path: path.into(), kind: Kind::File, size: bytes.len() as u64,
+            executable: path.contains("/MacOS/"), target: String::new(),
+        });
+    }
+    folder::open(&items, Box::new(data)).unwrap()
+}
+
 /// Older installations have an Info.conf without file types. Inspecting the
 /// bundle can recover them from Info.plist without touching the installed files.
 #[test]
 fn documents_of_an_older_installation() {
-    use libdmg::folder::{self, Item};
-
     let old = b"name=Editor\nmxe_id=org.example.editor\nmxe_exec=Contents/MacOS/Editor\n";
     let plist = br#"<plist version="1.0"><dict>
         <key>CFBundleIdentifier</key><string>org.example.editor</string>
@@ -18,25 +31,45 @@ fn documents_of_an_older_installation() {
     </dict></plist>"#;
     // Only the Mach-O header is needed to identify the architecture.
     let header = [0xfeed_facf, libmacho::CPU_X86_64, 3, 2, 0, 0, 0, 0].map(u32::to_le_bytes).concat();
-    let mut data = Vec::new();
-    let mut items = Vec::new();
-    for (path, bytes) in [
-        ("Editor.app/Info.conf", old.as_slice()),
-        ("Editor.app/Contents/Info.plist", plist.as_slice()),
-        ("Editor.app/Contents/MacOS/Editor", header.as_slice()),
-    ] {
-        data.extend_from_slice(bytes);
-        items.push(Item {
-            path: path.into(), kind: Kind::File, size: bytes.len() as u64,
-            executable: path.ends_with("/Editor"), target: String::new(),
-        });
-    }
-    let volume = folder::open(&items, Box::new(data)).unwrap();
+    let volume = editor_volume(&[
+        ("Editor.app/Info.conf", old),
+        ("Editor.app/Contents/Info.plist", plist),
+        ("Editor.app/Contents/MacOS/Editor", &header),
+    ]);
     let app = inspect(&volume, volume.find("Editor.app").unwrap()).unwrap();
     assert_eq!(app.id, "org.example.editor");
     assert_eq!(app.opens, ".drp");
     let conf = volume.find("Editor.app/Info.conf").unwrap();
     assert_eq!(volume.content(conf, 1024).unwrap(), old);
+}
+
+#[test]
+fn script_with_bundled_interpreter() {
+    let plist = br#"<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Editor</string></dict></plist>"#;
+    let header = [0xfeed_facf, libmacho::CPU_ARM64, 0, 2, 0, 0, 0, 0].map(u32::to_le_bytes).concat();
+    let check = |path: &str| {
+        let script = format!("#!{path} -q\n");
+        let volume = editor_volume(&[
+            ("Editor.app/Contents/Info.plist", plist),
+            ("Editor.app/Contents/MacOS/Editor", script.as_bytes()),
+            ("Editor.app/Contents/MacOS/Helper", &header),
+            ("Editor.app/Contents/MacOS/Script", b"#!/Applications/Editor.app/Contents/MacOS/Helper\n"),
+            ("Other.app/Contents/MacOS/Helper", &header),
+        ]);
+        inspect(&volume, volume.find("Editor.app").unwrap())
+    };
+    let app = check("/Applications/Editor.app/Contents/MacOS/Helper").unwrap();
+    assert!(app.arm && !app.intel);
+    assert_eq!(app.executable, "Contents/MacOS/Editor");
+    for path in [
+        "/Library/Frameworks/Helper.framework/Helper",
+        "/Applications/Other.app/Contents/MacOS/Helper",
+        "/Applications/Editor.app/Contents/MacOS/../MacOS/Helper",
+        "/Applications/Editor.app/Contents/MacOS/Missing",
+        "/Applications/Editor.app/Contents/MacOS/Script",
+    ] {
+        assert!(check(path).is_err(), "{path}");
+    }
 }
 
 struct File(std::fs::File);
@@ -266,4 +299,15 @@ fn changes_beside_a_file_are_noticed() {
     volume.nodes[node].signature = parts;
     volume.nodes[node].size -= 1;
     assert!(matches!(judge(&volume, None), Signature::Damaged(_)), "shorter");
+}
+
+#[test]
+fn bundle_arguments() {
+    let program = "/Applications/My Editor.app/Contents/MacOS/Editor";
+    let helper = "/Applications/My Editor.app/Contents/MacOS/Helper";
+    let files = ["/Documents/Bär Text", "/Documents/Two"];
+    let head = format!("#!{helper} -q\n");
+    assert_eq!(libmxecore::arguments(head.as_bytes(), program, &files).unwrap(),
+        [helper, "-q", program, files[0], files[1]]);
+    assert_eq!(libmxecore::arguments(b"binary", program, &files).unwrap(), [program, files[0], files[1]]);
 }
