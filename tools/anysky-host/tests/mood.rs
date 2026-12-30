@@ -80,16 +80,32 @@ fn a_tavern_helps_while_it_is_open_and_near() {
 }
 
 #[test]
-fn different_decorations_count_once_each_within_four_fields() {
+fn decorations_and_their_guest_counts_share_the_same_range() {
+    for (kind, reach) in [
+        (Kind::BrassLamp, 8), (Kind::SteamFountain, 8), (Kind::ClockColumn, 8),
+        (Kind::AviatorStatue, 12), (Kind::AutomatonStatue, 12),
+    ] {
+        let mut w = town();
+        if matches!(kind, Kind::AviatorStatue | Kind::AutomatonStatue) {
+            assert_eq!(kind.size(0), [2, 2]);
+        }
+        // Measure from the edge of each footprint, one field farther on the right.
+        let near = build(&mut w, Kind::House, 5 - 2 - reach);
+        let far = build(&mut w, Kind::House, 5 + kind.size(0)[0] + reach + 1);
+        let place = build(&mut w, kind, 5);
+        assert_eq!((w.decoration_bonus(near), w.decoration_bonus(far)), (4, 0), "{kind:?}");
+        assert_eq!(w.guests(place).count(), 1, "{kind:?}");
+    }
+}
+
+#[test]
+fn different_decorations_count_once_each() {
     let mut w = town();
     let house = build(&mut w, Kind::House, 6);
-    let far = build(&mut w, Kind::House, 18);
     pass(&mut w, 5);
     assert_eq!(mood(&w, house), 80);
-    // The lamp is four fields from one house and five from the other.
-    let lamp = build(&mut w, Kind::BrassLamp, 12);
-    assert_eq!(w.guests(lamp).count(), 1);
-    assert_eq!((mood(&w, house), mood(&w, far)), (84, 80));
+    let lamp = build(&mut w, Kind::BrassLamp, 16);
+    assert_eq!(mood(&w, house), 84);
     build(&mut w, Kind::BrassLamp, 8);
     assert_eq!(mood(&w, house), 84);
     let b = w.building(lamp).unwrap();
@@ -99,15 +115,23 @@ fn different_decorations_count_once_each_within_four_fields() {
     assert_eq!(mood(&w, house), 88);
     build(&mut w, Kind::ClockColumn, 11);
     assert_eq!((w.decoration_bonus(house), mood(&w, house)), (12, 92));
-    assert_eq!(w.decoration_bonus(far), 0);
+    build(&mut w, Kind::AviatorStatue, 13);
+    assert_eq!(mood(&w, house), 96);
+    build(&mut w, Kind::AviatorStatue, 15);
+    assert_eq!(mood(&w, house), 96);
+    let automaton = build(&mut w, Kind::AutomatonStatue, 20);
+    assert_eq!((w.decoration_bonus(house), mood(&w, house)), (20, 100));
 
     let mut restored = save::read(&save::write(&mut w)).unwrap();
-    assert_eq!((restored.decoration_bonus(house), mood(&restored, house)), (12, 92));
+    assert_eq!((restored.decoration_bonus(house), mood(&restored, house)), (20, 100));
+    let b = restored.building(automaton).unwrap();
+    restored.run(Command::Clear { x: b.x, y: b.y }).unwrap();
+    assert_eq!((restored.decoration_bonus(house), mood(&restored, house)), (16, 96));
     let b = restored.building(fountain).unwrap();
     restored.run(Command::Clear { x: b.x, y: b.y }).unwrap();
-    assert_eq!((restored.decoration_bonus(house), mood(&restored, house)), (8, 88));
+    assert_eq!((restored.decoration_bonus(house), mood(&restored, house)), (12, 92));
 
-    build(&mut w, Kind::Tavern, 13);
+    build(&mut w, Kind::Tavern, 3);
     pass(&mut w, 6);
     assert_eq!(mood(&w, house), 100);
 }

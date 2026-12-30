@@ -457,6 +457,8 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
         Kind::BrassLamp => super::ornaments::lamp(s),
         Kind::SteamFountain => super::ornaments::fountain(s),
         Kind::ClockColumn => super::ornaments::clock(s),
+        Kind::AviatorStatue => super::statues::aviator(s),
+        Kind::AutomatonStatue => super::statues::automaton(s),
         Kind::House if level >= 3 => super::works::home(s, level, look),
         _ => super::works::model(s, kind),
     }

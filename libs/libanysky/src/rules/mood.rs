@@ -11,8 +11,8 @@ use super::world::{Building, World};
 pub const NEAR: i32 = 8;
 pub const HEARD: i32 = 3;
 /// A house gets four points for each different decoration in sight.
-pub const SIGHT: i32 = 4;
-const DECORATIONS: [Kind; 3] = [Kind::BrassLamp, Kind::SteamFountain, Kind::ClockColumn];
+pub const SIGHT: i32 = 8;
+const DECORATIONS: [Kind; 5] = [Kind::BrassLamp, Kind::SteamFountain, Kind::ClockColumn, Kind::AviatorStatue, Kind::AutomatonStatue];
 /// From here on a house may be lifted to the next level.
 pub const LIFT: u8 = 70;
 /// Below the first they work less, from the second on more.
@@ -53,6 +53,14 @@ impl Kind {
     pub fn decoration(self) -> bool {
         DECORATIONS.contains(&self)
     }
+    /// How far away houses benefit from this place or decoration.
+    pub fn reach(self) -> i32 {
+        match self {
+            Kind::AviatorStatue | Kind::AutomatonStatue => 12,
+            Kind::BrassLamp | Kind::SteamFountain | Kind::ClockColumn => SIGHT,
+            _ => NEAR,
+        }
+    }
 }
 
 /// Fields between two buildings, 0 if they touch.
@@ -92,22 +100,41 @@ impl World {
     /// The houses whose people come here or see this decoration.
     pub fn guests(&self, place: u16) -> impl Iterator<Item = &Building> {
         let p = self.building(place);
-        let reach = if p.is_some_and(|p| p.kind.decoration()) { SIGHT } else { NEAR };
+        let reach = p.map_or(0, |p| p.kind.reach());
         self.all().map(|(_, b)| b).filter(move |b| b.kind == Kind::House && p.is_some_and(|p| apart(p, b) <= reach))
     }
 
     /// A second lamp can reach more houses, but never counts twice for one house.
     pub fn decoration_bonus(&self, house: u16) -> u8 {
         let Some(h) = self.building(house).filter(|b| b.kind == Kind::House) else { return 0 };
+        self.decoration_points(h, i32::MAX)
+    }
+
+    fn decoration_points(&self, h: &Building, limit: i32) -> u8 {
         let mut seen = [false; DECORATIONS.len()];
         for (_, b) in self.all().filter(|(_, b)| b.on) {
             if let Some(i) = DECORATIONS.iter().position(|&kind| kind == b.kind) {
-                if !seen[i] && apart(h, b) <= SIGHT {
+                if !seen[i] && apart(h, b) <= b.kind.reach().min(limit) {
                     seen[i] = true;
                 }
             }
         }
         4 * seen.into_iter().filter(|&there| there).count() as u8
+    }
+
+    /// Version 6 lights reached only four fields. Preserve the saved mood
+    /// between visits to a house, adding only the newly visible kinds.
+    pub(super) fn extend_sight(&mut self) {
+        if !self.all().any(|(_, b)| b.kind.decoration()) {
+            return;
+        }
+        for n in 0..self.buildings.len() as u16 {
+            let Some(h) = self.building(n).filter(|b| b.kind == Kind::House) else { continue };
+            let extra = self.decoration_bonus(n) - self.decoration_points(h, 4);
+            if let Some(b) = self.building_mut(n) {
+                b.mood = (b.mood + extra).min(100);
+            }
+        }
     }
 
     /// Which comforts this house has now, one bit for each.

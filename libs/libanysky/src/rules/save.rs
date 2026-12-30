@@ -25,7 +25,7 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
 const SINGLE: u16 = 2;
@@ -35,6 +35,8 @@ const PLAIN: u16 = 3;
 const DULL: u16 = 4;
 /// Without the shared book of machine plans.
 const STANDARD: u16 = 5;
+/// The first three decorations reached only four fields.
+const SHORT_SIGHT: u16 = 6;
 /// Goods, needs, kinds, topics and places there were at that time.
 const OLD: [usize; 5] = [15, 5, 25, 15, 1];
 const THIRD: [usize; 5] = [25, 9, 48, 28, 8];
@@ -327,6 +329,9 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     w.everywhere(|w| w.storm = w.storm_at(w.now));
+    if version == SHORT_SIGHT {
+        w.everywhere(World::extend_sight);
+    }
     w.everywhere(World::lay_out);
     if version <= DULL {
         w.everywhere(World::look_around);

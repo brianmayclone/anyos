@@ -53,7 +53,7 @@ impl Draw<'_> {
             notes.push(String::from(if b.kind == Kind::Boiler { "Erfindung: braucht 5 % weniger" } else { "Erfindung: 5 % schneller" }));
         }
         if b.kind.leisure() || b.kind.decoration() {
-            notes.push(format!("Häuser im Umkreis: {}", w.guests(n).count()));
+            notes.push(format!("Häuser in {} Feldern: {}", b.kind.reach(), w.guests(n).count()));
         }
         if let Some(plan) = plan {
             let d = plan.design;

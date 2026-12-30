@@ -174,10 +174,10 @@ Dampfschänke 80 Punkte.
 
 Die Gebäude wirken im Umkreis von 8 Feldern und nur, solange sie laufen.
 
-Im Baumenü „Feierabend“ gibt es drei Dekorationen: Messinglaterne, Dampfbrunnen und Uhrensäule.
-Jede Art bringt den Wohnhäusern in bis zu vier Feldern Entfernung vier zusätzliche Punkte.
-Mehrere Exemplare derselben Art zählen pro Haus einmal. Das Haus zeigt seinen Dekobonus an.
-Die Zufriedenheit erreicht höchstens 100 Punkte.
+Im Baumenü „Feierabend“ stehen Messinglaterne, Dampfbrunnen und Uhrensäule. Sie wirken bis zu acht Felder weit.
+Die beiden Statuen, das Luftschifferdenkmal und der Messingkoloss, erreichen Häuser bis zu zwölf Felder entfernt.
+Jede der fünf Arten bringt einem Haus vier zusätzliche Punkte. Mehrere Exemplare derselben Art zählen pro Haus einmal.
+Das Haus zeigt seinen Dekobonus an. Die Zufriedenheit erreicht höchstens 100 Punkte.
 
 | Punkte | Folge |
 | --- | --- |
@@ -393,14 +393,14 @@ Gemessen am 2026-12-29:
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
 
-**Gebaut** (2026-12-30), 25 Waren, 54 Gebäude, 28 Forschungen, 8 Inseln:
+**Gebaut** (2026-12-30), 25 Waren, 54 Gebäude, 5 Dekorationen, 28 Forschungen, 8 Inseln:
 
 - Energie: Dampf, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
 - Fahrzeuge: Karren, zwei Loks, Schlepper auf Äckern, Walze für schnelle Straßen, Drohnen, Omnibus, eigene Luftschiffe
   mit Farben und Wappen, Kran- und Forschungsschiff und Raketenfähre.
 - Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).
   Abends gehen sie aus, die Fenster leuchten je nach Zufriedenheit, die Signalansicht färbt die Häuser danach.
-- Spielstände in Version 6 bewahren die Baupläne und ihre Maschinen. `tests/saves.rs` prüft die Versionen 1 bis 5.
+- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. `tests/saves.rs` prüft die Versionen 1 bis 6.
 - Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen. In anyOS unter QEMU wurde „Kupferfink“
   entworfen, gespeichert, neu geladen und als „Messingfink“ gebaut. Der Werkbankdialog wurde im Software-Renderer
   und über VirGL2 auf einer RTX 2060 geprüft.

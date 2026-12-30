@@ -145,16 +145,22 @@ fn decorations_can_be_placed_from_the_toolbar() {
     t.over(28, 32);
     t.click();
     let house = t.s.world.field(28, 32).building - 1;
-    let group = GROUPS.iter().position(|g| g.tools.contains(&Tool::Build(Kind::BrassLamp))).unwrap();
-    t.press(Act::Group(group));
-    for (kind, x, y) in [(Kind::BrassLamp, 30, 30), (Kind::SteamFountain, 28, 30), (Kind::ClockColumn, 28, 28)] {
-        t.press(Act::Pick(Tool::Build(kind)));
+    for (kind, x, y) in [
+        (Kind::BrassLamp, 30, 30), (Kind::SteamFountain, 28, 30), (Kind::ClockColumn, 28, 28),
+        (Kind::AviatorStatue, 26, 30), (Kind::AutomatonStatue, 30, 28),
+    ] {
+        let tool = Tool::Build(kind);
+        let group = GROUPS.iter().position(|g| g.tools.contains(&tool)).unwrap();
+        if t.s.group != Some(group) {
+            t.press(Act::Group(group));
+        }
+        t.press(Act::Pick(tool));
         t.over(x, y);
         assert!(t.s.ghost().is_some_and(|g| g.kind == Some(kind) && g.fits), "{kind:?}");
         t.click();
         assert_eq!(t.s.world.count(kind), 1);
     }
-    assert_eq!(t.s.world.decoration_bonus(house), 12);
+    assert_eq!(t.s.world.decoration_bonus(house), 20);
 }
 
 #[test]

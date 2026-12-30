@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 57;
+pub const COUNT: usize = 59;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -16,6 +16,7 @@ pub enum Kind {
     Pharmacy, SuitShop, HullShop, FuelShop, Pad, SynthHall, Radiator, CrystalOven, Salvage, Fusion, BusYard,
     Tavern, Bath, Makerspace, Cinema, Observatory,
     BrassLamp, SteamFountain, ClockColumn,
+    AviatorStatue, AutomatonStatue,
 }
 
 /// What a machine does over and over again.
@@ -58,7 +59,8 @@ const fn makes(ms: u32, takes: &'static [(Good, u16)], gives: &'static [(Good, u
     Some(Recipe { ms, takes, gives })
 }
 
-const DECORATION: &str = "Deko: +4 Zufriedenheit für Wohnhäuser im Umkreis von 4 Feldern. Jede Art zählt nur einmal.";
+const DECORATION: &str = "Deko: +4 Zufriedenheit für Wohnhäuser im Umkreis von 8 Feldern. Jede Art zählt nur einmal.";
+const STATUE: &str = "Deko: +4 Zufriedenheit für Wohnhäuser im Umkreis von 12 Feldern. Jede Art zählt nur einmal.";
 
 pub static KINDS: [Spec; COUNT] = [
     spec("Schwebekern", "Hält die Insel in der Luft.", [3, 3], 0, 0, &[]),
@@ -118,6 +120,8 @@ pub static KINDS: [Spec; COUNT] = [
     spec("Messinglaterne", DECORATION, [1, 1], 1, 20, &[(Brass, 1)]),
     spec("Dampfbrunnen", DECORATION, [2, 2], 6, 90, &[(Steel, 4), (Brass, 3)]),
     spec("Uhrensäule", DECORATION, [1, 1], 3, 60, &[(Brass, 2), (Gear, 1)]),
+    spec("Luftschifferdenkmal", STATUE, [2, 2], 12, 180, &[(Steel, 8), (Brass, 6)]),
+    spec("Messingkoloss", STATUE, [2, 2], 16, 240, &[(Brass, 8), (Gear, 3)]),
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -129,6 +133,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::HullShop, Kind::FuelShop, Kind::Pad, Kind::SynthHall, Kind::Radiator, Kind::CrystalOven, Kind::Salvage, Kind::Fusion,
     Kind::BusYard, Kind::Tavern, Kind::Bath, Kind::Makerspace, Kind::Cinema, Kind::Observatory,
     Kind::BrassLamp, Kind::SteamFountain, Kind::ClockColumn,
+    Kind::AviatorStatue, Kind::AutomatonStatue,
 ];
 
 impl Kind {
