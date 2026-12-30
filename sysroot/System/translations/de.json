@@ -1624,7 +1624,7 @@
   "Install LXE and app": "LXE und App installieren",
   "Installation may download additional packages.": "Bei der Installation können weitere Pakete heruntergeladen werden.",
   "Choose file": "Datei wählen",
-  "This app needs the System permission to start Windows programs.": "Diese App braucht die Berechtigung „System“, um Windows-Programme zu starten.",
+  "This app needs the System permission to start Windows programs.": "Zum Starten fehlt die Berechtigung „System“.",
   "Could not open the app.": "Die App konnte nicht geöffnet werden.",
   "The installer could not start.": "Das Installationsprogramm konnte nicht gestartet werden.",
   "Wait for installation to finish before closing the store.": "Warte mit dem Schließen des Stores, bis die Installation abgeschlossen ist.",

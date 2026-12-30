@@ -4812,7 +4812,7 @@
   "Install LXE and app": "LXE und App installiere",
   "Installation may download additional packages.": "Bi dr Installation chönne wiiteri Paket abeglade werde.",
   "Choose file": "Datei uswähle",
-  "This app needs the System permission to start Windows programs.": "Die App brucht d Berechtigung «System», zum Windows-Programm starte.",
+  "This app needs the System permission to start Windows programs.": "Zum Starte fehlt d Berechtigung «System».",
   "Could not open the app.": "D App het nöd chönne göffnet werde.",
   "The installer could not start.": "S Installationsprogramm het nöd chönne gstartet werde.",
   "Wait for installation to finish before closing the store.": "Wart mit em Schliesse vom Store, bis d Installation fertig isch.",
