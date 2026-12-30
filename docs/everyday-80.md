@@ -517,7 +517,8 @@ als eigenen Vergleich kennzeichnen.
 | A03, A06, A07 | Artikel, Episodendetails und neue Notiz erneut öffnen. Einen besseren Fehlerhinweis getrennt von einer funktionierenden WebView erfassen (#2901). |
 | M08, M19 | In Surf bei Thunderbird die macOS-Auswahl und den Dateityp prüfen. Nach Installation beide Mac-Programme und die jeweiligen Linux-Einträge aufrufen (#2978, #2952). |
 | M06, M18 | Während des GIMP-Starts zu einer anderen Anwendung wechseln. Startbild und später erscheinende Fenster getrennt erfassen. In VS Code prüfen, ob der Editor auf Eingaben reagiert (#2934, #2941, #2969). |
-| M13, M20 | In DBeaver ohne Datenbankverbindung ein SQL-Skript schreiben, speichern und wieder öffnen. In Zotero einen lokalen Bucheintrag nach Neustart suchen (#2987, #2977). |
+| M13 | In DBeaver ohne Datenbankverbindung ein SQL-Skript schreiben, speichern und wieder öffnen (#2987). |
+| M20 | In Zotero über File → New Item → Book einen lokalen Eintrag anlegen (#2977). Über die Werkzeugleiste Book und Journal Article getrennt versuchen (#2985). Jeweils einen eigenen Titel verwenden und nach Neustart einzeln suchen. |
 
 ## Wiederholen
 
