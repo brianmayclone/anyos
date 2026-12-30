@@ -46,7 +46,7 @@ static int read_folder(uintptr_t root, const u16 *path, const u16 *name, u32 acc
     if (RegOpenKeyExW(root, path, 0, 0x20019 | access, &key)) return 0;
     long error = RegQueryValueExW(key, name, NULL, &type, out, &bytes);
     RegCloseKey(key);
-    if (error || type != 1 || bytes < 4) return 0;
+    if (error || type != 1 || bytes < 4 || bytes % 2 || bytes / 2 >= units || !out[0]) return 0;
     out[bytes / 2] = 0;
     return 1;
 }
@@ -66,13 +66,20 @@ static CreateEnvironment runtime_entry(int *kind) {
         if (read_folder(roots[i], policy, L"*", 0, path, 260)) from = 1;
     for (int i = 0; i < 2 && from < 0; ++i)
         if (read_folder(roots[i], client, L"EBWebView", 0x200, path, 260)) from = 0;
-    if (from < 0) return NULL;
+    if (from < 0) {
+        say("wxe browser: no WebView2 runtime folder registered\n");
+        return NULL;
+    }
     u32 n = length(path);
     if (path[n - 1] == '\\') --n;
     __builtin_memcpy(path + n, tail, sizeof tail);
     uintptr_t module = LoadLibraryExW(path, 0, 8); // its neighbours come from its own folder
     known = module ? (CreateEnvironment)GetProcAddress(module, "CreateWebViewEnvironmentWithOptionsInternal") : NULL;
-    if (!known) return NULL;
+    if (!known) {
+        say(module ? "wxe browser: WebView2 environment entry missing\n"
+                   : "wxe browser: WebView2 runtime DLL could not be loaded\n");
+        return NULL;
+    }
     *kind = found = from;
     __atomic_store_n(&entry, known, __ATOMIC_RELEASE);
     return known;
@@ -154,7 +161,10 @@ static u32 web_send(WebView *v) {
     } else {
         hr = METHOD(v->view, 5, const u16 *)(v->view, v->url);
     }
-    if ((int)hr < 0 && v->expected) --v->expected;
+    if ((int)hr < 0) {
+        say("wxe browser: WebView2 request rejected\n");
+        if (v->expected) --v->expected;
+    }
     web_forget_request(v);
     return (int)hr < 0 ? hr : 0;
 }
@@ -162,7 +172,7 @@ static void web_failed(WebView *v, u32 error) {
     Browser *b = v->owner;
     v->starting = 0;
     if (!b || !b->on_web) return;
-    say("wxe browser: the WebView2 runtime did not start\n");
+    web_forget_request(v);
     b->on_web = 0;
     b->error = error;
     arrive(b, b->generation);
@@ -194,10 +204,17 @@ static u32 web_navigate(Browser *b, const u16 *url, const Variant *post, const V
     CreateEnvironment entry = runtime_entry(&kind);
     u16 data[260];
     if (!entry) return UNKNOWN_PROTOCOL;
-    if (!ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\Windows\\WebBrowser", data, 260)) return FAILED;
+    u32 size = ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\Windows\\WebBrowser", data, 260);
+    if (!size || size > 260) {
+        say("wxe browser: WebView2 data folder unavailable or too long\n");
+        return FAILED;
+    }
     v->starting = 1;
     u32 hr = entry(1, kind, data, NULL, &v->handler[ON_ENVIRONMENT]);
-    if ((int)hr < 0) v->starting = 0;
+    if ((int)hr < 0) {
+        say("wxe browser: WebView2 environment creation rejected\n");
+        v->starting = 0;
+    }
     return (int)hr < 0 ? hr : 0;
 }
 
@@ -207,14 +224,19 @@ static u32 on_environment(void *s, u32 hr, void *environment) {
     WebView *v = VIEW(s, ON_ENVIRONMENT);
     web_enter(v);
     if (v->owner) {
-        if ((int)hr >= 0 && environment) {
+        int creating_controller = (int)hr >= 0 && environment;
+        if (creating_controller) {
             retain(v->environment = environment);
             Browser *b = v->owner;
             hr = METHOD(environment, 3, Hwnd, void *)(environment, b->window ? b->window : b->helper, &v->handler[ON_CONTROLLER]);
         } else if ((int)hr >= 0) {
             hr = FAILED;
         }
-        if ((int)hr < 0) web_failed(v, hr);
+        if ((int)hr < 0) {
+            say(creating_controller ? "wxe browser: WebView2 controller creation rejected\n"
+                                    : "wxe browser: WebView2 environment unavailable\n");
+            web_failed(v, hr);
+        }
     }
     web_leave(v);
     return 0;
@@ -232,6 +254,7 @@ static u32 on_controller(void *s, u32 hr, void *controller) {
             hr = METHOD(controller, 25, void **)(controller, &v->view);
         }
         if ((int)hr < 0 || !v->view) {
+            say("wxe browser: WebView2 controller or view unavailable\n");
             web_failed(v, (int)hr < 0 ? hr : (u32)FAILED);
         } else {
             static const struct { int as, slot; } events[] = {{ON_STARTING, 7}, {ON_COMPLETED, 15}, {ON_TITLE, 46}, {ON_WINDOW, 44}};

@@ -203,14 +203,6 @@ static void document_shown(Document *d) {
 
 // ---- navigation ----
 // Says which kind of address was refused. The rest of it may be private.
-static void report_address(const u16 *url) {
-    char line[96] = "wxe browser: no page for addresses of the kind ";
-    u32 at = 0, i = 0;
-    while (line[at]) ++at;
-    while (i < 24 && url[i] && url[i] != ':') line[at++] = url[i] < 128 ? (char)url[i] : '?', ++i;
-    line[at++] = '\n', line[at] = 0;
-    say(line);
-}
 static void announce(Browser *b, u16 *url, const Variant *flags, const Variant *target, const Variant *post,
                      const Variant *headers, int16_t *cancel) {
     Variant empty = {0}, place = text_value(url);
@@ -306,7 +298,7 @@ static u32 navigate(Browser *b, const u16 *address, const Variant *flags, const 
             b->document = document_create(b);
         } else if (!b->on_web) {
             b->error = UNKNOWN_PROTOCOL;
-            report_address(url);
+            say("wxe browser: unsupported address type\n");
         }
         b->busy = 1;
         u32 generation = ++b->generation;
@@ -314,14 +306,19 @@ static u32 navigate(Browser *b, const u16 *address, const Variant *flags, const 
         fire(b, 106, NULL, 0); // DownloadBegin
         // An event may have closed the control or started another page.
         if (!b->closing && generation == b->generation) {
-            if (b->on_web && (b->error = web_navigate(b, url, post, headers))) {
-                report_address(url);
+            u32 error = b->on_web ? web_navigate(b, url, post, headers) : 0;
+            // A runtime callback can finish or replace this navigation inline.
+            if (b->closing || generation != b->generation || !b->busy) goto done;
+            if (error) {
+                b->error = error;
+                if (b->web) web_forget_request(b->web);
                 b->on_web = 0;
             }
             web_layout(b);
             if (!b->on_web && !PostMessageW(b->helper, ARRIVE, generation, 0)) hr = FAILED;
         }
     }
+done:
     drop(FACE(b, AS_BROWSER));
     return hr;
 }
