@@ -59,6 +59,26 @@ class EchoTrace:
             # After an aborted transfer this buffer may contain a later write.
             self.stages[seq] = f'USB OUT buffered ({len(block)} bytes, token {token})'
 
+    def decode_out(self, block, mps, fragments):
+        """Describe observed usbredir boundaries on failure, never salvage a reply."""
+        try:
+            return unpack_ax88772(block, mps)
+        except RuntimeError as error:
+            details = []
+            for offset, token, stamp in fragments:
+                gap = (stamp - fragments[0][2]) // 1_000_000
+                detail = f"offset={offset} token={token} +{gap}ms"
+                seq = self.sequence(block[offset + 4:offset + 46], 0)
+                if seq is not None:
+                    payload = echo(0, seq, self.count)
+                    size = 34 + len(payload)
+                    if block[offset:offset + 4] == pack('<HH', size, size ^ 65535):
+                        detail += f" echo-header={seq}"
+                        if block[offset + 38:offset + 4 + size] == payload:
+                            detail += " complete-icmp"
+                details.append(detail)
+            raise RuntimeError(f"{error} USB OUT fragments: {', '.join(details)}") from error
+
     def record(self, frame, kind):
         seq = self.sequence(frame, kind)
         if seq is not None:
@@ -193,6 +213,7 @@ def emulate(listener, controller, lan, cable):
         send(0, pack('<64sI', b'USB NIC fixture', 0x72))
         states, incoming, replies = [], [], []
         outgoing = bytearray()
+        fragments = []
         header_size = 12
         burst = []
         while True:
@@ -245,6 +266,8 @@ def emulate(listener, controller, lan, cable):
                             incoming.append((ident, n))
                     else:
                         check(ep == 2, 'wrong output endpoint')
+                        if not transport and len(data) > 10:
+                            fragments.append((len(outgoing), ident, time.monotonic_ns()))
                         outgoing.extend(data[10:])
                         if transport:
                             assert registers.active
@@ -256,7 +279,8 @@ def emulate(listener, controller, lan, cable):
                         else:
                             cable.trace.outgoing(outgoing, ident)
                             if n % mps:
-                                frame = unpack_ax88772(outgoing, mps)
+                                frame = cable.trace.decode_out(outgoing, mps, fragments)
+                                fragments.clear()
                                 cable.trace.record(frame, 0)
                                 lan.sendall(pack('!I', len(frame)) + frame)
                                 outgoing.clear()

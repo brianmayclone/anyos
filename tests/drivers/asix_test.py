@@ -74,6 +74,25 @@ class OutgoingTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "buffered 361, expected at least 1301"):
             unpack_ax88772(first[:64] + second, 64)
 
+    def test_short_out_reports_only_observed_boundaries(self):
+        trace = EchoTrace(16384)
+        first = packet(ip_packet(1, echo(0, 6739, trace.count)))[:64]
+        second = packet(ip_packet(1, echo(0, 6740, trace.count)))[:-1]
+        parts = [(0, 17, 1000000), (64, 29, 501000000)]
+        with self.assertRaises(RuntimeError) as failure:
+            trace.decode_out(first + second, 64, parts)
+        message = str(failure.exception)
+        self.assertIn("offset=0 token=17 +0ms echo-header=6739,", message)
+        self.assertIn("offset=64 token=29 +500ms echo-header=6740 complete-icmp", message)
+        self.assertEqual(trace.stages, {})
+        for data, boundaries in [(first + second, parts[:1]),
+                                 (first + b"bad!" + second[4:], parts),
+                                 (first + second[:-1], parts)]:
+            with self.assertRaises(RuntimeError) as failure:
+                trace.decode_out(data, 64, boundaries)
+            self.assertNotIn("complete-icmp", str(failure.exception))
+        self.assertEqual(trace.decode_out(second, 64, parts[:1]), second[4:])
+
     def test_partial_out_is_distinct_from_decoded_reply(self):
         trace = EchoTrace(16384)
         reply = ip_packet(1, echo(0, 8339, trace.count))
