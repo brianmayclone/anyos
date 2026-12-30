@@ -345,8 +345,8 @@ fn refresh_tree() {
 
     // Update button states
     let has_selection = s.selected_site.is_some();
-    s.btn_delete.set_enabled(has_selection);
-    s.btn_apply.set_enabled(has_selection);
+    s.btn_delete.set_enabled(has_selection && may_change());
+    s.btn_apply.set_enabled(has_selection && may_change());
 }
 
 fn load_site_into_form() {
@@ -365,8 +365,8 @@ fn load_site_into_form() {
 
     s.empty_hint.set_visible(false);
     s.right_panel.set_visible(true);
-    s.btn_delete.set_enabled(true);
-    s.btn_apply.set_enabled(true);
+    s.btn_delete.set_enabled(may_change());
+    s.btn_apply.set_enabled(may_change());
     let site = &s.sites[idx];
 
     s.name_field.set_text(&site.name);
@@ -426,6 +426,13 @@ fn save_form_to_site() {
     s.sites[idx].enabled = s.enabled_check.get_state() == 1;
 }
 
+const ONLY_ROOT: &str = "Changes need the rescue account for now.";
+
+/// Sites and server are settings of the computer, which only root can write.
+fn may_change() -> bool {
+    process::getuid() == 0
+}
+
 fn update_status() {
     let s = app();
     let running = is_httpd_running();
@@ -471,7 +478,11 @@ fn update_status() {
         i18n::t("Ports"),
         ports_str
     );
-    s.status_label.set_text(&text);
+    if may_change() {
+        s.status_label.set_text(&text);
+    } else {
+        s.status_label.set_text(&format!("{}  ·  {}", i18n::t(ONLY_ROOT), text));
+    }
 }
 
 fn generate_unique_filename(sites: &[SiteConfig]) -> String {
@@ -518,6 +529,9 @@ fn main() {
     let btn_apply = toolbar.add_tool("device-floppy", i18n::t("Apply"));
     btn_apply.set_enabled(false);
     let btn_reload = toolbar.add_tool("refresh", i18n::t("Reload"));
+    for button in [&btn_new, &btn_start, &btn_stop, &btn_reload] {
+        button.set_enabled(may_change());
+    }
 
     // ═══════════════════════════════════════════════════════════════
     //  Status bar (DOCK_BOTTOM)
@@ -560,7 +574,9 @@ fn main() {
     );
     let tree_menu = ui::ContextMenu::new(&tree_menu_str);
     win.add(&tree_menu);
-    tree.set_context_menu(&tree_menu);
+    if may_change() {
+        tree.set_context_menu(&tree_menu);
+    }
 
     // ── Right: Properties panel ──
     let right_panel = ui::View::new();
@@ -568,7 +584,7 @@ fn main() {
     let content = ui::View::new();
     content.set_color(tc.window_bg);
     main_split.add(&content);
-    let empty_hint = ui::Label::new(i18n::t("Add a site to publish a folder."));
+    let empty_hint = ui::Label::new(if may_change() { i18n::t("Add a site to publish a folder.") } else { i18n::t(ONLY_ROOT) });
     empty_hint.set_dock(ui::DOCK_FILL);
     empty_hint.set_text_align(ui::TEXT_ALIGN_CENTER);
     empty_hint.set_text_color(tc.text_secondary);

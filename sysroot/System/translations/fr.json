@@ -9314,5 +9314,6 @@
   "Create account": "Créer le compte",
   "Use rescue account": "Utiliser le compte de secours",
   "Rescue account": "Compte de secours",
-  "Hint:": "Indice :"
+  "Hint:": "Indice :",
+  "Changes need the rescue account for now.": "Pour modifier, utilisez pour l’instant le compte de secours."
 }

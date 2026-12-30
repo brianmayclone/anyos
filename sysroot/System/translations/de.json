@@ -9240,5 +9240,6 @@
   "Create account": "Konto anlegen",
   "Use rescue account": "Rettungskonto verwenden",
   "Rescue account": "Rettungskonto",
-  "Hint:": "Hinweis:"
+  "Hint:": "Hinweis:",
+  "Changes need the rescue account for now.": "Änderungen gehen zurzeit nur mit dem Rettungskonto."
 }

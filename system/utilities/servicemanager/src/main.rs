@@ -576,5 +576,9 @@ fn to_lower(text: &str) -> String {
 }
 
 fn set_status(text: &str) {
+    let text = match text {
+        "" if process::getuid() != 0 => t("Changes need the rescue account for now."),
+        text => text,
+    };
     app().view.status.set_text(text);
 }

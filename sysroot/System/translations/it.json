@@ -9315,5 +9315,6 @@
   "Create account": "Crea account",
   "Use rescue account": "Usa account di emergenza",
   "Rescue account": "Account di emergenza",
-  "Hint:": "Suggerimento:"
+  "Hint:": "Suggerimento:",
+  "Changes need the rescue account for now.": "Per le modifiche serve per ora l’account di emergenza."
 }
