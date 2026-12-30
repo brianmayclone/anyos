@@ -123,7 +123,7 @@ Neither installer restarted.
 | Microsoft Store | OBS Studio 33.0.1 | Setup created the Start Menu shortcut, but the Store could not match the installed launcher. |
 | Microsoft Store | PowerToys 0.103.3622.0 | Download failed. Setup remains untested. |
 | Microsoft Store | KiTTY++ 0.85.125 | The 64-bit MSI engine completed the initial actions but rejected the package plan with 1620 (#2938). |
-| Microsoft Store | CrystalDiskInfo 9.9.6 | With system build 72189c53e8, setup created both Start Menu and desktop shortcuts. The application exited without showing a window, first with code 0 and later with code 139 on a WXE test build (#2944). |
+| Microsoft Store | CrystalDiskInfo 9.9.6 | With system build 72189c53e8, setup created both Start Menu and desktop shortcuts. Earlier launches exited without a window. An experimental WXE theme build opened the window with an argument error. Help → About worked after dismissal, but the drive fields remained blank. Disk functionality is unverified (#2944). |
 | WinGet | 7-Zip 26.06 | Opened the file manager. After one removal prompt, the Store confirmed removal by rechecking the registration and launcher. |
 | WinGet | Notepad++ 8.9.9.1 | Opened the editor. |
 | WinGet | SumatraPDF 3.6.1 | Opened after WXE added support for personal shortcuts directly in the Start Menu (#2298). |
