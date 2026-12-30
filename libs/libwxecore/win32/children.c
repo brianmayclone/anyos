@@ -339,14 +339,14 @@ typedef struct {
     u32 single; // attributes that are one number, by bit
     u32 childless;
     uintptr_t job;
-    const WxePseudo *console;
+    u32 console;
 } StartupAttributes;
 #ifdef _WIN64
 u32 ResumeThread(uintptr_t);
 enum { STARTUP_MAGIC = 0x57584541 };
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 static int used(const StartupAttributes *list) {
-    return (list->handles != NULL) + list->mitigations + (list->job != 0) + (list->console != NULL) + (list->single >> 14 & 1) +
+    return (list->handles != NULL) + list->mitigations + (list->job != 0) + (list->console != 0) + (list->single >> 14 & 1) +
            (list->single >> 15 & 1) + (list->single >> 18 & 1) + (list->single >> 26 & 1);
 }
 int WIN(InitializeProcThreadAttributeList, 16)
@@ -443,7 +443,12 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
             SetLastError(list->console ? 698 : 87);
             return 0;
         }
-        list->console = value;
+        // Keep the ID even if the caller closes and reuses the handle.
+        list->console = wxe_pseudo_id(value);
+        if (!list->console) {
+            SetLastError(6);
+            return 0;
+        }
         return 1;
     }
 #endif
@@ -752,7 +757,7 @@ static int launch(const void *app, const void *tail, const void *exact, const vo
 #else
     leave();
 #endif
-    uint64_t options[7] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
+    uint64_t options[8] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
                            attributes ? (uintptr_t)attributes->handles : 0,
                            attributes ? attributes->count : 0, limits ? *limits : 0,
                            (uintptr_t)exact};
@@ -779,18 +784,13 @@ static int launch(const void *app, const void *tail, const void *exact, const vo
     if (attributes && attributes->console) {
         // Bit 15 alone. A window of its own is not wanted then.
         mode = (mode & ~0xc000u) | 0x8000;
-        if (!wxe_pseudo_next_child(attributes->console)) {
-            enter();
-            child->open = 0;
-            leave();
-            SetLastError(6);
-            return 0;
-        }
+        options[7] = attributes->console;
     }
 #endif
     SetLastError(0);
+    int has_options = (mode & (22 | 256 | 0x80000)) || (mode & 0xc000) == 0x8000;
     uint64_t spawned = flags & BY_ADMINISTRATOR ? start_approved()
-        : WxeSpawnChild(app, tail, mode, (mode & (22 | 256 | 0x80000)) ? (const void *)options : streams);
+        : WxeSpawnChild(app, tail, mode, has_options ? (const void *)options : streams);
     u32 tid = (u32)spawned, refused = GetLastError();
     enter();
     if (!tid) {

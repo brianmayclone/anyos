@@ -1012,6 +1012,7 @@ pub fn attach_thread_pty(tid: u32, pty_id: u32) {
     // Takes the terminal lock, so before the scheduler lock.
     let stdio = crate::ipc::pty::stdio(pty_id);
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SET_THREAD_PIPE);
+    let mut replaced = [None; 3];
     let mut guard = SCHEDULER.lock();
     let sched = match guard.as_mut() {
         Some(s) => s,
@@ -1021,8 +1022,15 @@ pub fn attach_thread_pty(tid: u32, pty_id: u32) {
         thread.pty_id = pty_id;
         let mut fdt = thread.fd_table.lock();
         for (fd, kind) in stdio.into_iter().enumerate() {
+            replaced[fd] = fdt.close(fd as u32);
             fdt.alloc_at(fd as u32, kind);
         }
+    }
+    drop(guard);
+    // Inherited descriptors own references. Releasing them can wake a peer
+    // and take the scheduler lock again.
+    for kind in replaced.iter().flatten() {
+        super::lifecycle::release_fd_kind(kind);
     }
 }
 

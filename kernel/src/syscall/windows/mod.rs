@@ -1386,7 +1386,8 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CONSOLE_OPEN => return console::open(),
         WXE_PRIV_CONSOLE_CLOSE => return console::close(),
         WXE_PRIV_CONSOLE_KEYS => return console::keys(a1 as u32 != 0),
-        0x0342 => return pseudo_console::dispatch(a1 as u32, a2 as u32, a3, a4 as u32),
+        #[cfg(target_arch = "x86_64")]
+        0x0342 => return pseudo_console::dispatch(a1 as u32, a2, a3, a4 as u32),
         WXE_PRIV_CONSOLE_PROCESSES => return console::processes(a1, a2 as u32),
         WXE_PRIV_CONSOLE_EVENTS => return console_events::dispatch(a1 as u32, a2 as u32, a3 as u32),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),
@@ -3469,7 +3470,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
     // Bit 8 starts the process with the limits of a restricted token.
     // Bit 9 marks a requested window state in bits 10 to 13.
     // Bit 14 gives a console program a window of its own. Bit 15 leaves its
-    // redirected standard streams as they are.
+    // redirected standard streams as they are. Bit 15 alone selects the
+    // pseudo console in the eighth slot of the spawn options.
     // Bits 16 and 17 request the idle (1), below-normal (2) or normal (3) class.
     // Bit 18 begins a new process group.
     // Bit 19 adds the whole command line, which the program sees unchanged.
@@ -3499,7 +3501,18 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
         return 0;
     }
     let wide = mode & 1 != 0;
-    let streams = if mode & (22 | 256 | 0x80000) != 0 {
+    let pseudo = mode & 0xc000 == 0x8000;
+    let console = if pseudo {
+        let Some(id) = options.checked_add(56).and_then(read_user_u64).and_then(|v| u32::try_from(v).ok())
+            else { return 0 };
+        if !pseudo_console::owned(id) {
+            return 0;
+        }
+        Some(console::Streams::Pseudo(id))
+    } else {
+        console::Streams::of_mode(mode)
+    };
+    let streams = if pseudo || mode & (22 | 256 | 0x80000) != 0 {
         let Some(streams) = read_user_u64(options) else { return 0 };
         streams
     } else {
@@ -3616,7 +3629,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             priority::of_child(mode, priority_boost(current_process_pd())),
             (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits,
             (mode & 512 != 0).then_some((mode >> 10 & 15) as u8),
-            console::Streams::of_mode(mode),
+            console,
             service.map(|ids| loader::windows::approval::Account { ids, approved: None }),
             mode & 0x40000 != 0)
     };
@@ -3639,11 +3652,17 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
     }
 }
 
-/// The process gets a console window of its own, see `console::at_start`.
-pub(crate) fn set_new_console(pd: u64, streams: console::Streams) {
+/// Join a pseudo console before the child can run, even for CREATE_SUSPENDED.
+/// Window creation runs in the child instead, see `console::at_start`.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_new_console(pd: u64, tid: u32, streams: console::Streams) -> bool {
+    if let console::Streams::Pseudo(id) = streams {
+        return pseudo_console::enter(id, tid);
+    }
     if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
         process.new_console = Some(streams);
     }
+    true
 }
 
 /// Remember how the creator of a process wants its first window to appear.

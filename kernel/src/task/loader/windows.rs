@@ -439,15 +439,6 @@ pub(crate) fn load_and_run_with_args_x86_64(
     }
     crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, boost);
     crate::syscall::windows::set_startup_show(pd_phys.as_u64(), show);
-    // As on Windows, the request means nothing to a program with windows.
-    if let Some(streams) = new_console.filter(|_| info.console) {
-        crate::syscall::windows::set_new_console(pd_phys.as_u64(), streams);
-    }
-    // The child may end at once. Only a handle from before its start is certain.
-    if let Some(handle) = handle {
-        *handle = crate::syscall::windows::open_child(pd_phys.as_u64(), approved.is_some());
-    }
-
     crate::serial_verbose_println!(
         "wxe spawn: '{}' -> T{} ({}, {} pages, preferred={:#x}, entry={:#x})",
         path,
@@ -470,6 +461,19 @@ pub(crate) fn load_and_run_with_args_x86_64(
     if let Some((files, _)) = inherited {
         files.install(tid);
     }
+    // As on Windows, the request means nothing to a program with windows.
+    if let Some(streams) = new_console.filter(|_| info.console) {
+        if !crate::syscall::windows::set_new_console(pd_phys.as_u64(), tid, streams) {
+            scheduler::kill_thread(tid);
+            crate::syscall::windows::cleanup_process(pd_phys.as_u64());
+            return Err("wxe: console closed before child launch");
+        }
+    }
+    // The child may end at once. Only a handle from before its start is certain.
+    if let Some(handle) = handle {
+        *handle = crate::syscall::windows::open_child(pd_phys.as_u64(), approved.is_some());
+    }
+
     crate::task::scheduler::start_windows_process(tid, suspended);
     Ok(tid)
 }

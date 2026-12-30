@@ -52,17 +52,18 @@ pub(crate) enum Streams {
     Replace,
     /// The creator passed handles. Files and pipes among them stay.
     KeepRedirected,
-    /// No window, the creator shows this one itself. 0 if there is none.
+    /// No window, the creator shows this one itself.
+    #[cfg(target_arch = "x86_64")]
     Pseudo(u32),
 }
 
 impl Streams {
     /// What bits 14 and 15 of a request for a child ask for.
+    #[cfg(target_arch = "x86_64")]
     pub(super) fn of_mode(mode: u32) -> Option<Self> {
         match mode >> 14 & 3 {
-            0 => None,
+            0 | 2 => None, // A pseudo console is supplied separately.
             1 => Some(Self::Replace),
-            2 => Some(Self::Pseudo(super::pseudo_console::take_armed())),
             _ => Some(Self::KeepRedirected),
         }
     }
@@ -74,9 +75,6 @@ pub(crate) fn at_start() -> bool {
     let Some(pd) = current_process_pd() else { return false };
     let request = super::WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd).and_then(|p| p.new_console.take());
     let Some(streams) = request else { return false };
-    if let Streams::Pseudo(id) = streams {
-        return super::pseudo_console::enter(id, leader());
-    }
     let error = open_with(streams);
     if error != 0 {
         crate::serial_println!("wxe console: no window for the new process, error {}", error);
