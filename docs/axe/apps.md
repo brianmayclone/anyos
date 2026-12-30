@@ -269,7 +269,7 @@ this round. The other seven apps ran from staged APKs.
 | MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
 | Myne | 5.2.0 | x86-64 | ✓ | **✓** Downloaded a book from its catalog and opened it in the built-in reader. |
 | Neo Store | 1.3.3 | x86-64 | ✓ | **?** Opened the setup. No app was installed. |
-| NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
+| NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. The Store installed 0.29.1 from F-Droid on 0.6.9436 with a personal administrator account, network and sound off: its lists opened, and creating a channel group without a subscription was refused with a message. Playback was not tested in that run ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
 | News Provider | 2.7.0 | x86-64 | ✓ | **✓** Added a news feed over the network and read an entry. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off. After access to videos and pictures was refused, the start page with **Log in** stayed open ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No sign-in. |
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
