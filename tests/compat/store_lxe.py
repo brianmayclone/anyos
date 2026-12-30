@@ -3,7 +3,7 @@
 
 Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
 image's passwordless test administrator and access to Debian mirrors.
-The local-cancel and chrome-cancel variants need a clean image with empty Downloads.
+The local-cancel and chrome-cancel variants need Pillow and a clean image with empty Downloads.
 They run offline unless --install-dependencies is set.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
 The claude-code variant needs Anthropic's, and checks a program in the Terminal
@@ -71,6 +71,16 @@ def cancel_local_setup(guest, click, query, install_dependencies):
     guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=77 ", 10)
     guest.wait(rb"first_present tid=\d+ win=\d+ size=500x\d+", 10)
     guest.screenshot("denied")
+    # The modal alert leaves the detail action visible. It should already
+    # show the original file picker action, even before dismissing the alert.
+    from PIL import Image
+
+    def action(name):
+        x, y = DETAIL_ACTION
+        with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
+            return image.crop((x - 60, y - 14, x + 60, y + 14)).convert("RGB").tobytes()
+
+    check(action("details") == action("denied"), "file picker action still busy behind alert")
     guest.key("ret")
     time.sleep(1)
     click(*DETAIL_ACTION)

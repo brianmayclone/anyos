@@ -531,6 +531,16 @@ fn poll() {
         });
         let mut summary = format!("{}  ·  {message}", state.installing);
         state.status.set_text(&summary);
+        // The alert blocks until dismissed. Restore the selected page and
+        // its actions first so a finished worker no longer appears active.
+        let page = state.page;
+        state.reload();
+        state.page = page;
+        if detail.is_some() {
+            state.show(detail);
+        } else {
+            state.render();
+        }
         if result.is_err() && !cancelled {
             if let Some(reason) = reason {
                 summary.push_str("\n");
@@ -540,14 +550,6 @@ fn poll() {
                 dialog.win.destroy();
             }
             anyui::MessageBox::show(anyui::MessageBoxType::Alert, &summary, None);
-        }
-        let page = state.page;
-        state.reload();
-        state.page = page;
-        if detail.is_some() {
-            state.show(detail);
-        } else {
-            state.render();
         }
         return;
     }
