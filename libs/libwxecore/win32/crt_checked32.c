@@ -23,7 +23,55 @@ int _wstat(const u16 *, void *);
 enum { NO_MEMORY = 12, BAD_ARGUMENT = 22, OUT_OF_DOMAIN = 33, OUT_OF_RANGE = 34 };
 static int failed(int code) { return *_errno() = code; }
 
+CRT int _get_errno(int *value) {
+    if (!value) return BAD_ARGUMENT;
+    *value = *_errno();
+    return 0;
+}
+CRT int _set_errno(int value) {
+    *_errno() = value;
+    return 0;
+}
+
+CRT unsigned long _byteswap_ulong(unsigned long n) { return __builtin_bswap32(n); }
+CRT uint64_t _byteswap_uint64(uint64_t n) { return __builtin_bswap64(n); }
+CRT u16 _byteswap_ushort(u16 n) { return __builtin_bswap16(n); }
+
+static int invalid_argument(int code) {
+    failed(code);
+    _invalid_parameter_noinfo();
+    return code;
+}
+
+CRT int memcpy_s(void *out, size_t capacity, const void *src, size_t count) {
+    if (!count) return 0;
+    if (!out) return invalid_argument(BAD_ARGUMENT);
+    if (!src || count > capacity) {
+        __builtin_memset(out, 0, capacity);
+        return invalid_argument(src ? OUT_OF_RANGE : BAD_ARGUMENT);
+    }
+    __builtin_memcpy(out, src, count);
+    return 0;
+}
+
+CRT int wmemmove_s(u16 *out, size_t capacity, const u16 *src, size_t count) {
+    if (!count) return 0;
+    if (!out || !src) return invalid_argument(BAD_ARGUMENT);
+    if (count > capacity || count > SIZE_MAX / sizeof(u16)) return invalid_argument(OUT_OF_RANGE);
+    __builtin_memmove(out, src, count * sizeof(u16));
+    return 0;
+}
+
 // Text
+extern int _wcsupr_s(u16 *, size_t);
+extern int _wcslwr_s(u16 *, size_t);
+CRT u16 *_wcsupr(u16 *text) { return _wcsupr_s(text, SIZE_MAX) ? NULL : text; }
+CRT u16 *_wcslwr(u16 *text) { return _wcslwr_s(text, SIZE_MAX) ? NULL : text; }
+CRT int _wcsicmp_l(const u16 *a, const u16 *b, const void *locale) {
+    (void)locale; // Only the C locale is available on PE32.
+    if (!a || !b) return invalid_argument(BAD_ARGUMENT), 0x7fffffff;
+    return _wcsnicmp(a, b, SIZE_MAX);
+}
 CRT size_t mbstowcs(u16 *out, const char *text, size_t limit) {
     if (!text) return failed(BAD_ARGUMENT), SIZE_MAX;
     for (size_t n = 0;; ++n) {
