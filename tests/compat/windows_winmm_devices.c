@@ -27,7 +27,7 @@ void mainCRTStartup(void) {
     U data[184];
     for (U i = 0; i < 184; ++i) data[i] = 0xabcdef00 + i;
 #ifdef JOYSTICK
-    enum { PARMS = 165, UNPLUGGED = 167 };
+    enum { INVALID_PARAM = 11, PARMS = 165, UNPLUGGED = 167 };
     CHECK(joyGetNumDevs() == 16);
     CHECK(joyGetDevCapsA(0, data, 404) == PARMS);
     CHECK(joyGetDevCapsW(15, data, 728) == PARMS);
@@ -39,6 +39,13 @@ void mainCRTStartup(void) {
     CHECK(joyGetPosEx(16, state) == PARMS);
     CHECK(joyGetPosEx(0, 0) == PARMS);
     CHECK(state[0] == 52 && state[1] == 255);
+    state[0] = 0;
+    CHECK(joyGetPosEx(0, state) == INVALID_PARAM && state[0] == 0);
+    state[0] = 48;
+    CHECK(joyGetPosEx(0, state) == INVALID_PARAM && state[0] == 48);
+    state[0] = 56;
+    CHECK(joyGetPosEx(0, state) == INVALID_PARAM && state[0] == 56);
+    CHECK(state[1] == 255);
     for (U i = 2; i < 13; ++i) CHECK(state[i] == 0);
 #else
     enum { BAD_DEVICE = 2, BAD_HANDLE = 5 };

@@ -37,8 +37,12 @@ NO_CAPS(joyGetDevCapsW, JOY_PARAMETER)
 EXPORT u32 joyGetPos(u32 id, void *state) {
     return id < JOYSTICKS && state ? UNPLUGGED : JOY_PARAMETER;
 }
-EXPORT u32 joyGetPosEx(u32 id, void *state) {
-    return joyGetPos(id, state);
+EXPORT u32 joyGetPosEx(u32 id, const u32 *state) {
+    // JOYINFOEX has thirteen DWORDs on both architectures. Read only dwSize.
+    enum { INVALID_PARAM = 11, JOYINFOEX_BYTES = 13 * sizeof(u32) };
+    if (id >= JOYSTICKS || !state) return JOY_PARAMETER;
+    if (*state != JOYINFOEX_BYTES) return INVALID_PARAM;
+    return UNPLUGGED;
 }
 
 EXPORT u32 mciSendStringW(const u16 *command, u16 *answer, u32 units, Handle window) {
