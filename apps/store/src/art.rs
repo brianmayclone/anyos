@@ -196,6 +196,12 @@ impl Artwork {
                 return icon;
             }
         }
+        // A Windows catalog title is not an icon identity. Keep unknown
+        // products out of native title and category fallbacks.
+        if pkg.product.is_some() {
+            placeholder(&icon, size);
+            return icon;
+        }
         if pkg.name == "doom" {
             icon.load_ico("/System/media/icons/apps/doom.ico", size);
             if icon.image_size().0 > 0 {
