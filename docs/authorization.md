@@ -107,6 +107,10 @@ signature yet, and what a program claims about itself proves nothing.
 `anyos_std::authorization::run_windows_as_admin`. Windows programs reach the same code through
 `libs/libwxecore/win32/elevate.h`.
 
+Checked on 30 December 2026 in a virtual machine with an account without
+administrator rights: PuTTY 0.85 (MSI, also its removal), 7-Zip 26.06, Inno Setup
+6.4.3 and the Visual C++ 2015-2022 runtime 14.44 for x64 and x86.
+
 ## The first account
 
 The installer writes `v2` to `/System/settings/introduction`. As long as no account from
