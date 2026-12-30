@@ -165,3 +165,44 @@ fn staged_image_checks_the_last_chunk_and_propagates_read_errors() {
     *image.last_mut().unwrap() = 1;
     assert_eq!(check(&image, usize::MAX), None);
 }
+
+#[test]
+#[cfg(not(feature = "host"))]
+#[ignore = "set WXE_CHECKSUM_DIR to the output of tests/compat/build-msi-pe-checksum.sh"]
+fn checksum_packages_agree_in_memory_and_staged_plans() {
+    use core::cell::RefCell;
+    let dir = std::path::PathBuf::from(std::env::var("WXE_CHECKSUM_DIR").unwrap());
+    for (name, valid) in [("good.msi", true), ("plain.msi", true), ("bad.msi", false)] {
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        assert_eq!(super::verify_payload(&bytes).is_some(), valid, "{name}");
+        assert_eq!(super::parse(&bytes).is_some(), valid, "{name}");
+        let scratch = RefCell::new(Vec::new());
+        let read = |at: usize, out: &mut [u8]| {
+            out.copy_from_slice(&scratch.borrow()[at..at + out.len()]);
+            true
+        };
+        let mut prepared = false;
+        let staged = super::stream::plan_staged(
+            bytes.len(),
+            |at, out| {
+                out.copy_from_slice(bytes.get(at..at + out.len())?);
+                Some(())
+            },
+            65536,
+            |chunk| {
+                scratch.borrow_mut().extend_from_slice(chunk);
+                Some(())
+            },
+            |size| {
+                assert_eq!(size, scratch.borrow().len());
+                Some(&read)
+            },
+            |_| {
+                prepared = true;
+                Ok(Default::default())
+            },
+        );
+        assert!(prepared, "{name} failed before planning");
+        assert_eq!(staged.is_ok(), valid, "{name}");
+    }
+}
