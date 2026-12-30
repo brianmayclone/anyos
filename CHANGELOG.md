@@ -48,7 +48,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Programs that draw their text through Direct2D line by line, for example SciTE, no longer stay black (#1957).
 - Context menus and status bars of Windows programs grow with the display scale. Parts of a status bar that do not fit no longer cover each other (#1957).
 - Windows programs see build 19045 (Windows 10 22H2) instead of 19041.
-- Windows programs can reach servers of Microsoft whose certificate comes from “Microsoft Root Certificate Authority 2011”, for example to load WebView2. Only Windows programs trust this authority. **Settings → Certificates** names it (#2815).
+- Windows programs can reach servers of Microsoft whose certificate comes from “Microsoft Root Certificate Authority 2011”, for example to load WebView2. anyOS adds this authority for Windows programs only. **Settings → Certificates** names it (#2815).
 - Windows games can take keys and mouse as raw input only. Arma 2 starts and its missions can be played with a graphics card.
 - 64-bit programs can ask how much memory the graphics card has and combine Direct3D 11 with Direct3D 12. Games made with Unity 6 can use Direct3D 12.
 - Unity and .NET programs can create folders again when they pass empty security attributes. Universe Sandbox stopped loading there.

@@ -73,9 +73,10 @@ Windows programs trust one more authority than all others: "Microsoft Root
 Certificate Authority 2011". Servers that deliver Windows software use it, for
 example for WebView2. It is part of Windows, but not of Mozilla's list. Only the
 native helper of WXE switches it on for its own process
-(`libs/libtls/src/windows_root.rs`), a Windows program cannot change that. Surf,
-curl and programs of all other systems refuse such a server. Dates, names and
-revoked certificates count as for any other authority. The store `ROOT` contains
+(`libs/libtls/src/windows_root.rs`), a Windows program cannot change that. The
+lists of anyOS and of Linux, Mac and Android programs stay as they were: unless
+you or a program added this authority there yourself, they do not trust it.
+Dates, names and revoked certificates count as for any other authority. The store `ROOT` contains
 the certificate, and Settings > Certificates names it. It cannot be switched off
 yet. A chain for another day than today does not use it.
 
