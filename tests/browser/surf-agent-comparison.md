@@ -91,7 +91,7 @@ the intended identifier.
   the cause remains open.
 
 Across the 15 sites there was no reproducible disadvantage for the proposed
-header in this main-document test. Twelve sites reached HTTP 200 with both
+header in this main-document test. Thirteen sites reached HTTP 200 with both
 headers, including five via redirect. This count includes Canva's browser
 warning. Amazon, eBay and the intermittently blank views limit what can
 be concluded about usability.
