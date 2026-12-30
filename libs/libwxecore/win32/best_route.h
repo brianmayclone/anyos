@@ -24,24 +24,32 @@ u32 WIN(GetBestRoute2, 28) GetBestRoute2(const uint64_t *luid, u32 index, const 
     (void)sort; // One address is always in order.
     if (!dest || !route || !best || (dest->family != INET && dest->family != INET6) ||
         (source && source->family && source->family != dest->family)) return 87;
+    // Callers can reuse an input address or the interface ID as output.
+    const uint64_t requested = luid ? *luid : 0;
+    const uint16_t family = dest->family;
+    uint8_t src[4], dst[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        src[i] = source ? source->v4[i] : 0;
+        dst[i] = dest->v4[i];
+    }
     for (unsigned i = 0; i < sizeof *route; ++i) ((volatile uint8_t *)route)[i] = 0;
     for (unsigned i = 0; i < sizeof *best; ++i) ((volatile uint8_t *)best)[i] = 0;
     Adapter info;
     unsigned char live[24];
     u32 error = interface_info(&info, live);
     if (error) return error == 2 ? UNREACHABLE : error;
-    if (luid && *luid ? *luid != interface_luid(&info) : index && index != info.index) return 2;
-    if (dest->family == INET6 || !nonzero_ip(live)) return UNREACHABLE;
+    if (requested ? requested != interface_luid(&info) : index && index != info.index) return 2;
+    if (family == INET6 || !nonzero_ip(live)) return UNREACHABLE;
     int direct = 1, own = 1, any = 1;
     unsigned bits = 0;
     for (unsigned i = 0; i < 4; ++i) {
-        if ((dest->v4[i] ^ live[i]) & live[i + 4]) direct = 0;
-        if (source && source->v4[i] != live[i]) own = 0;
-        if (source && source->v4[i]) any = 0;
+        if ((dst[i] ^ live[i]) & live[i + 4]) direct = 0;
+        if (src[i] != live[i]) own = 0;
+        if (src[i]) any = 0;
         for (unsigned mask = 128; mask; mask >>= 1) bits += (live[i + 4] & mask) != 0;
     }
     // Packets to this computer itself never take the network adapter.
-    if (dest->v4[0] == 127 && info.type != SOFTWARE_LOOPBACK) return UNREACHABLE;
+    if (dst[0] == 127 && info.type != SOFTWARE_LOOPBACK) return UNREACHABLE;
     if ((!direct && !nonzero_ip(live + 8)) || (!own && !any)) return UNREACHABLE;
     route->luid = interface_luid(&info);
     route->index = info.index;

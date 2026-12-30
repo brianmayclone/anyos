@@ -84,6 +84,15 @@ int main(void) {
     assert(GetBestRoute2(&luid, 2, NULL, &to, 0, &way, &from) == 2);
     InetAddress other = {.family = 2, .v4 = {10, 0, 2, 99}};
     assert(GetBestRoute2(NULL, 0, &other, &to, 0, &way, &from) == 1231);
+    RouteRow separate = way;
+    assert(GetBestRoute2(NULL, 0, &other, &to, 0, &way, &other) == 1231);
+    assert(!memcmp(&other, &from, sizeof from) && !memcmp(&way, &separate, sizeof way));
+    InetAddress same = to;
+    assert(!GetBestRoute2(NULL, 0, NULL, &to, 0, &separate, &from));
+    assert(!GetBestRoute2(&separate.luid, 0, NULL, &same, 0, &separate, &same));
+    assert(!memcmp(&same, &from, sizeof from) && separate.prefix_length == 24);
+    separate.luid = luid; // An invalid LUID must not turn into the default interface.
+    assert(GetBestRoute2(&separate.luid, 0, NULL, &to, 0, &separate, &from) == 2);
     to.v4[0] = 127;
     assert(GetBestRoute2(NULL, 0, NULL, &to, 0, &way, &from) == 1231);
     to.family = 23;
