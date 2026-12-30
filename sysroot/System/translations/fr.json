@@ -6209,6 +6209,7 @@
   "Certificate authorities": "Autorités de certification",
   "Mozilla\u2019s list, {} authorities": "Liste de Mozilla, {} autorités",
   "As of {}": "Au {}",
+  "Only for Windows programs": "Uniquement pour les programmes Windows",
   "The list is updated automatically every day.": "La liste est mise à jour automatiquement chaque jour.",
   "A connection test is already running.": "Un test de connexion est déjà en cours.",
   "Your own authorities": "Vos propres autorités",

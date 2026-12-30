@@ -115,6 +115,12 @@ void mainCRTStartup(void) {
     const Context *first = CertEnumCertificatesInStore(root, NULL), *copy = NULL, *member;
     CHECK(first && first->size < 8192);
     usages(first);
+    // Microsoft Root Certificate Authority 2011 by its SHA-1, exactly once
+    static B microsoft[] = {0x8f, 0x43, 0x28, 0x8a, 0xd2, 0x72, 0xf3, 0x10, 0x3b, 0x6f,
+                            0xb1, 0x42, 0x84, 0x85, 0xea, 0x30, 0x14, 0xc0, 0xbc, 0xfe};
+    const Blob sha1 = {sizeof microsoft, microsoft};
+    member = CertFindCertificateInStore(root, 1, 0, 0x10000, &sha1, NULL);
+    CHECK(member && member->size == 1521 && !CertFindCertificateInStore(root, 1, 0, 0x10000, &sha1, member));
     // Binary, PEM, the wrong kind and damaged data.
     Blob blob = {first->size, first->data};
     U encoding = 0, content = 0, format = 0, n;

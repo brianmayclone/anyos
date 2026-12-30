@@ -6151,6 +6151,7 @@
   "Certificate authorities": "Zertifizierigsstelle",
   "Mozilla\u2019s list, {} authorities": "Lischte vo Mozilla, {} Stelle",
   "As of {}": "Stand {}",
+  "Only for Windows programs": "Nume für Windows-Programm",
   "The list is updated automatically every day.": "D Lischte wird jede Tag automatisch aktualisiert.",
   "A connection test is already running.": "Es lauft scho en Verbindigstescht.",
   "Your own authorities": "Eigeni Zertifizierigsstelle",

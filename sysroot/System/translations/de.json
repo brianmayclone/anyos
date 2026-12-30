@@ -8337,6 +8337,7 @@
   "Certificate authorities": "Zertifizierungsstellen",
   "Mozilla\u2019s list, {} authorities": "Liste von Mozilla, {} Stellen",
   "As of {}": "Stand {}",
+  "Only for Windows programs": "Nur für Windows-Programme",
   "The list is updated automatically every day.": "Die Liste wird täglich automatisch aktualisiert.",
   "A connection test is already running.": "Es läuft bereits ein Verbindungstest.",
   "Your own authorities": "Eigene Zertifizierungsstellen",
