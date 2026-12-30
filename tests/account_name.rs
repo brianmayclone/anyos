@@ -1,6 +1,6 @@
 //! Names of accounts and the password hint: rustc --test --edition=2021 tests/account_name.rs
 extern crate alloc;
-#[path = "../libs/stdlib/src/account_name.rs"]
+#[path = "../libs/libuserdirs/src/account_name.rs"]
 mod account_name;
 use account_name::*;
 

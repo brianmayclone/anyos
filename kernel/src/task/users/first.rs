@@ -5,9 +5,7 @@ use super::*;
 use crate::fs::{file::FileType, vfs::{self, FsError}};
 use alloc::format;
 
-#[allow(dead_code)]
-#[path = "../../../../libs/stdlib/src/account_name.rs"]
-pub(crate) mod names;
+pub(crate) use libuserdirs::account_name as names;
 
 /// The installer of this version writes `v2`. Computers that were set up
 /// before have `v1` or nothing and never see the guided start for this.

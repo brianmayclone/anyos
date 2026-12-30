@@ -1,5 +1,5 @@
-//! Rules for the names of accounts and the password hint. The kernel includes
-//! this file as well, so that both sides agree. No system calls in here.
+//! Rules for the names of accounts and the password hint. The kernel and
+//! the programs ask the same ones.
 use alloc::string::String;
 
 /// The kernel keeps names in 32 bytes and full names in 64, both ending with 0.
