@@ -1,6 +1,6 @@
 # App compatibility on anyOS
 
-The [mixed desktop run](everyday-80.md) keeps one personal installation across all four platforms (#2884). These results are separate from the per-app totals.
+The [mixed desktop run](everyday-80.md) keeps one personal installation across all four platforms (#2884). These results are separate from the per-app totals. A [separate check on a fresh 0.6.10007 installation](everyday-80.md#stichprobe-auf-frischer-installation-0610007) covered twelve applications. The upgrade of the original desktop remains untested.
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 

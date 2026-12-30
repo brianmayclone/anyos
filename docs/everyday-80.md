@@ -432,6 +432,39 @@ knappen Platzes auf dem Host regulär heruntergefahren. Die Sicherungen
 60 und 70 bleiben erhalten. Offen sind R012 Drive for desktop und die
 Mac-Versionen M10 FreeCAD, M14 darktable und M16 LibreOffice.
 
+## Stichprobe auf frischer Installation 0.6.10007
+
+Am 30.12. erkannte der Installer die bisherige Installation. Der Versuch
+endete vor der Lizenzbestätigung. Für die folgende Stichprobe diente eine
+separate Kopie einer frischen ISO-Installation mit persönlichem Erstkonto
+(UID 1000). Programme und Testdateien wurden neu angelegt. Ob das Upgrade
+vorhandene Daten und Einstellungen erhält, bleibt ungeprüft.
+
+Alle zwölf Programme ließen sich laden, installieren, starten und für die
+angegebene Aufgabe nutzen. Die beiden Windows-Installer kamen über Surf
+und Finder, die übrigen Programme aus dem Store. Diese Stichprobe verändert
+die 76 Erstwertungen auf 0.6.9436 nicht.
+
+| ID | Version | Beobachtung |
+| --- | --- | --- |
+| L01 | Geany 1.38-1+b1 | Die erste Linux-Installation schloss den Aufbau des Bibliothekscaches ab (#2873). Ohne Internet und Ton zwei Zeilen gespeichert und nach erneutem Start gelesen. |
+| L13 | Mousepad 0.5.10-2 | Der Store meldete einen fehlenden Starter [#2996](https://github.com/brianmayclone/anyos/issues/2996). Über das Appmenü dieselbe Datei um eine Zeile ergänzt und nach erneutem Start alle drei Zeilen gelesen. |
+| L19 | GNOME 2048 3.38.2-3 | Pfeil nach oben verband zwei Zweien zu einer Vier. Punktestand 4. |
+| L14 | GNOME Calculator 1:43.0.1-2 | 12 × 4 ergab 48. |
+| R011 | 7-Zip 26.07 x64 | Systemfrage bestätigt. Im Appmenü gestartet und die SHA-256 des Installers mit der Herstellerangabe abgeglichen. |
+| R050 | SumatraPDF 3.6.1 x64 | Beide Schaltflächen weiterhin nur etwa 16 × 4 Pixel (#2893). Die rechte installierte das Programm. Start über Appmenü und Lesen von dummy.pdf gelangen. |
+| A01 | OpenCalc 3.2.0 | 12 × 4 ergab 48. |
+| A02 | Fossify Calendar 1.12.2 | Ganztägigen Termin angelegt. Titel und Datum öffneten beide den 30.12.2026 mit Termin, die Zelle darunter den 06.01.2027 ohne Termin (#2897). |
+| A05 | MuPDF viewer | Android-Version im Store gewählt. Dieselbe Seite wie in SumatraPDF war lesbar. |
+| M12 | DB Browser for SQLite 3.13.1 | Beim ersten Öffnen stand NULL in der Zelle. Erneut rechts 37 eingegeben, Apply und Write Changes einzeln geprüft. Nach Schließen und Finder-Doppelklick zeigte der neu gestartete Prozess 37. |
+| M05 | KeePassXC 2.8.0 | Bei schneller Eingabe nach Tab war das Bestätigungsfeld kürzer. Nach erneuter Eingabe mit Pause gelang das Anlegen der Testdatenbank. Nach Sperren und Entsperren war der Eintrag wieder sichtbar. |
+| M02 | HandBrake 1.12.0 | Eigenes MPEG-4-Testmuster über Surf geladen, in H.264 umgewandelt und die Ausgabedatei erneut geöffnet. |
+
+Die Kontrolle auf der ausgeschalteten Kopie bestätigte die drei Zeilen
+(37 Bytes), den Wert 37 in `artikel.stueck` und einen erfolgreichen
+SQLite-`quick_check`. Die H.264-Datei hatte 94 647 Bytes. Alle 45 Bilder
+mit 320 × 180 Pixeln ließen sich dekodieren.
+
 ## Kontrollen
 
 - M13, `dbeaver-ce-26.3.1-macos-aarch64.dmg`, 132 136 544 Bytes. SHA-256 im installierten 7-Zip wie im [Herstellerrelease](https://github.com/dbeaver/dbeaver/releases/tag/26.3.1) `e05a8c547893919976edf3b0db167d7d977befbf9af9a352cdb24ba4721e5552`.
