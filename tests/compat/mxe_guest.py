@@ -18,7 +18,7 @@ from run import check
 GUEST = "/System/var/lxe/rootfs/opt/mxe"
 NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
-TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
+TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "documents", "table", "image",
          "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
          "share", "fork", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
@@ -145,6 +145,7 @@ def main():
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "107 checks, 0 failures"),
                    ("mac nib | grep -i -e checks -e fail", "109 checks, 0 failures"),
+                   ("mac documents", "18 checks, 0 failures"),
                    ("mac table | grep -i -e checks -e fail", "61 checks, 0 failures"),
                    ("mac image | grep -i -e checks -e fail", "image: 62 checks, 0 failures"),
                    ("mac editor | grep -i -e checks -e fail", "editor: 35 checks, 0 failures"),

@@ -37,6 +37,7 @@ tracked in issue #2224.
 | Accelerate | arrays, Fourier transforms, filters, BLAS and LAPACK; the tests pass on the host; no sparse matrices |
 | Foundation: XML | documents as a tree with XPath, and piece by piece; entities outside of the document are never loaded; no check against a DTD |
 | Foundation: network | `NSURLSession` and `NSURLConnection`; no services of the local network (Bonjour) |
+| AppKit documents | [NSDocument tests](../../tests/mxe/documents.m) cover subclasses, edit tracking, registration by file URL and closing a document with window controllers. Opening and saving document contents and autosave are outside this implementation. |
 | Other frameworks | many are missing or have only a part, see the lists of each program |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
