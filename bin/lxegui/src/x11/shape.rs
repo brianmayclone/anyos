@@ -9,6 +9,7 @@ pub(crate) const OPCODE: u8 = 164;
 pub(crate) const EVENT: u8 = 97;
 /// A shape made of more rectangles is refused with BadAlloc.
 const LIMIT: usize = 4096;
+const TOO_MANY: (u8, u32) = (11, 0);
 const ROOT: u32 = 1;
 const BOUNDING: u8 = 0;
 const INPUT: u8 = 2;
@@ -26,12 +27,21 @@ pub(crate) struct Shapes {
     pub frameless: BTreeSet<u32>,
 }
 
-fn intersect(a: &[Rect], b: &[Rect]) -> Region {
-    a.iter().flat_map(|&r| b.iter().filter_map(move |&s| r.intersect(s))).collect()
+/// The common part. Like every operation here None if it needs too many
+/// rectangles, so that nobody goes on with half a region.
+fn intersect(a: &[Rect], b: &[Rect]) -> Option<Region> {
+    let mut all = Region::new();
+    for &r in a {
+        all.extend(b.iter().filter_map(|&s| r.intersect(s)).take(LIMIT + 1 - all.len()));
+        if all.len() > LIMIT {
+            return None;
+        }
+    }
+    Some(all)
 }
 
 /// `a` without `b`. The result has no overlaps if `a` has none.
-fn subtract(a: &[Rect], b: &[Rect]) -> Region {
+fn subtract(a: &[Rect], b: &[Rect]) -> Option<Region> {
     let mut rest = a.to_vec();
     for &cut in b {
         let mut next = Vec::with_capacity(rest.len());
@@ -50,35 +60,32 @@ fn subtract(a: &[Rect], b: &[Rect]) -> Region {
         }
         rest = next;
         if rest.len() > LIMIT {
-            break;
+            return None;
         }
     }
-    rest
+    Some(rest)
 }
 
-fn union(a: &[Rect], b: &[Rect]) -> Region {
+fn union(a: &[Rect], b: &[Rect]) -> Option<Region> {
     let mut all = a.to_vec();
-    all.extend(subtract(b, a));
-    all
+    all.extend(subtract(b, a)?);
+    (all.len() <= LIMIT).then_some(all)
 }
 
 /// Rectangles of a request, which may overlap.
-fn rectangles(bytes: &[u8]) -> Region {
+fn rectangles(bytes: &[u8]) -> Option<Region> {
     let mut all = Region::new();
     for b in bytes.chunks_exact(8) {
         let r = Rect::new(coord(b, 0), coord(b, 2), word(b, 4), word(b, 6));
         if r.x < r.right && r.y < r.bottom {
-            all = union(&all, &[r]);
-        }
-        if all.len() > LIMIT {
-            break;
+            all = union(&all, &[r])?;
         }
     }
-    all
+    Some(all)
 }
 
 /// The set pixels of a bitmap. Equal neighbouring rows become one rectangle.
-fn bitmap(s: &Surface) -> Region {
+fn bitmap(s: &Surface) -> Option<Region> {
     let mut all = Region::new();
     let mut above = 0..0;
     for (y, row) in s.pixels.chunks_exact((s.w as usize).max(1)).enumerate() {
@@ -100,10 +107,10 @@ fn bitmap(s: &Surface) -> Region {
             above = start..all.len();
         }
         if all.len() > LIMIT {
-            break;
+            return None;
         }
     }
-    all
+    Some(all)
 }
 
 fn moved(mut region: Region, (x, y): (i32, i32)) -> Region {
@@ -143,10 +150,11 @@ impl Shapes {
             .all(|region| region.iter().any(|r| x >= r.x && y >= r.y && x < r.right && y < r.bottom))
     }
 
-    /// The part of `clip` that a window at `origin` covers.
+    /// The part of `clip` that a window at `origin` covers. What would need too
+    /// many rectangles stays uncut.
     fn visible(&self, window: u32, origin: (i32, i32), clip: Region) -> Region {
         let kinds = self.windows.get(&window).into_iter().flat_map(|kinds| kinds[..2].iter().flatten());
-        kinds.fold(clip, |clip, region| intersect(&clip, &moved(region.clone(), origin)))
+        kinds.fold(clip, |clip, region| intersect(&clip, &moved(region.clone(), origin)).unwrap_or(clip))
     }
 }
 
@@ -181,7 +189,7 @@ impl Drawables {
             for &child in w.children.iter().rev() {
                 let Some(c) = self.surfaces.get(&child).filter(|c| c.mapped) else { continue };
                 let at = (x + c.x, y + c.y);
-                let clip = intersect(&clip, &[Rect::new(at.0, at.1, c.w, c.h)]);
+                let Some(clip) = intersect(&clip, &[Rect::new(at.0, at.1, c.w, c.h)]) else { continue };
                 let clip = self.shapes.visible(child, at, clip);
                 if !clip.is_empty() {
                     stack.push((child, at.0, at.1, clip));
@@ -210,22 +218,21 @@ impl Drawables {
         -> core::result::Result<Vec<u8>, (u8, u32)>
     {
         let old = self.shapes.windows.get(&window).and_then(|k| k[kind as usize].clone());
+        if op > 4 {
+            return Err((2, op.into()));
+        }
         let new = match (op, source, old) {
             (0, source, _) => source,
             // Nothing can be added to a window without a limit.
             (_, None, old) | (1, _, old @ None) => old,
-            (1, Some(s), Some(d)) => Some(union(&d, &s)),
+            (1, Some(s), Some(d)) => Some(union(&d, &s).ok_or(TOO_MANY)?),
             (2, Some(s), None) => Some(s),
-            (2, Some(s), Some(d)) => Some(intersect(&d, &s)),
-            (3, Some(s), None) => Some(subtract(&[self.whole(window)], &s)),
-            (3, Some(s), Some(d)) => Some(subtract(&d, &s)),
-            (4, Some(_), None) => Some(Region::new()),
-            (4, Some(s), Some(d)) => Some(subtract(&s, &d)),
-            _ => return Err((2, op.into())),
+            (2, Some(s), Some(d)) => Some(intersect(&d, &s).ok_or(TOO_MANY)?),
+            (3, Some(s), None) => Some(subtract(&[self.whole(window)], &s).ok_or(TOO_MANY)?),
+            (3, Some(s), Some(d)) => Some(subtract(&d, &s).ok_or(TOO_MANY)?),
+            (_, Some(_), None) => Some(Region::new()),
+            (_, Some(s), Some(d)) => Some(subtract(&s, &d).ok_or(TOO_MANY)?),
         };
-        if new.as_ref().is_some_and(|region| region.len() > LIMIT) {
-            return Err((11, 0));
-        }
         let shaped = new.is_some();
         if window != ROOT {
             self.shapes.windows.entry(window).or_default()[kind as usize] = new;
@@ -249,8 +256,11 @@ impl Drawables {
             (window, _) if !self.is_window(window) => Err((3, window)),
             (_, kind) if kind > INPUT => Err((2, kind.into())),
             (window, kind) => {
-                let source = region.map(|r| moved(rectangles(r), (coord(b, 12), coord(b, 14))));
-                self.combine(seq, time, window, kind, 0, source)
+                let source = region.map(|r| rectangles(r).ok_or(TOO_MANY)).transpose();
+                source.and_then(|source| {
+                    let source = source.map(|r| moved(r, (coord(b, 12), coord(b, 14))));
+                    self.combine(seq, time, window, kind, 0, source)
+                })
             }
         };
         result.unwrap_or_else(|(code, value)| refusal(seq, code, b, value))
@@ -287,7 +297,7 @@ impl Drawables {
         let by = |at: usize| (coord(b, at), coord(b, at + 2));
         match b[1] {
             1 => {
-                let source = moved(rectangles(&b[16..]), by(12));
+                let source = moved(rectangles(&b[16..]).ok_or(TOO_MANY)?, by(12));
                 self.combine(seq, time, window, kind(b[5])?, b[4], Some(source))
             }
             2 => {
@@ -298,7 +308,7 @@ impl Drawables {
                         if s.depth != 1 {
                             return Err((8, xid));
                         }
-                        Some(moved(bitmap(s), by(12)))
+                        Some(moved(bitmap(s).ok_or(TOO_MANY)?, by(12)))
                     }
                 };
                 self.combine(seq, time, window, kind(b[5])?, b[4], source)

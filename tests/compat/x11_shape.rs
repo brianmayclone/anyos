@@ -149,14 +149,23 @@ fn changes_are_reported_and_bad_requests_refused() {
     let event = t.shape_request(9, 77, &rectangles(0, 0, WIN, (0, 0), &[[1, 1, 2, 2]]));
     assert_eq!((event.len(), event[0], event[1], event[20]), (32, EVENT, 0, 1));
     assert_eq!((id(&event, 4), word(&event, 8), word(&event, 12), id(&event, 16)), (WIN, 1, 2, 77));
-    let mut code = |b: &[u8]| t.shape_request(1, 0, b)[1];
-    assert_eq!(code(&rectangles(0, 0, 99, (0, 0), &[])), 3);
-    assert_eq!(code(&rectangles(0, 3, WIN, (0, 0), &[])), 2);
-    assert_eq!(code(&rectangles(5, 0, WIN, (0, 0), &[])), 2);
-    assert_eq!(code(&req(OPCODE, 9, 4)), 1);
+    let code = |t: &mut Drawables, b: &[u8]| t.shape_request(1, 0, b)[1];
+    assert_eq!(code(&mut t, &rectangles(0, 0, 99, (0, 0), &[])), 3);
+    assert_eq!(code(&mut t, &rectangles(0, 3, WIN, (0, 0), &[])), 2);
+    assert_eq!(code(&mut t, &rectangles(5, 0, WIN, (0, 0), &[])), 2);
+    assert_eq!(code(&mut t, &req(OPCODE, 9, 4)), 1);
     for minor in 0..9 {
-        assert_eq!(code(&req(OPCODE, minor, 24)), if minor == 1 { 3 } else { 16 });
+        assert_eq!(code(&mut t, &req(OPCODE, minor, 24)), if minor == 1 { 3 } else { 16 });
     }
     let dots: Vec<_> = (0..5000).map(|n| [2 * (n % 100), 2 * (n / 100), 1, 1]).collect();
-    assert_eq!(code(&rectangles(0, 0, WIN, (0, 0), &dots)), 11);
+    // Too many rectangles change nothing, even if little would be left.
+    for op in 0..5 {
+        assert_eq!(code(&mut t, &rectangles(0, 0, WIN, (0, 0), &dots[4999..])), 0);
+        assert_eq!(code(&mut t, &rectangles(op, 0, WIN, (0, 0), &dots)), 11);
+        assert_eq!(region(&mut t, WIN, 0), dots[4999..]);
+        let mut whole = req(OPCODE, 2, 20);
+        whole[4] = 5 + op;
+        put32(&mut whole, 8, WIN);
+        assert_eq!(code(&mut t, &whole), 2);
+    }
 }
