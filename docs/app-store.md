@@ -577,7 +577,12 @@ next choice below Impress ([#3025](https://github.com/brianmayclone/anyos/issues
 
 On the same 1024×768 desktop, maximizing the initial 819×535 Start
 Center made Draw Drawing, Math Formula and Base Database fully visible
-above the logo. This was a visual check only.
+above the logo. In a separate fresh guest, choose Draw Drawing after
+maximizing, dismiss the welcome dialog with Escape, press F2, click
+the page and type `anyOS Draw`. Press Escape, then Ctrl+S and accept
+the default name. Draw kept the text box visible after saving and
+the guest recorded an 8,879-byte write to `Untitled 1.odg`. The file
+was not reopened. Math and Base were only checked visually.
 
 To compare icons, check the installed Store detail and the Dock while
 LibreOffice is running. Quit with Ctrl+Q, then search for LibreOffice
