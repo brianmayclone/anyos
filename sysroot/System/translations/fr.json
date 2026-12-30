@@ -4954,7 +4954,7 @@
   "Install LXE and app": "Installer LXE et l'application",
   "Installation may download additional packages.": "L'installation peut télécharger des paquets supplémentaires.",
   "Choose file": "Choisir un fichier",
-  "This app needs the System permission to start Windows programs.": "L’autorisation « Système » est requise au démarrage.",
+  "This app needs the System permission to start Windows programs.": "L’autorisation « Système » est requise pour lancer l’app.",
   "Could not open the app.": "Impossible d'ouvrir l'application.",
   "The installer could not start.": "Le programme d'installation n'a pas pu démarrer.",
   "Wait for installation to finish before closing the store.": "Attendez la fin de l'installation avant de fermer le Store.",
