@@ -29,6 +29,7 @@ mod system;
 pub mod trust;
 #[cfg(test)]
 mod trust_tests;
+pub mod windows_root;
 pub mod x509;
 mod peer_certificate;
 

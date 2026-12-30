@@ -214,7 +214,8 @@ fn check(chain: &[u8], host: &str, now: u64, extra: &Extra) -> Result<(), TlsErr
     let cert = EndEntityCert::try_from(leaf).map_err(|_| unknown)?;
     let name = ServerName::try_from(host.trim_end_matches('.')).map_err(|_| TlsError::WrongName)?;
     let known = &crate::roots().anchors;
-    let anchors: Vec<_> = known.iter().chain(&extra.anchors).cloned().collect();
+    let windows = crate::windows_root::anchor();
+    let anchors: Vec<_> = known.iter().chain(&windows).chain(&extra.anchors).cloned().collect();
     let time = UnixTime::since_unix_epoch(core::time::Duration::from_secs(now));
     let lists: Vec<_> = extra
         .revoked
@@ -317,7 +318,7 @@ fn names(der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((issuer, parts.nth(1)?.value.to_vec()))
 }
 
-fn anchor(der: &[u8]) -> Option<TrustAnchor<'static>> {
+pub(crate) fn anchor(der: &[u8]) -> Option<TrustAnchor<'static>> {
     webpki::anchor_from_trusted_cert(&CertificateDer::from(der)).ok().map(|anchor| anchor.to_owned())
 }
 

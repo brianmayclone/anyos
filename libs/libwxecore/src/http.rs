@@ -193,6 +193,7 @@ fn answer(from: &mut Connection, head: bool, started: &mut bool) -> (Result<bool
     (result, first.unwrap_or(0))
 }
 pub(super) fn run() {
+    libtls::windows_root::serve_windows_program();
     let mut kept = None;
     let mut started = false;
     let error = loop {
