@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 
 from common_base import ROOT, overlay
-from guest_files import read
+from guest_files import entry_types, read
 from linux_gui import MEMORY, parser
 from run import check
 
@@ -50,8 +50,13 @@ def script(rounds):
     return "\n".join([*lines, "sync", "reboot", ""])
 
 
-def milliseconds(text):
-    minutes, seconds, part = re.search(r"real\s+(\d+)m(\d+)\.(\d{3})s", text).groups()
+def milliseconds(text, *, sync, label):
+    # A later success must never hide an earlier failed process. sync only
+    # prints the time, so it must have no WXE status at all.
+    status = "" if sync else r"wxe run: process [1-9][0-9]* exited with 0\n"
+    match = re.fullmatch(status + r"\nreal\t([0-9]+)m([0-5]?[0-9])\.([0-9]{3})s\n", text)
+    check(match is not None, f"{label}: invalid timing receipt {text!r}")
+    minutes, seconds, part = match.groups()
     return (int(minutes) * 60 + int(seconds)) * 1000 + int(part)
 
 
@@ -62,6 +67,8 @@ def main():
     cli.add_argument("--wxe", type=Path, help="a wxe program to test instead of the one of the image")
     cli.add_argument("--rounds", type=int, default=3)
     args = cli.parse_args()
+    if args.rounds < 1:
+        cli.error("--rounds must be positive")
     out = args.output.resolve()
     out.mkdir(parents=True)
     # The disk of the computer would measure the work of others.
@@ -93,17 +100,19 @@ def main():
             guest.wait()
         paths = {(name, turn, end): f"/speed-{turn}-{i}{end}.txt" for turn in range(args.rounds)
                  for i, name in enumerate(STEPS) for end in ("", "s")}
-        rest = f"{DRIVE}/{NSIS[3:]}/remove.exe"
+        folder = f"{DRIVE}/{NSIS[3:]}"
+        rest = f"{folder}/remove.exe"
         texts = read(disk, [*paths.values(), rest])
         check(rest not in texts, "the NSIS program is still there after its removal")
+        check(entry_types(disk, [folder])[folder] is None, "NSIS installation folder still exists")
     if len(texts) < len(paths):
         print({path: text.decode(errors="replace")[-60:] for path, text in texts.items()})
     results = {}
     for (name, turn, end), path in paths.items():
         text = texts.get(path, b"").decode(errors="replace")
-        check("real" in text, f"round {turn}, {name}{end}: no time, {text!r}")
-        check(end or "exited with 0" in text, f"round {turn}, {name}: {text!r}")
-        results.setdefault(name + (" sync" if end else ""), []).append(milliseconds(text))
+        key = name + (" sync" if end else "")
+        elapsed = milliseconds(text, sync=bool(end), label=f"round {turn}, {key}")
+        results.setdefault(key, []).append(elapsed)
     (out / "times.json").write_text(json.dumps(results))
     for name, times in results.items():
         print(f"{name:18} {statistics.median(times):6.0f} ms  {times}")
