@@ -940,3 +940,19 @@ between name and place:
     AXE-FILES-1
     0/Pictures/Before/of-before.png	Pictures/Own files/of-before.png
     downloads/7-before.txt	Downloads/Own files/7-before.txt
+
+### Clipboard (#2868)
+
+Build and sign the small app in [clipboard](clipboard) with the test key.
+Use a fresh offline desktop with the English UI at 1024×768. Open the APK
+in Finder and install it. When the input field appears in the upright
+window, run [axe_clipboard.exercise](../compat/axe_clipboard.py) with the
+guest and its QMP socket. It uses Surf's address field as a text source
+and never navigates. Keep the screenshots private.
+
+Check the counter after focusing the app, selecting, pasting, clearing
+the app clipboard and pasting again. Expect 0, 0, 1, 1, 2. Compare the
+two pasted fields with the selected sample in Surf. Replay the pixel
+comparisons with `python3 tests/compat/axe_clipboard.py OUTPUT`. They
+check for changes and identical repeated text. Read the actual digits
+and sample separately. This covers one Android activity in one process.
