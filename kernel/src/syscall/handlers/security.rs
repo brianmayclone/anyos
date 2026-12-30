@@ -287,7 +287,7 @@ pub fn sys_deluser(uid: u32) -> u32 {
 /// data_ptr -> [username_ptr: u64, old_password_ptr: u64, new_password_ptr: u64]
 /// Root can change any password (old_password ignored).
 /// Non-root must provide correct old_password and can only change own password.
-/// Returns 0 on success, u32::MAX on failure.
+/// Returns 0 on success, u32::MAX if refused, u32::MAX - 1 if it could not be saved.
 pub fn sys_chpasswd(data_ptr: u64) -> u32 {
     let raw = match copy_user_bytes(data_ptr, 24, 24) {
         Some(v) => v,
@@ -314,29 +314,11 @@ pub fn sys_chpasswd(data_ptr: u64) -> u32 {
     if crate::task::users::windows_setup::is_current() {
         return u32::MAX;
     }
-    let caller_uid = crate::task::scheduler::current_thread_uid();
-    let is_root = caller_uid == 0;
-
-    if !is_root {
-        // Non-root: verify the target is the caller's own account
-        let target = match crate::task::users::lookup_username(username) {
-            Some(u) => u,
-            None => return u32::MAX,
-        };
-        if target.uid != caller_uid {
-            return u32::MAX; // can only change own password
-        }
-        // Verify old password
-        if crate::task::users::authenticate(username, old_password).is_none() {
-            return u32::MAX;
-        }
-    }
-
-    if crate::task::users::change_password(username, new_password) {
-        crate::serial_verbose_println!("  CHPASSWD: Password changed for '{}'", username);
-        0
-    } else {
-        u32::MAX
+    use crate::task::users::NewPassword;
+    match crate::task::users::new_password(username, old_password, new_password) {
+        NewPassword::Stored => 0,
+        NewPassword::Refused => u32::MAX,
+        NewPassword::NotSaved => u32::MAX - 1,
     }
 }
 

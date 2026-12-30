@@ -462,20 +462,54 @@ pub fn remove_user(uid: u16) -> bool {
     first::leave_groups(name) && put_user(slot, UserEntry::empty())
 }
 
+/// What became of a new password
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum NewPassword {
+    Stored,
+    /// The account has none that can be changed here, or the caller may not.
+    Refused,
+    NotSaved,
+}
+
+/// For the current thread: root changes every password, everybody else the own
+/// one and has to know the old one. Only the system writes the list of accounts,
+/// so it stores the change, which is one new hash and nothing else.
+pub(crate) fn new_password(username: &str, old: &str, new: &str) -> NewPassword {
+    use crate::task::scheduler;
+    // The caller can still change its own memory. What is checked is stored.
+    let (username, old, new) = (&*String::from(username), &*String::from(old), &*String::from(new));
+    let uid = scheduler::current_thread_uid();
+    let own = || lookup_username(username).is_some_and(|user| user.uid == uid) && authenticate(username, old).is_some();
+    if uid != 0 && !own() {
+        return NewPassword::Refused;
+    }
+    // This takes a while and needs no rights.
+    let hash = crate::crypto::password::hash_password(new);
+    if uid == 0 {
+        return store_password(username, &hash);
+    }
+    let Some(_system) = scheduler::AsSystem::begin() else { return NewPassword::Refused };
+    store_password(username, &hash)
+}
+
 /// Change a user's password. Returns true on success.
+#[cfg(feature = "kunit")]
 pub fn change_password(username: &str, new_password: &str) -> bool {
-    let new_hash = crate::crypto::password::hash_password(new_password);
-    update_password_hash(username, &new_hash)
+    update_password_hash(username, &crate::crypto::password::hash_password(new_password))
 }
 
 fn update_password_hash(username: &str, new_hash: &str) -> bool {
-    let Some(_guard) = provision::begin() else { return false; };
+    store_password(username, new_hash) == NewPassword::Stored
+}
+
+fn store_password(username: &str, new_hash: &str) -> NewPassword {
+    let Some(_guard) = provision::begin() else { return NewPassword::NotSaved };
     let found = USERS.lock().iter().enumerate().find(|(_, u)| u.used && u.username_str() == username)
         .map(|(slot, u)| (slot, u.clone()));
-    let Some((slot, mut user)) = found else { return false };
-    if user.hash_str().starts_with("!directory") { return false; }
+    let Some((slot, mut user)) = found else { return NewPassword::Refused };
+    if user.hash_str().starts_with("!directory") { return NewPassword::Refused; }
     copy_str_to_buf(new_hash, &mut user.password_hash);
-    put_user(slot, user)
+    if put_user(slot, user) { NewPassword::Stored } else { NewPassword::NotSaved }
 }
 
 /// Add a new group. Returns true on success.
