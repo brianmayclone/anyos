@@ -129,8 +129,9 @@ static void checkFullScreenSizes(void) {
     [a close]; [b close];
 }
 
-@interface NSApplication (KeyWindowProbe)
+@interface NSApplication (WindowProbe)
 - (void)_setKeyWindow:(NSWindow *)window;
+- (void)_setMainWindow:(NSWindow *)window;
 @end
 static void checkKeyWindow(void) {
     NSWindow *a = testWindow([NSWindow class], 100), *b = testWindow([OwnWindow class], 300);
@@ -146,6 +147,42 @@ static void checkKeyWindow(void) {
     [NSApp _setKeyWindow:nil];
     CHECK(!NSApp.keyWindow && !a.keyWindow && !b.keyWindow);
     [a close]; [b close];
+}
+
+static void checkMainWindow(void) {
+    NSWindow *a = testWindow([NSWindow class], 100), *b = testWindow([OwnWindow class], 300);
+    [b orderFront:nil]; [a makeKeyAndOrderFront:nil];
+    CHECK(NSApp.keyWindow == a && NSApp.mainWindow == a && a.mainWindow);
+    [NSApp _setMainWindow:b];
+    CHECK(NSApp.mainWindow == b && b.mainWindow && !a.mainWindow && NSApp.keyWindow == a);
+    [NSApp _setMainWindow:b];
+    CHECK(NSApp.mainWindow == b && b.mainWindow && !a.mainWindow && a.keyWindow && !b.keyWindow);
+    [NSApp hide:nil];
+    CHECK(!NSApp.keyWindow && !NSApp.mainWindow);
+    [NSApp unhide:nil];
+    CHECK(NSApp.keyWindow == a && NSApp.mainWindow == b);
+    NSWindow *c = testWindow([OwnWindow class], 500);
+    b.canHide = c.canHide = NO;
+    [c orderFront:nil];
+    [NSApp hide:nil];
+    CHECK(NSApp.keyWindow == c && NSApp.mainWindow == b);
+    [NSApp unhide:nil];
+    CHECK(NSApp.keyWindow == a && NSApp.mainWindow == b);
+    [c close];
+    b.canHide = YES;
+    [NSApp _setMainWindow:nil];
+    CHECK(!NSApp.mainWindow && NSApp.keyWindow == a);
+    [NSApp _setMainWindow:nil];
+    CHECK(!NSApp.mainWindow && !a.mainWindow && !b.mainWindow && NSApp.keyWindow == a);
+    [b makeMainWindow];
+    CHECK(NSApp.mainWindow == b && b.mainWindow && NSApp.keyWindow == a);
+    [b orderOut:nil];
+    CHECK(NSApp.mainWindow != b && !b.mainWindow && NSApp.keyWindow == a);
+    [b orderFront:nil]; [NSApp _setMainWindow:b];
+    CHECK(NSApp.mainWindow == b && b.mainWindow && NSApp.keyWindow == a);
+    [b close];
+    CHECK(NSApp.mainWindow != b && !b.mainWindow && NSApp.keyWindow == a);
+    [a close];
 }
 
 static void checkHiding(void) {
@@ -332,6 +369,7 @@ int main(void) {
         checkFullScreenSizes();
         checkDrawingFocus(g);
         checkKeyWindow();
+        checkMainWindow();
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

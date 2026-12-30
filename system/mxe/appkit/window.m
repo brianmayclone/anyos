@@ -92,7 +92,7 @@ SIMPLE(BOOL, canHide, setCanHide, _canHide)
   if (hidden) [self _gone];
   else if (!FADED) { [self _open]; [_content displayIfNeeded]; }
 }
-- (BOOL)isVisible { return _visible && !_hiddenByApp; } - (BOOL)isKeyWindow { return key_window == self; } - (BOOL)isMainWindow { return key_window == self && [self canBecomeMainWindow]; } - (BOOL)canBecomeKeyWindow { return (_style & (NSWindowStyleMaskTitled | NSWindowStyleMaskResizable)) != 0; } - (BOOL)canBecomeMainWindow { return [self canBecomeKeyWindow]; } - (BOOL)isMiniaturized { return NO; }
+- (BOOL)isVisible { return _visible && !_hiddenByApp; } - (BOOL)isKeyWindow { return key_window == self; } - (BOOL)isMainWindow { return NSApp.mainWindow == self; } - (BOOL)canBecomeKeyWindow { return (_style & (NSWindowStyleMaskTitled | NSWindowStyleMaskResizable)) != 0; } - (BOOL)canBecomeMainWindow { return [self canBecomeKeyWindow]; } - (BOOL)isMiniaturized { return NO; }
 - (NSResponder *)firstResponder { return _first ? _first : self; }
 - (BOOL)makeFirstResponder:(NSResponder *)r { if (!r) r = self; NSResponder *old = [self firstResponder]; if (r == old) return YES; if (![old resignFirstResponder]) return NO; if (r != self && (![r acceptsFirstResponder] || ![r becomeFirstResponder])) { _first = self; return NO; } _first = r; if ([r isKindOfClass:[NSView class]]) control_set((NSView *)r, SET_FOCUS, 1); return YES; }
 
@@ -119,9 +119,10 @@ static NSView *wanting_keys(NSView *v) {
   if (!v || [v isHidden]) return nil; BOOL field = [v isKindOfClass:[NSTextField class]] && [(NSTextField *)v isEditable]; if ((field || ![v isKindOfClass:[NSControl class]]) && [v acceptsFirstResponder]) return v;
   for (NSView *c in [v subviews]) { NSView *f = wanting_keys(c); if (f) return f; } return nil;
 }
-- (void)_key:(BOOL)on {
-  NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; if (!on) { if (key_window != self) return; key_window = nil; [c postNotificationName:NSWindowDidResignKeyNotification object:self]; [c postNotificationName:NSWindowDidResignMainNotification object:self]; return; }
-  if (_hiddenByApp || key_window == self || ![self canBecomeKeyWindow]) return; [key_window _key:NO]; key_window = self; if (!_first || _first == self) { NSView *v = _initial ? _initial : _asked ? nil : wanting_keys(_content); if (v) [self makeFirstResponder:v]; } _asked = YES; [c postNotificationName:NSWindowDidBecomeKeyNotification object:self]; if ([self canBecomeMainWindow]) [c postNotificationName:NSWindowDidBecomeMainNotification object:self]; menu_changed();
+- (void)_key:(BOOL)on { [self _key:on makeMain:YES]; }
+- (void)_key:(BOOL)on makeMain:(BOOL)makeMain {
+  NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; if (!on) { if (key_window != self) return; key_window = nil; [c postNotificationName:NSWindowDidResignKeyNotification object:self]; return; }
+  if (_hiddenByApp || key_window == self || ![self canBecomeKeyWindow]) return; [key_window _key:NO]; key_window = self; if (!_first || _first == self) { NSView *v = _initial ? _initial : _asked ? nil : wanting_keys(_content); if (v) [self makeFirstResponder:v]; } _asked = YES; [c postNotificationName:NSWindowDidBecomeKeyNotification object:self]; if (makeMain && key_window == self) [self makeMainWindow]; menu_changed();
 }
 - (void)_show {
   [[self retain] autorelease];
@@ -144,8 +145,17 @@ static NSView *wanting_keys(NSView *v) {
 - (void)orderWindow:(NSInteger)p relativeTo:(NSInteger)n { p ? [self _show] : [self _leave]; }
 - (void)_leave { if (!_visible) return; controllers_will_show(_content, NO); _visible = _hiddenByApp = NO; [self _passKey]; [self _gone]; controllers_did_show(_content, NO); }
 // The next window in front gets the keyboard.
-- (void)_passKey { if (key_window != self) return; [self _key:NO]; for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w != self && [w isVisible] && [w canBecomeKeyWindow] && !key_window) [w _key:YES]; }
-- (void)makeKeyWindow { [self _key:YES]; } - (void)makeMainWindow { } - (void)makeKeyAndOrderFront:(id)s { [self orderWindow:NSWindowAbove relativeTo:0]; [self _key:YES]; }
+- (void)_passKey {
+  if (NSApp.mainWindow == self) [NSApp _setMainWindow:nil];
+  if (key_window != self) return;
+  [self _key:NO];
+  for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) {
+    if (key_window) break;
+    if (w != self && w.visible && w.canBecomeKeyWindow)
+      [w _key:YES makeMain:(!NSApp.hidden && !NSApp.mainWindow)];
+  }
+}
+- (void)makeKeyWindow { [self _key:YES]; } - (void)makeMainWindow { [NSApp _setMainWindow:self]; } - (void)makeKeyAndOrderFront:(id)s { [self orderWindow:NSWindowAbove relativeTo:0]; [self _key:YES]; }
 - (void)becomeKeyWindow { } - (void)resignKeyWindow { }
 - (void)close {
   if (_closing) return; _closing = YES; [self retain]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self]; BOOL was = _visible; if (was) controllers_will_show(_content, NO); _visible = _hiddenByApp = NO; [self _passKey]; [self _gone]; if (was) controllers_did_show(_content, NO); _closing = NO; if (_releases) [self autorelease]; [self release]; if (!was) return;

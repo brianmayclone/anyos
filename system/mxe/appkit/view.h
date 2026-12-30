@@ -54,6 +54,9 @@
 @interface NSLayoutConstraint () { @public id _a, _b; NSLayoutAttribute _p, _q; NSLayoutRelation _r; CGFloat _m, _k; NSLayoutPriority _priority; NSString *_name; BOOL _on, _space, _two; NSView *_holder; }
 - (void)_between:(id)a and:(id)b;
 @end
+@interface NSApplication (MainWindow)
+- (void)_setMainWindow:(NSWindow *)window;
+@end
 @interface NSWindow () {
 @public
   NSRect _frame, _before; NSWindowStyleMask _style; NSString *_title; NSView *_content; __weak id _delegate; NSResponder *_first; NSView *_initial, *_tracked; BOOL _asked; NSInteger _level, _number; NSSize _least, _most; NSColor *_background; CGFloat _alpha;
@@ -65,6 +68,7 @@
   NSWindow *_sheet, *_parent, *_over; void (^_answer)(NSModalResponse); NSMutableArray *_sheets, *_children, *_inside; NSViewController *_controller;
 }
 - (void)_event:(const Event *)e;
+- (void)_key:(BOOL)on makeMain:(BOOL)makeMain;
 - (void)_key:(BOOL)on; - (void)_passKey;
 - (void)_setHiddenByApp:(BOOL)hidden;
 - (void)_size:(NSSize)s;

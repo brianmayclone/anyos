@@ -94,7 +94,7 @@ static void arrived(void) { if (!display_read()) { CFRunLoopStop(CFRunLoopGetMai
 @interface NSMenuItem ()
 - (void)_validate;
 @end
-@interface NSApplication () { @public __weak id _delegate; NSMenu *_menu, *_windowsMenu, *_services, *_help, *_dock; NSWindow *_modal; NSEvent *_current; BOOL _running, _ready, _active, _ending, _hidden; __weak NSWindow *_keyBeforeHide; NSModalResponse _code; NSApplicationActivationPolicy _policy; NSMutableArray *_shown; }
+@interface NSApplication () { @public __weak id _delegate; NSMenu *_menu, *_windowsMenu, *_services, *_help, *_dock; NSWindow *_modal; NSEvent *_current; BOOL _running, _ready, _active, _ending, _hidden; __weak NSWindow *_keyBeforeHide, *_mainBeforeHide, *_mainWindow; NSModalResponse _code; NSApplicationActivationPolicy _policy; NSMutableArray *_shown; }
 - (void)_modalFirst;
 @end
 @interface NSAppleEventManager (MXEDocuments) - (BOOL)_openFiles:(NSArray *)files; @end
@@ -133,7 +133,17 @@ KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMe
   if (window) [window _key:YES];
   else [self.keyWindow _key:NO];
 }
-- (NSWindow *)keyWindow { for (NSWindow *w in open_windows()) if ([w isKeyWindow]) return w; return nil; } - (NSWindow *)mainWindow { NSWindow *w = [self keyWindow]; return [w isMainWindow] ? w : nil; } - (NSWindow *)modalWindow { return _modal; }
+// A panel may take keyboard focus while a document remains the main window.
+- (void)_setMainWindow:(NSWindow *)window {
+  if (window == _mainWindow || (window && (window->_hiddenByApp || ![window canBecomeMainWindow]))) return;
+  NSWindow *old = _mainWindow;
+  _mainWindow = window;
+  NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+  if (old) [center postNotificationName:NSWindowDidResignMainNotification object:old];
+  // A resignation handler may have chosen a different window.
+  if (window && window == _mainWindow) [center postNotificationName:NSWindowDidBecomeMainNotification object:window];
+}
+- (NSWindow *)keyWindow { for (NSWindow *w in open_windows()) if ([w isKeyWindow]) return w; return nil; } - (NSWindow *)mainWindow { return _mainWindow; } - (NSWindow *)modalWindow { return _modal; }
 - (NSArray *)windows { return [NSArray arrayWithArray:open_windows()]; } - (NSArray *)orderedWindows { NSMutableArray *a = [NSMutableArray array]; for (NSWindow *w in open_windows()) if ([w isVisible]) [a addObject:w]; return a; } - (NSWindow *)windowWithWindowNumber:(NSInteger)n { for (NSWindow *w in open_windows()) if ([w windowNumber] == n) return w; return nil; }
 - (BOOL)isRunning { return _running; } - (BOOL)_isRunningModal { return _modal != nil; } - (BOOL)_isRunningAppModal { return _modal != nil; } - (BOOL)isActive { return _active; } - (NSEvent *)currentEvent { return _current; } - (void)updateWindows { }
 - (BOOL)isHidden { return _hidden; }
@@ -142,6 +152,11 @@ KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMe
   _hidden = YES;
   NSWindow *key = self.keyWindow;
   for (NSWindow *w in self.orderedWindows) if (w.canHide) [w _setHiddenByApp:YES];
+  NSWindow *main = self.mainWindow;
+  if (main && main->_hiddenByApp) {
+    _mainBeforeHide = main;
+    [self _setMainWindow:nil];
+  }
   if (key && key->_hiddenByApp) {
     _keyBeforeHide = key;
     [key _passKey];
@@ -151,10 +166,14 @@ KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMe
   if (!_hidden) return;
   _hidden = NO;
   NSWindow *key = _keyBeforeHide;
+  NSWindow *main = _mainBeforeHide;
+  _mainBeforeHide = nil;
   _keyBeforeHide = nil;
+  BOOL restoreMain = main && main->_hiddenByApp;
   BOOL restore = key && key->_hiddenByApp;
   for (NSWindow *w in [self.windows reverseObjectEnumerator]) [w _setHiddenByApp:NO];
-  if (restore) [key makeKeyWindow];
+  if (restore) [key _key:YES makeMain:NO];
+  if (restoreMain && main.visible) [self _setMainWindow:main];
 }
 - (void)activateIgnoringOtherApps:(BOOL)y { } - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p { _policy = p; return YES; } - (NSApplicationActivationPolicy)activationPolicy { return _policy; }
 - (void)_activate { if (_active) return; _active = YES; [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self]; }
