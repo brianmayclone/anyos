@@ -107,25 +107,32 @@ im Store gesucht. Die Paketpflege muss erfolgreich enden, bevor ein „ja“
 zählt. Bei gesperrtem Installationsknopf bleibt die Paketpflege ungeprüft.
 Die Ergebnisse der aktualisierten Alltagsplatte oben bleiben davon getrennt.
 
+Der Store bestätigte **19 Installationen**. Alle 19 Paketprozesse,
+20 Aufrufe von `ldconfig` (zwei bei Geany) und je 19 Aufrufe für
+Bildlader und MIME-Datenbank endeten mit Status 0. Der frühere Abbruch
+bei der Paketpflege (#2873) trat dabei nicht auf. Bei GParted fehlte die
+Installationsmöglichkeit. Mousepad wurde installiert, ließ sich aber im
+Store nicht öffnen. Programmstarts wurden in dieser Gegenprobe nicht geprüft.
+
 | Linux-ID | Programm | Paketversion | Installation | Beleg |
 | --- | --- | --- | --- | --- |
-| L01 | Geany | 1.38-1+b1 | ja | Store → „Open“. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0 (#2873). |
-| L02 | VLC | 3.0.23-0+deb12u1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L03 | Firefox ESR | 140.12.0esr-1~deb12u1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L04 | GIMP | 2.10.34-1+deb12u10 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L05 | LibreOffice | – | ? | Offen. |
-| L06 | Inkscape | 1.2.2-2+b1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L07 | Thunderbird | 1:140.12.0esr-1~deb12u1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L08 | Blender | – | ? | Offen. |
-| L09 | Audacity | 3.2.4+dfsg-1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L10 | FileZilla | 3.63.0-1+deb12u3 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L11 | Krita | – | ? | Offen. |
-| L12 | Kdenlive | – | ? | Offen. |
-| L13 | Mousepad | – | ? | Offen. |
-| L14 | GNOME Calculator | 1:43.0.1-2 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L15 | Qalculate! | 4.5.1-1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L16 | Okular | – | ? | Offen. |
+| L01 | Geany | 1.38-1+b1 | ja | Store → „Open“. |
+| L02 | VLC | 3.0.23-0+deb12u1 | ja | Store → „Open“. |
+| L03 | Firefox ESR | 140.12.0esr-1~deb12u1 | ja | Store → „Open“. |
+| L04 | GIMP | 2.10.34-1+deb12u10 | ja | Store → „Open“. |
+| L05 | LibreOffice | Writer 4:7.4.7-1+deb12u14 | ja | Store → „Open“. |
+| L06 | Inkscape | 1.2.2-2+b1 | ja | Store → „Open“. |
+| L07 | Thunderbird | 1:140.12.0esr-1~deb12u1 | ja | Store → „Open“. |
+| L08 | Blender | 3.4.1+dfsg-2+b1 | ja | Store → „Open“. |
+| L09 | Audacity | 3.2.4+dfsg-1 | ja | Store → „Open“. |
+| L10 | FileZilla | 3.63.0-1+deb12u3 | ja | Store → „Open“. |
+| L11 | Krita | 1:5.1.5+dfsg-2+deb12u1 | ja | Store → „Open“. |
+| L12 | Kdenlive | 22.12.3-2+deb12u2 | ja | Store → „Open“. |
+| L13 | Mousepad | 0.5.10-2 | ja | Der Store meldet „Installed“, bietet aber keinen Starter an (#2996). |
+| L14 | GNOME Calculator | 1:43.0.1-2 | ja | Store → „Open“. |
+| L15 | Qalculate! | 4.5.1-1 | ja | Store → „Open“. |
+| L16 | Okular | 4:22.12.3-1+deb12u1 | ja | Store → „Open“. |
 | L17 | GParted (nur Anzeige) | 1.3.1-1 laut Store | ? | „Not supported yet“. Kein Installationsknopf, keine Paketpflege für GParted (#2974). |
-| L18 | KeePassXC | 2.7.4+dfsg.1-2 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L19 | GNOME 2048 | 3.38.2-3 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L20 | Transmission (nur Oberfläche) | 3.00-2.1+deb12u1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
+| L18 | KeePassXC | 2.7.4+dfsg.1-2 | ja | Store → „Open“. |
+| L19 | GNOME 2048 | 3.38.2-3 | ja | Store → „Open“. |
+| L20 | Transmission (nur Oberfläche) | 3.00-2.1+deb12u1 | ja | Store → „Open“. |
