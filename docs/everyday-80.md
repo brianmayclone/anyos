@@ -91,6 +91,10 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 38 | A11 | Store, F-Droid 1.7.5 | ja | ja | ja | ja | Material Files ohne Netzwerk und Ton. Leere Probe38.txt im internen Ordner Documents erstellt, über Save file nach Download kopiert und dort in der Liste geprüft. |
 | 39 | L19 | Store, Debian 3.38.2-3 | ja | nein | nein | ? | GNOME 2048 nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 40 | M11 | [Cyberduck 9.7.0](https://cyberduck.io/download/), Surf | ja | nein | ? | ? | Finder-Doppelklick importiert ZIP zweimal in calibre [#2956](https://github.com/brianmayclone/anyos/issues/2956). Öffnen mit → 7-Zip meldet neun Fehler beim Entpacken, darunter symbolische Links. Finder verweigert die Installation des unvollständigen Pakets bei der Signaturprüfung [#2958](https://github.com/brianmayclone/anyos/issues/2958). |
+| 41 | R015 | [TreeSize Free 4.8.1](https://www.jam-software.com/treesize_free), Surf | ja | ? | ? | ? | Free Download → Download TreeSize Free. Finder → Install for me only → English → bei sichtbarer Lizenz abgebrochen. |
+| 42 | A09 | Store, F-Droid 162.0.1 | ja | ja | ja | ? | Fennec zeigt das Begrüßungsfenster. Continue würde die Nutzungsbedingungen bestätigen, deshalb hier geschlossen. |
+| 43 | L13 | Store, Debian 0.5.10-2 | ja | nein | ? | ? | Mousepad nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 44 | R014 | [VLC für Windows](https://www.videolan.org/vlc/download-windows.html), Surf und Firefox ESR | ja | ? | ? | ? | Surf meldet zweimal TLS-Fehler −7 [#2881](https://github.com/brianmayclone/anyos/issues/2881). Firefox ESR öffnet dieselbe Adresse und lädt 3.0.24 x86. Im offenen Finder erst nach Ordnerwechsel sichtbar [#2963](https://github.com/brianmayclone/anyos/issues/2963). Englisch → Next → GPL, abgebrochen. |
 
 ## Erste zehn Versuche
 
@@ -265,6 +269,11 @@ Nach der vierten Sicherung erschienen Schreibtisch und Dock nach rund
   ganztägigen Termin für den 30.12.2026 gespeichert. Doppelklick auf
   den Listeneintrag zeigte Titel, Datum und Kalender erneut.
 
+Beim erneuten Start von L03 für R014 warnte Firefox ESR, Lesezeichen
+und Verlauf seien wegen einer belegten Datei nicht verfügbar
+[#2962](https://github.com/brianmayclone/anyos/issues/2962). Der Download
+funktionierte. Ein Datenverlust oder eine konkrete Sperre ist nicht belegt.
+
 ## Kontrollen
 
 - R011, `7z2607-x64.exe`, 1662272 Bytes, SHA-256 wie im [Herstellerrelease](https://github.com/ip7z/7zip/releases/tag/26.07) `8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49`.
@@ -284,6 +293,8 @@ Nach der vierten Sicherung erschienen Schreibtisch und Dock nach rund
 - R013, `Git-2.56.1.2-64-bit.exe`, 75244576 Bytes, SHA-256 in 7-Zip `4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f`.
 - M12, `DB.Browser.for.SQLite-v3.13.1.dmg`, 45618256 Bytes, SHA-256 in 7-Zip `a641cfbfcc2ce609f07de44a35134dab53485ecc18e6d9afa297b514d74bd75e`. Finder nennt Justin Clift.
 - M11, `Cyberduck-9.7.0.46636.zip`, 190906425 Bytes, SHA-256 in 7-Zip wie bei [Cyberduck](https://cyberduck.io/download/) `d5b96898ebf50c742168805825f865c89b890bb3195dcec7e38c9e5538b3341d`.
+- R015, `TreeSizeFreeSetup.exe`, 16267504 Bytes, SHA-256 in 7-Zip `d800f1765539194a088cd06b2b8a73c40c4a1001425f2a892f495a53db9da2de`.
+- R014, `vlc-3.0.24-win32.exe`, 45183808 Bytes, SHA-256 in 7-Zip wie bei [VideoLAN](https://get.videolan.org/vlc/3.0.24/win32/vlc-3.0.24-win32.exe) `39928615829553bf71810119ea6ecd20cd2fa568e7ec5dfe2e48fd30819cf77a`.
 - Nach zehn Versuchen frühere Programme erneut starten, Dock, Appmenü,
   Symbole und Dateizuordnungen prüfen. Speicher, Platz, Startdauer und
   Abstürze erfassen. Über die Oberfläche herunterfahren und im ausgeschalteten
