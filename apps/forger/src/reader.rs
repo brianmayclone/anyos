@@ -157,7 +157,12 @@ pub fn step(s: &mut GameState, now: u32) {
 /// Once in every world for every player.
 fn rest(s: &mut GameState, now: u32) {
     if s.reader.rested == Some(true) || !rests(s) {
-        s.reader.sat = None;
+        // Whoever gets up before it was heard does not hear it elsewhere.
+        if let (Some((_, Rest::Asked(own))), false) = (s.reader.sat.take(), s.reader.rested == Some(true)) {
+            if own == voices::turn(s) {
+                voices::hush(s);
+            }
+        }
         return;
     }
     if s.reader.rested.is_none() {
