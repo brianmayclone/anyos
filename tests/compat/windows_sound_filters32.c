@@ -167,6 +167,31 @@ void mainCRTStartup(void) {
     CloseHandle(h);
     OK(M(graph, 12, Object *)(graph, out));
     M(out, 2)(out);
+    // The splitter still leads to its decoder, so the source does not get to another one and stays free.
+    Object *second;
+    OK(CoCreateInstance(wrapper_class, 0, 1, base_iid, (void **)&second));
+    OK(M(second, 0, const U *, Object **)(second, wrapper_iid, &wrapper));
+    OK(M(wrapper, 3, const U *, const U *)(wrapper, mp3_decoder, audio_decoders));
+    M(wrapper, 2)(wrapper);
+    OK(M(graph, 3, Object *, const uint16_t *)(graph, second, 0));
+    NEED((in = open_pin(splitter, 0)) == 0 && !M(source, 10, Object **)(source, &pins));
+    OK(M(pins, 3, U, Object **, U *)(pins, 1, &out, &n));
+    M(pins, 2)(pins);
+    OK(M(out, 6, Object **)(out, &in));
+    OK(M(graph, 9, Object *)(graph, out));
+    NEED(M(graph, 9, Object *)(graph, in) <= 1);
+    M(out, 2)(out), M(in, 2)(in);
+    NEED((out = open_pin(source, 1)) && (in = open_pin(second, 0)));
+    NEED(M(graph, 11, Object *, Object *)(graph, out, in) >> 31);
+    M(out, 2)(out), M(in, 2)(in);
+    NEED((out = open_pin(source, 1)) && (in = open_pin(splitter, 0)));
+    M(in, 2)(in);
+    NEED((in = open_pin(second, 0)));
+    M(in, 2)(in);
+    OK(M(graph, 4, Object *)(graph, second));
+    NEED(M(second, 2)(second) == 0);
+    OK(M(graph, 12, Object *)(graph, out));
+    M(out, 2)(out);
     // A list of filters is no list of pins.
     OK(M(graph, 5, Object **)(graph, &list));
     NEED(M(list, 0, const U *, Object **)(list, pins_iid, &wrong) == 0x80004002u);

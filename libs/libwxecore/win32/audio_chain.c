@@ -53,7 +53,11 @@ u32 chain_connect(Chain *c, void *graph, Pin *out, Pin *in, Steps *steps) {
         Filter *next;
         const u32 offered = pin_offers(out), before = c->count;
         u32 result;
-        if (in && offered && offered == pin_takes(in)) return chain_join(out, in, steps);
+        if (in && offered && offered == pin_takes(in)) {
+            // A filter from the graph may lead somewhere else already.
+            if (!chain_join(out, in, steps)) return 0;
+            break;
+        }
         // Samples are the end of every way, and only the sound output takes them.
         if (in && offered == SAMPLES) result = CANNOT_CONNECT;
         else result = next_filter(c, graph, offered, &next);
