@@ -25,7 +25,7 @@ def install(guest):
     check_setup(block, SETUP)
 
 
-def close_manager(guest, name):
+def close_manager(guest, name, *, exercise=None):
     start = guest.offset
     guest.enter(f"wxe run -- {MANAGER}")
     spawn = rb"wxe spawn: '" + re.escape(MANAGER.encode()) + rb"' -> T(\d+) \(pe32\+,"
@@ -40,6 +40,8 @@ def close_manager(guest, name):
     check(re.search(present, guest.wait(present + b"|" + FINISHED, 30)), "no window")
     time.sleep(2)
     guest.screenshot(name)
+    if exercise is not None:
+        exercise(guest, name)
     with guest.log.open("rb") as stream:
         stream.seek(start)
         check(not re.search(FINISHED, stream.read()), "ended before Alt+F4")
