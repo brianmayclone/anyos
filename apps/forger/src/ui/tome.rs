@@ -299,7 +299,7 @@ pub fn draw(s: &GameState, at: usize) {
             ink(left + l.rim - 8, y + high - FOOT - 6, FAINT, l.size + 6, "‹");
         }
     }
-    p.key(x + wide - p.key_width("Esc"), y - 14 - 22, "Esc");
+    p.key(x, y - 14 - 22, "Esc");
 }
 
 /// Leather with a worn rim and corners of brass, and the edges of many pages.

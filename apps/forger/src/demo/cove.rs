@@ -24,6 +24,16 @@ pub fn cove(s: &mut GameState, only: &str) -> Demo {
                 }
             }))
         }
+        "book" => {
+            let ([cx, cy, cz], [a, b, up]) = (cove.castle(), crate::land::castle::BOOK);
+            s.player.move_to(cx as f32 + 0.5, cy as f32 + 1.0, cz as f32 + 2.5);
+            let mut opened = false;
+            Demo::of(Scene::always(move |_, s, beat| {
+                if beat.second >= 1 && !opened {
+                    opened = crate::session::touch(s, [cx + a, cy + up, cz - b]);
+                }
+            }))
+        }
         "words" => look(at(0.25, 0.95, 1.5), at(0.0, 0.79, 0.2)),
         "side" => look(at(6.5, 1.7, 2.6), at(-2.0, 1.5, 0.3)),
         "water" => look(at(3.0, 1.6, 17.0), at(-1.5, 2.3, 0.0)),
