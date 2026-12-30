@@ -51,6 +51,17 @@ impl<'a> Plants<'a> {
         cell.exact = !self.far;
         cell.single |= self.sky.as_ref().is_some_and(|s| s.uneven(x + nx, y + ny, z + nz));
         match cell.block_id {
+            id @ (block::SUNFLOWER | block::SPROUT) => {
+                if face == 0 && !self.far {
+                    let (ground, ripe) = (self.ground, if id == block::SPROUT { 0.3 } else { 1.0 });
+                    let many = if ripe < 1.0 { 1 } else if world.in_flower(x, z) { 3 } else { 1 + (hash(x, 5, z) % 3 > 0) as u32 };
+                    super::sunflower::cell(&mut self.trees, [x, y, z], super::sunflower::facing(world.heads), many, ripe, &|cx, cz| ground.height(cx, y - 1, cz));
+                }
+                if face == 0 && self.far && id == block::SUNFLOWER {
+                    super::sunflower::distant(&mut self.trees, [x, y, z], super::sunflower::facing(world.heads));
+                }
+                return None;
+            }
             id if block::is_flower(id) => {
                 if face == 0 && !self.far {
                     let ground = self.ground;
@@ -69,6 +80,10 @@ impl<'a> Plants<'a> {
             block::LEAVES if self.far && super::oak::grown(world, [x, y, z]) => return None,
             block::LEAVES | block::NEEDLES => {
                 crown(&mut self.trees, world, &mut self.corners, [x, y, z], cell);
+                if !self.far && world.in_flower(x, z) {
+                    let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
+                    super::cove::blossoms(&mut self.trees, corners.map(|c| (c.0, c.1)), hash(x + face as i32, y, z));
+                }
                 return None;
             }
             block::WOOD_LOG => {
@@ -89,6 +104,11 @@ impl<'a> Plants<'a> {
                 }
             }
             block::GRASS if face == 0 && !self.far && world.get_block(x, y + 1, z) == block::AIR => {
+                if world.in_flower(x, z) && hash(x, 3, z) % 100 < 58 {
+                    let kinds = [block::DAISY, block::TULIP, block::DAISY, block::CORNFLOWER, block::DANDELION, block::DAISY, block::POPPY, block::BELLFLOWER];
+                    let ground = self.ground;
+                    super::flowers::flower(&mut self.trees, [x, y + 1, z], kinds[(hash(x, 5, z) >> 3) as usize % kinds.len()], &|cx, cz| ground.height(cx, y, cz));
+                }
                 let seed = hash(x, y, z);
                 if seed % 100 < 52 {
                     meadow(&mut self.detail, self.ground, [x, y, z], seed);

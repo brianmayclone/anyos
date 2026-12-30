@@ -62,6 +62,10 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         return true;
     }
     let id = s.sim.world.get_block(x, y, z);
+    if matches!(id, block::BENCH..block::OLD_TREE | block::RODS) {
+        super::ride::sit(s, at);
+        return true;
+    }
     if id == block::JOURNAL {
         crate::theatre::read(s, at);
         return true;

@@ -38,6 +38,8 @@ pub mod flora;
 pub mod river;
 #[path = "land/volcano.rs"]
 pub mod volcano;
+#[path = "land/cove.rs"]
+pub mod cove;
 
 use crate::block;
 use crate::math::sin_cos;
@@ -54,7 +56,8 @@ pub use places::{houses, near, Kind, Site, SQUARE};
 /// 5 has volcanoes, and lava in deep caves.
 /// 6 has wild flowers and nests of bees.
 /// 7 has caves of limestone, see `land/karst.rs`.
-pub const NEWEST: u8 = 7;
+/// 9 has a still lake, see `land/cove.rs`. 8 is a campaign.
+pub const NEWEST: u8 = 9;
 /// The land of the campaign: like 3, but somebody has taken up the rails, a
 /// viaduct is broken and a tunnel buried, and every stop nearby has a village.
 pub const STORY: u8 = 4;
@@ -66,7 +69,7 @@ pub fn campaign(land: u8) -> bool {
 }
 
 pub fn known(value: u64) -> u8 {
-    if value == EIKDAL as u64 { EIKDAL } else { value.min(NEWEST as u64) as u8 }
+    value.min(NEWEST as u64) as u8
 }
 
 /// What a land is made from.
@@ -234,6 +237,9 @@ impl Lines {
         if let Some(volcano) = self.volcano(x, z) {
             volcano.shape(x, z, &mut c);
         }
+        if let Some(cove) = self.cove() {
+            cove.shape(x, z, &mut c);
+        }
         c
     }
 
@@ -336,6 +342,9 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     lines.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
     if lines.of.land >= flora::SINCE {
         bloom(seed, [cx, cz], &|lx, lz| *at(lx, lz), chunk);
+    }
+    if let Some(cove) = lines.cove() {
+        cove.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
     }
 }
 

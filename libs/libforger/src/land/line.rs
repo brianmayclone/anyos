@@ -8,10 +8,11 @@ pub mod bore;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{OnceCell, RefCell};
 use core::ops::Range;
 
 use super::places::{Kind, Site, INSIDE, SQUARE};
+use super::cove::Cove;
 use super::volcano::{self, Volcano};
 use super::{dice, mix, wild, Column, Origin, Region, campaign, EIKDAL};
 use crate::block;
@@ -384,11 +385,12 @@ pub struct Lines {
     /// What the caves have to offer, by square.
     pub(super) finds: super::karst::Memory,
     volcanoes: RefCell<BTreeMap<(i32, i32), Option<Volcano>>>,
+    cove: OnceCell<Option<Cove>>,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default() }
+        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default() }
     }
 
     /// The place whose ground reaches this column.
@@ -399,6 +401,11 @@ impl Lines {
             sites.clear();
         }
         *sites.entry(key).or_insert_with(|| super::places::near(self.of, x, z))
+    }
+
+    /// The still lake of this world.
+    pub fn cove(&self) -> Option<Cove> {
+        *self.cove.get_or_init(|| super::cove::find(self))
     }
 
     /// The volcano in this part of the map.

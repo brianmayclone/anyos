@@ -194,6 +194,10 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
     if has(opts, "--casting") {
         s.demo = Some(demo::casting::casting(s));
     }
+    // --cove, or --cove=sit, words, side, water, high.
+    if let Some(only) = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--cove")) {
+        s.demo = Some(demo::cove::cove(s, only.trim_start_matches('=')));
+    }
     if has(opts, "--dive") {
         s.demo = Some(demo::diving::dive(s));
     } else if has(opts, "--fishing") {

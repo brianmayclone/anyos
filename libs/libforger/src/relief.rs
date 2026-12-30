@@ -29,7 +29,7 @@ fn grown(id: block::Id) -> bool {
 /// or zero below buildings.
 #[inline]
 pub fn surface(cells: impl Iterator<Item = (usize, block::Id)>) -> u8 {
-    let bare = |id: block::Id| matches!(id, block::AIR | block::WATER | block::WOOD_LOG | block::CACTUS | block::FERN) || block::is_leaves(id) || block::is_plant(id) || block::rail(id).is_some();
+    let bare = |id: block::Id| matches!(id, block::AIR | block::WATER | block::WOOD_LOG | block::CACTUS | block::FERN | block::RODS | block::REEDS) || block::is_leaves(id) || block::is_plant(id) || block::rail(id).is_some();
     cells.into_iter().find(|(_, id)| !bare(*id)).filter(|(_, id)| grown(*id)).map_or(0, |(y, _)| y as u8)
 }
 
@@ -65,6 +65,8 @@ impl Column {
             block::AIR | block::PIPE => Self::Open(y),
             // Flowers stand on the slope as it is.
             // A crown that touches a cliff leaves it as it is too.
+            block::BENCH | block::RODS | block::REEDS | block::SPROUT => Self::Open(y),
+            block::OLD_TREE => Self::Rooted(y),
             id if block::is_flower(id) || block::is_leaves(id) || id == block::FERN => Self::Open(y),
             block::WATER => Self::Wet(y),
             block::WOOD_LOG => Self::Rooted(y),

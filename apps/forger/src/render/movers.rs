@@ -49,6 +49,8 @@ pub struct Movers {
     pub insects: super::insects::Insects,
     tracks: crate::prints::Tracks,
     then: u32,
+    /// The place where people sit side by side.
+    pub(super) bench: Option<crate::land::cove::Cove>,
     /// Direction to the sun, and what the sky does to prints.
     pub sun: V3,
     pub sky: crate::prints::Sky,
@@ -136,6 +138,7 @@ impl Movers {
     pub fn build(&mut self, world: &World, bodies: &Bodies, lifts: &crate::machines::lift::Lifts, life: &crate::life::Life, people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], archery: &crate::archery::Archery, bowmen: &[Bowman], me: (u32, V3, V3), now: u32) {
         self.vertices.clear();
         self.marks.clear();
+        self.bench = world.lines.cove();
         let creatures = &life.creatures[..];
         for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {
             self.mark(Whose::Creature(c.id));

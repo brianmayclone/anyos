@@ -503,6 +503,9 @@ impl Life {
         let place = add(who.pos, scale(side, far));
         let (x, z) = (floor(place[0]), floor(place[2]));
         let Some(y) = ground(world, x, z) else { return };
+        if species == Species::Husk && world.lines.cove().is_some_and(|c| c.quiet(x, z)) {
+            return;
+        }
         if world.get_block(x, y - 1, z) != block::GRASS && world.get_block(x, y - 1, z) != block::SNOW && species != Species::Husk {
             return;
         }

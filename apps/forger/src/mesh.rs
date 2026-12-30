@@ -16,6 +16,10 @@ pub mod distant;
 mod crops;
 #[path = "mesh/apiary.rs"]
 mod apiary;
+#[path = "mesh/cove.rs"]
+mod cove;
+#[path = "mesh/sunflower.rs"]
+pub mod sunflower;
 #[path = "mesh/flowers.rs"]
 mod flowers;
 #[path = "mesh/duct.rs"]

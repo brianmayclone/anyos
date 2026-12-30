@@ -126,6 +126,8 @@ pub struct Chunk {
     pub ground: Option<[i16; 256]>,
     /// Wild bees the land was made with.
     pub nest: Option<[i32; 3]>,
+    /// Has a field of sunflowers, and where they look to.
+    pub heads: Option<u8>,
 }
 
 impl Chunk {
@@ -138,6 +140,7 @@ impl Chunk {
             poured: [0; 256],
             ground: None,
             nest: None,
+            heads: None,
         }
     }
 
@@ -227,6 +230,10 @@ pub struct World {
     pub land: u8,
     /// Its railways.
     pub lines: land::Lines,
+    /// Everything at the still lake is in flower.
+    pub blooming: bool,
+    /// Where the heads of sunflowers look to, see `mesh/sunflower.rs`.
+    pub heads: u8,
     /// Players begin near this place.
     pub start: (i32, i32),
     resident: alloc::vec::Vec<(i32, i32, i32)>,
@@ -369,6 +376,8 @@ impl World {
             plants: Default::default(),
             casts: Default::default(),
             hives: Default::default(),
+            blooming: false,
+            heads: 60,
         }
     }
 
@@ -457,7 +466,51 @@ impl World {
     pub fn can_place(&self, x: i32, y: i32, z: i32) -> bool {
         (0..CHUNK_Y as i32).contains(&y)
             && self.known(x, z)
+            && !self.keeps([x, y, z])
             && matches!(self.get_block(x, y, z), block::AIR | block::WATER | block::FLOWERS..=block::TANSY | block::LAVA)
+    }
+
+    /// Let everything at the still lake flower, or end it. Only the look of it.
+    pub fn bloom_at_the_lake(&mut self, on: bool) {
+        if core::mem::replace(&mut self.blooming, on) == on {
+            return;
+        }
+        let Some([x, _, z]) = self.lines.cove().map(|c| c.pos) else { return };
+        for key in (-4..=4).flat_map(|a| (-4..=4).map(move |b| (chunk_coord(x) + a, chunk_coord(z) + b))) {
+            if let Some(chunk) = self.chunks.get_mut(&key) {
+                chunk.dirty = true;
+            }
+        }
+    }
+
+    /// Whether a flower stands here on such a day.
+    pub fn in_flower(&self, x: i32, z: i32) -> bool {
+        self.blooming && self.lines.cove().is_some_and(|c| c.meadow(x, z))
+    }
+
+    /// A flower of the field that is picked or has grown again.
+    fn regrows(&self, [x, y, z]: [i32; 3], id: block::Id) -> bool {
+        let grows = |id| matches!(id, block::SUNFLOWER | block::SPROUT);
+        grows(id) && grows(self.get_block(x, y, z))
+    }
+
+    /// Let the heads of the sunflowers look elsewhere. Every call takes one more
+    /// piece of the field along.
+    pub fn turn_the_field(&mut self, step: u8) {
+        self.heads = step;
+        let Some([x, _, z]) = self.lines.cove().map(|c| c.pos) else { return };
+        let (cx, cz) = (chunk_coord(x), chunk_coord(z));
+        for key in (-4..=0).flat_map(|b| (-2..=2).map(move |a| (cx + a, cz + b))) {
+            if let Some(chunk) = self.chunks.get_mut(&key).filter(|c| c.heads.is_some_and(|h| h != step)) {
+                (chunk.heads, chunk.dirty) = (Some(step), true);
+                return;
+            }
+        }
+    }
+
+    /// Whether a place stays as the land made it, whoever comes.
+    pub fn keeps(&self, at: [i32; 3]) -> bool {
+        self.lines.cove().is_some_and(|c| c.keeps(at))
     }
 
     fn near_lava(&self, [x, y, z]: [i32; 3]) -> bool {
@@ -466,7 +519,7 @@ impl World {
     }
 
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: block::Id) {
-        if y < 0 || y >= CHUNK_Y as i32 {
+        if y < 0 || y >= CHUNK_Y as i32 || self.keeps([x, y, z]) && !self.regrows([x, y, z], id) {
             return;
         }
         if block::is_electric(id) || block::is_electric(self.get_block(x, y, z)) || block::is_electric(*self.modifications.get(&(x, y, z)).unwrap_or(&block::AIR)) {

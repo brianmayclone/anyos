@@ -44,6 +44,15 @@ fn theme(s: &GameState, now: u32) -> Theme {
     .theme()
 }
 
+/// The music steps back at the still lake.
+fn hush(s: &GameState) -> f32 {
+    let (x, y, z) = s.player.position();
+    let Some(cove) = s.sim.world.lines.cove() else { return 1. };
+    let far = length(sub(cove.pos.map(|v| v as f32), [x, y, z]));
+    let t = ((far - 16.) / 50.).clamp(0., 1.);
+    0.22 + 0.78 * t * t * (3. - 2. * t)
+}
+
 impl Score {
     pub fn tick(&mut self, s: &GameState, now: u32, available: bool, output: &Output) {
         if !available || !s.settings.music || s.settings.music_volume == 0 || s.settings.volume == 0
@@ -54,7 +63,7 @@ impl Score {
             }
             return;
         }
-        output.borrow_mut().music.volume = s.settings.music_volume as f32 / 100.;
+        output.borrow_mut().music.volume = s.settings.music_volume as f32 / 100. * hush(s);
         let next = self.plan.select(now, theme(s, now));
         if next != self.selected {
             self.selected = next;

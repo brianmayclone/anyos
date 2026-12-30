@@ -120,6 +120,8 @@ mod machines;
 mod bowmen;
 #[path = "render/tackle.rs"]
 mod tackle;
+#[path = "render/cove.rs"]
+pub mod cove;
 #[path = "render/glow.rs"]
 mod glow;
 #[path = "render/ice.rs"]
@@ -264,6 +266,8 @@ pub struct Renderer {
     pub under: bool,
     /// The eye is in lava.
     pub molten: bool,
+    /// Shooting stars cross the night.
+    pub falls: bool,
     /// Blocks the rivers stand above their usual level.
     rise: f32,
     sea: crate::world::sea::Sea,

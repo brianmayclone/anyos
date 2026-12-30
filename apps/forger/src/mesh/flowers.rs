@@ -172,7 +172,7 @@ fn stalk(out: &mut Vec<f32>, foot: V3, [dx, dz]: [f32; 2], own: u32, id: block::
 }
 
 /// Petals around a point. The axes are two of its plane and its direction.
-fn star(out: &mut Vec<f32>, middle: V3, [u, v, up]: [V3; 3], turn: f32, (n, long, wide, rise): (usize, f32, f32, f32), tile: block::Id) {
+pub(super) fn star(out: &mut Vec<f32>, middle: V3, [u, v, up]: [V3; 3], turn: f32, (n, long, wide, rise): (usize, f32, f32, f32), tile: block::Id) {
     for i in 0..n {
         let (s, c) = sin_cos(i as f32 * core::f32::consts::TAU / n as f32 + turn);
         let away = add(scale(u, c), scale(v, s));

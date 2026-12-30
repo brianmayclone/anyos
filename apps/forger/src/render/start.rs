@@ -227,6 +227,7 @@ impl Renderer {
             fog_distance: 32.0,
             under: false,
             molten: false,
+            falls: false,
             rise: 0.0,
             sea: Default::default(),
             mask: false,

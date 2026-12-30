@@ -16,6 +16,7 @@ use libgl_client as gl;
 use libforger::{angling, archery, beacon, block, campaign, circuit, clock, diving, fire, gait, goals, hearth, held, inventory, lab, land, life, machines, math, music, noise, outside, physics, plants, prints, reactor, relief, research, rest, sim, story, survival, tokamak, weather, world};
 
 mod advice;
+mod almanac;
 mod audio;
 mod quiet;
 mod caverns;

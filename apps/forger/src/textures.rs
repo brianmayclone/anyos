@@ -73,9 +73,11 @@ const BENCH_TOP: block::Id = LAMP_LIT + 1;
 /// Dry stalks, for hay and ropes.
 pub const STRAW: block::Id = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
-const LATER: [block::Id; 30] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::LIMESTONE, block::FLOWSTONE, block::MOSS, block::GUANO, block::CAVE_ICE, block::CRYSTAL, block::PAINTING, block::PAINTING + 1, block::PAINTING + 2, block::PAINTING + 3, block::WOOLS, block::WOOLS + 1, block::WOOLS + 2, block::WOOLS + 3, block::WOOLS + 4, block::WOOLS + 5, block::WOOLS + 6, block::WOOLS + 7, block::LAVA, block::BASALT, block::OBSIDIAN];
+const LATER: [block::Id; 31] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::LIMESTONE, block::FLOWSTONE, block::MOSS, block::GUANO, block::CAVE_ICE, block::CRYSTAL, block::PAINTING, block::PAINTING + 1, block::PAINTING + 2, block::PAINTING + 3, block::WOOLS, block::WOOLS + 1, block::WOOLS + 2, block::WOOLS + 3, block::WOOLS + 4, block::WOOLS + 5, block::WOOLS + 6, block::WOOLS + 7, block::LAVA, block::BASALT, block::OBSIDIAN, PETAL];
 /// Gas that is hotter than the sun, seen through a window.
 pub const PLASMA: block::Id = STRAW + 1;
+/// Petals of sunflowers, a yellow that stays one in full sun.
+pub const PETAL: block::Id = PLASMA + 1;
 const LATER_FROM: usize = (PLASMA - EXTRA + block::PAINTED) as usize + 1;
 pub const TILE_COUNT: usize = LATER_FROM + LATER.len();
 
@@ -112,6 +114,7 @@ pub fn slot(id: block::Id) -> usize {
             block::GRILLED => HAIR,
             block::HAY | block::ROPE | block::WHEAT => STRAW,
             block::SAPLING => block::LEAVES,
+            block::SEEDS => DARK,
             block::PINE_SAPLING => block::NEEDLES,
             block::BREAD => HAIR,
             block::WOOL | block::EGG | block::SAIL => WOOL,
@@ -574,6 +577,11 @@ fn material(id: block::Id, x: usize, y: usize) -> (Color, i16) {
             };
             let weave = if (x / 2 + y / 2) % 2 == 0 { 4 } else { -4 };
             (shade(base, weave + clump / 3 + grain / 8), weave / 2)
+        }
+        PETAL => {
+            // Fine veins.
+            let vein = if x % 9 < 2 { -9 } else { 0 };
+            (shade([224, 164, 2], patch / 4 + clump / 3 + vein), vein / 3)
         }
         METAL => {
             let seam = x % 32 < 2 || y % 32 < 2;

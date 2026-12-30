@@ -121,6 +121,9 @@ pub const FS_SKY: &str = concat!(
     "uniform sampler2D uClouds;
 uniform vec4 uFront;
 uniform vec3 uFrontColor;
+uniform vec3 uFallFrom;
+uniform vec3 uFallTo;
+uniform vec2 uFall;
 varying vec2 vPos;
 uniform vec3 uCamFwd;
 uniform vec3 uCamRight;

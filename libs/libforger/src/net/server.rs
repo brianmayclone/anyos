@@ -476,7 +476,7 @@ impl Server {
                 let id = sim.world.get_block(c[0], c[1], c[2]);
                 let tool = guest.inventory.tool();
                 let time = sim.world.ice_time(c, tool == block::ToolKind::Pick).or_else(|| block::break_time_seconds(id, tool));
-                match time.filter(|t| near(c) && guest.dig >= t * 0.75) {
+                match time.filter(|t| near(c) && (id == block::SUNFLOWER || !sim.world.keeps(c)) && guest.dig >= t * 0.75) {
                     Some(time) => {
                         guest.dig -= time * 0.75;
                         let from = guest.pos;
@@ -558,6 +558,7 @@ impl Server {
             }
             ToServer::Rise => self.vigil.up(guest.id),
             ToServer::Touch(_) if sim.ride_lift(guest.pos, guest.pitch).is_some() => {}
+            ToServer::Touch(c) if near(c) && sim.sit(guest.id, c) => {}
             ToServer::Touch(c) => {
                 let hand = guest.hand;
                 let used = (near(c) && guest.inventory.count(hand) > 0).then(|| sim.tend(c, hand)).flatten();
@@ -650,7 +651,9 @@ impl Server {
                 }
             }
             ToServer::Cast(look) => {
-                if guest.hand == block::ROD && guest.inventory.count(block::ROD) > 0 && guest.ride.is_none() {
+                if sim.sits(guest.id) {
+                    sim.toss(guest.id);
+                } else if guest.hand == block::ROD && guest.inventory.count(block::ROD) > 0 && guest.ride.is_none() {
                     sim.angling.cast(&sim.world, guest.id, guest.pos, normalize(look));
                 }
             }

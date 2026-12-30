@@ -30,6 +30,8 @@ mod traction;
 mod turbines;
 #[path = "sim/science.rs"]
 pub mod science;
+#[path = "sim/pair.rs"]
+pub mod pair;
 #[path = "sim/volcano.rs"]
 pub mod volcano;
 
@@ -73,6 +75,7 @@ pub struct Sim {
     /// Whether storms do harm, the player can do without weather.
     pub rough: bool,
     pub angling: Angling,
+    pub(crate) pair: pair::Pair,
     pub fire: Fire,
     pub volcanoes: volcano::Volcanoes,
     pub hearths: Hearths,
@@ -256,7 +259,7 @@ impl Sim {
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT | block::BOILER | block::BOILER_ON | block::GANTRY_HEAD..=block::SUBSTATION_ON)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
         let volcanoes = volcano::Volcanoes::new(&world);
-        Self { world, volcanoes, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), stuffy: 0.0, hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), hour: 12.0, charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), armoured: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
+        Self { world, volcanoes, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), pair: Default::default(), fire: Fire::new(seed), torches: torches::Torches::new(seed), stuffy: 0.0, hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), hour: 12.0, charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), armoured: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -437,7 +440,13 @@ impl Sim {
     pub fn dig(&mut self, at: Cell, by: V3) {
         let [x, y, z] = at;
         let id = self.world.get_block(x, y, z);
-        if !block::is_breakable(id) || block::item(id) == block::RAIL && self.rails.cells(&self.world).contains(&at) {
+        if self.world.keeps(at) && id == block::SUNFLOWER {
+            // The field gives its seeds and grows again.
+            self.world.set_block(x, y, z, block::SPROUT);
+            (0..2).for_each(|_| self.bodies.drop_item(block::SEEDS, middle(at)));
+            return;
+        }
+        if !block::is_breakable(id) || self.world.keeps(at) || block::item(id) == block::RAIL && self.rails.cells(&self.world).contains(&at) {
             return;
         }
         let cells = whole(&self.world, at);
@@ -462,6 +471,7 @@ impl Sim {
     fn harvest(&mut self, at: Cell, id: block::Id) {
         let luck = self.life.random.unit();
         let more: &[(block::Id, u16)] = match id {
+            block::SUNFLOWER => &[(block::SEEDS, 2)],
             block::LEAVES if luck < 0.14 => &[(block::SAPLING, 1)],
             block::NEEDLES if luck < 0.14 => &[(block::PINE_SAPLING, 1)],
             // Bones are ground, gypsum is burnt.
@@ -604,7 +614,8 @@ impl Sim {
             let near: Vec<V3> = floats.filter_map(|f| Some(swarm::reached(&self.world, f, swarm::Kind::Midges, &mood)?.pos)).collect();
             self.angling.hatch = near;
         }
-        let told = self.angling.step(&self.world, people, dt);
+        let anglers = self.anglers(people);
+        let told = self.angling.step(&self.world, &anglers, dt);
         for (id, way) in core::mem::take(&mut self.angling.pulls) {
             self.life.pull(id, way);
         }
@@ -615,7 +626,7 @@ impl Sim {
         for deed in deeds {
             self.carry_out(deed, &mut out);
         }
-        for (person, news, _) in told {
+        for (person, news, _) in told.into_iter().filter(|t| t.0 < pair::RESTS) {
             if let News::Caught(_, weight) = news {
                 out.push(Effect::Give { person, id: block::FISH, count: fish::portions(weight) as u16 });
             }
@@ -886,7 +897,7 @@ impl Sim {
             block::FERTILIZER | block::GUANO => return self.plants.fertilize(&mut self.world, at).then_some(true),
             block::NET => return self.net(at),
             block::SWARM => return Bees::settle(&mut self.world, at).then_some(true),
-            block::PICKAXE | block::WHEAT => return self.plants.work(&mut self.world, at, hand),
+            block::PICKAXE | block::WHEAT | block::SEEDS => return self.plants.work(&mut self.world, at, hand),
             _ => {}
         }
         if matches!(hand, block::LIGHTER | block::TORCH) && self.world.get_block(x, y, z) == block::TORCH_OUT {
@@ -963,11 +974,14 @@ impl Sim {
 
     /// Craft or vehicle somebody is on, with the seat there.
     pub fn riding(&self, person: u32) -> Option<(u32, V3)> {
-        self.bodies.riding(person).map(|(b, seat)| (b.id, seat)).or_else(|| self.rails.riding(person))
+        self.bodies.riding(person).map(|(b, seat)| (b.id, seat)).or_else(|| self.rails.riding(person)).or_else(|| self.paired(person))
     }
 
     /// Where a seat is now, and the course. `None` for an unknown craft.
     pub fn seat(&self, id: u32, seat: V3) -> Option<(V3, f32)> {
+        if id >= pair::RESTS {
+            return self.world.lines.cove().map(|c| (c.seat((id - pair::RESTS) as usize & 1), 0.0));
+        }
         let body = self.bodies.bodies.iter().find(|b| b.id == id).map(|b| (b.point(seat), b.yaw()));
         body.or_else(|| self.rails.seen.iter().find(|s| s.id == id).map(|s| (s.point(seat), s.yaw())))
     }
@@ -975,6 +989,7 @@ impl Sim {
     pub fn leave(&mut self, person: u32) {
         self.bodies.leave(person);
         self.rails.leave(person);
+        self.pair.leave(person);
     }
 
     pub fn steer(&mut self, person: u32, wish: [f32; 2]) {

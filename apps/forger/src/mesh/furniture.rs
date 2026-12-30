@@ -941,7 +941,7 @@ pub fn shown(id: block::Id) -> Vec<f32> {
         }
         WHEAT => super::crops::sheaf(&mut out),
         id if is_flower(id) => super::crops::plant(&mut out, [0, 0, 0], id),
-        SAPLING | PINE_SAPLING => super::crops::plant(&mut out, [0, 0, 0], id),
+        SAPLING | PINE_SAPLING | SEEDS => super::crops::plant(&mut out, [0, 0, 0], id),
         BREAD => super::crops::loaf(&mut out),
         ASH..=SOAP | CEMENT | GEL => ware(&mut out, id),
         FENCE => {
