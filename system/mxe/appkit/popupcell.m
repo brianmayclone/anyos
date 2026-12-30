@@ -10,6 +10,8 @@
 // The button has the menu if there is one.
 - (NSPopUpButton *)_list { id v = [self controlView]; return [v isKindOfClass:[NSPopUpButton class]] && [v cell] == self ? v : nil; }
 - (NSMenu *)_choices { NSPopUpButton *b = [self _list]; if (b) return [b menu]; if (![self menu]) [self setMenu:[[[NSMenu alloc] init] autorelease]]; return [self menu]; }
+- (BOOL)autoenablesItems { return [[self _choices] autoenablesItems]; }
+- (void)setAutoenablesItems:(BOOL)y { [[self _choices] setAutoenablesItems:y]; }
 - (NSInteger)numberOfItems { return [[self _choices] numberOfItems]; }
 - (NSArray *)itemArray { return [[self _choices] itemArray]; } - (NSArray *)itemTitles { return [[self itemArray] valueForKey:@"title"]; }
 - (NSMenuItem *)itemAtIndex:(NSInteger)i { return i >= 0 && i < [self numberOfItems] ? [[self _choices] itemAtIndex:i] : nil; }
