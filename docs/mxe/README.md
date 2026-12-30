@@ -206,6 +206,15 @@ Both downloads matched the sizes and SHA-256 digests published by
 [Blender](https://download.blender.org/release/Blender3.6/blender-3.6.0.sha256)
 and [Python](https://www.python.org/ftp/python/3.13.5/python-3.13.5-macos11.pkg.sigstore).
 
+On a separate installation from the 0.6.9436 ISO, the first administrator
+account (UID 1000) downloaded both packages in Surf. Double-clicking
+`Blender übung (1).dmg` in Finder installed Blender. Open reached the
+access prompt. No permissions were granted. Opening the Python package
+from either Surf or Finder reproduced the rejection. The first line of
+`IDLE.app/Contents/MacOS/IDLE` names an interpreter under
+`/Library/Frameworks/Python.framework`. The adjacent `Python` is a link
+to that external file in a separate component of the package.
+
 Double-clicking either item in Surf left the installer behind the browser.
 Selecting the installer in the Dock brought it forward. A single click on
 a second Python download named `Python übung (1).pkg` brought the installer
