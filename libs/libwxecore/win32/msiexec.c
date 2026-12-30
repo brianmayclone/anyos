@@ -165,8 +165,8 @@ static U parse(const W *at) {
 static void given(const W *name, W *out) {
     U n = 0;
     while (name[n]) ++n;
-    for (U i = 0; i + n <= length; ++i)
-        if ((!i || properties[i - 1] == ' ') && starts(properties + i, name)) {
+    for (U i = 0, quoted = 0; i + n <= length; quoted ^= properties[i++] == '"')
+        if (!quoted && (!i || properties[i - 1] == ' ') && starts(properties + i, name)) {
             const W *at = properties + i + n;
             while (*at == '"') ++at;
             *out = *at == ' ' ? 0 : *at;
@@ -268,8 +268,8 @@ static int approved(void) {
         status = GetLastError() == 1223 ? 1602 : 1925; // cancelled, or no rights for all users
         return 1;
     }
-    WaitForSingleObject(call.process, 0xffffffff);
-    if (!GetExitCodeProcess(call.process, &status)) status = 1603;
+    if (!call.process || WaitForSingleObject(call.process, 0xffffffff) || !GetExitCodeProcess(call.process, &status))
+        status = 1603;
     ExitProcess(status);
 }
 
@@ -326,6 +326,8 @@ void mainCRTStartup(void) {
         else if (machine && approved()) {}
         else if (!agreed()) status = 1602;
         else if (quiet || !show()) status = perform();
+        // A product code does not tell for whom it is installed.
+        if (action == REMOVE && *package == '{' && status == 1605 && !approved()) status = 1605;
     }
     if (*logfile) {
         H file = CreateFileW(logfile, 0x40000000, 1, 0, 2, 0x80, 0);

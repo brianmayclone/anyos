@@ -63,19 +63,37 @@ static int run_as(ShellInfo *info, const void *file, const void *dir, int wide) 
         return elevate(info, name, info->parameters, dir, wide);
     const int package = ends(name, length, wide, ".msi");
     if (!package && !batch_file(name, wide)) return shell_error(info, 1155, 31);
-    // The new process starts in another folder, so only a whole path counts.
+    // The new process starts in another folder, so only a whole path counts. A
+    // relative one begins in the folder of the call.
     u16 full[512];
-    u32 size = wide ? GetFullPathNameW(name, 512, full, NULL) : GetFullPathNameA((char *)name, sizeof full, (char *)full, NULL);
+    const u32 first = unit(name, 0, wide);
+    if (dir && unit(dir, 0, wide) && first != '\\' && first != '/' && unit(name, 1, wide) != ':') {
+        u32 n = 0;
+        for (; unit(dir, n, wide) && n < 510; ++n)
+            if (wide) full[n] = (u16)unit(dir, n, 1);
+            else ((char *)full)[n] = (char)unit(dir, n, 0);
+        if (n + length + 2 > 512) return shell_error(info, 206, 3);
+        if (wide) full[n] = '\\';
+        else ((char *)full)[n] = '\\';
+        for (u32 i = 0; i <= length; ++i)
+            if (wide) full[n + 1 + i] = name[i];
+            else ((char *)full)[n + 1 + i] = ((char *)name)[i];
+        for (u32 i = 0; i < 512; ++i) name[i] = full[i];
+    }
+    u32 size = wide ? GetFullPathNameW(name, 512, full, NULL) : GetFullPathNameA((char *)name, 512, (char *)full, NULL);
     if (!size || size >= 512) return shell_error(info, 2, 2);
+    const u32 attributes = wide ? GetFileAttributesW(full) : GetFileAttributesA((char *)full);
+    if (attributes == UINT32_MAX || attributes & 16) return shell_error(info, 2, 2);
     uint8_t *line = batch_line(full, info->parameters, wide);
     if (!line) return shell_error(info, 8, 8);
-    // /c ""file" arguments" for cmd.exe, /i "file" for a package
+    // /c ""file" arguments" for cmd.exe, /i "file" arguments for a package
     if (package) {
         const u32 width = wide ? 2 : 1;
         line[width] = 'i';
-        for (u32 i = 0; i < size + 2; ++i)
-            for (u32 b = 0; b < width; ++b) line[(3 + i) * width + b] = line[(4 + i) * width + b];
-        for (u32 b = 0; b < width; ++b) line[(size + 5) * width + b] = 0;
+        u32 n = 4;
+        for (; unit(line, n, wide); ++n)
+            for (u32 b = 0; b < width; ++b) line[(n - 1) * width + b] = line[n * width + b];
+        for (u32 b = 0; b < width; ++b) line[(n - 2) * width + b] = 0;
     }
     const void *app = package ? wide ? (const void *)L"C:\\Windows\\SysWOW64\\msiexec.exe" : "C:\\Windows\\SysWOW64\\msiexec.exe"
                               : wide ? (const void *)L"C:\\Windows\\System32\\cmd.exe" : "C:\\Windows\\System32\\cmd.exe";
