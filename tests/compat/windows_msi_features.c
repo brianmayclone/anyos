@@ -164,6 +164,10 @@ void mainCRTStartup(void) {
     if (MsiInstallProductW(L"C:\\CancelAction.msi", L"BLOCK_ACTION=1") != 1603 ||
         GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(83);
+#elif defined(WXE_SCHEDULED_PRODUCT)
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"PIDKEY=UNVALIDATED") != 1603 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(84);
 #endif
     if (MsiInstallProductW(L"C:\\CancelAction.msi", 0) != 1602 ||
         GetFileAttributesW(BASE) != UINT32_MAX)

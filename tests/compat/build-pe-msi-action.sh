@@ -63,13 +63,16 @@ if [[ ${3:-} == --first-sequence || ${3:-} == --first-continue ]]; then
     msibuild "$out/probe.msi" -i CustomAction.idt
 fi
 
-if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch || ${3:-} == --scheduled-stop || $scheduled_type != 1 ]]; then
+if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
+      ${3:-} == --scheduled-stop || ${3:-} == --scheduled-product || $scheduled_type != 1 ]]; then
     client_flags=(-DWXE_SCHEDULED)
     if [[ $3 == --scheduled-launch ]]; then
         client_flags+=(-DWXE_SCHEDULED_LAUNCH)
         printf 'Condition\tDescription\r\ns255\tl255\r\nLaunchCondition\tCondition\r\nNOT BLOCK_LAUNCH AND NOT Flag\tLaunch blocked\r\n' >LaunchCondition.idt
     elif [[ $3 == --scheduled-stop ]]; then
         client_flags+=(-DWXE_SCHEDULED_STOP)
+    elif [[ $3 == --scheduled-product ]]; then
+        client_flags+=(-DWXE_SCHEDULED_PRODUCT)
     fi
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt
@@ -97,6 +100,9 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch || ${3:-} == --sched
             msiinfo export "$out/$last.msi" CustomAction >CustomAction.idt
             printf 'StopIfSet\t19\t\tAction blocked\t\r\n' >>CustomAction.idt
             msibuild "$out/$last.msi" -i CustomAction.idt
+        elif [[ $3 == --scheduled-product ]]; then
+            sed -i $'/^ValidateProductID\t/d' InstallExecuteSequence.idt
+            printf 'ValidateProductID\t\t32\r\nVerify\t\t33\r\n' >>InstallExecuteSequence.idt
         else
             printf 'Verify\t\t32\r\n' >>InstallExecuteSequence.idt
         fi

@@ -379,6 +379,13 @@ probe as well. Place `RequireFlag.msi` at `C:\multi.msi` and
 `CancelAction.msi` at `C:\CancelAction.msi`. Run `scheduled.exe` to
 check cancellation, property propagation, installation and removal.
 
+Use `--scheduled-product` with that layout to run the standard
+`ValidateProductID` action between SetFlag and Verify. With no product
+key, Verify can cancel the first package with 1602. Supplying the test
+value `PIDKEY=UNVALIDATED` instead must stop the installation with 1603
+before Verify. This exercises the existing session handler. WXE does
+not generate a product ID or validate license keys.
+
 Use `--scheduled-stop` with the same file layout. The first DLL sets
 `Flag` to 7. A type 19 error action between that DLL and Verify tests
 `Flag = 7 AND BLOCK_ACTION` in the live session. With `BLOCK_ACTION=1`,

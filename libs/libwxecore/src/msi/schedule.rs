@@ -739,6 +739,15 @@ pub(super) fn early_plan<'a>(
         if step.order <= 0 {
             continue;
         }
+        // Product validation reads ProductID and PIDKEY from the live
+        // session. Leave key handling to the standard MSI action.
+        if step.name == "ValidateProductID" {
+            if actions.contains_key(step.name) || !step.condition.is_empty() {
+                return None;
+            }
+            plan.push(step.name);
+            continue;
+        }
         // A DLL can change the input of an error action. Evaluate it at
         // its original position, even when the initial value was false.
         if called_dll && matches!(actions.get(step.name), Some((19, 0, _))) {
@@ -934,6 +943,33 @@ mod tests {
             assert!(early(&db).is_none());
             assert!(super::super::sequence::steps(&db, &strings(&db).unwrap(), &Default::default()).is_none());
         }
+    }
+
+    #[test]
+    fn early_product_validation_preserves_call_order() {
+        let package = |order: &str, condition: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Set", "Check"], &["#1", "#1"], &["Lib", "Lib"],
+                &["Set", "Verify"], &["", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["Set", "ValidateProductID", "Check", "CostFinalize"],
+                &["", condition, "", ""], &["#31", order, "#33", "#1000"],
+            ]),
+        ]);
+        assert_eq!(early(&package("#32", "")).unwrap(), ["Set", "ValidateProductID", "Check"]);
+        assert_eq!(early(&package("#34", "")).unwrap(), ["Set", "Check"]);
+        assert!(early(&package("#31", "")).is_none());
+        assert!(early(&package("#32", "Flag")).is_none());
+        let collision = sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[&["ValidateProductID"], &["#1"], &["Lib"], &["Set"], &["", ""]]),
+            ("InstallExecuteSequence", &[
+                &["ValidateProductID", "CostFinalize"], &["", ""], &["#30", "#1000"],
+            ]),
+        ]);
+        assert!(early(&collision).is_none());
     }
 
     #[test]
