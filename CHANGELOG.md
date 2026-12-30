@@ -40,6 +40,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - 64-bit programs can ask how much memory the graphics card has and combine Direct3D 11 with Direct3D 12. Games made with Unity 6 can use Direct3D 12.
 - Unity and .NET programs can create folders again when they pass empty security attributes. Universe Sandbox stopped loading there.
 - 32-bit Windows programs find more functions that games import, among them those Serious Sam 3 needs to start, and can draw text on 16-bit Direct3D 9 surfaces.
+- Windows games that ask the graphics card for the monitor get one, with all its resolutions, and can use the full screen.
 
 ## 0.6.9171 (2026-12-29)
 

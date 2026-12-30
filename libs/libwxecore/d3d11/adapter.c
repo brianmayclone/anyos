@@ -4,6 +4,7 @@
 #include "dxgi_device.h"
 #include "factory.h"
 #include "device.h"
+#include "output.h"
 
 __declspec(dllimport) int GlobalMemoryStatusEx(void *);
 
@@ -82,12 +83,6 @@ static Hr dx_driver_support(Object *o, const Guid *id, uint64_t *version) {
     if (version) *version = ((DxBackend *)o)->venus ? ~0ull : 1ull << 48;
     return 0;
 }
-static Hr dx_adapter_output(Object *f, unsigned index, void **out) {
-    (void)f; (void)index;
-    if (!out) return INVALID_CALL;
-    *out = NULL;
-    return NOT_FOUND;
-}
 // The two later descriptions have the same fields. How finely the renderer can
 // be interrupted is not known, and 0 stands for the coarsest step.
 static Hr dx_adapter_desc2(DxBackend *backend, AdapterDesc2 *out) {
@@ -134,7 +129,7 @@ static void unwatch(Object *o, unsigned cookie) { (void)o; (void)cookie; }
 
 const void *const dx_adapter_methods[] = {
     dx_adapter_query, dx_adapter_retain, dx_adapter_release, com_set_data, com_set_interface,
-    com_get_data, dx_adapter_parent, dx_adapter_output, dx_adapter_desc, dx_driver_support, dx_adapter_desc1,
+    com_get_data, dx_adapter_parent, dx_output_of, dx_adapter_desc, dx_driver_support, dx_adapter_desc1,
     dx_adapter_desc2, watch_protection, unwatch, memory_info, reserve_memory, watch_budget, unwatch,
     dx_adapter_desc2
 };
