@@ -57,6 +57,14 @@ impl Rights {
                 }
                 target.refs = target.refs.checked_add(1).ok_or(ENOMEM)?;
             }
+            // Native terminal slaves carry a PTY id across dup and fork.
+            // Their master owns the lifetime. Tty, by contrast, would
+            // redirect I/O to the receiver's own pipes.
+            FdKind::PtySlave { pty_id } => {
+                if crate::ipc::pty::get_termios(pty_id).is_none() {
+                    return Err(EBADF);
+                }
+            }
             FdKind::UnixPty { end } => {
                 if !end.incref() { return Err(EBADF); }
             }
