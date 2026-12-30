@@ -420,6 +420,17 @@ impl PageLoadState {
 }
 
 impl TabState {
+    pub(crate) fn accepts_frame_response(&self, node: usize, revision: u64, src: &str) -> bool {
+        self.frame_revisions.get(&node) == Some(&revision)
+            && self.webview.accepts_frame_response(node, src)
+    }
+
+    pub(crate) fn begin_frame_navigation(&mut self, node: usize) -> u64 {
+        let revision = self.frame_revisions.entry(node).or_default();
+        *revision += 1;
+        *revision
+    }
+
     /// Drop image work only once a replacement document takes over.
     pub(crate) fn clear_document_images_and_view(&mut self) {
         self.webview.navigate_clear();
@@ -427,6 +438,7 @@ impl TabState {
         self.requested_image_urls.clear();
         self.image_request_aliases.clear();
         self.requested_iframe_snapshots.clear();
+        self.frame_revisions.clear();
         self.deferred_images_inflight.clear();
         self.early_images_inflight.clear();
     }
@@ -564,6 +576,8 @@ pub(crate) struct TabState {
     pub(crate) image_request_aliases: Vec<ImageRequestAlias>,
     /// Iframe snapshot keys already queued during this navigation.
     pub(crate) requested_iframe_snapshots: Vec<String>,
+    /// Form navigations replace the child document without changing iframe.src.
+    pub(crate) frame_revisions: alloc::collections::BTreeMap<usize, u64>,
     /// Keep the bounded submitted batch until completion. A cancelled
     /// generation produces no completion for a retained document.
     pub(crate) deferred_images_inflight: Vec<DeferredImageRequest>,
@@ -647,6 +661,7 @@ impl TabState {
             requested_image_urls: Vec::new(),
             image_request_aliases: Vec::new(),
             requested_iframe_snapshots: Vec::new(),
+            frame_revisions: alloc::collections::BTreeMap::new(),
             deferred_images_inflight: Vec::new(),
             early_images_inflight: Vec::new(),
             stylesheet_links: Default::default(),

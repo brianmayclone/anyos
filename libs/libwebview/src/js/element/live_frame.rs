@@ -265,11 +265,17 @@ pub(super) fn descendant(dom: &Dom, mut node: usize, root: usize) -> bool {
 pub(super) fn valid_frame_target(dom: &Dom, id: usize, src: &str) -> bool {
     descendant(dom, id, 0)
         && dom.tag(id) == Some(Tag::Iframe)
-        && dom.attr(id, "src").map(str::trim) == Some(src)
+        && dom.attr(id, "src").unwrap_or("").trim() == src
         && dom.attr(id, "srcdoc").is_none()
 }
 
 impl WebView {
+    /// Hosts must check the live element before presenting pixels or offering
+    /// a file, even when no child document was produced.
+    pub fn accepts_frame_response(&self, id: usize, src: &str) -> bool {
+        self.dom().is_some_and(|dom| valid_frame_target(dom, id, src))
+    }
+
     /// Signal a completed network navigation. A foreign document remains
     /// isolated: its only interaction here is a load event on the parent node.
     pub fn complete_frame_navigation(
@@ -500,10 +506,7 @@ impl LiveFrame {
     }
 
     fn attached(&self, dom: &Dom, id: usize) -> bool {
-        descendant(dom, id, 0)
-            && dom.tag(id) == Some(Tag::Iframe)
-            && dom.attr(id, "src").map(str::trim) == Some(self.source.as_str())
-            && dom.attr(id, "srcdoc").is_none()
+        valid_frame_target(dom, id, &self.source)
             && crate::sandbox::runs_scripts(dom, id)
             && self.is_current()
     }
@@ -1164,6 +1167,25 @@ mod tests {
         let id = selector::find_first(page.dom().unwrap(), "iframe").unwrap();
         assert!(!page.has_pending_js_work());
         (page, id)
+    }
+
+    #[test]
+    fn frame_response_requires_unchanged_source_and_attachment() {
+        let mut page = WebView::new(520, 360);
+        page.set_html_no_js("<body><iframe name=reply></iframe></body>");
+        let id = selector::find_first(page.dom().unwrap(), "iframe").unwrap();
+        assert!(page.accepts_frame_response(id, ""));
+        page.dom_val.as_mut().unwrap().set_attr(id, "srcdoc", "");
+        assert!(!page.accepts_frame_response(id, ""));
+        let dom = page.dom_val.as_mut().unwrap();
+        dom.remove_attr(id, "srcdoc");
+        dom.set_attr(id, "src", " about:blank ");
+        assert!(!page.accepts_frame_response(id, ""));
+        assert!(page.accepts_frame_response(id, "about:blank"));
+        let dom = page.dom_val.as_mut().unwrap();
+        let parent = dom.get(id).parent.unwrap();
+        dom.remove_child(parent, id);
+        assert!(!page.accepts_frame_response(id, "about:blank"));
     }
 
     #[test]

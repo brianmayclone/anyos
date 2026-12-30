@@ -111,6 +111,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Surf
 
+- A form that posts to a named iframe without src or srcdoc now leaves the main page open, even when the response is empty.
 - Surf can save gzip-encoded downloads larger than the 64 MiB page limit. It accepts up to 256 MiB compressed and 512 MiB unpacked and checks the file before saving it under the chosen name.
 - A double click in Downloads opens the file once and keeps the second click from reaching the page behind the list. A single click still opens the file.
 - Surf offers Mac installer packages for download when the server labels them as Apple installer XML.

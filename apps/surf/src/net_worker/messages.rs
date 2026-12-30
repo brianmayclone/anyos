@@ -78,6 +78,8 @@ pub(crate) enum FetchRequest {
     /// Same-origin/remote iframe document fetch used to render a snapshot into
     /// libwebview's iframe replacement image.
     IframeSnapshot {
+        posted: Option<http::Posted>,
+        revision: u64,
         tab_index: usize,
         /// Frame elements that lead to the page with the frame.
         within: Vec<usize>,
@@ -144,6 +146,10 @@ pub(crate) enum FetchResult {
     },
     /// The address of an embedded page leads to a file to keep.
     FrameFile {
+        src: String,
+        node_id: usize,
+        revision: u64,
+        post: bool,
         tab_index: usize,
         response: http::Response,
         generation: u32,
@@ -195,6 +201,7 @@ pub(crate) enum FetchResult {
     },
     /// Iframe document fetch completed.
     IframeSnapshotDone {
+        revision: u64,
         tab_index: usize,
         within: Vec<usize>,
         node_id: usize,

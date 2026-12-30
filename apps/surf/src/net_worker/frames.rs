@@ -167,6 +167,8 @@ pub(super) fn render_iframe_snapshot_offthread(
 /// The document of an embedded frame, with a picture of it.
 pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
     let FetchRequest::IframeSnapshot {
+        posted,
+        revision,
         tab_index,
         within,
         node_id,
@@ -186,7 +188,7 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
     // The generic subresource cache loses the final redirect
     // origin. Only unredirected frame documents use this namespace.
     let key = alloc::format!("frame:{}", cache_key(&url));
-    if let Some((body, headers)) = cache_get(&key) {
+    if let Some((body, headers)) = posted.is_none().then(|| cache_get(&key)).flatten() {
         surf_net_log!("iframe cache hit: node={} {}", node_id, src);
         let body_len = body.len();
         let (
@@ -208,6 +210,7 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
             src
         );
         enqueue_result(FetchResult::IframeSnapshotDone {
+            revision,
             tab_index,
             within,
             node_id,
@@ -233,17 +236,16 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
     surf_net_log!("fetching iframe: node={} {}", node_id, src);
     // Only the document itself, not what it needs.
     pool.files = http::Files::HandOver;
-    let loaded = http::fetch_with_destination(
-        &url,
-        &mut CookieJar::new(),
-        pool,
-        http::FetchDestination::Document,
-    );
+    let mut cookies = CookieJar::new();
+    let loaded = match &posted {
+        Some(body) => http::fetch_post(&url, body, &mut cookies, pool),
+        None => http::fetch_with_destination(&url, &mut cookies, pool, http::FetchDestination::Document),
+    };
     pool.files = http::Files::Read;
     match loaded {
-        Ok(mut resp) if resp.status >= 200 && resp.status < 400 && resp.transfer.is_none() => {
+        Ok(mut resp) if resp.status >= 200 && resp.status < 400 && !matches!(resp.status, 204 | 205) && resp.transfer.is_none() => {
             stamp_worker_timing(&mut resp.timing, request_id, submitted_ms, dequeued_ms);
-            if resp.timing.redirects == 0 && resp.final_url.is_some() {
+            if posted.is_none() && resp.timing.redirects == 0 && resp.final_url.is_some() {
                 cache_put(key, resp.body.clone(), resp.headers.clone());
             }
             let body_len = resp.body.len();
@@ -274,6 +276,7 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
                 src
             );
             enqueue_result(FetchResult::IframeSnapshotDone {
+                revision,
                 tab_index,
                 within,
                 node_id,
@@ -304,10 +307,11 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
                 src
             );
             enqueue_result(FetchResult::IframeSnapshotDone {
+                revision,
                 tab_index,
                 within,
                 node_id,
-                src,
+                src: src.clone(),
                 url,
                 body_len: resp.body.len(),
                 child_frame: None,
@@ -324,7 +328,9 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
                 generation,
             });
             if saves_files && resp.transfer.is_some() && http::download::kept_from_frame(&resp.headers) {
-                enqueue_result(FetchResult::FrameFile { tab_index, response: resp, generation });
+                enqueue_result(FetchResult::FrameFile {
+                    tab_index, node_id, revision, src, post: posted.is_some(), response: resp, generation,
+                });
             }
         }
         Err(e) => {
@@ -335,6 +341,7 @@ pub(super) fn snapshot(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
                 fetch_error_msg(e)
             );
             enqueue_result(FetchResult::IframeSnapshotDone {
+                revision,
                 tab_index,
                 within,
                 node_id,

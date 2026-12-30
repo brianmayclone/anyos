@@ -706,8 +706,9 @@ fn apply_js_host_mutations(tab_index: usize) {
             // cookies, through the synchronous host accessor.
             libwebview::js::DomMutation::SetCookie { .. } => {}
             libwebview::js::DomMutation::FormSubmit { form_node_id } => {
-                crate::callbacks::submit_form(&mut st.tabs[tab_index], form_node_id);
-                return;
+                if crate::callbacks::submit_form(tab_index, form_node_id) {
+                    return;
+                }
             }
             libwebview::js::DomMutation::ChooseFiles { node_id } => file_input::ask(tab_index, node_id),
             _ => {}
