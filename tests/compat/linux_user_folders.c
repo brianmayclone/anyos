@@ -141,6 +141,10 @@ static int accounts(int step)
 }
 
 int main(int argc, char **argv) {
+    // The pressure guest has no Linux base and therefore no /bin/sh.
+    static const char probe[] = "#!/opt/linux_user_folders --interpret\nexit 7\n";
+    if (argc > 1 && !strcmp(argv[1], "--interpret"))
+        return argc == 3 && has(argv[2], probe) ? 7 : 98;
     static const char *folders[] = { "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos" };
     char home[64], real[128], path[300], other[300], name[300] = {0};
     struct stat a, b;
@@ -205,7 +209,8 @@ int main(int argc, char **argv) {
     CHECK(!link("uf-one", "uf-hard") && !stat("uf-hard", &a) && a.st_nlink == 2 && !unlink("uf-one") && has("uf-hard", "one"));
     CHECK(!rename("uf-hard", "uf-one"));
     // Programs
-    CHECK(put("uf-run", "#!/bin/sh\nexit 7\n") && runs("./uf-run") != -1);
+    const char *script = argc == 3 && !strcmp(argv[2], "--pressure") ? probe : "#!/bin/sh\nexit 7\n";
+    CHECK(put("uf-run", script) && runs("./uf-run") != -1);
     CHECK(!chmod("uf-run", 0755) && !stat("uf-run", &a) && (a.st_mode & 0777) == 0755 && runs("./uf-run") == 7);
     CHECK(!chmod("uf-run", 0640) && !stat("uf-run", &a) && (a.st_mode & 0777) == 0640);
     // The disk knows only one spelling. Nothing may be lost by that.
