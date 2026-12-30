@@ -17,6 +17,8 @@ extern int _localtime64_s(int *, const int64_t *);
 void __stdcall GetSystemTimeAsFileTime(u32 *);
 u32 __stdcall GetTimeZoneInformation(u32 *);
 u32 __stdcall GetEnvironmentVariableA(const char *, char *, u32);
+int _access(const char *, int);
+int _waccess(const u16 *, int);
 int _stat(const char *, void *);
 int _wstat(const u16 *, void *);
 
@@ -60,6 +62,14 @@ CRT int wmemmove_s(u16 *out, size_t capacity, const u16 *src, size_t count) {
     if (count > capacity || count > SIZE_MAX / sizeof(u16)) return invalid_argument(OUT_OF_RANGE);
     __builtin_memmove(out, src, count * sizeof(u16));
     return 0;
+}
+
+// _access and _waccess validate the mode and set errno on failure.
+CRT int _access_s(const char *path, int mode) {
+    return _access(path, mode) ? *_errno() : 0;
+}
+CRT int _waccess_s(const u16 *path, int mode) {
+    return _waccess(path, mode) ? *_errno() : 0;
 }
 
 // Text

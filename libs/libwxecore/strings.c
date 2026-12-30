@@ -736,7 +736,6 @@ EXPORT int _wsplitpath_s(const Unit *path, Unit *drive, size_t drive_n,
     return split_checked(path, sizeof *path, out, cap);
 }
 
-#ifndef _M_IX86
 EXPORT int _splitpath_s(const char *path, char *drive, size_t drive_n,
                          char *dir, size_t dir_n, char *name, size_t name_n,
                          char *ext, size_t ext_n) {
@@ -744,7 +743,6 @@ EXPORT int _splitpath_s(const char *path, char *drive, size_t drive_n,
     size_t cap[] = {drive_n, dir_n, name_n, ext_n};
     return split_checked(path, sizeof *path, out, cap);
 }
-#endif
 
 EXPORT size_t wcsnlen(const Unit *s, size_t max) {
     size_t i = 0;
