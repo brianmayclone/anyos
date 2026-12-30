@@ -99,6 +99,34 @@ fn cacti_are_round_and_stand_in_the_slope() {
     assert!(steps.is_empty(), "steps beside cacti: {steps:?}");
 }
 
+/// With a stone on top it stays a block, and that one reaches the slope too.
+#[test]
+fn a_cactus_below_a_stone_reaches_the_slope() {
+    let mut world = World::with_land(815310592, land::NEWEST);
+    let [mx, mz] = desert(815310592);
+    world.ensure_chunks_around(mx, mz, 12);
+    let mut edges = 0;
+    for (x, z) in (-150..150).flat_map(|x| (-150..150).map(move |z| (mx + x, mz + z))) {
+        let base = world.natural(x, z) + 1;
+        if world.get_block(x, base, z) != block::CACTUS {
+            continue;
+        }
+        let top = (base..).find(|&y| world.get_block(x, y, z) != block::CACTUS).unwrap();
+        world.set_block(x, top, z, block::STONE);
+        let Some(slope) = relief::Slope::of(&world, x, z) else { continue };
+        let mesh = build_chunk_mesh(&world, x.div_euclid(16), z.div_euclid(16));
+        let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * FLOATS_PER_VERTEX];
+        for (k, low) in slope.corners.into_iter().enumerate().filter(|(_, h)| *h < base as f32 - 0.05) {
+            let at = [(x + k as i32 % 2) as f32, low, (z + k as i32 / 2) as f32];
+            // Sides are upright, the land itself is not.
+            let hit = solid.chunks_exact(FLOATS_PER_VERTEX).any(|v| (0..3).all(|i| (v[i] - at[i]).abs() < 0.001) && v[7] == 0.0);
+            assert!(hit, "a gap below the block at {:?}, corner {k}", [x, base, z]);
+            edges += 1;
+        }
+    }
+    assert!(edges > 40, "only {edges} corners");
+}
+
 #[test]
 fn leaves_belong_to_a_tree() {
     let mut lost = Vec::new();

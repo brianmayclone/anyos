@@ -208,6 +208,26 @@ fn ends(face: usize) -> (usize, usize) {
     }
 }
 
+/// A cactus that somebody built into something is a block. Its sides go on down
+/// to where the slope begins.
+fn socket(world: &World, out: &mut Vec<f32>, [x, y, z]: [i32; 3], slope: &Slope) {
+    if world.get_block(x, y, z) != block::CACTUS || super::cactus::column(world, super::cactus::top(world, [x, y, z])).is_some() {
+        return;
+    }
+    let tile = textures::face_block_id(block::CACTUS, textures::Face::North);
+    for face in 2..6 {
+        let (left, right) = ends(face);
+        let foot = |k: usize| slope.corners[k].min(y as f32);
+        if foot(left).min(foot(right)) > y as f32 - 0.001 {
+            continue;
+        }
+        for (k, up) in [(left, false), (right, true), (left, true), (left, false), (right, false), (right, true)] {
+            let high = if up { y as f32 } else { foot(k) };
+            plain(out, [(x + k as i32 % 2) as f32, high, (z + k as i32 / 2) as f32], tile, FACE_LIGHT[face], face);
+        }
+    }
+}
+
 impl Ground {
     pub fn new(world: &World, cx: i32, cz: i32) -> Self {
         let from = [cx * 16, cz * 16];
@@ -269,6 +289,7 @@ impl Ground {
                 let id = world.get_block(x, slope.cell, z);
                 let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: [0; 4], single: false, shore: 0, shelter: super::shelter::Shelter::Open, exact: true };
                 self.top(out, x, z, slope, cell);
+                socket(world, out, [x, slope.cell + 1, z], slope);
             }
         }
     }
