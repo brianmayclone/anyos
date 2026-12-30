@@ -7,10 +7,30 @@ from unittest.mock import Mock, patch
 import xhci_hub as hub
 
 
+class DhcpExchange(unittest.TestCase):
+    def replay(self, ip=b"10.77.1.15", last=b"DHCP: ACK received"):
+        guest = Mock()
+        guest.wait.side_effect = [line + b"\r\n" for line in (
+            b"DHCP: DISCOVER sent", b"DHCP: OFFER received - IP " + ip,
+            b"DHCP: REQUEST sent for " + ip, last)]
+        hub.check_dhcp(guest, 1)
+
+    def test_isolated_lease(self):
+        self.replay()
+
+    def test_wrong_network_or_interruption(self):
+        for ip in (b"10.0.2.15", b"10.77.2.15", b"10.77.1.150"):
+            with self.assertRaisesRegex(RuntimeError, "USB DHCP"):
+                self.replay(ip)
+        for last in (b"USB Ethernet removed", b"DHCP: DISCOVER sent"):
+            with self.assertRaisesRegex(RuntimeError, "USB DHCP"):
+                self.replay(last=last)
+
+
 class EthernetCycles(unittest.TestCase):
     def replay(self, events):
         args = SimpleNamespace(dual_xhci=False, direct=True, nested=False,
-                               ethernet=True, at_boot=False)
+                               ethernet=True, dhcp=False, at_boot=False)
         guest = Mock()
         guest.log.read_bytes.return_value = b"".join(
             (b"registered USB Ethernet" if addr > 0 else b"USB Ethernet removed")
@@ -32,7 +52,7 @@ class EthernetCycles(unittest.TestCase):
 class HubAddresses(unittest.TestCase):
     def replay(self, addresses, dual=False):
         args = SimpleNamespace(dual_xhci=dual, direct=False, nested=not dual,
-                               ethernet=False, at_boot=False)
+                               ethernet=False, dhcp=False, at_boot=False)
         with patch.object(hub, "attach", side_effect=addresses), patch.object(hub, "detach"), \
                 patch.object(hub, "input_check"), patch.object(hub, "check_desktop"):
             hub.exercise(args, None, None)

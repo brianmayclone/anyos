@@ -105,6 +105,7 @@ beim Abziehen zuerst die nachgelagerten Geräte entfernt.
 ```bash
 python3 tests/compat/xhci_hub.py --output build/usb-control --direct
 python3 tests/compat/xhci_hub.py --output build/usb-hotplug --ethernet
+python3 tests/compat/xhci_hub.py --output build/usb-dhcp --nested --dhcp
 python3 tests/compat/xhci_hub.py --output build/usb-nested --ethernet --nested --at-boot \
   --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf
 ```
@@ -122,8 +123,14 @@ Test beide Kernelkopien im privaten Overlay auf der EFI- und der Datenpartition.
 Nach dem Lauf bleiben die Protokolle im Ausgabeordner. Die temporäre Testplatte
 wird auch bei einem Testfehler entfernt. `--direct` prüft die Geräte ohne Hub.
 `--at-boot` verbindet sie schon vor dem Start. `--nested` verwendet zwei Hubs.
-`--ethernet` prüft die Anmeldung und Entfernung des USB-Netzwerkadapters
-ohne Netzwerkverkehr. QEMUs `usb-hub` arbeitet mit 12 Mbit/s. SuperSpeed,
+`--ethernet` prüft die Anmeldung und Entfernung des USB-Netzwerkadapters.
+`--dhcp` schließt diese Prüfung ein und verbindet den Adapter beim Einstecken
+mit einem isolierten QEMU-Netz. Jeder Durchgang verwendet eine neue
+MAC-Adresse und ein eigenes Subnetz, damit eine bestehende Adresse nicht
+genügt. Der Test verlangt ein Angebot für 10.77.N.15 (N ab 1), die passende
+Anfrage und eine DHCP-Bestätigung.
+Der Test misst keinen Durchsatz. `--at-boot` ist mit `--dhcp` ausgeschlossen.
+QEMUs `usb-hub` arbeitet mit 12 Mbit/s. SuperSpeed,
 USB-C-Stromversorgung und Display-Ausgabe benötigen separate Hardwaretests.
 
 ## DPI

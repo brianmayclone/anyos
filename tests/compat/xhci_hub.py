@@ -34,11 +34,25 @@ class Qmp:
         time.sleep(.2)
 
 
-def attach(guest, qmp, name, driver, port, cold=False, bus="usbx.0"):
+def check_dhcp(guest, cycle):
+    # The boot NIC uses 10.0.2.0/24. ACK lines carry no address, so reject
+    # intervening exchanges and disconnects instead of skipping over them.
+    ip = f"10.77.{cycle}.15".encode()
+    for expected in (b"DISCOVER sent", b"OFFER received - IP " + ip,
+                     b"REQUEST sent for " + ip, b"ACK received"):
+        event = rb"DHCP: ([^\r\n]*)[\r\n]|USB Ethernet removed"
+        data = guest.wait(event, 15)
+        check(re.search(event, data)[1] == expected, f"USB DHCP expected {expected}: {data[-160:]!r}")
+
+
+def attach(guest, qmp, name, driver, port, cold=False, bus="usbx.0", dhcp=0):
     print(f"{'Boot' if cold else 'Attach'} {driver} on {port}", flush=True)
     if not cold:
         guest.offset = guest.log.stat().st_size
-        qmp.command("device_add", driver=driver, id=name, bus=bus, port=port)
+        options = {}
+        if dhcp:
+            options = {"netdev": f"hubnet{dhcp}", "mac": f"52:54:00:aa:bb:{dhcp:02x}"}
+        qmp.command("device_add", driver=driver, id=name, bus=bus, port=port, **options)
     marker = {
         "usb-hub": rb"Hub: probing hub at address (\d+)",
         "usb-kbd": rb"\[USB-HID\] registered Keyboard \(addr=(\d+), [^\n]*Xhci\)",
@@ -51,6 +65,9 @@ def attach(guest, qmp, name, driver, port, cold=False, bus="usbx.0"):
     check(match is not None, f"{driver} on {port}: {data[-180:]!r}")
     if driver == "usb-hub":
         guest.wait(rb"Hub: \d+ ports, power-on delay", 5)
+    if dhcp:
+        check_dhcp(guest, dhcp)
+        print(f"PASS USB DHCP on address {int(match[1])}", flush=True)
     return int(match[1])
 
 
@@ -152,7 +169,9 @@ def exercise(args, guest, qmp):
     ethernet_events = []
 
     def attach_all(entries, cold=False, live=()):
-        ids = [attach(guest, qmp, *entry, cold=cold) for entry in entries]
+        cycle = len(ethernet_events) // 2 + 1 if args.dhcp else 0
+        ids = [attach(guest, qmp, *entry, cold=cold, dhcp=cycle if entry[1] == "usb-net" else 0)
+               for entry in entries]
         check_addresses([*live, *ids])
         for entry, addr in zip(entries, ids):
             if entry[1] == "usb-net":
@@ -206,16 +225,26 @@ def main():
     parser.add_argument("--at-boot", action="store_true", help="attach initial tree before boot")
     group.add_argument("--direct", action="store_true", help="control run without a hub")
     parser.add_argument("--ethernet", action="store_true", help="also check usb-net binding and removal")
+    parser.add_argument("--dhcp", action="store_true", help="hotplug USB Ethernet and require isolated DHCP on every connection")
     parser.add_argument("--root", action="store_true", help="the image has no standard user, as after a build")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
     args = parser.parse_args()
+    if args.dhcp:
+        if args.at_boot:
+            parser.error("--dhcp requires hotplug")
+        args.ethernet = True
     if args.dual_xhci and (args.at_boot or args.ethernet):
         parser.error("--dual-xhci uses a fixed hotplug fixture")
     if args.image and (args.root or args.kernel):
         parser.error("--image uses the installed kernel and personal account")
     args.usb_hotplug = True
-    args.adjust_qemu = lambda cmd: cmd + ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"]
+    extra = ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"]
+    if args.dhcp:
+        # A reconnected MAC may keep its lease. Use a fresh adapter and subnet each time.
+        for cycle in range(1, 3 if args.direct else 4):
+            extra += ["-netdev", f"user,id=hubnet{cycle},restrict=on,net=10.77.{cycle}.0/24,ipv6=off"]
+    args.adjust_qemu = lambda cmd: cmd + extra
     if args.at_boot:
         hubs, devices = topology(args)
         args.usb_boot_devices = hubs + devices
