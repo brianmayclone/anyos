@@ -20,7 +20,8 @@ into the search field. Check that the local result remains visible and
 the **Search Microsoft Store** button is idle. Press Tab until the focus
 outline reaches that button. Press Enter and check that the unavailable
 message offers **Retry**. Return to the search field without changing the
-query and use Shift+Tab to reach **Retry**. Press Space to retry.
+query. Press Shift+Tab once to focus the PuTTY result and again to reach
+**Retry**. Press Space to retry.
 
 For an exact count in a temporary test build, log a fixed marker just
 before the call to `libmsstore::search` in the Store worker. Omit the
@@ -29,7 +30,10 @@ Space. Moving focus alone must never start a search.
 
 ## Keyboard review of the selected edition
 
-On the offline PuTTY page start with **Linux** selected. Focus the search
+Type `putty` in the offline Store search field. Press Shift+Tab once.
+Check that the outline surrounds the icon, title and description while
+**Get** remains outside it. Press Enter. The PuTTY page should open with
+**Linux** selected and no installation prompt. Focus the search
 field without editing it and press Shift+Tab to focus **Windows**. Press
 Enter and check that only the edition changes. No installer review should
 open yet. Focus the search field again and press Shift+Tab twice to reach
@@ -40,6 +44,11 @@ Press Escape. Check that the Windows card remains selected and **Get**
 still has focus. Compare the page with the capture taken before Enter.
 Check the log for any new installer staging file or WXE launch during
 the dialog and after dismissal.
+
+For a two-column search grid, type `editor` and press Shift+Tab. Check
+that Right moves focus to the next column and Down stays in that column.
+Press Space and compare the detail title with the last focused result.
+Check that no installer starts.
 
 ## Slow transfers
 

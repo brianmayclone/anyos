@@ -384,11 +384,16 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     let status = apkg::get_status(pkg, &state.installed);
     let tc = ui::theme::colors();
     let view = &state.content;
-    let icon = state.artwork.icon(pkg, 48);
-    icon.set_position(x, y + 9);
-    view.add(&icon);
     let unsupported = pkg.unavailable();
-    let suffix=if unsupported{0}else{92};
+    let suffix = if unsupported { 0 } else { 92 };
+    // Keep the quick action outside the keyboard group of detail links.
+    let hit = ui::View::new();
+    hit.set_position(x, y);
+    hit.set_size(width - suffix, 64);
+    hit.set_color(0);
+    let icon = state.artwork.icon(pkg, 48);
+    icon.set_position(0, 9);
+    hit.add(&icon);
     let label_width = width - 64 - suffix;
     let mut name = String::from(pkg.product_title());
     if ui::measure_text(&name, 1, 14).0 > label_width {
@@ -397,12 +402,9 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
         }
         name.push('…');
     }
-    view.add(&text(&name, x + 60, y + 9, label_width, 14, tc.text, true));
-    let subtitle = fit(if unsupported {t("Not supported yet")}else{summary(pkg)}, label_width, 12);
-    view.add(&text(&subtitle, x + 60, y + 31, label_width, 12, tc.text_secondary, false));
-    // Icon, name and description all lead to the details.
-    let hit = text("", x, y, width - suffix, 12, tc.text, false);
-    hit.set_size(width - suffix, 64);
+    hit.add(&text(&name, 60, 9, label_width, 14, tc.text, true));
+    let subtitle = fit(if unsupported { t("Not supported yet") } else { summary(pkg) }, label_width, 12);
+    hit.add(&text(&subtitle, 60, 31, label_width, 12, tc.text_secondary, false));
     hit.on_click(move |_| {
         let s = crate::app();
         s.detail = Some(index);
