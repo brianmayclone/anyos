@@ -421,19 +421,21 @@ pub fn set_winsize(id: u32, rows: u16, cols: u16) -> bool {
     if rows == 0 || cols == 0 {
         return false;
     }
-    let changed = {
+    let (changed, group) = {
         let mut ptys = PTYS.lock();
-        if let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) {
-            let changed = pty.rows != rows || pty.cols != cols;
-            pty.rows = rows;
-            pty.cols = cols;
-            changed
-        } else {
-            return false;
-        }
+        let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) else { return false };
+        let changed = pty.rows != rows || pty.cols != cols;
+        pty.rows = rows;
+        pty.cols = cols;
+        (changed, pty.dynamic.as_ref().map(|state| state.foreground().unwrap_or(0)))
     };
-    if changed {
-        let _ = crate::task::scheduler::send_signal_to_pty(id, crate::ipc::signal::SIGWINCH);
+    match group {
+        _ if !changed => {}
+        // Programs in a terminal of tmux belong to it by their session only.
+        Some(group) => crate::task::scheduler::send_terminal_signal(0, group, crate::ipc::signal::SIGWINCH),
+        None => {
+            let _ = crate::task::scheduler::send_signal_to_pty(id, crate::ipc::signal::SIGWINCH);
+        }
     }
     true
 }
