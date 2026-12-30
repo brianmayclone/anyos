@@ -12,10 +12,13 @@ pub fn windows_icon(product: &str) -> Option<&'static str> {
 
 #[test]
 fn windows_icons_require_the_exact_catalog_identifier() {
-    for id in ["7zip.7zip", "Notepad++.Notepad++", "SumatraPDF.SumatraPDF", "XP89DCGQ3K6VLD"] {
+    for id in ["7zip.7zip", "Notepad++.Notepad++", "SumatraPDF.SumatraPDF", "XP89DCGQ3K6VLD", "XP8LFCZM790F6B"] {
         let key = windows_icon(id).unwrap();
         assert!(vendor(key).is_some());
     }
+    // The stable release uses its own cross-platform icon.
+    assert_eq!(windows_icon("XP9KHM4BK9FZ7Q"), None);
+    assert_eq!(windows_icon("XP8LFCZM790F6B.beta"), None);
     for id in ["7-Zip", "7zip.7zip.beta", "7zip.7zip/other", "Notepad++", ""] {
         assert_eq!(windows_icon(id), None);
     }
