@@ -208,9 +208,10 @@ On anyOS 0.6.9436, the first personal administrator downloaded
 Downloads in Finder ([#2875](https://github.com/brianmayclone/anyos/issues/2875)).
 Both `appxdeploy.exe` and its launcher returned `0x8009200D`
 (`AUTH_BAD_MESSAGE`). WXE could not process the signature message.
-The installer uses the same warning for several errors, including a missing
-signature and an untrusted root. This run identifies neither the exact
-unsupported field nor the signer’s trust chain.
+The installer in 0.6.9436 used the same warning for several errors,
+including a missing signature and an untrusted root. The current installer
+reports that it could not read the package signature for this status.
+The exact field and the signer’s trust chain remain unknown.
 
 WXE accepts the Microsoft package signature profile described above.
 The additional vendor checks in `authenticode_vendor.h` cover PE, MSI and

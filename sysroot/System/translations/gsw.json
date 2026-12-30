@@ -6014,6 +6014,7 @@
   "You find the app in Applications.": "Du findsch d App under Programm.",
   "Install apps only from sources you trust.": "Installier nur Apps us Quelle, wo du vertrausch.",
   "The package was changed after it was signed.": "S Paket isch nach em Signiere veränderet worde.",
+  "anyOS could not read the package signature.": "anyOS het d Signatur vom Paket nöd chönne läse.",
   "The package has no signature that anyOS trusts.": "S Paket het kei Signatur, wo anyOS vertraut.",
   "The signature could not be checked. Check the network connection and try again.": "D Signatur het nöd chöne prüeft werde. Prüef d Netzwerkverbindig und versuech’s nomal.",
   "A newer version is already installed.": "E neueri Version isch scho installiert.",
