@@ -20,7 +20,7 @@ pub(crate) struct Purpose {
 /// clear sentences below need the exact path. A warning does not: rather one
 /// too many than one that another spelling avoids.
 fn loss(name: &str, action: &str) -> Option<(&'static str, &'static str)> {
-    let (allow, erase, format) = (tr("Authorize", "Erlauben"), tr("Delete", "Löschen"), tr("Format", "Formatieren"));
+    let (allow, erase, format) = (tr("Authorize", "Erlauben"), tr("Delete", "Löschen"), tr("Erase", "Formatieren"));
     let all = tr("Data on a disk is erased for good.", "Daten auf einem Laufwerk werden endgültig gelöscht.");
     match (name, action) {
         ("fdisk", "initialize" | "delete") => Some((all, erase)),
@@ -133,7 +133,7 @@ mod tests {
             "//System/sbin/fdisk format a", "'/System/sbin/fdisk' format a", "rm -r /Users", "/System/bin/RM -r a"] {
             assert!(purpose(line).loss.is_some(), "{line}");
         }
-        assert_eq!(purpose("/System/sbin/fdisk format hd0p1").verb, "Format");
+        assert_eq!(purpose("/System/sbin/fdisk format hd0p1").verb, "Erase");
     }
 
     #[test]

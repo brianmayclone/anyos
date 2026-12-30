@@ -28,7 +28,7 @@ Enter open and close it there, and that never agrees to anything.
 | --- | --- |
 | Names | In quotes, because a program chooses its own. Long ones lose their middle and keep the ending, characters that cannot be seen appear as `<U+202E>` |
 | Windows packages | The name of the package or batch file instead of `msiexec.exe` or `cmd.exe`, only if the command leaves no doubt which file it is |
-| What is lost | A command that erases a disk, a partition or files says so with a sign, and its button is called Delete or Format. The name of the program decides, in any spelling and folder |
+| What is lost | A command that erases a disk, a partition or files says so with a sign, and its button is called Delete or Erase. The name of the program decides, in any spelling and folder |
 | Shells and the like | That they run further commands, which are in the details |
 | Unknown commands | Their name, and that they want administrator rights |
 | `aos` | Which program asks |

@@ -68,7 +68,7 @@ fn a_package_is_named_only_without_doubt() {
     let number = "{23170F69-40C1-2702-2600-000001000000}";
     for (args, name) in [
         ("/i \"C:\\Users\\a b\\My Tool.msi\" /qb", "My Tool.msi"), ("/qn /i C:\\Tool.MSI ALLUSERS=1", "Tool.MSI"),
-        ("/i \"C:\\a.msi\" TARGET=\"D:\\b c\"", "a.msi"),
+        ("/i \"C:\\b.msi\" /qf+", "b.msi"), ("/i \"C:\\a.msi\" TARGET=\"D:\\b c\"", "a.msi"),
     ] {
         assert_eq!(wording::windows(ENGINE, args), (name, false), "{args}");
     }
