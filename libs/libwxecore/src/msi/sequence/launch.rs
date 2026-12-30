@@ -109,3 +109,47 @@ mod tests {
         assert_eq!(compare("𐀀", "\u{e000}", false), Some(Ordering::Less));
     }
 }
+
+#[test]
+#[ignore = "WXE_TEST_STORAGES_MSI with a raw Windows major version registry search"]
+fn preview_version_search() {
+    use super::super::{appsearch, compound, options::Options};
+    use std::os::unix::fs::FileExt;
+
+    let file = std::fs::File::open(std::env::var("WXE_TEST_STORAGES_MSI").unwrap()).unwrap();
+    let size = file.metadata().unwrap().len() as usize;
+    let db = compound::decode_metadata(size, |at, out| {
+        file.read_exact_at(out, at as u64).ok()
+    }).unwrap();
+    for (view, major) in [(2, 10u32), (18, 1), (18, 9), (18, 10), (18, 11)] {
+        let mut options = Options::default();
+        options.registry = true;
+        let mut requested = Vec::new();
+        let search = appsearch::query(&db, &options, |root, path, name| {
+            if matches!(root, 2 | 18)
+                && path.eq_ignore_ascii_case(r"Software\Microsoft\Windows NT\CurrentVersion")
+                && name.eq_ignore_ascii_case("CurrentMajorVersionNumber")
+            {
+                requested.push(root);
+                if view == root {
+                    return Ok(Some((4, major.to_le_bytes().to_vec())));
+                }
+            }
+            Ok(None)
+        }).unwrap();
+        assert!(!requested.is_empty());
+        assert_eq!(search.unsupported, 0);
+        let raw = alloc::format!("#{major}");
+        assert!(search.values.values().flatten().all(|value| value == &raw));
+        let found = search.values.values().flatten().count();
+        assert_eq!(found != 0, requested.contains(&view));
+        options.search = Some(search);
+        for admin in [false, true] {
+            let preview = super::cost_for_user(&db, &options, false, admin).unwrap();
+            std::println!(
+                "version search requested={requested:?} supplied={view} major={major} \
+                 found={found} admin={admin} refused={}", preview.refused
+            );
+        }
+    }
+}

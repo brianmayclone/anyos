@@ -683,6 +683,23 @@ Only the successful install should publish MsiFeatures/hello.txt (5 bytes).
 This checks the two comparison thresholds without writing registry values
 or distinguishing views that expose the same version.
 
+For a host-only view comparison set `WXE_TEST_STORAGES_MSI` to an MSI
+with a raw CurrentMajorVersionNumber lookup and run the MSI host binary
+with `--ignored --nocapture preview_version_search`. The probe reads
+metadata and supplies a simulated HKLM DWORD in just one view per case.
+Root 2 is the 32-bit view and 18 the 64-bit view. Other lookups miss.
+Each row reports the requested roots, number of resolved properties and
+the aggregate preview refusal flag for one simulated privilege level.
+The flag also covers type 19 actions that stop installation.
+An unset refusal flag cannot establish that every condition was resolved
+or that installation will succeed.
+
+With the registry fixtures above, only root 18 supplies the property.
+Version 10 clears the version check in pass.msi and fails it in block.msi.
+Version 1 fails both. Versions 9 and 11 clear both because the raw text
+`#9` sorts after `#10` and `#11`. This comparison uses the host preview
+and makes no changes to the guest registry.
+
 To combine the registry and privilege checks, run
 `python3 tests/compat/windows_msi_privilege.py --registry --build OUT`.
 Use the two-account worker procedure above with the three MSIs in OUT.
