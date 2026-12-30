@@ -28,6 +28,8 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/clipboard64.h");
     println!("cargo:rerun-if-changed=win32/clipboard_text.h");
     println!("cargo:rerun-if-changed=win32/clipboard_files.h");
+    println!("cargo:rerun-if-changed=win32/edit_stream.h");
+    println!("cargo:rerun-if-changed=win32/rtf_text.h");
     println!("cargo:rerun-if-changed=win32/double_click.h");
     println!("cargo:rerun-if-changed=win32/key_target.h");
     println!("cargo:rerun-if-changed=win32/radio_click.h");

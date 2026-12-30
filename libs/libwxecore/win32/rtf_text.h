@@ -76,11 +76,13 @@ static int rtf_text(const uint8_t *src, size_t size, uint16_t *out, size_t capac
                 size_t len = i - start;
                 int negative = i < size && src[i] == '-';
                 if (negative) ++i;
-                int value = 0;
+                // Metadata such as list IDs can span the signed 32-bit range.
+                // Accumulate one more digit before checking either endpoint.
+                int64_t value = 0;
                 size_t digits = i;
                 while (i < size && src[i] >= '0' && src[i] <= '9') {
-                    if (value > 100000000) return -1;
                     value = 10 * value + src[i++] - '0';
+                    if (value > (int64_t)INT32_MAX + negative) return -1;
                 }
                 int has_value = digits != i;
                 if (negative) value = -value;

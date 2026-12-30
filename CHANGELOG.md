@@ -31,6 +31,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- The Visual Studio Code installer now shows readable license text. Some 32-bit Windows installers previously displayed raw RTF when a document included large numeric identifiers.
 - Windows Installer can keep existing shortcuts when another installer encoded the same launch settings differently (#2419).
 - The 32-bit 7-Zip File Manager can show the SHA-256 checksum of a downloaded file (#2858).
 - The Firefox 162.0.2 installer for Windows now finishes its setup wizard from Downloads (#2866). The browser still fails to load XPCOM on first launch (#2889).
