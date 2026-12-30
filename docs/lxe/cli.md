@@ -336,7 +336,7 @@ and looks up the current command on every launch.
 - The LXE package manager resolves Debian dependencies, adds runtime tools
   for X11, GTK and Mesa, and builds the installed toolkit caches. It does
   not run arbitrary Debian maintainer scripts. If packages of LaTeX came or
-  went, it sets LaTeX up again, which takes about a minute. Some packages need additional
+  went, it sets LaTeX up again. Some packages need additional
   configuration. A visible icon establishes that the package is installed.
   Consult the Store for the tested functionality of each app.
 

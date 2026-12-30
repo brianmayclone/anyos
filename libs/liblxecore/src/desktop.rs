@@ -292,14 +292,16 @@ pub(crate) fn sync(config: &LxeConfig, restore: bool) -> bool {
     }
     let mut present = Vec::new();
     existing(APPLICATIONS, 0, &mut present);
-    let endings = addresses::endings(config);
+    // Reading all types takes a while, and mostly nothing is missing.
+    let mut endings = None;
     let mut ok = true;
     for id in names {
         if !present.iter().any(|(name, _)| *name == id) {
             let Some(app) = lookup(config, &id) else {
                 continue;
             };
-            if !publish(config, &id, &app, &endings) {
+            let endings = endings.get_or_insert_with(|| addresses::endings(config));
+            if !publish(config, &id, &app, endings) {
                 println!("lxe: cannot create application for {}", id);
                 ok = false;
                 continue;

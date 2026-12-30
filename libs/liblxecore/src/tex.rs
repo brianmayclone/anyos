@@ -71,7 +71,7 @@ pub(crate) fn configure(config: &crate::config::LxeConfig, run: impl Fn(&str, &s
         |name| fs::read_to_string(&format!("{info}/{name}.list")).ok(),
     );
     if changed {
-        println!("Setting up LaTeX. This takes about a minute.");
+        println!("Setting up LaTeX. This takes a moment.");
         for step in STEPS {
             let args = format!("PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root {step}");
             if !run(&place("/usr/bin/env"), &args) {
