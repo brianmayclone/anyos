@@ -49,7 +49,11 @@ python3 tests/compat/store_keyboard.py --image build/common-base/clean/anyos-uef
 ```
 
 The test checks the result focus, the review window of the Store process,
-the restored view after Escape and the return to the result list. Inspect
+the restored view after Escape and the return to the result list. It then
+turns off Microsoft searches, restarts the Store in the same profile and
+checks that the local result remains while the online button stays hidden.
+Finally it restores the option. This offline check covers the visible setting
+across a process restart. It does not measure network traffic. Inspect
 `verify-review.png` for the publisher, version and URL. The test does not
 read the text or approve installation.
 

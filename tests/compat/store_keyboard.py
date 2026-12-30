@@ -13,16 +13,51 @@ from linux_gui import boot, parser
 from run import check
 
 
-def exercise(guest):
+def launch(guest, first):
     guest.key("alt-r")
     guest.wait(rb"size=580x64")
     time.sleep(.4)
     guest.enter("app store")
-    guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
-    guest.allow()
+    if first:
+        guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
+        guest.allow()
     window = rb"first_present tid=(\d+) win=\d+ size=964x\d+"
     tid = re.search(window, guest.wait(window))[1]
     time.sleep(2)
+
+    return tid
+
+
+def check_settings(guest, capture, tid, results):
+    # Compare only the online action and local result, excluding focus in
+    # the sidebar and the title bar of each new Store process.
+    action = (278, 66, 399, 90)
+    row = (215, 101, 565, 168)
+    enabled = results.crop(action)
+    check(enabled.convert("L").getextrema()[1] > 120, "missing online search button")
+    capture("settings", "ctrl-f", "tab", "ret")
+    disabled = capture("disabled", "tab", "spc", "esc")
+    check(disabled.crop(action).convert("L").getextrema()[1] < 80, "online action still visible")
+    check(disabled.crop(row) == results.crop(row), "local result changed when opting out")
+
+    guest.key("alt-f4")
+    time.sleep(2)
+    check(launch(guest, False) != tid, "expected a new Store process")
+    guest.key("ctrl-f")
+    time.sleep(.4)
+    guest.text("putty")
+    time.sleep(1)
+    reopened = capture("reopened")
+    check(reopened.crop(action) == disabled.crop(action), "online search setting was lost")
+    check(reopened.crop(row) == results.crop(row), "local result missing after restart")
+    capture("settings-off", "ctrl-f", "tab", "ret")
+    restored = capture("restored", "tab", "spc", "esc")
+    check(restored.crop(action) == enabled, "online search did not return")
+    print("PASS local result and search opt-out survived Store restart")
+
+
+def exercise(guest):
+    tid = launch(guest, True)
 
     def capture(name, *keys):
         for key in keys:
@@ -55,6 +90,7 @@ def exercise(guest):
     content = (200, 0, results.width, results.height)
     check(back.crop(content) == results.crop(content), "result list changed after return")
     check(capture("again", "alt-left") == back, "second Back changed the list")
+    check_settings(guest, capture, tid, results)
     log = guest.log.read_bytes()
     check(len(re.findall(review, log)) == 1, "expected exactly one review")
     start = re.search(rb"spawn: '/Applications/App Store.app' -> T" + tid + rb" ", log)
