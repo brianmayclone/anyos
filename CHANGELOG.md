@@ -188,6 +188,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Mac programs
 
+- Mac apps with a bundle identifier can install alongside a different app of the same name and keep their “(Mac)” suffix on updates (#2952).
 - Mac apps can now subclass `NSDocument`, track edits and link a document to its windows (#2900).
 - Mac document controllers now accept and report an autosave interval. Automatic file saving remains unsupported (#2908).
 - Mac text views can request a redraw without recalculating the text layout (#2910).
