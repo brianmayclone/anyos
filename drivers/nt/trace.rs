@@ -120,6 +120,10 @@ unsafe fn event(descriptor: *const u8, count: u32, data: *const u8) -> u32 {
     let parts = (0..count.min(24) as usize).map(|i| data.add(i * 16));
     let parts = parts.map(|p| (field::<u64>(p, 0), field::<u32>(p, 8).into()));
     crate::serial_println!("NT event {}:{}", number, describe(parts));
+    // The first ones belong to the start of every card. Later ones tell of trouble.
+    if number == 10 && (45..85).contains(&sent) {
+        super::calls::latest();
+    }
     0
 }
 unsafe extern "win64" fn write(_: u64, d: *const u8, _: u64, count: u32, data: *const u8) -> u32 {

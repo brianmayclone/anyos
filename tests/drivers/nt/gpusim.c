@@ -264,6 +264,7 @@ static API u32 open_allocation(void *device, void *o) {
 	for (u32 i = 0; i < AT(u32, o, 0); i++, info += 32) {
 		u32 ask[3] = {AT(u32, info, 0), 0, 0};
 		u64 name = CB(name_t, 11)(ask);
+		if (AT(u32, info, 16) != 16 || !AT(u64, info, 8) || AT(u64, AT(u8 *, info, 8), 0) != AT(u64, name, 0)) return INVALID;
 		if (name < (u64)allocations || name >= (u64)(allocations + 256) || !AT(u32, name, 8)) return 0xc0000008;
 		if (!AT(u64, info, 8) || AT(u32, info, 16) != 16) return INVALID;
 		AT(u64, info, 24) = name ^ 1;
@@ -363,6 +364,8 @@ static API u32 create_allocation(void *adapter, void *c) {
 		AT(u64, info, 16) = AT(u64, wish, 0);
 		AT(u32, info, 40) = AT(u32, info, 44) = SWAP(AT(u32, wish, 8));
 		AT(void *, info, 56) = allocations + slot;
+		// NVIDIA's driver clears its data here, and needs it again when it opens this.
+		AT(u64, info, 0) = AT(u32, info, 8) = 0;
 		// Programs may look at it. Of what is only on the card, the card also uses its place.
 		AT(u32, info, 64) = AT(u32, wish, 8) == 1 ? 1 | 3 << 15 : 1;
 		told[slot] = 0;

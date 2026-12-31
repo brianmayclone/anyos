@@ -591,6 +591,11 @@ fn folder() -> Option<String> {
     let found = running.iter().find(|r| r.domain.is_some_and(|d| core::ptr::eq(d, own)));
     found.map(|r| r.folder.clone())
 }
+/// The domain of the device that this thread started, without its context
+fn own_domain() -> Option<&'static context::Domain> {
+    let tid = scheduler::current_tid();
+    RUNNING.lock().iter().find(|r| r.thread == tid).and_then(|r| r.domain)
+}
 /// Take the device of this driver thread out of service.
 fn release() {
     let tid = scheduler::current_tid();

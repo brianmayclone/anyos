@@ -80,7 +80,7 @@ impl<G: Ground> Engine<G> {
             self.books.allocations.get_mut(&id).ok_or(INVALID)?.resource = group;
             Ok(())
         });
-        let result = result.and_then(|_| self.open(program, &made, &all, &mut common));
+        let result = result.and_then(|_| self.open(program, &made, &mut private, &mut common));
         if let Err(why) = result {
             for id in made {
                 self.books.allocations.remove(&id);
@@ -99,15 +99,16 @@ impl<G: Ground> Engine<G> {
     }
 
     /// The driver looks up its own names meanwhile.
-    fn open(&mut self, program: u32, made: &[u32], all: &[AllocationInfo], common: &mut [u8]) -> Result<()> {
+    fn open(&mut self, program: u32, made: &[u32], private: &mut [Vec<u8>], common: &mut [u8]) -> Result<()> {
         let device = self.program(program)?.device;
-        let info = |(&ours, a): (&u32, &AllocationInfo)| OpenInfo {
+        // From our own list: a driver may have cleared the pointers in the one it got.
+        let info = |(&ours, p): (&u32, &mut Vec<u8>)| OpenInfo {
             ours,
-            private: a.private,
-            private_bytes: a.private_bytes,
+            private: list_mut(p),
+            private_bytes: p.len() as u32,
             handle: 0,
         };
-        let mut list: Vec<OpenInfo> = made.iter().zip(all).map(info).collect();
+        let mut list: Vec<OpenInfo> = made.iter().zip(private).map(info).collect();
         let mut open = OpenAllocation {
             count: list.len() as u32,
             list: list.as_mut_ptr() as u64,

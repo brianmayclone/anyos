@@ -8,7 +8,7 @@
 //! the floating point registers, so they need no care.
 use crate::sync::spinlock::Spinlock;
 use alloc::{string::String, vec::Vec};
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 const ENTRIES: usize = 1024;
 /// A driver that works calls thousands of times a second.
@@ -98,6 +98,11 @@ unsafe extern "win64" fn show(number: u32, stack: *mut u64) -> u64 {
         let list = IMPORTS.lock();
         let import = &list[number as usize];
         if import.quiet {
+            let a = |i: usize| stack.add(i).read();
+            let at = NEXT.fetch_add(1, Ordering::Relaxed) as usize % RECENT;
+            let tid = crate::task::scheduler::current_tid().into();
+            let all = [number.into(), tid, a(0), a(1), a(2), a(4), stack as u64];
+            LATEST[at].iter().zip(all).for_each(|(to, value)| to.store(value, Ordering::Relaxed));
             return import.target;
         }
         (import.name.clone(), import.target)
@@ -124,6 +129,27 @@ unsafe extern "win64" fn show(number: u32, stack: *mut u64) -> u64 {
         stack.add(4).write(&raw const nt_call_return as u64);
     }
     target
+}
+
+/// Calls that are only counted, for the moment when the driver reports trouble:
+/// function, thread, three arguments, caller and stack
+const RECENT: usize = 512;
+static LATEST: [[AtomicU64; 7]; RECENT] = [const { [const { AtomicU64::new(0) }; 7] }; RECENT];
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+/// The last of them on this thread, the oldest first
+pub(super) fn latest() {
+    if !ON.load(Ordering::Relaxed) {
+        return;
+    }
+    let tid = u64::from(crate::task::scheduler::current_tid());
+    let next = NEXT.load(Ordering::Relaxed) as usize;
+    let all = (1..=RECENT).map(|back| LATEST[next.wrapping_sub(back) % RECENT].each_ref().map(|v| v.load(Ordering::Relaxed)));
+    let own: Vec<[u64; 7]> = all.filter(|c| c[1] == tid && c[5] != 0).take(18).collect();
+    for [number, _, a, b, c, from, stack] in own.into_iter().rev() {
+        let name = IMPORTS.lock().get(number as usize).map(|i| i.name.clone()).unwrap_or_default();
+        crate::serial_println!("NT before {} {:#x} {:#x} {:#x} from {:#x} stack {:#x}", name, a, b, c, from, stack);
+    }
 }
 
 /// A call whose answer is not there yet
