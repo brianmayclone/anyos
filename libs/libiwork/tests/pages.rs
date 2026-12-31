@@ -198,6 +198,45 @@ fn greedy_files_are_refused() {
     refused(objects);
 }
 
+/// Many cells that name the same long text
+#[test]
+fn cells_share_their_text() {
+    let table = |rows: u64| {
+        let mut maker = sample();
+        let cell = [&[5, 3, 0, 0, 0, 0, 0, 0][..], &8u32.to_le_bytes(), &1u32.to_le_bytes()].concat();
+        let line = |row| new().number(1, row).bytes(6, &cell).bytes(7, &vec![0; 2000]);
+        maker.add(64, 6002, (0..rows).fold(new().number(1, 0), |tile, row| tile.sub(5, line(row))));
+        maker.add(65, 6005, new().number(1, 1).sub(3, new().number(1, 1).text(3, &"x".repeat(100_000))));
+        maker.change(MODEL, |fields| fields.number(6, rows).number(7, 1000));
+        maker.file()
+    };
+    let store = Store::open(table(100)).unwrap();
+    let grid = Grid::read(&store, TABLE).unwrap();
+    let mut texts = grid.cells.values().map(|cell| if let Value::Text(text) = &cell.value { text } else { panic!() });
+    let first = texts.next().unwrap();
+    assert_eq!((first.len(), texts.filter(|text| std::sync::Arc::ptr_eq(first, text)).count()), (100_000, 99_999));
+    assert_eq!(read(table(200)).unwrap_err(), Error::TooLarge);
+}
+
+/// Until 2016 a menu stores only the place of what was chosen.
+#[test]
+fn menus_show_what_was_chosen() {
+    let chosen = |place: f64| {
+        let mut maker = sample_with(true);
+        let cell = number_cell(true, 2, 0x24, &[&1u32.to_le_bytes(), &place.to_le_bytes()]);
+        maker.add(64, 6002, new().number(1, 0).sub(5, row(true, 1, &[Some(cell)])));
+        maker.add(68, 6005, new().number(1, 2).sub(3, new().number(1, 1).sub(6, new().number(1, 266).number(39, 4))));
+        maker.add(80, 6005, new().number(1, 7).sub(3, new().number(1, 4).to(4, 81)));
+        let items = new().sub(2, new().number(1, 1)).sub(2, new().number(1, 5).sub(5, new().text(1, "Birne")));
+        maker.add(81, 6206, items.sub(2, new().number(1, 4).sub(4, new().double(1, 2.5))));
+        let store = Store::open(maker.file()).unwrap();
+        let grid = Grid::read(&store, TABLE).unwrap();
+        grid.cells.get(&(1, 0)).map(|cell| cell.value.clone()).unwrap_or_default()
+    };
+    assert_eq!([chosen(0.0), chosen(1.0)], [Value::Empty, Value::Text("Birne".into())]);
+    assert_eq!([chosen(2.0), chosen(3.0)], [Value::Number(2.5.into()), Value::Error]);
+}
+
 #[test]
 fn a_huge_table_is_refused() {
     for (rows, columns) in [(u64::MAX, 3), (900_000, 9000), (3, 1 << 40)] {

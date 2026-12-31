@@ -6,12 +6,14 @@ use crate::proto::Message;
 use crate::store::{kind, Store};
 use crate::value::{Decimal, Format, Value};
 use crate::Error;
-use alloc::{collections::BTreeMap, vec, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, sync::Arc, vec, vec::Vec};
 
 pub const MOST_ROWS: usize = 1_000_000;
 pub const MOST_COLUMNS: usize = 10_000;
 /// Cells that are taken from one table
 const MOST_CELLS: usize = 1 << 22;
+/// What a cell counts as work, about the memory it takes
+const CELL: usize = 64;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cell<'a> {
@@ -69,8 +71,43 @@ fn list<'a>(store: &'a Store, id: Option<u64>) -> BTreeMap<u32, Message<'a>> {
     found
 }
 
+/// The texts, each one once, however many cells name it
+fn texts(store: &Store, id: Option<u64>) -> Result<BTreeMap<u32, Arc<str>>, Error> {
+    let texts = list(store, id).into_iter().filter_map(|(key, entry)| Some((key, entry.bytes(3)?)));
+    let shared = |(key, bytes): (u32, &[u8])| {
+        store.charge(bytes.len())?;
+        Ok((key, Arc::from(String::from_utf8_lossy(bytes))))
+    };
+    texts.map(shared).collect()
+}
+
+/// What the menus of cells offer, by the number of the menu. The first choice is "nothing".
+fn menus(store: &Store, id: Option<u64>) -> Result<BTreeMap<u32, Vec<Value>>, Error> {
+    let mut found = BTreeMap::new();
+    for (key, entry) in list(store, id) {
+        let Some(menu) = entry.reference(4).and_then(|id| store.object(id)) else { continue };
+        let mut choices = Vec::new();
+        for item in menu.message.messages(2) {
+            store.charge(CELL)?;
+            let text = || Some(Value::Text(item.message(5)?.text(1)?.into()));
+            choices.push(match item.number(1) {
+                Some(1) => Value::Empty,
+                Some(2) => item.message(2).and_then(|item| item.flag(1)).map_or(Value::Error, Value::Bool),
+                Some(4) => item.message(4).and_then(|item| item.float(1)).map_or(Value::Error, |number| Value::Number(number.into())),
+                Some(5) => text().unwrap_or(Value::Error),
+                _ => Value::Error,
+            });
+        }
+        if choices.first() == Some(&Value::Empty) {
+            found.insert(key, choices);
+        }
+    }
+    Ok(found)
+}
+
 struct Lists<'a> {
-    texts: BTreeMap<u32, Message<'a>>,
+    texts: BTreeMap<u32, Arc<str>>,
+    menus: BTreeMap<u32, Vec<Value>>,
     styles: BTreeMap<u32, Message<'a>>,
     rich: BTreeMap<u32, Message<'a>>,
     formats: BTreeMap<u32, Message<'a>>,
@@ -98,8 +135,20 @@ impl Fields<'_> {
 
 impl<'a> Lists<'a> {
     fn text(&self, key: Option<u32>) -> Value {
-        let text = key.and_then(|key| self.texts.get(&key)?.text(3));
-        text.map_or(Value::Empty, Value::Text)
+        let text = key.and_then(|key| self.texts.get(&key));
+        text.map_or(Value::Empty, |text| Value::Text(text.clone()))
+    }
+
+    /// Files until 2016 store only the place of what was chosen in a menu. Shown as a
+    /// number that would be wrong.
+    fn chosen(&self, mut cell: Cell<'a>) -> Cell<'a> {
+        if let (Value::Number(place), Some(menu)) = (&cell.value, cell.format.and_then(Format::menu)) {
+            let place = place.to_f64();
+            let choices = self.menus.get(&menu).filter(|_| place >= 0.0);
+            cell.value = choices.and_then(|all| all.get(place as usize)).cloned().unwrap_or(Value::Error);
+            cell.format = None;
+        }
+        cell
     }
 
     fn rich(&self, store: &Store, key: Option<u32>) -> Value {
@@ -264,7 +313,8 @@ impl<'a> Grid<'a> {
         }
         store.charge((rows + columns) * 32)?;
         let lists = Lists {
-            texts: list(store, data.reference(4)),
+            texts: texts(store, data.reference(4))?,
+            menus: menus(store, data.reference(16))?,
             styles: list(store, data.reference(5)),
             rich: list(store, data.reference(17)),
             formats: list(store, data.reference(22)),
@@ -311,9 +361,10 @@ impl<'a> Grid<'a> {
                 continue;
             }
             *left = left.checked_sub(1).ok_or(Error::TooLarge)?;
+            store.charge(CELL)?;
             let bytes = cells.get(usize::from(place) * unit..).ok_or(Error::Damaged)?;
             let cell = if is_new { lists.cell(store, bytes) } else { lists.old_cell(store, bytes) };
-            let cell = cell.ok_or(Error::Damaged)?;
+            let cell = lists.chosen(cell.ok_or(Error::Damaged)?);
             if cell != Cell::default() {
                 self.cells.insert((at, column as u32), cell);
             }

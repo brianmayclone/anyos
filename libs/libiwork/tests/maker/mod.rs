@@ -140,7 +140,7 @@ fn at(text: &str, part: &str) -> u64 {
     text[..text.find(part).unwrap_or_else(|| panic!("{part}"))].encode_utf16().count() as u64
 }
 
-fn number_cell(is_old: bool, kind: u8, flags: u32, values: &[&[u8]]) -> Vec<u8> {
+pub fn number_cell(is_old: bool, kind: u8, flags: u32, values: &[&[u8]]) -> Vec<u8> {
     let mut cell = if is_old { vec![4, kind, 0, 0] } else { vec![5, kind, 0, 0, 0, 0, 0, 0] };
     cell.extend(flags.to_le_bytes());
     if is_old {
@@ -150,7 +150,7 @@ fn number_cell(is_old: bool, kind: u8, flags: u32, values: &[&[u8]]) -> Vec<u8> 
     cell
 }
 
-fn row(is_old: bool, at: u64, cells: &[Option<Vec<u8>>]) -> Fields {
+pub fn row(is_old: bool, at: u64, cells: &[Option<Vec<u8>>]) -> Fields {
     let (mut bytes, mut places) = (Vec::new(), Vec::new());
     for cell in cells {
         let unit = if is_old { 1 } else { 4 };
@@ -209,6 +209,7 @@ fn add_table(maker: &mut Maker, is_old: bool) {
         .to(5, 66)
         .to(6, 67)
         .to(11, 68)
+        .to(16, 80)
         .to(17, 69)
         .to(22, 68);
     let mut model = new().text(1, "id").to(3, 70).sub(4, data).number(6, 3).number(7, 3).text(8, "Tabelle").number(9, 1);

@@ -38,7 +38,7 @@ refer to each other by number.
 | Letters, paragraphs, tabs, styles | yes | without outlines and shadows |
 | Lists | yes | a new list counts from 1 unless the file states a number |
 | Pages, sections, columns, headers, footers | yes | columns of one width |
-| Tables, joined cells, lines, numbers | yes | formulas show their last result |
+| Tables, joined cells, lines, numbers, menus | yes | formulas show their last result |
 | Joined cells of files from about 2017 to 2019 | in part | some of these files keep them in a place that is not read, the cells then stand alone |
 | Pictures, also cut ones | yes | not turned; TIFF, PDF and HEIC are not shown yet |
 | Footnotes, endnotes, comments | yes | answers stand in the comment |

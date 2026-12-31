@@ -14,7 +14,7 @@
 extern crate alloc;
 
 pub mod grid;
-mod letters;
+pub mod letters;
 mod lists;
 mod objects;
 mod page;
@@ -27,6 +27,7 @@ mod text;
 pub mod value;
 
 pub use store::{kind, App, Object, Store};
+pub use styles::chain;
 pub use text::read;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
