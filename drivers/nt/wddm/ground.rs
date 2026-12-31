@@ -134,14 +134,6 @@ impl Ground for Kernel {
                 let submit = unsafe { &*(argument as *const SubmitVirtual) };
                 crate::serial_println!("NT display: {:x?}", submit);
                 told_private(submit);
-                // Shows whether an error comes from this work or still from the one before.
-                if submit.number == 6 {
-                    let start = self.now();
-                    while self.now() - start < 1000 {
-                        self.rest();
-                    }
-                    crate::serial_println!("NT display: a second has passed before work 6");
-                }
             }
         }
         let table = if trace::on() { unsafe { tablelog::before(&function, argument) } } else { None };
