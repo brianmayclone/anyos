@@ -52,7 +52,7 @@ pub mod pci_drivers;
 pub mod pci_msi;
 #[cfg(target_arch = "x86_64")]
 mod pci_served;
-mod pci_size;
+pub(crate) mod pci_size;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod pci_msix;
 #[cfg(target_arch = "x86_64")]

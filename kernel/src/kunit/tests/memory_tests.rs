@@ -497,10 +497,10 @@ fn shortage_waits_for_ended_programs(ctx: &mut TestContext) {
 }
 
 fn size_of_a_device_range(ctx: &mut TestContext) {
-    use crate::drivers::pci::window;
-    ctx.expect_true(window(0xffff_ffff_fc00_0000) == 64 << 20, "64 MiB, a register of 32 bits");
-    ctx.expect_true(window(0xffff_fff8_0000_0000) == 32 << 30, "32 GiB, only the upper half counts");
-    ctx.expect_true(window(0xffff_f000) == 4096, "the upper half may read as zero");
-    ctx.expect_true(window(0xffe0) == 32, "ports without their high bits");
-    ctx.expect_true(window(0) == 0, "no range");
+    use crate::drivers::pci_size::bytes;
+    ctx.expect_true(bytes(0xfc00_0000, None, false) == Some(64 << 20), "64 MiB, a register of 32 bits");
+    ctx.expect_true(bytes(0xc, Some(0xffff_fff8), false) == Some(32 << 30), "32 GiB, only the upper half counts");
+    ctx.expect_true(bytes(0xffff_f000, Some(0), false) == Some(4096), "the upper half may read as zero");
+    ctx.expect_true(bytes(0xffe1, None, true) == Some(32), "ports without their high bits");
+    ctx.expect_true(bytes(0, None, false).is_none(), "no range");
 }
