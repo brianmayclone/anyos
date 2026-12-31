@@ -2306,6 +2306,7 @@
   "Testing the graphics driver": "Probando el controlador gráfico",
   "If the screen stays dark, turn the computer off and on again.": "Si la pantalla sigue oscura, apague y encienda el ordenador.",
   "The graphics driver did not work": "El controlador gráfico no ha funcionado",
+  "Graphics driver does not work": "El controlador gráfico no funciona",
   "anyOS uses the previous display and does not try this version again.": "anyOS usa la pantalla anterior y no vuelve a probar esta versión.",
   "Installed and in use.": "Instalado y en uso.",
   "Installed. Restart the computer to use it.": "Instalado. Reinicie el ordenador para utilizarlo.",

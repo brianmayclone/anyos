@@ -2306,6 +2306,7 @@
   "Testing the graphics driver": "Testowanie sterownika graficznego",
   "If the screen stays dark, turn the computer off and on again.": "Jeśli ekran pozostanie ciemny, wyłącz i włącz komputer.",
   "The graphics driver did not work": "Sterownik graficzny nie zadziałał",
+  "Graphics driver does not work": "Sterownik graficzny nie działa",
   "anyOS uses the previous display and does not try this version again.": "anyOS używa poprzedniego obrazu i nie wypróbuje tej wersji ponownie.",
   "Installed and in use.": "Zainstalowany i używany.",
   "Installed. Restart the computer to use it.": "Zainstalowany. Uruchom komputer ponownie, aby go używać.",
