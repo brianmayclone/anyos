@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import threading
 import time
 
 import display
@@ -54,7 +55,18 @@ class Guest(display.Guest):
     def login(self, *args, **options):
         """The driver starts before the login, and without programs only the log counts."""
         if self.programs:
+            threading.Thread(target=self.watch, daemon=True).start()
             super().login(*args, **options)
+
+    def watch(self):
+        """Without the card there is nothing to wait for, so a failure ends the VM."""
+        while self.process.poll() is None:
+            text = self.log.read_bytes()
+            if any(e in text for e in ENDS[:-1]):
+                time.sleep(4)
+                self.process.terminate()
+                return
+            time.sleep(1)
 
     def open_terminal(self):
         if self.programs:
