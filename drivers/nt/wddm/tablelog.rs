@@ -4,7 +4,7 @@
 //! that fails at the first work, and says nothing about why.
 use super::{
     abi_full::Place,
-    memory::abi::{mode, operation, Entry, MapWindow, Paging},
+    memory::abi::{mode, operation, Entry, MapWindow, Paging, SetRoot},
 };
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -20,6 +20,23 @@ static LAST: AtomicU64 = AtomicU64::new(0);
 static START: AtomicU64 = AtomicU64::new(0);
 /// Enough for the first program of a driver
 const STEPS: u32 = 40;
+
+/// Where the processor sees the first table, which is at the start of the card's memory
+static WINDOW: AtomicU64 = AtomicU64::new(0);
+/// Tables of the first programs are in this part of the window.
+const NEAR: u64 = 1 << 20;
+
+/// Entries of a root that say more than "nothing here". The driver adds some of its own.
+unsafe fn root(function: &Place, set: &SetRoot) {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    let (window, offset) = (WINDOW.load(Ordering::Relaxed), set.table.offset());
+    if window == 0 || offset >= NEAR || TOLD.fetch_add(1, Ordering::Relaxed) >= 6 {
+        return;
+    }
+    let all = (0..set.entries.min(2048) as usize).map(|i| (i, ((window + offset) as *const u64).add(i).read_volatile()));
+    let used: Vec<_> = all.filter(|(_, e)| e >> 12 != 0).take(24).collect();
+    crate::serial_println!("NT display: {:?} for root {:#x}, entries {:x?}", function, offset, used);
+}
 
 /// A page of a table before a call
 pub(super) struct Before {
@@ -85,6 +102,7 @@ pub(super) unsafe fn before(function: &Place, argument: u64) -> Option<Before> {
             }
             static TRIED: AtomicU32 = AtomicU32::new(0);
             if TRIED.fetch_add(1, Ordering::Relaxed) == 0 {
+                WINDOW.store(table, Ordering::Relaxed);
                 try_window(table);
             }
             Some(Before { table, words: read(table) })
@@ -118,6 +136,9 @@ unsafe fn commands(paging: &Paging) {
 pub(super) unsafe fn after(function: &Place, argument: u64, before: Option<Before>) {
     if matches!(function, Place::BuildPagingBuffer) {
         commands(&*(argument as *const Paging));
+    }
+    if matches!(function, Place::SetRootPageTable) {
+        root(function, &*(argument as *const SetRoot));
     }
     static AGAIN: AtomicU32 = AtomicU32::new(0);
     if let Some(Before { table, words }) = before {
