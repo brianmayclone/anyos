@@ -98,6 +98,12 @@ pub struct Session {
     pub draft: crate::rules::bench::Design,
     /// A plan being revised, otherwise a new machine.
     pub revising: Option<u8>,
+    /// The punched card on the bench, and which one of the stack it was.
+    pub card: crate::rules::cards::Card,
+    pub picked: Option<u8>,
+    /// The old stack that is sorted, and how its cards lie.
+    pub stack: usize,
+    pub order: crate::rules::memory::Order,
     /// The name is only a proposal, the first letter takes its place.
     pub fresh: bool,
     pub sky: u32,
@@ -148,7 +154,7 @@ impl Session {
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, tongue: Tongue::German,
-            page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, fresh: false, sky: 1, clock: 0.0,
+            page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, rolled: true,
         }
     }
@@ -376,6 +382,7 @@ impl Session {
                 'z' => self.act(Act::Open(Window::Homes)),
                 'k' => self.act(Act::Open(Window::Isles)),
                 'l' => self.act(Act::Open(Window::Lotse)),
+                'c' => self.act(Act::Open(Window::Cards(0))),
                 'b' => self.act(Act::Open(Window::Log)),
                 '?' => self.act(Act::Open(Window::Help)),
                 '1'..='7' => self.act(Act::Group(c as usize - '1' as usize)),
@@ -516,6 +523,7 @@ impl Session {
                 Note::Storm(n) => self.toast(String::from(["", "Schwacher Sturm zieht auf", "Sturm zieht auf: Halbe Kraft für alles mit Strom", "Schwerer Sturm: Der Strom wird ausfallen, Dampf läuft weiter"][n as usize & 3]), RED),
                 Note::Calm => self.toast(String::from("Der Sturm ist vorbei"), INK),
                 Note::Settled(site) => self.toast(say!("Siedler sind angekommen: {}", site.place().name), GOLD),
+                Note::Stack(site) => self.toast(say!("{}: Die Siedler fanden alte Lochkarten", site.place().name), GREEN),
                 Note::Launched(class) => self.toast(say!("Von der Helling gelaufen: {}", class.design().name), GOLD),
                 Note::Flown(m) => self.toast(say!("Mission erfüllt: {}", m.plan().name), GOLD),
                 Note::Wish(task) => self.toast(say!("LOTSE hat einen Vorschlag: {}", LIST[task as usize % LIST.len()].name), GREEN),

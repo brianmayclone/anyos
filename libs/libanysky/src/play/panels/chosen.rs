@@ -27,6 +27,8 @@ impl Draw<'_> {
             Kind::Makerspace => Some((Window::Homes, "Erfindungen")),
             Kind::Yard => Some((Window::Ships, "Luftschiffe")),
             Kind::Lab => Some((Window::Research, "Forschung")),
+            Kind::Puncher | Kind::Reader => Some((Window::Cards(0), "Lochkarten")),
+            Kind::SmallReader => Some((Window::Cards(1), "Lochkarten")),
             Kind::Computer => Some((Window::Lotse, "LOTSE")),
             Kind::Pad => Some((Window::Space, "Raumfahrt")),
             _ => None,
@@ -40,7 +42,7 @@ impl Draw<'_> {
             notes.push(String::from("Guter Standort: Algen gedeihen doppelt"));
         }
         if b.paused > 0 {
-            notes.push(String::from(if b.paused == 9 { "Angehalten von deiner Regel" } else { "Angehalten von LOTSE" }));
+            notes.push(String::from(if b.paused == crate::rules::cards::STOPPED { "Angehalten von einer Lochkarte" } else if b.paused == 9 { "Angehalten von deiner Regel" } else { "Angehalten von LOTSE" }));
         }
         if matches!(b.kind, Kind::Computer | Kind::SynthHall | Kind::Fusion) {
             let (gives, asks) = w.thinking();
@@ -64,6 +66,9 @@ impl Draw<'_> {
         }
         if b.kind == Kind::Makerspace {
             notes.push(say!("Zufriedenheit ringsum: {}", w.spirit(n)));
+        }
+        if let Some(deck) = crate::rules::cards::READERS.iter().position(|k| *k == b.kind) {
+            notes.push(say!("Karten im Stapel: {} von {}", w.decks[deck].cards.len(), crate::rules::cards::MOST[deck]));
         }
         if b.kind.dynamo() {
             notes.push(say!("Leistung: {} %", b.rate / 10));

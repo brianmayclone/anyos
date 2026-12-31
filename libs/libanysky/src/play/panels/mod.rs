@@ -31,6 +31,7 @@ use crate::words;
 mod bar;
 mod bench;
 mod books;
+mod cards;
 mod chosen;
 mod fleet;
 mod homes;
@@ -87,6 +88,8 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         Some(Window::Space) => d.space(),
         Some(Window::Lotse) => d.lotse(),
         Some(Window::Rules) => d.rules(),
+        Some(Window::Cards(deck)) => d.cards(deck),
+        Some(Window::Memories) => d.memories(),
         Some(Window::Log) => d.log(),
         Some(Window::Menu) => d.menu(),
         Some(Window::New) => d.new_game(),

@@ -1,15 +1,17 @@
 //! Everything the player can do to the world, and why it may be refused.
 
+use super::cards::Card;
 use super::goods::Good;
 use super::island::{index, inside, place, Ground, Top, CABLE, PIECE, PIPE};
 use super::kinds::Kind;
 use super::lotse::{Mode, Rule, RULES};
+use super::memory::Order;
 use super::research::Topic;
 use super::ships::{Class, CRESTS, PAINTS};
 use super::sites::Site;
 use super::space::Mission;
 use super::time::Event;
-use super::trade::Order;
+use super::trade;
 use super::world::World;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -28,7 +30,7 @@ pub enum Command {
     Switch { building: u16 },
     Upgrade { building: u16 },
     Study(Topic),
-    Trade { good: Good, order: Order },
+    Trade { good: Good, order: trade::Order },
     Rail { x: i32, y: i32 },
     /// A train for the line of this station.
     Train { station: u16, large: bool },
@@ -60,6 +62,13 @@ pub enum Command {
     Answer { wish: u8, yes: bool },
     /// Change a rule, add one behind the last or take one away.
     Rule { n: u8, rule: Option<Rule> },
+    /// Punch a card for one of the two stacks, behind the last or in place of another.
+    Punch { deck: u8, n: u8, card: Card },
+    DropCard { deck: u8, n: u8 },
+    /// One place forward.
+    RaiseCard { deck: u8, n: u8 },
+    /// Feed a stack that LOTSE left to a reader, in this order.
+    Recall { stack: u8, order: Order },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,6 +77,7 @@ pub enum Refused {
     Stream, Wet, Soil, Site, NoAir, Heat, NoYard, NoDock, NoIsle, NoPad, NotOrbit, NoCrew,
     NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy,
     NoBench, Parts, PlanName, PlanFull, PlanTaken, PlanUsed,
+    NoPuncher, NoReader, DeckFull, Jumbled,
 }
 
 impl Refused {
@@ -112,6 +122,10 @@ impl Refused {
             Refused::PlanFull => "Das Bauplanbuch ist voll",
             Refused::PlanTaken => "Der Name ist schon vergeben",
             Refused::PlanUsed => "Dieser Bauplan ist in Gebrauch.",
+            Refused::NoPuncher => "Dafür muss hier ein Kartenlocher laufen",
+            Refused::NoReader => "Dafür muss irgendwo ein Kartenleser laufen",
+            Refused::DeckFull => "In diesen Stapel passt keine Karte mehr",
+            Refused::Jumbled => "Der Leser stockt: Die Reihenfolge stimmt noch nicht",
             Refused::Unseen => "Niemand kennt diesen Ort",
         }
     }
@@ -195,7 +209,11 @@ impl World {
                     _ => return Err(Refused::Nothing),
                 }
             }
-            Command::Trade { good, order } => self.orders[good as usize] = Order { level: order.level.min(5000), ..order },
+            Command::Punch { deck, n, card } => self.punch(deck, n, card)?,
+            Command::DropCard { deck, n } => self.drop_card(deck, n)?,
+            Command::RaiseCard { deck, n } => self.raise_card(deck, n)?,
+            Command::Recall { stack, order } => self.recall(stack, order)?,
+            Command::Trade { good, order } => self.orders[good as usize] = trade::Order { level: order.level.min(5000), ..order },
         }
         Ok(())
     }

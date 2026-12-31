@@ -71,6 +71,18 @@ impl Session {
                 self.tool = if self.tool == Some(tool) { None } else { Some(tool) };
                 self.window = None;
             }
+            Act::Draft(card) => self.card = card,
+            Act::PickCard(n) => self.pick_card(n),
+            Act::Stamp => self.stamp(),
+            Act::DropCard(n) | Act::RaiseCard(n) => {
+                let Some(Window::Cards(deck)) = self.window else { return };
+                self.picked = None;
+                self.run(if matches!(act, Act::DropCard(_)) { Command::DropCard { deck, n } } else { Command::RaiseCard { deck, n } });
+            }
+            Act::Stack(n) => self.take_stack(n),
+            Act::SwapOld(n) => if n > 0 && n < self.order.len() {
+                self.order.swap(n, n - 1);
+            },
             Act::Open(w) => self.open_window(w),
             Act::Close => self.close_window(),
             Act::Speed(n) => self.speed = n,
@@ -207,6 +219,16 @@ impl Session {
                 self.shelf.look();
                 self.row = self.game.filter(|_| !self.title).or(self.shelf.cards.first().map(|c| c.id));
             }
+            Window::Cards(deck) => {
+                self.picked = None;
+                if deck == 0 {
+                    self.card.and = None;
+                }
+            }
+            Window::Memories => {
+                let new = (0..crate::rules::memory::COUNT).find(|n| self.world.stack_found(*n) && !self.world.remembers(*n));
+                self.take_stack(new.unwrap_or(self.stack));
+            }
             Window::Isles => self.place = self.world.site,
             Window::Ships if self.ship.is_none_or(|n| self.world.ship(n).is_none()) => {
                 self.ship = (0..self.world.ships.len() as u16).find(|n| self.world.ship(*n).is_some());
@@ -214,6 +236,23 @@ impl Session {
             Window::Log => self.entry = crate::rules::story::PAGES.iter().rposition(|p| (p.open)(&self.world)).unwrap_or(0),
             _ => {}
         }
+    }
+
+    /// Take a card out of the stack to change it, or put it back.
+    fn pick_card(&mut self, n: u8) {
+        let Some(Window::Cards(deck)) = self.window else { return };
+        self.picked = if self.picked == Some(n) { None } else { Some(n) };
+        if let Some(card) = self.picked.and_then(|n| self.world.decks.get(usize::from(deck))?.cards.get(usize::from(n))) {
+            self.card = *card;
+        }
+    }
+    fn stamp(&mut self) {
+        let Some(Window::Cards(deck)) = self.window else { return };
+        let n = self.picked.take().unwrap_or(u8::MAX);
+        self.run(Command::Punch { deck, n, card: self.card });
+    }
+    fn take_stack(&mut self, n: usize) {
+        (self.stack, self.order) = (n, crate::rules::memory::found(self.world.seed, n));
     }
 
     /// To where one came from.

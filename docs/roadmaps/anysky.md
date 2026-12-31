@@ -251,6 +251,33 @@ die Häuser heizen oder Wasser für Kessel vorwärmen kann.
   Gebäude reißt sie nie ohne Zustimmung ab.
 - **Folge:** Wie viel Freiheit du gibst, bestimmt das Ende der Geschichte.
 
+### Lochkarten
+
+Regeln, die mit Dampf laufen (`rules/cards.rs`). Es gibt sie vor LOTSE, sie kosten keine Rechenleistung, und kein
+Sturm hält sie auf. LOTSE bleibt bequemer: Sie prüft alle Regeln alle 15 Sekunden und denkt selbst mit.
+
+| | Große Karten | Kleine Karten |
+| --- | --- | --- |
+| Spalten | 80, eckige Löcher | 96, runde Löcher in drei Reihen |
+| Bedingungen je Karte | eine | bis zu zwei |
+| Forschung | Lochkarten, nach den Mechanikern | Kleine Karten, nach den Signaltechnikern |
+| Leser | Kartenleser, laut, 5 s je Karte | Kompaktleser, leise, 2,5 s je Karte |
+| Stapel je Insel | 8 Karten | 10 Karten |
+
+- **Stanzen:** Dafür muss auf der Insel ein Kartenlocher laufen. Herausnehmen und Umsortieren geht immer.
+- **Bedingungen:** Bestand einer Ware, Sturm (ab mittlerer Stärke, 90 Sekunden vorher) und Nacht, jeweils auch umgekehrt.
+- **Reihenfolge:** Für jede Gebäudeart gilt die letzte Karte, die zutrifft. Trifft keine zu, gilt das Gegenteil der ersten.
+- **Vorrang:** Kleine Karten gehen vor großen, beide vor LOTSE. Das gilt nur, solange der Stapel gelesen wird.
+- **Keine Sackgasse:** Kartenlocher, Leser und Dampfkessel lassen sich nicht per Karte abschalten.
+- **Mehrere Leser** einer Größe teilen sich den Stapel und sind zusammen schneller.
+- Die Löcher sind der echte Code (`view/punch.rs`), die Regel lässt sich also von der Karte ablesen.
+
+![Eine kleine Karte wird gestanzt](../images/anysky-lochkarten.png)
+
+**Erinnerungskarten** (`rules/memory.rs`): Auf sechs Inseln liegt je ein Stapel mit fünf Karten von LOTSE, durcheinander
+und verwittert. Text, Kartennummer und ein Bleistiftstrich quer über den Stapel verraten die Reihenfolge. Ein laufender
+Leser liest den sortierten Stapel ein. Das erzählt ein Stück Geschichte, und LOTSE gewinnt in jeder Aufgabe Erfahrung.
+
 ### Raumfahrt
 
 | Schritt | Bringt |
@@ -393,7 +420,7 @@ Gemessen am 2026-12-29:
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
 
-**Gebaut** (2026-12-30), 25 Waren, 54 Gebäude, 5 Dekorationen, 28 Forschungen, 8 Inseln:
+**Gebaut** (2026-12-30), 25 Waren, 57 Gebäude, 5 Dekorationen, 30 Forschungen, 8 Inseln:
 
 - Energie: Dampf, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
 - Fahrzeuge: Karren, zwei Loks, Schlepper auf Äckern, Walze für schnelle Straßen, Drohnen, Omnibus, eigene Luftschiffe
@@ -401,10 +428,11 @@ Gemessen am 2026-12-29:
 - Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).
   Abends gehen sie aus, die Fenster leuchten je nach Zufriedenheit, die Signalansicht färbt die Häuser danach.
   Ein Klick auf „in 14 von 37 Häusern“ markiert die betroffenen Häuser auf der Insel und rückt sie ins Bild.
-- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. `tests/saves.rs` prüft die Versionen 1 bis 6.
+- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten. `tests/saves.rs` prüft die Versionen 1 bis 7.
 - Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen. In anyOS unter QEMU wurde „Kupferfink“
   entworfen, gespeichert, neu geladen und als „Messingfink“ gebaut. Der Werkbankdialog wurde im Software-Renderer
   und über VirGL2 auf einer RTX 2060 geprüft.
+- Lochkarten mit 80 und 96 Spalten und sechs Stapel Erinnerungskarten (Taste C). Im Script zeigt sie `cards`.
 - LOTSE mit sechs Aufgaben, Vorschlägen, eigenen Regeln und eigenen Plänen. Drei Enden der Geschichte.
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
@@ -427,7 +455,6 @@ es gibt keine Sackgassen und keine Spielfigur.
 
 | Idee | Worum es geht | Reiz |
 | --- | --- | --- |
-| **Lochkarten** | Einfache Regeln für LOTSE werden gestanzt. Ein mechanischer Leser führt sie langsamer aus, auch wenn LOTSE im starken Sturm verstummt | Dampf oder Strom, auch bei der Automatisierung |
 | **Königswelle und Riemen** | Eine große Dampfmaschine treibt über Wellen und Lederriemen eine ganze Halle an. Das spart Rohre, die Maschinen müssen aber in einer Reihe stehen | Rätsel beim Anordnen |
 | Blitzfänger | Tesla-Türme laden im Sturm die Batterien | Die Gefahr wird zur Ernte |
 | Rohrpost | Kapseln in Glasröhren, schnell und sturmfest, nur für kleine Mengen | Weiterer Weg für eilige Waren |

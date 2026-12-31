@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::bench::{Design, Plan, LIMIT};
+use super::cards::{self, Card, Sign, What};
 use super::carts::{Cart, Trip};
 use super::errands::Kit;
 use super::goods::{self, Good};
@@ -13,6 +14,7 @@ use super::island::{self, Ground, Item, Top};
 use super::kinds::Kind;
 use super::people::beds;
 use super::lotse::{self, Mode, Rule};
+use super::memory;
 use super::people::NEED;
 use super::pleas::{Feast, Plea, WISHES};
 use super::rails::Train;
@@ -25,7 +27,7 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
 const SINGLE: u16 = 2;
@@ -37,6 +39,8 @@ const DULL: u16 = 4;
 const STANDARD: u16 = 5;
 /// The first three decorations reached only four fields.
 const SHORT_SIGHT: u16 = 6;
+/// Without punched cards.
+const UNPUNCHED: u16 = 7;
 /// Goods, needs, kinds, topics and places there were at that time.
 const OLD: [usize; 5] = [15, 5, 25, 15, 1];
 const THIRD: [usize; 5] = [25, 9, 48, 28, 8];
@@ -171,9 +175,27 @@ fn write_isle(o: &mut Out, w: &World) {
     for r in &w.rules {
         [r.good as u64, u64::from(r.above), u64::from(r.level), r.kind as u64, u64::from(r.on)].iter().for_each(|v| o.num(*v));
     }
+    for d in &w.decks {
+        o.num(d.cards.len() as u64);
+        o.num(u64::from(d.spent));
+        for c in &d.cards {
+            write_sign(o, Some(c.when));
+            write_sign(o, c.and);
+            o.num(c.kind as u64);
+            o.num(u64::from(c.on));
+        }
+    }
     let plea = w.plea.map_or([0; 3], |p| [p.until, u64::from(p.house), u64::from(p.what)]);
     let feast = w.feast.map_or([0; 2], |f| [f.until, u64::from(f.house)]);
     plea.iter().chain(&feast).for_each(|v| o.num(*v));
+}
+
+/// 0 is none, then storm, night and the goods.
+fn write_sign(o: &mut Out, sign: Option<Sign>) {
+    let Some(s) = sign else { return o.num(0) };
+    o.num(match s.what { What::Storm => 1, What::Night => 2, What::Good(g) => 3 + g as u64 });
+    o.num(u64::from(s.above));
+    o.num(u64::from(s.level));
 }
 
 fn write_span(o: &mut Out, span: Option<(u64, u64)>) {
@@ -233,7 +255,7 @@ pub fn write(w: &mut World) -> Vec<u8> {
             o.num(k.plan.map_or(0, |n| u64::from(n) + 1));
         }
     }
-    [w.soundings, w.ideas, w.sparks].iter().for_each(|n| o.num(u64::from(*n)));
+    [w.soundings, w.ideas, w.sparks, w.memories].iter().for_each(|n| o.num(u64::from(*n)));
     let mut events: Vec<_> = w.calendar.heap.iter().map(|e| e.0).collect();
     events.sort_unstable();
     o.num(events.len() as u64);
@@ -313,6 +335,9 @@ pub fn read(bytes: &[u8]) -> Option<World> {
                 let rule = Rule { good: Good::from(i.upto(goods::COUNT as u64 - 1)? as u8)?, above: i.upto(1)? == 1, level: i.small(2000)?, kind: Kind::from(i.upto(super::kinds::COUNT as u64 - 1)? as u8)?, on: i.upto(1)? == 1 };
                 w.rules.push(rule);
             }
+            if version > UNPUNCHED {
+                read_decks(&mut i, &mut w)?;
+            }
             if version > DULL {
                 let (until, house, what) = (i.upto(LATEST)?, i.small(65535)?, i.upto(WISHES.len() as u64 - 1)? as u8);
                 w.plea = (until > 0).then_some(Plea { house, what, until });
@@ -337,6 +362,34 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         w.everywhere(World::look_around);
     }
     Some(w)
+}
+
+fn read_decks(i: &mut In, w: &mut World) -> Option<()> {
+    for (n, most) in cards::MOST.into_iter().enumerate() {
+        let count = i.upto(most as u64)?;
+        w.decks[n].cards.clear();
+        w.decks[n].spent = i.upto(most as u64 * u64::from(cards::PACE[n]))? as u32;
+        for _ in 0..count {
+            let (when, and) = (read_sign(i)??, read_sign(i)?);
+            let kind = Kind::from(i.upto(i.1[2] as u64 - 1)? as u8).filter(|k| k.carded())?;
+            let card = Card { when, and, kind, on: i.upto(1)? == 1 };
+            if n == cards::LARGE && and.is_some() {
+                return None;
+            }
+            w.decks[n].cards.push(card);
+        }
+    }
+    Some(())
+}
+/// Nothing at all if the file is damaged, otherwise the condition or none.
+fn read_sign(i: &mut In) -> Option<Option<Sign>> {
+    let what = match i.upto(i.1[0] as u64 + 2)? {
+        0 => return Some(None),
+        1 => What::Storm,
+        2 => What::Night,
+        n => What::Good(Good::from(n as u8 - 3)?),
+    };
+    Some(Some(Sign { what, above: i.upto(1)? == 1, level: i.small(2000)? }))
 }
 
 fn read_plans(i: &mut In, w: &mut World) -> Option<()> {
@@ -468,7 +521,7 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         }
         if version > SINGLE {
             b.charge = i.upto(super::energy::store(b.kind).map_or(0, |s| u64::from(s.0)))? as u32;
-            b.paused = i.upto(9)? as u8;
+            b.paused = i.upto(u64::from(cards::STOPPED))? as u8;
         }
         if version > PLAIN {
             let (to, good) = (i.upto(i.1[4] as u64)?, i.upto(goods::COUNT as u64 - 1)?);
@@ -607,6 +660,9 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     if version > DULL {
         w.ideas = i.upto((1 << ideas::COUNT) - 1)? as u32;
         w.sparks = i.upto(u64::from(w.riddle().unwrap_or(0)))? as u32;
+    }
+    if version > UNPUNCHED {
+        w.memories = i.upto((1 << memory::COUNT) - 1)? as u32;
     }
     Some(())
 }

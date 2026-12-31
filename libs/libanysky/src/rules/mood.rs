@@ -64,7 +64,7 @@ impl Lack {
 impl Kind {
     pub fn loud(self) -> bool {
         matches!(self, Kind::Press | Kind::Sorter | Kind::Foundry | Kind::GearShop | Kind::Smith | Kind::Boiler | Kind::Turbine | Kind::Lifter | Kind::Station | Kind::Paver
-            | Kind::TractorYard | Kind::Yard | Kind::HullShop | Kind::Pad | Kind::Salvage | Kind::Fusion | Kind::Makerspace)
+            | Kind::TractorYard | Kind::Yard | Kind::HullShop | Kind::Pad | Kind::Salvage | Kind::Fusion | Kind::Makerspace | Kind::Reader)
     }
     /// Whether people go there after work.
     pub fn leisure(self) -> bool {

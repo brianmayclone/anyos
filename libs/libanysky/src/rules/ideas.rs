@@ -37,7 +37,7 @@ pub static IDEAS: [Idea; COUNT] = [
     idea("Magnetsieb", "Sortierwerke arbeiten 5 % schneller", &[Kind::Sorter], 1050),
     idea("Blasebalg", "Messinghütten arbeiten 5 % schneller", &[Kind::Foundry], 1050),
     idea("Fräskopf", "Getriebewerkstätten arbeiten 5 % schneller", &[Kind::GearShop], 1050),
-    idea("Lochkarten", "Webereien und Schmieden arbeiten 5 % schneller", &[Kind::Weaver, Kind::Smith], 1050),
+    idea("Musterkarten", "Webereien und Schmieden arbeiten 5 % schneller", &[Kind::Weaver, Kind::Smith], 1050),
     idea("Knetmaschine", "Dampfbäckereien arbeiten 5 % schneller", &[Kind::Bakery], 1050),
     idea("Glaspfeife", "Glashütten und Röhrenwerke arbeiten 5 % schneller", &[Kind::GlassWorks, Kind::TubeShop], 1050),
 ];

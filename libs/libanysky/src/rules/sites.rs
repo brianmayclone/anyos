@@ -6,6 +6,7 @@
 use alloc::vec::Vec;
 use core::mem::swap;
 
+use super::cards::Deck;
 use super::energy::Net;
 use super::goods::Good::{self, *};
 use super::goods;
@@ -143,6 +144,7 @@ pub struct Isle {
     pub stock: [i32; goods::COUNT],
     pub orders: [Order; goods::COUNT],
     pub rules: Vec<Rule>,
+    pub decks: [Deck; 2],
     pub trains: Vec<Option<Train>>,
     pub nets: Vec<Net>,
     pub lines: Vec<Line>,
@@ -165,6 +167,7 @@ impl World {
         swap(&mut self.stock, &mut i.stock);
         swap(&mut self.orders, &mut i.orders);
         swap(&mut self.rules, &mut i.rules);
+        swap(&mut self.decks, &mut i.decks);
         swap(&mut self.trains, &mut i.trains);
         swap(&mut self.nets, &mut i.nets);
         swap(&mut self.lines, &mut i.lines);
@@ -299,5 +302,8 @@ impl World {
         self.lay_out();
         self.enter(here);
         self.say(Note::Settled(site));
+        if super::memory::MEMORIES.iter().any(|m| m.site == site) {
+            self.say(Note::Stack(site));
+        }
     }
 }

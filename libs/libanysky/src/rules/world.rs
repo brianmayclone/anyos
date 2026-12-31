@@ -3,6 +3,7 @@
 use alloc::vec::Vec;
 
 use super::bench::Plan;
+use super::cards::Deck;
 use super::carts::Cart;
 use super::energy::Net;
 use super::goods::{self, Good};
@@ -66,7 +67,7 @@ pub struct Building {
     pub visit: Option<u64>,
     /// Kilojoules in a store.
     pub charge: u32,
-    /// Which task of LOTSE stopped it, plus one.
+    /// Which task of LOTSE stopped it, plus one. 9 is a rule, 10 a punched card.
     pub paused: u8,
     /// The isle and the good its drones fly for.
     pub relay: Option<(u8, Good)>,
@@ -123,6 +124,8 @@ pub enum Note {
     Sighted(Site),
     Found(Good, u16),
     Settled(Site),
+    /// They found old cards there.
+    Stack(Site),
     Launched(Class),
     Flown(Mission),
     Wish(u8),
@@ -171,6 +174,10 @@ pub struct World {
     pub plea: Option<Plea>,
     pub feast: Option<Feast>,
     pub rules: Vec<Rule>,
+    /// The punched cards of this isle, large and small ones.
+    pub decks: [Deck; 2],
+    /// Which stacks LOTSE left behind have been read, one bit each.
+    pub memories: u32,
     pub ships: Vec<Option<Ship>>,
     /// Settlers on their way: since when and until when.
     pub settling: [Option<(u64, u64)>; sites::COUNT],
@@ -197,7 +204,7 @@ impl World {
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields: island::home(seed), buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
-            site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], plea: None, feast: None, rules: Vec::new(), ships: Vec::new(), settling: [None; sites::COUNT],
+            site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], plea: None, feast: None, rules: Vec::new(), decks: Default::default(), memories: 0, ships: Vec::new(), settling: [None; sites::COUNT],
             flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), soundings: 0, ideas: 0, sparks: 0, plans: Vec::new(), ending: 0,
         };
         for (good, n) in [(Good::Steel, 90), (Good::Water, 20), (Good::Food, 20), (Good::Briquette, 10), (Good::Brass, 12), (Good::Gear, 4)] {
@@ -388,6 +395,7 @@ impl World {
             self.say(Note::Storm(ahead(self.now + early + 10_000).max(1)));
         }
         self.share_energy();
+        self.read_decks();
         for n in 0..self.buildings.len() as u16 {
             if self.building(n).is_some_and(|b| b.kind == Kind::Depot) {
                 self.wake_around(n);

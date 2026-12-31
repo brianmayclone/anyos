@@ -4,6 +4,7 @@
 
 pub mod belts;
 pub mod bench;
+pub mod cards;
 pub mod carts;
 pub mod command;
 pub mod energy;
@@ -16,6 +17,7 @@ pub mod ideas;
 pub mod island;
 pub mod kinds;
 pub mod lotse;
+pub mod memory;
 pub mod mood;
 pub mod people;
 pub mod pleas;

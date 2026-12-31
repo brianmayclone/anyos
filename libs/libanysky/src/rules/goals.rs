@@ -12,7 +12,7 @@ pub struct Goal {
     pub reached: fn(&World) -> bool,
 }
 
-pub static GOALS: [Goal; 32] = [
+pub static GOALS: [Goal; 34] = [
     Goal { title: "Wasser fangen", text: "Baue einen Kondensator an die Straße. Karren holen das Wasser ins Lager.", reached: |w| w.made[Good::Water as usize] >= 1 },
     Goal { title: "Algen züchten", text: "Baue einen Algentank an die Straße. Er bekommt Wasser aus dem Lager.", reached: |w| w.made[Good::Algae as usize] >= 1 },
     Goal { title: "Nahrung kochen", text: "Eine Garküche macht aus Algen und Wasser Nahrung.", reached: |w| w.made[Good::Food as usize] >= 1 },
@@ -28,11 +28,13 @@ pub static GOALS: [Goal; 32] = [
     Goal { title: "Ein besseres Haus", text: "Wähle ein volles, zufriedenes Haus und werte es auf.", reached: |w| w.settlers(2) > 0 },
     Goal { title: "Tüfteln", text: "Baue einen Makerspace in die Nähe der Mechaniker. Zufriedene Bastler erfinden schneller.", reached: |w| w.ideas > 0 },
     Goal { title: "Auf Schienen", text: "Erforsche die Eisenbahn. Ein Bahnhof beim Lager, einer bei fernen Maschinen, dazwischen Gleise und ein Zug.", reached: |w| w.trains.iter().flatten().any(|t| t.trips > 1) },
+    Goal { title: "Regeln aus Pappe", text: "Erforsche die Lochkarten. Ein Kartenlocher stanzt eine Regel, ein Kartenleser führt sie mit Dampf aus.", reached: |w| w.punched() },
     Goal { title: "Unter Strom", text: "Erforsche Windkraft oder Turbinen und baue ein Röhrenwerk. Halte Dampf für Stürme bereit.", reached: |w| w.made[Good::Tube as usize] >= 1 },
     Goal { title: "Feste Straßen", text: "Erforsche den Straßenbau. Ein Walzenschuppen mit Schrott macht alle Wege schneller.", reached: |w| w.fields.iter().filter(|f| f.paved).count() >= 10 },
     Goal { title: "Das Feld bestellen", text: "Lege Äcker auf festen Boden und stelle einen Schlepperhof daneben.", reached: |w| w.made[Good::Grain as usize] >= 10 },
     Goal { title: "Vorrat an Kraft", text: "Ein Druckkessel oder eine Batterie überbrückt Lücken. Fülle einen davon.", reached: |w| w.everyone().any(|b| b.charge >= 3000) },
     Goal { title: "Zu neuen Inseln", text: "Baue eine Werft an den Rand und schicke über die Karte Siedler los.", reached: |w| w.isles.len() > 1 },
+    Goal { title: "Erinnerungen", text: "Auf fernen Inseln liegen alte Lochkarten von LOTSE. Ordne einen Stapel und gib ihn einem Kartenleser.", reached: |w| w.memories > 0 },
     Goal { title: "Die erste Linie", text: "Baue auf der Karte ein Luftschiff und sage ihm, was es laden soll.", reached: |w| w.ships.iter().flatten().any(|s| s.trips >= 2) },
     Goal { title: "Der Bach", text: "Baue auf der Quellinsel ein Wasserrad. Es läuft Tag und Nacht.", reached: |w| w.everyone().any(|b| b.kind == Kind::WaterWheel) },
     Goal { title: "Ins Ungewisse", text: "Schicke ein Forschungsschiff los. Es misst Stürme, findet Wracks und vielleicht eine Insel.", reached: |w| w.soundings > 0 },
@@ -132,6 +134,11 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
         }
     } else if b.kind == Kind::Dock && world.way_to_depot(n).is_none() {
         return Some(("Keine Straße zum Lager", None));
+    }
+    if let Some(deck) = super::cards::READERS.iter().position(|k| *k == b.kind) {
+        if world.decks[deck].cards.is_empty() {
+            return Some(("Keine Karten im Stapel", None));
+        }
     }
     if s.workers > 0 && world.hands[usize::from(s.crew)] < 900 {
         return Some((["Zu wenig Arbeiter", "Zu wenig Mechaniker", "Zu wenig Signaltechniker", "Zu wenig Orbitalisten"][usize::from(s.crew & 3)], None));

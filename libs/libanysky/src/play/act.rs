@@ -1,6 +1,7 @@
 //! What buttons on the screen do.
 
 use super::settings::Setting;
+use crate::rules::cards::Card;
 use crate::rules::mood::Lack;
 use crate::rules::research::Topic;
 use crate::rules::sites::Site;
@@ -55,6 +56,9 @@ pub enum Window {
     Space,
     Lotse,
     Rules,
+    /// Punched cards of one size, and the old ones that LOTSE left.
+    Cards(u8),
+    Memories,
     Log,
     Menu,
     New,
@@ -79,6 +83,15 @@ pub enum Act {
     /// Change the machine or one of its four parts.
     Part(usize, i8),
     Revise(u8),
+    /// The punched card on the bench, one of the stack, and what is done with them.
+    Draft(Card),
+    PickCard(u8),
+    Stamp,
+    DropCard(u8),
+    RaiseCard(u8),
+    /// Look at an old stack, and swap one of its cards with the one before.
+    Stack(usize),
+    SwapOld(usize),
     Design,
     Pick(Tool),
     Open(Window),
@@ -145,7 +158,7 @@ pub static GROUPS: [Group; 7] = [
     Group { name: "Feierabend", icon: GOODS + Kind::Tavern as usize, tools: &[Build(Kind::Tavern), Build(Kind::Bath), Build(Kind::Makerspace), Build(Kind::Cinema), Build(Kind::Observatory), Build(Kind::BrassLamp), Build(Kind::SteamFountain), Build(Kind::ClockColumn), Build(Kind::AviatorStatue), Build(Kind::AutomatonStatue)] },
     Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith)] },
     Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable] },
-    Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage)] },
+    Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage), Build(Kind::Puncher), Build(Kind::Reader), Build(Kind::SmallReader)] },
     Group { name: "Raumfahrt", icon: GOODS + Kind::Pad as usize, tools: &[Build(Kind::HullShop), Build(Kind::FuelShop), Build(Kind::SuitShop), Build(Kind::Pad), Build(Kind::Radiator), Build(Kind::CrystalOven)] },
 ];
 

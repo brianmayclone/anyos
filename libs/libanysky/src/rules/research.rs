@@ -5,13 +5,14 @@ use super::time::Event;
 use super::world::World;
 use super::{Kind, Refused};
 
-pub const COUNT: usize = 28;
+pub const COUNT: usize = 30;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Topic {
     Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine,
     Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion,
+    Cards, SmallCards,
 }
 
 pub struct Entry {
@@ -56,11 +57,13 @@ pub static TOPICS: [Entry; COUNT] = [
     entry("Orbitalisten", "Vierte Stufe der Bewohner", 16000, &[(Suit, 6), (Medicine, 6)], 360, Some(Topic::Rockets)),
     entry("Synths", "Arbeiter, die keine Luft brauchen", 20000, &[(Core, 12)], 360, Some(Topic::Lotse)),
     entry("Fusion", "1000 kW aus einer Kammer", 40000, &[(Iridium, 10), (Core, 16)], 600, Some(Topic::Orbitals)),
+    entry("Lochkarten", "Regeln, die mit Dampf laufen, ohne LOTSE", 600, &[(Steel, 10), (Gear, 8)], 120, Some(Topic::Mechanics)),
+    entry("Kleine Karten", "96 Spalten: zwei Bedingungen je Karte", 1800, &[(Gear, 16), (Tube, 6)], 180, Some(Topic::Signals)),
 ];
 
 pub fn topic(n: u8) -> Option<Topic> {
     use Topic::*;
-    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion].get(n as usize).copied()
+    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards].get(n as usize).copied()
 }
 
 impl World {

@@ -115,7 +115,7 @@ impl Draw<'_> {
 
     pub(super) fn help(&mut self) {
         let k = self.k;
-        const KEYS: [(&str, &str); 14] = [
+        const KEYS: [(&str, &str); 15] = [
             ("Linke Taste", "wählen, bauen, Wege und Leitungen ziehen, Insel schieben"),
             ("Rechte Taste", "ziehen dreht den Blick, klicken legt das Werkzeug weg"),
             ("Mausrad", "näher und weiter"),
@@ -127,11 +127,12 @@ impl Draw<'_> {
             ("F, H, G, K", "Forschung, Handel, alle Gebäude, Karte der Inseln"),
             ("Z", "Bewohner, ihre Wünsche und Erfindungen"),
             ("L und B", "LOTSE und das Logbuch"),
+            ("C", "Lochkarten und alte Erinnerungen"),
             ("1 bis 7", "Gruppen der Werkzeuge"),
             ("Leertaste", "Zeit anhalten"),
             ("Escape", "zurück, zuletzt ins Menü"),
         ];
-        let a = self.window(620.0, 351.0, "Bedienung", "");
+        let a = self.window(620.0, 376.0, "Bedienung", "");
         for (i, (key, text)) in KEYS.iter().enumerate() {
             let y = a.y + i as f32 * 25.0 * k;
             self.text(Font::Text, a.x, y, GOLD, key);

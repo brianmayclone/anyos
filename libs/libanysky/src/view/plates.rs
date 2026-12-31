@@ -53,7 +53,7 @@ impl Plates {
     pub fn new(size: [f32; 2], scale: f32) -> Plates {
         Plates { v: Vec::new(), size, scale }
     }
-    fn corners(&mut self, page: u8, p: [([f32; 2], [f32; 2], Color); 6]) {
+    pub(super) fn corners(&mut self, page: u8, p: [([f32; 2], [f32; 2], Color); 6]) {
         // Upper half: type on the left, brasswork on the right. The
         // pictures of goods, buildings and tools occupy the lower half.
         let [du, dv, su] = match page {

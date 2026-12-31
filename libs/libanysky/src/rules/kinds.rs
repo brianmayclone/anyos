@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 59;
+pub const COUNT: usize = 62;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -17,6 +17,7 @@ pub enum Kind {
     Tavern, Bath, Makerspace, Cinema, Observatory,
     BrassLamp, SteamFountain, ClockColumn,
     AviatorStatue, AutomatonStatue,
+    Puncher, Reader, SmallReader,
 }
 
 /// What a machine does over and over again.
@@ -122,6 +123,9 @@ pub static KINDS: [Spec; COUNT] = [
     spec("Uhrensäule", DECORATION, [1, 1], 3, 60, &[(Brass, 2), (Gear, 1)]),
     spec("Luftschifferdenkmal", STATUE, [2, 2], 12, 180, &[(Steel, 8), (Brass, 6)]),
     spec("Messingkoloss", STATUE, [2, 2], 16, 240, &[(Brass, 8), (Gear, 3)]),
+    Spec { steam: 5, workers: 2, crew: 1, upkeep: 2, needs: Some(Topic::Cards), ..spec("Kartenlocher", "Hier werden Regeln in Karten gestanzt.", [2, 2], 14, 250, &[(Steel, 6), (Gear, 4)]) },
+    Spec { steam: 20, workers: 2, crew: 1, upkeep: 3, needs: Some(Topic::Cards), ..spec("Kartenleser", "Liest Karten mit 80 Spalten, 5 Sekunden je Karte. Kein Sturm hält ihn auf.", [3, 2], 24, 400, &[(Steel, 10), (Brass, 6), (Gear, 8)]) },
+    Spec { steam: 15, workers: 1, crew: 2, upkeep: 4, needs: Some(Topic::SmallCards), ..spec("Kompaktleser", "Liest kleine Karten mit 96 Spalten, doppelt so schnell.", [2, 2], 16, 900, &[(Brass, 12), (Gear, 10), (Tube, 4)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -134,6 +138,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::BusYard, Kind::Tavern, Kind::Bath, Kind::Makerspace, Kind::Cinema, Kind::Observatory,
     Kind::BrassLamp, Kind::SteamFountain, Kind::ClockColumn,
     Kind::AviatorStatue, Kind::AutomatonStatue,
+    Kind::Puncher, Kind::Reader, Kind::SmallReader,
 ];
 
 impl Kind {

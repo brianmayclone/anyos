@@ -26,7 +26,8 @@ impl Session {
             Command::Road { .. } | Command::Belt { .. } | Command::Splitter { .. } | Command::Pipe { .. } | Command::Cable { .. } | Command::Rail { .. } => Effect::Lay,
             Command::Clear { .. } | Command::SellTrain { .. } | Command::SellShip { .. } => Effect::Remove,
             Command::Grant => Effect::Coin,
-            Command::Invent(_) => Effect::Study,
+            Command::Punch { .. } => Effect::Lay,
+            Command::Invent(_) | Command::Recall { .. } => Effect::Study,
             Command::Launch(_) => Effect::Rocket,
             Command::Found(_) | Command::Ship { .. } | Command::Hoist { .. } | Command::Send { .. } => Effect::Horn,
             _ => Effect::Click,
@@ -34,7 +35,7 @@ impl Session {
     }
     pub(super) fn told(&mut self, note: Note) {
         self.sound.play(match note {
-            Note::Studied(_) | Note::Idea | Note::Flown(_) | Note::Sighted(_) => Effect::Study,
+            Note::Studied(_) | Note::Stack(_) | Note::Idea | Note::Flown(_) | Note::Sighted(_) => Effect::Study,
             Note::Traded(_) | Note::Found(..) => Effect::Coin,
             Note::Storm(_) => Effect::Storm,
             Note::Settled(_) | Note::Launched(_) => Effect::Horn,
@@ -70,7 +71,7 @@ impl Session {
                 Kind::Boiler | Kind::Lifter | Kind::Turbine | Kind::Press => s.steam += n,
                 Kind::WaterWheel | Kind::Pump => (s.wheels, s.stream) = (s.wheels + n, s.stream + n),
                 _ if spec.power > 0 => s.hum += n,
-                _ if spec.recipe.is_some() || b.kind == Kind::Wind => s.wheels += 0.7 * n,
+                _ if spec.recipe.is_some() || b.kind == Kind::Wind || b.kind.reads() => s.wheels += 0.7 * n,
                 _ => {}
             }
             if spec.steam > 0 {

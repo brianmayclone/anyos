@@ -192,6 +192,9 @@ impl World {
 
     fn follow_rules(&mut self) {
         for r in self.rules.clone() {
+            if self.carded(r.kind) {
+                continue;
+            }
             let n = self.stock[r.good as usize];
             let holds = if r.above { n > i32::from(r.level) } else { n < i32::from(r.level) };
             let on = r.on == holds;
@@ -227,14 +230,14 @@ impl World {
             let gives = b.kind.spec().recipe.as_ref().filter(|r| !r.gives.is_empty())?.gives;
             let full = b.on && gives.iter().enumerate().all(|(i, t)| self.stock[t.0 as usize] >= room && b.done[i] >= holds(b.kind, t.0));
             let low = !b.on && b.paused == 1 && gives.iter().any(|t| self.stock[t.0 as usize] < room / 2);
-            (full || low).then_some(Command::Switch { building })
+            ((full || low) && !self.carded(b.kind)).then_some(Command::Switch { building })
         })
     }
 
     fn wish_energy(&self) -> Option<Command> {
         for net in &self.nets {
             let uses = |b: &super::world::Building| self.demand(b, net.power);
-            let all = || net.members.iter().filter_map(|n| Some((*n, self.building(*n)?)));
+            let all = || net.members.iter().filter_map(|n| Some((*n, self.building(*n).filter(|b| !self.carded(b.kind))?)));
             if net.demand > 0 && net.share < 800 {
                 // Whoever makes what there is most of, waits.
                 let most = |b: &super::world::Building| b.kind.spec().recipe.as_ref().map_or(0, |r| r.gives.iter().map(|t| self.stock[t.0 as usize]).max().unwrap_or(0));

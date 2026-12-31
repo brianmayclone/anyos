@@ -111,6 +111,45 @@ pub fn evening() -> World {
     w
 }
 
+/// The town with machines for punched cards and some rules in them.
+pub fn cards() -> World {
+    use libanysky::rules::cards::{Card, Sign, What};
+    use libanysky::rules::Good;
+    let mut w = evening();
+    let m = SIDE / 2;
+    for kind in [Kind::Puncher, Kind::Reader, Kind::SmallReader] {
+        w.crowns = 1_000_000;
+        w.stock = [500; COUNT];
+        let [_, h] = kind.spec().size;
+        let done = [m + 2, m - 4, m + 8, m - 10].into_iter().any(|row| (m - 14..m + 19).any(|x| [(row - h, 0), (row + 1, 2)].into_iter().any(|(y, turn)| w.run(Command::Build { kind, x, y, turn }).is_ok())));
+        if !done {
+            println!("no room for {kind:?}");
+        }
+    }
+    w.advance(10_000);
+    let good = |good, above, level| Sign { what: What::Good(good), above, level };
+    let sign = |what, above| Sign { what, above, level: 0 };
+    for (deck, when, and, kind, on) in [
+        (0, good(Good::Brass, false, 50), None, Kind::GearShop, false),
+        (0, good(Good::Food, true, 180), None, Kind::Kitchen, false),
+        (0, sign(What::Storm, true), None, Kind::TubeShop, false),
+        (1, good(Good::Tube, true, 120), Some(sign(What::Storm, false)), Kind::CoreShop, true),
+        (1, sign(What::Night, true), Some(good(Good::Glass, true, 100)), Kind::DustTrap, false),
+    ] {
+        if let Err(e) = w.run(Command::Punch { deck, n: u8::MAX, card: Card { when, and, kind, on } }) {
+            println!("card for {kind:?}: {e:?}");
+        }
+    }
+    w.advance(20_000);
+    // Only bare ground, so that there is an old stack to sort.
+    let mut isle = libanysky::rules::sites::Isle::default();
+    isle.site = libanysky::rules::sites::Site::Spring;
+    isle.fields = isle.site.ground(w.seed);
+    w.isles.push(isle);
+    w.notes.clear();
+    w
+}
+
 /// A round of track in front of the large depot with three stations, a branch
 /// and a train.
 fn railway(w: &mut World, m: i32) {
