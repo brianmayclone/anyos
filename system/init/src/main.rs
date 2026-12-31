@@ -241,6 +241,15 @@ fn apply_power_config() {
     }
 }
 
+fn apply_computer_name() {
+    use libconf_schema::computer;
+    let saved = computer::schema("init");
+    let _ = saved.register();
+    if let Some(name) = saved.read_string(computer::NAME).filter(|n| computer::valid(n)) {
+        anyos_std::sys::set_hostname(&name);
+    }
+}
+
 fn apply_kernel_config() {
     apply_swap_config();
 }
@@ -303,6 +312,7 @@ fn worker_entry() {
     if wait_for_confd_ready() {
         apply_power_config();
         apply_kernel_config();
+        apply_computer_name();
     }
     set_status("Starting services…");
     PROGRESS.store(15, Ordering::Release);

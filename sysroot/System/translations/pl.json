@@ -9856,5 +9856,7 @@
   "Save as…": "Zapisz jako…",
   "Actual size": "Rozmiar rzeczywisty",
   "The page disappears. Its content stays in the file until you save the other pages as a new file.": "Strona zniknie. Jej zawartość pozostanie w pliku, dopóki nie zapiszesz pozostałych stron jako nowy plik.",
-  "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Strony znikną. Ich zawartość pozostanie w pliku, dopóki nie zapiszesz pozostałych stron jako nowy plik."
+  "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Strony znikną. Ich zawartość pozostanie w pliku, dopóki nie zapiszesz pozostałych stron jako nowy plik.",
+  "Change the name of this computer?": "Zmienić nazwę tego komputera?",
+  "Use 1 to 63 letters (A to Z), digits and hyphens. The name cannot start or end with a hyphen.": "Użyj od 1 do 63 liter (od A do Z), cyfr i łączników. Nazwa nie może zaczynać się ani kończyć łącznikiem."
 }

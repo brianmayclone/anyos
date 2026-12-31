@@ -3833,6 +3833,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libconf",
+ "libconf_schema",
  "librdp_config",
 ]
 
