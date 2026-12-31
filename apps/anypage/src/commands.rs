@@ -33,7 +33,15 @@ fn keys(combination: &str) -> String {
     combination.split('+').map(t).collect::<Vec<_>>().join("+")
 }
 
-pub fn menu(win: &ui::Window) -> ui::MenuBar {
+pub fn menu(win: &ui::Window, is_pdf: bool) -> ui::MenuBar {
+    let mut builder = if is_pdf { crate::pdf::menu() } else { text_menu() };
+    unsafe { SHOWN = [None; 4] };
+    let menu = ui::MenuBar::set(win.id(), builder.build());
+    menu.on_item(|e| run(e.item_id));
+    menu
+}
+
+fn text_menu() -> MenuBarBuilder {
     /// Title, then commands with name and keys. An empty name is a separator.
     type Menu = (&'static str, &'static [(u32, &'static str, &'static str)]);
     const LINE: (u32, &str, &str) = (0, "", "");
@@ -68,19 +76,22 @@ pub fn menu(win: &ui::Window) -> ui::MenuBar {
         }
         builder = menu.end_menu();
     }
-    let menu = ui::MenuBar::set(win.id(), builder.build());
-    menu.on_item(|e| run(e.item_id));
-    menu
+    builder
 }
+
+/// What the menu shows of the state, nothing for a new one.
+static mut SHOWN: [Option<bool>; 4] = [None; 4];
 
 /// Commands that make no sense now are grey.
 pub fn show_state() {
-    static mut SHOWN: [bool; 4] = [true; 4];
     let a = app();
-    let now = [a.text.editor.can_undo(), a.text.editor.can_redo(), a.text.editor.in_table().is_some(), !a.text.editor.selection().is_empty() || a.text.chosen.is_some()];
+    let now = [a.text.editor.can_undo(), a.text.editor.can_redo(), a.text.editor.in_table().is_some(), !a.text.editor.selection().is_empty() || a.text.chosen.is_some()].map(Some);
     let old = unsafe { SHOWN };
     unsafe { SHOWN = now };
-    let set = |id: u32, on: bool| a.menu.update_item(id, if on { 0 } else { MENU_FLAG_DISABLED });
+    let set = |id: u32, on: Option<bool>| a.menu.update_item(id, if on == Some(true) { 0 } else { MENU_FLAG_DISABLED });
+    if now[..2] != old[..2] {
+        a.bar.show_undo(now[0] == Some(true), now[1] == Some(true));
+    }
     if now[0] != old[0] {
         set(UNDO, now[0]);
     }
@@ -97,6 +108,15 @@ pub fn show_state() {
 
 pub fn run(id: u32) {
     let a = app();
+    if a.pdf.is_some() {
+        if !crate::pdf::has(id) {
+            crate::pdf::DESK.run(id);
+            return;
+        }
+        if !crate::pdf::DESK.finish(id) {
+            return;
+        }
+    }
     a.text.editor.pause();
     match id {
         NEW => return files::new(),
@@ -182,6 +202,39 @@ pub fn run(id: u32) {
         _ => return,
     }
     changed();
+}
+
+/// `pages`: the document has the keys, not a field beside it.
+pub fn of_key(e: &ui::KeyEvent, pages: bool) -> Option<u32> {
+    let letter = char::from_u32(e.char_code).unwrap_or(' ').to_ascii_lowercase();
+    if !e.ctrl() || e.alt() {
+        return Some(DELETE).filter(|_| pages && matches!(e.keycode, ui::KEY_BACKSPACE | ui::KEY_DELETE));
+    }
+    Some(match (letter, e.shift()) {
+        ('n', false) => NEW,
+        ('o', false) => OPEN,
+        ('s', false) => SAVE,
+        ('s', true) => SAVE_AS,
+        ('p', false) => PRINT,
+        ('q', false) => QUIT,
+        ('+' | '=' | '*', _) => ZOOM_IN,
+        ('-' | '_', _) => ZOOM_OUT,
+        ('0', false) => FULL_SIZE,
+        _ if !pages => return None,
+        _ if e.keycode == ui::KEY_ENTER => PAGE_BREAK,
+        ('z', false) => UNDO,
+        ('z', true) | ('y', _) => REDO,
+        ('x', _) => CUT,
+        ('c', _) => COPY,
+        ('v', false) => PASTE,
+        ('v', true) => PASTE_PLAIN,
+        ('a', _) => SELECT_ALL,
+        ('b', _) => BOLD,
+        ('i', _) => ITALIC,
+        ('u', _) => UNDERLINE,
+        ('k', _) => LINK,
+        _ => return None,
+    })
 }
 
 fn letters(id: u32) {
@@ -279,7 +332,10 @@ fn delete() {
 
 pub fn zoom_to(zoom: Zoom) {
     let a = app();
-    a.view.set_zoom(&a.text, zoom, None);
+    match &a.pdf {
+        Some(pdf) => a.view.set_zoom(pdf, zoom, None),
+        None => a.view.set_zoom(&a.text, zoom, None),
+    }
     a.bar.show_zoom();
     a.focus();
 }

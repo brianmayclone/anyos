@@ -14,6 +14,9 @@ use crate::app;
 use crate::commands::{self as c, run};
 
 pub struct Bar {
+    bar: ui::Toolbar,
+    undo: ui::IconButton,
+    redo: ui::IconButton,
     zoom: ui::DropDown,
     space: ui::View,
     /// Everything left of the space, in pixels.
@@ -37,6 +40,8 @@ impl Bar {
             button
         };
         tool("layout-sidebar", "Pages", c::THUMBS);
+        let undo = tool("arrow-back-up", "Undo", c::UNDO);
+        let redo = tool("arrow-forward-up", "Redo", c::REDO);
         let names: Vec<String> = STEPS.iter().map(|p| alloc::format!("{p} %")).chain([String::from(t("Fit Width")), String::from(t("Fit Page"))]).collect();
         let zoom = ui::DropDown::new(&names.join("|"));
         zoom.set_size(118, ui::bars::FIELD_H);
@@ -69,7 +74,16 @@ impl Bar {
         bar.add(&space);
         tool("layout-sidebar-right", "Inspector", c::INSPECTOR);
         let extra_width = 4 * (32 + GAP) + 1 + GAP;
-        Self { zoom, space, used: used + 118 + 2 * (1 + GAP) + 2 * GAP, extra, extra_width }
+        Self { bar, undo, redo, zoom, space, used: used + 118 + 2 * (1 + GAP) + 2 * GAP, extra, extra_width }
+    }
+
+    pub fn show(&self, on: bool) {
+        self.bar.set_visible(on);
+    }
+
+    pub fn show_undo(&self, undo: bool, redo: bool) {
+        self.undo.set_enabled(undo);
+        self.redo.set_enabled(redo);
     }
 
     pub fn fit(&self, width: u32) {

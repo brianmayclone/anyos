@@ -15,6 +15,7 @@ mod find;
 mod formats;
 mod inspector;
 mod keys;
+mod pdf;
 mod pictures;
 mod writing;
 
@@ -43,11 +44,18 @@ pub struct App {
     percent: ui::Label,
     pub view: PageView,
     pub text: writing::Writing,
+    /// Shown in place of the text.
+    pub pdf: Option<libpdfdesk::PdfPages>,
+    pub pdf_bar: libpdfdesk::Bar,
     pub file: files::File,
     /// The user wants to see thumbnails.
     pub wanted: bool,
     /// What the title and the status bar are made of.
     titled: Option<(u64, bool)>,
+    /// The window has the bar and the menus for PDF files.
+    dressed: bool,
+    /// The zoom fits the first window.
+    sized: bool,
     counted: Option<(u64, usize, usize, bool)>,
 }
 
@@ -69,11 +77,17 @@ pub fn app() -> &'static mut App {
 pub const HOST: Host = Host {
     get: || {
         let a = app();
-        Some((&mut a.view, &mut a.text as &mut dyn Paged))
+        Some((&mut a.view, match &mut a.pdf {
+            Some(pdf) => pdf as &mut dyn Paged,
+            None => &mut a.text,
+        }))
     },
     after: |reaction| {
         if reaction.subject {
             app().inspector.stale = true;
+        }
+        if app().pdf.is_some() {
+            pdf::DESK.after(reaction);
         }
     },
     window: || &app().win,
@@ -96,6 +110,7 @@ fn main() {
     let win = ui::Window::new(NAME, -1, -1, area_w.saturating_sub(60).clamp(560, 1320), area_h.saturating_sub(70).clamp(360, 940));
     win.set_min_size(560, 360);
     let bar = bar::Bar::new(&win);
+    let pdf_bar = libpdfdesk::Bar::new(&win, pdf::DESK, pdf::BUTTONS);
     let status = ui::bars::status_bar(&win);
     let percent = ui::bars::status_text(&status, ui::DOCK_RIGHT, 80, ui::TEXT_ALIGN_RIGHT);
     let facts = ui::bars::status_text(&status, ui::DOCK_FILL, 300, ui::TEXT_ALIGN_LEFT);
@@ -105,7 +120,7 @@ fn main() {
     let view = PageView::new();
     win.add(&view.thumbs.pane.scroll);
     win.add(&view.main.scroll);
-    let menu = commands::menu(&win);
+    let menu = commands::menu(&win, false);
     unsafe {
         APP = Some(App {
             win,
@@ -117,9 +132,13 @@ fn main() {
             percent,
             view,
             text: writing::Writing::new(libdocument::Document::new(), fonts),
+            pdf: None,
+            pdf_bar,
             file: files::File::default(),
             wanted: true,
             titled: None,
+            dressed: false,
+            sized: false,
             counted: None,
         });
     }
@@ -143,10 +162,30 @@ fn main() {
     ui::run();
 }
 
+/// Bar, menus and inspector for the kind of the document.
+pub fn dress() {
+    let a = app();
+    let is_pdf = a.pdf.is_some();
+    a.titled = None;
+    a.counted = None;
+    if a.dressed != is_pdf {
+        a.dressed = is_pdf;
+        a.menu = commands::menu(&a.win, is_pdf);
+        a.bar.show(!is_pdf);
+        a.pdf_bar.show(is_pdf);
+        a.inspector.for_text(!is_pdf);
+        fit();
+    }
+    a.inspector.stale = true;
+}
+
 /// What a small window has no room for goes away.
 fn fit() {
     let a = app();
     let width = a.win.get_size().0;
+    if a.pdf.is_some() {
+        return;
+    }
     a.bar.fit(width);
     a.inspector.fit(width);
     let on = a.wanted && width >= FOR_THUMBS;
@@ -169,16 +208,20 @@ pub fn moved() {
 }
 
 fn tick() {
-    if app().counted.is_none() {
+    if !core::mem::replace(&mut app().sized, true) {
         // As large as on paper, or smaller in a small window.
         commands::zoom_to(Zoom::Width);
         if app().view.percent() > 100 {
             commands::zoom_to(Zoom::Percent(100));
         }
     }
-    HOST.tick();
+    let news = HOST.tick();
     let a = app();
-    if core::mem::take(&mut a.inspector.stale) {
+    if a.pdf.is_some() {
+        if core::mem::take(&mut a.inspector.stale) || news.found {
+            pdf::DESK.show_state(&a.menu);
+        }
+    } else if core::mem::take(&mut a.inspector.stale) {
         a.inspector.show();
         commands::show_state();
         a.find.refresh();
@@ -189,11 +232,18 @@ fn tick() {
 fn status() {
     let a = app();
     let editor = &a.text.editor;
-    let (version, changed) = (editor.version(), files::is_changed());
+    let version = if a.pdf.is_some() { 0 } else { editor.version() };
+    let changed = files::is_changed();
     if a.titled != Some((version, changed)) {
         a.titled = Some((version, changed));
         let name = a.file.name();
         a.win.set_title(&if changed { tf("{} — Edited", &[&name]) } else { name });
+    }
+    if a.pdf.is_some() {
+        let (facts, percent) = pdf::DESK.facts();
+        a.facts.set_text(&facts);
+        a.percent.set_text(&percent);
+        return;
     }
     let selected = !editor.selection().is_empty();
     let now = (version, a.view.page(), a.text.layout.pages.len(), selected);

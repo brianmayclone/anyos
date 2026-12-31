@@ -12,6 +12,7 @@ libdocx = { path = "../../libs/libdocx" }
 libimage_client = { path = "../../libs/libimage_client" }
 libopc = { path = "../../libs/libopc" }
 libpages = { path = "../../libs/libpages" }
+libpdfdesk = { path = "../../libs/libpdfdesk" }
 libprint = { path = "../../libs/libprint" }
 librtfdoc = { path = "../../libs/librtfdoc" }
 libtypeset = { path = "../../libs/libtypeset" }

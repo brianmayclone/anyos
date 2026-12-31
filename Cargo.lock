@@ -291,6 +291,7 @@ dependencies = [
  "libimage_client",
  "libopc",
  "libpages",
+ "libpdfdesk",
  "libprint",
  "librtfdoc",
  "libtypeset",

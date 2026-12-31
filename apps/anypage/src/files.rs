@@ -30,12 +30,19 @@ pub struct File {
 }
 
 impl File {
+    pub fn at(path: String) -> Self {
+        Self { path, ..Default::default() }
+    }
+
     pub fn name(&self) -> String {
         if self.path.is_empty() { String::from(t("Untitled")) } else { String::from(anyos_std::path::basename(&self.path)) }
     }
 }
 
 pub fn is_changed() -> bool {
+    if let Some(pdf) = &app().pdf {
+        return pdf.is_changed();
+    }
     app().text.editor.version() != app().file.saved
 }
 
@@ -44,8 +51,9 @@ pub fn show(document: Document, file: File) {
     crate::commands::forget_copy();
     a.text.open(document);
     a.file = File { saved: a.text.editor.version(), ..file };
+    a.pdf = None;
     a.view.opened(&a.text);
-    a.inspector.stale = true;
+    crate::dress();
     a.focus();
 }
 
@@ -81,7 +89,7 @@ fn endings(formats: &[&Format]) -> String {
 pub fn choose() {
     unless_unsaved(|| {
         let all: Vec<&Format> = formats::FORMATS.iter().collect();
-        let known = endings(&all);
+        let known = alloc::format!("{},pdf", endings(&all));
         let panel = FilePanel {
             owner: app().win.id(),
             files: true,
@@ -107,6 +115,9 @@ pub fn open(path: String) {
     let Ok(data) = anyos_std::fs::read_to_vec(&path) else {
         return complain(&tf("{} cannot be read.", &[&name]));
     };
+    if crate::pdf::is_pdf(&data) {
+        return crate::pdf::open(path, data);
+    }
     match formats::read(&data) {
         Ok((document, origin, format)) => {
             let missing = document.losses.clone();
@@ -127,6 +138,9 @@ pub fn save() {
 
 /// `then` runs only after the file is safe.
 fn save_then(then: impl FnOnce() + 'static) {
+    if app().pdf.is_some() {
+        return crate::pdf::save(false, then);
+    }
     let file = &app().file;
     let own = file.format.and_then(|f| f.ending(&file.origin));
     match file.format {
@@ -200,6 +214,9 @@ pub fn save_as() {
 }
 
 fn save_as_then(then: impl FnOnce() + 'static) {
+    if app().pdf.is_some() {
+        return crate::pdf::save(true, then);
+    }
     let a = app();
     let writable: Vec<&'static Format> = formats::FORMATS.iter().filter(|f| f.saved.is_some()).collect();
     let folder = a.file.path.rsplit_once('/').map_or("", |(folder, _)| folder).to_string();
@@ -251,6 +268,9 @@ fn write(path: String, format: &'static Format, then: impl FnOnce()) {
 /// The pages as a PDF file. `range` counts from 1.
 fn pdf(range: Option<(u32, u32)>) -> Option<Vec<u8>> {
     let a = app();
+    if a.pdf.is_some() {
+        return crate::pdf::printed(range);
+    }
     let count = a.text.layout.pages.len();
     let range = range.map_or(0..count, |(first, last)| (first.max(1) as usize - 1).min(count)..(last as usize).min(count));
     if range.is_empty() {

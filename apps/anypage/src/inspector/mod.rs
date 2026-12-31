@@ -80,6 +80,11 @@ impl Inspector {
         self.stale = true;
     }
 
+    /// PDF files have none.
+    pub fn for_text(&mut self, on: bool) {
+        self.set(on && self.wanted);
+    }
+
     pub fn fit(&mut self, width: u32) {
         self.set(self.wanted && width >= LEAST);
     }
