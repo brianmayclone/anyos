@@ -14,13 +14,6 @@ use ui_lib::Widget;
 
 use crate::http::{RequestTiming, Url};
 
-const COLOR_BG: u32 = 0xFF1E1E1E;
-const COLOR_PANE: u32 = 0xFF252526;
-const COLOR_TEXT: u32 = 0xFFCCCCCC;
-const COLOR_DIM: u32 = 0xFF888888;
-const COLOR_FILTER_ACTIVE: u32 = 0xFF0E639C;
-const COLOR_FILTER_INACTIVE: u32 = 0xFF333333;
-
 /// Status of a network request entry. Includes pending / error states so the
 /// symbol of a row can be picked without parsing strings later.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,6 +91,7 @@ pub struct NetEntry {
 }
 
 pub struct DevTools {
+    icons: Icons,
     win: Option<ui_lib::Window>,
     pub open: bool,
 
@@ -147,13 +141,16 @@ pub struct DevTools {
     pub picker_active: bool,
 }
 
-fn tool(bar: &ui_lib::View, icon: &str, hint: &str, side: u32) -> ui_lib::IconButton {
+/// Icon buttons with their symbol and its size. The symbols follow the design.
+type Icons = Vec<(ui_lib::IconButton, &'static str, u32)>;
+
+fn tool(icons: &mut Icons, bar: &ui_lib::View, icon: &'static str, hint: &str, side: u32) -> ui_lib::IconButton {
     let b = ui_lib::IconButton::new("");
     b.set_dock(side);
     b.set_size(30, 26);
     b.set_flat_style(true);
     b.set_margin(3, 0, 3, 0);
-    b.set_system_icon(icon, ui_lib::IconType::Outline, COLOR_TEXT, 17);
+    icons.push((b, icon, 17));
     b.set_tooltip(hint);
     bar.add(&b);
     b
@@ -169,6 +166,7 @@ fn split(ratio: u32) -> ui_lib::SplitView {
 }
 
 pub fn build() -> DevTools {
+    let mut icons = Icons::new();
     let workspace = ui_lib::View::new();
     workspace.set_dock(ui_lib::DOCK_FILL);
     let page_split = split(53);
@@ -180,26 +178,26 @@ pub fn build() -> DevTools {
 
     let root = ui_lib::View::new();
     root.set_dock(ui_lib::DOCK_FILL);
-    root.set_color(COLOR_BG);
     root.set_visible(false);
     workspace.add(&root);
     let bar = ui_lib::View::new();
     bar.set_dock(ui_lib::DOCK_TOP);
     bar.set_size(0, 40);
     bar.set_padding(6, 6, 6, 6);
-    bar.set_color(COLOR_BG);
     let picker = tool(
+        &mut icons,
         &bar,
         "pointer",
         i18n::t("Select an element on the page"),
         ui_lib::DOCK_LEFT,
     );
     picker.on_click(|_| set_picker_active(!crate::state().devtools.picker_active));
-    let refresh = tool(&bar, "refresh", i18n::t("Refresh the view"), ui_lib::DOCK_LEFT);
+    let refresh = tool(&mut icons, &bar, "refresh", i18n::t("Refresh the view"), ui_lib::DOCK_LEFT);
     refresh.on_click(|_| refresh_all());
-    let close = tool(&bar, "x", i18n::t("Close DevTools (F12)"), ui_lib::DOCK_RIGHT);
+    let close = tool(&mut icons, &bar, "x", i18n::t("Close DevTools (F12)"), ui_lib::DOCK_RIGHT);
     close.on_click(|_| toggle());
     let dock_btn = tool(
+        &mut icons,
         &bar,
         "external-link",
         i18n::t("Open in its own window"),
@@ -218,7 +216,6 @@ pub fn build() -> DevTools {
 
     // ── Inspector panel ─────────────────────────────────────────────────────
     let insp_panel = ui_lib::View::new();
-    insp_panel.set_color(COLOR_BG);
 
     let inspector = split(52);
     insp_panel.add(&inspector);
@@ -232,22 +229,18 @@ pub fn build() -> DevTools {
     let style_pane = ui_lib::TextArea::new();
 
     style_pane.set_read_only(true);
-    style_pane.set_color(COLOR_PANE);
-    style_pane.set_text_color(COLOR_TEXT);
     style_pane.set_padding(8, 8, 8, 8);
     style_pane.set_text(i18n::t("(no element selected)"));
     inspector.add(&style_pane);
 
     // ── Console panel ───────────────────────────────────────────────────────
     let console_panel = ui_lib::View::new();
-    console_panel.set_color(COLOR_BG);
 
     let console_bar = ui_lib::View::new();
     console_bar.set_dock(ui_lib::DOCK_TOP);
     console_bar.set_size(0, 32);
     console_bar.set_padding(4, 3, 4, 3);
-    console_bar.set_color(COLOR_PANE);
-    let clear = tool(&console_bar, "trash", i18n::t("Clear the console"), ui_lib::DOCK_LEFT);
+    let clear = tool(&mut icons, &console_bar, "trash", i18n::t("Clear the console"), ui_lib::DOCK_LEFT);
     clear.on_click(|_| {
         let st = crate::state();
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
@@ -265,7 +258,6 @@ pub fn build() -> DevTools {
     let input_bar = ui_lib::View::new();
     input_bar.set_dock(ui_lib::DOCK_BOTTOM);
     input_bar.set_size(0, 32);
-    input_bar.set_color(COLOR_PANE);
     input_bar.set_padding(4, 4, 4, 4);
     let console_input = ui_lib::TextField::new();
     console_input.set_dock(ui_lib::DOCK_FILL);
@@ -277,6 +269,7 @@ pub fn build() -> DevTools {
         }
     });
     let run = tool(
+        &mut icons,
         &input_bar,
         "player-play",
         i18n::t("Run (Return)"),
@@ -284,6 +277,7 @@ pub fn build() -> DevTools {
     );
     run.on_click(|_| eval_console_input());
     let next = tool(
+        &mut icons,
         &input_bar,
         "chevron-down",
         i18n::t("Next entry"),
@@ -291,6 +285,7 @@ pub fn build() -> DevTools {
     );
     next.on_click(|_| recall(false));
     let previous = tool(
+        &mut icons,
         &input_bar,
         "chevron-up",
         i18n::t("Previous entry"),
@@ -303,18 +298,16 @@ pub fn build() -> DevTools {
     let console_output = ui_lib::TextArea::new();
     console_output.set_dock(ui_lib::DOCK_FILL);
     console_output.set_read_only(true);
-    console_output.set_color(COLOR_PANE);
-    console_output.set_text_color(COLOR_TEXT);
     console_output.set_padding(8, 8, 8, 8);
     console_panel.add(&console_output);
 
     let source_panel = ui_lib::View::new();
     let controls = ui_lib::View::new();
     controls.set_dock(ui_lib::DOCK_TOP);
-    controls.set_color(COLOR_PANE);
     controls.set_size(0, 34);
     controls.set_padding(6, 4, 6, 4);
     let breakpoint = tool(
+        &mut icons,
         &controls,
         "circle-dot",
         i18n::t("Breakpoint in this line (F9)"),
@@ -322,6 +315,7 @@ pub fn build() -> DevTools {
     );
     breakpoint.on_click(|_| toggle_breakpoint());
     let reload = tool(
+        &mut icons,
         &controls,
         "refresh",
         i18n::t("Reload with breakpoints"),
@@ -335,7 +329,7 @@ pub fn build() -> DevTools {
         ("arrow-up", "Step out", debugger::OUT),
     ]
     .map(|(icon, hint, command)| {
-        let button = tool(&controls, icon, i18n::t(hint), ui_lib::DOCK_LEFT);
+        let button = tool(&mut icons, &controls, icon, i18n::t(hint), ui_lib::DOCK_LEFT);
         button.on_click(move |_| resume(command));
         button.set_enabled(false);
         button
@@ -344,7 +338,6 @@ pub fn build() -> DevTools {
     debug_status.set_dock(ui_lib::DOCK_FILL);
     debug_status.set_padding(10, 4, 6, 0);
     debug_status.set_font_size(12);
-    debug_status.set_text_color(COLOR_TEXT);
     controls.add(&debug_status);
     source_panel.add(&controls);
     let source_split = split(28);
@@ -360,19 +353,17 @@ pub fn build() -> DevTools {
 
     // ── Network panel ───────────────────────────────────────────────────────
     let net_panel = ui_lib::View::new();
-    net_panel.set_color(COLOR_BG);
 
     // Toolbar row: clear, pause, search.
     let toolbar = ui_lib::View::new();
     toolbar.set_dock(ui_lib::DOCK_TOP);
     toolbar.set_size(0, 32);
-    toolbar.set_color(COLOR_PANE);
     toolbar.set_padding(4, 4, 4, 4);
 
     let net_clear_btn = ui_lib::IconButton::new("");
     net_clear_btn.set_dock(ui_lib::DOCK_LEFT);
     net_clear_btn.set_size(28, 24);
-    net_clear_btn.set_system_icon("trash", ui_lib::IconType::Outline, COLOR_TEXT, 16);
+    icons.push((net_clear_btn, "trash", 16));
     net_clear_btn.set_tooltip(i18n::t("Clear the list"));
     toolbar.add(&net_clear_btn);
 
@@ -383,7 +374,6 @@ pub fn build() -> DevTools {
     let net_pause_btn = ui_lib::IconButton::new("");
     net_pause_btn.set_dock(ui_lib::DOCK_LEFT);
     net_pause_btn.set_size(28, 24);
-    net_pause_btn.set_system_icon("player-pause", ui_lib::IconType::Outline, COLOR_TEXT, 16);
     net_pause_btn.set_tooltip(i18n::t("Pause recording"));
     toolbar.add(&net_pause_btn);
 
@@ -394,7 +384,6 @@ pub fn build() -> DevTools {
     let filter_row = ui_lib::View::new();
     filter_row.set_dock(ui_lib::DOCK_TOP);
     filter_row.set_size(0, 30);
-    filter_row.set_color(COLOR_PANE);
     filter_row.set_padding(4, 2, 4, 2);
 
     let mut net_filter_btns: Vec<(String, ui_lib::Button)> = Vec::new();
@@ -416,12 +405,6 @@ pub fn build() -> DevTools {
         b.set_dock(ui_lib::DOCK_LEFT);
         let w = (label.len() as u32 * 7 + 16).max(38);
         b.set_size(w, 24);
-        b.set_text_color(if id.is_empty() { COLOR_TEXT } else { COLOR_DIM });
-        b.set_color(if id.is_empty() {
-            COLOR_FILTER_ACTIVE
-        } else {
-            COLOR_FILTER_INACTIVE
-        });
         filter_row.add(&b);
         net_filter_btns.push((id.to_string(), b));
     }
@@ -431,8 +414,6 @@ pub fn build() -> DevTools {
     let net_status_label = ui_lib::Label::new("");
     net_status_label.set_dock(ui_lib::DOCK_BOTTOM);
     net_status_label.set_size(0, 22);
-    net_status_label.set_color(COLOR_PANE);
-    net_status_label.set_text_color(COLOR_DIM);
     net_status_label.set_font_size(11);
     net_status_label.set_padding(8, 4, 0, 0);
     net_panel.add(&net_status_label);
@@ -455,8 +436,6 @@ pub fn build() -> DevTools {
     requests.add(&net_grid);
     let net_detail = ui_lib::TextArea::new();
     net_detail.set_read_only(true);
-    net_detail.set_color(COLOR_PANE);
-    net_detail.set_text_color(COLOR_TEXT);
     net_detail.set_padding(10, 8, 10, 8);
     requests.add(&net_detail);
     net_panel.add(&requests);
@@ -474,7 +453,8 @@ pub fn build() -> DevTools {
         root.add(&panel);
     }
 
-    DevTools {
+    let tools = DevTools {
+        icons,
         win: None,
         open: false,
         workspace,
@@ -513,6 +493,34 @@ pub fn build() -> DevTools {
         net_dirty: false,
         net_refresh_timer: 0,
         picker_active: false,
+    };
+    tools.paint();
+    tools
+}
+
+impl DevTools {
+    /// Colours that the controls do not take from the design themselves.
+    pub fn paint(&self) {
+        let tc = ui_lib::theme::colors();
+        let outline = ui_lib::IconType::Outline;
+        self.root.set_color(tc.window_bg);
+        // In a very low panel this line covers part of the filters.
+        self.net_status_label.set_color(tc.window_bg);
+        self.net_status_label.set_text_color(tc.text_secondary);
+        for (button, icon, size) in &self.icons {
+            button.set_system_icon(icon, outline, tc.text, *size);
+        }
+        let picker = if self.picker_active { tc.accent } else { tc.text };
+        self.picker.set_system_icon("pointer", outline, picker, 17);
+        let dock = if self.docked { "external-link" } else { "layout-bottombar" };
+        self.dock_btn.set_system_icon(dock, outline, tc.text, 17);
+        let pause = if self.net_paused { "player-play" } else { "player-pause" };
+        self.net_pause_btn.set_system_icon(pause, outline, tc.text, 16);
+        for (kind, button) in &self.net_filter_btns {
+            let active = *kind == self.net_filter_kind;
+            button.set_color(if active { tc.accent } else { tc.control_bg });
+            button.set_text_color(if active { tc.toggle_thumb } else { tc.text });
+        }
     }
 }
 
@@ -582,16 +590,7 @@ fn place() {
             win.destroy();
         }
     }
-    t.dock_btn.set_system_icon(
-        if dock {
-            "external-link"
-        } else {
-            "layout-bottombar"
-        },
-        ui_lib::IconType::Outline,
-        COLOR_TEXT,
-        17,
-    );
+    t.paint();
     t.dock_btn.set_tooltip(if dock {
         i18n::t("Open in its own window")
     } else {
@@ -1161,12 +1160,7 @@ pub fn eval_console_input() {
 pub fn set_picker_active(on: bool) {
     let st = crate::state();
     st.devtools.picker_active = on;
-    st.devtools.picker.set_system_icon(
-        "pointer",
-        ui_lib::IconType::Outline,
-        if on { 0xFF58BAFF } else { COLOR_TEXT },
-        17,
-    );
+    st.devtools.paint();
 }
 
 pub fn switch_panel(index: u32) {
@@ -1186,15 +1180,7 @@ pub fn switch_panel(index: u32) {
 pub fn set_kind_filter(kind: &str) {
     let st = crate::state();
     st.devtools.net_filter_kind = kind.to_string();
-    for (id, btn) in &st.devtools.net_filter_btns {
-        let active = id == kind;
-        btn.set_color(if active {
-            COLOR_FILTER_ACTIVE
-        } else {
-            COLOR_FILTER_INACTIVE
-        });
-        btn.set_text_color(if active { COLOR_TEXT } else { COLOR_DIM });
-    }
+    st.devtools.paint();
     if st.devtools.open {
         refresh_network();
     }
@@ -1204,14 +1190,7 @@ pub fn set_kind_filter(kind: &str) {
 pub fn toggle_pause() {
     let st = crate::state();
     st.devtools.net_paused = !st.devtools.net_paused;
-    let icon = if st.devtools.net_paused {
-        "player-play"
-    } else {
-        "player-pause"
-    };
-    st.devtools
-        .net_pause_btn
-        .set_system_icon(icon, ui_lib::IconType::Outline, COLOR_TEXT, 16);
+    st.devtools.paint();
 }
 
 /// Clear the recorded list (manual button).

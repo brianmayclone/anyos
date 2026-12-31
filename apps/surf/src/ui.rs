@@ -172,8 +172,7 @@ pub(crate) fn apply_theme() {
     st.status_label.set_color(tc.toolbar_bg);
     st.status_label.set_text_color(tc.text_secondary);
     st.content_view.set_color(tc.window_bg);
-    st.devtools.console_output.set_color(tc.input_bg);
-    st.devtools.console_output.set_text_color(tc.text);
+    st.devtools.paint();
     update_navigation();
     crate::start_page::update();
 }

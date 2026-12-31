@@ -488,7 +488,9 @@ impl Control for TreeView {
 
             // Text
             if !node.text.is_empty() {
-                let text_color = if node.text_color != 0 {
+                // Colours of single rows are chosen for the background of the list.
+                let on_selection = is_selected && b.style.active_bg == 0;
+                let text_color = if node.text_color != 0 && !on_selection {
                     node.text_color
                 } else if is_selected && b.style.active_text != 0 {
                     b.style.active_text
