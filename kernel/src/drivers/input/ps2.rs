@@ -1,9 +1,8 @@
 //! Bounded i8042 boot probe for the shared PS/2 controller.
 
-#[path = "../../../../drivers/input/synaptics.rs"]
-pub(crate) mod synaptics;
-#[path = "../../../../drivers/input/touch.rs"]
-pub(crate) mod touch;
+#[path = "../../../../drivers/input/ps2_pads.rs"]
+pub(crate) mod pads;
+use pads::synaptics;
 
 const POLL_LIMIT: usize = 100_000;
 const RESET_TIMEOUT_MS: u64 = 1000;
@@ -24,22 +23,26 @@ pub(crate) trait Io {
         0
     }
     fn config_read_delay(&mut self) {}
+    /// Maker and model of the computer
+    fn computer(&self) -> Option<(&'static [u8], &'static [u8])> {
+        None
+    }
 }
 
 pub(crate) struct Devices {
     pub keyboard: bool,
     pub mouse: Option<u8>,
     /// The mouse is a touchpad that tells where the fingers are.
-    pub pad: Option<synaptics::Pad>,
+    pub pad: Option<pads::Pad>,
     /// What the mouse says to the questions of touchpads
-    pub answers: [Option<[u8; 3]>; 2],
+    pub answers: pads::Answers,
 }
 
 #[derive(Default)]
 struct Pointer {
     id: u8,
-    pad: Option<synaptics::Pad>,
-    answers: [Option<[u8; 3]>; 2],
+    pad: Option<pads::Pad>,
+    answers: pads::Answers,
 }
 impl Devices {
     fn new(keyboard: bool, pointer: Option<Pointer>) -> Self {
@@ -50,12 +53,18 @@ impl Devices {
 }
 
 struct Aux<'c, 'a, T>(&'c mut Controller<'a, T>);
-impl<T: Io> synaptics::Port for Aux<'_, '_, T> {
+impl<T: Io> pads::Port for Aux<'_, '_, T> {
     fn send(&mut self, byte: u8) -> Option<()> {
         self.0.device_command(true, byte)
     }
     fn reply(&mut self) -> Option<u8> {
         self.0.receive(true, |_| true)
+    }
+    fn reset(&mut self) -> Option<()> {
+        self.0.device_command(true, 0xff)?;
+        self.0.receive_late(true, |byte| matches!(byte, 0xaa | 0xfc)).filter(|byte| *byte == 0xaa)?;
+        // Then follows the kind of the device, 0 for a mouse.
+        self.0.receive(true, |_| true).map(|_| ())
     }
 }
 
@@ -145,6 +154,10 @@ impl<T: Io> Controller<'_, T> {
 
     /// Reset completion can take much longer than a normal command reply.
     fn receive_reset_reply(&mut self, accept: impl Fn(u8) -> bool) -> Option<u8> {
+        self.receive_late(false, accept)
+    }
+
+    fn receive_late(&mut self, aux: bool, accept: impl Fn(u8) -> bool) -> Option<u8> {
         let start = self.io.millis();
         for _ in 0..RESET_POLL_LIMIT {
             if self.io.millis().wrapping_sub(start) >= RESET_TIMEOUT_MS {
@@ -156,7 +169,7 @@ impl<T: Io> Controller<'_, T> {
             }
             if status & 1 != 0 {
                 let byte = self.io.read_data();
-                if status & 0xe0 == 0 && accept(byte) {
+                if status & 0xc0 == 0 && (status & 0x20 != 0) == aux && accept(byte) {
                     return Some(byte);
                 }
             }
@@ -291,11 +304,14 @@ impl<T: Io> Controller<'_, T> {
         if cfg!(feature = "ps2-synaptics") {
             stage(&"PS/2 touchpad");
             answers = synaptics::ask(&mut Aux(self));
-            if let Some(version) = answers[0].and_then(synaptics::version) {
-                let pad = synaptics::begin(&mut Aux(self), version);
-                if pad.is_some() && self.device_command(true, 0xf4).is_some() {
+            let computer = self.io.computer();
+            let pad = pads::begin(&mut Aux(self), answers, computer);
+            if pad.is_some() {
+                if self.device_command(true, 0xf4).is_some() {
                     return Some(Pointer { id: 0, pad, answers });
                 }
+                // Its packets are not those of a mouse until it is reset.
+                let _ = pads::Port::reset(&mut Aux(self));
             }
             // The questions have changed the resolution, at least. A mouse that
             // refuses this still moves.

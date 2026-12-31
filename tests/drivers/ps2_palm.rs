@@ -2,14 +2,13 @@
 //! Guest parser probe with synthetic packets, independent of the PS/2 mouse.
 #![no_std]
 #![no_main]
-#[path = "../../drivers/input/synaptics.rs"]
-mod synaptics;
-#[path = "../../drivers/input/touch.rs"]
-mod touch;
+#[path = "../../drivers/input/ps2_pads.rs"]
+mod pads;
+use pads::synaptics;
 anyos_std::entry!(main);
 
 struct Port(usize);
-impl synaptics::Port for Port {
+impl pads::Port for Port {
     fn send(&mut self, _: u8) -> Option<()> {
         Some(())
     }

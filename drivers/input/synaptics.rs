@@ -7,12 +7,7 @@
 //! Whatever is not understood leaves the touchpad the simple mouse it was.
 
 use super::touch::{Event, Hand};
-
-/// The commands of a PS/2 device, each with its acknowledgement.
-pub(crate) trait Port {
-    fn send(&mut self, byte: u8) -> Option<()>;
-    fn reply(&mut self) -> Option<u8>;
-}
+use super::{Answers, Port};
 
 /// Four times two bits, as the argument of "set resolution".
 fn special(port: &mut impl Port, value: u8) -> Option<()> {
@@ -26,7 +21,7 @@ fn special(port: &mut impl Port, value: u8) -> Option<()> {
 fn query(port: &mut impl Port, what: u8) -> Option<[u8; 3]> {
     special(port, what)?;
     port.send(0xe9)?;
-    Some([port.reply()?, port.reply()?, port.reply()?])
+    port.replies()
 }
 
 const IDENTITY: u8 = 0x47;
@@ -47,16 +42,17 @@ pub(crate) struct Pad {
 
 /// The questions by which touchpads tell what they are: this one, and for
 /// others "scale 1:1" three times. A simple mouse answers with its settings.
-pub(crate) fn ask(port: &mut impl Port) -> [Option<[u8; 3]>; 2] {
+pub(crate) fn ask(port: &mut impl Port) -> Answers {
     let first = query(port, 0);
     if first.is_none_or(|a| version(a).is_some()) {
         return [first, None];
     }
     let mut other = || {
-        for byte in [0xe6, 0xe6, 0xe6, 0xe9] {
+        // Reporting has to be off, or ELAN touchpads do not understand it.
+        for byte in [0xf5, 0xe6, 0xe6, 0xe6, 0xe9] {
             port.send(byte)?;
         }
-        Some([port.reply()?, port.reply()?, port.reply()?])
+        port.replies()
     };
     [first, other()]
 }
