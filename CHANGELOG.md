@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Settings
+
+- The arrows on the Software Update page have smooth edges while they turn. (#3071)
+
 ### Surf
 
 - Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
