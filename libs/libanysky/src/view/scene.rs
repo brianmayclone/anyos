@@ -15,7 +15,7 @@ use super::shape::{Detail, Paint, Shape, THRIFT};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
-use super::{actors, buildings, bus, ground, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
+use super::{actors, buildings, bus, diggers, ground, leisure, links, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
 use crate::rules::land::high;
@@ -32,6 +32,8 @@ pub struct Ghost {
     /// The height of its floor.
     pub level: u8,
     pub fits: bool,
+    /// Bars of light that show what is about to happen.
+    pub marks: Vec<(V3, V3, Paint)>,
 }
 
 /// What moves as a whole. Its body is built once, only wheels are built anew.
@@ -135,6 +137,7 @@ pub struct Painter {
     back: Option<u32>,
     /// Who drives and walks on the roads.
     pub(super) street: Street,
+    fleet: diggers::Fleet,
     pub letters: Letters,
     /// Fewer people, no smoke and plain light, for computers without a graphics card.
     pub(super) simple: bool,
@@ -159,7 +162,10 @@ pub(super) fn middle(world: &World, b: &Building) -> V3 {
 /// fields ahead and back.
 pub(super) fn lean(world: &World, at: V3, turn: f32, half: f32) -> f32 {
     let d = [cos(turn) * half, -sin(turn) * half];
-    (world.height_at(at[0] + d[0], at[2] + d[1]) - world.height_at(at[0] - d[0], at[2] - d[1])) / (2.0 * half)
+    if links::on_lift(world, at) {
+        return 0.0;
+    }
+    (world.surface(at[0] + d[0], at[1], at[2] + d[1]) - world.surface(at[0] - d[0], at[1], at[2] - d[1])) / (2.0 * half)
 }
 /// Put on wheels: on the ground, turned and leaning with it.
 pub(super) fn upon(world: &World, at: V3, turn: f32, half: f32) -> M4 {
@@ -198,7 +204,7 @@ impl Painter {
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), wet: 0.0,
-            phases: Vec::new(), moving: None, smoke: None, front: None, back: None, street: Street::default(), letters, simple: false,
+            phases: Vec::new(), moving: None, smoke: None, front: None, back: None, street: Street::default(), fleet: Default::default(), letters, simple: false,
         }
     }
 
@@ -225,11 +231,11 @@ impl Painter {
             let page = skin::swift_clouds(&skin::clouds());
             self.swift_clouds = Some(gl.texture(None, [skin::SWIFT_CLOUDS as i32; 2], &page, true));
         }
-        if let Some(shade) = self.models.refresh(gl, world) {
-            if self.simple {
-                self.grey_page = Some(gl.texture(self.grey_page, [shade.side as i32; 2], &shade.grey(), false));
+        if let Some(done) = self.models.refresh(gl, world) {
+            if let Some(grey) = &done.grey {
+                self.grey_page = Some(gl.texture(self.grey_page, [done.side as i32; 2], grey, false));
             }
-            self.shade_page = Some(gl.texture(self.shade_page, [shade.side as i32; 2], &shade.finish(), false));
+            self.shade_page = Some(gl.texture(self.shade_page, [done.side as i32; 2], &done.page, false));
         }
     }
 
@@ -392,6 +398,9 @@ impl Painter {
         self.trains(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         self.ships(world, &by, &mut s, &mut smoke, &mut crafts, face, t, signs, steam);
         self.yards(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
+        self.fleet.step(world, dt);
+        self.fleet.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
+        links::moving(&mut s, world, t, |at| by.dot(at, 1.5));
         self.flights(world, &by, &mut s, [&mut smoke, &mut signals], &mut crafts, face, t, signs, steam);
         self.show(&by, &mut s, &mut smoke, &mut below, &mut crafts, face, t, signs, steam);
         s.dot = 0.0;
@@ -403,7 +412,12 @@ impl Painter {
         }
         if let Some(g) = ghost {
             let paint = if g.fits { [0.35, 1.0, 0.5, 1.9] } else { [1.0, 0.25, 0.15, 1.9] };
-            if g.size == [1, 1] {
+            for (a, b, paint) in &g.marks {
+                s.paint(*paint).tube(*a, *b, 0.03, 0.03, 4);
+            }
+            if g.size == [0, 0] {
+                // Only the bars.
+            } else if g.size == [1, 1] {
                 // A single field leans as the ground does.
                 s.within(ground::lean(world, g.at[0], g.at[1]), |s| frame(s, 0.0, g.at, g.size, paint));
             } else {

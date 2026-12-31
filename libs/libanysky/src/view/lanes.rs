@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 
 use crate::math::*;
 use crate::rules::island::{inside, Top, AROUND, SIDE};
+use crate::rules::links::{Link, Span};
 use crate::rules::{Kind, World};
 
 /// Fields from one step to the next.
@@ -77,8 +78,18 @@ fn on(world: &World, [x, y]: [i32; 2], side: u8) -> bool {
     road(world, [a, b]) && world.joins(x, y, side)
 }
 
-/// The cells below a body, only those on roads.
-pub fn cover(world: &World, spot: &Spot, body: Body, out: &mut Vec<u16>) {
+/// Whether every field of a way is road, or belongs to a link it takes.
+pub fn open(world: &World, way: &[[i32; 2]]) -> bool {
+    way.iter().all(|f| road(world, *f)) || way.iter().zip(world.on_links(way)).all(|(f, l)| l.is_some() || road(world, *f))
+}
+/// The same for those on foot, who do not ride on lifts.
+pub fn walks(world: &World, way: &[[i32; 2]]) -> bool {
+    open(world, way) && !world.on_links(way).iter().flatten().any(|l| l.span == Span::Lift)
+}
+
+/// The cells below a body, only those on roads and on the links in `over`.
+/// A road below a viaduct belongs to others.
+pub fn cover(world: &World, spot: &Spot, body: Body, over: &[([i32; 2], Link)], out: &mut Vec<u16>) {
     let d = [cos(spot.turn), -sin(spot.turn)];
     let c = [spot.at[0] + d[0] * (body.ahead - body.back) / 2.0, spot.at[2] + d[1] * (body.ahead - body.back) / 2.0];
     let half = [(body.ahead + body.back) / 2.0, body.side];
@@ -87,7 +98,7 @@ pub fn cover(world: &World, spot: &Spot, body: Body, out: &mut Vec<u16>) {
     let last = [0, 1].map(|k| floor(c[k] + reach[k]) as i32);
     for y in first[1]..=last[1] {
         for x in first[0]..=last[0] {
-            if !inside(x, y) || !road(world, [x, y]) {
+            if !inside(x, y) || over.iter().any(|o| o.0 == [x, y]) == road(world, [x, y]) {
                 continue;
             }
             for j in 0..4 {
@@ -215,6 +226,8 @@ impl Path {
         };
         line.insert(0, home);
         line.push(home);
+        let over = world.on_links(way);
+        let bridge = |p: [i32; 2]| way.iter().zip(&over).any(|(f, l)| *f == p && l.is_some());
         let mut path = Path::along(&line, 0.28, stop + 1, false);
         path.fields = way.to_vec();
         let n = path.spots.len();
@@ -227,7 +240,8 @@ impl Path {
                 d -= PI * floor(d / PI + 0.5);
                 s.turn += d * (1.0 - smooth(0.0, 0.6, away));
             }
-            if !road(world, [floor(s.at[0]) as i32, floor(s.at[2]) as i32]) {
+            let p = [floor(s.at[0]) as i32, floor(s.at[2]) as i32];
+            if !road(world, p) && !bridge(p) {
                 s.at[1] = 0.12;
             }
         }
@@ -312,10 +326,18 @@ impl Path {
     fn measure(&mut self, world: &World, body: Body, busy: Option<(usize, usize)>) {
         self.cells.clear();
         self.ends.clear();
+        let over: Vec<([i32; 2], Link)> = self.fields.iter().zip(world.on_links(&self.fields)).filter_map(|(f, l)| Some((*f, l?))).collect();
+        let link = |x: f32, z: f32| over.iter().find(|o| o.0 == [floor(x) as i32, floor(z) as i32]).map(|o| o.1);
+        let height = |x: f32, z: f32| link(x, z).map_or_else(|| world.height_at(x, z), |l| world.link_height(&l, x, z));
         for s in &mut self.spots {
             let d = [cos(s.turn) * 0.3, -sin(s.turn) * 0.3];
-            let ends = [1.0, -1.0].map(|k| world.height_at(s.at[0] + d[0] * k, s.at[2] + d[1] * k));
-            let mid = world.height_at(s.at[0], s.at[2]);
+            let ends = [1.0, -1.0].map(|k| height(s.at[0] + d[0] * k, s.at[2] + d[1] * k));
+            let mid = height(s.at[0], s.at[2]);
+            if [1.0, -1.0].iter().any(|k| link(s.at[0] + d[0] * k, s.at[2] + d[1] * k).is_some_and(|l| l.span == Span::Lift)) {
+                // The platform of a lift stays level.
+                (s.floor, s.rise) = (ends[0].max(ends[1]), 0.0);
+                continue;
+            }
             // Beside a wall only the place itself counts.
             let even = ends.iter().all(|h| (h - mid).abs() < 0.3);
             (s.floor, s.rise) = if even { ((ends[0] + ends[1]) / 2.0, (ends[0] - ends[1]) / 0.6) } else { (mid, 0.0) };
@@ -323,7 +345,7 @@ impl Path {
         let gates = gates(world);
         for (i, s) in self.spots.iter().enumerate() {
             let begin = self.cells.len();
-            cover(world, s, body, &mut self.cells);
+            cover(world, s, body, &over, &mut self.cells);
             // Until its tail has left the yard.
             let near = i.min(self.spots.len() - 1 - i) as f32 * GAP;
             if let Some(gate) = self.gate.filter(|_| s.at[1] > 0.1 || near < 1.0) {
@@ -332,9 +354,9 @@ impl Path {
             let mine = &self.cells[begin..];
             let (c, d) = (cos(s.turn).abs(), sin(s.turn).abs());
             let waits = if self.walk {
-                mine.iter().all(|c| kerb(world, *c))
+                mine.iter().all(|c| kerb(world, *c) || over.iter().any(|o| o.0 == field_of(*c)))
             } else {
-                mine.is_empty() || (c.min(d) < 0.03 && mine.iter().all(|k| calm(world, &gates, *k, c > d)))
+                mine.is_empty() || (c.min(d) < 0.03 && mine.iter().all(|k| over.iter().any(|o| o.0 == field_of(*k)) || calm(world, &gates, *k, c > d)))
             };
             self.ends.push((self.cells.len() as u32, waits && busy.is_none_or(|b| i < b.0 || i >= b.1)));
         }

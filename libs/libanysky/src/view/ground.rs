@@ -58,7 +58,7 @@ fn depth(world: &World) -> (Vec<f32>, Vec<u8>) {
 }
 
 /// The fields of a tile.
-fn fields([x, y]: [i32; 2]) -> impl Iterator<Item = [i32; 2]> {
+pub(super) fn fields([x, y]: [i32; 2]) -> impl Iterator<Item = [i32; 2]> {
     (0..TILE * TILE).map(move |i| [x * TILE + i % TILE, y * TILE + i / TILE])
 }
 
@@ -85,6 +85,15 @@ const ROUND: [([i32; 2], usize); 4] = [([0, 1], 3), ([1, 1], 2), ([1, 0], 1), ([
 fn stone(world: &World, x: i32, y: i32) -> bool {
     let f = world.field(x, y);
     matches!(f.ground, Ground::Rock | Ground::Water) || f.posts
+}
+
+/// The colour of the grass at a corner.
+pub(super) fn turf_paint(world: &World, x: i32, y: i32) -> Paint {
+    let g = noise(x as f32 * 0.31, y as f32 * 0.31, world.seed);
+    let k = unit(hash2(x, y, 3)) * 0.05;
+    let [low, high] = turf(world.site);
+    let c = mix3(low, high, smooth(0.35, 0.75, g));
+    [c[0] + k, c[1] + k, c[2] + k * 0.6, 0.0]
 }
 
 /// Grass where it is gentle, bare rock where it is steep.
@@ -170,13 +179,7 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
         // Below a pit there is still rock left.
         [x as f32 + k(1), high(world.level(x, y)).min(0.0) - deep[i], y as f32 + k(2)]
     };
-    let soil = |x: i32, y: i32| -> Paint {
-        let g = noise(x as f32 * 0.31, y as f32 * 0.31, world.seed);
-        let k = unit(hash2(x, y, 3)) * 0.05;
-        let [low, high] = turf(world.site);
-        let c = mix3(low, high, smooth(0.35, 0.75, g));
-        [c[0] + k, c[1] + k, c[2] + k * 0.6, 0.0]
-    };
+    let soil = |x: i32, y: i32| turf_paint(world, x, y);
     for [x, y] in fields(tile) {
         let (fx, fz) = (x as f32, y as f32);
         let f = world.field(x, y);
@@ -260,7 +263,7 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
                 s.corner(p, [out[0], -0.35, out[2]], [(p[0] + p[2]) / SIZES[12], p[1] / SIZES[12]], run);
             }
         }
-        if f.ground == Ground::Rock && f.building == 0 && f.top == Top::Free && f.above == 0 {
+        if f.ground == Ground::Rock && f.building == 0 && f.top == Top::Free && f.above == 0 && !world.overbuilt(x, y) {
             let h = hash2(x, y, world.seed);
             let lie = world.lie(x, y);
             if lie == Lie::Cliff {
@@ -579,6 +582,7 @@ pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
             s.within(lean(world, at[0], at[1]), |s| lines_at(s, world, at, how));
         }
     }
+    super::links::draw(s, world, tile);
     shape
 }
 
@@ -623,7 +627,7 @@ fn lines_at(s: &mut Shape, world: &World, [x, y]: [i32; 2], how: Detail) {
             for side in if how.fine { 0..4 } else { 0..0 } {
                 let [a, b] = World::neighbour(x, y, side);
                 let g = world.field(a, b);
-                if (g.top.road() && world.joins(x, y, side)) || g.building != 0 {
+                if (g.top.road() && world.joins(x, y, side)) || g.building != 0 || world.departs(x, y, side) {
                     continue;
                 }
                 let [a, b] = World::neighbour(0, 0, side).map(|v| v as f32);
@@ -634,7 +638,7 @@ fn lines_at(s: &mut Shape, world: &World, [x, y]: [i32; 2], how: Detail) {
                 }
             }
             if hash2(x, y, 77) % 9 == 0 && f.above == 0 {
-                let open = (0..4).find(|&n| { let [a, b] = World::neighbour(x, y, n); let g = world.field(a, b); g.top == Top::Free && g.building == 0 && g.ground != Ground::Sky });
+                let open = (0..4).find(|&n| { let [a, b] = World::neighbour(x, y, n); let g = world.field(a, b); g.top == Top::Free && g.building == 0 && g.ground != Ground::Sky && !world.departs(x, y, n) });
                 if let Some(n) = open {
                     let [a, b] = World::neighbour(0, 0, n);
                     super::buildings::lantern(s, [cx + a as f32 * 0.46, 0.0, cz + b as f32 * 0.46]);

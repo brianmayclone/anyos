@@ -1,10 +1,11 @@
 //! Shadows, painted by the processor into one picture for the whole island as
 //! the sun sees it. So they look the same on every graphics card and cost
-//! nothing while nobody builds.
+//! nothing while nobody builds. `shading` decides when.
 
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use super::shape::{Shape, FLOATS};
 use crate::math::V3;
@@ -19,19 +20,33 @@ pub const DEEP: f32 = 1.6;
 /// The highest ground in the last part of the picture.
 const GROUND: f32 = 8.0;
 
+/// Each pass over the whole picture is done in so many pieces.
+const PARTS: usize = 3;
+
 /// Spots along each side.
 fn spots(simple: bool) -> usize {
     if simple { 1024 } else { 2048 }
 }
 
-/// How high the ground is at every spot, 255 for `GROUND`.
-pub fn ground(world: &World, simple: bool) -> Vec<u8> {
+/// How high the ground is at every spot, 255 for `GROUND`. Only fields whose
+/// corners are no longer the ones in `laid` are painted.
+pub fn ground(world: &World, simple: bool, out: &mut Vec<u8>, laid: &mut Vec<[u8; 4]>) {
     let side = spots(simple);
     let per = side / SIDE as usize;
-    let mut out = vec![0; side * side];
+    let fresh = laid.is_empty();
+    if fresh {
+        *out = vec![0; side * side];
+        *laid = vec![[0; 4]; (SIDE * SIDE) as usize];
+    }
     for y in 0..SIDE {
         for x in 0..SIDE {
-            let [a, b, c, d] = world.corners(x, y).map(|l| (high(l) + DEEP) / GROUND * 255.0);
+            let corners = world.corners(x, y);
+            let old = &mut laid[(y * SIDE + x) as usize];
+            if *old == corners && !fresh {
+                continue;
+            }
+            *old = corners;
+            let [a, b, c, d] = corners.map(|l| (high(l) + DEEP) / GROUND * 255.0);
             for j in 0..per {
                 let row = (y as usize * per + j) * side + x as usize * per;
                 let v = (j as f32 + 0.5) / per as f32;
@@ -46,7 +61,6 @@ pub fn ground(world: &World, simple: bool) -> Vec<u8> {
             }
         }
     }
-    out
 }
 
 pub struct Shade {
@@ -60,13 +74,17 @@ pub struct Shade {
     base: Rc<Vec<u8>>,
     /// How far the shadow of something one field high reaches.
     lean: [f32; 2],
+    /// How far `finish` has come, and what it made.
+    part: usize,
+    pub page: Vec<u8>,
+    pub grey: Vec<u8>,
 }
 
 impl Shade {
     /// `simple` keeps only light and shadow of the ground itself.
     pub fn new(simple: bool, base: Rc<Vec<u8>>, sun: V3) -> Self {
         let side = spots(simple);
-        Shade { base, lean: [sun[0] / sun[1], sun[2] / sun[1]], side, per: side as f32 / SIDE as f32, simple, tall: vec![0.0; side * side], near: vec![255; side * side] }
+        Shade { base, lean: [sun[0] / sun[1], sun[2] / sun[1]], side, per: side as f32 / SIDE as f32, simple, tall: vec![0.0; side * side], near: vec![255; side * side], part: 0, page: Vec::new(), grey: Vec::new() }
     }
 
     /// The shadow of a shape at this place with these turns of its corners.
@@ -105,32 +123,46 @@ impl Shade {
 
     /// Light and shadow of the ground in one grey, for `SWIFT_FS`. Its first
     /// corner lies in the sky and is white.
-    pub fn grey(&self) -> Vec<u8> {
-        let (mut cast, mut near) = (self.dark().map(|d| if d { 105 } else { 255 }).collect::<Vec<u8>>(), self.near.clone());
+    fn grey(&self) -> Vec<u8> {
+        let mut cast = self.dark().map(|d| if d { 105 } else { 255 }).collect::<Vec<u8>>();
         blur(&mut cast, self.side, 1);
-        blur(&mut near, self.side, self.side / 170);
-        cast.iter().zip(&near).flat_map(|(a, b)| { let v = (u16::from(*a) * u16::from(*b) / 255) as u8; [v, v, v, 255] }).collect()
+        cast.iter().zip(&self.near).flat_map(|(a, b)| { let v = (u16::from(*a) * u16::from(*b) / 255) as u8; [v, v, v, 255] }).collect()
     }
 
-    /// As a texture. Red and green hold the height, blue the light of the sky,
-    /// the last part the height of the ground.
-    /// The simple one holds light of the sun in red, of the sky in green.
-    pub fn finish(mut self) -> Vec<u8> {
-        blur(&mut self.near, self.side, self.side / 170);
-        let mut out = Vec::with_capacity(self.side * self.side * 4);
+    /// The next part of the work that turns all of it into textures, true
+    /// after the last one.
+    ///
+    /// Red and green hold the height, blue the light of the sky, the last part
+    /// the height of the ground. The simple one holds light of the sun in red,
+    /// of the sky in green.
+    pub fn finish(&mut self) -> bool {
+        let (part, side) = (self.part, self.side);
+        self.part += 1;
+        let some = |k: usize| side * k / PARTS..side * (k + 1) / PARTS;
+        if part < 2 * PARTS {
+            blur_lines(&mut self.near, side, side / 170, part >= PARTS, some(part % PARTS));
+            return false;
+        }
         if self.simple {
-            let mut cast: Vec<u8> = self.dark().map(|d| if d { 40 } else { 255 }).collect();
-            blur(&mut cast, self.side, 1);
-            for (a, b) in cast.iter().zip(&self.near) {
-                out.extend_from_slice(&[*a, *b, 255, 255]);
+            if part == 2 * PARTS {
+                self.grey = self.grey();
+                return false;
             }
-            return out;
+            let mut cast: Vec<u8> = self.dark().map(|d| if d { 40 } else { 255 }).collect();
+            blur(&mut cast, side, 1);
+            self.page = cast.iter().zip(&self.near).flat_map(|(a, b)| [*a, *b, 255, 255]).collect();
+            return true;
         }
-        for ((h, b), g) in self.tall.iter().zip(&self.near).zip(self.base.iter()) {
+        if part == 2 * PARTS {
+            self.page.reserve_exact(side * side * 4);
+        }
+        let rows = some(part - 2 * PARTS);
+        let spots = rows.start * side..rows.end * side;
+        for ((h, b), g) in self.tall[spots.clone()].iter().zip(&self.near[spots.clone()]).zip(&self.base[spots]) {
             let v = h.clamp(0.0, HIGHEST - 0.1) / HIGHEST * 255.0;
-            out.extend_from_slice(&[v as u8, ((v - v as u8 as f32) * 255.0) as u8, *b, *g]);
+            self.page.extend_from_slice(&[v as u8, ((v - v as u8 as f32) * 255.0) as u8, *b, *g]);
         }
-        out
+        part + 1 == 3 * PARTS
     }
 }
 
@@ -159,23 +191,27 @@ fn fill(tall: &mut [f32], side: usize, p: [V3; 3]) {
 }
 
 fn blur(p: &mut [u8], side: usize, r: usize) {
+    blur_lines(p, side, r, false, 0..side);
+    blur_lines(p, side, r, true, 0..side);
+}
+
+/// These rows, or columns if it goes `down`.
+fn blur_lines(p: &mut [u8], side: usize, r: usize, down: bool, lines: Range<usize>) {
     let mut line = vec![0u8; side];
-    for turn in 0..2 {
-        for i in 0..side {
-            let at = |k: usize| if turn == 0 { i * side + k } else { k * side + i };
-            for (k, v) in line.iter_mut().enumerate() {
-                *v = p[at(k)];
+    for i in lines {
+        let at = |k: usize| if down { k * side + i } else { i * side + k };
+        for (k, v) in line.iter_mut().enumerate() {
+            *v = p[at(k)];
+        }
+        let mut sum: u32 = line[..r].iter().map(|v| u32::from(*v)).sum::<u32>() + u32::from(line[0]) * (r as u32 + 1);
+        for k in 0..side {
+            sum += u32::from(line[(k + r).min(side - 1)]);
+            if k > 0 {
+                sum -= u32::from(line[k.saturating_sub(r + 1)]);
+            } else {
+                sum -= u32::from(line[0]);
             }
-            let mut sum: u32 = line[..r].iter().map(|v| u32::from(*v)).sum::<u32>() + u32::from(line[0]) * (r as u32 + 1);
-            for k in 0..side {
-                sum += u32::from(line[(k + r).min(side - 1)]);
-                if k > 0 {
-                    sum -= u32::from(line[k.saturating_sub(r + 1)]);
-                } else {
-                    sum -= u32::from(line[0]);
-                }
-                p[at(k)] = (sum / (2 * r as u32 + 1)) as u8;
-            }
+            p[at(k)] = (sum / (2 * r as u32 + 1)) as u8;
         }
     }
 }

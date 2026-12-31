@@ -53,7 +53,10 @@ fn settle(w: &mut World) {
 fn every_good_has_a_source_and_a_use() {
     let recipes = || kinds::KINDS.iter().filter_map(|k| k.recipe.as_ref());
     for good in goods::ALL {
-        // Iridium only comes from the asteroids.
+        // Iridium only comes from the asteroids, spoil from the diggers, who fill with it.
+        if good == Good::Spoil {
+            continue;
+        }
         assert!(good == Good::Iridium || recipes().any(|r| r.gives.iter().any(|t| t.0 == good)), "nobody makes {good:?}");
         let used = recipes().any(|r| r.takes.iter().any(|t| t.0 == good))
             || kinds::KINDS.iter().any(|k| k.goods.iter().any(|t| t.0 == good))
@@ -66,7 +69,7 @@ fn every_good_has_a_source_and_a_use() {
 #[test]
 fn research_can_be_finished_in_order() {
     // Everything a topic costs must be possible before it is known.
-    let mut known = 0u32;
+    let mut known = 0u64;
     for _ in 0..TOPICS.len() {
         for (n, t) in TOPICS.iter().enumerate() {
             let open = |k: &kinds::Spec| k.needs.is_none_or(|t| known & 1 << t as u32 != 0);

@@ -7,6 +7,7 @@ mod ears;
 pub mod panels;
 pub mod plants;
 pub mod session;
+mod sketch;
 pub mod settings;
 pub mod shelf;
 mod title;

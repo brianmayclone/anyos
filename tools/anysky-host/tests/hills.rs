@@ -85,7 +85,7 @@ isles! { home Home  spring Spring  glass Glass  storm Storm  growth Growth  arch
 fn slope() -> World {
     let mut w = World::plain(1);
     w.anywhere = true;
-    (w.crowns, w.known) = (1_000_000, u32::MAX >> 2);
+    (w.crowns, w.known) = (1_000_000, u64::MAX >> 28);
     w.stock.iter_mut().for_each(|n| *n = 180);
     for f in (22..46).flat_map(|y| (28..50).map(move |x| index(x, y))) {
         w.fields[f].ground = Ground::Rock;
@@ -157,6 +157,7 @@ fn belts_and_track_on_a_ramp() {
     }
     // Two ramps behind each other are too steep for a train.
     let mut w = slope();
+    w.known &= !(1 << libanysky::rules::research::Topic::Rack as u32);
     for y in 0..65 {
         for x in 42..65 {
             w.land[y * 65 + x] = BASE + 2;
@@ -164,6 +165,9 @@ fn belts_and_track_on_a_ramp() {
     }
     w.run(Command::Rail { x: 40, y: 40 }).unwrap();
     assert_eq!(w.run(Command::Rail { x: 41, y: 40 }), Err(Refused::Level));
+    // Until there is a rack between the rails.
+    w.known |= 1 << libanysky::rules::research::Topic::Rack as u32;
+    assert_eq!(w.run(Command::Rail { x: 41, y: 40 }), Ok(()));
     assert_eq!(w.run(Command::Road { x: 41, y: 41 }), Ok(()));
 }
 

@@ -8,7 +8,7 @@ use super::models::Looker;
 use super::shape::Shape;
 use super::sprites::{Face, Sprites};
 use super::street::{seed, Who};
-use super::{actors, bus, loco, rail, ship, tractor, vehicles};
+use super::{actors, bus, links, loco, rail, ship, tractor, vehicles};
 use crate::math::*;
 use crate::rules::island::{Ground, SIDE};
 use crate::rules::rails::Train;
@@ -26,8 +26,12 @@ impl Painter {
                 Who::Cart(d, c) => {
                     let Some(dot) = by.dot(at, 1.4) else { continue };
                     s.dot = dot;
+                    if links::buried(world, at) {
+                        continue;
+                    }
                     let place = m.place();
                     let large = c == 1;
+                    links::platform(s, world, at, turn);
                     if large {
                         crafts.push((Craft::Truck, at, turn));
                         s.within(mul(&place, &sized([TRUCK; 3])), |s| tractor::moving(s, load, m.roll / TRUCK));
@@ -48,7 +52,7 @@ impl Painter {
                     }
                 }
                 Who::Bus(_) => {
-                    let Some(dot) = by.dot(at, 1.4) else { continue };
+                    let Some(dot) = by.dot(at, 1.4).filter(|_| !links::buried(world, at)) else { continue };
                     s.dot = dot;
                     let place = m.place();
                     crafts.push((Craft::Omnibus, at, turn));
@@ -63,7 +67,7 @@ impl Painter {
                     }
                 }
                 Who::Walker(n, k) => {
-                    let (Some(house), Some(dot)) = (world.building(n), by.dot(at, 0.6)) else { continue };
+                    let (Some(house), Some(dot)) = (world.building(n), by.dot(at, 0.6).filter(|_| !links::buried(world, at))) else { continue };
                     s.dot = dot;
                     let h = seed(n, k);
                     // Legs stand still when there is no way on.
@@ -201,5 +205,8 @@ pub(super) fn along(world: &World, way: &[[i32; 2]], k: f32, dir: f32, lane: f32
     let d = if l > 0.01 { [d[0] / l, d[1] / l] } else { [1.0, 0.0] };
     let p = at(x);
     let p = [p[0] - d[1] * lane, p[1] + d[0] * lane];
-    ([p[0], 0.024 + world.height_at(p[0], p[1]), p[1]], atan2(-d[1], d[0]))
+    let link = [floor(p[0]) as i32, floor(p[1]) as i32];
+    let link = way.iter().zip(world.on_links(way)).find(|(f, _)| **f == link).and_then(|f| f.1);
+    let y = link.map_or_else(|| world.height_at(p[0], p[1]), |l| world.link_height(&l, p[0], p[1]));
+    ([p[0], 0.024 + y, p[1]], atan2(-d[1], d[0]))
 }

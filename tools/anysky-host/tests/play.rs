@@ -332,7 +332,7 @@ fn full(size: [f32; 2]) -> Table {
     for class in [Class::Freighter, Class::Crane, Class::Scout, Class::Liner, Class::Crane, Class::Courier, Class::Ferry] {
         let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { kind: Kind::TractorYard, level: 1, people: 28, plan: None });
         let name = String::from("Wilhelmine von Sturmbö");
-        w.ships.push(Some(Ship { class, paint: 7, crest: 1, name, kit, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; 25], cargo: [1; 25], level: 0, trips: 0 }));
+        w.ships.push(Some(Ship { class, paint: 7, crest: 1, name, kit, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; 26], cargo: [1; 26], level: 0, trips: 0 }));
     }
     w.rules = vec![Rule::default(); 6];
     w.lotse.modes = [Mode::Ask; 6];

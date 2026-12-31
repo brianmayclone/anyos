@@ -9,14 +9,14 @@ impl Draw<'_> {
         let (size, gap) = (52.0 * k, 5.0 * k);
         let tab = 26.0 * k;
         let bottom = self.p.size[1] - 8.0 * k;
-        let tabs = 104.0 * k * GROUPS.len() as f32;
+        let tabs = 95.0 * k * GROUPS.len() as f32;
         let x0 = (self.width() - tabs) / 2.0;
         let foot = Area::new(x0 - 12.0 * k, bottom - tab - 9.0 * k, tabs + 20.0 * k, tab + 18.0 * k);
         self.p.iron(foot.inner(3.0 * k));
         self.p.frame(foot, false);
         self.spots.push((foot, Act::Nothing));
         for (i, g) in GROUPS.iter().enumerate() {
-            let a = Area::new(x0 + i as f32 * 104.0 * k, bottom - tab, 100.0 * k, tab);
+            let a = Area::new(x0 + i as f32 * 95.0 * k, bottom - tab, 92.0 * k, tab);
             self.button(a, Act::Group(i), self.s.group == Some(i), g.name);
         }
         let Some(g) = self.s.group.and_then(|n| GROUPS.get(n)) else { return };
@@ -64,6 +64,8 @@ impl Draw<'_> {
             Closed::NoAir => String::from("Hier oben gibt es keine Luft"),
         });
         let rows = spec.map_or(0.0, |(_, s)| 2.0 + f32::from(u8::from(s.recipe.is_some()))) + f32::from(u8::from(locked.is_some()));
+        let sketch = self.s.sketch().filter(|_| tool.draws() && self.s.tool == Some(tool));
+        let rows = rows + sketch.as_ref().map_or(0.0, |s| s.words.len() as f32 + f32::from(u8::from(s.price.is_some())) + f32::from(u8::from(s.why.is_some())));
         let h = title + words + rows * line + 32.0 * k + if plan.is_some() { line } else { 0.0 };
         let a = Area::new((self.width() - wide) / 2.0, bottom - h, wide, h);
         self.plate(a);
@@ -99,6 +101,19 @@ impl Draw<'_> {
                 self.cost(x, y, s.crowns, s.goods, true);
             }
             y += line;
+        }
+        if let Some(sketch) = sketch {
+            for text in &sketch.words {
+                self.text(Font::Text, x, y, PALE, text);
+                y += line;
+            }
+            if let Some((crowns, goods)) = &sketch.price {
+                self.cost(x, y, *crowns, goods, false);
+                y += line;
+            }
+            if let Some(why) = sketch.why {
+                self.text(Font::Text, x, y, RED, why.text());
+            }
         }
         if let Some(text) = locked {
             self.text(Font::Text, x, y, RED, &text);

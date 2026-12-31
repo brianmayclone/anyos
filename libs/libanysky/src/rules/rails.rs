@@ -104,6 +104,9 @@ impl World {
     /// Whether track may lie here: after each ramp it needs a level field, or
     /// the train would not get up.
     pub(super) fn gentle(&self, x: i32, y: i32) -> bool {
+        if self.knows(Topic::Rack) {
+            return true;
+        }
         let steep = |x: i32, y: i32| matches!(self.lie(x, y), Lie::Ramp(_));
         // Only fields in the direction of the slope matter.
         let along = |x: i32, y: i32| match self.lie(x, y) { Lie::Ramp(s) => Some([s, (s + 2) % 4]), _ => None };

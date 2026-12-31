@@ -1,6 +1,6 @@
 # anySky: Hügel, Flüsse und Erdmaschinen
 
-Stand: 2026-12-31. Entschieden: weiche Hügel, alle sechs Nummern. **Fertig: 1 bis 3.** Ergänzt [anysky.md](anysky.md).
+Stand: 2026-12-31. Entschieden: weiche Hügel, alle sechs Nummern. **Fertig: 1 bis 6**, auf dem Host geprüft. Ergänzt [anysky.md](anysky.md).
 Spielwerte sind Startwerte. Gemessenes ist als gemessen gekennzeichnet.
 
 ## Ziel
@@ -157,6 +157,18 @@ Hügel, und die Maschinen funktionieren auf den alten Inseln ebenso.
 | 6 | **Wasserbau und Zahnradbahn:** Kanalbagger, Wehr, Wasserschnecke | Ein Speichersee überbrückt eine Flaute |
 
 Nach Nummer 3 ist das Gelände für sich vollständig spielbar, jede weitere Nummer kommt einzeln dazu.
+
+**Umgesetzt** (2026-12-31):
+
+- Eigene Gruppe „Gelände“ in der Werkzeugleiste: Ebnen, Rampe, Anheben, Absenken, Bachbett, Schrägaufzug, Viadukt und
+  Tunnel werden mit gedrückter Maustaste aufgezogen. Die Vorschau zeigt Höhen, Abraum, Dauer und den Grund, wenn etwas
+  nicht geht. Aufträge lassen sich am Baggerhof, Fräsenschuppen oder bei den Kanalbaggern absagen.
+- Sechs Forschungen: Erdbau, Bergbau, Wasserbau, Schrägaufzüge, Brückenbau, Zahnradbahn.
+- Regeln in `rules/earth.rs`, `rules/links.rs` und `rules/water.rs`, geprüft in `tests/earth.rs`. Das Script `works` in
+  `tools/anysky-host` zeigt alle Bauwerke in einer Szene.
+- Neue Schatten entstehen über mehrere Bilder verteilt (`view/shading.rs`). Das langsamste Bild beim Graben braucht auf
+  dem Host 37 statt 154 ms.
+- **Offen:** Tempo ohne 3D-Karte in anyOS messen.
 
 ## Risiken
 

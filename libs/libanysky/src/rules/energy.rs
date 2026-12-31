@@ -8,7 +8,8 @@ use alloc::vec::Vec;
 use super::island::{index, inside, place, CABLE, PIPE};
 use super::kinds::Kind;
 use super::research::Topic;
-use super::world::World;
+use super::water;
+use super::world::{Building, World};
 
 pub const BOILER: i32 = 100;
 pub const TURBINE: i32 = 60;
@@ -35,8 +36,9 @@ pub struct Net {
 }
 
 /// Kilojoules a store holds and the most it gives or takes at once.
-pub fn store(kind: Kind) -> Option<(u32, i32)> {
-    match kind {
+pub fn store(b: &Building) -> Option<(u32, i32)> {
+    match b.kind {
+        Kind::Screw => Some((u32::from(b.pool) * water::DEEP, water::SCREW)),
         Kind::SteamTank => Some((8000, 100)),
         Kind::Battery => Some((6000, 100)),
         _ => None,
@@ -101,7 +103,7 @@ impl World {
     fn balance(&self, net: &mut Net) {
         let (mut gives, mut takes) = (0, 0);
         for b in net.members.iter().filter_map(|n| self.building(*n)) {
-            let Some((most, limit)) = store(b.kind) else { continue };
+            let Some((most, limit)) = store(b) else { continue };
             gives += limit.min(b.charge as i32 / BEAT);
             takes += limit.min((most - b.charge) as i32 / BEAT);
         }
@@ -115,7 +117,7 @@ impl World {
             for i in 0..self.nets[k].members.len() {
                 let n = self.nets[k].members[i];
                 let Some(b) = self.building_mut(n) else { continue };
-                let Some((most, limit)) = store(b.kind) else { continue };
+                let Some((most, limit)) = store(b) else { continue };
                 let step = left.clamp(-(b.charge as i32).min(limit * BEAT), ((most - b.charge) as i32).min(limit * BEAT));
                 b.charge = (b.charge as i32 + step) as u32;
                 left -= step;

@@ -7,11 +7,13 @@ use alloc::vec::Vec;
 use core::mem::swap;
 
 use super::cards::Deck;
+use super::earth::Dig;
 use super::energy::Net;
 use super::goods::Good::{self, *};
 use super::goods;
 use super::island::{self, index, place, Field, Ground, Top, SIDE};
 use super::kinds::Kind;
+use super::links::Link;
 use super::lotse::Rule;
 use super::people::NEED;
 use super::pleas::{Feast, Plea};
@@ -143,6 +145,8 @@ pub struct Isle {
     pub site: Site,
     pub fields: Vec<Field>,
     pub land: Vec<u8>,
+    pub digs: Vec<Dig>,
+    pub links: Vec<Link>,
     pub buildings: Vec<Option<Building>>,
     pub stock: [i32; goods::COUNT],
     pub orders: [Order; goods::COUNT],
@@ -167,6 +171,8 @@ impl World {
         swap(&mut self.site, &mut i.site);
         swap(&mut self.fields, &mut i.fields);
         swap(&mut self.land, &mut i.land);
+        swap(&mut self.digs, &mut i.digs);
+        swap(&mut self.links, &mut i.links);
         swap(&mut self.buildings, &mut i.buildings);
         swap(&mut self.stock, &mut i.stock);
         swap(&mut self.orders, &mut i.orders);

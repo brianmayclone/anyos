@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 62;
+pub const COUNT: usize = 67;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -18,6 +18,7 @@ pub enum Kind {
     BrassLamp, SteamFountain, ClockColumn,
     AviatorStatue, AutomatonStatue,
     Puncher, Reader, SmallReader,
+    Digger, Miller, Dredger, Weir, Screw,
 }
 
 /// What a machine does over and over again.
@@ -126,6 +127,11 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { steam: 5, workers: 2, crew: 1, upkeep: 2, needs: Some(Topic::Cards), ..spec("Kartenlocher", "Hier werden Regeln in Karten gestanzt.", [2, 2], 14, 250, &[(Steel, 6), (Gear, 4)]) },
     Spec { steam: 20, workers: 2, crew: 1, upkeep: 3, needs: Some(Topic::Cards), ..spec("Kartenleser", "Liest Karten mit 80 Spalten, 5 Sekunden je Karte. Kein Sturm hält ihn auf.", [3, 2], 24, 400, &[(Steel, 10), (Brass, 6), (Gear, 8)]) },
     Spec { steam: 15, workers: 1, crew: 2, upkeep: 4, needs: Some(Topic::SmallCards), ..spec("Kompaktleser", "Liest kleine Karten mit 96 Spalten, doppelt so schnell.", [2, 2], 16, 900, &[(Brass, 12), (Gear, 10), (Tube, 4)]) },
+    Spec { recipe: makes(8000, &[(Briquette, 1)], &[]), workers: 3, upkeep: 3, needs: Some(Topic::Earth), ..spec("Baggerhof", "Sein Dampfbagger formt das Gelände, wie du es mit den Werkzeugen unter Gelände zeichnest.", [3, 2], 24, 300, &[(Steel, 16), (Gear, 6)]) },
+    Spec { recipe: makes(12000, &[(Briquette, 1), (Water, 1)], &[]), steam: 30, workers: 4, crew: 1, upkeep: 6, needs: Some(Topic::Mining), ..spec("Fräsenschuppen", "Die Felsfräse schneidet steile Wände zurück und bohrt Tunnel.", [3, 2], 32, 900, &[(Steel, 24), (Gear, 12), (Tool, 8)]) },
+    Spec { recipe: makes(10000, &[(Briquette, 1)], &[]), workers: 3, upkeep: 3, needs: Some(Topic::Hydraulics), ..spec("Kanalbagger", "Seine Eimerkette gräbt neue Bachbetten, immer bergab.", [3, 2], 24, 400, &[(Steel, 16), (Gear, 8)]) },
+    Spec { workers: 1, upkeep: 1, stream: true, needs: Some(Topic::Hydraulics), ..spec("Stauwerk", "Staut den Bach auf dem ebenen Boden daneben zu einem See auf.", [2, 1], 12, 350, &[(Steel, 14), (Brass, 6)]) },
+    Spec { stream: true, upkeep: 2, needs: Some(Topic::Hydraulics), ..spec("Wasserschnecke", "Speichert Strom als Wasser: Steht sie neben einer Stufe im Bach, füllt sie den See darüber.", [2, 2], 18, 600, &[(Steel, 12), (Brass, 10), (Gear, 6)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -139,6 +145,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::BrassLamp, Kind::SteamFountain, Kind::ClockColumn,
     Kind::AviatorStatue, Kind::AutomatonStatue,
     Kind::Puncher, Kind::Reader, Kind::SmallReader,
+    Kind::Digger, Kind::Miller, Kind::Dredger, Kind::Weir, Kind::Screw,
 ];
 
 impl Kind {
@@ -159,11 +166,11 @@ impl Kind {
     /// Whether pipes or cables connect to it.
     pub fn joins(self, power: bool) -> bool {
         let s = self.spec();
-        if power { s.power > 0 || self.dynamo() || matches!(self, Kind::Battery | Kind::Fusion) } else { s.steam > 0 || matches!(self, Kind::Boiler | Kind::SteamTank | Kind::Computer) }
+        if power { s.power > 0 || self.dynamo() || matches!(self, Kind::Battery | Kind::Fusion | Kind::Screw) } else { s.steam > 0 || matches!(self, Kind::Boiler | Kind::SteamTank | Kind::Computer) }
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard) || self.leisure() || self.decoration()
+        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

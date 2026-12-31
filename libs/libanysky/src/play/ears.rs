@@ -38,7 +38,7 @@ impl Session {
             Note::Studied(_) | Note::Stack(_) | Note::Idea | Note::Flown(_) | Note::Sighted(_) => Effect::Study,
             Note::Traded(_) | Note::Found(..) => Effect::Coin,
             Note::Storm(_) => Effect::Storm,
-            Note::Settled(_) | Note::Launched(_) => Effect::Horn,
+            Note::Settled(_) | Note::Launched(_) | Note::Dug => Effect::Horn,
             Note::Wish(_) | Note::Project(_) | Note::Plea(..) => Effect::Wish,
             Note::Calm => return,
             Note::Broke => Effect::Refuse,

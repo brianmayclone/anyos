@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 pub use super::lanes::Body;
-use super::lanes::{cover, field_of, road, Path, Spot, Yard, CELLS, GAP};
+use super::lanes::{cover, field_of, open, walks, Path, Spot, Yard, CELLS, GAP};
 use crate::math::*;
 use crate::rules::carts::{Cart, Trip, LOADING};
 use crate::rules::island::{Top, AROUND};
@@ -283,7 +283,7 @@ impl Mover {
             return;
         }
         let way = world.building(depot).and_then(|b| b.reach.iter().find(|r| r.0 == cart.other)).map(|r| &r.2);
-        let way = way.filter(|w| cart.trip != Trip::Idle && !w.is_empty() && w.iter().all(|f| road(world, *f)));
+        let way = way.filter(|w| cart.trip != Trip::Idle && !w.is_empty() && open(world, w));
         let Some(home) = yard(world, depot, c, way.map(|w| w[0])) else { return };
         (self.at, self.turn) = (home.at, home.turn);
         let since = world.now.saturating_sub(cart.since);
@@ -427,7 +427,7 @@ impl Street {
     /// Something else that stands on the road in this picture.
     fn block(&mut self, world: &World, at: V3, turn: f32, body: Body) {
         let mut cells = Vec::new();
-        cover(world, &Spot { at, turn, floor: 0.0, rise: 0.0 }, body, &mut cells);
+        cover(world, &Spot { at, turn, floor: 0.0, rise: 0.0 }, body, &[], &mut cells);
         for c in cells {
             if self.grid.cars[c as usize] == NOBODY {
                 self.grid.cars[c as usize] = THING;
@@ -452,7 +452,7 @@ impl Street {
             self.seen = world.changed;
             self.looked = 0;
             for m in self.movers.iter_mut() {
-                if m.path.as_ref().is_some_and(|p| !p.fields.iter().all(|f| road(world, *f))) {
+                if m.path.as_ref().is_some_and(|p| !open(world, &p.fields)) {
                     m.go_home(&mut self.grid);
                 }
             }
@@ -560,7 +560,7 @@ impl Street {
         }
         for (n, house) in world.all().filter(|(_, b)| b.kind == Kind::House && b.people > 0) {
             let way = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).min_by_key(|r| r.1).map(|r| &r.2);
-            let Some(way) = way.filter(|w| w.iter().all(|f| road(world, *f))) else { continue };
+            let Some(way) = way.filter(|w| walks(world, w)) else { continue };
             // At night most stay in.
             let out = evening.iter().find(|e| e.0 == n).map(|e| &e.1);
             wanted.extend((0..u32::from(house.people).div_ceil(share)).filter_map(|k| {
@@ -571,7 +571,7 @@ impl Street {
             }));
         }
         // The omnibus drives along the longest road there is.
-        let longest = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.2.len() > 3 && r.2.iter().all(|f| road(world, *f))).max_by_key(|r| r.2.len());
+        let longest = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.2.len() > 3 && walks(world, &r.2)).max_by_key(|r| r.2.len());
         if let Some((_, _, way)) = longest {
             wanted.extend(world.all().filter(|(_, b)| b.kind == Kind::BusYard && b.on && b.work.is_some()).take(2).map(|(n, _)| (Who::Bus(n), Some(way))));
         }
@@ -631,7 +631,7 @@ fn evenings(world: &World, night: f32) -> Vec<(u16, Vec<[i32; 2]>)> {
         ways.iter().find_map(|reach| {
             let to = |b: u16| reach.iter().find(|r| r.0 == b).map(|r| &r.2);
             join(to(place)?, to(n)?)
-        }).filter(|w| w.iter().all(|f| road(world, *f))).map(|w| (n, w))
+        }).filter(|w| walks(world, w)).map(|w| (n, w))
     }).collect()
 }
 

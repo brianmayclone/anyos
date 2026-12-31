@@ -41,6 +41,8 @@ mod sound;
 use std::path::Path;
 use std::time::Instant;
 
+use libanysky::rules::earth::Shaping;
+use libanysky::rules::links::Span;
 use libanysky::play::act::{Act, Leave, Tool, Window};
 use libanysky::play::shelf::Shelf;
 use libanysky::play::{Button, Input, Key, Pocket, Session};
@@ -129,6 +131,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "demo" => stage.settle(demo::town()),
             "slope" => stage.settle(demo::slope()),
+            "works" => stage.settle(demo::works()),
             "sky" => stage.settle(demo::sky()),
             "evening" => stage.settle(demo::evening()),
             "cards" => stage.settle(demo::cards()),
@@ -192,10 +195,26 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     "Platform" => Tool::Platform,
                     "Clear" => Tool::Clear,
                     "Rail" => Tool::Rail,
+                    "Level" => Tool::Shape(Shaping::Level),
+                    "Ramp" => Tool::Shape(Shaping::Ramp),
+                    "Raise" => Tool::Shape(Shaping::Raise),
+                    "Lower" => Tool::Shape(Shaping::Lower),
+                    "Canal" => Tool::Canal,
+                    "Lift" => Tool::Span(Span::Lift),
+                    "Viaduct" => Tool::Span(Span::Viaduct),
+                    "Tunnel" => Tool::Span(Span::Tunnel),
                     name => Tool::Build(kinds::ALL.into_iter().find(|k| format!("{k:?}") == name).unwrap_or_else(|| panic!("line {}: no such tool: {name}", n + 1))),
                 };
                 stage.session.tool = None;
                 stage.session.act(Act::Pick(tool));
+            }
+            // The button stays down, so that the preview can be seen.
+            "drag" => {
+                over(stage, num(1), num(2));
+                stage.frame(0.0);
+                stage.session.input(Input::Press(Button::Left));
+                over(stage, num(3), num(4));
+                stage.frame(0.0);
             }
             "study" => stage.session.act(Act::Do(Command::Study(topic(TOPICS.iter().position(|t| t.name.starts_with(word(1))).expect("no such topic") as u8).unwrap()))),
             "sell" => {
@@ -345,11 +364,16 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "time" => {
                 let begin = Instant::now();
-                for _ in 0..60 {
+                // More pictures on request: earthworks change the ground only now and then.
+                let count = if words.len() > 1 { num(1) as usize } else { 60 };
+                let mut worst = 0.0f64;
+                for _ in 0..count {
+                    let one = Instant::now();
                     stage.frame(1.0 / 60.0);
                     std::hint::black_box(stage.host.picture());
+                    worst = worst.max(one.elapsed().as_secs_f64() * 1000.0);
                 }
-                println!("{:.2} ms a picture, read back included, on {}", begin.elapsed().as_secs_f64() * 1000.0 / 60.0, stage.host.about());
+                println!("{:.2} ms a picture, read back included, the slowest {worst:.2}, on {}", begin.elapsed().as_secs_f64() * 1000.0 / count as f64, stage.host.about());
             }
             _ => panic!("line {}: unknown step: {line}", n + 1),
         }

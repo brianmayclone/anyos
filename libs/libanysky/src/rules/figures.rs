@@ -60,8 +60,8 @@ impl World {
         if !b.on {
             return Some(0);
         }
-        if let Some((most, _)) = store(b.kind) {
-            return Some((b.charge * 1000 / most) as u16);
+        if let Some((most, _)) = store(b) {
+            return Some((b.charge * 1000 / most.max(1)) as u16);
         }
         Some(match b.kind {
             Kind::Boiler => (self.boiler_load(n) * 1000 / BOILER) as u16,
