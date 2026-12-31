@@ -1595,7 +1595,7 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-free-alc"></a>
 ### Atheros AR813x, AR815x and Killer E2200 to E2600
 
-Wired network adapter. Free source that may be ported. Not part of anyOS yet.
+Wired network adapter. Free source that may be ported. Not part of anyOS yet. anyOS has an own driver for some of these chips.
 
 - **Device IDs** `1969:1062`, `1969:1063`, `1969:1073`, `1969:1083`, `1969:1090`, `1969:1091`, `1969:10A0`, `1969:10A1`, `1969:2060`, `1969:2062`, `1969:E091`, `1969:E0A1`, `1969:E0B1`
 - **License** BSD-2-Clause
@@ -1658,7 +1658,7 @@ Wireless client. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-free-bge"></a>
 ### Broadcom BCM570x to BCM57xx (tg3)
 
-Wired network adapter. The license requires an acknowledgement in advertising material. Free source that may be ported. Not part of anyOS yet.
+Wired network adapter. The license requires an acknowledgement in advertising material. Free source that may be ported. Not part of anyOS yet. anyOS has an own driver for some of these chips.
 
 - **Device IDs** `106B:1645`, `10B7:0003`, `10CF:11A1`, `10CF:11A2`, `10CF:11CC`, `1148:4400`, `12AE:0003`, `12AE:0004`, `14E4:1600`, `14E4:1601`, `14E4:1641`, `14E4:1642`, `14E4:1643`, `14E4:1644`, `14E4:1645`, `14E4:1646`, `14E4:1647`, `14E4:1648`, `14E4:1649`, `14E4:1653`, `14E4:1654`, `14E4:1655`, `14E4:1656`, `14E4:1657`, `14E4:1659`, `14E4:165A`, `14E4:165B`, `14E4:165D`, `14E4:165E`, `14E4:165F`, `14E4:1665`, `14E4:1668`, `14E4:1669`, `14E4:166A`, `14E4:166B`, `14E4:166E`, `14E4:1672`, `14E4:1673`, `14E4:1674`, `14E4:1677`, `14E4:1678`, `14E4:1679`, `14E4:167A`, `14E4:167B`, `14E4:167D`, `14E4:167E`, `14E4:167F`, `14E4:1680`, `14E4:1681`, `14E4:1682`, `14E4:1683`, `14E4:1684`, `14E4:1686`, `14E4:1687`, `14E4:1688`, `14E4:1689`, `14E4:1690`, `14E4:1691`, `14E4:1692`, `14E4:1693`, `14E4:1694`, `14E4:1696`, `14E4:1698`, `14E4:1699`, `14E4:169A`, `14E4:169B`, `14E4:169C`, `14E4:169D`, `14E4:16A0`, `14E4:16A6`, `14E4:16A7`, `14E4:16A8`, `14E4:16B0`, `14E4:16B1`, `14E4:16B2`, `14E4:16B3`, `14E4:16B4`, `14E4:16B5`, `14E4:16B6`, `14E4:16B7`, `14E4:16C6`, `14E4:16C7`, `14E4:16DD`, `14E4:16F3`, `14E4:16F7`, `14E4:16FD`, `14E4:16FE`, `14E4:16FF`, `14E4:170D`, `14E4:170E`, `14E4:1712`, `14E4:1713`, `173B:03E8`, `173B:03E9`, `173B:03EA`, `173B:03EB`
 - **License** BSD-4-Clause
@@ -1815,10 +1815,10 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet. an
 <a id="driver-net-i219"></a>
 ### Intel PCH Ethernet
 
-Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. On 8086:15B7 the link failed on 0.5.7385 and 0.5.7495 while firmware owned the adapter. Direct boot on 0.5.7497 reached 1 Gbit/s. Three downloads passed checksum checks on 0.5.7796 (#1966). Other models remain unverified. Suspend to RAM: checked against a model only. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.
+Every 82577, 82579, I217, I218 and I219 from 5 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. On 8086:15B7 the link failed on 0.5.7385 and 0.5.7495 while firmware owned the adapter. Direct boot on 0.5.7497 reached 1 Gbit/s. Three downloads passed checksum checks on 0.5.7796 (#1966). Other models remain unverified, and the 82577 was checked against a model only. Suspend to RAM: checked against a model only. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.
 
-- **Models** `82579`, `I217`, `I218`, `I219`
-- **Device IDs** `8086:1502`, `8086:1503`, `8086:153A`, `8086:153B`, `8086:155A`, `8086:1559`, `8086:15A0`, `8086:15A1`, `8086:15A2`, `8086:15A3`, `8086:156F`, `8086:1570`, `8086:15B7`, `8086:15B8`, `8086:15B9`, `8086:15D7`, `8086:15D8`, `8086:15E3`, `8086:15D6`, `8086:0D53`, `8086:0D55`, `8086:15BD`, `8086:15BE`, `8086:15BB`, `8086:15BC`, `8086:15DF`, `8086:15E0`, `8086:15E1`, `8086:15E2`, `8086:0D4E`, `8086:0D4F`, `8086:0D4C`, `8086:0D4D`, `8086:15FB`, `8086:15FC`, `8086:15F9`, `8086:15FA`, `8086:15F4`, `8086:15F5`, `8086:1A1E`, `8086:1A1F`, `8086:1A1C`, `8086:1A1D`, `8086:550C`, `8086:550D`, `8086:0DC7`, `8086:0DC8`, `8086:0DC5`, `8086:0DC6`, `8086:550A`, `8086:550B`, `8086:550E`, `8086:550F`, `8086:5510`, `8086:5511`, `8086:57A0`, `8086:57A1`, `8086:57B3`, `8086:57B4`, `8086:57B5`, `8086:57B6`, `8086:57B7`, `8086:57B8`, `8086:57B9`, `8086:57BA`
+- **Models** `82577`, `82579`, `I217`, `I218`, `I219`
+- **Device IDs** `8086:10EA`, `8086:10EB`, `8086:1502`, `8086:1503`, `8086:153A`, `8086:153B`, `8086:155A`, `8086:1559`, `8086:15A0`, `8086:15A1`, `8086:15A2`, `8086:15A3`, `8086:156F`, `8086:1570`, `8086:15B7`, `8086:15B8`, `8086:15B9`, `8086:15D7`, `8086:15D8`, `8086:15E3`, `8086:15D6`, `8086:0D53`, `8086:0D55`, `8086:15BD`, `8086:15BE`, `8086:15BB`, `8086:15BC`, `8086:15DF`, `8086:15E0`, `8086:15E1`, `8086:15E2`, `8086:0D4E`, `8086:0D4F`, `8086:0D4C`, `8086:0D4D`, `8086:15FB`, `8086:15FC`, `8086:15F9`, `8086:15FA`, `8086:15F4`, `8086:15F5`, `8086:1A1E`, `8086:1A1F`, `8086:1A1C`, `8086:1A1D`, `8086:550C`, `8086:550D`, `8086:0DC7`, `8086:0DC8`, `8086:0DC5`, `8086:0DC6`, `8086:550A`, `8086:550B`, `8086:550E`, `8086:550F`, `8086:5510`, `8086:5511`, `8086:57A0`, `8086:57A1`, `8086:57B3`, `8086:57B4`, `8086:57B5`, `8086:57B6`, `8086:57B7`, `8086:57B8`, `8086:57B9`, `8086:57BA`
 - **License** MIT
 - **Source** [drivers/network/i219/mod.rs](../drivers/network/i219/mod.rs)
 - **Evidence** [tests/drivers/i219.rs](../tests/drivers/i219.rs), [docs/hardware-tests.json](../docs/hardware-tests.json)

@@ -1,4 +1,4 @@
-//! Intel 82579, I217, I218 and I219, single-queue polled Ethernet.
+//! Intel 82577, 82579, I217, I218 and I219, single-queue polled Ethernet.
 mod controller;
 mod pch;
 use super::{dma::Ring, watch::{self, Sign}, NetworkDriver};

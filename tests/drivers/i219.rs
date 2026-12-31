@@ -57,6 +57,9 @@ struct Model {
     silent: bool,
     toggles: u32,
     commands: Vec<u32>,
+    /// Setting of the link between MAC and PHY, and speeds forced meanwhile
+    between: u16,
+    forced: u32,
     resets: u32,
     keeps_address: bool,
     keeps_queues: bool,
@@ -81,6 +84,8 @@ impl Model {
             silent: false,
             toggles: 0,
             commands: Vec::new(),
+            between: 0x0702,
+            forced: 0,
             resets: 0,
             keeps_address: true,
             keeps_queues: false,
@@ -138,6 +143,16 @@ impl Bus for Model {
             self.toggles += 1;
             self.silent = false;
         }
+        if reg == 0x34 {
+            assert_ne!(self.read(EXTCNF) & 32, 0);
+            assert_eq!(value >> 16 & 0x1f, 7);
+            if value & 1 << 21 == 0 {
+                self.between = value as u16;
+            }
+            self.words[0x34 / 4] = u32::from(self.between);
+            return;
+        }
+        self.forced += u32::from(reg == EXT && value & 1 << 15 != 0);
         let slot = &mut self.words[(reg / 4) as usize];
         *slot = value;
         if reg != MDIC {
@@ -656,7 +671,7 @@ fn stays_off_while_firmware_holds_the_phy_after_waking() {
 #[test]
 fn every_generation_is_known_once() {
     use Family::*;
-    for (family, count) in [(Cougar, 2), (Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
+    for (family, count) in [(Ibex, 2), (Cougar, 2), (Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
         let ids = (0..=u16::MAX).filter(|&id| crate::family(id) == Some(family));
         assert_eq!(ids.count(), count, "{family:?}");
     }
@@ -838,4 +853,99 @@ fn a_silent_phy_of_2011_is_switched_off_and_on() {
     m.write(0x5b54, 1 << 6);
     let nic = setup(m).unwrap();
     assert_eq!(nic.bus.toggles, 0);
+}
+
+fn ibex(revision: u16) -> Model {
+    let mut m = Model::new();
+    m.family = Family::Ibex;
+    m.phy[3] = 0x0050 | revision;
+    m.upper.insert((769, 17), 0x5a34);
+    m
+}
+#[test]
+fn chips_of_2010_get_their_own_settings() {
+    for id in [0x10ea, 0x10eb] {
+        assert_eq!(family(id), Some(Family::Ibex));
+        assert_eq!(name(id), Some("Intel 82577 Gigabit Ethernet"));
+        let config = config(id);
+        assert_eq!(pci_base(|o| config[o as usize / 4]), Some(0xf0000000));
+    }
+    for revision in 0..5 {
+        let nic = setup(ibex(revision)).unwrap();
+        // Slow access comes before all other registers of the PHY.
+        let first_write = nic.bus.commands.iter().position(|c| c & 1 << 26 != 0).unwrap();
+        assert_eq!(nic.bus.commands[first_write] as u16, 769 << 5);
+        assert_eq!(nic.bus.upper[&(769, 16)], 0x400);
+        assert_eq!(nic.bus.upper[&(769, 17)], 0x34);
+        assert_eq!(nic.bus.upper.get(&(769, 25)).is_some(), matches!(revision, 1 | 2));
+        assert_eq!((nic.bus.phy[16], nic.bus.phy[17]), (0x0887, 0x34));
+        assert_eq!(nic.bus.phy[0], 0x1200);
+        assert_eq!((nic.bus.between, nic.bus.forced), (0x0700, 1));
+        assert_eq!(nic.bus.read(CTRL) & (0x300 | 1 << 11), 0, "speed stays forced");
+        assert_eq!(nic.bus.read(EXT) & 1 << 15, 0);
+        assert_eq!(nic.bus.read(0x5f50), 0x6565_6565);
+        assert_eq!(nic.bus.read(EXTCNF) & 32, 0);
+        assert!(!nic.bus.upper.contains_key(&(768, 25)), "the chip does it by itself");
+    }
+}
+#[test]
+fn settings_of_the_board_of_2010() {
+    // Settings of the board, of the port before and after
+    for (board, before, after) in
+        [(0, 0x0044, 0x0400), (0, 0x0001, 0x0001), (1 << 6, 0, 0x0440), (1 << 1, 0, 0x0404), (1 << 6 | 2, 0x44, 0x44)]
+    {
+        for (left_to_us, held) in [(true, 0), (false, 1 << 3)] {
+            let mut m = ibex(3);
+            m.write(0x28, 1 << 27);
+            m.write(0xf10, board);
+            m.write(EXTCNF, held);
+            m.upper.insert((768, 25), before);
+            let nic = setup(m).unwrap();
+            assert_eq!(nic.bus.upper[&(768, 25)], if left_to_us { after } else { before });
+        }
+    }
+}
+#[test]
+fn chips_of_2010_follow_the_link() {
+    let mut m = ibex(3);
+    m.upper.insert((770, 16), 0x7204);
+    let mut nic = setup(m).unwrap();
+    nic.start().unwrap();
+    for (status, preamble) in [(0x02, 0x1000), (0x42, 0x1000), (0x43, 0), (0x83, 0)] {
+        nic.bus.between = 0x0702;
+        nic.bus.write(STATUS, status);
+        nic.poll(&mut Vec::new());
+        assert_eq!(nic.bus.upper[&(770, 19)], 0x0100);
+        assert_eq!(nic.bus.upper[&(770, 16)], 0x204 | preamble);
+        assert_eq!(nic.bus.between, 0x0700);
+        assert_eq!(nic.bus.read(TIPG) & 0x3ff, 8);
+        let asked = nic.bus.commands.len();
+        nic.poll(&mut Vec::new());
+        assert_eq!(nic.bus.commands.len(), asked, "once per change");
+        // The firmware holds the port at first when the cable is pulled.
+        nic.bus.write(STATUS, 0);
+        nic.bus.write(EXTCNF, 32);
+        nic.poll(&mut Vec::new());
+        assert_eq!(nic.bus.upper[&(770, 19)], 0x0100);
+        nic.bus.write(EXTCNF, 0);
+        nic.poll(&mut Vec::new());
+        assert_eq!(nic.bus.upper[&(770, 19)], 0x4100);
+        let asked = nic.bus.commands.len();
+        nic.poll(&mut Vec::new());
+        assert_eq!(nic.bus.commands.len(), asked);
+    }
+    assert!(!nic.bus.upper.contains_key(&(772, 28)));
+    assert!(!nic.bus.upper.contains_key(&(776, 20)));
+}
+#[test]
+fn a_silent_phy_of_2010_is_switched_only_without_firmware() {
+    for (firmware, works) in [(1 << 6, true), (0, false), (1 << 6 | 1 << 15, false)] {
+        let mut m = ibex(3);
+        m.write(0x5b54, firmware);
+        m.silent = true;
+        assert_eq!(setup(m).is_ok(), works);
+    }
+    let mut wrong = ibex(3);
+    wrong.phy[3] = 0x92;
+    assert!(setup(wrong).is_err());
 }

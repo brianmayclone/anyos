@@ -218,11 +218,17 @@ impl<B: Bus> Controller<B> {
 
     fn follow_link(&mut self) {
         let status = self.bus.read(STATUS);
+        let (link, failed) = self.tuned;
         if status == u32::MAX || status & 2 == 0 {
-            self.tuned = (0, 0);
+            let told = link == 0
+                || status == u32::MAX
+                || self.bus.family() != Family::Ibex
+                || tune(&mut self.bus, 0) != Ok(false);
+            if told {
+                self.tuned = (0, 0);
+            }
             return;
         }
-        let (link, failed) = self.tuned;
         if link == status & LINK || failed == TUNE_TRIES {
             return;
         }
