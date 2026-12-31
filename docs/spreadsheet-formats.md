@@ -39,7 +39,7 @@ the user. CSV has `libcsv::table::load` and `save` with the character set and th
 | Merged cells, frozen rows, filters | yes | yes | yes, but not what a filter selects |
 | Conditional formats, allowed values | yes | yes | the kinds of Excel 2003 |
 | Comments, links, page and print areas | yes | yes | yes |
-| Charts | yes | yes | no |
+| Charts | yes | yes | yes, combined ones are named as a loss |
 | Pivot tables, pictures, combined charts | stay in the file | no | no |
 
 A chart that nobody changed goes back into an XLSX file as it was. After a change it has what

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+mod chart;
 mod condition;
 mod formula;
 mod functions;
