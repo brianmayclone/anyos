@@ -183,6 +183,8 @@ fn main() {
     pointer::connect();
     keys::connect();
     win.on_close_request(|_| files::unless_unsaved(ui::quit));
+    win.on_resize(|_| app().bar.fit(app().win.get_size().0));
+    app().bar.fit(win.get_size().0);
     win.on_theme_changed(|_| {
         app().inspector.colours();
         app().find.colours();

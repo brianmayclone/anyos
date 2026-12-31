@@ -51,6 +51,8 @@ pub fn add(kind: Kind) {
     a.doc.change_sheet(a.sheet, area, &mut |s| s.charts.push(chart.clone()));
     changed();
     choose(Some(count));
+    // The keys belong to the new chart, not to the button
+    a.board.canvas.focus();
 }
 
 /// Changes the selected chart.

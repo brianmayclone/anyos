@@ -20,6 +20,8 @@ pub struct Bar {
     redo: ui::IconButton,
     name: ui::TextField,
     pub formula: ui::TextField,
+    /// Keeps the button of the inspector at the right
+    space: ui::View,
     shown: (String, String),
 }
 
@@ -53,8 +55,10 @@ impl Bar {
         tool("sort-ascending", "Sort Ascending", menu::SORT_UP);
         tool("filter", "Filter", menu::FILTER);
         tool("chart-bar", "Chart", menu::CHART);
-        let inspector = tool("layout-sidebar-right", "Inspector", menu::INSPECTOR);
-        inspector.set_dock(ui::DOCK_RIGHT);
+        let space = ui::View::new();
+        space.set_size(10, 10);
+        bar.add(&space);
+        tool("layout-sidebar-right", "Inspector", menu::INSPECTOR);
 
         let c = ui::theme::colors();
         let line = ui::View::new();
@@ -75,7 +79,14 @@ impl Bar {
         formula.set_capture_tab(true);
         line.add(&formula);
         win.add(&line);
-        Bar { toggles, undo, redo, name, formula, shown: Default::default() }
+        Bar { toggles, undo, redo, name, formula, space, shown: Default::default() }
+    }
+
+    /// For a window of this width.
+    pub fn fit(&self, width: u32) {
+        // The margins, ten buttons, two lines and the gaps
+        const USED: u32 = 18 + 10 * 36 + 2 * 5 + 4;
+        self.space.set_size(width.saturating_sub(USED).max(1), 10);
     }
 }
 
