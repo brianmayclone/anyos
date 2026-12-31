@@ -5,8 +5,10 @@
     python3 tests/drivers/nt/power_cut.py --package viogpudo/w11/amd64 --kernel KERNEL.elf --output DIR [CASE...]
 
 QEMU is killed at several moments of the first start of a driver. After each cut the
-computer starts twice, with the former display and without another try. The disk
-honours the flush of the guest, so a record that was not flushed may be missing.
+computer starts twice, with the former display and without another try. Killing
+QEMU only proves that the record has left anyOS: what was written without a flush
+stays in the memory of the host. So the case "marker" also reads what
+anyOS says about the record and counts the flushes that the disk has received.
 The cases with a card beside the desktop use gpusim.c, whose card is only a model,
 under the numbers of an AMD card. None of this proves anything about a real card.
 """
@@ -14,6 +16,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -37,6 +40,23 @@ DESKTOP = ["-device", "virtio-vga,xres=1024,yres=768,addr=8"]
 SECOND = ["-device", "virtio-vga,xres=1024,yres=768,addr=7", "-device", "ati-vga,addr=8"]
 
 
+class Asked(Guest):
+    """The card beside the desktop has no driver of anyOS, so Settings asks at the
+    first start. The question takes the keyboard until it is closed."""
+
+    def open_terminal(self):
+        text = rb"first_present tid=[\s\S]{0,256}?\bsize=560x\d+\b"
+        try:
+            self.wait(text, 25)
+        except TimeoutError:
+            pass
+        else:
+            time.sleep(1)
+            self.key("esc")
+            time.sleep(1)
+        super().open_terminal()
+
+
 class Machine:
     """One disk that lives through several starts"""
 
@@ -56,11 +76,24 @@ class Machine:
         at = command.index("-vga")
         # The cards of the case instead of the usual one
         command[at:at + 2] = ["-vga", "none", *self.cards]
-        return command + ["-machine", "q35"]
+        trace = self.output / "disk.trace"
+        trace.unlink(missing_ok=True)
+        return command + ["-machine", "q35", "-trace", "enable=ide_exec_cmd", "-D", str(trace)]
+
+    def flushed(self):
+        """anyOS says that the disk took the record before the driver was loaded, and
+        the disk was really asked to flush by then."""
+        before = self.log.read_bytes().split(LOADED)[0]
+        said = re.search(rb"path=/System/Drivers/nt.cards/[0-9]\S+ [^\n]*durable=true", before)
+        trace = (self.output / "disk.trace").read_text(errors="replace")
+        asked = len(re.findall(r"ide_exec_cmd.*cmd 0xe[7a]\b", trace))
+        print(f"   {self.name}: record durable: {bool(said)}, {asked} flushes at the disk", flush=True)
+        return said and asked
 
     def start(self, fresh=False):
         os.environ["ANYOS_VM_PREVIEW_LABEL"] = f"AMD-Intel/{self.name}"
         os.environ.pop("GUEST_SCREEN", None)
+        linux_gui.Guest = Asked if "ati-vga" in " ".join(self.cards) else Guest
         boot = argparse.Namespace(output=self.output, qemu="qemu-system-x86_64", ovmf=self.args.ovmf,
                                   host_gpu=None, persistent_overlay=True, adjust_qemu=self.qemu)
         return linux_gui.boot(boot, self.disk, fresh=fresh, cpus=2)
@@ -105,7 +138,9 @@ def desktop(machine, inf, moment):
     with machine.start(fresh=True) as guest:
         guest.enter(f"driverctl package-install 00:08.0 /System/gfx/good/{inf}")
         machine.until(LOADED if moment == "marker" else ON, 120)
-        if moment == "works":
+        if moment == "marker":
+            linux_gui.check(machine.flushed(), "the record was not flushed before the start")
+        elif moment == "works":
             time.sleep(40)
             text = b"\n".join(machine.record(guest))
             linux_gui.check(b" works" in text, f"not passed: {text!r}")
@@ -240,7 +275,6 @@ def run(args, work):
     inf = next(p.name for p in package if p.suffix == ".inf")
     if args.anyui:
         files.append((args.anyui, "/Libraries/libanyui.so"))
-    linux_gui.Guest = Guest
     for case in args.cases:
         cards, letter = CASES[case]
         machine = Machine(args, work, files, case, cards)
