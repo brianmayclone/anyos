@@ -106,31 +106,49 @@ fn a_gable_roof_is_a_closed_slope_of_shingles() {
     }
 }
 
-/// The wall goes on up to the shingles, without a step of roof blocks in it.
+/// The wall goes on up to the shingles, without a step of roof blocks in it,
+/// and is seen from outside. Under a roof that stands out it ends below it.
 #[test]
 fn a_gable_is_made_of_its_wall() {
-    let scene = meadow(|w| {
-        gable(w);
-        for x in 2i32..=12 {
-            (21..29 - (x - 7).abs()).for_each(|y| put(w, x, y, 12, block::STONE));
-        }
-    });
-    let out = mesh::build_chunk_mesh(&scene, 0, 0);
-    let solid = &out.vertices[..out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX];
     let (u0, v0, u1, v1) = textures::block_uv(textures::face_block_id(block::STONE, textures::Face::North));
-    let mut area = 0.0;
-    for f in solid.chunks_exact(mesh::FLOATS_PER_VERTEX * 3) {
-        let [a, b, c] = [0, 1, 2].map(|i| &f[i * mesh::FLOATS_PER_VERTEX..][..5]);
-        if [a, b, c].iter().any(|p| (p[2] - 13.0).abs() > 0.001 || p[1] < 21.0) {
-            continue;
+    for (turned, out) in [(false, false), (false, true), (true, false), (true, true)] {
+        // The ridge runs along z, or along x.
+        let scene = meadow(|w| {
+            let mut put = |s: i32, y: i32, r: i32, id| if turned { put(w, r, y, s, id) } else { put(w, s, y, r, id) };
+            for (s, r) in (2i32..=12).flat_map(|s| (3..=12).map(move |r| (s, r))) {
+                let y = 25 + 5 - (s - 7).abs();
+                put(s, y, r, block::BRICK);
+                if !out || (4..=11).contains(&r) {
+                    put(s, y - 1, r, block::BRICK);
+                }
+                if r == 3 + out as i32 || r == 12 - out as i32 {
+                    (21..y - 1).for_each(|y| put(s, y, r, block::STONE));
+                }
+            }
+        });
+        let mesh = mesh::build_chunk_mesh(&scene, 0, 0);
+        let solid = &mesh.vertices[..mesh.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX];
+        let (along, across) = if turned { (0, 2) } else { (2, 0) };
+        for (plane, side) in [(3.0 + out as i32 as f32, -1.0), (13.0 - out as i32 as f32, 1.0)] {
+            let mut area = 0.0;
+            for f in solid.chunks_exact(mesh::FLOATS_PER_VERTEX * 3) {
+                let [a, b, c] = [0, 1, 2].map(|i| &f[i * mesh::FLOATS_PER_VERTEX..][..8]);
+                if [a, b, c].iter().any(|p| (p[along] - plane).abs() > 0.001 || p[1] < 21.0) {
+                    continue;
+                }
+                let size = ((b[across] - a[across]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[across] - a[across])) * 0.5;
+                // The card draws what turns this way.
+                let size = if turned { -size } else { size } * side;
+                assert!(size >= 0.0, "{turned} {out} {side}: {a:?} {b:?} {c:?}");
+                area += size;
+                let (u, v) = ((a[3] + b[3] + c[3]).abs() / 3.0, (a[4] + b[4] + c[4]) / 3.0);
+                assert!((u0.min(u1)..=u0.max(u1)).contains(&u) && (v0.min(v1)..=v0.max(v1)).contains(&v), "{a:?} {b:?} {c:?}");
+            }
+            // 11 wide, 4.5 high at the eaves and 10 at the ridge.
+            let whole = 11.0 * (4.5 + 10.0) * 0.5 - if out { 11.0 * 0.42 } else { 0.0 };
+            assert!((area - whole).abs() < 0.001, "{turned} {out} {side}: {area}, not {whole}");
         }
-        area += ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5;
-        let (u, v) = ((a[3] + b[3] + c[3]).abs() / 3.0, (a[4] + b[4] + c[4]) / 3.0);
-        assert!((u0.min(u1)..=u0.max(u1)).contains(&u) && (v0.min(v1)..=v0.max(v1)).contains(&v), "{a:?} {b:?} {c:?}");
     }
-    // The wall is 11 wide, 4.5 high at the eaves and 10 at the ridge.
-    let whole: f32 = (0..11).map(|i| 10.0 - ((i as f32 + 0.5) - 5.5).abs()).sum::<f32>() - 0.25;
-    assert!((area - whole).abs() < 0.5, "{area}, not {whole}");
 }
 
 #[test]

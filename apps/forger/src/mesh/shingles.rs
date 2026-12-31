@@ -173,20 +173,28 @@ impl Roofer<'_> {
         let (u0, v0, u1, v1) = textures::block_uv(tile);
         let normal = self.turn([0.0, 0.0, if forward { 1.0 } else { -1.0 }]);
         let light = FACE_LIGHT[if self.axis == 0 { 4 } else { 2 }];
+        // Across and up make a right angle that looks along z, or against x.
+        let front = forward == (self.axis == 0);
         for [a, b] in [[0.0, 0.5], [0.5, 1.0]] {
-            let top = [p.at(a) + above, p.at(b) + above];
-            // A tile ends with its cell, the next one begins above it.
-            for floor in [0.0, 1.0] {
-                let [ha, hb] = top.map(|h| h.clamp(floor, floor + 1.0));
-                if ha.max(hb) - floor < 0.001 {
-                    continue;
-                }
-                let points = [[a, floor, r], [b, floor, r], [b, hb, r], [a, ha, r]].map(|q: V3| {
-                    (add(self.foot, self.turn(q)), (-(u0 + (u1 - u0) * q[0]), v1 + (v0 - v1) * (q[1] - floor)))
-                });
-                let front = dot(cross(sub(points[1].0, points[0].0), sub(points[2].0, points[0].0)), normal) > 0.0;
-                for k in if front { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] } {
-                    push_vertex(self.out, points[k].0, points[k].1, light, normal, 0.0);
+            let [ha, hb] = [p.at(a) + above, p.at(b) + above];
+            // A tile ends with its cell, the next one begins above it. A slope
+            // that comes through there is cut at that place.
+            let cut = if (ha - 1.0) * (hb - 1.0) < 0.0 { a + (b - a) * (1.0 - ha) / (hb - ha) } else { b };
+            for ([a, ha], [b, hb]) in [([a, ha], [cut, if cut < b { 1.0 } else { hb }]), ([cut, 1.0], [b, hb])] {
+                for floor in [0.0, 1.0] {
+                    let [ha, hb] = [ha, hb].map(|h: f32| h.clamp(floor, floor + 1.0));
+                    if b - a < 0.0001 || ha.max(hb) - floor < 0.0001 {
+                        continue;
+                    }
+                    let points = [[a, floor, r], [b, floor, r], [b, hb, r], [a, ha, r]].map(|q: V3| {
+                        (add(self.foot, self.turn(q)), (-(u0 + (u1 - u0) * q[0]), v1 + (v0 - v1) * (q[1] - floor)))
+                    });
+                    // The half without a height of its own is empty.
+                    for (_, half) in [(hb, [0, 1, 2]), (ha, [0, 2, 3])].iter().filter(|(h, _)| h - floor > 0.0001) {
+                        for i in if front { [0, 1, 2] } else { [0, 2, 1] } {
+                            push_vertex(self.out, points[half[i]].0, points[half[i]].1, light, normal, 0.0);
+                        }
+                    }
                 }
             }
         }
