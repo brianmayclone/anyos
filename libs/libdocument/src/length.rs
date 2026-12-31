@@ -1,9 +1,10 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
 //! Lengths are whole numbers of 1/914400 inch. Twips, points, millimetres and the
-//! measures of all supported formats fit without rounding.
+//! measures of all supported formats fit without rounding. 64 bits hold the height of
+//! any text, 32 would end after some three hundred pages.
 
-pub type Length = i32;
+pub type Length = i64;
 
 pub const INCH: Length = 914_400;
 pub const CENTIMETRE: Length = 360_000;
@@ -16,7 +17,7 @@ pub const LARGEST: Length = 200 * INCH;
 
 /// A number of a file in units of `unit`, kept within the bounds.
 pub fn bounded(number: i64, unit: Length) -> Length {
-    number.saturating_mul(unit as i64).clamp(-LARGEST as i64, LARGEST as i64) as Length
+    number.saturating_mul(unit).clamp(-LARGEST, LARGEST)
 }
 
 pub fn twips(number: i32) -> Length {
@@ -32,7 +33,7 @@ pub fn part(value: Length, by: i64, of: i64) -> Length {
     if of == 0 {
         return 0;
     }
-    let product = value as i64 * by;
+    let product = value.saturating_mul(by);
     let half = if (product < 0) == (of < 0) { of / 2 } else { -(of / 2) };
-    ((product + half) / of).clamp(i32::MIN as i64 / 2, i32::MAX as i64 / 2) as Length
+    product.saturating_add(half) / of
 }
