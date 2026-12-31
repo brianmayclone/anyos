@@ -16,6 +16,7 @@ pub(crate) enum Later {
     Style { page: usize, object: usize, style: Style },
     Mark(Kind),
     Delete,
+    Edit,
     /// The line of a page takes letters from another font.
     Line(crate::input::Open),
 }
@@ -96,6 +97,7 @@ impl PdfPages {
             }
             Later::Mark(kind) => self.mark(kind),
             Later::Delete => self.delete(),
+            Later::Edit => self.edit(),
             Later::Line(open) => self.write_line(open, true),
         }
     }

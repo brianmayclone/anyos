@@ -318,4 +318,8 @@ fn a_yes_does_what_was_asked_for() {
     assert!(!p.is_changed() && p.mark(Kind::Underline).ask.is_some());
     p.answer(true);
     assert_eq!(p.note().unwrap().kind, Kind::Underline);
+    let mut p = new();
+    p.pointer(mouse(PointerKind::Double, 0, [25., 46.]));
+    assert!(p.edit().ask.is_some());
+    assert_eq!(p.answer(true).edit.unwrap().text, "Stadt am Fluss");
 }

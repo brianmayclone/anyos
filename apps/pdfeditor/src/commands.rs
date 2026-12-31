@@ -64,7 +64,8 @@ pub fn connect() {
 fn enabled(id: u32) -> bool {
     match (&app().doc, id) {
         (_, OPEN | QUIT) => true,
-        (Some(doc), SAVE) => doc.pdf.is_changed() || doc.path.is_empty(),
+        // What is still being written counts too.
+        (Some(doc), SAVE) => app().view.has_field() || doc.pdf.is_changed() || doc.path.is_empty(),
         (doc, _) => doc.is_some(),
     }
 }

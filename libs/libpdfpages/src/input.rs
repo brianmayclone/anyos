@@ -89,7 +89,7 @@ impl PdfPages {
         if !self.can_edit() {
             return Reaction::default();
         }
-        if let Some(ask) = self.ask_first(None) {
+        if let Some(ask) = self.ask_first(Some(Later::Edit)) {
             return ask;
         }
         if let (Some((page, object)), Some(note)) = (self.note, self.note()) {
