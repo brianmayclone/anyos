@@ -297,8 +297,9 @@ static API u32 create_context(void *device, void *c) {
 			AT(u64, wish, 40) = SAVED * PAGE;
 			AT(u32, wish, 48) = PAGE;
 			AT(u32, wish, 52) = SWAP(1);
+			creating = contexts + i;
 			u32 status = CB(ask_t, 21)(wish);
-			if (status) { contexts[i].used = allocations[slot].used = 0; return status; }
+			if (status) { creating = 0; contexts[i].used = allocations[slot].used = 0; return status; }
 			contexts[i].saved = AT(u64, wish, 72);
 			contexts[i].slot = slot;
 			AT(u64, map, 0) = OWN(contexts[i].system) + i * SAVED * PAGE;
@@ -311,7 +312,6 @@ static API u32 create_context(void *device, void *c) {
 			AT(void *, update, 8) = &pattern;
 			AT(u32, update, 16) = 8;
 			contexts[i].kept = 0;
-			creating = contexts + i;
 			status = contexts[i].state ? CB(ask2_t, 32)(SELF, update) : INVALID;
 			creating = 0;
 			if (status) {
@@ -418,6 +418,9 @@ static API u32 build(void *adapter, u8 *p) {
 	u32 kind = AT(u32, p, 28), count = 0;
 	u64 *entries = AT(u64 *, w, 32);
 	int repeat = AT(u32, w, 52) & 1;
+	// A context that is there has to know its tables before anything else happens.
+	for (int i = 0; i < 16; i++)
+		if (contexts[i].used && !contexts[i].system && contexts[i].root == ~0ull && contexts + i != creating) return INVALID;
 	if (kind == 11 && gpusim_large && AT(u32, w, 0) == 1) {
 		// The second table of each entry, and nobody uses large pages
 		u64 *second = AT(u64 *, w, 88);

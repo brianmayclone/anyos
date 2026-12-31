@@ -491,13 +491,14 @@ impl<G: Ground> Engine<G> {
         let id = self.next;
         self.next = id.checked_add(1).ok_or(NO_SPACE)?;
         let context = self.create_context(id.into(), device, node, flags, private)?;
+        // The first content of its memory may already be work for this context.
+        self.set_root(context.handle, root);
         // The card may have been reset meanwhile.
         let ready = self.program(program).map(|_| ()).and_then(|_| self.fill_new(program));
         if let Err(why) = ready.and_then(|_| Ok(self.scheduler.add_context(id, node as usize, 0)?)) {
             let _ = self.open_call(Function::DestroyContext, context.handle, 0);
             return Err(why);
         }
-        self.set_root(context.handle, root);
         if let Some(p) = self.books.programs.get_mut(&program) {
             p.contexts.insert(id, context);
         }
