@@ -6,7 +6,7 @@
 mod cng;
 mod context;
 #[cfg(feature = "kunit")]
-pub(crate) use context::test_lost_context;
+pub(crate) use context::{test_crashes, test_work_items};
 mod cx;
 pub(crate) mod cards;
 mod dma;
@@ -36,6 +36,7 @@ mod wdfio;
 mod wdfusb;
 mod wdi;
 mod wdm;
+mod workers;
 mod wdinic;
 mod wdisae;
 

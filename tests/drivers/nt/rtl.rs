@@ -4,6 +4,12 @@
 #[path = "../../../drivers/nt/rtl.rs"]
 mod rtl;
 use std::ptr::{null, null_mut};
+/// Wrong addresses stop the driver in the kernel. Here nothing guards them.
+mod context {
+    pub fn moving<T>(_: *const u8, _: *const u8, _: usize, run: impl FnOnce() -> T) -> T {
+        run()
+    }
+}
 
 macro_rules! run {
     ($name:literal, ($($t:ty),*) $(-> $r:ty)?, $($a:expr),*) => {{

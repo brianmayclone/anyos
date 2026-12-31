@@ -284,3 +284,17 @@ pub(crate) fn test_blocks(ctx: &mut crate::kunit::TestContext) {
         ctx.expect_true(table == Some(run.physical()), "memory in the direct map");
     }
 }
+
+/// Code at a place of its own among the images of drivers
+#[cfg(feature = "kunit")]
+pub(super) fn test_code(code: &[u8]) -> Option<u64> {
+    let at = {
+        let mut next = NEXT.lock();
+        let at = (*next + 0xfff) & !0xfff;
+        *next = at + 0x1000;
+        at
+    };
+    let page = map(at, 1)?;
+    unsafe { page.copy_from_nonoverlapping(code.as_ptr(), code.len()) };
+    Some(at)
+}
