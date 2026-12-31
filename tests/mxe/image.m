@@ -102,6 +102,7 @@ int main(int argc, char **argv) { @autoreleasepool {
   NSImage *many = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)]; for (NSNumber *n in @[@16, @64, @32]) { NSBitmapImageRep *b = memory(n.integerValue, n.integerValue); b.size = NSMakeSize(16, 16); [many addRepresentation:b]; }
   CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 16, 16) context:nil hints:nil].pixelsWide == 16); CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 20, 20) context:nil hints:nil].pixelsWide == 32); CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 500, 500) context:nil hints:nil].pixelsWide == 64);
   NSImage *grown = [[NSImage alloc] initWithSize:NSZeroSize]; [grown addRepresentation:memory(16, 16)]; [grown addRepresentation:memory(32, 32)]; CHECK(NSEqualSizes(grown.size, NSMakeSize(16, 16)) && NSEqualSizes([[grown copy] size], NSMakeSize(16, 16)));
+  NSImage *both = [NSImage new]; [both addRepresentations:@[memory(16, 16), memory(32, 32)]]; CHECK(both.representations.count == 2 && NSEqualSizes(both.size, NSMakeSize(16, 16)));
   grown.size = NSMakeSize(20, 10); CHECK(NSEqualSizes(grown.size, NSMakeSize(20, 10)));
 
   // Pixels with a byte before the colors: without alpha it is only skipped, and it can become the alpha later.
