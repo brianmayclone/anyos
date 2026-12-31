@@ -18,8 +18,8 @@ use libwindrivers::Digests;
 pub(crate) const FILE_LIMIT: u32 = 256 << 20;
 /// Space that stays free on the disk
 const SPARE: u64 = 1 << 30;
-/// The kernel reads one line: `bb:dd.f vvvv:dddd ssss:ssss rr sha256`, with the
-/// place, the device, vendor and device of the board, the revision and the
+/// The kernel reads one line: `bb:dd.f vvvv:dddd ssss:vvvv rr sha256`, with the
+/// place, the device, the board and its vendor, the revision and the
 /// checksum of the driver.
 const REQUEST: &str = "/System/Drivers/nt.display";
 
@@ -93,10 +93,10 @@ pub fn installed(id: [u16; 2]) -> bool {
 
 fn line(at: [u8; 3], device: &Hardware, sum: &[u8; 32]) -> String {
     let [bus, slot, function] = at;
-    let board = device.subsystem.unwrap_or([0; 2]);
+    let [vendor, board] = device.subsystem.unwrap_or([0; 2]);
     let mut text = format!(
         "{bus:02x}:{slot:02x}.{function} {:04x}:{:04x} {:04x}:{:04x} {:02x} ",
-        device.vendor, device.device, board[0], board[1], device.revision
+        device.vendor, device.device, board, vendor, device.revision
     );
     for byte in sum {
         text.push_str(&format!("{byte:02x}"));
@@ -157,6 +157,6 @@ mod tests {
         let device =
             Hardware { usb: false, vendor: 0x10de, device: 0x2b85, subsystem: Some([0x1458, 0x4199]), revision: 0xa1 };
         let text = line([1, 0, 0], &device, &[0xab; 32]);
-        assert_eq!(text, format!("01:00.0 10de:2b85 1458:4199 a1 {}\n", "ab".repeat(32)));
+        assert_eq!(text, format!("01:00.0 10de:2b85 4199:1458 a1 {}\n", "ab".repeat(32)));
     }
 }

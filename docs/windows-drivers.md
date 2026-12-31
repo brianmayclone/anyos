@@ -419,10 +419,10 @@ Device Manager stores a package of the class Display, but nothing starts it.
 
 `libdevices::display::request` writes `/System/Drivers/nt.display`, which asks
 for one test at the next start. The line names the place, the device, the board
-as `vendor:device`, the revision and the SHA-256 of the driver:
+as `device:vendor`, the revision and the SHA-256 of the driver:
 
 ```
-01:00.0 10de:2b85 1458:4199 a1 <sha256>
+01:00.0 10de:2b85 4199:1458 a1 <sha256>
 ```
 
 The kernel must delete the file before it loads the driver, so that a failed
