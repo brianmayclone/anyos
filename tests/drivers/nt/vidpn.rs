@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT
+//! Host tests of the display networks. A stand-in driver makes the same calls,
+//! in the same order, as the open driver viogpudo. No driver runs here.
+extern crate alloc;
+mod sync {
+    pub mod spinlock {
+        pub struct Spinlock<T>(std::sync::Mutex<T>);
+        impl<T> Spinlock<T> {
+            pub const fn new(value: T) -> Self {
+                Self(std::sync::Mutex::new(value))
+            }
+            pub fn lock(&self) -> std::sync::MutexGuard<'_, T> {
+                self.0.lock().unwrap()
+            }
+        }
+    }
+}
+#[path = "../../../drivers/nt/wddm/vidpn.rs"]
+mod vidpn;
+use vidpn::{choose, query, VidPn};
+
+const NO_MORE: u32 = 0x401e_034c;
+macro_rules! call {
+    (@slot $a:expr) => { u64 };
+    ($table:expr, $i:expr $(, $a:expr)*) => {{
+        let f: unsafe extern "win64" fn($(call!(@slot $a)),*) -> u32 =
+            unsafe { std::mem::transmute(($table as *const u64).add($i).read()) };
+        unsafe { f($($a as u64),*) }
+    }};
+}
+fn read(at: u64, offset: u64) -> u32 {
+    unsafe { ((at + offset) as *const u32).read() }
+}
+fn write(at: u64, offset: u64, value: u32) {
+    unsafe { ((at + offset) as *mut u32).write(value) }
+}
+fn network(n: u64) -> (u64, u64, u64) {
+    let mut table = std::ptr::null();
+    assert_eq!(unsafe { query(n, 1, &mut table) }, 0);
+    let (mut topology, mut paths) = (0u64, 0u64);
+    assert_eq!(call!(table, 1, n, &raw mut topology, &raw mut paths), 0);
+    (table as u64, topology, paths)
+}
+
+/// Fill the modes that are not pinned, as `DxgkDdiEnumVidPnCofuncModality`
+fn enumerate(n: u64, sizes: &[(u32, u32)]) {
+    let (table, topology, paths) = network(n);
+    let mut path = 0u64;
+    assert_eq!(call!(paths, 5, topology, &raw mut path), 0);
+    for (acquire, release, create, assign, end) in [(2, 3, 4, 5, 0), (7, 8, 9, 10, 4)] {
+        let number = read(path, end);
+        let (mut set, mut modes, mut pinned) = (0u64, 0u64, 1u64);
+        assert_eq!(call!(table, acquire, n, number, &raw mut set, &raw mut modes), 0);
+        assert!((call!(modes, 3, set, &raw mut pinned) as i32) >= 0);
+        if pinned != 0 {
+            assert_eq!(call!(modes, 4, set, pinned), 0);
+            assert_eq!(call!(table, release, n, set), 0);
+            continue;
+        }
+        assert_eq!(call!(table, release, n, set), 0);
+        assert_eq!(call!(table, create, n, number, &raw mut set, &raw mut modes), 0);
+        for (width, height) in sizes {
+            let mut mode = 0u64;
+            assert_eq!(call!(modes, 5, set, &raw mut mode), 0);
+            if end == 0 {
+                for (at, value) in [(4, 1), (8, *width), (12, *height), (16, *width), (20, *height),
+                                    (24, width * 4), (28, 21), (32, 3), (36, 1)] {
+                    write(mode, at, value);
+                }
+            } else {
+                for (at, value) in [(8, 255), (12, *width), (16, *height), (64, 2)] {
+                    write(mode, at, value);
+                }
+            }
+            match call!(modes, 6, set, mode) {
+                0 => {}
+                0xc01e_0314 => assert_eq!(call!(modes, 4, set, mode), 0),
+                other => panic!("{other:#x}"),
+            }
+        }
+        assert_eq!(call!(table, assign, n, number, set), 0);
+        assert_ne!(call!(table, assign, n, number, set), 0, "assigned twice");
+    }
+    let mut new: [u64; 45] = unsafe { (path as *const [u64; 45]).read() };
+    if read(path, 12) == 254 {
+        write(new.as_mut_ptr() as u64, 16, 3);
+        assert_eq!(call!(paths, 7, topology, new.as_ptr()), 0);
+        assert_eq!(read(path, 16), 3);
+    }
+    let mut next = 1u64;
+    assert_eq!(call!(paths, 6, topology, path, &raw mut next), NO_MORE);
+    assert_eq!(call!(paths, 8, topology, path), 0);
+}
+/// Read the pinned picture, as `DxgkDdiCommitVidPn`
+fn commit(n: u64, source: u32) -> (u32, u32) {
+    let (table, topology, paths) = network(n);
+    let (mut count, mut from, mut target, mut path) = (0u64, 0u64, 0u32, 0u64);
+    assert_eq!(call!(paths, 0, topology, &raw mut count), 0);
+    assert_eq!(call!(paths, 1, topology, source, &raw mut from), 0);
+    assert_eq!((count, from), (1, 1));
+    assert_eq!(call!(paths, 1, topology, source + 1, &raw mut from), 0xc01e_0339);
+    assert_eq!(call!(paths, 2, topology, source, 0, &raw mut target), 0);
+    assert_eq!(call!(paths, 4, topology, source, target, &raw mut path), 0);
+    assert_eq!((read(path, 12), read(path, 20), read(path, 44), read(path, 336)), (1, 1, 0, 1));
+    let (mut set, mut modes, mut pinned) = (0u64, 0u64, 0u64);
+    assert_eq!(call!(table, 2, n, source, &raw mut set, &raw mut modes), 0);
+    assert_eq!(call!(modes, 3, set, &raw mut pinned), 0);
+    assert_eq!((read(pinned, 4), read(pinned, 28), read(pinned, 36)), (1, 21, 1));
+    let size = (read(pinned, 8), read(pinned, 12));
+    assert_eq!(call!(modes, 4, set, pinned), 0);
+    assert_eq!(call!(table, 3, n, set), 0);
+    assert_eq!(call!(paths, 8, topology, path), 0);
+    size
+}
+
+#[test]
+fn a_mode_goes_all_the_way() {
+    let n = VidPn::new(0, 0);
+    assert!(n.pictures().is_empty());
+    enumerate(n.handle(), &[(640, 480), (1024, 768), (1024, 768), (1920, 1080)]);
+    let all = n.pictures();
+    assert_eq!(all.len(), 3, "the same mode counts once");
+    assert!(n.pin(choose(&all, 1280, 800).unwrap()));
+    enumerate(n.handle(), &[(800, 600)]);
+    assert_eq!(n.pictures(), all, "pinned modes stay");
+    assert_eq!(commit(n.handle(), 0), (1024, 768));
+}
+
+#[test]
+fn the_closest_picture_is_chosen() {
+    let n = VidPn::new(1, 7);
+    enumerate(n.handle(), &[(800, 600), (1920, 1080), (1280, 720)]);
+    let all = n.pictures();
+    let size = |w, h| choose(&all, w, h).map(|c| (c.width, c.height));
+    assert_eq!(size(1920, 1080), Some((1920, 1080)));
+    assert_eq!(size(1900, 1080), Some((1280, 720)));
+    assert_eq!(size(320, 200), Some((800, 600)));
+    assert_eq!(choose(&[], 1, 1), None);
+}
+
+#[test]
+fn wrong_handles_and_places_are_refused() {
+    let n = VidPn::new(0, 0);
+    let handle = n.handle();
+    let (table, topology, paths) = network(handle);
+    let (mut set, mut modes) = (0u64, 0u64);
+    assert_eq!(call!(table, 2, handle, 5, &raw mut set, &raw mut modes), 0xc01e_0304);
+    assert_eq!(call!(table, 7, handle, 5, &raw mut set, &raw mut modes), 0xc01e_0305);
+    assert_eq!(call!(table, 2, handle, 0, 0, 0), 0xc000_000d);
+    assert_eq!(call!(paths, 5, topology + 1, &raw mut set), 0xc01e_0303);
+    assert_eq!(call!(paths, 7, topology, 0), 0xc000_000d);
+    assert_eq!(call!(paths, 10, topology, 0), 0xc000_00bb);
+    assert_eq!(call!(table, 4, handle, 0, &raw mut set, &raw mut modes), 0);
+    let mut mode = 0u64;
+    assert_eq!(call!(modes, 6, set, 0x1234), 0xc000_000d);
+    assert_eq!(call!(modes, 7, set, 3), 0xc01e_034a);
+    for _ in 0..4096 {
+        assert_eq!(call!(modes, 5, set, &raw mut mode), 0);
+    }
+    assert_eq!(call!(modes, 5, set, &raw mut mode), 0xc000_009a, "a loop without end");
+    assert_eq!(call!(table, 3, handle, set), 0);
+    assert_eq!(call!(modes, 0, set, &raw mut mode), 0xc01e_0308);
+    assert_eq!(unsafe { query(handle, 2, &mut std::ptr::null()) }, 0xc000_00bb);
+    drop(n);
+    assert_eq!(unsafe { query(handle, 1, &mut std::ptr::null()) }, 0xc01e_0303);
+}
