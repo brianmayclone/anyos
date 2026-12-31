@@ -158,6 +158,7 @@ fn child(tag: &Tag, reader: &mut Reader, book: &mut Workbook, id: SheetId, commo
 }
 
 /// Widths count letters of the usual font, which is 7 pixels wide per digit.
+/// The width of a column in EMU from its width in digits.
 pub fn column_width(letters: f64) -> u32 {
     let letters = letters.clamp(0.0, 255.0);
     let pixels = ((256.0 * letters + 18.0) as u32 as f64 / 256.0 * 7.0) as u32;

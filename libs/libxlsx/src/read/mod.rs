@@ -12,6 +12,8 @@ mod workbook;
 
 pub(crate) use strings::unescape;
 pub(crate) use chart::Anchor;
+pub use colour::INDEXED;
+pub use sheet::column_width;
 pub use workbook::{read, Read};
 
 use alloc::{string::String, vec::Vec};
