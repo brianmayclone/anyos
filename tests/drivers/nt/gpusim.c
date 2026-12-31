@@ -313,7 +313,7 @@ static API u32 destroy_allocation(void *adapter, void *d) {
 }
 static u64 own(u64 flags, u64 page) {
 	u32 segment = flags >> 5 & 31;
-	if (!(flags & 1)) return 0;
+	if (!(flags & 1) || flags & (4 | 16)) return 0;  // bits that this card does not have
 	return 1 | (flags & 8 ? 4 : 0) | (segment == 0 ? 8 : segment == 2 ? 16 : 0) | page << 12;
 }
 static API u32 build(void *adapter, u8 *p) {

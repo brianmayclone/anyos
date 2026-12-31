@@ -34,10 +34,12 @@ pub struct Protect {
 
 impl<G: Ground> Engine<G> {
     pub(super) fn hold_pages(&mut self, owner: u32, info: &AllocationInfo) -> Result<u32> {
-        let bytes = memory::up(info.size, PAGE).filter(|b| (1..=MOST).contains(b)).ok_or(INVALID)?;
         // Bit 0 stands for segment 1, which is number 0 here.
         let allowed: Vec<u32> = (0..32).filter(|i| info.segments & 1 << i != 0).collect();
-        let id = self.memory.create(bytes, u64::from(info.align).max(PAGE), &allowed)?;
+        let step = |i: &u32| self.books.card.segments.get(*i as usize).map(|s| s.step());
+        let step = allowed.iter().filter_map(step).max().unwrap_or(PAGE);
+        let bytes = memory::up(info.size, step).filter(|b| (1..=MOST).contains(b)).ok_or(INVALID)?;
+        let id = self.memory.create(bytes, u64::from(info.align).max(step), &allowed)?;
         match self.pages_for(bytes) {
             Some((pages, list)) => {
                 let visible = info.flags & VISIBLE != 0;

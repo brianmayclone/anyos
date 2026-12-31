@@ -31,7 +31,7 @@ use self::{
 use super::{
     abi_full::Place as Function,
     memory::{
-        abi::{Physical, Query, SetRoot},
+        abi::{can, Physical, Query, SetRoot},
         heap::Heap,
         paging::{self, Operation, Pager},
         residency::{Memory, Step},
@@ -331,6 +331,13 @@ impl<G: Ground> Engine<G> {
             return Ok(());
         }
         self.wait(Wait::Node(self.line.node), steps)?;
+        if self.books.card.mmu.flags & can::ONLY_IDLE != 0 {
+            for operation in list {
+                if let Operation::Update { space: Some(program), .. } = operation {
+                    self.wait(Wait::Program(*program), steps)?;
+                }
+            }
+        }
         let mut paper = Paper { ground: &self.ground, adapter: self.adapter, line: &mut self.line };
         let result = work::run(list, &self.books, &mut paper);
         result.map_err(|_| self.reset(steps))

@@ -157,6 +157,9 @@ impl<P: Pages> work::Names for Books<P> {
     fn mode(&self) -> u32 {
         self.card.mmu.update_mode
     }
+    fn can(&self) -> u32 {
+        self.card.mmu.flags
+    }
     fn table(&self, table: Physical, wanted: u32) -> Option<Physical> {
         if wanted != mode::PROCESSOR {
             return Some(table);

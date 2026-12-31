@@ -54,6 +54,8 @@ pub trait Names {
     fn root(&self, space: Option<u32>) -> Option<Physical>;
     /// DXGK_GPUMMUCAPS says how tables are changed.
     fn mode(&self) -> u32;
+    /// Its bits, see `abi::can`
+    fn can(&self) -> u32;
     /// How to reach a page table in this way, see `abi::mode`
     fn table(&self, table: Physical, mode: u32) -> Option<Physical>;
     /// The pages of the computer, as an MDL
@@ -192,12 +194,12 @@ fn fill(
             let mut flags = 0;
             match entries {
                 Entries::Same(entry) => {
-                    list.push(*entry);
+                    list.push(entry.fit(names.can()));
                     flags = REPEAT;
                 }
                 _ => {
                     for i in 0..count {
-                        list.push(entries.get(i).ok_or(Unknown)?);
+                        list.push(entries.get(i).ok_or(Unknown)?.fit(names.can()));
                     }
                 }
             }
