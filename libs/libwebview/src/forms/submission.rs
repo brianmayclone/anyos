@@ -232,37 +232,13 @@ impl WebView {
                     let val = core::str::from_utf8(&buf[..len as usize]).unwrap_or("");
                     data.push((String::from(name), String::from(val)));
                 }
-                FormFieldKind::Date | FormFieldKind::Month | FormFieldKind::Week => {
+                FormFieldKind::Date | FormFieldKind::Month | FormFieldKind::Week | FormFieldKind::Time
+                | FormFieldKind::DatetimeLocal => {
                     if fc.control_id == 0 {
                         continue;
                     }
-                    // DatePicker stores packed u32: unpack to ISO date string.
-                    let ctrl = ui::Control::from_id(fc.control_id);
-                    let packed = ctrl.get_state();
-                    let val = format_packed_date(packed, fc.kind);
-                    data.push((String::from(name), val));
-                }
-                FormFieldKind::Time => {
-                    if fc.control_id == 0 {
-                        continue;
-                    }
-                    let ctrl = ui::Control::from_id(fc.control_id);
-                    let packed = ctrl.get_state();
-                    let val = format_packed_time(packed);
-                    data.push((String::from(name), val));
-                }
-                FormFieldKind::DatetimeLocal => {
-                    if fc.control_id == 0 {
-                        continue;
-                    }
-                    let ctrl = ui::Control::from_id(fc.control_id);
-                    let packed = ctrl.get_state();
-                    let date_part = format_packed_date(packed, FormFieldKind::Date);
-                    let time_part = format_packed_time(packed);
-                    let mut val = date_part;
-                    val.push('T');
-                    val.push_str(&time_part);
-                    data.push((String::from(name), val));
+                    let packed = ui::Control::from_id(fc.control_id).get_state();
+                    data.push((String::from(name), picked_date(packed, dom.attr(id, "value").unwrap_or(""), fc.kind)));
                 }
                 FormFieldKind::Color => {
                     if fc.control_id == 0 {
@@ -311,14 +287,14 @@ impl WebView {
                     if fc.control_id == 0 {
                         let checked = dom.attr(fc.node_id, "checked").is_some();
                         if checked {
-                            let val = dom.attr(fc.node_id, "value").unwrap_or("");
+                            let val = dom.attr(fc.node_id, "value").unwrap_or("on");
                             data.push((String::from(name), String::from(val)));
                         }
                         continue;
                     }
                     let ctrl = ui::Control::from_id(fc.control_id);
                     if ctrl.get_state() != 0 {
-                        let val = dom.attr(fc.node_id, "value").unwrap_or("");
+                        let val = dom.attr(fc.node_id, "value").unwrap_or("on");
                         data.push((String::from(name), String::from(val)));
                     }
                 }

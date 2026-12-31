@@ -281,6 +281,15 @@ impl WebView {
                             if shown.get(..length) != Some(value.as_bytes()) {
                                 control.set_text(value);
                             }
+                        } else if matches!(
+                            fc.kind,
+                            FormFieldKind::Date
+                                | FormFieldKind::Month
+                                | FormFieldKind::Week
+                                | FormFieldKind::Time
+                                | FormFieldKind::DatetimeLocal
+                        ) {
+                            ui::Control::from_id(fc.control_id).set_state(forms::values::parse_value_to_packed(value, fc.kind));
                         }
                     }
                 }

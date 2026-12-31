@@ -104,6 +104,30 @@ pub(crate) fn unpack_datetime(packed: u32) -> (u32, u32, u32, u32, u32) {
     (year, month, day, hour, minute)
 }
 
+/// The value of a date or time field: what the user picked, otherwise what the
+/// document has. A date without all of its parts is no value.
+pub(crate) fn picked_date(packed: u32, document: &str, kind: FormFieldKind) -> String {
+    let (year, month, day, _, _) = unpack_datetime(packed);
+    let complete = if kind == FormFieldKind::Time {
+        packed != 0 || document.starts_with("00:00")
+    } else {
+        year != 0 && month != 0 && (day != 0 || kind == FormFieldKind::Week)
+    };
+    if !complete {
+        return String::new();
+    }
+    if packed == parse_value_to_packed(document, kind) {
+        return document.into();
+    }
+    match kind {
+        FormFieldKind::Time => format_packed_time(packed),
+        FormFieldKind::DatetimeLocal => {
+            format!("{}T{}", format_packed_date(packed, FormFieldKind::Date), format_packed_time(packed))
+        }
+        _ => format_packed_date(packed, kind),
+    }
+}
+
 pub(crate) fn format_packed_date(packed: u32, kind: FormFieldKind) -> String {
     let (year, month, day, _, _) = unpack_datetime(packed);
     let mut s = String::new();
@@ -236,5 +260,33 @@ pub(crate) fn format_i32_into(s: &mut String, n: i32) {
         format_u32_into(s, (-(n as i64)) as u32);
     } else {
         format_u32_into(s, n as u32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_date_is_empty_until_all_of_it_is_chosen() {
+        use FormFieldKind::*;
+        for kind in [Date, Month, Week, Time, DatetimeLocal] {
+            assert_eq!(picked_date(0, "", kind), "");
+        }
+        assert_eq!(picked_date(pack_datetime(0, 1, 5, 0, 0), "", Date), "");
+        assert_eq!(picked_date(pack_datetime(2027, 1, 5, 0, 0), "", Date), "2027-01-05");
+        assert_eq!(picked_date(pack_datetime(2027, 1, 5, 8, 30), "", DatetimeLocal), "2027-01-05T08:30");
+        assert_eq!(picked_date(pack_datetime(0, 0, 0, 8, 30), "", Time), "08:30");
+    }
+
+    #[test]
+    fn a_date_nobody_changed_stays_as_the_document_has_it() {
+        use FormFieldKind::*;
+        for (text, kind) in [
+            ("2027-02-03", Date), ("2027-02", Month), ("2027-W32", Week), ("2027-W53", Week),
+            ("00:00", Time), ("12:15:30", Time), ("2027-02-03T04:05:06", DatetimeLocal),
+        ] {
+            assert_eq!(picked_date(parse_value_to_packed(text, kind), text, kind), text);
+        }
     }
 }

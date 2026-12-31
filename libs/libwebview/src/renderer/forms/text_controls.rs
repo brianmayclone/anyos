@@ -305,9 +305,7 @@ impl Renderer {
             FormFieldKind::Date | FormFieldKind::Month | FormFieldKind::Week => {
                 let dp = ui::DatePicker::new();
                 if let Some(ref val) = bx.form.value {
-                    if let Some((y, m, d)) = parse_date_value(val) {
-                        dp.set_date(d, m, y);
-                    }
+                    dp.set_state(crate::forms::values::parse_value_to_packed(val, kind));
                 }
                 dp.set_position(x, y);
                 dp.set_size(w as u32, h as u32);

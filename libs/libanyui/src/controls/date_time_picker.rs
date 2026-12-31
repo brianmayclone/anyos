@@ -89,6 +89,21 @@ fn fmt_4(v: u32, buf: &mut [u8; 4]) {
     buf[3] = b'0' + (v % 10) as u8;
 }
 
+/// A day or month. Nobody has chosen one yet if it is 0.
+fn fmt_day(v: u32, buf: &mut [u8; 2]) {
+    fmt_2(v, buf);
+    if v == 0 {
+        *buf = *b"--";
+    }
+}
+
+fn fmt_year(v: u32, buf: &mut [u8; 4]) {
+    fmt_4(v, buf);
+    if v == 0 {
+        *buf = *b"----";
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Date,
@@ -214,7 +229,7 @@ impl DateTimePicker {
         if mode == Mode::Date || mode == Mode::DateTime {
             // Day
             let mut buf2 = [0u8; 2];
-            fmt_2(day, &mut buf2);
+            fmt_day(day, &mut buf2);
             let w = measure(&buf2);
             positions[seg_idx as usize] = (x, x + w);
             x += w;
@@ -223,7 +238,7 @@ impl DateTimePicker {
             seg_idx += 1;
 
             // Month
-            fmt_2(month, &mut buf2);
+            fmt_day(month, &mut buf2);
             let w = measure(&buf2);
             positions[seg_idx as usize] = (x, x + w);
             x += w;
@@ -233,7 +248,7 @@ impl DateTimePicker {
 
             // Year
             let mut buf4 = [0u8; 4];
-            fmt_4(year, &mut buf4);
+            fmt_year(year, &mut buf4);
             let w = measure(&buf4);
             positions[seg_idx as usize] = (x, x + w);
             x += w;
@@ -407,7 +422,7 @@ impl Control for DateTimePicker {
         if mode == Mode::Date || mode == Mode::DateTime {
             let mut buf2 = [0u8; 2];
             // Day
-            fmt_2(day, &mut buf2);
+            fmt_day(day, &mut buf2);
             draw_seg(
                 surface,
                 &mut cx,
@@ -424,7 +439,7 @@ impl Control for DateTimePicker {
             seg_idx += 1;
 
             // Month
-            fmt_2(month, &mut buf2);
+            fmt_day(month, &mut buf2);
             draw_seg(
                 surface,
                 &mut cx,
@@ -442,7 +457,7 @@ impl Control for DateTimePicker {
 
             // Year
             let mut buf4 = [0u8; 4];
-            fmt_4(year, &mut buf4);
+            fmt_year(year, &mut buf4);
             draw_seg(
                 surface,
                 &mut cx,

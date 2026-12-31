@@ -1,6 +1,10 @@
 //! Form controls: what the user enters, chooses and resets, and how it gets
 //! into the document.
 use super::*;
+use super::values::{parse_value_to_packed, picked_date};
+
+/// What a date field had before the user changed it. No markup has this name.
+const DEFAULT_DATE: &str = "\0defaultdate";
 
 pub(crate) struct EditorSelection {
     node: usize,
@@ -513,9 +517,10 @@ impl WebView {
                     if fc.control_id == 0 {
                         continue;
                     }
-                    // Parse the default value attribute and pack into state.
-                    let default_val = dom.attr(fc.node_id, "value").unwrap_or("");
-                    let packed = parse_value_to_packed(default_val, fc.kind);
+                    let default_val = dom.attr(fc.node_id, DEFAULT_DATE)
+                        .or(dom.attr(fc.node_id, "value")).map_or_else(String::new, String::from);
+                    dom.set_attr(fc.node_id, "value", &default_val);
+                    let packed = parse_value_to_packed(&default_val, fc.kind);
                     ui::Control::from_id(fc.control_id).set_state(packed);
                 }
                 FormFieldKind::Color => {
@@ -756,6 +761,17 @@ impl WebView {
                         dom.set_attr(fc.node_id, "checked", "checked");
                     } else {
                         dom.remove_attr(fc.node_id, "checked");
+                    }
+                }
+                FormFieldKind::Date | FormFieldKind::Month | FormFieldKind::Week | FormFieldKind::Time
+                | FormFieldKind::DatetimeLocal => {
+                    let document = String::from(dom.attr(fc.node_id, "value").unwrap_or(""));
+                    let value = picked_date(ui::Control::from_id(fc.control_id).get_state(), &document, fc.kind);
+                    if value != document {
+                        if dom.attr(fc.node_id, DEFAULT_DATE).is_none() {
+                            dom.set_attr(fc.node_id, DEFAULT_DATE, &document);
+                        }
+                        self.enter_value(dom, fc.node_id, &value);
                     }
                 }
                 FormFieldKind::Range => {
