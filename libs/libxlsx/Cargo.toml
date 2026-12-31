@@ -1,0 +1,11 @@
+[package]
+name = "libxlsx"
+version = "0.1.0"
+edition = "2021"
+description = "XLSX, XLSM, XLTX and XLTM files, read and written"
+
+[dependencies]
+libopc = { path = "../libopc" }
+libsheet = { path = "../libsheet" }
+
+[workspace]

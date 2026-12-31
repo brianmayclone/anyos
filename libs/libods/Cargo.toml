@@ -1,0 +1,9 @@
+[package]
+name = "libods"
+version = "0.1.0"
+edition = "2021"
+description = "OpenDocument spreadsheets, read and written"
+
+[dependencies]
+
+[workspace]

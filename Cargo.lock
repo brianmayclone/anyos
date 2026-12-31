@@ -2410,6 +2410,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "libole"
+version = "0.1.0"
+
+[[package]]
+name = "libopc"
+version = "0.1.0"
+dependencies = [
+ "libzip",
+]
+
+[[package]]
 name = "libopen"
 version = "0.1.0"
 dependencies = [
