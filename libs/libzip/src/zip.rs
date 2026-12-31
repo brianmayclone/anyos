@@ -145,6 +145,15 @@ impl ZipReader {
         Some(ZipReader { data, entries })
     }
 
+    /// Whether the directory has all entries that it states, each with a name that can
+    /// be read. `parse` takes what it finds.
+    pub fn is_whole(&self) -> bool {
+        let from = self.data.len().saturating_sub(65557);
+        let end = (from..(self.data.len() + 1).saturating_sub(22)).rev().find(|at| read_u32(&self.data, *at) == END_CENTRAL_DIR_SIG);
+        let stated = end.map(|at| read_u16(&self.data, at + 10) as usize);
+        stated == Some(self.entries.len()) && self.entries.iter().all(|entry| !entry.name.is_empty())
+    }
+
     /// Extract an entry by index. Returns decompressed data or None.
     pub fn extract(&self, index: usize) -> Option<Vec<u8>> {
         self.extract_with_limit(index, usize::MAX)

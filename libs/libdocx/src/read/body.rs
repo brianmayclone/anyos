@@ -119,6 +119,9 @@ fn inline(reader: &mut Reader, tag: &Tag, state: &mut State, line: &mut Line) ->
     match tag.key() {
         ("w", "r") => run(reader, state, line)?,
         ("w", "hyperlink") => {
+            if tag.attr("w", "tooltip").is_some_and(|tip| !tip.is_empty()) {
+                state.lose_named("Tips at links");
+            }
             let place = tag.attr("w", "anchor").map(|name| format!("#{name}"));
             let address = tag.attr("r", "id").and_then(|id| state.links.get(id)).map(|link| link.target.clone());
             let link = match (address, place) {
@@ -265,8 +268,10 @@ fn run(reader: &mut Reader, state: &mut State, line: &mut Line) -> Result<(), Er
                     state.lose_named("Own marks of notes");
                 }
                 let story = attr_number(&tag, "id").and_then(|id| state.note(kind, id));
-                if let Some(story) = story {
-                    put(state, line, Object::Note { kind, story });
+                match story {
+                    Some(story) => put(state, line, Object::Note { kind, story }),
+                    // The file lacks what it refers to.
+                    None => state.lose(if kind == NoteKind::Comment { Loss::Comments } else { Loss::Notes }),
                 }
             }
             ("w", "delText") => state.lose(Loss::TrackedChanges),

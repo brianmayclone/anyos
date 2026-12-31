@@ -235,6 +235,49 @@ fn what_is_lost_has_a_name() {
     assert_eq!(doc.losses, [Loss::TrackedChanges, Loss::Other("Text effects".into()), Loss::Forms]);
 }
 
+/// The texts of the paragraphs after the file was read and written once.
+fn after_saving(body: &str) -> (Vec<String>, Vec<Loss>) {
+    let (doc, origin) = read(&sample::file(&format!("<w:body>{body}</w:body>"), false)).unwrap();
+    let (again, _) = read(&write(&doc, Some(&origin)).unwrap()).unwrap();
+    (paragraphs(&again.body).iter().map(|p| p.text().replace('\u{FFFC}', "")).collect(), doc.losses)
+}
+
+#[test]
+fn a_field_without_an_end_takes_no_text() {
+    let text = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+    let begin = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r>"#;
+    let separate = r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
+    let open = format!("<w:p>{}{begin}</w:p><w:p>{}</w:p><w:p>{}</w:p>", text("eins"), text("zwei"), text("drei"));
+    assert_eq!(after_saving(&open).0, ["eins", "zwei", "drei"]);
+    // The same with another field inside, and with a value that never ends.
+    let nested = format!("<w:p>{}{begin}{begin}</w:p><w:p>{}</w:p>", text("eins"), text("zwei"));
+    assert_eq!(after_saving(&nested), (vec!["eins".into(), "zwei".into()], vec![Loss::Other("Fields inside of fields".into())]));
+    let value = format!("<w:p>{begin}{separate}{}</w:p><w:p>{}</w:p>", text("7"), text("zwei"));
+    assert_eq!(after_saving(&value).0, ["", "zwei"]);
+    let deleted = format!(r#"<w:p>{begin}<w:del w:id="1">{separate}</w:del>{}</w:p><w:p>{}</w:p>"#, text("eins"), text("zwei"));
+    assert_eq!(after_saving(&deleted), (vec!["eins".into(), "zwei".into()], vec![Loss::TrackedChanges]));
+}
+
+#[test]
+fn a_damaged_directory_is_an_error() {
+    let file = sample::file(&sample::body(), false);
+    let name = b"word/footnotes.xml";
+    let at = file.windows(name.len()).rposition(|part| part == name).unwrap();
+    for (place, byte) in [(at - 46, 0), (at + 5, 0xFF)] {
+        let mut broken = file.clone();
+        broken[place] = byte;
+        assert_eq!(read(&broken).err(), Some(Error::Package(libopc::Error::Damaged)));
+    }
+}
+
+#[test]
+fn kept_pieces_keep_every_letter_and_id() {
+    let formula = "<w:p><m:oMath><m:r><m:t>a\u{E002}b\u{E000}0\u{E001}</m:t></m:r></m:oMath></w:p>";
+    let (doc, origin) = read(&sample::file(&format!("<w:body>{formula}</w:body>"), false)).unwrap();
+    let xml = text(&package(&write(&doc, Some(&origin)).unwrap()), "word/document.xml");
+    assert!(xml.contains("a&#xE002;b&#xE000;0&#xE001;"), "{xml}");
+}
+
 #[test]
 fn other_files_are_refused() {
     assert_eq!(read(b"text").err(), Some(Error::Package(libopc::Error::NotAPackage)));
