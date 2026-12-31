@@ -78,7 +78,7 @@ pub use button::Button;
 pub use canvas::Canvas;
 pub use checkbox::Checkbox;
 pub use colorpickerdialog::ColorPickerDialog;
-pub use colorwell::ColorWell;
+pub use colorwell::{ColorWell, Palette};
 pub use datagrid::{
     ColumnDef, DataGrid, ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, SELECTION_MULTI, SELECTION_SINGLE,
     SORT_ASCENDING, SORT_DESCENDING, SORT_NONE, SORT_NUMERIC, SORT_STRING,

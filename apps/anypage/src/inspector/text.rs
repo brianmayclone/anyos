@@ -95,10 +95,10 @@ impl Panel {
         });
         let line = row(&font_group);
         caption(&line, "Text color");
-        let colour = well(&line, |rgb| format(Letters { colour: Some(Colour::Rgb(rgb)), ..Default::default() }));
+        let colour = well(&line, "Text color", ui::Palette::Strong, |rgb| format(Letters { colour: Some(Colour::Rgb(rgb)), ..Default::default() }));
         let line = row(&font_group);
         caption(&line, "Highlight");
-        let ground = well(&line, |rgb| format(Letters { ground: Some(Colour::Rgb(rgb)), ..Default::default() }));
+        let ground = well(&line, "Highlight", ui::Palette::Light, |rgb| format(Letters { ground: Some(Colour::Rgb(rgb)), ..Default::default() }));
         let none = ui::IconButton::new("");
         none.set_flat_style(true);
         paint(&none, Role::Cross);
