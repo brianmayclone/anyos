@@ -190,6 +190,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The shore stays dark and wet where the waves have been.
 - Volcanoes are dull black rock instead of shiny patches.
 - Without a 3D card, trees close to you have their leaves again.
+- Boughs and leaves give way to the wind, and a storm tears at them.
+- With a 3D card, snow melts first where the sun shines and stays longer below trees and beside houses.
 
 ## 0.6.10009 (2026-12-30)
 
