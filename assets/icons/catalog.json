@@ -416,7 +416,7 @@
     "apps/avmmanager/art/kernel.png"
   ],
   "scenes/welcome": [
-    "system/compositor/settings/src/introduction/welcome.png",
+    "system/compositor/settings/src/introduction/welcome.png 1540",
     "sysroot/System/media/start.png"
   ],
   "scenes/header": [
@@ -424,6 +424,12 @@
   ],
   "scenes/wifi": [
     "system/compositor/settings/src/introduction/wifi.png"
+  ],
+  "scenes/look": [
+    "system/compositor/settings/src/introduction/look.png"
+  ],
+  "scenes/account": [
+    "system/compositor/settings/src/introduction/account.png"
   ],
   "scenes/look-light": [
     "system/compositor/settings/src/introduction/look-light.png"
