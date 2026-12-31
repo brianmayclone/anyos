@@ -1,8 +1,10 @@
-//! Start and link of the first AQtion generation, revisions B0 and B1. The
-//! firmware comes from the flash of the adapter. It also drives the port.
+//! Start and link of the AQtion chips: the first generation, revisions B0 and
+//! B1, and what the second has in common with it. The firmware comes from the
+//! flash of the adapter. It also drives the port.
 use super::{
     bus::{Bus, Result},
     registers::*,
+    second,
 };
 
 /// Link speeds, as the firmware names them
@@ -22,9 +24,6 @@ const LINK_DROP: u32 = 1 << 22;
 const ADDRESS_IN_FUSES: u32 = 40 * 4;
 /// Interrupt of both rings
 const RINGS: u32 = 1;
-/// Memory on the chip for frames, in KiB
-const TX_KIB: u32 = 160;
-const RX_KIB: u32 = 320;
 /// Of a ring in memory, in KiB
 pub const RX_BUFFER_KIB: u32 = 2;
 
@@ -67,49 +66,70 @@ pub struct Chip {
 }
 
 impl Chip {
+    pub fn second(self) -> bool {
+        second::IDS.contains(&self.id)
+    }
+
     /// Takes one to two seconds, as the firmware starts again.
     pub fn start<B: Bus>(self, b: &mut B, bases: &Bases) -> Result<Started> {
-        boot(b)?;
-        let firmware = b.read32(FIRMWARE);
-        // Older ones are driven in another way.
-        if !(2..=3).contains(&(firmware >> 24)) {
-            return Err("firmware that is not supported");
+        let (firmware, mac) = if self.second() { self.wake_second(b) } else { wake_first(b) }?;
+        if mac == [0; 6] || mac[0] & 1 != 0 {
+            return Err("no hardware address");
         }
-        let moves_on = match b.read32(REVISION) & 0xf {
-            0x2 => false,
-            0xa => true,
-            _ => return Err("revision that is not supported"),
-        };
-        reset_interrupts(b)?;
-        let mac = hardware_address(b, moves_on)?;
-        self.set_up(b, mac);
+        self.set_up(b, mac)?;
         let (rx, tx) = rings(b, bases)?;
         b.set(TX_BUFFER_ON, 1);
         b.set(RX_BUFFER_ON, 1);
-        self.want_link(b, speeds(self.id));
+        self.want_link(b, if self.second() { second::speeds(self.id) } else { speeds(self.id) })?;
         Ok(Started { mac, rx, tx, firmware })
     }
 
-    fn set_up<B: Bus>(self, b: &mut B, mac: [u8; 6]) {
-        // Reads of 2 KiB at most. More than 8 KiB on the way are too many.
-        b.change32(PCI_CONTROL_6, 0x0707, 0x0404);
-        b.write32(TX_REQUESTS, 24);
+    fn wake_second<B: Bus>(self, b: &mut B) -> Result<(u32, [u8; 6])> {
+        let firmware = second::boot(b)?;
+        reset_interrupts(b)?;
+        second::greet(b)?;
+        Ok((firmware, second::hardware_address(b)))
+    }
+
+    fn set_up<B: Bus>(self, b: &mut B, mac: [u8; 6]) -> Result<()> {
+        let second = self.second();
         sending(b);
         receiving(b, mac);
-        self.want_link(b, 0);
-        shares(b);
+        if second {
+            second::sending(b);
+            second::receiving(b)?;
+        } else {
+            // Reads of 2 KiB at most. More than 8 KiB on the way are too many.
+            b.change32(PCI_CONTROL_6, 0x0707, 0x0404);
+            b.write32(TX_REQUESTS, 24);
+            b.write32(TX_SPLIT, 1 << 16);
+            b.write32(RSS_HASH, 0xf << 16 | 0x1e);
+            for i in 0..32 {
+                b.change32(TYPE_FILTERS + i * 4, FILTER_ON, 0);
+            }
+        }
+        self.want_link(b, 0)?;
+        shares(b, second);
         b.write32(FORBID, u32::MAX);
         b.write32(INTERRUPTS, INTERRUPT_RESET_OFF | u32::from(self.messages));
         b.write32(MASK_ITSELF, u32::MAX);
+        Ok(())
     }
 
-    fn want_link<B: Bus>(self, b: &mut B, speeds: u32) {
+    fn want_link<B: Bus>(self, b: &mut B, speeds: u32) -> Result<()> {
+        if self.second() {
+            return second::want_link(b, speeds);
+        }
         b.change32(WANTED + 4, PAUSE | SAVING | LINK_DROP, 0);
         b.change32(WANTED, SPEEDS, speeds);
+        Ok(())
     }
 
     /// Mbit/s
-    pub fn link<B: Bus>(b: &B) -> Option<u32> {
+    pub fn link<B: Bus>(self, b: &B) -> Option<u32> {
+        if self.second() {
+            return second::link(b);
+        }
         match b.read32(PRESENT) {
             u32::MAX => None,
             now if now & G10 != 0 => Some(10_000),
@@ -140,7 +160,8 @@ impl Chip {
     /// rings: there is no sign for the end of the last access.
     pub fn stop<B: Bus>(self, b: &mut B) {
         b.write32(FORBID, u32::MAX);
-        self.want_link(b, 0);
+        // It is stopped below, also if its firmware does not listen.
+        let _ = self.want_link(b, 0);
         b.set(RX_BUFFER_ON, 0);
         b.set(TX_BUFFER_ON, 0);
         b.change32(RX_RING, RING_ON, 0);
@@ -148,6 +169,22 @@ impl Chip {
         flush_cache(b);
         b.wait_us(1000);
     }
+}
+
+fn wake_first<B: Bus>(b: &mut B) -> Result<(u32, [u8; 6])> {
+    boot(b)?;
+    let firmware = b.read32(FIRMWARE);
+    // Older ones are driven in another way.
+    if !(2..=3).contains(&(firmware >> 24)) {
+        return Err("firmware that is not supported");
+    }
+    let moves_on = match b.read32(REVISION) & 0xf {
+        0x2 => false,
+        0xa => true,
+        _ => return Err("revision that is not supported"),
+    };
+    reset_interrupts(b)?;
+    Ok((firmware, hardware_address(b, moves_on)?))
 }
 
 fn reset_all<B: Bus>(b: &mut B) {
@@ -264,11 +301,7 @@ fn hardware_address<B: Bus>(b: &mut B, moves_on: bool) -> Result<[u8; 6]> {
     let fuses = b.read32(FUSES);
     let [first, second] = memory(b, fuses.wrapping_add(ADDRESS_IN_FUSES), moves_on)?;
     let ([a, c, d, e], [f, g, ..]) = (first.to_be_bytes(), second.to_be_bytes());
-    let mac = [a, c, d, e, f, g];
-    if mac == [0; 6] || mac[0] & 1 != 0 {
-        return Err("no hardware address");
-    }
-    Ok(mac)
+    Ok([a, c, d, e, f, g])
 }
 
 fn sending<B: Bus>(b: &mut B) {
@@ -276,7 +309,7 @@ fn sending<B: Bus>(b: &mut B) {
     b.change32(TX_BUFFER, 1 << 5, 1 << 8 | 1 << 2);
     b.change32(BURST_FLAGS, 0x0fff_0fff, 0x0ff6_0ff6);
     b.set(BURST_LAST_FLAGS, 0xf7f);
-    b.write32(TX_SPLIT, 1 << 16);
+    b.write32(TX_SPLIT, 0);
     b.change32(TX_HINTS_ON, 1 << 31 | 0xf, 0);
     b.write32(TX_SUMS, 0);
 }
@@ -285,9 +318,6 @@ fn sending<B: Bus>(b: &mut B) {
 fn receiving<B: Bus>(b: &mut B, mac: [u8; 6]) {
     b.change32(RX_BUFFER, 1 << 8 | 0x30, 0);
     b.write32(RSS_CONTROL, 0);
-    for i in 0..32 {
-        b.change32(TYPE_FILTERS + i * 4, FILTER_ON, 0);
-    }
     for i in 0..ADDRESSES {
         b.change32(ADDRESS_HIGH + i * 8, FILTER_ON | 0x7_0000, TO_HOST);
     }
@@ -300,26 +330,31 @@ fn receiving<B: Bus>(b: &mut B, mac: [u8; 6]) {
     b.write32(VLAN_TYPES, 0x88a8_8100);
     // Any tag and none
     b.change32(VLAN_MODE, 0x38, 1 << 1 | 1 << 2 | 1 << 3);
-    b.write32(RSS_HASH, 0xf << 16 | 0x1e);
     b.change32(BROADCAST, 0x7000 | 1 << 3, 0xffff_0000 | 1 << 12 | 1);
     b.change32(RX_HINTS_ON, 1 << 31 | 0xf, 0);
     b.write32(RX_SUMS, 0);
 }
 
 /// All of the memory on the chip belongs to the first class.
-fn shares<B: Bus>(b: &mut B) {
+fn shares<B: Bus>(b: &mut B, second: bool) {
+    // In KiB
+    let (sending, receiving) = if second { (128, 192) } else { (160, 320) };
     // 66 and 50 percent, in units of 32 bytes
     let limits = |kib: u32| kib * 32 * 66 / 100 << 16 | kib * 32 / 2;
     b.change32(TX_RATE, 1 << 31 | 0x7ff, 0xa);
     b.set(TX_MACHINE_ORDER, 0);
     b.set(TX_CLASS_ORDER, 0);
     b.set(TX_DATA_ORDER, 0);
-    b.change32(TX_DATA_SHARE, 0x0fff_01ff, 0x0fff_0064);
+    if second {
+        b.change32(TX_DATA_SHARE, 0xffff_7fff, 0xfff0_0640);
+    } else {
+        b.change32(TX_DATA_SHARE, 0x0fff_01ff, 0x0fff_0064);
+    }
     b.change32(TX_CLASS_SHARE, 0x0fff_01ff, 0x0050_001e);
-    b.set(TX_SIZE, TX_KIB);
-    b.change32(TX_LIMITS, 0x1fff_1fff, limits(TX_KIB));
-    b.set(RX_SIZE, RX_KIB);
-    b.change32(RX_PAUSE, 0xbfff_3fff, limits(RX_KIB));
+    b.set(TX_SIZE, sending);
+    b.change32(TX_LIMITS, 0x1fff_1fff, limits(sending));
+    b.set(RX_SIZE, receiving);
+    b.change32(RX_PAUSE, 0xbfff_3fff, limits(receiving));
     b.change32(RX_CLASSES, 0x7777_7777, 0);
 }
 

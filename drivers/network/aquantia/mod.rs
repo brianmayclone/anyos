@@ -1,5 +1,6 @@
 //! Aquantia and Marvell AQtion AQC100, AQC107, AQC108, AQC109, AQC111 and
-//! AQC112: wired network with up to 10 Gbit/s. The way the chip is started
+//! AQC112, and of the second generation AQC113, AQC114, AQC115 and AQC116:
+//! wired network with up to 10 Gbit/s. The way the chip is started
 //! follows sys/dev/pci/if_aq_pci.c of OpenBSD at commit
 //! 78428be2acd1786c21b559b20c911d613d4b9131 (SHA-256
 //! c23e096c79870ea2f734162d5f4104b825d9343a12c2d948f6e4be29b51d4f49), under
@@ -7,6 +8,7 @@
 mod chip;
 mod registers;
 mod rings;
+mod second;
 
 use super::{
     bus::{self, Bus},
@@ -24,6 +26,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use rings::Rings;
 
 pub const IDS: &[u16] = &chip::IDS;
+pub const SECOND_IDS: &[u16] = &second::IDS;
 pub const NAME: &str = "Aquantia AQtion Ethernet";
 const MASTER: u32 = 1 << 2;
 
@@ -96,7 +99,8 @@ fn attach(p: &PciDevice) -> bus::Result<()> {
     let base = match known {
         Some((address, base)) if address == physical => base,
         _ => {
-            let base = virtual_mem::map_mmio(PhysAddr::new(physical), 16).ok_or("mapping failed")?.as_u64();
+            let pages = if SECOND_IDS.contains(&p.device_id) { 32 } else { 16 };
+            let base = virtual_mem::map_mmio(PhysAddr::new(physical), pages).ok_or("mapping failed")?.as_u64();
             *MAPPED.lock() = Some((physical, base));
             base
         }
@@ -158,12 +162,12 @@ impl super::NetworkDriver for Handle {
         DEVICE.lock().as_ref().map_or([0; 6], |d| d.mac)
     }
     fn link_up(&self) -> bool {
-        DEVICE.lock().as_ref().is_some_and(|d| Chip::link(&d.regs).is_some())
+        DEVICE.lock().as_ref().is_some_and(|d| d.chip.link(&d.regs).is_some())
     }
     fn tend(&mut self, now: u32) -> bool {
         let mut device = DEVICE.lock();
         let Some(d) = device.as_mut() else { return false };
-        let oldest = Chip::link(&d.regs).and_then(|_| d.rings.oldest(&d.regs));
+        let oldest = d.chip.link(&d.regs).and_then(|_| d.rings.oldest(&d.regs));
         let due = d.watch.look(oldest.map_or(Sign::Idle, Sign::Sending), now);
         if due {
             crate::serial_println!("[WARN] {}: the chip sent nothing for five seconds", NAME);

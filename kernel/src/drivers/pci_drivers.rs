@@ -397,6 +397,14 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: crate::drivers::network::aquantia::probe,
         specificity: 2,
     },
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x1d6a,
+            devices: crate::drivers::network::aquantia::SECOND_IDS,
+        },
+        factory: crate::drivers::network::aquantia::probe,
+        specificity: 2,
+    },
     // ── Atheros and Killer wired network, on gaming boards ──
     PciDriverEntry {
         match_rule: PciMatch::Family {

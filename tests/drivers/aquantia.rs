@@ -39,6 +39,8 @@ mod aquantia {
     pub mod registers;
     #[path = "../../drivers/network/aquantia/rings.rs"]
     pub mod rings;
+    #[path = "../../drivers/network/aquantia/second.rs"]
+    pub mod second;
 }
 use aquantia::{chip::*, registers::*, rings::*};
 use bus::Bus;
@@ -60,12 +62,27 @@ struct Model {
     interrupts_reset: bool,
     mac: [u8; 6],
     heads: (u32, u32),
+    /// The second generation: what the firmware reports about its start
+    boot: u32,
+    listens: bool,
 }
 impl Model {
+    fn second() -> Self {
+        let mut m = Self::new(None, false);
+        m.boot = 1 << 24 | 1 << 31;
+        m.put(0x13000, 0x0007_0007);
+        m.put(0x13004, 0x0012_0301);
+        m.put(0x1377c, 0x0002_0000);
+        m.put(0x12008, u32::from_le_bytes([MAC[0], MAC[1], MAC[2], MAC[3]]));
+        m.put(0x1200c, u32::from_le_bytes([MAC[4], MAC[5], 0, 0]));
+        m.put(0x03ac, 1);
+        m
+    }
     fn new(rom: Option<u32>, b1: bool) -> Self {
         let m = Self {
-            regs: RefCell::new(vec![0; 0x4000]), writes: Vec::new(), waited: Cell::new(0), rom, firmware: 0x0301_0002, b1,
+            regs: RefCell::new(vec![0; 0x8000]), writes: Vec::new(), waited: Cell::new(0), rom, firmware: 0x0301_0002, b1,
             memory_works: true, flash_works: true, interrupts_reset: true, mac: MAC, heads: (0, 0),
+            boot: 0, listens: true,
         };
         m.put(REVISION, if b1 { 0xa } else { 2 });
         m.put(FIRMWARE, 0x0300_0001);
@@ -129,6 +146,8 @@ impl Bus for Model {
                 }
             }
             INTERRUPTS if value & INTERRUPT_RESET != 0 && self.interrupts_reset => self.put(reg, value & !INTERRUPT_RESET),
+            0x3040 => self.put(reg, self.boot),
+            0x0e00 => self.put(0x0e04, u32::from(!self.listens)),
             EVENTS_CLEAR => self.put(EVENTS, self.get(EVENTS) & !value),
             _ => {}
         }
@@ -204,7 +223,7 @@ fn link_and_interrupts() {
     let mut m = Model::new(None, true);
     for (now, speed) in [(0, None), (1 << 5, Some(100)), (1 << 8, Some(1000)), (1 << 9, Some(2500)), (1 << 10, Some(5000)), (1 << 11, Some(10_000)), (u32::MAX, None)] {
         m.put(PRESENT, now);
-        assert_eq!(Chip::link(&m), speed);
+        assert_eq!(CHIP.link(&m), speed);
     }
     assert!(!Chip::events(&mut m));
     m.put(EVENTS, u32::MAX);
@@ -221,6 +240,67 @@ fn stopping_switches_everything_off() {
     CHIP.stop(&mut m);
     assert_eq!((m.get(RX_RING) | m.get(TX_RING)) & RING_ON, 0);
     assert_eq!((m.get(RX_BUFFER) & 1, m.get(TX_BUFFER) & 1, m.get(WANTED), m.get(FORBID)), (0, 0, 0, u32::MAX));
+}
+
+const SECOND: Chip = Chip { id: 0x14c0, messages: true };
+#[test]
+fn the_second_generation_starts_in_its_own_way() {
+    let mut m = Model::second();
+    let started = SECOND.start(&mut m, &BASES).unwrap();
+    assert_eq!(started, Started { mac: MAC, rx: 0, tx: 0, firmware: 0x0103_0012 });
+    for (reg, value) in [
+        (0x12010, 1), (0x12018, 0xffe1), (0x12a58, 0x0081_8180), (RX_RING, RING_ON | 256), (TX_RING, RING_ON | 128),
+        (ADDRESS_LOW, 0x2233_4455), (ADDRESS_HIGH, FILTER_ON | TO_HOST | 1 << 22 | 0x0211), (0x50f0, 1),
+        (0x7110, 0xfff0_0640), (0x7910, 128), (0x5710, 192), (TX_BUFFER, 1 << 9 | 1 << 8 | 1 << 2 | 1), (RX_BUFFER, 1),
+        (0x799c, 0), (0x79b8, 0x0303_0303), (0x590c, 0x3333_3333), (0x54c8, 0x1ff), (0x6ff0, 0xffff), (0x7a1c, 1 << 8),
+        // Rules begin with number 16.
+        (0x14100, 0), (0x14104, 0x6f), (0x14108, 1), (0x14118, 0), (0x14480, 0), (0x14484, 7 << 29), (0x14488, 0x181),
+        (0x144f0, 7 << 29), (0x5104, 1 << 11), (0x03ac, 1), (TX_SPLIT, 0), (INTERRUPTS, INTERRUPT_RESET_OFF | 1),
+    ] {
+        assert_eq!(m.get(reg), value, "{reg:x}");
+    }
+    // Registers that only the first has
+    assert!(m.writes.iter().all(|w| ![SOFT_RESET, PROCESSOR, PCI_CONTROL_6, TX_REQUESTS, RSS_HASH, WANTED].contains(&w.0)));
+    assert!(m.last(0x12018) > m.last(RX_RING));
+    SECOND.stop(&mut m);
+    assert_eq!((m.get(0x12010), m.get(0x12018), (m.get(RX_RING) | m.get(TX_RING)) & RING_ON), (4, 0, 0));
+}
+#[test]
+fn the_second_generation_has_its_speeds_and_faults() {
+    for (id, speeds) in [(0x04c0, 0xffe1), (0x93c0, 0x7fe1), (0x12c0, 0x1fe1), (0x11c0, 0x07e1)] {
+        let mut m = Model::second();
+        Chip { id, messages: false }.start(&mut m, &BASES).unwrap();
+        assert_eq!(m.get(0x12018), speeds, "{id:x}");
+    }
+    let mut m = Model::second();
+    for (rate, speed) in [(0, None), (1, Some(10)), (2, Some(100)), (3, Some(1000)), (4, Some(2500)), (5, Some(5000)), (6, Some(10_000)), (15, None)] {
+        m.put(0x13014, rate << 4 | 1);
+        assert_eq!(SECOND.link(&m), speed);
+    }
+    let fails = |change: &dyn Fn(&mut Model)| {
+        let mut m = Model::second();
+        change(&mut m);
+        let why = SECOND.start(&mut m, &BASES).unwrap_err();
+        assert!(m.waited.get() < 12_000_000, "{why}: {} us", m.waited.get());
+        assert!(m.writes.iter().all(|w| w.0 != RX_RING || w.1 & RING_ON == 0), "{why}: the ring is on");
+        // Also a chip that does not listen can be stopped.
+        SECOND.stop(&mut m);
+        why
+    };
+    let reasons = [
+        fails(&|m| m.put(0x3040, u32::MAX)),
+        fails(&|m| m.boot = 0),
+        fails(&|m| m.boot = 1 << 24),
+        fails(&|m| m.boot = 1 << 24 | 1 << 29),
+        fails(&|m| m.put(0x0f00, 1)),
+        fails(&|m| m.put(0x13000, 0x0008_0007)),
+        fails(&|m| m.interrupts_reset = false),
+        fails(&|m| m.listens = false),
+        fails(&|m| (m.put(0x12008, 0), m.put(0x1200c, 0)).0),
+        fails(&|m| m.put(0x03ac, 0)),
+    ];
+    let different: std::collections::BTreeSet<_> = reasons.iter().collect();
+    assert_eq!(different.len(), reasons.len(), "{reasons:?}");
 }
 
 fn ready(rx: usize, tx: usize) -> (Model, Rings) {
