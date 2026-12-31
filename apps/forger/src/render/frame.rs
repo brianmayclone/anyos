@@ -166,9 +166,9 @@ impl Renderer {
         }
         let wanted = shadows_enabled && sun.elevation > 0.02;
         // The land casts the same shadows for a while, only what moves is new.
-        if wanted && self.for_driver && self.shade.fits(now, shadow_target, shadow_radius, shade::STILL, true) && gl::shadow_pass_again() {
+        if wanted && self.for_driver && self.shade.fits(now, shadow_target, shadow_radius, if self.shadow_boughs.is_some() { shade::swaying(shadow_map) } else { shade::STILL }, true) && gl::shadow_pass_again() {
             if let Some(light_mvp) = self.shade.matrix() {
-                self.render_shadows(&light_mvp, false);
+                self.render_shadows(&light_mvp, false, now);
             }
             gl::shadow_pass_end();
             return;
@@ -181,7 +181,7 @@ impl Renderer {
                 let ptr = gl::shadow_get_light_mvp();
                 let light_mvp = if ptr.is_null() { None } else { Some(unsafe { *(ptr as *const Mat4) }) };
                 if let Some(light_mvp) = &light_mvp {
-                    self.render_shadows(light_mvp, true);
+                    self.render_shadows(light_mvp, true, now);
                 }
                 gl::shadow_pass_end();
                 if let Some(light_mvp) = light_mvp.filter(|_| gl::shadow_available()) {

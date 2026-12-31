@@ -1,0 +1,26 @@
+[package]
+name = "anypage"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib" }
+dynlink = { path = "../../libs/dynlink" }
+libanyui_client = { path = "../../libs/libanyui_client" }
+libdocument = { path = "../../libs/libdocument" }
+libdocx = { path = "../../libs/libdocx" }
+libimage_client = { path = "../../libs/libimage_client" }
+libodt = { path = "../../libs/libodt" }
+libopc = { path = "../../libs/libopc" }
+libpages = { path = "../../libs/libpages" }
+libpdfdesk = { path = "../../libs/libpdfdesk" }
+libprint = { path = "../../libs/libprint" }
+librtfdoc = { path = "../../libs/librtfdoc" }
+libtypeset = { path = "../../libs/libtypeset" }
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

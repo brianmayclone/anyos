@@ -147,6 +147,9 @@
   "apps/anymail": [
     "apps/anymail/Icon.ico"
   ],
+  "apps/anypage": [
+    "apps/anypage/Icon.ico"
+  ],
   "apps/anypkg": [
     "sysroot/System/media/icons/apps/anypkg.ico",
     "sysroot/System/media/icons/apps/lxeopen.ico"
@@ -275,6 +278,9 @@
   ],
   "apps/vnc-settings": [
     "apps/vnc-settings/Icon.ico"
+  ],
+  "apps/pdfeditor": [
+    "apps/pdfeditor/Icon.ico"
   ],
   "apps/screenshot": [
     "apps/screenshot/Icon.ico",

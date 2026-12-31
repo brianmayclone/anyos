@@ -1,0 +1,13 @@
+[package]
+name = "typeset-sample"
+version = "0.1.0"
+edition = "2021"
+description = "Lays out a document that shows everything, as PDF file and picture"
+
+[dependencies]
+libdocument = { path = "../../libs/libdocument" }
+libfont = { path = "../../libs/libfont", features = ["host"] }
+libfont_client = { path = "../../libs/libfont_client", features = ["host"] }
+libtypeset = { path = "../../libs/libtypeset", features = ["host"] }
+
+[workspace]

@@ -138,6 +138,8 @@ fn footnotes_stand_at_the_bottom() {
     let note = page.lines().find(|(a, ..)| a.story == 1).unwrap();
     assert_eq!(note.3 + note.1.height, page.text.bottom());
     assert_eq!(page.lines().count(), 5, "four lines and the note");
+    let letters = |s: &str| note.1.pieces.iter().filter(|p| format!("{p:?}").contains(&format!("{s:?}"))).count();
+    assert_eq!((letters("1"), letters("note")), (1, 1), "{:?}", note.1);
     assert_eq!(shown(&d)[0][1], "b1");
 }
 
@@ -164,8 +166,8 @@ fn places_lead_back_and_forth() {
             assert_eq!(layout.hit(caret.page, caret.x, caret.y + 1, false), Some((address, at)));
         }
     }
-    let areas = layout.areas(&Address::body(0), 5, 14);
-    assert_eq!(areas.iter().map(|a| (a.1.x - d.section.page.left, a.1.w)).collect::<Vec<_>>(), [(points(25), points(25)), (0, points(20))]);
+    let areas = layout.areas(&Address::body(0), 5, 14, 0);
+    assert_eq!(areas.iter().map(|a| (a.x - d.section.page.left, a.w)).collect::<Vec<_>>(), [(points(25), points(25)), (0, points(20))]);
 }
 
 #[test]

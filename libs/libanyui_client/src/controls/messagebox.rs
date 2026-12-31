@@ -62,6 +62,14 @@ impl MessageBox {
         Self::choice(anyos_std::i18n::t("Permission"), question, detail, action, theme::colors().accent, refuse, on_answer);
     }
 
+    /// Like [`MessageBox::ask`], with a title of its own. `owner` takes no
+    /// input until there is an answer. `lost` says that something goes away.
+    pub fn question(owner: &Window, title: &str, question: &str, detail: &str, action: &str, lost: bool, on_answer: impl FnMut(bool) + 'static) {
+        let tc = theme::colors();
+        let color = if lost { tc.destructive } else { tc.accent };
+        Self::choice(title, question, detail, action, color, anyos_std::i18n::t("Cancel"), on_answer).set_modal(owner);
+    }
+
     fn choice(
         title: &str,
         question: &str,
@@ -70,16 +78,27 @@ impl MessageBox {
         color: u32,
         refuse: &str,
         on_answer: impl FnMut(bool) + 'static,
-    ) {
+    ) -> Window {
         const W: u32 = 420;
-        const H: u32 = 144;
+        // A long explanation takes several lines.
+        let mut details: alloc::vec::Vec<alloc::string::String> = alloc::vec::Vec::new();
+        for word in detail.split_whitespace() {
+            match details.last_mut() {
+                Some(line) if crate::measure_text(&alloc::format!("{line} {word}"), 0, 12).0 <= W - 90 => {
+                    line.push(' ');
+                    line.push_str(word);
+                }
+                _ => details.push(word.into()),
+            }
+        }
+        let height = 144 + 17 * (details.len() as u32).saturating_sub(1);
         let tc = theme::colors();
         let win = Window::new_with_flags(
             title,
             -1,
             -1,
             W,
-            H,
+            height,
             WIN_FLAG_NOT_RESIZABLE | WIN_FLAG_NO_MINIMIZE | WIN_FLAG_NO_MAXIMIZE | WIN_FLAG_ALWAYS_ON_TOP,
         );
         win.set_color(tc.window_bg);
@@ -99,14 +118,14 @@ impl MessageBox {
             win.add(&label);
         };
         line(question, if detail.is_empty() { 28 } else { 20 }, tc.text, 14);
-        if !detail.is_empty() {
-            line(detail, 44, tc.text_secondary, 12);
+        for (i, detail) in details.iter().enumerate() {
+            line(detail, 44 + 17 * i as i32, tc.text_secondary, 12);
         }
 
         let accept = Button::new(action);
         let width = (crate::measure_text(action, 0, 13).0 + 32).max(100);
         accept.set_size(width, 30);
-        accept.set_position((W - 20 - width) as i32, H as i32 - 50);
+        accept.set_position((W - 20 - width) as i32, height as i32 - 50);
         accept.set_color(color);
         // Closing the window reports a second time.
         let answered = Cell::new(false);
@@ -123,7 +142,7 @@ impl MessageBox {
         let cancel = Button::new(refuse);
         let narrow = (crate::measure_text(refuse, 0, 13).0 + 32).max(100);
         cancel.set_size(narrow, 30);
-        cancel.set_position((W - 30 - width - narrow) as i32, H as i32 - 50);
+        cancel.set_position((W - 30 - width - narrow) as i32, height as i32 - 50);
         let reply = answer.clone();
         cancel.on_click(move |_| reply(false));
         let reply = answer.clone();
@@ -138,5 +157,6 @@ impl MessageBox {
                 answer(false);
             }
         });
+        win
     }
 }

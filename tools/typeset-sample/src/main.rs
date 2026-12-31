@@ -1,5 +1,5 @@
 //! Lays out a document that shows everything, for a look at the pages:
-//! `cargo run -p libtypeset --features host --example sample -- FONTS OUT.pdf OUT.ppm`
+//! `cargo run --release -- FONTS OUT.pdf OUT.ppm`
 extern crate libfont;
 
 use libdocument::length::{points, CENTIMETRE};

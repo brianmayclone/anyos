@@ -1,5 +1,8 @@
 [workspace]
 members = [
+  # Not yet used by a program
+  "libs/libole",
+  "libs/libopc",
   "kernel",
   # All user-space programs (built together via cargo build --workspace)
   "bin/*",
@@ -7,7 +10,9 @@ members = [
   # Has tests of its own
   "libs/librtf",
   "libs/libdocument",
+  "libs/libdocx",
   "libs/librtfdoc",
+  "libs/libodt",
   "system/init",
   "system/svc",
   "system/webview",

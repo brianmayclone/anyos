@@ -152,10 +152,28 @@ impl Layout {
         floating.chain(standing).next()
     }
 
-    /// Areas of the letters from `from` to `to` of a paragraph, for a selection.
-    pub fn areas(&self, address: &Address, from: usize, to: usize) -> Vec<(usize, Rect)> {
+    /// The page and the area of a picture whose letter is at `at`.
+    pub fn object_area(&self, address: &Address, at: usize) -> Option<(usize, Rect)> {
+        self.pages.iter().enumerate().find_map(|(page, own)| {
+            let floating = own.items.iter().find_map(|item| match item {
+                Item::Picture { area, address: a, at: own, .. } if a == address && *own == at => Some(*area),
+                _ => None,
+            });
+            let standing = || own.lines().filter(|(a, ..)| *a == address).find_map(|(_, line, left, top)| {
+                line.pieces.iter().find_map(|piece| {
+                    let super::Content::Picture { height, .. } = &piece.content else { return None };
+                    let own = line.stops.iter().rev().find(|s| s.1 <= piece.x)?.0;
+                    (own == at).then(|| Rect { x: left + piece.x, y: top + line.ascent - height, w: piece.width, h: *height })
+                })
+            });
+            floating.or_else(standing).map(|area| (page, area))
+        })
+    }
+
+    /// Areas of the letters from `from` to `to` of a paragraph on a page, for a selection.
+    pub fn areas(&self, address: &Address, from: usize, to: usize, page: usize) -> Vec<Rect> {
         let mut found = Vec::new();
-        for (page, own) in self.pages.iter().enumerate() {
+        if let Some(own) = self.pages.get(page) {
             for (_, line, x, y) in own.lines().filter(|(own, ..)| *own == address) {
                 if from > line.end || to < line.start || from == line.end && from != line.start {
                     continue;
@@ -164,7 +182,7 @@ impl Layout {
                 let left = place(from.max(line.start));
                 // A line that goes on is marked up to its last letter.
                 let right = if to >= line.end { line.pieces.last().map_or(0, |p| p.x + p.width).max(place(line.end)) } else { place(to) };
-                found.push((page, Rect { x: x + left, y, w: (right - left).max(0), h: line.height }));
+                found.push(Rect { x: x + left, y, w: (right - left).max(0), h: line.height });
             }
         }
         found

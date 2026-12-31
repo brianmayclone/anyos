@@ -22,9 +22,22 @@ pub struct FindBar {
     inner: Rc<Inner>,
 }
 
+/// Text that a program shows itself, for [`FindBar::attach_own`].
+pub trait Finds {
+    fn focus(&self);
+    /// Text to begin with, usually what is selected.
+    fn selected_text(&self) -> String;
+    /// Goes to a match and gives its number from 1, or 0, and how many there are.
+    /// `flags` are `FIND_CASE` and `FIND_WORD`. An empty text takes the marks away.
+    fn find(&self, text: &str, flags: u32, step: FindStep) -> (u32, u32);
+    /// Replaces the match that is selected, or all. Gives how many.
+    fn replace(&self, text: &str, flags: u32, with: &str, all: bool) -> u32;
+}
+
 /// The editor that the bar searches in.
 #[derive(Clone)]
 enum Searched {
+    Own(Rc<dyn Finds>),
     Code(TextEditor),
     /// Knows no whole words and no expressions.
     Rich(RichTextEditor),
@@ -33,6 +46,7 @@ enum Searched {
 impl Searched {
     fn id(&self) -> u32 {
         match self {
+            Self::Own(_) => 0,
             Self::Code(editor) => editor.id(),
             Self::Rich(editor) => editor.id(),
         }
@@ -40,6 +54,7 @@ impl Searched {
 
     fn focus(&self) {
         match self {
+            Self::Own(own) => own.focus(),
             Self::Code(editor) => editor.focus(),
             Self::Rich(editor) => editor.focus(),
         }
@@ -49,11 +64,18 @@ impl Searched {
         match self {
             Self::Code(editor) => editor.set_find(text, flags),
             Self::Rich(_) => true,
+            Self::Own(own) => {
+                if text.is_empty() {
+                    own.find(text, flags, FindStep::Stay);
+                }
+                true
+            }
         }
     }
 
     fn selected_text(&self) -> String {
         match self {
+            Self::Own(own) => own.selected_text(),
             Self::Code(editor) => editor.selected_text(),
             Self::Rich(editor) => editor.selected_text(),
         }
@@ -200,9 +222,10 @@ impl FindBar {
     fn search_in(&self, editor: Option<Searched>) {
         let rich = matches!(editor, Some(Searched::Rich(_)));
         self.inner.word.set_visible(!rich);
-        self.inner.pattern.set_visible(!rich);
-        if rich {
-            self.inner.flags.set(self.inner.flags.get() & FIND_CASE);
+        let own = matches!(editor, Some(Searched::Own(_)));
+        self.inner.pattern.set_visible(!rich && !own);
+        if rich || own {
+            self.inner.flags.set(self.inner.flags.get() & (FIND_CASE | if own { FIND_WORD } else { 0 }));
         }
         let there = editor.is_some();
         let id = editor.as_ref().map(Searched::id);
@@ -215,6 +238,11 @@ impl FindBar {
         if self.inner.open.get() && !same {
             self.inner.search(FindStep::Stay);
         }
+    }
+
+    /// Searches in what the program shows itself.
+    pub fn attach_own(&self, own: Rc<dyn Finds>) {
+        self.search_in(Some(Searched::Own(own)));
     }
 
     /// Opens the bar and takes over the selected text.
@@ -316,6 +344,7 @@ impl Inner {
     fn count(&self, step: FindStep) {
         let Some(editor) = self.editor.borrow().clone() else { return };
         let (number, count) = match &editor {
+            Searched::Own(own) => own.find(&text(&self.query), self.flags.get(), step),
             Searched::Code(editor) => editor.find(step),
             Searched::Rich(editor) => {
                 let (text, case) = (text(&self.query), self.flags.get() & FIND_CASE != 0);
@@ -342,6 +371,7 @@ impl Inner {
         let Some(editor) = self.editor.borrow().clone() else { return };
         let with = text(&self.replacement);
         let count = match &editor {
+            Searched::Own(own) => own.replace(&text(&self.query), self.flags.get(), &with, all),
             Searched::Code(editor) => editor.replace_found(&with, all),
             Searched::Rich(editor) => {
                 let (query, case) = (text(&self.query), self.flags.get() & FIND_CASE != 0);

@@ -226,6 +226,22 @@ impl Page {
         pictures(paper, true);
     }
 
+    /// Does the other page look the same? Where the text stands in the document does not count.
+    pub fn looks_like(&self, other: &Page) -> bool {
+        let size = |p: &Page| (p.width, p.height);
+        size(self) == size(other) && self.items.len() == other.items.len() && self.items.iter().zip(&other.items).all(|pair| match pair {
+            (Item::Text { x, y, broken, lines, .. }, Item::Text { x: ox, y: oy, broken: other, lines: ol, .. }) => {
+                (x, y, lines) == (ox, oy, ol) && (Rc::ptr_eq(broken, other) || broken == other)
+            }
+            (Item::Fill { area, colour }, Item::Fill { area: oa, colour: oc }) => (area, colour) == (oa, oc),
+            (Item::Rule { area, border }, Item::Rule { area: oa, border: ob }) => (area, border) == (oa, ob),
+            (Item::Picture { area, media, crop, wrap, .. }, Item::Picture { area: oa, media: om, crop: oc, wrap: ow, .. }) => {
+                (area, media, crop, wrap) == (oa, om, oc, ow)
+            }
+            _ => false,
+        })
+    }
+
     /// Lines of the page with their place.
     pub fn lines(&self) -> impl Iterator<Item = (&Address, &Line, Length, Length)> {
         self.items.iter().filter_map(|item| match item {

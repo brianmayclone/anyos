@@ -280,6 +280,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "anypage"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libdocument",
+ "libdocx",
+ "libimage_client",
+ "libodt",
+ "libopc",
+ "libpages",
+ "libpdfdesk",
+ "libprint",
+ "librtfdoc",
+ "libtypeset",
+]
+
+[[package]]
 name = "anypkg"
 version = "0.1.0"
 dependencies = [
@@ -2170,6 +2189,14 @@ name = "libdocument"
 version = "0.1.0"
 
 [[package]]
+name = "libdocx"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libopc",
+]
+
+[[package]]
 name = "libentra"
 version = "0.1.0"
 dependencies = [
@@ -2414,12 +2441,86 @@ dependencies = [
 ]
 
 [[package]]
+name = "libodt"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libopc",
+]
+
+[[package]]
+name = "libole"
+version = "0.1.0"
+
+[[package]]
+name = "libopc"
+version = "0.1.0"
+dependencies = [
+ "libzip",
+]
+
+[[package]]
 name = "libopen"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
  "libconf",
+]
+
+[[package]]
+name = "libpages"
+version = "0.1.0"
+dependencies = [
+ "libanyui_client",
+ "libpdf",
+ "libpdfraster",
+]
+
+[[package]]
+name = "libpdf"
+version = "0.1.0"
+dependencies = [
+ "libpdfwrite",
+ "libzip",
+]
+
+[[package]]
+name = "libpdfdesk"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libimage_client",
+ "libpages",
+ "libpdf",
+ "libpdfpages",
+ "libpdfraster",
+]
+
+[[package]]
+name = "libpdfedit"
+version = "0.1.0"
+dependencies = [
+ "libpdf",
+ "libzip",
+]
+
+[[package]]
+name = "libpdfpages"
+version = "0.1.0"
+dependencies = [
+ "libpages",
+ "libpdf",
+ "libpdfedit",
+ "libpdfraster",
+]
+
+[[package]]
+name = "libpdfraster"
+version = "0.1.0"
+dependencies = [
+ "libpdf",
 ]
 
 [[package]]
@@ -2616,6 +2717,15 @@ dependencies = [
  "libfont_client",
  "libpixel",
  "librender_client",
+]
+
+[[package]]
+name = "libtypeset"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libfont_client",
+ "libpdfwrite",
 ]
 
 [[package]]
@@ -3268,6 +3378,18 @@ checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
  "digest 0.11.3",
  "hmac",
+]
+
+[[package]]
+name = "pdfeditor"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libpages",
+ "libpdfdesk",
+ "libprint",
 ]
 
 [[package]]

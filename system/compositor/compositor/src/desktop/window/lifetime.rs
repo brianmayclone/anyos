@@ -116,6 +116,9 @@ impl Desktop {
         self.release_fkey_slot(id);
         // Cancel any drag rooted at this window before tearing it down.
         self.drag_cancel_for_window(id);
+        if self.dragging.as_ref().is_some_and(|drag| drag.window_id == id) {
+            self.dragging = None;
+        }
         if let Some(idx) = self.windows.iter().position(|w| w.id == id) {
             // A window inside this one cannot keep the focus. One that ends
             // itself returns it to the window that contains it.

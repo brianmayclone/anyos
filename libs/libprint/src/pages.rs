@@ -124,7 +124,7 @@ impl Page {
             return None;
         }
         self.charge(pixels.len())?;
-        let pixels = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        let pixels = alloc::sync::Arc::new(pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect());
         self.writer.draw(&Command::Save);
         self.writer.draw(&Command::Transform([w, 0., 0., -h, x, y + h]));
         self.writer.draw(&Command::Picture(Picture { width, height, pixels, stencil: false }));
@@ -141,7 +141,7 @@ impl Page {
         let pixels = pixels.iter().flat_map(|v| {
             let [_, r, g, b] = v.to_be_bytes();
             [r, g, b, 255]
-        }).collect();
+        }).collect::<Vec<u8>>().into();
         self.writer.draw(&Command::Transform([width as f64, 0., 0., -(height as f64), 0., height as f64]));
         self.writer.draw(&Command::Picture(Picture { width, height, pixels, stencil: false }));
         Some(())

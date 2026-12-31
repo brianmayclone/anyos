@@ -4,6 +4,50 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### anyPage
+
+- anyPage is a new word processor with real pages: margins, page header and footer, page numbers, styles, lists, tables, pictures and footnotes, with an inspector that follows what is selected. It opens and saves Word documents (DOCX), OpenDocument texts (ODT), RTF and text files, opens and changes PDF files, and exports documents as PDF. Parts of a file that it cannot keep are named before it saves. (#3108)
+
+### Texts
+
+- Texts is a new, simple program for letters and notes. It opens and saves RTF files and plain text, with fonts, colours, lists, tables, pictures and links, finds and replaces text, and prints or saves as PDF. Parts of a file that it cannot keep are named before it saves, and it offers to save a copy. (#3094)
+
+### Linux, Mac and Android programs
+
+- `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
+
+### Desktop
+
+- While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
+- A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
+- The button for another display shows the same number as the settings. (#2183)
+- Scrolling at a scaling above 100 % leaves no torn lines behind. (#2183)
+- Menus and lists fade in. Windows also fade with two displays. (#2179)
+- A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
+- In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
+- The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
+
+### App Store
+
+- Ctrl+F keeps focus on the current page while search is disabled before acceptance of the Store terms (#3098).
+- Code::Blocks IDE now lists the Debian and Microsoft Store editions together when both are available (#3051).
+- The Store recognizes Windows installers delivered by Microsoft under a matching checksum instead of a file name ending in `.exe` or `.msi` (#3050).
+
+### Windows programs
+
+- A Windows program that asks a window of another program gets its early answer at once instead of waiting until the window has finished its work. (#2815)
+- SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field does not place the cursor there yet, Ctrl+F does (#3022).
+- Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
+
+### PDF Editor
+
+- New app: PDF Editor shows PDF files with a page overview, zoom and search, and you can select and copy text. (#3093)
+- Add text, highlights, underlines, drawings, shapes, pictures, notes and a signature. Everything can be moved, changed and deleted later, with undo. (#3093)
+- Move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. (#3093)
+- Fill in forms: text, tick boxes and choices. (#3093)
+- Correct a line of the page itself: choose a word and press Enter. If the font lacks a letter, the app offers another font. (#3093)
+- Saving appends your changes, so the rest of the file stays as it was. The app warns before you change a signed file. (#3093)
+
 ### Texts
 
 - Texts is a new, simple program for letters and notes. It opens and saves RTF files and plain text, with fonts, colours, lists, tables, pictures and links, finds and replaces text, and prints or saves as PDF. Parts of a file that it cannot keep are named before it saves, and it offers to save a copy. (#3094)
@@ -14,6 +58,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Without a 3D card, gravel, sand, grass and snow meet in smooth lines instead of a zigzag along the blocks. (#3080)
 - The middle of a sunflower stays with its petals in the wind, and its head is closed from behind. (#3081)
 - While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
+- With a 3D card, the shadows of trees move with their boughs in the wind. (#2303)
 
 ## 0.7.10701 (2026-12-31)
 

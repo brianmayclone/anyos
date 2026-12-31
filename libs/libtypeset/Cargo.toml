@@ -11,12 +11,3 @@ libpdfwrite = { path = "../libpdfwrite" }
 
 [features]
 host = ["libfont_client/host"]
-
-[dev-dependencies]
-libfont = { path = "../libfont", features = ["host"] }
-
-[[example]]
-name = "sample"
-required-features = ["host"]
-
-[workspace]

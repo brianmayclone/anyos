@@ -1,0 +1,22 @@
+[package]
+name = "libpdfraster"
+version = "0.1.0"
+edition = "2021"
+description = "Draws the commands of a PDF page into pixels"
+
+[features]
+# Tests and tools on the development machine.
+host = ["libpdf/host"]
+
+[dependencies]
+libpdf = { path = "../libpdf" }
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

@@ -479,17 +479,6 @@ int WIN(SendMessageTimeoutW, 28) SendMessageTimeoutW(uintptr_t h, u32 m, uintptr
 int WIN(SendMessageTimeoutA, 28) SendMessageTimeoutA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, u32 flags, u32 ms, uintptr_t *out) {
     return (void)flags, message_timeout(h, m, w, l, ms, out, 0);
 }
-// Releases the sender of the innermost message this thread is handling.
-int WIN(ReplyMessage, 4) ReplyMessage(uintptr_t result) {
-    enter();
-    Sent *s = NULL;
-    for (unsigned i = 0; i < THREADS; ++i)
-        if (sends[i].state == SENT_RUNNING && sends[i].target == me() && (!s || sends[i].ticket > s->ticket)) s = sends + i;
-    int waiting = s && s->sender;
-    if (waiting) finish_send(s, result, SENT_DONE);
-    leave();
-    return waiting;
-}
 static int __stdcall show_popup(uintptr_t h, intptr_t data) {
     const uintptr_t *owner = (const uintptr_t *)data;
     if (GetWindow(h, 4) == owner[0]) ShowWindow(h, owner[1] ? 8 : 0);
@@ -1102,6 +1091,8 @@ static void release_queue(void *token) {
             for (unsigned j = 0; j < THREADS; ++j)
                 attached[i][j] = attached[j][i] = 0;
             threads[i] = 0;
+            peer_calls[i] = 0;
+            peer_current[i] = NULL; // a call that ended with the thread
         }
     for (unsigned i = 0; i < 64; ++i)
         if (hooks[i].owner == tid)
