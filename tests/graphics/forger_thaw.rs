@@ -220,3 +220,22 @@ fn neighbours_in_new_shade_are_built_again() {
         }
     }
 }
+
+/// The end of a bough behind another trunk is a twig, what somebody planted
+/// there stays a hedge.
+#[test]
+fn needles_without_a_tree_are_twigs_unless_planted() {
+    let at = [8, Y + 4, 8];
+    let mut wild = meadow(&[]);
+    wild.chunks.get_mut(&(0, 0)).unwrap().set(8, Y as usize + 4, 8, block::NEEDLES);
+    let sprays = |w: &world::World, bare| {
+        let mesh = mesh::chunk_mesh(w, 0, 0, bare);
+        (mesh.ranges.all(mesh::Kind::Sprays).1, mesh.vertices.chunks_exact(F).filter(|v| v[1] > Y as f32 + 3.2 && v[9] > 0.1).count())
+    };
+    let (cards, all) = sprays(&wild, false);
+    assert!(cards > 0 && all > 36, "{cards} {all}");
+    // Without a card for 3D it is folded leaves.
+    let (cards, all) = sprays(&wild, true);
+    assert!(cards == 0 && all > 0, "{cards} {all}");
+    assert_eq!(sprays(&meadow(&[(at, block::NEEDLES)]), false), (0, 36));
+}

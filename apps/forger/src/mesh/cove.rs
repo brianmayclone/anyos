@@ -238,7 +238,7 @@ pub(super) fn old_crown(world: &super::World, [x, y, z]: Cell) -> bool {
 /// core set back from the tips casts shade on the seat, with gaps for light.
 pub(super) fn shoots(
     out: &mut Vec<f32>, cards: &mut super::foliage::Sprays, corners: [(V3, V3, f32); 4],
-    seed: u32, bloom: bool, far: bool,
+    seed: u32, id: crate::block::Id, bloom: bool, far: bool,
 ) {
     use super::foliage;
     let centre = scale(corners.iter().fold([0.; 3], |p, c| add(p, c.0)), 0.25);
@@ -254,14 +254,14 @@ pub(super) fn shoots(
         let axis = add(scale(n, 0.69 + unit(own, 8) * 0.44), scale(add(scale(u, c), scale(v, s)), 0.74));
         if i < 2 {
             let width = if far { 0.56 } else { 0.40 };
-            foliage::fold(out, root, scale(axis, 0.83), scale(across, width), LEAVES, light * if far { 0.88 } else { 0.63 });
+            foliage::fold(out, root, scale(axis, 0.83), scale(across, width), id, light * if far { 0.88 } else { 0.63 });
         }
         if bloom && i == 0 && (seed >> 8) % 3 == 0 {
             foliage::bloom(out, add(root, scale(axis, 0.83)), n, seed, far);
         }
         if !far && (i < 2 || !cfg!(target_family = "wasm")) {
             let dst = if i < 2 { &mut cards.main } else { &mut cards.close };
-            foliage::spray(dst, root, axis, scale(across, 0.71), n, own, 0.64, light);
+            foliage::spray(dst, root, axis, scale(across, 0.71), n, own, if id == LEAVES { 0.64 } else { 0.44 }, light);
         }
     }
 }

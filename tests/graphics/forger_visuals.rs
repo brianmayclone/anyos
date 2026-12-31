@@ -1378,6 +1378,10 @@ fn crowns_are_round_and_spruces_are_pointed() {
     }
     chunk.set(6, 7, 6, block::NEEDLES);
     scene.chunks.insert((0, 0), chunk);
+    // Planted ones, wild needles without a trunk are twigs.
+    for (y, i) in (4..8).flat_map(|y| (0..9).map(move |i| (y, i))) {
+        scene.modifications.insert((5 + i % 3, y, 5 + i / 3), scene.get_block(5 + i % 3, y, 5 + i / 3));
+    }
     let m = mesh::build_chunk_mesh(&scene, 0, 0);
     let mut at = std::collections::BTreeMap::<[u32; 3], Vec<[f32; 3]>>::new();
     let mut top: Vec<[f32; 3]> = Vec::new();
