@@ -8,8 +8,33 @@ pub(super) const HELPER_BASE: u64 = 0x7ffe0000;
 
 pub(super) const HELPER_LIMIT: usize = 1024;
 
+/// Handles of all processes together. Their low words differ as well.
+const HELPER_HANDLES: u32 = 0x1_0000;
+
+pub(super) fn is_helper(handle: u64) -> bool {
+    (HELPER_BASE..HELPER_BASE + HELPER_HANDLES as u64).contains(&handle)
+}
+
+pub(super) fn helper(windows: &[Option<HelperWindow>], handle: u64) -> Option<&HelperWindow> {
+    windows.iter().flatten().find(|w| w.handle == handle)
+}
+
+pub(super) fn helper_mut(windows: &mut [Option<HelperWindow>], handle: u64) -> Option<&mut HelperWindow> {
+    windows.iter_mut().flatten().find(|w| w.handle == handle)
+}
+
+/// Programs hand these handles to each other, so no two processes have the
+/// same one. A handle comes back only after all others were used.
+fn new_handle(table: &[WxeProcessState]) -> Option<u64> {
+    static NEXT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    (0..HELPER_HANDLES)
+        .map(|_| HELPER_BASE + (NEXT.fetch_add(1, Ordering::Relaxed) % HELPER_HANDLES) as u64)
+        .find(|handle| !table.iter().any(|p| helper(&p.helper_windows, *handle).is_some()))
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::syscall::windows) struct HelperWindow {
+    pub(super) handle: u64,
     pub(super) class_atom: u64,
     pub(super) procedure: u64,
     pub(super) owner: u32,
@@ -24,6 +49,7 @@ pub(in crate::syscall::windows) struct HelperWindow {
 pub(super) fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], popup: bool, caption: String) -> Option<u64> {
     let owner = scheduler::current_tid();
     let mut table = WXE_PROCESSES.lock();
+    let handle = new_handle(&table)?;
     let process = table.iter_mut().find(|p| p.pd == pd)?;
     let slots = &mut process.helper_windows;
     let index = slots.iter().position(Option::is_none).unwrap_or(slots.len());
@@ -31,13 +57,13 @@ pub(super) fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: 
         return None;
     }
     process.ui.captions.try_reserve(1).ok()?;
-    process.ui.captions.push((HELPER_BASE + index as u64, caption));
+    process.ui.captions.push((handle, caption));
     if index == slots.len() {
         slots.push(None);
     }
     let dpi_context = awareness_context(thread_policy(&process.ui, owner));
-    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation, popup, dpi_context, session_watch: false, clipboard_seen: None, pointers: None });
-    Some(HELPER_BASE + index as u64)
+    slots[index] = Some(HelperWindow { handle, class_atom, procedure, owner, creation, popup, dpi_context, session_watch: false, clipboard_seen: None, pointers: None });
+    Some(handle)
 }
 
 // POINT contains two independent signed LONGs. Never let a carry in x
@@ -81,11 +107,10 @@ pub(super) fn helper_extent(pair: u64) -> u64 {
 }
 
 pub(super) fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
-    let index = usize::try_from(handle.checked_sub(HELPER_BASE)?).ok()?;
     let owner = scheduler::current_tid();
     let mut table = WXE_PROCESSES.lock();
     let process = table.iter_mut().find(|p| p.pd == pd)?;
-    let slot = process.helper_windows.get_mut(index)?;
+    let slot = process.helper_windows.iter_mut().find(|slot| slot.is_some_and(|w| w.handle == handle))?;
     let window = (*slot)?;
     // Every thread may ask where a window is. A message-only window has
     // a position and a size as well, even though nothing shows it.

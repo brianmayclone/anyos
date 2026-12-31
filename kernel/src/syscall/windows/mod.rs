@@ -76,6 +76,8 @@ mod job_names;
 #[cfg(target_arch = "x86_64")]
 mod toolhelp;
 #[cfg(target_arch = "x86_64")]
+#[cfg(feature = "kunit")]
+pub(crate) use ui::peers::same_side as window_reached;
 pub(crate) use threads::{register_module, register_plugin, register_plugin32, ThreadModule, NORMAL_PRIORITY};
 pub(crate) mod hives;
 pub(crate) mod registry;

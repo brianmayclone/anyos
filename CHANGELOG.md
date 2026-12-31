@@ -186,6 +186,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Large 64-bit programs with many processes need much less memory, because the processes share the pages that they do not change. Visual Studio Code and the browser used 2.4 GB instead of 4.7 GB in a test. (#3157)
 - Installer pages show all choices inside a group box. (#3142)
 - Settings shows the product version of new Windows shortcuts when the program supplies one. Run `wxe apps` to update existing shortcuts. The command also works before the first Windows program starts in a new account. (#3078, #3104)
+- Setups made with Inno Setup, such as those of Git and WinMerge, finish after an administrator has approved them. Before, they stopped with "CallSpawnServer: Unexpected response". (#3155)
 
 - The 64-bit setups of Notepad++, VLC and others suggest and use `C:\Program Files` instead of `C:\Program Files (x86)`. (#3082)
 - A Windows program that asks a window of another program gets its early answer at once instead of waiting until the window has finished its work. (#2815)

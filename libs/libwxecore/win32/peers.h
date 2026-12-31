@@ -93,7 +93,7 @@ static void peer_nothing(void) {}
 
 // Call without the queue lock.
 static int peer_info(uintptr_t h, PeerInfo *info) {
-    return h > 1 && h < 0x7ffe0000 && peer_query(h, info);
+    return h > 1 && h < 0x7fff0000 && peer_query(h, info); // above: HWND_MESSAGE and the like
 }
 // Class names are resolved in another unit.
 int wxe_peer_class(uintptr_t h, u16 *name) {

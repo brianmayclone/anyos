@@ -18,6 +18,8 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "own_private_folder", run: own_private_folder },
         TestCase { name: "reads_for_asker", run: reads_for_asker },
         #[cfg(target_arch = "x86_64")]
+        TestCase { name: "windows_of_asker", run: windows_of_asker },
+        #[cfg(target_arch = "x86_64")]
         TestCase { name: "execution_level", run: execution_level },
     ],
 };
@@ -83,6 +85,16 @@ fn reads_for_asker(ctx: &mut TestContext) {
     let asked = Limits { asker: 1000, ..Limits::NONE };
     ctx.expect_true(asked.inherited().asker == 1000, "what the installation starts belongs to it");
     ctx.expect_true(crate::task::scheduler::current_asker() == 0, "the kernel itself has none");
+}
+
+#[cfg(target_arch = "x86_64")]
+fn windows_of_asker(ctx: &mut TestContext) {
+    use crate::syscall::windows::window_reached as reached; // owner of the window, caller, who has asked
+    ctx.expect_true(reached(1000, 1000, 0) && reached(UID, UID, 1000), "windows of the own account");
+    ctx.expect_true(reached(1000, UID, 1000), "an approved setup talks to the program that asked for it");
+    ctx.expect_true(!reached(1001, UID, 1000), "not to another user");
+    ctx.expect_true(!reached(1000, UID, 0) && !reached(0, UID, 0), "not without an approval");
+    ctx.expect_true(!reached(UID, 1000, 0), "and nobody talks to the setup");
 }
 
 #[cfg(target_arch = "x86_64")]

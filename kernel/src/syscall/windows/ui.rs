@@ -299,9 +299,9 @@ pub(super) fn finish_thread() {
     let mut table = WXE_PROCESSES.lock();
     if let Some(process) = table.iter_mut().find(|p| p.pd == pd) {
         process.ui.thread_dpi.retain(|(owner, _)| *owner != tid);
-        for (i, slot) in process.helper_windows.iter_mut().enumerate() {
-            if slot.is_some_and(|h| h.owner == tid) {
-                process.ui.captions.retain(|(h, _)| *h != HELPER_BASE + i as u64);
+        for slot in process.helper_windows.iter_mut() {
+            if let Some(window) = slot.filter(|h| h.owner == tid) {
+                process.ui.captions.retain(|(h, _)| *h != window.handle);
                 *slot = None;
             }
         }
@@ -364,12 +364,9 @@ fn window_owner(pd: u64, handle: u64) -> u32 {
                 .unwrap_or(0)
         }).unwrap_or(0);
     }
-    // Helper HWNDs are local to the current address space.
-    let index = (handle - HELPER_BASE) as usize;
     let table = WXE_PROCESSES.lock();
     table.iter().find(|p| p.pd == pd)
-        .and_then(|p| p.helper_windows.get(index))
-        .and_then(|window| *window)
+        .and_then(|p| helper(&p.helper_windows, handle))
         .map_or(0, |window| window.owner)
 }
 
@@ -718,7 +715,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         let handle = regs.r10;
         let origin = if handle == 1 {
             Some(0) // Desktop pseudo-HWND
-        } else if (HELPER_BASE..HELPER_BASE + HELPER_LIMIT as u64).contains(&handle) {
+        } else if is_helper(handle) {
             helper_proc(pd, handle, nr, 0)
         } else {
             // A foreign UI thread can query a root atomically. Only the
@@ -1005,7 +1002,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE | WINDOW_CLASS_ATOM
         | GET_RECT | GET_WINDOW_RECT | SHOW | IS_VISIBLE | GET_DC | SET_POS | MOVE_WINDOW) {
         let handle = if nr == PROCEDURE { read_user_u64(arg).unwrap_or(0) } else { arg };
-        if (HELPER_BASE..HELPER_BASE + HELPER_LIMIT as u64).contains(&handle) {
+        if is_helper(handle) {
             return helper_proc(pd, handle, nr, regs.rdx).unwrap_or(0);
         }
     }

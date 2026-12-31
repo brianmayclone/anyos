@@ -78,6 +78,7 @@ static u32 posted, notified, nested;
 static P job, extra; // a thread of the other side and its window
 static P CALL proc(P, u32, P, P);
 static P open(const W *, const W *, u32, P);
+static P hidden(P);
 // Sends to the main thread, which calls another process meanwhile.
 static P target[2];
 static u32 CALL asker(void *unused) {
@@ -132,6 +133,7 @@ static P CALL proc(P h, u32 m, P w, P l) {
     }
     case APP + 16: ExitThread(7);
     case APP + 17: return extra;
+    case APP + 18: return hidden(w);
     case APP + 10: return SetParent(w, h);
     case APP + 6: return posted + (notified << 16);
     case APP + 8: return GetParent(h) == w && GetAncestor(h, 1) == (w ? w : 1);
@@ -150,6 +152,10 @@ static P open(const W *name, const W *title, u32 style, P parent) {
     Class c = {.size = sizeof c, .proc = proc, .name = name};
     RegisterClassExW(&c);
     return CreateWindowExW(0, name, title, style, 40, 50, 300, 200, parent, 0, 0, 0);
+}
+// A window without pixels, as Delphi programs make them for messages.
+static P hidden(P parent) {
+    return CreateWindowExW(0x80, L"PeerExtra", L"", 0x80000000, 0, 0, 0, 0, parent, 0, 0, 0);
 }
 static void pump(void) {
     Msg m;
@@ -349,10 +355,21 @@ void mainCRTStartup(void) {
     for (int i = 0; i < 500 && !window; ++i, Sleep(10)) window = SendMessageW(peer, APP + 17, 0, 0);
     CHECK(window && SendMessageW(window, APP + 16, 0, 0) == 0 && outcome() == 7);
     CHECK(SendMessageW(peer, APP + 14, me, 2) == 1 && outcome() == 40);             // 58
+    // Windows without pixels have their own handles too. Setups of Inno Setup
+    // send to such a window of the program that started them.
+    open(L"PeerExtra", L"", 0x80000000, 0);
+    P mine = hidden(0), popup = SendMessageW(peer, APP + 18, 0, 0), quiet = SendMessageW(peer, APP + 18, (P)-3, 0);
+    CHECK(mine && popup && quiet && mine != popup && mine != quiet && popup != quiet);
+    CHECK(IsWindow(popup) && GetWindowThreadProcessId(popup, &pid) == p.tid && pid == p.pid);// 60
+    CHECK(GetClassNameW(quiet, name, 64) == 9 && same(name, L"PeerExtra") && !IsWindowVisible(quiet));
+    CHECK(SendMessageW(popup, APP + 1, 7, 2) == 23 && SendMessageW(quiet, APP + 1, 7, 2) == 23);
+    CHECK((u32)SendMessageW(popup, 0x4a, me, (P)&copy) == sum && SendMessageW(popup, APP + 11, 4, 0) == 5);
+    CHECK(SendMessageW(mine, APP + 1, 7, 2) == 0 && DestroyWindow(mine) && !IsWindow(mine));
+    CHECK(!DestroyWindow(popup) && IsWindow(popup));                                // 65
     // The owner ends inside a call. The sender must not wait forever.
     CHECK(SendMessageW(peer, APP + 7, 0, 0) == 0);
     CHECK(!WaitForSingleObject(p.process, 5000) && GetExitCodeProcess(p.process, &code) && code == 77);
-    CHECK(!IsWindow(peer) && !IsWindow(inner));                                     // 54
+    CHECK(!IsWindow(peer) && !IsWindow(inner) && !IsWindow(popup));                 // 68
     CHECK(!PostMessageW(peer, APP, 0, 0) && GetLastError() == 1400);
     CloseHandle(p.process); CloseHandle(p.thread);
     pump();
