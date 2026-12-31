@@ -86,7 +86,24 @@ class Guest(linux_gui.Guest):
         """Not needed, the serial log has the results."""
 
 
-linux_gui.Guest = Guest
+def package(work, driver, digest, trace=False):
+    """Files of the driver for the second card, and the order to start it"""
+    name = driver.name
+    about = work / "viogpudo.inf"
+    about.write_text(INF.replace("viogpudo.sys", name))
+    if trace:
+        about = work / "driver.conf"
+        about.write_text(f"service=VioGpuDod\nimage={name}\nclass=display\nmatch=1AF4:1050\ntrace=6\n")
+    folder = "/System/Drivers/nt/1af4-1050/"
+    files = [(about, folder + about.name), (driver, folder + name)]
+    if digest:
+        order = work / "nt.display"
+        order.write_text(f"00:08.0 1af4:1050 1100:1af4 01 {digest}\n")
+        files.append((order, "/System/Drivers/nt.display"))
+    return files
+
+
+CARD = ["-device", "virtio-gpu-pci,id=second,addr=8"]
 
 
 def run(case, args, base, kernel):
@@ -94,24 +111,13 @@ def run(case, args, base, kernel):
     work.mkdir(parents=True, exist_ok=True)
     disk = work / "vm.qcow2"
     disk.unlink(missing_ok=True)
-    name = args.driver.name
-    (work / "viogpudo.inf").write_text(INF.replace("viogpudo.sys", name))
-    folder = "/System/Drivers/nt/1af4-1050/"
-    package = work / "viogpudo.inf"
-    if args.trace:
-        package = work / "driver.conf"
-        package.write_text(f"service=VioGpuDod\nimage={name}\nclass=display\nmatch=1AF4:1050\ntrace=6\n")
-    files = [(package, folder + package.name), (args.driver, folder + name),
-             (kernel, "/System/kernel.bin")]
     digest = hashlib.sha256(args.driver.read_bytes()).hexdigest()
-    if case != "none":
-        order = work / "nt.display"
-        order.write_text(f"00:08.0 1af4:1050 1100:1af4 01 {digest if case != 'other' else '0' * 64}\n")
-        files.append((order, "/System/Drivers/nt.display"))
+    digest = {"none": None, "other": "0" * 64}.get(case, digest)
+    files = package(work, args.driver, digest, args.trace) + [(kernel, "/System/kernel.bin")]
     overlay(base, disk, files)
     inject_esp_kernel(base / DISK, disk, kernel)
     boot = argparse.Namespace(output=work, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
-                              adjust_qemu=lambda c: c + ["-device", "virtio-gpu-pci,id=second,addr=8"])
+                              adjust_qemu=lambda c: c + CARD)
     os.environ["ANYOS_VM_PREVIEW_LABEL"] = f"WDDM/{case}"
     wanted, unwanted = CASES[case]
     try:
@@ -144,6 +150,7 @@ def main():
     cli.add_argument("--trace", action="store_true", help="name every kernel function that the driver calls")
     cli.add_argument("cases", nargs="*", default=[c for c in ("order", "none", "other") if c in CASES], metavar="CASE", help=", ".join(CASES))
     args = cli.parse_args()
+    linux_gui.Guest = Guest
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     flat = args.output / "kernel.bin"

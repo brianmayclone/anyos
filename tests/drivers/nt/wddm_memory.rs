@@ -335,6 +335,8 @@ fn no_content_is_lost_or_seen_by_others() {
             Machine { card: vec![999; 64], system: HashMap::new(), shown: HashMap::new(), pages: HashMap::new() };
         // Letter, wanted, held, ended
         let mut model: HashMap<u32, (u32, u32, u32, bool)> = HashMap::new();
+        // Room on the card that somebody still sees after a reset
+        let mut old: HashMap<u32, u64> = HashMap::new();
         let mut letter = 1000;
         for _ in 0..3_000 {
             let mut ids: Vec<u32> = model.keys().copied().collect();
@@ -370,6 +372,9 @@ fn no_content_is_lost_or_seen_by_others() {
                         let m = model.get_mut(&id).unwrap();
                         m.2 -= 1;
                         let gone = m.3 && m.2 == 0;
+                        if m.2 == 0 {
+                            old.remove(&id);
+                        }
                         assert_eq!(steps.contains(&Step::Gone { allocation: id }), gone);
                         machine.run(&steps);
                         if gone {
@@ -392,6 +397,11 @@ fn no_content_is_lost_or_seen_by_others() {
                     let steps = memory.want(id).unwrap_or_default();
                     let (finished, open) = steps.split_at(random.below(steps.len() as u64 + 1) as usize);
                     machine.run(finished);
+                    for (&id, m) in &model {
+                        if let Some(at) = memory.place(id).filter(|p| p.segment == 0 && m.2 != 0) {
+                            old.insert(id, at.offset / PAGE);
+                        }
+                    }
                     let lost = memory.forget(open);
                     machine.card.fill(888);
                     machine.shown.clear();
@@ -410,6 +420,10 @@ fn no_content_is_lost_or_seen_by_others() {
                     if at.segment == 0 { machine.fill(id, at, letter) } else { machine.system.insert(id, letter); }
                     model.get_mut(&id).unwrap().0 = letter;
                 }
+            }
+            for (id, at) in model.keys().filter_map(|&id| Some((id, memory.place(id).filter(|p| p.segment == 0)?.offset / PAGE))) {
+                let apart = |(o, &start): (&u32, &u64)| at + machine.pages[&id] <= start || start + machine.pages[o] <= at;
+                assert!(old.iter().all(apart), "somebody sees this from before the reset");
             }
             for (&id, m) in &model {
                 assert_eq!(memory.place(id), machine.shown.get(&id).copied());

@@ -44,6 +44,8 @@ struct Allocation {
     wanted: u32,
     /// Somebody looks at its memory directly, so it may not move.
     held: u32,
+    /// Its room before a reset. Whoever still looks there must not see others.
+    old: Option<Place>,
     ended: bool,
     used: u64,
 }
@@ -69,7 +71,7 @@ impl Memory {
         let id = self.next;
         self.next = id.checked_add(1).ok_or(Error::NoSpace)?;
         let allocation = Allocation {
-            size, align, segments, place: None, saved: false, wanted: 0, held: 0, ended: false, used: 0,
+            size, align, segments, place: None, saved: false, wanted: 0, held: 0, old: None, ended: false, used: 0,
         };
         self.allocations.insert(id, allocation);
         Ok(id)
@@ -78,6 +80,16 @@ impl Memory {
     /// How much of it a program may map.
     pub fn size(&self, id: u32) -> Option<u64> {
         self.allocations.get(&id).filter(|a| !a.ended).map(|a| a.size)
+    }
+
+    /// While its pages are looked at it could not get there.
+    pub fn only_on_card(&self, id: u32) -> bool {
+        let all = |a: &Allocation| a.segments.iter().all(|s| !self.segments[*s as usize].aperture);
+        self.allocations.get(&id).is_some_and(all)
+    }
+
+    pub fn held(&self, id: u32) -> bool {
+        self.allocations.get(&id).is_some_and(|a| a.held != 0)
     }
 
     pub fn place(&self, id: u32) -> Option<Place> {
@@ -119,6 +131,12 @@ impl Memory {
     pub fn unhold(&mut self, id: u32) -> Result<Vec<Step>> {
         let a = self.allocations.get_mut(&id).ok_or(Error::Invalid)?;
         a.held = a.held.checked_sub(1).ok_or(Error::Conflict)?;
+        if a.held == 0 {
+            if let Some(old) = a.old.take() {
+                let done = self.segments[old.segment as usize].heap.give(old.offset, a.size);
+                debug_assert!(done.is_ok());
+            }
+        }
         Ok(if a.ended && a.held == 0 { self.remove(id) } else { Vec::new() })
     }
 
@@ -131,8 +149,7 @@ impl Memory {
     }
 
     /// The card was reset and has lost everything. Returns what is lost for good.
-    /// First take every view of the card's memory away from the programs, also
-    /// of held allocations: their room is free from here on.
+    /// The room of held ones on the card stays theirs until they are let go.
     /// An older copy of these in the memory of the computer is out of date: the
     /// caller has to empty it, because an aperture would show it again.
     ///
@@ -144,8 +161,12 @@ impl Memory {
             a.wanted = 0;
             let Some(place) = a.place.take() else { continue };
             let segment = &mut self.segments[place.segment as usize];
-            let done = segment.heap.give(place.offset, a.size);
-            debug_assert!(done.is_ok());
+            if a.held != 0 && !segment.aperture {
+                a.old = Some(place);
+            } else {
+                let done = segment.heap.give(place.offset, a.size);
+                debug_assert!(done.is_ok());
+            }
             a.saved = segment.aperture;
             if !a.saved {
                 lost.push(id);

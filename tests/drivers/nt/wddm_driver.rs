@@ -23,7 +23,7 @@ mod setup;
 mod work;
 
 use abi_full::{Place as Function, Table};
-use engine::{Engine, Error, Ground, Outcome, Pages, Wish};
+use engine::{Engine, Error, Ground, Outcome, Pages, Protect, Seen, Wish};
 use memory::{abi::*, PAGE};
 use schedule::{abi::Notice, Item};
 use std::{
@@ -35,6 +35,7 @@ use std::{
 
 extern "C" {
     fn gpusim_table(table: *mut u64);
+    static mut gpusim_resources: u64;
 }
 
 thread_local! {
@@ -115,6 +116,13 @@ impl Ground for Computer {
         Some(physical)
     }
     fn unmap(&self, _: u64, _: u64) {
+        MAPPED.set(MAPPED.get() - 1);
+    }
+    fn hold(&self, _: u64, _: u64) -> bool {
+        MAPPED.set(MAPPED.get() + 1);
+        true
+    }
+    fn let_go(&self, _: u64, _: u64) {
         MAPPED.set(MAPPED.get() - 1);
     }
     fn notice(&self) -> Option<Notice> {
@@ -360,16 +368,194 @@ fn programs_draw_through_a_driver() {
     println!("{full} times full, {faults} faults, {kept} tries at foreign memory, {resets} resets");
     assert!(full > 50 && faults > 50 && kept > 50 && resets > 3);
     fences_and_foreign_numbers(&mut test);
+    fences_in_memory(&mut test);
+    reserved_addresses(&mut test);
+    groups(&mut test);
+    locked_memory(&mut test);
     long_work_makes_room(&mut test);
     a_dead_card_keeps_its_memory(test);
 }
 
 impl Test {
     fn begin(&mut self, program: usize, kind: u32) -> u64 {
+        self.begin_line(program, Line { kind, ..Default::default() })
+    }
+    fn begin_line(&mut self, program: usize, line: Line) -> u64 {
         let Program { id, context, commands: (allocation, address) } = self.programs[program];
-        unsafe { (self.seen(allocation, 0) as *mut Line).write(Line { kind, ..Default::default() }) };
+        unsafe { (self.seen(allocation, 0) as *mut Line).write(line) };
         self.engine.submit(id, context, address, size_of::<Line>() as u32, Vec::new()).unwrap()
     }
+}
+
+/// The card raises a fence by writing, and the program just reads it.
+fn fences_in_memory(test: &mut Test) {
+    let bad = Err(Error::Memory(memory::Error::Invalid));
+    let (a, b) = (test.programs[0].id, test.programs[1].id);
+    let (fence, at) = test.engine.add_seen_fence(a, 5).unwrap();
+    assert_eq!(test.engine.fence_page(b, fence), None);
+    let value = test.engine.fence_page(a, fence).unwrap() as *const u64;
+    let value = || unsafe { value.read_volatile() };
+    assert_eq!(value(), 5);
+    // Another program waits for what this one writes.
+    let context = test.programs[1].context;
+    test.engine.push(b, context, Item::Wait { fence, value: 7 }).unwrap();
+    let job = test.begin(1, FILL);
+    let raise = |c| Line { kind: FILL, count: 1, b: at, c, a: 0 };
+    assert_eq!(test.engine.poll(), []);
+    let own = test.begin_line(0, raise(8));
+    let ended: Vec<_> = (0..4).flat_map(|_| test.engine.poll()).collect();
+    assert_eq!(ended, [(own, Outcome::Done), (job, Outcome::Done)]);
+    assert_eq!((value(), test.engine.fence(fence)), (8, Some(8)));
+    // It never goes back, and a signal of the program shows as well.
+    assert_eq!(test.draw(0, raise(2)), Outcome::Done);
+    test.engine.poll();
+    assert_eq!((value(), test.engine.fence(fence)), (8, Some(8)));
+    test.engine.signal(fence, 11).unwrap();
+    assert_eq!(value(), 11);
+    test.engine.push(a, test.programs[0].context, Item::Signal { fence, value: 12 }).unwrap();
+    test.engine.poll();
+    assert_eq!(value(), 12);
+    // The card writes just before the program raises it to less.
+    unsafe { (test.engine.fence_page(a, fence).unwrap() as *mut u64).write_volatile(20) };
+    test.engine.signal(fence, 13).unwrap();
+    assert_eq!((value(), test.engine.fence(fence)), (20, Some(20)));
+    assert_eq!(test.engine.unmap(a, at, PAGE), bad);
+    assert_eq!(test.draw(1, raise(99)), Outcome::Fault(at), "a foreign fence");
+    test.engine.remove_fence(fence);
+    assert_eq!(test.draw(0, raise(13)), Outcome::Fault(at), "it still sees this");
+}
+
+fn groups(test: &mut Test) {
+    let open = || unsafe { (&raw const gpusim_resources).read_volatile() };
+    let id = test.programs[0].id;
+    let wish = |pages: &[u64]| -> Vec<Vec<u8>> {
+        pages.iter().map(|p| [p * PAGE, 1].iter().flat_map(|w| w.to_le_bytes()).collect()).collect()
+    };
+    let made = test.engine.add_allocations(id, wish(&[1, 2, 3]), vec![7; 5], true).unwrap();
+    let ids: Vec<u32> = made.iter().map(|m| m.0).collect();
+    assert_eq!((ids.len(), open()), (3, 1));
+    for (i, &a) in ids.iter().enumerate() {
+        assert_eq!(test.engine.pages(a).unwrap().len(), i + 1);
+        test.engine.want(id, a).unwrap();
+        let at = test.engine.map(id, a, 0, PAGE, 0, true).unwrap();
+        assert_eq!(test.draw(0, Line { kind: FILL, count: 1, b: at, ..Default::default() }), Outcome::Done);
+    }
+    for (left, &a) in ids.iter().enumerate() {
+        assert_eq!(open(), 1, "{left} are gone");
+        test.engine.remove_allocation(id, a).unwrap();
+    }
+    assert_eq!(open(), 0);
+    // One of them is too large for the card, so none is made.
+    let before = FREED.load(Ordering::Relaxed);
+    assert!(test.engine.add_allocations(id, wish(&[1, 2, 1000]), Vec::new(), true).is_err());
+    assert_eq!((open(), FREED.load(Ordering::Relaxed) - before), (0, 3));
+    assert!(test.engine.add_allocations(id, Vec::new(), Vec::new(), true).is_err());
+    test.engine.add_allocations(id, wish(&[1; 200]), Vec::new(), false).unwrap().into_iter().for_each(|(a, _)| {
+        test.engine.remove_allocation(id, a).unwrap();
+    });
+}
+
+fn reserved_addresses(test: &mut Test) {
+    let bad = Error::Memory(memory::Error::Invalid);
+    let conflict = Error::Memory(memory::Error::Conflict);
+    let id = test.programs[0].id;
+    let new = test.create(id, 4, 1).unwrap();
+    test.engine.want(id, new).unwrap();
+    let write = Protect { write: true, ..Default::default() };
+    let at = test.engine.reserve(id, 64 * PAGE, (0, 3 << 34, 3 << 35)).unwrap();
+    assert_eq!(at, 3 << 34);
+    assert_eq!(test.engine.reserve(id, PAGE, (at + PAGE, 0, 0)), Err(conflict));
+    let fill = |b| Line { kind: FILL, count: 1, b, ..Default::default() };
+    assert_eq!(test.draw(0, fill(at)), Outcome::Fault(at));
+    let inside = at + 5 * PAGE;
+    assert_eq!(test.engine.map_between(id, new, (0, 9 * PAGE), (inside, 0, 0), write), Err(bad), "more than it has");
+    assert_eq!(test.engine.map_between(id, new, (0, 4 * PAGE), (at + 62 * PAGE, 0, 0), write), Err(conflict));
+    assert_eq!(test.engine.map_between(id, new, (0, 4 * PAGE), (inside, 0, 0), write), Ok(inside));
+    assert_eq!(test.draw(0, fill(inside)), Outcome::Done);
+    assert_eq!(test.draw(0, fill(at)), Outcome::Fault(at), "only reserved");
+    test.engine.unmap(id, at, 64 * PAGE).unwrap();
+    assert_eq!(test.draw(0, fill(inside)), Outcome::Fault(inside));
+    assert_eq!(test.engine.reserve(id, 64 * PAGE, (at, 0, 0)), Ok(at), "all of it is free again");
+    test.engine.unmap(id, at, 64 * PAGE).unwrap();
+    let low = test.engine.map_between(id, new, (0, PAGE), (0, 5 << 33, 6 << 33), write).unwrap();
+    assert_eq!(low, 5 << 33);
+    // What the driver keeps for itself stays free of programs, also in its gaps.
+    let theirs = 7 << 33;
+    for place in [theirs, theirs + 47 * PAGE] {
+        assert!(test.engine.map_between(id, new, (0, PAGE), (place, 0, 0), write).is_err());
+        assert_eq!(test.engine.unmap(id, place, PAGE), Err(bad));
+    }
+    let context = test.engine.add_context(id, 0, &[]).unwrap();
+    test.engine.remove_context(id, context);
+    assert!(test.engine.reserve(id, 48 * PAGE, (theirs, 0, 0)).is_err());
+    assert_eq!(test.draw(0, fill(low)), Outcome::Done, "its context still has its state");
+    test.engine.remove_allocation(id, new).unwrap();
+}
+
+fn locked_memory(test: &mut Test) {
+    let conflict = Err(Error::Memory(memory::Error::Conflict));
+    let id = test.programs[0].id;
+    let foreign = test.programs[1].id;
+    // Only on the card: it is brought there and stays.
+    let card = test.create(id, 3, 1).unwrap();
+    let Ok(Seen::Card { physical, bytes }) = test.engine.lock(id, card) else { panic!() };
+    assert_eq!((physical as *mut u32, bytes), (test.seen(card, 0), 3 * PAGE));
+    assert!(test.engine.lock(foreign, card).is_err() && test.engine.unlock(foreign, card).is_err());
+    assert_eq!(test.engine.remove_allocation(id, card), conflict);
+    let place = test.engine.place(card);
+    let mut others = Vec::new();
+    loop {
+        let other = test.create(id, 20, 1).unwrap();
+        others.push(other);
+        if test.engine.want(id, other).is_err() {
+            break;
+        }
+    }
+    assert_eq!(test.engine.place(card), place);
+    others.into_iter().for_each(|o| test.engine.remove_allocation(id, o).unwrap());
+    // With an aperture the pages stay the same wherever it is.
+    let both = test.create(id, 2, 3).unwrap();
+    let Ok(Seen::Pages(pages)) = test.engine.lock(id, both) else { panic!() };
+    unsafe { (pages[1] as *mut [u64; 512]).write([0x77; 512]) };
+    test.engine.want(id, both).unwrap();
+    assert_eq!(test.engine.place(both).unwrap().segment, 1);
+    let (from, to) = (test.engine.map(id, both, 0, 2 * PAGE, 0, false).unwrap(), test.engine.map(id, card, 0, PAGE, 0, true).unwrap());
+    let line = Line { kind: COPY, count: 1, a: from + PAGE, b: to, c: 0 };
+    assert_eq!(test.draw(0, line), Outcome::Done);
+    assert_eq!(unsafe { (physical as *const u64).read() }, 0x77);
+    test.engine.unlock(id, both).unwrap();
+    assert_eq!(test.engine.unlock(id, both), conflict);
+    test.engine.remove_allocation(id, both).unwrap();
+
+    // After a reset the program still looks there, so nobody else may get it.
+    let hang = Line { kind: HANG, ..Default::default() };
+    let (fence, _) = test.engine.add_seen_fence(id, 1).unwrap();
+    let value = test.engine.fence_page(id, fence).unwrap() as *const u64;
+    assert_eq!(test.draw(1, hang), Outcome::Lost);
+    CLOCK.set(CLOCK.get() + 60_000);
+    assert_eq!(unsafe { value.read_volatile() }, u64::MAX, "who waits has to wake up");
+    let new = test.engine.add_program().unwrap();
+    let mut taken = Vec::new();
+    loop {
+        let other = test.create(new, 3, 1).unwrap();
+        if test.engine.want(new, other).is_err() {
+            break;
+        }
+        taken.push(test.engine.place(other).unwrap().offset);
+    }
+    let old = place.unwrap().offset;
+    assert!(taken.len() > 100 && taken.iter().all(|t| !(old..old + bytes).contains(t)), "it sees memory of others");
+    test.engine.unlock(id, card).unwrap();
+    let other = test.create(new, 3, 1).unwrap();
+    test.engine.want(new, other).unwrap();
+    let at = test.engine.place(other).unwrap().offset;
+    assert!(at < old + bytes && old < at + bytes, "its room is free now");
+    test.engine.remove_program(new);
+    for program in std::mem::take(&mut test.programs) {
+        test.engine.remove_program(program.id);
+    }
+    test.all.clear();
+    (0..2).for_each(|_| test.add_program());
 }
 
 /// Memory of one program changes while another one, or itself, works for long.

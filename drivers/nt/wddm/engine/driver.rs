@@ -20,6 +20,9 @@ use alloc::vec::Vec;
 /// Our name for the process, device and context of the system. No program has it.
 pub(super) const SYSTEM: u64 = u32::MAX as u64;
 
+/// AllowUserModeMapping in DXGKARGCB_RESERVEGPUVIRTUALADDRESSRANGE
+const FOR_PROGRAMS: u32 = 1;
+
 impl<G: Ground> Engine<G> {
     /// DxgkCbCreateContextAllocation
     pub fn driver_allocation(&mut self, wish: &mut DriverAllocation) -> Result<()> {
@@ -116,16 +119,20 @@ impl<G: Ground> Engine<G> {
 
     /// DxgkCbReserveGpuVirtualAddressRange: addresses that no program gets
     pub fn driver_range(&mut self, wish: &mut DriverRange) -> Result<()> {
-        let space = match wish.process {
-            SYSTEM => &mut self.system_space,
+        let (space, aside) = match wish.process {
+            SYSTEM => (&mut self.system_space, None),
             process => {
                 let id = u32::try_from(process).map_err(|_| INVALID)?;
-                &mut self.books.programs.get_mut(&id).ok_or(INVALID)?.space
+                let p = self.books.programs.get_mut(&id).ok_or(INVALID)?;
+                (&mut p.space, Some(&mut p.aside))
             }
         };
         let align = u64::from(wish.align.max(1));
         let start = if wish.base != 0 { wish.base } else { space.find(wish.bytes, align, 0, 0)? };
         space.reserve(start, wish.bytes)?;
+        if let Some(aside) = aside.filter(|_| wish.flags & FOR_PROGRAMS == 0) {
+            aside.push((start, start + wish.bytes));
+        }
         wish.start = start;
         Ok(())
     }
@@ -136,14 +143,14 @@ impl<G: Ground> Engine<G> {
         if let Some(a) = self.books.allocations.get(&ours) {
             return Some(if opened { a.opened } else { a.handle });
         }
-        self.kept.get(&ours).filter(|_| !opened).map(|k| k.0)
+        self.kept.get(&ours).filter(|_| !opened).map(|k| k.handle)
     }
     /// DxgkCbAcquireHandleData: it stays valid until it is let go as often.
     pub fn keep_name(&mut self, ours: u32, opened: bool) -> Option<u64> {
         let name = self.driver_name(ours, opened)?;
         let count = match self.books.allocations.get_mut(&ours) {
             Some(a) => &mut a.kept,
-            None => &mut self.kept.get_mut(&ours)?.1,
+            None => &mut self.kept.get_mut(&ours)?.count,
         };
         *count = count.checked_add(1)?;
         Some(name)
@@ -151,12 +158,12 @@ impl<G: Ground> Engine<G> {
     pub fn let_name_go(&mut self, ours: u32) {
         if let Some(a) = self.books.allocations.get_mut(&ours) {
             a.kept = a.kept.saturating_sub(1);
-        } else if let Some((handle, count)) = self.kept.get_mut(&ours) {
-            *count -= 1;
-            if *count == 0 {
-                let handle = *handle;
+        } else if let Some(kept) = self.kept.get_mut(&ours) {
+            kept.count -= 1;
+            if kept.count == 0 {
+                let (handle, resource) = (kept.handle, kept.resource);
                 self.kept.remove(&ours);
-                self.destroy_handle(handle);
+                self.destroy_handle(handle, resource);
             }
         }
     }

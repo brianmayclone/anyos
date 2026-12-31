@@ -1,14 +1,184 @@
 // SPDX-License-Identifier: MIT
 // gdi32 entry points that talk to a Windows display driver, for PE32 and PE32+.
-// They exist on every Windows. No such driver runs here, so they refuse with
-// an NTSTATUS, and libraries that ask one for vendor data take their default.
-#include "dispatcher.h"
+// The kernel checks and serves them, see drivers/nt/wddm/user.rs. Without such
+// a driver they refuse with an NTSTATUS, and libraries that ask one for vendor
+// data take their default.
+#include "display_registry.h"
 enum { INVALID_PARAMETER = 0xc000000du, NOT_SUPPORTED = 0xc00000bbu };
-typedef struct { uintptr_t dc; u32 adapter, luid[2], source; } OpenFromDc; // D3DKMT_OPENADAPTERFROMHDC
 
+// In the order of the kernel, the position is the number of the call. OWN: with a function below.
+#define CALLS(X, OWN) \
+    X(OpenAdapterFromLuid) \
+    X(CloseAdapter) \
+    X(EnumAdapters) \
+    X(EnumAdapters2) \
+    OWN(QueryAdapterInfo) \
+    X(Escape) \
+    X(EnumAdapters3) \
+    X(AcquireKeyedMutex) \
+    X(AcquireKeyedMutex2) \
+    X(ChangeSurfacePointer) \
+    X(ChangeVideoMemoryReservation) \
+    X(CheckMonitorPowerState) \
+    X(CheckMultiPlaneOverlaySupport2) \
+    X(CheckSharedResourceAccess) \
+    X(CheckVidPnExclusiveOwnership) \
+    X(ConfigureSharedResource) \
+    X(CreateAllocation) \
+    X(CreateContext) \
+    X(CreateContextVirtual) \
+    X(CreateDevice) \
+    X(CreateHwQueue) \
+    X(CreateKeyedMutex) \
+    X(CreateKeyedMutex2) \
+    X(CreateOverlay) \
+    X(CreatePagingQueue) \
+    X(CreateSynchronizationObject) \
+    X(CreateSynchronizationObject2) \
+    X(DestroyAllocation) \
+    X(DestroyAllocation2) \
+    X(DestroyContext) \
+    X(DestroyDevice) \
+    X(DestroyHwQueue) \
+    X(DestroyKeyedMutex) \
+    X(DestroyOverlay) \
+    X(DestroyPagingQueue) \
+    X(DestroySynchronizationObject) \
+    X(Evict) \
+    X(FlipOverlay) \
+    X(FreeGpuVirtualAddress) \
+    X(GetContextSchedulingPriority) \
+    X(GetDeviceState) \
+    X(GetDisplayModeList) \
+    X(GetMultisampleMethodList) \
+    X(GetOverlayState) \
+    X(GetPresentHistory) \
+    X(GetRuntimeData) \
+    X(GetScanLine) \
+    X(GetSharedPrimaryHandle) \
+    X(InvalidateActiveVidPn) \
+    X(InvalidateCache) \
+    X(Lock) \
+    X(Lock2) \
+    X(MakeResident) \
+    X(MapGpuVirtualAddress) \
+    X(OpenAdapterFromDeviceName) \
+    X(OpenAdapterFromGdiDisplayName) \
+    X(OpenKeyedMutex) \
+    X(OpenKeyedMutex2) \
+    X(OpenNtHandleFromName) \
+    X(OpenResource) \
+    X(OpenResourceFromNtHandle) \
+    X(OpenSyncObjectFromNtHandle) \
+    X(OpenSyncObjectFromNtHandle2) \
+    X(OpenSyncObjectNtHandleFromName) \
+    X(OpenSynchronizationObject) \
+    X(PollDisplayChildren) \
+    X(Present) \
+    X(QueryAllocationResidency) \
+    X(QueryResourceInfo) \
+    X(QueryResourceInfoFromNtHandle) \
+    X(QueryVideoMemoryInfo) \
+    X(ReclaimAllocations2) \
+    X(RegisterTrimNotification) \
+    X(ReleaseKeyedMutex) \
+    X(ReleaseKeyedMutex2) \
+    X(Render) \
+    X(ReserveGpuVirtualAddress) \
+    X(SetAllocationPriority) \
+    X(SetContextInProcessSchedulingPriority) \
+    X(SetContextSchedulingPriority) \
+    X(SetDisplayMode) \
+    X(SetGammaRamp) \
+    X(SetQueuedLimit) \
+    X(SetVidPnSourceOwner) \
+    X(SetVidPnSourceOwner1) \
+    X(SignalSynchronizationObject) \
+    X(SignalSynchronizationObject2) \
+    X(SignalSynchronizationObjectFromCpu) \
+    X(SignalSynchronizationObjectFromGpu) \
+    X(SignalSynchronizationObjectFromGpu2) \
+    X(SubmitCommand) \
+    X(SubmitCommandToHwQueue) \
+    X(SubmitPresentToHwQueue) \
+    X(SubmitSignalSyncObjectsToHwQueue) \
+    X(SubmitWaitForSyncObjectsToHwQueue) \
+    X(Unlock) \
+    X(Unlock2) \
+    X(UnregisterTrimNotification) \
+    X(UpdateGpuVirtualAddress) \
+    X(UpdateOverlay) \
+    X(WaitForSynchronizationObject) \
+    X(WaitForSynchronizationObject2) \
+    X(WaitForSynchronizationObjectFromCpu) \
+    X(WaitForSynchronizationObjectFromGpu) \
+    X(WaitForVerticalBlankEvent)
+
+#ifdef _M_IX86
+static u32 kernel(u32 call, void *data) { return wxe_call(0x343, call, U(data), 0, 0); }
+#else
+DISPATCH_IMPORT u32 WxeDisplayDriver(u32, void *);
+static u32 kernel(u32 call, void *data) { return WxeDisplayDriver(call, data); }
+#endif
+#define NUMBER(name) CALL_##name,
+enum { CALLS(NUMBER, NUMBER) };
+#define ENTRY(name) u32 WIN(D3DKMT##name, 4) D3DKMT##name(void *data) { return kernel(CALL_##name, data); }
+#define NOTHING(name)
+CALLS(ENTRY, NOTHING)
+
+typedef struct { u32 adapter, type; void *data; u32 bytes; } Question; // D3DKMT_QUERYADAPTERINFO
+enum { PLACE = 6, NAMES = 31, REGISTRY = 48 };
+u32 WIN(D3DKMTQueryAdapterInfo, 4) D3DKMTQueryAdapterInfo(Question *question) {
+    if (!question || question->type != REGISTRY) return kernel(CALL_QueryAdapterInfo, question);
+    // The kernel checks the handle and tells which card it is.
+    Card card;
+    u32 names[7] = {0};
+    Question place = {question->adapter, PLACE, card.place, sizeof card.place};
+    Question ids = {question->adapter, NAMES, names, sizeof names};
+    u32 status = kernel(CALL_QueryAdapterInfo, &place);
+    if (!status) status = kernel(CALL_QueryAdapterInfo, &ids);
+    if (status) return status;
+    card.vendor = names[1], card.device = names[2];
+    return wxe_display_registry(&card, question->data, question->bytes);
+}
+
+typedef struct { uintptr_t dc; u32 adapter, luid[2], source; } OpenFromDc; // D3DKMT_OPENADAPTERFROMHDC
 u32 WIN(D3DKMTOpenAdapterFromHdc, 4) D3DKMTOpenAdapterFromHdc(OpenFromDc *open) {
     if (!open || !open->dc) return INVALID_PARAMETER;
     open->adapter = open->luid[0] = open->luid[1] = open->source = 0;
     return NOT_SUPPORTED;
 }
-u32 WIN(D3DKMTEscape, 4) D3DKMTEscape(const void *escape) { return escape ? NOT_SUPPORTED : INVALID_PARAMETER; }
+
+// These have no structure of their own, or nothing behind them. A driver looks
+// for all of them by name before it uses any.
+#define REFUSED(name) u32 WIN(D3DKMT##name, 4) D3DKMT##name(const void *data) { \
+    return data ? NOT_SUPPORTED : INVALID_PARAMETER; }
+#ifndef _M_IX86 // dc_memory.c has them for 32 bits.
+REFUSED(CreateDCFromMemory)
+REFUSED(DestroyDCFromMemory)
+#endif
+REFUSED(PresentMultiPlaneOverlay2)
+REFUSED(RegisterBudgetChangeNotification)
+REFUSED(UnregisterBudgetChangeNotification)
+REFUSED(WaitForIdle)
+// All programs have the same priority on a card.
+enum { NORMAL_CLASS = 2, HIGHEST_CLASS = 5, ACCESS_DENIED = 0xc0000022u };
+u32 WIN(D3DKMTGetProcessSchedulingPriorityClass, 8) D3DKMTGetProcessSchedulingPriorityClass(uintptr_t process, u32 *class) {
+    if (!process || !class) return INVALID_PARAMETER;
+    *class = NORMAL_CLASS;
+    return 0;
+}
+u32 WIN(D3DKMTSetProcessSchedulingPriorityClass, 8) D3DKMTSetProcessSchedulingPriorityClass(uintptr_t process, u32 class) {
+    if (!process || class > HIGHEST_CLASS) return INVALID_PARAMETER;
+    return class == NORMAL_CLASS ? 0 : ACCESS_DENIED;
+}
+// No program can own the whole screen.
+u32 WIN(D3DKMTReleaseProcessVidPnSourceOwners, 4) D3DKMTReleaseProcessVidPnSourceOwners(uintptr_t process) {
+    return process ? 0 : INVALID_PARAMETER;
+}
+u32 WIN(D3DKMTCheckExclusiveOwnerShip, 0) D3DKMTCheckExclusiveOwnerShip(void) { return 0; }
+u32 WIN(D3DKMTShareObjects, 20) D3DKMTShareObjects(u32 count, const u32 *objects, const void *names, u32 access,
+                                                   uintptr_t *shared) {
+    (void)names, (void)access;
+    return count && objects && shared ? NOT_SUPPORTED : INVALID_PARAMETER;
+}
