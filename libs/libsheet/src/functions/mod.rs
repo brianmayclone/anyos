@@ -220,6 +220,7 @@ static RUN: &[(&str, Run)] = &[
     ("DGET", Whole(conditional::dget)),
     ("DMAX", Whole(|m, a| conditional::database(m, a, |l| num(l.iter().copied().reduce(f64::max).unwrap_or(0.0))))),
     ("DMIN", Whole(|m, a| conditional::database(m, a, |l| num(l.iter().copied().reduce(f64::min).unwrap_or(0.0))))),
+    ("DOLLAR", Each(text::dollar)),
     ("DOLLARDE", Each(money::dollarde)),
     ("DOLLARFR", Each(money::dollarfr)),
     ("DPRODUCT", Whole(|m, a| conditional::database(m, a, |l| num(l.iter().copied().reduce(|a, b| a * b).unwrap_or(0.0))))),

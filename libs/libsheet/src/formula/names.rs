@@ -119,6 +119,7 @@ pub static FUNCTIONS: &[Definition] = &[
     f("DGET", "DBAUSZUG", 3, 3, 0),
     f("DMAX", "DBMAX", 3, 3, 0),
     f("DMIN", "DBMIN", 3, 3, 0),
+    f("DOLLAR", "DM", 1, 2, 0),
     f("DOLLARDE", "NOTIERUNGDEZ", 2, 2, 0),
     f("DOLLARFR", "NOTIERUNGBRU", 2, 2, 0),
     f("DPRODUCT", "DBPRODUKT", 3, 3, 0),

@@ -4,6 +4,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### anyCal
+
+- anyCal is new: a program for tables, with formulas, several sheets, number formats, sorting, filters, frozen rows and columns, charts and printing. (#3109)
+- It opens XLSX, ODS, CSV and XLS files and saves XLSX, ODS and CSV. What a kind of file cannot hold is named before saving. Macros are kept in XLSM files, but never run. (#3109)
+- A formula that anyCal does not know keeps the result of the file and is marked, instead of showing a wrong number. (#3109)
+
 ### Linux, Mac and Android programs
 
 - `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).

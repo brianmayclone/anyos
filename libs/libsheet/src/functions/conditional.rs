@@ -17,12 +17,12 @@ fn meeting(m: &mut Machine, conditions: &[(Place, Criterion)], visit: &mut dyn F
         m.need(*id, *area)?;
     }
     // A condition that no empty cell meets needs a look at few cells only
-    let first = conditions.iter().position(|(_, c)| !c.fits(&Value::Empty));
+    let first = conditions.iter().position(|(_, c)| !c.fits(m, &Value::Empty));
     if let Some(first) = first {
         let ((id, area), criterion) = &conditions[first];
         let sheet = m.sheet(*id)?;
         for (at, cell) in sheet.cells(*area) {
-            if !criterion.fits(&cell.value) {
+            if !criterion.fits(m, &cell.value) {
                 continue;
             }
             let (row, column) = (at.row - area.first.row, at.column - area.first.column);
@@ -49,7 +49,7 @@ fn meeting(m: &mut Machine, conditions: &[(Place, Criterion)], visit: &mut dyn F
 
 fn meets(m: &Machine, conditions: &[(Place, Criterion)], except: usize, row: u32, column: u32) -> Answer<bool> {
     for (at, ((id, area), criterion)) in conditions.iter().enumerate() {
-        if at != except && !criterion.fits(m.sheet(*id)?.value(At::new(area.first.row + row, area.first.column + column))) {
+        if at != except && !criterion.fits(m, m.sheet(*id)?.value(At::new(area.first.row + row, area.first.column + column))) {
             return Ok(false);
         }
     }
@@ -183,7 +183,7 @@ fn records(m: &mut Machine, args: &[Arg]) -> Answer<Vec<Value>> {
     let last = m.filled(table_id, table)?.last.row;
     let mut found = Vec::new();
     for row in table.first.row + 1..=last {
-        if ways.iter().any(|way| way.iter().all(|(column, c)| c.fits(sheet.value(At::new(row, *column))))) {
+        if ways.iter().any(|way| way.iter().all(|(column, c)| c.fits(m, sheet.value(At::new(row, *column))))) {
             // Without a field each row counts
             found.push(field.map_or(Value::Bool(true), |column| sheet.value(At::new(row, column)).clone()));
         }

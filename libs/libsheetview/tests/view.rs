@@ -327,3 +327,22 @@ fn scrolled_cells_do_not_show_on_frozen_ones() {
         assert!((frozen.top..600).all(|y| (frozen.left..frozen.right).all(|x| same(x, y))), "{scroll}");
     }
 }
+
+#[test]
+fn a_number_shrinks_a_little_before_it_disappears() {
+    let (mut book, id) = book();
+    put(&mut book, id, "A1", Value::Number(123_456.0));
+    let texts = |book: &mut Workbook, width: u32| {
+        book.sheet_mut(id).unwrap().columns.insert(0, Column { width: Some(width), ..Column::default() });
+        let mut view = view(book, 100);
+        view.head = (0, 0);
+        let mut frame = Frame::recorder(800, 600, &Boxes);
+        paint(&mut frame, &view, &book.sheets()[0], &book.styles, &Words(&book.sheets()[0]), &COLOURS, &Extras::default());
+        frame.recorded().iter().filter_map(|op| match op { libsheetview::Op::Text { text, size, .. } => Some((text.clone(), *size)), _ => None }).collect::<Vec<_>>()
+    };
+    // Six letters are 44 pixels wide, a pixel is 9525 EMU, and there is a margin
+    let (wide, less, narrow) = (texts(&mut book, 700_000), texts(&mut book, 430_000), texts(&mut book, 300_000));
+    assert_eq!((wide[0].0.as_str(), less[0].0.as_str()), ("123456", "123456"));
+    assert!(less[0].1 < wide[0].1 && less[0].1 > wide[0].1 * 0.8, "{less:?} {wide:?}");
+    assert!(narrow[0].0.starts_with('#'), "{narrow:?}");
+}

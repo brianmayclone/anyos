@@ -247,6 +247,18 @@ pub(super) fn fixed(m: &mut Machine, v: &[Value]) -> Answer {
     say(&libnumfmt::show(libnumfmt::digits::round(number, decimals), &code, m.book.locale, false).text)
 }
 
+/// The usual currency of the language. A negative amount in dollars stands in brackets.
+pub(super) fn dollar(m: &mut Machine, v: &[Value]) -> Answer {
+    let number = m.number(&v[0])?;
+    let decimals = v.get(1).map_or(Ok(2.0), |v| m.number(v))?.clamp(-127.0, 127.0) as i32;
+    let digits = format!("{}{}", if decimals > 0 { "." } else { "" }, "0".repeat(decimals.max(0) as usize));
+    let mut code = m.book.locale.currency_format().replace(".00", &digits);
+    if m.book.locale.language == "en" {
+        code = format!("{code};({code})");
+    }
+    say(&libnumfmt::show(libnumfmt::digits::round(number, decimals), &code, m.book.locale, false).text)
+}
+
 /// All values of some arguments as texts, empty cells as well.
 fn texts(m: &mut Machine, args: &[Arg], visit: &mut dyn FnMut(&str) -> Answer<()>) -> Answer<()> {
     for arg in args {

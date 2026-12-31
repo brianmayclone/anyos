@@ -91,7 +91,7 @@ fn look(change: impl FnMut(&mut Style)) {
 }
 
 impl Inspector {
-    pub fn new(win: &ui::Window) -> Self {
+    pub fn new(win: &ui::Window, open: bool) -> Self {
         let panel = ui::View::new();
         panel.set_position(0, 0);
         let mut page = Page::new(&panel);
@@ -197,7 +197,7 @@ impl Inspector {
         scroll.set_size(WIDTH, 300);
         scroll.add(&panel);
         win.add(&scroll);
-        let inspector = Inspector { scroll, panel, open: true, number, font, size, ink, fill, wrap, toggles, labels: page.labels, fonts: Vec::new(), sizes: Vec::new(), shown: None };
+        let inspector = Inspector { scroll, panel, open, number, font, size, ink, fill, wrap, toggles, labels: page.labels, fonts: Vec::new(), sizes: Vec::new(), shown: None };
         inspector.paint();
         inspector
     }

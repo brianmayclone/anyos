@@ -9,6 +9,8 @@ pub(crate) struct Criterion {
     how: Compare,
     with: Value,
     pattern: Option<Vec<Piece>>,
+    /// The condition as it was written, if it is a number
+    typed: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,19 +25,21 @@ impl Criterion {
         let Value::Text(text) = value else {
             // A condition that points to an empty cell means 0
             let with = if value.is_empty() { Value::Number(0.0) } else { value.clone() };
-            return Criterion { how: Compare::Equal, with, pattern: None };
+            return Criterion { how: Compare::Equal, with, pattern: None, typed: None };
         };
         let (how, rest) = [("<>", Compare::Not), ("<=", Compare::LessEqual), (">=", Compare::GreaterEqual), ("=", Compare::Equal), ("<", Compare::Less), (">", Compare::Greater)]
             .into_iter()
             .find_map(|(sign, how)| Some((how, text.strip_prefix(sign)?)))
             .unwrap_or((Compare::Equal, text));
         let typed = Value::text(rest);
+        let mut kept = None;
         let with = if rest.is_empty() {
             // `=` and `<>` ask for empty cells, `""` for empty texts too
             if text.is_empty() { typed } else { Value::Empty }
         } else if let Some(error) = crate::Error::from_code(rest) {
             Value::Error(error)
         } else if let Ok(number) = machine.number(&typed) {
+            kept = Some(typed);
             Value::Number(number)
         } else if let Ok(truth) = machine.truth(&typed) {
             Value::Bool(truth)
@@ -46,16 +50,22 @@ impl Criterion {
             (Value::Text(text), Compare::Equal | Compare::Not) if text.contains(['*', '?', '~']) => Some(pattern(text)),
             _ => None,
         };
-        Criterion { how, with, pattern }
+        Criterion { how, with, pattern, typed: kept }
     }
 
-    pub fn fits(&self, value: &Value) -> bool {
+    pub fn fits(&self, machine: &Machine, value: &Value) -> bool {
         let equal = || match (&self.with, value) {
             (Value::Empty, _) => value.is_empty(),
             (Value::Text(text), Value::Empty) => text.is_empty(),
             (Value::Text(_), Value::Text(found)) if self.pattern.is_some() => self.pattern.as_ref().is_some_and(|p| matches(p, found)),
             (Value::Number(_), Value::Number(_)) | (Value::Bool(_), Value::Bool(_)) | (Value::Text(_), Value::Text(_)) => compare(value, &self.with) == Ordering::Equal,
             (Value::Error(a), Value::Error(b)) => a == b,
+            // Texts that are numbers, such as post codes. With more than 15 digits, as in the
+            // number of an account, different ones would become the same number
+            (Value::Number(number), Value::Text(found)) => {
+                self.typed.as_ref().is_some_and(|typed| compare(value, typed) == Ordering::Equal)
+                    || found.bytes().filter(u8::is_ascii_digit).count() <= 15 && machine.number(value).is_ok_and(|n| n == *number)
+            }
             _ => false,
         };
         let order = |fits: fn(Ordering) -> bool| match (&self.with, value) {

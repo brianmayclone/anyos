@@ -129,8 +129,11 @@ fn main() {
     libfont_client::init();
 
     let (_, _, width, height) = ui::work_area();
-    let win = ui::Window::new(NAME, -1, -1, width.saturating_sub(80).clamp(720, 1180), height.saturating_sub(80).clamp(440, 760));
-    win.set_min_size(720, 440);
+    // A small screen, or a large one with a high scale, is used up to a narrow edge
+    let size = |room: u32, most: u32| room.saturating_sub((room / 5).min(80)).min(most);
+    let (width, height) = (size(width, 1180).max(480), size(height, 760).max(320));
+    let win = ui::Window::new(NAME, -1, -1, width, height);
+    win.set_min_size(480, 320);
     let doc = Document::new(empty_book());
     let sheet = doc.book().sheets()[0].id();
     // What fills the window comes last.
@@ -138,7 +141,7 @@ fn main() {
     let find = finding::FindBar::new(&win);
     let status = status::Status::new(&win);
     let tabs = tabs::Tabs::new(&win);
-    let inspector = inspector::Inspector::new(&win);
+    let inspector = inspector::Inspector::new(&win, width >= 760);
     let charts = chart_panel::ChartPanel::new(&win);
     let board = board::Board::new(&win);
     let menu = ui::MenuBar::set(win.id(), menu::build().build());

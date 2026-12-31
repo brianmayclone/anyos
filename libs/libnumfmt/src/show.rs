@@ -250,13 +250,14 @@ fn fraction(size: f64, sign: bool, parts: &[Part], slash: usize) -> String {
     if sign && (whole > 0.0 || top > 0) {
         text.push('-');
     }
-    if upper.is_some() && (whole > 0.0 || top == 0) {
+    let forced = upper.is_some_and(|gap| parts[..gap].iter().any(|p| matches!(p, Part::Digit('0'))));
+    if upper.is_some() && (whole > 0.0 || top == 0 || forced) {
         text.push_str(&Digits::of(whole).plain('.'));
     }
     if top == 0 && upper.is_some() {
         return text;
     }
-    if upper.is_some() && whole > 0.0 {
+    if upper.is_some() && (whole > 0.0 || forced) {
         text.push(' ');
     }
     text + &format!("{top}/{bottom}")
@@ -298,7 +299,12 @@ fn dates(number: f64, section: &Section, locale: &Locale) -> Option<String> {
     }
     let parts = section.parts.iter().filter_map(|p| if let Part::Parts(n) = p { Some(*n as u32) } else { None }).max().unwrap_or(0);
     let per_second = 10u64.pow(parts);
-    let (day, units) = date::clock(number, per_second);
+    let (mut day, units) = date::clock(number, per_second);
+    let timed = |p: &Part| matches!(p, Part::Hour(_) | Part::Minute(_) | Part::Second(_) | Part::Parts(_) | Part::AllHours(_) | Part::AllMinutes(_) | Part::AllSeconds(_) | Part::Half(_));
+    if !section.parts.iter().any(timed) {
+        // Just before midnight only a time that is shown rounds up to the next day
+        day = libm::floor(number) as i64;
+    }
     let seconds = units / per_second;
     let date = date::date(day);
     let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);

@@ -1,0 +1,84 @@
+# anyCal
+
+anyCal calculates with tables. It opens and saves workbooks of other programs, draws charts and
+prints. Together with anyPage it is anyOffice.
+
+## Files
+
+| File | Opens | Saves |
+| --- | --- | --- |
+| XLSX, XLTX, XLSM | yes | yes |
+| ODS, OTS | yes | yes |
+| CSV, TSV | yes | yes, one sheet with its results |
+| XLS, XLT (Excel 97 to 2003), XLTM | yes, as a new workbook | no, save as XLSX or ODS |
+
+[Spreadsheet files](spreadsheet-formats.md) lists what is taken over from each kind of file.
+
+- What a file cannot hold is named before saving. You can cancel and choose another kind.
+- Macros stay in an XLSM file, but never run. Nothing is loaded from the network.
+- A CSV file can have numbers such as `1.234`, which mean different things in different countries.
+  If nothing in the file shows which sign stands before the decimals, anyCal asks.
+- Files with a password, files of Excel 95 or older and files above 256 MB are refused.
+
+## Use
+
+| Keys | What they do |
+| --- | --- |
+| Enter, Tab, arrows | Finish the cell and go on. With Shift, Enter and Tab go back |
+| F2 | Change the cell. While you type, arrow keys then move in the text |
+| F4 | In a formula, change `A1` to `$A$1`, `A$1`, `$A1` and back |
+| Ctrl+arrow, Ctrl+Home, Ctrl+End | Go to the edge of the data, the first or the last cell |
+| Ctrl+Page Up, Ctrl+Page Down | Another sheet |
+| Ctrl+F | Find and replace on this sheet |
+| Ctrl+Shift+V | Paste only the values |
+| Ctrl+Z, Ctrl+Y | Undo and redo |
+| Ctrl+P | Print, or save as a PDF |
+
+A formula begins with `=`. In German the functions have German names, such as `SUMME`, in all other
+languages English ones. Arguments are separated with `,` in English and with `;` in all other languages.
+
+- **Filter:** select the table and click the filter button. The arrow in each heading opens a list
+  of values to choose and to sort. Hidden rows are also missing in charts and on paper.
+- **Charts:** select the cells with their headings and click the chart button. Columns, bars,
+  lines, areas, circles, rings and points are possible. Click a chart to move it, change its size or
+  choose its options at the right.
+- **Print:** File has a switch that puts all columns on one page.
+
+## Results
+
+More than 1200 formulas are compared with LibreOffice by `compare.rs` and `more.rs` in
+`libs/libsheet/tests`. Where anyCal intentionally gives another result, the formula and the reason
+are in [`compare/differences.tsv`](../libs/libsheet/tests/compare/differences.tsv) and
+[`more/differences.tsv`](../libs/libsheet/tests/more/differences.tsv). Excel itself was not
+available for a comparison. The most important differences:
+
+- `TRUE` is no number, so `SUM` over an area leaves it out
+- `COUNTIF` and `SUMIF` also find texts that are the number, such as `007` for 7. Texts with more
+  than 15 digits must be the same text
+- Times are rounded to the second before the hour or minute is taken
+
+A formula that anyCal does not know keeps the result of the file. A small corner in the cell
+shows that this result was not calculated here. The formula goes back into a file of the same kind.
+If rows or columns are inserted or deleted, such a formula cannot follow. Then its last result
+stays as a value, and anyCal says so. Undo brings the formula back.
+
+## Not there yet
+
+- Pivot tables and pictures are not shown. In an XLSX file they stay when you save it
+- Conditional formats of a file are shown and saved, but cannot be created or changed
+- Texts that are turned in a file are shown straight. The file keeps the angle
+- XLS is only read, and its charts are left out. XLSB and Numbers files cannot be opened
+- Functions of your own and macros
+
+## Source
+
+| Part | Content |
+| --- | --- |
+| `apps/anycal` | Windows, menus, keys, files |
+| `libs/libsheet` | Workbook, formulas, changes with undo |
+| `libs/libnumfmt` | Number formats |
+| `libs/libsheetview` | Paints sheets on the screen and on paper |
+| `libs/libchart` | Draws charts |
+| `libs/libxlsx`, `libods`, `libcsv`, `libxls` | Files |
+
+The libraries are tested on the host, for example `cargo +stable test -p libsheet`.

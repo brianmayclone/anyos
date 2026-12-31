@@ -164,10 +164,10 @@ fn cells(frame: &mut Frame, view: &View, sheet: &Sheet, styles: &Styles, source:
         let own = place.look.as_ref().and_then(|l| l.look.borders);
         let borders = place.style.borders;
         if borders != Borders::default() {
-            borders::draw(frame, view, place.area, clip, &borders, usual(None));
+            borders::draw(frame, view, place.area, clip, &borders, usual(None), colours.paper);
         }
         if let Some(own) = own {
-            borders::draw(frame, view, place.area, clip, &own, usual(None));
+            borders::draw(frame, view, place.area, clip, &own, usual(None), colours.paper);
         }
     }
 }
@@ -247,6 +247,17 @@ fn words(frame: &mut Frame, view: &View, sheet: &Sheet, source: &dyn Source, col
     if width > room && style.align.shrink && width > 0 {
         face = view.face(&style, (room.max(1) * 100 / width).max(20) as u32);
         width = letters.width(face, &shown.text);
+    }
+    // Columns were made for the font of the file. The one here may be a bit wider, then
+    // the letters become smaller before a number turns into `###`
+    if width > room && shown.number && width * 85 <= room * 100 {
+        for percent in (84..=(room * 100 / width) as u32).rev() {
+            face = view.face(&style, percent);
+            width = letters.width(face, &shown.text);
+            if width <= room {
+                break;
+            }
+        }
     }
     let mut span = inside;
     if width > room {
