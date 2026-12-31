@@ -48,7 +48,7 @@ impl<'a> Artist<'a> {
         let all = weight(&tile).saturating_mul(count.min(TILES + 1) as usize);
         if count > TILES || all > COMMANDS.min(self.parts) {
             // Too fine to be seen, or too much: one even tone instead.
-            self.drawing.lacks.insert(crate::Lack::Gradient);
+            self.drawing.lacks.insert(if count > TILES { crate::Lack::Gradient } else { crate::Lack::Limit });
             let ink = tile.iter().rev().find_map(|c| if let Command::FillColour(c) = c { Some(*c) } else { None }).unwrap_or(look.ink);
             self.out.extend([Command::Save, Command::FillColour(ink.map(|v| (v + 1.) / 2.)), Command::Fill { path: path.clone(), even_odd }, Command::Restore]);
             return;

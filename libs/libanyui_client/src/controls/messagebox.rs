@@ -63,21 +63,16 @@ impl MessageBox {
         });
     }
 
-    /// Like `confirm`, for an action that deletes nothing.
-    pub fn question(question: &str, detail: &str, action: &str, on_accept: impl FnOnce() + 'static) {
-        let mut on_accept = Some(on_accept);
-        Self::choice(action, question, detail, action, theme::colors().accent, anyos_std::i18n::t("Cancel"), move |yes| {
-            if let Some(run) = on_accept.take().filter(|_| yes) {
-                run();
-            }
-        });
-    }
-
     /// Ask the user for permission. Returns at once. `on_answer` runs exactly
     /// once: with true for `action`, with false for `refuse`, Escape and
     /// closing the window.
     pub fn ask(question: &str, detail: &str, action: &str, refuse: &str, on_answer: impl FnMut(bool) + 'static) {
         Self::choice(anyos_std::i18n::t("Permission"), question, detail, action, theme::colors().accent, refuse, on_answer);
+    }
+
+    /// Like [`MessageBox::ask`], with a title of its own.
+    pub fn question(title: &str, question: &str, detail: &str, action: &str, refuse: &str, on_answer: impl FnMut(bool) + 'static) {
+        Self::choice(title, question, detail, action, theme::colors().accent, refuse, on_answer);
     }
 
     fn choice(

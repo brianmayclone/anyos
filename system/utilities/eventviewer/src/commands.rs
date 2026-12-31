@@ -126,7 +126,7 @@ const NOTICE: &str = "Logs can contain personal details, such as names of files,
 
 pub fn export() {
     let question = i18n::count(app().view.messages() as u64, "Export 1 message?", "Export {} messages? [few]", "Export {} messages?");
-    ui::MessageBox::question(&question, i18n::t(NOTICE), i18n::t("Export"), choose_file);
+    ui::MessageBox::offer(&question, i18n::t(NOTICE), i18n::t("Export"), choose_file);
 }
 
 fn choose_file() {

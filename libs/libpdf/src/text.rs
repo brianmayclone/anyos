@@ -54,6 +54,10 @@ pub struct Run {
     pub matrix: [f64; 6],
     pub first: usize,
     pub count: usize,
+    /// What is added to the width of each letter.
+    pub between: f64,
+    /// Only to be found and copied, such as the text of a scanned page.
+    pub hidden: bool,
 }
 
 #[derive(Default)]
@@ -179,6 +183,8 @@ impl<'a> Artist<'a> {
             matrix: join(unit(t.matrix), to_page),
             first,
             count: 0,
+            between: t.between,
+            hidden: matches!(t.mode, 3 | 7),
         };
         let mut matrix = t.matrix;
         for part in parts {

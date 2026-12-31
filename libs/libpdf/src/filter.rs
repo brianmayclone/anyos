@@ -9,20 +9,7 @@ pub fn inflate(data: &[u8], most: usize) -> Option<Vec<u8>> {
     let raw = data.get(2..)?;
     // No more can come out of deflated data.
     let most = most.min(LARGEST).min(raw.len().saturating_mul(1032) + 1024);
-    let mut room = raw.len().saturating_mul(4).max(4096);
-    loop {
-        room = room.min(most);
-        let mut out = vec![0; room];
-        let n = libimage::deflate::decompress(raw, &mut out);
-        if n >= 0 {
-            out.truncate(n as usize);
-            return Some(out);
-        }
-        if room == most {
-            return None;
-        }
-        room = room.saturating_mul(8);
-    }
+    libzip::inflate::inflate_with_limit(raw, most)
 }
 
 pub fn from_hex(data: &[u8]) -> Vec<u8> {
