@@ -111,6 +111,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- Messages in the Store name Windows, Linux, macOS and Android instead of the internal names WXE, LXE, MXE and AXE (#3070).
 - In narrow windows, the Store keeps the result visible after installing or removing an app. Hover over the message to see the full text (#3060).
 - Closing a Linux approval request now leaves a single message in the Store. You can try again immediately (#3057).
 - Choosing Code::Blocks IDE for Linux now requests the program along with its shared files (#3051).

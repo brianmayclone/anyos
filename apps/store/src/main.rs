@@ -506,7 +506,7 @@ fn poll() {
         let mut result = lxe::finish();
         if let Some(PackageKey::Android(id)) = &active {
             if result.is_ok() && !axe::confirmed(id, !state.removing) {
-                result = Err("AXE did not confirm the change.");
+                result = Err("Android did not confirm the change.");
             }
         }
         if let Some(PackageKey::Linux(id)) = active {

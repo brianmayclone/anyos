@@ -375,22 +375,22 @@ const LXE: Subsystem = Subsystem {
     name: "lxe",
     path: "/System/bin/lxe",
     ask: true,
-    start: "Could not start LXE.",
+    start: "Could not start the Linux environment.",
     failed: "The installation failed.",
 };
 const AXE: Subsystem = Subsystem {
     name: "axe",
     path: "/System/bin/axe",
     ask: false,
-    start: "Could not start AXE.",
-    failed: "AXE could not complete the request. See Details.",
+    start: "Could not start the Android environment.",
+    failed: "The Android environment could not complete the request. See Details.",
 };
 const MXE: Subsystem = Subsystem {
     name: "mxe",
     path: "/System/bin/mxe",
     ask: false,
-    start: "Could not start MXE.",
-    failed: "MXE could not complete the request. See Details.",
+    start: "Could not start the macOS environment.",
+    failed: "The macOS environment could not complete the request. See Details.",
 };
 
 fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
@@ -473,7 +473,7 @@ fn install(request: &Install) -> Result {
     match catalog::gate(ready(&cfg), request.setup) {
         Gate::Install => {}
         Gate::OfferSetup | Gate::Failed => {
-            return Err("LXE is unavailable. Reopen this app to set up LXE.")
+            return Err("The Linux environment is unavailable. Reopen this app to set it up.")
         }
     }
     if request.setup {
@@ -500,7 +500,7 @@ fn install_package(app: &Entry, local: &str, setup: bool) -> Result {
 fn verify(cfg: &LxeConfig, app: &Entry) -> Result {
     if !installed(cfg, &app.id) {
         log_line("Expected files are missing after installation.");
-        return Err("LXE could not verify the installed files.");
+        return Err("The installed files could not be verified.");
     }
     Ok(())
 }

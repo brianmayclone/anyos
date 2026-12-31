@@ -80,7 +80,54 @@ pub fn of(log: &str) -> Option<String> {
     if incomplete {
         return Some(INCOMPLETE.into());
     }
-    Some(reason.chars().take(180).collect())
+    Some(plain(reason).chars().take(180).collect())
+}
+
+const NOT_OURS: &str = "The app is not installed, or the Store did not install it.";
+
+/// The tools name themselves in their messages. The user knows the systems.
+fn plain(reason: &str) -> String {
+    let known = match reason {
+        "Another AXE transaction is running" => "Another Android installation is running.",
+        "The app is not installed, or LXE did not install it." => NOT_OURS,
+        _ if reason.ends_with(" is not an application installed by MXE") => NOT_OURS,
+        "the image contains an installer package of an old kind, which MXE does not support" => {
+            "The image contains an installer package of an old kind that is not supported."
+        }
+        _ if reason.starts_with("lxe init: bootstrap incomplete") => INCOMPLETE,
+        _ => "",
+    };
+    if !known.is_empty() {
+        return known.into();
+    }
+    // Leave out the command, as in `lxe apt: `.
+    let text = match reason.split_once(": ") {
+        Some((command, text)) if command.starts_with("lxe ") && command.split(' ').count() == 2 => text,
+        _ => reason,
+    };
+    let mut out = String::new();
+    for part in text.split_inclusive(|c: char| !c.is_ascii_alphanumeric()) {
+        let word = part.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        out.push_str(match word {
+            "LXE" => "Linux",
+            "AXE" => "Android",
+            "MXE" => "macOS",
+            "WXE" => "Windows",
+            _ => word,
+        });
+        out.push_str(&part[word.len()..]);
+    }
+    out
+}
+
+#[test]
+fn reasons_name_the_system_and_not_the_tool() {
+    let told = |line: &str| of(&std::format!("{line}\n")).unwrap();
+    assert_eq!(told("axe: Another AXE transaction is running"), "Another Android installation is running.");
+    assert_eq!(told("[ERROR] lxe apt: disk is full"), "disk is full");
+    assert_eq!(told("mxe: a.app is not an application installed by MXE"), NOT_OURS);
+    assert_eq!(told("[ERROR] AXE: größer, LXE!"), "Android: größer, Linux!");
+    assert_eq!(told("[ERROR] file RELAXED: gone"), "file RELAXED: gone");
 }
 
 #[test]
@@ -100,7 +147,7 @@ fn a_missing_network_is_named() {
          [ERROR]\tlxe init: bootstrap incomplete; see diagnostics above\n\
          ERROR: The installation failed.\n");
     assert_eq!(of(&setup(0)).as_deref(), Some(OFFLINE));
-    assert_eq!(of(&setup(404)).as_deref(), Some("lxe init: bootstrap incomplete; see diagnostics above"));
+    assert_eq!(of(&setup(404)).as_deref(), Some(INCOMPLETE));
     assert_eq!(of("axe: Refresh the app catalog first\n").as_deref(), Some(OFFLINE));
 }
 
