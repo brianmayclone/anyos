@@ -208,6 +208,14 @@ Kopie der Projektdatei (5 701 632 Bytes) die SQLite-Prüfung `quick_check`.
 Sechs Blöcke enthielten insgesamt 5 292 000 Bytes Audiodaten. Die
 Wiedergabe wurde in diesem Lauf nicht geprüft.
 
+**A10 · NewPipe 0.29.1 für Android**
+Auf 0.6.10009 änderte ich unter „Settings“ → „Video and audio“ die
+Standardauflösung von 720p60 auf 1080p. Nach dem Schließen und erneutem
+Start über das Appmenü zeigte NewPipe weiterhin 1080p. Anschließend
+stellte ich 720p60 wieder ein. Beide Fenster schlossen mit Status 0.
+Der Test belegt nur das Speichern der Einstellung. Kanalgruppen und
+Wiedergabe bleiben für diese Version ungeprüft.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
