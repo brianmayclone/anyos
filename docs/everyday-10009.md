@@ -161,6 +161,14 @@ Beide Prozesse endeten mit Status 1, bevor ein Browserfenster erschien.
 Die frühere Meldung „Couldn't load XPCOM“ war nicht zu sehen (#2889).
 Die Ursache bleibt offen. Eine lokale Seite konnte ich nicht prüfen.
 
+**M19 · Thunderbird 162.0 für Mac**
+Auf 0.6.10009 startete der dritte Treffer „Thunderbird (Mac)“ die über
+Finder installierte Ausgabe (#2952). Die ersten beiden Treffer hießen
+weiterhin beide „Thunderbird“ (#3028). Ohne Internet und Audio erschien
+„Add your email address“. Ich beendete das Programm über „Quit Thunderbird“
+ohne Eingabe einer Adresse. Der Hauptprozess endete mit Status 0.
+Kontoeinrichtung, Versand und Empfang bleiben ungeprüft.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
