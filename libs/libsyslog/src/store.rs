@@ -9,6 +9,15 @@ const MOST_TEXT: usize = 16 * 1024 * 1024;
 const LONGEST_LINE: usize = 8 * 1024;
 const MOST_PROGRAMS: usize = 4096;
 
+/// What stays the same when messages get new numbers, as the oldest are left
+/// out, a report comes between them or the files are read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    time: Stamp,
+    hash: u32,
+    len: u32,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Record {
     pub time: Stamp,
@@ -34,6 +43,10 @@ impl Record {
     }
     pub fn program_id(&self) -> u16 {
         self.program
+    }
+    /// Finds the message again after its number changed.
+    pub fn key(&self) -> Key {
+        Key { time: self.time, hash: self.hash, len: self.len }
     }
     pub fn is_crash(&self) -> bool {
         self.note() == Note::Crash
@@ -331,5 +344,20 @@ mod tests {
         assert!(store.rest.len() <= LONGEST_LINE);
         store.feed(b"\n[2026-12-31 10:00:00] INFO  a: \x1e\x1f\x00b\n");
         assert_eq!(store.text(store.records().last().unwrap()), "   b");
+    }
+
+    #[test]
+    fn a_message_is_found_again_after_its_number_changed() {
+        let mut store = Store::default();
+        for second in 10..13 {
+            store.feed(kernel(second, &alloc::format!("message {second}")).as_bytes());
+        }
+        let key = store.records()[1].key();
+        let time = store.records()[0].time;
+        store.add_report(time, "DBeaver", Origin::Mac, "report");
+        assert!(store.records()[1].is_crash());
+        let found: Vec<usize> = (0..store.len()).filter(|&i| store.records()[i].key() == key).collect();
+        assert_eq!(found, [2]);
+        assert_eq!(store.text(&store.records()[2]), "message 11");
     }
 }

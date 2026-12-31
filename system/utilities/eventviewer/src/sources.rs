@@ -7,7 +7,7 @@ use libsyslog::{crash, Origin, Store};
 const LOG: &str = "/System/logs/system.log";
 /// Where MXE keeps the reports of Mac programs of this user.
 const REPORTS: &str = "Library/Logs/DiagnosticReports";
-/// More than this many old reports would only slow down the start.
+/// More than this many at once would only slow down the start.
 const MOST_REPORTS: usize = 100;
 
 struct Disk;
@@ -77,7 +77,11 @@ impl Reader {
         let mut new: Vec<String> = entries.filter(|e| e.is_file()).map(|e| e.name.clone())
             .filter(|name| crash::from_file_name(name).is_some() && !self.reports.contains(name)).collect();
         new.sort_by_key(|name| core::cmp::Reverse(crash::from_file_name(name).map(|(_, time)| time)));
-        new.truncate(MOST_REPORTS.saturating_sub(self.reports.len()));
+        // Older ones count as seen, so that later ones always have room.
+        for name in new.iter().skip(MOST_REPORTS) {
+            self.reports.push(name.clone());
+        }
+        new.truncate(MOST_REPORTS);
         for name in new {
             let Some((program, time)) = crash::from_file_name(&name) else { continue };
             let mut info = [0u32; 7];
