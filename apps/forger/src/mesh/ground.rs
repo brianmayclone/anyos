@@ -116,6 +116,11 @@ pub(super) fn volcanic(a: block::Id, b: block::Id) -> bool {
     matches!((a, b), (block::BASALT, block::GRAVEL) | (block::GRAVEL, block::BASALT))
 }
 
+/// A column that lies level, drawn as a slope is.
+fn level(cell: i32, ends: [Option<Corner>; 4]) -> Slope {
+    Slope { cell, corners: [cell as f32 + 1.0; 4], shared: ends.map(|c| c.is_some_and(|c| c.joins(cell))) }
+}
+
 /// Whether a column of gravel meets cinders, or is some itself. Basalt takes
 /// part in its borders then, even if none lies open there.
 fn cinders(tiles: &[block::Id], ashes: &[bool], x: usize, z: usize) -> bool {
@@ -297,8 +302,7 @@ impl Ground {
                 let (x, z) = (i % 16, i / 16);
                 let own = columns[(z + 1) * WIDE + x + 1].cell()?;
                 let ends = [0, 1, 17, 18].map(|k| corners[z * 17 + x + k].0);
-                let level = || Slope { cell: own, corners: [own as f32 + 1.0; 4], shared: ends.map(|c| c.is_some_and(|c| c.joins(own))) };
-                Slope::new(own, ends).or_else(|| (cinders(&tiles, &ashes, x, z) || beside(&tiles, x, z).is_some()).then(level))
+                Slope::new(own, ends).or_else(|| (cinders(&tiles, &ashes, x, z) || beside(&tiles, x, z).is_some()).then(|| level(own, ends)))
             })
             .collect();
         Self { from, columns, corners, slopes, tiles, ashes, bare: false, paved }
@@ -311,7 +315,7 @@ impl Ground {
         for i in (0..256).filter(|_| bare) {
             let at = (i / 16 + 1) * WIDE + i % 16 + 1;
             if let (None, block::BASALT, Some(cell)) = (&self.slopes[i], self.tiles[at], self.columns[at].cell()) {
-                self.slopes[i] = Some(Slope { cell, corners: [cell as f32 + 1.0; 4], shared: [true; 4] });
+                self.slopes[i] = Some(level(cell, [0, 1, 17, 18].map(|k| self.corners[i / 16 * 17 + i % 16 + k].0)));
             }
         }
         self
