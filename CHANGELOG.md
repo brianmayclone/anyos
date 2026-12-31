@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Kernel
+
+- A program that asks for the current folder with too little room gets an error instead of the beginning of the path, which could name another folder. `pwd`, `tar`, `ftp` and others now have room for the longest folder (#2441).
+
 ### New games
 
 - Solitaire: Klondike with one or three cards to draw, only games that can be won if you like, undo without limit, hints and statistics. (#3091)

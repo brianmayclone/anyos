@@ -521,7 +521,7 @@ pub fn canonicalize<P: AsRef<Path>>(path: P) -> io::Result<PathBuf> {
     if path.is_absolute() {
         Ok(path.to_path_buf())
     } else {
-        let mut cwd_buf = [0u8; 256];
+        let mut cwd_buf = [0u8; 512];
         let len = anyos_std::fs::getcwd(&mut cwd_buf);
         if len == u32::MAX || len == 0 {
             return Err(io::Error::from_kind(io::ErrorKind::Other));

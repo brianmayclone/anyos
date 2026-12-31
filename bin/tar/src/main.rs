@@ -100,7 +100,7 @@ fn main() {
     // The archive's own path does not refer to the folder.
     let mut absolute = String::from(archive_path);
     if let Some(folder) = args.opt(b'C') {
-        let mut buf = [0u8; 257];
+        let mut buf = [0u8; 512];
         let len = anyos_std::fs::getcwd(&mut buf) as usize;
         let here = buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("/");
         if !archive_path.starts_with('/') {
