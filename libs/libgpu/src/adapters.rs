@@ -27,6 +27,12 @@ pub fn select(bdf: Option<u16>) -> bool {
     ) == 1
 }
 
+/// The card of the signed-in user, `pack`ed, or zero for the automatic choice.
+/// Only the compositor may do this.
+pub fn prefer(wanted: u64) -> bool {
+    syscall3(SYS_GPU_3D_QUERY, PREFER as u64, wanted, 0) == 1
+}
+
 /// Last reason for falling back to CPU rendering on the Intel boot display.
 pub fn intel_fallback(buf: &mut [u8]) -> Option<&str> {
     let len = syscall3(SYS_GPU_3D_QUERY, INTEL_FALLBACK as u64,

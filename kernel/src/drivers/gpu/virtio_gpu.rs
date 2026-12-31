@@ -1659,6 +1659,10 @@ impl GpuDriver for VirtioGpu {
         self.virgl_capable
     }
 
+    fn stopped(&self) -> bool {
+        self.controlq.debug_state().4
+    }
+
     fn venus_device_data(&self) -> &[u8] {
         &self.venus_device_data
     }

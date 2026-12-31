@@ -2,6 +2,9 @@
 //! migrates to another instance, even if a second adapter appears later.
 use alloc::vec::Vec;
 
+#[path = "routing/choice.rs"]
+pub mod choice;
+
 pub const fn bdf(bus: u8, slot: u8, function: u8) -> u16 {
     (bus as u16) << 8 | (slot as u16) << 3 | function as u16
 }
