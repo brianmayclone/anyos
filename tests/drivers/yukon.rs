@@ -506,6 +506,28 @@ fn a_restart_begins_with_empty_rings() {
 }
 
 #[test]
+fn a_start_after_one_that_failed_succeeds() {
+    let (mut m, kind, mut rings) = usual();
+    for works in [false, false, true] {
+        m.port_works = works;
+        chip::stop(&mut m);
+        rings.clear();
+        m.restarted();
+        assert_eq!(chip::start(&mut m, &kind, rings.places()).is_ok(), works);
+        if !works {
+            chip::stop(&mut m);
+            assert!(m.in_reset);
+        }
+    }
+    rings.open(&mut m);
+    chip::follow(&mut m, Some(GIGABIT));
+    assert!(m.arrive(&frame(4, 70), GOOD));
+    let mut out = vec![];
+    rings.receive(&mut m, &mut out);
+    assert_eq!(out, [frame(4, 70)]);
+}
+
+#[test]
 fn a_receiver_that_keeps_its_frames_is_noticed() {
     let (mut m, ..) = usual();
     assert!(chip::may_stall(&m));

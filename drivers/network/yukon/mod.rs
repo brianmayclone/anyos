@@ -45,6 +45,8 @@ struct Device {
     /// What the receiver held at the last look, and the frames until then
     held: Option<(chip::Held, usize)>,
     stalled: bool,
+    /// The last restart did not succeed, so the chip is still in its reset.
+    failed: bool,
     /// When the port was asked last
     asked: u32,
 }
@@ -112,6 +114,7 @@ fn attach(p: &PciDevice) -> Result<()> {
         link: None,
         held: None,
         stalled: false,
+        failed: false,
         asked: 0,
     });
     IRQ_MMIO.store(base, Ordering::SeqCst);
@@ -161,6 +164,8 @@ impl Device {
         // Pulled out, which others take care of
         if chip::gone(&self.regs) {
             Sign::Idle
+        } else if self.failed {
+            Sign::Off
         } else if self.link.is_none() {
             Sign::Idle
         } else if !chip::works(&self.regs) {
@@ -174,7 +179,7 @@ impl Device {
 
     /// The chip does not follow the port by itself.
     fn follow(&mut self, now: u32) {
-        if now.wrapping_sub(self.asked) < 500 || chip::gone(&self.regs) {
+        if self.failed || now.wrapping_sub(self.asked) < 500 || chip::gone(&self.regs) {
             return;
         }
         self.asked = now;
@@ -203,6 +208,7 @@ impl Device {
             Ok(_) => self.rings.open(&mut self.regs),
             Err(_) => chip::stop(&mut self.regs),
         }
+        self.failed = started.is_err();
         started.map(|_| ())
     }
 }
