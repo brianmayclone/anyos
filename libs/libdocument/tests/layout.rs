@@ -138,6 +138,8 @@ fn footnotes_stand_at_the_bottom() {
     let note = page.lines().find(|(a, ..)| a.story == 1).unwrap();
     assert_eq!(note.3 + note.1.height, page.text.bottom());
     assert_eq!(page.lines().count(), 5, "four lines and the note");
+    let letters = |s: &str| note.1.pieces.iter().filter(|p| format!("{p:?}").contains(&format!("{s:?}"))).count();
+    assert_eq!((letters("1"), letters("note")), (1, 1), "{:?}", note.1);
     assert_eq!(shown(&d)[0][1], "b1");
 }
 

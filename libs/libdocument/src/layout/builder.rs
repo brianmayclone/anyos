@@ -4,15 +4,15 @@
 
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use super::line::{Broken, Facts, Prepared, Room};
 use super::measure::{Measure, Rect};
 use super::page::{Address, Item, Strip};
-use crate::format::{Border, Borders, Colour, Shape};
+use crate::format::{Border, Borders, Colour, Shape, Shift};
 use crate::length::Length;
-use crate::list::Numbers;
+use crate::list::{After, Level, NumberKind, Numbers};
 use crate::model::{Block, Document, Float, From, NoteKind, Object, Picture, Spot, Wrap};
 use crate::text::{Paragraph, OBJECT};
 
@@ -34,6 +34,8 @@ pub struct Builder<'a> {
     pub old: Cache,
     pub new: Cache,
     markers: BTreeMap<Address, String>,
+    /// How the number stands before the text of a note, and before one that begins with a tab.
+    before_notes: [Level; 2],
     /// The number of each story that is a note.
     pub notes: Vec<Option<u32>>,
     /// The texts of the fields for the page.
@@ -82,6 +84,13 @@ pub fn shape(document: &Document, paragraph: &Paragraph) -> Shape {
     shape
 }
 
+fn note_level(after: After) -> Level {
+    let mut level = Level::new(NumberKind::Decimal, "%1", 0);
+    level.after = after;
+    level.letters.shift = Some(Shift::Super);
+    level
+}
+
 impl<'a> Builder<'a> {
     pub fn new(document: &'a Document, measure: &'a mut dyn Measure, old: Cache) -> Self {
         let mut new = Builder {
@@ -90,6 +99,7 @@ impl<'a> Builder<'a> {
             old,
             new: Cache::new(),
             markers: BTreeMap::new(),
+            before_notes: [After::Space, After::Nothing].map(note_level),
             notes: alloc::vec![None; document.stories.len()],
             page: None,
             pages: None,
@@ -115,6 +125,7 @@ impl<'a> Builder<'a> {
                     *count += 1;
                     if let Some(note) = notes.get_mut(*story) {
                         *note = Some(*count);
+                        markers.insert(Address { story: *story + 1, path: Rc::new([0]) }, count.to_string());
                     }
                 }
             });
@@ -143,11 +154,13 @@ impl<'a> Builder<'a> {
 
     /// The same with room that changes from line to line, from `start` on.
     pub fn broken(&mut self, address: &Address, paragraph: &Paragraph, shape: &Shape, width: Length, start: usize, room: impl FnMut(Room, Length) -> Room) -> Broken {
-        let marker = self.markers.get(address).zip(shape.item.and_then(|item| self.document.lists.level(item)));
+        let level = shape.item.and_then(|item| self.document.lists.level(item));
+        let level = level.unwrap_or(&self.before_notes[paragraph.text().starts_with('\t') as usize]);
+        let marker = self.markers.get(address).map(|text| (text.as_str(), level));
         let facts = Facts {
             page: self.page.as_deref(),
             pages: self.pages.as_deref(),
-            marker: marker.map(|(text, level)| (text.as_str(), level)),
+            marker,
             notes: &self.notes,
         };
         let most = (width - shape.left - shape.right).max(crate::length::TWIP);
