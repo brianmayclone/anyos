@@ -112,16 +112,20 @@ static void destroy_tree(Menu *m, Entry **release) {
         }
     }
 }
-static int reaches(const Menu *from, const Menu *to) {
+// SEEN holds one mark for each menu. Several paths can lead to the same one.
+static int reaches(const Menu *from, const Menu *to, unsigned char *seen) {
     if (from == to) return 1;
+    if (seen[from - menus]) return 0;
+    seen[from - menus] = 1;
     for (const Entry *e = from->items; e; e = e->next)
-        if (e->submenu && reaches(&menus[e->submenu & 255], to)) return 1;
+        if (e->submenu && reaches(&menus[e->submenu & 255], to, seen)) return 1;
     return 0;
 }
 // Returns 0 if ID is no menu or would contain itself.
 static int attach(const Menu *m, Entry *e, uintptr_t id) {
     Menu *child = &menus[id & 255];
-    if (!IsMenu(id) || reaches(child, m)) return 0;
+    unsigned char seen[256] = {0};
+    if (!IsMenu(id) || reaches(child, m, seen)) return 0;
     e->submenu = (u32)id;
     e->shared = child->parent != 0;
     if (e->shared) ++shared_links;

@@ -926,12 +926,12 @@ static void end_inside_control(uintptr_t h) {
 }
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     if (wxe_departing(h)) return wxe_end_early(h); // from a WM_DESTROY of this tree
-    if (h) end_inside_control(h);
     enter();
     Window64 *b = h ? binding(h) : NULL;
     u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
     leave();
     if (h && IsWindow(h) && run_hook(CBT_HOOK, CBT_DESTROY, h, 0)) return 0;
+    if (h && GetWindowThreadProcessId(h, NULL) == me()) end_inside_control(h);
     Placement64 last = {.length = sizeof last};
     if (serial && GetWindowPlacement(h, &last)) {
         enter();
