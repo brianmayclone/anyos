@@ -316,6 +316,12 @@ impl AppState {
         }))
     }
 
+    pub(super) fn clear_approval_notice(&mut self) {
+        if self.approval_notice.take().is_some() {
+            self.status.set_tooltip("");
+        }
+    }
+
     pub(super) fn render(&mut self) {
         // Keep only installation rings for the current page.
         self.catalog_ring = None;
@@ -341,7 +347,23 @@ impl AppState {
         self.content.set_size(inner, h);
         self.status
             .set_position((ui::SIDE + 24) as i32, h as i32 - 42);
-        self.status.set_size(inner - 162, 20);
+        let status_width = inner - 162;
+        self.status.set_size(status_width, 20);
+        if let Some(key) = self.approval_notice {
+            // The status line is the only notice after a declined request.
+            let message = t(key);
+            let full = format!("{}  ·  {message}", self.installing);
+            let fits = |text: &str| anyui::measure_text(text, 0, 12).0 + 8 <= status_width;
+            let shown = if fits(&full) {
+                full.as_str()
+            } else if fits(message) {
+                message
+            } else {
+                t("Approval missing")
+            };
+            self.status.set_text(shown);
+            self.status.set_tooltip(if shown == full { "" } else { &full });
+        }
         self.details.set_position(w as i32 - 124, h as i32 - 48);
         self.details.set_size(100, 26);
         self.progress

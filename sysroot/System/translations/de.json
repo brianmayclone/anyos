@@ -348,6 +348,7 @@
   "No desktop launcher is available.": "Für dieses Paket gibt es keinen App-Starter.",
   "Less": "Weniger",
   "Installation details": "Installationsdetails",
+  "Approval missing": "Freigabe fehlt",
   "Administrator approval was not granted.": "Die Administratorfreigabe fehlt.",
   "Linux package setup is incomplete. See Details and try installing again in the Store.": "Die Linux-Pakete sind noch nicht vollständig eingerichtet. Prüfe die Details und versuche die Installation im Store erneut.",
   "Administrator approval was not granted. Select the file again to retry.": "Die Administratorfreigabe fehlt. Wähle die Datei erneut aus.",
