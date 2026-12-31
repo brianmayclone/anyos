@@ -75,6 +75,7 @@ pub mod rich_text_img;
 mod rich_text_draw;
 mod rich_text_format;
 mod rich_text_html;
+mod rich_text_html_words;
 mod rich_text_layout;
 mod rich_text_pages;
 mod rich_text_rtf;
