@@ -308,7 +308,9 @@ dependencies = [
  "libanyui_client",
  "libdocument",
  "libdocx",
+ "libhtmldoc",
  "libimage_client",
+ "libiwork",
  "libmsdoc",
  "libodt",
  "libole",
@@ -2317,6 +2319,13 @@ name = "libheap"
 version = "0.1.0"
 
 [[package]]
+name = "libhtmldoc"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+]
+
+[[package]]
 name = "libhttp_client"
 version = "0.1.0"
 dependencies = [
@@ -2375,6 +2384,16 @@ dependencies = [
 [[package]]
 name = "libiso"
 version = "0.1.0"
+
+[[package]]
+name = "libiwork"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libdocx",
+ "libopc",
+ "libzip",
+]
 
 [[package]]
 name = "libjs"

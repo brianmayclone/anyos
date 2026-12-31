@@ -9,7 +9,7 @@ use crate::origin::{Known, Layout, Master};
 use crate::value::{colour, length, number, number_kind};
 use crate::{Error, NAMES};
 use alloc::{rc::Rc, string::String, vec};
-use libdocument::{Block, Columns, Margins, Section, SectionStart};
+use libdocument::{Block, Columns, Loss, Margins, Section, SectionStart};
 use libopc::xml::{Reader, Tag};
 
 /// Reads `style:columns`, which was just started.
@@ -95,6 +95,7 @@ pub fn masters(reader: &mut Reader, state: &mut State) -> Result<(), Error> {
         let name = String::from(tag.attr("style", "name").unwrap_or(""));
         let layout = String::from(tag.attr("style", "page-layout-name").unwrap_or(""));
         let next = tag.attr("style", "next-style-name").filter(|next| *next != name).map(String::from);
+        let title = tag.attr("style", "display-name").map(String::from);
         let xml = reader.capture()?;
         let mut page = Page { layout: layout.clone(), next, ..Default::default() };
         let mut inner = Reader::new(&xml, NAMES);
@@ -109,17 +110,21 @@ pub fn masters(reader: &mut Reader, state: &mut State) -> Result<(), Error> {
                 "footer-first" => (false, 2),
                 _ => return Ok(()),
             };
-            if tag.attr("style", "display") == Some("false") {
+            let is_hidden = tag.attr("style", "display") == Some("false");
+            let blocks = body::story(reader, state)?;
+            if is_hidden {
+                if !blocks.iter().all(|block| matches!(block, Block::Paragraph(p) if p.is_empty())) {
+                    state.doc.lose(Loss::Other("Hidden headers and footers".into()));
+                }
                 return Ok(());
             }
-            let blocks = body::story(reader, state)?;
             let story = state.story(blocks, "", "");
             let places = if header { &mut page.headers } else { &mut page.footers };
             places[place] = Some(story);
             Ok::<(), Error>(())
         })?;
         state.first_master.get_or_insert_with(|| name.clone());
-        state.known_masters.insert(name.clone(), Master { layout, xml });
+        state.known_masters.insert(name.clone(), Master { layout, title, xml });
         state.pages.insert(name, page);
         Ok(())
     })?;

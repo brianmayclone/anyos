@@ -28,7 +28,7 @@ tells it.
 | Tables, joined cells, tables in tables | yes | yes | rules of a table style are put into the cells |
 | Sections, columns, headers, footers | yes | yes | columns of different width become equal |
 | Pictures in the line and with text around | yes | yes | turned pictures are shown straight and stay turned in the file |
-| Footnotes, endnotes, comments | yes | yes | answers to comments become separate |
+| Footnotes, endnotes, comments | yes | yes | answers to comments become separate, notes in headers and comments are named as a loss |
 | Links, bookmarks, page numbers, dates, references | yes | yes | tips at links are named as a loss |
 | Table of contents and other fields | text | yes | the text stays as saved, it is not counted again |
 | Embedded Excel tables | yes | yes | with their picture |

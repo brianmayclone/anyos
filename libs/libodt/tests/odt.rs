@@ -118,6 +118,22 @@ fn names_of_pages_may_have_any_letter() {
 }
 
 #[test]
+fn page_styles_keep_their_title_and_hidden_headers_are_named() {
+    let package = Package::open(sample::file("<text:p>a</text:p>"), &Limits::default()).unwrap();
+    let mut new = libopc::Builder::odf("application/vnd.oasis.opendocument.text", "1.3");
+    new.add("content.xml", "text/xml", package.read("content.xml").unwrap());
+    let xml = String::from_utf8(package.read("styles.xml").unwrap()).unwrap();
+    let start = xml.find("<style:master-page ").unwrap() + "<style:master-page ".len();
+    let end = start + xml[start..].find('>').unwrap() + 1;
+    let hidden = r#"<style:header-first style:display="false"><text:p>versteckt</text:p></style:header-first>"#;
+    let xml = format!(r#"{}style:display-name="Meine Seite" {}{hidden}{}"#, &xml[..start], &xml[start..end], &xml[end..]);
+    new.add("styles.xml", "text/xml", xml.into_bytes());
+    let (doc, origin) = read(&new.finish().unwrap()).unwrap();
+    assert!(doc.losses.contains(&Loss::Other("Hidden headers and footers".into())));
+    assert!(text(&write(&doc, Some(&origin)).unwrap(), "styles.xml").contains(r#"style:display-name="Meine Seite""#));
+}
+
+#[test]
 fn a_table_that_grows_too_large_is_refused_at_once() {
     let wide = r#"<table:table-cell table:number-rows-spanned="1000000"><text:p>x</text:p></table:table-cell>"#.repeat(1000);
     let rows = "<table:table-row><table:table-cell/></table:table-row>".repeat(20_000);

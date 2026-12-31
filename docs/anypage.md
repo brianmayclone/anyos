@@ -9,6 +9,7 @@ the spreadsheet anyCal. The plan is in [roadmaps/anypage.md](roadmaps/anypage.md
 | --- | --- | --- | --- |
 | DOCX, DOCM, DOTX, DOTM | yes | DOCX; DOCM if the file has macros | Macros stay in the file and never run |
 | DOC | yes | – | Word 97 to 2003. Saved as DOCX or another format |
+| Pages | yes | – | Files of Pages since 2013. Saved as DOCX or another format. Charts, shapes and films are left out and named |
 | ODT | yes | yes | Macros stay in the file and never run |
 | RTF | yes | yes | |
 | Plain text | yes | yes | Asks before formatting is lost |
@@ -41,7 +42,10 @@ from the network.
 - Footnotes inside of table cells do not appear at the bottom of the page
 - Columns are not balanced before a section that goes on on the same page
 - Fonts that are not installed are replaced, so lines can break in other places
-- Copied text goes to other programs without formatting
+- Copied text goes to other programs with its formatting. Of texts over 64 KB, programs that
+  only take plain text get the beginning, and anyPage says so
+- Pasted text keeps its formatting, lists, tables and pictures. Pictures that are only named
+  by an address are left out and named. **Paste without Formatting** takes the letters alone
 - PDF files with a password cannot be opened
 
 ## Structure
@@ -52,8 +56,16 @@ from the network.
 | `libs/libtypeset` | Measures letters, draws the pages for the screen and as PDF |
 | `libs/libpages` | Scrolled view with pages and thumbnails, shared with the PDF Editor |
 | `libs/libpdfpages`, `libs/libpdfdesk` | PDF files in that view, their bar and menus |
-| `libs/libdocx`, `libs/libmsdoc`, `libs/libodt`, `libs/librtfdoc` | Files from and to the model |
+| `libs/libdocx`, `libs/libmsdoc`, `libs/libiwork`, `libs/libodt`, `libs/librtfdoc` | Files from and to the model |
+| `libs/libhtmldoc` | HTML of the clipboard from and to blocks of the model |
 | `apps/anypage` | Window, menus, inspector, dialogs |
+
+`libhtmldoc::read(html, &mut document)` gives the blocks for `Editor::paste_from` and what is
+missing, `write(blocks, &document)` the HTML for `clipboard_set_html`. It knows headings,
+letters, lists (also those of Word), tables, links and pictures inside of the HTML. It
+never loads anything, links lead only to the web, mail and telephone numbers, and size,
+depth and number of parts are limited. Notes, comments and hidden text are not written.
+`HTML_ROUNDS=1000000 cargo test -p libhtmldoc --release` tries more random input.
 
 A new format is one entry in `apps/anypage/src/formats.rs`.
 
