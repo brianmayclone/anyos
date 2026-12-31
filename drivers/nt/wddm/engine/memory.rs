@@ -123,6 +123,10 @@ impl<G: Ground> Engine<G> {
             let _ = self.call(Function::CloseAllocation, p.device, &mut list);
         }
         self.destroy_handle(a.handle);
+        if self.off {
+            // A card that could not be reset may still write there.
+            core::mem::forget(a.pages);
+        }
     }
 
     /// Lets a program see a part of its allocation. `at` 0 leaves the place to us.

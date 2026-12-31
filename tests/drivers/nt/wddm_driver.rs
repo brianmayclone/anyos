@@ -29,6 +29,7 @@ use schedule::{abi::Notice, Item};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 extern "C" {
@@ -49,6 +50,12 @@ extern "win64" fn later(_: u64) -> u8 {
 #[repr(C, align(4096))]
 struct Page([u8; 4096]);
 struct Run(Vec<Page>);
+static FREED: AtomicUsize = AtomicUsize::new(0);
+impl Drop for Run {
+    fn drop(&mut self) {
+        FREED.fetch_add(1, Ordering::Relaxed);
+    }
+}
 impl Pages for Run {
     fn address(&self) -> u64 {
         self.0.as_ptr() as u64
@@ -99,6 +106,9 @@ struct Line {
 const COPY: u32 = 4;
 const FILL: u32 = 5;
 const HANG: u32 = 7;
+/// Until it is stopped, and for ever even after a reset
+const SLOW: u32 = 8;
+const BROKEN: u32 = 9;
 
 struct Program {
     id: u32,
@@ -306,7 +316,54 @@ fn programs_draw_through_a_driver() {
     println!("{full} times full, {faults} faults, {kept} tries at foreign memory, {resets} resets");
     assert!(full > 50 && faults > 50 && kept > 50 && resets > 3);
     fences_and_foreign_numbers(&mut test);
+    long_work_makes_room(&mut test);
+    a_dead_card_keeps_its_memory(test);
+}
+
+impl Test {
+    fn begin(&mut self, program: usize, kind: u32) -> u64 {
+        let Program { id, context, commands: (allocation, address) } = self.programs[program];
+        unsafe { (self.seen(allocation, 0) as *mut Line).write(Line { kind, ..Default::default() }) };
+        self.engine.submit(id, context, address, size_of::<Line>() as u32, Vec::new()).unwrap()
+    }
+}
+
+/// Memory of one program changes while another one, or itself, works for long.
+fn long_work_makes_room(test: &mut Test) {
+    for other in [1, 0] {
+        let job = test.begin(0, SLOW);
+        assert_eq!(test.engine.poll(), []);
+        let start = CLOCK.get();
+        let id = test.programs[other].id;
+        let new = test.create(id, 20, 1).unwrap();
+        test.engine.want(id, new).unwrap();
+        let at = test.engine.map(id, new, 0, 20 * PAGE, 0, true).unwrap();
+        test.engine.unmap(id, at, 20 * PAGE).unwrap();
+        test.engine.remove_allocation(id, new).unwrap();
+        assert!(CLOCK.get() - start < schedule::PATIENCE_MS, "waited too long");
+        let ended: Vec<_> = (0..3).flat_map(|_| test.engine.poll()).collect();
+        assert_eq!(ended, [(job, Outcome::Done)], "it went on, and nobody was lost");
+    }
+    // Nobody waits for it, so it is stopped only when its time is over.
+    let job = test.begin(1, SLOW);
+    CLOCK.set(CLOCK.get() + schedule::PATIENCE_MS);
+    let ended: Vec<_> = (0..3).flat_map(|_| test.engine.poll()).collect();
+    assert_eq!(ended, [(job, Outcome::Done)]);
+}
+
+fn a_dead_card_keeps_its_memory(mut test: Test) {
+    let id = test.programs[1].id;
+    test.begin(0, BROKEN);
+    let freed = FREED.load(Ordering::Relaxed);
+    let own = test.programs[1].commands.0;
+    test.engine.release(id, own).unwrap();
+    assert_eq!(test.engine.unmap(id, test.programs[1].commands.1, PAGE), Err(Error::Off));
+    assert!(test.engine.off() && test.engine.add_program() == Err(Error::Off));
+    for program in std::mem::take(&mut test.programs) {
+        test.engine.remove_program(program.id);
+    }
     test.engine.stop();
+    assert_eq!(FREED.load(Ordering::Relaxed), freed, "the card may still write there");
 }
 
 fn fences_and_foreign_numbers(test: &mut Test) {

@@ -10,7 +10,17 @@ use super::{
     line::reached,
     Engine, Error, Ground, Outcome, Pages, Result, INVALID, MOST_PRIVATE, NO_SPACE,
 };
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
+
+/// How long others wait for work before it is asked to make room
+const SHARE_MS: u64 = 100;
+
+/// What has to leave the card
+#[derive(Clone, Copy)]
+pub(super) enum Wait {
+    Program(u32),
+    Node(u32),
+}
 
 impl<G: Ground> Engine<G> {
     /// Commands at an address of the program. Returns the name of the work.
@@ -22,7 +32,7 @@ impl<G: Ground> Engine<G> {
         let job = self.next_job;
         self.scheduler.push(context, Item::Run { job })?;
         self.next_job += 1;
-        self.jobs.insert(job, Job { program, context: handle, address, bytes, private });
+        self.jobs.insert(job, Job { program, context: handle, address, bytes, private, again: false });
         self.turn();
         Ok(job)
     }
@@ -56,16 +66,15 @@ impl<G: Ground> Engine<G> {
         self.turn();
         for action in self.scheduler.check(self.ground.now()) {
             match action {
-                Action::Preempt { engine } => {
-                    let number = self.line.number();
-                    let mut stop = Preempt { number, node: engine as u32, ..Default::default() };
-                    let _ = self.call(Function::PreemptCommand, self.adapter, &mut stop);
-                }
+                Action::Preempt { engine } => self.ask(engine as u32),
                 Action::Reset { .. } => {
                     self.reset(&[]);
                     break;
                 }
             }
+        }
+        if self.deaf() {
+            self.reset(&[]);
         }
         core::mem::take(&mut self.ended)
     }
@@ -84,10 +93,14 @@ impl<G: Ground> Engine<G> {
                     self.end_running(Outcome::Fault(address), |n, _| n == number);
                 }
                 Notice::Stopped { last, node, .. } => {
+                    self.stopping.remove(&node);
                     self.reached(node, last);
-                    // What was not finished runs once more.
+                    // What was not finished goes on later.
                     while let Some(i) = self.running.iter().position(|r| r.1 == node as usize) {
-                        let (_, engine, number, _) = self.running.swap_remove(i);
+                        let (_, engine, number, job) = self.running.swap_remove(i);
+                        if let Some(job) = self.jobs.get_mut(&job) {
+                            job.again = true;
+                        }
                         if let Some(job) = self.scheduler.preempted(engine, number) {
                             self.finish(job, Outcome::Lost);
                         }
@@ -103,7 +116,7 @@ impl<G: Ground> Engine<G> {
     /// Starts what can run now.
     fn turn(&mut self) {
         self.listen();
-        if self.off {
+        if self.off || !self.stopping.is_empty() {
             return;
         }
         for start in self.scheduler.next(self.ground.now()) {
@@ -119,6 +132,7 @@ impl<G: Ground> Engine<G> {
                 program_private_bytes: job.private.len() as u32,
                 number,
                 node: start.engine as u32,
+                flags: if job.again { SUBMIT_AGAIN } else { 0 },
                 ..Default::default()
             };
             if let Err(Error::Driver(status)) = self.call(Function::SubmitCommandVirtual, self.adapter, &mut submit) {
@@ -140,22 +154,59 @@ impl<G: Ground> Engine<G> {
         }
     }
 
-    /// Waits until nothing of this program is on the card. What still waits in
-    /// its queues does not start before the control thread is free again.
-    pub(super) fn quiet(&mut self, program: u32) {
+    /// Asks the driver to stop what this node does. It answers in any case, even
+    /// if the work has just ended, and until then the node gets nothing new: the
+    /// driver could throw that away as well.
+    fn ask(&mut self, node: u32) {
+        if self.stopping.contains_key(&node) {
+            return;
+        }
+        let number = self.line.number();
+        self.stopping.insert(node, self.ground.now());
+        let _ = self.call(Function::PreemptCommand, self.adapter, &mut Preempt { number, node, ..Default::default() });
+    }
+    /// It was asked to stop, and does not even answer that.
+    fn deaf(&self) -> bool {
+        self.stopping.values().any(|&since| self.ground.now().saturating_sub(since) >= schedule::PATIENCE_MS)
+    }
+
+    /// The nodes that `wait` is about and that are not free yet
+    fn busy(&self, wait: Wait) -> Vec<u32> {
+        match wait {
+            Wait::Program(program) => {
+                let own = |job: &u64| self.jobs.get(job).is_some_and(|j| j.program == program);
+                self.running.iter().filter(|r| own(&r.3)).map(|r| r.1 as u32).collect()
+            }
+            Wait::Node(node) => {
+                let taken = self.stopping.contains_key(&node) || self.running.iter().any(|r| r.1 == node as usize);
+                if taken { vec![node] } else { Vec::new() }
+            }
+        }
+    }
+    /// Waits for that. Long work is stopped and goes on later, and only a card
+    /// that does not listen is reset. `open`: steps that would be lost with it.
+    pub(super) fn wait(&mut self, wait: Wait, open: &[Step]) -> Result<()> {
         let start = self.ground.now();
         loop {
             self.listen();
-            let busy = self.running.iter().any(|r| self.jobs.get(&r.3).is_some_and(|j| j.program == program));
-            if !busy {
-                return;
+            let nodes = self.busy(wait);
+            if nodes.is_empty() {
+                return Ok(());
             }
-            if self.ground.now().saturating_sub(start) >= 2 * schedule::PATIENCE_MS {
-                self.reset(&[]);
-                return;
+            if self.deaf() {
+                return Err(self.reset(open));
+            }
+            if self.ground.now().saturating_sub(start) >= SHARE_MS {
+                nodes.into_iter().for_each(|node| self.ask(node));
             }
             self.ground.rest();
         }
+    }
+    /// Nothing of this program is on the card afterwards. What waits in its queues
+    /// does not start before the control thread is free again.
+    pub(super) fn quiet(&mut self, program: u32) {
+        // After a reset nothing of it is there either.
+        let _ = self.wait(Wait::Program(program), &[]);
     }
 
     /// The card has lost all its memory, so every program has to start anew. Only
@@ -175,6 +226,7 @@ impl<G: Ground> Engine<G> {
         self.line.late.clear();
         let (jobs, again) = self.scheduler.reset(self.ground.now());
         self.running.clear();
+        self.stopping.clear();
         jobs.into_iter().for_each(|job| self.finish(job, Outcome::Lost));
         self.books.programs.values_mut().for_each(|p| p.lost = true);
         // The tables of the system come back at the same place.

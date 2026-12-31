@@ -62,6 +62,8 @@ pub struct ContextInfo {
 }
 
 pub const SUBMIT_PAGING: u32 = 1 << 0;
+/// It was stopped before, and goes on.
+pub const SUBMIT_AGAIN: u32 = 1 << 7;
 
 /// DXGKARG_SUBMITCOMMAND, for paging buffers
 #[repr(C)]

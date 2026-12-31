@@ -17,12 +17,18 @@ typedef unsigned long long u64;
 enum { PAGE = 4096, VRAM = 2 << 20, WINDOW = 24, CACHE = 4096 };
 enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a };
 
+#ifdef _WIN32
+static u8 *vram;
+static u64 direct;                         // from an address of the computer's memory to where it is seen
+#else
 static u8 vram[VRAM] __attribute__((aligned(4096)));
+enum { direct = 0 };
+#endif
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
 static struct { u64 root, page, entry; } cache[CACHE];
 static struct context { u64 root; u32 system, used; } contexts[16];
 static struct { u64 bytes; u32 used; } allocations[256];
-static u32 hung, processes;
+static u32 hung, processes;               // hung: 1 for ever, 2 until it is stopped, 3 even after a reset
 static void *interface;                    // DXGKRNL_INTERFACE
 typedef API void (*notify_t)(void *, void *);
 typedef API void (*done_t)(void *);
@@ -48,15 +54,16 @@ static u8 *look(u64 root, u64 address, int write) {
 	}
 	if (write && entry & 4) return 0;
 	u64 at = entry & ~4095ull;
-	if (entry & 16) { at = at >> 12 < WINDOW ? window[at >> 12] : 0; return at ? (u8 *)at : 0; }
-	if (entry & 8) return (u8 *)at;
+	if (entry & 16) { at = at >> 12 < WINDOW ? window[at >> 12] : 0; return at ? (u8 *)(at + direct) : 0; }
+	if (entry & 8) return (u8 *)(at + direct);
 	return at < VRAM ? vram + at : 0;
 }
-enum { SET = 1, REPEAT, FLUSH, COPY, FILL, SHOW, HANG };
+enum { SET = 1, REPEAT, FLUSH, COPY, FILL, SHOW, HANG, SLOW, BROKEN };
+static u32 again;                          // the work is one that was stopped before
 struct line { u32 kind, count; u64 a, b, c; };
 // 0 done, 1 hangs, otherwise the address that failed
 static u64 execute(struct context *c, struct line *l) {
-	if (!c->system && l->kind != COPY && l->kind != FILL && l->kind != HANG) return ~0ull;
+	if (!c->system && l->kind != COPY && l->kind != FILL && l->kind < HANG) return ~0ull;
 	switch (l->kind) {
 	case SET: case REPEAT:
 		for (u32 i = 0; i < l->count; i++) {
@@ -81,6 +88,8 @@ static u64 execute(struct context *c, struct line *l) {
 		window[l->count] = l->a;
 		return 0;
 	case HANG: return 1;
+	case SLOW: return again ? 0 : 2;
+	case BROKEN: return 3;
 	}
 	return ~0ull;
 }
@@ -92,16 +101,19 @@ static void report(u32 kind, u32 number, u64 address) {
 	AT(u32, data, 0) = kind;
 	AT(u32, data, 8) = number;
 	if (kind == 9) AT(u64, data, 40) = address;
+	if (kind == 2) AT(u32, data, 12) = address;
 	void *handle = AT(void *, interface, 8);
 	AT(notify_t, interface, 16 + 14 * 8)(handle, data);
 	AT(queue_t, interface, 16 + 4 * 8)(handle);
 }
+static u32 finished;
 static void work(struct context *c, struct line *l, u32 count, u32 number) {
 	for (u32 i = 0; i < count; i++) {
 		u64 result = execute(c, l + i);
-		if (result == 1) { hung = 1; return; }
+		if (result && result <= 3) { hung = result; return; }
 		if (result) { report(9, number, result); return; }
 	}
+	finished = number;
 	report(1, number, 0);
 }
 
@@ -131,7 +143,7 @@ static API u32 query(void *device, void *q) {
 		AT(u32, out, 24) = 256;
 		AT(u32, list, 0) = 4;                          // seen by the processor
 		AT(u64, list, 16) = VRAM;
-		AT(u64, list, 40) = (u64)vram;
+		AT(u64, list, 40) = (u64)vram - direct;
 		list += AT(u64, out, 32);
 		AT(u32, list, 0) = 1;                          // aperture
 		AT(u64, list, 16) = AT(u64, list, 24) = WINDOW * PAGE;
@@ -253,7 +265,7 @@ static API u32 build(void *adapter, u8 *p) {
 static API u32 submit(void *adapter, void *s) {
 	if (!(AT(u32, s, 72) & 1) || hung) return INVALID;
 	u32 from = AT(u32, s, 28), to = AT(u32, s, 32);
-	work(AT(struct context *, s, 0), (struct line *)(AT(u64, s, 16) + from), (to - from) / sizeof(struct line), AT(u32, s, 60));
+	work(AT(struct context *, s, 0), (struct line *)(AT(u64, s, 16) + direct + from), (to - from) / sizeof(struct line), AT(u32, s, 60));
 	return OK;
 }
 static API u32 submit_virtual(void *adapter, void *s) {
@@ -261,13 +273,21 @@ static API u32 submit_virtual(void *adapter, void *s) {
 	u64 at = AT(u64, s, 8);
 	u32 number = AT(u32, s, 40);
 	if (hung) return INVALID;
+	again = AT(u32, s, 52) >> 7 & 1;
 	struct line *l = (struct line *)look(c->root, at, 0);
 	if (!l || (at & 4095) + AT(u32, s, 16) > PAGE) { report(9, number, at); return OK; }
 	work(c, (struct line *)((u8 *)l + (at & 4095)), AT(u32, s, 16) / sizeof *l, number);
 	return OK;
 }
-static API u32 preempt(void *adapter, void *p) { return OK; }  // it does not listen
+static API u32 nothing(void *adapter, void *p) { return OK; }
+static API u32 preempt(void *adapter, void *p) {
+	if (hung == 1 || hung == 3) return OK;           // it does not listen
+	hung = 0;
+	report(2, AT(u32, p, 0), finished);
+	return OK;
+}
 static API u32 reset(void *adapter) {
+	if (hung == 3) return INVALID;
 	for (int i = 0; i < VRAM / 8; i++) ((u64 *)vram)[i] = 0xa5a5a5a5a5a5a5a5;
 	for (int i = 0; i < WINDOW; i++) window[i] = 0;
 	for (int i = 0; i < CACHE; i++) cache[i].entry = 0;
@@ -277,9 +297,42 @@ static API u32 reset(void *adapter) {
 
 void gpusim_table(u64 *f) {
 	reset(0);
-	f[0] = (u64)add; f[1] = (u64)start; f[2] = f[3] = (u64)fine; f[5] = (u64)interrupt; f[6] = (u64)dpc;
+	f[0] = (u64)add; f[1] = (u64)start; f[2] = f[3] = (u64)fine; f[7] = f[13] = (u64)fine; f[5] = (u64)interrupt; f[6] = (u64)dpc;
 	f[16] = (u64)query; f[17] = (u64)create_device; f[18] = (u64)create_allocation; f[19] = (u64)destroy_allocation;
 	f[25] = (u64)submit; f[26] = (u64)preempt; f[27] = (u64)build; f[31] = (u64)reset; f[32] = (u64)fine;
-	f[49] = (u64)fine; f[50] = f[51] = (u64)preempt; f[57] = (u64)create_context; f[58] = (u64)destroy_context;
-	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)preempt;
+	f[49] = (u64)fine; f[50] = f[51] = (u64)nothing; f[57] = (u64)create_context; f[58] = (u64)destroy_context;
+	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)nothing;
 }
+
+#ifdef _WIN32
+// ---- as a driver of its own ----------------------------------------------------
+__declspec(dllimport) u32 IoGetDeviceObjectPointer(void *name, u32 access, void **file, void **device);
+__declspec(dllimport) void *IoBuildDeviceIoControlRequest(u32 code, void *device, void *in, u32 in_bytes, void *out, u32 out_bytes, u8 internal, void *event, void *block);
+__declspec(dllimport) u32 IofCallDriver(void *device, void *irp);
+__declspec(dllimport) void *MmAllocateContiguousMemory(u64 bytes, u64 highest);
+__declspec(dllimport) u64 MmGetPhysicalAddress(void *address);
+
+void *memset(void *to, int value, u64 bytes) { for (u64 i = 0; i < bytes; i++) ((volatile u8 *)to)[i] = value; return to; }
+void *memcpy(void *to, const void *from, u64 bytes) { for (u64 i = 0; i < bytes; i++) ((volatile u8 *)to)[i] = ((u8 *)from)[i]; return to; }
+
+u32 DriverEntry(void *driver, void *path) {
+	static u16 text[] = L"\\Device\\DxgKrnl";
+	static u64 data[193];
+	struct { u16 bytes, room; u16 *text; } name = {sizeof text - 2, sizeof text, text};
+	void *file, *device;
+	u64 block[2] = {0};
+	u32 (*enter)(void *, void *, void *) = 0;
+	vram = MmAllocateContiguousMemory(VRAM, ~0ull);
+	if (!vram) return NO_MEMORY;
+	direct = (u64)vram - MmGetPhysicalAddress(vram);
+	u32 status = IoGetDeviceObjectPointer(&name, 0, &file, &device);
+	if (status) return status;
+	void *irp = IoBuildDeviceIoControlRequest(0x23003f, device, 0, 0, &enter, sizeof enter, 1, 0, block);
+	if (!irp) return NO_MEMORY;
+	status = IofCallDriver(device, irp);
+	if (status || !enter) return status ? status : INVALID;
+	AT(u32, data, 0) = 0xc004;                         // WDDM 2.7
+	gpusim_table(data + 1);
+	return enter(driver, path, data);
+}
+#endif

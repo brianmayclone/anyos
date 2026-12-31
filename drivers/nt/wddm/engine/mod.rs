@@ -19,6 +19,7 @@ mod memory;
 
 use self::{
     books::{Books, Job, Program},
+    jobs::Wait,
     line::{Line, Paper},
 };
 use super::{
@@ -124,6 +125,8 @@ pub struct Engine<G: Ground> {
     jobs: BTreeMap<u64, Job>,
     /// Number for the driver, engine, number of the scheduler, and the job
     running: Vec<(u32, usize, u32, u64)>,
+    /// Nodes that were asked to stop, and since when
+    stopping: BTreeMap<u32, u64>,
     ended: Vec<(u64, Outcome)>,
     next: u32,
     next_job: u64,
@@ -189,6 +192,7 @@ impl<G: Ground> Engine<G> {
             tables,
             jobs: BTreeMap::new(),
             running: Vec::new(),
+            stopping: BTreeMap::new(),
             ended: Vec::new(),
             next: 1,
             next_job: 1,
@@ -277,6 +281,10 @@ impl<G: Ground> Engine<G> {
         if self.off {
             return Err(Error::Off);
         }
+        if list.is_empty() {
+            return Ok(());
+        }
+        self.wait(Wait::Node(self.line.node), steps)?;
         let mut paper = Paper { ground: &self.ground, adapter: self.adapter, line: &mut self.line };
         let result = work::run(list, &self.books, &mut paper);
         result.map_err(|_| self.reset(steps))
@@ -380,6 +388,10 @@ impl<G: Ground> Engine<G> {
         self.ground.call(Function::DestroyContext, context, 0);
     }
 
+    /// Lets others run for about a millisecond.
+    pub fn rest(&self) {
+        self.ground.rest();
+    }
     pub fn off(&self) -> bool {
         self.off
     }
@@ -405,6 +417,10 @@ impl<G: Ground> Engine<G> {
         }
         debug_assert_eq!(self.room.borrow().available(), self.room.borrow().size(), "lost memory for page tables");
         self.leave_system();
+        if self.off {
+            // Nobody knows whether the card still writes. Its memory stays taken.
+            core::mem::forget(self);
+        }
     }
     fn leave_system(&mut self) {
         if self.books.context != 0 {

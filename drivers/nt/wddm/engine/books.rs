@@ -43,6 +43,8 @@ pub(super) struct Job {
     pub(super) address: u64,
     pub(super) bytes: u32,
     pub(super) private: Vec<u8>,
+    /// It was stopped half-way before.
+    pub(super) again: bool,
 }
 
 /// What the parts below look things up in
