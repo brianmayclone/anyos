@@ -537,6 +537,8 @@ pub struct Thread {
     pub linux_fs_base: u64,
     /// User GS base for the Windows x64 TEB or Linux i386 TLS, otherwise zero.
     pub user_gs_base: u64,
+    /// What a Windows driver sees as its current thread, zero for all others
+    pub(crate) driver_thread: u64,
     /// Linux clear_child_tid userspace pointer for CLONE_CHILD_CLEARTID.
     pub linux_clear_child_tid: u64,
     /// Per-task futex list head in the task's current ABI. Never inherited.
@@ -842,6 +844,7 @@ impl Thread {
             linux_exe: None,
             linux_fs_base: 0,
             user_gs_base: 0,
+            driver_thread: 0,
             linux_clear_child_tid: 0,
             linux_robust_list: 0,
         })

@@ -438,6 +438,7 @@ extern "C" fn thread() {
             context::Context::join(s.domain);
             let run: extern "win64" fn(u64, u64) = unsafe { core::mem::transmute(s.routine) };
             if s.object != 0 {
+                super::memory::be(s.object);
                 OBJECTS.lock().push((scheduler::current_tid(), s.object));
             }
             run(s.argument, s.second);
@@ -475,10 +476,11 @@ unsafe extern "win64" fn create_thread(
     routine: u64,
     argument: u64,
 ) -> u32 {
-    let thread = super::memory::allocate(0x40);
+    let thread = super::memory::allocate(super::memory::OBJECT);
     if thread.is_null() {
         return 0xc000_009a;
     }
+    thread.write_bytes(0, super::memory::OBJECT);
     object(thread, 6, 0x18, 0);
     if !spawn_with(routine, argument, 0, thread as u64) {
         super::memory::free(thread);

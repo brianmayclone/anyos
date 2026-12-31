@@ -97,6 +97,41 @@ pub(crate) fn test_work_items(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(until(|| DONE.load(Ordering::Acquire) == 12), "all work items end");
 }
 
+static SEEN: Spinlock<Vec<(u64, u64)>> = Spinlock::new(Vec::new());
+fn seen() -> u64 {
+    let object: u64;
+    unsafe { core::arch::asm!("mov {}, gs:[0x188]", out(reg) object, options(nostack, preserves_flags, readonly)) };
+    object
+}
+extern "C" fn looks() {
+    if super::super::memory::leave_low_memory() {
+        let first = seen();
+        let mut same = 0;
+        for _ in 0..50 {
+            // The other threads run in between, perhaps on another CPU.
+            pause(1);
+            same += u64::from(seen() == first);
+        }
+        SEEN.lock().push((first, same));
+        // None of them gives its object back while another one looks.
+        until(|| SEEN.lock().len() == 6);
+        leave();
+    }
+    scheduler::exit_current(0);
+}
+/// Drivers tell their threads apart, on every CPU and after every switch.
+pub(crate) fn test_thread_objects(ctx: &mut crate::kunit::TestContext) {
+    for _ in 0..6 {
+        scheduler::spawn_worker(looks, 50, "nt_object_test");
+    }
+    ctx.expect_true(until(|| SEEN.lock().len() == 6), "all threads looked");
+    let mut all = SEEN.lock().clone();
+    ctx.expect_true(all.iter().all(|&(object, same)| object != 0 && same == 50), "a thread keeps its object");
+    all.sort_unstable();
+    all.dedup_by_key(|&mut (object, _)| object);
+    ctx.expect_true(all.len() == 6, "each thread has another object");
+}
+
 /// sub rsp, 28h / mov rcx, out / mov edx, 64 / mov r8, from / mov r9d, 64 / mov rax,
 /// function / call rax / add rsp, 28h / ret
 fn copies(out: u64, from: u64) -> Vec<u8> {

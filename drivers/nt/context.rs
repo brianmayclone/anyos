@@ -71,6 +71,7 @@ pub(super) fn replace(context: &'static Context) {
     threads.push((tid, context));
 }
 pub(super) fn leave() {
+    super::memory::be(0);
     let tid = scheduler::current_tid();
     THREADS.lock().retain(|(t, _)| *t != tid);
 }
@@ -491,4 +492,4 @@ pub(crate) fn uses_fpu(rip: u64) -> bool {
 #[path = "crash_test.rs"]
 mod crash_test;
 #[cfg(feature = "kunit")]
-pub(crate) use crash_test::{test_crashes, test_work_items};
+pub(crate) use crash_test::{test_crashes, test_thread_objects, test_work_items};

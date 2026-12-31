@@ -3079,6 +3079,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
             }
         }
         affinity::publish(cpu_id, sched.current_idx(cpu_id).map(|i| &*sched.threads[i]));
+        thread_config::publish_driver_thread(cpu_id, sched.current_idx(cpu_id).map(|i| &*sched.threads[i]));
     }
 
     guard.release_no_irq_restore();
@@ -3719,6 +3720,7 @@ fn schedule_inner(source: ScheduleSource) -> bool {
         });
         if switch_info.is_some() || source == ScheduleSource::Affinity {
             affinity::publish(cpu_id, sched.current_idx(cpu_id).map(|i| &*sched.threads[i]));
+            thread_config::publish_driver_thread(cpu_id, sched.current_idx(cpu_id).map(|i| &*sched.threads[i]));
         }
         // At most one balance check per 32 timer ticks per CPU. Never
         // migrate an in-progress kernel continuation on a timer tick.

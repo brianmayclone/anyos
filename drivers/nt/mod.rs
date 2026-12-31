@@ -6,7 +6,7 @@
 mod cng;
 mod context;
 #[cfg(feature = "kunit")]
-pub(crate) use context::{test_crashes, test_work_items};
+pub(crate) use context::{test_crashes, test_thread_objects, test_work_items};
 mod cx;
 pub(crate) mod cards;
 mod dma;

@@ -6,7 +6,7 @@ use crate::memory::{
     physical, physmap, virtual_mem, FRAME_SIZE,
 };
 use crate::sync::spinlock::Spinlock;
-use alloc::string::String;
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{
     alloc::Layout,
     sync::atomic::{AtomicPtr, AtomicU64, Ordering},
@@ -86,11 +86,11 @@ pub(super) fn prepare() -> bool {
     EPOCH.store((unix + 11_644_473_600) * 10_000_000 - now, Ordering::Relaxed);
     unsafe { shared.add(0x04).cast::<u32>().write(0x0fa0_0000) };
     CLOCKS.store(shared, Ordering::Relaxed);
-    // A readable page stands for the thread object.
+    // A readable page stands for threads that have no object of their own.
     if map(BASE, nx).is_none() {
         return false;
     }
-    crate::arch::x86::syscall_msr::set_nt_thread(BASE);
+    crate::arch::x86::syscall_msr::set_usual_nt_thread(BASE);
     true
 }
 
@@ -105,7 +105,31 @@ pub(super) fn leave_low_memory() -> bool {
         }
         *view
     };
-    view.map(crate::task::scheduler::set_kernel_thread_page_table).is_some()
+    if view.map(crate::task::scheduler::set_kernel_thread_page_table).is_none() {
+        return false;
+    }
+    let free = OBJECTS.lock().pop();
+    be(free.unwrap_or_else(|| {
+        let new = Box::leak(Box::new([0u64; OBJECT / 8]));
+        new[OBJECT / 8 - 1] = OURS;
+        new.as_ptr() as u64
+    }));
+    true
+}
+/// Bytes of a thread object. Drivers know it only by its address, which has to be
+/// another one for each thread: it tells who holds a lock of the driver.
+pub(super) const OBJECT: usize = 0x800;
+/// At the end of those that go from one thread to a later one. The object of a
+/// thread that a driver started stays, as the driver may still wait for it.
+const OURS: u64 = 0x5441_4552_4854_5941;
+static OBJECTS: Spinlock<Vec<u64>> = Spinlock::new(Vec::new());
+/// This thread has another object from now on. With zero it runs no code of a driver
+/// any more.
+pub(super) fn be(object: u64) {
+    let former = crate::task::scheduler::set_driver_thread(object);
+    if former != 0 && unsafe { ((former as usize + OBJECT - 8) as *const u64).read() } == OURS {
+        OBJECTS.lock().push(former);
+    }
 }
 
 pub(super) fn reserve(bytes: usize) -> Option<u64> {
