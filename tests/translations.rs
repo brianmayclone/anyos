@@ -46,7 +46,7 @@ fn every_text_of_every_language() {
     let folder = built("all");
     for lang in &languages::CODES[1..] {
         let lang = *lang;
-        if matches!(lang, "es" | "pl") && !folder.join(format!("{lang}.cat")).exists() { continue; }
+        if matches!(lang, "es" | "pl") && !std::path::Path::new(SOURCE).join(format!("{lang}.json")).exists() { continue; }
         let mut texts = if lang == "gsw" { expected("de") } else { BTreeMap::new() };
         texts.extend(expected(lang));
         let fallback = if lang == "gsw" { size("de") } else { 0 };
