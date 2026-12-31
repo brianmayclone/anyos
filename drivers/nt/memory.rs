@@ -19,6 +19,66 @@ const END: u64 = BASE + (1 << 30);
 const SHARED: u64 = 0xffff_f780_0000_0000;
 static NEXT: Spinlock<u64> = Spinlock::new(BASE + 0x1000);
 
+/// Registers of a card, more than the window of the kernel for them holds.
+/// In the same part of the top level as the images, so every address space
+/// has it. Addresses are never handed out twice.
+const REGISTERS: u64 = BASE + (64 << 30);
+const REGISTERS_END: u64 = REGISTERS + (256 << 30);
+/// Every page takes an entry, so a larger range would cost too much.
+const REGISTERS_MOST: usize = 1 << 30;
+static REGISTERS_NEXT: Spinlock<u64> = Spinlock::new(REGISTERS);
+
+/// A large range of a device, not cached.
+pub(super) struct Registers {
+    pub(super) base: u64,
+    bytes: usize,
+}
+impl Registers {
+    /// Both values in whole pages
+    pub(super) fn new(physical: u64, bytes: usize) -> Option<Self> {
+        let end = physical.checked_add(bytes as u64)?;
+        if bytes == 0 || bytes > REGISTERS_MOST || (physical | bytes as u64) & 4095 != 0 || end > 1 << 52 {
+            return None;
+        }
+        // Never memory of the system
+        if !crate::arch::x86::pad_host::device_range(physical, end) {
+            return None;
+        }
+        let base = {
+            let mut next = REGISTERS_NEXT.lock();
+            let base = *next;
+            // One page without memory follows.
+            let end = base + bytes as u64 + FRAME_SIZE as u64;
+            if end > REGISTERS_END {
+                return None;
+            }
+            *next = end;
+            base
+        };
+        let mut map = Self { base, bytes: 0 };
+        // Present, writable, not cached
+        let flags = 0x13 | virtual_mem::page_nx_flag();
+        while map.bytes < bytes {
+            let at = map.bytes as u64;
+            if !virtual_mem::map_page(VirtAddr::new(base + at), PhysAddr::new(physical + at), flags) {
+                return None;
+            }
+            map.bytes += FRAME_SIZE;
+        }
+        Some(map)
+    }
+}
+impl Drop for Registers {
+    fn drop(&mut self) {
+        for at in (0..self.bytes).step_by(FRAME_SIZE) {
+            virtual_mem::unmap_page(VirtAddr::new(self.base + at as u64));
+        }
+        if self.bytes != 0 {
+            crate::arch::x86::smp::tlb_shootdown_full();
+        }
+    }
+}
+
 pub(super) fn in_image(address: u64) -> bool {
     (BASE..END).contains(&address)
 }

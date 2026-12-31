@@ -109,7 +109,7 @@ static GPIO_WINDOWS: Spinlock<Option<GpioWindows>> = Spinlock::new(None);
 
 // PCI BARs and motherboard MMIO may occupy holes in the E820 map. Explicit
 // loader/runtime reservations and all RAM entries take precedence over _CRS.
-fn device_range(start: u64, end: u64) -> bool {
+pub(crate) fn device_range(start: u64, end: u64) -> bool {
     !FIRMWARE.lock().iter().any(|e| {
         e.base_addr < end
             && start < e.base_addr.saturating_add(e.length)
