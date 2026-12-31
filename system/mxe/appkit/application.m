@@ -338,6 +338,9 @@ static NSString *popup_label(NSMenuItem *i) {
 
 @implementation NSMenu { NSString *_title; NSMutableArray *_items; NSMenu *_super; __weak id _delegate; BOOL _manual, _main; }
 @dynamic minimumWidth; // Implemented by the NSToolkit category.
+// Toolkits such as SWT turn a menu that exists into one of their own class, which
+// has a variable more (`object_setClass`). It needs room behind those of ours.
++ (id)allocWithZone:(NSZone *)z { return NSAllocateObject(self, 2 * sizeof(void *), z); }
 - (id)init { return [self initWithTitle:@""]; } - (id)initWithTitle:(NSString *)t { if ((self = [super init])) { _title = [t copy]; _items = [[NSMutableArray alloc] init]; } return self; }
 - (void)dealloc { for (NSMenuItem *i in _items) i.menu = nil; [_items release]; [_title release]; [_appearance release]; [super dealloc]; }
 - (NSAppearance *)effectiveAppearance { return _appearance ?: [NSAppearance currentDrawingAppearance]; }
