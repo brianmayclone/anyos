@@ -1,9 +1,9 @@
 //! Questions before something is lost, and the field for a signature.
-use crate::{app, files, paint, ui, Tool};
+use crate::{app, files, ui, HOST};
 use anyos_std::i18n::t;
 use anyos_std::{vec, Vec};
 use libpdf::{Command, Segment};
-use libpdfedit::Shape;
+use libpdfpages::Tool;
 use ui::Widget;
 
 fn window(title: &str, w: u32, h: u32) -> (ui::Window, ui::View) {
@@ -49,7 +49,7 @@ pub fn unsaved(name: &str, then: fn()) {
         close();
         files::save();
         // After an error or without a place the file stays open.
-        if app().doc.as_ref().is_some_and(|d| !d.editor.is_changed()) {
+        if app().doc.as_ref().is_some_and(|d| !d.pdf.is_changed()) {
             then();
         }
     };
@@ -109,7 +109,7 @@ pub fn signature() {
             s.down = false;
         }
     });
-    let pixels = |v: u32| (v as f64 * paint::scale()) as u32;
+    let pixels = |v: u32| v * ui::theme::get_scale_factor().max(100) / 100;
     canvas.set_pixel_size(pixels(SIGN_W), pixels(SIGN_H));
     unsafe { SIGN = Some(Sign { canvas, lines: before, down: false }) };
     show_sign();
@@ -140,7 +140,7 @@ fn show_sign() {
     // Always on paper, as it will be on the page.
     let mut pixels = vec![!0u32; w * h];
     let scale = w as f64 / SIGN_W as f64;
-    let colour = app().styles[crate::commands::style_of(Tool::Pen)].colour;
+    let colour = app().doc.as_ref().map_or([0.; 3], |d| d.pdf.style_of(Tool::Pen).colour);
     let mut commands = vec![Command::StrokeColour([0.75; 3]), Command::LineWidth(1.), Command::Stroke(vec![Segment::Move([24., SIGN_H as f64 - 44.]), Segment::Line([SIGN_W as f64 - 24., SIGN_H as f64 - 44.])])];
     commands.extend([Command::StrokeColour(colour), Command::LineWidth(2.4), Command::LineCap(1), Command::LineJoin(1)]);
     for line in &s.lines {
@@ -152,31 +152,7 @@ fn show_sign() {
 
 fn insert_sign() {
     let (a, Some(s)) = (app(), sign()) else { return };
-    let points: Vec<[f64; 2]> = s.lines.iter().flatten().copied().collect();
-    if points.len() < 2 {
-        return;
-    }
-    let edge = |i: usize, start: f64, pick: fn(f64, f64) -> f64| points.iter().fold(start, |m, p| pick(m, p[i]));
-    let (l, t) = (edge(0, f64::MAX, f64::min), edge(1, f64::MAX, f64::min));
-    let (w, h) = ((edge(0, 0., f64::max) - l).max(1.), (edge(1, 0., f64::max) - t).max(1.));
-    let page = a.page;
-    let mut style = a.styles[crate::commands::style_of(Tool::Pen)].clone();
+    let page = a.view.page();
     let Some(doc) = &mut a.doc else { return };
-    let part = (170. / w).min(70. / h);
-    let area = files::middle(doc, page, w * part, h * part, 0.5);
-    let turned = doc.editor.document().pages()[page].rotation;
-    let lines = s.lines.iter().map(|line| line.iter().map(|p| {
-        let (u, v) = ((p[0] - l) / w, (p[1] - t) / h);
-        // From the field, which grows down, to the page as it is turned.
-        let (u, v) = match turned {
-            90 => (v, u),
-            180 => (1. - u, v),
-            270 => (1. - v, 1. - u),
-            _ => (u, 1. - v),
-        };
-        [area[0] + u * (area[2] - area[0]), area[1] + v * (area[3] - area[1])]
-    }).collect()).collect();
-    style.width = 1.4;
-    let made = doc.editor.add_note(page, Shape::Ink(lines), &style);
-    files::placed(page, made);
+    HOST.react(doc.pdf.add_signature(page, a.view.seen_part(page), &s.lines));
 }

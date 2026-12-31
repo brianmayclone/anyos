@@ -9,8 +9,8 @@ dynlink = { path = "../../libs/dynlink" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libimage_client = { path = "../../libs/libimage_client" }
 libpages = { path = "../../libs/libpages" }
+libpdfpages = { path = "../../libs/libpdfpages" }
 libpdf = { path = "../../libs/libpdf" }
-libpdfedit = { path = "../../libs/libpdfedit" }
 libpdfraster = { path = "../../libs/libpdfraster" }
 libprint = { path = "../../libs/libprint" }
 

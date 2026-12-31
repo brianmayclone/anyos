@@ -2462,6 +2462,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpdfpages"
+version = "0.1.0"
+dependencies = [
+ "libpages",
+ "libpdf",
+ "libpdfedit",
+ "libpdfraster",
+]
+
+[[package]]
 name = "libpdfraster"
 version = "0.1.0"
 dependencies = [
@@ -3327,7 +3337,7 @@ dependencies = [
  "libimage_client",
  "libpages",
  "libpdf",
- "libpdfedit",
+ "libpdfpages",
  "libpdfraster",
  "libprint",
 ]

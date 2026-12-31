@@ -57,8 +57,14 @@ impl Host {
         if let Some(question) = what.ask.clone() {
             self.ask(question);
         }
+        self.tell();
         if what.used {
             (self.after)(&what);
+        }
+    }
+    fn tell(self) {
+        if let Some(text) = (self.get)().and_then(|(_, of)| of.notice()) {
+            ui::MessageBox::show(ui::MessageBoxType::Warning, &text, None);
         }
     }
     fn ask(self, q: Question) {
@@ -79,6 +85,7 @@ impl Host {
         let open = view.has_field();
         match view.finish(of) {
             Ok(()) => {
+                self.tell();
                 if open {
                     self.react(Reaction::subject());
                 }
@@ -102,9 +109,14 @@ impl Host {
         }
     }
 
-    /// Says whether the document used the key. Not while a field is open.
+    /// Says whether the document used the key. In an open field only Escape
+    /// means something here, the field does not get it itself.
     pub fn key(self, e: &ui::KeyEvent) -> bool {
         let Some((view, of)) = (self.get)() else { return false };
+        if view.has_field() && e.keycode == ui::KEY_ESCAPE {
+            self.finish();
+            return true;
+        }
         if view.has_field() || view.asking {
             return false;
         }

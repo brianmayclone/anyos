@@ -38,6 +38,11 @@ pub trait Paged {
     fn finish(&mut self) -> Finish {
         Finish::Done
     }
+    /// Something that the user has to know, once. The window asks after every
+    /// event and shows it.
+    fn notice(&mut self) -> Option<String> {
+        None
+    }
     /// The answer to a [`Question`] of `finish` or of a reaction.
     fn answer(&mut self, _yes: bool) -> Reaction {
         Reaction::default()
@@ -151,6 +156,8 @@ pub struct Reaction {
     pub reveal: Option<(usize, Rect)>,
     pub cursor: Option<Cursor>,
     pub edit: Option<Edit>,
+    /// The open field needs this place now, because its text has grown.
+    pub edit_area: Option<Rect>,
     /// The open field is no longer needed.
     pub close_edit: bool,
     pub ask: Option<Question>,
@@ -180,6 +187,7 @@ impl Reaction {
             reveal: next.reveal.or(self.reveal),
             cursor: next.cursor.or(self.cursor),
             edit: next.edit.or(self.edit),
+            edit_area: next.edit_area.or(self.edit_area),
             ask: next.ask.or(self.ask),
             link: next.link.or(self.link),
         }
@@ -245,6 +253,8 @@ pub struct Search {
     /// Capital letters count.
     pub exact: bool,
     pub words: bool,
+    /// The page to begin at.
+    pub from: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -288,4 +298,21 @@ pub enum Arrange {
     Delete(Vec<usize>),
     /// An empty page in front of this one.
     Insert(usize),
+}
+
+/// Keys without a letter, with the numbers that the user interface uses.
+pub mod keys {
+    pub const ENTER: u32 = 0x100;
+    pub const BACKSPACE: u32 = 0x101;
+    pub const TAB: u32 = 0x102;
+    pub const ESCAPE: u32 = 0x103;
+    pub const UP: u32 = 0x105;
+    pub const DOWN: u32 = 0x106;
+    pub const LEFT: u32 = 0x107;
+    pub const RIGHT: u32 = 0x108;
+    pub const DELETE: u32 = 0x120;
+    pub const HOME: u32 = 0x121;
+    pub const END: u32 = 0x122;
+    pub const PAGE_UP: u32 = 0x123;
+    pub const PAGE_DOWN: u32 = 0x124;
 }
