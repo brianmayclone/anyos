@@ -31,7 +31,7 @@ mod mouse;
 mod painting;
 mod pointer;
 mod tooltip;
-mod tree;
+pub(crate) mod tree;
 mod window_events;
 
 use alloc::vec::Vec;

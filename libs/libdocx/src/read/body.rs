@@ -257,7 +257,10 @@ fn run(reader: &mut Reader, state: &mut State, line: &mut Line) -> Result<(), Er
             }
             ("w", "ruby") => keep(reader, state, line, Place::Run, "Text with reading help")?,
             ("w", "ptab") => keep(reader, state, line, Place::Run, "")?,
-            ("mc", "AlternateContent") => keep(reader, state, line, Place::Run, "Shape")?,
+            ("mc", "AlternateContent") => {
+                let object = drawing::choice(reader, state)?;
+                put(state, line, object);
+            }
             ("w", name @ ("footnoteReference" | "endnoteReference" | "commentReference")) => {
                 let kind = match name {
                     "footnoteReference" => NoteKind::Foot,

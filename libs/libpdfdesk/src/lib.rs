@@ -72,8 +72,8 @@ impl Bar {
         let colour = ui::ColorWell::new();
         colour.set_size(34, ui::bars::FIELD_H);
         colour.set_tooltip(t("Color"));
-        colour.on_color_selected(move |e| {
-            let colour = libpages::pixels::rgb(e.color);
+        colour.on_color_chosen(t("Color"), ui::Palette::All, move |colour| {
+            let colour = libpages::pixels::rgb(colour);
             desk.restyle(|style| style.colour = colour);
         });
         bar.add(&colour);

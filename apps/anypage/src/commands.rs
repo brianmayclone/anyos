@@ -42,6 +42,20 @@ pub fn menu(win: &ui::Window, is_pdf: bool) -> ui::MenuBar {
     menu
 }
 
+/// The menu under the right button in a text.
+pub fn context(win: &ui::Window) -> ui::ContextMenu {
+    const ITEMS: [(u32, &str); 6] = [(CUT, "Cut"), (COPY, "Copy"), (PASTE, "Paste"), (PASTE_PLAIN, "Paste without Formatting"), (0, "-"), (SELECT_ALL, "Select All")];
+    let names = ITEMS.map(|(id, name)| if id == 0 { name } else { t(name) });
+    let menu = ui::ContextMenu::new(&names.join("|"));
+    menu.on_item_click(|e| {
+        if let Some((id, _)) = ITEMS.get(e.index as usize).filter(|i| i.0 != 0) {
+            run(*id);
+        }
+    });
+    win.add(&menu);
+    menu
+}
+
 fn text_menu() -> MenuBarBuilder {
     /// Title, then commands with name and keys. An empty name is a separator.
     type Menu = (&'static str, &'static [(u32, &'static str, &'static str)]);

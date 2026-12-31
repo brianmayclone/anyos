@@ -120,7 +120,9 @@ impl PageView {
         self.layout = Layout::new(&sizes, self.zoom, room);
         self.main.follow(self.layout.size);
         if let (Some((u, v)), Some(p)) = (part, self.layout.pages.get(page)) {
-            self.main.scroll_to((p.x + u * p.w - px) as i32, (p.y + v * p.h - py) as i32);
+            // At the start it stays there, also when the room changes.
+            let start = at.is_none() && y == 0;
+            self.main.scroll_to((p.x + u * p.w - px) as i32, if start { 0 } else { (p.y + v * p.h - py) as i32 });
         }
         self.page = self.page.min(of.pages().saturating_sub(1));
         self.thumbs.arrange(&sizes);

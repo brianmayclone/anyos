@@ -837,8 +837,14 @@ Color picker control.
 ColorWell::new() -> Self
 fn set_selected_color(&self, color: u32)    // ARGB
 fn get_selected_color(&self) -> u32
+fn on_color_chosen(&self, title: &str, palette: Palette, f: impl Fn(u32) + 'static)
 fn on_color_selected(&self, f: impl FnMut(&ColorSelectedEvent) + 'static)
 ```
+
+With `on_color_chosen` a click opens a window with colors and one for any other value.
+`f` runs only when a color was chosen. `Palette::Strong` is for text and lines,
+`Palette::Light` for what is behind a text, `Palette::All` for both.
+`on_color_selected` is only the click, the program asks for the color itself.
 
 ### SearchField
 

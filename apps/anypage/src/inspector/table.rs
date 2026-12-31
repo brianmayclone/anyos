@@ -60,13 +60,8 @@ impl Panel {
         }));
         let line = row(&group);
         caption(&line, "Cell color");
-        let ground = well(&line, |rgb| set_ground(Colour::Rgb(rgb)));
-        let none = ui::IconButton::new("");
-        none.set_flat_style(true);
-        paint(&none, Role::Cross);
-        none.set_tooltip(t("No Color"));
-        place(&line, &none, CONTROL + 54, 28);
-        none.on_click(|_| set_ground(Colour::Auto));
+        let ground = well(&line, "Cell color", ui::Palette::Light, |rgb| set_ground(Colour::Rgb(rgb)));
+        cross(&line, "No Color", || set_ground(Colour::Auto));
         Self { group, header, lines, ground }
     }
 
