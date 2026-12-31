@@ -103,6 +103,7 @@ struct Location {
 }
 
 mod columns;
+mod empty_space;
 mod selection;
 mod recheck;
 mod copying;
@@ -1537,10 +1538,12 @@ fn handle_context_action(index: u32) {
         index -= (index > 2) as u32;
     }
 
-    // Variant 3 = background menu (no selection), only Paste at index 0
+    // Variant 3 = background menu (no selection)
     if variant == 3 {
-        if index == 0 {
-            paste_entry();
+        match index {
+            0 => empty_space::new_folder(),
+            1 => paste_entry(),
+            _ => {}
         }
         return;
     }
@@ -1618,9 +1621,9 @@ fn update_context_menu() {
     let sel = s.grid.selected_row();
 
     if sel == u32::MAX || sel as usize >= s.entries.len() {
-        // No selection — show a minimal menu with just Paste
+        // No selection: the menu of the folder itself
         s.ctx_menu_variant = 3; // 3 = background (no selection)
-        s.ctx_menu.set_text(i18n::t("Paste"));
+        s.ctx_menu.set_text(&i18n::t_items(empty_space::MENU));
         return;
     }
 
@@ -2347,7 +2350,8 @@ fn draw_path() {
     let width = s.path_box.get_size().0.max(120);
     let bg = ui::Label::new("");
     bg.set_size(width, 30);
-    bg.set_color(tc.control_bg);
+    // White like every other field, as light buttons have the colour of the bar.
+    bg.set_color(if ui::theme::is_light() { tc.input_bg } else { tc.control_bg });
     bg.set_tooltip(&s.cwd);
     bg.on_click_raw(crumb_click, 0);
     s.crumbs.add(&bg);
@@ -2633,7 +2637,7 @@ fn update_grid_selection() {
     }
 }
 
-fn update_selection_status_multi() {
+fn selection_shown() {
     let s = app();
     let sel_count = s.icon_selected.iter().filter(|&&b| b).count();
     if sel_count == 0 {
@@ -2679,8 +2683,11 @@ fn icon_set_selected(idx: usize, selected: bool) {
     }
     s.icon_selected[idx] = selected;
     if idx < s.icon_item_ids.len() {
+        // Pale, so that the name and the blue folder stay visible on it.
         let color = if selected {
-            ui::theme::colors().selection
+            let tc = ui::theme::colors();
+            let share = |shift: u32| ((tc.selection >> shift & 255) * 3 + (tc.window_bg >> shift & 255) * 7) / 10 << shift;
+            0xFF00_0000 | share(16) | share(8) | share(0)
         } else {
             0x00000000
         };
@@ -2727,7 +2734,7 @@ fn select_icon_item_with_mods(idx: usize, mods: u32) {
     // Sync DataGrid selection for context menu (use first selected)
     let s = app();
     s.grid.set_selected_row(idx as u32);
-    update_selection_status_multi();
+    selection_shown();
 }
 
 /// Get the currently focused icon index (anchor or first selected).
@@ -2804,7 +2811,7 @@ extern "C" fn icon_item_context_handler(_control_id: u32, _event_type: u32, user
     }
     app().grid.set_selected_row(idx as u32);
     update_context_menu();
-    update_selection_status_multi();
+    selection_shown();
 }
 
 extern "C" fn grid_drag_start_handler(_control_id: u32, _event_type: u32, _userdata: u64) {
@@ -3026,6 +3033,8 @@ fn main() {
     icon_flow.set_padding(8, 8, 8, 8);
     icon_scroll.add(&icon_flow);
 
+    empty_space::attach(&icon_scroll, &ctx_menu);
+    empty_space::attach(&icon_flow, &ctx_menu);
     content_panel.add(&icon_scroll);
     content_panel.set_drop_target(true);
     content_panel.set_drop_formats(ui::dnd_format_mask(ui::DND_FORMAT_FILES));
@@ -3205,6 +3214,10 @@ fn main() {
             return;
         }
 
+        if ke.ctrl() && ke.shift() && matches!(ke.char_code, 0x4E | 0x6E) {
+            empty_space::new_folder();
+            return;
+        }
         if ke.ctrl() && ke.char_code == 'l' as u32 {
             edit_path();
             return;
@@ -3218,7 +3231,7 @@ fn main() {
                 }
                 app().icon_anchor = anchor;
                 app().grid.set_selected_row(anchor as u32);
-                update_selection_status_multi();
+                selection_shown();
             }
             return;
         }
@@ -3358,6 +3371,8 @@ fn main() {
     // ── Menu bar ─────────────────────────────────────────────────────────
     let mut mb = ui::MenuBarBuilder::new()
         .menu(i18n::t("File"))
+        .item(3, i18n::t("New Folder"), 0)
+        .separator()
         .item(2, i18n::t("Quit"), 0)
         .end_menu()
         .menu(i18n::t("Edit"))
@@ -3391,6 +3406,7 @@ fn main() {
     let menu: &'static ui::MenuBar = anyos_std::Box::leak(anyos_std::Box::new(ui::MenuBar::set(win.id(), menu_data)));
     menu.on_item(move |e| match e.item_id {
         2 => copying::leave(),
+        3 => empty_space::new_folder(),
         10 => cut_selected(),
         11 => copy_selected(),
         12 => paste_entry(),

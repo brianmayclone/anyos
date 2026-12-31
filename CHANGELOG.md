@@ -48,7 +48,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Files and folders
 
+- In the light design, the knob of a slider and the address field of Finder stand out from their background (#2813).
 - The Videos folder and the line about selected files in Finder are translated completely (#2813).
+- Finder creates folders: with the File menu, with Ctrl+Shift+N or with a right click on the free area. A click there also removes the selection (#2813).
+- A context menu that depends on the clicked place opens with its symbols and in the right size (#2813).
+- The name of a selected folder stays readable in the icon view of Finder (#2813).
 - Finder opens with your own folder instead of the whole disk. Your folder is the first entry of the sidebar, and the disk stays under Drives and on the desktop (#2813).
 - On local exFAT drives, replacing a file no longer forces an extra drive flush when both names fit in the same sector (#2888).
 - Finder asks for approval when copying to the shared Applications or Library folder, regardless of capitalization. It reports when the copy was cancelled (#2813).
