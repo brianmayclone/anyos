@@ -36,7 +36,10 @@ impl<G: Ground> Engine<G> {
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
         let at = p.space.find(PAGE, PAGE, 0, 0)?;
         p.space.reserve(at, PAGE)?;
-        p.space.set(at, PAGE, what, 0)?;
+        if let Err(why) = p.space.set(at, PAGE, what, 0) {
+            p.space.free(at, PAGE)?;
+            return Err(why.into());
+        }
         let result = self.show_range(program, Range { start: at, size: PAGE, what });
         let id = result.and_then(|_| self.add_fence(value));
         // The card may see the page even now.
