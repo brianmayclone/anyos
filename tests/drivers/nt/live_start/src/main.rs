@@ -4,6 +4,7 @@
 //! refuses. `live_start alone ORDER` stops the compositor meanwhile, which then
 //! cannot follow. `live_start card ORDER` goes the way of `driverctl` instead,
 //! with its rule and its record, `live_start yes ORDER` stores a yes first.
+//! `live_start two ORDER ORDER` does that for two cards at the same time.
 #![no_std]
 #![no_main]
 use anyos_std::{debug, fs, println, process, sys, Vec};
@@ -53,6 +54,18 @@ fn as_driverctl(order: &str, at: [u8; 3], yes: bool) -> ! {
 fn main() {
     let mut buf = [0u8; process::ARGS_MAX];
     let line = process::args(&mut buf).trim();
+    if let Some(("two", rest)) = line.split_once(' ') {
+        let mut all = Vec::new();
+        for order in rest.split(' ') {
+            all.push(process::spawn("/System/bin/live_start", &anyos_std::format!("live_start yes {order}")));
+            // Both write the same file for the kernel.
+            process::sleep(1000);
+        }
+        for tid in all {
+            process::waitpid(tid);
+        }
+        process::exit(0);
+    }
     let (line, card) = match line.split_once(' ') {
         Some(("card", rest)) => (rest, Some(false)),
         Some(("yes", rest)) => (rest, Some(true)),

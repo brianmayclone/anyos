@@ -5,7 +5,7 @@
 //! decided by `libdevices`, see `attempts.rs` in libwindrivers.
 use super::{
     choose, context, hardware_list, launch, packages, place, report, serves, unplugged, wddm, bound, Package, Place,
-    READY, REPORTS, REVISION, RUNNING,
+    PACKAGES, READY, REPORTS, REVISION, RUNNING,
 };
 use crate::{
     drivers::pci::{self, PciDevice},
@@ -58,6 +58,8 @@ pub(crate) fn usable(at: Place) -> u32 {
     if serves(&p) {
         return 0;
     }
+    // The package may be new.
+    *PACKAGES.lock() = None;
     let package = packages().into_iter().find(|k| k.class == "display" && k.ids.contains(&(p.vendor_id, p.device_id)));
     match package {
         None => NONE,
@@ -107,6 +109,11 @@ pub(super) fn start(p: &PciDevice) -> u32 {
             halt(p);
             return FAILED;
         }
+        // The order of another card must not come before this driver has read its own.
+        while wddm::pending() && serves(p) {
+            context::pause(10);
+        }
+        wddm::forget();
         return 0;
     }
     if !wddm::desktop::begin(p) {
