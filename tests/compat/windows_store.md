@@ -102,6 +102,22 @@ Check that no installer starts. Repeat on the second results page.
 Press Alt+Left and verify that the search text, page number and visible
 results match those before opening the detail page.
 
+## Microsoft Store entries without an installer (#2899)
+
+Use an English 1024×768 desktop with a fresh profile, network access and
+Pillow. This test submits `windows calculator` to the German catalog.
+
+```sh
+python3 tests/compat/store_listing.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-listing
+```
+
+Check `verify-result.png` and `verify-details.png` for **Windows Calculator**
+by Microsoft Corporation. Both views should show **Not supported yet**
+without a **Get** button. The script checks label widths in the English
+layout. Verify the wording visually. **Hide unsupported apps** should
+remove the entry in `verify-hidden.png`. Clearing the filter should restore
+the same listing in `verify-restored.png`. This checks catalog display only.
+
 ## Switch between PuTTY installer sources (#2899)
 
 Use a fresh English 1024×768 profile with the bundled WinGet catalog,
