@@ -1,0 +1,78 @@
+//! A small card over the middle of the board: a heading, some lines and the
+//! one thing to do next. For a won game or a pause.
+
+use libanyui_client::{self as ui, theme, Widget};
+
+const WIDTH: u32 = 320;
+const LINE: u32 = 20;
+
+pub struct Panel {
+    card: ui::Card,
+    title: ui::Label,
+    text: ui::Label,
+    button: ui::Button,
+    height: core::cell::Cell<u32>,
+}
+
+impl Panel {
+    /// Add it after the board, so that it lies above.
+    pub fn new(parent: &ui::Container, run: impl FnMut() + 'static) -> Self {
+        let card = ui::Card::new();
+        let title = ui::Label::new("");
+        title.set_font(1);
+        title.set_font_size(20);
+        title.set_text_align(ui::TEXT_ALIGN_CENTER);
+        title.set_position(16, 22);
+        title.set_size(WIDTH - 32, 28);
+        let text = ui::Label::new("");
+        text.set_font_size(13);
+        text.set_text_align(ui::TEXT_ALIGN_CENTER);
+        text.set_position(16, 58);
+        let button = ui::Button::new("");
+        card.add(&title);
+        card.add(&text);
+        card.add(&button);
+        card.set_visible(false);
+        parent.add(&card);
+        let mut run = run;
+        button.on_click(move |_| run());
+        let panel = Self { card, title, text, button, height: core::cell::Cell::new(0) };
+        panel.recolor();
+        panel
+    }
+
+    pub fn recolor(&self) {
+        let colors = theme::colors();
+        self.title.set_text_color(colors.text);
+        self.text.set_text_color(colors.text_secondary);
+        ui::form::primary(&self.button);
+    }
+
+    /// `text` may have several lines.
+    pub fn show(&self, board: &crate::board::Board, title: &str, text: &str, action: &str) {
+        let lines = text.lines().count() as u32;
+        self.title.set_text(title);
+        self.text.set_text(text);
+        self.text.set_size(WIDTH - 32, lines * LINE);
+        self.button.set_text(action);
+        let width = (ui::measure_text(action, 0, 14).0 + 48).max(140);
+        let top = 58 + lines * LINE + 16;
+        self.button.set_size(width, 32);
+        self.button.set_position((WIDTH - width) as i32 / 2, top as i32);
+        self.height.set(top + 32 + 22);
+        self.card.set_size(WIDTH, self.height.get());
+        self.card.set_visible(true);
+        self.fit(board);
+        self.button.focus();
+    }
+
+    pub fn hide(&self) {
+        self.card.set_visible(false);
+    }
+
+    /// Back to the middle after the window has a new size.
+    pub fn fit(&self, board: &crate::board::Board) {
+        let ((x, y), (w, h)) = (board.canvas.get_position(), board.canvas.get_size());
+        self.card.set_position(x + (w as i32 - WIDTH as i32) / 2, y + (h as i32 - self.height.get() as i32) / 2);
+    }
+}
