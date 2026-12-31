@@ -69,6 +69,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- In narrow windows, the Store keeps the result visible after installing or removing an app. Hover over the message to see the full text (#3060).
 - Closing a Linux approval request now leaves a single message in the Store. You can try again immediately (#3057).
 - Choosing Code::Blocks IDE for Linux now requests the program along with its shared files (#3051).
 - Microsoft Store searches skip oversized product listings without reporting a connection failure (#3045).

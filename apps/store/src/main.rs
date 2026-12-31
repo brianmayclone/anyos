@@ -61,6 +61,12 @@ const PICKS: &[&str] = &[
     "Paint",
 ];
 
+struct Outcome {
+    full: String,
+    message: &'static str,
+    short: &'static str,
+}
+
 struct AppState {
     packages: Vec<PackageInfo>,
     installed: Vec<InstalledEntry>,
@@ -86,7 +92,7 @@ struct AppState {
     sidebar: ui::Sidebar,
     content: anyui::View,
     status: anyui::Label,
-    approval_notice: Option<&'static str>,
+    outcome: Option<Outcome>,
     details: anyui::Button,
     progress: anyui::ProgressBar,
     dock_progress: dock::Progress,
@@ -209,7 +215,7 @@ fn install_linux(index: usize, allow_setup: bool) {
     };
     state.removing = false;
     state.installing = entry.name.clone();
-    state.clear_approval_notice();
+    state.clear_outcome();
     state.install = lxe::start(lxe::Job::Linux(lxe::Install {
         app: entry,
         setup,
@@ -235,7 +241,7 @@ fn remove_linux(index: usize) {
     };
     state.removing = true;
     state.installing = entry.name.clone();
-    state.clear_approval_notice();
+    state.clear_outcome();
     state.install = lxe::start(lxe::Job::LinuxRemove(entry));
     if state.install.is_none() {
         state.status.set_mark(anyui::Mark::Error);
@@ -294,7 +300,7 @@ fn install_package(index: usize, remove: bool) {
             upgrade: status == PkgStatus::Updatable,
         }
     };
-    state.clear_approval_notice();
+    state.clear_outcome();
     state.install = lxe::start(job);
     if state.install.is_none() {
         state.status.set_mark(anyui::Mark::Error);
@@ -414,7 +420,7 @@ fn refresh() {
     if state.install.is_some() || state.refresh_pid.is_some() {
         return;
     }
-    state.clear_approval_notice();
+    state.clear_outcome();
     state.installing.clear();
     state.details.set_visible(false);
     state
@@ -515,8 +521,8 @@ fn poll() {
             }
         }
         let cancelled = matches!(result, Err("Installation cancelled"));
-        state.approval_notice = result.err().filter(|e| reason::approval_missing(e));
-        let neutral = cancelled || state.approval_notice.is_some();
+        let unapproved = result.is_err_and(reason::approval_missing);
+        let neutral = cancelled || unapproved;
         let reason = (result.is_err() && !neutral).then(lxe::failure_reason).flatten();
         let message = match result {
             Ok(()) if state.removing => t("removed successfully"),
@@ -537,7 +543,16 @@ fn poll() {
             anyui::Mark::Success
         });
         let mut summary = format!("{}  ·  {message}", state.installing);
-        state.status.set_text(&summary);
+        let short = if unapproved {
+            t("Approval missing")
+        } else if cancelled {
+            t("Cancelled")
+        } else if result.is_err() {
+            t("Failed")
+        } else {
+            t("Done")
+        };
+        state.outcome = Some(Outcome { full: summary.clone(), message, short });
         // The alert blocks until dismissed. Restore the selected page and
         // its actions first so a finished worker no longer appears active.
         let page = state.page;
@@ -679,7 +694,7 @@ fn main() {
             sidebar,
             content,
             status,
-            approval_notice: None,
+            outcome: None,
             details,
             progress,
             artwork: art::Artwork::new(),

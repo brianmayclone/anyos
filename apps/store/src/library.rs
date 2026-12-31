@@ -316,8 +316,8 @@ impl AppState {
         }))
     }
 
-    pub(super) fn clear_approval_notice(&mut self) {
-        if self.approval_notice.take().is_some() {
+    pub(super) fn clear_outcome(&mut self) {
+        if self.outcome.take().is_some() {
             self.status.set_tooltip("");
         }
     }
@@ -349,20 +349,18 @@ impl AppState {
             .set_position((ui::SIDE + 24) as i32, h as i32 - 42);
         let status_width = inner - 162;
         self.status.set_size(status_width, 20);
-        if let Some(key) = self.approval_notice {
-            // The status line is the only notice after a declined request.
-            let message = t(key);
-            let full = format!("{}  ·  {message}", self.installing);
-            let fits = |text: &str| anyui::measure_text(text, 0, 12).0 + 8 <= status_width;
-            let shown = if fits(&full) {
-                full.as_str()
-            } else if fits(message) {
-                message
+        if let Some(outcome) = &self.outcome {
+            // Reserve room for the status mark and label padding.
+            let fits = |text: &str| anyui::measure_text(text, 0, 12).0 + 26 <= status_width;
+            let shown = if fits(&outcome.full) {
+                outcome.full.as_str()
+            } else if fits(outcome.message) {
+                outcome.message
             } else {
-                t("Approval missing")
+                outcome.short
             };
             self.status.set_text(shown);
-            self.status.set_tooltip(if shown == full { "" } else { &full });
+            self.status.set_tooltip(if shown == outcome.full { "" } else { &outcome.full });
         }
         self.details.set_position(w as i32 - 124, h as i32 - 48);
         self.details.set_size(100, 26);
