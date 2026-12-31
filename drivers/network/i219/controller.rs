@@ -1,4 +1,4 @@
-use super::{pch::*, Ring};
+use super::{pch::*, watch::{Sign, Watch}, Ring};
 use alloc::vec::Vec;
 use core::{
     mem::ManuallyDrop,
@@ -34,6 +34,7 @@ pub struct Controller<B: Bus> {
     pub announces: bool,
     /// Link the timing was set for, and failed attempts
     tuned: (u32, u8),
+    pub(super) watch: Watch,
 }
 
 /// Fresh rings on a quiet adapter. The engines stay off.
@@ -80,6 +81,7 @@ impl<B: Bus> Controller<B> {
             fragment: false,
             announces: false,
             tuned: (0, 0),
+            watch: Watch::default(),
         })
     }
 
@@ -152,6 +154,22 @@ impl<B: Bus> Controller<B> {
     pub fn link(&self) -> bool {
         let s = self.bus.read(STATUS);
         self.enabled && s != u32::MAX && s & 2 != 0
+    }
+
+    /// What can be seen of the chip from outside
+    pub(super) fn sign(&mut self) -> Sign {
+        let working = self.bus.read(RCTL) & self.bus.read(TCTL);
+        if !self.enabled || working == u32::MAX {
+            return Sign::Idle;
+        }
+        if working & ENABLE == 0 {
+            return Sign::Off;
+        }
+        self.reap();
+        if self.completed == self.sent || !self.link() {
+            return Sign::Idle;
+        }
+        Sign::Sending(self.completed)
     }
 
     fn reap(&mut self) {

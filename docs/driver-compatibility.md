@@ -1803,7 +1803,7 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet. an
 <a id="driver-net-i219"></a>
 ### Intel PCH Ethernet
 
-Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. On 8086:15B7 the link failed on 0.5.7385 and 0.5.7495 while firmware owned the adapter. Direct boot on 0.5.7497 reached 1 Gbit/s. Three downloads passed checksum checks on 0.5.7796 (#1966). Other models remain unverified. Suspend to RAM: checked against a model only.
+Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. On 8086:15B7 the link failed on 0.5.7385 and 0.5.7495 while firmware owned the adapter. Direct boot on 0.5.7497 reached 1 Gbit/s. Three downloads passed checksum checks on 0.5.7796 (#1966). Other models remain unverified. Suspend to RAM: checked against a model only. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.
 
 - **Models** `82579`, `I217`, `I218`, `I219`
 - **Device IDs** `8086:1502`, `8086:1503`, `8086:153A`, `8086:153B`, `8086:155A`, `8086:1559`, `8086:15A0`, `8086:15A1`, `8086:15A2`, `8086:15A3`, `8086:156F`, `8086:1570`, `8086:15B7`, `8086:15B8`, `8086:15B9`, `8086:15D7`, `8086:15D8`, `8086:15E3`, `8086:15D6`, `8086:0D53`, `8086:0D55`, `8086:15BD`, `8086:15BE`, `8086:15BB`, `8086:15BC`, `8086:15DF`, `8086:15E0`, `8086:15E1`, `8086:15E2`, `8086:0D4E`, `8086:0D4F`, `8086:0D4C`, `8086:0D4D`, `8086:15FB`, `8086:15FC`, `8086:15F9`, `8086:15FA`, `8086:15F4`, `8086:15F5`, `8086:1A1E`, `8086:1A1F`, `8086:1A1C`, `8086:1A1D`, `8086:550C`, `8086:550D`, `8086:0DC7`, `8086:0DC8`, `8086:0DC5`, `8086:0DC6`, `8086:550A`, `8086:550B`, `8086:550E`, `8086:550F`, `8086:5510`, `8086:5511`, `8086:57A0`, `8086:57A1`, `8086:57B3`, `8086:57B4`, `8086:57B5`, `8086:57B6`, `8086:57B7`, `8086:57B8`, `8086:57B9`, `8086:57BA`
@@ -1825,7 +1825,7 @@ Inventory only. Registered PCI IDs are declined by the firmware preflight. No ra
 <a id="driver-net-igc"></a>
 ### Intel PCIe Ethernet
 
-Response contents and the retry total after receiver termination have only been checked on the host. Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver. The emulated 82576 works again after it was pulled out of its slot and put back.
+Response contents and the retry total after receiver termination have only been checked on the host. Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver. The emulated 82576 works again after it was pulled out of its slot and put back. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.
 
 - **Models** `I210`, `I211`, `I220`, `I221`, `I225`, `I226`, `82576`
 - **Device IDs** `8086:1533`, `8086:1539`, `8086:15F6`, `8086:15F2`, `8086:15F3`, `8086:15F8`, `8086:3100`, `8086:3101`, `8086:5502`, `8086:0D9F`, `8086:125B`, `8086:125C`, `8086:125D`, `8086:3102`, `8086:5503`, `8086:15F7`, `8086:125E`, `8086:10C9`
@@ -2078,7 +2078,7 @@ PCI identification only. No WLAN connection.
 <a id="driver-net-atheros"></a>
 ### Qualcomm Atheros and Killer Gigabit Ethernet
 
-Start sequence, link changes, sending and receiving, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver.
+Start sequence, link changes, sending and receiving, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. A chip that stops sending is started again. This was checked against a model only.
 
 - **Models** `AR8161`, `AR8162`, `AR8171`, `AR8172`, `Killer E2200`, `Killer E2400`, `Killer E2500`
 - **Device IDs** `1969:1090`, `1969:1091`, `1969:10A0`, `1969:10A1`, `1969:E091`, `1969:E0A1`, `1969:E0B1`
@@ -2154,7 +2154,7 @@ Wireless client with firmware upload. Free source that may be ported. Not part o
 <a id="driver-net-rtl8125"></a>
 ### Realtek 2.5, 5 and 10 Gigabit Ethernet
 
-Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested.
+Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.
 
 - **Models** `RTL8125`, `RTL8125B`, `RTL8125BP`, `RTL8125D`, `RTL8126`, `RTL8127`, `Killer E3000`, `Killer E5000`
 - **Device IDs** `10EC:8125`, `10EC:8126`, `10EC:8127`, `10EC:3000`, `10EC:5000`
@@ -2176,7 +2176,7 @@ Response contents and the retry total after receiver termination have only been 
 <a id="driver-net-rtl8168"></a>
 ### Realtek Gigabit Ethernet
 
-Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested.
+Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.
 
 - **Models** `RTL8168`, `RTL8111`, `RTL810x`, `RTL8161`, `RTL8162`, `RTL8167`, `RTL8169`, `Killer E2500 V2`, `Killer E2600`
 - **Device IDs** `10EC:8168`, `10EC:8136`, `10EC:8161`, `10EC:8162`, `10EC:8167`, `10EC:8169`, `10EC:2502`, `10EC:2600`

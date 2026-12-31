@@ -2939,7 +2939,7 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. On 8086:15B7 the link failed on 0.5.7385 and 0.5.7495 while firmware owned the adapter. Direct boot on 0.5.7497 reached 1 Gbit/s. Three downloads passed checksum checks on 0.5.7796 (#1966). Other models remain unverified. Suspend to RAM: checked against a model only.",
+    "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. On 8086:15B7 the link failed on 0.5.7385 and 0.5.7495 while firmware owned the adapter. Direct boot on 0.5.7497 reached 1 Gbit/s. Three downloads passed checksum checks on 0.5.7796 (#1966). Other models remain unverified. Suspend to RAM: checked against a model only. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.",
     "source": "drivers/network/i219/mod.rs",
     "evidence": [
       "tests/drivers/i219.rs",
@@ -3127,7 +3127,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Start sequence, link changes, sending and receiving, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver.",
+    "scope": "Start sequence, link changes, sending and receiving, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. A chip that stops sending is started again. This was checked against a model only.",
     "source": "drivers/network/atheros/mod.rs",
     "evidence": [
       "tests/drivers/atheros.rs"
@@ -3169,7 +3169,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested.",
+    "scope": "Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.",
     "source": "drivers/network/realtek/mod.rs",
     "evidence": [
       "tests/drivers/realtek.rs"
@@ -3207,7 +3207,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested.",
+    "scope": "Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.",
     "source": "drivers/network/realtek/mod.rs",
     "evidence": [
       "tests/drivers/realtek.rs"
@@ -3257,7 +3257,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Response contents and the retry total after receiver termination have only been checked on the host. Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver. The emulated 82576 works again after it was pulled out of its slot and put back.",
+    "scope": "Response contents and the retry total after receiver termination have only been checked on the host. Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver. The emulated 82576 works again after it was pulled out of its slot and put back. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.",
     "source": "drivers/network/igc.rs",
     "evidence": [
       "tests/network/replug.py",

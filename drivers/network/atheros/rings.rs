@@ -78,6 +78,12 @@ impl Rings {
         Some(next as u16)
     }
 
+    /// Entry of the oldest frame that is not sent yet, if the chip is at `done`
+    pub fn oldest(&self, done: u16) -> Option<usize> {
+        let done = usize::from(done) % COUNT;
+        (done != self.tx_next).then_some(done)
+    }
+
     /// Take received frames. The result is the new last free buffer for the
     /// chip, or an error if the list makes no sense.
     pub fn poll(&mut self, out: &mut Vec<Vec<u8>>) -> Result<Option<u16>, ()> {

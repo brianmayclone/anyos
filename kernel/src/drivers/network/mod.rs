@@ -90,8 +90,14 @@ pub trait NetworkDriver: Send {
         None
     }
     /// Look after the chip, such as when it has stopped. Called some times a
-    /// second with a time in milliseconds, which wraps.
-    fn tend(&mut self, _now: u32) {}
+    /// second with a time in milliseconds, which wraps. True if the chip has
+    /// stopped and `restart` is due.
+    fn tend(&mut self, _now: u32) -> bool {
+        false
+    }
+    /// Set a chip up again that has stopped. That can take seconds, so nobody
+    /// else can reach the adapter meanwhile, and no lock is held.
+    fn restart(&mut self) {}
     /// Stop the device for good, so that another driver can take it over.
     /// `false` when this driver cannot do that.
     fn retire(&mut self) -> bool {
@@ -205,7 +211,14 @@ pub(crate) fn refresh_links() {
 /// Let the drivers look after their chips.
 pub(crate) fn tend(now: u32) {
     for at in 0..places::PLACES {
-        ADAPTERS.with(at, |d| d.tend(now));
+        if ADAPTERS.with(at, |d| d.tend(now)) != Some(true) {
+            continue;
+        }
+        if let Some(mut driver) = ADAPTERS.outside(at, |d| d.restart()) {
+            // It was unplugged or replaced in the meantime.
+            driver.retire();
+            CHANGED.store(true, Ordering::Release);
+        }
     }
 }
 /// The link of the preferred adapter, for those who follow the changes

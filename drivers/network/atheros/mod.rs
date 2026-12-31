@@ -6,6 +6,7 @@ mod rings;
 use super::{
     bus::{self, Bus},
     pcie::{self, Mmio},
+    watch::{Sign, Watch},
 };
 use crate::{
     arch::x86::pit,
@@ -37,6 +38,7 @@ struct Device {
     link: Option<Link>,
     looked: Option<u64>,
     restarts: u32,
+    watch: Watch,
 }
 
 static DEVICE: Spinlock<Option<Device>> = Spinlock::new(None);
@@ -139,7 +141,7 @@ fn attach(p: &PciDevice) -> bus::Result<()> {
     let irq = p.interrupt_line;
     FAULT.store(false, Ordering::Release);
     let place = (p.bus, p.device, p.function);
-    *DEVICE.lock() = Some(Device { place, chip, regs, rings, mac, irq, link: None, looked: None, restarts: 0 });
+    *DEVICE.lock() = Some(Device { place, chip, regs, rings, mac, irq, link: None, looked: None, restarts: 0, watch: Watch::default() });
     ARMED.store(base, Ordering::Release);
     if irq > 0 && irq < 32 {
         crate::arch::x86::irq::register_irq(irq, interrupt);
@@ -188,6 +190,22 @@ impl super::NetworkDriver for Handle {
             d.look();
             d.link.is_some()
         })
+    }
+    fn tend(&mut self, now: u32) -> bool {
+        let mut device = DEVICE.lock();
+        let Some(d) = device.as_mut() else { return false };
+        let oldest = match d.link {
+            Some(_) if d.regs.read32(chip::MAC_CONFIG) != u32::MAX => d.rings.oldest(d.regs.read16(chip::TX_DONE)),
+            _ => None,
+        };
+        if d.watch.look(oldest.map_or(Sign::Idle, Sign::Sending), now) {
+            // As after an error the chip reports, when frames are fetched next
+            crate::serial_println!("[WARN] {}: the chip sent nothing for five seconds", NAME);
+            // `watch` spaces these starts, so they do not count towards the limit.
+            d.restarts = d.restarts.saturating_sub(1);
+            FAULT.store(true, Ordering::Release);
+        }
+        false
     }
     fn place(&self) -> Option<(u8, u8, u8)> {
         DEVICE.lock().as_ref().map(|d| d.place)

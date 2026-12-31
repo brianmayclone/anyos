@@ -224,3 +224,41 @@ fn an_adapter_that_comes_back_replaces_its_old_driver() {
         (1..PLACES).for_each(|at| { t.refresh(at); });
     }
 }
+
+#[test]
+fn an_adapter_comes_back_after_it_was_started_anew() {
+    let t = table();
+    let watch = add(&t, 2, true);
+    add(&t, 3, true);
+    let at = t.cable().unwrap();
+    let back = t.outside(at, |d| {
+        // Nobody waits for it, and nobody reaches it.
+        assert!(t.with(at, |_| ()).is_none() && t.with_preferred(|_| ()).is_none());
+        assert!(!t.refresh(at) && t.remove(|d| d.name() == "even").is_none());
+        assert_eq!(d.get_mac()[5], 2);
+    });
+    assert!(back.is_none());
+    assert_eq!(preferred(&t), Some(2), "it keeps its role");
+    assert_eq!(watch.dropped.load(SeqCst), 0);
+    assert!(t.outside(PLACES - 1, |_| panic!("an empty place")).is_none());
+}
+
+#[test]
+fn an_adapter_that_is_unplugged_while_it_starts_anew_does_not_return() {
+    let t = table();
+    add(&t, 2, true);
+    add(&t, 3, true);
+    let at = t.cable().unwrap();
+    let back = t.outside(at, |_| assert!(t.take(|s| s.name == "even").is_none()));
+    assert_eq!(back.map(|d| d.get_mac()[5]), Some(2));
+    assert_eq!(preferred(&t), Some(3), "the other one takes over");
+    // Another one came into the place.
+    let at = t.cable().unwrap();
+    let back = t.outside(at, |_| {
+        assert!(t.take(|s| s.name == "odd").is_none());
+        add(&t, 5, true);
+        add(&t, 7, true);
+    });
+    assert_eq!(back.map(|d| d.get_mac()[5]), Some(3));
+    assert!(preferred(&t).is_some_and(|p| p == 5 || p == 7));
+}

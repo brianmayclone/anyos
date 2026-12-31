@@ -109,6 +109,23 @@ impl Places {
     pub fn with<R>(&self, at: usize, f: impl FnOnce(&mut dyn NetworkDriver) -> R) -> Option<R> {
         self.all[at].driver.lock().as_mut().map(|d| f(d.as_mut()))
     }
+    /// Call an adapter for something that takes long, without its lock. Its
+    /// place is empty for everybody else until then. The driver comes back if
+    /// the place was given up or taken by another one in the meantime.
+    pub fn outside(&self, at: usize, f: impl FnOnce(&mut dyn NetworkDriver)) -> Option<Driver> {
+        let instance = || self.all[at].seen.lock().as_ref().map(|s| s.instance);
+        let (mut driver, before) = {
+            let mut place = self.all[at].driver.lock();
+            (place.take()?, instance())
+        };
+        f(driver.as_mut());
+        let mut place = self.all[at].driver.lock();
+        if place.is_some() || before.is_none() || instance() != before {
+            return Some(driver);
+        }
+        *place = Some(driver);
+        None
+    }
     /// Call an adapter unless somebody else uses it for longer than a frame
     /// takes. `None` if so, `Some(None)` without an adapter.
     pub fn soon<R>(&self, at: usize, f: impl FnOnce(&mut dyn NetworkDriver) -> R) -> Option<Option<R>> {
@@ -241,9 +258,10 @@ impl Places {
     pub fn take(&self, goes: impl Fn(&Seen) -> bool) -> Option<(Driver, Changed)> {
         let mut roles = self.roles.lock();
         let at = (RADIO + 1..PLACES).find(|at| self.seen(*at).is_some_and(|s| goes(&s)))?;
-        let driver = self.clear(at)?;
+        let driver = self.clear(at);
         let preferred = if roles.cable == Some(at) { self.promote(&mut roles) } else { None };
-        Some((driver, Changed { preferred }))
+        // None while it is started anew. `outside` hands it back then.
+        Some((driver?, Changed { preferred }))
     }
 
     pub fn add_radio(&self, driver: Driver) -> bool {

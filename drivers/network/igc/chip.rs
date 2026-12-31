@@ -178,6 +178,11 @@ pub fn start<B: Bus>(bus: &mut B, old: bool, number: u32, rx: u64, tx: u64, entr
     Ok(mac)
 }
 
+/// Both directions are switched on.
+pub fn works<B: Bus>(bus: &B) -> bool {
+    bus.read32(RCTL) & bus.read32(TCTL) & 2 != 0 && bus.read32(TX + QUEUE) & QUEUE_ON != 0
+}
+
 /// Let the chip announce events. One that is waiting is announced at once.
 pub fn listen<B: Bus>(bus: &mut B, at: Interrupts) {
     bus.write32(at.allow, EVENTS);

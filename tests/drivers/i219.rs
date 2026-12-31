@@ -6,6 +6,8 @@ use std::cell::{Cell, UnsafeCell};
 mod controller;
 #[path = "../../drivers/network/i219/pch.rs"]
 mod pch;
+#[path = "../../drivers/network/watch.rs"]
+mod watch;
 use controller::*;
 use pch::*;
 
@@ -611,6 +613,27 @@ fn works_again_after_a_sleep_that_did_not_happen() {
     nic.resume().unwrap();
     assert!(nic.link() && nic.send(&[1; 64]));
     assert_eq!(nic.bus.read(TX + TAIL), 1);
+}
+#[test]
+fn a_frame_that_stays_unsent_or_an_engine_that_stops_is_noticed() {
+    use watch::Sign;
+    let mut nic = running();
+    assert!(nic.sign() == Sign::Idle);
+    assert!(nic.send(&[1; 64]) && nic.send(&[2; 64]));
+    assert!(nic.sign() == Sign::Sending(0));
+    unsafe { (*nic.tx.descriptor(0)).upper = 1 };
+    assert!(nic.sign() == Sign::Sending(1), "the next one is waiting now");
+    nic.bus.write(STATUS, 0);
+    assert!(nic.sign() == Sign::Idle, "nothing can be sent without a cable");
+    nic.bus.write(STATUS, 2);
+    let on = nic.bus.read(TCTL);
+    nic.bus.write(TCTL, on & !ENABLE);
+    assert!(nic.sign() == Sign::Off);
+    nic.pause().unwrap();
+    assert!(nic.sign() == Sign::Idle, "switched off on purpose");
+    nic.resume().unwrap();
+    nic.bus.write(STATUS, 2);
+    assert!(nic.sign() == Sign::Idle && nic.send(&[3; 64]));
 }
 #[test]
 fn stays_off_while_firmware_holds_the_phy_after_waking() {

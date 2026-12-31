@@ -72,6 +72,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - USB keyboards and mice reconnect through nested hubs. A keyboard on a second controller remains usable after the first PCIe USB controller is removed and reinserted (#1927, #2800).
 - PCI hotplug checks assigned addresses before starting a driver and defers setup if the device still has bus mastering enabled (#2838).
 - `sysinfo` distinguishes a failed fan query from an empty fan list. The AMD driver forwards valid GPU edge temperature readings to the sensor inventory (#2709, #2823).
+- Network chips that stopped sending are started again: Realtek with 2.5 to 10 Gbit/s, Intel I210 to I226 and I217 to I219, Atheros and Killer. So far this worked only for Realtek gigabit chips. The rest of the computer goes on meanwhile. Checked with models of the chips, not yet on real ones (#2713).
 
 ### Keyboard, touchpads and audio
 
