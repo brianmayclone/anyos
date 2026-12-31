@@ -107,7 +107,11 @@ impl<G: Ground> Engine<G> {
         for range in uses {
             let gone = self.take_back(owner, range.start, range.size);
             unseen &= self.unseen(&gone);
+            let ours = self.system_space.uses(id).any(|r| r.start == range.start);
             if let Some(p) = self.books.programs.get_mut(&owner) {
+                if ours {
+                    p.aside.retain(|a| *a != (range.start, range.start + range.size));
+                }
                 if p.keeps(range.start, range.start + range.size) {
                     let _ = p.space.reserve(range.start, range.size);
                 }

@@ -113,6 +113,8 @@ impl<G: Ground> Engine<G> {
 
     /// Where the system sees all of the driver's memory, until its end: the driver may
     /// keep the address. Also returns what the card has to do before it is used.
+    /// That of a program lies at the same address there: the driver gets only one, and
+    /// the card uses it for work of the system and of the program.
     pub(super) fn lasting(&mut self, id: u32, place: Place) -> Result<(u64, Vec<Operation>)> {
         let size = self.memory.size(id).ok_or(INVALID)?;
         let bytes = memory::up(size, PAGE).ok_or(INVALID)?;
@@ -120,8 +122,17 @@ impl<G: Ground> Engine<G> {
         if let Some(range) = self.system_space.uses(id).find(whole) {
             return Ok((range.start, Vec::new()));
         }
-        let at = self.system_space.find(bytes, APART, 1 << 30, 0)?;
+        let owner = self.books.allocations.get(&id).filter(|a| a.inner).map(|a| a.owner);
+        let owner = owner.filter(|o| self.books.programs.contains_key(o));
+        let at = self.free_in_both(owner, bytes)?;
         let what = What::Memory { allocation: id, offset: 0, write: true, execute: false, protection: 0 };
+        if let Some(program) = owner {
+            // The program itself must not touch it.
+            if let Some(p) = self.books.programs.get_mut(&program) {
+                p.aside.push((at, at + bytes));
+            }
+            self.place_at(program, id, what, size, (at, 0, 0))?;
+        }
         self.system_space.reserve(at, bytes)?;
         self.system_space.set(at, bytes, what, size)?;
         match self.system_view(at, bytes, what, place) {
@@ -129,6 +140,18 @@ impl<G: Ground> Engine<G> {
             Err(why) => {
                 self.system_space.free(at, bytes)?;
                 Err(why)
+            }
+        }
+    }
+
+    fn free_in_both(&self, program: Option<u32>, bytes: u64) -> Result<u64> {
+        let mut low = 1 << 30;
+        loop {
+            let at = self.system_space.find(bytes, APART, low, 0)?;
+            let Some(p) = program.and_then(|p| self.books.programs.get(&p)) else { return Ok(at) };
+            low = p.space.find(bytes, APART, at, 0)?;
+            if low == at {
+                return Ok(at);
             }
         }
     }
