@@ -370,7 +370,7 @@ impl<G: Ground> Engine<G> {
         let space = Space::new(bits)?;
         let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
         let tables = Tables::new(&levels, bits, root).inspect_err(|_| self.give(root, levels[levels.len() - 1].bytes))?;
-        let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), aside: Vec::new(), lost: false };
+        let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), aside: Vec::new(), reserved: Vec::new(), lost: false };
         // From here on the driver may ask for memory of this program.
         self.books.programs.insert(id, program);
         if let Err(why) = self.begin(id) {

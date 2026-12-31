@@ -89,7 +89,7 @@ impl<G: Ground> Engine<G> {
             // After a reset in between there is nothing left to take back.
             let _ = self.take_back(owner, range.start, range.size);
             if let Some(p) = self.books.programs.get_mut(&owner) {
-                if p.inside(range.start, range.start + range.size) {
+                if p.keeps(range.start, range.start + range.size) {
                     let _ = p.space.reserve(range.start, range.size);
                 }
             }
@@ -143,7 +143,9 @@ impl<G: Ground> Engine<G> {
         self.program(program)?;
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
         let at = if at == 0 { p.space.find(bytes, PAGE, low, high)? } else { at };
+        let bytes = memory::up(bytes, PAGE).ok_or(INVALID)?;
         p.space.reserve(at, bytes)?;
+        p.reserved.push((at, at + bytes));
         Ok(at)
     }
 
@@ -157,7 +159,7 @@ impl<G: Ground> Engine<G> {
         let at = if at == 0 { p.space.find(bytes, PAGE, low, high)? } else { at };
         // The driver may have set these addresses aside before.
         let end = at.checked_add(bytes).ok_or(INVALID)?;
-        let aside = p.space.at(at).is_some_and(|r| r.what == What::Reserved && end <= r.start + r.size);
+        let aside = p.space.reserved(at, end);
         let inner = self.books.allocations.get(&id).is_some_and(|a| a.inner);
         if p.touches(at, end) && !(inner && p.inside(at, end)) {
             return Err(CONFLICT);
@@ -237,7 +239,11 @@ impl<G: Ground> Engine<G> {
             return Err(INVALID);
         }
         self.quiet(program);
-        self.take_back(program, at, bytes)
+        self.take_back(program, at, bytes)?;
+        if let Some(p) = self.books.programs.get_mut(&program) {
+            p.give_up(at, end);
+        }
+        Ok(())
     }
 
     pub(super) fn take_back(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {

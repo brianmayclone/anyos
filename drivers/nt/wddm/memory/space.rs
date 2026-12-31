@@ -139,6 +139,18 @@ impl Space {
         self.ranges.range(..=address).next_back().map(|(_, r)| r).filter(|r| address < r.end())
     }
 
+    /// All of it is taken, and nothing is mapped there.
+    pub fn reserved(&self, at: u64, end: u64) -> bool {
+        let mut next = at;
+        for range in self.overlapping(at, end) {
+            if range.start > next || range.what != What::Reserved {
+                return false;
+            }
+            next = range.end();
+        }
+        next >= end
+    }
+
     /// The whole empty range around an address, or None if it is taken. Tables
     /// can go only when all they cover is empty, so `Tables::drop_empty` gets this.
     pub fn gap(&self, address: u64) -> Option<(u64, u64)> {
