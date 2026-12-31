@@ -14,6 +14,7 @@ mod library;
 mod memory;
 mod ndis;
 mod objects;
+mod rtl;
 pub(crate) mod spb;
 mod storport;
 mod support;
@@ -21,6 +22,7 @@ mod system;
 mod calls;
 mod trace;
 pub(crate) mod usb;
+mod wddm;
 mod wdf;
 mod wdfio;
 mod wdfusb;
@@ -233,6 +235,7 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     let units = Remappers::new(acpi);
     let idle = units.as_ref().is_some_and(|u| u.idle());
     let units = units.map(Remappers::into_owned);
+    wddm::take();
     let devices = hardware_list();
     let wanted: Vec<_> = devices
         .iter()
@@ -516,7 +519,8 @@ fn package_file(name: &str) -> Option<Vec<u8>> {
 /// The user's choice first, then the closest match
 fn choose(p: &PciDevice) -> Option<Package> {
     let fits = |k: &Package| {
-        k.ids.contains(&(p.vendor_id, p.device_id))
+        (k.class != "display" || wddm::allows(p))
+            && k.ids.contains(&(p.vendor_id, p.device_id))
             && k.inf.as_ref().is_none_or(|(_, at)| *at == place(p))
     };
     packages()
@@ -621,7 +625,7 @@ extern "C" fn worker() {
             thread: scheduler::current_tid(),
             domain: None,
             device: device.clone(),
-            replaced: package.replace && crate::drivers::pci_drivers::has_exact_driver(&device),
+            replaced: package.replace && package.class != "display" && crate::drivers::pci_drivers::has_exact_driver(&device),
         });
         let why = match run(&package, &device) {
             Ok(why) => why,
@@ -641,10 +645,13 @@ extern "C" fn worker() {
 /// Every device gets its own copy of the driver. A fault in one leaves the
 /// data of the others alone.
 fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
-    if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf" | "wdm") {
+    if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf" | "wdm" | "display") {
         return Err(alloc::format!("class {} is not supported yet", package.class));
     }
     let file = vfs::read_file_to_vec(&package.path).map_err(|_| "driver file missing")?;
+    if package.class == "display" && !wddm::verified(&file) {
+        return Err("driver file is not the one that was ordered".into());
+    }
     trace::level(package.trace);
     if package.trace > 0 {
         scheduler::spawn_worker(context::watch, 70, "nt_watch");
@@ -655,6 +662,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let wifi = core::cell::Cell::new(false);
     let image = image::load(&file, base, u64::from_le_bytes(seed), |module, name| {
         let target = match module {
+            "ntoskrnl.exe" | "hal.dll" if package.class == "display" => wddm::find(name),
             "ntoskrnl.exe" | "hal.dll" if package.class == "wdm" => {
                 wdm::find(name).or_else(|| kernel::find(name))
             }
@@ -742,6 +750,11 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
             domain.exit();
         }
         return Err(alloc::format!("DriverEntry failed with {:#x}", status));
+    }
+    if let Some(host) = host.filter(|_| package.class == "display") {
+        let why = wddm::control(host);
+        host.domain.exit();
+        return Ok(why);
     }
     if let Some(host) = host.filter(|_| nic.is_none()) {
         let why = wdf::control(host, object);

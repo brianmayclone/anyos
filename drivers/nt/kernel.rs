@@ -236,6 +236,18 @@ unsafe extern "win64" fn print(format: *const u8, a: u64, b: u64, c: u64, d: u64
     crate::serial_verbose_println!("NT driver: {}", text.trim_end());
     0
 }
+unsafe extern "win64" fn print_list(_component: u32, _level: u32, format: *const u8, args: *const u64) -> u32 {
+    let mut text = [0u8; 160];
+    let n = vsnprintf_s(text.as_mut_ptr(), text.len(), text.len(), format, args);
+    let n = if n < 0 { text.len() - 1 } else { n as usize };
+    crate::serial_verbose_println!("NT driver: {}", core::str::from_utf8(&text[..n]).unwrap_or("?").trim_end());
+    0
+}
+/// A check in a driver built for tests failed. It goes on, as without a debugger.
+unsafe extern "win64" fn failed_check(what: *const u8, _file: *const u8, line: u32, _message: u64) {
+    let text: &[u8] = if what.is_null() { b"" } else { core::slice::from_raw_parts(what, strlen(what).min(120)) };
+    crate::serial_println!("NT driver: check failed in line {}: {}", line, core::str::from_utf8(text).unwrap_or("?"));
+}
 extern "win64" fn bug_check(code: u32) -> ! {
     bug_check_ex(code, 0, 0, 0, 0)
 }
@@ -809,6 +821,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlCopyUnicodeString" => copy_unicode as *const () as usize,
         "RtlGetVersion" => os_version as *const () as usize,
         "RtlCompareMemory" => compare_memory as *const () as usize,
+        "vDbgPrintEx" => print_list as *const () as usize,
+        "RtlAssert" => failed_check as *const () as usize,
         "DbgPrintEx" => print_ex as *const () as usize,
         "_vsnwprintf" => vsnwprintf as *const () as usize,
         "sprintf" => sprintf as *const () as usize,

@@ -130,7 +130,7 @@ pub(super) extern "win64" fn map_io(address: u64, bytes: usize, _protection: u32
     MAPS.lock().push(map);
     base + (address - page)
 }
-extern "win64" fn unmap_io(address: u64, _bytes: usize) {
+pub(super) extern "win64" fn unmap_io(address: u64, _bytes: usize) {
     MAPS.lock().retain(|m| m.base() != address & !4095);
 }
 pub(super) unsafe fn read_config(p: &PciDevice, at: u32, out: *mut u8, bytes: u32) -> u32 {

@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: MIT
+//! One card with its display driver. The control thread adds and starts the
+//! device, then runs the requests of others. A second thread serves interrupts
+//! and deferred calls. Both hold the gate of the driver while they are in it.
+use super::{
+    abi::{self, ddi},
+    callbacks,
+    port::{self, Table},
+};
+use super::super::{
+    context::{self, Context},
+    interrupt::{self, Message},
+    kernel,
+    memory::{self, Run},
+    ndis,
+    storport::{field, set},
+    system,
+    wdf::{call, Host},
+};
+use crate::{
+    arch::x86::pad_host::DeviceMapping,
+    drivers::pci,
+    sync::spinlock::Spinlock,
+    task::scheduler,
+};
+use alloc::{boxed::Box, collections::VecDeque, string::String, sync::Arc, vec::Vec};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+const DEVICE: u8 = 5;
+const DISPATCH: u8 = 2;
+/// More outputs than any card has
+const MOST_CHILDREN: u32 = 64;
+
+pub(super) struct Adapter {
+    pub(super) host: &'static Host,
+    table: Table,
+    /// What the driver calls its device
+    pub(super) context: AtomicU64,
+    /// Device object of the bus
+    pub(super) object: u64,
+    /// `CM_RESOURCE_LIST`
+    pub(super) resources: u64,
+    pub(super) registry: Run,
+    /// Read once, because the card does not answer meanwhile
+    pub(super) bars: Vec<pci::Bar>,
+    /// The driver asked for its deferred routine.
+    pub(super) dpc: AtomicBool,
+    /// Started, and open for requests
+    ready: AtomicBool,
+    /// A monitor came or went.
+    pub(super) changed: AtomicBool,
+    /// Interrupts that the driver reported to the system
+    pub(super) notices: AtomicU32,
+    jobs: Spinlock<VecDeque<Job>>,
+    _messages: Vec<Message>,
+    _map: Option<DeviceMapping>,
+}
+unsafe impl Send for Adapter {}
+unsafe impl Sync for Adapter {}
+
+/// Work of another thread for the control thread
+type Job = Box<dyn FnOnce(&Adapter) + Send>;
+
+static ALL: Spinlock<Vec<&'static Adapter>> = Spinlock::new(Vec::new());
+static SERVICE: Spinlock<Vec<&'static Adapter>> = Spinlock::new(Vec::new());
+
+/// The adapter of the driver on this thread, if `handle` names it
+pub(super) fn own(handle: u64) -> Option<&'static Adapter> {
+    let domain = context::domain()?;
+    let all = ALL.lock();
+    let found = all.iter().copied().find(|a| *a as *const Adapter as u64 == handle);
+    found.filter(|a| core::ptr::eq(a.host.domain, domain))
+}
+
+fn failed(what: &str, status: u64) -> Result<(), String> {
+    match status as u32 as i32 {
+        0.. => Ok(()),
+        status => Err(alloc::format!("{} failed with {:#x}", what, status)),
+    }
+}
+
+/// Cards whose driver runs
+#[allow(dead_code)] // for programs, #3105
+pub(super) fn running() -> Vec<&'static Adapter> {
+    ALL.lock().iter().copied().filter(|a| a.ready.load(Ordering::Acquire) && !a.host.domain.dead()).collect()
+}
+
+impl Adapter {
+    /// The only way into the driver for threads that are not its own. The work
+    /// runs on the control thread, inside the gate, because a fault there ends
+    /// the thread. `None` if the card is gone before the work is done.
+    #[allow(dead_code)] // for programs, #3105
+    pub(super) fn request<T: Send + 'static>(
+        &self, work: impl FnOnce(&Table, u64) -> T + Send + 'static,
+    ) -> Option<T> {
+        let answer = Arc::new(Spinlock::new(None));
+        let place = answer.clone();
+        self.jobs.lock().push_back(Box::new(move |a: &Adapter| {
+            let result = work(&a.table, a.device());
+            *place.lock() = Some(result);
+        }));
+        loop {
+            if let Some(result) = answer.lock().take() {
+                return Some(result);
+            }
+            if self.host.domain.dead() {
+                return None;
+            }
+            context::pause(1);
+        }
+    }
+    fn device(&self) -> u64 {
+        self.context.load(Ordering::Acquire)
+    }
+    unsafe fn new(host: &'static Host, table: Table) -> Result<&'static Self, String> {
+        const MEMORY: &str = "not enough memory";
+        let p = &host.device;
+        let bars = (0..6).filter_map(|i| pci::bar(p, i)).collect();
+        pci::bus_master(p, true);
+        let wanted = interrupt::available(p);
+        let enabled = if wanted == 0 { None } else { interrupt::enable(p, &host.domain.line, wanted) };
+        let (messages, map) = enabled.ok_or("device offers no usable message interrupts")?;
+        let page = Run::new(4096).ok_or(MEMORY)?;
+        // One list for the bus, with the entries behind its head
+        set(page.ptr, 0, 1u32);
+        set(page.ptr, 4, 5u32);
+        set(page.ptr, 8, u32::from(p.bus));
+        ndis::resources(page.ptr.add(12), p, &messages);
+        let resources = page.ptr as u64;
+        core::mem::forget(page);
+        let registry = Run::new(4096).ok_or(MEMORY)?;
+        let path = "\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0000";
+        let mut n = 0;
+        for unit in path.encode_utf16() {
+            set(registry.ptr, 16 + n, unit);
+            n += 2;
+        }
+        set(registry.ptr, 0, n as u16);
+        set(registry.ptr, 2, n as u16 + 2);
+        set(registry.ptr, 8, registry.ptr as u64 + 16);
+        let object = memory::allocate(0x150);
+        if object.is_null() {
+            return Err(MEMORY.into());
+        }
+        set(object, 0, 3u16);
+        set(object, 0x4c, 1u8);
+        Ok(Box::leak(Box::new(Self {
+            host,
+            table,
+            context: AtomicU64::new(0),
+            object: object as u64,
+            resources,
+            registry,
+            bars,
+            dpc: AtomicBool::new(false),
+            ready: AtomicBool::new(false),
+            changed: AtomicBool::new(false),
+            notices: AtomicU32::new(0),
+            jobs: Spinlock::new(VecDeque::new()),
+            _messages: messages,
+            _map: map,
+        })))
+    }
+
+    unsafe fn start(&'static self) -> Result<(), String> {
+        let mut device = 0u64;
+        failed("adding the device", call!(self.table[ddi::ADD], self.object, &raw mut device))?;
+        if device == 0 {
+            return Err("driver created no device".into());
+        }
+        self.context.store(device, Ordering::Release);
+        // Interrupts may come while the driver starts its card.
+        SERVICE.lock().push(self);
+        if scheduler::spawn_worker(service, 60, "nt_display") == 0 {
+            SERVICE.lock().retain(|a| !core::ptr::eq(*a, self));
+            self.remove();
+            return Err("no thread for the device".into());
+        }
+        let page = Run::new(4096).ok_or("not enough memory")?;
+        let (information, interface) = (page.ptr, page.ptr.add(0x100));
+        let (sources, children) = (page.ptr.add(0x400).cast::<u32>(), page.ptr.add(0x404).cast::<u32>());
+        // DXGK_START_INFO: the number of the adapter is unique since the start.
+        let place = &self.host.device;
+        let number = u32::from(place.bus) << 8 | u32::from(place.device) << 3 | u32::from(place.function);
+        set(information, 0x14, 0x1_0000 + number);
+        callbacks::fill(interface, self as *const Self as u64);
+        let started = call!(
+            self.table[ddi::START], device, information as u64, interface as u64, sources as u64, children as u64
+        );
+        if let Err(why) = failed("starting the device", started) {
+            self.remove();
+            return Err(why);
+        }
+        let (sources, children) = (sources.read(), children.read());
+        crate::serial_println!("NT display: started, {} pictures, {} outputs", sources, children);
+        let result = if children > MOST_CHILDREN {
+            Err("driver reported too many outputs".into())
+        } else {
+            self.outputs(children)
+        };
+        if result.is_err() {
+            self.stop();
+        }
+        result
+    }
+    unsafe fn outputs(&self, count: u32) -> Result<(), String> {
+        // One empty entry more, as the documentation asks for
+        let bytes = (count as usize + 1) * abi::CHILD;
+        let list = Run::new(bytes).ok_or("not enough memory")?;
+        failed(
+            "listing the outputs",
+            call!(self.table[ddi::CHILD_RELATIONS], self.device(), list.ptr as u64, bytes as u32),
+        )?;
+        let status = Run::new(4096).ok_or("not enough memory")?;
+        for i in 0..count as usize {
+            let child = list.ptr.add(i * abi::CHILD);
+            let (kind, number): (u32, u32) = (field(child, 0), field(child, 24));
+            if kind != abi::VIDEO_OUTPUT {
+                continue;
+            }
+            set(status.ptr, 0, abi::STATUS_CONNECTION);
+            set(status.ptr, 4, number);
+            set(status.ptr, 8, 0u32);
+            let answer = call!(self.table[ddi::CHILD_STATUS], self.device(), status.ptr as u64, 1u8) as u32;
+            let connected = (answer as i32) >= 0 && field::<u8>(status.ptr, 8) != 0;
+            crate::serial_println!(
+                "NT display: output {} connector {:#x} {} ({:#x})",
+                number, field::<u32>(child, 4), if connected { "connected" } else { "free" }, answer
+            );
+        }
+        Ok(())
+    }
+
+    unsafe fn remove(&self) {
+        let device = self.context.swap(0, Ordering::AcqRel);
+        if device != 0 {
+            call!(self.table[ddi::REMOVE], device);
+        }
+        call!(self.table[ddi::UNLOAD]);
+    }
+    unsafe fn stop(&self) {
+        let status = call!(self.table[ddi::STOP], self.device()) as u32;
+        crate::serial_println!("NT display: stopped with {:#x}", status);
+        self.remove();
+    }
+
+    /// One round of interrupts and deferred calls. True if there was work.
+    unsafe fn serve(&self, context: &Context) -> bool {
+        let domain = self.host.domain;
+        let device = self.device();
+        let mut busy = false;
+        let pending = domain.line.pending.swap(0, Ordering::AcqRel);
+        if device != 0 {
+            for i in (0..32u32).filter(|i| pending & 1 << i != 0) {
+                context.at(DEVICE, || call!(self.table[ddi::INTERRUPT], device, i));
+                busy = true;
+            }
+            if self.dpc.swap(false, Ordering::AcqRel) {
+                context.at(DISPATCH, || call!(self.table[ddi::DPC], device));
+                busy = true;
+            }
+        }
+        while let Some((dpc, a, b)) = domain.call() {
+            context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
+            busy = true;
+        }
+        busy | system::run_timers(domain, context)
+    }
+}
+
+extern "C" fn service() {
+    let adapter = SERVICE.lock().pop();
+    if let Some(a) = adapter.filter(|_| memory::leave_low_memory()) {
+        let domain = a.host.domain;
+        domain.line.thread.store(scheduler::current_tid(), Ordering::Release);
+        let context = Context::join(domain);
+        while !domain.dead() {
+            let busy = unsafe { a.serve(context) };
+            domain.exit();
+            if !busy {
+                context::pause(1);
+            }
+            domain.enter();
+        }
+        domain.exit();
+        context::leave();
+    }
+    scheduler::exit_current(0);
+}
+
+/// Runs on the control thread after DriverEntry, inside the gate.
+pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
+    let started = port::registered()
+        .ok_or_else(|| String::from("driver registered no display functions"))
+        .and_then(|table| unsafe { Adapter::new(host, table) })
+        .and_then(|a| {
+            ALL.lock().push(a);
+            unsafe { a.start() }.map(|_| a)
+        });
+    let a = match started {
+        Ok(a) => a,
+        Err(why) => {
+            host.domain.stop();
+            return why;
+        }
+    };
+    super::super::running();
+    a.ready.store(true, Ordering::Release);
+    while !host.domain.dead() {
+        // The lock ends before the driver is called.
+        let job = a.jobs.lock().pop_front();
+        match job {
+            Some(job) => job(a),
+            None => context::outside(|| context::pause(1)),
+        }
+    }
+    ALL.lock().retain(|other| !core::ptr::eq(*other, a));
+    "device stopped".into()
+}

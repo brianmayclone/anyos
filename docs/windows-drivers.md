@@ -23,7 +23,7 @@ Imports of the 14 amd64 drivers for Windows 11 in virtio-win 0.1.302:
 | vioscsi (disk) | 5 | storport 17 |
 | netkvm (network) | 31 | ndis 73 |
 | vioinput, vioser, balloon and others (KMDF) | 10 to 36 | wdfldr 5 |
-| viogpudo (display only, not planned) | 57 | tables passed at run time |
+| viogpudo (display only) | 57 | tables passed at run time |
 | All 14 together | 120 | |
 
 These counts describe small, clean drivers. Vendor drivers need more, and
@@ -156,8 +156,8 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 | 5 | Wireless: WDI message interface, connected to anyOS Wi-Fi | The Windows driver of the RTL8922AE on the physical card |
 | 6 | Audio, I2C, GPIO and sensors, by need of real notebooks | Physical devices |
 
-Graphics is not part of this work. anyOS gets its own drivers for Intel, AMD
-and NVIDIA graphics.
+Graphics drivers of the card makers are the next step, see
+[Display drivers](#display-drivers).
 
 ## Disk drivers (step 1)
 
@@ -505,3 +505,31 @@ so this is no proof for a physical notebook. Not done yet: Windows drivers for
 devices that exist only in ACPI, such as AMD controllers and special keys of
 notebooks, for GPIO controllers (GpioClx), and touchpads on SMBus, which work as
 a PS/2 mouse meanwhile.
+
+## Display drivers
+
+Work in progress ([#3105](https://github.com/brianmayclone/anyos/issues/3105)).
+The code in `drivers/nt/wddm` starts a display-only driver. It has shown no
+picture yet, and no driver of NVIDIA, AMD or Intel has run.
+
+A display driver does not import `dxgkrnl.sys`. It opens the device
+`\Device\DxgKrnl` and asks for the registration function with request 0x230043
+(measured in viogpudo.sys). Drivers with 3D register in another way, which is
+missing. anyOS offers the interface of WDDM 2.7, which belongs to the Windows
+build it reports.
+
+Such a driver never starts by itself. `/System/Drivers/nt.display` orders one
+start with one line: place, device, subsystem, revision, and the SHA-256 of the
+driver file.
+
+    01:00.0 1af4:1050 1100:1af4 01 <64 hexadecimal digits>
+
+The order is deleted before the driver is loaded. A card whose built-in driver
+is active keeps it. Other threads reach the driver only through
+`Adapter::request`, which runs their work on the thread of the card.
+
+| Test | What it covers |
+| --- | --- |
+| `tests/drivers/nt/wddm.rs` | Order, registration table and layouts, on the host |
+| `tests/drivers/nt/rtl.rs` | Runtime routines that the drivers of NVIDIA and Intel import, on the host |
+| `tests/drivers/nt/display.py` | An unmodified viogpudo.sys on a second card in a VM |
