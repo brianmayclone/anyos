@@ -75,6 +75,8 @@ fn hold(resource: u64, wait: u8, shared: bool) -> u8 {
     context::wait((wait == 0).then_some(0), || try_hold(resource, shared)).into()
 }
 unsafe extern "win64" fn resource_new(p: *mut u8) -> u32 {
+    // A driver that ended may have held one at the same place.
+    HOLDS.lock().retain(|h| h.resource != p as u64);
     p.write_bytes(0, 0x68);
     OK
 }

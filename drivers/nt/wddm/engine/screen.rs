@@ -30,6 +30,13 @@ const FULL: u32 = 0xc01e_0001;
 /// For drivers that name no size for their commands, and the most they get
 const COMMANDS: u32 = 64 << 10;
 const MOST_COMMANDS: u32 = 1 << 20;
+/// D3DDDI_PATCHLOCATIONLIST: allocation, slot, driver, offset there, offset in the
+/// commands, offset of the split
+type Patch = [u32; 6];
+// With DXGKARG_PRESENT and its list, as the documentation has them for x64
+const _: () = assert!(size_of::<Patch>() == 24 && size_of::<Present>() == 168 && size_of::<Listed>() == 24);
+/// How many of them a driver gets at most
+const MOST_PATCHES: u32 = 4096;
 /// More than any driver should need for one picture
 const MOST_PARTS: usize = 4096;
 
@@ -302,6 +309,9 @@ impl<G: Ground> Engine<G> {
         };
         // The source is the second, and the target the third. Both stay in place.
         let all = [Listed::default(), listed(screen.shadow, false), listed(screen.primary, true)];
+        // With addresses in the list nothing is left to patch. But nobody says that a
+        // driver writes no such notes, so it gets room for them, and nobody reads them.
+        let mut patches = vec![Patch::default(); context.wants.patches.clamp(16, MOST_PATCHES) as usize];
         let mut progress = 0;
         for _ in 0..MOST_PARTS {
             let list = all;
@@ -314,6 +324,8 @@ impl<G: Ground> Engine<G> {
                 private: private.as_mut_ptr() as u64,
                 private_bytes: private.len() as u32,
                 list: list.as_ptr() as u64,
+                patches: patches.as_mut_ptr() as u64,
+                patch_count: patches.len() as u32,
                 progress,
                 to: whole,
                 from: whole,

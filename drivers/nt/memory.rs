@@ -19,6 +19,34 @@ const END: u64 = BASE + (1 << 30);
 const SHARED: u64 = 0xffff_f780_0000_0000;
 static NEXT: Spinlock<u64> = Spinlock::new(BASE + 0x1000);
 
+/// Registers or memory of a card, more than the window of the kernel for them
+/// holds. Every address space has it.
+pub(super) struct Registers {
+    pub(super) base: u64,
+    bytes: u64,
+}
+impl Registers {
+    /// Both values in whole pages. `combine`: writes may arrive together and in
+    /// another order, for pictures and other memory of a card, never for registers.
+    pub(super) fn new(physical: u64, bytes: usize, combine: bool) -> Option<Self> {
+        let bytes = bytes as u64;
+        // Never memory of the system
+        if !crate::arch::x86::pad_host::device_range(physical, physical.checked_add(bytes)?) {
+            return None;
+        }
+        // Present and writable, then PWT, which `pat::init` has made write
+        // combining, or PCD for no cache
+        let flags = if combine { 0x0b } else { 0x13 };
+        let base = physmap::map_device(physical, bytes, flags | virtual_mem::page_nx_flag())?;
+        Some(Self { base, bytes })
+    }
+}
+impl Drop for Registers {
+    fn drop(&mut self) {
+        physmap::unmap_device(self.base, self.bytes);
+    }
+}
+
 pub(super) fn in_image(address: u64) -> bool {
     (BASE..END).contains(&address)
 }

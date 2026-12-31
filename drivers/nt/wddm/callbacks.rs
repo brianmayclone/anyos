@@ -6,7 +6,7 @@ use super::{
     adapter::{self, Adapter},
     requests, vidpn,
 };
-use super::super::{context, objects, storport::set, wdf::call};
+use super::super::{calls, context, objects, storport::set, wdf::call};
 use crate::drivers::pci;
 use core::sync::atomic::Ordering;
 
@@ -39,7 +39,7 @@ unsafe extern "win64" fn device_information(handle: u64, out: *mut u8) -> u32 {
     out.add(0x10).copy_from_nonoverlapping(path as *const u8, 16);
     set(out, 0x20, a.resources);
     set(out, 0x28, crate::memory::physical::total_frames() as u64 * 4096);
-    set(out, 0x30, u64::MAX);
+    set(out, 0x30, crate::memory::physmap::limit() - 1);
     OK
 }
 /// A monitor was connected or removed.
@@ -53,7 +53,7 @@ unsafe extern "win64" fn child_status(handle: u64, status: *const u8) -> u32 {
 }
 #[allow(clippy::too_many_arguments)]
 unsafe extern "win64" fn map(
-    handle: u64, address: u64, bytes: u32, port: u8, user: u8, _cache: u32, out: *mut u64,
+    handle: u64, address: u64, bytes: u32, port: u8, user: u8, caching: u32, out: *mut u64,
 ) -> u32 {
     let a = adapter(handle);
     let end = address.checked_add(bytes.into());
@@ -63,7 +63,7 @@ unsafe extern "win64" fn map(
     if out.is_null() || bytes == 0 || user != 0 || !inside {
         return INVALID;
     }
-    let mapped = if port != 0 { address } else { objects::map_io(address, bytes as usize, 0) };
+    let mapped = if port != 0 { address } else { objects::map_io(address, bytes as usize, caching) };
     out.write(mapped);
     if mapped == 0 { 0xc000_009a } else { OK }
 }
@@ -150,12 +150,24 @@ unsafe extern "win64" fn acquire_post_display(handle: u64, out: *mut u8) -> u32 
     out.write_bytes(0, 0x20);
     OK
 }
+/// No picture of the firmware is handed over, so its state is unknown (zero).
+unsafe extern "win64" fn acquire_post_display_2(handle: u64, out: *mut u8, flags: *mut u32) -> u32 {
+    if !flags.is_null() {
+        flags.write(0);
+    }
+    acquire_post_display(handle, out)
+}
 
 pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
     set(p, 0, at::BYTES as u32);
     set(p, 4, abi::INTERFACE);
     set(p, at::HANDLE, handle);
-    let place = |i: usize, f: *const ()| set(p, at::FUNCTIONS + i * 8, f as u64);
+    let place = |i: usize, f: *const ()| {
+        // Notices of interrupts come too often to be listed.
+        let quiet = matches!(i, at::NOTIFY_INTERRUPT | at::NOTIFY_DPC | at::QUEUE_DPC | at::SYNCHRONIZE);
+        let name = alloc::format!("DxgkCb {}", i);
+        set(p, at::FUNCTIONS + i * 8, if quiet { f as u64 } else { calls::follow_found(&name, f as u64) });
+    };
     macro_rules! missing { ($($i:literal,)*) => { [$(unsupported::<$i> as *const ()),*] } }
     #[rustfmt::skip]
     let missing: [*const (); at::ENTRIES] = missing![
@@ -179,6 +191,7 @@ pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
     place(at::NOTIFY_INTERRUPT, notify_interrupt as *const ());
     place(at::NOTIFY_DPC, notify_dpc as *const ());
     place(at::QUERY_VIDPN, vidpn::query as *const ());
+    place(at::ACQUIRE_POST_DISPLAY_2, acquire_post_display_2 as *const ());
     place(at::ACQUIRE_POST_DISPLAY, acquire_post_display as *const ());
     super::services::fill(&place);
     requests::fill(&place);

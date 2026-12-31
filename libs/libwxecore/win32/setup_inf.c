@@ -13,9 +13,6 @@ u32 __stdcall GetLastError(void);
 #include "inf.h"
 #ifdef _M_IX86
 #include "advpack.h"
-enum { INF_NO_PROPERTY = 6 };
-#else
-enum { INF_NO_PROPERTY = 13 };
 #endif
 
 DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
@@ -33,10 +30,10 @@ u32 __stdcall GetFileVersionInfoSizeA(const char *, u32 *);
 int __stdcall GetFileVersionInfoA(const char *, u32, u32, void *);
 int __stdcall VerQueryValueA(const void *, const char *, void **, u32 *);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-uintptr_t __stdcall SetupDiGetClassDevsW(const void *, const u16 *, uintptr_t, u32);
+u32 __stdcall GetFileAttributesW(const u16 *);
 
 #define INVALID ((void *)UINTPTR_MAX)
-enum { INF_MAGIC = 0x464e4957, INF_LIMIT = 1024 * 1024, INF_PATH = 260 };
+enum { INF_MAGIC = 0x464e4957, INF_LIMIT = 32 * 1024 * 1024, INF_PATH = 260 };
 enum { ERR_LINE = 0xe0000102u, ERR_SECTION = 0xe0000101u, ERR_STYLE = 0xe0000100u };
 typedef struct {
     u32 magic;
@@ -130,6 +127,7 @@ InfHandle WIN(SetupOpenInfFileA, 16)
     }
     for (u32 i = 0; i < size; ++i)
         if (!text[i]) size = 0;
+    h->inf.sections = NULL;
     h->inf.sections_used = h->inf.lines_used = h->inf.strings_used = 0;
     InfSection *version = size && inf_parse(&h->inf) ? inf_section(&h->inf, "Version") : NULL;
     int known = 0;
@@ -141,6 +139,7 @@ InfHandle WIN(SetupOpenInfFileA, 16)
                           inf_equal(value, "$Windows 95$"));
     }
     if (!known) {
+        inf_release(&h->inf);
         free(h);
         return inf_refuse(version ? ERR_STYLE : size ? ERR_SECTION : 13);
     }
@@ -153,6 +152,7 @@ InfHandle WIN(SetupOpenInfFileA, 16)
 void WIN(SetupCloseInfFile, 4) SetupCloseInfFile(SetupInf *h) {
     if (!inf_handle(h)) return;
     h->magic = 0;
+    inf_release(&h->inf);
     free(h);
 }
 
@@ -684,9 +684,11 @@ int WIN(SetupUninstallOEMInfW, 12) SetupUninstallOEMInfW(const u16 *name, u32 fl
     return SetupUninstallOEMInfA(text, flags, reserved);
 }
 #include "setup_classes.h"
+#include "setup_fields.h"
+#include "device_nodes.h"
+#include "device_sets.h"
+#include "driver_lists.h"
 
-// PE32 programs see no device nodes, so no set is ever valid there. The nodes
-// of PE32+ programs have no properties for class installers.
 uintptr_t WIN(SetupDiGetClassDevsA, 16)
     SetupDiGetClassDevsA(const void *class, const char *filter, uintptr_t parent, u32 flags) {
     u16 wide[INF_PATH];
@@ -695,39 +697,6 @@ uintptr_t WIN(SetupDiGetClassDevsA, 16)
         return UINTPTR_MAX;
     }
     return SetupDiGetClassDevsW(class, filter ? wide : NULL, parent, flags);
-}
-#ifdef _M_IX86
-int WIN(SetupDiEnumDeviceInfo, 12) SetupDiEnumDeviceInfo(u32 set, u32 index, void *out) {
-    (void)set; (void)index; (void)out;
-    return inf_fail(6);
-}
-int WIN(SetupDiDestroyDeviceInfoList, 4) SetupDiDestroyDeviceInfoList(u32 set) {
-    (void)set;
-    return inf_fail(6);
-}
-#endif
-int WIN(SetupDiGetDeviceRegistryPropertyA, 28)
-    SetupDiGetDeviceRegistryPropertyA(uintptr_t set, void *device, u32 property, u32 *kind, void *out, u32 size, u32 *required) {
-    (void)set; (void)device; (void)property; (void)kind; (void)out; (void)size;
-    if (required) *required = 0;
-    return inf_fail(INF_NO_PROPERTY);
-}
-#ifdef _M_IX86
-int WIN(SetupDiGetDeviceRegistryPropertyW, 28)
-    SetupDiGetDeviceRegistryPropertyW(uintptr_t set, void *device, u32 property, u32 *kind, void *out, u32 size, u32 *required) {
-    return SetupDiGetDeviceRegistryPropertyA(set, device, property, kind, out, size, required);
-}
-int WIN(SetupDiGetDeviceInstanceIdA, 20)
-    SetupDiGetDeviceInstanceIdA(uintptr_t set, void *device, char *out, u32 size, u32 *required) {
-    (void)set; (void)device; (void)out; (void)size;
-    if (required) *required = 0;
-    return inf_fail(6);
-}
-#endif
-int WIN(SetupDiSetDeviceRegistryPropertyA, 20)
-    SetupDiSetDeviceRegistryPropertyA(uintptr_t set, void *device, u32 property, const void *data, u32 size) {
-    (void)set; (void)device; (void)property; (void)data; (void)size;
-    return inf_fail(INF_NO_PROPERTY);
 }
 
 #ifdef _M_IX86

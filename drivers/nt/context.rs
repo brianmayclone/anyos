@@ -283,11 +283,10 @@ pub(super) fn show_callers() {
 /// leftovers of earlier calls.
 fn show_calls(rsp: u64) {
     let at = rsp & !7;
+    // Nothing is mapped behind the end of a stack.
+    let end = crate::memory::stacks::end_of(at).unwrap_or((at | 4095) + 1);
     let mut shown = 0;
-    for i in 0..256 {
-        if (at + i * 8) & !4095 != at & !4095 && i > 64 {
-            break;
-        }
+    for i in 0..256.min((end - at) / 8) {
         let value = unsafe { ((at + i * 8) as *const u64).read_volatile() };
         if super::memory::in_image(value) && shown < 12 {
             crate::serial_println!("NT driver:   called from {:#x}", value);
@@ -309,6 +308,11 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
         crate::serial_println!("NT driver: jump to {:#x} from {:#x}", *rip, caller);
     }
     crate::serial_println!("NT driver: exception {} (error {:#x}) at {:#x}", vector, error, *rip);
+    if vector == 14 {
+        let address: u64;
+        unsafe { core::arch::asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags)) };
+        crate::serial_println!("NT driver:   address {:#x}", address);
+    }
     if !wild {
         // Which instruction failed tells an empty pointer from a missing feature.
         let code: [u8; 8] = unsafe { (*rip as *const [u8; 8]).read_unaligned() };

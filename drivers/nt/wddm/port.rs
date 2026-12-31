@@ -5,7 +5,7 @@
 use super::{
     abi::{self, DISPLAY_ONLY_ENTRIES},
     abi_full::{self, Place},
-    pcilist,
+    keys, pcilist,
 };
 use super::super::{
     context, executive, kernel, memory,
@@ -164,6 +164,10 @@ unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
             output.write(register_full as *const () as u64);
             OK
         }
+        code if code >> 16 == 0x32 => {
+            crate::serial_println!("NT display: ACPI request to device {:#x}", device);
+            pcilist::control(code)
+        }
         _ => {
             let known = if code == abi::FEATURES { ", as expected" } else { "" };
             crate::serial_println!("NT display: request {:#x} of the driver is not supported{}", code, known);
@@ -241,32 +245,6 @@ fn keep(version: u32, table: Table) -> u32 {
     OK
 }
 
-/// Settings that a driver writes last until the computer stops.
-unsafe extern "win64" fn set_value(
-    _key: u64, name: *const u8, _index: u32, kind: u32, data: *const u8, bytes: u32,
-) -> u32 {
-    if bytes > 4096 || (bytes != 0 && data.is_null()) {
-        return INVALID;
-    }
-    let raw: &[u8] = if bytes == 0 { &[] } else { core::slice::from_raw_parts(data, bytes as usize) };
-    let text = match (kind, raw.len()) {
-        (4, 4) => alloc::format!("{}", u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]])),
-        (1 | 2, _) => {
-            let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-            let text = alloc::string::String::from_utf16_lossy(&units);
-            text.trim_end_matches('\0').into()
-        }
-        _ => raw.iter().fold(alloc::string::String::from("hex:"), |s, b| s + &alloc::format!("{:02x}", b)),
-    };
-    let name = unicode(name);
-    let values = &mut *wdf::host().values.get();
-    match values.iter().position(|(k, _)| k.eq_ignore_ascii_case(&name)) {
-        Some(i) => values[i].1 = text,
-        None if values.len() < 512 => values.push((name, text)),
-        None => return NO_MEMORY,
-    }
-    OK
-}
 /// `IoCreateDeviceSecure`. Programs cannot open the device, so its access
 /// rules have no effect.
 #[allow(clippy::too_many_arguments)]
@@ -304,12 +282,13 @@ pub fn find(name: &str) -> Option<u64> {
         "IoCreateDeviceSecure" => new_device as *const () as usize,
         "IoValidateDeviceIoControlAccess" => no_access as *const () as usize,
         "IoEnumerateDeviceObjectList" => pcilist::all as *const () as usize,
+        "IoGetAttachedDevice" | "IoGetAttachedDeviceReference" => pcilist::topmost as *const () as usize,
+        "IoGetDeviceAttachmentBaseRef" => pcilist::lowest as *const () as usize,
         "IoGetDeviceProperty" => pcilist::property as *const () as usize,
-        "ZwSetValueKey" => set_value as *const () as usize,
-        "IoOpenDeviceRegistryKey" | "ZwOpenKey" | "ZwQueryValueKey" | "RtlQueryRegistryValues"
+        "IoOpenDeviceRegistryKey" | "RtlQueryRegistryValues"
         | "IoCreateNotificationEvent" => return wdm::find(name),
         _ => return {
-            return kernel::find(name).or_else(|| executive::find(name)).or_else(|| wdm::find(name))
+            return keys::find(name).or_else(|| kernel::find(name)).or_else(|| executive::find(name)).or_else(|| wdm::find(name))
         }
     };
     Some(f as u64)

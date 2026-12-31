@@ -219,6 +219,9 @@ pub(super) fn fill(place: impl Fn(usize, *const ())) {
         place(i, power as *const ());
     }
     place(at::POWER_REQUEST, power_request as *const ());
+    for i in at::NOTICES {
+        place(i, nothing as *const ());
+    }
     place(at::OVERLAY_OFF, nothing as *const ());
     place(at::CONNECTOR_CHANGE, connector as *const ());
     place(at::NEW_PIECE, piece_new as *const ());

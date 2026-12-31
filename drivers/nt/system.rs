@@ -369,7 +369,10 @@ pub(super) unsafe extern "win64" fn contiguous(
     boundary: u64,
     _cache: u32,
 ) -> u64 {
-    let Some(run) = Run::new(bytes) else { return 0 };
+    let Some(run) = Run::new(bytes) else {
+        crate::serial_println!("NT driver: no {:#x} bytes of memory in one piece", bytes);
+        return 0;
+    };
     let first = run.physical();
     let last = first + bytes as u64 - 1;
     let crossed = boundary != 0 && first / boundary != last / boundary;
