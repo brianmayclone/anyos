@@ -109,6 +109,7 @@ pub fn save(new_place: bool, then: impl FnOnce()) {
     }
     pdf.mark_saved();
     a.file.path = path;
+    a.titled = None;
     DESK.show_state(&a.menu);
     a.focus();
     then();

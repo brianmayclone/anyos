@@ -126,7 +126,6 @@ pub fn open(path: String) {
         Err(Refused::Foreign) => complain(&tf("{} is no document that {} can open.", &[&name, &NAME])),
         Err(refused) => complain(&tf(match refused {
             Refused::Foreign | Refused::Damaged => "{} is damaged and cannot be opened.",
-            Refused::TooOld => "{} comes from Word 95 or older and cannot be opened.",
             Refused::TooLarge => "{} is too large for this program.",
             Refused::Locked => "{} is protected by a password and cannot be opened.",
         }, &[&name])),
@@ -277,6 +276,7 @@ fn write(path: String, format: &'static Format, then: impl FnOnce()) {
     a.file.format = Some(format);
     a.file.path = path;
     a.file.saved = a.text.editor.version();
+    a.titled = None;
     then();
 }
 
