@@ -140,7 +140,7 @@ const FALSE_ALARMS: [&str; 2] = [
 /// The console has no levels. What only developers need stays out of the way,
 /// what clearly failed is a warning.
 pub(crate) fn console_level(program: &str, text: &str) -> Level {
-    let text = text.trim_start();
+    let text = text.trim();
     if text.starts_with("[FAIL]") || text.starts_with("FATAL") || text.contains("KERNEL PANIC") || text.starts_with("!!! ") {
         return Level::Error;
     }
