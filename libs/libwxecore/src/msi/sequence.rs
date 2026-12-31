@@ -53,14 +53,14 @@ pub(super) fn identifier(s: &str) -> bool {
 /// The type of an action without the options that change nothing here. A session
 /// runs every immediate action once, so OncePerProcess (512) always holds, and
 /// it never has other rights than its user, so NoImpersonate (2048) says
-/// nothing. FirstSequence (256) holds as well; DLL calls keep it, because their
+/// nothing. HideTarget (8192) only concerns a log. FirstSequence (256) holds as well; DLL calls keep it, because their
 /// order is judged by it. Actions of the script (1024) use the same bits for
 /// something else.
 pub(super) fn plain(kind: usize) -> usize {
     match kind {
         _ if kind & 1024 != 0 => kind,
-        _ if matches!(kind & 0x13f, 0x113 | 0x123 | 0x133) => kind & !(256 | 512 | 2048),
-        _ => kind & !(512 | 2048),
+        _ if matches!(kind & 0x13f, 0x113 | 0x123 | 0x133) => kind & !(256 | 512 | 2048 | 8192),
+        _ => kind & !(512 | 2048 | 8192),
     }
 }
 

@@ -1038,6 +1038,10 @@ pub(super) mod tests {
         assert_eq!(early(&package("#321", "Lib", "1")).unwrap(), ["Set", "Run"]);
         assert!(early(&package("#321", "Lib", "0")).unwrap().is_empty());
         assert!(early(&package("#321", "Missing", "1")).is_none());
+        for kind in [8193, 65 + 2048 + 8192] {
+            let plain = super::super::sequence::plain(kind);
+            assert!(plain == kind & 65 && super::super::sequence::immediate_dll(plain));
+        }
         assert!(!super::super::sequence::immediate_dll(449)); // Async + FirstSequence + Continue
     }
 
