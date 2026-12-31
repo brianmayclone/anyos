@@ -67,7 +67,7 @@ mod vidpn;
 #[allow(dead_code)] // for programs, #3105
 mod work;
 
-pub(super) use adapter::control;
+pub(super) use adapter::{beat, control};
 pub(super) use port::{find, forget as unregister};
 pub(super) use trial::{allows, forget, looks, take, testing, traces, verified};
 

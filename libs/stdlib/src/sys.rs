@@ -1332,6 +1332,20 @@ pub fn own_driver_log(name: &str) -> alloc::string::String {
 pub fn start_windows_driver(at: [u8; 3]) -> i32 {
     syscall3(SYS_DEVIOCTL, 9, 0x0711, at.as_ptr() as u64) as i32
 }
+/// Whether anyOS can use a Windows display driver on this card in this start.
+/// Requires CAP_DEVICE.
+pub fn windows_display_usable(at: [u8; 3]) -> bool {
+    windows_display(at, 0) == 0
+}
+/// Stop the Windows display driver of a card. The desktop returns to the driver
+/// of anyOS first. Requires UID 0 and CAP_DEVICE.
+pub fn stop_windows_display(at: [u8; 3]) -> bool {
+    windows_display(at, 1) == 0
+}
+fn windows_display([bus, slot, function]: [u8; 3], what: u8) -> u32 {
+    let request = [bus, slot, function, what];
+    syscall3(SYS_DEVIOCTL, 9, 0x071d, request.as_ptr() as u64) as u32
+}
 /// Changes whenever a Windows driver changes its state. Requires CAP_DEVICE.
 pub fn windows_driver_revision() -> u32 {
     syscall3(SYS_DEVIOCTL, 9, 0x0713, 0) as u32

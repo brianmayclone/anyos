@@ -99,6 +99,7 @@ pub fn t(english: &'static str) -> &'static str {
         "anyOS (Intel hardware pointer test)" => "anyOS (Intel-Grafik: Mauszeiger testen)",
         "anyOS (AMD 3D driver test)" => "anyOS (AMD-Grafik: 3D-Treiber testen)",
         "anyOS (No graphics acceleration)" => "anyOS (ohne Grafikbeschleunigung)",
+        "anyOS (Without the manufacturer's graphics driver)" => "anyOS (ohne Grafiktreiber des Herstellers)",
         "anyOS (Without added drivers)" => "anyOS (ohne zusätzliche Treiber)",
         _ => english,
     }
@@ -133,6 +134,7 @@ fn spanish(english: &'static str) -> &'static str {
         "anyOS (Intel hardware pointer test)" => "anyOS (prueba del cursor por hardware de Intel)",
         "anyOS (AMD 3D driver test)" => "anyOS (prueba del controlador 3D de AMD)",
         "anyOS (No graphics acceleration)" => "anyOS (sin aceleración gráfica)",
+        "anyOS (Without the manufacturer's graphics driver)" => "anyOS (sin el controlador gráfico del fabricante)",
         "anyOS (Without added drivers)" => "anyOS (sin controladores adicionales)",
         _ => english,
     }
@@ -167,6 +169,7 @@ fn polish(english: &'static str) -> &'static str {
         "anyOS (Intel hardware pointer test)" => "anyOS (test kursora sprzętowego Intel)",
         "anyOS (AMD 3D driver test)" => "anyOS (test sterownika 3D AMD)",
         "anyOS (No graphics acceleration)" => "anyOS (bez akceleracji graficznej)",
+        "anyOS (Without the manufacturer's graphics driver)" => "anyOS (bez sterownika graficznego producenta)",
         "anyOS (Without added drivers)" => "anyOS (bez dodatkowych sterowników)",
         _ => english,
     }

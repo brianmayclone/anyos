@@ -431,17 +431,35 @@ drivers with 3D for `FULL_STARTS`.
 - The computer does not sleep while such a driver runs.
 - A driver that hangs with interrupts switched off cannot be ended: the timer
   does not reach its thread. Then only switching the computer off helps, and
-  the driver gets one more try.
-- `/System/Drivers/nt.attempts` remembers what became of each driver by its
-  checksum. One that failed does not start again. If the computer stopped during
-  a start, there is one more try. A new version starts afresh.
+  the driver does not start again.
+- `/System/Drivers/nt.cards/bb-dd-f` remembers for the card in each slot the
+  checksum of its driver, the answer of the user and what became of the driver
+  (`libwindrivers::attempts`). The record is safely on the disk before the driver
+  starts, else nothing starts. A file that cannot be read means that the user is
+  asked.
+- `attempts::rule` is the one place that says which cards start by themselves:
+  those of virtual machines and the GeForce RTX 5090. Other cards of NVIDIA,
+  AMD and Intel need a yes once, all others only store a driver. `driverctl
+  graphics-use on|off|later BB:DD.F` gives the answer.
+- A driver has passed once it has drawn and answered for 30 seconds. If the
+  computer stops before that, this version does not start by itself again. If it
+  stops later without being switched off in order, the driver gets one more try.
+  After ten minutes a crash does not count against it. Whoever switches the computer off
+  during the first 30 seconds is asked the next time. A new version after a
+  failure asks as well.
+- The order for the running system ends with `live`. The next start of the
+  computer deletes one that a power cut left behind and starts nothing.
+- The entries "Without the manufacturer's graphics driver" and "No graphics
+  acceleration" in the start menu start without any of these drivers.
 - At every start of anyOS `driverctl graphics-start` does the same once the
   desktop is there.
 - Removing the package brings the desktop back at once.
 
-A driver with 3D stays stored without a start, on every card, until one of them
-has started and stayed on a real card (`FULL_STARTS` in `drivers/nt/mod.rs`). To
-show the desktop it also needs a picture in the memory of the card. `package-try`
+A card without the desktop starts its driver in the background, also one with 3D.
+Such a driver has to draw a picture and read it back first (`proof.rs`). A
+thread stops a driver that hangs. A driver with 3D for the card that shows the
+desktop, and any driver for a card with the picture of the firmware, stay stored:
+that needs a picture in the memory of the card, and the firmware's picture cannot come back. `package-try`
 still tests such a driver once.
 
 Any other driver stays stored if the card shows the desktop and

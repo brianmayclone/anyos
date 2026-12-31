@@ -355,7 +355,7 @@ extern "C" fn watch() {
             still = if now == last { still + 1 } else { 0 };
             last = now;
         }
-        super::super::desktop_lost(&p, turn);
+        super::super::cards::desktop_lost(&p, turn);
     }
     scheduler::exit_current(0);
 }

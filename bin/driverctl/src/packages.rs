@@ -3,7 +3,8 @@
 //! through the question for an administrator.
 use anyos_std::{authorization, format, println, process, sys, String, Vec};
 use libdevices::{
-    display,
+    cards,
+    display::{self, Answer},
     model::Hardware,
     windows::{self, Candidate, Trust},
 };
@@ -98,6 +99,37 @@ pub fn install(line: &str, place: &str, path: &str) -> bool {
     live != display::Live::Failed
 }
 
+/// Switch the stored graphics driver of a card on, off, or decide later. Asks for
+/// an administrator. The end is 0 once the driver runs or is off, 126 if nobody
+/// agreed.
+pub fn choose(line: &str, word: &str, place: &str) -> bool {
+    let answer = match word {
+        "on" => Answer::Yes,
+        "off" => Answer::No,
+        "later" => Answer::Later,
+        _ => return false,
+    };
+    if let Some(end) = as_admin(line) {
+        return end;
+    }
+    let Some(d) = device(place) else { return false };
+    if let Err(why) = display::answer(d.at, &d.board, answer) {
+        println!("error: {why}");
+        return false;
+    }
+    if answer == Answer::Yes {
+        let live = display::activate(d.at, &d.board);
+        println!("{}", display::outcome(live));
+        return live == display::Live::Active;
+    }
+    if answer == Answer::No {
+        let stopped = sys::stop_windows_display(d.at);
+        display::announce();
+        return stopped;
+    }
+    true
+}
+
 /// For setup programs that an administrator approved, see `driver_setup.rs` in
 /// the kernel: store the graphics package of an INF for the card it fits, and
 /// start the driver. The answer is the status of this process,
@@ -153,20 +185,26 @@ pub fn setup(path: &str) -> ! {
     process::exit(end)
 }
 
-/// Start the graphics drivers of this computer, one after the other. At every
-/// start of anyOS, and after a setup program.
-pub fn start_all() -> bool {
+/// At every start of anyOS: note what became of the drivers the last time, then
+/// start them.
+pub fn start() -> bool {
     if process::getuid() != 0 {
         println!("error: Administrator rights are needed.");
         return false;
     }
+    if !cards::settle() {
+        println!("driverctl: the last start could not be noted, no graphics driver starts");
+        return false;
+    }
+    start_all()
+}
+/// Start the graphics drivers of this computer, one after the other.
+fn start_all() -> bool {
     let cards = sys::driver_targets().into_iter().filter(|t| !t.usb && t.class[0] == 3).filter_map(|t| {
         let [bus, slot, function] = t.place;
         device(&format!("{bus:02x}:{slot:02x}.{function}")).filter(|d| display::installed(d.id))
     });
     let cards: Vec<Device> = cards.collect();
-    let boards: Vec<_> = cards.iter().map(|d| d.board.clone()).collect();
-    display::settle(&boards);
     for d in cards {
         let live = display::activate(d.at, &d.board);
         println!("driverctl: graphics driver of {:04x}:{:04x}: {:?}", d.id[0], d.id[1], live);

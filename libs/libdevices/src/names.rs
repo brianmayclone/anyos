@@ -51,12 +51,6 @@ pub fn maker(vendor: u16) -> Option<&'static str> {
     })
 }
 
-/// Cards that only exist in virtual machines. A real card that a machine was
-/// given keeps the number of its maker.
-pub fn virtual_card(vendor: u16) -> bool {
-    matches!(vendor, 0x1234 | 0x1414 | 0x15ad | 0x1af4 | 0x1b36 | 0x80ee)
-}
-
 /// What a device is, from its class: English and German
 pub fn role(class: [u8; 3]) -> (&'static str, &'static str) {
     match (class[0], class[1], class[2]) {
@@ -140,12 +134,6 @@ pub fn usb_role(class: [u8; 3]) -> (&'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn real_cards_are_not_virtual() {
-        assert!([0x1af4, 0x1b36, 0x1234, 0x15ad, 0x80ee].into_iter().all(virtual_card));
-        assert!(![0x10de, 0x1002, 0x1022, 0x8086, 0x102b, 0xffff].into_iter().any(virtual_card));
-    }
 
     #[test]
     fn every_class_has_a_name_in_both_languages() {
