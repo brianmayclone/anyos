@@ -1,5 +1,5 @@
 //! The free area of a folder: deselecting, its menu and new folders.
-use super::{app, get_selected_indices, i18n, refresh_with, refuse_read_only, selection_shown, start_rename, ui, update_context_menu};
+use super::{app, context_menu, get_selected_indices, i18n, refresh_with, refuse_read_only, selection_shown, start_rename, ui};
 use anyos_std::{fs, String};
 use libfiles::transfers;
 
@@ -15,7 +15,7 @@ pub fn attach(area: &ui::Control, menu: &ui::ContextMenu) {
 extern "C" fn clicked(_: u32, _: u32, _: u64) {
     super::icon_clear_selection();
     app().grid.set_selected_row(u32::MAX);
-    update_context_menu();
+    context_menu::update();
     selection_shown();
 }
 
