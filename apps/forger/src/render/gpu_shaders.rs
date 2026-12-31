@@ -229,7 +229,8 @@ uniform float uBelowTurf;
 void main() {
     vec3 n = normalize(vNormal);
     vec3 side = abs(n);
-    vec2 face = floor(vTexCoord * vec2(16.0, 8.0));
+    vec2 inner = vec2(abs(vTexCoord.x), vTexCoord.y) * vec2(16.0, 8.0);
+    vec2 face = floor(inner);
     vec2 flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
     // Each tile has a border of a tenth of its cell, see fine_tiles.
     vec2 uv = (face + fract(flat) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
@@ -243,8 +244,7 @@ void main() {
     float share = 0.0;
     float bare = 0.0;
     if (vTexCoord.x < 0.0) {
-        uv = vec2(-vTexCoord.x, vTexCoord.y) * vec2(16.0, 8.0);
-        uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
+        uv = (face + fract(inner) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
         right = vec3(n.z, 0.0, -n.x);
         if (vSurface.y > 0.01 && vSurface.y < 0.085) {
             // Sloping land takes the tile from above, or from the side where it
@@ -252,7 +252,6 @@ void main() {
             float lean = dot(vNormal, vNormal);
             side = lean < 3.0 ? vec3(0.0, 1.0, 0.0) : lean < 30.0 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
             flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
-            face = floor(vec2(-vTexCoord.x, vTexCoord.y) * vec2(16.0, 8.0));
             // Two materials run into each other in patches with soft rims. Both
             // sides of the border have to agree, so the lower number has the
             // noise reversed. It is coarser than the rim is wide, or it would
@@ -261,7 +260,8 @@ void main() {
             float other = floor(code + 0.02);
             float bent = (texture2D(uVariation, fract(vWorld.xz * 0.27)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 1.9)).r - 0.43) * 0.22;
             float edge = (texture2D(uVariation, fract(vWorld.xz * 0.09)).r - 0.43) * 1.1 + bent * 0.22;
-            edge *= other > face.x + face.y * 16.0 ? 1.0 : -1.0;
+            float own = face.x + face.y * 16.0;
+            edge *= other > own ? 1.0 : -1.0;
             share = clamp(((code - other) * 1.1111 - 0.5 - edge * 0.75) * 2.4 + 0.5, 0.0, 1.0);
             vec2 next = vec2(fract(other * 0.0625) * 16.0, floor(other * 0.0625));
             // Soil and snow slip off where it is too steep, below lies rock.
@@ -270,13 +270,13 @@ void main() {
             bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11)).r - 0.43) * 0.4;
             bare = clamp(bare * 4.5 + 0.5, 0.0, 1.0);
             // Sandstone below sand, both kinds run into each other as well.
-            sandy = mix(face.x > 6.5 && face.x < 7.5 && face.y < 0.5 ? 1.0 : 0.0, next.x > 6.5 && next.x < 7.5 && next.y < 0.5 ? 1.0 : 0.0, share);
+            sandy = mix(abs(own - 7.0) < 0.5 ? 1.0 : 0.0, abs(other - 7.0) < 0.5 ? 1.0 : 0.0, share);
             // Large stones, small ones show their pattern. Bent, no stone is
             // like the next.
-            rock = face.x < 1.5 && face.x > 0.5 && face.y < 0.5 ? 1.0 : 0.0;
+            rock = abs(own - 1.0) < 0.5 ? 1.0 : 0.0;
             vec2 large = flat * 0.29 + bent;
             uv = (face + fract(mix(flat, large, rock)) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
-            float stone = next.x < 1.5 && next.x > 0.5 && next.y < 0.5 ? 1.0 : 0.0;
+            float stone = abs(other - 1.0) < 0.5 ? 1.0 : 0.0;
             beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
             ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
             // Sandstone lies in level layers, whichever way a slope looks.
@@ -352,8 +352,8 @@ void main() {
     "        // Coloured glass between here and the sun.
         vec4 pane = texture2D(uTint, mix(vShadow.xy, tap, 0.5));
         sun *= vShadow.z > pane.a + 0.0015 ? pane.rgb : vec3(1.0);
-        vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
-        lit = mix(lit, vSurface.w, clamp((max(rim.x, rim.y) - 0.85) * 6.7, 0.0, 1.0));
+        vec2 rim = abs(vShadow.xy - 0.5);
+        lit = mix(lit, vSurface.w, clamp((max(rim.x, rim.y) - 0.425) * 13.4, 0.0, 1.0));
     }
     vec3 beam;
     float far;
