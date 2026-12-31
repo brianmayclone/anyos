@@ -1209,7 +1209,7 @@ fn no_tile_is_drawn_out_into_streaks() {
                     continue;
                 }
                 let from_above = p.iter().all(|v| math::length([v[6], v[7], v[8]]) < 1.5);
-                let from_beside = p.iter().all(|v| math::length([v[6], v[7], v[8]]) > 3.5);
+                let from_beside = p.iter().all(|v| math::length([v[6], v[7], v[8]]) > 3.0);
                 assert!(from_above != from_beside);
                 assert!(if from_above { across[1].abs() > 0.499 * big } else { across[1].abs() < 0.501 * big }, "{across:?}");
                 let from_x = p.iter().all(|v| math::length([v[6], v[7], v[8]]) < 5.0);

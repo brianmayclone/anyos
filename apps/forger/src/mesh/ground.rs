@@ -16,6 +16,9 @@ const TILE: f32 = 0.0007;
 /// the shape of the face counts, not the direction its light comes from.
 const FROM_X: f32 = 4.0;
 const FROM_Z: f32 = 8.0;
+/// How much shorter a normal is without any sun, and at the tip of a bough, see
+/// `foliage::sway`. The lengths above have to stay apart.
+pub(super) const SHORT: f32 = 0.2;
 
 pub(super) fn leaning(corners: [[f32; 3]; 3], normal: [f32; 3]) -> [f32; 3] {
     let [a, b, c] = corners;
@@ -75,6 +78,8 @@ pub struct Ground {
     ashes: Vec<bool>,
     /// Nobody blends two materials, which needs a card for 3D.
     bare: bool,
+    /// Lost sun of each point, see `sunny`. Empty where nobody asked for it.
+    shade: Vec<f32>,
     /// Cells of old paving level with the land, see `paving`.
     paved: Vec<Option<i32>>,
 }
@@ -305,7 +310,7 @@ impl Ground {
                 Slope::new(own, ends).or_else(|| (cinders(&tiles, &ashes, x, z) || beside(&tiles, x, z).is_some()).then(|| level(own, ends)))
             })
             .collect();
-        Self { from, columns, corners, slopes, tiles, ashes, bare: false, paved }
+        Self { from, columns, corners, slopes, tiles, ashes, bare: false, shade: Vec::new(), paved }
     }
 
     /// Without a card for 3D cinders are basalt too. It is darker where none
@@ -319,6 +324,28 @@ impl Ground {
             }
         }
         self
+    }
+
+    /// Tell the shader where snow stays longer. Level ground in the shade shows
+    /// its corners like a slope. Without a card for 3D nothing reads it.
+    pub fn shaded(mut self, world: &World) -> Self {
+        if self.bare {
+            return self;
+        }
+        self.shade = super::sunny::shade(world, self.from[0] >> 4, self.from[1] >> 4);
+        for i in 0..256 {
+            let ends = [0, 1, 17, 18].map(|k| i / 16 * 17 + i % 16 + k);
+            if self.slopes[i].is_none() && ends.iter().any(|&k| self.shade[k] > 0.0) {
+                self.slopes[i] = self.cell(i % 16, i / 16).map(|cell| level(cell, ends.map(|k| self.corners[k].0)));
+            }
+        }
+        self
+    }
+
+    /// Normal of a point, shorter the more it lies in the shade.
+    fn dim(&self, point: usize) -> [f32; 3] {
+        let normal = self.corners[point].1;
+        self.shade.get(point).map_or(normal, |s| scale(normal, 1.0 - SHORT * s))
     }
 
     /// The tile of a face from above, and how light it is at each corner.
@@ -490,7 +517,7 @@ impl Ground {
             let at = place(k);
             // Negative values carry their own place on the tile.
             let uv = (-[u0, u1][dx], [v0, v1][dz]);
-            push_vertex(out, at, uv, lights[k], leaning(face, self.corners[first + dx + dz * 17].1), mark(other, shares[k]));
+            push_vertex(out, at, uv, lights[k], leaning(face, self.dim(first + dx + dz * 17)), mark(other, shares[k]));
         }
     }
 
@@ -502,11 +529,11 @@ impl Ground {
         let (tile, lights) = self.shade(cell, column, row);
         let (u0, v0, u1, v1) = textures::block_uv(tile);
         let light = lights.iter().sum::<f32>() * 0.25;
-        let normal = |k: usize| self.corners[(row + k / 2) * 17 + column + k % 2].1;
+        let normal = |k: usize| self.dim((row + k / 2) * 17 + column + k % 2);
         let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
         let fold = if slope.split() { [0, 3] } else { [1, 2] };
         let half = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| (a[i] + b[i]) * 0.5);
-        let (middle, up) = (half(place(fold[0]), place(fold[1])), normalize(half(normal(fold[0]), normal(fold[1]))));
+        let (middle, up) = (half(place(fold[0]), place(fold[1])), half(normal(fold[0]), normal(fold[1])));
         for [a, b] in [[3, 1], [1, 0], [0, 2], [2, 3]] {
             let (other, shares) = border(&self.tiles, &self.ashes, column, row, [a, b]);
             let face = [middle, place(a), place(b)];

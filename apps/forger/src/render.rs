@@ -170,7 +170,7 @@ pub struct Renderer {
     post: Option<post::Post>,
     /// Whether the programs below were built for a graphics driver.
     for_driver: bool,
-    u_rich: [i32; 10],
+    u_rich: [i32; 11],
     pub weather: Weather,
     fall: fall::Fall,
     pub smoke: smoke::Smoke,

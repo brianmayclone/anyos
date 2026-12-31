@@ -923,6 +923,47 @@ fn shapes_reach_the_next_level_of_detail_step_by_step() {
     }
 }
 
+/// Boughs give way to the wind with and without a card for 3D, by the same
+/// amount sideways. Trunks, blocks and the land stay where they are.
+#[test]
+fn only_boughs_give_way_to_the_wind() {
+    let at = |source: &str, normal: [f32; 3], uv: f32, stuff: f32, gale: [f32; 2]| {
+        let p = compile(source, GL_VERTEX_SHADER).unwrap();
+        let mut uniforms = Vec::new();
+        for u in &p.uniforms {
+            match u.name.as_str() {
+                "uMVP" | "uLightMVP" => uniforms.extend([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]]),
+                "uGale" => uniforms.push([gale[0], gale[1], 0.0, 0.0]),
+                "uSunDir" => uniforms.push([0.0, 1.0, 0.0, 0.0]),
+                "uWind" => uniforms.push([1.0, 2.0, 0.0, 0.0]),
+                _ => uniforms.push([0.0; 4]),
+            }
+        }
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [118.0, 71.0, 102.0, 1.0],
+            "aTexCoord" => [uv, 0.2, 0.0, 1.0],
+            "aNormal" => [normal[0], normal[1], normal[2], 1.0],
+            "aTranslucency" => [stuff; 4],
+            _ => [1.0; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.position
+    };
+    let both = [forger::VS_BLOCK, forger_gpu::VS_TERRAIN];
+    let tip = both.map(|s| at(s, [0.0, 0.8, 0.0], -0.3, 0.65, [0.9, 0.3]));
+    for p in tip {
+        assert!(p[0] - 118.0 > 0.02 && p[0] - 118.0 < 0.9 && p[3] == 1.0, "{p:?}");
+        assert!((p[2] - 102.0 - (p[0] - 118.0) / 3.0).abs() < 0.001, "{p:?}");
+    }
+    assert!((tip[0][0] - tip[1][0]).abs() < 0.001 && (tip[0][2] - tip[1][2]).abs() < 0.001);
+    for s in both {
+        for (normal, uv, stuff) in [([0.0, 1.0, 0.0], -0.3, 0.65), ([0.0, 0.8, 0.0], 0.3, 0.0), ([0.0, 0.8, 0.0], -0.3, 0.03)] {
+            assert_eq!(at(s, normal, uv, stuff, [0.9, 0.3]), [118.0, 71.0, 102.0, 1.0]);
+        }
+    }
+}
+
 /// Foam lies where the water ends, also while a river rises.
 #[test]
 fn foam_follows_high_water_onto_the_land() {

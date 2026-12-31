@@ -15,11 +15,13 @@ uniform vec3 uEye;
 uniform vec3 uMorph;
 uniform vec3 uTurf;
 uniform vec3 uSunDir;
+uniform vec2 uGround;
+uniform vec3 uGale;
 varying vec2 vTexCoord;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vSurface;
-varying vec3 vShadow;
+varying vec4 vShadow;
 void main() {
     vec3 place = aPosition;
     // Above the light value stands how high the horizon is in the north and in
@@ -35,10 +37,10 @@ void main() {
     vec3 normal = aNormal;
     if (aTexCoord.x < 0.0 && uMorph.z > 0.5) {
         float turned = clamp((length(place.xz - uEye.xz) - uMorph.x) * uMorph.y, 0.0, 1.0);
-        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
-        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * land * turned;
+        float ground = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * ground * turned;
         float number = abs(normal.x) + abs(normal.y) + abs(normal.z);
-        if (land < 0.5 && number > 1.9) {
+        if (ground < 0.5 && number > 1.9) {
             normal /= number;
             number = floor(number - 1.5);
             float third = floor(number * 0.00048828125);
@@ -47,6 +49,18 @@ void main() {
             vec3 off = vec3((number - second * 32.0) * 0.25 - 4.0, second * 0.25 - 8.0, third * 0.5 - 16.0);
             place.y += uMorph.z < 1.5 ? mix(off.x, off.y, turned) : uMorph.z < 2.5 ? mix(off.y, off.z, turned) : off.z;
         }
+    }
+    // Boughs and points of the land in the shade have shorter normals, see
+    // foliage::sway and mesh::sunny. Steep land has longer ones.
+    float size = length(aNormal);
+    float land = aTexCoord.x < 0.0 && aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+    float less = clamp(5.0 - size / (size > 6.0 ? 8.0 : size > 3.0 ? 4.0 : 1.0) * 5.0, 0.0, 1.0);
+    if (aTexCoord.x < 0.0 && land < 0.5 && less > 0.004) {
+        // Gusts run over the land with the wind, and a bough swings in them.
+        float gust = 0.6 + 0.4 * sin(uWind.x - place.x * 0.16 - place.z * 0.07);
+        float swing = sin(uWind.y - place.x * 0.41 + place.z * 0.33) * gust;
+        float give = less * (0.30 * gust + 0.12 * swing);
+        place += vec3(uGale.x * give, less * length(uGale.xy) * (0.10 * swing - 0.08 * gust), uGale.y * give);
     }
     // Plants have their own texture coordinates, marked by a negative U.
     // Blades bend at the tip, where the light is highest. Crowns sway a bit.
@@ -69,7 +83,12 @@ void main() {
     vNormal = normal;
     vSurface = vec4(light, aTranslucency, gl_Position.w, ridge > 0.0 ? sunny : 1.0);
     vec4 shadow = uLightMVP * world;
-    vShadow = vec3(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5);
+    // In the thaw snow goes first where the sun comes, for less time below
+    // trees and between mountains, and lasts in the shade.
+    float ridges = (south + code - south * 32.0) * 0.0241935;
+    float sun = (1.0 - 0.9 * land * less) * clamp(1.0 - ridges * 0.9, 0.0, 1.0) * (0.6 + 0.4 * abs(normal.y) / max(length(normal), 0.001));
+    float cover = min(uGround.x * 1.5 + uGale.z * (0.55 * clamp(uGround.x * 10.0, 0.0, 1.0) - 0.9 * sun), max(uGround.x * 1.5, 0.675));
+    vShadow = vec4(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5, cover);
 }
 ";
 
@@ -124,7 +143,7 @@ pub const FS_SPRAYS: &str = concat!(
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vSurface;
-varying vec3 vShadow;
+varying vec4 vShadow;
 uniform sampler2D uSprays;
 uniform float uThinning;
 uniform sampler2D uShadowMap;
@@ -157,7 +176,7 @@ void main() {
     vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
     if (vSurface.y > 0.5) pigment *= vec3(0.90, 0.87, 0.90);
     pigment = mix(pigment, tone.rgb * luma, leaf * tone.a);
-    float snow = clamp((uGround.x * 1.5 - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0);
+    float snow = clamp((vShadow.w - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0);
     pigment = mix(pigment * (1.0 - 0.22 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
     float skyward = 0.5 + n.y * 0.5;
     float sunlit = vSurface.w;
@@ -193,7 +212,7 @@ pub const FS_TERRAIN: &str = concat!(
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vSurface;
-varying vec3 vShadow;
+varying vec4 vShadow;
 uniform sampler2D uTexture;
 uniform sampler2D uNormalMap;
 uniform sampler2D uVariation;
@@ -330,7 +349,7 @@ void main() {
     // Rain and snow reach only what lies open.
     float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0);
     float level = clamp(n.y * 4.0 - 2.0, 0.0, 1.0);
-    float snow = open * level * clamp((uGround.x * 1.5 - wide) * 4.0, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
+    float snow = open * level * clamp((vShadow.w - wide) * 4.0, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
     float wet = open * uGround.y * (1.0 - snow);
     // The waves keep the shore wet, and it is dark there.
     float shore = open * clamp(65.65 - vWorld.y, 0.0, 0.45);
@@ -425,11 +444,11 @@ pub fn layered() -> [alloc::string::String; 2] {
     const CELL: &str = " * vec2(0.0625, 0.16666667);";
     let vs = VS_TERRAIN
         .replace("uniform vec3 uWind;", "uniform vec3 uWind;\nuniform vec3 uNear;")
-        .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
+        .replace("varying vec4 vShadow;", "varying vec4 vShadow;\nvarying vec3 vLocal;")
         .replace("    vWorld = aPosition;", "    vWorld = aPosition;\n    vLocal = aPosition - uNear;");
     let fs = FS_TERRAIN
         .replace("uniform sampler2D uTexture;", "uniform sampler2DArray uTexture;\nuniform float uFine;")
-        .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
+        .replace("varying vec4 vShadow;", "varying vec4 vShadow;\nvarying vec3 vLocal;")
         .replace("uniform sampler2D uNormalMap;", "uniform sampler2DArray uNormalMap;")
         .replace("vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y))", "vec2(mix(vLocal.x, vLocal.z, side.x), mix(-vLocal.y, vLocal.z, side.y))")
         .replace(&alloc::format!("uv = (face + fract(flat) * 0.8 + 0.1){CELL}"), "uv = flat;")

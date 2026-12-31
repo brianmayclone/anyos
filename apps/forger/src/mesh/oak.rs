@@ -73,7 +73,14 @@ fn tops(world: &World, cx: i32, cz: i32, mut each: impl FnMut([i32; 3])) {
 pub fn build(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, cx: i32, cz: i32, far: bool, bare: bool) {
     tops(world, cx, cz, |at| {
         let from = out.len();
+        let shoots = [sprays.main.len(), sprays.close.len()];
         canopy(out, sprays, world, at, far, bare);
+        if !far {
+            let trunk = [at[0] as f32 + 0.5, at[2] as f32 + 0.5];
+            for part in [&mut out[from..], &mut sprays.main[shoots[0]..], &mut sprays.close[shoots[1]..]] {
+                foliage::sway(part, trunk, at[1] as f32, 1.0);
+            }
+        }
         if far {
             super::distant::root(&mut out[from..], at[0], at[2]);
         }

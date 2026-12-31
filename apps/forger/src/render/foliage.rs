@@ -141,9 +141,25 @@ impl Foliage {
     }
 }
 
+/// The clock of the wind. Whole numbers of waves per minute, so nothing jumps
+/// when it wraps.
+pub(super) fn turn(now: u32) -> f32 {
+    (now % 62832) as f32 * (2.0 * gl::PI / 62832.0)
+}
+
 pub(super) fn wind(location: i32, turn: f32, fall: f32) {
     let gust = 0.75 + 0.45 * gl::sin(turn * 3.0) * gl::sin(turn * 7.0);
     gl::uniform3f(location, turn * 14.0, turn * 31.0, gust * (1.0 + 0.9 * fall));
+}
+
+/// Snow and water on the land, the wind that moves the boughs, and how far the
+/// thaw has come. The snow that melts makes the land wet.
+pub(super) fn ground(ground: i32, gale: i32, w: &crate::weather::Weather) {
+    let thaw = (1.0 - w.cold()) * (1.0 - w.fall * w.flakes);
+    gl::uniform2f(ground, w.snow, w.wet.max(0.3 * thaw * (w.snow * 5.0).min(1.0)));
+    // A storm tears at the boughs, a breeze only rocks them.
+    let [x, z] = w.wind().map(|v| v * (0.8 + 0.8 * w.fall));
+    gl::uniform3f(gale, x, z, thaw);
 }
 
 /// Only the rasterizer sees these two-sided cards. The folded shoots
@@ -195,13 +211,13 @@ impl Branches {
             gl::uniform3f(at(name), a, b, c);
         }
         gl::uniform2f(at("uFog"), air[0], air[1]);
-        gl::uniform2f(at("uGround"), scene.weather.snow, scene.weather.wet);
+        ground(at("uGround"), at("uGale"), &scene.weather);
         let tones = scene.weather.tones();
         let [r, g, b, a] = tones[0];
         gl::uniform4f(at("uMeadow"), r, g, b, a);
         let [r, g, b, a] = tones[1];
         gl::uniform4f(at("uFoliage"), r, g, b, a);
-        wind(at("uWind"), (now % 62832) as f32 * (2.0 * gl::PI / 62832.0), scene.weather.fall);
+        wind(at("uWind"), turn(now), scene.weather.fall);
         scene.lamps.set_for(self.program, 2);
         gl::disable(gl::GL_CULL_FACE);
         for a in self.attributes {

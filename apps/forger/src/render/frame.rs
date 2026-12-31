@@ -7,6 +7,7 @@ use crate::mesh::Kind;
 use super::chunks::STRIDE;
 use super::matrix::{Mat4, look_matrix, mat4_identity, mat4_mul, perspective};
 use super::sun::{DIM, GLARE, MIST, SunState, compute_sun_state, dive, lerp3, overcast, shroud, sink, smoothstep};
+use super::foliage::turn;
 use super::motion;
 use super::{Renderer, air, fall, far, ice, post, shade, shore, smoke, tint, traced};
 
@@ -320,6 +321,8 @@ impl Renderer {
         gl::uniform1f(self.u_sun_brightness, sun.brightness);
         gl::uniform3f(self.u_block_sun_dir, sun.dir[0], sun.dir[1], sun.dir[2]);
         gl::uniform_matrix4fv(self.u_light_mvp, false, &frame.light_mvp);
+        super::foliage::ground(self.u_rich[9], self.u_rich[10], &self.weather);
+        super::foliage::wind(self.u_rich[6], turn(now), self.weather.fall);
         let rich = self.post.is_some().then(|| self.set_rich_light(sun, eye, now));
         let view = rich.filter(|_| self.traced.on).map(|(dir, _, light)| traced::View {
             eye,
@@ -651,11 +654,7 @@ impl Renderer {
         for (at, t) in self.u_rich[7..].iter().zip(w.tones()) {
             gl::uniform4f(*at, t[0], t[1], t[2], t[3]);
         }
-        gl::uniform2f(self.u_rich[9], w.snow, w.wet);
-        // Whole numbers of waves per minute, so nothing jumps when it wraps.
-        let turn = (now % 62832) as f32 * (2.0 * gl::PI / 62832.0);
-        super::foliage::wind(self.u_rich[6], turn, w.fall);
-        self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, turn);
+        self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, turn(now));
         (dir, air, [light, sky, bounce, fog, glow])
     }
 

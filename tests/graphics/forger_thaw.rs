@@ -1,0 +1,167 @@
+//! Snow stays longer in the shade, and trees give way to the wind.
+#![allow(dead_code)]
+extern crate alloc;
+extern crate self as anyos_std;
+pub mod i18n {
+    pub fn lang() -> &'static str {
+        "en"
+    }
+}
+#[path = "../../libs/libforger/src/block.rs"]
+mod block;
+#[path = "../../libs/libforger/src/circuit.rs"]
+mod circuit;
+#[path = "../../libs/libforger/src/math.rs"]
+mod math;
+#[path = "../../libs/libforger/src/machines.rs"]
+mod machines;
+#[path = "../../libs/libforger/src/physics.rs"]
+mod physics;
+#[path = "../../apps/forger/src/mesh.rs"]
+mod mesh;
+#[path = "../../libs/libforger/src/noise.rs"]
+mod noise;
+#[path = "../../apps/forger/src/render/glow.rs"]
+mod glow;
+#[path = "../../apps/forger/src/render/surface.rs"]
+mod surface;
+#[path = "../../apps/forger/src/textures.rs"]
+mod textures;
+#[path = "../../libs/libforger/src/land.rs"]
+mod land;
+#[path = "../../libs/libforger/src/relief.rs"]
+mod relief;
+#[path = "../../libs/libforger/src/tokamak.rs"]
+mod tokamak;
+#[path = "../../libs/libforger/src/world.rs"]
+mod world;
+
+use mesh::{sunny, FLOATS_PER_VERTEX as F};
+
+const Y: i32 = 40;
+
+/// Level grass, and what somebody built on it.
+fn meadow(build: &[([i32; 3], block::Id)]) -> world::World {
+    let mut w = world::World::new(7);
+    for (cx, cz) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        w.generate_chunk(cx, cz);
+        let chunk = w.chunks.get_mut(&(cx, cz)).unwrap();
+        for i in 0..256 {
+            for y in 0..=chunk.max_y {
+                chunk.set(i % 16, y, i / 16, if y < Y as usize { block::DIRT } else { block::AIR });
+            }
+            chunk.set(i % 16, Y as usize, i / 16, block::GRASS);
+        }
+        chunk.survey();
+    }
+    for &([x, y, z], id) in build {
+        w.set_block(x, y, z, id);
+    }
+    w
+}
+
+fn oak() -> Vec<([i32; 3], block::Id)> {
+    let crown = (0..5 * 5 * 3).map(|i| ([6 + i % 5, Y + 5 + i / 25, 6 + i / 5 % 5], block::LEAVES));
+    crown.chain((1..=5).map(|k| ([8, Y + k, 8], block::WOOD_LOG))).collect()
+}
+
+fn size(v: &[f32]) -> f32 {
+    math::length([v[6], v[7], v[8]])
+}
+
+#[test]
+fn open_land_has_no_shade() {
+    assert!(sunny::shade(&meadow(&[]), 0, 0).iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn shade_lies_below_trees_and_beside_walls() {
+    let below = sunny::shade(&meadow(&oak()), 0, 0);
+    let at = |x: usize, z: usize| below[z * 17 + x];
+    assert!(at(9, 9) > 0.5 && at(9, 9) > at(9, 13) && at(9, 13) > 0.0, "{} {}", at(9, 9), at(9, 13));
+    // The sun never comes from the east or the west.
+    assert_eq!(at(3, 8), 0.0);
+    // Low light gets in below a crown, but not through a wall.
+    let wall: Vec<_> = (0..16 * 6).map(|i| ([i % 16, Y + 1 + i / 16, 8], block::COBBLESTONE)).collect();
+    let beside = sunny::shade(&meadow(&wall), 0, 0);
+    let (near, far) = (beside[10 * 17 + 8], beside[15 * 17 + 8]);
+    assert!(near > 0.3 && near > far && far > 0.0, "{near} {far}");
+}
+
+/// Chunks next to each other agree, or the snow would end at a straight line.
+#[test]
+fn points_at_a_border_are_the_same() {
+    let w = meadow(&(0..40).map(|i| ([12 + i % 8, Y + 6, 12 + i / 8], block::LEAVES)).collect::<Vec<_>>());
+    let all = [[0, 0], [1, 0], [0, 1]].map(|[x, z]| sunny::shade(&w, x, z));
+    assert!((0..17).any(|i| all[0][i * 17 + 16] > 0.0));
+    for i in 0..17 {
+        assert_eq!(all[0][i * 17 + 16], all[1][i * 17]);
+        assert_eq!(all[0][16 * 17 + i], all[2][i]);
+    }
+}
+
+/// All faces of the ground tell the same shade at the same place.
+#[test]
+fn the_ground_has_no_edge_in_its_shade() {
+    let w = meadow(&oak());
+    let shade = sunny::shade(&w, 0, 0);
+    let mesh = mesh::chunk_mesh(&w, 0, 0, false);
+    let mut dark = 0;
+    for v in mesh.vertices.chunks_exact(F).filter(|v| v[1] == Y as f32 + 1.0 && v[7] > 0.7 && v[9] < 0.085) {
+        // Only grass, the foot of the trunk is wood.
+        let grass = v[3] < 0.0 && v[9] > 0.0099 || v[3] >= 0.0;
+        if !grass || v[0].fract() != 0.0 || v[2].fract() != 0.0 {
+            continue;
+        }
+        let own = shade[v[2] as usize * 17 + v[0] as usize];
+        assert!((size(v) - (1.0 - 0.2 * own)).abs() < 0.001, "{v:?} {own}");
+        dark += (own > 0.2) as u32;
+    }
+    assert!(dark > 20, "{dark}");
+    // Nothing reads it without a card for 3D.
+    let bare = mesh::chunk_mesh(&w, 0, 0, true);
+    assert!(bare.vertices.chunks_exact(F).filter(|v| v[3] < 0.0 && (0.0099..0.085).contains(&v[9])).all(|v| size(v) > 0.999));
+}
+
+#[test]
+fn boughs_swing_and_the_trunk_stands() {
+    let w = meadow(&oak());
+    for bare in [false, true] {
+        let mesh = mesh::chunk_mesh(&w, 0, 0, bare);
+        let grown = |v: &&[f32]| v[3] < 0.0 && !(0.0099..0.085).contains(&v[9]) && v[1] > Y as f32 + 1.8;
+        let (mut still, mut moving) = (0, 0);
+        for v in mesh.vertices.chunks_exact(F).filter(grown) {
+            let out = math::length([v[0] - 8.5, 0.0, v[2] - 8.5]);
+            assert!((0.79..1.001).contains(&size(v)), "{v:?}");
+            if v[1] < Y as f32 + 3.0 && out < 0.2 {
+                still += 1;
+                assert!(size(v) > 0.999, "{v:?}");
+            }
+            if out > 1.5 {
+                moving += 1;
+                assert!(size(v) < 0.95, "{v:?}");
+            }
+        }
+        assert!(moving > 100, "{bare} {still} {moving}");
+    }
+}
+
+/// Whatever else grows, stands or was built keeps to its place.
+#[test]
+fn only_trees_have_short_normals() {
+    for land in [3, 4, 7, 8] {
+        let mut w = world::World::with_land(42, land);
+        let (x, z) = (w.start.0 >> 4, w.start.1 >> 4);
+        w.ensure_chunks_around(w.start.0, w.start.1, 6);
+        for (i, k) in (-4..=4).flat_map(|i| (-4..=4).map(move |k| (x + i, z + k))) {
+            let mesh = mesh::chunk_mesh(&w, i, k, false);
+            for v in mesh.vertices.chunks_exact(F).filter(|v| v[3] < 0.0 && !(0.0099..0.085).contains(&v[9]) && size(v) < 0.99) {
+                let near = (0..14 * 14).any(|n| {
+                    let (x, z) = (math::floor(v[0]) + n % 14 - 7, math::floor(v[2]) + n / 14 - 7);
+                    (0..14).any(|d| world::World::get_block(&w, x, math::floor(v[1]) + 1 - d, z) == block::WOOD_LOG || block::is_leaves(w.get_block(x, math::floor(v[1]) + 1 - d, z)))
+                });
+                assert!(near, "land {land}: {v:?}");
+            }
+        }
+    }
+}

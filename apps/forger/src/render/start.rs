@@ -13,8 +13,8 @@ use super::water::{Atmosphere, SurfaceMap, Water};
 use super::{FOV, Renderer, air, bubbles, fall, far, fireworks, gpu_shaders, lamps, layers, phases, post, shade, shore, skies, smoke, spray, tint, traced};
 
 /// Values only the terrain shader for graphics cards has.
-pub(super) const RICH: [&str; 10] =
-    ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "uFog", "uWind", "uMeadow", "uFoliage", "uGround"];
+pub(super) const RICH: [&str; 11] =
+    ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "uFog", "uWind", "uMeadow", "uFoliage", "uGround", "uGale"];
 
 impl Renderer {
     pub fn init(atlas: &crate::textures::Atlas, reader: Reader) -> Self {
