@@ -63,6 +63,7 @@ pub struct App {
     pub tools: Vec<(u32, &'static str, ui::IconButton)>,
     pub colour: ui::ColorWell,
     pub find: ui::SearchField,
+    pub status: ui::View,
     pub facts: ui::Label,
     pub percent: ui::Label,
     pub empty: ui::View,
@@ -194,7 +195,7 @@ fn build(win: ui::Window) {
     ];
     unsafe {
         APP = Some(App {
-            win, menu, tools, colour, find, facts, percent, empty, main, side,
+            win, menu, tools, colour, find, status, facts, percent, empty, main, side,
             doc: None,
             zoom: Zoom::Width,
             layout: Layout::default(),
@@ -305,6 +306,7 @@ pub fn changed() {
     }
     a.win.set_title(&title);
     a.empty.set_visible(a.doc.is_none());
+    a.status.set_visible(a.doc.is_some());
     a.main.scroll.set_visible(a.doc.is_some());
     commands::show_state();
     a.dirty = true;
