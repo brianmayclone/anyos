@@ -171,7 +171,7 @@ fn digging_into_a_slope() {
     assert!(holes.len() > 5, "only {} holes", holes.len());
     let w = DUG.with(|dug| *dug.get_or_init(|| Box::leak(Box::new(w))));
     let mut p = Player::new(0.0, 200.0, 0.0);
-    let (mut close, mut shaken) = (Vec::new(), Vec::new());
+    let (mut close, mut shaken, mut stuck) = (Vec::new(), Vec::new(), Vec::new());
     for [x, y, z] in holes {
         for way in 0..16 {
             p.move_to(x, y, z);
@@ -195,10 +195,22 @@ fn digging_into_a_slope() {
                     shaken.push((way, t.to_vec()));
                 }
             }
+            // Back again from where the wall held the head.
             p.jump = false;
+            p.move_to(x, y, z);
+            (0..45).for_each(|_| p.update(w, STEP, false, false));
+            let (ax, _, az) = p.eye_position();
+            p.yaw += core::f32::consts::PI;
+            (0..45).for_each(|_| p.update(w, STEP, false, false));
+            let (bx, _, bz) = p.eye_position();
+            let went = math::length([bx - ax, 0.0, bz - az]);
+            if went < 0.2 {
+                stuck.push(([x, y, z], way, went));
+            }
             p.forward = false;
         }
     }
+    assert!(stuck.is_empty(), "{} times stuck, such as {:?}", stuck.len(), &stuck[..stuck.len().min(6)]);
     assert!(close.is_empty(), "{} times too close, such as {:?}", close.len(), &close[..close.len().min(6)]);
     assert!(shaken.is_empty(), "{} times shaken, such as {:?}", shaken.len(), &shaken[..shaken.len().min(4)]);
 }
