@@ -262,9 +262,17 @@ fn words(frame: &mut Frame, view: &View, sheet: &Sheet, source: &dyn Source, col
     let mut span = inside;
     if width > room {
         if shown.number {
-            shown.text = narrow(&shown.text, value, &style.format, |t| letters.width(face, t) <= room).unwrap_or_else(|| {
+            // Without decimals, and then a bit smaller, like whole numbers
+            let small = view.face(&style, 85);
+            let less = |face| narrow(&shown.text, value, &style.format, |t| letters.width(face, t) <= room);
+            shown.text = if let Some(text) = less(face) {
+                text
+            } else if let Some(text) = less(small) {
+                face = small;
+                text
+            } else {
                 "#".repeat((room / letters.width(face, "#").max(1)).max(1) as usize)
-            });
+            };
             width = letters.width(face, &shown.text);
         } else if !style.align.wrap && matches!(value, Value::Text(_)) && sheet.merged_at(place.at).is_none() {
             span = overflow(view, sheet, place.at, across, inside, width - room, clip);

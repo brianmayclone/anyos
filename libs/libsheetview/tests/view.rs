@@ -354,4 +354,10 @@ fn a_number_shrinks_a_little_before_it_disappears() {
     assert_eq!((wide[0].0.as_str(), less[0].0.as_str()), ("123456", "123456"));
     assert!(less[0].1 < wide[0].1 && less[0].1 > wide[0].1 * 0.8, "{less:?} {wide:?}");
     assert!(narrow[0].0.starts_with('#'), "{narrow:?}");
+    // The decimals go first, and what is left may shrink too
+    put(&mut book, id, "A1", Value::Number(123_456.78));
+    let less = texts(&mut book, 430_000);
+    assert_eq!(less[0].0, "123457");
+    assert!(less[0].1 < wide[0].1, "{less:?}");
+    assert!(texts(&mut book, 300_000)[0].0.starts_with('#'));
 }
