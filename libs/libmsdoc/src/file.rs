@@ -72,8 +72,9 @@ pub struct File {
     extra: Vec<u8>,
 }
 
-/// More letters than this are no text.
-const MOST_LETTERS: u32 = 1 << 27;
+/// Bytes of text beyond twice the stream. Pieces may name the same bytes again, but
+/// then a small file would become a huge text.
+const SPARE_BYTES: usize = 1 << 16;
 
 impl File {
     pub fn open(container: &Container) -> Result<File, Error> {
@@ -141,16 +142,18 @@ impl File {
             return Err(Error::Damaged);
         }
         let table = core::mem::take(&mut self.table);
+        let mut left = 2 * self.main.len() + SPARE_BYTES;
         let found = places(&table[(at + 5).min(whole.end)..whole.end], 8);
         for (number, piece) in found.data.iter().enumerate() {
             let text = found.at[number]..found.at[number + 1];
             let place = need(u32_at(piece, 2))?;
             let (at, size) = if place & 0x4000_0000 != 0 { ((place & 0x3FFF_FFFF) / 2, 1) } else { (place, 2) };
-            if text.start != self.text.len() as u32 || text.end < text.start || text.end > MOST_LETTERS {
+            if text.start != self.text.len() as u32 || text.end < text.start {
                 return Err(Error::Damaged);
             }
             let bytes = (at as usize)..(at as usize).saturating_add((text.end - text.start) as usize * size as usize);
             let bytes = need(self.main.get(bytes))?;
+            left = need(left.checked_sub(bytes.len()))?;
             if size == 1 {
                 self.text.extend(bytes.iter().map(|b| western(*b)));
             } else {
@@ -199,6 +202,10 @@ impl File {
     /// The runs in all pages of formatting. Their changes stand in the main stream.
     fn runs(&self, number: usize, paragraphs: bool) -> Result<Vec<Run>, Error> {
         let pages = self.places(number, 4);
+        // Each page stands there once.
+        if pages.data.len() > self.main.len() / 512 {
+            return Err(Error::Damaged);
+        }
         let mut runs: Vec<Run> = Vec::new();
         for page in pages.data {
             let start = (need(u32_at(page, 0))? & 0x3F_FFFF) as usize * 512;
