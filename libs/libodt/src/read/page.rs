@@ -210,14 +210,14 @@ impl State<'_> {
         self.section_from = out.len();
     }
 
-    /// The pages stay, only the columns change.
-    pub fn same_page(&self, columns: Columns, style: Option<&str>) -> Section {
+    /// The pages stay, only the columns change. `start` is how the file begins the part.
+    pub fn same_page(&self, columns: Columns, start: Option<&str>) -> Section {
         let mut attrs = match self.section.kept.as_deref().and_then(Mark::of) {
             Some(Mark::Rest(attrs, _)) => attrs,
             _ => vec![],
         };
         attrs.retain(|(name, _)| name == "page");
-        attrs.extend(style.map(|name| ("section".into(), name.into())));
+        attrs.extend(start.map(|xml| ("section".into(), xml.into())));
         let kept = Some(Mark::Rest(attrs, String::new()).keep(""));
         Section { start: SectionStart::Continuous, columns, number: None, kept, ..self.section.clone() }
     }

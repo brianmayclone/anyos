@@ -28,6 +28,107 @@ fn assert_same(a: &Document, b: &Document) {
     assert_eq!((&a.section, &a.about, a.even_differs, a.gaps_collapse, a.tab, a.ground), (&b.section, &b.about, b.even_differs, b.gaps_collapse, b.tab, b.ground));
 }
 
+/// Reads and writes once. Gives the document, the new one, and the new text as XML.
+fn again(body: &str) -> (Document, Document, String) {
+    let (doc, origin) = read(&sample::file(body)).unwrap();
+    let bytes = write(&doc, Some(&origin)).unwrap();
+    let (new, _) = read(&bytes).unwrap();
+    // Lists that the text does not use do not go to the file.
+    assert_eq!((&doc.body, &doc.stories, &doc.section), (&new.body, &new.stories, &new.section));
+    // Kept pieces name their namespaces again.
+    let mut xml = text(&bytes, "content.xml");
+    let root = xml.find("<office:body>").unwrap();
+    while let Some(at) = xml[root..].find(" xmlns:").map(|at| root + at) {
+        let end = at + xml[at..].match_indices('"').nth(1).unwrap().0 + 1;
+        xml.replace_range(at..end, "");
+    }
+    (doc, new, xml)
+}
+
+#[test]
+fn hidden_text_of_joined_cells_stays() {
+    let table = |rows: &str| format!(r#"<table:table table:name="T"><table:title>Titel</table:title><table:table-column table:number-columns-repeated="3"/>{rows}</table:table><text:p>nach</text:p>"#);
+    let covered = |text: &str| format!("<table:covered-table-cell><text:p>{text}</text:p></table:covered-table-cell>");
+    let beside = format!(r#"<table:table-row><table:table-cell table:number-columns-spanned="3"><text:p>oben</text:p></table:table-cell>{}{}</table:table-row>"#, covered("eins"), covered("zwei"));
+    let xml = again(&table(&beside)).2;
+    assert!(xml.contains(&format!("{}{}", covered("eins"), covered("zwei"))) && xml.contains("<table:title>Titel</table:title>"), "{xml}");
+    let cell = "<table:table-cell><text:p>b</text:p></table:table-cell>";
+    let below = format!(
+        r#"<table:table-row><table:table-cell table:number-rows-spanned="2" table:number-columns-spanned="2"><text:p>oben</text:p></table:table-cell>{}{cell}</table:table-row><table:table-row>{}{}{cell}</table:table-row>"#,
+        covered("a"), covered("c"), covered("d")
+    );
+    let xml = again(&table(&below)).2;
+    assert!(["a", "c", "d"].iter().all(|text| xml.contains(&format!(">{text}</text:p></table:covered-table-cell>"))), "{xml}");
+}
+
+#[test]
+fn parts_with_columns_keep_what_they_say() {
+    let hidden = r#"<text:section text:style-name="S2" text:name="Geheim" text:display="none"><text:section-source xlink:href="../a.odt"/><text:p>geheim</text:p></text:section><text:p>nach</text:p>"#;
+    let xml = again(hidden).2;
+    assert!(xml.contains(r#"text:name="Geheim" text:display="none""#) && xml.contains("text:section-source xlink:href=\"../a.odt\""), "{xml}");
+    for (around, inside) in [("S1", "S2"), ("S2", "S2")] {
+        for first in ["<text:p>1</text:p>", ""] {
+            let body = format!(
+                r#"<text:section text:style-name="{around}" text:name="A" text:protected="true">{first}<text:section text:style-name="{inside}" text:name="B"><text:p>2</text:p></text:section><text:p>3</text:p></text:section><text:p>4</text:p>"#
+            );
+            if around == inside {
+                // The outer part is divided, and its second half gets a new name.
+                let (doc, origin) = read(&sample::file(&body)).unwrap();
+                let xml = text(&write(&doc, Some(&origin)).unwrap(), "content.xml");
+                let inner = xml.find("text:name=\"B\"").unwrap();
+                assert_eq!(xml.matches("text:protected=\"true\"").count(), if first.is_empty() { 1 } else { 2 });
+                assert!(xml[inner..].contains("text:name=\"any") || first.is_empty(), "{xml}");
+                continue;
+            }
+            let (doc, _, xml) = again(&body);
+            assert!(xml.contains(r#"text:name="A" text:protected="true""#) && xml.contains(r#"text:name="B""#), "{xml}");
+            assert_eq!(xml.matches("<text:section ").count(), xml.matches("</text:section>").count());
+            assert_eq!(doc.losses, []);
+        }
+    }
+}
+
+#[test]
+fn what_is_not_known_is_kept_or_named() {
+    let (doc, _, xml) = again(r#"<text:p>a</text:p><text:unbekannt><text:p>eins</text:p></text:unbekannt><x:y xmlns:x="u"><text:p>zwei</text:p></x:y><text:p>b</text:p>"#);
+    assert!(xml.contains("<text:p>eins</text:p>") && xml.contains("<text:p>zwei</text:p>"), "{xml}");
+    assert_eq!(doc.losses, []);
+    for (body, name) in [
+        (r#"<text:p><text:a xlink:href="http://a/" office:title="Tipp">x</text:a></text:p>"#, "Tips, names and windows of links"),
+        (r#"<text:p><text:meta-field xml:id="m">c</text:meta-field></text:p>"#, "Fields of metadata"),
+        (r#"<text:numbered-paragraph text:list-id="q" text:level="1"><text:p>n</text:p></text:numbered-paragraph>"#, "Numbers of single paragraphs"),
+    ] {
+        assert_eq!(again(body).0.losses, [Loss::Other(name.into())]);
+    }
+}
+
+#[test]
+fn names_of_pages_may_have_any_letter() {
+    let body = r#"<text:p>a</text:p><table:table table:name="T" table:style-name="Tm"><table:table-column/><table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>"#;
+    let package = Package::open(sample::file(body), &Limits::default()).unwrap();
+    let mut new = libopc::Builder::odf("application/vnd.oasis.opendocument.text", "1.3");
+    let style = r#"<office:automatic-styles><style:style style:name="Tm" style:family="table" style:master-page-name="Q&quot;&lt;x"/>"#;
+    for (part, from, to) in [("content.xml", "<office:automatic-styles>", style), ("styles.xml", r#"style:name="Quer""#, r#"style:name="Q&quot;&lt;x""#)] {
+        let xml = String::from_utf8(package.read(part).unwrap()).unwrap().replace(from, to);
+        new.add(part, "text/xml", xml.into_bytes());
+    }
+    let (doc, origin) = read(&new.finish().unwrap()).unwrap();
+    let (again, _) = read(&write(&doc, Some(&origin)).unwrap()).unwrap();
+    assert_eq!((&doc.body, &doc.section), (&again.body, &again.section));
+}
+
+#[test]
+fn a_table_that_grows_too_large_is_refused_at_once() {
+    let wide = r#"<table:table-cell table:number-rows-spanned="1000000"><text:p>x</text:p></table:table-cell>"#.repeat(1000);
+    let rows = "<table:table-row><table:table-cell/></table:table-row>".repeat(20_000);
+    let table = |rows: &str| format!(r#"<table:table table:name="T"><table:table-column table:number-columns-repeated="1000"/>{rows}</table:table>"#);
+    let large = Some(Error::Package(libopc::Error::TooLarge));
+    assert_eq!(read(&sample::file(&table(&format!("<table:table-row>{wide}</table:table-row>{rows}")))).err(), large);
+    let inner = table(r#"<table:table-row table:number-rows-repeated="1000"><table:table-cell/></table:table-row>"#);
+    let outer = table(&format!(r#"<table:table-row table:number-rows-repeated="1000"><table:table-cell>{inner}</table:table-cell></table:table-row>"#));
+    assert_eq!(read(&sample::file(&outer)).err(), large);
+}
+
 #[test]
 fn text_and_formats_are_read() {
     let (doc, origin) = read(&sample::file(&sample::body())).unwrap();

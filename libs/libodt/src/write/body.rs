@@ -5,24 +5,29 @@
 use super::page::{columns, Plan};
 use super::props::{self, Break};
 use super::{frame, mark, table, Out};
-use crate::kept::{end_tag, Mark};
+use crate::kept::{end_tag, start_tag, Mark};
+use crate::NAMES;
 use alloc::{collections::BTreeMap, format, rc::Rc, string::String, string::ToString, vec::Vec};
 use libdocument::list::LEVELS;
 use libdocument::text::{LINE_BREAK, OBJECT};
 use libdocument::{Block, Field, FieldKind, Item, Letters, NoteKind, Object, Paragraph, Span, StyleId};
-use libopc::xml::Writer;
+use libopc::xml::{Reader, Writer};
 
 /// The whole text, each part of it with its pages.
 pub fn text(out: &mut Out, xml: &mut Writer, plans: &[Plan]) {
     let body = &out.doc.body;
     let mut rest = &body[..];
+    let whole = whole(body, plans);
+    let (mut open, mut at) = (Vec::new(), 0);
     for plan in plans {
         let end = rest.iter().position(|block| matches!(block, Block::Paragraph(one) if one.section.is_some()));
         let (own, next) = rest.split_at(end.map_or(rest.len(), |end| end + 1));
         rest = next;
         out.begins = plan.clone();
         if let Some(own_columns) = &plan.columns {
-            let old = plan.old.as_ref().filter(|name| out.origin.is_some_and(|o| o.columns.get(*name) == Some(own_columns)));
+            let (attrs, sources) = plan.old.as_deref().map(parts).unwrap_or_default();
+            let value = |name: &str| attrs.iter().find(|(own, _)| own == name).map(|(_, value)| value);
+            let old = value("text:style-name").filter(|name| out.origin.is_some_and(|o| o.columns.get(*name) == Some(own_columns)));
             let style = match old {
                 Some(name) => {
                     out.need_name(name, 1);
@@ -38,22 +43,46 @@ pub fn text(out: &mut Out, xml: &mut Writer, plans: &[Plan]) {
                     out.automatic("section", "Columns", "", &content)
                 }
             };
-            out.sections += 1;
+            // A part that the user has divided gets a new name for its second half.
+            let mut name = value("text:name").cloned().filter(|name| !out.section_names.contains(name));
+            while name.is_none() {
+                out.sections += 1;
+                name = Some(format!("anySection{}", out.sections)).filter(|name| !out.section_names.contains(name));
+            }
+            let name = name.unwrap_or_default();
             xml.start("text:section");
             xml.attr("text:style-name", &style);
-            xml.attr("text:name", &format!("anySection{}", out.sections));
-            blocks(out, xml, own);
+            xml.attr("text:name", &name);
+            out.section_names.insert(name);
+            for (name, value) in attrs.iter().filter(|(name, _)| !matches!(&**name, "text:style-name" | "text:name" | "xml:id")) {
+                xml.attr(name, value);
+            }
+            xml.raw(sources);
+            blocks(out, xml, own, &whole[at..at + own.len()], &mut open);
             xml.end();
         } else {
-            blocks(out, xml, own);
+            blocks(out, xml, own, &whole[at..at + own.len()], &mut open);
         }
+        at += own.len();
     }
+}
+
+/// Attributes of a start tag, and what stands behind it.
+fn parts(head: &str) -> (Vec<(String, String)>, &str) {
+    let Some(start) = start_tag(head) else { return Default::default() };
+    let xml = format!("{start}{}", end_tag(start));
+    let mut attrs = Vec::new();
+    if let Ok(tag) = Reader::new(&xml, NAMES).root() {
+        let known = tag.attrs.iter().filter(|attr| matches!(attr.key.0, "text" | "xml" | "xlink"));
+        attrs = known.map(|attr| (format!("{}:{}", attr.key.0, attr.key.1), attr.value.to_string())).collect();
+    }
+    (attrs, &head[start.len()..])
 }
 
 /// Text outside of the body. There is always a paragraph in it.
 pub fn story(out: &mut Out, xml: &mut Writer, list: &[Block]) {
     let begins = core::mem::take(&mut out.begins);
-    blocks(out, xml, list);
+    blocks(out, xml, list, &whole(list, &[]), &mut Vec::new());
     if list.is_empty() {
         xml.empty("text:p", &[]);
     }
@@ -61,8 +90,14 @@ pub fn story(out: &mut Out, xml: &mut Writer, list: &[Block]) {
 }
 
 /// Which starts and ends of kept elements belong together. The user may have taken
-/// away one of the two.
-fn whole(list: &[Block]) -> Vec<bool> {
+/// away one of the two. A part with columns is an element of its own, so both have to
+/// stand in it, or both outside of all such parts.
+fn whole(list: &[Block], plans: &[Plan]) -> Vec<bool> {
+    let (mut plan, mut within) = (0, Vec::with_capacity(list.len()));
+    for block in list {
+        within.push(plans.get(plan).and_then(|own| own.columns.map(|_| plan)));
+        plan += usize::from(!plans.is_empty() && matches!(block, Block::Paragraph(one) if one.section.is_some()));
+    }
     let mut whole = alloc::vec![false; list.len()];
     let mut open = Vec::new();
     for (number, block) in list.iter().enumerate() {
@@ -70,7 +105,7 @@ fn whole(list: &[Block]) -> Vec<bool> {
         match mark(kept) {
             Some(Mark::Open(_)) => open.push(number),
             Some(Mark::Close) => {
-                if let Some(start) = open.pop() {
+                if let Some(start) = open.pop().filter(|start| within[*start] == within[number]) {
                     (whole[start], whole[number]) = (true, true);
                 }
             }
@@ -85,9 +120,8 @@ fn is_glue(one: &Paragraph) -> bool {
     matches!(one.objects(), [Object::Kept(kept)] if one.text().chars().count() == 1 && mark(kept) == Some(Mark::Xml(String::new())))
 }
 
-fn blocks(out: &mut Out, xml: &mut Writer, list: &[Block]) {
-    let whole = whole(list);
-    let mut ends: Vec<String> = Vec::new();
+/// `ends` are the ends of the kept elements that are open.
+fn blocks(out: &mut Out, xml: &mut Writer, list: &[Block], whole: &[bool], ends: &mut Vec<String>) {
     let mut open = OpenList::default();
     for (number, block) in list.iter().enumerate() {
         match block {
@@ -300,7 +334,7 @@ fn set_by(out: &Out, id: Option<StyleId>) -> Letters {
     all
 }
 
-fn attribute(name: &str, value: &str) -> String {
+pub fn attribute(name: &str, value: &str) -> String {
     let mut xml = Writer::fragment();
     xml.empty("a", &[(name, value)]);
     let all = String::from_utf8(xml.finish()).unwrap_or_default();

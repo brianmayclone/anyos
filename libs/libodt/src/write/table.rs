@@ -6,7 +6,7 @@ use super::props::{self, Attrs};
 use super::{body, mark, Out};
 use crate::kept::Mark;
 use crate::value::{to_border, to_colour, to_length};
-use alloc::{collections::BTreeMap, format, rc::Rc, string::String, string::ToString, vec::Vec};
+use alloc::{collections::BTreeMap, rc::Rc, string::String, string::ToString, vec::Vec};
 use libdocument::{Align, Block, Border, Cell, Colour, Merge, Row, Table, Upright};
 use libopc::xml::Writer;
 
@@ -35,14 +35,18 @@ pub fn write(out: &mut Out, xml: &mut Writer, table: &Table) {
     if let Some(number) = begins.number {
         attrs.push(("style:page-number", number.to_string()));
     }
-    let head = begins.master.map(|name| format!(" style:master-page-name=\"{name}\"")).unwrap_or_default();
+    let head = begins.master.map(|name| body::attribute("style:master-page-name", &name)).unwrap_or_default();
     let style = automatic(out, "table", "Table", &head, "style:table-properties", &attrs);
 
     xml.start("table:table");
-    if let Some(Mark::Rest(rest, _)) = table.format.kept.as_deref().and_then(mark) {
+    let kept = table.format.kept.as_deref().and_then(mark);
+    if let Some(Mark::Rest(rest, _)) = &kept {
         rest.iter().for_each(|(name, value)| xml.attr(name, value));
     }
     xml.attr("table:style-name", &style);
+    if let Some(Mark::Rest(_, about)) = &kept {
+        xml.raw(about);
+    }
     for column in 0..columns {
         let width = table.grid.get(column).copied().unwrap_or(0);
         xml.start("table:table-column");
@@ -61,6 +65,10 @@ pub fn write(out: &mut Out, xml: &mut Writer, table: &Table) {
     for (number, row) in table.rows.iter().enumerate() {
         if number == heads && heads > 0 {
             xml.end();
+        }
+        out.cells = out.cells.saturating_add(columns);
+        if out.cells > crate::MOST_CELLS {
+            break;
         }
         self::row(out, xml, table, row, number, columns, &mut down);
     }
@@ -97,7 +105,15 @@ fn row(out: &mut Out, xml: &mut Writer, table: &Table, row: &Row, number: usize,
         let span = usize::from(cell.span.max(1));
         end = at + span;
         if cell.merge == Merge::Above && down.get(&at).is_some_and(|last| *last > number) {
-            covered(xml, span);
+            let hidden = |block: &Block| !matches!(block, Block::Paragraph(one) if one.is_empty());
+            if cell.blocks.iter().any(hidden) {
+                xml.start("table:covered-table-cell");
+                body::story(out, xml, &cell.blocks);
+                xml.end();
+            } else {
+                covered(xml, 1);
+            }
+            beside(out, xml, cell, span);
             continue;
         }
         let reach = if cell.merge == Merge::Below { table.reach(number, at) } else { number + 1 };
@@ -123,10 +139,28 @@ fn row(out: &mut Out, xml: &mut Writer, table: &Table, row: &Row, number: usize,
             body::story(out, xml, &cell.blocks);
         }
         xml.end();
-        covered(xml, span - 1);
+        beside(out, xml, cell, span);
     }
     empty(xml, columns.saturating_sub(end));
     xml.end();
+}
+
+/// The columns after the first one of a cell, with the text that it hides.
+fn beside(out: &mut Out, xml: &mut Writer, cell: &Cell, span: usize) {
+    let hidden = match cell.kept.as_deref().and_then(mark) {
+        Some(Mark::Rest(hidden, _)) => hidden,
+        _ => Vec::new(),
+    };
+    for place in (1..span).rev() {
+        match hidden.iter().find(|(own, _)| own.parse() == Ok(place)) {
+            Some((_, text)) => {
+                xml.start("table:covered-table-cell");
+                out.raw(xml, text);
+                xml.end();
+            }
+            None => covered(xml, 1),
+        }
+    }
 }
 
 fn covered(xml: &mut Writer, count: usize) {

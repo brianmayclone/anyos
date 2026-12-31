@@ -80,6 +80,9 @@ pub fn block(reader: &mut Reader, tag: &Tag, state: &mut State, list: Option<&mu
             wrapped(reader, state, out)
         }
         ("text", "index-body" | "index-title" | "numbered-paragraph") => {
+            if tag.key().1 == "numbered-paragraph" {
+                state.lose_named("Numbers of single paragraphs");
+            }
             reader.children(|reader, tag| block(reader, &tag, state, None, out))
         }
         ("text", "change" | "change-start" | "change-end") => {
@@ -103,7 +106,12 @@ pub fn block(reader: &mut Reader, tag: &Tag, state: &mut State, list: Option<&mu
             out.extend(label.map(|xml| Block::Kept(Mark::Xml(xml).keep("Picture"))));
             Ok(())
         }
-        _ => Ok(()),
+        ("text", "number") => Ok(()),
+        // Not known here, perhaps with text in it
+        _ => {
+            out.push(Block::Kept(Mark::Xml(reader.capture()?).keep("Unknown part")));
+            Ok(())
+        }
     }
 }
 
@@ -165,24 +173,6 @@ fn wrapped(reader: &mut Reader, state: &mut State, out: &mut Vec<Block>) -> Resu
 fn section(reader: &mut Reader, tag: &Tag, state: &mut State, out: &mut Vec<Block>) -> Result<(), Error> {
     let style = state.named("section", tag.attr("text", "style-name"));
     let columns = style.columns.filter(|columns| columns.count > 1 && state.section_from != usize::MAX);
-    if let Some(columns) = columns {
-        if tag.attr("text", "protected") == Some("true") || tag.attr("text", "condition").is_some() {
-            state.lose_named("Protected or hidden parts");
-        }
-        let next = state.same_page(columns, tag.attr("text", "style-name"));
-        state.new_section(next, out);
-        state.room = room(&state.section);
-        reader.children(|reader, tag| block(reader, &tag, state, None, out))?;
-        let base = match state.section.kept.as_deref().and_then(Mark::of) {
-            Some(Mark::Rest(attrs, _)) => attrs.first().map(|(_, name)| state.page(Some(name))),
-            _ => None,
-        };
-        let columns = base.map(|page| page.columns).unwrap_or_default();
-        let next = state.same_page(columns, None);
-        state.new_section(next, out);
-        state.room = room(&state.section);
-        return Ok(());
-    }
     let mut start = libopc::xml::Writer::fragment();
     start.start("text:section");
     start.attr("xmlns:text", NAMES[2].1);
@@ -195,6 +185,44 @@ fn section(reader: &mut Reader, tag: &Tag, state: &mut State, out: &mut Vec<Bloc
     start.raw("");
     let mut head = String::from_utf8(start.finish()).unwrap_or_default();
     head.truncate(head.len() - "</text:section>".len());
+    if let Some(columns) = columns {
+        let xml = reader.capture()?;
+        let mut inner = Reader::new(&xml, NAMES);
+        inner.root()?;
+        // What stands before the text belongs to the start.
+        inner.children(|reader, tag| {
+            if let ("text", "section-source" | "section-source-dde") = tag.key() {
+                head += &reader.capture()?;
+            }
+            Ok::<(), Error>(())
+        })?;
+        let outside = state.section.clone();
+        let next = state.same_page(columns, Some(&head));
+        state.new_section(next, out);
+        state.room = room(&state.section);
+        let mut inner = Reader::new(&xml, NAMES);
+        inner.root()?;
+        inner.children(|reader, tag| match tag.key() {
+            ("text", "section-source" | "section-source-dde") => Ok(()),
+            _ => block(reader, &tag, state, None, out),
+        })?;
+        let page = |section: &Section| match section.kept.as_deref().and_then(Mark::of) {
+            Some(Mark::Rest(attrs, _)) => attrs,
+            _ => Vec::new(),
+        };
+        // Back to what is around it, if the pages are still the same.
+        let (before, now) = (page(&outside), page(&state.section));
+        let same = |attrs: &[(String, String)]| attrs.iter().find(|(name, _)| name == "page").cloned();
+        let (columns, start) = if same(&before) == same(&now) {
+            (outside.columns, before.into_iter().find(|(name, _)| name == "section").map(|(_, xml)| xml))
+        } else {
+            (same(&now).map(|(_, name)| state.page(Some(&name)).columns).unwrap_or_default(), None)
+        };
+        let next = state.same_page(columns, start.as_deref());
+        state.new_section(next, out);
+        state.room = room(&state.section);
+        return Ok(());
+    }
     let mut opened = false;
     reader.children(|reader, tag| {
         if let ("text", "section-source" | "section-source-dde") = tag.key() {
@@ -365,6 +393,10 @@ fn element(reader: &mut Reader, tag: &Tag, state: &mut State, line: &mut Line, l
         ("text", "a") => {
             let mut look = look.inside(text("style-name").or(Some("Internet_20_link")), state);
             look.link = tag.attr("xlink", "href").map(Rc::from);
+            let has = |name: &str| tag.attr("office", name).is_some_and(|value| !value.is_empty() && value != "_self");
+            if ["title", "target-frame-name", "name"].into_iter().any(has) {
+                state.lose_named("Tips, names and windows of links");
+            }
             inline(reader, state, line, &look)?;
         }
         ("text", "s") => {
@@ -399,7 +431,8 @@ fn element(reader: &mut Reader, tag: &Tag, state: &mut State, line: &mut Line, l
                 match tag.key() {
                     ("dc", "creator") => author = reader.text()?,
                     ("dc", "date") => date = reader.text()?,
-                    _ => block(reader, &tag, state, None, &mut blocks)?,
+                    ("text" | "table" | "draw", _) => block(reader, &tag, state, None, &mut blocks)?,
+                    _ => {}
                 }
                 Ok::<(), Error>(())
             })?;
@@ -421,6 +454,10 @@ fn element(reader: &mut Reader, tag: &Tag, state: &mut State, line: &mut Line, l
         ("text", "bookmark-end") => mark_named(line, text("name"), &[Object::BookmarkEnd]),
         ("text", "bookmark") => mark_named(line, text("name"), &[Object::BookmarkStart, Object::BookmarkEnd]),
         ("text", "change" | "change-start" | "change-end") => state.lose(Loss::TrackedChanges),
+        ("text", "meta-field") => {
+            state.lose_named("Fields of metadata");
+            inline(reader, state, line, look)?;
+        }
         ("text", "soft-page-break" | "number") => {}
         ("text", "ruby") => {
             let kept = Mark::Xml(reader.capture()?).keep("Text with reading help");

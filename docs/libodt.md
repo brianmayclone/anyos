@@ -36,6 +36,9 @@ does not stay in the file. Macros are never run, and a file with them needs no o
 `Document::losses` names what the text lost when it was read, `libodt::losses` what a
 document of another format would lose as ODT. A style that is changed loses settings that
 are not known here. Room between text and a missing line around a paragraph is not kept.
+Tips and windows of links, fields of metadata and numbers of single paragraphs are named
+as losses. Elements that are not known here stay in the file, but are not shown. Text that
+a joined cell hides stays in the file too.
 
 ## Tests
 

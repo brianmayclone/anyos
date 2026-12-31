@@ -35,6 +35,9 @@ pub(crate) struct Out<'a> {
     media: BTreeMap<usize, String>,
     frames: usize,
     sections: usize,
+    section_names: BTreeSet<String>,
+    /// Cells of all tables, which the reader limits
+    cells: usize,
     /// The id of the last `text:list` by list, and the last list by shape
     list_ids: BTreeMap<usize, String>,
     last_lists: BTreeMap<usize, usize>,
@@ -228,6 +231,8 @@ pub fn write(document: &Document, origin: Option<&Origin>) -> Result<Vec<u8>, Er
         media: BTreeMap::new(),
         frames: 0,
         sections: 0,
+        section_names: BTreeSet::new(),
+        cells: 0,
         list_ids: BTreeMap::new(),
         last_lists: BTreeMap::new(),
         begun: BTreeSet::new(),
@@ -247,6 +252,10 @@ pub fn write(document: &Document, origin: Option<&Origin>) -> Result<Vec<u8>, Er
 
     let plans = page::plan(&mut out);
     let text = out.piece(|out, xml| body::text(out, xml, &plans));
+    // The reader would not take it again.
+    if out.cells > crate::MOST_CELLS {
+        return Err(libopc::Error::TooLarge.into());
+    }
     let before = origin.map(|o| &o.before[..]).unwrap_or_default();
     let (scripts, before): (Vec<&String>, Vec<&String>) = before.iter().partition(|xml| xml.starts_with("<office:scripts"));
     before.iter().for_each(|xml| out.need(xml, 1));
@@ -279,6 +288,9 @@ pub fn write(document: &Document, origin: Option<&Origin>) -> Result<Vec<u8>, Er
     before.iter().for_each(|raw| xml.raw(raw));
     xml.raw(&text);
     let bytes = xml.finish();
+    if bytes.len() > libopc::Limits::default().part {
+        return Err(libopc::Error::TooLarge.into());
+    }
     out.bring(&bytes)?;
     out.package.add("content.xml", "text/xml", bytes);
     out.settings();
@@ -316,7 +328,10 @@ fn each_loss(blocks: &[Block], lose: &mut impl FnMut(&str)) {
                 }
                 _ => {}
             }),
-            Block::Table(table) => table.rows.iter().flat_map(|row| &row.cells).for_each(|cell| each_loss(&cell.blocks, lose)),
+            Block::Table(table) => table.rows.iter().flat_map(|row| &row.cells).for_each(|cell| {
+                cell.kept.iter().for_each(|kept| lose(&foreign(kept)));
+                each_loss(&cell.blocks, lose);
+            }),
         }
     }
 }
