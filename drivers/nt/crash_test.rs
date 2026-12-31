@@ -97,39 +97,61 @@ pub(crate) fn test_work_items(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(until(|| DONE.load(Ordering::Acquire) == 12), "all work items end");
 }
 
-static SEEN: Spinlock<Vec<(u64, u64)>> = Spinlock::new(Vec::new());
+/// Object that a thread saw first, how often it saw the same, and whether it has
+/// one of its own
+static SEEN: Spinlock<Vec<(u64, u32, bool)>> = Spinlock::new(Vec::new());
+static LOOKERS: AtomicU32 = AtomicU32::new(0);
+const LOOKING: usize = 8;
 fn seen() -> u64 {
     let object: u64;
     unsafe { core::arch::asm!("mov {}, gs:[0x188]", out(reg) object, options(nostack, preserves_flags, readonly)) };
     object
 }
 extern "C" fn looks() {
+    let number = LOOKERS.fetch_add(1, Ordering::AcqRel);
+    let own = number % 4 != 3;
     if super::super::memory::leave_low_memory() {
+        let domain: &'static Domain = Box::leak(Box::new(Domain::new()));
+        domain.apart.store(own, Ordering::Relaxed);
+        Context::join(domain);
         let first = seen();
+        let processors = crate::arch::hal::cpu_count().clamp(1, 64) as u32;
         let mut same = 0;
-        for _ in 0..50 {
-            // The other threads run in between, perhaps on another CPU.
+        for turn in 0..40 {
+            // All meet on one processor after the other.
+            scheduler::affinity::move_worker(1 << (turn / 4 % processors));
             pause(1);
-            same += u64::from(seen() == first);
+            same += u32::from(seen() == first);
         }
-        SEEN.lock().push((first, same));
+        SEEN.lock().push((first, same, own));
         // None of them gives its object back while another one looks.
-        until(|| SEEN.lock().len() == 6);
+        until(|| SEEN.lock().len() == LOOKING);
+        domain.exit();
         leave();
+        // Then it is like all others.
+        if own && seen() == first {
+            SEEN.lock().push((0, 0, own));
+        }
     }
     scheduler::exit_current(0);
 }
-/// Drivers tell their threads apart, on every CPU and after every switch.
+/// Drivers of graphics cards tell their threads apart, on every processor and after
+/// every switch. The others see one object for all.
 pub(crate) fn test_thread_objects(ctx: &mut crate::kunit::TestContext) {
-    for _ in 0..6 {
+    for _ in 0..LOOKING {
         scheduler::spawn_worker(looks, 50, "nt_object_test");
     }
-    ctx.expect_true(until(|| SEEN.lock().len() == 6), "all threads looked");
-    let mut all = SEEN.lock().clone();
-    ctx.expect_true(all.iter().all(|&(object, same)| object != 0 && same == 50), "a thread keeps its object");
-    all.sort_unstable();
-    all.dedup_by_key(|&mut (object, _)| object);
-    ctx.expect_true(all.len() == 6, "each thread has another object");
+    ctx.expect_true(until(|| SEEN.lock().len() >= LOOKING), "all threads looked");
+    pause(100);
+    let all = SEEN.lock().clone();
+    ctx.expect_true(all.len() == LOOKING, "a thread gives its object back");
+    ctx.expect_true(all.iter().all(|&(object, same, _)| object != 0 && same == 40), "a thread keeps its object");
+    let usual: Vec<u64> = all.iter().filter(|a| !a.2).map(|a| a.0).collect();
+    let mut own: Vec<u64> = all.iter().filter(|a| a.2).map(|a| a.0).collect();
+    own.sort_unstable();
+    own.dedup();
+    ctx.expect_true(own.len() == 6 && own.iter().all(|o| !usual.contains(o)), "each thread has another object");
+    ctx.expect_true(usual.len() == 2 && usual[0] == usual[1], "drivers of other devices see the usual one");
 }
 
 /// sub rsp, 28h / mov rcx, out / mov edx, 64 / mov r8, from / mov r9d, 64 / mov rax,

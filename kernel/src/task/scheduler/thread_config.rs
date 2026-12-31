@@ -71,9 +71,9 @@ pub(crate) fn set_kernel_thread_page_table(pd: PhysAddr) {
 /// none. Answers the former one.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn set_driver_thread(object: u64) -> u64 {
-    let cpu_id = get_cpu_id();
-    // The guard also keeps this thread on the CPU until both agree.
+    // Only with the guard does this thread stay on its CPU.
     let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
     let Some(sched) = guard.as_mut() else { return 0 };
     let Some(idx) = sched.current_idx(cpu_id) else { return 0 };
     let former = core::mem::replace(&mut sched.threads[idx].driver_thread, object);

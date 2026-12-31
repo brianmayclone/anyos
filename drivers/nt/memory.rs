@@ -6,7 +6,7 @@ use crate::memory::{
     physical, physmap, virtual_mem, FRAME_SIZE,
 };
 use crate::sync::spinlock::Spinlock;
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::VecDeque, string::String};
 use core::{
     alloc::Layout,
     sync::atomic::{AtomicPtr, AtomicU64, Ordering},
@@ -105,30 +105,40 @@ pub(super) fn leave_low_memory() -> bool {
         }
         *view
     };
-    if view.map(crate::task::scheduler::set_kernel_thread_page_table).is_none() {
-        return false;
+    view.map(crate::task::scheduler::set_kernel_thread_page_table).is_some()
+}
+/// Give this thread an object of its own.
+pub(super) fn be_somebody() {
+    let free = {
+        let mut free = OBJECTS.lock();
+        if free.len() > RESTS { free.pop_front() } else { None }
+    };
+    let object = free.unwrap_or_else(|| Box::leak(Box::new(Object([0; OBJECT / 8]))) as *mut Object as u64);
+    let words = object as *mut u64;
+    unsafe {
+        // The former thread may have left something in it.
+        words.write_bytes(0, OBJECT / 8);
+        words.add(OBJECT / 8 - 1).write(OURS);
     }
-    let free = OBJECTS.lock().pop();
-    be(free.unwrap_or_else(|| {
-        let new = Box::leak(Box::new([0u64; OBJECT / 8]));
-        new[OBJECT / 8 - 1] = OURS;
-        new.as_ptr() as u64
-    }));
-    true
+    be(object);
 }
 /// Bytes of a thread object. Drivers know it only by its address, which has to be
 /// another one for each thread: it tells who holds a lock of the driver.
-pub(super) const OBJECT: usize = 0x800;
+pub(super) const OBJECT: usize = 0x1000;
+#[repr(align(4096))]
+struct Object([u64; OBJECT / 8]);
 /// At the end of those that go from one thread to a later one. The object of a
 /// thread that a driver started stays, as the driver may still wait for it.
 const OURS: u64 = 0x5441_4552_4854_5941;
-static OBJECTS: Spinlock<Vec<u64>> = Spinlock::new(Vec::new());
+static OBJECTS: Spinlock<VecDeque<u64>> = Spinlock::new(VecDeque::new());
+/// So many ended threads come first before a later one has the same object.
+const RESTS: usize = 32;
 /// This thread has another object from now on. With zero it runs no code of a driver
 /// any more.
 pub(super) fn be(object: u64) {
     let former = crate::task::scheduler::set_driver_thread(object);
     if former != 0 && unsafe { ((former as usize + OBJECT - 8) as *const u64).read() } == OURS {
-        OBJECTS.lock().push(former);
+        OBJECTS.lock().push_back(former);
     }
 }
 

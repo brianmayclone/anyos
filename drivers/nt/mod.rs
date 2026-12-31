@@ -776,6 +776,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
             if let Some(r) = RUNNING.lock().iter_mut().find(|r| r.thread == tid) {
                 r.domain = Some(domain);
             }
+            domain.apart.store(package.class == "display", core::sync::atomic::Ordering::Relaxed);
             context::Context::join(domain);
         }
         None => context::replace(&LOADING),

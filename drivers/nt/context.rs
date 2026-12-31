@@ -16,6 +16,9 @@ use core::sync::atomic::{compiler_fence, AtomicBool, AtomicU32, AtomicU64, Atomi
 pub(super) struct Domain {
     gate: Mutex<()>,
     dead: AtomicBool,
+    /// Its threads have objects of their own. Only for drivers of graphics cards so
+    /// far, the others see one for all of them.
+    pub(super) apart: AtomicBool,
     /// Wakes the thread that runs interrupts and deferred calls.
     pub(super) line: Line,
     calls: Spinlock<VecDeque<(usize, u64, u64)>>,
@@ -94,6 +97,9 @@ impl Context {
             all.push(domain);
         }
         drop(all);
+        if domain.apart.load(Ordering::Relaxed) {
+            super::memory::be_somebody();
+        }
         domain.enter();
         context
     }
@@ -135,6 +141,7 @@ impl Domain {
         Self {
             gate: Mutex::new(()),
             dead: AtomicBool::new(false),
+            apart: AtomicBool::new(false),
             line: Line::default(),
             calls: Spinlock::new(VecDeque::new()),
             ran: AtomicU32::new(0),

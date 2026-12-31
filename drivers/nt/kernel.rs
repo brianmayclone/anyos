@@ -438,7 +438,9 @@ extern "C" fn thread() {
             context::Context::join(s.domain);
             let run: extern "win64" fn(u64, u64) = unsafe { core::mem::transmute(s.routine) };
             if s.object != 0 {
-                super::memory::be(s.object);
+                if s.domain.apart.load(core::sync::atomic::Ordering::Relaxed) {
+                    super::memory::be(s.object);
+                }
                 OBJECTS.lock().push((scheduler::current_tid(), s.object));
             }
             run(s.argument, s.second);
