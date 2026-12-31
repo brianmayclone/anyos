@@ -93,12 +93,18 @@ impl<'a> Surface<'a> {
                 let mut from = corners[corners.len() - 1];
                 for &to in corners {
                     if (from[1] <= at) != (to[1] <= at) && *count < MOST {
-                        cuts[*count] = from[0] + (at - from[1]) * (to[0] - from[0]) / (to[1] - from[1]);
+                        // Few corners: sorted while they come in.
+                        let cut = from[0] + (at - from[1]) * (to[0] - from[0]) / (to[1] - from[1]);
+                        let mut place = *count;
+                        while place > 0 && cuts[place - 1] > cut {
+                            cuts[place] = cuts[place - 1];
+                            place -= 1;
+                        }
+                        cuts[place] = cut;
                         *count += 1;
                     }
                     from = to;
                 }
-                cuts[..*count].sort_unstable_by(f32::total_cmp);
             }
             for x in left..right {
                 let (start, end) = (x as f32, x as f32 + 1.0);
