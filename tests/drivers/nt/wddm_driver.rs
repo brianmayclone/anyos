@@ -466,8 +466,9 @@ fn screens(test: &mut Test) {
         let program = test.programs[known.program].id;
         (0..core::mem::take(&mut known.wanted)).for_each(|_| test.engine.release(program, *id).unwrap());
     }
-    // The second picture lies in an aperture, where a third still fits, and on the card
-    for (width, height) in [(301u32, 34u32), (77, 33)] {
+    // The second picture lies in an aperture, and on the card. It takes a third of the
+    // aperture, so another one fits wherever it lies. Its rows go across pages.
+    for (width, height) in [(150u32, 40u32), (77, 33)] {
         let mode = Mode { width, height, refresh: (60, 1), source: 0, node: 0 };
         assert_eq!(test.engine.add_screen(Mode { width: 0, ..mode }).err(), Some(bad));
         assert_eq!(test.engine.add_screen(Mode { node: 9, ..mode }).err(), Some(bad));
