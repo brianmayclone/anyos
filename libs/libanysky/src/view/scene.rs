@@ -215,7 +215,7 @@ impl Painter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, gl: &mut dyn Gl, world: &World, cam: &Camera, dt: f32, signal: f32, chosen: Option<u16>, ghost: Option<&Ghost>, front: &Plates) {
+    pub fn draw(&mut self, gl: &mut dyn Gl, world: &World, cam: &Camera, dt: f32, signal: f32, chosen: Option<u16>, marked: &[u16], ghost: Option<&Ghost>, front: &Plates) {
         self.refresh(gl, world);
         self.models.begin();
         let by = Looker::new(cam, self.simple);
@@ -373,6 +373,9 @@ impl Painter {
         self.flights(world, &by, &mut s, [&mut smoke, &mut signals], &mut crafts, face, t, signs, steam);
         self.show(&by, &mut s, &mut smoke, &mut below, &mut crafts, face, t, signs, steam);
         s.dot = 0.0;
+        for b in marked.iter().filter(|n| Some(**n) != chosen).filter_map(|n| world.building(*n)) {
+            frame(&mut s, [b.x, b.y], b.size(), [1.0, 0.36, 0.16, 1.9]);
+        }
         if let Some(b) = chosen.and_then(|n| world.building(n)) {
             frame(&mut s, [b.x, b.y], b.size(), if signs { [0.4, 1.0, 0.6, 1.9] } else { [1.0, 0.78, 0.35, 1.9] });
         }

@@ -2,8 +2,9 @@
 //! wish for and what they have invented.
 
 use super::*;
+use crate::play::plants::{middle, SIGN};
 use crate::rules::ideas::{self, IDEAS};
-use crate::rules::mood::{comforts, FINE, LIFT};
+use crate::rules::mood::{comforts, Lack, COMFORTS, FINE, LIFT};
 
 /// The colour of a mood.
 pub(super) fn feeling(mood: u32) -> Color {
@@ -38,9 +39,11 @@ impl Draw<'_> {
         self.text(Font::Text, a.x, y, GOLD, "Was am meisten fehlt");
         y += line;
         let missing = self.missing();
-        for (count, name) in missing.iter().take(6) {
-            self.text(Font::Text, a.x, y, INK, name);
-            self.text(Font::Text, a.x + 150.0 * k, y, PALE, &say!("in {} von {} Häusern", count, houses));
+        for (count, lack) in missing.iter().take(6) {
+            self.text(Font::Text, a.x, y, INK, lack.name());
+            let text = say!("in {} von {} Häusern", count, houses);
+            let wide = self.l.width(Font::Text, &text) + 14.0 * k;
+            self.button(Area::new(a.x + 143.0 * k, y - 2.0 * k, wide, 22.0 * k), Act::Seek(Some(*lack)), false, &text);
             y += line;
         }
         if missing.is_empty() && houses > 0 {
@@ -53,19 +56,65 @@ impl Draw<'_> {
     }
 
     /// Goods and comforts by the number of houses without them.
-    fn missing(&self) -> Vec<(usize, &'static str)> {
+    fn missing(&self) -> Vec<(usize, Lack)> {
         let w = &self.s.world;
-        let mut list: Vec<(usize, &'static str)> = Vec::new();
-        let mut add = |name: &'static str| match list.iter_mut().find(|l| l.1 == name) {
-            Some(l) => l.0 += 1,
-            None => list.push((1, name)),
-        };
-        for (_, b) in w.all().filter(|(_, b)| b.kind == Kind::House && b.people > 0) {
-            needs(b.level).iter().enumerate().filter(|(i, _)| b.content & (1 << i) == 0).for_each(|(_, n)| add(n.0.name()));
-            comforts(b.level).iter().enumerate().filter(|(i, _)| b.quarter & (1 << i) == 0).for_each(|(_, c)| add(c.name));
+        let mut list: Vec<(usize, Lack)> = Vec::new();
+        for lack in w.all().flat_map(|(n, _)| w.lacks(n)) {
+            match list.iter_mut().find(|l| l.1 == lack) {
+                Some(l) => l.0 += 1,
+                None => list.push((1, lack)),
+            }
         }
         list.sort_by(|a, b| b.0.cmp(&a.0));
         list
+    }
+
+    /// A sign above every house that goes without what is sought.
+    pub(super) fn marks(&mut self, lack: Lack) {
+        let k = self.k;
+        let w = &self.s.world;
+        let r = (13.0 + 1.5 * sin(self.s.clock * 4.0)) * k;
+        for n in w.lacking(lack) {
+            let Some(b) = w.building(n) else { continue };
+            let [x, _, z] = middle(b);
+            let Some([x, y]) = self.s.cam.screen([x, SIGN, z]) else { continue };
+            let size = self.p.size;
+            if x < r || y < r || x > size[0] - r || y > size[1] - r {
+                continue;
+            }
+            let a = Area::new(x - 13.0 * k, y - 13.0 * k, 26.0 * k, 26.0 * k);
+            self.p.dot([x, y], r + 2.5 * k, if self.hot(a) { GOLD } else { RED });
+            self.p.dot([x, y], r, [0.07, 0.06, 0.05, 1.0]);
+            match lack {
+                Lack::Good(good) => self.p.icon(good_icon(good), a.inner(3.0 * k), 1.0),
+                Lack::Comfort(c) => match COMFORTS[usize::from(c)].place {
+                    Some(kind) => self.p.icon(kind_icon(kind), a.inner(2.0 * k), 1.0),
+                    None => self.centered(Font::Title, a, RED, "!"),
+                },
+            }
+            // With a tool in hand the click belongs to the ground.
+            if self.s.tool.is_none() {
+                self.spots.push((a, Act::GoTo(n)));
+            }
+        }
+    }
+
+    /// What is sought, where the next goal stands otherwise.
+    pub(super) fn sought(&mut self, lack: Lack) {
+        let k = self.k;
+        let count = self.s.world.lacking(lack).len();
+        let wide = (self.width() - self.stock_width() - 330.0 * k).clamp(200.0 * k, 300.0 * k);
+        let text = if count > 0 { "Klick auf ein Haus zeigt, woran es liegt." } else { "Es fehlt in keinem Haus mehr." };
+        let mut probe = Plates::new(self.p.size, k);
+        let high = probe.block(self.l, Font::Small, [0.0; 2], wide - 34.0 * k, INK, text);
+        let line = self.high(Font::Text);
+        let a = Area::new(14.0 * k + self.stock_width(), self.head() + 8.0 * k, wide, 2.0 * line + high + 64.0 * k);
+        self.plate(a);
+        let x = a.x + 18.0 * k;
+        self.text(Font::Text, x, a.y + 12.0 * k, GOLD, &say!("Es fehlt: {}", lack.name()));
+        self.text(Font::Text, x, a.y + 14.0 * k + line, if count > 0 { INK } else { GREEN }, &say!("Betroffene Häuser: {}", count));
+        self.p.block(self.l, Font::Small, [x, a.y + 18.0 * k + 2.0 * line], a.w - 34.0 * k, PALE, text);
+        self.button(Area::new(x, a.y + a.h - 36.0 * k, 84.0 * k, 25.0 * k), Act::Seek(None), false, "Fertig");
     }
 
     fn plea(&mut self, a: Area) {

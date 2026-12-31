@@ -5,7 +5,10 @@ use alloc::vec::Vec;
 
 use super::act::{Tool, Window, GROUPS};
 use super::session::Session;
+use crate::rules::mood::Lack;
+use crate::rules::world::Building;
 use crate::rules::{goals, Command, Kind};
+use crate::view::camera::Camera;
 use crate::view::plates::{GREEN, INK};
 
 /// Rows in the window at once.
@@ -29,6 +32,15 @@ pub fn filter_name(filter: usize) -> &'static str {
 /// Where a kind stands among the tools, so that the list has their order.
 fn rank(kind: Kind) -> (usize, usize) {
     GROUPS.iter().enumerate().find_map(|(g, group)| Some((g, group.tools.iter().position(|t| *t == Tool::Build(kind))?))).unwrap_or((GROUPS.len(), 0))
+}
+
+/// How high above a house its sign hangs.
+pub(super) const SIGN: f32 = 2.6;
+
+/// The middle of a building on the ground.
+pub(super) fn middle(b: &Building) -> [f32; 3] {
+    let [w, h] = b.size();
+    [b.x as f32 + w as f32 / 2.0, 0.0, b.y as f32 + h as f32 / 2.0]
 }
 
 impl Session {
@@ -75,10 +87,37 @@ impl Session {
     /// Close the window and look at this building.
     pub(super) fn go_to(&mut self, n: u16) {
         let Some(b) = self.world.building(n) else { return };
-        let [w, h] = b.size();
-        self.cam.goal.0 = [b.x as f32 + w as f32 / 2.0, 0.0, b.y as f32 + h as f32 / 2.0];
+        self.cam.goal.0 = middle(b);
         self.cam.goal.3 = self.cam.goal.3.min(22.0);
         (self.chosen, self.window, self.tool) = (Some(n), None, None);
+    }
+
+    /// Close the window, mark the houses that go without this and show them all.
+    pub(super) fn seek(&mut self, lack: Option<Lack>) {
+        self.sought = lack;
+        let Some(lack) = lack else { return };
+        (self.chosen, self.window, self.tool) = (None, None, None);
+        let spots: Vec<_> = self.world.lacking(lack).into_iter().filter_map(|n| self.world.building(n)).map(middle).collect();
+        let Some(first) = spots.first() else { return };
+        let (lo, hi) = spots.iter().fold((*first, *first), |(lo, hi), p| ([0, 1, 2].map(|i| lo[i].min(p[i])), [0, 1, 2].map(|i| hi[i].max(p[i]))));
+        let mut cam = Camera::new();
+        (cam.at, cam.turn, cam.tilt, cam.far, cam.size) = ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), self.cam.goal.1, self.cam.goal.2, 22.0, self.cam.size);
+        let (mid, k, [w, h]) = (cam.at, self.scale, cam.size);
+        // What the stock, the plate above and the tools leave free.
+        let (left, right, top, low) = (205.0 * k, w - 20.0 * k, 225.0 * k, h - 170.0 * k);
+        // Back until the signs above all of them lie in there.
+        loop {
+            cam.at = mid;
+            if let Some(at) = cam.screen(mid).and_then(|[x, y]| cam.ground(x + (w - left - right) / 2.0, y + (h - top - low) / 2.0)) {
+                cam.at = [at[0], 0.0, at[1]];
+            }
+            let fits = spots.iter().all(|p| cam.screen([p[0], SIGN, p[2]]).is_some_and(|[x, y]| x > left && x < right && y > top && y < low));
+            if fits || cam.far > 90.0 {
+                break;
+            }
+            cam.far *= 1.08;
+        }
+        (self.cam.goal.0, self.cam.goal.3) = (cam.at, cam.far);
     }
 
     /// Switch everything in the list on or off.

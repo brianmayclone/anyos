@@ -59,9 +59,15 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
             d.start();
         }
     } else {
+        // Below all plates.
+        if let Some(lack) = s.sought {
+            d.marks(lack);
+        }
         d.top();
         d.stock();
-        if s.settings.get(Setting::Goals) == 1 {
+        if let Some(lack) = s.sought {
+            d.sought(lack);
+        } else if s.settings.get(Setting::Goals) == 1 {
             d.goal();
         }
         d.tools();

@@ -1,6 +1,7 @@
 //! What buttons on the screen do.
 
 use super::settings::Setting;
+use crate::rules::mood::Lack;
 use crate::rules::research::Topic;
 use crate::rules::sites::Site;
 use crate::rules::{Command, Kind, World};
@@ -92,6 +93,8 @@ pub enum Act {
     Filter(usize),
     Rows(i32),
     GoTo(u16),
+    /// Mark the houses that go without this, or none.
+    Seek(Option<Lack>),
     SwitchListed(bool),
     Upgrade,
     Remove,

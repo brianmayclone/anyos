@@ -3,6 +3,9 @@
 //! places to go to after work. Decorations and feasts give extra points.
 //! What they cannot have yet is not asked for.
 
+use alloc::vec::Vec;
+
+use super::goods::Good;
 use super::kinds::Kind;
 use super::people::{needs, LEVELS};
 use super::world::{Building, World};
@@ -39,6 +42,23 @@ pub static COMFORTS: [Comfort; 6] = [
 /// What people of this level ask for, the first of `COMFORTS`.
 pub fn comforts(level: u8) -> &'static [Comfort] {
     &COMFORTS[..[2, 4, 5, 6][usize::from(level.clamp(1, 4)) - 1]]
+}
+
+/// Something a house goes without.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lack {
+    Good(Good),
+    /// One of `COMFORTS`.
+    Comfort(u8),
+}
+
+impl Lack {
+    pub fn name(self) -> &'static str {
+        match self {
+            Lack::Good(good) => good.name(),
+            Lack::Comfort(n) => COMFORTS[usize::from(n) % COMFORTS.len()].name,
+        }
+    }
 }
 
 impl Kind {
@@ -80,6 +100,16 @@ pub fn thanks(mood: u8) -> i64 {
 }
 
 impl World {
+    /// What this house goes without. Nobody misses anything in an empty one.
+    pub fn lacks(&self, house: u16) -> Vec<Lack> {
+        let Some(b) = self.building(house).filter(|b| b.kind == Kind::House && b.people > 0) else { return Vec::new() };
+        let goods = needs(b.level).iter().enumerate().filter(|(i, _)| b.content & (1 << i) == 0).map(|(_, n)| Lack::Good(n.0));
+        goods.chain((0..comforts(b.level).len() as u8).filter(|i| b.quarter & (1 << i) == 0).map(Lack::Comfort)).collect()
+    }
+    /// All houses of this isle that go without it.
+    pub fn lacking(&self, lack: Lack) -> Vec<u16> {
+        self.all().map(|(n, _)| n).filter(|n| self.lacks(*n).contains(&lack)).collect()
+    }
     /// The first loud machine that is heard in this house.
     pub fn noise(&self, house: u16) -> Option<u16> {
         let h = self.building(house)?;

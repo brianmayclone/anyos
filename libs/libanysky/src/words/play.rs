@@ -1,6 +1,6 @@
 //! Texts of windows, tools and messages, in the order of the German ones.
 
-pub static WORDS: [(&str, &str); 421] = [
+pub static WORDS: [(&str, &str); 425] = [
     ("1 Krone", "1 crown"),
     ("1 Stelle", "1 job"),
     ("1 bis 7", "1 to 7"),
@@ -45,6 +45,7 @@ pub static WORDS: [(&str, &str); 421] = [
     ("Beim Bauen werden die Waren aus dem Lager genommen.", "Building a machine uses materials from the warehouse."),
     ("Beim Verlassen immer", "Always when leaving"),
     ("Betrieb", "Operation"),
+    ("Betroffene Häuser: {}", "Houses affected: {}"),
     ("Bewohner", "Residents"),
     ("Bewohner, ihre Wünsche und Erfindungen", "Residents, their wishes and inventions"),
     ("Bilder je Sekunde", "Frames per second"),
@@ -106,7 +107,9 @@ pub static WORDS: [(&str, &str); 421] = [
     ("Erfüllt", "Done"),
     ("Erst erforschen: {}", "Research first: {}"),
     ("Es fehlt an nichts.", "Nothing is missing."),
+    ("Es fehlt in keinem Haus mehr.", "No house goes without it any more."),
     ("Es fehlt {}", "Missing: {}"),
+    ("Es fehlt: {}", "Missing: {}"),
     ("Es geht so", "So-so"),
     ("Es wird gefeiert, noch {}.", "They are celebrating, {} left."),
     ("Fehlt in der Nähe: {}", "Missing nearby: {}"),
@@ -170,6 +173,7 @@ pub static WORDS: [(&str, &str); 421] = [
     ("Kessel", "Boiler"),
     ("Kesselheim", "Boiler Home"),
     ("Kleine Lok", "Small engine"),
+    ("Klick auf ein Haus zeigt, woran es liegt.", "Click a house to see the reason."),
     ("Klänge", "Sounds"),
     ("Kopie angelegt: {}", "Copy made: {}"),
     ("Kopie anlegen", "Make a copy"),

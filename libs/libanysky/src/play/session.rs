@@ -11,6 +11,7 @@ use super::settings::{Setting, Settings};
 use super::shelf::{Folder, Shelf};
 use super::{Button, Input, Key, Pocket};
 use crate::math::floor;
+use crate::rules::mood::Lack;
 use crate::rules::goods;
 use crate::rules::lotse::LIST;
 use crate::rules::pleas::WISHES;
@@ -45,6 +46,8 @@ pub struct Session {
     pub filter: usize,
     pub(super) row_at: usize,
     pub chosen: Option<u16>,
+    /// Houses that go without this are marked.
+    pub sought: Option<Lack>,
     pub speed: u32,
     pub signal: bool,
     /// Without the plates in front, for pictures.
@@ -141,7 +144,7 @@ impl Session {
         let mut cam = Camera::new();
         cam.size = size;
         Session {
-            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, filter: 0, row_at: 0, chosen: None,
+            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, filter: 0, row_at: 0, chosen: None, sought: None,
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, tongue: Tongue::German,
@@ -176,7 +179,7 @@ impl Session {
         (self.tool, self.chosen, self.window, self.report, self.pulled) = (None, None, None, None, None);
         (self.speed, self.signal, self.rest, self.unsaved) = (1, false, 0.0, 0.0);
         (self.page, self.place, self.ship, self.entry) = (0, Site::Home, None, 0);
-        (self.filter, self.row_at) = (0, 0);
+        (self.filter, self.row_at, self.sought) = (0, 0, None);
         self.toasts.clear();
         self.look_home();
     }
@@ -390,7 +393,7 @@ impl Session {
         if self.window.is_some() {
             return self.act(Act::Close);
         }
-        if self.chosen.take().is_none() && !self.title && !self.keys.is_empty() && self.keys.last() == Some(&Key::Escape) {
+        if self.chosen.take().is_none() && self.sought.take().is_none() && !self.title && !self.keys.is_empty() && self.keys.last() == Some(&Key::Escape) {
             self.window = Some(Window::Menu);
         }
     }
@@ -590,6 +593,7 @@ impl Session {
         }
 
         let ghost = self.ghost();
+        let marked = self.sought.map_or(Vec::new(), |l| self.world.lacking(l));
         let mut plates = Plates::new(self.cam.size, self.scale);
         // The change of view is a short flash of green.
         let flash = 1.0 - (self.fade * 2.0 - 1.0).abs();
@@ -601,6 +605,6 @@ impl Session {
             super::panels::draw(self, &self.painter.letters, &mut plates, &mut spots);
         }
         self.spots = spots;
-        self.painter.draw(gl, &self.world, &self.cam, dt * speed, 1.0 - self.fade, self.chosen, ghost.as_ref(), &plates);
+        self.painter.draw(gl, &self.world, &self.cam, dt * speed, 1.0 - self.fade, self.chosen, &marked, ghost.as_ref(), &plates);
     }
 }

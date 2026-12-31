@@ -85,6 +85,7 @@ impl Session {
             Act::Filter(n) => self.show_filter(n),
             Act::Rows(by) => self.scroll(by),
             Act::GoTo(n) => self.go_to(n),
+            Act::Seek(lack) => self.seek(lack),
             Act::SwitchListed(on) => self.switch_listed(on),
             Act::Page(d) => self.page = self.page.saturating_add_signed(d.into()),
             Act::Place(site) => self.place = site,
@@ -97,7 +98,7 @@ impl Session {
             Act::Entry(n) => self.entry = n,
             Act::Visit(k) => {
                 self.world.visit(k);
-                (self.chosen, self.tool, self.window) = (None, None, None);
+                (self.chosen, self.tool, self.window, self.sought) = (None, None, None, None);
                 self.look_home();
             }
             Act::Continue => {

@@ -194,7 +194,7 @@ fn brass_letters_and_icons_share_one_draw_even_after_resizing() {
         p.part(Part::Dial, a, 1.0);
         p.text(&painter.letters, Font::Text, [20.0, 20.0], INK, "ü");
         p.icon(kind_icon(Kind::Makerspace), a, 1.0);
-        painter.draw(&mut gl, &w, &cam, 0.02, 0.0, None, None, &p);
+        painter.draw(&mut gl, &w, &cam, 0.02, 0.0, None, &[], None, &p);
         assert_eq!(gl.last, (gl.atlas_id, 0, 24), "four quads in one draw");
         let data = gl.atlas.as_ref().unwrap();
         let uv = |quad: usize, corner: usize| {
@@ -597,6 +597,47 @@ fn all_buildings_in_one_list() {
     let n = shown(&t)[0];
     t.press(Act::GoTo(n));
     assert_eq!((t.s.chosen, t.s.window), (Some(n), None));
+}
+
+#[test]
+fn houses_that_go_without_something_are_shown() {
+    use libanysky::rules::mood::Lack;
+    use libanysky::rules::Command;
+    for size in [[800.0, 600.0], [1920.0, 1080.0]] {
+        let mut t = Table::new(size);
+        t.s.world.anywhere = true;
+        for (kind, x, y) in [(Kind::House, 22, 22), (Kind::House, 40, 40), (Kind::House, 40, 22), (Kind::Smith, 25, 22)] {
+            t.s.world.stock = [100; libanysky::rules::goods::COUNT];
+            for (px, py) in [(x, y), (x + 3, y), (x, y + 3), (x + 3, y + 3)] {
+                let _ = t.s.world.run(Command::Platform { x: px, y: py });
+                t.s.world.stock = [100; libanysky::rules::goods::COUNT];
+            }
+            t.s.world.run(Command::Build { kind, x, y, turn: 0 }).unwrap();
+        }
+        t.s.world.buildings.iter_mut().flatten().filter(|b| b.kind == Kind::House).for_each(|b| (b.people, b.content, b.quarter) = (5, 0xff, 0xfe));
+        let quiet = Lack::Comfort(0);
+        let list = t.s.world.lacking(quiet);
+        assert!(list.len() >= 3);
+        t.s.speed = 0;
+        t.s.act(Act::Open(Window::Homes));
+        t.frame();
+        t.press(Act::Seek(Some(quiet)));
+        assert_eq!((t.s.window, t.s.sought), (None, Some(quiet)));
+        (0..60).for_each(|_| t.frame());
+        all_inside(&t, size, "while houses are marked");
+        for n in &list {
+            assert!(t.s.spots.iter().any(|s| s.1 == Act::GoTo(*n)), "house {n} is not in the picture");
+        }
+        // One of them, and all are still marked.
+        t.press(Act::GoTo(list[0]));
+        assert_eq!((t.s.chosen, t.s.sought), (Some(list[0]), Some(quiet)));
+        // Escape takes one step back after the other, the menu comes last.
+        for (chosen, sought, window) in [(None, Some(quiet), None), (None, None, None), (None, None, Some(Window::Menu))] {
+            t.s.input(Input::Key(Key::Escape, true));
+            t.s.input(Input::Key(Key::Escape, false));
+            assert_eq!((t.s.chosen, t.s.sought, t.s.window), (chosen, sought, window));
+        }
+    }
 }
 
 #[test]
