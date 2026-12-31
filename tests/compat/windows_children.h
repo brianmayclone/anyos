@@ -158,10 +158,12 @@ static void test_child_job(void) {
         ExitProcess(3251);
     limits[4] = 0x200; // JOB_OBJECT_LIMIT_JOB_MEMORY
     if (set(job, 9, limits, sizeof limits) || GetLastError() != 50) ExitProcess(3252);
+    // The current process (-1) may join its own job. windows_job_limits.c
+    // checks that case. Use a null handle for the negative test here.
     limits[4] = 0x800;
     if (!set(job, 9, limits, sizeof limits) || !query(job, 9, limits, sizeof limits, NULL) ||
         limits[4] != 0x800 || !set(job, 7, bind, sizeof bind) || set(job, 7, bind, sizeof bind) ||
-        assign(job, UINTPTR_MAX)) ExitProcess(3253);
+        assign(job, 0)) ExitProcess(3253);
     static Unit cmd[] = L"\"/system/bin/i386.exe\" J";
     static uintptr_t startup[13] = {sizeof startup};
     ChildInfo child;
