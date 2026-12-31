@@ -97,12 +97,20 @@ pub fn unless_unsaved(then: impl FnOnce() + 'static) {
     }
     let question = tf("Save the changes in {}?", &[&app().file.borrow().name()]);
     let answers = [t("Save"), t("Don't Save"), t("Cancel")];
-    QuestionBox::show(&app().win, t("Save changes"), &question, t("Your changes are lost if you do not save them."), &answers, |answer| {
+    ask(t("Save changes"), &question, t("Your changes are lost if you do not save them."), &answers, |answer| {
         match answer {
             0 => save_then(then),
             1 => then(),
             _ => {}
         }
+    });
+}
+
+/// A question whose answer brings the caret back into the text.
+fn ask(title: &str, question: &str, detail: &str, answers: &[&str], on_answer: impl FnOnce(usize) + 'static) {
+    QuestionBox::show(&app().win, title, question, detail, answers, |answer| {
+        app().editor.focus();
+        on_answer(answer);
     });
 }
 
@@ -115,7 +123,9 @@ pub fn choose() {
             first_type: 1,
             ..Default::default()
         };
-        if let Some(path) = panel.run().pop() {
+        let chosen = panel.run().pop();
+        app().editor.focus();
+        if let Some(path) = chosen {
             open(path);
         }
     });
@@ -183,7 +193,7 @@ fn save_then(then: impl FnOnce() + 'static) {
     let detail = format!("{}\n{}\n{}", t("These parts of the file would be lost:"), named(losses),
         t("Save a copy to keep the original as it is."));
     let answers = [t("Save a Copy..."), t("Save Anyway"), t("Cancel")];
-    QuestionBox::show(&s.win, t("Save"), &question, &detail, &answers, |answer| match answer {
+    ask(t("Save"), &question, &detail, &answers, |answer| match answer {
         0 => save_as_then(then),
         1 => write(path, then),
         _ => {}
@@ -238,7 +248,9 @@ fn save_as_then(then: impl FnOnce() + 'static) {
         complete: true,
         ..Default::default()
     };
-    let Some(path) = panel.run().pop() else { return };
+    let chosen = panel.run().pop();
+    s.editor.focus();
+    let Some(path) = chosen else { return };
     if losses != 0 && path == s.file.borrow().path {
         // The same file again, so the question is still open.
         return save_then(then);
@@ -249,7 +261,7 @@ fn save_as_then(then: impl FnOnce() + 'static) {
         let question = t("Save as plain text?");
         let detail = t("Formatting, pictures and tables are lost. Only the text stays.");
         let answers = [t("Save as Plain Text"), t("Cancel")];
-        QuestionBox::show(&s.win, t("Save"), question, detail, &answers, |answer| {
+        ask(t("Save"), question, detail, &answers, |answer| {
             if answer == 0 {
                 make_plain();
                 write(path, then);
@@ -328,7 +340,7 @@ pub fn convert() {
     }
     let answers = [t("Make Plain Text"), t("Cancel")];
     let detail = t("Formatting, pictures and tables are lost. Only the text stays.");
-    QuestionBox::show(&s.win, t("Make Plain Text"), t("Remove all formatting?"), detail, &answers, |answer| {
+    ask(t("Make Plain Text"), t("Remove all formatting?"), detail, &answers, |answer| {
         if answer == 0 {
             make_plain();
         }
@@ -339,12 +351,12 @@ pub fn print() {
     let s = app();
     let title = s.file.borrow().name();
     let name = title.clone();
-    libprint::print(Some(&s.win), &title, move |options| {
+    libprint::print_with_completion(Some(&s.win), &title, move |options| {
         let s = app();
         if s.file.borrow().plain.is_some() {
             libprint::text(&name, &s.editor.lines(), 4, options)
         } else {
             libprint::formatted(&name, &s.editor, options)
         }
-    });
+    }, || app().editor.focus());
 }

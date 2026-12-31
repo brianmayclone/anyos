@@ -87,6 +87,8 @@ fn main() {
     }
 
     win.on_key_down(commands::key);
+    win.on_resize(|_| app().bar.fit(app().win.get_size().0));
+    app().bar.fit(win.get_size().0);
     win.on_close_request(|_| file::unless_unsaved(anyui::quit));
     editor.on_text_changed(|_| {
         app().find.refresh();

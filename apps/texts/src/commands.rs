@@ -43,12 +43,20 @@ const MAKE_RICH: u32 = 37;
 const BOLD: u32 = 38;
 const ITALIC: u32 = 39;
 const UNDERLINE: u32 = 40;
+const STRIKE: u32 = 50;
+const COLOR: u32 = 51;
+const BACKGROUND: u32 = 52;
+/// `Align` 0 to 3
+const ALIGN: [(u32, &str); 4] = [(60, "Align left"), (61, "Center"), (62, "Align right"), (63, "Justify")];
 /// The kinds of lists that the bar does not have, from `List` 3 on.
 const LISTS: [(u32, &str); 4] = [(43, "a, b, c"), (44, "A, B, C"), (45, "i, ii, iii"), (46, "I, II, III")];
 
+const BULLETS: u32 = 41;
+const NUMBERS: u32 = 42;
+
 /// Everything that a text file cannot have.
-const RICH: [u32; 17] =
-    [MAKE_PLAIN, BOLD, ITALIC, UNDERLINE, PICTURE, TABLE, LINK, PAGE_BREAK, ADD_ROW, DELETE_ROW, DELETE_TABLE, SPACING, INDENT, OUTDENT, SUPER, SUB, CLEAR];
+const RICH: [u32; 22] =
+    [STRIKE, COLOR, BACKGROUND, BULLETS, NUMBERS, MAKE_PLAIN, BOLD, ITALIC, UNDERLINE, PICTURE, TABLE, LINK, PAGE_BREAK, ADD_ROW, DELETE_ROW, DELETE_TABLE, SPACING, INDENT, OUTDENT, SUPER, SUB, CLEAR];
 
 /// The names of the keys in the language of the user.
 fn keys(combination: &str) -> String {
@@ -96,22 +104,33 @@ pub fn build_menu() {
         .item_with_keys(BOLD, t("Bold"), &keys("Ctrl+B"), 0)
         .item_with_keys(ITALIC, t("Italic"), &keys("Ctrl+I"), 0)
         .item_with_keys(UNDERLINE, t("Underline"), &keys("Ctrl+U"), 0)
+        .item(STRIKE, t("Strikethrough"), 0)
         .item(SUPER, t("Superscript"), 0)
         .item(SUB, t("Subscript"), 0)
         .separator()
-        .item(SPACING, t("Spacing..."), 0)
-        .item(INDENT, t("Increase indent"), 0)
-        .item(OUTDENT, t("Decrease indent"), 0)
-        .separator();
-    for (id, name) in LISTS {
-        builder = builder.item(id, &alloc::format!("{} {name}", t("List")), 0);
-    }
-    let mut builder = builder
+        .item(COLOR, t("Text color"), 0)
+        .item(BACKGROUND, t("Background color"), 0)
         .separator()
         .item(CLEAR, t("Clear formatting"), 0)
         .item(MAKE_PLAIN, t("Make Plain Text"), 0)
         .item(MAKE_RICH, t("Make Formatted Text"), MENU_FLAG_DISABLED)
-        .end_menu();
+        .end_menu()
+        .menu(t("Paragraph"));
+    for (id, name) in ALIGN {
+        builder = builder.item(id, t(name), 0);
+    }
+    builder = builder
+        .separator()
+        .item(SPACING, t("Spacing..."), 0)
+        .item(INDENT, t("Increase indent"), 0)
+        .item(OUTDENT, t("Decrease indent"), 0)
+        .separator()
+        .item(BULLETS, t("Bulleted list"), 0)
+        .item(NUMBERS, t("Numbered list"), 0);
+    for (id, name) in LISTS {
+        builder = builder.item(id, &alloc::format!("{} {name}", t("List")), 0);
+    }
+    let mut builder = builder.end_menu();
     let menu = anyui::MenuBar::set(app().win.id(), builder.build());
     menu.on_item(|e| run(e.item_id));
     app().menu.replace(Some(menu));
@@ -120,7 +139,7 @@ pub fn build_menu() {
 pub fn update_menu() {
     let plain = app().file.borrow().plain.is_some();
     if let Some(menu) = &*app().menu.borrow() {
-        for id in RICH.into_iter().chain(LISTS.map(|(id, _)| id)) {
+        for id in RICH.into_iter().chain(LISTS.map(|(id, _)| id)).chain(ALIGN.map(|(id, _)| id)) {
             menu.update_item(id, if plain { MENU_FLAG_DISABLED } else { 0 });
         }
         menu.update_item(MAKE_RICH, if plain { 0 } else { MENU_FLAG_DISABLED });
@@ -152,6 +171,8 @@ fn run(id: u32) {
         PICTURE => return dialogs::picture(),
         TABLE => return dialogs::table(),
         LINK => return dialogs::link(),
+        COLOR => return dialogs::color(RichProp::Color),
+        BACKGROUND => return dialogs::color(RichProp::Background),
         SPACING => return dialogs::spacing(),
         MAKE_PLAIN | MAKE_RICH => return file::convert(),
         UNDO => drop(editor.undo()),
@@ -170,16 +191,17 @@ fn run(id: u32) {
         BOLD => editor.toggle(RichProp::Bold),
         ITALIC => editor.toggle(RichProp::Italic),
         UNDERLINE => editor.toggle(RichProp::Underline),
+        STRIKE => editor.toggle(RichProp::Strike),
         SUPER => editor.toggle(RichProp::Super),
         SUB => editor.toggle(RichProp::Sub),
         CLEAR => editor.clear_formatting(),
-        _ => {
-            if let Some((id, _)) = LISTS.iter().find(|(list, _)| *list == id) {
-                let kind = id - 40;
-                let on = editor.prop(RichProp::List) == kind as i32;
-                editor.set_prop(RichProp::List, if on { 0 } else { kind });
-            }
+        BULLETS..=46 => {
+            let kind = id - 40;
+            let on = editor.prop(RichProp::List) == kind as i32;
+            editor.set_prop(RichProp::List, if on { 0 } else { kind });
         }
+        60..=63 => editor.set_prop(RichProp::Align, id - 60),
+        _ => {}
     }
     done();
 }

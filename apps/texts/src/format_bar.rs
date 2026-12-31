@@ -4,6 +4,7 @@
 //! be inserted. It follows the caret. Everything else is in the menu.
 
 use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
 use anyos_std::i18n::t;
 use core::cell::{Cell, RefCell};
@@ -18,10 +19,23 @@ const SIZES: [i32; 13] = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
 /// A button that is marked while the caret stands in such a text.
 struct Toggle {
     button: IconButton,
+    glyph: &'static str,
     prop: RichProp,
     value: i32,
     on: Cell<bool>,
 }
+
+/// Buttons that go together when the window is narrow. Their commands are
+/// also in the menu.
+struct Group {
+    separator: anyui::Divider,
+    buttons: Vec<IconButton>,
+}
+
+/// Width of the bar up to the last button that always stays.
+const FIRST: u32 = 354;
+const BUTTON: u32 = 36;
+const SEPARATOR: u32 = 6;
 
 pub struct FormatBar {
     bar: anyui::Toolbar,
@@ -33,6 +47,8 @@ pub struct FormatBar {
     shown_font: RefCell<String>,
     shown_size: Cell<i32>,
     toggles: Vec<Toggle>,
+    groups: Vec<Group>,
+    shown_groups: Cell<usize>,
 }
 
 impl FormatBar {
@@ -62,7 +78,7 @@ impl FormatBar {
         });
 
         let mut toggles = Vec::new();
-        let mut toggle = |glyph: &str, tip: &str, prop: RichProp, value: i32| {
+        let mut toggle = |glyph: &'static str, tip: &str, prop: RichProp, value: i32| {
             let button = bar.add_tool(glyph, t(tip));
             button.on_click(move |_| {
                 let editor = crate::app().editor;
@@ -71,30 +87,51 @@ impl FormatBar {
                 editor.set_prop(prop, if on { 0 } else { value as u32 });
                 crate::commands::done();
             });
-            toggles.push(Toggle { button, prop, value, on: Cell::new(false) });
+            toggles.push(Toggle { button, glyph, prop, value, on: Cell::new(false) });
+            button
         };
         let tool = |glyph: &str, tip: &str, action: fn()| {
-            bar.add_tool(glyph, t(tip)).on_click(move |_| action());
+            let button = bar.add_tool(glyph, t(tip));
+            button.on_click(move |_| action());
+            button
         };
         bar.add_separator();
         toggle("bold", "Bold (Ctrl+B)", RichProp::Bold, 1);
         toggle("italic", "Italic (Ctrl+I)", RichProp::Italic, 1);
         toggle("underline", "Underline (Ctrl+U)", RichProp::Underline, 1);
-        toggle("strikethrough", "Strikethrough", RichProp::Strike, 1);
-        tool("palette", "Text color", || crate::dialogs::color(RichProp::Color));
-        tool("highlight", "Background color", || crate::dialogs::color(RichProp::Background));
-        bar.add_separator();
-        toggle("align-left", "Align left", RichProp::Align, 0);
-        toggle("align-center", "Center", RichProp::Align, 1);
-        toggle("align-right", "Align right", RichProp::Align, 2);
-        toggle("align-justified", "Justify", RichProp::Align, 3);
-        bar.add_separator();
-        toggle("list", "Bulleted list", RichProp::List, 1);
-        toggle("list-numbers", "Numbered list", RichProp::List, 2);
-        bar.add_separator();
-        tool("link", "Insert link (Ctrl+K)", crate::dialogs::link);
-        tool("photo", "Insert image", crate::dialogs::picture);
-        tool("table", "Insert table", crate::dialogs::table);
+        let mut groups = Vec::new();
+        groups.push(Group {
+            separator: bar.add_separator(),
+            buttons: vec![
+                toggle("strikethrough", "Strikethrough", RichProp::Strike, 1),
+                tool("palette", "Text color", || crate::dialogs::color(RichProp::Color)),
+                tool("highlight", "Background color", || crate::dialogs::color(RichProp::Background)),
+            ],
+        });
+        groups.push(Group {
+            separator: bar.add_separator(),
+            buttons: vec![
+                toggle("align-left", "Align left", RichProp::Align, 0),
+                toggle("align-center", "Center", RichProp::Align, 1),
+                toggle("align-right", "Align right", RichProp::Align, 2),
+                toggle("align-justified", "Justify", RichProp::Align, 3),
+            ],
+        });
+        groups.push(Group {
+            separator: bar.add_separator(),
+            buttons: vec![
+                toggle("list", "Bulleted list", RichProp::List, 1),
+                toggle("list-numbers", "Numbered list", RichProp::List, 2),
+            ],
+        });
+        groups.push(Group {
+            separator: bar.add_separator(),
+            buttons: vec![
+                tool("link", "Insert link (Ctrl+K)", crate::dialogs::link),
+                tool("photo", "Insert image", crate::dialogs::picture),
+                tool("table", "Insert table", crate::dialogs::table),
+            ],
+        });
 
         Self {
             bar,
@@ -106,6 +143,8 @@ impl FormatBar {
             shown_font: RefCell::default(),
             shown_size: Cell::new(0),
             toggles,
+            shown_groups: Cell::new(groups.len()),
+            groups,
         }
     }
 
@@ -114,11 +153,34 @@ impl FormatBar {
         self.bar.set_visible(on);
     }
 
+    /// Shows as many groups as fit.
+    pub fn fit(&self, width: u32) {
+        let mut used = FIRST;
+        let fitting = self.groups.iter().take_while(|group| {
+            used += SEPARATOR + group.buttons.len() as u32 * BUTTON;
+            used <= width
+        });
+        let count = fitting.count();
+        if self.shown_groups.replace(count) == count {
+            return;
+        }
+        for (n, group) in self.groups.iter().enumerate() {
+            group.separator.set_visible(n < count);
+            for button in &group.buttons {
+                button.set_visible(n < count);
+            }
+        }
+    }
+
     pub fn refresh(&self) {
         for toggle in &self.toggles {
             let on = self.editor.prop(toggle.prop) == toggle.value;
             if toggle.on.replace(on) != on {
-                toggle.button.set_color(if on { anyui::theme::colors().selection } else { 0 });
+                // Quiet, so that the text stays the first thing to see.
+                let tc = anyui::theme::colors();
+                toggle.button.set_color(if on { tc.control_hover } else { 0 });
+                let color = if on { tc.accent } else { tc.text };
+                toggle.button.set_system_icon(toggle.glyph, IconType::Outline, color, 19);
             }
         }
         let font = self.editor.font_name();

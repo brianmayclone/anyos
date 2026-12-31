@@ -189,7 +189,7 @@ pub fn picture() {
         kinds: "png,jpg,jpeg,gif",
         ..Default::default()
     };
-    let Some(path) = panel.run().pop() else { return };
+    let Some(path) = panel.run().pop() else { return done() };
     let inserted = anyos_std::fs::read_to_vec(&path).is_ok_and(|data| app().editor.insert_image(&data));
     if !inserted {
         MessageBox::show(MessageBoxType::Warning, t("Only PNG, JPEG and GIF images (up to 12 MB) can be inserted."), None);
