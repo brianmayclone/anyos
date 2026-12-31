@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Shared keyboard layout mapping for PE32 and PE32+.
+#include "keyboard_caps.h"
 #ifdef _M_IX86
 #define KEYBOARD(name,bytes) WIN(name,bytes)
 static u32 WxeKeyboardLayout(void) {return wxe_call(0x2a5,0,0,0,0);}
@@ -108,7 +109,7 @@ int KEYBOARD(ToUnicodeEx,28) ToUnicodeEx(unsigned vk, unsigned scan, const unsig
     ch = "*+,-./"[vk - 0x6a];
   } else {
     if (!layout) layout = GetKeyboardLayout(0);
-    if (vk >= 'A' && vk <= 'Z') shift ^= state[0x14] & 1;
+    if (wxe_caps_key((unsigned)layout, vk)) shift ^= state[0x14] & 1;
     unsigned key = vk | (shift << 8) | (ctrl && alt ? 0x600 : 0);
     for (unsigned i = 0; i < sizeof wxe_keys / sizeof wxe_keys[0]; i++) {
       if (wxe_keys[i].lang == (layout & 0xffff) && wxe_keys[i].vk == key) {

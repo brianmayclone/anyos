@@ -227,7 +227,7 @@ fn load_layout_chars(layout_id: u32) {
     }
 }
 
-fn key_label(scancode: u8, shift: bool) -> String {
+fn key_label(scancode: u8, shift: bool, caps: bool) -> String {
     if let Some(s) = special_label(scancode) {
         return String::from(s);
     }
@@ -235,11 +235,9 @@ fn key_label(scancode: u8, shift: bool) -> String {
     if idx >= 128 {
         return String::new();
     }
-    let ch = if shift {
-        unsafe { SHIFT_CHARS[idx] }
-    } else {
-        unsafe { NORMAL_CHARS[idx] }
-    };
+    let (plain, upper) = unsafe { (NORMAL_CHARS[idx], SHIFT_CHARS[idx]) };
+    let letter = plain.is_ascii_alphabetic() || matches!((plain, upper), ('ñ', 'Ñ') | ('ç', 'Ç'));
+    let ch = if shift ^ (caps && letter) { upper } else { plain };
     if ch == '\0' {
         return String::new();
     }
@@ -434,7 +432,7 @@ fn draw_keyboard() {
     let tc = ui::theme::colors();
     a.canvas.clear(tc.window_bg);
 
-    let shift = a.shift_active ^ a.caps_active;
+    let shift = a.shift_active;
     let mut y = BOARD_Y;
 
     for &row in ROWS {
@@ -466,11 +464,11 @@ fn draw_keyboard() {
             fill_key(&a.canvas, x, y, w, KEY_H, bg);
 
             // Draw key label
-            let label = key_label(kd.scancode, shift);
+            let label = key_label(kd.scancode, shift, a.caps_active);
             if !label.is_empty() {
                 let text_color = if is_pressed { 0xFFFFFFFF } else { tc.text };
                 // Center text in key
-                let text_x = x + w / 2 - (label.len() as i32 * 4);
+                let text_x = x + w / 2 - (label.chars().count() as i32 * 4);
                 let text_y = y + KEY_H / 2 - 6;
                 a.canvas
                     .draw_text(text_x, text_y, text_color, 0, 13, &label);
@@ -478,7 +476,7 @@ fn draw_keyboard() {
 
             // Show shift character in corner for alpha keys
             if !kd.is_mod && kd.scancode != 0x39 {
-                let alt_label = key_label(kd.scancode, !shift);
+                let alt_label = key_label(kd.scancode, !shift, a.caps_active);
                 if !alt_label.is_empty() && alt_label != label {
                     a.canvas
                         .draw_text(x + 4, y + 3, tc.text_secondary, 0, 10, &alt_label);

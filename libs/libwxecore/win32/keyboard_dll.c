@@ -6,6 +6,7 @@
 // pointers have 64 bits in 32-bit programs too.
 #include "dispatcher.h"
 #include "extended_keys.h"
+#include "../keyboard_caps.h"
 #ifdef _M_IX86
 uintptr_t __stdcall GetKeyboardLayout(u32);
 int __stdcall ToUnicodeEx(u32, u32, const uint8_t *, u16 *, int, u32, uintptr_t);
@@ -88,7 +89,7 @@ static void fill(Library *l, uintptr_t layout) {
             else if (i > 1) alt_gr = 1;
         }
         if (!any) continue;
-        if (key >= 'A' && key <= 'Z') row.attributes = CAPS;
+        if (wxe_caps_key((unsigned)layout, key)) row.attributes = CAPS;
         l->rows[used++] = row;
     }
     l->tables[0] = (Table){{l->rows}, 4, sizeof(Characters)};
