@@ -8,6 +8,7 @@ extern crate alloc;
 pub mod calc;
 pub mod chart;
 pub mod formula;
+pub mod loss;
 pub mod place;
 pub mod sheet;
 pub mod style;
@@ -15,6 +16,7 @@ pub mod value;
 pub mod workbook;
 
 pub use formula::{Formula, Grammar};
+pub use loss::Loss;
 pub use place::{Area, At};
 pub use sheet::{Cell, Sheet, SheetId};
 pub use style::{Style, StyleId};
