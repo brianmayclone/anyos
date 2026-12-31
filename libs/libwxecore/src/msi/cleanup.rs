@@ -17,15 +17,18 @@ pub(super) struct Obsolete {
 }
 
 /// Keys that belong to everyone. A package can only mean something below.
-fn shared(key: &str) -> bool {
+fn shared(root: u32, key: &str) -> bool {
     let parts: Vec<String> = key.split('\\').map(str::to_ascii_uppercase).collect();
-    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    // The name of the 32-bit view stands for the keys that it shows. Below
+    // HKEY_USERS the account comes first.
+    let parts: Vec<&str> = parts.iter().map(String::as_str)
+        .skip(usize::from(root == 3)).filter(|part| *part != "WOW6432NODE").collect();
     match parts[..] {
         [] | [_] => true,
         ["SYSTEM" | "HARDWARE" | "SAM" | "SECURITY", ..] => true,
-        ["SOFTWARE", second] => matches!(second, "CLASSES" | "MICROSOFT" | "POLICIES" | "WOW6432NODE"),
+        ["SOFTWARE", second] => matches!(second, "CLASSES" | "MICROSOFT" | "POLICIES"),
         ["SOFTWARE", "CLASSES", third] => {
-            matches!(third, "CLSID" | "INTERFACE" | "TYPELIB" | "APPID" | "MIME" | "APPLICATIONS" | "*" | "DIRECTORY" | "FOLDER" | "WOW6432NODE")
+            matches!(third, "CLSID" | "INTERFACE" | "TYPELIB" | "APPID" | "MIME" | "APPLICATIONS" | "*" | "DIRECTORY" | "FOLDER")
         }
         ["SOFTWARE", "MICROSOFT", _] | ["SOFTWARE", "MICROSOFT", "WINDOWS" | "WINDOWS NT", _] => true,
         ["SOFTWARE", "MICROSOFT", "WINDOWS" | "WINDOWS NT", "CURRENTVERSION", _] => true,
@@ -88,7 +91,7 @@ pub(super) fn plan(
             || key.contains(['[', ']', '\0'])
             || name.contains(['[', ']', '\0'])
             || key.split('\\').any(|p| p.is_empty() || matches!(p, "." | ".."))
-            || (whole && shared(&key))
+            || (whole && shared(root, &key))
         {
             return None;
         }
@@ -127,6 +130,12 @@ mod tests {
     fn keys_of_everyone_stay() {
         for key in [
             "Software",
+            r"Software\Wow6432Node",
+            r"Software\Wow6432Node\Microsoft",
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"Software\Classes\Wow6432Node",
+            r"Software\Classes\Wow6432Node\CLSID",
+            r"Software\Wow6432Node\Classes\CLSID",
             r"Software\Microsoft",
             r"SOFTWARE\Microsoft\Windows",
             r"Software\Microsoft\Windows\CurrentVersion",
@@ -139,6 +148,11 @@ mod tests {
             assert_eq!(run("#2", key, "-", true), None, "{key}");
         }
         assert!(run("#0", "CLSID", "-", true).is_none());
+        assert!(run("#0", r"Wow6432Node\CLSID", "-", true).is_none());
+        assert!(run("#3", r".DEFAULT\Software\Microsoft", "-", true).is_none());
+        assert!(run("#2", r"Software\Wow6432Node\Demo", "-", true).is_some());
+        assert!(run("#0", r"Wow6432Node\CLSID\{8E9FA0B1-1122-4334-9556-778899AABBCC}", "-", true).is_some());
+        assert!(run("#3", r".DEFAULT\Software\Demo", "-", true).is_some());
         assert!(run("#2", r"Software\Microsoft\Windows\CurrentVersion\App Paths\DEMO.EXE", "-", true).is_some());
     }
 }
