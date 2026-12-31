@@ -120,6 +120,12 @@ impl Tables {
             .collect())
     }
 
+    /// What points to every table below the root, for a card that has lost them all.
+    pub fn again(&self) -> Vec<Update> {
+        let below = self.tables.iter().filter(|((level, _), _)| *level != self.top());
+        below.map(|(&(level, base), &place)| self.pointer(level + 1, base, Some(place))).collect()
+    }
+
     /// The entries of the leaf tables for a range that has tables.
     pub fn leaves(&self, at: u64, end: u64) -> Result<Vec<Update>> {
         self.check(at, end)?;
