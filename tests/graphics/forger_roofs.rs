@@ -106,6 +106,15 @@ fn a_gable_roof_is_a_closed_slope_of_shingles() {
     }
 }
 
+/// The shader of the land knows gravel and basalt by the number of their tile.
+#[test]
+fn the_shader_of_the_land_knows_its_tiles() {
+    let text = include_str!("../../apps/forger/src/render/gpu_shaders.rs");
+    for (id, name) in [(block::STONE, "own"), (block::GRAVEL, "own"), (block::GRAVEL, "other"), (block::BASALT, "own"), (block::BASALT, "other")] {
+        assert!(text.contains(&format!("abs({name} - {}.0) < 0.5", textures::slot(id))), "{id}");
+    }
+}
+
 /// The wall goes on up to the shingles, without a step of roof blocks in it,
 /// and is seen from outside. Under a roof that stands out it ends below it.
 #[test]

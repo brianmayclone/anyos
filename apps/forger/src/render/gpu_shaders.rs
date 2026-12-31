@@ -243,6 +243,7 @@ void main() {
     float sandy = 0.0;
     float share = 0.0;
     float bare = 0.0;
+    float polish = 1.0;
     if (vTexCoord.x < 0.0) {
         uv = (face + fract(inner) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
         right = vec3(n.z, 0.0, -n.x);
@@ -259,7 +260,8 @@ void main() {
             float code = (vSurface.y - 0.01) * 1428.5714;
             float other = floor(code + 0.02);
             float bent = (texture2D(uVariation, fract(vWorld.xz * 0.27)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 1.9)).r - 0.43) * 0.22;
-            float edge = (texture2D(uVariation, fract(vWorld.xz * 0.09)).r - 0.43) * 1.1 + bent * 0.22;
+            // It lies on the slope, or a steep one would draw it into stripes.
+            float edge = (texture2D(uVariation, fract(flat * 0.09)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(flat * 0.53)).r - 0.43) * 0.9 + bent * 0.22;
             float own = face.x + face.y * 16.0;
             edge *= other > own ? 1.0 : -1.0;
             share = clamp(((code - other) * 1.1111 - 0.5 - edge * 0.75) * 2.4 + 0.5, 0.0, 1.0);
@@ -273,10 +275,16 @@ void main() {
             sandy = mix(abs(own - 7.0) < 0.5 ? 1.0 : 0.0, abs(other - 7.0) < 0.5 ? 1.0 : 0.0, share);
             // Large stones, small ones show their pattern. Bent, no stone is
             // like the next.
-            rock = abs(own - 1.0) < 0.5 ? 1.0 : 0.0;
+            // Gravel and the basalt of a volcano, tiles 8 and 93, stay on
+            // every slope, and are dull until rain falls.
+            float black = abs(own - 93.0) < 0.5 ? 1.0 : 0.0;
+            float dark = abs(other - 93.0) < 0.5 ? 1.0 : 0.0;
+            polish = 1.0 - mix(abs(own - 8.0) < 0.5 ? 1.0 : black, abs(other - 8.0) < 0.5 ? 1.0 : dark, share);
+            bare *= polish;
+            rock = abs(own - 1.0) < 0.5 ? 1.0 : black;
             vec2 large = flat * 0.29 + bent;
             uv = (face + fract(mix(flat, large, rock)) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
-            float stone = abs(other - 1.0) < 0.5 ? 1.0 : 0.0;
+            float stone = abs(other - 1.0) < 0.5 ? 1.0 : dark;
             beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
             ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
             // Sandstone lies in level layers, whichever way a slope looks.
@@ -370,7 +378,7 @@ void main() {
     // Where no sky is left the sun never comes, whatever the map has seen.
     lit *= clamp(vSurface.x * 24.0, 0.0, 1.0);
     vec3 halfway = normalize(uSunDir - ray);
-    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * (1.0 + wet * 3.0);
+    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * (polish + wet * 3.0);
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
     vec3 light = sky + sun * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
     // A wet floor mirrors a little of the sky.
