@@ -115,7 +115,6 @@ impl Own {
         }
     }
     /// None if the card has no 3D
-    #[allow(dead_code)] // for programs, #3105
     pub(super) fn with<T>(&self, work: impl FnOnce(&mut Engine<Kernel>) -> T) -> Option<T> {
         self.0.borrow_mut().as_mut().map(work)
     }

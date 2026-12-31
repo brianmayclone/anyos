@@ -5,6 +5,9 @@ extern crate alloc;
 #[path = "../../../drivers/nt/wddm/user.rs"]
 #[allow(dead_code)]
 mod user;
+#[path = "../../../drivers/nt/wddm/render.rs"]
+#[allow(dead_code)]
+mod render;
 #[path = "../../../drivers/nt/wddm/client.rs"]
 #[allow(dead_code)]
 mod client;
@@ -99,7 +102,7 @@ impl Made {
     }
 }
 const WIDTHS: [bool; 2] = [false, true];
-fn call(op: Op, made: Made, cards: &impl Adapters) -> (Status, Memory) {
+fn call(op: Op, made: Made, cards: &(impl Adapters + render::Render)) -> (Status, Memory) {
     let memory = Memory::new(&made.0);
     (serve(op, BASE, made.1, &memory, cards), memory)
 }
@@ -267,4 +270,60 @@ fn answers_from_the_bus() {
     assert_eq!(ask(48, 4).0, NOT_SUPPORTED);
     assert_eq!(card.answer(31, &mut [1, 0, 0, 0].repeat(7)), INVALID_PARAMETER, "there is no second card behind it");
     assert_eq!(card.answer(31, &mut []), INVALID_PARAMETER);
+}
+
+// Calls for 3D have their own test, wddm_render.rs.
+macro_rules! refuse {
+    ($card:ident: $($name:ident($($t:ty),*) -> $r:ty;)*) => { impl render::Render for $card { $(
+        #[allow(unused_variables)]
+        fn $name(&self, $(_: $t),*) -> render::Result<$r> { Err(NOT_SUPPORTED) }
+    )* } };
+}
+refuse! { Cards:
+    create_device(u32) -> u32;
+    destroy_device(u32) -> ();
+    create_context(u32, u32, &mut Vec<u8>) -> u32;
+    destroy_context(u32) -> ();
+    create_allocations(u32, &[u8], &mut [render::Made]) -> ();
+    destroy_allocations(u32, &[u32]) -> ();
+    create_paging_queue(u32) -> (u32, render::Fence);
+    destroy_paging_queue(u32) -> ();
+    paged(u32) -> u64;
+    resident(u32, &[u32]) -> ();
+    evict(u32, &[u32]) -> ();
+    map(u32, render::View) -> u64;
+    reserve(u32, render::View) -> u64;
+    free(u32, u64, u64) -> ();
+    submit(u32, u64, u32, Vec<u8>) -> ();
+    create_fence(u32, u64) -> render::Fence;
+    destroy_fence(u32) -> ();
+    signal(u32, &[(u32, u64)]) -> ();
+    wait(u32, &[(u32, u64)], bool) -> ();
+    queue(u32, &[(u32, u64)], bool) -> ();
+    lock(u32, u32) -> u64;
+    unlock(u32, u32) -> ();
+}
+refuse! { Nobody:
+    create_device(u32) -> u32;
+    destroy_device(u32) -> ();
+    create_context(u32, u32, &mut Vec<u8>) -> u32;
+    destroy_context(u32) -> ();
+    create_allocations(u32, &[u8], &mut [render::Made]) -> ();
+    destroy_allocations(u32, &[u32]) -> ();
+    create_paging_queue(u32) -> (u32, render::Fence);
+    destroy_paging_queue(u32) -> ();
+    paged(u32) -> u64;
+    resident(u32, &[u32]) -> ();
+    evict(u32, &[u32]) -> ();
+    map(u32, render::View) -> u64;
+    reserve(u32, render::View) -> u64;
+    free(u32, u64, u64) -> ();
+    submit(u32, u64, u32, Vec<u8>) -> ();
+    create_fence(u32, u64) -> render::Fence;
+    destroy_fence(u32) -> ();
+    signal(u32, &[(u32, u64)]) -> ();
+    wait(u32, &[(u32, u64)], bool) -> ();
+    queue(u32, &[(u32, u64)], bool) -> ();
+    lock(u32, u32) -> u64;
+    unlock(u32, u32) -> ();
 }

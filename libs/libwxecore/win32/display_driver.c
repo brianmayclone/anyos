@@ -148,3 +148,37 @@ u32 WIN(D3DKMTOpenAdapterFromHdc, 4) D3DKMTOpenAdapterFromHdc(OpenFromDc *open) 
     open->adapter = open->luid[0] = open->luid[1] = open->source = 0;
     return NOT_SUPPORTED;
 }
+
+// These have no structure of their own, or nothing behind them. A driver looks
+// for all of them by name before it uses any.
+#define REFUSED(name) u32 WIN(D3DKMT##name, 4) D3DKMT##name(const void *data) { \
+    return data ? NOT_SUPPORTED : INVALID_PARAMETER; }
+#ifndef _M_IX86 // dc_memory.c has them for 32 bits.
+REFUSED(CreateDCFromMemory)
+REFUSED(DestroyDCFromMemory)
+#endif
+REFUSED(PresentMultiPlaneOverlay2)
+REFUSED(RegisterBudgetChangeNotification)
+REFUSED(UnregisterBudgetChangeNotification)
+REFUSED(WaitForIdle)
+// All programs have the same priority on a card.
+enum { NORMAL_CLASS = 2, HIGHEST_CLASS = 5, ACCESS_DENIED = 0xc0000022u };
+u32 WIN(D3DKMTGetProcessSchedulingPriorityClass, 8) D3DKMTGetProcessSchedulingPriorityClass(uintptr_t process, u32 *class) {
+    if (!process || !class) return INVALID_PARAMETER;
+    *class = NORMAL_CLASS;
+    return 0;
+}
+u32 WIN(D3DKMTSetProcessSchedulingPriorityClass, 8) D3DKMTSetProcessSchedulingPriorityClass(uintptr_t process, u32 class) {
+    if (!process || class > HIGHEST_CLASS) return INVALID_PARAMETER;
+    return class == NORMAL_CLASS ? 0 : ACCESS_DENIED;
+}
+// No program can own the whole screen.
+u32 WIN(D3DKMTReleaseProcessVidPnSourceOwners, 4) D3DKMTReleaseProcessVidPnSourceOwners(uintptr_t process) {
+    return process ? 0 : INVALID_PARAMETER;
+}
+u32 WIN(D3DKMTCheckExclusiveOwnerShip, 0) D3DKMTCheckExclusiveOwnerShip(void) { return 0; }
+u32 WIN(D3DKMTShareObjects, 20) D3DKMTShareObjects(u32 count, const u32 *objects, const void *names, u32 access,
+                                                   uintptr_t *shared) {
+    (void)names, (void)access;
+    return count && objects && shared ? NOT_SUPPORTED : INVALID_PARAMETER;
+}

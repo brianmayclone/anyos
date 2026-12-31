@@ -8,6 +8,7 @@
 //!
 //! Names, fields and sizes follow d3dkmthk.h and d3dukmdt.h of
 //! github.com/microsoft/libdxg (MIT). tests/drivers/nt/wddm_sizes.sh compares them.
+use super::render::{self, Render};
 use alloc::{vec, vec::Vec};
 
 pub type Status = u32;
@@ -221,7 +222,7 @@ impl Fields {
 }
 
 /// Serves one call of a program. `at` is the address of its structure.
-pub fn serve(op: Op, at: u64, narrow: bool, user: &impl User, cards: &impl Adapters) -> Status {
+pub fn serve(op: Op, at: u64, narrow: bool, user: &impl User, cards: &(impl Adapters + Render)) -> Status {
     if at == 0 {
         return INVALID_PARAMETER;
     }
@@ -276,8 +277,8 @@ pub fn serve(op: Op, at: u64, narrow: bool, user: &impl User, cards: &impl Adapt
             }
             with_private(user, from, bytes, |data| cards.escape(Escape { adapter, device, context, flags }, data))
         }
-        // Memory, jobs, fences and pictures of a card: known to drivers, not served yet.
-        _ => NOT_SUPPORTED,
+        // Devices, memory, work and fences. What is not there yet is refused there.
+        _ => render::serve(op, &fields.data, at, narrow, user, cards),
     }
 }
 

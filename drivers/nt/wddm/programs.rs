@@ -4,43 +4,51 @@
 //! `Adapter::request`, always with copies.
 use super::{
     abi::ddi,
-    adapter::{self, Adapter as Running},
+    adapter::{self, find, Adapter as Running},
     client::{self, Card, Handles},
+    rendering,
     user::{self, Adapter, Adapters, Escape, Luid, Status, INVALID_PARAMETER, NOT_SUPPORTED, SUCCESS},
 };
 use super::super::{storport::set, wdf::call};
-use crate::sync::spinlock::Spinlock;
+use crate::{fs::vfs::shm::Object, sync::spinlock::Spinlock};
 use alloc::{vec, vec::Vec};
 
 /// STATUS_DEVICE_REMOVED
-const GONE: Status = 0xc000_02b6;
+pub(super) const GONE: Status = 0xc000_02b6;
 /// `DXGKARG_QUERYADAPTERINFO`: kind, input, its size, output, its size, flags
 const QUESTION: usize = 48;
 
 static HANDLES: Spinlock<Handles> = Spinlock::new(Handles::new());
 
-/// The cards for the program with this address space
-struct Program(u64);
-
-fn find(luid: Luid) -> Option<&'static Running> {
-    adapter::running().into_iter().find(|a| a.luid() == luid)
+/// Memory of the kernel in the calling program, which it can only read
+pub(crate) trait Memory {
+    fn show(&self, pages: &Object) -> Option<u64>;
+    fn hide(&self, at: u64);
 }
-impl Program {
+
+/// The cards for the program with this address space
+pub(super) struct Program<'a> {
+    pub(super) owner: u64,
+    pub(super) user: &'a dyn Memory,
+}
+impl Program<'_> {
+    pub(super) fn luid(&self, handle: u32) -> Result<Luid, Status> {
+        HANDLES.lock().card(self.owner, handle).ok_or(INVALID_PARAMETER)
+    }
     fn card(&self, handle: u32) -> Result<&'static Running, Status> {
-        let luid = HANDLES.lock().card(self.0, handle).ok_or(INVALID_PARAMETER)?;
-        find(luid).ok_or(GONE)
+        find(self.luid(handle)?).ok_or(GONE)
     }
 }
-impl Adapters for Program {
+impl Adapters for Program<'_> {
     fn list(&self) -> Vec<Adapter> {
         adapter::running().iter().map(|a| Adapter { luid: a.luid(), sources: a.sources() }).collect()
     }
     fn open(&self, luid: Luid) -> Result<u32, Status> {
         find(luid).ok_or(INVALID_PARAMETER)?;
-        HANDLES.lock().open(self.0, luid)
+        HANDLES.lock().open(self.owner, luid)
     }
     fn close(&self, handle: u32) -> Status {
-        HANDLES.lock().close(self.0, handle)
+        HANDLES.lock().close(self.owner, handle)
     }
     fn query(&self, handle: u32, kind: u32, data: &mut [u8]) -> Status {
         let card = match self.card(handle) {
@@ -99,13 +107,14 @@ fn ask(card: &Running, data: &mut [u8]) -> Status {
 }
 
 /// One call of a program with the address space `owner`. Returns an NTSTATUS.
-pub(crate) fn serve(op: u32, at: u64, narrow: bool, owner: u64, user: &impl user::User) -> Status {
+pub(crate) fn serve(op: u32, at: u64, narrow: bool, owner: u64, user: &(impl user::User + Memory)) -> Status {
     match user::Op::new(op) {
-        Some(op) => user::serve(op, at, narrow, user, &Program(owner)),
+        Some(op) => user::serve(op, at, narrow, user, &Program { owner, user }),
         None => NOT_SUPPORTED,
     }
 }
 /// The program has ended.
 pub(crate) fn ended(owner: u64) {
+    rendering::ended(owner);
     HANDLES.lock().forget(owner);
 }

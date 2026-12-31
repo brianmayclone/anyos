@@ -8,6 +8,7 @@ use super::{
     ground::{Own, Reports},
     port::{self, Table},
     present::{self, Picture, Screen},
+    rendering,
 };
 use super::super::{
     context::{self, Context},
@@ -93,7 +94,16 @@ pub(super) fn running() -> Vec<&'static Adapter> {
     ALL.lock().iter().copied().filter(|a| a.ready.load(Ordering::Acquire) && !a.host.domain.dead()).collect()
 }
 
+/// The running card with this number
+pub(super) fn find(luid: [u32; 2]) -> Option<&'static Adapter> {
+    running().into_iter().find(|a| a.luid() == luid)
+}
+
 impl Adapter {
+    /// Work for the control thread that nobody waits for
+    pub(super) fn later(&self, work: impl FnOnce(&Adapter) + Send + 'static) {
+        self.jobs.lock().push_back(Box::new(work));
+    }
     /// The only way into the driver for threads that are not its own. The work
     /// runs on the control thread, inside the gate, because a fault there ends
     /// the thread. `None` if the card is gone before the work is done.
@@ -370,14 +380,19 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
         // The lock ends before the driver is called.
         let job = a.jobs.lock().pop_front();
         match job {
-            Some(job) => job(a),
+            Some(job) => {
+                job(a);
+                rendering::publish(a);
+            }
             None => {
-                // Nobody waits for work yet, #3105.
+                // Programs see the end of their work in their fences.
                 a.engine.poll();
+                rendering::publish(a);
                 context::outside(|| context::pause(1));
             }
         }
     }
     ALL.lock().retain(|other| !core::ptr::eq(*other, a));
+    rendering::gone(a.luid());
     "device stopped".into()
 }
