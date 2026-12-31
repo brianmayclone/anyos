@@ -103,9 +103,16 @@ impl<'a> Plants<'a> {
             block::LEAVES if super::cove::old_crown(world, [x, y, z]) => {
                 let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
                 super::cove::shoots(
-                    &mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z),
+                    &mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z), block::LEAVES,
                     world.in_flower(x, z), self.far || self.bare,
                 );
+                return None;
+            }
+            // The end of a bough that grew past the trunk of another tree. What
+            // somebody planted keeps the shape of a hedge.
+            block::NEEDLES if !world.modifications.contains_key(&(x, y, z)) => {
+                let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
+                super::cove::shoots(&mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z), block::NEEDLES, false, self.far || self.bare);
                 return None;
             }
             block::LEAVES | block::NEEDLES => {

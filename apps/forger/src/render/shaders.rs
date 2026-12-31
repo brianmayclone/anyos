@@ -10,6 +10,8 @@ uniform mat4 uMVP;
 uniform mat4 uLightMVP;
 uniform float uSunBrightness;
 uniform vec3 uSunDir;
+uniform vec3 uWind;
+uniform vec3 uGale;
 varying vec2 vTexCoord;
 varying float vLighting;
 varying float vDist;
@@ -20,6 +22,15 @@ varying vec3 vTangentSun;
 varying vec2 vPatch;
 void main() {
     vec4 worldPos = vec4(aPosition, 1.0);
+    // Boughs have shorter normals and swing in the wind, see `VS_TERRAIN`.
+    if (aTexCoord.x < 0.0 && (aTranslucency < 0.005 || aTranslucency > 0.085)) {
+        float less = clamp(5.0 - length(aNormal) * 5.0, 0.0, 1.0);
+        if (less > 0.004) {
+            float gust = 0.6 + 0.4 * sin(uWind.x - aPosition.x * 0.16 - aPosition.z * 0.07);
+            float swing = sin(uWind.y - aPosition.x * 0.41 + aPosition.z * 0.33) * gust;
+            worldPos += vec4(uGale.x, 0.0, uGale.y, 0.0) * less * (0.30 * gust + 0.12 * swing);
+        }
+    }
     gl_Position = uMVP * worldPos;
     vTexCoord = aTexCoord;
     vec3 normal = normalize(aNormal);
@@ -41,6 +52,9 @@ void main() {
     float sunTerm = mix(0.08, 0.61, uSunBrightness) * sunDiffuse;
     float transmit = mix(0.04, 0.42, uSunBrightness) * sunBack * max(aTranslucency, 0.0);
     float light = mix(aLight, 1.0, clamp((aTranslucency - 0.9) * 10.0, 0.0, 1.0));
+    // The waves keep the shore wet and dark, see `FS_TERRAIN`. Caves stay as
+    // they are.
+    light *= 1.0 - clamp(aLight * 6.0 - 3.6, 0.0, 1.0) * clamp(65.65 - aPosition.y, 0.0, 0.45);
     vLighting = clamp((ambient + sunTerm + transmit) * light, 0.12, 1.15);
     vDist = gl_Position.w;
     vShadowCoord = uLightMVP * worldPos;

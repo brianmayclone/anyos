@@ -76,6 +76,7 @@ pub fn build(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, cx:
     for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
         let (wx, wz) = (cx * 16 + x as i32, cz * 16 + z as i32);
         let from = out.len();
+        let shoots = [cards.main.len(), cards.close.len()];
         for y in 1..=chunk.max_y {
             if matches!(chunk.get(x, y, z), block::WOOD_LOG | block::NEEDLES) && stem(world, wx, y as i32, wz) {
                 layer(out, cards, world, [wx, y as i32, wz], far, bare);
@@ -83,6 +84,11 @@ pub fn build(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, cx:
         }
         if far {
             super::distant::root(&mut out[from..], wx, wz);
+        } else {
+            // Its boughs are stiffer than those of an oak.
+            for part in [&mut out[from..], &mut cards.main[shoots[0]..], &mut cards.close[shoots[1]..]] {
+                foliage::sway(part, [wx as f32 + 0.5, wz as f32 + 0.5], f32::MAX, 0.7);
+            }
         }
     }
 }

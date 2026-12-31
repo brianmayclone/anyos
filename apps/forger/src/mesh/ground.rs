@@ -16,6 +16,9 @@ const TILE: f32 = 0.0007;
 /// the shape of the face counts, not the direction its light comes from.
 const FROM_X: f32 = 4.0;
 const FROM_Z: f32 = 8.0;
+/// How much shorter a normal is without any sun, and at the tip of a bough, see
+/// `foliage::sway`. The lengths above have to stay apart.
+pub(super) const SHORT: f32 = 0.2;
 
 pub(super) fn leaning(corners: [[f32; 3]; 3], normal: [f32; 3]) -> [f32; 3] {
     let [a, b, c] = corners;
@@ -73,6 +76,10 @@ pub struct Ground {
     tiles: Vec<block::Id>,
     /// Gravel that a volcano threw onto its own basalt.
     ashes: Vec<bool>,
+    /// Nobody blends two materials, which needs a card for 3D.
+    bare: bool,
+    /// Lost sun of each point, see `sunny`. Empty where nobody asked for it.
+    shade: Vec<f32>,
     /// Cells of old paving level with the land, see `paving`.
     paved: Vec<Option<i32>>,
 }
@@ -112,6 +119,11 @@ pub(super) fn black(tile: block::Id, ashes: bool) -> f32 {
 /// Whether two materials are the rock and the cinders of a volcano.
 pub(super) fn volcanic(a: block::Id, b: block::Id) -> bool {
     matches!((a, b), (block::BASALT, block::GRAVEL) | (block::GRAVEL, block::BASALT))
+}
+
+/// A column that lies level, drawn as a slope is.
+fn level(cell: i32, ends: [Option<Corner>; 4]) -> Slope {
+    Slope { cell, corners: [cell as f32 + 1.0; 4], shared: ends.map(|c| c.is_some_and(|c| c.joins(cell))) }
 }
 
 /// Whether a column of gravel meets cinders, or is some itself. Basalt takes
@@ -295,11 +307,55 @@ impl Ground {
                 let (x, z) = (i % 16, i / 16);
                 let own = columns[(z + 1) * WIDE + x + 1].cell()?;
                 let ends = [0, 1, 17, 18].map(|k| corners[z * 17 + x + k].0);
-                let level = || Slope { cell: own, corners: [own as f32 + 1.0; 4], shared: ends.map(|c| c.is_some_and(|c| c.joins(own))) };
-                Slope::new(own, ends).or_else(|| (cinders(&tiles, &ashes, x, z) || beside(&tiles, x, z).is_some()).then(level))
+                Slope::new(own, ends).or_else(|| (cinders(&tiles, &ashes, x, z) || beside(&tiles, x, z).is_some()).then(|| level(own, ends)))
             })
             .collect();
-        Self { from, columns, corners, slopes, tiles, ashes, paved }
+        Self { from, columns, corners, slopes, tiles, ashes, bare: false, shade: Vec::new(), paved }
+    }
+
+    /// Without a card for 3D cinders are basalt too. It is darker where none
+    /// lie, with soft borders, and level rock like its slopes.
+    pub fn unblended(mut self, bare: bool) -> Self {
+        self.bare = bare;
+        for i in (0..256).filter(|_| bare) {
+            let at = (i / 16 + 1) * WIDE + i % 16 + 1;
+            if let (None, block::BASALT, Some(cell)) = (&self.slopes[i], self.tiles[at], self.columns[at].cell()) {
+                self.slopes[i] = Some(level(cell, [0, 1, 17, 18].map(|k| self.corners[i / 16 * 17 + i % 16 + k].0)));
+            }
+        }
+        self
+    }
+
+    /// Tell the shader where snow stays longer. Level ground in the shade shows
+    /// its corners like a slope. Without a card for 3D nothing reads it.
+    pub fn shaded(mut self, world: &World) -> Self {
+        if self.bare {
+            return self;
+        }
+        self.shade = super::sunny::shade(world, self.from[0] >> 4, self.from[1] >> 4);
+        for i in 0..256 {
+            let ends = [0, 1, 17, 18].map(|k| i / 16 * 17 + i % 16 + k);
+            if self.slopes[i].is_none() && ends.iter().any(|&k| self.shade[k] > 0.0) {
+                self.slopes[i] = self.cell(i % 16, i / 16).map(|cell| level(cell, ends.map(|k| self.corners[k].0)));
+            }
+        }
+        self
+    }
+
+    /// Normal of a point, shorter the more it lies in the shade.
+    fn dim(&self, point: usize) -> [f32; 3] {
+        let normal = self.corners[point].1;
+        self.shade.get(point).map_or(normal, |s| scale(normal, 1.0 - SHORT * s))
+    }
+
+    /// The tile of a face from above, and how light it is at each corner.
+    fn shade(&self, cell: MaskCell, x: usize, z: usize) -> (block::Id, [f32; 4]) {
+        let light = FACE_LIGHT[0] * cell.sky();
+        if !self.bare || cell.tex_id != block::BASALT && !self.ashes(x, z) {
+            return (cell.tex_id, [light; 4]);
+        }
+        let ashes = |k: usize| [0, 1, WIDE, WIDE + 1].iter().filter(|&d| self.ashes[(z + k / 2) * WIDE + x + k % 2 + d]).count();
+        (block::BASALT, [0, 1, 2, 3].map(|k| light * (0.6 + ashes(k) as f32 * 0.1)))
     }
 
     /// From afar paving is a block like any other.
@@ -444,13 +500,13 @@ impl Ground {
     }
 
     fn top(&self, out: &mut Vec<f32>, x: i32, z: i32, slope: &Slope, cell: MaskCell) {
-        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let first = ((z - self.from[1]) * 17 + x - self.from[0]) as usize;
-        let light = FACE_LIGHT[0] * cell.sky();
         let (column, row) = ((x - self.from[0]) as usize, (z - self.from[1]) as usize);
         if crowded(&self.tiles, &self.ashes, column, row) {
             return self.fan(out, [x, z], slope, cell);
         }
+        let (tile, lights) = self.shade(cell, column, row);
+        let (u0, v0, u1, v1) = textures::block_uv(tile);
         let other = beside(&self.tiles, column, row).unwrap_or(if cinders(&self.tiles, &self.ashes, column, row) { block::BASALT } else { cell.tex_id });
         let shares = [0, 1, 2, 3].map(|k| if other == cell.tex_id { 0.0 } else { share(&self.tiles, &self.ashes, column, row, k, other) });
         let order = if slope.split() { [0, 3, 1, 0, 2, 3] } else { [0, 2, 1, 1, 2, 3] };
@@ -461,7 +517,7 @@ impl Ground {
             let at = place(k);
             // Negative values carry their own place on the tile.
             let uv = (-[u0, u1][dx], [v0, v1][dz]);
-            push_vertex(out, at, uv, light, leaning(face, self.corners[first + dx + dz * 17].1), mark(other, shares[k]));
+            push_vertex(out, at, uv, lights[k], leaning(face, self.dim(first + dx + dz * 17)), mark(other, shares[k]));
         }
     }
 
@@ -469,20 +525,25 @@ impl Ground {
     /// every side, each runs into what lies there. They keep to the two
     /// planes of the slope, the middle lies on its fold.
     fn fan(&self, out: &mut Vec<f32>, [x, z]: [i32; 2], slope: &Slope, cell: MaskCell) {
-        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let (column, row) = ((x - self.from[0]) as usize, (z - self.from[1]) as usize);
-        let light = FACE_LIGHT[0] * cell.sky();
-        let normal = |k: usize| self.corners[(row + k / 2) * 17 + column + k % 2].1;
+        let (tile, lights) = self.shade(cell, column, row);
+        let (u0, v0, u1, v1) = textures::block_uv(tile);
+        let light = lights.iter().sum::<f32>() * 0.25;
+        let normal = |k: usize| self.dim((row + k / 2) * 17 + column + k % 2);
         let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
         let fold = if slope.split() { [0, 3] } else { [1, 2] };
         let half = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| (a[i] + b[i]) * 0.5);
-        let (middle, up) = (half(place(fold[0]), place(fold[1])), normalize(half(normal(fold[0]), normal(fold[1]))));
+        let (middle, up) = (half(place(fold[0]), place(fold[1])), {
+            // The mean of two directions is shorter, and that would be shade.
+            let [a, b] = fold.map(normal);
+            scale(normalize(half(normalize(a), normalize(b))), (length(a) + length(b)) * 0.5)
+        });
         for [a, b] in [[3, 1], [1, 0], [0, 2], [2, 3]] {
             let (other, shares) = border(&self.tiles, &self.ashes, column, row, [a, b]);
             let face = [middle, place(a), place(b)];
             push_vertex(out, middle, (-(u0 + u1) * 0.5, (v0 + v1) * 0.5), light, leaning(face, up), mark(other, 0.0));
             for (k, share) in [(a, shares[0]), (b, shares[1])] {
-                push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), light, leaning(face, normal(k)), mark(other, share));
+                push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), lights[k], leaning(face, normal(k)), mark(other, share));
             }
         }
     }
