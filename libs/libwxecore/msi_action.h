@@ -503,10 +503,13 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
         if (scheduled != NO_MORE)
             return scheduled;
     }
+    // An action may run others of its session, on its own thread.
+    const int inside = !kind && inside_action(session);
     lock_slots();
     struct Slot *slot = lookup(session, SESSION);
-    if (!slot || slot->action_running || (slot->session->script_mode != 0) != (kind != 0))
+    if (!slot || (slot->action_running && !inside) || (slot->session->script_mode != 0) != (kind != 0))
         return finish(slot ? 170 : BAD_HANDLE);
+    const unsigned outer = slot->action_running;
     unsigned db = add_slot(DATABASE, slot->db, NULL, 0);
     if (!db)
         return finish(NO_MEMORY);
@@ -517,7 +520,7 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     if (status != NO_MORE) {
         MsiCloseHandle(db);
         lock_slots();
-        slot->action_running = 0;
+        slot->action_running = outer;
         return finish(status);
     }
     unsigned row = 0;
@@ -559,7 +562,7 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     MsiCloseHandle(row);
     MsiCloseHandle(db);
     lock_slots();
-    slot->action_running = 0;
+    slot->action_running = outer;
     return finish(result);
 }
 

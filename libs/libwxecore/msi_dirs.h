@@ -429,8 +429,7 @@ static unsigned move_directory(unsigned handle, struct Database *db, const Unit 
 
 unsigned API MsiSetTargetPathW(unsigned handle, const Unit *name, const Unit *value) {
     if (!name || !*name || !value) return INVALID;
-    unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
-    int immediate = slot != UINT32_MAX && (uintptr_t)FlsGetValue(slot) == handle;
+    int immediate = inside_action(handle);
     lock_slots();
     struct Slot *s = lookup(handle, SESSION);
     if (!s) return finish(BAD_HANDLE);
