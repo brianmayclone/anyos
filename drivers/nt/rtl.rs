@@ -206,7 +206,7 @@ unsafe extern "win64" fn append_wide(out: *mut u16, room: usize, text: *const u1
     OK as i32
 }
 unsafe extern "win64" fn clear(out: *mut u8, bytes: usize) {
-    out.write_bytes(0, bytes);
+    super::context::moving(out, out, bytes, || out.write_bytes(0, bytes));
 }
 
 // ---- security identifiers, lists, descriptors -----------------------------------------------------

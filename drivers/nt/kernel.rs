@@ -451,7 +451,13 @@ pub(super) fn spawn(routine: u64, argument: u64, second: u64) -> bool {
     spawn_with(routine, argument, second, 0)
 }
 fn spawn_with(routine: u64, argument: u64, second: u64, object: u64) -> bool {
-    let Some(domain) = context::domain() else { return false };
+    context::domain().is_some_and(|domain| start(domain, routine, argument, second, object))
+}
+/// The same from a thread outside the driver
+pub(super) fn spawn_in(domain: &'static context::Domain, routine: u64, argument: u64) -> bool {
+    start(domain, routine, argument, 0, 0)
+}
+fn start(domain: &'static context::Domain, routine: u64, argument: u64, second: u64, object: u64) -> bool {
     STARTS.lock().push(Start { routine, argument, second, object, domain });
     scheduler::spawn_worker(thread, 55, "nt_thread") != 0 || {
         STARTS.lock().retain(|s| s.argument != argument || s.routine != routine);
@@ -669,11 +675,11 @@ unsafe extern "win64" fn memcpy_s(out: *mut u8, size: usize, from: *const u8, n:
     if n > size {
         return RANGE;
     }
-    core::ptr::copy(from, out, n);
+    context::moving(out, from, n, || core::ptr::copy(from, out, n));
     0
 }
 unsafe extern "win64" fn compare_memory(a: *const u8, b: *const u8, n: usize) -> usize {
-    (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count()
+    context::moving(a, b, n, || (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count())
 }
 unsafe extern "win64" fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     for i in 0..n {

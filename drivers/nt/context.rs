@@ -10,7 +10,7 @@ use crate::{
     task::scheduler,
 };
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{compiler_fence, AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 /// One device with its own copy of the driver
 pub(super) struct Domain {
@@ -22,6 +22,7 @@ pub(super) struct Domain {
     /// How many of them ran, for the trace
     ran: AtomicU32,
     pub(super) timers: super::system::Timers,
+    pub(super) work: super::workers::Queue,
 }
 
 pub(super) struct Context {
@@ -29,6 +30,8 @@ pub(super) struct Context {
     /// Microseconds of short waits since this thread last left the gate
     stalled: AtomicU32,
     domain: Option<&'static Domain>,
+    /// What the kernel moves for the driver right now: two addresses and a length
+    moving: [AtomicU64; 3],
 }
 static THREADS: Spinlock<Vec<(u32, &'static Context)>> = Spinlock::new(Vec::new());
 
@@ -40,6 +43,24 @@ static DOMAINS: Spinlock<Vec<&'static Domain>> = Spinlock::new(Vec::new());
 fn entered() -> Option<&'static Domain> {
     let tid = scheduler::current_tid();
     DOMAINS.lock().iter().copied().find(|d| d.gate.is_owned_by_thread(tid))
+}
+
+/// Move or compare memory for the driver. A wrong address of it stops the driver, not
+/// the system, so `run` takes no lock and asks for no memory.
+pub(super) fn moving<T>(a: *const u8, b: *const u8, bytes: usize, run: impl FnOnce() -> T) -> T {
+    let context = current();
+    let set = |bytes: usize| {
+        compiler_fence(Ordering::SeqCst);
+        if let Some(c) = context {
+            let all = [a as u64, b as u64, bytes as u64];
+            c.moving.iter().zip(all).for_each(|(to, value)| to.store(value, Ordering::Relaxed));
+        }
+        compiler_fence(Ordering::SeqCst);
+    };
+    set(bytes);
+    let result = run();
+    set(0);
+    result
 }
 
 /// Later routines of this thread run with this context.
@@ -60,7 +81,7 @@ fn current() -> Option<&'static Context> {
 
 impl Context {
     pub(super) const fn new() -> Self {
-        Self { irql: AtomicU8::new(0), stalled: AtomicU32::new(0), domain: None }
+        Self { irql: AtomicU8::new(0), stalled: AtomicU32::new(0), domain: None, moving: [const { AtomicU64::new(0) }; 3] }
     }
     /// Join a domain and enter its gate.
     pub(super) fn join(domain: &'static Domain) -> &'static Context {
@@ -82,6 +103,24 @@ impl Context {
         self.irql.store(old, Ordering::Relaxed);
         result
     }
+    /// The present exception comes from an address in `moving`.
+    fn moves(&self, vector: u64) -> bool {
+        let [a, b, bytes] = self.moving.each_ref().map(|v| v.load(Ordering::Relaxed));
+        if bytes == 0 {
+            return false;
+        }
+        // No page fault tells the address if it is none at all.
+        let real = |at: u64| !(0x8000_0000_0000..0xffff_8000_0000_0000).contains(&at);
+        match vector {
+            14 => {
+                let address: u64;
+                unsafe { core::arch::asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags)) };
+                address.wrapping_sub(a) < bytes || address.wrapping_sub(b) < bytes
+            }
+            12 | 13 => [a, b].iter().any(|at| !real(*at) || !real(at.wrapping_add(bytes - 1))),
+            _ => false,
+        }
+    }
     pub(super) fn raise(&self, level: u8) -> u8 {
         self.irql.fetch_max(level, Ordering::Relaxed)
     }
@@ -99,6 +138,7 @@ impl Domain {
             calls: Spinlock::new(VecDeque::new()),
             ran: AtomicU32::new(0),
             timers: Spinlock::new(Vec::new()),
+            work: super::workers::Queue::new(),
         }
     }
     pub(super) fn enter(&self) {
@@ -353,20 +393,26 @@ fn show_calls(rsp: u64) {
 pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -> bool {
     // Also after a jump through an empty or wild pointer of the driver.
     let wild = *rip < 0xffff_8000_0000_0000;
-    let known = current().is_some();
-    if !(wild && known || super::memory::in_image(*rip)) {
+    let helper = !wild && !super::memory::in_image(*rip);
+    if helper && !current().is_some_and(|c| c.moves(vector)) {
         return false;
     }
-    if !known {
+    if current().is_none() {
         // With the gate it is certain which device has to end instead of the system.
-        let threads: Vec<u32> = THREADS.lock().iter().map(|(t, _)| *t).collect();
-        crate::serial_println!(
-            "NT driver: thread {} on processor {} is not among those of drivers {:?}",
-            scheduler::current_tid(), crate::arch::hal::cpu_id(), threads
-        );
-        if entered().is_none() {
+        let found = entered().is_some();
+        if found || !wild {
+            let threads: Vec<u32> = THREADS.lock().iter().map(|(t, _)| *t).collect();
+            crate::serial_println!(
+                "NT driver: thread {} on processor {} is not among those of drivers {:?}",
+                scheduler::current_tid(), crate::arch::hal::cpu_id(), threads
+            );
+        }
+        if !found {
             return false;
         }
+    }
+    if helper {
+        crate::serial_println!("NT driver: a wrong address for a function that moves memory");
     }
     if wild {
         let caller = unsafe { (*rsp as *const u64).read_volatile() };
@@ -394,40 +440,8 @@ pub(crate) fn uses_fpu(rip: u64) -> bool {
     super::memory::in_image(rip)
 }
 
-/// A driver crashes on a thread whose context is gone. The gate has to open for the
-/// other threads of its device.
 #[cfg(feature = "kunit")]
-pub(crate) fn test_lost_context(ctx: &mut crate::kunit::TestContext) {
-    static DOMAIN: Spinlock<Option<&'static Domain>> = Spinlock::new(None);
-    static CAUGHT: AtomicBool = AtomicBool::new(false);
-    extern "C" fn crash() {
-        let domain = *DOMAIN.lock();
-        if let Some(domain) = domain {
-            Context::join(domain);
-            leave();
-            let mut stack = [0u64; 64];
-            let (mut rip, mut rsp) = (0xffff_f800_0000_1000, &raw mut stack[40] as u64);
-            CAUGHT.store(caught(&mut rip, &mut rsp), Ordering::Release);
-            crashed();
-        }
-        scheduler::exit_current(0);
-    }
-    fn caught(rip: &mut u64, rsp: &mut u64) -> bool {
-        entered().is_some() && domain().is_none() && intercept(rip, rsp, 13, 0)
-    }
-    let domain: &'static Domain = Box::leak(Box::new(Domain::new()));
-    *DOMAIN.lock() = Some(domain);
-    scheduler::spawn_worker(crash, 50, "nt_crash_test");
-    let end = pit::get_ticks().wrapping_add(2000);
-    while !domain.dead() && (end.wrapping_sub(pit::get_ticks()) as i32) > 0 {
-        pause(1);
-    }
-    let mut free = false;
-    while !free && (end.wrapping_sub(pit::get_ticks()) as i32) > 0 {
-        pause(1);
-        free = domain.gate.try_lock().is_some();
-    }
-    ctx.expect_true(CAUGHT.load(Ordering::Acquire), "the crash is caught");
-    ctx.expect_true(domain.dead(), "the device is stopped");
-    ctx.expect_true(free, "another thread gets the gate");
-}
+#[path = "crash_test.rs"]
+mod crash_test;
+#[cfg(feature = "kunit")]
+pub(crate) use crash_test::{test_crashes, test_work_items};

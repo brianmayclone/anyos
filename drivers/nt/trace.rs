@@ -31,7 +31,7 @@ pub(super) fn left(name: &dyn core::fmt::Debug, status: u32) {
         crate::serial_println!("NT left {:?}: {:#x}", name, status);
     }
 }
-/// Work items run on threads of their own. Which of them never ends?
+/// Which of the work items never ends?
 pub(super) fn work(what: &str, argument: u64) {
     static TOLD: AtomicU32 = AtomicU32::new(0);
     if on() && TOLD.fetch_add(1, Ordering::Relaxed) < 600 {
