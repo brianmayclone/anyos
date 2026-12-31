@@ -14,6 +14,7 @@ type Outcome = Result<(), &'static str>;
 
 struct Job {
     bundle: String,
+    entry_only: bool,
     outcome: Option<Outcome>,
 }
 
@@ -21,8 +22,8 @@ struct Job {
 static JOB: AtomicPtr<Job> = AtomicPtr::new(ptr::null_mut());
 
 /// `done` runs in the thread of the window.
-pub fn start(bundle: &str, done: impl FnOnce(Outcome) + 'static) {
-    let job = Box::into_raw(Box::new(Job { bundle: String::from(bundle), outcome: None }));
+pub fn start(bundle: &str, entry_only: bool, done: impl FnOnce(Outcome) + 'static) {
+    let job = Box::into_raw(Box::new(Job { bundle: String::from(bundle), entry_only, outcome: None }));
     if JOB.compare_exchange(ptr::null_mut(), job, Ordering::AcqRel, Ordering::Acquire).is_err() {
         drop(unsafe { Box::from_raw(job) });
         return done(Err("Another program is being removed. Try again afterwards."));
@@ -54,36 +55,25 @@ fn take() -> Option<Box<Job>> {
 fn work() {
     // The window does not touch the job before this thread has ended.
     if let Some(job) = unsafe { JOB.load(Ordering::Acquire).as_mut() } {
-        job.outcome = Some(remove_program(&job.bundle));
+        job.outcome = Some(remove_program(&job.bundle, job.entry_only));
     }
 }
 
-/// The package a program was installed with, from the records of apkg.
-fn owning_package(records: &str, bundle: &str) -> Option<String> {
-    let records = anyos_std::json::Value::parse(records).ok()?;
-    let owner = records["packages"].as_object()?.iter().find(|(_, package)| {
-        package["files"].as_array().is_some_and(|files| {
-            files.iter().filter_map(|file| file.as_str()).any(|file| {
-                file.strip_prefix(bundle).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-            })
-        })
-    });
-    owner.map(|(name, _)| String::from(name))
+pub(super) fn package_records() -> Option<anyos_std::json::Value> {
+    let records = fs::read_to_string("/System/etc/apkg/installed.json").ok()?;
+    anyos_std::json::Value::parse(&records).ok()
 }
 
 /// apkg removes what it installed and refuses if another package needs it.
-fn remove_program(bundle: &str) -> Outcome {
+fn remove_program(bundle: &str, entry_only: bool) -> Outcome {
     // Programs in the own home folder need no question.
     let _approval = if bundle.starts_with("/Applications/") {
         Some(Action::Applications.request()?)
     } else {
         None
     };
-    let owner = || {
-        let records = fs::read_to_string("/System/etc/apkg/installed.json").ok()?;
-        owning_package(&records, bundle)
-    };
-    if let Some(name) = owner() {
+    let owner = || super::ownership::owning_package(&package_records()?, bundle);
+    if let Some(name) = super::ownership::confirmed_owner(entry_only, owner())? {
         let command = format!("apkg remove {} -y", name);
         let child = process::spawn("/System/bin/apkg", &command);
         if child != u32::MAX {

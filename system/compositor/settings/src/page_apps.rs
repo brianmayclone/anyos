@@ -19,6 +19,7 @@ use ui::Widget;
 use crate::layout;
 
 mod commands;
+mod ownership;
 mod removal;
 
 // ── Capability bit definitions (must match kernel) ──────────────────────────
@@ -86,6 +87,7 @@ struct AppInfo {
     capabilities: String,
     icon_path: String,
     bundle_path: String,
+    entry_only: bool,
     /// What the rights of the app are stored under. Outside the folders of the
     /// system its ID is only a claim, there the path of the bundle counts.
     rights: String,
@@ -373,8 +375,17 @@ fn build_detail_row(card: &ui::Card, label_text: &str, value_text: &str, first: 
 
 fn scan_apps() -> Vec<AppInfo> {
     let mut apps = Vec::new();
+    let mut packages = None;
     for bundle_path in icons::collect_app_bundles().into_iter().chain(icons::collect_personal_app_bundles()) {
         if let Some(mut info) = parse_app_bundle(&bundle_path) {
+            // Read apkg once per list, and only if a Windows shortcut exists.
+            // The removal worker still checks the current owner independently.
+            if info.entry_only {
+                let records = packages.get_or_insert_with(removal::package_records);
+                if let Some(db) = records {
+                    info.entry_only = ownership::owning_package(db, &bundle_path).is_none();
+                }
+            }
             info.rights = if bundle_path.starts_with("/Applications/") { info.id.clone() } else { bundle_path };
             apps.push(info);
         }
@@ -452,6 +463,7 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
     };
 
     Some(AppInfo {
+        entry_only: ownership::windows_launcher(&id, conf_str),
         name,
         id,
         version,
@@ -465,23 +477,38 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
 
 // ── Uninstall ───────────────────────────────────────────────────────────────
 
+fn removal_question(question: &str, name: &str, entry_only: bool) -> String {
+    // The confirmation question is one line. Keep the action visible even
+    // when the shortcut has a long name.
+    let title = i18n::tf(question, &[&name]);
+    if entry_only && ui::measure_text(&title, 0, 14).0 > 334 {
+        let mut name: String = name.chars().take(40).collect();
+        while !name.is_empty() && ui::measure_text(&i18n::tf(question, &[&format!("{}…", name)]), 0, 14).0 > 334 {
+            name.pop();
+        }
+        name.push('…');
+        return i18n::tf(question, &[&name]);
+    }
+    title
+}
+
 /// Programs of anyOS itself have no button: the next update would bring them
 /// back, and without some of them the desktop does not work.
 fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     if app.id.starts_with("com.anyos.") {
         return None;
     }
-    // The bundle of a Windows program only starts it, too. Nothing here can
-    // remove the program itself, so nothing here may promise that.
-    let entry_only = app.id.starts_with("org.wxe.");
+    let entry_only = app.entry_only;
     let (action, question, effect) = if entry_only {
-        ("Remove", "Remove \"{}\" from your apps?", "Only the entry is removed. The Windows program and your documents stay.")
+        ("Remove from menu", "Remove \"{}\" from the menu?", "The Windows program stays installed.")
     } else {
         ("Uninstall", "Uninstall \"{}\"?", "The program is deleted. Your documents stay.")
     };
-    let button = ui::IconButton::new(i18n::t(action));
+    let action = i18n::t(action);
+    let button = ui::IconButton::new(action);
     button.set_dock(ui::DOCK_RIGHT);
-    button.set_size(110, 28);
+    let width = if app.entry_only { ui::measure_text(action, 0, 13).0 + 28 } else { 110 };
+    button.set_size(width.max(110), 28);
     button.set_margin(4, 10, 0, 10);
 
     // The bundle of a Linux or Android app only starts it. The store removes
@@ -499,12 +526,12 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     button.on_click(move |_| {
         let (id, bundle) = (id.clone(), bundle.clone());
         ui::MessageBox::confirm(
-            &i18n::tf(question, &[&name]),
+            &removal_question(question, &name, entry_only),
             i18n::t(effect),
-            i18n::t(action),
+            action,
             move || {
                 let id = id.clone();
-                removal::start(&bundle, move |result| match result {
+                removal::start(&bundle, entry_only, move |result| match result {
                     Ok(()) => {
                         permissions::perm_delete(&id);
                         card.remove();
