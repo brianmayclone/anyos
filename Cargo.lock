@@ -2423,6 +2423,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpages"
+version = "0.1.0"
+dependencies = [
+ "libanyui_client",
+ "libpdf",
+ "libpdfraster",
+]
+
+[[package]]
+name = "libpdf"
+version = "0.1.0"
+dependencies = [
+ "libpdfwrite",
+ "libzip",
+]
+
+[[package]]
+name = "libpdfedit"
+version = "0.1.0"
+dependencies = [
+ "libpdf",
+ "libzip",
+]
+
+[[package]]
+name = "libpdfraster"
+version = "0.1.0"
+dependencies = [
+ "libpdf",
+]
+
+[[package]]
 name = "libpdfwrite"
 version = "0.1.0"
 dependencies = [
@@ -3260,6 +3292,21 @@ checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
  "digest 0.11.3",
  "hmac",
+]
+
+[[package]]
+name = "pdfeditor"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libimage_client",
+ "libpages",
+ "libpdf",
+ "libpdfedit",
+ "libpdfraster",
+ "libprint",
 ]
 
 [[package]]

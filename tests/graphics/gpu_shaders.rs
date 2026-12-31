@@ -188,6 +188,7 @@ fn rich_programs_translate_and_fit_one_submission() {
         ("layered", &layered_vs[..], &layered_fs[..]),
         ("terrain", rich::VS_TERRAIN, rich::FS_TERRAIN),
         ("sprays", rich::VS_TERRAIN, rich::FS_SPRAYS),
+        ("boughs", rich::VS_SHADOW, forger::FS_SHADOW),
         ("tint", rich::VS_TINT, rich::FS_TINT),
         ("sky", forger::VS_SKY, &sky),
         ("reflection", forger::VS_WATER, &water),

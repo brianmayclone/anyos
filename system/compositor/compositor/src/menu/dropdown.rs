@@ -259,6 +259,9 @@ impl MenuBar {
             content: content as i32,
         });
         self.render_dropdown(compositor);
+        // Going from one open menu to the next must not flicker.
+        let next = opener.is_none() && anyos_std::sys::uptime_ms().wrapping_sub(self.closed_at) < 100;
+        self.opened = (!next).then_some(layer_id);
         Some(layer_id)
     }
 
@@ -377,6 +380,9 @@ impl MenuBar {
 
     /// Close the dropdown with all its levels and remove their compositor layers.
     pub fn close_dropdown_with_compositor(&mut self, compositor: &mut Compositor) {
+        if self.open_dropdown.is_some() {
+            self.closed_at = anyos_std::sys::uptime_ms();
+        }
         for dd in self.open_dropdown.take().into_iter().chain(self.parents.drain(..)) {
             Self::remove_level(dd, compositor);
         }

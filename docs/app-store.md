@@ -138,6 +138,13 @@ verified Store completion or editor launch. The earlier Stable installation
 reported in `1950929593` and the separate test of the direct 1.151.1 user
 installer do not establish that the Store can complete either setup.
 
+On 31 December a separate download check on a clean `d2da02ab92c6` guest
+used the German Microsoft catalog and the Store library (#3050).
+Both x64 files passed readback and SHA-256 verification. Disk Health
+(`XPFFPQWNSF3VCW`, version unspecified) supplied a 61,374,464-byte MSI.
+Code::Blocks 25.03 (`XPDM24HMT29WSS`) supplied a 423,515,872-byte EXE.
+Neither installer ran in this check.
+
 | Source | Product and version | Result in the Store |
 | --- | --- | --- |
 | Microsoft Store | PuTTY 0.85.0.0 | Opened the configuration window. Installation and removal each used the 64-bit System32 engine before and after authorization. Cancelling either operation returned 1602 without changing the installed state. |
@@ -191,6 +198,11 @@ The local Debian index covers desktop packages from Bookworm main on amd64.
 If a package is missing from this index, try its exact Debian package ID.
 For Code::Blocks IDE, the Store requests `codeblocks`. Debian installs
 `codeblocks-common` as a dependency for the desktop entry and shared files.
+When the Microsoft Store returns product `XPDM24HMT29WSS`, the same page
+offers its Windows edition. Each edition keeps its own test results.
+The publisher in the [Microsoft Store record for 25.03](https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/XPDM24HMT29WSS?Market=DE)
+is listed by Code::Blocks on the [project's license page](https://www.codeblocks.org/license/).
+This identifies the project. It does not imply identical installer files.
 The installer uses `lxe apt install -y` for ordinary Debian packages. The
 package must exist in the configured repository. LXE package removal and
 upgrades are outside the current Store controls.

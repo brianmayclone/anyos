@@ -32,6 +32,7 @@ mod raster;
 use libpixel::sampling;
 mod render;
 mod replaced;
+mod slots;
 use libconf_schema::dock as settings;
 mod starting;
 mod starts;
@@ -136,6 +137,8 @@ struct DockApp {
     sys_sub: u32,
     tid_names: BTreeMap<u32, String>,
     needs_redraw: bool,
+    /// Programs and places the compositor knows, see `slots`
+    slots: Vec<(u32, u32)>,
     last_theme: bool,
     // Context menu
     ctx_menu_id: u32,
@@ -549,6 +552,7 @@ fn main() {
             sys_sub,
             tid_names: BTreeMap::new(),
             needs_redraw: true,
+            slots: Vec::new(),
             last_theme: theme::is_light(),
             ctx_menu_id,
             ctx_menu_idx: None,
@@ -770,10 +774,9 @@ fn tick() {
         app().needs_redraw = true;
     }
     // Scale changes arrive on the UI event channel, separate from the
-    // resolution events we receive through the process subscription.
-    if anyui::theme::get_scale_factor() != app().scale_factor {
-        refresh_display_geometry();
-    }
+    // resolution events. One of those can be missing or early when the mode
+    // changes twice in a row, so compare instead of waiting for it.
+    refresh_display_geometry();
     let a = app();
     let now = anyos_std::sys::uptime();
     let hz = anyos_std::sys::tick_hz().max(1);
@@ -943,6 +946,7 @@ fn tick() {
         render_dock(&mut a.fb, &a.items, a.screen_width, a.screen_height, &rs);
         a.canvas.copy_pixels_from(&a.fb.pixels);
         a.needs_redraw = false;
+        slots::announce(a);
     }
 
     // Adaptive timer: switch between 16ms (active) and 200ms (idle)

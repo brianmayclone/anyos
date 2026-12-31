@@ -68,6 +68,7 @@ struct AppState {
     bluetooth_watch: Option<page_bluetooth::Watch>,
     media_watch: Option<page_devices::MediaWatch>,
     mixer_watch: Option<page_sound::MixerWatch>,
+    network_watch: Option<page_network::Watch>,
     /// A certificate that Finder opened, until its page shows it.
     certificate: Option<alloc::string::String>,
     rdp_watch: Option<page_rdp::FingerprintWatch>,
@@ -283,6 +284,7 @@ fn main() {
             bluetooth_watch: None,
             media_watch: None,
             mixer_watch: None,
+            network_watch: None,
             certificate,
             rdp_watch: None,
         });
@@ -349,6 +351,7 @@ fn quit() {
     app().bluetooth_watch = None;
     app().media_watch = None;
     app().mixer_watch = None;
+    app().network_watch = None;
     app().rdp_watch = None;
     page_update::shutdown();
     page_display_multimon::rollback_pending();
@@ -436,6 +439,7 @@ fn switch_page(idx: usize) {
     s.bluetooth_watch = None;
     s.media_watch = None;
     s.mixer_watch = None;
+    s.network_watch = None;
     s.rdp_watch = None;
     s.active_idx = idx;
 
@@ -495,7 +499,7 @@ fn build_page(idx: usize) {
         BuiltinId::Keyboard => page_keyboard::build(scroll),
         BuiltinId::Mouse => page_mouse::build(scroll),
         BuiltinId::Bluetooth => page_bluetooth::build(scroll, &mut s.bluetooth_watch),
-        BuiltinId::Network => page_network::build(scroll),
+        BuiltinId::Network => page_network::build(scroll, &mut s.network_watch),
         BuiltinId::Certificates => page_certificates::build(scroll, s.certificate.take().as_deref()),
         BuiltinId::Rdp => page_rdp::build(scroll, &mut s.rdp_watch),
         BuiltinId::Update => page_update::build(scroll),
@@ -559,6 +563,7 @@ pub(crate) fn invalidate_all_pages() {
     s.bluetooth_watch = None;
     s.media_watch = None;
     s.mixer_watch = None;
+    s.network_watch = None;
     s.rdp_watch = None;
     let tc = ui::theme::colors();
 

@@ -3,7 +3,7 @@
 //! below /System/var alone, so it brings them in a second place, and they are
 //! taken from there.
 
-use super::{copy_file, file_size, linux_path_in_rootfs, path_exists};
+use super::{copy_file, ensure_rootfs_file, file_size, linux_path_in_rootfs, path_exists};
 use alloc::vec;
 use anyos_std::fs::{self, Read};
 
@@ -42,6 +42,7 @@ pub(crate) fn refresh(rootfs: &str) {
         bring(rootfs, SHIPPED, name, folder, mode);
     }
     link_which(rootfs);
+    list_shells(rootfs);
 }
 
 /// The `xdg-open` of Debian finds programs with `which`. Debian makes this link
@@ -55,6 +56,15 @@ fn link_which(rootfs: &str) {
     for (link, target) in LINKS {
         // Fails if there is one, which stays as it is.
         let _ = fs::symlink(target, &linux_path_in_rootfs(rootfs, link));
+    }
+}
+
+/// Packages such as tmux and zsh add themselves to this list, and `apt-get`
+/// fails without it. The same setup script would create it, with these lines.
+fn list_shells(rootfs: &str) {
+    const SHELLS: &[u8] = b"# /etc/shells: valid login shells\n/bin/sh\n/usr/bin/sh\n/bin/bash\n/usr/bin/bash\n/bin/rbash\n/usr/bin/rbash\n/bin/dash\n/usr/bin/dash\n";
+    if path_exists(&linux_path_in_rootfs(rootfs, "/usr/share/debianutils/shells")) {
+        ensure_rootfs_file(rootfs, "/etc/shells", SHELLS, 0o644);
     }
 }
 

@@ -12,6 +12,7 @@ mod controls;
 mod keys;
 mod palette;
 mod pointer;
+mod shade;
 mod syslink;
 mod tray;
 mod virgl;

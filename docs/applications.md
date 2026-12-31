@@ -14,7 +14,7 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 |---|---|
 | **System** | Installer, Keyboard, Runner, Settings, Updater, App Store, FTP Settings, VNC Settings |
 | **Utilities** | Activity Monitor, Calculator, Clipboard Manager, Clock, Font Viewer, Icon Browser, Notifications, Web Manager |
-| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), Notepad, Texts, Diff, Markdown Viewer |
+| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), Notepad, Texts, PDF Editor, Diff, Markdown Viewer |
 | **Internet** | Surf (Browser), anyMail, anyzilla (FTP) |
 | **Graphics** | Paint, Image Viewer |
 | **Development** | anyOS Studio, anyUI Demo, GL Demo |
@@ -580,6 +580,35 @@ Browse the system icon pack (`ico.pak`):
 - Search by icon name
 - Color/theme filtering
 - Icon name and size info on hover
+
+---
+
+### PDF Editor
+**Reads and edits PDF files**
+
+| | |
+|---|---|
+| ID | `com.anyos.pdf-editor` |
+| Category | Productivity |
+
+Features:
+- Page overview, zoom, search, select and copy text, print
+- Text, highlights, underlines, freehand drawing, shapes, pictures, notes and a signature. They are saved as standard PDF annotations and stay editable
+- Move, rotate, insert and delete pages, add another PDF, save pages as a new file
+- Fill in text fields, tick boxes, radio buttons and choices
+- Correct a line of the page: choose a word, then **Edit text** or Enter
+- Undo and redo for every change
+
+Saving appends the changes to the file. Deleted content therefore stays in
+the file until the pages are saved as a new file.
+
+Limits: files with a password cannot be opened. Existing
+text changes line by line and does not flow into the next line. Scripts in
+forms do not run. A line above the page says
+when something cannot be shown correctly.
+
+The app builds on `libpdf`, `libpdfraster` and `libpdfedit`, see
+[libpdf-api.md](libpdf-api.md).
 
 ---
 
