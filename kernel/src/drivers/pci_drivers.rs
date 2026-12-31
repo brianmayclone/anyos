@@ -397,6 +397,14 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: crate::drivers::network::atheros::probe,
         specificity: 2,
     },
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x1969,
+            devices: crate::drivers::network::atheros::EARLY_IDS,
+        },
+        factory: crate::drivers::network::atheros::probe,
+        specificity: 2,
+    },
     // ── Broadcom wired network, in many notebooks and office computers ──
     PciDriverEntry {
         match_rule: PciMatch::Family {

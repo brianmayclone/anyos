@@ -1,6 +1,9 @@
 //! Qualcomm Atheros AR8161, AR8162, AR8171 and AR8172 and the Killer E2200,
-//! E2400 and E2500 made of them: wired network on many gaming boards.
+//! E2400 and E2500 made of them: wired network on many gaming boards. Also
+//! AR8131, AR8132, AR8151 and AR8152, in many computers from 2009 to 2012.
 mod chip;
+mod early;
+mod kind;
 mod rings;
 
 use super::{
@@ -16,10 +19,13 @@ use crate::{
 };
 use alloc::{boxed::Box, vec::Vec};
 use chip::{Chip, Link};
+use early::Early;
+use kind::Kind;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use rings::Rings;
 
 pub const IDS: &[u16] = &[0x1091, 0x1090, 0x10a1, 0x10a0, 0xe091, 0xe0a1, 0xe0b1];
+pub const EARLY_IDS: &[u16] = &early::IDS;
 pub const NAME: &str = "Qualcomm Atheros Gigabit Ethernet";
 const FAST_ONLY: [u16; 2] = [0x1090, 0x10a0];
 /// Time between two looks at the port, in 100 ns
@@ -30,7 +36,7 @@ const RESTARTS: u32 = 8;
 struct Device {
     /// On the PCI bus
     place: (u8, u8, u8),
-    chip: Chip,
+    chip: Kind,
     regs: Mmio,
     rings: Rings,
     mac: [u8; 6],
@@ -45,6 +51,8 @@ static DEVICE: Spinlock<Option<Device>> = Spinlock::new(None);
 /// Registers for the interrupt handler, which must not take the lock.
 static ARMED: AtomicU64 = AtomicU64::new(0);
 static FAULT: AtomicBool = AtomicBool::new(false);
+/// Generation of the chip at `ARMED`
+static EARLY: AtomicBool = AtomicBool::new(false);
 /// Physical address and mapping, kept for the next start
 static MAPPED: Spinlock<Option<(u64, u64)>> = Spinlock::new(None);
 
@@ -89,7 +97,9 @@ fn interrupt(_: u8) {
     if base == 0 {
         return;
     }
-    if let Some(fault) = Chip::events(&mut Mmio(base)) {
+    let regs = &mut Mmio(base);
+    let event = if EARLY.load(Ordering::Acquire) { Early::events(regs) } else { Chip::events(regs) };
+    if let Some(fault) = event {
         if fault {
             FAULT.store(true, Ordering::Release);
         }
@@ -117,11 +127,17 @@ fn attach(p: &PciDevice) -> bus::Result<()> {
     let control = pcie::wake(p);
     let read = |at| pci::pci_config_read32(p.bus, p.device, p.function, at);
     let revision = read(8) as u8;
-    let chip = Chip {
-        revision,
-        fast_only: FAST_ONLY.contains(&p.device_id),
-        patch: revision == 0 && read(0x2c) == 0x0091_1969,
-        read_burst: u32::from(control >> 12 & 7),
+    let read_burst = u32::from(control >> 12 & 7);
+    let early = early::IDS.contains(&p.device_id);
+    let chip = if early {
+        Kind::Early(Early { device: p.device_id, revision, read_burst, write_burst: u32::from(control >> 5 & 7) })
+    } else {
+        Kind::Later(Chip {
+            revision,
+            fast_only: FAST_ONLY.contains(&p.device_id),
+            patch: revision == 0 && read(0x2c) == 0x0091_1969,
+            read_burst,
+        })
     };
     let mut regs = Mmio(base);
     if regs.read32(chip::MAC_CONFIG) == u32::MAX {
@@ -140,6 +156,7 @@ fn attach(p: &PciDevice) -> bus::Result<()> {
     };
     let irq = p.interrupt_line;
     FAULT.store(false, Ordering::Release);
+    EARLY.store(early, Ordering::Release);
     let place = (p.bus, p.device, p.function);
     *DEVICE.lock() = Some(Device { place, chip, regs, rings, mac, irq, link: None, looked: None, restarts: 0, watch: Watch::default() });
     ARMED.store(base, Ordering::Release);
@@ -165,9 +182,9 @@ impl super::NetworkDriver for Handle {
     fn transmit(&mut self, data: &[u8]) -> bool {
         let mut device = DEVICE.lock();
         let Some(d) = device.as_mut().filter(|d| d.link.is_some()) else { return false };
-        let regs = d.regs;
-        let Some(next) = d.rings.transmit(data, || regs.read16(chip::TX_DONE)) else { return false };
-        d.regs.write16(chip::TX_NEXT, next);
+        let (chip, regs) = (d.chip, d.regs);
+        let Some(next) = d.rings.transmit(data, || chip.sent(&regs)) else { return false };
+        chip.send(&mut d.regs, next);
         true
     }
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
@@ -195,7 +212,7 @@ impl super::NetworkDriver for Handle {
         let mut device = DEVICE.lock();
         let Some(d) = device.as_mut() else { return false };
         let oldest = match d.link {
-            Some(_) if d.regs.read32(chip::MAC_CONFIG) != u32::MAX => d.rings.oldest(d.regs.read16(chip::TX_DONE)),
+            Some(_) if d.regs.read32(chip::MAC_CONFIG) != u32::MAX => d.rings.oldest(d.chip.sent(&d.regs)),
             _ => None,
         };
         if d.watch.look(oldest.map_or(Sign::Idle, Sign::Sending), now) {

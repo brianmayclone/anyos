@@ -2092,8 +2092,8 @@ PCI identification only. No WLAN connection.
 
 Start sequence, link changes, sending and receiving, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. A chip that stops sending is started again. This was checked against a model only.
 
-- **Models** `AR8161`, `AR8162`, `AR8171`, `AR8172`, `Killer E2200`, `Killer E2400`, `Killer E2500`
-- **Device IDs** `1969:1090`, `1969:1091`, `1969:10A0`, `1969:10A1`, `1969:E091`, `1969:E0A1`, `1969:E0B1`
+- **Models** `AR8131`, `AR8132`, `AR8151`, `AR8152`, `AR8161`, `AR8162`, `AR8171`, `AR8172`, `Killer E2200`, `Killer E2400`, `Killer E2500`
+- **Device IDs** `1969:1062`, `1969:1063`, `1969:1073`, `1969:1083`, `1969:1090`, `1969:1091`, `1969:10A0`, `1969:10A1`, `1969:2060`, `1969:2062`, `1969:E091`, `1969:E0A1`, `1969:E0B1`
 - **License** MIT AND BSD-2-Clause
 - **Source** [drivers/network/atheros/mod.rs](../drivers/network/atheros/mod.rs)
 - **Origin** <https://github.com/freebsd/freebsd-src/blob/main/sys/dev/alc/if_alc.c>
