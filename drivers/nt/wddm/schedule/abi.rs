@@ -77,33 +77,9 @@ pub const SUBMIT_PAGING: u32 = 1 << 0;
 /// It was stopped before, and goes on.
 pub const SUBMIT_AGAIN: u32 = 1 << 7;
 
-/// DXGKARG_SUBMITCOMMAND, for paging buffers
+/// DXGKARG_SUBMITCOMMANDVIRTUAL, for work of programs and of the system
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Submit {
-    pub context: u64,
-    /// As the driver counts, see `memory::abi::SegmentId`: 0 is the computer.
-    pub segment: u32,
-    pub physical: u64,
-    pub bytes: u32,
-    pub start: u32,
-    pub end: u32,
-    pub private: u64,
-    pub private_bytes: u32,
-    pub private_start: u32,
-    pub private_end: u32,
-    pub number: u32,
-    pub source: u32,
-    pub interval: u32,
-    pub flags: u32,
-    pub engine: u32,
-    pub address: u64,
-    pub node: u32,
-}
-
-/// DXGKARG_SUBMITCOMMANDVIRTUAL, for work of programs
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
 pub struct SubmitVirtual {
     pub context: u64,
     pub address: u64,

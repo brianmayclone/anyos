@@ -100,11 +100,11 @@ pub struct Table {
 }
 
 /// Without these no work gets to the card and none comes back.
-const REQUIRED: [Place; 23] = [
+const REQUIRED: [Place; 22] = [
     Place::AddDevice, Place::StartDevice, Place::StopDevice, Place::RemoveDevice, Place::InterruptRoutine,
     Place::DpcRoutine, Place::QueryAdapterInfo, Place::CreateDevice, Place::DestroyDevice,
     Place::CreateAllocation, Place::DestroyAllocation, Place::OpenAllocation, Place::CloseAllocation,
-    Place::BuildPagingBuffer, Place::SubmitCommand, Place::PreemptCommand, Place::ResetFromTimeout,
+    Place::BuildPagingBuffer, Place::PreemptCommand, Place::ResetFromTimeout,
     Place::RestartFromTimeout, Place::CreateContext, Place::DestroyContext, Place::SubmitCommandVirtual,
     Place::SetRootPageTable, Place::CreateProcess,
 ];
