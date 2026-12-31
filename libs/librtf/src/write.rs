@@ -25,6 +25,14 @@ pub fn write(document: &Document) -> Vec<u8> {
     out.data
 }
 
+/// The group of one picture, for programs that keep it without showing it.
+pub fn raw_picture(picture: &Picture) -> Vec<u8> {
+    let document = Document::default();
+    let mut out = Out { document: &document, data: Vec::new(), colors: BTreeMap::new(), lists: OwnLists::new(&document) };
+    out.picture(picture);
+    out.data
+}
+
 struct Out<'a> {
     document: &'a Document,
     data: Vec<u8>,

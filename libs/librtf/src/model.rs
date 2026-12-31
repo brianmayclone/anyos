@@ -4,6 +4,7 @@
 //! the reader has only stored to write it back unchanged. References are
 //! numbers from 1 into the tables of the document, 0 stands for none.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -177,6 +178,13 @@ pub struct Row {
     pub cells: Vec<CellFormat>,
 }
 
+impl Row {
+    /// How much there is to keep and to write.
+    pub(crate) fn words(&self) -> usize {
+        self.controls.len() + self.cells.iter().map(|c| 1 + c.controls.len()).sum::<usize>()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CellFormat {
     /// Right edge in twips.
@@ -238,7 +246,7 @@ pub struct Document {
     pub links: Vec<String>,
     pub extras: Vec<Vec<Control>>,
     pub lists: Vec<List>,
-    pub rows: Vec<Row>,
+    pub rows: Vec<Rc<Row>>,
     pub paragraphs: Vec<Paragraph>,
     /// Groups before the text: styles, title and author, headers and footers.
     pub groups: Vec<Vec<u8>>,

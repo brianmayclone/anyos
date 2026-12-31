@@ -105,3 +105,49 @@ fn files_made_to_stop_a_program() {
     }
     assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
+
+/// Memory that a file takes at most, as this process sees it.
+fn peak(file: &[u8]) -> (usize, usize) {
+    let words = |document: &librtf::Document| {
+        let mut known = std::collections::BTreeSet::new();
+        let rows = document.rows.iter().filter(|r| known.insert(std::rc::Rc::as_ptr(r)));
+        rows.map(|r| r.controls.len() + r.cells.iter().map(|c| c.controls.len() + 1).sum::<usize>()).sum::<usize>()
+            + document.extras.iter().map(Vec::len).sum::<usize>()
+    };
+    read(file).map_or((0, 0), |document| (words(&document), write(&document).len()))
+}
+
+/// Short files that repeat long descriptions.
+#[test]
+fn small_files_stay_small() {
+    let start = std::time::Instant::now();
+    let row = format!("{{\\rtf1\\trowd{}{}\\cellx100 ", "\\trgaph1".repeat(256), "\\clbrdrt".repeat(256));
+    let wide = format!("{{\\rtf1\\trowd{}", format!("{}\\cellx1", "\\clbrdrt".repeat(256)).repeat(256));
+    let stops = |count: usize, step: usize| (0..count).map(|n| format!("{}\\tx{}", if n % 96 == 0 { "\\pard" } else { "" }, n % step)).collect::<String>();
+    let all: String = (0..90).map(|n| format!("\\tx{n}")).collect();
+    for file in [
+        row.clone() + &"\\cell\\row ".repeat(199_000),
+        row + &"\\trgaph2\\cell\\row ".repeat(100_000),
+        wide.clone() + &"\\cell\\row ".repeat(700),
+        wide + &"\\cellx9\\cell\\row ".repeat(100_000),
+        format!("{{\\rtf1 {}x", stops(300_000, 300_000)),
+        format!("{{\\rtf1 {}x", stops(2_000_000, 96)),
+        format!("{{\\rtf1\\pard{}x", (0..1_000_000).map(|n| format!("\\tx{}", n % 90_000)).collect::<String>()),
+        format!("{{\\rtf1{all}{}", "x\\par ".repeat(190_000)),
+        format!("{{\\rtf1\\expnd3\\kerning2\\lang7{}", "\\b a\\b0 a".repeat(490_000)),
+    ] {
+        let (words, written) = peak(file.as_bytes());
+        assert!(words <= 2_100_000 && written < 150 << 20, "{}: {words} {written}", &file[..60]);
+    }
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+/// A long ordinary table is no attack.
+#[test]
+fn a_long_table_can_be_read() {
+    let borders = "\\clbrdrt\\brdrs\\brdrw10\\clbrdrl\\brdrs\\brdrw10\\clbrdrb\\brdrs\\brdrw10\\clbrdrr\\brdrs\\brdrw10";
+    let row: String = (1..=10).map(|n| format!("{borders}\\cellx{}", n * 900)).collect();
+    let row = format!("\\trowd\\trgaph108{row}{}\\row ", "\\pard\\intbl text\\cell ".repeat(10));
+    let document = read(format!("{{\\rtf1 {}}}", row.repeat(10_000)).as_bytes()).unwrap();
+    assert_eq!((document.rows.len(), document.losses.0), (10_000, 0));
+}

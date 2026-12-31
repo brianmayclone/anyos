@@ -3,8 +3,10 @@
 //! Tables. The file describes each row before or after its cells, so the
 //! paragraphs learn only at its end to which row they belong.
 
+use alloc::rc::Rc;
+
 use crate::model::*;
-use crate::read::{Reader, Target};
+use crate::read::{Reader, Target, MOST_PARAGRAPHS, MOST_STORED};
 use crate::words;
 
 /// Word itself has at most 63 columns.
@@ -102,8 +104,19 @@ impl Reader<'_> {
             return;
         };
         let columns = core::mem::take(&mut self.table.column).clamp(1, MOST_COLUMNS);
-        let mut row = self.table.row.clone();
+        // A short file can repeat a long description, so all of them count.
+        let words = self.table.row.words();
+        if !self.spend(words) {
+            return;
+        }
+        let same = self.document.rows.last().filter(|last| last.cells.len() >= columns && ***last == self.table.row);
+        let mut row = same.cloned().unwrap_or_else(|| {
+            self.stored += words;
+            self.too_large |= self.stored > MOST_STORED;
+            Rc::new(self.table.row.clone())
+        });
         while row.cells.len() < columns {
+            let row = Rc::make_mut(&mut row);
             let right = row.cells.last().map_or(0, |c| c.right) + USUAL_WIDTH;
             row.cells.push(CellFormat { right, controls: Default::default() });
         }
@@ -117,6 +130,7 @@ impl Reader<'_> {
             let cell = Some(CellPlace { row: number, column });
             self.document.paragraphs.push(Paragraph { cell, ..Default::default() });
         }
+        self.too_large |= self.document.paragraphs.len() > MOST_PARAGRAPHS;
         self.document.rows.push(row);
     }
 }

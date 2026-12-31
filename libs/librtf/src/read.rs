@@ -14,10 +14,14 @@ use crate::token::{Groups, Token, Tokens};
 use crate::words;
 
 const LARGEST: usize = 64 << 20;
-const MOST_PARAGRAPHS: usize = 200_000;
+pub(crate) const MOST_PARAGRAPHS: usize = 200_000;
 const MOST_RUNS: usize = 1_000_000;
 const MOST_EXTRAS: usize = 50_000;
 const LONGEST_EXTRA: usize = 96;
+/// Kept words in memory, those of rows and those of `extras` for themselves.
+pub(crate) const MOST_STORED: usize = 1_000_000;
+/// Kept words that `write` puts out, each time that they are used.
+const MOST_WRITTEN: usize = 8_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -47,7 +51,7 @@ pub fn read(data: &[u8]) -> Result<Document, Error> {
 }
 
 /// What the words about borders belong to.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Target {
     Character,
     Paragraph,
@@ -98,6 +102,12 @@ pub(crate) struct Reader<'a> {
     sections: usize,
     new_page: bool,
     pub too_large: bool,
+    /// Words in the descriptions of rows.
+    pub stored: usize,
+    written: usize,
+    extra_words: usize,
+    /// What a word made of a list, so that a repeated one costs nothing.
+    steps: BTreeMap<(u32, Target, Control), u32>,
 }
 
 impl<'a> Reader<'a> {
@@ -137,6 +147,10 @@ impl<'a> Reader<'a> {
             sections: 0,
             new_page: false,
             too_large: false,
+            stored: 0,
+            written: 0,
+            extra_words: 0,
+            steps: BTreeMap::new(),
         }
     }
 
@@ -327,7 +341,15 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Counts kept words that are written. False if they become too many.
+    pub fn spend(&mut self, words: usize) -> bool {
+        self.written += words;
+        self.too_large |= self.written > MOST_WRITTEN;
+        !self.too_large
+    }
+
     fn push_run(&mut self, run: Run) {
+        self.spend(self.document.extra(run.style.extra).len());
         self.run_count += 1;
         self.too_large |= self.run_count > MOST_RUNS;
         self.runs.push(run);
@@ -381,6 +403,7 @@ impl<'a> Reader<'a> {
             cell,
         });
         self.too_large |= self.document.paragraphs.len() > MOST_PARAGRAPHS;
+        self.spend(self.document.extra(self.state.format.extra).len());
     }
 
     fn finish(&mut self) {
@@ -595,7 +618,8 @@ impl<'a> Reader<'a> {
     fn keep_character(&mut self, word: &str, value: Option<i32>) {
         let control = Control::new(word, value);
         let idle = value == Some(0) || word == "charscalex" && value == Some(100);
-        self.state.style.extra = self.changed(self.state.style.extra, |list| {
+        let step = (self.state.style.extra, Target::Character, control.clone());
+        self.state.style.extra = self.step(step, |list| {
             if !words::borders(word) {
                 list.retain(|c| c.word != word);
             }
@@ -612,7 +636,8 @@ impl<'a> Reader<'a> {
     }
 
     fn keep_paragraph(&mut self, control: Control) {
-        self.state.format.extra = self.changed(self.state.format.extra, |list| {
+        let step = (self.state.format.extra, Target::Paragraph, control.clone());
+        self.state.format.extra = self.step(step, |list| {
             if !words::repeats(&control.word) {
                 list.retain(|c| c.word != control.word);
             }
@@ -622,7 +647,24 @@ impl<'a> Reader<'a> {
         });
     }
 
+    fn step(&mut self, step: (u32, Target, Control), change: impl FnOnce(&mut Vec<Control>)) -> u32 {
+        if let Some(known) = self.steps.get(&step) {
+            return *known;
+        }
+        let new = self.changed(step.0, change);
+        if self.steps.len() < MOST_EXTRAS {
+            self.steps.insert(step, new);
+        }
+        new
+    }
+
     fn changed(&mut self, number: u32, change: impl FnOnce(&mut Vec<Control>)) -> u32 {
+        // Before anything is copied, as each word comes here.
+        let full = self.document.extras.len() >= MOST_EXTRAS || self.extra_words >= MOST_STORED;
+        if full || self.document.extra(number).len() >= LONGEST_EXTRA {
+            self.document.losses.add(Losses::OTHER);
+            return number;
+        }
         let mut list = self.document.extra(number).to_vec();
         change(&mut list);
         if list.is_empty() {
@@ -631,10 +673,7 @@ impl<'a> Reader<'a> {
         if let Some(known) = self.extras.get(&list) {
             return *known;
         }
-        if list.len() > LONGEST_EXTRA || self.document.extras.len() >= MOST_EXTRAS {
-            self.document.losses.add(Losses::OTHER);
-            return number;
-        }
+        self.extra_words += list.len();
         self.document.extras.push(list.clone());
         let new = self.document.extras.len() as u32;
         self.extras.insert(list, new);

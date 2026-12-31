@@ -25,4 +25,4 @@ mod write;
 
 pub use model::*;
 pub use read::{looks_like_rtf, read, Error};
-pub use write::{dimensions, item_indent, write};
+pub use write::{dimensions, item_indent, raw_picture, write};
