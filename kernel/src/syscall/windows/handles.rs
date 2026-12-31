@@ -699,10 +699,11 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
         }
         2 => {
             let state = status.load(Ordering::Acquire);
-            let code = if state & EXITED == 0 {
-                259 // STILL_ACTIVE
-            } else if state & EXIT_KNOWN != 0 {
+            // Whoever waits for the end of its output asks before it is gone.
+            let code = if state & EXIT_KNOWN != 0 {
                 state as u32
+            } else if state & EXITED == 0 {
+                259 // STILL_ACTIVE
             } else {
                 return fail(50); // No status available for an abnormal host exit.
             };
