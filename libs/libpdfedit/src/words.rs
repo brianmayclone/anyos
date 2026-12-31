@@ -9,24 +9,24 @@ pub type Quad = [[f64; 2]; 4];
 fn plus(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0] + b[0], a[1] + b[1]]
 }
-fn minus(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+pub(crate) fn minus(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0] - b[0], a[1] - b[1]]
 }
-fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
-fn length(a: [f64; 2]) -> f64 {
+pub(crate) fn length(a: [f64; 2]) -> f64 {
     root(dot(a, a))
 }
 
 /// What lies between two letters that follow each other.
 #[derive(PartialEq)]
-enum Gap {
+pub(crate) enum Gap {
     None,
     Space,
     Line,
 }
-fn gap(a: &Letter, b: &Letter) -> Gap {
+pub(crate) fn gap(a: &Letter, b: &Letter) -> Gap {
     let height = length(minus(a.up, a.down)).max(1e-6);
     let along = if length(a.along) > 1e-6 { a.along } else { b.along };
     let unit = length(along).max(1e-6);

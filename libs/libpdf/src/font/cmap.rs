@@ -88,6 +88,12 @@ impl CodeMap {
         }
         map
     }
+    /// The bytes of a code.
+    pub fn bytes(&self, code: u32) -> Option<Vec<u8>> {
+        let len = self.spaces.iter().find(|s| (s.1..=s.2).contains(&code)).map(|s| s.0)?;
+        let bytes = code.to_be_bytes()[4 - len.min(4)..].to_vec();
+        (self.next(&bytes) == (code, len)).then_some(bytes)
+    }
     fn assign(&mut self, code: u32, text: String) {
         if self.texts.len() < MOST {
             self.texts.insert(code, text);

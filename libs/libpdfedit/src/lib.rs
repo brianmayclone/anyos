@@ -14,6 +14,7 @@ mod forms;
 mod looks;
 mod notes;
 mod pages;
+mod rewrite;
 mod save;
 pub mod value;
 pub mod words;
@@ -21,6 +22,7 @@ pub mod words;
 pub use forms::{FieldKind, FormField};
 pub use looks::shape;
 pub use notes::{Kind, Note, Shape, Style};
+pub use rewrite::Line;
 pub use save::Problem;
 
 use alloc::{collections::BTreeMap, vec::Vec};
@@ -49,6 +51,8 @@ pub struct Editor {
     count: u64,
     saved: u64,
     font: font::Fonts,
+    /// Commands of a page while a line of it is changed.
+    page_code: Vec<u8>,
 }
 
 impl Editor {
@@ -56,7 +60,7 @@ impl Editor {
         let original = document.file().data.len();
         Editor {
             document, original, first: BTreeMap::new(), undo: Vec::new(), redo: Vec::new(),
-            now: Step::default(), count: 0, saved: 0, font: font::Fonts::default(),
+            now: Step::default(), count: 0, saved: 0, font: font::Fonts::default(), page_code: Vec::new(),
         }
     }
     pub fn document(&self) -> &Document {

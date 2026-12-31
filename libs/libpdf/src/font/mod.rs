@@ -319,6 +319,25 @@ impl Font {
         String::new()
     }
 
+    /// The bytes that show a character, if the font has it.
+    pub fn bytes_for(&self, c: char, other: &Substitutes) -> Option<Vec<u8>> {
+        let wanted = String::from(c);
+        let shows = |code: u32| {
+            if self.text(code) != wanted {
+                return false;
+            }
+            let glyph = self.glyph(code, other);
+            glyph.width > 0. && (c.is_whitespace() || !glyph.path.is_empty())
+        };
+        match &self.codes {
+            None => (0..256).find(|code| shows(*code)).map(|code| Vec::from([code as u8])),
+            Some(codes) => {
+                let known = self.to_unicode.as_ref()?;
+                known.codes().map(|c| c.0).filter(|code| shows(*code)).find_map(|code| codes.bytes(code))
+            }
+        }
+    }
+
     pub fn glyph(&self, code: u32, other: &Substitutes) -> Glyph {
         if let Some(known) = self.known.borrow().get(&code) {
             return known.clone();
