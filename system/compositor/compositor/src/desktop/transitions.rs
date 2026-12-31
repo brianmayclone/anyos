@@ -1,6 +1,7 @@
 //! Window lifetime stays independent of visual transitions. Only the
 //! compositor's own pixels may outlive a closed client's IPC mapping.
-use super::motion::{fade, funnel, CLOSE_MS, DURATION_MS, OPEN_MS};
+use super::motion::{fade, funnel, CLOSE_MS, DURATION_MS, MENU_MS, OPEN_MS};
+use super::window::WIN_FLAG_SHADOW;
 use super::Desktop;
 use crate::compositor::Rect;
 use anyos_std::sys;
@@ -32,15 +33,19 @@ pub(super) struct Fade {
     drawn_y: i32,
     shift: i32,
     start: u32,
+    duration: u32,
     action: Action,
 }
 
+/// Menus come down from where they were opened.
+const MENU_SHIFT: i32 = -5;
 const MAX_FADES: usize = 4;
 
 impl Desktop {
     /// Bring every layer to the place where its animation would end.
     pub(super) fn finish_motion(&mut self) {
         self.finish_transition();
+        self.drop_preview();
         while let Some(f) = self.fades.pop() {
             self.end_fade(f);
         }
@@ -73,14 +78,24 @@ impl Desktop {
     fn start_fade(&mut self, idx: usize, action: Action, shift: i32) -> bool {
         let win = &self.windows[idx];
         let id = win.layer_id;
-        let plain = !win.is_borderless() && !win.fullscreen && win.owner_tid != 0;
+        // The menus and lists of programs. The Dock and other surfaces are
+        // borderless too, but have no shadow.
+        let menu = win.is_borderless() && win.flags & WIN_FLAG_SHADOW != 0 && action == Action::Open;
+        let plain = (menu || !win.is_borderless()) && !win.fullscreen && win.owner_tid != 0;
         self.finish_fade_of(id);
-        if !plain
-            || self.fullscreen_window.is_some()
-            || self.fades.len() >= MAX_FADES
-            || !self.frame_budget.controls_enabled()
-            || self.compositor.outputs.len() != 1
-        {
+        if !plain || self.fullscreen_window.is_some() {
+            return false;
+        }
+        let duration = match action {
+            _ if menu => MENU_MS,
+            Action::Open => OPEN_MS,
+            _ => CLOSE_MS,
+        };
+        self.fade_layer(id, action, if menu { MENU_SHIFT } else { shift }, duration)
+    }
+
+    fn fade_layer(&mut self, id: u32, action: Action, shift: i32, duration: u32) -> bool {
+        if self.fades.len() >= MAX_FADES || !self.frame_budget.controls_enabled() {
             return false;
         }
         let Some(layer) = self.compositor.get_layer(id) else { return false };
@@ -95,33 +110,39 @@ impl Desktop {
         let f = Fade {
             layer: id, x: layer.x, y: layer.y, drawn_y: layer.y,
             shift: crate::desktop::theme::scale_i32(shift),
-            start: sys::uptime_ms(), action,
+            start: sys::uptime_ms(), duration, action,
         };
         self.fades.push(f);
         self.step_fades();
         true
     }
 
+    /// A layer without a window goes. Removes it now or after the fade.
+    pub(super) fn fade_out_layer(&mut self, layer: u32) {
+        if !self.fade_layer(layer, Action::Close, 0, CLOSE_MS) {
+            self.compositor.remove_layer(layer);
+        }
+    }
+
     /// Returns true while any window is still moving.
     fn step_fades(&mut self) -> bool {
         let now = sys::uptime_ms();
-        let enabled = self.frame_budget.controls_enabled() && self.compositor.outputs.len() == 1;
+        let enabled = self.frame_budget.controls_enabled();
         let mut i = 0;
         while i < self.fades.len() {
             let f = self.fades[i];
             let entering = f.action == Action::Open;
-            let duration = if entering { OPEN_MS } else { CLOSE_MS };
             let age = now.wrapping_sub(f.start);
             // The user may grab a window before it has settled.
             let moved = self.compositor.get_layer(f.layer)
                 .is_none_or(|l| l.x != f.x || l.y != f.drawn_y)
                 || self.resting_place(&f) != (f.x, f.y);
-            if moved || !enabled || age >= duration {
+            if moved || !enabled || age >= f.duration {
                 self.fades.remove(i);
                 self.end_fade(f);
                 continue;
             }
-            let (opacity, away) = fade(age, duration, f.shift, entering);
+            let (opacity, away) = fade(age, f.duration, f.shift, entering);
             self.fades[i].drawn_y = f.y + away;
             if f.y + away != f.drawn_y {
                 self.compositor.move_layer(f.layer, f.x, f.y + away);
@@ -205,7 +226,10 @@ impl Desktop {
     }
 
     pub(crate) fn tick_transition(&mut self) -> bool {
-        self.step_fades() | self.step_transition()
+        if let Some(menu) = self.menu_bar.opened.take() {
+            self.fade_layer(menu, Action::Open, MENU_SHIFT, MENU_MS);
+        }
+        self.step_preview() | self.step_fades() | self.step_transition()
     }
 
     fn step_transition(&mut self) -> bool {

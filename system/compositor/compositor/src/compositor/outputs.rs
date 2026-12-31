@@ -580,6 +580,7 @@ impl Compositor {
                     continue;
                 };
 
+                let opacity = layer.opacity as u32;
                 let bb = &mut self.outputs[oi].back_buffer;
                 let dst_stride = ow as usize;
                 // Defensive cap: an owned-pixels layer with width*height
@@ -605,12 +606,15 @@ impl Compositor {
                         if src_idx >= src_cap {
                             continue;
                         }
-                        let p = unsafe { core::ptr::read(src_pixels.add(src_idx)) };
+                        let mut p = unsafe { core::ptr::read(src_pixels.add(src_idx)) };
+                        if opacity < 255 {
+                            p = super::blend::fade(p, opacity);
+                        }
 
                         let a = p >> 24;
                         bb[dst_idx] = if a == 0 {
                             bb[dst_idx]
-                        } else if !layer.opaque && a < 255 {
+                        } else if (!layer.opaque || opacity < 255) && a < 255 {
                             let inv = 255 - a;
                             let dr = (bb[dst_idx] >> 16) & 0xFF;
                             let dg = (bb[dst_idx] >> 8) & 0xFF;

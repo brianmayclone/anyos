@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use crate::compositor::Rect;
 use crate::desktop::Desktop;
 use crate::desktop::resizing::self;
+use crate::desktop::snap_zones::{place, Zone};
 use crate::desktop::theme::*;
 use crate::desktop::window::{
     EVENT_RESIZE, EVENT_WINDOW_MAXIMIZED, EVENT_WINDOW_MOVED, WIN_FLAG_BORDERLESS,
@@ -400,13 +401,11 @@ impl Desktop {
         }
     }
 
-    /// Snap a window to the left or right half of the screen.
-    /// `edge`: 0 = left, 1 = right, 2 = top (full width top half), 3 = bottom (full width bottom half).
-    /// Windows of a fixed size stay where they were dropped.
-    pub(crate) fn snap_window_to_half(&mut self, win_id: u32, edge: u32) {
+    /// Give a window a part of the work area of the screen it is on or was
+    /// dropped on. Windows of a fixed size stay where they are.
+    pub(crate) fn snap_window(&mut self, win_id: u32, zone: Zone) {
         if let Some(idx) = self.windows.iter().position(|w| w.id == win_id && w.is_resizable()) {
-            let area = self.work_area();
-            let (area_x, area_y, area_w, area_h) = (area.x, area.y, area.width, area.height);
+            let part = place(self.area_at(self.mouse_x, self.mouse_y), zone);
 
             // Save original bounds for restore
             let placed = self.windows[idx].maximized || self.windows[idx].snapped;
@@ -419,25 +418,8 @@ impl Desktop {
                 ));
             }
 
-            let borderless = self.windows[idx].is_borderless();
-            let tb = if borderless { 0 } else { title_bar_height() };
-
-            let (wx, wy, cw, ch) = match edge {
-                0 => (area_x, area_y, area_w / 2, area_h.saturating_sub(tb)), // left
-                1 => (
-                    area_x + (area_w / 2) as i32,
-                    area_y,
-                    area_w / 2,
-                    area_h.saturating_sub(tb),
-                ), // right
-                2 => (area_x, area_y, area_w, (area_h / 2).saturating_sub(tb)), // top
-                _ => (
-                    area_x,
-                    area_y + (area_h / 2) as i32,
-                    area_w,
-                    (area_h / 2).saturating_sub(tb),
-                ), // bottom
-            };
+            let bar = if self.windows[idx].is_borderless() { 0 } else { title_bar_height() };
+            let (wx, wy, cw, ch) = (part.x, part.y, part.width, part.height.saturating_sub(bar).max(1));
 
             self.windows[idx].x = wx;
             self.windows[idx].y = wy;

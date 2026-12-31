@@ -20,6 +20,8 @@ mod power;
 mod program_names;
 mod quick_search;
 mod resizing;
+mod snap_zones;
+mod snapping;
 mod transitions;
 pub mod theme;
 pub mod volume_hud;
@@ -165,6 +167,7 @@ pub struct Desktop {
     pub(crate) frame_budget: motion::FrameBudget,
     transition: Option<transitions::Transition>,
     fades: alloc::vec::Vec<transitions::Fade>,
+    snap_preview: Option<snapping::Preview>,
 
     // Button hover/press animation
     // (window, command). Replacing a bar cancels its pending press.
@@ -350,6 +353,7 @@ impl Desktop {
             frame_budget: motion::FrameBudget::default(),
             transition: None,
             fades: alloc::vec::Vec::new(),
+            snap_preview: None,
             btn_anims: anyos_std::anim::AnimSet::new(),
             has_gpu_accel: anyos_std::ui::window::gpu_has_accel(),
             has_hw_cursor: anyos_std::ui::window::gpu_has_hw_cursor(),

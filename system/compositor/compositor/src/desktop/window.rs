@@ -260,6 +260,10 @@ impl WindowInfo {
         self.flags & WIN_FLAG_NOT_RESIZABLE == 0
     }
 
+    pub fn can_maximize(&self) -> bool {
+        self.is_resizable() && self.flags & WIN_FLAG_NO_MAXIMIZE == 0
+    }
+
     pub fn keeps_f10(&self) -> bool {
         self.flags & WIN_FLAG_OWN_F10 != 0
     }

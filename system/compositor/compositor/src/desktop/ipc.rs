@@ -473,7 +473,7 @@ impl Desktop {
                         });
                     }
                 } else if (show == 4 || (show != 0 && win.maximized != (show == 2)))
-                    && (show == 1 || (win.is_resizable() && win.flags & WIN_FLAG_NO_MAXIMIZE == 0))
+                    && (show == 1 || win.can_maximize())
                 {
                     self.toggle_maximize(id);
                 }
@@ -482,7 +482,7 @@ impl Desktop {
             proto::CMD_SET_MAXIMIZED => {
                 let [_, id, tid, on, _] = *cmd;
                 let win = self.windows.iter().find(|w| w.id == id && w.owner_tid == tid)?;
-                let allowed = win.is_resizable() && win.flags & WIN_FLAG_NO_MAXIMIZE == 0;
+                let allowed = win.can_maximize();
                 if win.maximized != (on != 0) && !win.fullscreen && (allowed || on == 0) {
                     self.toggle_maximize(id);
                 }
