@@ -392,6 +392,9 @@ genau rechnen, Raten messen, bis zum nächsten vollen oder leeren Lager springen
   Eine neue Datei ersetzt die alte erst, wenn sie vollständig ist. `settings.txt` hält die Einstellungen.
 - Was in den Dateien steht, legt `play/shelf.rs` fest. Die Programme darum herum können nur Dateien lesen und
   schreiben. Die Insel der ersten Fassung wird einmal übernommen, ihre Datei bleibt unverändert.
+- Im Fenster »Spielstände« lassen sich Spiele als `Name.anysky` exportieren und importieren (`play/parcel.rs`). Das Programm
+  darum herum fragt nach der Datei: unter anyOS mit dem Dateidialog, unter Linux mit `zenity`, das beim Export nur nach dem Ordner fragt. Ein Import wird geprüft und
+  bekommt immer eine freie Nummer, vorhandene Spiele bleiben unberührt.
 - Größen und Verweise werden beim Laden geprüft, damit beschädigte Stände nichts zum Absturz bringen.
 - `Info.conf` nennt nur die nötigen Rechte, nicht `all` und nicht `network`. Der Kernel bleibt unverändert.
 

@@ -4,6 +4,7 @@
 #![no_std]
 #![no_main]
 
+mod courier;
 mod gl;
 mod speaker;
 mod store;
@@ -18,6 +19,7 @@ use libanysky::play::{Button, Input, Key, Session};
 use libanysky::view::letters::Pen;
 use libanysky::words::Tongue;
 use libanyui_client as ui;
+use libanyui_client::Widget;
 
 anyos_std::entry!(main);
 
@@ -120,6 +122,16 @@ fn main() {
 
     let session = Rc::new(RefCell::new(session));
     let last_session = session.clone();
+    // Not in the timer of the pictures, which has to go on behind the window
+    // for files. It asks for one file at a time.
+    let (asking, owner) = (session.clone(), window.id());
+    ui::set_timer(50, move || {
+        let parcel = asking.borrow_mut().parcel.take();
+        if let Some(parcel) = parcel {
+            let reply = courier::carry(parcel, owner);
+            asking.borrow_mut().arrived(reply);
+        }
+    });
     let mut last = uptime_ms();
     let mut speaker = speaker::Speaker::new();
     ui::set_timer(16, move || {
