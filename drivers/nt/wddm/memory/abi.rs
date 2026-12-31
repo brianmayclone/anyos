@@ -166,6 +166,12 @@ impl Physical {
         Self { segment: SegmentId::COMPUTER, padding: 0, offset: address }
     }
 
+    /// Not a place at all: DXGK_PAGETABLEUPDATEADDRESS has a virtual address here,
+    /// if the page tables are changed through one.
+    pub fn address(address: u64) -> Self {
+        Self { segment: SegmentId(address as u32), padding: (address >> 32) as u32, offset: 0 }
+    }
+
     pub fn segment(self) -> SegmentId {
         self.segment
     }
@@ -256,6 +262,16 @@ pub struct Fill {
     pub pattern: u32,
     pub target: u64,
 }
+
+/// DXGK_PAGETABLEUPDATEMODE
+pub mod mode {
+    pub const PROCESSOR: u32 = 0;
+    pub const CARD_VIRTUAL: u32 = 1;
+    pub const CARD_PHYSICAL: u32 = 2;
+}
+
+/// In `UpdateTable::flags`: one entry stands for all.
+pub const REPEAT: u32 = 1;
 
 /// DXGK_BUILDPAGINGBUFFER_UPDATEPAGETABLE
 #[repr(C)]

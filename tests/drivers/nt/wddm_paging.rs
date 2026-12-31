@@ -72,8 +72,17 @@ impl Card {
     fn run(&mut self, operations: &[Operation], pages: &HashMap<u32, Vec<u64>>) {
         for operation in operations {
             match operation {
-                Operation::Update { space: _, level: _, table, address: _, first, count, entries } => {
+                Operation::Update { level, table, address, first, count, entries, of, .. } => {
+                    let shift = 12 + LEVELS[..*level].iter().map(|l| l.0).sum::<u32>();
+                    assert_eq!((address >> shift) as u32 & ((1 << LEVELS[*level].0) - 1), *first);
                     for i in 0..*count {
+                        // What it says about the allocation has to fit what it points to.
+                        let entry = entries.get(i).unwrap();
+                        if let Some((id, offset)) = of.filter(|_| entry.flags & 1 != 0) {
+                            let page = Self::target(entry);
+                            let index = (offset / PAGE + u64::from(i)) as usize;
+                            assert!(page.0.is_some() || page.1 == pages[&id][index]);
+                        }
                         self.entries.insert((page(*table), first + i), entries.get(i).unwrap());
                     }
                 }
@@ -207,7 +216,7 @@ fn programs_always_see_their_own_memory() {
                     // Often across the end of a table
                     let at = space.find(size + 16 * PAGE, PAGE, random(1 << 24), 0).unwrap() + random(16) * PAGE;
                     space.reserve(at, size).unwrap();
-                    let what = What::Memory { allocation: id, offset: first * PAGE, write: true, execute: false };
+                    let what = What::Memory { allocation: id, offset: first * PAGE, write: true, execute: false, protection: 0 };
                     space.set(at, size, what, books.memory.size(id).unwrap()).unwrap();
                     let made = tables.cover(at, at + size, make, undo).unwrap();
                     let mut list = pointers(&books.spaces[number as usize].1, &made, Some(number), &books).unwrap();

@@ -15,8 +15,9 @@ pub enum What {
     Reserved,
     /// Reads give zero, writes are lost.
     Zero,
-    /// From this byte of the allocation on.
-    Memory { allocation: u32, offset: u64, write: bool, execute: bool },
+    /// From this byte of the allocation on. `protection` comes from the driver's
+    /// user part and goes to its kernel part as it is.
+    Memory { allocation: u32, offset: u64, write: bool, execute: bool, protection: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,8 +35,8 @@ impl Range {
     /// The part from `start` to `end`, both inside.
     fn part(&self, start: u64, end: u64) -> Self {
         let what = match self.what {
-            What::Memory { allocation, offset, write, execute } => {
-                What::Memory { allocation, offset: offset + (start - self.start), write, execute }
+            What::Memory { allocation, offset, write, execute, protection } => {
+                What::Memory { allocation, offset: offset + (start - self.start), write, execute, protection }
             }
             other => other,
         };

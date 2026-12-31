@@ -39,7 +39,12 @@ impl Entries {
 /// `space` is None for the one of the system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
-    Update { space: Option<u32>, level: usize, table: Physical, address: u64, first: u32, count: u32, entries: Entries },
+    /// `address`: what the first of these entries stands for. `of`: the allocation
+    /// that they show, and from which byte on.
+    Update {
+        space: Option<u32>, level: usize, table: Physical, address: u64, first: u32, count: u32,
+        entries: Entries, of: Option<(u32, u64)>, protection: u64,
+    },
     Flush { space: Option<u32>, start: u64, end: u64 },
     Copy { allocation: u32, offset: u64, bytes: u64, source: u64, target: u64, to_card: bool },
     Clear { allocation: u32, offset: u64, bytes: u64, target: u64 },
@@ -128,11 +133,11 @@ impl Pager {
             let bytes = self.window.min(all - offset);
             let at = Place { offset: place.offset + offset, ..place };
             let first = Entry::page(Physical::card(at).ok_or(Error::Invalid)?, true, false).ok_or(Error::Invalid)?;
-            self.point(list, book, card, bytes, |i, _| Some(Entries::Rising(ahead(first, i))))?;
+            self.point(list, book, (allocation, offset), card, bytes, |i, _| Some(Entries::Rising(ahead(first, i))))?;
             let mut end = card + bytes;
             if to_card.is_some() {
                 let page = |i| Entry::page(Physical::computer(book.page(allocation, offset / PAGE + i)?), true, false);
-                self.point(list, book, computer, bytes, |i, count| {
+                self.point(list, book, (allocation, offset), computer, bytes, |i, count| {
                     Some(Entries::Each((i..i + count).map(page).collect::<Option<Vec<_>>>()?))
                 })?;
                 end = computer + bytes;
@@ -150,13 +155,14 @@ impl Pager {
 
     /// Lets a window show something. `entries` gets the first page and the number.
     fn point(
-        &self, list: &mut Vec<Operation>, book: &impl Book, at: u64, bytes: u64,
+        &self, list: &mut Vec<Operation>, book: &impl Book, of: (u32, u64), at: u64, bytes: u64,
         entries: impl Fn(u64, u64) -> Option<Entries>,
     ) -> Result<()> {
         for update in self.tables.leaves(at, at + bytes)? {
             let index = (update.base + u64::from(update.first) * PAGE - at) / PAGE;
             let entries = entries(index, update.count.into()).ok_or(Error::Invalid)?;
-            list.push(change(book, None, &update, entries)?);
+            let of = Some((of.0, of.1 + index * PAGE));
+            list.push(change(book, None, &update, at + index * PAGE, entries, of, 0)?);
         }
         Ok(())
     }
@@ -167,7 +173,7 @@ impl Pager {
 pub fn empty(tables: &Tables, space: Option<u32>, book: &impl Book) -> Result<Operation> {
     let (level, table) = (tables.top(), tables.root());
     let all = Update { level, table, base: 0, first: 0, count: tables.entries(level), below: None };
-    change(book, space, &all, Entries::Same(Entry::INVALID))
+    change(book, space, &all, 0, Entries::Same(Entry::INVALID), None, 0)
 }
 
 /// The operations for tables that `tables` made or took away. New ones are
@@ -188,10 +194,10 @@ pub fn pointers(
         }
         if let (Some(table), Some(level)) = (update.below, update.level.checked_sub(1)) {
             let new = Update { level, table, base: start, first: 0, count: tables.entries(level), below: None };
-            list.push(change(book, space, &new, Entries::Same(Entry::INVALID))?);
+            list.push(change(book, space, &new, start, Entries::Same(Entry::INVALID), None, 0)?);
             entry = book.table(table).and_then(Entry::table).ok_or(Error::Invalid)?;
         }
-        points.push(change(book, space, update, Entries::Same(entry))?);
+        points.push(change(book, space, update, start, Entries::Same(entry), None, 0)?);
     }
     list.append(&mut points);
     if let Some((start, end)) = gone {
@@ -221,16 +227,23 @@ pub fn view(
             Entries::Rising(first) => Entries::Rising(ahead(*first, index)),
             other => other.clone(),
         };
-        list.push(change(book, Some(space), &update, entries)?);
+        let (of, protection) = match range.what {
+            What::Memory { allocation, offset, protection, .. } => (Some((allocation, offset + index * PAGE)), protection),
+            _ => (None, 0),
+        };
+        list.push(change(book, Some(space), &update, range.start + index * PAGE, entries, of, protection)?);
     }
     list.push(Operation::Flush { space: Some(space), start: range.start, end });
     Ok(())
 }
 
-fn change(book: &impl Book, space: Option<u32>, update: &Update, entries: Entries) -> Result<Operation> {
+fn change(
+    book: &impl Book, space: Option<u32>, update: &Update, address: u64, entries: Entries, of: Option<(u32, u64)>,
+    protection: u64,
+) -> Result<Operation> {
     let table = book.table(update.table).ok_or(Error::Invalid)?;
-    let Update { level, base, first, count, .. } = *update;
-    Ok(Operation::Update { space, level, table, address: base, first, count, entries })
+    let Update { level, first, count, .. } = *update;
+    Ok(Operation::Update { space, level, table, address, first, count, entries, of, protection })
 }
 
 fn ahead(first: Entry, pages: u64) -> Entry {
