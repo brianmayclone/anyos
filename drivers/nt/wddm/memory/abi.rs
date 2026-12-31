@@ -115,6 +115,67 @@ pub struct AllocationInfo {
     pub flags2: u32,
 }
 
+/// DXGKARGCB_CREATECONTEXTALLOCATION: memory that the driver asks for itself
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DriverAllocation {
+    pub kind: u32,
+    pub adapter: u64,
+    /// Our names of the device and the context, or 0 for those of the system
+    pub device: u64,
+    pub context: u64,
+    pub theirs: u64,
+    pub size: u64,
+    pub align: u32,
+    pub segments: u32,
+    pub eviction_segments: u32,
+    pub preferred: u32,
+    pub bank: u32,
+    pub flags: u32,
+    pub ours: u64,
+    pub index: u32,
+}
+
+/// DXGKARGCB_MAPCONTEXTALLOCATION
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DriverMap {
+    pub base: u64,
+    pub low: u64,
+    pub high: u64,
+    pub allocation: u64,
+    pub first_page: u64,
+    pub pages: u64,
+    /// D3DDDIGPUVIRTUALADDRESS_PROTECTION_TYPE, see `protect`
+    pub protection: u64,
+    pub driver_protection: u64,
+}
+pub mod protect {
+    pub const WRITE: u64 = 1 << 0;
+    pub const EXECUTE: u64 = 1 << 1;
+}
+
+/// DXGKARGCB_UPDATECONTEXTALLOCATION
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DriverUpdate {
+    pub allocation: u64,
+    pub private: u64,
+    pub private_bytes: u32,
+}
+
+/// DXGKARGCB_RESERVEGPUVIRTUALADDRESSRANGE
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DriverRange {
+    pub process: u64,
+    pub bytes: u64,
+    pub align: u32,
+    pub start: u64,
+    pub base: u64,
+    pub flags: u32,
+}
+
 /// DXGK_PHYSICALADAPTERCAPS
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -279,8 +340,10 @@ pub mod operation {
     pub const UNMAP_APERTURE: u32 = 6;
     pub const TRANSFER: u32 = 8;
     pub const FILL: u32 = 9;
+    pub const INIT_CONTEXT: u32 = 10;
     pub const UPDATE_TABLE: u32 = 11;
     pub const FLUSH: u32 = 12;
+    pub const UPDATE_CONTEXT: u32 = 13;
     pub const NOTIFY_RESIDENCY: u32 = 15;
 }
 
@@ -297,6 +360,28 @@ pub struct Transfer {
     pub direction: u32,
     pub flags: u32,
     pub target_table: u64,
+}
+
+/// InitContextResource in DXGKARG_BUILDPAGINGBUFFER
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct InitContext {
+    pub allocation: u64,
+    pub segment: SegmentId,
+    pub offset: u64,
+    /// Where the processor sees it. Only for memory in an aperture, and not used.
+    pub seen: u64,
+    pub address: u64,
+}
+
+/// DXGK_BUILDPAGINGBUFFER_UPDATECONTEXTALLOCATION
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct UpdateContext {
+    pub address: u64,
+    pub bytes: u64,
+    pub private: u64,
+    pub private_bytes: u32,
 }
 
 /// DXGK_BUILDPAGINGBUFFER_FILLVIRTUAL
@@ -387,6 +472,8 @@ pub union Work {
     pub flush: Flush,
     pub map: MapAperture,
     pub unmap: UnmapAperture,
+    pub init: InitContext,
+    pub context: UpdateContext,
     pub reserved: [u32; 64],
 }
 

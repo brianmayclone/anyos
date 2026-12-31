@@ -11,8 +11,10 @@
 //! | `books.rs` | What the card and its programs have |
 //! | `line.rs` | The queue for paging |
 //! | `memory.rs` | Allocations and addresses |
+//! | `driver.rs` | What the driver asks for while it is called |
 //! | `jobs.rs` | Work of programs, and resets |
 mod books;
+mod driver;
 mod jobs;
 mod line;
 mod memory;
@@ -29,7 +31,7 @@ use super::{
         heap::Heap,
         paging::{self, Operation, Pager},
         residency::{Memory, Step},
-        space::Space,
+        space::{Space, STEP},
         tables::{Level, Place, Tables},
         up, Error as MemoryError, Result as MemoryResult, PAGE,
     },
@@ -77,15 +79,19 @@ pub trait Pages {
     fn physical(&self) -> u64;
 }
 
-pub trait Ground {
+pub trait Ground: Clone {
     type Pages: Pages;
     /// Functions without a result give anything back.
     fn call(&self, function: Function, handle: u64, argument: u64) -> u32;
     fn pages(&self, bytes: u64) -> Option<Self::Pages>;
     /// Where the processor sees this memory of the card
     fn map(&self, physical: u64, bytes: u64) -> Option<u64>;
+    fn unmap(&self, address: u64, bytes: u64);
     /// The oldest report of the driver that was not taken yet
     fn notice(&self) -> Option<Notice>;
+    /// Until this is taken back, the driver may ask this engine for something from
+    /// within a call. Returns what was lent before.
+    fn lend(&self, engine: *mut ()) -> *mut ();
     /// Lets others run for about a millisecond.
     fn rest(&self);
     /// In milliseconds
@@ -127,6 +133,12 @@ pub struct Engine<G: Ground> {
     running: Vec<(u32, usize, u32, u64)>,
     /// Nodes that were asked to stop, and since when
     stopping: BTreeMap<u32, u64>,
+    /// Memory of the driver that it has not filled yet
+    fresh: Vec<u32>,
+    /// Addresses of the system that its driver keeps for itself
+    system_space: Space,
+    /// Allocations that ended while the driver holds on to their names
+    kept: BTreeMap<u32, (u64, u32)>,
     ended: Vec<(u64, Outcome)>,
     next: u32,
     next_job: u64,
@@ -154,7 +166,7 @@ impl<G: Ground> Engine<G> {
         if !about.seen_by_processor() {
             return Err(INVALID);
         }
-        let window = ground.map(about.cpu + base.offset, bytes).ok_or(NO_SPACE)?;
+        let window = about.cpu.checked_add(base.offset).ok_or(INVALID)?;
 
         // Only paging buffers in memory of the computer are known here.
         if card.paging.paging_segment.index().is_some() || u64::from(card.paging.paging_bytes) > 1 << 20 {
@@ -177,6 +189,11 @@ impl<G: Ground> Engine<G> {
         };
         let dummy = ground.pages(PAGE).ok_or(NO_SPACE)?;
         let nodes = card.nodes.into();
+        let mut system_space = Space::new(card.mmu.address_bits)?;
+        // The windows of the system lie below that.
+        system_space.reserve(STEP, (1 << 32) - STEP)?;
+        // Last, because from here on the engine gives it back.
+        let window = ground.map(window, bytes).ok_or(NO_SPACE)?;
         let mut engine = Self {
             ground,
             adapter,
@@ -193,6 +210,9 @@ impl<G: Ground> Engine<G> {
             jobs: BTreeMap::new(),
             running: Vec::new(),
             stopping: BTreeMap::new(),
+            fresh: Vec::new(),
+            system_space,
+            kept: BTreeMap::new(),
             ended: Vec::new(),
             next: 1,
             next_job: 1,
@@ -208,15 +228,15 @@ impl<G: Ground> Engine<G> {
 
     /// The process that moves memory
     fn system(&mut self, levels: &[Level], copy: u64) -> Result<()> {
-        self.books.process = self.create_process(PROCESS_SYSTEM)?;
-        self.device = self.create_device(self.books.process, DEVICE_SYSTEM)?;
+        self.books.process = self.create_process(driver::SYSTEM, PROCESS_SYSTEM)?;
+        self.device = self.create_device(driver::SYSTEM, self.books.process, DEVICE_SYSTEM)?;
         let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
         let buffers = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;
         let bits = self.books.card.mmu.address_bits;
         let (pager, _) = Pager::new(levels, bits, root, copy, buffers, |b| self.table(b), |p, b| self.give(p, b))?;
         self.books.pager = Some(pager);
         self.write_system()?;
-        self.books.context = self.create_context(self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?;
+        self.books.context = self.create_context(driver::SYSTEM, self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?;
         self.line.context = self.books.context;
         self.set_root(self.books.context, root);
         Ok(())
@@ -252,20 +272,30 @@ impl<G: Ground> Engine<G> {
             status => Err(Error::Driver(status)),
         }
     }
-    fn create_process(&self, flags: u32) -> Result<u64> {
-        let mut p = CreateProcess { flags, ..Default::default() };
-        self.call(Function::CreateProcess, self.adapter, &mut p)?;
+    /// A call from which the driver may ask for more, see `driver.rs`. All books
+    /// have to be in order before it, and may have changed after it.
+    fn open_call(&mut self, function: Function, handle: u64, argument: u64) -> Result<()> {
+        let ground = self.ground.clone();
+        let before = ground.lend(self as *mut Self as *mut ());
+        let status = ground.call(function, handle, argument);
+        ground.lend(before);
+        if status == 0 { Ok(()) } else { Err(Error::Driver(status)) }
+    }
+    fn create_process(&mut self, ours: u64, flags: u32) -> Result<u64> {
+        let mut p = CreateProcess { ours, flags, ..Default::default() };
+        self.open_call(Function::CreateProcess, self.adapter, &raw mut p as u64)?;
         Ok(p.theirs)
     }
-    fn create_device(&self, process: u64, flags: u64) -> Result<u64> {
-        let mut d = CreateDevice { process, flags_or_info: flags, ..Default::default() };
-        self.call(Function::CreateDevice, self.adapter, &mut d)?;
+    fn create_device(&mut self, ours: u64, process: u64, flags: u64) -> Result<u64> {
+        let mut d = CreateDevice { handle: ours, process, flags_or_info: flags, ..Default::default() };
+        self.open_call(Function::CreateDevice, self.adapter, &raw mut d as u64)?;
         Ok(d.handle)
     }
-    fn create_context(&self, device: u64, node: u32, flags: u32, private: &[u8]) -> Result<u64> {
+    fn create_context(&mut self, ours: u64, device: u64, node: u32, flags: u32, private: &[u8]) -> Result<u64> {
         let (at, private_bytes) = (private.as_ptr() as u64, private.len() as u32);
-        let mut c = CreateContext { node, engines: 1, flags, private: at, private_bytes, ..Default::default() };
-        self.call(Function::CreateContext, device, &mut c)?;
+        let handle = ours;
+        let mut c = CreateContext { handle, node, engines: 1, flags, private: at, private_bytes, ..Default::default() };
+        self.open_call(Function::CreateContext, device, &raw mut c as u64)?;
         Ok(c.handle)
     }
     fn set_root(&self, context: u64, root: Place) {
@@ -319,24 +349,25 @@ impl<G: Ground> Engine<G> {
         let (levels, bits) = (self.books.card.tables(), self.books.card.mmu.address_bits);
         let space = Space::new(bits)?;
         let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
-        let made = Tables::new(&levels, bits, root).map_err(Error::from).and_then(|tables| {
-            let process = self.create_process(0)?;
-            let device = self.create_device(process, 0).inspect_err(|_| {
-                self.ground.call(Function::DestroyProcess, self.adapter, process);
-            })?;
-            Ok(Program { space, tables, process, device, contexts: BTreeMap::new(), lost: false })
-        });
-        let program = made.inspect_err(|_| self.give(root, levels[levels.len() - 1].bytes))?;
+        let tables = Tables::new(&levels, bits, root).inspect_err(|_| self.give(root, levels[levels.len() - 1].bytes))?;
+        let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), lost: false };
+        // From here on the driver may ask for memory of this program.
         self.books.programs.insert(id, program);
-        // The card must not follow what is left in this memory.
-        let result = paging::empty(&self.books.programs[&id].tables, Some(id), &self.books)
-            .map_err(Error::from)
-            .and_then(|first| self.run(&[first], &[]));
-        if let Err(why) = result {
+        if let Err(why) = self.begin(id) {
             self.remove_program(id);
             return Err(why);
         }
         Ok(id)
+    }
+    fn begin(&mut self, id: u32) -> Result<()> {
+        let process = self.create_process(id.into(), 0)?;
+        self.books.programs.get_mut(&id).ok_or(INVALID)?.process = process;
+        // The card must not follow what is left in this memory.
+        let first = paging::empty(&self.books.programs[&id].tables, Some(id), &self.books)?;
+        self.run(&[first], &[])?;
+        let device = self.create_device(id.into(), process, 0)?;
+        self.books.programs.get_mut(&id).ok_or(INVALID)?.device = device;
+        self.fill_new(id)
     }
 
     /// Ends all it has. Safe for a program that was lost.
@@ -344,15 +375,22 @@ impl<G: Ground> Engine<G> {
         let Some(program) = self.books.programs.get(&id) else { return };
         let contexts: Vec<u32> = program.contexts.keys().copied().collect();
         contexts.into_iter().for_each(|c| self.remove_context(id, c));
-        let own = self.books.allocations.iter().filter(|(_, a)| a.owner == id);
+        let own = self.books.allocations.iter().filter(|(_, a)| a.owner == id && !a.inner);
         let own: Vec<u32> = own.map(|(&a, _)| a).collect();
         own.into_iter().for_each(|a| self.drop_allocation(a));
+        let Some(&Program { device, process, .. }) = self.books.programs.get(&id) else { return };
+        if device != 0 {
+            let _ = self.open_call(Function::DestroyDevice, device, 0);
+        }
+        // What the driver should have given back by now
+        self.drop_all(id);
+        if process != 0 {
+            let _ = self.open_call(Function::DestroyProcess, self.adapter, process);
+        }
         let Some(program) = self.books.programs.remove(&id) else { return };
         let root = self.books.card.levels.last().map_or(0, |l| l.bytes.into());
         program.tables.all().for_each(|(place, bytes)| self.give(place, bytes));
         self.give(program.tables.root(), root);
-        self.ground.call(Function::DestroyDevice, program.device, 0);
-        self.ground.call(Function::DestroyProcess, self.adapter, program.process);
     }
 
     /// `private`: from the vendor's library
@@ -364,12 +402,14 @@ impl<G: Ground> Engine<G> {
         let (device, root) = (p.device, p.tables.root());
         let id = self.next;
         self.next = id.checked_add(1).ok_or(NO_SPACE)?;
-        let context = self.create_context(device, node, CONTEXT_VIRTUAL, private)?;
-        self.set_root(context, root);
-        if let Err(why) = self.scheduler.add_context(id, node as usize, 0) {
-            self.ground.call(Function::DestroyContext, context, 0);
-            return Err(why.into());
+        let context = self.create_context(id.into(), device, node, CONTEXT_VIRTUAL, private)?;
+        // The card may have been reset meanwhile.
+        let ready = self.program(program).map(|_| ()).and_then(|_| self.fill_new(program));
+        if let Err(why) = ready.and_then(|_| Ok(self.scheduler.add_context(id, node as usize, 0)?)) {
+            let _ = self.open_call(Function::DestroyContext, context, 0);
+            return Err(why);
         }
+        self.set_root(context, root);
         if let Some(p) = self.books.programs.get_mut(&program) {
             p.contexts.insert(id, context);
         }
@@ -385,7 +425,7 @@ impl<G: Ground> Engine<G> {
         if let Some(p) = self.books.programs.get_mut(&program) {
             p.contexts.remove(&id);
         }
-        self.ground.call(Function::DestroyContext, context, 0);
+        let _ = self.open_call(Function::DestroyContext, context, 0);
     }
 
     /// Lets others run for about a millisecond.
@@ -432,6 +472,7 @@ impl<G: Ground> Engine<G> {
         if self.books.process != 0 {
             self.ground.call(Function::DestroyProcess, self.adapter, self.books.process);
         }
+        self.ground.unmap(self.books.window, self.room.borrow().size());
     }
 }
 

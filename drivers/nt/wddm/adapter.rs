@@ -5,7 +5,8 @@
 use super::{
     abi::{self, ddi},
     callbacks,
-    ground::{Own, Reports},
+    engine::Engine,
+    ground::{Kernel, Own, Reports},
     port::{self, Table},
     present::{self, Picture, Screen},
 };
@@ -79,6 +80,12 @@ pub(super) fn own(handle: u64) -> Option<&'static Adapter> {
     found.filter(|a| core::ptr::eq(a.host.domain, domain))
 }
 
+/// The adapter of the driver on this thread
+pub(super) fn current() -> Option<&'static Adapter> {
+    let domain = context::domain()?;
+    ALL.lock().iter().copied().find(|a| core::ptr::eq(a.host.domain, domain))
+}
+
 fn failed(what: &str, status: u64) -> Result<(), String> {
     match status as u32 as i32 {
         0.. => Ok(()),
@@ -100,10 +107,20 @@ impl Adapter {
     pub(super) fn request<T: Send + 'static>(
         &self, work: impl FnOnce(&Table, u64) -> T + Send + 'static,
     ) -> Option<T> {
+        self.on_control(move |a| work(&a.table, a.device()))
+    }
+    /// The same for memory and work of a card with 3D. `None` also if it has none.
+    #[allow(dead_code)] // for programs, #3105
+    pub(super) fn graphics<T: Send + 'static>(
+        &self, work: impl FnOnce(&mut Engine<Kernel>) -> T + Send + 'static,
+    ) -> Option<T> {
+        self.on_control(move |a| a.engine.with(work))?
+    }
+    fn on_control<T: Send + 'static>(&self, work: impl FnOnce(&Adapter) -> T + Send + 'static) -> Option<T> {
         let answer = Arc::new(Spinlock::new(None));
         let place = answer.clone();
         self.jobs.lock().push_back(Box::new(move |a: &Adapter| {
-            let result = work(&a.table, a.device());
+            let result = work(a);
             *place.lock() = Some(result);
         }));
         loop {
@@ -282,7 +299,7 @@ impl Adapter {
         if let Some(screen) = &screen {
             let _ = screen.hide(self);
         }
-        self.engine.stop();
+        self.engine.stop(self);
         let status = call!(self.table.at(ddi::STOP), self.device()) as u32;
         crate::serial_println!("NT display: stopped with {:#x}", status);
         self.remove();
