@@ -198,7 +198,10 @@ fn poll(state: &State) {
                     "Der Microsoft-Katalog ist nicht erreichbar. Bitte die Netzwerkverbindung prüfen.",
                 )
             } else {
-                t("Cannot reach System Update.", "Systemupdate ist nicht erreichbar.")
+                t(
+                    "Check your internet connection and try again.",
+                    "Prüfe deine Internetverbindung und versuche es noch einmal.",
+                )
             })
         }
         (anyos_std::authorization::NOT_ALLOWED, _) => {
