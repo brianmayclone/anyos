@@ -89,6 +89,7 @@ pub(crate) fn operator(operator: Operator, grammar: Grammar) -> &'static str {
         Operator::Union if grammar.file == File::Ods => "~",
         Operator::Union if grammar.separator == ',' => ",",
         Operator::Union => ";",
+        Operator::Range => ":",
     }
 }
 

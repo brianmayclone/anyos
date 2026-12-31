@@ -23,7 +23,7 @@ pub struct Links {
     /// Formulas that are calculated each time
     pub(super) volatile: BTreeSet<Place>,
     /// Array formulas and the areas they fill
-    pub(super) arrays: BTreeMap<Place, Area>,
+    pub(crate) arrays: BTreeMap<Place, Area>,
 }
 
 fn blocks(area: &Area) -> Option<impl Iterator<Item = (u32, u32)>> {
@@ -48,7 +48,17 @@ fn collect(book: &Workbook, own: SheetId, tree: &Expr, deep: usize, found: &mut 
                 found.push((sheet.unwrap_or(own), area));
             }
         }
-        Expr::Call(function, _) => *volatile |= function.definition().volatile(),
+        Expr::Call(function, list) => {
+            let definition = function.definition();
+            *volatile |= definition.volatile();
+            // They take as many cells as the first area has, more than the formula names
+            if let ("SUMIF" | "AVERAGEIF", [first, _, third]) = (definition.english, list.as_slice()) {
+                let size = |e: &Expr| e.area().map(|(_, a)| (a.rows(), a.columns()));
+                *volatile |= size(first).is_none() || size(first) != size(third);
+            }
+        }
+        // Which cells these are turns out only when it is calculated
+        Expr::Two(crate::formula::Operator::Range, ..) => *volatile = true,
         Expr::Name(sheet, name) if deep < NAMES_DEEP => {
             if let Some(formula) = find_name(book, sheet.unwrap_or(own), name).and_then(|n| n.formula.tree()) {
                 collect(book, own, formula, deep + 1, found, volatile);

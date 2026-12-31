@@ -4,6 +4,7 @@ use crate::{collate, formula::{Expr, Operator}, functions::{self, Run}, place::{
 use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 use core::cmp::Ordering;
 
+#[derive(PartialEq)]
 pub(crate) enum Fail {
     /// The result is this error
     Error(Error),
@@ -146,6 +147,14 @@ impl<'a> Machine<'a> {
                     (Arg::One(Value::Error(e)), _) | (_, Arg::One(Value::Error(e))) => return Err(e.into()),
                     _ => return Err(Error::Value.into()),
                 }
+            }
+            Expr::Two(Operator::Range, one, other) => {
+                let (one, other) = (self.evaluate(one)?, self.evaluate(other)?);
+                let ((a, one), (b, other)) = (self.reference(&one)?, self.reference(&other)?);
+                if a != b {
+                    return Err(Error::Value.into());
+                }
+                Arg::Area(a, one.with(&other))
             }
             Expr::Two(Operator::Union, one, other) => {
                 let mut list = Vec::new();

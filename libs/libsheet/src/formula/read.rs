@@ -50,6 +50,7 @@ fn strength(operator: Operator) -> u8 {
         Operator::Power => 5,
         Operator::Union => 7,
         Operator::Common => 8,
+        Operator::Range => 9,
     }
 }
 
@@ -138,8 +139,33 @@ impl Reader<'_> {
         Ok(part)
     }
 
-    /// One part, and `:` with a second corner.
     fn reference(&mut self) -> Result<Expr, Wrong> {
+        let mut left = self.part()?;
+        while *self.peek() == Token::Colon {
+            self.parts += 1;
+            if !is_reference(&left) || self.parts > TALLEST {
+                return Err(self.wrong());
+            }
+            self.next += 1;
+            let start = self.wrong();
+            let right = self.part()?;
+            if !is_reference(&right) {
+                return Err(start);
+            }
+            left = Expr::Two(Operator::Range, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    /// Whether a plain cell stands behind the `:`.
+    fn cell_follows(&self) -> bool {
+        let token = |at: usize| self.tokens.get(at).map(|t| &t.0);
+        let at = self.next + 1 + matches!(token(self.next + 1), Some(Token::Sheet(_))) as usize;
+        matches!(token(at), Some(Token::Cell(_)))
+    }
+
+    /// One part, and `:` with a second corner.
+    fn part(&mut self) -> Result<Expr, Wrong> {
         let sheet = match self.peek().clone() {
             Token::Sheet(name) => {
                 let id = self.book.sheet_named(&name).map(|s| s.id()).ok_or(self.wrong())?;
@@ -152,15 +178,15 @@ impl Reader<'_> {
         let one = self.take();
         let second = *self.peek() == Token::Colon;
         match one {
-            Token::Cell(one) if !second => Ok(Expr::Cell(sheet, one)),
+            Token::Cell(one) if !second || !self.cell_follows() => Ok(Expr::Cell(sheet, one)),
             Token::Cell(one) => Ok(Expr::Area(sheet, one, self.corner(sheet, |t| matches!(t, Token::Cell(_)))?)),
             Token::Column(one) if second => Ok(Expr::Columns(sheet, one, self.corner(sheet, |t| matches!(t, Token::Column(_)))?)),
             Token::Row(one) if second => Ok(Expr::Rows(sheet, one, self.corner(sheet, |t| matches!(t, Token::Row(_)))?)),
             // A name may look like a column
             Token::Column(point) if !point.fixed_column => Ok(Expr::Name(sheet, Arc::from(crate::place::column_name(point.at.column)))),
-            Token::Name(name) if !second => Ok(Expr::Name(sheet, Arc::from(name))),
+            Token::Name(name) => Ok(Expr::Name(sheet, Arc::from(name))),
             Token::Error(error) if !second => Ok(Expr::Error(error)),
-            _ if sheet.is_some() || second => Err(start),
+            _ if sheet.is_some() || second && !matches!(one, Token::Function(_) | Token::Open) => Err(start),
             Token::Number(number) => Ok(Expr::Number(number)),
             Token::Text(text) => Ok(Expr::Text(Arc::from(text))),
             Token::Bool(value) => Ok(Expr::Bool(value)),
@@ -287,7 +313,7 @@ impl Reader<'_> {
 fn is_reference(tree: &Expr) -> bool {
     match tree {
         Expr::Cell(..) | Expr::Area(..) | Expr::Columns(..) | Expr::Rows(..) | Expr::Name(..) | Expr::Error(crate::Error::Ref) => true,
-        Expr::Two(Operator::Common | Operator::Union, ..) => true,
+        Expr::Two(Operator::Common | Operator::Union | Operator::Range, ..) => true,
         Expr::Call(function, _) => function.definition().gives_reference(),
         Expr::Paren(one) => is_reference(one),
         _ => false,

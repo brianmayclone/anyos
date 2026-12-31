@@ -2,6 +2,7 @@
 mod lex;
 pub mod names;
 mod read;
+pub(crate) mod shift;
 mod write;
 
 use crate::{place::{Area, At, Point, COLUMNS, ROWS}, sheet::SheetId, value::{Error, Value}, workbook::Workbook};
@@ -83,6 +84,8 @@ pub enum Operator {
     Common,
     /// Several areas as one reference
     Union,
+    /// From one corner to the other, where a function gives one of them: `A1:INDEX(B1:B9,3)`
+    Range,
 }
 
 /// One part of a formula. `None` as a sheet means the sheet of the formula.
@@ -204,6 +207,12 @@ impl Formula {
             Body::Tree(tree) => Some(tree),
             Body::Raw(..) => None,
         }
+    }
+    /// Whether areas stand where only one value fits, inside a function that takes many:
+    /// `SUM(A1:A3*2)`. Such a formula has to be an array formula to be right, and is
+    /// one in files as well.
+    pub fn wants_array(&self) -> bool {
+        self.tree().is_some_and(|tree| crate::functions::wants_array(tree, false))
     }
     /// The text without `=`.
     pub fn text(&self, book: &Workbook, grammar: Grammar) -> String {

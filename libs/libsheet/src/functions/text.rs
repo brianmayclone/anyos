@@ -35,6 +35,15 @@ pub(super) fn mid(m: &mut Machine, v: &[Value]) -> Answer {
     say(&m.text(&v[0])?.chars().skip(start - 1).take(count).collect::<String>())
 }
 
+/// Letters without a partner of the same length stay, such as ß.
+pub(super) fn with_case(text: &str, upper: bool) -> String {
+    let one = |c: char, other: &mut dyn Iterator<Item = char>| match (other.next(), other.next()) {
+        (Some(new), None) => new,
+        _ => c,
+    };
+    text.chars().map(|c| if upper { one(c, &mut c.to_uppercase()) } else { one(c, &mut c.to_lowercase()) }).collect()
+}
+
 pub(super) fn proper(m: &mut Machine, v: &[Value]) -> Answer {
     let mut result = String::new();
     let mut inside = false;

@@ -33,6 +33,30 @@ pub(crate) fn run(function: Function) -> Run {
     RUN[function.0 as usize].1
 }
 
+/// `inside`: the value goes to a function that takes many values.
+pub(crate) fn wants_array(tree: &Expr, inside: bool) -> bool {
+    let is_area = |e: &Expr| e.area().is_some_and(|(_, a)| a.first != a.last);
+    let single = |e: &Expr| inside && is_area(e) || wants_array(e, inside);
+    match tree {
+        Expr::Two(crate::formula::Operator::Common | crate::formula::Operator::Union | crate::formula::Operator::Range, one, other) => wants_array(one, inside) || wants_array(other, inside),
+        Expr::Two(_, one, other) => single(one) || single(other),
+        Expr::Minus(one) | Expr::Plus(one) | Expr::Percent(one) => single(one),
+        Expr::Paren(one) => wants_array(one, inside),
+        Expr::Call(function, list) => match (run(*function), function.definition().english) {
+            (Run::Each(_) | Run::Raw(_), _) => list.iter().any(single),
+            // Only the condition is one value, the branches go on
+            (_, "IF") => list.first().is_some_and(single) || list[1..].iter().any(|e| wants_array(e, inside)),
+            (_, "IFERROR" | "IFNA" | "CHOOSE" | "IFS" | "SWITCH") => list.iter().any(|e| wants_array(e, inside)),
+            (Run::Forced(_), _) => false,
+            (_, "ROW" | "COLUMN") => inside && list.iter().any(is_area),
+            // The second part of COUNTIF is one value for each condition
+            (_, name @ ("COUNTIF" | "COUNTIFS" | "SUMIF" | "AVERAGEIF")) => list.iter().enumerate().any(|(at, e)| if at % 2 == 1 && !(name != "COUNTIFS" && at > 1) { single(e) } else { wants_array(e, true) }),
+            _ => list.iter().any(|e| wants_array(e, true)),
+        },
+        _ => false,
+    }
+}
+
 fn num(number: f64) -> Answer {
     Ok(Value::number(number))
 }
@@ -93,6 +117,10 @@ fn erf(m: &mut Machine, v: &[Value]) -> Answer {
         Some(second) => num(libm::erf(m.number(second)?) - first),
         None => num(first),
     }
+}
+
+pub(crate) fn sum(list: &[f64]) -> f64 {
+    math::Sum::of(list.iter().copied())
 }
 
 /// Numbers, texts, FALSE and TRUE, errors. Empty cells are always last.
@@ -267,7 +295,7 @@ static RUN: &[(&str, Run)] = &[
     ("LOG", Each(log)),
     ("LOG10", Each(|m, v| within(m, v, |x| x > 0.0, Error::Num, |x| libm::log10(x)))),
     ("LOOKUP", Forced(lookup::lookup)),
-    ("LOWER", Each(|m, v| text::say(&m.text(&v[0])?.to_lowercase()))),
+    ("LOWER", Each(|m, v| text::say(&text::with_case(&m.text(&v[0])?, false)))),
     ("MATCH", Whole(lookup::match_)),
     ("MAX", Whole(stats::max)),
     ("MAXA", Whole(stats::max_a)),
@@ -408,7 +436,7 @@ static RUN: &[(&str, Run)] = &[
     ("UNICHAR", Each(text::unichar)),
     ("UNICODE", Each(text::unicode)),
     ("UNIQUE", Forced(lookup::unique)),
-    ("UPPER", Each(|m, v| text::say(&m.text(&v[0])?.to_uppercase()))),
+    ("UPPER", Each(|m, v| text::say(&text::with_case(&m.text(&v[0])?, true)))),
     ("VALUE", Each(text::value)),
     ("VAR", Whole(stats::var_s)),
     ("VAR.P", Whole(stats::var_p)),

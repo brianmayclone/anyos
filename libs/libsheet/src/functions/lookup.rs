@@ -458,7 +458,7 @@ pub(super) fn indirect(m: &mut Machine, args: &[Arg]) -> Answer<Arg> {
     let grammar = crate::Grammar::of_language(m.book.locale.language);
     let formula = formula::read(m.book, m.place.0, text.trim(), grammar).map_err(|_| Error::Ref)?;
     let tree = formula.tree().ok_or(Error::Ref)?;
-    match m.evaluate(tree)? {
+    match m.evaluate(tree).map_err(|fail| if fail == Fail::Error(Error::Name) { Fail::Error(Error::Ref) } else { fail })? {
         arg @ (Arg::Area(..) | Arg::Areas(_)) => Ok(arg),
         _ => Err(Error::Ref.into()),
     }

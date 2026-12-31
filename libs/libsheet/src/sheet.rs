@@ -35,7 +35,7 @@ impl Cell {
 #[derive(Clone, Debug, Default)]
 pub struct Row {
     /// By column, sorted
-    cells: Vec<(u32, Cell)>,
+    pub(crate) cells: Vec<(u32, Cell)>,
     /// `None`: as high as the text needs
     pub height: Option<u32>,
     pub hidden: bool,
@@ -60,7 +60,14 @@ impl Row {
         let to = self.cells.partition_point(|c| c.0 <= last);
         &self.cells[from..to.max(from)]
     }
-    fn entry(&mut self, column: u32) -> &mut Cell {
+    pub(crate) fn cells_mut(&mut self) -> &mut [(u32, Cell)] {
+        &mut self.cells
+    }
+    /// Gives the cells new columns, in the same order. `None` takes them away.
+    pub(crate) fn move_cells(&mut self, there: &dyn Fn(u32) -> Option<u32>) {
+        self.cells = core::mem::take(&mut self.cells).into_iter().filter_map(|(c, cell)| Some((there(c)?, cell))).collect();
+    }
+    pub(crate) fn entry(&mut self, column: u32) -> &mut Cell {
         // Files come from left to right
         let at = match self.cells.last() {
             Some(last) if last.0 < column => Err(self.cells.len()),
@@ -357,6 +364,45 @@ impl Sheet {
             self.rows.remove(&at.row);
         }
         Some(cell)
+    }
+    /// Everything but the cells, to put it back later.
+    pub(crate) fn frame(&self) -> Sheet {
+        let rows = self.rows.iter().filter_map(|(n, r)| Some(r.bare()).filter(|r| !r.is_plain()).map(|r| (*n, r))).collect();
+        Sheet {
+            id: self.id,
+            name: self.name.clone(),
+            rows,
+            columns: self.columns.clone(),
+            rest: self.rest.clone(),
+            merged: self.merged.clone(),
+            filter: self.filter.clone(),
+            rules: self.rules.clone(),
+            validations: self.validations.clone(),
+            charts: self.charts.clone(),
+            notes: self.notes.clone(),
+            links: self.links.clone(),
+            runs: self.runs.clone(),
+            paper: self.paper.clone(),
+            kept: self.kept.clone(),
+            ..*self
+        }
+    }
+    /// Takes everything but the cells from a [`Sheet::frame`]. Returns the rows that are
+    /// hidden or shown by that.
+    pub(crate) fn put_frame(&mut self, frame: Sheet) -> Option<Area> {
+        let hidden = |s: &Sheet| s.rows.iter().filter(|r| r.1.hidden || r.1.filtered).map(|r| *r.0).collect::<alloc::collections::BTreeSet<u32>>();
+        let (before, after) = (hidden(self), hidden(&frame));
+        let mut rows = core::mem::take(&mut self.rows);
+        *self = frame;
+        rows.iter_mut().for_each(|(_, r)| *r = Row { cells: core::mem::take(&mut r.cells), ..Row::default() });
+        rows.retain(|_, r| !r.cells.is_empty());
+        for (n, bare) in core::mem::take(&mut self.rows) {
+            let row = rows.entry(n).or_default();
+            *row = Row { cells: core::mem::take(&mut row.cells), ..bare };
+        }
+        self.rows = rows;
+        let changed = || before.symmetric_difference(&after).copied();
+        Some(Area::new(At::new(changed().min()?, 0), At::new(changed().max()?, crate::place::COLUMNS - 1)))
     }
     pub fn row(&self, row: u32) -> Option<&Row> {
         self.rows.get(&row)

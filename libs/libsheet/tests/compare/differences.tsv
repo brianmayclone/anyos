@@ -1,0 +1,37 @@
+TRUE&""	"TRUE"	Cells of LibreOffice hold truth values as numbers
+"a"<TRUE	TRUE	Texts come before truth values
+TRUE=1	FALSE	A truth value is no number
+TYPE(TRUE)	4	A truth value has a type of its own
+SUM(A1:A10)	25.5	Truth values in areas do not count
+SUM(A:A)	25.5	Truth values in areas do not count
+SUM(A1,"5",TRUE)	7	Texts that are numbers count as arguments
+AVERAGE(A1:A10)	3.642857142857143	Truth values in areas do not count
+COUNT(A1:A10)	7	Truth values in areas do not count
+COUNT(A1:A10,"5",TRUE,)	10	Truth values in areas do not count
+MEDIAN(A1:A10)	3	Truth values in areas do not count
+MODE(A1:A3)	#N/A	No value is there twice
+SMALL(C1:C10,11)	#NUM!	The usual error
+PERCENTILE.EXC(C1:C10,0.01)	#NUM!	The usual error
+PERCENTRANK(C1:C10,35)	0.277	The digits are cut, not rounded
+NORMSINV(0)	#NUM!	The usual error
+MROUND(5,-2)	#NUM!	Both numbers need the same sign
+FACT(171)	#NUM!	The usual error
+0^0	#NUM!	Not defined
+0^-1	#DIV/0!	The usual error
+ATAN2(0,0)	#DIV/0!	Not defined
+COUNTIF(A1:A10,TRUE)	1	A truth value is no number
+COUNTIF(A:A,">0")	6	A truth value is no number
+COUNTIF(A1:A10,"<=2")	3	A truth value is no number
+SUM(OFFSET(C5,0,0,-2,1))	90	A negative height goes up
+ADDRESS(2,3,1,,"Data 1")	"'Data 1'!$C$2"	The way of XLSX to write it
+UPPER("straße")	"STRAßE"	The letter has no partner of the same length
+CODE("€")	128	The code page of Windows
+CODE("")	#VALUE!	There is no letter
+FIND("","Hello")	1	Nothing is found at the start
+NUMBERVALUE("3.5%")	0.035	The percent sign counts
+CONCATENATE("a",1,TRUE)	"a1TRUE"	Truth values are words
+TEXTJOIN("-",FALSE,A7:A10)	"TRUE--10-7"	Truth values are words
+DATE(108,1,2)	39449	Years below 1900 count from 1900
+WEEKNUM(D3)	53	The last days belong to the old year
+WEEKNUM(D3,2)	53	The last days belong to the old year
+IRR(J2:J4)	#NUM!	The usual error
