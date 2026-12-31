@@ -43,6 +43,7 @@ mod requests;
 mod schedule;
 mod services;
 mod setup;
+mod shares;
 mod survey;
 mod trial;
 #[cfg(feature = "display-engine-guest-test")]
@@ -61,4 +62,5 @@ pub(crate) mod display {
     pub(crate) use super::programs::{ended, serve};
     pub(crate) use super::user::{User, CALLS, PRIVATE_LIMIT};
     pub(crate) use super::programs::Memory;
+    pub(crate) use super::{engine::Keeper, shares::Shares};
 }

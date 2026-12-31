@@ -129,7 +129,7 @@ pub struct Wish {
     pub common: Vec<u8>,
 }
 
-pub use books::Foreign;
+pub use books::{Foreign, Keeper};
 pub use fences::Seen;
 #[allow(unused_imports)]
 pub use screen::{Mode, Rect, Scanout, Screen};

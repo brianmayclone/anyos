@@ -16,7 +16,6 @@ use super::{
     Pages,
 };
 use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
-use core::any::Any;
 
 pub(super) struct Allocation<P> {
     pub(super) owner: u32,
@@ -46,7 +45,12 @@ pub(super) struct Allocation<P> {
 /// driver knows how many it needs, so there may be more than that.
 pub struct Foreign {
     pub pages: Vec<u64>,
-    pub keeper: Box<dyn Any>,
+    pub keeper: Box<dyn Keeper>,
+}
+
+pub trait Keeper {
+    /// Only the first ones are needed. The others may go at once.
+    fn shorten(&mut self, pages: usize);
 }
 
 impl<P: Pages> Allocation<P> {

@@ -4,6 +4,8 @@
 extern crate alloc;
 #[path = "../../../drivers/nt/wddm/render.rs"]
 mod render;
+#[path = "../../../drivers/nt/wddm/shares.rs"]
+mod shares;
 #[path = "../../../drivers/nt/wddm/user.rs"]
 #[allow(dead_code)]
 mod user;
@@ -275,4 +277,16 @@ fn others_are_refused() {
         let r = run(op, false, &[], &[], u64::MAX);
         assert_eq!((r.status, r.heard.len()), (NOT_SUPPORTED, 0));
     }
+}
+
+#[test]
+fn a_program_only_lends_a_part_of_the_memory() {
+    let mut s = shares::Shares::new();
+    assert!(s.take(1, 60, 100) && !s.take(1, 41, 100) && s.take(1, 40, 100), "all calls of a program together");
+    assert!(s.take(2, 100, 100) && !s.take(3, 101, 100), "each has its own");
+    s.give_back(1, 30);
+    assert!(!s.take(1, 31, 100) && s.take(1, 30, 100) && !s.take(1, usize::MAX, 100));
+    s.give_back(1, 100);
+    s.give_back(1, 5);
+    assert!(s.take(1, 100, 100), "what is done with counts no more");
 }

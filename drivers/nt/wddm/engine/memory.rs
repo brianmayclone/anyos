@@ -51,7 +51,9 @@ impl<G: Ground> Engine<G> {
         }
         let id = self.memory.create(bytes, u64::from(info.align).max(step), &allowed)?;
         if let Some(foreign) = foreign {
-            foreign.pages.truncate((bytes / PAGE) as usize);
+            let count = (bytes / PAGE) as usize;
+            foreign.pages.truncate(count);
+            foreign.keeper.shorten(count);
         }
         let made = match foreign {
             Some(foreign) => list_for(bytes, foreign.pages.iter().copied()).map(|list| (Vec::new(), list)),

@@ -6,13 +6,13 @@ use super::{
     abi::ddi,
     adapter::{self, find, Adapter as Running},
     client::{self, Card, Handles},
+    engine::Keeper,
     rendering,
     user::{self, Adapter, Adapters, Escape, Luid, Status, INVALID_PARAMETER, NOT_SUPPORTED, SUCCESS},
 };
 use super::super::{storport::set, wdf::call};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, vec, vec::Vec};
-use core::any::Any;
 
 /// STATUS_DEVICE_REMOVED
 pub(super) const GONE: Status = 0xc000_02b6;
@@ -30,7 +30,7 @@ pub(crate) trait Memory {
     fn hide(&self, at: u64, pieces: &[(u64, u64)]) -> bool;
     /// The pages of the program from `at` on that it may write to, as many as
     /// follow each other, up to a limit. They stay until the second value is dropped.
-    fn hold(&self, at: u64) -> Option<(Vec<u64>, Box<dyn Any + Send>)>;
+    fn hold(&self, at: u64) -> Option<(Vec<u64>, Box<dyn Keeper + Send>)>;
 }
 
 /// The cards for the program with this address space
