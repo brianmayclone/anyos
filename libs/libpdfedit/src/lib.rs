@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod copy;
 mod font;
+mod forms;
 mod looks;
 mod notes;
 mod pages;
@@ -17,6 +18,7 @@ mod save;
 pub mod value;
 pub mod words;
 
+pub use forms::{FieldKind, FormField};
 pub use looks::shape;
 pub use notes::{Kind, Note, Shape, Style};
 pub use save::Problem;

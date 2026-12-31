@@ -124,23 +124,11 @@ impl Editor {
         let border = file.entry(file.entry(v, "BS"), "W").number();
         style.width = border.or_else(|| file.entry(v, "Border").array().get(2).and_then(|w| w.number())).unwrap_or(1.);
         if kind == Kind::Text {
-            // `0 0 0 rg /F0 14 Tf`, and `C` is what lies behind the text.
+            // `C` is what lies behind the text.
+            let own = text_style(&read_text(file.entry(v, "DA")));
             style.fill = colour("C");
-            style.colour = [0.; 3];
-            let looks = read_text(file.entry(v, "DA"));
-            let words: Vec<&str> = looks.split_whitespace().collect();
-            let before = |word: &str, n: usize| {
-                let at = words.iter().position(|w| *w == word)?.checked_sub(n)?;
-                words[at..at + n].iter().map(|w| w.parse().ok()).collect::<Option<Vec<f64>>>()
-            };
-            if let Some([r, g, b]) = before("rg", 3).as_deref() {
-                style.colour = [*r, *g, *b];
-            } else if let Some([g]) = before("g", 1).as_deref() {
-                style.colour = [*g; 3];
-            }
-            if let Some([size]) = before("Tf", 1).as_deref() {
-                style.size = if *size > 0. { *size } else { 12. };
-            }
+            style.colour = own.colour;
+            style.size = if own.size > 0. { own.size } else { 12. };
         }
         Some(Note {
             object,
@@ -396,6 +384,24 @@ fn line_area(a: [f64; 2], b: [f64; 2], arrow: bool, width: f64) -> Rect {
 }
 fn border(style: &Style) -> Value {
     dictionary([("W", number(style.width)), ("S", name("S"))])
+}
+/// Colour and size out of `0 0 0 rg /F0 14 Tf`. The size is 0 if it follows the box.
+pub fn text_style(looks: &str) -> Style {
+    let words: Vec<&str> = looks.split_whitespace().collect();
+    let before = |word: &str, n: usize| {
+        let at = words.iter().position(|w| *w == word)?.checked_sub(n)?;
+        words[at..at + n].iter().map(|w| w.parse().ok()).collect::<Option<Vec<f64>>>()
+    };
+    let mut style = Style { size: 0., ..Style::default() };
+    if let Some([r, g, b]) = before("rg", 3).as_deref() {
+        style.colour = [*r, *g, *b];
+    } else if let Some([g]) = before("g", 1).as_deref() {
+        style.colour = [*g; 3];
+    }
+    if let Some([size]) = before("Tf", 1).as_deref() {
+        style.size = size.clamp(0., 1000.);
+    }
+    style
 }
 /// What programs that write the text anew should use.
 fn appearance(style: &Style) -> Value {
