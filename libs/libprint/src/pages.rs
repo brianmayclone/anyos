@@ -116,7 +116,7 @@ impl Page {
         let pixels = pixels.iter().flat_map(|v| {
             let [_, r, g, b] = v.to_be_bytes();
             [r, g, b, 255]
-        }).collect();
+        }).collect::<Vec<u8>>().into();
         self.writer.draw(&Command::Transform([width as f64, 0., 0., -(height as f64), 0., height as f64]));
         self.writer.draw(&Command::Picture(Picture { width, height, pixels, stencil: false }));
         Some(())
