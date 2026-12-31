@@ -132,6 +132,8 @@ file(GLOB_RECURSE KERNEL_RS_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/board.h"
   "${CMAKE_SOURCE_DIR}/drivers/compat/*.c"
   "${CMAKE_SOURCE_DIR}/drivers/compat/*.h"
+  "${CMAKE_SOURCE_DIR}/third_party/rtw88/*.c"
+  "${CMAKE_SOURCE_DIR}/third_party/rtw88/*.h"
   "${CMAKE_SOURCE_DIR}/third_party/rtw89/*.c"
   "${CMAKE_SOURCE_DIR}/third_party/rtw89/*.h"
   "${CMAKE_SOURCE_DIR}/drivers/input/*.rs"

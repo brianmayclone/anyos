@@ -26,6 +26,7 @@ set(ANYOS_LICENSES
   "minimp3|third_party/minimp3/LICENSE"
   "ovmf|third_party/ovmf/COPYRIGHT.debian"
   "public-suffix-list|libs/libpublicsuffix/LICENSE-MPL-2.0-NOTICE.txt"
+  "rtw88|third_party/rtw88/LICENSE"
   "rtw89|third_party/rtw89/LICENSE"
   "seabios|third_party/seabios/COPYRIGHT.debian"
   "tabler-icons|third_party/tabler-icons/LICENSE"

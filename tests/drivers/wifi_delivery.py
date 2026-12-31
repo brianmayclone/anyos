@@ -24,7 +24,11 @@ def check(directory):
     microcode = pnvm.with_name("ucode.sha256")
     downloads.update(entry.split()[::-1] for entry in microcode.read_text().splitlines())
     realtek = ROOT / "drivers/network/wlan/firmware.sha256"
-    downloads.update(entry.split()[::-1] for entry in realtek.read_text().splitlines())
+    older = realtek.with_name("rtw88.sha256")
+    for manifest_file in (realtek, older):
+        downloads.update(entry.split()[::-1] for entry in manifest_file.read_text().splitlines())
+    # Approved for the image: these three and no other rtw88 file.
+    assert len(older.read_text().splitlines()) == 3
     assert "iwlwifi-QuZ-a0-hr-b0-77.ucode" in downloads
     files.update(downloads)
     for name, digest in files.items():
@@ -40,6 +44,7 @@ def check(directory):
         shutil.copy(pnvm, root / "drivers/network/iwl_wifi")
         (root / "drivers/network/wlan").mkdir()
         shutil.copy(realtek, root / "drivers/network/wlan")
+        shutil.copy(older, root / "drivers/network/wlan")
         for name in files:
             if name in downloads:
                 shutil.copy(directory / name, root)

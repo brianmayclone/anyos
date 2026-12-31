@@ -129,6 +129,22 @@ beacons report their signal level. `acpi.c` is left out.
 The image build downloads `rtw8922a_fw-1.bin` from the linux-firmware release
 above and verifies its [checksum](../drivers/network/wlan/firmware.sha256).
 
+## rtw88
+
+`rtw88` holds files of the older Realtek driver from
+[Linux v6.12](https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw88).
+Every file carries `GPL-2.0 OR BSD-3-Clause`. anyOS uses them under the
+[BSD-3-Clause terms](rtw88/LICENSE). Three places are changed and marked with
+"anyOS:" in the source: a received length beyond the buffer drops the frame,
+an unknown PCI bridge counts as one that needs care, and the receive rings have
+256 entries. `debug.c` and `wow.c` are left out, as are the USB and SDIO transport
+implementations and other chips. The shared code includes USB and SDIO headers.
+
+The image build downloads `rtw8821c_fw.bin`, `rtw8822b_fw.bin` and
+`rtw8822c_fw.bin` from the linux-firmware release above and verifies their
+[checksums](../drivers/network/wlan/rtw88.sha256). The terms are in
+`sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt`.
+
 ## FFmpeg
 
 `ffmpeg/ffmpeg-8.1.4.tar.xz` is the unmodified

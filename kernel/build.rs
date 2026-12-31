@@ -90,12 +90,12 @@ fn build_aml() {
 /// `third_party`, plus their compatibility layer in `drivers/compat`.
 fn build_wlan() {
     let compat = Path::new("../drivers/compat");
-    let rtw89 = Path::new("../third_party/rtw89");
-    for dir in [compat, rtw89] {
+    let vendor = ["../third_party/rtw88", "../third_party/rtw89"].map(Path::new);
+    for dir in [compat, vendor[0], vendor[1]] {
         println!("cargo:rerun-if-changed={}", dir.display());
     }
     let mut sources = Vec::new();
-    for dir in [compat, &compat.join("linux"), rtw89] {
+    for dir in [compat, &compat.join("linux"), vendor[0], vendor[1]] {
         sources.extend(
             fs::read_dir(dir)
                 .unwrap()
@@ -137,7 +137,7 @@ fn build_wlan() {
                         "-Wframe-larger-than=8192",
                         "-Werror=frame-larger-than",
                     ]);
-                    if source.starts_with(rtw89) || source.parent() == Some(compat) {
+                    if vendor.iter().any(|v| source.starts_with(v)) || source.parent() == Some(compat) {
                         compiler.args(["-w", "-Werror=frame-larger-than"]);
                     }
                     let status = compiler

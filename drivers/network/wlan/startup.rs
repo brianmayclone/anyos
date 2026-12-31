@@ -12,6 +12,8 @@ pub fn policy(vendor: u16, device: u16) -> Startup {
         // Only the RTL8922AE has passed association and data transfer on hardware.
         (0x10ec, 0x8922) => Startup::Automatic,
         (0x10ec, 0xb852 | 0xc852) => Startup::Trial,
+        // RTL8821CE, RTL8822BE and RTL8822CE, never run on a card so far.
+        (0x10ec, 0xb821 | 0xc821 | 0xb822 | 0xc822 | 0xc82f) => Startup::Trial,
         // Includes B85B, which shares the BE vendor table but has no trial.
         _ => Startup::Disabled,
     }
