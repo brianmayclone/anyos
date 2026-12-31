@@ -153,7 +153,7 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
     // Details button (next from right)
     let btn_details = ui::IconButton::new(i18n::t("Details"));
     btn_details.set_dock(ui::DOCK_RIGHT);
-    btn_details.set_size(70, 28);
+    btn_details.set_size(86, 28);
     btn_details.set_margin(4, 10, 4, 10);
     let detail_name = app.name.clone();
     let detail_id = app.id.clone();

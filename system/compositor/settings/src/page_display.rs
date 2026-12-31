@@ -394,7 +394,7 @@ fn build_theme_card(panel: &ui::View) {
     ] {
         let label = ui::Label::new(i18n::t(key));
         label.set_dock(dock);
-        label.set_size(56, 20);
+        label.set_size(150, 20);
         label.set_font_size(12);
         label.set_text_color(layout::text_dim());
         label.set_text_align(align);

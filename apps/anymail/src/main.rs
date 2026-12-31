@@ -2232,7 +2232,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
 
     let provider_intro = anyui::Label::new(t("Mail provider"));
     provider_intro.set_position(4, 0);
-    provider_intro.set_size(160, 22);
+    provider_intro.set_size(560, 22);
     provider_intro.set_font_size(18);
     provider_intro.set_text_color(colors.text);
     page_provider.add(&provider_intro);
