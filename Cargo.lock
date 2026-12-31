@@ -3391,6 +3391,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libdevices",
  "libpixel",
  "libupdate",
 ]
@@ -4026,6 +4027,7 @@ dependencies = [
  "libdisplay_client",
  "libgpu",
  "libimage_client",
+ "libinf",
  "libkeyring",
  "libopen",
  "libpixel",
