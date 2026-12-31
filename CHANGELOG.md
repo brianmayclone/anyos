@@ -99,6 +99,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Drivers
 
+- Realtek RTL8723DE, RTL8851BE and RTL8852AE Wi-Fi cards have a built-in driver that you can try for one start in Device Manager. It has only been tested on models, never with a card (#1898).
 - Realtek RTL8821CE, RTL8822BE and RTL8822CE Wi-Fi cards have a built-in driver that you can try for one start in Device Manager. It has only been tested on models, never with a card (#1898).
 - The built-in driver for Realtek Wi-Fi cards takes memory that the card can reach on computers with more than 4 GB (#1898).
 - With two graphics cards that both have 3D, programs draw on the faster one and the desktop stays on the card with the screen. Under **Settings > Display > Advanced** you can choose a card yourself. If a driver of the second card crashes, only that card is out of use until the next start. The graphics chips of Intel, AMD and NVIDIA have no 3D for programs of anyOS yet, so today this concerns virtual machines (#1959).

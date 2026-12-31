@@ -1633,7 +1633,7 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
             {
                 use crate::drivers::{pci,usb,network::rtl8188eu};
                 if pci::devices().iter().any(|dev| dev.class_code == 2 && dev.subclass == 0x80 &&
-                    (matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb) || matches!((dev.vendor_id, dev.device_id), (0x10ec, 0x8922) | (0x10ec, 0xb852))))
+                    (matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb) || crate::drivers::network::wlan::recognized(dev)))
                     || usb::devices().iter().any(rtl8188eu::detected) {
                     return 1;
                 }
