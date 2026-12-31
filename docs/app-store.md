@@ -120,7 +120,7 @@ Neither installer restarted.
 On 31 December, both Visual Studio Code installers from Microsoft Store ran
 directly with `wxe run` under a personal account on `d2da02ab92c6`.
 In each run both setup processes returned 0. The parent failed to remove a
-temporary folder (Windows error 145) and exited with code 2. Neither run
+temporary folder (Windows error 145) and exited with code 2 (#3039). Neither run
 verified Store completion or editor launch. The earlier Stable installation
 reported in `1950929593` and the separate test of the direct 1.151.1 user
 installer do not establish that the Store can complete either setup.
@@ -129,7 +129,7 @@ installer do not establish that the Store can complete either setup.
 | --- | --- | --- |
 | Microsoft Store | PuTTY 0.85.0.0 | Opened the configuration window. Installation and removal each used the 64-bit System32 engine before and after authorization. Cancelling either operation returned 1602 without changing the installed state. |
 | Microsoft Store | Audacity 3.7.9 | The Store matched the Audacity Team registration against the specific installer listed by MuseGroup. The installation was recognized after an offline reboot. The app crashed on launch (exit 139). A later WXE test still failed before the main window opened (#2937). |
-| Microsoft Store | Audacity 4.0.2.263060742 | MSI returned 1620. On 31 December, the WXE metadata reader at `a75a2153de` reproduced the rejection on the host with the catalog-verified MSI. Its directory chain contains two sectors while the header declares three (#3037). |
+| Microsoft Store | Audacity 4.0.2.263060742 | MSI returned 1620. On 31 December, the WXE metadata reader at `a75a2153de` reproduced the rejection on the host with the catalog-verified MSI. Its directory chain contains two sectors while the header declares three. On a clean offline guest (`d2da02ab92c6`), `wxe msi /inspect` with the directory count diagnostic (`54cc9e480e`) confirmed both counts and exited 1 before planning (#3037). |
 | Microsoft Store | Visual Studio Code 1.113.0 | After the loader and networking fixes (#2950, #2955), the installer downloaded 1.151.1 in a direct WXE test. Setup created a shortcut, but the parent failed during cleanup. |
 | Microsoft Store | Visual Studio Code - Insiders 1.84.0 | After the loader and networking fixes (#2950, #2955), the installer downloaded 1.152.0-insider in a direct WXE test. Setup created a shortcut, but the parent failed during cleanup. |
 | Microsoft Store | OBS Studio 33.0.1 | The Store matched the Start Menu shortcut to the registered executable. The setup wizard and main window opened. Recording and streaming were not tested. |
