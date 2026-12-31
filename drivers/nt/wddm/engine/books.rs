@@ -22,6 +22,10 @@ pub(super) struct Allocation<P> {
     /// The driver's names, for the card and for the device of the program
     pub(super) handle: u64,
     pub(super) opened: u64,
+    /// The driver asked for it itself, and ends it as well.
+    pub(super) inner: bool,
+    /// How often the driver holds on to its name
+    pub(super) kept: u32,
     pub(super) pages: Vec<P>,
     /// The pages as an MDL
     pub(super) list: Vec<u64>,

@@ -6,7 +6,7 @@ use super::{
         memory::{
             self,
             abi::{AllocationInfo, CreateAllocation, HandleList, OpenAllocation, OpenInfo},
-            paging,
+            paging::{self, Book},
             space::{Range, What},
             tables::Place,
             PAGE,
@@ -34,14 +34,15 @@ impl<G: Ground> Engine<G> {
         let mut info = AllocationInfo { private: at, private_bytes, ..Default::default() };
         let list = &mut info as *mut AllocationInfo as u64;
         let mut create = CreateAllocation { private: all, private_bytes: all_bytes, count: 1, list, ..Default::default() };
-        self.call(Function::CreateAllocation, self.adapter, &mut create)?;
+        self.open_call(Function::CreateAllocation, self.adapter, &raw mut create as u64)?;
         let mut made = self.hold_pages(program, &info);
         if let Ok(id) = made {
             let mut open = OpenInfo { ours: id, private: at, private_bytes, handle: 0 };
             let list = &mut open as *mut OpenInfo as u64;
             let mut all =
                 OpenAllocation { count: 1, list, private: all, private_bytes: all_bytes, ..Default::default() };
-            let result = self.call(Function::OpenAllocation, device, &mut all);
+            // The driver looks up its own name for it meanwhile.
+            let result = self.open_call(Function::OpenAllocation, device, &raw mut all as u64);
             match (result, self.books.allocations.get_mut(&id)) {
                 (Ok(()), Some(a)) => a.opened = open.handle,
                 (result, _) => {
@@ -57,14 +58,14 @@ impl<G: Ground> Engine<G> {
         Ok((made?, private))
     }
 
-    fn hold_pages(&mut self, owner: u32, info: &AllocationInfo) -> Result<u32> {
+    pub(super) fn hold_pages(&mut self, owner: u32, info: &AllocationInfo) -> Result<u32> {
         let bytes = memory::up(info.size, PAGE).filter(|b| (1..=MOST).contains(b)).ok_or(INVALID)?;
         // Bit 0 stands for segment 1, which is number 0 here.
         let allowed: Vec<u32> = (0..32).filter(|i| info.segments & 1 << i != 0).collect();
         let id = self.memory.create(bytes, u64::from(info.align).max(PAGE), &allowed)?;
         match self.pages_for(bytes) {
             Some((pages, list)) => {
-                let a = Allocation { owner, bytes, handle: info.handle, opened: 0, pages, list };
+                let a = Allocation { owner, bytes, handle: info.handle, opened: 0, inner: false, kept: 0, pages, list };
                 self.books.allocations.insert(id, a);
                 Ok(id)
             }
@@ -92,14 +93,14 @@ impl<G: Ground> Engine<G> {
         Some((pages, list))
     }
 
-    fn destroy_handle(&self, handle: u64) {
+    pub(super) fn destroy_handle(&mut self, handle: u64) {
         let handles = [handle];
         let mut list = HandleList { count: 1, list: handles.as_ptr() as u64, ..Default::default() };
-        let _ = self.call(Function::DestroyAllocation, self.adapter, &mut list);
+        let _ = self.open_call(Function::DestroyAllocation, self.adapter, &raw mut list as u64);
     }
 
     pub fn remove_allocation(&mut self, program: u32, id: u32) -> Result<()> {
-        self.books.allocations.get(&id).filter(|a| a.owner == program).ok_or(INVALID)?;
+        self.books.allocations.get(&id).filter(|a| a.owner == program && !a.inner).ok_or(INVALID)?;
         self.drop_allocation(id);
         Ok(())
     }
@@ -117,12 +118,18 @@ impl<G: Ground> Engine<G> {
             let _ = self.steps(&steps);
         }
         let Some(a) = self.books.allocations.remove(&id) else { return };
-        if let Some(p) = self.books.programs.get(&owner) {
-            let handles = [a.opened];
-            let mut list = HandleList { count: 1, list: handles.as_ptr() as u64, ..Default::default() };
-            let _ = self.call(Function::CloseAllocation, p.device, &mut list);
+        if !a.inner {
+            if let Some(device) = self.books.programs.get(&owner).map(|p| p.device) {
+                let handles = [a.opened];
+                let mut list = HandleList { count: 1, list: handles.as_ptr() as u64, ..Default::default() };
+                let _ = self.open_call(Function::CloseAllocation, device, &raw mut list as u64);
+            }
+            if a.kept == 0 {
+                self.destroy_handle(a.handle);
+            } else {
+                self.kept.insert(id, (a.handle, a.kept));
+            }
         }
-        self.destroy_handle(a.handle);
         if self.off {
             // A card that could not be reset may still write there.
             core::mem::forget(a.pages);
@@ -132,12 +139,28 @@ impl<G: Ground> Engine<G> {
     /// Lets a program see a part of its allocation. `at` 0 leaves the place to us.
     pub fn map(&mut self, program: u32, id: u32, offset: u64, bytes: u64, at: u64, write: bool) -> Result<u64> {
         self.owned(program, id)?;
+        if self.books.allocations[&id].inner {
+            return Err(INVALID);
+        }
+        let what = What::Memory { allocation: id, offset, write, execute: false, protection: 0 };
+        self.place_at(program, id, what, bytes, (at, 0, 0))
+    }
+
+    /// `at`: a fixed address or 0, then the limits for a free one
+    pub(super) fn place_at(
+        &mut self, program: u32, id: u32, what: What, bytes: u64, (at, low, high): (u64, u64, u64),
+    ) -> Result<u64> {
         let limit = self.memory.size(id).ok_or(INVALID)?;
         let bytes = memory::up(bytes, PAGE).ok_or(INVALID)?;
-        let what = What::Memory { allocation: id, offset, write, execute: false, protection: 0 };
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
-        let at = if at == 0 { p.space.find(bytes, PAGE, 0, 0)? } else { at };
-        p.space.reserve(at, bytes)?;
+        let at = if at == 0 { p.space.find(bytes, PAGE, low, high)? } else { at };
+        // The driver may have set these addresses aside before.
+        let end = at.checked_add(bytes).ok_or(INVALID)?;
+        let aside = p.space.at(at).is_some_and(|r| r.what == What::Reserved && end <= r.start + r.size);
+        let inner = self.books.allocations.get(&id).is_some_and(|a| a.inner);
+        if !(aside && inner) {
+            p.space.reserve(at, bytes)?;
+        }
         if let Err(why) = p.space.set(at, bytes, what, limit) {
             p.space.free(at, bytes)?;
             return Err(why.into());
@@ -177,6 +200,13 @@ impl<G: Ground> Engine<G> {
 
     pub fn unmap(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {
         self.program(program)?;
+        // What the driver has there stays.
+        let end = at.checked_add(bytes).ok_or(INVALID)?;
+        let inner = |id: &u32| self.books.allocations[id].inner;
+        let theirs = self.books.allocations.keys().filter(|id| inner(id)).flat_map(|id| self.books.uses(*id));
+        if theirs.into_iter().any(|(p, r)| p == program && r.start < end && at < r.start + r.size) {
+            return Err(INVALID);
+        }
         self.quiet(program);
         self.take_back(program, at, bytes)
     }
@@ -218,6 +248,9 @@ impl<G: Ground> Engine<G> {
     }
     pub fn release(&mut self, program: u32, id: u32) -> Result<()> {
         self.owned(program, id)?;
+        if self.books.allocations[&id].inner {
+            return Err(INVALID);
+        }
         self.quiet(program);
         // The card may have been reset meanwhile.
         self.owned(program, id)?;

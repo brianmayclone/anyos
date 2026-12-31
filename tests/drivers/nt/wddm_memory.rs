@@ -502,3 +502,14 @@ fn entries_say_where_and_how() {
     let entry = Entry::page(Physical::card(place).unwrap(), true, true).unwrap();
     assert_eq!((entry.flags >> 5 & 31, entry.flags & 1 << 2), (1, 0));
 }
+
+#[test]
+fn free_addresses_are_found_beside_unaligned_ones() {
+    let mut space = Space::new(40).unwrap();
+    space.reserve(STEP, PAGE).unwrap();
+    // Begins before the next aligned address, and covers it.
+    space.reserve(STEP + 2 * PAGE, STEP).unwrap();
+    let at = space.find(PAGE, PAGE, 0, 0).unwrap();
+    assert_eq!(at, 3 * STEP);
+    space.reserve(at, PAGE).unwrap();
+}

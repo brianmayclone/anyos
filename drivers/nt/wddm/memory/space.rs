@@ -68,16 +68,12 @@ impl Space {
         let size = up(size, PAGE).ok_or(Error::Invalid)?;
         let align = align.max(STEP);
         let mut at = up(low.max(STEP), align).ok_or(Error::NoSpace)?;
-        if let Some((_, before)) = self.ranges.range(..=at).next_back() {
-            if before.end() > at {
-                at = up(before.end(), align).ok_or(Error::NoSpace)?;
-            }
-        }
         loop {
             let end = at.checked_add(size).filter(|&e| e <= high).ok_or(Error::NoSpace)?;
-            match self.ranges.range(at..end).next() {
+            // One may begin before `at`, because fixed addresses are not aligned.
+            match self.overlapping(at, end).next() {
                 None => return Ok(at),
-                Some((_, taken)) => at = up(taken.end(), align).ok_or(Error::NoSpace)?,
+                Some(taken) => at = up(taken.end(), align).ok_or(Error::NoSpace)?,
             }
         }
     }

@@ -75,12 +75,36 @@ unsafe extern "win64" fn show(number: u32, stack: *const u64) -> u64 {
             name, a(0), a(1), a(2), a(3), a(9), a(10), a(4)
         );
         // The text a driver writes for its developers often names the reason.
+        if name == "EtwWrite" && a(3) <= 16 && a(9) != 0 {
+            event(a(1) as *const u16, a(9) as *const [u64; 2], a(3) as usize);
+        }
         if name == "_vsnprintf_s" {
             let format = core::ffi::CStr::from_ptr(a(3) as *const core::ffi::c_char);
             crate::serial_println!("NT call   text {}", String::from_utf8_lossy(format.to_bytes()).trim_end());
         }
     }
     target
+}
+
+/// What a driver reports to the event log: its number and the start of its data
+unsafe fn event(descriptor: *const u16, data: *const [u64; 2], count: usize) {
+    let mut line = alloc::format!("NT call   event {}", if descriptor.is_null() { 0 } else { descriptor.read() });
+    for i in 0..count {
+        let [at, bytes] = data.add(i).read();
+        let bytes = (bytes as u32).min(96) as usize;
+        if at == 0 || bytes == 0 {
+            continue;
+        }
+        let raw = core::slice::from_raw_parts(at as *const u8, bytes);
+        let text = raw.iter().take_while(|b| **b != 0).count();
+        if text > 3 && raw[..text].iter().all(|b| (32..127).contains(b)) {
+            line += &alloc::format!(" \"{}\"", String::from_utf8_lossy(&raw[..text]));
+        } else {
+            line.push(' ');
+            raw.iter().for_each(|b| line += &alloc::format!("{:02x}", b));
+        }
+    }
+    crate::serial_println!("{}", line);
 }
 
 static ON: AtomicBool = AtomicBool::new(false);

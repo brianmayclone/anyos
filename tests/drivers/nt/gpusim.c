@@ -26,13 +26,21 @@ enum { direct = 0 };
 #endif
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
 static struct { u64 root, page, entry; } cache[CACHE];
-static struct context { u64 root; u32 system, used; } contexts[16];
+static struct context { u64 root; u32 system, used, slot; u64 state, saved; } contexts[16];
+enum { SAVED = 3 };                       // pages for the state of a context
+#define STATE(c) (0x5a5a000000000000ull + ((c) - contexts))
 static struct { u64 bytes; u32 used; } allocations[256];
 static u32 hung, processes;               // hung: 1 for ever, 2 until it is stopped, 3 even after a reset
 static void *interface;                    // DXGKRNL_INTERFACE
 typedef API void (*notify_t)(void *, void *);
 typedef API void (*done_t)(void *);
 typedef API u8 (*queue_t)(void *);
+typedef API u32 (*ask_t)(void *);
+typedef API u64 (*name_t)(void *);
+typedef API u32 (*ask2_t)(void *, void *);
+typedef API u64 (*ask3_t)(void *, void *);
+#define CB(t, i) AT(t, interface, 16 + (i) * 8)
+#define SELF AT(void *, interface, 8)
 
 // ---- card --------------------------------------------------------------------
 // Entry: 1 valid, 2 zero, 4 read only, 8 memory of the computer, 16 aperture
@@ -108,6 +116,11 @@ static void report(u32 kind, u32 number, u64 address) {
 }
 static u32 finished;
 static void work(struct context *c, struct line *l, u32 count, u32 number) {
+	// A context cannot work without its state.
+	for (u32 i = 0; !c->system && i < SAVED; i++) {
+		u64 *state = (u64 *)look(c->root, c->state + i * PAGE, 1);
+		if (!state || state[0] != STATE(c) || state[511] != STATE(c)) { report(4, number, 0); return; }
+	}
 	for (u32 i = 0; i < count; i++) {
 		u64 result = execute(c, l + i);
 		if (result && result <= 3) { hung = result; return; }
@@ -169,20 +182,97 @@ static API u32 query(void *device, void *q) {
 	}
 	return 0xc00000bb;
 }
-static API u32 create_process(void *device, void *p) { AT(u64, p, 8) = ++processes; return OK; }
-static API u32 create_device(void *adapter, void *d) { AT(void *, d, 0) = adapter; return OK; }
+static API u32 create_process(void *device, void *p) {
+	// Addresses of its own in every process, also in that of the system
+	u8 range[48];
+	for (int i = 0; i < 48; i++) ((volatile u8 *)range)[i] = 0;
+	AT(u64, range, 0) = AT(u64, p, 0);
+	AT(u64, range, 8) = SAVED * 16 * PAGE;
+	AT(u64, range, 32) = 7ull << 33;
+	u32 status = CB(ask2_t, 33)(SELF, range);
+	if (status || AT(u64, range, 24) != 7ull << 33) return status ? status : INVALID;
+	AT(u64, p, 8) = ++processes;
+	return OK;
+}
+static struct { u64 used, ours; } devices[16];
+static API u32 create_device(void *adapter, void *d) {
+	for (int i = 0; i < 16; i++) if (!devices[i].used) {
+		devices[i].used = 1;
+		devices[i].ours = AT(u64, d, 0);
+		AT(void *, d, 0) = devices + i;
+		return OK;
+	}
+	return NO_MEMORY;
+}
+static API u32 destroy_device(void *device) { AT(u64, device, 0) = 0; return OK; }
+// NumAllocations, pOpenAllocation: a driver only gets our numbers here
+static API u32 open_allocation(void *device, void *o) {
+	u8 *info = AT(u8 *, o, 8);
+	u32 ask[3] = {AT(u32, info, 0), 0, 0};
+	u64 name = CB(name_t, 11)(ask);
+	if (name < (u64)allocations || name >= (u64)(allocations + 256) || !AT(u32, name, 8)) return 0xc0000008;
+	AT(u64, info, 24) = name ^ 1;
+	return OK;
+}
+static API u32 close_allocation(void *device, void *c) {
+	u64 name = AT(u64 *, c, 8)[0] ^ 1;
+	return name >= (u64)allocations && name < (u64)(allocations + 256) && AT(u32, name, 8) ? OK : INVALID;
+}
 static API u32 create_context(void *device, void *c) {
 	for (int i = 0; i < 16; i++) if (!contexts[i].used) {
 		contexts[i].used = 1;
 		contexts[i].root = ~0ull;
 		contexts[i].system = AT(u32, c, 16) & 1;
+		if (!contexts[i].system) {
+			u8 wish[96], map[64], update[24];
+			for (int j = 0; j < 96; j++) ((volatile u8 *)wish)[j] = 0;
+			for (int j = 0; j < 64; j++) ((volatile u8 *)map)[j] = 0;
+			u32 slot = 0;
+			while (slot < 256 && allocations[slot].used) slot++;
+			if (slot == 256) return NO_MEMORY;
+			allocations[slot].used = 1;
+			allocations[slot].bytes = SAVED * PAGE;
+			AT(void *, wish, 8) = SELF;
+			AT(u64, wish, 16) = AT(u64, device, 8);
+			AT(u64, wish, 24) = AT(u64, c, 0);
+			AT(void *, wish, 32) = allocations + slot;
+			AT(u64, wish, 40) = SAVED * PAGE;
+			AT(u32, wish, 48) = PAGE;
+			AT(u32, wish, 52) = 1;
+			u32 status = CB(ask_t, 21)(wish);
+			if (status) { contexts[i].used = allocations[slot].used = 0; return status; }
+			contexts[i].saved = AT(u64, wish, 72);
+			contexts[i].slot = slot;
+			AT(u64, map, 0) = (7ull << 33) + i * SAVED * PAGE;
+			AT(u64, map, 24) = contexts[i].saved;
+			AT(u64, map, 40) = SAVED;
+			AT(u64, map, 48) = 1;
+			contexts[i].state = CB(ask3_t, 31)(SELF, map);
+			u64 pattern = STATE(contexts + i);
+			AT(u64, update, 0) = contexts[i].saved;
+			AT(void *, update, 8) = &pattern;
+			AT(u32, update, 16) = 8;
+			status = contexts[i].state ? CB(ask2_t, 32)(SELF, update) : INVALID;
+			if (status) {
+				CB(ask3_t, 22)(SELF, (void *)contexts[i].saved);
+				contexts[i].used = allocations[slot].used = 0;
+				return status;
+			}
+		}
 		AT(void *, c, 0) = contexts + i;
 		AT(u32, c, 36) = 8192;
 		return OK;
 	}
 	return NO_MEMORY;
 }
-static API u32 destroy_context(struct context *c) { c->used = 0; return OK; }
+static API u32 destroy_context(struct context *c) {
+	if (!c->system) {
+		CB(ask3_t, 22)(SELF, (void *)c->saved);
+		allocations[c->slot].used = 0;
+	}
+	c->used = 0;
+	return OK;
+}
 static API void set_root(void *adapter, void *s) {
 	struct context *c = AT(struct context *, s, 0);
 	c->root = AT(u32, s, 8) == 1 ? AT(u64, s, 16) : ~0ull;
@@ -227,7 +317,7 @@ static API u32 build(void *adapter, u8 *p) {
 		return OK;
 	}
 	if (kind == 11) count = repeat ? 1 : AT(u32, w, 44);
-	else if (kind == 8 || kind == 9 || kind == 12) count = 1;
+	else if (kind == 8 || kind == 9 || kind == 10 || kind == 12 || kind == 13) count = 1;
 	else if (kind == 5 || kind == 6) count = AT(u64, w, 32);
 	else return INVALID;
 	// The card has to see the buffer where the system says it is.
@@ -250,6 +340,10 @@ static API u32 build(void *adapter, u8 *p) {
 			l.kind = COPY; l.count = AT(u64, w, 16) / PAGE; l.a = AT(u64, w, 24); l.b = AT(u64, w, 32);
 		} else if (kind == 9) {
 			l.kind = FILL; l.count = AT(u64, w, 16) / PAGE; l.b = AT(u64, w, 32); l.c = AT(u32, w, 24);
+		} else if (kind == 10) {
+			l.kind = FILL; l.count = AT(u64, AT(u8 *, w, 0), 0) / PAGE; l.b = AT(u64, w, 32);
+		} else if (kind == 13) {
+			l.kind = FILL; l.count = AT(u64, w, 8) / PAGE; l.b = AT(u64, w, 0); l.c = AT(u64, AT(u8 *, w, 16), 0);
 		} else {
 			// The list of an MDL starts at 48.
 			l.kind = SHOW;
@@ -300,7 +394,7 @@ void gpusim_table(u64 *f) {
 	f[0] = (u64)add; f[1] = (u64)start; f[2] = f[3] = (u64)fine; f[7] = f[13] = (u64)fine; f[5] = (u64)interrupt; f[6] = (u64)dpc;
 	f[16] = (u64)query; f[17] = (u64)create_device; f[18] = (u64)create_allocation; f[19] = (u64)destroy_allocation;
 	f[25] = (u64)submit; f[26] = (u64)preempt; f[27] = (u64)build; f[31] = (u64)reset; f[32] = (u64)fine;
-	f[49] = (u64)fine; f[50] = f[51] = (u64)nothing; f[57] = (u64)create_context; f[58] = (u64)destroy_context;
+	f[49] = (u64)destroy_device; f[50] = (u64)open_allocation; f[51] = (u64)close_allocation; f[57] = (u64)create_context; f[58] = (u64)destroy_context;
 	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)nothing;
 }
 

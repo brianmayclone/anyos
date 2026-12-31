@@ -127,8 +127,9 @@ type Own = Engine<Kernel>;
 /// Does this on the control thread of the card.
 fn on<T: Send + 'static>(luid: Luid, work: impl FnOnce(&mut Own) -> super::engine::Result<T> + Send + 'static) -> Result<T> {
     let card: &'static Running = find(luid).ok_or(GONE)?;
-    let done = card.request(move |_, _| card.engine.with(work));
-    done.ok_or(GONE)?.ok_or(NOT_SUPPORTED)?.map_err(status)
+    // Without an answer the card has gone, or it has no 3D.
+    let none = || if find(luid).is_some() { NOT_SUPPORTED } else { GONE };
+    card.graphics(work).ok_or_else(none)?.map_err(status)
 }
 /// The same for a caller that must not wait. Nobody hears of an error.
 fn later(luid: Luid, work: impl FnOnce(&mut Own) + Send + 'static) {

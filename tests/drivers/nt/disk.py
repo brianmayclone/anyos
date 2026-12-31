@@ -65,7 +65,8 @@ def main():
     url = f"http://10.0.2.2:{server.server_port}/data"
     boot = argparse.Namespace(output=work, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
                               netdev="user,id=n0", adjust_qemu=lambda c: c + [
-                                  "-drive", f"if=none,id=second,format=raw,file={second}",
+                                  # The start keeps changes of other disks only until its end.
+                                  "-drive", f"if=none,id=second,format=raw,snapshot=off,file={second}",
                                   "-device", "virtio-blk-pci,drive=second,addr=9"])
     os.environ["ANYOS_VM_PREVIEW_LABEL"] = "Windows disk driver"
     try:

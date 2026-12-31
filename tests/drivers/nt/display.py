@@ -148,7 +148,7 @@ def main():
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--trace", action="store_true", help="name every kernel function that the driver calls")
-    cli.add_argument("cases", nargs="*", default=["order", "none", "other"], metavar="CASE", help=", ".join(CASES))
+    cli.add_argument("cases", nargs="*", default=[c for c in ("order", "none", "other") if c in CASES], metavar="CASE", help=", ".join(CASES))
     args = cli.parse_args()
     linux_gui.Guest = Guest
     args.output = args.output.resolve()

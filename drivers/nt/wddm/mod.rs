@@ -16,6 +16,7 @@
 //! | `memory`, `schedule` | Bookkeeping for drivers with 3D |
 //! | `setup.rs`, `work.rs` | Questions to such a driver, and work for its paging buffers |
 //! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
+//! | `requests.rs` | What a driver with 3D asks for |
 //! | `trial_engine.rs` | For guests with a test driver only |
 mod abi;
 #[allow(dead_code)] // most places wait for programs, #3105
@@ -28,11 +29,13 @@ mod engine;
 mod ground;
 #[allow(dead_code)] // for programs, #3105
 mod memory;
+mod pcilist;
 mod port;
 mod present;
 mod programs;
 mod render;
 mod rendering;
+mod requests;
 #[allow(dead_code)] // for programs, #3105
 mod schedule;
 mod setup;

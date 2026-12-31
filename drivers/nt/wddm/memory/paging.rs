@@ -50,6 +50,11 @@ pub enum Operation {
     Clear { allocation: u32, offset: u64, bytes: u64, target: u64 },
     Attach { allocation: u32, at: Place, bytes: u64 },
     Detach { allocation: u32, at: Place, bytes: u64 },
+    /// The driver writes what its own memory starts with. `address`: where the
+    /// system sees it.
+    Init { allocation: u32, at: Place, address: u64 },
+    /// The same with data of the driver at `private`, which it keeps meanwhile
+    Context { address: u64, bytes: u64, private: u64, private_bytes: u32 },
 }
 
 /// What the kernel knows about allocations and programs
@@ -83,6 +88,19 @@ impl Pager {
         let mut tables = Tables::new(levels, bits, root)?;
         let made = tables.cover(WINDOWS, WINDOWS + 2 * window + buffers, make, undo)?;
         Ok((Self { tables, window }, made))
+    }
+
+    /// Lets the system see a whole allocation, which both windows have to hold.
+    pub fn show(&self, book: &impl Book, allocation: u32, place: Place) -> Result<(u64, Vec<Operation>)> {
+        let bytes = size(book, allocation)?;
+        if bytes > 2 * self.window {
+            return Err(Error::NoSpace);
+        }
+        let first = Entry::page(Physical::card(place).ok_or(Error::Invalid)?, true, false).ok_or(Error::Invalid)?;
+        let mut list = Vec::new();
+        self.point(&mut list, book, (allocation, 0), WINDOWS, bytes, |i, _| Some(Entries::Rising(ahead(first, i))))?;
+        list.push(Operation::Flush { space: None, start: WINDOWS, end: WINDOWS + bytes });
+        Ok((WINDOWS, list))
     }
 
     /// The driver writes addresses of the paging buffer into it, so the card has to
