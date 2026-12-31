@@ -11,6 +11,7 @@ macro_rules! serial_println { ($($a:tt)*) => { println!($($a)*) }; }
 #[macro_export]
 macro_rules! serial_verbose_println { ($($a:tt)*) => { println!($($a)*) }; }
 mod boot_info {
+    pub const E820_TYPE_USABLE: u32 = 1;
     #[derive(Clone)]
     pub struct E820Entry {
         pub base_addr: u64,
