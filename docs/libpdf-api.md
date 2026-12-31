@@ -77,7 +77,7 @@ Pixels are `0xAARRGGBB` with colours multiplied by alpha. `paint_part` repeats a
 
 ## Changes
 
-`libs/libpdfedit` changes files. The [PDF editor](applications.md) is built on it.
+`libs/libpdfedit` changes files. [anyPage](anypage.md) is built on it.
 
 ```rust
 let mut editor = libpdfedit::Editor::new(document);
@@ -100,7 +100,7 @@ let data = editor.save()?;   // then write it, and call mark_saved
 
 ## A window for PDF files
 
-Three libraries show and edit a file in a program. The PDF editor is the example for all of them.
+Three libraries show and edit a file in a program. anyPage is the example for all of them.
 
 | Library | Task |
 | --- | --- |

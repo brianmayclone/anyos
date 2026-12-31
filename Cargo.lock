@@ -3513,18 +3513,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pdfeditor"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "dynlink",
- "libanyui_client",
- "libpages",
- "libpdfdesk",
- "libprint",
-]
-
-[[package]]
 name = "pem"
 version = "3.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4448,17 +4436,6 @@ dependencies = [
  "anyos_std",
  "libconf_schema",
  "libshellcommon",
-]
-
-[[package]]
-name = "texts"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "dynlink",
- "libanyui_client",
- "libprint",
- "librtf",
 ]
 
 [[package]]

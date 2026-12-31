@@ -32,6 +32,18 @@ from the network.
 - Links, footnotes, page breaks
 - Find and replace, undo and redo, print, thumbnails of the pages, zoom
 
+### PDF files
+
+- Page overview, zoom, search, select and copy text, print
+- Text, highlights, underlines, freehand drawing, shapes, pictures, notes and a signature. They are saved as standard PDF annotations and stay editable
+- Move, rotate, insert and delete pages, add another PDF, save pages as a new file
+- Fill in text fields, tick boxes, radio buttons and choices
+- Correct a line of the page: choose a word, then **Edit text** or Enter
+- Undo and redo for every change
+
+Saving appends the changes to the file. Deleted content therefore stays in the file until
+the pages are saved as a new file. Libraries: [libpdf-api.md](libpdf-api.md).
+
 ## Limits
 
 - Arabic, Hebrew and Indic scripts are not shaped, and there is no text from right to left
@@ -46,7 +58,9 @@ from the network.
   only take plain text get the beginning, and anyPage says so
 - Pasted text keeps its formatting, lists, tables and pictures. Pictures that are only named
   by an address are left out and named. **Paste without Formatting** takes the letters alone
-- PDF files with a password cannot be opened
+- PDF files with a password cannot be opened. Their text changes line by line and does not
+  flow into the next line. Scripts in forms do not run. A line above the page says when
+  something cannot be shown correctly
 
 ## Structure
 
@@ -54,7 +68,7 @@ from the network.
 | --- | --- |
 | `libs/libdocument` | Model of the document, editing with undo, layout into pages. No window, no files |
 | `libs/libtypeset` | Measures letters, draws the pages for the screen and as PDF |
-| `libs/libpages` | Scrolled view with pages and thumbnails, shared with the PDF Editor |
+| `libs/libpages` | Scrolled view with pages and thumbnails, for documents and PDF files |
 | `libs/libpdfpages`, `libs/libpdfdesk` | PDF files in that view, their bar and menus |
 | `libs/libdocx`, `libs/libmsdoc`, `libs/libiwork`, `libs/libodt`, `libs/librtfdoc` | Files from and to the model |
 | `libs/libhtmldoc` | HTML of the clipboard from and to blocks of the model |

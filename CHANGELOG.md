@@ -8,16 +8,16 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - anyPage is a new word processor with real pages: margins, page header and footer, page numbers, styles, lists, tables, pictures and footnotes, with an inspector that follows what is selected. It opens and saves Word documents (DOCX), OpenDocument texts (ODT), RTF and text files, opens older Word documents (DOC), opens and changes PDF files, and exports documents as PDF. Parts of a file that it cannot keep are named before it saves. (#3108)
 - Copy and paste between anyPage, anyCal and other programs that copy with formatting keeps letters, lists, tables and pictures. (#3108)
+- PDF files: page overview, zoom and search, select and copy text. Add text, highlights, underlines, drawings, shapes, pictures, notes and a signature, and move, change or delete them later, with undo. (#3093)
+- PDF files: move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. Fill in forms with text, tick boxes and choices. Correct a line of the page itself: choose a word and press Enter. (#3093)
+- Saving a PDF file appends your changes, so the rest of the file stays as it was. anyPage warns before you change a signed file. (#3093)
+- A double click on DOCX, DOC, ODT, RTF, Pages and PDF files opens anyPage. Settings can choose another program. (#3108)
 
 ### anyCal
 
 - anyCal is new: a program for tables, with formulas, several sheets, number formats, sorting, filters, frozen rows and columns, charts and printing. (#3109)
 - It opens XLSX, ODS, CSV and XLS files and saves XLSX, ODS and CSV. What a kind of file cannot hold is named before saving. Macros are kept in XLSM files, but never run. (#3109)
 - A formula that anyCal does not know keeps the result of the file and is marked, instead of showing a wrong number. (#3109)
-
-### Texts
-
-- Texts is a new, simple program for letters and notes. It opens and saves RTF files and plain text, with fonts, colours, lists, tables, pictures and links, finds and replaces text, and prints or saves as PDF. Parts of a file that it cannot keep are named before it saves, and it offers to save a copy. (#3094)
 
 ### Kernel
 
@@ -103,15 +103,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - More 32-bit programs built with MinGW start, such as MPlayer. (#3101)
 - Programs that import `DwmEnableComposition` by its number start, such as Outcast 1.1 after its start window. (#3059)
 - 32-bit programs can ask for a crash report without being ended. (#3055)
-
-### PDF Editor
-
-- New app: PDF Editor shows PDF files with a page overview, zoom and search, and you can select and copy text. (#3093)
-- Add text, highlights, underlines, drawings, shapes, pictures, notes and a signature. Everything can be moved, changed and deleted later, with undo. (#3093)
-- Move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. (#3093)
-- Fill in forms: text, tick boxes and choices. (#3093)
-- Correct a line of the page itself: choose a word and press Enter. If the font lacks a letter, the app offers another font. (#3093)
-- Saving appends your changes, so the rest of the file stays as it was. The app warns before you change a signed file. (#3093)
 
 ### Devices
 
