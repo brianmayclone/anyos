@@ -34,6 +34,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Surf
 
 - Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
+- Links without a colour of their own can be read on dark pages. (#2170)
 
 ### Android
 
@@ -98,6 +99,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
 - After a Windows program is removed in Settings, its icon on the desktop goes too, even when the uninstaller deletes the shortcut last. The entries of its other modes leave the open list of apps at once. An icon left behind by an older version disappears when it is opened (#3086).
+- Drivers of Windows give their device the right address for every block of memory. Before, a device could get an address without memory behind it. Tested with network and disk drivers in a virtual machine. (#3105)
 
 ### Forger
 
@@ -108,10 +110,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
 - With a 3D card, the shadows of trees move with their boughs in the wind. (#2303)
 - With a 3D card, distant woods and houses darken the land around them, and snow lasts longer in their shade. (#2303)
-
-### Surf
-
-- Links without a colour of their own can be read on dark pages. (#2170)
 
 ## 0.7.10701 (2026-12-31)
 
