@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Graphics drivers
+
+- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. They are only stored for now and not in use. (#3105)
+
 ### Linux, Mac and Android programs
 
 - `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
