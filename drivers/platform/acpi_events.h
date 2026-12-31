@@ -182,6 +182,7 @@ static void ideapad_keys(void)
 }
 
 #include "acpi_intel_buttons.h"
+#include "acpi_wmi_keys.h"
 
 /* ---- notifications and buttons --------------------------------------------- */
 
@@ -193,7 +194,7 @@ static uacpi_status event_notify(uacpi_handle unused, uacpi_namespace_node *node
         anyos_power_event(EVENT_LID, event_integer(node, "_LID", 1) != 0);
         return UACPI_STATUS_OK;
     }
-    if (intel_keys_notify(node, value)) return UACPI_STATUS_OK;
+    if (intel_keys_notify(node, value) || wmi_notify(node, value)) return UACPI_STATUS_OK;
     if (node == event_bus.hotkeys) {
         thinkpad_keys();
         return UACPI_STATUS_OK;
@@ -272,7 +273,7 @@ static uacpi_iteration_decision event_device(void *unused, uacpi_namespace_node 
         if (!event_bus.hotkeys && usable(node)) event_bus.hotkeys = node;
     } else if (uacpi_device_matches_pnp_id(node, ideapads)) {
         if (!event_bus.ideapad && usable(node)) event_bus.ideapad = node;
-    } else if (!intel_keys_device(node)) {
+    } else if (!intel_keys_device(node) && !wmi_device(node)) {
         panel_levels(node);
     }
     return UACPI_ITERATION_DECISION_CONTINUE;
@@ -313,6 +314,7 @@ uacpi_u32 anyos_events_start(void)
                                       (uacpi_handle)(uacpi_uintptr)EVENT_SLEEP_BUTTON);
     if (event_bus.hotkeys) thinkpad_start();
     intel_keys_start();
+    wmi_start();
     anyos_connect_sci();
     uacpi_finalize_gpe_initialization();
     if (event_bus.ec_events) {
@@ -327,5 +329,5 @@ uacpi_u32 anyos_events_summary(void)
 {
     return (event_bus.lid != UACPI_NULL) | (event_bus.hotkeys != UACPI_NULL) << 1 |
            (event_bus.ideapad != UACPI_NULL) << 2 | (event_bus.panel != UACPI_NULL) << 3 |
-           event_bus.ec_events << 4 | intel_keys.filter_on << 5 | intel_keys.buttons_on << 6 | event_bus.levels << 8;
+           event_bus.ec_events << 4 | intel_keys.filter_on << 5 | intel_keys.buttons_on << 6 | (wmi_keys.events != 0) << 7 | event_bus.levels << 8;
 }

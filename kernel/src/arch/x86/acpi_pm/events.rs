@@ -232,11 +232,12 @@ pub(super) fn start() -> bool {
         crate::boot::repeat_legacy_input();
     }
     crate::serial_println!(
-        "[ACPI] events {}: lid={} keys={} Intel={} controller={} brightness levels={}",
+        "[ACPI] events {}: lid={} keys={} Intel={} WMI={} controller={} brightness levels={}",
         if started { "on" } else { "unavailable" },
         ["none", "closed", "open"][lid.min(2) as usize],
         ["none", "ThinkPad", "IdeaPad", "both"][(found >> 1 & 3) as usize],
         ["none", "event filter", "buttons", "both"][(found >> 5 & 3) as usize],
+        found >> 7 & 1,
         found >> 4 & 1,
         found >> 8,
     );

@@ -283,10 +283,10 @@ static void intel_buttons(void)
     assert(!events && !pressed);
 }
 
-int main(int argc, char **argv)
+/* A computer with the firmware from this file */
+static void load(const char *path)
 {
-    assert(argc == 2);
-    FILE *in = fopen(argv[1], "rb");
+    FILE *in = fopen(path, "rb");
     assert(in);
     dsdt_len = fread(dsdt, 1, sizeof dsdt, in);
     fclose(in);
@@ -317,6 +317,13 @@ int main(int argc, char **argv)
     fadt.gpe0_blk_len = 4;
     checksum(&fadt, sizeof fadt, 9);
     ec[0x21] = 1;
+}
+
+#ifndef WMI_TEST
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    load(argv[1]);
 
     uacpi_u32 found;
     anyos_request_power();
@@ -397,3 +404,4 @@ int main(int argc, char **argv)
     puts("PASS power button, controller queries, lid, adapter, allowed speeds, ThinkPad keys, Intel buttons and brightness");
     return 0;
 }
+#endif

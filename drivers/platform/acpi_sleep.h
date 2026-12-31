@@ -59,4 +59,5 @@ void anyos_sleep_end(uacpi_u32 state)
 {
     uacpi_wake_from_sleep_state((uacpi_sleep_state)state);
     intel_keys_start();
+    wmi_start();
 }
