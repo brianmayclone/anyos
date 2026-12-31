@@ -55,9 +55,12 @@ grep -rhoE '#include <[^>]+>' "$headers" | sed -E 's/.*<(.*)>/\1/' | sort -u | w
 done
 {
     printf '#include <windows.h>\n#include <dxg/d3dkmthk.h>\n#ifdef _M_IX86\n#define SIZE(w, n) n\n#else\n#define SIZE(w, n) w\n#endif\n'
-    # Each function takes the structure of its name in capitals.
+    # Each function takes the structure of its name in capitals. Those that Direct3D
+    # hands on to the driver as they are begin with D3DDDI_.
     sed -nE 's/^ *[A-Za-z0-9]+ = "D3DKMT([A-Za-z0-9]+)", ([0-9]+), ([0-9]+);$/\1 \2 \3/p' "$table" | while read -r name wide narrow; do
-        echo "_Static_assert(sizeof(D3DKMT_${name^^}) == SIZE($wide, $narrow), \"$name\");"
+        kind=D3DKMT
+        case $name in MakeResident | DestroyPagingQueue | MapGpuVirtualAddress | ReserveGpuVirtualAddress) kind=D3DDDI ;; esac
+        echo "_Static_assert(sizeof(${kind}_${name^^}) == SIZE($wide, $narrow), \"$name\");"
     done
 } >"$work/sizes.c"
 count=$(grep -c _Static_assert "$work/sizes.c")

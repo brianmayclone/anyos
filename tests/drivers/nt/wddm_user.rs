@@ -103,7 +103,7 @@ fn call(op: Op, made: Made, cards: &impl Adapters) -> (Status, Memory) {
 #[test]
 fn numbers_do_not_change() {
     let names: Vec<_> = CALLS.iter().map(|c| c.name).collect();
-    assert_eq!(names, ["D3DKMTOpenAdapterFromLuid", "D3DKMTCloseAdapter", "D3DKMTEnumAdapters", "D3DKMTEnumAdapters2",
+    assert_eq!(names[..6], ["D3DKMTOpenAdapterFromLuid", "D3DKMTCloseAdapter", "D3DKMTEnumAdapters", "D3DKMTEnumAdapters2",
                        "D3DKMTQueryAdapterInfo", "D3DKMTEscape"]);
     assert_eq!(Op::new(5), Some(Op::Escape));
     // The library in the program names them in the same order.
@@ -142,6 +142,11 @@ fn lists_and_opens_each() {
         let (status, memory) = call(Op::EnumAdapters2, Made(vec![], narrow).word(0).pointer(0), &cards);
         assert_eq!((status, memory.word(BASE), cards.open.borrow().len()), (SUCCESS, 2, 0));
         assert_eq!(call(Op::EnumAdapters2, Made(vec![], narrow).word(1).pointer(to), &cards).0, BUFFER_TOO_SMALL);
+
+        // The newer call has a filter of 8 bytes first.
+        let newer = Cards::default();
+        let (status, memory) = call(Op::EnumAdapters3, Made(vec![], narrow).word(3).word(0).word(2).pointer(to), &newer);
+        assert_eq!((status, memory.word(BASE), memory.word(BASE + 8), memory.word(to + 20)), (SUCCESS, 3, 2, 0x80));
 
         let (status, memory) = call(Op::EnumAdapters, Made(vec![], narrow).word(0), &cards);
         assert_eq!((status, memory.word(BASE), memory.word(BASE + 24)), (SUCCESS, 2, 0x80));

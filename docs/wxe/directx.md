@@ -235,9 +235,11 @@ is meant to use the same Vulkan driver, through the translations described below
 | Service 0x0343, memory of the program | `kernel/src/syscall/windows/display_driver.rs` |
 | Structures and checks, knows no card | `drivers/nt/wddm/user.rs` |
 
-A driver only ever sees copies of what the program passes. Private data may have 1 MiB. Six
-functions exist: open by LUID, close, two lists, query and escape. Without a driver the lists
-are empty and the others refuse. The Vulkan loader asks these functions first (`D3DKMTEnumAdapters2`,
+A driver only ever sees copies of what the program passes. Private data may have 1 MiB. The
+table has the 105 functions with a structure of their own that the Vulkan drivers of NVIDIA
+621.47 and Intel 31.0.101.2146 name. Seven are connected: open by LUID, close, three lists,
+query and escape. The others refuse, with or without a driver. Without a driver the lists are
+empty and nothing else works. The Vulkan loader asks these functions first (`D3DKMTEnumAdapters2`,
 then `D3DKMTQueryAdapterInfo` for the registry value `VulkanDriverName` of each card). If the list is
 empty it asks `cfgmgr32.dll`, then the registry key named above.
 

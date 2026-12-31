@@ -56,6 +56,105 @@ calls! {
     EnumAdapters2 = "D3DKMTEnumAdapters2", 16, 8;
     QueryAdapterInfo = "D3DKMTQueryAdapterInfo", 24, 16;
     Escape = "D3DKMTEscape", 32, 28;
+    EnumAdapters3 = "D3DKMTEnumAdapters3", 24, 16;
+    AcquireKeyedMutex = "D3DKMTAcquireKeyedMutex", 32, 32;
+    AcquireKeyedMutex2 = "D3DKMTAcquireKeyedMutex2", 48, 40;
+    ChangeSurfacePointer = "D3DKMTChangeSurfacePointer", 40, 24;
+    ChangeVideoMemoryReservation = "D3DKMTChangeVideoMemoryReservation", 32, 32;
+    CheckMonitorPowerState = "D3DKMTCheckMonitorPowerState", 8, 8;
+    CheckMultiPlaneOverlaySupport2 = "D3DKMTCheckMultiPlaneOverlaySupport2", 32, 24;
+    CheckSharedResourceAccess = "D3DKMTCheckSharedResourceAccess", 8, 8;
+    CheckVidPnExclusiveOwnership = "D3DKMTCheckVidPnExclusiveOwnership", 8, 8;
+    ConfigureSharedResource = "D3DKMTConfigureSharedResource", 32, 20;
+    CreateAllocation = "D3DKMTCreateAllocation", 72, 44;
+    CreateContext = "D3DKMTCreateContext", 96, 64;
+    CreateContextVirtual = "D3DKMTCreateContextVirtual", 40, 32;
+    CreateDevice = "D3DKMTCreateDevice", 64, 36;
+    CreateHwQueue = "D3DKMTCreateHwQueue", 48, 40;
+    CreateKeyedMutex = "D3DKMTCreateKeyedMutex", 16, 16;
+    CreateKeyedMutex2 = "D3DKMTCreateKeyedMutex2", 32, 32;
+    CreateOverlay = "D3DKMTCreateOverlay", 72, 56;
+    CreatePagingQueue = "D3DKMTCreatePagingQueue", 32, 24;
+    CreateSynchronizationObject = "D3DKMTCreateSynchronizationObject", 76, 76;
+    CreateSynchronizationObject2 = "D3DKMTCreateSynchronizationObject2", 96, 96;
+    DestroyAllocation = "D3DKMTDestroyAllocation", 24, 16;
+    DestroyAllocation2 = "D3DKMTDestroyAllocation2", 24, 20;
+    DestroyContext = "D3DKMTDestroyContext", 4, 4;
+    DestroyDevice = "D3DKMTDestroyDevice", 4, 4;
+    DestroyHwQueue = "D3DKMTDestroyHwQueue", 4, 4;
+    DestroyKeyedMutex = "D3DKMTDestroyKeyedMutex", 4, 4;
+    DestroyOverlay = "D3DKMTDestroyOverlay", 8, 8;
+    DestroyPagingQueue = "D3DKMTDestroyPagingQueue", 4, 4;
+    DestroySynchronizationObject = "D3DKMTDestroySynchronizationObject", 4, 4;
+    Evict = "D3DKMTEvict", 32, 24;
+    FlipOverlay = "D3DKMTFlipOverlay", 32, 20;
+    FreeGpuVirtualAddress = "D3DKMTFreeGpuVirtualAddress", 24, 24;
+    GetContextSchedulingPriority = "D3DKMTGetContextSchedulingPriority", 8, 8;
+    GetDeviceState = "D3DKMTGetDeviceState", 56, 56;
+    GetDisplayModeList = "D3DKMTGetDisplayModeList", 24, 16;
+    GetMultisampleMethodList = "D3DKMTGetMultisampleMethodList", 40, 28;
+    GetOverlayState = "D3DKMTGetOverlayState", 12, 12;
+    GetPresentHistory = "D3DKMTGetPresentHistory", 32, 20;
+    GetRuntimeData = "D3DKMTGetRuntimeData", 24, 16;
+    GetScanLine = "D3DKMTGetScanLine", 16, 16;
+    GetSharedPrimaryHandle = "D3DKMTGetSharedPrimaryHandle", 12, 12;
+    InvalidateActiveVidPn = "D3DKMTInvalidateActiveVidPn", 24, 12;
+    InvalidateCache = "D3DKMTInvalidateCache", 24, 16;
+    Lock = "D3DKMTLock", 48, 40;
+    Lock2 = "D3DKMTLock2", 24, 16;
+    MakeResident = "D3DKMTMakeResident", 48, 40;
+    MapGpuVirtualAddress = "D3DKMTMapGpuVirtualAddress", 104, 104;
+    OpenAdapterFromDeviceName = "D3DKMTOpenAdapterFromDeviceName", 24, 16;
+    OpenAdapterFromGdiDisplayName = "D3DKMTOpenAdapterFromGdiDisplayName", 80, 80;
+    OpenKeyedMutex = "D3DKMTOpenKeyedMutex", 8, 8;
+    OpenKeyedMutex2 = "D3DKMTOpenKeyedMutex2", 24, 16;
+    OpenNtHandleFromName = "D3DKMTOpenNtHandleFromName", 24, 12;
+    OpenResource = "D3DKMTOpenResource", 72, 44;
+    OpenResourceFromNtHandle = "D3DKMTOpenResourceFromNtHandle", 104, 60;
+    OpenSyncObjectFromNtHandle = "D3DKMTOpenSyncObjectFromNtHandle", 16, 8;
+    OpenSyncObjectFromNtHandle2 = "D3DKMTOpenSyncObjectFromNtHandle2", 88, 80;
+    OpenSyncObjectNtHandleFromName = "D3DKMTOpenSyncObjectNtHandleFromName", 24, 12;
+    OpenSynchronizationObject = "D3DKMTOpenSynchronizationObject", 72, 72;
+    PollDisplayChildren = "D3DKMTPollDisplayChildren", 8, 8;
+    Present = "D3DKMTPresent", 1496, 1456;
+    QueryAllocationResidency = "D3DKMTQueryAllocationResidency", 32, 20;
+    QueryResourceInfo = "D3DKMTQueryResourceInfo", 32, 28;
+    QueryResourceInfoFromNtHandle = "D3DKMTQueryResourceInfoFromNtHandle", 40, 28;
+    QueryVideoMemoryInfo = "D3DKMTQueryVideoMemoryInfo", 56, 56;
+    ReclaimAllocations2 = "D3DKMTReclaimAllocations2", 40, 32;
+    RegisterTrimNotification = "D3DKMTRegisterTrimNotification", 40, 24;
+    ReleaseKeyedMutex = "D3DKMTReleaseKeyedMutex", 24, 24;
+    ReleaseKeyedMutex2 = "D3DKMTReleaseKeyedMutex2", 40, 32;
+    Render = "D3DKMTRender", 368, 336;
+    ReserveGpuVirtualAddress = "D3DKMTReserveGpuVirtualAddress", 72, 72;
+    SetAllocationPriority = "D3DKMTSetAllocationPriority", 32, 20;
+    SetContextInProcessSchedulingPriority = "D3DKMTSetContextInProcessSchedulingPriority", 8, 8;
+    SetContextSchedulingPriority = "D3DKMTSetContextSchedulingPriority", 8, 8;
+    SetDisplayMode = "D3DKMTSetDisplayMode", 28, 28;
+    SetGammaRamp = "D3DKMTSetGammaRamp", 32, 20;
+    SetQueuedLimit = "D3DKMTSetQueuedLimit", 16, 16;
+    SetVidPnSourceOwner = "D3DKMTSetVidPnSourceOwner", 32, 16;
+    SetVidPnSourceOwner1 = "D3DKMTSetVidPnSourceOwner1", 40, 20;
+    SignalSynchronizationObject = "D3DKMTSignalSynchronizationObject", 140, 140;
+    SignalSynchronizationObject2 = "D3DKMTSignalSynchronizationObject2", 464, 464;
+    SignalSynchronizationObjectFromCpu = "D3DKMTSignalSynchronizationObjectFromCpu", 32, 20;
+    SignalSynchronizationObjectFromGpu = "D3DKMTSignalSynchronizationObjectFromGpu", 80, 80;
+    SignalSynchronizationObjectFromGpu2 = "D3DKMTSignalSynchronizationObjectFromGpu2", 96, 88;
+    SubmitCommand = "D3DKMTSubmitCommand", 384, 368;
+    SubmitCommandToHwQueue = "D3DKMTSubmitCommandToHwQueue", 56, 48;
+    SubmitPresentToHwQueue = "D3DKMTSubmitPresentToHwQueue", 1504, 1464;
+    SubmitSignalSyncObjectsToHwQueue = "D3DKMTSubmitSignalSyncObjectsToHwQueue", 40, 24;
+    SubmitWaitForSyncObjectsToHwQueue = "D3DKMTSubmitWaitForSyncObjectsToHwQueue", 24, 16;
+    Unlock = "D3DKMTUnlock", 16, 12;
+    Unlock2 = "D3DKMTUnlock2", 8, 8;
+    UnregisterTrimNotification = "D3DKMTUnregisterTrimNotification", 16, 8;
+    UpdateGpuVirtualAddress = "D3DKMTUpdateGpuVirtualAddress", 56, 48;
+    UpdateOverlay = "D3DKMTUpdateOverlay", 64, 52;
+    WaitForSynchronizationObject = "D3DKMTWaitForSynchronizationObject", 136, 136;
+    WaitForSynchronizationObject2 = "D3DKMTWaitForSynchronizationObject2", 200, 200;
+    WaitForSynchronizationObjectFromCpu = "D3DKMTWaitForSynchronizationObjectFromCpu", 40, 24;
+    WaitForSynchronizationObjectFromGpu = "D3DKMTWaitForSynchronizationObjectFromGpu", 80, 80;
+    WaitForVerticalBlankEvent = "D3DKMTWaitForVerticalBlankEvent", 12, 12;
 }
 
 /// The memory of the calling program. Both fail for any part it may not use.
@@ -143,17 +242,21 @@ pub fn serve(op: Op, at: u64, narrow: bool, user: &impl User, cards: &impl Adapt
             found.truncate(ENUM_LIMIT);
             enumerate(&found, user, cards, at, at + 4)
         }
-        Op::EnumAdapters2 => {
-            let (room, to) = (fields.word(), fields.pointer());
+        Op::EnumAdapters2 | Op::EnumAdapters3 => {
+            // The newer one starts with a filter that lets more kinds of cards in.
+            // There are no such kinds here.
+            let count_at = if op == Op::EnumAdapters3 { 8 } else { 0 };
+            fields.next = count_at;
+            let (room, to, count_at) = (fields.word(), fields.pointer(), at + count_at as u64);
             let found = cards.list();
             if to == 0 {
                 // Only the number is asked for.
-                return written(user.write(at, &(found.len() as u32).to_le_bytes()));
+                return written(user.write(count_at, &(found.len() as u32).to_le_bytes()));
             }
             if found.len() > room as usize {
                 return BUFFER_TOO_SMALL;
             }
-            enumerate(&found, user, cards, at, to)
+            enumerate(&found, user, cards, count_at, to)
         }
         Op::QueryAdapterInfo => {
             let (adapter, kind, from, bytes) = (fields.word(), fields.word(), fields.pointer(), fields.word());
@@ -173,6 +276,8 @@ pub fn serve(op: Op, at: u64, narrow: bool, user: &impl User, cards: &impl Adapt
             }
             with_private(user, from, bytes, |data| cards.escape(Escape { adapter, device, context, flags }, data))
         }
+        // Memory, jobs, fences and pictures of a card: known to drivers, not served yet.
+        _ => NOT_SUPPORTED,
     }
 }
 
