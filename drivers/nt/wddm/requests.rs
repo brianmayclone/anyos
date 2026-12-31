@@ -93,6 +93,9 @@ unsafe extern "win64" fn keep(wish: *const [u32; 3], out: *mut u64) -> u64 {
         crate::serial_println!("NT display: driver asks for {:#x} of kind {} with flags {:#x}: {:#x}", ours, kind, flags, name);
     }
     out.write_unaligned(if name == 0 { 0 } else { ours.into() });
+    if TOLD.fetch_add(1, Ordering::Relaxed) < MOST {
+        crate::serial_println!("NT display: driver asks for {:#x} of kind {}, flags {:#x}: {:#x}", ours, kind, flags, name);
+    }
     name
 }
 /// The argument is larger than a register, so its address comes.

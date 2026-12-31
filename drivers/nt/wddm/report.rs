@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What a driver has to say about a card that hangs, through DxgkDdiCollectDbgInfo.
 //! Windows asks for it right before the reset and puts it into its error report. How it
-//! is laid out is up to the vendor, so it goes to the log as it is, and its texts.
+//! is laid out is up to the vendor, so only the texts in it go to the log.
 use super::{abi_full::Place, engine::Ground};
 use alloc::{string::String, vec};
 
@@ -38,13 +38,6 @@ pub(super) fn write(ground: &impl Ground, adapter: u64) {
         "NT display: report of the driver {:#x}, {} bytes, key {:#x}, at {:#x} of its work",
         status, used, extension[0], extension[1]
     );
-    // The rest needs a tool of the vendor. Empty lines are left out.
-    for (i, line) in raw[..used].chunks(128).enumerate().filter(|(_, l)| l.iter().any(|b| *b != 0)) {
-        let mut text = String::with_capacity(256);
-        let digit = |n: u8| char::from(b"0123456789abcdef"[n as usize & 15]);
-        line.iter().for_each(|b| text.extend([digit(b >> 4), digit(*b)]));
-        crate::serial_println!("NT report {:x} {}", i * 128, text);
-    }
     // Texts of one byte for each character, then of two
     let mut left = TEXTS;
     for step in [1, 2] {

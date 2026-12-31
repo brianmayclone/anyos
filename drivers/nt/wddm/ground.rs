@@ -140,10 +140,14 @@ impl Ground for Kernel {
                 told_private(submit);
             }
         }
+        if trace::on() {
+            unsafe { tablelog::memory(&function, argument, "before") };
+        }
         let table = if trace::on() { unsafe { tablelog::before(&function, argument) } } else { None };
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
         if trace::on() {
             unsafe { tablelog::after(&function, argument, table) };
+            unsafe { tablelog::memory(&function, argument, "after") };
         }
         if shown {
             trace::left(&function, status);

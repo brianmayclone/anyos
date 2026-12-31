@@ -6,8 +6,6 @@ use super::{
     abi_full::Place,
     memory::abi::{mode, operation, Entry, MapWindow, Paging, SetRoot},
 };
-use super::schedule::abi::SubmitVirtual;
-use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -40,27 +38,6 @@ unsafe fn root(function: &Place, set: &SetRoot) {
     crate::serial_println!("NT display: {:?} for root {:#x}, entries {:x?}", function, offset, used);
 }
 
-/// Pages with tables that are not as they were at the last work. A card that writes to
-/// a wrong place says nothing about it until it needs them again.
-unsafe fn changes(number: u32) {
-    const PAGES: usize = 256;
-    static SUMS: Spinlock<Vec<u64>> = Spinlock::new(Vec::new());
-    static TOLD: AtomicU32 = AtomicU32::new(0);
-    let window = WINDOW.load(Ordering::Relaxed);
-    if window == 0 || TOLD.fetch_add(1, Ordering::Relaxed) >= 14 {
-        return;
-    }
-    let page = |i: usize| read(window + i as u64 * 4096);
-    let sum = |words: Vec<u64>| words.iter().fold(0u64, |s, w| s.rotate_left(5).wrapping_add(*w).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    let now: Vec<u64> = (0..PAGES).map(|i| sum(page(i))).collect();
-    let old = core::mem::replace(&mut *SUMS.lock(), now.clone());
-    let other: Vec<usize> = (0..old.len()).filter(|i| old[*i] != now[*i]).collect();
-    crate::serial_println!("NT display: before work {} other pages than last time: {:x?}", number, other);
-    for i in other.into_iter().take(12) {
-        crate::serial_println!("NT display:   page {:#x} has {} words, starts with {:x?}", i, filled(&page(i)), &page(i)[..6]);
-    }
-}
-
 /// A page of a table before a call
 pub(super) struct Before {
     table: u64,
@@ -91,10 +68,6 @@ unsafe fn try_window(table: u64) {
 pub(super) unsafe fn before(function: &Place, argument: u64) -> Option<Before> {
     static TOLD: AtomicU32 = AtomicU32::new(0);
     match function {
-        Place::SubmitCommandVirtual => {
-            changes((*(argument as *const SubmitVirtual)).number);
-            None
-        }
         Place::MapCpuHostAperture => {
             let wish = &*(argument as *const MapWindow);
             let last = (wish.count as usize).checked_sub(1)?;
@@ -180,5 +153,28 @@ pub(super) unsafe fn after(function: &Place, argument: u64, before: Option<Befor
     // Only for the first engine: a later one has another window.
     if matches!(function, Place::CreateContext | Place::SetRootPageTable) && table != 0 && AGAIN.fetch_add(1, Ordering::Relaxed) < 2 {
         crate::serial_println!("NT display: after {:?} table {:#x} has {} words", function, table, filled(&read(table)));
+    }
+}
+
+/// What a driver gets and says about new memory, with its own data for the first one
+pub(super) unsafe fn memory(function: &Place, argument: u64, when: &str) {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    let words = |at: u64, count: usize| -> Vec<u64> {
+        (0..count).map(|i| (at as *const u64).add(i).read_unaligned()).collect()
+    };
+    // Where the pointer to the data and its length are, in the list or in the call itself
+    let (all, private) = match function {
+        Place::GetStandardAllocationDriverData => (words(argument, 7), [2, 3]),
+        Place::CreateAllocation => (words(words(argument, 3)[2], 11), [0, 1]),
+        Place::OpenAllocation => (words(words(argument, 2)[1], 4), [1, 2]),
+        _ => return,
+    };
+    if TOLD.fetch_add(1, Ordering::Relaxed) >= 24 {
+        return;
+    }
+    crate::serial_println!("NT display: {} {:?}: {:x?}", when, function, all);
+    let (at, bytes) = (all[private[0]], (all[private[1]] as u32 as usize).min(4096));
+    if at != 0 {
+        crate::serial_println!("NT display: {} {:?} its data: {:x?}", when, function, words(at, bytes / 8));
     }
 }
