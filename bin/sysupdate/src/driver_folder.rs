@@ -80,7 +80,7 @@ fn add(kind: &str, d: &Device, pin: &str, folder: &str) -> Result<()> {
         }
         let result = package.install_chosen(d.id, pin);
         windows::clear(windows::DOWNLOAD);
-        result.map_err(|_| "storage")?;
+        result.map_err(|why| if why == windows::changed() { "changed" } else { "storage" })?;
         println!("GRAPHICS STORED");
         return Ok(());
     }
