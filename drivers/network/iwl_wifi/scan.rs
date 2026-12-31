@@ -232,7 +232,9 @@ pub(super) fn downlink(rx: Layout, data: &mut [u8]) -> Option<&[u8]> {
         return None;
     }
     let status = word(data, 12);
-    if status & 0x80b != 3 || !matches!(status & 0x700, 0 | 0x700) {
+    // Bit 3 names a key of the firmware. It can be set for a frame that is still
+    // encrypted, so only bit 11 (decrypted) counts. CCMP checks the content.
+    if status & 0x803 != 3 || !matches!(status & 0x700, 0 | 0x700) {
         return None;
     }
     let length = usize::from(u16::from_le_bytes([data[0], data[1]]));
