@@ -149,3 +149,18 @@ fn programs_are_never_the_system() {
     }
     assert!(describe(User, 99, AT).is_none());
 }
+
+#[test]
+fn work_on_two_cards_does_not_change_who_asks() {
+    use identity::{Others, Who::{System, User}};
+    let mut others = Others::new();
+    others.begin(1);
+    others.begin(2);
+    others.end(1);
+    assert_eq!((others.who(1), others.who(2), others.who(3)), (System, User, System));
+    others.begin(2);
+    others.end(2);
+    assert_eq!(others.who(2), User);
+    others.end(2);
+    assert_eq!(others.who(2), System);
+}

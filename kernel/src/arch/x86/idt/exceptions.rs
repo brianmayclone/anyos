@@ -174,6 +174,15 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
     if !is_user_mode && matches!(frame.int_no, 0 | 3 | 6 | 12 | 13 | 14 | 17 | 19) {
         let (vector, error) = (frame.int_no, frame.err_code);
         if crate::drivers::nt::intercept(&mut frame.rip, &mut frame.rsp, vector, error) {
+            // An empty or small number among them tells which value was missing.
+            crate::serial_println!(
+                "NT driver:   ax {:#x} bx {:#x} cx {:#x} dx {:#x} si {:#x} di {:#x} bp {:#x}",
+                frame.rax, frame.rbx, frame.rcx, frame.rdx, frame.rsi, frame.rdi, frame.rbp
+            );
+            crate::serial_println!(
+                "NT driver:   r8 {:#x} r9 {:#x} r10 {:#x} r11 {:#x} r12 {:#x} r13 {:#x} r14 {:#x} r15 {:#x}",
+                frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15
+            );
             return;
         }
     }

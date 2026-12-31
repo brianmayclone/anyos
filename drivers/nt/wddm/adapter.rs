@@ -108,7 +108,8 @@ pub(super) fn find(luid: [u32; 2]) -> Option<&'static Adapter> {
 }
 
 impl Adapter {
-    /// Work for the control thread that nobody waits for
+    /// Work for the control thread that nobody waits for. It runs as the system, so it
+    /// may only clean up and never carries data of a program.
     pub(super) fn later(&self, work: impl FnOnce(&Adapter) + Send + 'static) {
         self.jobs.lock().push_back(Box::new(work));
     }

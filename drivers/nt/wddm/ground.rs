@@ -3,7 +3,7 @@
 use super::super::{
     context,
     memory::{physical, Run},
-    objects, system,
+    objects, system, trace,
     wdf::call,
 };
 use super::{
@@ -89,7 +89,9 @@ impl Ground for Kernel {
     fn call(&self, function: Place, handle: u64, argument: u64) -> u32 {
         let Table::Full(all) = &self.0.table else { return UNSUPPORTED };
         // The table was checked when the driver registered.
+        trace::entering(&function, handle, argument);
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
+        trace::left(&function, status);
         // This one returns nothing, so whatever is there means nothing.
         let says = !matches!(function, Place::SetRootPageTable);
         if says && status as i32 != 0 && !USUAL.contains(&status) && REFUSED.fetch_add(1, Ordering::Relaxed) < TOLD {

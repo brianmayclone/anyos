@@ -3,9 +3,9 @@
 //! its handle says whether the kernel or a program stood behind the call.
 use super::{
     super::{executive, memory},
-    identity::{describe, Who},
+    identity::{describe, Others, Who},
 };
-use core::sync::atomic::{AtomicBool, Ordering};
+use crate::{sync::spinlock::Spinlock, task::scheduler};
 
 const OK: u32 = 0;
 const UNSUPPORTED: u32 = 0xc000_00bb;
@@ -17,18 +17,19 @@ const NO_MEMORY: u32 = 0xc000_009a;
 const SYSTEM: u64 = 0x5e79_0000;
 const USER: u64 = 0x5e79_0004;
 
-/// The thread of the card runs one job after the other, so one flag is enough.
-static FOR_OTHERS: AtomicBool = AtomicBool::new(false);
+static OTHERS: Spinlock<Others> = Spinlock::new(Others::new());
 
-/// Work that came from another thread, and so perhaps from a program
+/// Work that came from another thread, and so perhaps from a program. A thread that
+/// ends in the middle stays in the list, which can only take rights away.
 pub(super) fn for_others<T>(work: impl FnOnce() -> T) -> T {
-    let before = FOR_OTHERS.swap(true, Ordering::AcqRel);
+    let own = scheduler::current_tid();
+    OTHERS.lock().begin(own);
     let result = work();
-    FOR_OTHERS.store(before, Ordering::Release);
+    OTHERS.lock().end(own);
     result
 }
 fn who() -> Who {
-    if FOR_OTHERS.load(Ordering::Acquire) { Who::User } else { Who::System }
+    OTHERS.lock().who(scheduler::current_tid())
 }
 fn handle() -> u64 {
     if who() == Who::System { SYSTEM } else { USER }
