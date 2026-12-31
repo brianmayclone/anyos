@@ -4,6 +4,7 @@
 
 anyos_std::entry!(main);
 
+mod agreement;
 mod android;
 mod apkg;
 mod art;
@@ -88,6 +89,8 @@ struct AppState {
     market_dirty: bool,
     market_settings: Option<anyui::Window>,
     terms: Option<anyui::Window>,
+    /// The terms of the Store, until this user has accepted them.
+    agreement: Option<agreement::Page>,
     win: anyui::Window,
     sidebar: ui::Sidebar,
     content: anyui::View,
@@ -193,7 +196,7 @@ fn install_linux(index: usize, allow_setup: bool) {
     if state.install.is_some() || state.detail != Some(index) {
         return;
     }
-    if state.packages[index].unavailable() {
+    if state.packages[index].unavailable() || state.needs_agreement(index) {
         return;
     }
     let Some(entry) = state.packages[index].linux.clone() else {
@@ -256,6 +259,9 @@ fn remove_linux(index: usize) {
 fn install_package(index: usize, remove: bool) {
     let state = app();
     if state.install.is_some() || state.detail != Some(index) {
+        return;
+    }
+    if !remove && state.needs_agreement(index) {
         return;
     }
     let pkg = &state.packages[index];
@@ -626,6 +632,40 @@ fn select(tab: usize) {
     state.filter();
 }
 
+fn menu(win: &anyui::Window) {
+    let mut bar = anyui::MenuBarBuilder::new()
+        .menu(t("Store"))
+        .item(1, t("Refresh"), 0)
+        .item(2, t("Store settings"), 0)
+        .item(3, t("Terms of use"), 0)
+        .separator()
+        .item(4, t("Quit"), 0)
+        .end_menu();
+    anyui::MenuBar::set(win.id(), bar.build()).on_item(|event| match event.item_id {
+        1 => refresh(),
+        2 => ui::settings(),
+        3 => libstoreterms::show(&app().win),
+        4 => close(),
+        _ => {}
+    });
+}
+
+fn close() {
+    if app().install.is_some() {
+        anyui::MessageBox::show(
+            anyui::MessageBoxType::Info,
+            t("Wait for installation to finish before closing the store."),
+            None,
+        );
+    } else {
+        for pid in app().opening.drain(..) {
+            process::detach(pid);
+        }
+        app().fetch.clear();
+        anyui::quit();
+    }
+}
+
 /// Fits a screen of 1024x768 at 150 %.
 /// Half of the smallest usual screen still shows one column.
 const MIN_W: u32 = 500;
@@ -644,6 +684,7 @@ fn main() {
         area_h.saturating_sub(48).clamp(MIN_H, 644),
     );
     win.set_min_size(MIN_W, MIN_H);
+    menu(&win);
     let sidebar = ui::Sidebar::new(&win);
     let content = anyui::View::new();
     content.set_color(tc.window_bg);
@@ -658,6 +699,8 @@ fn main() {
         state.filter();
     });
     win.add(&android_filter);
+    let agreement = (!libstoreterms::accepted()).then(|| agreement::Page::new(&win));
+    sidebar.search.set_enabled(agreement.is_none());
     let status = anyui::Label::new("");
     status.set_text_color(tc.text_secondary);
     status.set_font_size(12);
@@ -690,6 +733,7 @@ fn main() {
             market_dirty:false,
             market_settings:None,
             terms:None,
+            agreement,
             win,
             sidebar,
             content,
@@ -745,21 +789,7 @@ fn main() {
     });
     app().win.on_resize(|_| app().render());
     app().win.on_theme_changed(|_| app().render());
-    app().win.on_close_request(|_| {
-        if app().install.is_some() {
-            anyui::MessageBox::show(
-                anyui::MessageBoxType::Info,
-                t("Wait for installation to finish before closing the store."),
-                None,
-            );
-        } else {
-            for pid in app().opening.drain(..) {
-                process::detach(pid);
-            }
-            app().fetch.clear();
-            anyui::quit();
-        }
-    });
+    app().win.on_close_request(|_| close());
     let mut args = [0; 256];
     if let Some(name) = process::args(&mut args).strip_prefix("--show ") {
         app().sidebar.search.set_text(name);

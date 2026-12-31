@@ -5,6 +5,19 @@ selection of editorial recommendations. Search, categories, **Updates** and
 **Installed** cover all available sources. Use the arrows beside the page number
 to see more entries.
 
+## Terms of use
+
+The first time an account opens the Store, it shows its terms of use in place of
+the catalog. **Accept** needs the tick, **Decline** closes the Store. Updates,
+opening and removal of installed apps work without accepting. The terms stay
+available under **Store > Terms of use**, in the Store settings and under
+**Settings > Apps**.
+
+The texts are in [`libs/libstoreterms/text`](../libs/libstoreterms/text), one file
+per language. The German one is binding. Raise `EDITION` in
+[`lib.rs`](../libs/libstoreterms/src/lib.rs) when the meaning changes: the Store
+stores the accepted edition per account and asks everybody again.
+
 ## Choosing a version
 
 The Store groups editions by [reviewed package identifiers](../apps/store/src/identity.rs).

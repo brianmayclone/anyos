@@ -7,6 +7,7 @@ edition = "2021"
 anyos_std = { path = "../../libs/stdlib" }
 libdesktop = { path = "../../libs/libdesktop" }
 libconf_schema = { path = "../../libs/libconf_schema" }
+libstoreterms = { path = "../../libs/libstoreterms" }
 libmsstore = { path = "../../libs/libmsstore", features = ["installation"] }
 libaxe = { path = "../../libs/libaxe" }
 dynlink = { path = "../../libs/dynlink" }

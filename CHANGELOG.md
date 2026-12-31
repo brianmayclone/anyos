@@ -107,6 +107,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- The Store shows its terms of use the first time you open it. You can read them again in the Store settings and under **Settings > Apps**. Updates and removal of installed programs work without accepting them (#2899).
 - In narrow windows, the Store keeps the result visible after installing or removing an app. Hover over the message to see the full text (#3060).
 - Closing a Linux approval request now leaves a single message in the Store. You can try again immediately (#3057).
 - Choosing Code::Blocks IDE for Linux now requests the program along with its shared files (#3051).

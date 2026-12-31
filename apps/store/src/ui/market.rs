@@ -66,7 +66,7 @@ fn dismiss_settings(id: u32) {
     }
 }
 
-pub(super) fn settings() {
+pub fn settings() {
     let state = crate::app();
     if let Some(window) = &state.market_settings {
         window.move_to(-1, -1);
@@ -76,7 +76,7 @@ pub(super) fn settings() {
     let tc = ui::theme::colors();
     let notice = t("Searches start on this device. Clicking “Search Microsoft Store” sends your search term to Microsoft and searches the German catalog.");
     let lines = crate::layout::wrap(notice, 392, |s| ui::measure_text(s, 0, 13).0);
-    let height = 118 + lines.len() as u32 * 19;
+    let height = 158 + lines.len() as u32 * 19;
     let win = ui::Window::new(t("Store settings"), -1, -1, 456, height);
     win.set_color(tc.window_bg);
     win.set_min_size(456, height);
@@ -121,6 +121,12 @@ pub(super) fn settings() {
             state.render();
         }
     });
+    let terms = ui::Button::new(t("Terms of use"));
+    terms.set_size((ui::measure_text(t("Terms of use"), 0, 13).0 + 28).max(120), 28);
+    terms.set_position(21, height as i32 - 93);
+    let owner = win.clone();
+    terms.on_click(move |_| libstoreterms::show(&owner));
+    win.add(&terms);
     let close = ui::Button::new(t("Close"));
     close.set_size(100, 28);
     close.set_position(335, height as i32 - 49);
