@@ -108,9 +108,36 @@ fn day(date: &str) -> u32 {
     y.saturating_mul(10_000).saturating_add(m * 100).saturating_add(d)
 }
 
+/// A file of a package. It may be another one than the search saw, for example
+/// one without an end, so the limit counts here too.
+fn load(path: &str) -> Option<Vec<u8>> {
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return None;
+    }
+    let mut data = Vec::new();
+    let done = loop {
+        let start = data.len();
+        if start > FILE_LIMIT as usize {
+            break false;
+        }
+        data.resize(start + (256 << 10), 0);
+        let n = fs::read(fd, &mut data[start..]) as usize;
+        if n > data.len() - start {
+            break false;
+        }
+        data.truncate(start + n);
+        if n == 0 {
+            break true;
+        }
+    };
+    fs::close(fd);
+    done.then_some(data)
+}
+
 /// Check the INF and all needed files against the list named in the INF.
 fn check(inf: &str, setup: &Setup, files: &[String], list: &str) -> Trust {
-    let bytes = |path: &String| fs::read_to_vec(path).ok();
+    let bytes = |path: &String| load(path);
     let Some(catalog) = locate(files, list)
         .and_then(bytes)
         .and_then(|b| Catalog::verify::<Digests>(&b))
@@ -166,7 +193,7 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
         if !name.to_ascii_lowercase().ends_with(".inf") || *size as usize > libinf::LIMIT {
             continue;
         }
-        let Ok(bytes) = fs::read_to_vec(path) else { continue };
+        let Some(bytes) = load(path) else { continue };
         if !libinf::mentions(&bytes, core::slice::from_ref(device)) {
             continue;
         }
@@ -181,7 +208,7 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
             .collect();
         let Some(driver) = locate(&package, &setup.image) else { continue };
         // A driver of a kind that the kernel can run
-        if fs::read_to_vec(driver).ok().and_then(|f| image::model(&f)).is_none() {
+        if load(driver).and_then(|f| image::model(&f)).is_none() {
             continue;
         }
         let (date, version) = inf.version();
@@ -340,24 +367,35 @@ impl Package {
     }
     /// Identifies the files that are installed, by name and content.
     pub fn digest(&self) -> Result<String> {
-        let mut all = Vec::new();
-        for path in self.parts()? {
-            all.extend(Digests::sha256(file_name(path).as_bytes()));
-            all.extend(Digests::sha256(&fs::read_to_vec(path).map_err(|_| failed())?));
-        }
-        Ok(Digests::sha256(&all).iter().map(|b| format!("{b:02x}")).collect())
+        self.contents().map(|(digest, _)| digest)
     }
-    /// Copy the files to `DOWNLOAD`, where nobody else can exchange them.
-    pub fn gather(&self) -> Result<()> {
+    /// The digest and the bytes that it is made of
+    fn contents(&self) -> Result<(String, Vec<(&str, Vec<u8>)>)> {
+        let (mut all, mut files) = (Vec::new(), Vec::new());
+        for path in self.parts()? {
+            let (name, data) = (file_name(path), load(path).ok_or_else(failed)?);
+            all.extend(Digests::sha256(name.as_bytes()));
+            all.extend(Digests::sha256(&data));
+            files.push((name, data));
+        }
+        Ok((Digests::sha256(&all).iter().map(|b| format!("{b:02x}")).collect(), files))
+    }
+    /// Copy the files to `DOWNLOAD`, where nobody else can exchange them. True
+    /// if they are those of the digest. Every file is read once, so what is
+    /// written is what was compared.
+    pub fn gather(&self, digest: &str) -> Result<bool> {
         administrator()?;
+        let (found, files) = self.contents()?;
+        if found != digest {
+            return Ok(false);
+        }
         if !clear(DOWNLOAD) || fs::mkdir(DOWNLOAD) != 0 {
             return Err(failed());
         }
-        for path in self.parts()? {
-            let data = fs::read_to_vec(path).map_err(|_| failed())?;
-            fs::write_bytes(&format!("{DOWNLOAD}/{}", file_name(path)), &data).map_err(|_| failed())?;
+        for (name, data) in files {
+            fs::write_bytes(&format!("{DOWNLOAD}/{name}"), &data).map_err(|_| failed())?;
         }
-        Ok(())
+        Ok(true)
     }
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
         if exists(&folder(id)) {

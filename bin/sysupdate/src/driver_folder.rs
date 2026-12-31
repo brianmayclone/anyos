@@ -73,7 +73,9 @@ fn add(kind: &str, d: &Device, pin: &str, folder: &str) -> Result<()> {
     };
     // A download is already where only administrators can write.
     if folder != windows::DOWNLOAD && !folder.starts_with(&format!("{}/", windows::DOWNLOAD)) {
-        find(folder, d, pin)?.gather().map_err(|_| "storage")?;
+        if !find(folder, d, pin)?.gather(pin).map_err(|_| "storage")? {
+            return Err("changed");
+        }
     }
     let result = store(d, pin, wanted);
     windows::clear(windows::DOWNLOAD);

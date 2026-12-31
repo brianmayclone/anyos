@@ -125,13 +125,6 @@ pub fn connect(state: &State) {
     });
 }
 
-fn unchanged(target: &Target) -> bool {
-    super::inventory::scan().iter().any(|d| d.key == target.key && d.hardware == Some(target.hw))
-}
-fn changed() -> String {
-    t("Device changed. Refresh and retry.", "Gerät geändert. Bitte aktualisieren.").into()
-}
-
 fn choose(state: &State, search: Search) {
     let owner = state.borrow().win;
     let first = search.found[0].device().unwrap_or(&search.target.name);
