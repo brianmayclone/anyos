@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Spanish ISO, Spain. Letter positions follow US QWERTY. As with the
-//! German layout, accent keys return spacing marks.
+//! Spanish ISO, Spain. Letter positions follow US QWERTY. The accent keys
+//! return spacing marks, `compose` joins them with the next letter.
 #![cfg_attr(not(test), no_std)]
 
 /// A keyboard layout: 4 layers of 128 chars each, indexed by PS/2 scancode.
@@ -69,4 +69,25 @@ pub const fn spanish(normal: [char; 128], shift: [char; 128]) -> KeyboardLayout 
         },
         shift_altgr: ['\0'; 128],
     }
+}
+
+/// Whether this sign of the Spanish keyboard waits for a letter.
+pub const fn is_accent(sign: char) -> bool {
+    matches!(sign, '´' | '`' | '^' | '¨')
+}
+
+/// The letter with the accent typed before it. A space gives the accent itself.
+pub fn compose(accent: char, letter: char) -> Option<char> {
+    if letter == ' ' {
+        return Some(accent);
+    }
+    let letters = match accent {
+        '´' => "áéíóúýÁÉÍÓÚÝ",
+        '`' => "àèìòù\0ÀÈÌÒÙ\0",
+        '^' => "âêîôû\0ÂÊÎÔÛ\0",
+        '¨' => "äëïöüÿÄËÏÖÜŸ",
+        _ => return None,
+    };
+    let place = "aeiouyAEIOUY".find(letter)?;
+    letters.chars().nth(place).filter(|&c| c != '\0')
 }
