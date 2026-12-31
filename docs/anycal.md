@@ -18,6 +18,8 @@ prints. Together with anyPage it is anyOffice.
 - Macros stay in an XLSM file, but never run. Nothing is loaded from the network.
 - A CSV file can have numbers such as `1.234`, which mean different things in different countries.
   If nothing in the file shows which sign stands before the decimals, anyCal asks.
+- In a CSV file, `(7)` is read as -7 and `10.11.12` as a date. CSV files are saved as UTF-8 with the
+  separator of the language, also if the file had others before.
 - Files with a password, files of Excel 95 or older and files above 256 MB are refused.
 
 ## Use
