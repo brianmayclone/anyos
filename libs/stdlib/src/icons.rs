@@ -110,6 +110,15 @@ rtf||/System/media/icons/text.ico\n\
 doc||/System/media/icons/text.ico\n\
 docx||/System/media/icons/text.ico\n\
 odt||/System/media/icons/text.ico\n\
+csv|/Applications/anyCal.app|/System/media/icons/table.ico\n\
+tsv|/Applications/anyCal.app|/System/media/icons/table.ico\n\
+xls||/System/media/icons/table.ico\n\
+xlsx||/System/media/icons/table.ico\n\
+xlsm||/System/media/icons/table.ico\n\
+xltx||/System/media/icons/table.ico\n\
+xltm||/System/media/icons/table.ico\n\
+ods||/System/media/icons/table.ico\n\
+ots||/System/media/icons/table.ico\n\
 zip||/System/media/icons/archive.ico\n\
 tar||/System/media/icons/archive.ico\n\
 gz||/System/media/icons/archive.ico\n\

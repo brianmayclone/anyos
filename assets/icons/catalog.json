@@ -119,6 +119,9 @@
     "sysroot/System/media/icons/ttf.ico",
     "sysroot/System/media/icons/font.ico"
   ],
+  "files/table": [
+    "sysroot/System/media/icons/table.ico"
+  ],
   "files/document": [
     "sysroot/System/media/icons/document.ico"
   ],
