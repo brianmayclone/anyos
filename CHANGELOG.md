@@ -108,6 +108,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a 3D card, the shadows of trees move with their boughs in the wind. (#2303)
 - With a 3D card, distant woods and houses darken the land around them, and snow lasts longer in their shade. (#2303)
 
+### Surf
+
+- Links without a colour of their own can be read on dark pages. (#2170)
+
 ## 0.7.10701 (2026-12-31)
 
 Focus: Stabilize.
