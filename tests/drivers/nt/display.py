@@ -112,7 +112,7 @@ def run(case, args, base, kernel):
     disk = work / "vm.qcow2"
     disk.unlink(missing_ok=True)
     digest = hashlib.sha256(args.driver.read_bytes()).hexdigest()
-    digest = {"none": None, "other": "0" * 64}.get(case, digest)
+    digest = {"none": None, "other": "0" * 64, "look": digest + " look"}.get(case, digest)
     files = package(work, args.driver, digest, args.trace) + [(kernel, "/System/kernel.bin")]
     overlay(base, disk, files)
     inject_esp_kernel(base / DISK, disk, kernel)
@@ -148,7 +148,7 @@ def main():
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--trace", action="store_true", help="name every kernel function that the driver calls")
-    cli.add_argument("cases", nargs="*", default=[c for c in ("order", "none", "other") if c in CASES], metavar="CASE", help=", ".join(CASES))
+    cli.add_argument("cases", nargs="*", default=[c for c in ("order", "look", "none", "other") if c in CASES], metavar="CASE", help=", ".join(CASES))
     args = cli.parse_args()
     linux_gui.Guest = Guest
     args.output = args.output.resolve()
