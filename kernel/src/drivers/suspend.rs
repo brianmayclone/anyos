@@ -181,10 +181,20 @@ fn release_wired() {
         }
     }
 }
+fn pause_half_a_second() {
+    crate::task::scheduler::sleep_until(
+        crate::arch::hal::timer_current_ticks().wrapping_add(crate::arch::hal::timer_frequency_hz() as u32 / 2),
+    );
+}
 fn restart_wired() {
     let all = core::mem::take(&mut *RELEASED.lock());
     for p in all {
-        match super::pci_drivers::probe_exact(&p) {
+        let found = super::pci_drivers::probe_exact(&p).or_else(|| {
+            // Some need a moment after they got their power back.
+            pause_half_a_second();
+            super::pci_drivers::probe_exact(&p)
+        });
+        match found {
             Some(driver) => hal::register_device("/dev/net0", driver, Some(p)),
             None => crate::serial_println!("[sleep] the network adapter did not come back"),
         }
@@ -215,16 +225,15 @@ extern "C" fn waker() {
         let mut left = 20;
         while left > 0 && !nic.wake() {
             left -= 1;
-            crate::task::scheduler::sleep_until(
-                crate::arch::hal::timer_current_ticks()
-                    .wrapping_add(crate::arch::hal::timer_frequency_hz() as u32 / 2),
-            );
+            pause_half_a_second();
         }
-        if left > 0 {
-            network::register(nic);
-        } else {
-            crate::serial_println!("[sleep] {} did not come back", nic.name());
+        if left == 0 {
+            // From here on the watch of the network starts it anew, again and
+            // again. Without this it would count as switched off on purpose.
+            crate::serial_println!("[sleep] {} is not back yet, trying on", nic.name());
+            nic.restart();
         }
+        network::register(nic);
     }
     WAKING.store(false, Ordering::Release);
     crate::task::scheduler::exit_current(0);

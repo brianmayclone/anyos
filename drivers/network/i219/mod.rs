@@ -128,9 +128,7 @@ impl NetworkDriver for Controller<Mmio> {
         due
     }
     fn restart(&mut self) {
-        let result = self.pause().and_then(|()| self.resume());
-        // Without this the next look would take it for switched off on purpose.
-        self.enabled |= result.is_err();
+        let result = self.start_anew();
         crate::serial_println!("[WARN] i219: started anew: {:?}", result);
     }
     fn rest(&mut self) -> bool {

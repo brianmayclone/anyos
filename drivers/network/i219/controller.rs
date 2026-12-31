@@ -124,6 +124,13 @@ impl<B: Bus> Controller<B> {
         self.settles = 0;
         self.start()
     }
+    /// After a failure the watch sees a chip that is off and tries again.
+    pub fn start_anew(&mut self) -> Result<()> {
+        let result = self.pause().and_then(|()| self.resume());
+        // Without this the next look would take it for switched off on purpose.
+        self.enabled |= result.is_err();
+        result
+    }
     pub fn enable(&mut self, on: bool) {
         if on == self.enabled {
             return;
@@ -157,7 +164,9 @@ impl<B: Bus> Controller<B> {
     }
     pub fn link(&self) -> bool {
         let s = self.bus.read(STATUS);
-        self.enabled && s != u32::MAX && s & 2 != 0
+        // One that failed to start may still have a cable. It must not take
+        // the place of an adapter that works.
+        self.enabled && s != u32::MAX && s & 2 != 0 && self.bus.read(RCTL) & ENABLE != 0
     }
 
     /// What can be seen of the chip from outside

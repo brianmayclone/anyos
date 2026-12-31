@@ -678,6 +678,37 @@ fn stays_off_while_firmware_holds_the_phy_after_waking() {
 }
 
 #[test]
+fn an_adapter_that_did_not_wake_is_started_again_later() {
+    let mut nic = running();
+    nic.pause().unwrap();
+    nic.bus = Model::new();
+    nic.bus.master = false;
+    nic.bus.write(EXT, 0x800);
+    assert!(nic.resume().is_err());
+    // What sleep does after its last attempt, then the registration
+    assert!(nic.start_anew().is_err());
+    nic.enable(true);
+    nic.bus.write(STATUS, 2);
+    assert!(!nic.link(), "its cable must not make it the preferred one");
+    let (mut starts, mut now) = (0, 0);
+    while !nic.link() {
+        now += 100;
+        assert!(now < 60_000, "given up");
+        let sign = nic.sign();
+        if nic.watch.look(sign, now) {
+            starts += 1;
+            if starts == 2 {
+                nic.bus.write(0x5b54, 1 << 6);
+            }
+            assert_eq!(nic.start_anew().is_ok(), starts == 2);
+            nic.bus.write(STATUS, 2);
+        }
+    }
+    assert_eq!(starts, 2);
+    assert!(nic.enabled && nic.bus.master && nic.send(&[1; 64]));
+}
+
+#[test]
 fn every_generation_is_known_once() {
     use Family::*;
     for (family, count) in [(Ibex, 4), (Cougar, 2), (Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
