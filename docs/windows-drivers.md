@@ -447,6 +447,11 @@ drivers with 3D for `FULL_STARTS`.
   After ten minutes a crash does not count against it. Whoever switches the computer off
   during the first 30 seconds is asked the next time. A new version after a
   failure asks as well.
+- The computer counts as switched off in order from the moment the shutdown begins
+  (`/System/Drivers/nt.ended`). A driver that hangs after that is not noted.
+- If the firmware does not say which card shows its picture, every card counts as
+  that one, unless anyOS shows the desktop on another. The answer of the start
+  holds, also if the picture changes its size.
 - The order for the running system ends with `live`. The next start of the
   computer deletes one that a power cut left behind and starts nothing.
 - The entries "Without the manufacturer's graphics driver" and "No graphics

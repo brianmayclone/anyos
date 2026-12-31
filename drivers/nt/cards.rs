@@ -43,7 +43,9 @@ fn unusable(p: &PciDevice, full: bool) -> Option<&'static str> {
         return (full || p.vendor_id != VIRTIO).then_some("stored, anyOS cannot show the desktop with this driver yet");
     }
     // The firmware's picture cannot come back once a driver had the card.
-    let firmware = crate::drivers::framebuffer::info().is_some_and(|f| f.gop_owner == Some(place(p)));
+    // If nobody knows whose it is, only a desktop on another card proves that.
+    let elsewhere = hardware_list().iter().any(|q| q.class_code == 3 && place(q) != place(p) && wddm::desktop::on(q));
+    let firmware = crate::drivers::framebuffer::carries(place(p), elsewhere);
     (firmware || bound(p)).then_some("stored, this card shows the picture in another way")
 }
 pub(crate) fn usable(at: Place) -> u32 {
@@ -126,7 +128,7 @@ extern "C" fn watch_card() {
     const STEP: u32 = 250;
     let job = WATCHED.lock().pop();
     if let Some(p) = job {
-        let (mut last, mut still, mut waited) = (None, 0, 0);
+        let (mut last, mut still, mut waited, mut longest) = (None, 0, 0, 0);
         let why = loop {
             if !serves(&p) {
                 break None;
@@ -135,10 +137,13 @@ extern "C" fn watch_card() {
             match wddm::beat(place(&p)) {
                 // Not started yet
                 None if last.is_none() => waited += STEP,
-                now => {
-                    still = if now == last { still + STEP } else { 0 };
-                    last = now.or(last);
-                }
+                now if now.is_some() && now != last => (last, still) = (now, 0),
+                // None: it has stopped, but a thread is still in the driver.
+                _ => still += STEP,
+            }
+            if still > longest && still >= 1000 {
+                longest = still;
+                crate::serial_println!("NT display: the driver was busy for {} ms", still);
             }
             if waited >= START_MS {
                 break Some("stopped, the driver did not start in time");

@@ -100,8 +100,8 @@ pub fn install(line: &str, place: &str, path: &str) -> bool {
 }
 
 /// Switch the stored graphics driver of a card on, off, or decide later. Asks for
-/// an administrator. The end is 0 once the driver runs or is off, 126 if nobody
-/// agreed.
+/// an administrator. The end is 0 once the driver runs or is off, 3 if it waits for
+/// a restart, 126 if nobody agreed.
 pub fn choose(line: &str, word: &str, place: &str) -> bool {
     let answer = match word {
         "on" => Answer::Yes,
@@ -120,6 +120,9 @@ pub fn choose(line: &str, word: &str, place: &str) -> bool {
     if answer == Answer::Yes {
         let live = display::activate(d.at, &d.board);
         println!("{}", display::outcome(live));
+        if live == display::Live::Restart {
+            process::exit(3);
+        }
         return live == display::Live::Active;
     }
     if answer == Answer::No {

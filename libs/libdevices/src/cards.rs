@@ -105,17 +105,7 @@ pub fn mark_reported() {
         fs::unlink(&format!("{}{NEWS}", file(at)));
     }
 }
-/// The answer of the user for the stored version. It allows a version that has
-/// failed once more, because somebody wants that.
+/// The answer of the user for the stored version, see `attempts::answered`
 pub fn answer(at: [u8; 3], card: [u16; 2], sum: [u8; 32], answer: Answer) -> bool {
-    let known = match read(at).about(card) {
-        Kept::Known(r) if r.sum == sum => Some(r),
-        _ => None,
-    };
-    let record = match known {
-        // Off or later: what is known about the version stays.
-        Some(r) if answer != Answer::Yes => Record { answer, ..r },
-        _ => Record::new(card, sum, answer),
-    };
-    write(at, &record)
+    write(at, &attempts::answered(&read(at), card, sum, answer))
 }

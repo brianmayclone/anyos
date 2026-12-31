@@ -149,6 +149,20 @@ const LONG_SECONDS: u32 = 600;
 fn state(at: [u8; 3]) -> String {
     sys::windows_driver_status(at).map_or_else(String::new, |[_, state]| state)
 }
+fn alive(at: [u8; 3]) -> bool {
+    matches!(state(at).as_str(), "running" | "starting")
+}
+/// A card without the desktop starts in the background. The kernel ends a driver
+/// that takes longer.
+fn started(at: [u8; 3]) -> Live {
+    for _ in 0..1300 {
+        if state(at) != "starting" {
+            break;
+        }
+        process::sleep(100);
+    }
+    if state(at) == "running" { Live::Active } else { Live::Failed }
+}
 fn stored_sum(device: &Hardware) -> Option<[u8; 32]> {
     driver(device).map(|image| Digests::sha256(&image))
 }
@@ -191,7 +205,8 @@ pub fn card(at: [u8; 3], device: &Hardware) -> Option<CardState> {
     Some(CardState {
         rule,
         answer: kept.answer(id, &sum),
-        given_up: attempts::next(rule, &kept, id, &sum) == Step::GivenUp,
+        // While it is tried the record says so too.
+        given_up: attempts::next(rule, &kept, id, &sum) == Step::GivenUp && !alive(at),
         usable: rule != Rule::Never && sys::windows_display_usable(at),
     })
 }
@@ -221,6 +236,10 @@ pub fn attempt(at: [u8; 3], device: &Hardware, sum: [u8; 32]) -> Live {
         return Live::Kept;
     }
     let before = cards::read(at);
+    // This version runs already, or another program starts it.
+    if alive(at) && matches!(before.about(id), Kept::Known(r) if r.sum == sum && r.answer != Answer::No) {
+        return started(at);
+    }
     let trying = match attempts::next(rule, &before, id, &sum) {
         Step::Start(record) => record,
         Step::Ask => return Live::Asks,
@@ -238,24 +257,14 @@ pub fn attempt(at: [u8; 3], device: &Hardware, sum: [u8; 32]) -> Live {
     }
     let mut end = match sys::start_windows_driver(at) {
         0 => Live::Active,
-        -38 => Live::Kept,
+        // The order did not reach the card, or it cannot be used there.
+        -38 | -19 => Live::Kept,
         -95 => Live::Restart,
         _ => Live::Failed,
     };
     let _ = cancel(id);
     if end == Live::Active {
-        // A card without the desktop is still starting. The kernel ends a
-        // driver that takes longer.
-        for _ in 0..1300 {
-            if state(at) != "starting" {
-                break;
-            }
-            process::sleep(100);
-        }
-        end = match state(at) {
-            now if now == "running" => Live::Active,
-            _ => Live::Failed,
-        };
+        end = started(at);
     }
     match end {
         Live::Failed => cards::write(at, &trying.with(State::Failed)),
@@ -283,11 +292,11 @@ pub fn watch(at: [u8; 3], device: &Hardware) -> bool {
     };
     let failed = || {
         let present = stored_sum(device) == Some(sum);
-        if let Some(r) = record().filter(|_| present) {
-            cards::write(at, &r.with(State::Failed));
-            announce();
-        }
-        present
+        // The user can have stopped it. Then it did not fail.
+        let Some(r) = record().filter(|r| present && r.answer != Answer::No) else { return false };
+        cards::write(at, &r.with(State::Failed));
+        announce();
+        true
     };
     for _ in 0..STEADY_SECONDS {
         process::sleep(1000);
