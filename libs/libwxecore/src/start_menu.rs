@@ -10,6 +10,9 @@
 use crate::{config::WxeConfig, file_types, profile, registry_store, shell_link};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process, user_dirs};
+use shown::Shown;
+
+mod shown;
 
 const APPLICATIONS: &str = "/Applications";
 const LAUNCHER: &str = "/System/bin/wxelaunch";
@@ -267,13 +270,13 @@ fn user_desktop() -> Option<String> {
 /// user with the one of Windows. Programs a user took out of `/Applications`
 /// or off the desktop stay away until `restore` asks for them.
 pub fn sync(config: &WxeConfig, restore: bool) -> bool {
-    let mut ok = mirror(config, &MENUS, 0, APPLICATIONS, &format!("{}/start-menu", config.db), restore);
+    let mut ok = mirror(config, &MENUS, 0, APPLICATIONS, "start-menu", restore);
     let (uid, own) = (process::getuid(), profile::folder());
     // Others cannot read the menu of this user, so it has its own list.
     let account = user_dirs::account().is_some();
     if account {
         let menu = format!("{own}/{}", profile::MENU);
-        ok &= mirror(config, &[&menu], 0, APPLICATIONS, &format!("{}/start-menu-{uid}", config.db), restore);
+        ok &= mirror(config, &[&menu], 0, APPLICATIONS, &format!("start-menu-{uid}"), restore);
     }
     associate(config);
     let Some(desktop) = user_desktop() else { return ok };
@@ -281,9 +284,8 @@ pub fn sync(config: &WxeConfig, restore: bool) -> bool {
     if account {
         adopt(config, &desktop, &format!("{}/{kept}", config.drive_c));
     }
-    let registry = format!("{}/desktop-{uid}", config.db);
     // Only what lies on the desktop itself, not in its folders.
-    mirror(config, &[DESKTOPS[0], DESKTOPS[1], &kept], MAX_DEPTH, &desktop, &registry, restore) && ok
+    mirror(config, &[DESKTOPS[0], DESKTOPS[1], &kept], MAX_DEPTH, &desktop, &format!("desktop-{uid}"), restore) && ok
 }
 
 /// The desktop is the one of anyOS, on which the shortcut of a setup lies as a
@@ -309,7 +311,8 @@ fn adopt(config: &WxeConfig, desktop: &str, kept: &str) {
 }
 
 /// Keeps the bundles below `root` in line with the shortcuts in `sources`.
-fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, registry: &str, restore: bool) -> bool {
+/// `list` names those that were shown before.
+fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, list: &str, restore: bool) -> bool {
     let mut items = Vec::new();
     for source in sources {
         collect(&config.drive_c, source, "", depth, &mut items);
@@ -319,10 +322,9 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
             collect(&config.drive_c, parent, "", MAX_DEPTH, &mut items);
         }
     }
-    let known = fs::read_to_string(registry).unwrap_or_default();
-    let mut names: Vec<String> = known.lines().map(String::from).collect();
-    let unchanged = names.iter().all(|link| items.iter().any(|item| item.link == *link))
-        && items.iter().all(|item| names.contains(&item.link));
+    let shown = Shown::load(config, list);
+    let unchanged = shown.names().iter().all(|link| items.iter().any(|item| item.link == *link))
+        && items.iter().all(|item| shown.has(&item.link));
     if unchanged && !restore {
         return true;
     }
@@ -352,9 +354,9 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
             ok = false;
         }
     }
-    names.retain(|link| items.iter().any(|item| item.link == *link));
+    let mut names: Vec<String> = shown.names().iter().filter(|link| items.iter().any(|item| item.link == **link)).cloned().collect();
     for item in &items {
-        if names.contains(&item.link) && !restore {
+        if shown.has(&item.link) && !restore {
             continue;
         }
         if !present.iter().any(|(link, _)| *link == item.link) {
@@ -364,6 +366,7 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
                 if !publish(root, config, item, &link, &program) {
                     anyos_std::println!("wxe: cannot create an application for {}", item.name);
                     ok = false;
+                    names.retain(|link| *link != item.link);
                     continue;
                 }
             }
@@ -372,6 +375,5 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
             names.push(item.link.clone());
         }
     }
-    let current = names.join("\n");
-    (current == known || fs::write_bytes(registry, current.as_bytes()).is_ok()) && ok
+    shown.save(&names) && ok
 }
