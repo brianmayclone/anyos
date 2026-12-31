@@ -13,10 +13,21 @@ mod table;
 use crate::kept::{Link, Raw};
 use crate::origin::note_number;
 use crate::{Error, Origin, FORMAT};
-use alloc::{collections::BTreeMap, format, string::String, string::ToString, vec::Vec};
+use alloc::{collections::BTreeMap, format, string::String, string::ToString, vec, vec::Vec};
 use body::Pairs;
 use libdocument::{Block, Colour, Document, FieldKind, Kept, Loss, NoteKind, Object};
 use libopc::{xml::Writer, Builder};
+
+/// Which notes a part of the file may have
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notes {
+    /// The text itself
+    All,
+    /// Footnotes and endnotes
+    Comments,
+    /// Headers and comments
+    None,
+}
 
 const MAIN: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -52,7 +63,7 @@ pub(crate) struct Out<'a> {
     used: [Vec<usize>; 3],
     /// Parts of the headers and footers by story
     margins: BTreeMap<(&'static str, usize), String>,
-    takes_notes: bool,
+    takes_notes: Notes,
     pairs: Pairs,
     /// Goes to the start of the next paragraph
     head: Option<String>,
@@ -155,7 +166,7 @@ impl Out<'_> {
         if !self.margins.contains_key(&(kind, story)) {
             let name = format!("word/{kind}{}.xml", self.margins.len() + 1);
             self.margins.insert((kind, story), name.clone());
-            let bytes = self.root(&name, if kind == "header" { "w:hdr" } else { "w:ftr" }, false, |out, xml| {
+            let bytes = self.root(&name, if kind == "header" { "w:hdr" } else { "w:ftr" }, Notes::None, |out, xml| {
                 body::blocks(out, xml, blocks);
                 end_with_paragraph(xml, blocks);
             });
@@ -166,7 +177,7 @@ impl Out<'_> {
     }
 
     /// Writes a part of its own, in the middle of another one.
-    fn root(&mut self, part: &str, element: &str, takes_notes: bool, write: impl FnOnce(&mut Self, &mut Writer)) -> Vec<u8> {
+    fn root(&mut self, part: &str, element: &str, takes_notes: Notes, write: impl FnOnce(&mut Self, &mut Writer)) -> Vec<u8> {
         let part = core::mem::replace(&mut self.part, part.into());
         let takes_notes = core::mem::replace(&mut self.takes_notes, takes_notes);
         let pairs = core::mem::take(&mut self.pairs);
@@ -201,7 +212,8 @@ impl Out<'_> {
             ("footnotes", "w:footnote", "footnoteRef"), ("endnotes", "w:endnote", "endnoteRef"), ("comments", "w:comment", "annotationRef"),
         ][number];
         let part = format!("word/{name}.xml");
-        let bytes = self.root(&part, &format!("w:{name}"), false, |out, xml| {
+        let takes = if kind == NoteKind::Comment { Notes::None } else { Notes::Comments };
+        let bytes = self.root(&part, &format!("w:{name}"), takes, |out, xml| {
             if !lines.is_empty() {
                 xml.raw(lines);
             } else if kind != NoteKind::Comment {
@@ -283,7 +295,7 @@ pub fn write(document: &Document, origin: Option<&Origin>) -> Result<Vec<u8>, Er
         notes: BTreeMap::new(),
         used: Default::default(),
         margins: BTreeMap::new(),
-        takes_notes: true,
+        takes_notes: Notes::All,
         pairs: Pairs::default(),
         head: None,
     };
@@ -292,7 +304,7 @@ pub fn write(document: &Document, origin: Option<&Origin>) -> Result<Vec<u8>, Er
     out.package.relate("", "officeDocument", &main);
     out.keep_others()?;
 
-    let bytes = out.root(&main, "w:document", true, |out, xml| {
+    let bytes = out.root(&main, "w:document", Notes::All, |out, xml| {
         if let Colour::Rgb(_) = document.ground {
             xml.empty("w:background", &[("w:color", &crate::value::hex(document.ground))]);
         }
@@ -340,6 +352,33 @@ pub fn losses(document: &Document) -> Vec<Loss> {
     let stories = document.stories.iter().map(|story| &story.blocks);
     for blocks in core::iter::once(&document.body).chain(stories) {
         each_kept(blocks, &mut foreign);
+    }
+    found.extend(lost_notes(document));
+    found
+}
+
+/// Notes at places where a DOCX file has none, see [`Notes`].
+fn lost_notes(document: &Document) -> Vec<Loss> {
+    let stories = || document.stories.iter().map(|story| &story.blocks);
+    let mut kinds: Vec<Option<NoteKind>> = vec![None; document.stories.len()];
+    for blocks in core::iter::once(&document.body).chain(stories()) {
+        body::each_object(blocks, &mut |object| {
+            if let Object::Note { kind, story } = object {
+                kinds.get_mut(*story).map(|own| *own = Some(*kind));
+            }
+        });
+    }
+    let mut found = Vec::new();
+    for (n, blocks) in stories().enumerate() {
+        body::each_object(blocks, &mut |object| {
+            let Object::Note { kind, .. } = object else { return };
+            let is_comment = *kind == NoteKind::Comment;
+            let loss = if is_comment { Loss::Comments } else { Loss::Notes };
+            let fits = is_comment && matches!(kinds[n], Some(NoteKind::Foot | NoteKind::End));
+            if !fits && !found.contains(&loss) {
+                found.push(loss);
+            }
+        });
     }
     found
 }

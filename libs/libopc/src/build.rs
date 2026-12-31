@@ -31,12 +31,14 @@ pub struct Builder {
     small: BTreeMap<String, String>,
     folders: BTreeMap<String, String>,
     links: BTreeMap<String, Vec<Relationship>>,
+    /// The last number of an id for each part with new links
+    numbers: BTreeMap<String, u64>,
 }
 
 impl Builder {
     /// An Office Open XML package.
     pub fn opc() -> Builder {
-        Builder { mimetype: None, version: String::new(), parts: BTreeMap::new(), small: BTreeMap::new(), folders: BTreeMap::new(), links: BTreeMap::new() }
+        Builder { mimetype: None, version: String::new(), parts: BTreeMap::new(), small: BTreeMap::new(), folders: BTreeMap::new(), links: BTreeMap::new(), numbers: BTreeMap::new() }
     }
 
     /// An OpenDocument package. It has no relationships. `version` must be the
@@ -67,6 +69,7 @@ impl Builder {
         if let Some(known) = self.known(name).map(String::from) {
             if let Some(Part { content: Content::Kept(_), .. }) = self.parts.remove(&known) {
                 self.links.remove(&known);
+                self.numbers.remove(&known);
             }
         }
         self.put(name, Part { kind: content_type.into(), content: Content::New(bytes) });
@@ -97,7 +100,14 @@ impl Builder {
             _ => format!("{OFFICE}{kind}"),
         };
         let links = self.links.entry(part.into()).or_default();
-        let id = (links.len() + 1..).map(|n| format!("rId{n}")).find(|id| links.iter().all(|l| l.id != *id)).unwrap_or_default();
+        // Above all numbers of a kept part. Going through them for each link would take
+        // very long with thousands.
+        let last = self.numbers.entry(part.into()).or_insert_with(|| {
+            let numbers = links.iter().filter_map(|link| link.id.strip_prefix("rId")?.parse().ok());
+            numbers.filter(|number| *number < 1 << 32).max().unwrap_or(0)
+        });
+        *last += 1;
+        let id = format!("rId{last}");
         links.push(Relationship { id: id.clone(), kind: String::new(), uri, target: target.into(), external });
         id
     }
@@ -115,6 +125,7 @@ impl Builder {
             let links = if self.mimetype.is_none() { from.relationships(&name)? } else { Vec::new() };
             open.extend(links.iter().filter(|l| !l.external && from.has(&l.target)).map(|l| l.target.clone()));
             if !links.is_empty() {
+                self.numbers.remove(&name);
                 self.links.insert(name, links);
             }
         }

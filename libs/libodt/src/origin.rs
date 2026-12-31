@@ -23,6 +23,8 @@ pub(crate) struct Layout {
 
 pub(crate) struct Master {
     pub layout: String,
+    /// The name that is shown, if it is another one
+    pub title: Option<String>,
     /// The whole element, for a page style that the text does not use
     pub xml: String,
 }

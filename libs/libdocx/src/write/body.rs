@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! The text.
 
-use super::{drawing, props, section, table, Out};
+use super::{drawing, props, section, table, Notes, Out};
 use crate::kept::{Mark, Place};
 use alloc::{format, rc::Rc, string::String, string::ToString, vec::Vec};
 use libdocument::text::{LINE_BREAK, OBJECT};
@@ -211,8 +211,12 @@ fn object_in(out: &mut Out, xml: &mut Writer, object: &Object, format: &str, spa
 }
 
 fn note(out: &mut Out, xml: &mut Writer, kind: NoteKind, story: usize, format: &str, span: &Span) {
-    // Headers and notes have no notes of their own.
-    if !out.takes_notes || out.doc.stories.get(story).is_none() || !out.use_note(kind, story) {
+    let fits = match out.takes_notes {
+        Notes::All => true,
+        Notes::Comments => kind == NoteKind::Comment,
+        Notes::None => false,
+    };
+    if !fits || out.doc.stories.get(story).is_none() || !out.use_note(kind, story) {
         return;
     }
     let id = out.note_id(story).to_string();

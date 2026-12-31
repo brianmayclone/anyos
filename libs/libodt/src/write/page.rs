@@ -176,6 +176,9 @@ pub fn write(out: &mut Out) -> (String, String) {
 fn page(out: &mut Out, xml: &mut Writer, master: &Master, layout: &str) {
     xml.start("style:master-page");
     xml.attr("style:name", &master.name);
+    if let Some(title) = out.origin.and_then(|o| o.masters.get(&master.name)?.title.as_ref()) {
+        xml.attr("style:display-name", title);
+    }
     xml.attr("style:page-layout-name", layout);
     for (kind, stories) in [("header", &master.look.headers), ("footer", &master.look.footers)] {
         if !is_there(out, stories) {
