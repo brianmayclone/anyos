@@ -732,7 +732,11 @@ the completion port. `recv` knows `MSG_PEEK`
 ([test](../../tests/compat/windows_socket_overlap.c)). 32-bit programs still
 need a blocking socket for `ConnectEx`.
 
-SetupDi and CfgMgr report empty device sets. The event log functions of
+SetupDi and CfgMgr show the graphics cards of the computer and no other device.
+WXE writes them to `Enum\PCI` at every start. The functions for driver lists
+read the INF files of a folder and offer the drivers that fit the card
+([test](../../tests/compat/windows_driver_setup.c)). Device interfaces and
+unified properties are absent. The event log functions of
 `wevtapi.dll` report no channels.
 
 ## Direct3D 11

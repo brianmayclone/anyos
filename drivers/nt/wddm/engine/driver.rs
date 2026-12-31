@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+//! What the driver asks for while it is called: memory of its own for a device or
+//! a context, addresses, and its own names for things. It asks in the middle of
+//! our call to it, so the engine is lent for that time, see `Engine::open_call`.
+//!
+//! Such memory stays on the card until the driver gives it back. It belongs to a
+//! program, but the program can neither move, map nor remove it.
+use super::{
+    super::memory::{
+        abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate},
+        paging::Operation,
+        space::What,
+        tables::Place,
+        PAGE,
+    },
+    Engine, Error, Ground, Result, INVALID, MOST_PRIVATE, NO_SPACE,
+};
+use alloc::vec::Vec;
+
+/// Our name for the process, device and context of the system. No program has it.
+pub(super) const SYSTEM: u64 = u32::MAX as u64;
+
+/// AllowUserModeMapping in DXGKARGCB_RESERVEGPUVIRTUALADDRESSRANGE
+const FOR_PROGRAMS: u32 = 1;
+
+impl<G: Ground> Engine<G> {
+    /// DxgkCbCreateContextAllocation
+    pub fn driver_allocation(&mut self, wish: &mut DriverAllocation) -> Result<()> {
+        let program = match (wish.device, wish.context) {
+            (0 | SYSTEM, 0 | SYSTEM) => return Err(INVALID), // not known to be needed
+            (0, context) => self.books.programs.iter().find(|(_, p)| p.contexts.contains_key(&(context as u32))).map(|(&id, _)| id),
+            (device, _) => u32::try_from(device).ok(),
+        };
+        let program = program.ok_or(INVALID)?;
+        self.program(program)?;
+        let info = AllocationInfo {
+            size: wish.size,
+            // Behind it the low half may be a size of pages, which is a power of two as well.
+            align: if wish.align.is_power_of_two() { wish.align } else { 0 },
+            segments: wish.segments,
+            handle: wish.theirs,
+            ..Default::default()
+        };
+        let id = self.hold_pages(program, &info)?;
+        if let Some(a) = self.books.allocations.get_mut(&id) {
+            a.inner = true;
+        }
+        let there = self.memory.want(id).map_err(Error::from).and_then(|steps| self.steps(&steps));
+        if let Err(why) = there {
+            self.drop_allocation(id);
+            return Err(why);
+        }
+        self.fresh.push(id);
+        wish.ours = id.into();
+        Ok(())
+    }
+
+    fn inner(&self, ours: u64) -> Result<(u32, u32)> {
+        let id = u32::try_from(ours).map_err(|_| INVALID)?;
+        let a = self.books.allocations.get(&id).filter(|a| a.inner).ok_or(INVALID)?;
+        Ok((id, a.owner))
+    }
+
+    /// DxgkCbDestroyContextAllocation
+    pub fn end_driver_allocation(&mut self, ours: u64) -> Result<()> {
+        let (id, _) = self.inner(ours)?;
+        self.drop_allocation(id);
+        Ok(())
+    }
+
+    /// DxgkCbMapContextAllocation. Returns the address for the program's process.
+    pub fn driver_map(&mut self, wish: &DriverMap) -> Result<u64> {
+        let (id, program) = self.inner(wish.allocation)?;
+        self.program(program)?;
+        let offset = wish.first_page.checked_mul(PAGE).ok_or(INVALID)?;
+        let bytes = wish.pages.checked_mul(PAGE).filter(|b| *b != 0).ok_or(INVALID)?;
+        let what = What::Memory {
+            allocation: id,
+            offset,
+            write: wish.protection & protect::WRITE != 0,
+            execute: wish.protection & protect::EXECUTE != 0,
+            protection: wish.driver_protection,
+        };
+        self.place_at(program, id, what, bytes, (wish.base, wish.low, wish.high))
+    }
+
+    /// DxgkCbUpdateContextAllocation. It is done when this returns.
+    pub fn driver_update(&mut self, wish: &DriverUpdate) -> Result<()> {
+        let (id, program) = self.inner(wish.allocation)?;
+        self.program(program)?;
+        if wish.private_bytes as usize > MOST_PRIVATE {
+            return Err(INVALID);
+        }
+        // The driver fills all of it, so it needs nothing before that.
+        self.fresh.retain(|f| *f != id);
+        let bytes = self.books.allocations[&id].bytes;
+        self.show_and(id, |_, address| Operation::Context {
+            address, bytes, private: wish.private, private_bytes: wish.private_bytes,
+        })
+    }
+
+    /// Lets the driver write what its new memory starts with.
+    pub(super) fn fill_new(&mut self, program: u32) -> Result<()> {
+        for id in core::mem::take(&mut self.fresh) {
+            if self.books.allocations.get(&id).is_some_and(|a| a.owner == program) {
+                self.show_and(id, |at, address| Operation::Init { allocation: id, at, address })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn show_and(&mut self, id: u32, then: impl FnOnce(Place, u64) -> Operation) -> Result<()> {
+        let place = self.memory.place(id).ok_or(INVALID)?;
+        let pager = self.books.pager.as_ref().ok_or(INVALID)?;
+        let (address, mut list) = pager.show(&self.books, id, place)?;
+        list.push(then(place, address));
+        self.run(&list, &[])
+    }
+
+    /// DxgkCbReserveGpuVirtualAddressRange: addresses that no program gets
+    pub fn driver_range(&mut self, wish: &mut DriverRange) -> Result<()> {
+        let (space, aside) = match wish.process {
+            SYSTEM => (&mut self.system_space, None),
+            process => {
+                let id = u32::try_from(process).map_err(|_| INVALID)?;
+                let p = self.books.programs.get_mut(&id).ok_or(INVALID)?;
+                (&mut p.space, Some(&mut p.aside))
+            }
+        };
+        let align = u64::from(wish.align.max(1));
+        let start = if wish.base != 0 { wish.base } else { space.find(wish.bytes, align, 0, 0)? };
+        space.reserve(start, wish.bytes)?;
+        if let Some(aside) = aside.filter(|_| wish.flags & FOR_PROGRAMS == 0) {
+            aside.push((start, start + wish.bytes));
+        }
+        wish.start = start;
+        Ok(())
+    }
+
+    /// DxgkCbGetHandleData: the driver's own name for an allocation. `opened`: the
+    /// one that belongs to the device.
+    pub fn driver_name(&self, ours: u32, opened: bool) -> Option<u64> {
+        if let Some(a) = self.books.allocations.get(&ours) {
+            return Some(if opened { a.opened } else { a.handle });
+        }
+        self.kept.get(&ours).filter(|_| !opened).map(|k| k.handle)
+    }
+    /// DxgkCbAcquireHandleData: it stays valid until it is let go as often.
+    pub fn keep_name(&mut self, ours: u32, opened: bool) -> Option<u64> {
+        let name = self.driver_name(ours, opened)?;
+        let count = match self.books.allocations.get_mut(&ours) {
+            Some(a) => &mut a.kept,
+            None => &mut self.kept.get_mut(&ours)?.count,
+        };
+        *count = count.checked_add(1)?;
+        Some(name)
+    }
+    pub fn let_name_go(&mut self, ours: u32) {
+        if let Some(a) = self.books.allocations.get_mut(&ours) {
+            a.kept = a.kept.saturating_sub(1);
+        } else if let Some(kept) = self.kept.get_mut(&ours) {
+            kept.count -= 1;
+            if kept.count == 0 {
+                let (handle, resource) = (kept.handle, kept.resource);
+                self.kept.remove(&ours);
+                self.destroy_handle(handle, resource);
+            }
+        }
+    }
+
+    /// What a driver forgot to give back
+    pub(super) fn drop_all(&mut self, program: u32) {
+        let own = self.books.allocations.iter().filter(|(_, a)| a.owner == program);
+        let own: Vec<u32> = own.map(|(&id, _)| id).collect();
+        own.into_iter().for_each(|id| self.drop_allocation(id));
+    }
+
+    pub fn status(result: &Result<()>) -> u32 {
+        match *result {
+            Ok(()) => 0,
+            Err(NO_SPACE) => 0xc000_009a,           // STATUS_NO_MEMORY
+            Err(Error::Driver(status)) => status,
+            Err(Error::Lost | Error::Off) => 0xc01e_0003, // STATUS_GRAPHICS_ADAPTER_WAS_RESET
+            Err(_) => 0xc000_000d,
+        }
+    }
+}

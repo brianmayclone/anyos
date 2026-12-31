@@ -294,6 +294,9 @@ fn render() {
         _ if q.busy() => ("Setting up your devices", "anyOS found drivers and is installing them."),
         _ if has(State::Restart) => ("Almost done", "Restart your computer to finish the update."),
         _ if has(State::Done) => ("Your devices are ready", "You can use them right away."),
+        _ if has(State::Stored) => {
+            ("The graphics driver is stored", "anyOS does not use it yet. Your screen works without it.")
+        }
         _ if has(State::Reverted) => {
             ("The driver did not start", "anyOS undid the change. Your system is unchanged.")
         }

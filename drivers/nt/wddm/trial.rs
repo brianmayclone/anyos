@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+//! A display driver starts only on an order for this one start. The order is
+//! gone before the driver is loaded, so a crash cannot repeat itself.
+use super::abi::{self, Order};
+use crate::{
+    drivers::pci::PciDevice,
+    fs::vfs,
+    sync::spinlock::Spinlock,
+};
+use core::sync::atomic::{AtomicBool, Ordering};
+
+const FILE: &str = "/System/Drivers/nt.display";
+static LOOK: AtomicBool = AtomicBool::new(false);
+static ORDER: Spinlock<Option<Order>> = Spinlock::new(None);
+
+/// Read the order and remove it. Without a safe removal nothing starts.
+pub fn take() {
+    let Ok(text) = vfs::read_file_to_vec(FILE) else { return };
+    let removed = vfs::delete(FILE).is_ok();
+    vfs::sync_all();
+    let order = core::str::from_utf8(&text).ok().and_then(abi::order);
+    if !removed || order.is_none() {
+        crate::serial_println!("NT display: order for a start ignored");
+        return;
+    }
+    LOOK.store(order.as_ref().is_some_and(|o| o.look), Ordering::Relaxed);
+    *ORDER.lock() = order;
+}
+
+/// This start only looks at the card, and names all calls of the driver.
+pub fn looks() -> bool {
+    LOOK.load(Ordering::Relaxed)
+}
+
+pub fn allows(p: &PciDevice) -> bool {
+    ORDER.lock().as_ref().is_some_and(|o| {
+        o.place == (p.bus, p.device, p.function)
+            && o.device == (p.vendor_id, p.device_id)
+            && p.subsystem == Some([o.subsystem.1, o.subsystem.0])
+            && o.revision == p.revision_id
+    })
+}
+
+/// The file is the one that the order names. The order ends here.
+pub fn verified(file: &[u8]) -> bool {
+    let order = ORDER.lock().take();
+    order.is_some_and(|o| o.hash == crate::crypto::sha256::sha256(file))
+}

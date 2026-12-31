@@ -1567,7 +1567,13 @@ pub(super) unsafe fn resources(list: *mut u8, p: &PciDevice, messages: &[Message
     };
     for i in 0..6 {
         if let Some(bar) = pci::bar(p, i) {
-            add(if bar.io { 1 } else { 3 }, u16::from(bar.io), bar.base, bar.bytes as u32);
+            crate::serial_println!("NT driver: range {} at {:#x}, {:#x} bytes", i, bar.base, bar.bytes);
+            // Graphics cards have ranges beyond 4 GiB, coded in larger units.
+            let Some((kind, flags, units)) = super::rtl::range(bar.bytes as u64) else { continue };
+            match bar.io {
+                true => add(1, 1, bar.base, units),
+                false => add(kind, flags, bar.base, units),
+            }
         }
     }
     if messages.is_empty() {

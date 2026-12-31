@@ -20,6 +20,8 @@ pub enum State {
     Searching,
     Installing,
     Done,
+    /// A graphics driver that waits for a test
+    Stored,
     Restart,
     Nothing,
     /// A graphics driver that gave up, the screen works without
@@ -360,6 +362,7 @@ impl Queue {
                 }
                 self.items[i].state = match d.outcome {
                     Some(Outcome::Installed) => State::Done,
+                    Some(Outcome::Stored) => State::Stored,
                     Some(Outcome::Restart) => State::Restart,
                     Some(Outcome::Nothing) => State::Nothing,
                     Some(Outcome::Reverted) => State::Reverted,

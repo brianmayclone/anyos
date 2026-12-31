@@ -35,6 +35,33 @@ fn reads_stored_files_and_refuses_bad_paths() {
         assert!(Cabinet::open(&good[..n]).is_none());
     }
 }
+/// The second block repeats bytes of the first one.
+#[test]
+fn unpacks_mszip_across_blocks() {
+    let mut first = vec![b'C', b'K', 1, 0, 0x80, 0xff, 0x7f];
+    let text: Vec<u8> = (0..32768u32).map(|i| (i * i >> 7) as u8).collect();
+    first.extend(&text);
+    // Fixed codes: length 3 at distance 1, end of the block
+    let second = [b'C', b'K', 0x03, 0x02, 0x00];
+    let mut b = stored("a.dll", b"");
+    b.truncate(b.len() - 8);
+    let size = text.len() as u32 + 3;
+    (b[40], b[42]) = (2, 1);
+    b[44..48].copy_from_slice(&size.to_le_bytes());
+    for (data, len) in [(&first[..], 32768u16), (&second[..], 3)] {
+        b.extend([0; 4]);
+        b.extend((data.len() as u16).to_le_bytes());
+        b.extend(len.to_le_bytes());
+        b.extend(data);
+    }
+    let cab = Cabinet::open(&b).unwrap();
+    let data = cab.data(&cab.files[0]);
+    assert_eq!(data[..32768], text);
+    assert_eq!(data[32768..], [text[32767]; 3]);
+    for n in 0..80 {
+        assert!(Cabinet::open(&b[..b.len() - 1 - n]).is_none());
+    }
+}
 /// Vendor archives in the folder CAB_FILES, each beside a folder of the same
 /// name with its contents
 #[test]
@@ -62,4 +89,40 @@ fn unpacks_vendor_archives() {
         Cabinet::open(&bad);
     }
     println!("{archives} archives, {files} files");
+}
+
+/// All files of an archive, unpacked piece by piece
+fn pieces(b: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    let mut all: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut read = |at: u64, to: &mut [u8]| {
+        to.copy_from_slice(b.get(at as usize..at as usize + to.len())?);
+        Some(())
+    };
+    stream::unpack(b.len() as u64, &mut read, &mut |f, data| {
+        if data.is_empty() {
+            all.push((f.name.clone(), Vec::new()));
+        }
+        all.last_mut()?.1.extend(data);
+        Some(())
+    })?;
+    Some(all)
+}
+#[test]
+fn pieces_are_the_same_files() {
+    let good = stored("a\\b.sys", b"hello");
+    assert_eq!(pieces(&good).unwrap(), [("a/b.sys".into(), b"hello".to_vec())]);
+    for n in 0..good.len() {
+        assert!(pieces(&good[..n]).is_none(), "{n}");
+    }
+    assert!(pieces(&stored("..\\x", b"x")).is_none());
+    // A real archive, if one is named
+    let Ok(path) = std::env::var("CAB") else { return };
+    let b = fs::read(path).unwrap();
+    let whole = Cabinet::open(&b).unwrap();
+    let mut parts = pieces(&b).unwrap();
+    assert_eq!(parts.len(), whole.files.len());
+    for f in &whole.files {
+        let at = parts.iter().position(|(name, _)| *name == f.name).unwrap();
+        assert!(parts.swap_remove(at).1 == whole.data(f), "{}", f.name);
+    }
 }

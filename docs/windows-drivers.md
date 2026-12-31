@@ -23,7 +23,7 @@ Imports of the 14 amd64 drivers for Windows 11 in virtio-win 0.1.302:
 | vioscsi (disk) | 5 | storport 17 |
 | netkvm (network) | 31 | ndis 73 |
 | vioinput, vioser, balloon and others (KMDF) | 10 to 36 | wdfldr 5 |
-| viogpudo (display only, not planned) | 57 | tables passed at run time |
+| viogpudo (display only) | 57 | tables passed at run time |
 | All 14 together | 120 | |
 
 These counts describe small, clean drivers. Vendor drivers need more, and
@@ -160,8 +160,10 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 | 5 | Wireless: WDI message interface, connected to anyOS Wi-Fi | The Windows driver of the RTL8922AE on the physical card |
 | 6 | Audio, I2C, GPIO and sensors, by need of real notebooks | Physical devices |
 
-Graphics is not part of this work. anyOS gets its own drivers for Intel, AMD
-and NVIDIA graphics.
+Graphics cards use the drivers of their makers as well
+([#3105](https://github.com/brianmayclone/anyos/issues/3105)). No graphics
+driver of a physical card runs yet. See [Graphics packages](#graphics-packages) and
+[Display drivers](#display-drivers).
 
 ## Disk drivers (step 1)
 
@@ -408,6 +410,92 @@ rtw89 already runs through `drivers/compat`. Many Ethernet drivers of Linux are
 GPL only. For those chips anyOS keeps its own drivers. GPL only code and files
 from Microsoft or vendors without such a license stay out.
 
+## Graphics packages
+
+Device Manager stores a package of the class Display, but nothing starts it.
+
+- The INF must fit the card, and a list signed by Microsoft must cover the INF
+  and the driver. Packages without a valid signature are refused.
+- Every file that the INF names is stored, also the libraries for programs.
+  Each is checked against the list while it is copied. Files that the maker
+  packed as `name.dl_` are unpacked first. 1 GiB of the disk stays free.
+- Removal deletes the package and calls off a planned test.
+- Install Preparation skips these packages.
+- System Update stores the package that Microsoft offers for the card, also at
+  the first login and without a question. It asks the catalog for the exact
+  board first and reads there which boards a package serves, so nothing is
+  loaded that does not fit. Archives up to 2 GiB are unpacked piece by piece.
+  Settings shows such a driver as stored, not in use.
+
+`driverctl` does the same for a command line. It asks for an administrator and
+takes only packages with a valid signature:
+
+```
+driverctl package-install 01:00.0 /path/driver.inf
+driverctl package-try 01:00.0
+driverctl package-cancel 01:00.0
+driverctl package-remove 01:00.0
+```
+
+Device Manager gives the chosen package to `sysupdate driver-add`, like every
+other driver. The digest covers all files that are stored. They are copied once,
+to a folder that only administrators can change, and compared before they take
+their place. It also opens `.inf` files and selects the device that fits. `package-try` writes `/System/Drivers/nt.display`, which asks
+for one test at the next start. The line names the place, the device, the board
+as `device:vendor`, the revision and the SHA-256 of the driver:
+
+```
+01:00.0 10de:2b85 4199:1458 a1 <sha256>
+```
+
+The kernel must delete the file before it loads the driver, so that a failed
+start is not repeated.
+
+`tests/drivers/nt/package.py` stores the unmodified package of viogpudo in a VM,
+refuses changed, unsigned and incomplete ones, plans and calls off the test, and
+removes the package. No driver starts in it. `driver_add.py` takes the way of
+Device Manager, and also gives a network card to `netkvm.sys` and back.
+
+`wxe --prepare-system` runs at every start. While the kernel reports `running`
+for the card, it writes what Windows programs look for: `Enum\PCI` with the
+place of the card, the class key with the libraries that the INF names, such as
+`VulkanDriverName`, and a link to the package in `DriverStore\FileRepository`.
+It also writes `/System/Drivers/nt.running` for programs of anyOS and the other
+layers. The file is absent while no such driver runs:
+
+```
+card=01:00.0 10de:2b85
+name=NVIDIA GeForce RTX 5090
+version=32.0.16.2147
+vulkan=/System/Drivers/nt/10de-2b85/nv-vk64.json
+vulkan32=/System/Drivers/nt/10de-2b85/nv-vk32.json
+```
+
+Otherwise only the device is there, without a driver, so that a setup finds the
+card and programs use the parts of anyOS.
+
+A setup program for Windows calls `newdev.dll`, for example `DiInstallDriver`,
+or the driver lists of `setupapi.dll`. If an administrator approved the setup,
+the kernel starts `driverctl package-setup` with the INF. It checks the
+signature of every file, stores its own copy for the card that fits and answers.
+The setup gets no rights in the kernel, and the driver does not start by that.
+Success means that the package is stored. A package without a valid signature
+gets `TRUST_E_NOSIGNATURE`. For a program without approval, and for other kinds
+of drivers, WXE opens the INF with Device Manager. The user decides there after
+the call has returned, so it fails with `ERROR_CANCELLED` (1223).
+
+`tests/drivers/nt/setup_handover.py` runs this in a VM with the unmodified
+package of viogpudo: programs of both widths install it in both ways, a changed
+one is refused, and after an order for one test the driver runs at the next
+start and is in the registry. `tests/drivers/nt/windows_update.py` does the same
+with the package that the VM loads from Microsoft itself.
+
+Checked on the host with the unmodified packages NVIDIA 621.47 (RTX 5090) and
+Intel 31.0.101.2146 (8086:9b41): both INFs match, and the signatures of INF
+and driver are valid. `tests/drivers/nt/needs.py` lists the kernel functions
+that a driver imports and anyOS lacks: 142 of 336 for `nvlddmkm.sys`, 71 of 228
+for `igdkmd64.sys`. It compares names and says nothing about behaviour.
+
 ## Limits
 
 - PCI devices only. Windows drivers for USB devices need a USB interface in
@@ -416,7 +504,7 @@ from Microsoft or vendors without such a license stay out.
   support. A device that is plugged in gets its built-in network driver or its
   driver package. Bridges, such as those in docks, are not set up, and only one
   wired network adapter is in use at a time.
-- 64-bit x86 only. No 32-bit, no ARM and no graphics drivers.
+- 64-bit x86 only. No 32-bit, no ARM and no running graphics drivers yet.
 - Drivers that hook into Windows internals, such as anti-cheat and antivirus
   filters, are out of scope.
 - A driver that works on Windows 11 may still fail here. Support is recorded
@@ -509,3 +597,59 @@ so this is no proof for a physical notebook. Not done yet: Windows drivers for
 devices that exist only in ACPI, such as AMD controllers and special keys of
 notebooks, for GPIO controllers (GpioClx), and touchpads on SMBus, which work as
 a PS/2 mouse meanwhile.
+
+## Display drivers
+
+Work in progress ([#3105](https://github.com/brianmayclone/anyos/issues/3105)).
+The code in `drivers/nt/wddm` starts a display-only driver. It has shown no
+picture yet, and no driver of NVIDIA, AMD or Intel has run.
+
+A display driver does not import `dxgkrnl.sys`. It opens the device
+`\Device\DxgKrnl` and asks for the registration function with request 0x230043
+(measured in viogpudo.sys). Drivers with 3D register in another way, which is
+missing. anyOS offers the interface of WDDM 2.7, which belongs to the Windows
+build it reports.
+
+Such a driver never starts by itself. `/System/Drivers/nt.display` orders one
+start with one line: place, device, subsystem, revision, and the SHA-256 of the
+driver file.
+
+    01:00.0 1af4:1050 1100:1af4 01 <64 hexadecimal digits>
+
+The order is deleted before the driver is loaded. A card whose built-in driver
+is active keeps it. Other threads reach the driver only through
+`Adapter::request`, which runs their work on the thread of the card.
+
+### Memory and work of drivers with 3D
+
+`engine` holds the programs, addresses, allocations and queues of one card. It
+runs on the thread of the card only. After a hang the card is reset and every
+program has to start anew. No program can reach it yet.
+
+While such a driver sets up a process, device or context, it can ask for memory of
+its own, map it into the program's addresses, fill it, and keep addresses for
+itself. Only calls on the thread of the card get an answer. One such allocation can
+have 8 MiB at most if the driver has to fill it, and none can belong to the system.
+
+A program can look at the values of its fences and at locked memory without asking.
+Locked memory stays where it is, and after a reset its room is given to nobody else
+until it is unlocked. The part for programs has to take its pages out of the program
+before it unlocks. Fences need a card that writes 64 bits at once.
+
+These cards are refused for now: page tables or paging buffers outside the
+memory that the interface names for them here (page tables on the card and seen
+by the processor, paging buffers in memory of the computer), page tables changed
+through addresses of the card, and segments with holes or protected parts.
+So are cards whose memory is neither behind a BAR nor given to the driver by
+anyOS, such as memory that the firmware keeps for integrated graphics.
+Hardware scheduling is not offered. Whether cards of NVIDIA, AMD or Intel fall
+under this is not known.
+
+| Test | What it covers |
+| --- | --- |
+| `tests/drivers/nt/wddm.rs` | Order, registration table and layouts, on the host |
+| `tests/drivers/nt/rtl.rs` | Runtime routines that the drivers of NVIDIA and Intel import, on the host |
+| `tests/drivers/nt/display.py` | An unmodified viogpudo.sys on a second card in a VM |
+| `tests/drivers/nt/wddm_memory.rs`, `wddm_paging.rs`, `wddm_schedule.rs`, `wddm_work.rs`, `wddm_full.rs` | The parts of the engine, on the host |
+| `tests/drivers/nt/wddm_driver.rs` | The engine with the test driver `gpusim.c`, whose card exists only in memory, on the host |
+| `tests/drivers/nt/engine.py` | The same driver as a `.sys` file in a VM, with a kernel built for this test |

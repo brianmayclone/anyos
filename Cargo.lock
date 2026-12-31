@@ -1389,6 +1389,8 @@ name = "driverctl"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libdevices",
+ "libinf",
 ]
 
 [[package]]
@@ -2125,6 +2127,9 @@ checksum = "48f5d2a454e16a5ea0f4ced81bd44e4cfc7bd3a507b61887c99fd3538b28e4af"
 [[package]]
 name = "libcab"
 version = "0.1.0"
+dependencies = [
+ "libzip",
+]
 
 [[package]]
 name = "libchart"
@@ -2200,6 +2205,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libcab",
  "libinf",
  "libwindrivers",
 ]

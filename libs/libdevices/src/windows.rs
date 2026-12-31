@@ -1,24 +1,25 @@
 //! Windows driver packages: search a folder tree for the INF file that fits a
 //! device and copy the package to the driver store. The kernel reads the same
 //! INF at every start and runs the driver.
-use super::{drivers::Bundle, model::Hardware, t};
+use super::{display, drivers::Bundle, model::Hardware, t};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
+use core::cell::RefCell;
 use libinf::{signature::{Catalog, Crypto}, Inf, Match, Setup};
-use libwindrivers::Digests;
+use libwindrivers::{package::{store, Fault}, Digests};
 
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
 mod image;
 
-const STORE: &str = "/System/Drivers/nt";
+pub(crate) const STORE: &str = "/System/Drivers/nt";
 const STAGE: &str = "/System/Drivers/nt.pending";
 /// Package that an update replaced, until the new driver runs
 const PREVIOUS: &str = "/System/Drivers/nt.previous";
 const FILE_LIMIT: u32 = 64 << 20;
 /// Folders and files of one search
 const ENTRIES: usize = 20_000;
-type Result<T> = core::result::Result<T, String>;
+pub(crate) type Result<T> = core::result::Result<T, String>;
 
 /// What the signature list of a package says about its files
 #[derive(Clone, Copy, PartialEq)]
@@ -33,15 +34,32 @@ pub enum Trust {
 
 pub struct Package {
     pub trust: Trust,
-    fit: Match,
-    setup: Setup,
+    pub(crate) fit: Match,
+    pub(crate) setup: Setup,
     inf: String,
-    catalog: String,
+    /// What was read and checked. The files may change after that.
+    text: Vec<u8>,
+    list: Option<SignatureList>,
     /// Folder of the INF file with everything below it
     files: Vec<String>,
-    provider: String,
-    date: String,
-    version: String,
+    pub(crate) provider: String,
+    pub(crate) date: String,
+    pub(crate) version: String,
+}
+/// The signature list that the INF names, read once
+struct SignatureList {
+    path: String,
+    bytes: Vec<u8>,
+    /// None if nobody trusted signed it
+    signed: Option<Catalog>,
+}
+impl SignatureList {
+    fn read(files: &[String], name: &str) -> Option<Self> {
+        let path = locate(files, name)?.clone();
+        let bytes = load(&path, FILE_LIMIT)?;
+        let signed = Catalog::verify::<Digests>(&bytes);
+        Some(Self { path, bytes, signed })
+    }
 }
 pub enum Candidate {
     Native(Bundle),
@@ -56,6 +74,10 @@ impl Candidate {
                     "Signature verified: signed by Microsoft, unchanged.",
                     "Signatur geprüft: von Microsoft signiert, unverändert.",
                 ),
+                Trust::Unknown if p.display() => t(
+                    "No valid signature. Graphics drivers are not installed without one.",
+                    "Keine gültige Signatur. Grafiktreiber werden nur mit Signatur installiert.",
+                ),
                 Trust::Unknown => t(
                     "Warning: no valid signature. Install only if you trust the source.",
                     "Warnung: keine gültige Signatur. Nur aus vertrauter Quelle installieren.",
@@ -65,7 +87,9 @@ impl Candidate {
         }
     }
     pub fn allowed(&self) -> bool {
-        !matches!(self, Self::Windows(p) if p.trust == Trust::Changed)
+        // A graphics driver runs in the kernel and shows the screen.
+        !matches!(self, Self::Windows(p) if p.trust == Trust::Changed
+            || p.display() && p.trust != Trust::Signed)
     }
     pub fn title(&self) -> String {
         match self {
@@ -110,7 +134,7 @@ fn day(date: &str) -> u32 {
 
 /// A file of a package. It may be another one than the search saw, for example
 /// one without an end, so the limit counts here too.
-fn load(path: &str) -> Option<Vec<u8>> {
+pub(crate) fn load(path: &str, limit: u32) -> Option<Vec<u8>> {
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
         return None;
@@ -118,7 +142,7 @@ fn load(path: &str) -> Option<Vec<u8>> {
     let mut data = Vec::new();
     let done = loop {
         let start = data.len();
-        if start > FILE_LIMIT as usize {
+        if start > limit as usize {
             break false;
         }
         data.resize(start + (256 << 10), 0);
@@ -135,18 +159,21 @@ fn load(path: &str) -> Option<Vec<u8>> {
     done.then_some(data)
 }
 
-/// Check the INF and all needed files against the list named in the INF.
-fn check(inf: &str, setup: &Setup, files: &[String], list: &str) -> Trust {
-    let bytes = |path: &String| load(path);
-    let Some(catalog) = locate(files, list)
-        .and_then(bytes)
-        .and_then(|b| Catalog::verify::<Digests>(&b))
-    else {
+/// Check the INF and all needed files against the list named in the INF. Of a
+/// graphics package, which has gigabytes, only the driver: `copy` checks every
+/// file that it stores.
+fn check(inf: &[u8], setup: &Setup, files: &[String], list: Option<&SignatureList>) -> Trust {
+    let Some(catalog) = list.and_then(|l| l.signed.as_ref()) else {
         return Trust::Unknown;
     };
-    let good = |path: &String| bytes(path).is_some_and(|b| catalog.covers::<Digests>(&b));
-    let whole = good(&String::from(inf))
-        && setup.needed().all(|name| locate(files, name).is_none_or(good));
+    let limit = if setup.display { display::FILE_LIMIT } else { FILE_LIMIT };
+    let good = |path: &String| load(path, limit).is_some_and(|b| catalog.covers::<Digests>(&b));
+    let whole = catalog.covers::<Digests>(inf)
+        && if setup.display {
+            locate(files, &setup.image).is_some_and(good)
+        } else {
+            setup.needed().all(|name| locate(files, name).is_none_or(good))
+        };
     if whole { Trust::Signed } else { Trust::Changed }
 }
 
@@ -193,7 +220,7 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
         if !name.to_ascii_lowercase().ends_with(".inf") || *size as usize > libinf::LIMIT {
             continue;
         }
-        let Some(bytes) = load(path) else { continue };
+        let Some(bytes) = load(path, FILE_LIMIT) else { continue };
         if !libinf::mentions(&bytes, core::slice::from_ref(device)) {
             continue;
         }
@@ -201,28 +228,31 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
         let Some(fit) = inf.find(device) else { continue };
         let Some(setup) = inf.setup(&fit) else { continue };
         let inside = format!("{folder}/");
+        let limit = if setup.display { display::FILE_LIMIT } else { FILE_LIMIT };
         let package: Vec<String> = files
             .iter()
-            .filter(|(p, s)| p.starts_with(&inside) && *s > 0 && *s <= FILE_LIMIT)
+            .filter(|(p, s)| p.starts_with(&inside) && *s > 0 && *s <= limit)
             .map(|(p, _)| p.clone())
             .collect();
         let Some(driver) = locate(&package, &setup.image) else { continue };
         // A driver of a kind that the kernel can run
-        if load(driver).and_then(|f| image::model(&f)).is_none() {
+        if !setup.display && load(driver, FILE_LIMIT).and_then(|f| image::model(&f)).is_none() {
             continue;
         }
         let (date, version) = inf.version();
-        let trust = check(path, &setup, &package, &inf.catalog());
+        let list = SignatureList::read(&package, &inf.catalog());
+        let trust = check(&bytes, &setup, &package, list.as_ref());
         windows.push(Package {
             trust,
             fit,
             setup,
             inf: path.clone(),
-            catalog: inf.catalog(),
+            list,
             files: package,
             provider: inf.provider(),
             date,
             version,
+            text: bytes,
         });
     }
     // Signed ones first, then the closest match, then the newest
@@ -230,19 +260,28 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
     let native = native.into_iter().map(Candidate::Native);
     native.chain(windows.into_iter().map(Candidate::Windows)).collect()
 }
+/// The first of these devices that an INF file is for
+pub fn fitting(path: &str, devices: &[libinf::Hardware]) -> Option<usize> {
+    let bytes = fs::read_to_vec(path).ok().filter(|b| b.len() <= libinf::LIMIT)?;
+    if !libinf::mentions(&bytes, devices) {
+        return None;
+    }
+    let inf = Inf::parse(&bytes)?;
+    devices.iter().position(|d| inf.find(d).is_some())
+}
 /// A file by its name, the one closest to the INF first
-fn locate<'a>(files: &'a [String], name: &str) -> Option<&'a String> {
+pub(crate) fn locate<'a>(files: &'a [String], name: &str) -> Option<&'a String> {
     let same = files.iter().filter(|p| file_name(p).eq_ignore_ascii_case(name));
     same.min_by_key(|p| p.matches('/').count())
 }
 
-fn folder(id: [u16; 2]) -> String {
+pub(crate) fn folder(id: [u16; 2]) -> String {
     format!("{STORE}/{:04x}-{:04x}", id[0], id[1])
 }
-fn exists(path: &str) -> bool {
+pub(crate) fn exists(path: &str) -> bool {
     fs::lstat(path, &mut [0; 7]) == 0
 }
-fn choice(folder: &str) -> Vec<u8> {
+pub(crate) fn choice(folder: &str) -> Vec<u8> {
     fs::read_to_vec(&format!("{folder}/install.conf")).unwrap_or_default()
 }
 /// A package that nobody installed for this device but that serves it too. One
@@ -322,12 +361,15 @@ pub fn clear(path: &str) -> bool {
     }
     !exists(path)
 }
-fn failed() -> String {
+pub(crate) fn failed() -> String {
     t(
         "Driver changes could not be saved.",
         "Treiberänderungen konnten nicht gespeichert werden.",
     )
     .into()
+}
+pub(crate) fn lacks(name: &str) -> String {
+    format!("{} {name}", t("The package lacks a file:", "Im Paket fehlt eine Datei:"))
 }
 pub fn changed() -> &'static str {
     t(
@@ -335,7 +377,7 @@ pub fn changed() -> &'static str {
         "Dieses Paket wurde nach dem Signieren verändert und wird nicht installiert.",
     )
 }
-fn administrator() -> Result<()> {
+pub(crate) fn administrator() -> Result<()> {
     if process::getuid() == 0 {
         return Ok(());
     }
@@ -350,58 +392,87 @@ impl Package {
     pub fn version(&self) -> &str {
         &self.version
     }
+    /// Full path of the INF file
+    pub fn inf(&self) -> &str {
+        &self.inf
+    }
+    /// A graphics package. It never starts by itself.
+    pub fn display(&self) -> bool {
+        self.setup.display
+    }
     /// The folder of the INF file
     pub fn folder(&self) -> &str {
         self.inf.rsplit_once('/').map(|(folder, _)| folder).filter(|f| !f.is_empty()).unwrap_or("/")
     }
-    /// The files that are installed: INF, signature list, driver files
-    fn parts(&self) -> Result<Vec<&String>> {
-        let mut parts = alloc::vec![&self.inf];
-        parts.extend(locate(&self.files, &self.catalog));
-        for name in self.setup.needed() {
-            parts.push(locate(&self.files, name).ok_or_else(|| {
-                format!("{} {name}", t("The package lacks a file:", "Im Paket fehlt eine Datei:"))
-            })?);
-        }
-        Ok(parts)
+    /// Read every file that is stored once, check it and hand it over. The answer
+    /// identifies all of them, by name and content.
+    fn each(&self, put: impl Fn(&str, &[u8]) -> Result<()>) -> Result<String> {
+        let mut known = alloc::vec![(file_name(&self.inf), &self.text[..])];
+        known.extend(self.list.iter().map(|l| (file_name(&l.path), &l.bytes[..])));
+        let signed = self.list.as_ref().and_then(|l| l.signed.as_ref());
+        let read = |name: &str| {
+            if self.display() {
+                return Some((String::from(name), display::contents(&self.files, name)?));
+            }
+            let path = locate(&self.files, name)?;
+            Some((String::from(file_name(path)), load(path, FILE_LIMIT)?))
+        };
+        // The kernel starts a driver by the kind of its file, whatever the INF says.
+        let good = |name: &str, data: &[u8]| {
+            signed.is_none_or(|s| s.covers::<Digests>(data))
+                && (!self.display() || !name.eq_ignore_ascii_case(&self.setup.image) || image::model(data) == Some("display"))
+        };
+        let all = RefCell::new(Vec::new());
+        let put = |name: &str, data: &[u8]| {
+            all.borrow_mut().extend(Digests::sha256(name.as_bytes()));
+            all.borrow_mut().extend(Digests::sha256(data));
+            put(name, data)
+        };
+        store(&known, self.setup.needed(), read, good, put).map_err(|fault| match fault {
+            Fault::Missing(name) => lacks(&name),
+            Fault::Changed => changed().into(),
+            Fault::Write(error) => error,
+        })?;
+        let digest = Digests::sha256(&all.borrow());
+        Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
     }
-    /// Identifies the files that are installed, by name and content.
+    /// Identifies the files that are installed. Of a graphics package this
+    /// reads gigabytes.
     pub fn digest(&self) -> Result<String> {
-        self.contents().map(|(digest, _)| digest)
-    }
-    /// The digest and the bytes that it is made of
-    fn contents(&self) -> Result<(String, Vec<(&str, Vec<u8>)>)> {
-        let (mut all, mut files) = (Vec::new(), Vec::new());
-        for path in self.parts()? {
-            let (name, data) = (file_name(path), load(path).ok_or_else(failed)?);
-            all.extend(Digests::sha256(name.as_bytes()));
-            all.extend(Digests::sha256(&data));
-            files.push((name, data));
-        }
-        Ok((Digests::sha256(&all).iter().map(|b| format!("{b:02x}")).collect(), files))
+        self.each(|_, _| Ok(()))
     }
     /// Copy the files to `DOWNLOAD`, where nobody else can exchange them. True
     /// if they are those of the digest. Every file is read once, so what is
     /// written is what was compared.
     pub fn gather(&self, digest: &str) -> Result<bool> {
         administrator()?;
-        let (found, files) = self.contents()?;
-        if found != digest {
-            return Ok(false);
-        }
         if !clear(DOWNLOAD) || fs::mkdir(DOWNLOAD) != 0 {
             return Err(failed());
         }
-        for (name, data) in files {
-            fs::write_bytes(&format!("{DOWNLOAD}/{name}"), &data).map_err(|_| failed())?;
+        let write = |name: &str, data: &[u8]| {
+            fs::write_bytes(&format!("{DOWNLOAD}/{name}"), data).map_err(|_| failed())
+        };
+        let found = self.each(write);
+        if found.as_ref().is_ok_and(|f| f == digest) {
+            return Ok(true);
         }
-        Ok(true)
+        clear(DOWNLOAD);
+        found.map(|_| false)
     }
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
         if exists(&folder(id)) {
             return Err(failed());
         }
-        self.put(id)
+        self.put(id, None)
+    }
+    /// Install a graphics package if its files are those of the digest. They are
+    /// copied only once, to a folder that nobody else can change, and take
+    /// their place after the comparison.
+    pub fn install_chosen(&self, id: [u16; 2], digest: &str) -> Result<()> {
+        if exists(&folder(id)) {
+            return Err(failed());
+        }
+        self.put(id, Some(digest))
     }
     /// Install in place of the present package, which `undo` brings back.
     pub fn replace(&self, id: [u16; 2]) -> Result<()> {
@@ -409,26 +480,32 @@ impl Package {
         if !clear(PREVIOUS) {
             return Err(failed());
         }
-        self.put(id)
+        self.put(id, None)
     }
-    fn put(&self, id: [u16; 2]) -> Result<()> {
+    fn put(&self, id: [u16; 2], pin: Option<&str>) -> Result<()> {
         administrator()?;
         // Read again: the files may lie on a removable disk.
-        let trust = check(&self.inf, &self.setup, &self.files, &self.catalog);
+        let trust = check(&self.text, &self.setup, &self.files, self.list.as_ref());
         if trust != self.trust || trust == Trust::Changed {
             return Err(changed().into());
+        }
+        if self.display() {
+            if trust != Trust::Signed {
+                return Err(changed().into());
+            }
+            display::room(&self.files, &self.setup)?;
         }
         if !clear(STAGE) {
             return Err(failed());
         }
-        let result = self.copy(id);
+        let result = self.copy(id, pin);
         if result.is_err() {
             clear(STAGE);
         }
         fs::sync();
         result
     }
-    fn copy(&self, id: [u16; 2]) -> Result<()> {
+    fn copy(&self, id: [u16; 2], pin: Option<&str>) -> Result<()> {
         if !exists(STORE) && fs::mkdir(STORE) != 0 || fs::mkdir(STAGE) != 0 {
             return Err(failed());
         }
@@ -439,11 +516,15 @@ impl Package {
                 && fs::read_to_vec(&path).is_ok_and(|copy| copy == data);
             if good { Ok(()) } else { Err(failed()) }
         };
-        let take = |from: &str, name: &str| put(name, &fs::read_to_vec(from).map_err(|_| failed())?);
-        for path in self.parts()? {
-            take(path, file_name(path))?;
+        let digest = self.each(put)?;
+        if pin.is_some_and(|pin| pin != digest) {
+            return Err(changed().into());
         }
-        let choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
+        let mut choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
+        if self.display() {
+            choice.push_str(display::MARK);
+            choice.push_str(&display::notes(self));
+        }
         put("install.conf", choice.as_bytes())?;
         let folder = folder(id);
         let old = exists(&folder);
@@ -497,6 +578,7 @@ pub fn remove(device: &libinf::Hardware) -> Result<()> {
 }
 fn take_out(id: [u16; 2]) -> Result<()> {
     administrator()?;
+    display::cancel(id)?;
     if !clear(STAGE) || fs::rename(&folder(id), STAGE) != 0 {
         return Err(failed());
     }
@@ -554,6 +636,8 @@ pub fn message(answer: &str) -> Option<&'static str> {
                "Entfernt. Die Änderung wirkt nach einem Neustart."),
         "DRIVER STAYS" => t("Removed. The running driver stays until the next start.",
                "Entfernt. Der laufende Treiber bleibt bis zum nächsten Start aktiv."),
+        "GRAPHICS STORED" => display::stored(),
+        "GRAPHICS REMOVED" => display::removed(),
         "DRIVER STARTED" => t("Installed and started.", "Installiert und gestartet."),
         "DRIVER WAITS" => t(
             "Installed. Restart anyOS to switch the device to this driver.",

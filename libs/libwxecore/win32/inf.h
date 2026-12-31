@@ -14,11 +14,13 @@ long __stdcall RegDeleteTreeW(uintptr_t, const u16 *);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
 typedef struct { const char *name, *value; } InfPair;
-typedef struct { char *name; unsigned start, end; } InfSection;
+typedef struct { char *name; unsigned start, end, hash; } InfSection;
 typedef struct {
-    InfSection sections[256];
-    char *lines[4096];
-    InfPair strings[512];
+    // Graphics packages have thousands of sections and lines, so the tables lie
+    // in one block of their own, see inf_release.
+    InfSection *sections;
+    char **lines;
+    InfPair *strings;
     unsigned sections_used, lines_used, strings_used;
     char module[1024], system[1040];
     char line[4096], fields[5][2048];
@@ -48,9 +50,15 @@ static char *inf_trim(char *p) {
     return p;
 }
 
+static unsigned inf_hash(const char *name) {
+    unsigned hash = 5381;
+    while (*name) hash = hash * 33 + inf_lower((u8)*name++);
+    return hash;
+}
 static InfSection *inf_section(RegInf *inf, const char *name) {
+    unsigned hash = inf_hash(name);
     for (unsigned i = 0; i < inf->sections_used; ++i)
-        if (inf_equal(inf->sections[i].name, name)) return &inf->sections[i];
+        if (inf->sections[i].hash == hash && inf_equal(inf->sections[i].name, name)) return &inf->sections[i];
     return NULL;
 }
 
@@ -94,7 +102,22 @@ static char *inf_assignment(char *line) {
     return NULL;
 }
 
+static void inf_release(RegInf *inf) {
+    free(inf->sections);
+    inf->sections = NULL;
+}
+
 static int inf_parse(RegInf *inf) {
+    size_t lines = 1, sections = 0;
+    for (const char *c = inf->text; *c; ++c) {
+        lines += *c == '\n' || *c == '\r';
+        sections += *c == '[';
+    }
+    // Every string has a line of its own.
+    inf->sections = malloc(sections * sizeof(InfSection) + lines * (sizeof(char *) + sizeof(InfPair)));
+    if (!inf->sections) return 0;
+    inf->strings = (InfPair *)(inf->sections + sections);
+    inf->lines = (char **)(inf->strings + lines);
     InfSection *current = NULL;
     char *p = inf->text;
     if ((u8)p[0] == 0xef && (u8)p[1] == 0xbb && (u8)p[2] == 0xbf) p += 3;
@@ -110,21 +133,21 @@ static int inf_parse(RegInf *inf) {
             }
             ++p;
         }
-        if (quoted) return 0;
+        // A quote that stays open spoils this line only: its fields cannot be read.
         if (*p) *p++ = 0;
         line = inf_trim(line);
         unsigned len = inf_length(line);
         if (!len) continue;
         if (len >= sizeof inf->line) return 0;
         if (*line == '[') {
-            if (line[len-1] != ']' || inf->sections_used == 256) return 0;
+            if (line[len-1] != ']') return 0;
             line[len-1] = 0;
             char *name = inf_trim(line + 1);
             if (!*name || inf_section(inf, name)) return 0;
             current = &inf->sections[inf->sections_used++];
-            *current = (InfSection){name, inf->lines_used, inf->lines_used};
+            *current = (InfSection){name, inf->lines_used, inf->lines_used, inf_hash(name)};
         } else {
-            if (!current || inf->lines_used == 4096) return 0;
+            if (!current) return 0;
             inf->lines[inf->lines_used++] = line;
             current->end++;
         }
@@ -133,7 +156,7 @@ static int inf_parse(RegInf *inf) {
     if (strings) for (unsigned i = strings->start; i < strings->end; ++i) {
         char *line = inf->lines[i], *rhs = inf_assignment(line);
         char *value = inf_field(&rhs), *name = inf_trim(line);
-        if (!*name || !value || rhs || inf->strings_used == 512) return 0;
+        if (!*name || !value || rhs) return 0;
         inf->strings[inf->strings_used++] = (InfPair){name, value};
     }
     return 1;

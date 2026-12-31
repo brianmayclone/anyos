@@ -72,7 +72,8 @@ pub fn pick(all: &BTreeMap<String, Vec<u8>>, chip: &Chip) -> Option<Package> {
             for hw in core::iter::once(hardware(None)).chain(own) {
                 let Some(setup) = parsed.find(&hw).and_then(|fit| parsed.setup(&fit)) else { continue };
                 // A driver of a kind that the kernel can run, with all its files
-                let runs = locate(&setup.image).is_some_and(|(_, b)| image::model(b).is_some());
+                // Graphics packages never start by themselves.
+                let runs = !setup.display && locate(&setup.image).is_some_and(|(_, b)| image::model(b).is_some());
                 if runs && setup.needed().all(|n| locate(n).is_some()) {
                     known += 1;
                     names.extend(setup.needed().cloned());

@@ -5,3 +5,7 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
+libzip = { path = "../libzip", features = ["embedded"] }
+
+[dev-dependencies]
+libzip = { path = "../libzip", features = ["host"] }

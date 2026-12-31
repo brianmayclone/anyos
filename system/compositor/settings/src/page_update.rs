@@ -334,6 +334,7 @@ fn state_label(state: State) -> ui::Label {
         State::Searching => ("Downloading…", Mark::None),
         State::Installing => ("Installing…", Mark::None),
         State::Done => ("Installed", Mark::Success),
+        State::Stored => ("Stored, not in use", Mark::None),
         State::Restart => ("Restart required", Mark::Warning),
         State::Nothing => ("No suitable driver", Mark::None),
         State::Stopped => ("Not started", Mark::None),

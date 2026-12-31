@@ -347,6 +347,27 @@ CertGetNameStringW(ContextPointer context, u32 type, u32 flags, const void *extr
     }
     return text.count;
 }
+u32 WIN(CertGetNameStringA, 24)
+CertGetNameStringA(ContextPointer context, u32 type, u32 flags, const void *extra, char *buffer, u32 capacity) {
+    u32 count = CertGetNameStringW(context, type, flags, extra, NULL, 0);
+    u16 *wide = malloc(count * sizeof *wide);
+    if (!wide) {
+        SetLastError(8);
+        if (buffer && capacity) *buffer = 0;
+        return 1;
+    }
+    CertGetNameStringW(context, type, flags, extra, wide, count);
+    int need = WideCharToMultiByte(0, 0, wide, -1, NULL, 0, NULL, NULL);
+    if (buffer && capacity) {
+        if ((u32)need > capacity) {
+            wide[capacity - 1] = 0; // a name in ASCII fits now
+            need = capacity;
+        }
+        if (!WideCharToMultiByte(0, 0, wide, -1, buffer, capacity, NULL, NULL)) *buffer = 0;
+    }
+    free(wide);
+    return need;
+}
 
 // ---- Search
 static int contains(const u16 *text, const u16 *part) {
@@ -406,6 +427,35 @@ CertFindCertificateInStore(uintptr_t store, u32 encoding, u32 flags, u32 type, c
         if (match) return c;
     }
     return NULL; // CRYPT_E_NOT_FOUND from the enumeration
+}
+
+static int same_name(Bytes a, Bytes b) { return a.n == b.n && !__builtin_memcmp(a.p, b.p, a.n); }
+extern int wxe_code_issued(const AuthCertificate *, const AuthCertificate *);
+// The issuer of a certificate in a store. The caller names what to check, and
+// the flags that stay are the checks that failed.
+ContextPointer WIN(CertGetIssuerCertificateFromStore, 16)
+CertGetIssuerCertificateFromStore(uintptr_t store, ContextPointer subject, ContextPointer previous, u32 *flags) {
+    enum { SIGNATURE = 1, TIME = 2, REVOCATION = 4, NO_LIST = 0x10000 };
+    AuthCertificate own, other;
+    int known = subject && flags && !(*flags & ~(SIGNATURE | TIME | REVOCATION));
+    if (!known || !wxe_certificate_metadata((Bytes){subject->encoded, subject->size}, &own)) {
+        if (previous) CertFreeCertificateContext(previous);
+        error(87);
+        return NULL;
+    }
+    int self = same_name(own.issuer, own.subject);
+    ContextPointer c = self ? NULL : previous;
+    if (self && previous) CertFreeCertificateContext(previous);
+    while (!self && (c = CertEnumCertificatesInStore(store, c)))
+        if (wxe_certificate_metadata((Bytes){c->encoded, c->size}, &other) && same_name(other.subject, own.issuer)) break;
+    if (!self && !c) return NULL; // CRYPT_E_NOT_FOUND from the enumeration
+    if (self) other = own;
+    if ((*flags & SIGNATURE) && wxe_code_issued(&own, &other)) *flags &= ~SIGNATURE;
+    if ((*flags & TIME) && !CertVerifyTimeValidity(NULL, subject->info)) *flags &= ~TIME;
+    // Stores hold no revocation lists here.
+    if (*flags & REVOCATION) *flags = (*flags & ~REVOCATION) | NO_LIST;
+    if (self) error(0x80092007u); // CRYPT_E_SELF_SIGNED
+    return c;
 }
 
 // ---- Decoders

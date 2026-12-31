@@ -161,6 +161,8 @@ api-ms-win-shcore-obsolete-l1-1-0.dll
 api-ms-win-shcore-stream-winrt-l1-1-0.dll
 psapi.dll
 hid.dll
+newdev.dll
+sfc.dll
 ncrypt.dll
 wsock32.dll
 cabinet.dll
@@ -404,6 +406,8 @@ const BASE_DLLS: &[&str] = &[
     "api-ms-win-core-util-l1-1-0.dll",
     "psapi.dll",
     "hid.dll",
+    "newdev.dll",
+    "sfc.dll",
     "ncrypt.dll",
     "wsock32.dll",
     "cabinet.dll",

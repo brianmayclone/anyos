@@ -7,6 +7,8 @@ mod cng;
 mod context;
 mod cx;
 mod dma;
+mod executive;
+mod identities;
 mod image;
 mod interrupt;
 mod kernel;
@@ -16,6 +18,7 @@ mod memory;
 pub(crate) use memory::test_blocks;
 mod ndis;
 mod objects;
+mod rtl;
 pub(crate) mod spb;
 mod storport;
 mod support;
@@ -23,6 +26,8 @@ mod system;
 mod calls;
 mod trace;
 pub(crate) mod usb;
+mod wddm;
+pub(crate) use wddm::display;
 mod wdf;
 mod wdfio;
 mod wdfusb;
@@ -235,6 +240,7 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     let units = Remappers::new(acpi);
     let idle = units.as_ref().is_some_and(|u| u.idle());
     let units = units.map(Remappers::into_owned);
+    wddm::take();
     let devices = hardware_list();
     let wanted: Vec<_> = devices
         .iter()
@@ -464,6 +470,7 @@ fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
     let all: Vec<_> = devices.iter().map(hardware).collect();
     let choice = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
     let (chosen, skipped) = (libinf::chosen(&choice), libinf::skipped(&choice));
+    let graphics = choice.split(|b| *b == b'\n').any(|line| line == b"class=display");
     for e in vfs::read_dir(folder).unwrap_or_default() {
         if !e.name.to_ascii_lowercase().ends_with(".inf") || e.size as usize > libinf::LIMIT {
             continue;
@@ -489,6 +496,10 @@ fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
                 report(p, alloc::format!("{} is no driver of a supported kind", setup.image));
                 continue;
             };
+            // Only the driver of the card, and that waits for its order.
+            if graphics && class != "display" {
+                continue;
+            }
             // The registry interface hands out numbers and text only.
             let mut values = setup.values;
             values.retain(|(_, v)| !v.starts_with("hex:"));
@@ -518,7 +529,8 @@ fn package_file(name: &str) -> Option<Vec<u8>> {
 /// The user's choice first, then the closest match
 fn choose(p: &PciDevice) -> Option<Package> {
     let fits = |k: &Package| {
-        k.ids.contains(&(p.vendor_id, p.device_id))
+        (k.class != "display" || wddm::allows(p))
+            && k.ids.contains(&(p.vendor_id, p.device_id))
             && k.inf.as_ref().is_none_or(|(_, at)| *at == place(p))
     };
     packages()
@@ -623,7 +635,7 @@ extern "C" fn worker() {
             thread: scheduler::current_tid(),
             domain: None,
             device: device.clone(),
-            replaced: package.replace && crate::drivers::pci_drivers::has_exact_driver(&device),
+            replaced: package.replace && package.class != "display" && crate::drivers::pci_drivers::has_exact_driver(&device),
         });
         let why = match run(&package, &device) {
             Ok(why) => why,
@@ -643,12 +655,20 @@ extern "C" fn worker() {
 /// Every device gets its own copy of the driver. A fault in one leaves the
 /// data of the others alone.
 fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
-    if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf" | "wdm") {
+    if !matches!(package.class.as_str(), "storport" | "ndis" | "wdf" | "wdm" | "display") {
         return Err(alloc::format!("class {} is not supported yet", package.class));
     }
     let file = vfs::read_file_to_vec(&package.path).map_err(|_| "driver file missing")?;
-    trace::level(package.trace);
-    if package.trace > 0 {
+    if package.class == "display" && !wddm::verified(&file) {
+        return Err("driver file is not the one that was ordered".into());
+    }
+    // A package without an INF file names its class itself.
+    if package.class != "display" && image::display(&file) {
+        return Err("a display driver starts on an order only".into());
+    }
+    let detail = if package.class == "display" && wddm::looks() { 6 } else { package.trace };
+    trace::level(detail);
+    if detail > 0 {
         scheduler::spawn_worker(context::watch, 70, "nt_watch");
     }
     let base = memory::reserve(image::size(&file)?).ok_or("driver address space is full")?;
@@ -657,6 +677,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let wifi = core::cell::Cell::new(false);
     let image = image::load(&file, base, u64::from_le_bytes(seed), |module, name| {
         let target = match module {
+            "ntoskrnl.exe" | "hal.dll" if package.class == "display" => wddm::find(name),
             "ntoskrnl.exe" | "hal.dll" if package.class == "wdm" => {
                 wdm::find(name).or_else(|| kernel::find(name))
             }
@@ -670,14 +691,14 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
                 ndis::find(name).or_else(|| objects::find_file(name))
             }
             "wdfldr.sys" => wdf::find(name),
-            "cng.sys" => cng::find(name),
+            "cng.sys" | "ksecdd.sys" => cng::find(name),
             "netio.sys" => system::find_network(name),
             // Crash reports, an optional part of Windows
             "ext-ms-win-ntos-werkernel-l1-1-1.dll" => kernel::find(name),
             "wpprecorder.sys" => kernel::recorder(name),
             _ => None,
         }?;
-        Some(if package.trace > 5 { calls::follow(name, target) } else { target })
+        Some(if detail > 5 { calls::follow(name, target) } else { target })
     })?;
     drop(file);
     memory::install(&image, base)?;
@@ -744,6 +765,11 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
             domain.exit();
         }
         return Err(alloc::format!("DriverEntry failed with {:#x}", status));
+    }
+    if let Some(host) = host.filter(|_| package.class == "display") {
+        let why = wddm::control(host);
+        host.domain.exit();
+        return Ok(why);
     }
     if let Some(host) = host.filter(|_| nic.is_none()) {
         let why = wdf::control(host, object);

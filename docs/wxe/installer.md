@@ -2083,6 +2083,13 @@ when the computer starts. Only an administrator can create such an entry. A
 section changes nothing if a row is not supported, such as `AddReg` or
 `Security` below a service, or if the account may not create services ([test](../../tests/compat/windows_oem_inf.c)).
 
+`DiInstallDriver` and `UpdateDriverForPlugAndPlayDevices` of `newdev.dll`, and
+`SetupDiInstallDevice` of `setupapi.dll`, store signed graphics packages, see
+[Graphics packages](../windows-drivers.md#graphics-packages)
+([test](../../tests/compat/windows_driver_install.c)). `SetupOpenInfFile` reads
+up to 32 MiB. A line with an open quote cannot be read, the rest of the file
+can.
+
 ### Smaller rules
 
 - `NoImpersonate` (2048) and `HideTarget` (8192) change nothing in an immediate

@@ -236,6 +236,18 @@ unsafe extern "win64" fn print(format: *const u8, a: u64, b: u64, c: u64, d: u64
     crate::serial_verbose_println!("NT driver: {}", text.trim_end());
     0
 }
+unsafe extern "win64" fn print_list(_component: u32, _level: u32, format: *const u8, args: *const u64) -> u32 {
+    let mut text = [0u8; 160];
+    let n = vsnprintf_s(text.as_mut_ptr(), text.len(), text.len(), format, args);
+    let n = if n < 0 { text.len() - 1 } else { n as usize };
+    crate::serial_verbose_println!("NT driver: {}", core::str::from_utf8(&text[..n]).unwrap_or("?").trim_end());
+    0
+}
+/// A check in a driver built for tests failed. It goes on, as without a debugger.
+unsafe extern "win64" fn failed_check(what: *const u8, _file: *const u8, line: u32, _message: u64) {
+    let text: &[u8] = if what.is_null() { b"" } else { core::slice::from_raw_parts(what, strlen(what).min(120)) };
+    crate::serial_println!("NT driver: check failed in line {}: {}", line, core::str::from_utf8(text).unwrap_or("?"));
+}
 extern "win64" fn bug_check(code: u32) -> ! {
     bug_check_ex(code, 0, 0, 0, 0)
 }
@@ -485,6 +497,10 @@ unsafe extern "win64" fn init_bitmap(out: *mut u8, bits: u64, count: u32) {
 }
 /// Address of a kernel function by name, or zero when anyOS lacks it.
 unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
+    routine(name, find)
+}
+/// The same for a kind of driver with functions of its own
+pub(super) unsafe fn routine(name: *const u8, find: fn(&str) -> Option<u64>) -> u64 {
     let n = usize::from(name.cast::<u16>().read()) / 2;
     let text = name.add(8).cast::<*const u16>().read();
     let mut ascii = [0u8; 64];
@@ -561,6 +577,9 @@ variable!(sprintf, (out: *mut u8, format: *const u8), |args| {
 });
 variable!(swprintf, (out: *mut u16, format: *const u16), |args| {
     vsnwprintf(out, 4096, format, args)
+});
+variable!(snwprintf, (out: *mut u16, size: usize, format: *const u16), |args| {
+    vsnwprintf(out, size, format, args)
 });
 variable!(snwprintf_s, (out: *mut u16, size: usize, count: usize, format: *const u16), |args| {
     let n = vsnwprintf(out, size, format, args);
@@ -809,11 +828,14 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlCopyUnicodeString" => copy_unicode as *const () as usize,
         "RtlGetVersion" => os_version as *const () as usize,
         "RtlCompareMemory" => compare_memory as *const () as usize,
+        "vDbgPrintEx" => print_list as *const () as usize,
+        "RtlAssert" => failed_check as *const () as usize,
         "DbgPrintEx" => print_ex as *const () as usize,
         "_vsnwprintf" => vsnwprintf as *const () as usize,
         "sprintf" => sprintf as *const () as usize,
         "swprintf" => swprintf as *const () as usize,
         "swprintf_s" => swprintf_s as *const () as usize,
+        "_snwprintf" => snwprintf as *const () as usize,
         "_snwprintf_s" => snwprintf_s as *const () as usize,
         "sprintf_s" => sprintf_s as *const () as usize,
         "vsprintf_s" => vsprintf_s as *const () as usize,

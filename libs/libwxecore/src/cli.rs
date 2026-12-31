@@ -80,6 +80,7 @@ pub fn run_cli(raw: &str) {
         }
         crate::shared_folders::share(&stock.drive_c);
         install_providers(&stock);
+        crate::graphics_package::refresh(&stock.drive_c);
         crate::older_installations::take_over();
         log_ok!("wxe: offline runtime ready");
         if !crate::config::register() {

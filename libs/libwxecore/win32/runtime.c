@@ -1127,6 +1127,13 @@ static const char *automation_export(u32 ordinal) {
     }
 }
 
+// Parts of Windows that setup programs load early, so that no file beside them
+// can take the name. anyOS has nothing in them: a question for a function fails.
+static int without_functions(const char *name) {
+    return equals(name, "msasn1.dll") || equals(name, "cryptnet.dll") || equals(name, "drvstore.dll") ||
+           equals(name, "devobj.dll") || equals(name, "wldp.dll") || equals(name, "cryptbase.dll");
+}
+
 static int xinput(const char *name) {
     return equals(name, "xinput1_1.dll") || equals(name, "xinput1_2.dll") || equals(name, "xinput1_3.dll") ||
            equals(name, "xinput1_4.dll") || equals(name, "xinput9_1_0.dll");
@@ -1202,7 +1209,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "iphlpapi.dll") || equals(name, "webservices.dll") || equals(name, "xmllite.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "rpcrt4.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "lz32.dll") || equals(name, "comctl32.dll") ||
-         equals(name, "winmm.dll") || equals(name, "winspool.drv") || equals(name, "d3d9.dll") || equals(name, "d3d11.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "msctf.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "rasapi32.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "propsys.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
+         equals(name, "winmm.dll") || equals(name, "winspool.drv") || equals(name, "d3d9.dll") || equals(name, "d3d11.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "msctf.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "rasapi32.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "newdev.dll") || equals(name, "sfc.dll") || without_functions(name) || equals(name, "propsys.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
          equals(name, "atlthunk.dll") || equals(name, "riched20.dll") || equals(name, "gdiplus.dll") ||
          equals(name, "msimg32.dll") || equals(name, "comdlg32.dll") ||
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||

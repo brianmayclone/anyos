@@ -38,6 +38,7 @@ pub(crate) use crt::native_to_dos_path;
 mod files;
 pub(crate) mod places;
 #[cfg(target_arch = "x86_64")]
+pub(crate) mod driver_setup;
 pub(crate) mod elevate;
 mod tools;
 mod event;
@@ -98,6 +99,8 @@ mod services;
 pub(crate) mod service_request;
 pub(crate) mod sharing;
 mod small_heap;
+#[cfg(target_arch = "x86_64")]
+mod display_driver;
 mod region_info;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod system_region;
@@ -572,6 +575,7 @@ fn detach_process(pd: u64) -> Remains {
     #[cfg(target_arch = "x86_64")]
     {
         services::cleanup(pd);
+        display_driver::cleanup(pd);
         console::cleanup(pd);
         console_events::cleanup(pd);
         pseudo_console::cleanup(pd);
@@ -752,7 +756,11 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         0x030b => return if crate::fs::vfs::stat(WXE_DRIVE_C_ROOT).is_ok() { 1 << 2 } else { 0 },
         0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
-        0x0320 => return if a2 == 1 { open_file::open(a1) } else { net::open_page(a1) },
+        0x0320 => return match a2 {
+            1 => open_file::open(a1),
+            2 => driver_setup::install(a1),
+            _ => net::open_page(a1),
+        },
         small_heap::NEXT => return small_heap::next(a1),
         object_security::SERVICE => return object_security::command(a1, a2, a3, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
@@ -1398,6 +1406,8 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CONSOLE_KEYS => return console::keys(a1 as u32 != 0),
         #[cfg(target_arch = "x86_64")]
         0x0342 => return pseudo_console::dispatch(a1 as u32, a2, a3, a4 as u32),
+        #[cfg(target_arch = "x86_64")]
+        0x0343 => return display_driver::call(a1 as u32, a2) as u64,
         WXE_PRIV_CONSOLE_PROCESSES => return console::processes(a1, a2 as u32),
         WXE_PRIV_CONSOLE_EVENTS => return console_events::dispatch(a1 as u32, a2 as u32, a3 as u32),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),

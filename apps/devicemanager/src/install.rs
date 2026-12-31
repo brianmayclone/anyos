@@ -44,6 +44,11 @@ struct Search {
     folder: String,
     target: Target,
     found: Vec<Candidate>,
+    /// The one that the user wants
+    chosen: Option<usize>,
+    /// What the updater has to do for it. A graphics package has gigabytes to
+    /// read for this, so the window does not wait.
+    order: Option<Result<String, String>>,
 }
 // The state says who may use the search: the window or the thread.
 const IDLE: u32 = 0;
@@ -57,6 +62,11 @@ static mut THREAD: Option<Thread> = None;
 fn worker() {
     let search = unsafe { (*core::ptr::addr_of_mut!(SEARCH)).as_mut() };
     if let Some(s) = search {
+        if let Some(chosen) = s.chosen.and_then(|i| s.found.get(i)) {
+            s.order = Some(chosen.order().map(|(kind, digest, folder)| format!("{kind} {digest} {folder}")));
+            STATE.store(DONE, Ordering::Release);
+            return;
+        }
         s.found = windows::search(&s.folder, s.target.hw, &s.target.board);
     }
     STATE.store(DONE, Ordering::Release);
@@ -78,12 +88,50 @@ pub fn start(state: &State) {
     let Some(folder) = ui::FileDialog::open_folder() else { return };
     search(state, folder, target);
 }
+/// Offer the driver of an INF file that was opened with Device Manager, for
+/// example by the setup of a Windows program.
+pub fn open(state: &State, path: &str) {
+    let target = {
+        let mut m = state.borrow_mut();
+        let all: Vec<_> = m
+            .devices
+            .iter()
+            .filter_map(|d| Some((d.key.clone(), d.name.clone(), d.hardware?, d.board?)))
+            .filter(|(_, _, hw, _)| possible(*hw))
+            .collect();
+        let boards: Vec<_> = all.iter().map(|(.., board)| *board).collect();
+        let found = windows::fitting(path, &boards).and_then(|i| all.into_iter().nth(i));
+        found.map(|(key, name, hw, board)| {
+            m.show(&key);
+            Target { key, name, hw, board }
+        })
+    };
+    let folder = path.rsplit_once('/').map(|(folder, _)| folder).filter(|f| !f.is_empty());
+    match (target, folder) {
+        (Some(target), _) if installed(target.hw, Some(&target.board)) => message(t(
+            "This device has an added driver already. Remove it first.",
+            "Für dieses Gerät ist schon ein Treiber installiert. Bitte zuerst entfernen.",
+        )),
+        (Some(target), Some(folder)) => search(state, folder.into(), target),
+        _ => message(t(
+            "This package has no driver for a device of this computer.",
+            "Dieses Paket enthält keinen Treiber für ein Gerät dieses Computers.",
+        )),
+    }
+}
 /// Look for drivers of a device in a folder and offer them.
 pub fn search(state: &State, folder: String, target: Target) {
+    run(state, Search { folder, target, found: Vec::new(), chosen: None, order: None });
+}
+fn run(state: &State, search: Search) {
     if STATE.load(Ordering::Acquire) != IDLE {
         return;
     }
-    unsafe { SEARCH = Some(Search { folder, target, found: Vec::new() }) };
+    let doing = match search.chosen {
+        Some(_) => t("Checking the package…", "Paket wird geprüft…"),
+        None => t("Searching folder…", "Ordner wird durchsucht…"),
+    };
+    unsafe { SEARCH = Some(search) };
     STATE.store(RUNNING, Ordering::Release);
     match Thread::spawn_with_stack(worker, 256 * 1024, "driver-search") {
         Ok(thread) => unsafe { THREAD = Some(thread) },
@@ -93,7 +141,7 @@ pub fn search(state: &State, folder: String, target: Target) {
         }
     }
     let mut m = state.borrow_mut();
-    m.searching = true;
+    m.searching = Some(doing);
     m.details();
 }
 pub fn connect(state: &State) {
@@ -111,10 +159,17 @@ pub fn connect(state: &State) {
         STATE.store(IDLE, Ordering::Release);
         {
             let mut m = state.borrow_mut();
-            m.searching = false;
+            m.searching = None;
             m.populate(false);
         }
         let Some(search) = search else { return };
+        if let Some(order) = search.order {
+            let order = order.and_then(|order| {
+                let (kind, rest) = order.split_once(' ').unwrap_or_default();
+                Ok(format!("driver-add {kind} {} {rest}", place_of(&search.target)?))
+            });
+            return change(&state, order);
+        }
         if search.found.is_empty() {
             return message(t(
                 "This folder and its subfolders contain no driver for this device.",
@@ -153,15 +208,13 @@ fn choose(state: &State, search: Search) {
     show(0);
     list.on_selection_changed(move |_| show(list.selected_index() as usize));
     let state = state.clone();
+    let chosen = RefCell::new(Some(search));
     ok.on_click(move |_| {
-        ok.set_enabled(false);
-        let Some(chosen) = search.found.get(list.selected_index() as usize) else { return };
-        let order = chosen.order().and_then(|(kind, digest, folder)| {
-            let place = place_of(&search.target)?;
-            Ok(format!("driver-add {kind} {place} {digest} {folder}"))
-        });
+        let index = list.selected_index() as usize;
+        let Some(mut search) = chosen.borrow_mut().take() else { return };
         win.destroy();
-        change(&state, order);
+        search.chosen = Some(index);
+        run(&state, search);
     });
 }
 /// Address and number of a device for the updater, if it is still there

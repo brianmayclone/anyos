@@ -4,6 +4,7 @@
 //! along, and what is checked and installed is a copy that only
 //! administrators can change.
 use super::{
+    display,
     driver_index::hex,
     drivers::{self, Bundle},
     model,
@@ -71,9 +72,21 @@ fn add(kind: &str, d: &Device, pin: &str, folder: &str) -> Result<()> {
         "unsigned" => Trust::Unknown,
         _ => return Err("manifest"),
     };
+    let package = find(folder, d, pin)?;
+    if package.display() {
+        // It has gigabytes, so it is copied only once. It does not start.
+        if wanted != Trust::Signed || package.trust != wanted {
+            return Err("signature");
+        }
+        let result = package.install_chosen(d.id, pin);
+        windows::clear(windows::DOWNLOAD);
+        result.map_err(|why| if why == windows::changed() { "changed" } else { "storage" })?;
+        println!("GRAPHICS STORED");
+        return Ok(());
+    }
     // A download is already where only administrators can write.
     if folder != windows::DOWNLOAD && !folder.starts_with(&format!("{}/", windows::DOWNLOAD)) {
-        if !find(folder, d, pin)?.gather(pin).map_err(|_| "storage")? {
+        if !package.gather(pin).map_err(|_| "storage")? {
             return Err("changed");
         }
     }
@@ -104,8 +117,13 @@ fn find(folder: &str, d: &Device, pin: &str) -> Result<Package> {
 
 fn remove(d: &Device) -> Result<()> {
     if windows::installed(d.at, &d.board) {
+        let shown = display::installed(d.id);
         windows::remove(&d.board).map_err(|_| "storage")?;
         windows::decline(d.id);
+        if shown {
+            println!("GRAPHICS REMOVED");
+            return Ok(());
+        }
         println!("{}", windows::give_back(d.at));
         return Ok(());
     }

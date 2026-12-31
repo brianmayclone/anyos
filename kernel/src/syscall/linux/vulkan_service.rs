@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     drivers::gpu::service_fences::Board,
     drivers::gpu::service::{self, Memory, CAPS_BYTES, COMMANDS, JOB_BYTES},
-    fs::fd_table::FdKind,
+    fs::{fd_table::FdKind, vfs::shm::Object},
     syscall::handlers::helpers,
     task::{abi::AbiPersonality, capabilities::CAP_SYSTEM, scheduler},
 };
@@ -106,8 +106,13 @@ pub(in crate::syscall) fn show(memory: Memory, bytes: u64) -> Option<u64> {
 
 /// Show the page with an instance's progress, which the program only reads.
 pub(in crate::syscall) fn show_board(board: &Board) -> Option<u64> {
+    show_page(board.pages())
+}
+
+/// Show one page of the kernel, which the program only reads.
+pub(in crate::syscall) fn show_page(page: &Object) -> Option<u64> {
     let bytes = crate::drivers::gpu::service_fences::BOARD_BYTES;
-    let base = memory::map_shm_object(board.pages(), 0, bytes, LINUX_MAP_SHARED, LINUX_PROT_READ, 0, false, None);
+    let base = memory::map_shm_object(page, 0, bytes, LINUX_MAP_SHARED, LINUX_PROT_READ, 0, false, None);
     (!linux_is_err(base)).then_some(base)
 }
 
