@@ -240,7 +240,7 @@ fn tick() {
     let a = app();
     if a.pdf.is_some() {
         if core::mem::take(&mut a.inspector.stale) || news.found {
-            pdf::DESK.show_state(&a.menu);
+            pdf::show_state();
         }
     } else if core::mem::take(&mut a.inspector.stale) {
         a.inspector.show();

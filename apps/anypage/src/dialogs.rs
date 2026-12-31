@@ -22,6 +22,11 @@ pub fn text(field: &ui::TextField) -> String {
 }
 
 pub fn complain(text: &str) {
+    // At the start the window stands behind the message before it was filled.
+    let a = app();
+    if a.pdf.is_none() && core::mem::take(&mut a.inspector.stale) {
+        a.inspector.show();
+    }
     ui::MessageBox::show(ui::MessageBoxType::Alert, text, None);
 }
 

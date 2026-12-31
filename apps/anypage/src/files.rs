@@ -90,9 +90,11 @@ pub fn choose() {
     unless_unsaved(|| {
         let all: Vec<&Format> = formats::FORMATS.iter().collect();
         let known = alloc::format!("{},pdf", endings(&all));
+        let folder = app().file.path.rsplit_once('/').map_or("", |(folder, _)| folder).to_string();
         let panel = FilePanel {
             owner: app().win.id(),
             files: true,
+            folder: &folder,
             types: &[(t("Documents"), &known), (t("All files"), "")],
             first_type: 1,
             ..Default::default()
