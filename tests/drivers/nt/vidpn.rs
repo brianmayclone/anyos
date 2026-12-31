@@ -15,8 +15,11 @@ mod sync {
         }
     }
 }
+#[path = "../../../drivers/nt/wddm/present.rs"]
+mod present;
 #[path = "../../../drivers/nt/wddm/vidpn.rs"]
 mod vidpn;
+use present::{Driver, Picture, Screen};
 use vidpn::{choose, query, VidPn};
 
 const NO_MORE: u32 = 0x401e_034c;
@@ -163,4 +166,77 @@ fn wrong_handles_and_places_are_refused() {
     assert_eq!(unsafe { query(handle, 2, &mut std::ptr::null()) }, 0xc000_00bb);
     drop(n);
     assert_eq!(unsafe { query(handle, 1, &mut std::ptr::null()) }, 0xc01e_0303);
+}
+
+/// A card with memory for one picture
+#[derive(Default)]
+struct Card {
+    state: std::cell::RefCell<(bool, (u32, u32), Vec<u32>)>,
+    /// Function that fails
+    broken: Option<usize>,
+}
+impl Driver for Card {
+    unsafe fn call(&self, function: usize, a: *mut u64) -> Option<u32> {
+        let mut state = self.state.borrow_mut();
+        let at = a as u64;
+        if self.broken == Some(function) {
+            return Some(0xc000_0001);
+        }
+        match function {
+            22 => a.add(1).cast::<u8>().write(1),
+            24 => {
+                assert_eq!(read(at, 8), 5);
+                enumerate(a.read(), &[(4, 2), (8, 4)]);
+            }
+            25 => state.0 = a.cast::<u8>().add(4).read() != 0,
+            26 => {
+                state.1 = commit(a.read(), read(at, 8));
+                state.2 = vec![0; (state.1.0 * state.1.1) as usize];
+            }
+            31 => {
+                assert!(state.0, "a dark screen takes no picture");
+                assert_eq!((read(at, 16), read(at, 24), read(at, 28)), (4, 0, 0));
+                let (from, pitch) = (a.add(1).read(), read(at, 20) as u64);
+                let (count, parts) = (read(at, 40) as usize, a.add(6).read() as *const [i32; 4]);
+                assert_ne!(a.add(7).read(), 0);
+                for [left, top, right, bottom] in (0..count).map(|i| parts.add(i).read()) {
+                    for (y, x) in (top..bottom).flat_map(|y| (left..right).map(move |x| (y, x))) {
+                        let width = state.1.0;
+                        state.2[(y as u32 * width + x as u32) as usize] = read(from, y as u64 * pitch + x as u64 * 4);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(0)
+    }
+}
+
+#[test]
+fn a_picture_reaches_the_card() {
+    let card = Card::default();
+    let screen = Screen::start(&card, 0, 0, (8, 5)).unwrap();
+    assert_eq!((screen.width, screen.height), (8, 4));
+    let points: Vec<u32> = (1..=32).collect();
+    let picture = Picture { points: &points, width: 8, height: 4 };
+    screen.show(&card, &picture, &[[2, 1, 4, 3]]).unwrap();
+    let shown: Vec<u32> = card.state.borrow().2.iter().copied().filter(|p| *p != 0).collect();
+    assert_eq!(shown, [11, 12, 19, 20]);
+    screen.show(&card, &picture, &[[0, 0, 8, 4]]).unwrap();
+    assert_eq!(card.state.borrow().2, points);
+    for bad in [[0, 0, 9, 4], [-1, 0, 8, 4], [3, 0, 3, 4], [0, 3, 8, 2]] {
+        assert!(screen.show(&card, &picture, &[bad]).is_err(), "{bad:?}");
+    }
+    assert!(screen.show(&card, &Picture { points: &points[1..], width: 8, height: 4 }, &[[0, 0, 1, 1]]).is_err());
+    screen.hide(&card).unwrap();
+    assert!(!card.state.borrow().0);
+}
+
+#[test]
+fn a_failure_of_the_driver_is_reported() {
+    for (function, text) in [(22, "checking"), (24, "listing"), (25, "switching"), (26, "setting")] {
+        let card = Card { broken: Some(function), ..Default::default() };
+        let why = Screen::start(&card, 0, 0, (8, 4)).err().unwrap();
+        assert!(why.starts_with(text) && why.ends_with("0xc0000001"), "{why}");
+    }
 }
