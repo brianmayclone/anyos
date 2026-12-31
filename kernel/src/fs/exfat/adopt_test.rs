@@ -66,12 +66,43 @@ fn run() -> Result<(), String> {
         return Err(String::from("changed a link, a file of somebody else or one with several names"));
     }
     check(&fs, &files)?;
+    // Programs of older versions, first without a file of an account
+    let old = fs.create_dir_with_mode(dir, "Old", Some(0xFFF), (0, 0)).map_err(fail)?;
+    for (name, mode, uid) in [("a.exe", 0xFFF, 0), ("b.dll", 0xFFF, 900), ("own", 0xF00, 0)] {
+        fs.create_file_with_mode(old, name, Some(mode), (uid, uid)).map_err(fail)?;
+    }
+    use crate::fs::vfs::windows_shared::closed;
+    let close = &|uid, mode| closed(900, uid, mode);
+    if fs.change_folder("/Program Files", &|name| name == "Old", close).map_err(fail)?.changed != 1
+        || fs.change_folder("/Program Files/Old", &|_| true, close).map_err(fail)?.changed != 2
+        || fs.change_folder("/Program Files/Old", &|_| true, close).map_err(fail)?.changed != 0
+    {
+        return Err(String::from("open files of programs"));
+    }
+    // An account keeps what it installed, and its group.
+    for (name, uid) in [("save", 1041), ("other", 1042)] {
+        fs.create_file_with_mode(old, name, Some(0xFFF), (uid, 1040)).map_err(fail)?;
+    }
+    if fs.change_folder("/Program Files/Old", &|_| true, &|uid, mode| closed(1041, uid, mode)).map_err(fail)?.changed != 1 {
+        return Err(String::from("open files of an account"));
+    }
+    let programs = |fs: &ExFatFs| [
+        ("", 900, 900, 0xF11), ("/a.exe", 900, 900, 0xF11), ("/b.dll", 900, 900, 0xF11), ("/own", 0, 0, 0xF00),
+        ("/save", 1041, 1040, 0xF11), ("/other", 1042, 1040, 0xFFF),
+    ].iter().all(|&(name, uid, gid, mode)| matches!(fs.get_permissions(&format!("/Program Files/Old{name}")), Ok(found) if found == (uid, gid, mode)));
+    if !programs(&fs) {
+        return Err(String::from("rights of closed programs"));
+    }
     fs.settle_links().map_err(fail)?;
     fs.link_barrier().map_err(fail)?;
     drop(fs);
     store(|| true);
     crate::fs::blockcache::invalidate_disk(DISK);
-    check(&ExFatFs::new(DISK as u32, 0).map_err(fail)?, &files)
+    let fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
+    if !programs(&fs) {
+        return Err(String::from("rights of closed programs after a restart"));
+    }
+    check(&fs, &files)
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {

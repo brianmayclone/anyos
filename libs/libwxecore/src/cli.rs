@@ -78,8 +78,9 @@ pub fn run_cli(raw: &str) {
                 log_warn!("wxe: an older version changed {} keys and values of the registry. They are not in use.", later);
             }
         }
+        crate::shared_folders::share(&stock.drive_c);
         install_providers(&stock);
-        adopt_installations();
+        crate::older_installations::take_over();
         log_ok!("wxe: offline runtime ready");
         if !crate::config::register() {
             log_warn!("wxe: cannot register the settings");
@@ -372,7 +373,7 @@ fn repair(config: &WxeConfig, registry: bool) {
         log_error!("wxe repair: root layout incomplete");
         anyos_std::process::exit(1);
     }
-    fs::unlink(ADOPTED);
+    crate::older_installations::look_again();
     install_providers(config);
     log_ok!("wxe repair: ready at {}", config.drive_c);
 }
@@ -455,42 +456,11 @@ fn install_providers(config: &WxeConfig) {
     }
 }
 
-/// All older installations were looked through. Only administrators change this folder.
-const ADOPTED: &str = "/System/var/wxe/db/adopted";
-
-/// Files that installations closed for others while they still ran as root.
-/// Services update them with an account of their own. A large installation
-/// takes a while, so this is only done until it is complete. What is closed
-/// later gets the right owner at once. After `wxe repair` it is done again, for
-/// example for a restored backup.
-fn adopt_installations() {
-    if crate::rootfs::path_exists(ADOPTED) {
-        return;
-    }
-    let started = anyos_std::sys::uptime_ms();
-    match process::wxe_adopt() {
-        None => log_warn!("wxe: the files of older installations keep their owner"),
-        Some([changed, linked, unread]) => {
-            if unread == 0 && fs::write_bytes(ADOPTED, b"1\n").is_err() {
-                log_warn!("wxe: the next start looks through the installations again");
-            }
-            if changed + linked + unread == 0 {
-                return;
-            }
-            let seconds = anyos_std::sys::uptime_ms().wrapping_sub(started) / 1000;
-            log_ok!("wxe: {} files of older installations belong to {} now, after {} s", changed, "windows-setup", seconds);
-            if linked + unread != 0 {
-                log_warn!("wxe: {} files with several names and {} folders stay as they are", linked, unread);
-            }
-        }
-    }
-}
-
 /// The first start after an update renews the libraries, hands older
 /// installations over and starts their services after that. A program that
 /// needs one would give up before.
 fn wait_for_services() {
-    wait_for_start(crate::rootfs::path_exists(ADOPTED));
+    wait_for_start(crate::older_installations::finished());
 }
 
 fn tell_update(text: &str, milliseconds: u32) {

@@ -169,7 +169,9 @@ pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {
 /// 1 to say that it is finished,
 /// 2 to ask whether Windows code takes the caller for an administrator,
 /// 3 to say that the calling thread begins with it
-pub fn sys_wxe_adopt(out: u64) -> u32 {
+/// arg2 = 1 to close the programs of older versions instead. The third number is
+/// that of programs that stay open.
+pub fn sys_wxe_adopt(out: u64, what: u32) -> u32 {
     use crate::fs::vfs::windows_shared;
     use crate::task::users::windows_setup;
     if out == 0 {
@@ -192,7 +194,7 @@ pub fn sys_wxe_adopt(out: u64) -> u32 {
     if !crate::task::scheduler::current_thread_is_root() || !windows_setup::available() {
         return u32::MAX;
     }
-    match windows_shared::adopt() {
+    match if what == 1 { windows_shared::close_programs() } else { windows_shared::adopt() } {
         Ok(counts) => {
             let mut bytes = [0u8; 12];
             for (to, n) in bytes.chunks_exact_mut(4).zip(counts) {

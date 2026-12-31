@@ -1321,13 +1321,6 @@ fn plan_with<T: Content>(
             }
         }
     }
-    let mut versions = versioning::rules(&versioned);
-    let generated = if shortcuts {
-        let taken = files.iter().map(|(path, _)| path.to_ascii_lowercase()).collect();
-        shortcut::plan(db, &pool, code, &paths, &installed, &directories, &component_dirs, taken, &mut versions)?
-    } else {
-        Vec::new()
-    };
     let scope = options.get("ALLUSERS");
     let all_users = match scope.or(prop("ALLUSERS")) {
         Some("") => None,
@@ -1340,6 +1333,14 @@ fn plan_with<T: Content>(
             (sequence::privileged() && !user).then_some("1")
         }
         value => value,
+    };
+    let mut versions = versioning::rules(&versioned);
+    let generated = if shortcuts {
+        let taken = files.iter().map(|(path, _)| path.to_ascii_lowercase()).collect();
+        shortcut::plan(db, &pool, code, &paths, &installed, &directories, &component_dirs, taken,
+            &folders::icons(all_users.is_some()), &mut versions)?
+    } else {
+        Vec::new()
     };
     // Registry rows may also name properties of the package.
     let mut names = directories.clone();

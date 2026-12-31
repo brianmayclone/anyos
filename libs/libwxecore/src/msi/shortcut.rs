@@ -19,6 +19,7 @@ pub(super) fn plan(
     directories: &BTreeMap<&str, String>,
     components: &BTreeMap<&str, String>,
     mut taken: BTreeSet<String>,
+    icon_folder: &str,
     versions: &mut Vec<(String, super::versioning::Rule)>,
 ) -> Option<Vec<(String, Vec<u8>)>> {
     let table = db.get("!Shortcut")?;
@@ -72,7 +73,7 @@ pub(super) fn plan(
         }
         let icon = text(8)?;
         if !icon.is_empty() {
-            let path = format!("Windows/Installer/{}/{icon}", code.to_ascii_uppercase());
+            let path = format!("{icon_folder}/{}/{icon}", code.to_ascii_uppercase());
             link.icon = format!("C:\\{}", path.replace('/', "\\"));
             link.index = i32::from(number(9)? as i16);
             if icons.insert(icon) {

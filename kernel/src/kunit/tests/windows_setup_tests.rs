@@ -46,6 +46,8 @@ fn reserved(ctx: &mut TestContext) {
 
 fn passes_on_folders(ctx: &mut TestContext) {
     ctx.expect_true(keeps(UID, 0xF11) && keeps(UID, 0xF00), "closed folders of the account");
+    let shared = crate::fs::permissions::posix::encode(0o1777, true);
+    ctx.expect_true(keeps(UID, shared) && !keeps(0, shared), "folders that all accounts share");
     ctx.expect_true(!keeps(UID, 0xFFF), "not an open folder");
     ctx.expect_true(!keeps(0, 0xF11) && !keeps(1000, 0xF11), "not the folders of others");
 }

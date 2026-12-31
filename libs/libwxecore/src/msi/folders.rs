@@ -121,7 +121,12 @@ static OWN: AtomicPtr<Table> = AtomicPtr::new(core::ptr::null_mut());
 static FORMER: AtomicBool = AtomicBool::new(false);
 
 /// In the receipt of a product: installed with the folders of `STANDARD`.
-pub(super) const RECEIPT: &str = "Places=2";
+const PLACES: &str = "Places=2";
+/// The same, by an ordinary user. If it is for this user only, the icons of its
+/// shortcuts are in the profile, as nobody else may change `Windows/Installer`.
+const OWN_ICONS: &str = "Places=3";
+/// Whether the product in work has its icons there
+static ICONS: AtomicBool = AtomicBool::new(false);
 
 /// For products from the time when all accounts shared one profile. Removal and
 /// repair have to look for them where they are.
@@ -139,16 +144,31 @@ const SHARED_PROFILE: &[(&str, &str)] = &[
 
 /// Chooses the folders for the product with this receipt, None for a new one.
 pub(super) fn choose(receipt: Option<&str>) {
+    let own = receipt.map_or_else(|| !super::sequence::privileged(), |r| r.split(';').any(|field| field == OWN_ICONS));
+    ICONS.store(own, Ordering::Release);
     FORMER.store(receipt.is_some_and(is_former), Ordering::Release);
 }
 
 fn is_former(receipt: &str) -> bool {
-    !receipt.split(';').any(|field| field == RECEIPT)
+    !receipt.split(';').any(is_receipt)
+}
+
+pub(super) fn is_receipt(field: &str) -> bool {
+    matches!(field, PLACES | OWN_ICONS)
+}
+
+/// The folder below C: for the icons of shortcuts
+pub(super) fn icons(all_users: bool) -> String {
+    let own = !all_users && receipt() == Some(OWN_ICONS);
+    match resolve("AppDataFolder").and_then(|path| path.strip_prefix(r"C:\")).filter(|_| own) {
+        Some(path) => format!("{}Microsoft/Installer", path.replace('\\', "/")),
+        None => "Windows/Installer".into(),
+    }
 }
 
 /// What the receipt of the product in work has to say about its folders.
 pub(super) fn receipt() -> Option<&'static str> {
-    (!OWN.load(Ordering::Acquire).is_null() && !FORMER.load(Ordering::Acquire)).then_some(RECEIPT)
+    (!OWN.load(Ordering::Acquire).is_null() && !FORMER.load(Ordering::Acquire)).then(|| if ICONS.load(Ordering::Acquire) { OWN_ICONS } else { PLACES })
 }
 
 fn in_profile(folder: &str) -> Table {
@@ -206,6 +226,9 @@ mod tests {
             assert!(!resolve(shared).unwrap().contains("Default"));
         }
         assert!(is_former("") && is_former("Main;;SourceDir=C:\\x") && !is_former("Main;;Places=2;SourceDir=C:\\x"));
+        assert!(!is_former("Main;;Places=3") && is_former("Main;;Places=4"));
+        // Without a profile and for everybody they are in the common folder.
+        assert!(icons(false) == "Windows/Installer" && icons(true) == "Windows/Installer");
     }
     #[test]
     fn caller_destinations_stay_below_the_guest_drive() {

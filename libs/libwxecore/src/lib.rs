@@ -13,6 +13,10 @@ pub use libshelllink as shell_link;
 pub mod program_check;
 pub mod file_types;
 #[cfg(not(feature = "host"))]
+mod older_installations;
+#[cfg(not(feature = "host"))]
+mod shared_folders;
+#[cfg(not(feature = "host"))]
 pub mod start_menu;
 #[cfg(not(feature = "host"))]
 mod http;

@@ -1125,7 +1125,7 @@ use crate::task::users::windows_setup::installer;
 // get_permissions can fall back to 0xFFF on lookup failure. Never widen
 // access when the backing directory could not be inspected.
 fn checked_parent(path: &str, create: bool, require_drive: bool) -> Result<Option<u16>, crate::fs::vfs::FsError> {
-    use crate::fs::permissions::{check_permission, PERM_CREATE, PERM_DELETE};
+    use crate::fs::permissions::{check_permission, needed_to_delete, PERM_CREATE};
     use crate::fs::vfs::{self, FsError};
     let (parent, _) = path.rsplit_once('/').ok_or(FsError::NotFound)?;
     let parent = if parent.is_empty() { "/" } else { parent };
@@ -1135,10 +1135,13 @@ fn checked_parent(path: &str, create: bool, require_drive: bool) -> Result<Optio
     }
     let st = vfs::stat(parent)?;
     let modify = create || vfs::tmpfs::volume(parent).is_some();
-    if !check_permission(st.uid, st.gid, st.mode, if modify { PERM_CREATE } else { PERM_DELETE }) {
+    if !check_permission(st.uid, st.gid, st.mode, if modify { PERM_CREATE } else { needed_to_delete(st.mode) }) {
         return Err(FsError::PermissionDenied);
     }
-    Ok((mapped && installer(st.uid) && matches!(st.mode, 0xf00 | 0xf11)).then_some(st.mode))
+    // Below the shared folders everything of a program belongs to who installed
+    // it, see `mode_of_new` for the first level.
+    let passes_on = installer(st.uid) || places::programs(parent);
+    Ok((mapped && passes_on && matches!(st.mode, 0xf00 | 0xf11)).then_some(st.mode))
 }
 
 pub(super) fn inherited_directory_mode(path: &str) -> Result<Option<u16>, crate::fs::vfs::FsError> {
@@ -1223,7 +1226,10 @@ pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
 /// Create a directory with one of the three modes that stand for a Windows
 /// access list (private to root, readable by all, open to all), or give it to an `existing` file or directory. Mode zero
 /// restores what the parent directory passes on.
-pub(super) fn restricted_directory(ptr: u64, mode: u64, existing: bool) -> Result<u64, u32> {
+/// `what` is 0 for a new directory, 1 for an existing entry and 2 to ask
+/// whether 1 is allowed, without a change.
+pub(super) fn restricted_directory(ptr: u64, mode: u64, what: u64) -> Result<u64, u32> {
+    let existing = what != 0;
     use crate::task::users::windows_setup;
     // The account alone is not enough: a sandbox has no such right.
     let (uid, _, limits) = crate::task::scheduler::current_thread_credentials();
@@ -1235,12 +1241,12 @@ pub(super) fn restricted_directory(ptr: u64, mode: u64, existing: bool) -> Resul
         return Err(87);
     }
     if existing {
-        return protect_existing(ptr, mode as u16);
+        return protect_existing(ptr, mode as u16, what == 2);
     }
     mkdir_mode(ptr, Some(mode as u16))
 }
 
-fn protect_existing(ptr: u64, mode: u16) -> Result<u64, u32> {
+fn protect_existing(ptr: u64, mode: u16, ask: bool) -> Result<u64, u32> {
     use crate::fs::vfs::{self, FsError};
     let code = |error| match error {
         FsError::NotFound | FsError::NotADirectory => 2u32,
@@ -1258,11 +1264,22 @@ fn protect_existing(ptr: u64, mode: u16) -> Result<u64, u32> {
     if st.is_symlink || !installer(st.uid) || (caller != 0 && caller != st.uid) {
         return Err(5);
     }
+    // A program opens and closes its own folders, not those that all share.
+    if crate::fs::permissions::posix::sticky(st.mode) || mode == 0xfff && vfs::protected::shared_windows(&path) {
+        return Err(5);
+    }
     let mode = if mode != 0 { mode } else {
         let (parent, _) = path.rsplit_once('/').ok_or(5u32)?;
-        vfs::stat(parent).map_err(code)?.mode
+        // Not the rights of a shared folder: they are for folders only.
+        match vfs::stat(parent).map_err(code)?.mode {
+            mode if crate::fs::permissions::posix::sticky(mode) => 0xf11,
+            0xfff if vfs::protected::shared_windows(&path) => 0xf11,
+            mode => mode,
+        }
     };
-    vfs::windows_shared::protect(&path, st.uid, mode).map_err(code)?;
+    if !ask {
+        vfs::windows_shared::protect(&path, st.uid, mode).map_err(code)?;
+    }
     Ok(1)
 }
 

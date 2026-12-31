@@ -1054,7 +1054,7 @@ fn restore_options(options: &mut super::options::Options, selected: &str) -> Res
             continue;
         }
         if id.starts_with(super::registry::Row::RECEIPT)
-            || field == super::folders::RECEIPT
+            || super::folders::is_receipt(field)
             || field == super::class_receipt::MARK
         {
             continue;
