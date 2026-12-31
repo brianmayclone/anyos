@@ -453,6 +453,17 @@ removes the package. No driver starts in it.
 for the card, it writes what Windows programs look for: `Enum\PCI` with the
 place of the card, the class key with the libraries that the INF names, such as
 `VulkanDriverName`, and a link to the package in `DriverStore\FileRepository`.
+It also writes `/System/Drivers/nt.running` for programs of anyOS and the other
+layers. The file is absent while no such driver runs:
+
+```
+card=01:00.0 10de:2b85
+name=NVIDIA GeForce RTX 5090
+version=32.0.16.2147
+vulkan=/System/Drivers/nt/10de-2b85/nv-vk64.json
+vulkan32=/System/Drivers/nt/10de-2b85/nv-vk32.json
+```
+
 Otherwise only the device is there, without a driver, so that a setup finds the
 card and programs use the parts of anyOS.
 
