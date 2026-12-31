@@ -13,6 +13,27 @@ below. Record the build, account role, package ID, source, version and full
 digest. Keep the system prompt and final Store state in separate screenshots.
 Do not include account details or credentials in reports.
 
+## Offline retry and oversized product information (#3045)
+
+Use a fresh image containing the updated Store and an English 1024×768
+desktop. The test requires Pillow and sends the searches `pdf24 creator`
+and `putty` to the German Microsoft catalog.
+
+```sh
+python3 tests/compat/store_catalog_retry.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-catalog-retry
+```
+
+With the virtual link down, the first search must offer **Retry**. After
+reconnecting, retrying the same query must show **No free Microsoft Store
+results**. The PuTTY search must then show **Microsoft Store included**
+and a result. The test checks the button fill and label positions and saves
+the three states as `offline`, `skipped` and `included`. It never chooses Get.
+
+This is a live catalog check. On 31 December 2026 the manifest for
+`XPFD51H3VQZFM0` exceeded 512 KiB. If the results change, inspect the
+screenshots and check the current manifest before diagnosing a regression.
+The library tests cover fixed and chunked response limits independently.
+
 ## Keyboard search
 
 Use an offline English desktop with online search enabled. Type `putty`
