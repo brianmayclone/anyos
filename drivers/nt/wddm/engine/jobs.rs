@@ -8,7 +8,7 @@ use super::{
     },
     books::{Context, Job},
     line::reached,
-    Engine, Error, Ground, Outcome, Pages, Result, INVALID, MOST_PRIVATE, NO_SPACE,
+    windows, Engine, Error, Ground, Outcome, Pages, Result, INVALID, MOST_PRIVATE, NO_SPACE,
 };
 use alloc::{vec, vec::Vec};
 
@@ -253,7 +253,9 @@ impl<G: Ground> Engine<G> {
         let place = self.memory.want(self.tables).ok().and_then(|_| self.memory.place(self.tables));
         self.off = status != 0 || !again || place != Some(self.books.base);
         if !self.off {
-            self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0 || self.write_system().is_err();
+            self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0
+                || windows::show(&self.ground, self.adapter, &self.books.card, 0, &self.tables_shown).is_err()
+                || self.write_system().is_err();
         }
         if !self.off {
             if let Some(root) = self.books.pager.as_ref().map(|p| p.tables().root()) {

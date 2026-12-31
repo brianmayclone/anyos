@@ -19,6 +19,7 @@
 //! | `survey.rs` | What such a driver says about its card, for a start that only looks |
 //! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
 //! | `requests.rs` | What a driver with 3D asks for |
+//! | `proof.rs` | Draws and reads back, to see whether a card works |
 //! | `trial_engine.rs` | For guests with a test driver only |
 mod abi;
 #[allow(dead_code)] // most places wait for programs, #3105
@@ -47,6 +48,7 @@ mod survey;
 mod trial;
 #[cfg(feature = "display-engine-guest-test")]
 mod trial_engine;
+mod proof;
 mod user;
 mod vidpn;
 #[allow(dead_code)] // for programs, #3105

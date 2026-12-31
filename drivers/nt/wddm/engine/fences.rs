@@ -104,18 +104,22 @@ impl<G: Ground> Engine<G> {
         let place = self.memory.place(id).map(|p| (p, &self.books.card.segments[p.segment as usize]));
         match place {
             Some((place, segment)) if !segment.aperture() => {
-                if !segment.seen_by_processor() {
+                if let Some(shown) = a.seen {
+                    return Ok(Seen::Card { physical: shown.physical, bytes: a.bytes });
+                }
+                if !segment.seen_by_processor() && segment.window().is_none() {
                     return Err(CONFLICT);
                 }
-                let physical = segment.cpu.checked_add(place.offset).ok_or(INVALID)?;
+                let what = (place.segment, place.offset, a.bytes);
+                let mut windows = self.windows.borrow_mut();
+                let shown = windows.open(&self.ground, self.adapter, &self.books.card, a.handle, what)?;
                 // Only the ground knows what belongs to the card.
-                if a.seen.is_none() {
-                    if !self.ground.hold(physical, a.bytes) {
-                        return Err(INVALID);
-                    }
-                    a.seen = Some(physical);
+                if !self.ground.hold(shown.physical, a.bytes) {
+                    windows.close(&self.ground, self.adapter, &self.books.card, &shown);
+                    return Err(INVALID);
                 }
-                Ok(Seen::Card { physical, bytes: a.bytes })
+                a.seen = Some(shown);
+                Ok(Seen::Card { physical: shown.physical, bytes: a.bytes })
             }
             _ => Ok(Seen::Pages((0..a.list.len()).map_while(|i| a.page(i)).collect())),
         }
@@ -131,8 +135,9 @@ impl<G: Ground> Engine<G> {
     }
     pub(super) fn forget_seen(&mut self, id: u32) {
         if let Some(a) = self.books.allocations.get_mut(&id) {
-            if let Some(physical) = a.seen.take() {
-                self.ground.let_go(physical, a.bytes);
+            if let Some(shown) = a.seen.take() {
+                self.ground.let_go(shown.physical, a.bytes);
+                self.windows.borrow_mut().close(&self.ground, self.adapter, &self.books.card, &shown);
             }
         }
     }

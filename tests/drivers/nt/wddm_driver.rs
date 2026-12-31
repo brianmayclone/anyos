@@ -23,7 +23,7 @@ mod setup;
 mod work;
 
 use abi_full::{Place as Function, Table};
-use engine::{Mode, Rect, Engine, Error, Foreign, Ground, Outcome, Pages, Protect, Seen, Wish};
+use engine::{UNTOUCHED, Mode, Rect, Engine, Error, Foreign, Ground, Outcome, Pages, Protect, Seen, Wish};
 use memory::{abi::*, PAGE};
 use schedule::{abi::Notice, Item};
 use std::{
@@ -36,6 +36,10 @@ use std::{
 extern "C" {
     fn gpusim_table(table: *mut u64);
     static mut gpusim_resources: u64;
+    static mut gpusim_lazy: i32;
+    static mut gpusim_large: i32;
+    static mut gpusim_windows: i32;
+    static gpusim_vram: *mut u8;
 }
 
 thread_local! {
@@ -177,7 +181,20 @@ struct Known {
     wanted: u32,
 }
 
+/// Not where the engine finds it, but behind its back
+fn card_memory() -> u64 {
+    unsafe { gpusim_vram as u64 }
+}
+
 impl Test {
+    /// The number of the segment on the card. The other one is the aperture.
+    fn card(&self) -> u32 {
+        unsafe { gpusim_large as u32 }
+    }
+    /// How many pages the card gives at once
+    fn grain(&self) -> u64 {
+        if self.card() == 0 { 1 } else { 16 }
+    }
     fn start() -> Self {
         let mut raw = [0u64; 192];
         unsafe { gpusim_table(raw.as_mut_ptr()) };
@@ -196,8 +213,10 @@ impl Test {
         let start: extern "win64" fn(u64, u64, *const u64, *mut u32, *mut u32) -> u32 =
             unsafe { core::mem::transmute(driver.get(Function::StartDevice).unwrap()) };
         assert_eq!(start(1, 0, interface.as_ptr(), &mut sources, &mut children), 0);
-        // Small windows, so that most work needs several rounds
-        let engine = Engine::start(Computer { driver }, 1, 7 * PAGE).unwrap();
+        // Small windows, so that most work needs several rounds. Two of them hold the
+        // state of a context.
+        let copy = if unsafe { gpusim_large } == 0 { 7 } else { 9 };
+        let engine = Engine::start(Computer { driver }, 1, copy * PAGE).unwrap();
         let card = engine.card();
         assert_eq!((card.segments.len(), card.levels.len(), card.mmu.address_bits), (2, 3, 39));
         let mut test = Self { engine, programs: Vec::new(), all: HashMap::new() };
@@ -223,7 +242,7 @@ impl Test {
     /// Where the processor sees a page of an allocation now
     fn seen(&self, id: u32, page: u64) -> *mut u32 {
         match self.engine.place(id) {
-            Some(at) if at.segment == 0 => (self.engine.card().segments[0].cpu + at.offset + page * PAGE) as *mut u32,
+            Some(at) if at.segment == self.card() => (card_memory() + at.offset + page * PAGE) as *mut u32,
             _ => self.engine.pages(id).unwrap()[page as usize].address() as *mut u32,
         }
     }
@@ -248,6 +267,13 @@ impl Test {
 /// The driver has only one card, so all of this runs in one test.
 #[test]
 fn programs_draw_through_a_driver() {
+    for large in [0, 1] {
+        unsafe { gpusim_large = large };
+        everything();
+    }
+}
+
+fn everything() {
     let mut test = Test::start();
     let mut state = 0x1357_9bdfu64;
     let mut random = move |limit: u64| {
@@ -444,7 +470,7 @@ fn pages_of_a_program(test: &mut Test) {
     assert_eq!(Rc::strong_count(&own), 1);
     let (new, _) = test.engine.add_foreign(id, wish(2, 3), lend(vec![at(2), at(0)])).unwrap();
     test.engine.want(id, new).unwrap();
-    assert_eq!(test.engine.place(new).unwrap().segment, 1);
+    assert_eq!(test.engine.place(new).unwrap().segment, 1 - test.card());
     assert_eq!(test.engine.lock(id, new), Ok(Seen::Pages(vec![at(2), at(0)])));
     test.engine.unlock(id, new).unwrap();
     let seen = test.engine.map(id, new, 0, 2 * PAGE, 0, true).unwrap();
@@ -465,15 +491,16 @@ fn screens(test: &mut Test) {
         let program = test.programs[known.program].id;
         (0..core::mem::take(&mut known.wanted)).for_each(|_| test.engine.release(program, *id).unwrap());
     }
-    // The second picture lies in an aperture, and on the card
-    for (width, height) in [(301u32, 40u32), (77, 33)] {
+    // The second picture lies in an aperture, and on the card. It takes a third of the
+    // aperture, so another one fits wherever it lies. Its rows go across pages.
+    for (width, height) in [(150u32, 40u32), (77, 33)] {
         let mode = Mode { width, height, refresh: (60, 1), source: 0, node: 0 };
         assert_eq!(test.engine.add_screen(Mode { width: 0, ..mode }).err(), Some(bad));
-        assert_eq!(test.engine.add_screen(Mode { node: 9, ..mode }).err(), Some(bad));
+        assert_eq!(test.engine.add_screen(Mode { node: 21, ..mode }).err(), Some(bad));
         let mut screen = test.engine.add_screen(mode).unwrap();
         let out = test.engine.scanout(&screen).unwrap();
-        assert_eq!((out.segment.index(), out.address % PAGE), (Some(0), 0));
-        let base = test.engine.card().segments[0].cpu + out.address;
+        assert_eq!((out.segment.index(), out.address % PAGE), (Some(test.card()), 0));
+        let base = card_memory() + out.address;
         let row = u64::from(width * 4).next_multiple_of(256) + 256;
         let shown = |x: u32, y: u32| unsafe { ((base + u64::from(y) * row + u64::from(x) * 4) as *const u32).read_volatile() };
         let settle = |test: &mut Test| while test.engine.poll().is_empty() {};
@@ -516,6 +543,26 @@ fn screens(test: &mut Test) {
         }
         assert!(ended.contains(&(long, Outcome::Done)) && ended.iter().all(|e| e.1 == Outcome::Done), "{ended:?}");
         check(&new);
+        // What the card has, by way of the card
+        let mut back = vec![0; want.len()];
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back[1..]), Err(bad));
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back), Ok(()));
+        assert_eq!(back, new);
+        // It waits for what was drawn last, and does not hide its end.
+        assert_eq!(test.engine.draw_screen(&mut screen, &want, &[[0, 0, w, h]]), Ok(true));
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back), Ok(()));
+        assert_eq!(back, want);
+        assert_eq!(test.engine.poll().len(), 1);
+        // One wrong point is seen, and a driver that only says so.
+        let at = (base + 3 * row + 5 * 4) as *mut u32;
+        unsafe { at.write_volatile(!at.read_volatile()) };
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back), Ok(()));
+        assert_eq!(back.iter().zip(&want).filter(|(a, b)| a != b).count(), 1);
+        unsafe { gpusim_lazy = 1 };
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back), Ok(()));
+        unsafe { gpusim_lazy = 0 };
+        assert!(back.iter().all(|p| *p == UNTOUCHED));
+        assert!(test.engine.poll().is_empty());
         test.engine.remove_screen(screen);
         assert_eq!(MAPPED.get(), mapped);
     }
@@ -536,11 +583,12 @@ fn a_lost_screen(test: &mut Test) {
     let all = [[0, 0, 33, 11]];
     assert_eq!(engine.draw_screen(&mut screen, &points, &all), Err(Error::Lost));
     assert_eq!(engine.scanout(&screen), Err(Error::Lost));
+    assert_eq!(engine.read_screen(&mut screen, &mut vec![0; 33 * 11]), Err(Error::Lost));
     engine.remove_screen(screen);
     let mut screen = engine.add_screen(mode).unwrap();
     assert_eq!(engine.draw_screen(&mut screen, &points, &all), Ok(true));
     while engine.poll().is_empty() {}
-    let base = engine.card().segments[0].cpu + engine.scanout(&screen).unwrap().address;
+    let base = card_memory() + engine.scanout(&screen).unwrap().address;
     assert_eq!(unsafe { ((base + 10 * 512 + 32 * 4) as *const u32).read_volatile() }, 7);
     engine.remove_screen(screen);
     assert_eq!(MAPPED.get(), mapped);
@@ -558,7 +606,7 @@ fn groups(test: &mut Test) {
     let ids: Vec<u32> = made.iter().map(|m| m.0).collect();
     assert_eq!((ids.len(), open()), (3, 1));
     for (i, &a) in ids.iter().enumerate() {
-        assert_eq!(test.engine.pages(a).unwrap().len(), i + 1);
+        assert_eq!(test.engine.pages(a).unwrap().len(), (i + 1).next_multiple_of(test.grain() as usize));
         test.engine.want(id, a).unwrap();
         let at = test.engine.map(id, a, 0, PAGE, 0, true).unwrap();
         assert_eq!(test.draw(0, Line { kind: FILL, count: 1, b: at, ..Default::default() }), Outcome::Done);
@@ -570,8 +618,8 @@ fn groups(test: &mut Test) {
     assert_eq!(open(), 0);
     // One of them is too large for the card, so none is made.
     let before = FREED.load(Ordering::Relaxed);
-    assert!(test.engine.add_allocations(id, wish(&[1, 2, 1000]), Vec::new(), true).is_err());
-    assert_eq!((open(), FREED.load(Ordering::Relaxed) - before), (0, 3));
+    assert!(test.engine.add_allocations(id, wish(&[1, 2, 2000]), Vec::new(), true).is_err());
+    assert_eq!((open(), FREED.load(Ordering::Relaxed) - before), (0, if test.card() == 0 { 3 } else { 32 }));
     assert!(test.engine.add_allocations(id, Vec::new(), Vec::new(), true).is_err());
     test.engine.add_allocations(id, wish(&[1; 200]), Vec::new(), false).unwrap().into_iter().for_each(|(a, _)| {
         test.engine.remove_allocation(id, a).unwrap();
@@ -591,7 +639,7 @@ fn reserved_addresses(test: &mut Test) {
     let fill = |b| Line { kind: FILL, count: 1, b, ..Default::default() };
     assert_eq!(test.draw(0, fill(at)), Outcome::Fault(at));
     let inside = at + 5 * PAGE;
-    assert_eq!(test.engine.map_between(id, new, (0, 9 * PAGE), (inside, 0, 0), write), Err(bad), "more than it has");
+    assert_eq!(test.engine.map_between(id, new, (0, (test.grain().max(4) + 5) * PAGE), (inside, 0, 0), write), Err(bad), "more than it has");
     assert_eq!(test.engine.map_between(id, new, (0, 4 * PAGE), (at + 62 * PAGE, 0, 0), write), Err(conflict));
     assert_eq!(test.engine.map_between(id, new, (0, 4 * PAGE), (inside, 0, 0), write), Ok(inside));
     assert_eq!(test.draw(0, fill(inside)), Outcome::Done);
@@ -638,10 +686,22 @@ fn locked_memory(test: &mut Test) {
     let conflict = Err(Error::Memory(memory::Error::Conflict));
     let id = test.programs[0].id;
     let foreign = test.programs[1].id;
+    let windows = || unsafe { gpusim_windows };
+    let before = windows();
     // Only on the card: it is brought there and stays.
     let card = test.create(id, 3, 1).unwrap();
     let Ok(Seen::Card { physical, bytes }) = test.engine.lock(id, card) else { panic!() };
-    assert_eq!((physical as *mut u32, bytes), (test.seen(card, 0), 3 * PAGE));
+    if test.card() == 0 {
+        assert_eq!((physical as *mut u32, bytes), (test.seen(card, 0), 3 * PAGE));
+    } else {
+        // Through a window that is there only while somebody looks, in whole pages of
+        // the card. What is written there arrives.
+        assert_eq!((bytes, windows()), (16 * PAGE, before + 1));
+        unsafe { (physical as *mut u32).add(5000).write_volatile(0x4711) };
+        assert_eq!(unsafe { test.seen(card, 0).add(5000).read_volatile() }, 0x4711);
+        assert_eq!(test.engine.lock(id, card), Ok(Seen::Card { physical, bytes }), "the same place again");
+        test.engine.unlock(id, card).unwrap();
+    }
     assert!(test.engine.lock(foreign, card).is_err() && test.engine.unlock(foreign, card).is_err());
     assert_eq!(test.engine.remove_allocation(id, card), conflict);
     let place = test.engine.place(card);
@@ -660,7 +720,7 @@ fn locked_memory(test: &mut Test) {
     let Ok(Seen::Pages(pages)) = test.engine.lock(id, both) else { panic!() };
     unsafe { (pages[1] as *mut [u64; 512]).write([0x77; 512]) };
     test.engine.want(id, both).unwrap();
-    assert_eq!(test.engine.place(both).unwrap().segment, 1);
+    assert_eq!(test.engine.place(both).unwrap().segment, 1 - test.card());
     let (from, to) = (test.engine.map(id, both, 0, 2 * PAGE, 0, false).unwrap(), test.engine.map(id, card, 0, PAGE, 0, true).unwrap());
     let line = Line { kind: COPY, count: 1, a: from + PAGE, b: to, c: 0 };
     assert_eq!(test.draw(0, line), Outcome::Done);
@@ -686,7 +746,7 @@ fn locked_memory(test: &mut Test) {
         taken.push(test.engine.place(other).unwrap().offset);
     }
     let old = place.unwrap().offset;
-    assert!(taken.len() > 100 && taken.iter().all(|t| !(old..old + bytes).contains(t)), "it sees memory of others");
+    assert!(taken.len() > if test.card() == 0 { 100 } else { 20 } && taken.iter().all(|t| !(old..old + bytes).contains(t)), "it sees memory of others");
     test.engine.unlock(id, card).unwrap();
     let other = test.create(new, 3, 1).unwrap();
     test.engine.want(new, other).unwrap();
@@ -713,6 +773,11 @@ fn long_work_makes_room(test: &mut Test) {
         test.engine.unmap(id, at, 20 * PAGE).unwrap();
         test.engine.remove_allocation(id, new).unwrap();
         assert!(CLOCK.get() - start < schedule::PATIENCE_MS, "waited too long");
+        if test.card() == 1 && other == 1 {
+            // Memory moves on a node of its own there, so nobody had to stop it.
+            assert_eq!(test.engine.poll(), []);
+            CLOCK.set(CLOCK.get() + schedule::PATIENCE_MS);
+        }
         let ended: Vec<_> = (0..3).flat_map(|_| test.engine.poll()).collect();
         assert_eq!(ended, [(job, Outcome::Done)], "it went on, and nobody was lost");
     }
@@ -729,6 +794,10 @@ fn a_dead_card_keeps_its_memory(mut test: Test) {
     let freed = FREED.load(Ordering::Relaxed);
     let own = test.programs[1].commands.0;
     test.engine.release(id, own).unwrap();
+    if test.card() == 1 {
+        // The node that moves memory still works, so only who waits for the other finds out.
+        assert_eq!(test.engine.unmap(test.programs[0].id, test.programs[0].commands.1, PAGE), Err(Error::Off));
+    }
     assert_eq!(test.engine.unmap(id, test.programs[1].commands.1, PAGE), Err(Error::Off));
     assert!(test.engine.off() && test.engine.add_program() == Err(Error::Off));
     for program in std::mem::take(&mut test.programs) {
@@ -736,7 +805,7 @@ fn a_dead_card_keeps_its_memory(mut test: Test) {
     }
     test.engine.stop();
     assert_eq!(FREED.load(Ordering::Relaxed), freed, "the card may still write there");
-    assert_eq!(MAPPED.get(), 0);
+    assert_eq!((MAPPED.get(), unsafe { gpusim_windows }), (0, 0));
 }
 
 fn fences_and_foreign_numbers(test: &mut Test) {
@@ -784,6 +853,24 @@ fn cards_that_make_no_sense_are_refused() {
         0
     };
     let with = |change: &dyn Fn(u32, &mut [u32])| setup::discover(|q| good(q, change)).is_ok();
+    // Protected video at the end stays free, and has to lie on the card.
+    let protected = |start: u64, bytes: u64| {
+        setup::discover(|q| {
+            let status = good(q, &|_, _| ());
+            if q.kind == query::SEGMENTS {
+                let list = unsafe { (*(q.output as *mut Segments)).list as *mut memory::abi::Segment };
+                if !list.is_null() {
+                    unsafe { ((*list).protected_start, (*list).protected_size) = (start, bytes) };
+                }
+            }
+            status
+        })
+    };
+    let card = protected(0xc_0000, 0x4_0000).unwrap();
+    let mut memory = card.memory();
+    assert!(memory.create(0xc_0000, PAGE, &[0]).and_then(|id| memory.want(id)).is_ok());
+    assert!(memory.create(PAGE, PAGE, &[0]).and_then(|id| memory.want(id)).is_err());
+    assert!(protected(0xc_0000, 0x5_0000).is_err() && protected(u64::MAX - 4095, 8192).is_err() && protected(12, 4096).is_err());
     assert!(with(&|_, _| ()));
     let set = |kind: u32, at: usize, value: u32| {
         with(&move |k, out: &mut [u32]| if k == kind { out[at] = value })

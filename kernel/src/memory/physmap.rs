@@ -94,7 +94,8 @@ pub const JOIN_FRAMES: usize = (HUGE_PAGE_SIZE / 4096) as usize;
 /// Map naturally aligned 2 MiB blocks one after the other, for data larger
 /// than the frame allocator's largest run. Addresses are never handed out
 /// twice, so a mapping may outlive its blocks without a TLB shootdown. The
-/// caller must not use it after freeing them.
+/// caller must not use it after freeing them. There are only 256 GiB of addresses
+/// for the whole run of the system: this is for few and large things.
 #[cfg(target_arch = "x86_64")]
 pub fn join(blocks: &[PhysAddr]) -> Option<*mut u8> {
     use crate::memory::physical;
@@ -225,7 +226,8 @@ pub(crate) fn map_device(phys: u64, bytes: u64, flags: u64) -> Option<u64> {
     None
 }
 
-/// Takes back what `map_device` has returned, with the same size.
+/// Takes back what `map_device` has returned, with the same size. Waits until all
+/// processors have forgotten the addresses, so never call it with interrupts off.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn unmap_device(address: u64, bytes: u64) {
     use crate::memory::physical;
