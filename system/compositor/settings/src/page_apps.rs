@@ -197,7 +197,7 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
     let sub_text = if app.category.is_empty() {
         format!("v{}", app.version)
     } else {
-        format!("v{} — {}", app.version, app.category)
+        format!("v{} — {}", app.version, i18n::t(&app.category))
     };
     let sub_lbl = ui::Label::new(&sub_text);
     sub_lbl.set_dock(ui::DOCK_TOP);
@@ -225,7 +225,7 @@ fn open_details_window(
     let title = format!("{} — {}", i18n::t("App Details"), name);
     let hypervisor = capabilities.split(',').any(|cap| cap.trim() == "hypervisor");
     let print = capabilities.split(',').any(|cap| cap.trim() == "print");
-    let height = 450 + 40 * (u32::from(hypervisor) + u32::from(print));
+    let height = 512 + 40 * (u32::from(hypervisor) + u32::from(print));
     let win = ui::Window::new(&title, -1, -1, 400, height);
     let win_id = win.id();
 
@@ -245,7 +245,7 @@ fn open_details_window(
     build_detail_row(&info_card, i18n::t("ID"), app_id, false);
     build_detail_row(&info_card, i18n::t("Version"), version, false);
     if !category.is_empty() {
-        build_detail_row(&info_card, i18n::t("Category"), category, false);
+        build_detail_row(&info_card, i18n::t("Category"), i18n::t(category), false);
     }
 
     root.add(&info_card);
@@ -380,7 +380,9 @@ fn scan_apps() -> Vec<AppInfo> {
         }
     }
 
-    // Sort by name
+    for app in &mut apps {
+        app.name = String::from(i18n::t(&app.name));
+    }
     apps.sort_unstable_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
     apps
 }

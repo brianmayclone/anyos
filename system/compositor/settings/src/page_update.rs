@@ -32,7 +32,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     panel.set_color(layout::bg());
     layout::build_page_header(
         &panel,
-        t("System updates"),
+        t("Software Update"),
         &format!("{}  ·  anyOS {}", t("Installed"), env!("ANYOS_VERSION")),
     );
 

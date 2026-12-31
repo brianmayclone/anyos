@@ -212,8 +212,8 @@ impl Check {
         ];
         // Nobody could choose a language without input.
         let german = [
-            "Drücken Sie eine Taste oder bewegen Sie den Zeiger.",
-            "Passiert nichts, fotografieren Sie diese Seite. Danach geht es mit USB-Tastatur oder -Maus weiter.",
+            "Drücke eine Taste oder bewege den Zeiger.",
+            "Passiert nichts, fotografiere diese Seite. Danach geht es mit USB-Tastatur oder -Maus weiter.",
         ];
         let both = !asked && LANGUAGE.load(core::sync::atomic::Ordering::Acquire) == 0;
         for (i, line) in help.iter().chain(&german).enumerate() {
