@@ -205,12 +205,21 @@ pub fn answer(at: [u8; 3], device: &Hardware, answer: Answer) -> Result<()> {
 /// Start the installed driver of a card in the running system, if that is allowed.
 /// Every way to a start but `request` ends here. Takes some seconds.
 pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
+    // Reading a driver takes long.
+    if attempts::rule([device.vendor, device.device]) == Rule::Never || !sys::windows_display_usable(at) {
+        return Live::Kept;
+    }
+    let Some(sum) = stored_sum(device) else { return Live::Failed };
+    attempt(at, device, sum)
+}
+/// `activate` for a driver whose signature and checksum are known. The kernel
+/// compares the checksum again. Tests use it for drivers of their own.
+pub fn attempt(at: [u8; 3], device: &Hardware, sum: [u8; 32]) -> Live {
     let id = [device.vendor, device.device];
     let rule = attempts::rule(id);
     if rule == Rule::Never || !sys::windows_display_usable(at) {
         return Live::Kept;
     }
-    let Some(sum) = stored_sum(device) else { return Live::Failed };
     let before = cards::read(at);
     let trying = match attempts::next(rule, &before, id, &sum) {
         Step::Start(record) => record,

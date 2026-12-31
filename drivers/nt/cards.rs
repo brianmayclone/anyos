@@ -22,6 +22,9 @@ const START_MS: u32 = 120_000;
 /// A driver whose thread stands still for this long hangs.
 const STILL_MS: u32 = 10_000;
 
+/// Maker of the one card that has changed its driver under the desktop so far
+const VIRTIO: u16 = 0x1af4;
+
 /// The driver brings libraries for programs, so it is one with 3D.
 fn is_full(package: &Package) -> bool {
     let folder = package.path.rsplit_once('/').map_or("", |(f, _)| f);
@@ -34,9 +37,10 @@ fn unusable(p: &PciDevice, full: bool) -> Option<&'static str> {
         return Some("stored, this start is without drivers of graphics cards");
     }
     if wddm::desktop::on(p) {
-        // To show the desktop such a driver needs the picture in the memory of
-        // the card, which does not exist yet.
-        return full.then_some("stored, anyOS cannot show the desktop with this driver yet");
+        // To show the desktop a driver with 3D needs the picture in the memory of
+        // the card, which does not exist yet. Taking the desktop from a real card
+        // was never proven, so only the card of virtual machines may do it.
+        return (full || p.vendor_id != VIRTIO).then_some("stored, anyOS cannot show the desktop with this driver yet");
     }
     // The firmware's picture cannot come back once a driver had the card.
     let firmware = crate::drivers::framebuffer::info().is_some_and(|f| f.gop_owner == Some(place(p)));
