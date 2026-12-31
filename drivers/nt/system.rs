@@ -273,6 +273,21 @@ unsafe extern "win64" fn timer_delete(key: u64, _cancel: u8, _wait: u8, _: u64) 
     memory::free(key as *mut u8);
     was
 }
+/// The timer of a device object calls its routine once a second.
+const SECOND: u64 = 10_000_000;
+extern "win64" fn device_timer(device: u64, run: u64, argument: u64) -> u32 {
+    let Some(domain) = context::domain() else { return INVALID };
+    let mut timers = domain.timers.lock();
+    timers.retain(|t| t.key != device);
+    timers.push(Timer { key: device, run, argument, due: 0, period: SECOND });
+    OK
+}
+extern "win64" fn device_timer_start(device: u64) {
+    with_timer(device, |t| t.due = pit::elapsed_100ns() + SECOND);
+}
+extern "win64" fn device_timer_stop(device: u64) {
+    with_timer(device, |t| t.due = 0);
+}
 /// Run what is due, on the service thread of the device.
 pub(super) unsafe fn run_timers(domain: &Domain, context: &Context) -> bool {
     let now = pit::elapsed_100ns();
@@ -665,6 +680,9 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "WerLiveKernelSubmitReport"
         | "WerLiveKernelCancelReport" => unsupported as *const () as usize,
         "ExGetFirmwareEnvironmentVariable" => no_variable as *const () as usize,
+        "IoInitializeTimer" => device_timer as *const () as usize,
+        "IoStartTimer" => device_timer_start as *const () as usize,
+        "IoStopTimer" => device_timer_stop as *const () as usize,
         "ExAllocateTimer" => timer_allocate as *const () as usize,
         "ExSetTimer" => timer_set as *const () as usize,
         "ExCancelTimer" => timer_cancel as *const () as usize,
