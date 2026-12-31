@@ -311,11 +311,14 @@ fn copy() {
     }
     ui::clipboard_set(if text.is_empty() { " " } else { &text[..end] });
     let html = libhtmldoc::write(&blocks, a.text.editor.document());
-    if html.len() <= LONGEST_HTML {
+    let fits = html.len() <= LONGEST_HTML;
+    if fits {
         ui::clipboard_set_html(&html);
     }
     unsafe { COPIED = ui::clipboard_sequence().map(|number| (number, blocks)) };
-    if end < text.len() && !unsafe { core::mem::replace(&mut *core::ptr::addr_of_mut!(TOLD_LENGTH), true) } {
+    if !fits {
+        dialogs::complain(t("This copy is very large. It can be pasted completely only in this window, elsewhere pictures and formatting are missing."));
+    } else if end < text.len() && !unsafe { core::mem::replace(&mut *core::ptr::addr_of_mut!(TOLD_LENGTH), true) } {
         dialogs::complain(t("This text is very long. Some other programs can paste only its beginning."));
     }
 }
