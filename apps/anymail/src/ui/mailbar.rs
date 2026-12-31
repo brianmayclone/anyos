@@ -103,8 +103,8 @@ impl Mailbar {
         };
         self.title.set_text(name);
         self.title.set_tooltip(name);
-        let count = if total == 1 { "1 message" } else { "{} messages" };
-        self.count.set_text(&anyos_std::i18n::tf(count, &[&total]));
+        let count = anyos_std::i18n::count(total as u64, "1 message", "{} messages [few]", "{} messages");
+        self.count.set_text(&count);
     }
 
     pub fn fit(&mut self) {

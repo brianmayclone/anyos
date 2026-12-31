@@ -184,6 +184,14 @@ pub fn tf(key: &str, args: &[&dyn core::fmt::Display]) -> String {
     out
 }
 
+/// Translate a count. Only look up the additional form when the language
+/// needs it. Fall back to the regular plural if the catalogue lacks it.
+pub fn count(n: u64, one: &str, few: &str, many: &str) -> String {
+    let key = crate::quantity::count_key(n, lang(), one, few, many);
+    let key = if key == few && t(key) == key { many } else { key };
+    tf(key, &[&n])
+}
+
 /// The name to show for an entry of the folder `dir`. Programs and folders of
 /// the system appear in the language of the user, without ".app".
 pub fn shown_name<'a>(dir: &str, name: &'a str, is_dir: bool) -> &'a str {
