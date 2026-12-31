@@ -70,8 +70,8 @@ fn extent(world: &World, [x, y, z]: [i32; 3], [dx, dz]: [f32; 2]) -> f32 {
     }
 }
 
-/// All spruces whose trunk is in this chunk.
-pub fn build(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, cx: i32, cz: i32, far: bool) {
+/// All spruces whose trunk is in this chunk, see `oak::build`.
+pub fn build(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, cx: i32, cz: i32, far: bool, bare: bool) {
     let Some(chunk) = world.chunks.get(&(cx, cz)) else { return };
     for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
         let (wx, wz) = (cx * 16 + x as i32, cz * 16 + z as i32);
@@ -79,6 +79,9 @@ pub fn build(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, cx:
         for y in 1..=chunk.max_y {
             if matches!(chunk.get(x, y, z), block::WOOD_LOG | block::NEEDLES) && stem(world, wx, y as i32, wz) {
                 layer(out, cards, world, [wx, y as i32, wz], far);
+                if bare {
+                    layer(out, cards, world, [wx, y as i32, wz], true);
+                }
             }
         }
         if far {
@@ -266,7 +269,7 @@ fn isolated_diagonal_survives_a_cut() {
     assert!(grown(&world, [9, 80, 9]));
     let radius = |far| {
         let mut mesh = Vec::new();
-        build(&mut mesh, &mut foliage::Sprays::default(), &world, 0, 0, far);
+        build(&mut mesh, &mut foliage::Sprays::default(), &world, 0, 0, far, false);
         mesh.chunks_exact(super::FLOATS_PER_VERTEX).map(|v| length([v[0] - 8.5, 0.0, v[2] - 8.5])).fold(0.0, f32::max)
     };
     for far in [false, true] {

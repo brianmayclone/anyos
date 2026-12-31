@@ -168,19 +168,24 @@ pub struct ChunkMesh {
 }
 
 pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
-    build(world, cx, cz, &ground::Ground::new(world, cx, cz), false)
+    chunk_mesh(world, cx, cz, foliage::bare())
+}
+
+/// The same with or without cutout shoots, see `foliage::without_shoots`.
+pub fn chunk_mesh(world: &World, cx: i32, cz: i32, bare: bool) -> ChunkMesh {
+    build(world, cx, cz, &ground::Ground::new(world, cx, cz), false, bare)
 }
 
 /// `far` leaves out grown ground and everything too small to be seen from
 /// afar, see `distant`.
-fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) -> ChunkMesh {
+fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, bare: bool) -> ChunkMesh {
     let surface = world.chunks.get(&(cx, cz)).filter(|_| !far).and_then(surface::build);
     let mut ranges = Ranges::default();
     let mut layers: [Vec<f32>; CHUNK_Y / 16] = Default::default();
     let mut water_vertices = Vec::with_capacity(8 * 1024);
     let mut glass: Vec<f32> = Vec::new();
     let mut torches = Vec::new();
-    let mut plants = vegetation::Plants::new(world, cx, cz, ground, far);
+    let mut plants = vegetation::Plants::new(world, cx, cz, ground, far, bare);
     let mut vertex_count: u32 = 0;
     let mut water_vertex_count: u32 = 0;
     let mut mask_a: Vec<Option<MaskCell>> = Vec::new();
@@ -448,8 +453,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     let mut sprays = plants.sprays;
     let (mut crowns, mut hulls) = (Vec::new(), Vec::new());
     let wood = if far { &mut crowns } else { &mut plants.trees };
-    spruce::build(wood, &mut sprays, world, cx, cz, far);
-    oak::build(wood, &mut sprays, world, cx, cz, far);
+    spruce::build(wood, &mut sprays, world, cx, cz, far, bare);
+    oak::build(wood, &mut sprays, world, cx, cz, far, bare);
     if far {
         spruce::hulls(&mut hulls, world, cx, cz);
         oak::hulls(&mut hulls, world, cx, cz);
@@ -466,6 +471,9 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         }
     }
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
+    if bare {
+        sprays = Default::default();
+    }
     let mut vertices = Vec::with_capacity(
         vertex_count as usize * FLOATS_PER_VERTEX
             + plants.trees.len() + crowns.len() + hulls.len()

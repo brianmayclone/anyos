@@ -313,7 +313,7 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
     let mut spans = [[[0; 2]; CHUNKS]; PARTS.len()];
     for i in 0..CHUNKS {
         let (cx, cz) = (rx * SIDE + i as i32 % SIDE, rz * SIDE + i as i32 / SIDE);
-        let mesh = build(world, cx, cz, land.chunk(cx, cz), true);
+        let mesh = build(world, cx, cz, land.chunk(cx, cz), true, false);
         let of = |kind| {
             let (first, count) = mesh.ranges.all(kind);
             &mesh.vertices[first as usize * FLOATS_PER_VERTEX..(first + count) as usize * FLOATS_PER_VERTEX]
