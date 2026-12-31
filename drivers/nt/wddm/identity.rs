@@ -11,6 +11,25 @@ pub enum Who {
     User,
 }
 
+/// Threads that work for somebody else just now. Each card has a thread of its own.
+pub struct Others(Vec<u32>);
+impl Others {
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+    pub fn begin(&mut self, thread: u32) {
+        self.0.push(thread);
+    }
+    pub fn end(&mut self, thread: u32) {
+        if let Some(i) = self.0.iter().rposition(|t| *t == thread) {
+            self.0.swap_remove(i);
+        }
+    }
+    pub fn who(&self, thread: u32) -> Who {
+        if self.0.contains(&thread) { Who::User } else { Who::System }
+    }
+}
+
 /// Enabled, by default and always
 const GROUP: u32 = 7;
 /// An integrity level that counts

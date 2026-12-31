@@ -343,7 +343,7 @@ impl<G: Ground> Engine<G> {
         Ok(d.handle)
     }
     fn create_context(&mut self, ours: u64, device: u64, node: u32, flags: u32, private: &[u8]) -> Result<Context> {
-        let (at, private_bytes) = (private.as_ptr() as u64, private.len() as u32);
+        let (at, private_bytes) = (list(private), private.len() as u32);
         let handle = ours;
         let mut c = CreateContext { handle, node, engines: 1, flags, private: at, private_bytes, ..Default::default() };
         self.open_call(Function::CreateContext, device, &raw mut c as u64)?;

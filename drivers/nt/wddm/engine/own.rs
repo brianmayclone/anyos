@@ -14,6 +14,7 @@ use super::{
         tables::Place,
         PAGE,
     },
+    super::schedule::abi::list,
     driver::{what_of, SYSTEM},
     Engine, Ground, Pages, Result, INVALID, MOST_PRIVATE, NO_SPACE,
 };
@@ -123,7 +124,7 @@ impl<G: Ground> Engine<G> {
                 let bytes = self.books.allocations.get(&id).ok_or(INVALID)?.bytes;
                 self.show_and(id, |at, address| match data {
                     Some((data, length)) => {
-                        Operation::Context { address, bytes, private: data.as_ptr() as u64, private_bytes: *length }
+                        Operation::Context { address, bytes, private: list(data), private_bytes: *length }
                     }
                     None => Operation::Init { allocation: id, at, address },
                 })

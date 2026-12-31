@@ -18,6 +18,19 @@ pub(super) fn level(level: u8) {
 pub(super) fn on() -> bool {
     LEVEL.load(Ordering::Relaxed) != 0
 }
+/// A call into the driver: its name and the start of what it gets, and later its answer
+pub(super) fn entering(name: &dyn core::fmt::Debug, handle: u64, argument: u64) {
+    // Memory of the kernel only, so a plain number is not read.
+    if on() && argument >= 0xffff_8000_0000_0000 {
+        let words: [u64; 8] = unsafe { (argument as *const [u64; 8]).read_unaligned() };
+        crate::serial_println!("NT enters {:?} of {:#x} with {:x?}", name, handle, words);
+    }
+}
+pub(super) fn left(name: &dyn core::fmt::Debug, status: u32) {
+    if on() {
+        crate::serial_println!("NT left {:?}: {:#x}", name, status);
+    }
+}
 /// The provider hands over its control block: next block at 0x10, session at
 /// 0x18, level at 0x29, flags at 0x2c.
 unsafe extern "win64" fn register(

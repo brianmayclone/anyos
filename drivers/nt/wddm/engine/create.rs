@@ -4,6 +4,7 @@ use super::{
     super::{
         abi_full::Place as Function,
         memory::abi::{AllocationInfo, CreateAllocation, HandleList, OpenAllocation, OpenInfo},
+        schedule::abi::list_mut,
     },
     books::{Foreign, Resource},
     Engine, Ground, Result, Wish, INVALID, MOST_PRIVATE, NO_SPACE,
@@ -46,14 +47,14 @@ impl<G: Ground> Engine<G> {
             return Err(INVALID);
         }
         let info = |p: &mut Vec<u8>| AllocationInfo {
-            private: p.as_mut_ptr() as u64,
+            private: list_mut(p),
             private_bytes: p.len() as u32,
             ..Default::default()
         };
         let mut all: Vec<AllocationInfo> = private.iter_mut().map(info).collect();
         let count = all.len() as u32;
         let mut create = CreateAllocation {
-            private: common.as_mut_ptr() as u64,
+            private: list_mut(&mut common),
             private_bytes: common.len() as u32,
             count,
             list: all.as_mut_ptr() as u64,
@@ -105,7 +106,7 @@ impl<G: Ground> Engine<G> {
         let mut open = OpenAllocation {
             count: list.len() as u32,
             list: list.as_mut_ptr() as u64,
-            private: common.as_mut_ptr() as u64,
+            private: list_mut(common),
             private_bytes: common.len() as u32,
             flags: CREATE,
             ..Default::default()

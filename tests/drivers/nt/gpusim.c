@@ -266,7 +266,10 @@ static API u32 close_allocation(void *device, void *c) {
 	u64 name = AT(u64 *, c, 8)[0] ^ 1;
 	return name >= (u64)allocations && name < (u64)(allocations + 256) && AT(u32, name, 8) ? OK : INVALID;
 }
+// Data of no length is a null pointer, and drivers rely on that.
+#define EMPTY(p, at, bytes) (!AT(u32, p, bytes) && AT(u64, p, at))
 static API u32 create_context(void *device, void *c) {
+	if (EMPTY(c, 24, 32)) return INVALID;
 	for (int i = 0; i < 16; i++) if (!contexts[i].used) {
 		contexts[i].used = 1;
 		contexts[i].root = ~0ull;
