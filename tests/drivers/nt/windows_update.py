@@ -42,7 +42,8 @@ def run(args, work):
     disk.unlink(missing_ok=True)
     app = built.pop("settings")
     overlay(base, disk, [(flat, "/System/kernel.bin"), (app, "/Applications/Settings.app/Settings"),
-                         *((path, f"/System/bin/{name}") for name, path in built.items())])
+                         *((path, f"/System/bin/{name}") for name, path in built.items()),
+                         *([(args.anyui, "/Libraries/libanyui.so")] if args.anyui else [])])
     inject_esp_kernel(base / DISK, disk, flat)
     os.environ["ANYOS_VM_PREVIEW_LABEL"] = "AMD-Intel/Windows Update"
     boot = argparse.Namespace(output=args.output, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
@@ -71,6 +72,7 @@ if __name__ == "__main__":
     cli.add_argument("--base", type=Path, default=REPO / "build/common-base/current")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--kernel", type=Path, required=True)
+    cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
     cli.add_argument("--output", type=Path, required=True)
     args = cli.parse_args()
     args.output = args.output.resolve()
