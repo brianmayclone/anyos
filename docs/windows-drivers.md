@@ -451,6 +451,11 @@ as `device:vendor`, the revision and the SHA-256 of the driver:
 The kernel must delete the file before it loads the driver, so that a failed
 start is not repeated.
 
+Device Manager offers this test only for the cards of virtual machines
+(`libdevices::display::testable`), and says on a real card that the driver is
+stored. A vendor's driver that fails can still stop the whole system. That stays
+until one has run on a real card. `driverctl package-try` works for every card.
+
 `tests/drivers/nt/package.py` stores the unmodified package of viogpudo in a VM,
 refuses changed, unsigned and incomplete ones, plans and calls off the test, and
 removes the package. No driver starts in it. `driver_add.py` takes the way of
