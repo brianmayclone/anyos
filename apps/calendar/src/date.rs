@@ -129,15 +129,6 @@ pub fn day_month(d: u32, m: u32) -> String {
     }
 }
 
-/// The first letters of a month. In French, some months need four.
-pub fn month_short(m: u32) -> String {
-    match lang() {
-        "fr" => month_name(m).to_lowercase().chars().take(if matches!(m, 1 | 2 | 6 | 7) { 4 } else { 3 }).collect(),
-        "it" | "es" | "pl" => month_name(m).to_lowercase().chars().take(3).collect(),
-        _ => month_name(m).chars().take(3).collect(),
-    }
-}
-
 /// What stands in front of the number of a week
 pub fn week_prefix() -> &'static str {
     match lang() {
