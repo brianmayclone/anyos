@@ -196,8 +196,13 @@ fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Resu
     }
     // These IDs describe the integrated MAC, not the board. Only Intel AX201
     // SKUs explicitly paired with an HR radio in Linux v6.8 iwlwifi/pcie/drv.c.
-    // In particular, do not report the Killer 1651/1652 or the JF radios.
+    // Killer AX1650s and AX1650i are AX201 boards under the vendor ID of Intel
+    // or Rivet Networks, with the same image and radio. The JF radios are not
+    // reported. `identify` checks the radio of every board once more.
+    let killer = matches!(subsystem >> 16, 0x1651 | 0x1652)
+        && matches!(subsystem as u16, 0x8086 | 0x1a56);
     if family.integrated()
+        && !killer
         && (subsystem as u16 != 0x8086
             || !match subsystem >> 16 {
                 0x0070 | 0x0074 | 0x0078 | 0x007c | 0x2074 | 0x4070 => true,

@@ -377,7 +377,7 @@ fn comet_lake_integrated_mac_needs_both_board_and_radio_identity() {
             assert!(radio(rev, rf).is_err());
         }
     }
-    for subsystem in [0x007417aa, 0x16518086, 0x16528086, 0x00848086, 0x00008086] {
+    for subsystem in [0x007417aa, 0x165117aa, 0x00741a56, 0x15521a56, 0x00848086, 0x00008086] {
         pci[11] = subsystem;
         assert!(candidate(0x02f0, |a| pci[a as usize / 4]).is_err());
     }
@@ -415,10 +415,23 @@ fn qu_step_selects_image_and_chipset_selects_timing() {
             (0x6074, matches!(device, 0x4df0 | 0xa0f0)),
             (0x0a10, device == 0xa0f0),
             (0x0030, false),
-            (0x1651, false),
+            (0x1550, false),
         ] {
             pci[11] = board << 16 | 0x8086;
             assert_eq!(candidate(device, |a| pci[a as usize / 4]).is_ok(), allowed);
+        }
+    }
+    // Killer boards carry one of two vendor IDs, and still need the HR2 radio.
+    for device in [0x02f0, 0x06f0, 0x34f0, 0x3df0, 0x4df0, 0x43f0, 0xa0f0] {
+        for subsystem in [0x16518086, 0x16528086, 0x16511a56, 0x16521a56] {
+            let mut pci = config(device);
+            pci[11] = subsystem;
+            let id = candidate(device, |a| pci[a as usize / 4]).unwrap();
+            let radio = |rf| identify(id, |a| if a == 0x28 { 0x351 } else { rf });
+            assert_eq!(radio(0x10a100), Ok(Family::Ax201), "{device:x} {subsystem:x}");
+            for other in [0x105100, 0x10c100, 0x1010a100] {
+                assert!(radio(other).is_err(), "{device:x} {subsystem:x} {other:x}");
+            }
         }
     }
     assert_eq!(preflight::soc(0x02f0), [4, 500]);
