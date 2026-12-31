@@ -28,9 +28,10 @@ pub fn look(source: &librtf::Document, style: &librtf::Style, missed: &mut Misse
     };
     let lines = || extra.iter().rev().find_map(|c| underline(&c.word));
     missed.changes |= has(extra, "revised") || has(extra, "deleted");
-    let effects = ["outl", "shad", "embo", "impr", "up", "dn", "chbrdr"];
+    let effects = ["outl", "shad", "embo", "impr", "chbrdr"];
     missed.effects |= effects.iter().any(|w| has(extra, w)) || value(extra, "charscalex").is_some();
     let spoken = value(extra, "lang").or_else(|| value(&source.settings, "deflang")).unwrap_or(0);
+    let raised = |word: &str| value(extra, word).is_some_and(|by| by > 0);
     Look {
         font: Rc::from(font),
         size: if style.half_points == 0 { 24 } else { style.half_points },
@@ -39,6 +40,9 @@ pub fn look(source: &librtf::Document, style: &librtf::Style, missed: &mut Misse
         strike: style.strike,
         underline: if style.underline { lines().unwrap_or(Underline::Single) } else { Underline::None },
         shift: match style.shift {
+            // LibreOffice writes how far the letters stand above or below the line.
+            librtf::Shift::None if raised("up") => Shift::Super,
+            librtf::Shift::None if raised("dn") => Shift::Sub,
             librtf::Shift::None => Shift::None,
             librtf::Shift::Super => Shift::Super,
             librtf::Shift::Sub => Shift::Sub,
