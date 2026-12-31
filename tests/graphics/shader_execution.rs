@@ -957,6 +957,14 @@ fn only_boughs_give_way_to_the_wind() {
         assert!((p[2] - 102.0 - (p[0] - 118.0) / 3.0).abs() < 0.001, "{p:?}");
     }
     assert!((tip[0][0] - tip[1][0]).abs() < 0.001 && (tip[0][2] - tip[1][2]).abs() < 0.001);
+    // The shadow of a bough falls from where it is seen. The land moves in
+    // neither, whichever normal it has.
+    for normal in [[0.0, 0.8, 0.0], [0.3, 0.6, 0.2], [0.0, 1.0, 0.0], [0.0, 3.4, 0.0], [0.0, 7.0, 0.0]] {
+        for (uv, stuff) in [(-0.3, 0.65), (-0.3, 0.0), (0.3, 0.0), (-0.3, 0.03)] {
+            let [seen, shade] = [forger_gpu::VS_TERRAIN, forger_gpu::VS_SHADOW].map(|s| at(s, normal, uv, stuff, [0.9, 0.3]));
+            assert!((0..4).all(|k| (seen[k] - shade[k]).abs() < 0.0001), "{normal:?} {uv} {stuff}: {seen:?} {shade:?}");
+        }
+    }
     for s in both {
         for (normal, uv, stuff) in [([0.0, 1.0, 0.0], -0.3, 0.65), ([0.0, 0.8, 0.0], 0.3, 0.0), ([0.0, 0.8, 0.0], -0.3, 0.03)] {
             assert_eq!(at(s, normal, uv, stuff, [0.9, 0.3]), [118.0, 71.0, 102.0, 1.0]);

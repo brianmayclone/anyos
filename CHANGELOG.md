@@ -90,6 +90,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Without a 3D card, gravel, sand, grass and snow meet in smooth lines instead of a zigzag along the blocks. (#3080)
 - The middle of a sunflower stays with its petals in the wind, and its head is closed from behind. (#3081)
 - While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
+- With a 3D card, the shadows of trees move with their boughs in the wind. (#2303)
 
 ## 0.7.10701 (2026-12-31)
 
