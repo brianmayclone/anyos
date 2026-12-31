@@ -133,6 +133,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - A program that ends at the wrong moment no longer leaves others waiting for its message (#2753, #2754, #2755).
 
+### Forger
+
+- Forger runs more smoothly on slow graphics cards, most of all at the lake and in the castle. (Refs #2303)
+- Moonlight on water is a soft path that glitters close by, no longer a row of hard white stripes.
+- Rock on slopes comes through the grass with clear, uneven edges instead of slanted streaks.
+- The ground around a cactus follows the slope without a gap, and a cactus beside a tree is round like all others.
+
 ## 0.6.10009 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).
