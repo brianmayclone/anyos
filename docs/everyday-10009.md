@@ -169,6 +169,16 @@ weiterhin beide „Thunderbird“ (#3028). Ohne Internet und Audio erschien
 ohne Eingabe einer Adresse. Der Hauptprozess endete mit Status 0.
 Kontoeinrichtung, Versand und Empfang bleiben ungeprüft.
 
+**L08 · Blender 3.4.1 für Linux**
+Auf 0.6.10009 startete ich Blender zweimal über das Appmenü im selben
+Systemlauf. Beide Aufrufe hatten nur den Programmnamen als Argument.
+Beim ersten Start öffnete ich `CubeNeu.blend` aus „Recent Files“.
+Der Würfel stand auf X = 2. Strg+Q ergab Status 0. Beim zweiten Start
+schloss ich den Startbildschirm mit Esc. Der Standardwürfel stand auf
+X = 0. Strg+Q ergab Status 1. In beiden Fällen blieb die Szene unverändert
+und Blender meldete „Blender quit“. Der Startweg allein erklärt den
+Unterschied nicht. Die Ursache bleibt offen (#3015).
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
