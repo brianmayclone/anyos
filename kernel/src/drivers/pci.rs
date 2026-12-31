@@ -149,14 +149,17 @@ pub(crate) fn bar(p: &PciDevice, index: usize) -> Option<Bar> {
         access(at + 4, 4, Some(u32::MAX))?;
         size |= u64::from(access(at + 4, 4, None)?) << 32;
         access(at + 4, 4, Some(p.bars[index + 1]))?;
-    } else {
-        size |= 0xffff_ffff_0000_0000;
     }
     access(4, 2, Some(command))?;
-    let size = !(size & (u64::from(mask) | 0xffff_ffff_0000_0000) | if io { 0xffff_0000 } else { 0 });
-    let bytes = size.wrapping_add(1) as usize;
+    let bytes = window(size & (u64::from(mask) | 0xffff_ffff_0000_0000));
     let valid = bytes.is_power_of_two() && bytes <= 256 << 30 && base % bytes as u64 == 0;
     valid.then_some(Bar { base, bytes, io })
+}
+
+/// Size of a range from what its register keeps of all ones. The lowest bit
+/// counts: some devices leave out the highest ones. Zero for no range.
+pub(crate) fn window(kept: u64) -> usize {
+    (kept & kept.wrapping_neg()) as usize
 }
 
 /// Turn memory and port decoding on and device DMA on or off. The legacy

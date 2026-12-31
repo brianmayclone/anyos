@@ -158,7 +158,7 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 
 Graphics cards use the drivers of their makers as well
 ([#3105](https://github.com/brianmayclone/anyos/issues/3105)). No graphics
-driver runs yet. See [Graphics packages](#graphics-packages) and
+driver of a physical card runs yet. See [Graphics packages](#graphics-packages) and
 [Display drivers](#display-drivers).
 
 ## Disk drivers (step 1)
@@ -416,7 +416,12 @@ Device Manager stores a package of the class Display, but nothing starts it.
   Each is checked against the list while it is copied. Files that the maker
   packed as `name.dl_` are unpacked first. 1 GiB of the disk stays free.
 - Removal deletes the package and calls off a planned test.
-- System Update and Install Preparation skip these packages.
+- Install Preparation skips these packages.
+- System Update stores the package that Microsoft offers for the card, also at
+  the first login and without a question. It asks the catalog for the exact
+  board first and reads there which boards a package serves, so nothing is
+  loaded that does not fit. Archives up to 2 GiB are unpacked piece by piece.
+  Settings shows such a driver as stored, not in use.
 
 `driverctl` does the work in a process of its own, since copying takes minutes.
 It asks for an administrator:
@@ -438,8 +443,7 @@ as `device:vendor`, the revision and the SHA-256 of the driver:
 ```
 
 The kernel must delete the file before it loads the driver, so that a failed
-start is not repeated. The kernel does not read it yet, so a planned test has
-no effect so far.
+start is not repeated.
 
 `tests/drivers/nt/package.py` stores the unmodified package of viogpudo in a VM,
 refuses changed, unsigned and incomplete ones, plans and calls off the test, and
@@ -449,14 +453,24 @@ removes the package. No driver starts in it.
 for the card, it writes what Windows programs look for: `Enum\PCI` with the
 place of the card, the class key with the libraries that the INF names, such as
 `VulkanDriverName`, and a link to the package in `DriverStore\FileRepository`.
-Otherwise it removes these entries, so programs use the parts of anyOS. This has
-not run with a card yet.
+Otherwise only the device is there, without a driver, so that a setup finds the
+card and programs use the parts of anyOS.
 
-A setup program for Windows calls `newdev.dll`, for example `DiInstallDriver`.
-WXE opens the INF with Device Manager, where the user sees the checked package
-and decides. The setup gets no rights in the kernel. The call returns before the
-decision, so it fails with `ERROR_CANCELLED` (1223) and the setup may report
-that no driver was installed.
+A setup program for Windows calls `newdev.dll`, for example `DiInstallDriver`,
+or the driver lists of `setupapi.dll`. If an administrator approved the setup,
+the kernel starts `driverctl package-setup` with the INF. It checks the
+signature of every file, stores its own copy for the card that fits and answers.
+The setup gets no rights in the kernel, and the driver does not start by that.
+Success means that the package is stored. A package without a valid signature
+gets `TRUST_E_NOSIGNATURE`. For a program without approval, and for other kinds
+of drivers, WXE opens the INF with Device Manager. The user decides there after
+the call has returned, so it fails with `ERROR_CANCELLED` (1223).
+
+`tests/drivers/nt/setup_handover.py` runs this in a VM with the unmodified
+package of viogpudo: programs of both widths install it in both ways, a changed
+one is refused, and after an order for one test the driver runs at the next
+start and is in the registry. `tests/drivers/nt/windows_update.py` does the same
+with the package that the VM loads from Microsoft itself.
 
 Checked on the host with the unmodified packages NVIDIA 621.47 (RTX 5090) and
 Intel 31.0.101.2146 (8086:9b41): both INFs match, and the signatures of INF
