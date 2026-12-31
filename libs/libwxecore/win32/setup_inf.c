@@ -624,6 +624,40 @@ int WIN(SetupCopyOEMInfA, 32)
     return 1;
 }
 
+int WIN(SetupCopyOEMInfW, 32)
+    SetupCopyOEMInfW(const u16 *source, const u16 *media, u32 kind, u32 style, u16 *out, u32 size,
+                     u32 *required, u16 **component) {
+    (void)media;
+    char from[INF_PATH], to[INF_PATH], *leaf = NULL;
+    if (!source) return inf_fail(87);
+    if (!inf_ansi(source, from)) return inf_fail(1113);
+    // The name of the copy has only plain letters, so both lengths agree.
+    if (!SetupCopyOEMInfA(from, NULL, kind, style, to, out && size < INF_PATH ? size : INF_PATH, required, &leaf)) return 0;
+    for (u32 i = 0; out && i <= inf_length(to); ++i) out[i] = (u8)to[i];
+    if (out && component) *component = out + (leaf - to);
+    return 1;
+}
+
+// Remove the copy of an INF. The programs that it has installed stay.
+int WIN(SetupUninstallOEMInfA, 12) SetupUninstallOEMInfA(const char *name, u32 flags, void *reserved) {
+    enum { FORCE = 1, DIGITS = 18 };
+    if (!name || (flags & ~(u32)FORCE) || reserved) return inf_fail(87);
+    char path[INF_PATH] = "C:\\Windows\\INF\\oem";
+    unsigned at = DIGITS, n = 3;
+    for (unsigned i = 0; i < 3; ++i)
+        if ((name[i] | 0x20) != "oem"[i]) return inf_fail(0xe000023c); // not a third-party INF
+    while (name[n] >= '0' && name[n] <= '9' && n < 8) path[at++] = name[n++];
+    if (n == 3) return inf_fail(0xe000023c);
+    for (unsigned i = 0; i < 5; ++i)
+        if ((name[n + i] | (i && i < 4 ? 0x20 : 0)) != ".inf"[i]) return inf_fail(0xe000023c);
+    __builtin_memcpy(path + at, ".inf", 5);
+    return DeleteFileA(path);
+}
+int WIN(SetupUninstallOEMInfW, 12) SetupUninstallOEMInfW(const u16 *name, u32 flags, void *reserved) {
+    char text[INF_PATH];
+    if (!name || !inf_ansi(name, text)) return inf_fail(87);
+    return SetupUninstallOEMInfA(text, flags, reserved);
+}
 #include "setup_classes.h"
 
 // PE32 programs see no device nodes, so no set is ever valid there. The nodes

@@ -2,6 +2,7 @@
 #include <stdint.h>
 typedef uintptr_t H;
 typedef unsigned U;
+enum { LIST = sizeof(H) == 8 ? 13 : 17 }; // words of a STARTUPINFOW
 typedef uint16_t W;
 #define API __declspec(dllimport) __stdcall
 API __declspec(noreturn) void ExitProcess(U);
@@ -44,10 +45,10 @@ void mainCRTStartup(void) {
         ExitProcess(18);
     }
 
-    static H normal[13];
+    static H normal[LIST];
     normal[0] = sizeof normal;
     static W sleeper[] = L"C:\\game\\attribute.exe !";
-    H other[3];
+    H other[4];
     if (!CreateProcessW(0, sleeper, 0, 0, 0, 0, 0, 0, normal, other)) ExitProcess(19);
     U code;
     if (TerminateProcess(other[1], 70) || GetLastError() != 6 ||
@@ -67,7 +68,7 @@ void mainCRTStartup(void) {
     if (InitializeProcThreadAttributeList(list, 2, 0, &size) || GetLastError() != 122 ||
         !InitializeProcThreadAttributeList(list, 2, 0, &size))
         ExitProcess(2);
-    H policy[2] = {0, 1ULL << 28};
+    unsigned long long policy[2] = {0, 1ULL << 28};
     if (UpdateProcThreadAttribute(list, 0, 0x20007, policy, sizeof policy, 0, 0) ||
         GetLastError() != 50)
         ExitProcess(13);
@@ -90,10 +91,10 @@ void mainCRTStartup(void) {
         !UpdateProcThreadAttribute(list, 0, 0x20002, selected, sizeof selected, 0, 0) ||
         UpdateProcThreadAttribute(list, 0, 0x20002, handles, sizeof handles, 0, 0))
         ExitProcess(4);
-    static H startup[14];
-    H child[3];
+    static H startup[LIST + 1];
+    H child[4];
     startup[0] = sizeof startup;
-    startup[13] = (H)list;
+    startup[LIST] = (H)list;
     if (CreateProcessW(0, line, 0, 0, 0, 0x80000, 0, 0, startup, child))
         ExitProcess(5);
     if (!CreateProcessW(0, line, 0, 0, 1, 0x80000, 0, 0, startup, child))

@@ -75,6 +75,22 @@ u32 WIN(NtMapViewOfSection, 40) NtMapViewOfSection(u32 section, u32 process, voi
     *base = view;
     return 0;
 }
+// The kernel answers with the record of 64-bit programs. Chromium asks for the
+// size of the memory that another process gave it.
+u32 WIN(NtQuerySection, 20) NtQuerySection(u32 section, u32 kind, void *out, u32 room, u32 *returned) {
+    enum { QUERY_SECTION = 0x12, BASIC = 0, BAD_KIND = 0xc0000003u, BAD_LENGTH = 0xc0000004u };
+    struct { uint64_t base; u32 attributes, unused; uint64_t size; } wide;
+    struct { u32 base, attributes; uint64_t size; } basic;
+    if (kind != BASIC) return BAD_KIND;
+    if (room < sizeof basic) return BAD_LENGTH;
+    if (!out) return NT_FAULT;
+    const u32 status = wxe_call8(QUERY_SECTION, section, BASIC, U(&wide), sizeof wide, 0, 0, 0, 0);
+    if (status) return status;
+    basic.base = (u32)wide.base, basic.attributes = wide.attributes, basic.size = wide.size;
+    __builtin_memcpy(out, &basic, sizeof basic);
+    if (returned) *returned = sizeof basic;
+    return 0;
+}
 u32 WIN(NtUnmapViewOfSection, 8) NtUnmapViewOfSection(u32 process, void *base) {
     u32 region[7]; // Any address inside the view names it.
     if (process != CURRENT_PROCESS) return NT_NOT_SUPPORTED;

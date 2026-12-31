@@ -224,6 +224,7 @@ static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
 }
 
 #include "derived64.h"
+#include "static_box.h"
 static void register_named(uintptr_t name, int wide);
 static uintptr_t make_carrier(uintptr_t parent, u32 style);
 static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier);
@@ -255,7 +256,7 @@ static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
         if (cls == 0x83 || cls == 0x84) cls = (uintptr_t)wxe_control_name((int)cls - 0x80, #S[0] == 'W'); \
         register_named(cls, #S[0] == 'W'); /* drawn in the process, unlike the other controls */ \
-        if (!(style & 0x40000000) && control_index(cls, #S[0] == 'W') == 2) { \
+        if (control_index(cls, #S[0] == 'W') == 2 && own_static_box(style, title, #S[0] == 'W')) { \
             register_named((uintptr_t)L"WxeStatic", 1); \
             cls = #S[0] == 'W' ? (uintptr_t)L"WxeStatic" : (uintptr_t)"WxeStatic"; \
         } \

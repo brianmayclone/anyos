@@ -173,6 +173,7 @@ static struct {
     ServiceHandlerEx extended;
     void *context;
     u32 accepted; // dwControlsAccepted of the last status
+    u32 state;    // dwCurrentState of the last status, 0 before the first
 } dispatcher;
 extern u32 wxe_desktop_session(void);
 
@@ -215,8 +216,10 @@ int WIN(SetServiceStatus, 8) SetServiceStatus(Handle handle, const u32 *status) 
     if (!status)
         return fail(INVALID);
     u32 err = WxeService(SC_STATUS, (Handle)status, 0, 0);
-    if (!err)
+    if (!err) {
         __atomic_store_n(&dispatcher.accepted, status[2], __ATOMIC_RELEASE);
+        __atomic_store_n(&dispatcher.state, status[1], __ATOMIC_RELEASE);
+    }
     return err ? fail(err) : 1;
 }
 static u32 __stdcall service_worker(void *arg) {
@@ -260,7 +263,9 @@ static u32 serve_controls(Handle thread, u32 seen) {
         if (err == NO_ACTIVE_SERVICE)
             return 0;
         if (err == 997) {
-            u32 result = dispatch_wait(thread, 10);
+            u32 result = 258;
+            if (thread) result = dispatch_wait(thread, 10);
+            else Sleep(10);
             if (result == 258) {
                 watch_session(&seen, &tick);
                 err = 0;
@@ -272,8 +277,14 @@ static u32 serve_controls(Handle thread, u32 seen) {
             err = WxeService(SC_POLL, (Handle)&code, 0, 0);
             if (err == NO_ACTIVE_SERVICE)
                 return 0;
-            if (err == 997)
-                return 1067;
+            // A service runs on without this thread until it reports its end.
+            // Those of .NET return from ServiceMain once they have started.
+            if (err == 997) {
+                if (!__atomic_load_n(&dispatcher.state, __ATOMIC_ACQUIRE)) return 1067;
+                thread = 0;
+                err = 0;
+                continue;
+            }
         }
         if (err)
             return err;
@@ -346,6 +357,7 @@ static int dispatch_service(ServiceMain main, ServiceMainA ansi) {
     enter();
     dispatcher.active = 1;
     dispatcher.accepted = 0;
+    dispatcher.state = 0;
     leave();
     u32 session = wxe_desktop_session();
     Handle thread = CreateThread(NULL, 0, service_worker, work, 0, NULL);

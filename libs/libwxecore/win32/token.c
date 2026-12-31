@@ -8,6 +8,7 @@
 #include "file_rights.h"
 #include "object_list.h"
 #ifdef _M_IX86
+#include "native_process32.h"
 extern void *malloc(size_t);
 extern void free(void *);
 #define sid_alloc malloc
@@ -58,19 +59,11 @@ DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 #endif
 // Whether this thread has fewer rights than its process.
 int wxe_thread_is_limited(void) {
-#ifdef _M_IX86
-    return 1; // PE32 only gets the lower half of the answer.
-#else
     return WxeRestrict(1, 0, 0) != WxeRestrict(0, UINTPTR_MAX, 0);
-#endif
 }
 // The user of this process, whoever this thread runs as.
 static int process_identity(u32 *out) {
-#ifdef _M_IX86
-    return wxe_call(0x31d, 19, (uintptr_t)out, 0, 0) == 1;
-#else
     return WxeRestrict(19, (uintptr_t)out, 0) == 1;
-#endif
 }
 static int thread_identity(u32 *out, u32 *level, u32 *session) {
     if (wxe_rpc_thread_identity(out)) {
@@ -80,13 +73,11 @@ static int thread_identity(u32 *out, u32 *level, u32 *session) {
     }
     *level = *thread_level() & 3;
     *session = *thread_level() >> SESSION_SHIFT;
-#ifndef _M_IX86
     // Set by the creator of this process for its first thread
     if (!*level && WxeRestrict(0, UINTPTR_MAX, 0) != WxeRestrict(1, 0, 0)) {
         *level = 2;
         *session = own_session();
     }
-#endif
     return *level && WxeCurrentPrincipal(out);
 }
 
@@ -148,23 +139,16 @@ static int empty_credentials(const void *filter, u32 flags, u32 *count, void ***
         return error(1312); // ERROR_NO_SUCH_LOGON_SESSION
     return error(1168); // ERROR_NOT_FOUND
 }
-#ifdef _M_IX86
-int WIN(CredEnumerateW, 16) CredEnumerateW(const u16 *filter, u32 flags, u32 *count, void ***entries) {
-    return empty_credentials(filter, flags, count, entries);
-}
-#endif
 int WIN(CredEnumerateA, 16) CredEnumerateA(const char *filter, u32 flags, u32 *count, void ***entries) {
-#ifndef _M_IX86
     // Say that there are entries this form cannot return.
-    void CredFree(void *);
-    int CredEnumerateW(const u16 *, u32, u32 *, void ***);
+    void __stdcall CredFree(void *);
+    int __stdcall CredEnumerateW(const u16 *, u32, u32 *, void ***);
     if (count && entries && !(flags && filter) && CredEnumerateW(NULL, flags, count, entries)) {
         CredFree(*entries);
         *count = 0;
         *entries = NULL;
         return error(50);
     }
-#endif
     return empty_credentials(filter, flags, count, entries);
 }
 
@@ -206,19 +190,7 @@ static void set_traverse(uintptr_t handle, u32 state) {
     }
     leave();
 }
-#ifndef _M_IX86
 #include "restricted.h"
-#else
-// A process stays in the session it was started in.
-int WIN(SetTokenInformation, 16) SetTokenInformation(uintptr_t handle, u32 kind, const void *info, u32 length) {
-    enum { SESSION = 12 };
-    Token token;
-    if (!lookup(handle, &token)) return error(6);
-    if (kind != SESSION) return error(50);
-    if (!info || length < sizeof(u32)) return error(24);
-    return *(const u32 *)info == token.session ? 1 : error(1314);
-}
-#endif
 // The new handle stands for the token of this process.
 static void own_token(uintptr_t handle) {
     enter();
@@ -249,26 +221,18 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
     rights = requested(rights, known);
     if (!(rights & known) || (rights & ~known))
         return error(5);
-#ifdef _M_IX86
-    if (!allocate(owner[0], rights, 1, 0, owner[1], out)) return 0;
-    if (process == UINTPTR_MAX) own_token(*out);
-    return 1;
-#else
     uint64_t limits = process_limits(process);
     if (!limits && process != UINTPTR_MAX) return 0;
     if (!allocate(owner[0], rights, 1, 0, owner[1], out)) return 0;
     set_limits(*out, limits, process == UINTPTR_MAX);
     if (process == UINTPTR_MAX) own_token(*out);
     return 1;
-#endif
 }
 static int duplicate(const Token *token, u32 rights, u32 type, u32 level, uintptr_t *out) {
     if (!allocate(token->principal, rights, type, level, token->session, out)) return 0;
     set_traverse(*out, token->traverse);
-#ifndef _M_IX86
     set_limits(*out, token->limits, 0);
     set_acl(*out, token->acl);
-#endif
     return 1;
 }
 // Both levels describe the local caller for SID and membership queries.
@@ -405,10 +369,11 @@ void WIN(RtlFreeUnicodeString, 4) RtlFreeUnicodeString(TokenString *path) {
 }
 
 // Identities in the order of a token, as in restricted.h
-enum { TOKEN_USER_ID = 1, TOKEN_GROUP_ID = 2, TOKEN_ADMINS = 4, TOKEN_MEMBERS = 8, TOKEN_EVERYONE = 16, TOKEN_LOGON = 32 };
+enum { TOKEN_USER_ID = 1, TOKEN_GROUP_ID = 2, TOKEN_ADMINS = 4, TOKEN_MEMBERS = 8, TOKEN_EVERYONE = 16, TOKEN_LOGON = 32,
+       TOKEN_INTERACTIVE = 64, TOKEN_IDENTITIES = 128 };
 
 static u32 identity_size(u32 bit) {
-    return bit == TOKEN_LOGON ? 20 : bit == TOKEN_MEMBERS || bit == TOKEN_EVERYONE ? 12 : 16;
+    return bit == TOKEN_LOGON ? 20 : bit == TOKEN_MEMBERS || bit == TOKEN_EVERYONE || bit == TOKEN_INTERACTIVE ? 12 : 16;
 }
 static void identity_sid(u32 *out, u32 bit, u32 principal, u32 session) {
     if (bit == TOKEN_USER_ID || bit == TOKEN_GROUP_ID)
@@ -421,22 +386,32 @@ static void identity_sid(u32 *out, u32 bit, u32 principal, u32 session) {
         out[4] = session;
     } else {
         out[0] = 0x101;
-        out[1] = (bit == TOKEN_MEMBERS ? 5u : 1u) << 24;
-        out[2] = bit == TOKEN_MEMBERS ? 11 : 0;
+        out[1] = (bit == TOKEN_EVERYONE ? 1u : 5u) << 24;
+        out[2] = bit == TOKEN_MEMBERS ? 11 : bit == TOKEN_INTERACTIVE ? 4 : 0;
     }
+}
+// The groups of a principal. Services are in session 0 and not at a desktop.
+static u32 group_set(u32 principal, u32 session) {
+    u32 set = TOKEN_GROUP_ID | TOKEN_EVERYONE | (administrator(principal & 65535) ? TOKEN_ADMINS : 0);
+    if (!desktop_member(principal)) return set;
+    set |= TOKEN_MEMBERS;
+    if (session) set |= TOKEN_INTERACTIVE;
+    if (session) set |= TOKEN_LOGON;
+    return set;
 }
 static u32 list_size(u32 set) {
     u32 size = sizeof(uintptr_t);
-    for (u32 bit = 1; bit < 64; bit <<= 1)
+    for (u32 bit = 1; bit < TOKEN_IDENTITIES; bit <<= 1)
         if (set & bit) size += sizeof(SidAttributes) + identity_size(bit);
     return size;
 }
 // TOKEN_GROUPS: the count, the records, then their SIDs
 static void list_identities(u32 *out, u32 set, u32 disabled, u32 principal, u32 session) {
-    static const u8 order[] = {TOKEN_USER_ID, TOKEN_GROUP_ID, TOKEN_ADMINS, TOKEN_LOGON, TOKEN_MEMBERS, TOKEN_EVERYONE};
+    static const u8 order[] = {TOKEN_USER_ID, TOKEN_GROUP_ID, TOKEN_ADMINS, TOKEN_LOGON, TOKEN_INTERACTIVE, TOKEN_MEMBERS,
+                               TOKEN_EVERYONE};
     SidAttributes *records = (SidAttributes *)((uintptr_t *)out + 1);
     u32 count = 0;
-    for (u32 bit = 1; bit < 64; bit <<= 1) count += !!(set & bit);
+    for (u32 bit = 1; bit < TOKEN_IDENTITIES; bit <<= 1) count += !!(set & bit);
     out[0] = count;
     u32 *id = (u32 *)(records + count);
     for (u32 i = 0; i < sizeof order; ++i) {
@@ -472,18 +447,14 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     token.traverse = process_traverse;
     if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && thread_identity(&token.principal, &token.level, &token.session)) {
         token.type = 2;
-#ifndef _M_IX86
         token.limits = WxeRestrict(LIMITS_THREAD, UINTPTR_MAX, 0) & ~VALID;
-#endif
     } else if (h == (uintptr_t)-5) {
         return error(1008);
     } else if (h == (uintptr_t)-4 || h == (uintptr_t)-6) {
         // Process and effective-token pseudo-handles are query-only.
         if (!process_identity(&token.principal))
             return error(5);
-#ifndef _M_IX86
         token.limits = WxeRestrict(LIMITS_PROCESS, UINTPTR_MAX, 0) & ~VALID;
-#endif
     } else {
         if (!lookup(h, &token))
             return error(6);
@@ -495,13 +466,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     u32 uid = value & 65535, gid = value >> 16, set = 0;
     u32 acl[14];
     if (kind == 2 || kind == 28) {
-        set = TOKEN_GROUP_ID | TOKEN_EVERYONE | (administrator(uid) ? TOKEN_ADMINS : 0);
-        if (desktop_member(value)) {
-            set |= TOKEN_MEMBERS;
-#ifndef _M_IX86
-            if (token.session) set |= TOKEN_LOGON;
-#endif
-        }
+        set = group_set(value, token.session);
         if (kind == 28) set &= TOKEN_LOGON;
         if (!set) return error(1168); // ERROR_NOT_FOUND, not part of a logon session
     }
@@ -531,7 +496,6 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     case 6: // TokenDefaultDacl
         *length = sizeof(uintptr_t) + (token.acl ? token.acl[0] >> 16 : standard_acl(acl, value));
         break;
-#ifndef _M_IX86
     case 10: // TokenStatistics
         *length = 56;
         break;
@@ -549,7 +513,6 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     case 27: // TokenMandatoryPolicy
         *length = 4;
         break;
-#endif
     case 3: // TokenPrivileges
         *length = token.traverse ? 16 : 4;
         break;
@@ -618,7 +581,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         out[5] = 0x7fffffff;
         out[6] = token.type;
         out[7] = token.type == 2 ? token.level : 0;
-        out[10] = 2 + administrator(uid) + (desktop_member(value) ? 1 + !!token.session : 0);
+        out[10] = (u32)__builtin_popcount(group_set(value, token.session));
         out[11] = token.traverse != 0;
         break;
     case 12:
@@ -693,10 +656,8 @@ int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int s
     *out = 0;
     const u32 known = 0xf01ff; // TOKEN_ALL_ACCESS
     access = requested(access, known);
-#ifndef _M_IX86
     if (wxe_is_child(thread))
         return (access & 14) && !(access & ~0x2000eu) ? open_first_thread(thread, access, out) : error(5);
-#endif
     if (thread != UINTPTR_MAX - 1)
         return error(6);
     u32 identity, level, session;
@@ -708,17 +669,13 @@ int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int s
     enter();
     if (tokens[*out % MAX_TOKENS].handle == *out) tokens[*out % MAX_TOKENS].borrowed = 1;
     leave();
-#ifndef _M_IX86
     set_limits(*out, WxeRestrict(LIMITS_THREAD, 0, 0) & ~VALID, 0);
-#endif
     return 1;
 }
 int WIN(RevertToSelf, 0) RevertToSelf(void) {
     wxe_rpc_revert();
     *thread_level() = 0;
-#ifndef _M_IX86
     if (!WxeRestrict(RUN_AS_PROCESS, 0, 0)) return 0;
-#endif
     u32 identity;
     return WxeCurrentPrincipal(&identity) ? 1 : error(5);
 }
@@ -799,14 +756,16 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
     *member = 0;
     if (!IsValidSid(group))
         return error(1337);
-    u32 identity;
+    u32 identity, session;
     uint64_t limits = 0;
     if (!h) {
+        // Who this thread acts for, in the session of that token
+        u32 level;
         if (!WxeCurrentPrincipal(&identity))
             return error(5);
-#ifndef _M_IX86
+        if (!thread_identity(&identity, &level, &session))
+            session = own_session();
         limits = WxeRestrict(LIMITS_THREAD, 0, 0);
-#endif
     } else {
         Token token;
         if (!lookup(h, &token))
@@ -814,6 +773,7 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
         if (token.type != 2 || !(token.rights & 8))
             return error(1349);
         identity = token.principal;
+        session = token.session;
         limits = token.limits;
     }
     u32 tmp[4];
@@ -834,13 +794,13 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
     tmp[0] = 0x101;
     if (EqualSid(group, (const u8 *)tmp))
         *member = 1;
-#ifndef _M_IX86
-    u32 bit = identity_of(group, identity, own_session());
+    sid(tmp, 5, 4, 0);
+    tmp[0] = 0x101;
+    if (EqualSid(group, (const u8 *)tmp) && desktop_member(identity) && session)
+        *member = 1;
+    u32 bit = identity_of(group, identity, session);
     if (bit == ID_LOGON && desktop_member(identity)) *member = 1;
     if (limits & bit || (limits & HAS_ONLY && !(limits >> 8 & bit))) *member = 0;
-#else
-    (void)limits;
-#endif
     return 1;
 }
 
@@ -859,6 +819,7 @@ typedef struct {
 } KnownAccount;
 static const KnownAccount known_accounts[] = {
     {{0x101, 1u << 24, 0, 0}, L"Everyone", L"", 5},
+    {{0x101, 5u << 24, 4, 0}, L"INTERACTIVE", L"NT AUTHORITY", 5},
     {{0x101, 5u << 24, 18, 0}, L"SYSTEM", L"NT AUTHORITY", 5},
     {{0x201, 5u << 24, 32, 544}, L"Administrators", L"BUILTIN", 4},
     {{0x201, 5u << 24, 32, 545}, L"Users", L"BUILTIN", 4},
@@ -921,8 +882,8 @@ LookupAccountSidW(const u16 *system, const u8 *id, u16 *name, u32 *name_len,
     return 1;
 }
 
+DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 #ifdef _M_X64
-DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 __declspec(dllexport) int LookupAccountSidA(const char *system, const u8 *id, char *name, u32 *name_len, char *domain, u32 *domain_len, u32 *use) {
     if (!name_len || !domain_len || !use) return error(87);
     if (system && *system && !(system[0] == '.' && !system[1])) return error(50);
@@ -1160,11 +1121,7 @@ static u32 set_window_label(uintptr_t object, const void *sacl) {
         return 1336;
     u32 principal, label[WINDOW_LABEL / 4];
     if (!WxeCurrentPrincipal(&principal)) return 5;
-#ifdef _M_IX86
-    u32 own = administrator(principal) ? 0x3000 : 0x2000;
-#else
     u32 own = limits_level(WxeRestrict(LIMITS_THREAD, UINTPTR_MAX, 0) & ~VALID, principal);
-#endif
     if (acl[6] > own) return 1314; // ERROR_PRIVILEGE_NOT_HELD
     __builtin_memcpy(label, acl, sizeof label);
     label[0] = (acl[0] & 0xffff) | sizeof label << 16;
@@ -1220,7 +1177,6 @@ u32 WIN(SetNamedSecurityInfoW, 28) SetNamedSecurityInfoW(const u16 *name, u32 ty
     if (key_object(type)) return set_named_key_list(name, type, info, owner, dacl);
     return type == FILE_OBJECT ? wxe_set_file_list(name, info, owner, group, dacl) : 50;
 }
-#ifndef _M_IX86
 // anyOS stores no access list with an object and evaluates no conditions.
 // Say so, the caller must not believe that its rule is in force.
 int WIN(AddConditionalAce, 32) AddConditionalAce(WxeAcl *acl, u32 revision, u32 flags, u32 type, u32 mask, const u8 *id, const u16 *condition,
@@ -1236,7 +1192,6 @@ int WIN(MiniDumpWriteDump, 28) MiniDumpWriteDump(uintptr_t process, u32 id, uint
     (void)process, (void)id, (void)file, (void)type, (void)exception, (void)streams, (void)callback;
     return error(0x80070032u);
 }
-#endif
 
 typedef struct {
     u32 permissions, mode, inheritance;
@@ -1515,7 +1470,6 @@ BuildExplicitAccessWithNameW(ExplicitAccess *e, const u16 *name, u32 permissions
                               .form = 1, .sid = (const u8 *)name};
 }
 
-#ifndef _M_IX86
 static int current_user_name(const u16 *name) {
     static const char key[] = "CURRENT_USER";
     if (!name) return 0;
@@ -1578,7 +1532,6 @@ BuildSecurityDescriptorW(const void *owner, const void *group, u32 count, const 
     sid_free(acl);
     return status;
 }
-#endif
 
 // Absolute descriptors have native pointers. A self-relative descriptor
 // stores four 32-bit offsets even in Win64, and can share a SID.

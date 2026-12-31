@@ -4,27 +4,30 @@
 #include "data_protection.h"
 #include <bearssl.h>
 typedef uint8_t u8;
+#ifdef _M_IX86
+static u32 WxeCurrentPrincipal(u32 *out) { return wxe_call(0x2aa, U(out), 0, 0, 0); }
+#else
 DISPATCH_IMPORT u32 WxeCurrentPrincipal(u32 *);
-DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
-DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
-DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
-DISPATCH_IMPORT uintptr_t CreateFileW(const u16 *, u32, u32, void *, u32, u32, uintptr_t);
-DISPATCH_IMPORT int ReadFile(uintptr_t, void *, u32, u32 *, void *);
-DISPATCH_IMPORT int WriteFile(uintptr_t, const void *, u32, u32 *, void *);
-DISPATCH_IMPORT int FlushFileBuffers(uintptr_t);
-DISPATCH_IMPORT int GetFileSizeEx(uintptr_t, int64_t *);
-DISPATCH_IMPORT int MoveFileExW(const u16 *, const u16 *, u32);
-DISPATCH_IMPORT int DeleteFileW(const u16 *);
-DISPATCH_IMPORT int CreateDirectoryW(const u16 *, void *);
-DISPATCH_IMPORT uintptr_t FindFirstFileW(const u16 *, void *);
-DISPATCH_IMPORT int FindNextFileW(uintptr_t, void *);
-DISPATCH_IMPORT int FindClose(uintptr_t);
-DISPATCH_IMPORT void GetSystemTimeAsFileTime(u32 *);
-DISPATCH_IMPORT u32 GetCurrentThreadId(void);
-u16 *CharUpperW(u16 *);
-int SHGetFolderPathW(uintptr_t, int, uintptr_t, u32, u16 *);
+#endif
+DISPATCH_IMPORT uintptr_t __stdcall GetProcessHeap(void);
+DISPATCH_IMPORT void *__stdcall HeapAlloc(uintptr_t, u32, size_t);
+DISPATCH_IMPORT int __stdcall HeapFree(uintptr_t, u32, void *);
+DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, void *, u32, u32, uintptr_t);
+DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall FlushFileBuffers(uintptr_t);
+DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
+DISPATCH_IMPORT int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
+DISPATCH_IMPORT int __stdcall DeleteFileW(const u16 *);
+DISPATCH_IMPORT int __stdcall CreateDirectoryW(const u16 *, void *);
+DISPATCH_IMPORT uintptr_t __stdcall FindFirstFileW(const u16 *, void *);
+DISPATCH_IMPORT int __stdcall FindNextFileW(uintptr_t, void *);
+DISPATCH_IMPORT int __stdcall FindClose(uintptr_t);
+DISPATCH_IMPORT void __stdcall GetSystemTimeAsFileTime(u32 *);
+DISPATCH_IMPORT u32 __stdcall GetCurrentThreadId(void);
+u16 *__stdcall CharUpperW(u16 *);
+int __stdcall SHGetFolderPathW(uintptr_t, int, uintptr_t, u32, u16 *);
 extern void *memcpy(void *, const void *, size_t);
-#define API __declspec(dllexport) int
 
 static void *take(size_t n) { return HeapAlloc(GetProcessHeap(), 8, n); }
 static void give(void *p) {
@@ -211,7 +214,7 @@ static void unload(Blob *file) {
 }
 static int usable(u32 type) { return type == 1 || type == 2; }  // generic, domain password
 
-API CredWriteW(const Credential *c, u32 flags) {
+int WIN(CredWriteW, 8) CredWriteW(const Credential *c, u32 flags) {
     Path path, temp;
     Blob old = {0}, plain, sealed = {0};
     Credential copy;
@@ -274,7 +277,7 @@ API CredWriteW(const Credential *c, u32 flags) {
     unload(&old);
     return error ? fail(error) : 1;
 }
-API CredReadW(const u16 *target, u32 type, u32 flags, Credential **out) {
+int WIN(CredReadW, 16) CredReadW(const u16 *target, u32 type, u32 flags, Credential **out) {
     Path path;
     Blob file, plain;
     if (!target || !*target || !out) return fail(87);
@@ -298,7 +301,7 @@ API CredReadW(const u16 *target, u32 type, u32 flags, Credential **out) {
     *out = c;
     return 1;
 }
-API CredDeleteW(const u16 *target, u32 type, u32 flags) {
+int WIN(CredDeleteW, 12) CredDeleteW(const u16 *target, u32 type, u32 flags) {
     Path path;
     if (!target || !*target) return fail(87);
     if (flags) return fail(1004);
@@ -307,7 +310,7 @@ API CredDeleteW(const u16 *target, u32 type, u32 flags) {
     if (error) return fail(error);
     return DeleteFileW(path.text) ? 1 : fail(1168);
 }
-__declspec(dllexport) void CredFree(void *p) { give(p); }
+void WIN(CredFree, 4) CredFree(void *p) { give(p); }
 
 // The filter is a target name or a prefix with '*' at the end.
 static int matches(const u16 *filter, const u16 *target) {
@@ -319,7 +322,7 @@ static int matches(const u16 *filter, const u16 *target) {
     give(folded);
     return match;
 }
-API CredEnumerateW(const u16 *filter, u32 flags, u32 *count, Credential ***out) {
+int WIN(CredEnumerateW, 16) CredEnumerateW(const u16 *filter, u32 flags, u32 *count, Credential ***out) {
     struct { u32 attributes[11]; u16 name[274]; } found;
     Path base, path;
     if (!count || !out) return fail(87);

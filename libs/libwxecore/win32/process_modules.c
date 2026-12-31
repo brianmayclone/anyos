@@ -164,3 +164,13 @@ int WIN(K32GetPerformanceInfo, 8) K32GetPerformanceInfo(void *out, u32 bytes) {
     return 1;
 }
 int WIN(GetPerformanceInfo, 8) GetPerformanceInfo(void *out, u32 bytes) { return K32GetPerformanceInfo(out, bytes); }
+
+// Which pages are in memory is not told to programs.
+int WIN(K32QueryWorkingSet, 12) K32QueryWorkingSet(u32 process, void *out, u32 bytes) {
+    (void)process, (void)out, (void)bytes;
+    SetLastError(50);
+    return 0;
+}
+int WIN(K32QueryWorkingSetEx, 12) K32QueryWorkingSetEx(u32 process, void *out, u32 bytes) {
+    return K32QueryWorkingSet(process, out, bytes);
+}

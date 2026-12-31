@@ -11,11 +11,10 @@ enum {
 static const long INVALID = (long)0x80070057u, NO_MEMORY = (long)0x8007000eu,
                   TOO_SMALL = (long)0x8007007au, TOO_LONG = (long)0x800700ceu;
 
-DISPATCH_IMPORT uintptr_t LocalAlloc(u32, size_t);
-DISPATCH_IMPORT uintptr_t LocalFree(uintptr_t);
-DISPATCH_IMPORT long PathCchSkipRoot(const u16 *, const u16 **);
-DISPATCH_IMPORT long PathCchCombineEx(u16 *, size_t, const u16 *, const u16 *, u32);
-DISPATCH_IMPORT u32 PathCchRemoveFileSpec(u16 *, uintptr_t);
+DISPATCH_IMPORT uintptr_t __stdcall LocalAlloc(u32, size_t);
+DISPATCH_IMPORT uintptr_t __stdcall LocalFree(uintptr_t);
+DISPATCH_IMPORT long __stdcall PathCchSkipRoot(const u16 *, const u16 **);
+DISPATCH_IMPORT long __stdcall PathCchCombineEx(u16 *, size_t, const u16 *, const u16 *, u32);
 
 static int bad_flags(u32 flags) {
     u32 process = flags & (LONG_PROCESS | SHORT_PROCESS);

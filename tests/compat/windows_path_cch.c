@@ -6,17 +6,17 @@
 #include <stdint.h>
 #define API __declspec(dllimport)
 typedef uint16_t W;
-API void ExitProcess(unsigned);
-API void *LocalFree(void *);
-API long PathCchCanonicalizeEx(W *, size_t, const W *, unsigned);
-API long PathAllocCanonicalize(const W *, unsigned, W **);
-API long PathCchCombine(W *, size_t, const W *, const W *);
-API long PathCchAppend(W *, size_t, const W *);
-API long PathCchAppendEx(W *, size_t, const W *, unsigned);
-API long PathCchAddBackslash(W *, size_t);
-API int PathCchIsRoot(const W *);
-API long PathCchRemoveBackslash(W *, size_t);
-API long PathCchRemoveFileSpec(W *, size_t);
+API void __stdcall ExitProcess(unsigned);
+API void *__stdcall LocalFree(void *);
+API long __stdcall PathCchCanonicalizeEx(W *, size_t, const W *, unsigned);
+API long __stdcall PathAllocCanonicalize(const W *, unsigned, W **);
+API long __stdcall PathCchCombine(W *, size_t, const W *, const W *);
+API long __stdcall PathCchAppend(W *, size_t, const W *);
+API long __stdcall PathCchAppendEx(W *, size_t, const W *, unsigned);
+API long __stdcall PathCchAddBackslash(W *, size_t);
+API int __stdcall PathCchIsRoot(const W *);
+API long __stdcall PathCchRemoveBackslash(W *, size_t);
+API long __stdcall PathCchRemoveFileSpec(W *, size_t);
 enum { LONG_PATHS = 1, LONG_PROCESS = 2, KEEP_SEGMENTS = 8, EXTENDED = 16, SLASH = 32, SLASHES = 64 };
 #define INVALID (long)0x80070057
 #define CHECK(code, what) do { if (!(what)) ExitProcess(code); } while (0)

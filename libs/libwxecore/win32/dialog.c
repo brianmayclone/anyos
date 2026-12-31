@@ -70,6 +70,7 @@ int WIN(MapDialogRect, 8) MapDialogRect(u32 hwnd, int *rect) {
 }
 static u32 class_atom;
 #include "class_storage.h"
+#include "static_box.h"
 _Static_assert(sizeof(Extended) == 48, "WNDCLASSEXW");
 static u32 WxeWindowClassAtom(u32 h, int kind) { return wxe_call(0x14f, h, kind, 0, 0); }
 static u16 WxeLookupClassW(const u16 *key, Handle instance) {
@@ -189,6 +190,8 @@ void wxe_child_layer(uintptr_t, int); // sibling_layer.h
 u32 wxe_make_carrier(u32 parent, u32 style); // carrier32.h
 void wxe_drop_carrier(u32), wxe_keep_carrier(u32 h, u32 carrier);
 u32 wxe_named_parent(u32);
+int wxe_peer_window(u32), wxe_peer_place(u32, const void *, u32); // foreign32.h
+u32 wxe_peer_parent(u32), wxe_foreign_container(u32);
 static void order_new(u32 h, u32 style) {
     if (wxe_starts_behind(h, style) && wxe_call12(0x128, h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS, 0, 0, 0, 0, 0))
         wxe_child_layer(h, 0);
@@ -209,7 +212,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     u16 key[256];
     if (cls == LISTBOX_ATOM) cls = wide ? U(L"ListBox") : U("ListBox");
     if (cls == SCROLLBAR_ATOM) cls = wide ? U(L"ScrollBar") : U("ScrollBar");
-    if (!(style & 0x40000000) && builtin_index(cls, wide) == 2) cls = wide ? U(L"WxeStatic") : U("WxeStatic");
+    if (builtin_index(cls, wide) == 2 && own_static_box(style, PTR(title), wide)) cls = wide ? U(L"WxeStatic") : U("WxeStatic");
     int text = cls >= 65536 && copy_name(key, cls, wide);
     if (text) wxe_classic_class(key);
     u32 derived = builtin_index(cls, wide) < 0 ? WxeLookupClassW(text ? key : PTR(cls), instance) - 0xc000u : UINT32_MAX;
@@ -501,7 +504,7 @@ int __stdcall IsWindowEnabled(u32);
 int wxe_startup_show(u32 style, int mode);
 void wxe_apply_style(u32); // window_style32.h
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
-    if (hwnd >= 0x40000000 && wxe_elsewhere(hwnd)) return SendMessageW(hwnd, SHOW_WINDOW, show, 0);
+    if ((hwnd >= 0x40000000 && wxe_elsewhere(hwnd)) || wxe_peer_window(hwnd)) return SendMessageW(hwnd, SHOW_WINDOW, show, 0);
     show = wxe_startup_show(GetWindowLongW(hwnd, -16), show);
     if (show && hwnd < 0x40000000) wxe_apply_style(hwnd);
     int before = wxe_call(0x117, hwnd, show, 0, 0);
@@ -599,7 +602,9 @@ uintptr_t __stdcall GetAncestor(uintptr_t, u32);
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
     Session *s = dialog_for(hwnd);
     if (s && s->owner) return s->owner;
-    u32 parent = wxe_named_parent(hwnd);
+    u32 parent = wxe_foreign_container(hwnd);
+    if (!parent) parent = wxe_peer_parent(hwnd);
+    if (!parent) parent = wxe_named_parent(hwnd);
     if (!parent) parent = wxe_call(0x12c, hwnd, 0, 0, 0);
     if (!parent && wxe_departing(hwnd)) {
         parent = GetAncestor(hwnd, 1); // GA_PARENT
@@ -633,6 +638,7 @@ int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w,
     // The kernel moves top-level windows for every thread.
     if ((hwnd >= 0x40000000 || !(flags & 1)) && wxe_elsewhere(hwnd))
         return SendMessageW(hwnd, PLACE_WINDOW, 0, U(&p));
+    if (wxe_peer_window(hwnd)) return wxe_peer_place(hwnd, &p, flags);
     DialogProc proc = wxe_own_proc(hwnd);
     if (proc && !(flags & 0x400)) { // SWP_NOSENDCHANGING
         proc(hwnd, 0x46, 0, U(&p));

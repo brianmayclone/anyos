@@ -1037,6 +1037,7 @@ uint32_t WIN(WriteClassStm, 8) WriteClassStm(ClassStream *stream, const Guid *id
 }
 
 #include "win32/com_stream.h"
+#include "win32/agile_reference.h"
 #ifdef _M_IX86
 #include "win32/typeinfo.h"
 #endif
@@ -1347,7 +1348,7 @@ uint32_t WIN(CLSIDFromString, 8) CLSIDFromString(const uint16_t *text, Guid *out
 #include "shell_items.h"
 #include "storage_probe.h"
 #include "shell_properties.h"
-#ifndef _M_IX86
 #include "window_store.h"
+#ifndef _M_IX86
 #include "open_dialog.h"
 #endif

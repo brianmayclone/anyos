@@ -970,6 +970,10 @@ static int equals(const char *a, const char *b) {
     }
     return *a == *b;
 }
+static int starts(const char *a, const char *b) {
+    while (*b && *a == *b) ++a, ++b;
+    return !*b;
+}
 // Fold only the two system directories used by 32-bit Windows callers.
 // An arbitrary absolute path must never resolve by basename alone.
 static unsigned system_prefix(const char *name) {
@@ -1034,6 +1038,7 @@ static const char *msi_export(u32 ordinal) {
     case 82: return "MsiGetUserInfoW";
     case 87: return "MsiInstallProductA";
     case 88: return "MsiInstallProductW";
+    case 89: return "MsiLocateComponentA";
     case 90: return "MsiLocateComponentW";
     case 91: return "MsiOpenDatabaseA";
     case 92: return "MsiOpenDatabaseW";
@@ -1092,6 +1097,7 @@ static const char *msi_export(u32 ordinal) {
     case 193: return "MsiUseFeatureExW";
     case 195: return "MsiGetFileVersionW";
     case 203: return "MsiProvideQualifiedComponentExW";
+    case 204: return "MsiEnumRelatedProductsA";
     case 205: return "MsiEnumRelatedProductsW";
     case 206: return "MsiSetFeatureAttributesA";
     case 209: return "MsiSourceListClearAllW";
@@ -1178,17 +1184,10 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "bcrypt.dll") || equals(name, "ncrypt.dll") || equals(name, "bcryptprimitives.dll") ||
          equals(name, "msdelta.dll") ||
          equals(name, "rstrtmgr.dll") || equals(name, "wtsapi32.dll") || equals(name, "wer.dll") || equals(name, "msdmo.dll") ||
-         equals(name, "mpr.dll") || equals(name, "sensapi.dll") || equals(name, "wintypes.dll") ||
+         equals(name, "mpr.dll") || equals(name, "sensapi.dll") || equals(name, "winscard.dll") || equals(name, "wintypes.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
+         starts(name, "api-ms-win-core-") || starts(name, "api-ms-win-crt-") ||
          equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
-         equals(name, "api-ms-win-core-fibers-l1-1-0.dll") ||
-         equals(name, "api-ms-win-core-fibers-l1-1-1.dll") ||
-         equals(name, "api-ms-win-core-fibers-l1-1-2.dll") ||
-         equals(name, "api-ms-win-core-localization-l1-2-1.dll") ||
-         equals(name, "api-ms-win-core-synch-l1-2-0.dll") ||
-         equals(name, "api-ms-win-core-winrt-l1-1-0.dll") ||
-         equals(name, "api-ms-win-core-winrt-string-l1-1-0.dll") ||
-         equals(name, "api-ms-win-core-winrt-roparameterizediid-l1-1-0.dll") ||
          equals(name, "api-ms-win-appmodel-runtime-l1-1-0.dll") ||
          equals(name, "api-ms-win-appmodel-runtime-l1-1-1.dll") ||
          equals(name, "api-ms-win-appmodel-runtime-l1-1-2.dll") ||
@@ -1205,13 +1204,6 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "shfolder.dll") ||
          equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || equals(name, "avrt.dll") || equals(name, "avicap32.dll") || equals(name, "mfplat.dll") || equals(name, "mfreadwrite.dll") || equals(name, "mfplay.dll") || equals(name, "oledlg.dll") || xinput(name) || keyboard_library(name) || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "wsock32.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
-         equals(name, "api-ms-win-crt-filesystem-l1-1-0.dll") ||
-         equals(name, "api-ms-win-crt-runtime-l1-1-0.dll") ||
-         equals(name, "api-ms-win-crt-heap-l1-1-0.dll") ||
-         equals(name, "api-ms-win-crt-time-l1-1-0.dll") ||
-         equals(name, "api-ms-win-crt-math-l1-1-0.dll") ||
-         equals(name, "api-ms-win-crt-string-l1-1-0.dll") ||
-         equals(name, "api-ms-win-crt-stdio-l1-1-0.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
         if (equals(name, "msi.dll")) return U(&msi_module);
@@ -1221,7 +1213,9 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         if (equals(name, "wsock32.dll")) return U(&wsock32_module);
         return equals(name, "shlwapi.dll") ? U(&shlwapi_module) : U(&__ImageBase);
     }
-    if ((search & 0x200) && prefer_system)
+    // A loaded library answers to its name, whatever directories are searched.
+    // A path into the system directory names that very file instead.
+    if (prefix ? 0 : prefer_system || !(search & 0x200))
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
     if (app == image() || (app && application_module(app)))
         return app;
@@ -1375,15 +1369,18 @@ static u32 map_sibling(const void *raw, int wide, u32 datafile, u32 search) {
         }
     }
     static const u16 system_folder[] = u"C:\\Windows\\SysWOW64\\";
-    for (int place = 0; place < 3; ++place) {
+    enum { SYSTEM = 2 + ADDED_DIRECTORIES };
+    for (u32 place = 0; place <= SYSTEM; ++place) {
         u32 pos = 0;
         if (place == 0) {
+            if (!(search & 0x200)) continue;
             pos = GetModuleFileNameW(0, path, cap);
             if (pos >= cap) return 0;
             while (pos && path[pos - 1] != '\\') --pos;
-        } else if (place == 1) {
-            // SetDllDirectory, for a search without own flags or with USER_DIRS
-            if (!(search & 0x400) || !(pos = wxe_dll_directory(path, cap))) continue;
+        } else if (place < SYSTEM) {
+            // SetDllDirectory and AddDllDirectory, for a search without own
+            // flags or with USER_DIRS
+            if (!(search & 0x400) || !(pos = wxe_dll_directory(place - 1, path, cap))) continue;
         } else {
             if (!(search & 0x800)) break;
             for (; system_folder[pos]; ++pos) path[pos] = system_folder[pos];
@@ -1460,7 +1457,7 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     if (loaded && application_module(loaded)) module_reference(loaded, MODULE_RETAIN);
     if (!loaded && absolute && !datafile)
         loaded = map_plugin(s, wide);
-    else if (!loaded && (search & 0x200))
+    else if (!loaded)
         loaded = map_sibling(s, wide, datafile, search);
     LeaveCriticalSection(&loader_lock);
     if (!loaded && datafile && absolute)
@@ -1590,6 +1587,7 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         SetLastError(6);
         return NULL;
     }
+    if (base == U(&__ImageBase) && U(name) == 680) name = "IsUserAnAdmin"; // the number of SHELL32
     if (base == U(&__ImageBase) && U(name) <= 65535 && U(name) != 2 && U(name) != 4 &&
         !(U(name) >= 6 && U(name) <= 9) && U(name) != 149 && U(name) != 150 && U(name) != 165 && U(name) != 195 &&
         U(name) != 111 && U(name) != 112 && U(name) != 115 &&
@@ -2113,21 +2111,11 @@ u32 WIN(GetTempPath2W, 8) GetTempPath2W(u32 cap, u16 *out) { return GetTempPathW
 int __stdcall WxeLookupAddress(const char *node, u32 family, u8 *out) {
     return wxe_call(0x2a1, U(node), family, U(out), 0);
 }
-// Separate mode words for the input buffer and console output streams.
-// The terminal consumes VT output directly.
-static u32 modes[3] = {7, 3, 3};
+// The kernel keeps the modes and knows whether a stream is a console: the null
+// device is a character device as well. It wants the constants of GetStdHandle.
+static u32 console_stream(u32 handle) { return handle > 2 ? handle : (u32)-10 - handle; }
 int WIN(SetConsoleMode, 8) SetConsoleMode(u32 handle, u32 mode) {
-    if (handle > 2) return wxe_call(0x215, handle, mode, 0, 0); // opened by name
-    if (GetFileType(handle) != 2) {
-        SetLastError(6);
-        return 0;
-    }
-    if ((mode & ~(handle ? 0x1fu : 0x3ffu)) || (!handle && (mode & 4) && !(mode & 2))) {
-        SetLastError(87);
-        return 0;
-    }
-    modes[handle] = mode;
-    return 1;
+    return wxe_call(0x215, console_stream(handle), mode, 0, 0);
 }
 // The native console reads and writes UTF-8, like the Win64 interface.
 u32 WIN(GetConsoleCP, 0) GetConsoleCP(void) { return 65001; }
@@ -2137,13 +2125,7 @@ int WIN(GetConsoleMode, 8) GetConsoleMode(u32 handle, u32 *mode) {
         SetLastError(87);
         return 0;
     }
-    if (handle > 2) return wxe_call(0x214, handle, U(mode), 0, 0); // opened by name
-    if (GetFileType(handle) != 2) {
-        SetLastError(6);
-        return 0;
-    }
-    *mode = modes[handle];
-    return 1;
+    return wxe_call(0x214, console_stream(handle), U(mode), 0, 0);
 }
 int WIN(WriteConsoleW, 20) WriteConsoleW(u32 handle, const u16 *s, u32 n, u32 *written, void *reserved) {
     if (reserved) {
@@ -2303,7 +2285,7 @@ int WIN(SetFilePointerEx, 20) SetFilePointerEx(u32 h, int64_t distance, int64_t 
 
 int WIN(CloseHandle, 4) CloseHandle(u32);
 int wxe_duplicate_token(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
-int wxe_duplicate_child(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, int, u32);
+int WxeDispatchDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target, u32 *out,
                                               u32 access, int inherit, u32 flags) {
     // Without a target process, DUPLICATE_CLOSE_SOURCE only closes the handle.
@@ -2314,8 +2296,8 @@ int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target,
     }
     if (out && object >> 24 == 0x5a && source == UINT32_MAX) // DISPATCH_TOKEN
         return wxe_duplicate_token(source, object, target, (uintptr_t *)out, access, inherit, flags);
-    if (object >> 24 == 0x51) // DISPATCH_CHILD
-        return wxe_duplicate_child(source, object, target, (uintptr_t *)out, inherit, flags);
+    if (out && object >> 24 == 0x51) // DISPATCH_CHILD
+        return WxeDispatchDuplicate(source, object, target, (uintptr_t *)out, access, inherit, flags);
     // Native WXE writes a 64-bit handle. PE32 exposes only a DWORD.
     uint64_t value = 0;
     if (!wxe_call8(0x273, source, object, target, U(&value), access, inherit, flags, 0))

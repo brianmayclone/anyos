@@ -1,68 +1,78 @@
 // SPDX-License-Identifier: MIT
 // A window of another process: queries, posted and sent messages, copied
-// buffers, nested calls, time limits and the end of the owner.
-#define I __declspec(dllimport)
+// buffers, nested calls, time limits and the end of the owner. "@PROGRAM" as
+// argument takes the other side from the build of another width.
 typedef unsigned short W;
-typedef unsigned long long P;
 typedef unsigned u32;
-I void ExitProcess(u32);
-I W *GetCommandLineW(void);
-I u32 GetModuleFileNameW(void *, W *, u32);
-I int CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
-I u32 WaitForSingleObject(P, u32);
-I int GetExitCodeProcess(P, u32 *);
-I int GetExitCodeThread(P, u32 *);
-I int CloseHandle(P);
-I u32 GetCurrentProcessId(void);
-I u32 GetCurrentThreadId(void);
-I u32 GetLastError(void);
-I void SetLastError(u32);
-I void Sleep(u32);
+#ifdef _WIN64
+#define I __declspec(dllimport)
+#define CALL
+typedef unsigned long long P;
+#else
+#define CALL __stdcall
+#define I __declspec(dllimport)
+typedef unsigned P;
+#define GetWindowLongPtrW GetWindowLongW
+#define SetWindowLongPtrW SetWindowLongW
+#endif
+I void CALL ExitProcess(u32);
+I W *CALL GetCommandLineW(void);
+I u32 CALL GetModuleFileNameW(void *, W *, u32);
+I int CALL CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
+I u32 CALL WaitForSingleObject(P, u32);
+I int CALL GetExitCodeProcess(P, u32 *);
+I int CALL GetExitCodeThread(P, u32 *);
+I int CALL CloseHandle(P);
+I u32 CALL GetCurrentProcessId(void);
+I u32 CALL GetCurrentThreadId(void);
+I u32 CALL GetLastError(void);
+I void CALL SetLastError(u32);
+I void CALL Sleep(u32);
 typedef struct { u32 size, style; void *proc; int cls, wnd; P instance, icon, cursor, brush; const W *menu, *name; P small; } Class;
 typedef struct { P h; u32 msg; P w, l; u32 time; int x, y; } Msg;
-I unsigned short RegisterClassExW(const Class *);
-I P CreateWindowExW(u32, const W *, const W *, u32, int, int, int, int, P, P, P, void *);
-I P DefWindowProcW(P, u32, P, P);
-I int PeekMessageW(Msg *, P, u32, u32, u32);
-I int GetMessageW(Msg *, P, u32, u32);
-I P DispatchMessageW(const Msg *);
-I int DestroyWindow(P);
-I int IsWindow(P);
-I int IsWindowVisible(P);
-I u32 GetWindowThreadProcessId(P, u32 *);
-I int GetClassNameW(P, W *, int);
-I int GetWindowRect(P, int *);
-I int GetClientRect(P, int *);
-I int ClientToScreen(P, int *);
-I P GetAncestor(P, u32);
-I P GetWindowLongPtrW(P, int);
-I P SetWindowLongPtrW(P, int, P);
-I int PostMessageW(P, u32, P, P);
-I P SendMessageW(P, u32, P, P);
-I int SendNotifyMessageW(P, u32, P, P);
-I P SendMessageTimeoutW(P, u32, P, P, u32, u32, P *);
-I int InSendMessage(void);
-I P GetParent(P);
-I int GetKeyboardState(unsigned char *);
-I int SetKeyboardState(const unsigned char *);
-I short GetKeyState(int);
-I P SetParent(P, P);
-I int SetWindowPos(P, P, int, int, int, int, u32);
-I int ShowWindow(P, int);
-I P CreateThread(void *, P, u32 (*)(void *), void *, u32, u32 *);
-I P BeginPaint(P, void *);
-I P CreateSolidBrush(u32);
-I int DeleteObject(P);
-I int FillRect(P, const int *, P);
-I int InvalidateRect(P, const int *, int);
-I int EndPaint(P, const void *);
+I unsigned short CALL RegisterClassExW(const Class *);
+I P CALL CreateWindowExW(u32, const W *, const W *, u32, int, int, int, int, P, P, P, void *);
+I P CALL DefWindowProcW(P, u32, P, P);
+I int CALL PeekMessageW(Msg *, P, u32, u32, u32);
+I int CALL GetMessageW(Msg *, P, u32, u32);
+I P CALL DispatchMessageW(const Msg *);
+I int CALL DestroyWindow(P);
+I int CALL IsWindow(P);
+I int CALL IsWindowVisible(P);
+I u32 CALL GetWindowThreadProcessId(P, u32 *);
+I int CALL GetClassNameW(P, W *, int);
+I int CALL GetWindowRect(P, int *);
+I int CALL GetClientRect(P, int *);
+I int CALL ClientToScreen(P, int *);
+I P CALL GetAncestor(P, u32);
+I P CALL GetWindowLongPtrW(P, int);
+I P CALL SetWindowLongPtrW(P, int, P);
+I int CALL PostMessageW(P, u32, P, P);
+I P CALL SendMessageW(P, u32, P, P);
+I int CALL SendNotifyMessageW(P, u32, P, P);
+I P CALL SendMessageTimeoutW(P, u32, P, P, u32, u32, P *);
+I int CALL InSendMessage(void);
+I P CALL GetParent(P);
+I int CALL GetKeyboardState(unsigned char *);
+I int CALL SetKeyboardState(const unsigned char *);
+I short CALL GetKeyState(int);
+I P CALL SetParent(P, P);
+I int CALL SetWindowPos(P, P, int, int, int, int, u32);
+I int CALL ShowWindow(P, int);
+I P CALL CreateThread(void *, P, u32 (CALL *)(void *), void *, u32, u32 *);
+I P CALL BeginPaint(P, void *);
+I P CALL CreateSolidBrush(u32);
+I int CALL DeleteObject(P);
+I int CALL FillRect(P, const int *, P);
+I int CALL InvalidateRect(P, const int *, int);
+I int CALL EndPaint(P, const void *);
 enum { APP = 0x8000 };
 #define CHECK(x) do { ++step; if (!(x)) ExitProcess(step); } while (0)
 typedef struct { P tag; u32 bytes; const void *data; } Copy;
 
 static P peer;       // window of the other side
 static u32 posted, notified, nested;
-static P proc(P h, u32 m, P w, P l) {
+static P CALL proc(P h, u32 m, P w, P l) {
     switch (m) {
     case 0x100: { // A key changes only the embedded blue client in the "=" probe.
         u32 color = (u32)GetWindowLongPtrW(h, -21);
@@ -72,7 +82,7 @@ static P proc(P h, u32 m, P w, P l) {
         return 0;
     }
     case 15: {
-        P paint[9], brush = CreateSolidBrush((u32)GetWindowLongPtrW(h, -21));
+        P paint[72 / sizeof(P)], brush = CreateSolidBrush((u32)GetWindowLongPtrW(h, -21));
         int area[4];
         BeginPaint(h, paint);
         GetClientRect(h, area);
@@ -157,19 +167,21 @@ static void lent(P target) {
     PostMessageW(target, APP + 10, in, 0);
     loop();
 }
+static const W *other;
 static u32 spawn(W mark, P window, void *out) {
     static W path[260], line[40], digits[20];
-    static u32 startup[26] = {104};
+    static u32 startup[26] = {sizeof(void *) == 8 ? 104 : 68};
     int n = 0;
     W *q = line;
-    if (!GetModuleFileNameW(0, path, 260)) return 0;
+    if (!other && !GetModuleFileNameW(0, path, 260)) return 0;
+    for (int i = 0; other && i < 259 && other[i]; ++i) path[i] = other[i];
     *q++ = 'p'; *q++ = ' '; *q++ = mark;
     for (P v = window; v; v /= 10) digits[n++] = (W)('0' + v % 10);
     while (n) *q++ = digits[--n];
     *q = 0;
     return CreateProcessW(path, line, 0, 0, 0, 0, 0, 0, startup, out);
 }
-static u32 mover(void *h) {
+static u32 CALL mover(void *h) {
     int r[4];
     return SetWindowPos((P)h, 0, 3, 4, 50, 60, 0x14) && GetClientRect((P)h, r) && r[2] == 50 && r[3] == 60;
 }
@@ -183,6 +195,7 @@ void mainCRTStartup(void) {
     if (*a) ++a;
     while (*a == ' ') ++a;
     if (*a) {
+        if (*a == '@') other = a + 1;
         if (*a == '#') child(number(a + 1));
         if (*a == '+') embedded(number(a + 1));
         if (*a == '-') lent(number(a + 1));
@@ -242,14 +255,14 @@ void mainCRTStartup(void) {
     CHECK(SendMessageTimeoutW(peer, APP + 1, 2, 0, 0, 5000, &result) && result == 6);
     // A child of the other side's window
     P in = CreateWindowExW(0, L"PeerParent", L"", 0x40000000, 10, 20, 60, 40, peer, 5, 0, 0);
-    CHECK(in && GetParent(in) == peer && GetAncestor(in, 1) == peer);
+    CHECK(in && GetParent(in) == peer && GetAncestor(in, 1) == peer && GetAncestor(in, 2) == peer && GetAncestor(in, 3) == peer);
     CHECK(GetWindowRect(peer, r) && GetWindowRect(in, c) && c[0] == r[0] + 10 && c[1] == r[1] + 20
         && c[2] - c[0] == 60 && c[3] - c[1] == 40);
     CHECK(SetWindowPos(in, 0, 5, 6, 80, 90, 0x14) && GetWindowRect(in, c) && c[0] == r[0] + 5
         && c[1] == r[1] + 6 && c[2] - c[0] == 80 && c[3] - c[1] == 90);
     CHECK(GetWindowThreadProcessId(in, &pid) == GetCurrentThreadId() && pid == GetCurrentProcessId());
     CHECK(DestroyWindow(in) && !IsWindow(in));                                      // 30
-    CHECK(SetParent(me, peer) && GetParent(me) == peer);
+    CHECK(SetParent(me, peer) && GetParent(me) == peer && GetAncestor(me, 2) == peer && GetAncestor(me, 3) == peer);
     CHECK(GetWindowRect(me, c) && c[0] == r[0] + 40 && c[1] == r[1] + 50);
     CHECK(SetParent(me, 0) == peer && GetWindowRect(me, c) && c[0] == 40 && c[1] == 50);// 33
     SetLastError(0);
@@ -262,7 +275,7 @@ void mainCRTStartup(void) {
     CHECK(SetParent(peer, 0) == me && SendMessageW(peer, APP + 8, 0, 0) == 1);      // 39
     // A child of the other side, while its own top-level window is hidden
     CHECK(SetParent(inner, me) == peer && GetAncestor(inner, 1) == me && GetAncestor(peer, 1) == 1);
-    CHECK(SendMessageW(inner, APP + 8, me, 0) == 1 && GetAncestor(inner, 2) == me);
+    CHECK(SendMessageW(inner, APP + 8, me, 0) == 1 && GetAncestor(inner, 2) == me && GetAncestor(inner, 3) == me);
     CHECK(GetWindowRect(inner, r) && r[0] == c[0] + 10 && r[1] == c[1] + 20 && r[2] - r[0] == 60);
     CHECK(GetWindowRect(peer, r) && r[0] == 40 && r[1] == 50);                       // 43
     CHECK(SendMessageW(peer, APP + 9, inner, 0) == me && GetAncestor(inner, 1) == peer);
@@ -289,6 +302,7 @@ void mainCRTStartup(void) {
     CloseHandle(p.process); CloseHandle(p.thread);
     pump();
     DestroyWindow(me);
+#ifdef _WIN64 // 32-bit programs follow the state of the keyboard itself.
     // The key state belongs to the queue: pressed in the high bit, toggled in the low one.
     static unsigned char keys[256];
     CHECK(GetKeyboardState(keys) && !(keys['Q'] & 0x80));
@@ -296,5 +310,6 @@ void mainCRTStartup(void) {
     CHECK(SetKeyboardState(keys) && GetKeyState('Q') < 0 && !(GetKeyState('Q') & 1) && GetKeyState(0x90) == 1);
     keys['Q'] = keys[0x90] = 0;
     CHECK(SetKeyboardState(keys) && !GetKeyState('Q') && !GetKeyState(0x90) && !SetKeyboardState(0));
+#endif
     ExitProcess(0);
 }

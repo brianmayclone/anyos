@@ -10,7 +10,6 @@ __declspec(dllimport) int *_errno(void);
 static int __cdecl compare_key(const void *a, const void *b) {
     return *(const unsigned char *)a - *(const unsigned char *)b;
 }
-#ifdef _WIN64
 static int test_time_names(uintptr_t crt) {
     static const char *names[] = {"_Getdays", "_W_Getdays", "_Getmonths", "_W_Getmonths",
                                   "_Gettnames", "_W_Gettnames"};
@@ -45,7 +44,6 @@ static int test_time_names(uintptr_t crt) {
     for (unsigned i = 0; i < 6; ++i) release(data[i]);
     return 1;
 }
-#endif
 
 static int test_crt_date(void) {
     uintptr_t crt = GetModuleHandleA("ucrtbase.dll");
@@ -58,8 +56,8 @@ static int test_crt_date(void) {
     if (!make_time || make_time(leap) != 1709164800 || leap[3] != 29 || leap[6] != 4 ||
         leap[7] != 59 || leap[8] != 0)
         return 0;
-    if (!test_time_names(crt)) return 0;
 #endif
+    if (!test_time_names(crt)) return 0;
     char out[64];
     static const char expected[] = "Thu Feb 2024-02-29 17:04:56 PM 060 4 %";
     if (!format || format(out, sizeof out, "%a %b %F %T %p %j %#M %%", tm, NULL) != sizeof expected - 1)
