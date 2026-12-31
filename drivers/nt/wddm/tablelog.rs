@@ -10,7 +10,8 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 const WORDS: usize = 512;
-const LINES: u32 = 60;
+/// Room for three times all tables of the system
+const LINES: u32 = 160;
 
 /// The first page of a table that was to get a valid entry, looked at again later
 static LAST: AtomicU64 = AtomicU64::new(0);
