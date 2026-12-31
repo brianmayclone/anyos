@@ -339,9 +339,10 @@ impl Editor {
     fn put_code(&mut self, page: usize, code: &[u8], fonts: Option<Value>) {
         let number = self.document.pages()[page].object;
         let mut value = self.object(number).clone();
-        // A stream of this session is written over, one of the file is kept.
+        // Only a stream that was made here for this page is written over. Another
+        // page may share any other one.
         let own = match self.document.file().raw(&value, "Contents") {
-            Value::Reference(n) if self.first.get(n) == Some(&None) => Some(*n),
+            Value::Reference(n) if self.page_streams.get(&number) == Some(n) => Some(*n),
             _ => None,
         };
         let stream = self.stream(Vec::new(), code);
@@ -350,7 +351,11 @@ impl Editor {
                 self.set(n, Some(stream));
                 n
             }
-            None => self.add(stream),
+            None => {
+                let n = self.add(stream);
+                self.page_streams.insert(number, n);
+                n
+            }
         };
         put(&mut value, "Contents", link(contents));
         if let Some(Value::Dictionary(new, _)) = fonts {
