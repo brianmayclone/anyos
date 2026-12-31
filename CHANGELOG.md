@@ -4,6 +4,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### New games
+
+- Solitaire: Klondike with one or three cards to draw, only games that can be won if you like, undo without limit, hints and statistics. (#3091)
+- Sudoku: four levels, every puzzle with exactly one solution, notes, and hints that explain the reason. (#3092)
+
 ### Event Viewer
 
 - The Event Viewer is new: it sorts the messages of the computer by source, shows crashes in a list of their own and says in plain words what a message means. The original text is one click away. (#3095)

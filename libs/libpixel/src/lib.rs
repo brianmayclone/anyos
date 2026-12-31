@@ -12,3 +12,4 @@ pub mod marks;
 pub mod panel;
 pub mod pencil;
 pub mod sampling;
+pub mod shape;

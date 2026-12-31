@@ -250,6 +250,12 @@
   "apps/mdview": [
     "apps/mdview/Icon.ico"
   ],
+  "apps/solitaire": [
+    "apps/solitaire/Icon.ico"
+  ],
+  "apps/sudoku": [
+    "apps/sudoku/Icon.ico"
+  ],
   "apps/minesweeper": [
     "apps/minesweeper/Icon.ico"
   ],

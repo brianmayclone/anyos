@@ -46,9 +46,17 @@ impl MessageBox {
     /// * `detail` - more in a quieter color, may be empty. Long texts take several lines
     /// * `action` - names what happens, for example `Move to Trash`
     pub fn confirm(question: &str, detail: &str, action: &str, on_accept: impl FnOnce() + 'static) {
+        Self::accept(question, detail, action, theme::colors().destructive, on_accept);
+    }
+
+    /// Like [`Self::confirm`], for a step that deletes nothing.
+    pub fn offer(question: &str, detail: &str, action: &str, on_accept: impl FnOnce() + 'static) {
+        Self::accept(question, detail, action, theme::colors().accent, on_accept);
+    }
+
+    fn accept(question: &str, detail: &str, action: &str, color: u32, on_accept: impl FnOnce() + 'static) {
         let mut on_accept = Some(on_accept);
-        let (color, cancel) = (theme::colors().destructive, anyos_std::i18n::t("Cancel"));
-        Self::choice(action, question, detail, action, color, cancel, move |yes| {
+        Self::choice(action, question, detail, action, color, anyos_std::i18n::t("Cancel"), move |yes| {
             if let Some(run) = on_accept.take().filter(|_| yes) {
                 run();
             }
