@@ -139,6 +139,11 @@ impl Game {
         true
     }
 
+    /// Something was done, even if it is taken back by now.
+    pub fn begun(&self) -> bool {
+        self.can_undo() || self.can_redo()
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.past.is_empty()
     }

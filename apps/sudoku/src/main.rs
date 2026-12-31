@@ -346,7 +346,7 @@ fn options_changed() {
 
 fn ask_for_new(level: usize) {
     let a = app();
-    if a.game.act_count() == 0 || a.game.solved() {
+    if !a.game.begun() || a.game.solved() {
         return new_game(level);
     }
     ui::MessageBox::offer(t("Start a new game?"), t("The game you are playing counts as lost."), t("New Game"), move || new_game(level));
@@ -401,7 +401,7 @@ fn keep_records(records: [Record; 4]) {
 
 fn count_loss() {
     let a = app();
-    if !a.counted && a.game.act_count() > 0 && !a.game.solved() {
+    if !a.counted && a.game.begun() && !a.game.solved() {
         a.counted = true;
         let mut records = records();
         records[a.level].lose();

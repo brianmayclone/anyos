@@ -182,6 +182,7 @@ fn run(command: u32) {
     let a = app();
     match command {
         NEW => ask_for_new(),
+        RESTART if a.waits_for_deal || a.game.table().won() => {}
         RESTART => {
             // The same as taking back every move: no loss, and the time goes on.
             let clock = core::mem::take(&mut a.clock);
@@ -213,7 +214,7 @@ fn run(command: u32) {
         DRAW_ONE | DRAW_THREE => {
             a.store.set("draw_three", command == DRAW_THREE);
             options_changed();
-            if a.game.move_count() == 0 || a.game.table().won() {
+            if !a.game.begun() || a.game.table().won() {
                 new_game();
             } else {
                 let count = a.game.table().draw_count;
@@ -248,7 +249,7 @@ fn options_changed() {
 
 fn ask_for_new() {
     let a = app();
-    if a.game.move_count() == 0 || a.game.table().won() {
+    if !a.game.begun() || a.game.table().won() {
         return new_game();
     }
     ui::MessageBox::offer(t("Start a new game?"), t("The game you are playing counts as lost."), t("New Game"), new_game);
@@ -299,7 +300,7 @@ fn keep_records(records: [Record; 2]) {
 
 fn count_loss() {
     let a = app();
-    if !a.counted && a.game.move_count() > 0 && !a.game.table().won() {
+    if !a.counted && a.game.begun() && !a.game.table().won() {
         a.counted = true;
         let mut records = records();
         records[(a.game.table().draw_count == 3) as usize].lose();
@@ -394,7 +395,7 @@ fn refresh() {
     a.menu.enable(REDO, redo);
     a.hint_key.set_enabled(plays && !a.finishing);
     a.menu.enable(HINT, plays && !a.finishing);
-    a.menu.enable(RESTART, a.game.can_undo());
+    a.menu.enable(RESTART, undo);
     if !a.finishing {
         let open = a.game.table().open() && !a.game.table().won() && a.game.move_count() > 0;
         a.plan = if open { solver::solve(a.game.table(), solver::EFFORT, || false).unwrap_or_default() } else { Vec::new() };

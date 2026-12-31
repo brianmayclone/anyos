@@ -153,20 +153,15 @@ impl View {
                 if value != 0 {
                     let given = game.is_given(n);
                     let wrong = look.mistakes && value != game.solution[n];
-                    let color = if given { colors.text } else { mix(colors.accent, colors.text, 120) };
+                    let color = if wrong { colors.destructive } else if given { colors.text } else { mix(colors.accent, colors.text, 120) };
                     let mut high = size * 58 / 100;
                     if let Some((_, start)) = fresh.filter(|(cell, _)| *cell == n) {
                         high = high * (60 + 40 * time.wrapping_sub(start).min(GROW_MS) as i32 / GROW_MS as i32) / 100;
                     }
                     board::text_centered(s, area, color, if given { BOLD } else { REGULAR }, high, &format!("{value}"));
                     if wrong {
-                        // Struck through, so that the colour alone does not say it.
-                        let (x, y, w) = (area[0] as f32, area[1] as f32, size as f32);
-                        let half = w * 0.028;
-                        s.fill_polygon(&[
-                            [x + w * 0.2 - half, y + w * 0.78 - half], [x + w * 0.8 - half, y + w * 0.22 - half],
-                            [x + w * 0.8 + half, y + w * 0.22 + half], [x + w * 0.2 + half, y + w * 0.78 + half],
-                        ], colors.destructive);
+                        // Underlined, so that the colour alone does not say it.
+                        s.fill_rect(area[0] + size * 3 / 10, area[1] + size * 84 / 100, size * 4 / 10, thick, colors.destructive);
                     }
                     continue;
                 }
