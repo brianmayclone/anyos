@@ -42,3 +42,9 @@ fn the_processor_spends_a_sixth_of_its_time_at_most() {
     // A fast one is as fresh as before.
     assert!(!drawn(3).fits(1150, AT, 40.0, 150, false));
 }
+
+#[test]
+fn moving_boughs_need_the_land_anew_more_often() {
+    assert!([1024, 2048, 4096].windows(2).all(|m| shade::swaying(m[1]) < shade::swaying(m[0])));
+    assert!(shade::swaying(1024) < shade::STILL && shade::swaying(4096) <= 16);
+}

@@ -246,6 +246,8 @@ pub struct Renderer {
     pub a_translucency: i32,
     pub u_shadow_pass_light_mvp: i32,
     pub a_shadow_position: i32,
+    /// Only the shadows of a graphics card move with the wind.
+    shadow_boughs: Option<chunks::Boughs>,
     // Sky shader locations
     sky: Atmosphere,
     water: [Water; 2],
