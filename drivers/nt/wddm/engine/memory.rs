@@ -12,8 +12,8 @@ use super::{
             PAGE,
         },
     },
-    books::{Allocation, Kept},
-    Engine, Ground, Pages, Result, CONFLICT, INVALID, MOST, NO_SPACE,
+    books::{Allocation, Foreign, Kept},
+    Engine, Error, Ground, Pages, Result, CONFLICT, INVALID, MOST, NO_SPACE,
 };
 use alloc::vec::Vec;
 
@@ -33,16 +33,33 @@ pub struct Protect {
 }
 
 impl<G: Ground> Engine<G> {
-    pub(super) fn hold_pages(&mut self, owner: u32, info: &AllocationInfo) -> Result<u32> {
-        let bytes = memory::up(info.size, PAGE).filter(|b| (1..=MOST).contains(b)).ok_or(INVALID)?;
+    pub(super) fn hold_pages(
+        &mut self, owner: u32, info: &AllocationInfo, foreign: &mut Option<Foreign>,
+    ) -> Result<u32> {
         // Bit 0 stands for segment 1, which is number 0 here.
         let allowed: Vec<u32> = (0..32).filter(|i| info.segments & 1 << i != 0).collect();
-        let id = self.memory.create(bytes, u64::from(info.align).max(PAGE), &allowed)?;
-        match self.pages_for(bytes) {
+        // Pages of somebody else are never copied away, so only an aperture shows them.
+        let fits = |i: &u32| {
+            foreign.is_none() || self.books.card.segments.get(*i as usize).is_some_and(|s| s.aperture())
+        };
+        let allowed: Vec<u32> = allowed.into_iter().filter(fits).collect();
+        let step = |i: &u32| self.books.card.segments.get(*i as usize).map(|s| s.step());
+        let step = allowed.iter().filter_map(step).max().unwrap_or(PAGE);
+        let bytes = memory::up(info.size, step).filter(|b| (1..=MOST).contains(b)).ok_or(INVALID)?;
+        if foreign.as_ref().is_some_and(|f| f.pages.len() as u64 != bytes / PAGE || f.pages.iter().any(|p| p % PAGE != 0)) {
+            return Err(INVALID);
+        }
+        let id = self.memory.create(bytes, u64::from(info.align).max(step), &allowed)?;
+        let made = match foreign {
+            Some(foreign) => list_for(bytes, foreign.pages.iter().copied()).map(|list| (Vec::new(), list)),
+            None => self.pages_for(bytes),
+        };
+        match made {
             Some((pages, list)) => {
                 let visible = info.flags & VISIBLE != 0;
                 let a = Allocation {
-                    owner, bytes, handle: info.handle, opened: 0, inner: false, visible, kept: 0, resource: 0, seen: None, pages, list,
+                    owner, bytes, handle: info.handle, opened: 0, inner: false, visible, kept: 0, resource: 0, seen: None, pages,
+                    foreign: foreign.take(), list,
                 };
                 self.books.allocations.insert(id, a);
                 Ok(id)
@@ -56,18 +73,12 @@ impl<G: Ground> Engine<G> {
 
     fn pages_for(&self, bytes: u64) -> Option<(Vec<G::Pages>, Vec<u64>)> {
         let count = (bytes / PAGE) as usize;
-        let (mut pages, mut list) = (Vec::new(), Vec::new());
+        let mut pages = Vec::new();
         pages.try_reserve_exact(count).ok()?;
-        list.try_reserve_exact(LIST_HEAD / 8 + count).ok()?;
-        // Its length only has two bytes, and drivers do not read it.
-        let length = (LIST_HEAD + 8 * count).min(0xfff8) as u64;
-        let size = bytes.min(u32::MAX.into());
-        list.extend([0, length | u64::from(LOCKED) << 16, 0, 0, 0, size]);
         for _ in 0..count {
-            let page = self.ground.pages(PAGE)?;
-            list.push(page.physical() / PAGE);
-            pages.push(page);
+            pages.push(self.ground.pages(PAGE)?);
         }
+        let list = list_for(bytes, pages.iter().map(|p| p.physical()))?;
         Some((pages, list))
     }
 
@@ -85,9 +96,10 @@ impl<G: Ground> Engine<G> {
         let Some(owner) = self.books.allocations.get(&id).map(|a| a.owner) else { return };
         self.quiet(owner);
         let uses: Vec<Range> = self.books.programs.get(&owner).map_or(Vec::new(), |p| p.space.uses(id).copied().collect());
+        let mut unseen = true;
         for range in uses {
-            // After a reset in between there is nothing left to take back.
-            let _ = self.take_back(owner, range.start, range.size);
+            let gone = self.take_back(owner, range.start, range.size);
+            unseen &= self.unseen(&gone);
             if let Some(p) = self.books.programs.get_mut(&owner) {
                 if p.keeps(range.start, range.start + range.size) {
                     let _ = p.space.reserve(range.start, range.size);
@@ -98,7 +110,8 @@ impl<G: Ground> Engine<G> {
         while self.memory.held(id) && self.memory.unhold(id).is_ok() {}
         self.forget_seen(id);
         if let Ok(steps) = self.memory.end(id) {
-            let _ = self.steps(&steps);
+            let gone = self.steps(&steps);
+            unseen &= self.unseen(&gone);
         }
         let Some(a) = self.books.allocations.remove(&id) else { return };
         if !a.inner {
@@ -113,9 +126,9 @@ impl<G: Ground> Engine<G> {
                 self.kept.insert(id, Kept { handle: a.handle, resource: a.resource, count: a.kept });
             }
         }
-        if self.off {
-            // A card that could not be reset may still write there.
-            core::mem::forget(a.pages);
+        if self.off || !unseen {
+            // The card may still write there.
+            core::mem::forget((a.pages, a.foreign));
         }
     }
 
@@ -145,7 +158,16 @@ impl<G: Ground> Engine<G> {
         let at = if at == 0 { p.space.find(bytes, PAGE, low, high)? } else { at };
         let bytes = memory::up(bytes, PAGE).ok_or(INVALID)?;
         p.space.reserve(at, bytes)?;
-        p.reserved.push((at, at + bytes));
+        // Neighbours become one, because an allocation may lie across them.
+        let (mut low, mut high) = (at, at + bytes);
+        p.reserved.retain(|&(start, end)| {
+            let beside = end == low || start == high;
+            if beside {
+                (low, high) = (low.min(start), high.max(end));
+            }
+            !beside
+        });
+        p.reserved.push((low, high));
         Ok(at)
     }
 
@@ -246,6 +268,12 @@ impl<G: Ground> Engine<G> {
         Ok(())
     }
 
+    /// Whether the card cannot reach what was taken from it. A reset card has
+    /// forgotten all addresses, after any other failure nobody knows.
+    pub(super) fn unseen(&self, result: &Result<()>) -> bool {
+        !self.off && matches!(result, Ok(()) | Err(Error::Lost))
+    }
+
     pub(super) fn take_back(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {
         self.program(program)?;
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
@@ -291,4 +319,17 @@ impl<G: Ground> Engine<G> {
         self.owned(program, id)?;
         Ok(self.memory.release(id)?)
     }
+}
+
+/// An MDL of these pages
+fn list_for(bytes: u64, pages: impl Iterator<Item = u64>) -> Option<Vec<u64>> {
+    let count = (bytes / PAGE) as usize;
+    let mut list = Vec::new();
+    list.try_reserve_exact(LIST_HEAD / 8 + count).ok()?;
+    // Its length only has two bytes, and drivers do not read it.
+    let length = (LIST_HEAD + 8 * count).min(0xfff8) as u64;
+    let size = bytes.min(u32::MAX.into());
+    list.extend([0, length | u64::from(LOCKED) << 16, 0, 0, 0, size]);
+    list.extend(pages.map(|p| p / PAGE));
+    Some(list)
 }

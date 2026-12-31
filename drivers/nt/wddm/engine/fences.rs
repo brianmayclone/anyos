@@ -3,7 +3,7 @@
 //! it has locked. Whoever calls this puts the pages into the program and takes
 //! them out again before it gives them back here.
 use super::{
-    super::memory::{space::{Range, What}, PAGE},
+    super::memory::PAGE,
     books::Fence,
     Engine, Ground, Pages, Result, CONFLICT, INVALID, NO_SPACE,
 };
@@ -30,27 +30,14 @@ impl<G: Ground> Engine<G> {
         if self.fences.values().filter(|f| f.owner == program).count() >= MOST_FENCES {
             return Err(NO_SPACE);
         }
-        let page = self.ground.pages(PAGE).ok_or(NO_SPACE)?;
-        number(&page).store(value, Ordering::Release);
-        let what = What::Computer { address: page.physical() };
-        let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
-        let at = p.space.find(PAGE, PAGE, 0, 0)?;
-        p.space.reserve(at, PAGE)?;
-        if let Err(why) = p.space.set(at, PAGE, what, 0) {
-            p.space.free(at, PAGE)?;
-            return Err(why.into());
-        }
-        let result = self.show_range(program, Range { start: at, size: PAGE, what });
-        let id = result.and_then(|_| self.add_fence(value));
-        // The card may see the page even now.
-        let fence = Fence { owner: program, page, at };
-        match id {
+        let (page, at) = self.lend_pages(program, PAGE, |page| number(page).store(value, Ordering::Release))?;
+        match self.add_fence(value) {
             Ok(id) => {
-                self.fences.insert(id, fence);
+                self.fences.insert(id, Fence { owner: program, page, at });
                 Ok((id, at))
             }
             Err(why) => {
-                self.end_fence(fence);
+                self.take_pages(program, page, at, PAGE);
                 Err(why)
             }
         }
@@ -64,18 +51,9 @@ impl<G: Ground> Engine<G> {
         if let Some(fence) = self.fences.remove(&id) {
             // Its last value counts for those who wait.
             let _ = self.scheduler.signal(id, number(&fence.page).load(Ordering::Acquire));
-            self.end_fence(fence);
+            self.take_pages(fence.owner, fence.page, fence.at, PAGE);
         }
     }
-    fn end_fence(&mut self, fence: Fence<G::Pages>) {
-        self.quiet(fence.owner);
-        // After a reset there is nothing to take back.
-        let _ = self.take_back(fence.owner, fence.at, PAGE);
-        if self.off {
-            core::mem::forget(fence.page);
-        }
-    }
-
     /// The highest value of all, which says that the card has lost its work
     pub(super) fn end_fences(&mut self) {
         for &id in self.fences.keys() {
@@ -139,7 +117,7 @@ impl<G: Ground> Engine<G> {
                 }
                 Ok(Seen::Card { physical, bytes: a.bytes })
             }
-            _ => Ok(Seen::Pages(a.pages.iter().map(|p| p.physical()).collect())),
+            _ => Ok(Seen::Pages((0..a.list.len()).map_while(|i| a.page(i)).collect())),
         }
     }
     pub fn unlock(&mut self, program: u32, id: u32) -> Result<()> {

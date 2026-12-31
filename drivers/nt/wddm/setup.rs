@@ -12,6 +12,7 @@ use core::mem::size_of;
 /// DXGK_SEGMENTFLAGS
 const APERTURE: u32 = 1 << 0;
 const PROCESSOR: u32 = 1 << 2;
+const LARGE_PAGES: u32 = 1 << 11;
 /// An entry of a page table has five bits for a segment, and 0 is the computer.
 const MOST_SEGMENTS: u32 = 31;
 const MOST_LEVELS: u32 = 6;
@@ -95,6 +96,10 @@ pub fn discover(mut ask: impl FnMut(&Query) -> u32) -> Result<Card> {
 impl Segment {
     pub fn aperture(&self) -> bool {
         self.flags & APERTURE != 0
+    }
+    /// What lies here begins and ends at such a boundary.
+    pub fn step(&self) -> u64 {
+        if self.flags & LARGE_PAGES != 0 { 64 * 1024 } else { 4096 }
     }
     pub fn seen_by_processor(&self) -> bool {
         self.flags & PROCESSOR != 0 && self.cpu != 0

@@ -527,3 +527,14 @@ fn free_addresses_are_found_beside_unaligned_ones() {
     assert_eq!(at, 3 * STEP);
     space.reserve(at, PAGE).unwrap();
 }
+
+#[test]
+fn entries_only_say_what_the_card_knows() {
+    use memory::abi::{can, Entry, Physical};
+    let entry = Entry::page(Physical::computer(7 * PAGE), false, false).unwrap();
+    assert_eq!((entry.flags, entry.address), (1 | 4 | 8 | 16, 7));
+    assert_eq!(entry.fit(!0), entry);
+    assert_eq!(entry.fit(can::READ_ONLY).flags, 1 | 8);
+    assert_eq!(entry.fit(can::COHERENT | can::NO_EXECUTE).flags, 1 | 4 | 16);
+    assert_eq!((Entry::EMPTY.fit(can::ZERO), Entry::EMPTY.fit(0)), (Entry::EMPTY, Entry::INVALID));
+}
