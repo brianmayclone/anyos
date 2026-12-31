@@ -88,7 +88,9 @@ fn show(drive: &str, number: usize, device: &sys::PciDeviceInfo, folder: &str, t
         .user
         .iter()
         .map(|(key, paths)| {
-            let file = |p: &String| format!("{local}{}", p.rsplit('\\').next().unwrap_or(p));
+            // One text may name several, with commas.
+            let one = |p: &str| format!("{local}{}", p.rsplit('\\').next().unwrap_or(p));
+            let file = |p: &String| p.split(',').map(one).collect::<Vec<_>>().join(",");
             (key.as_str(), paths.iter().map(file).collect())
         })
         .collect();
