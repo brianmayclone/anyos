@@ -106,7 +106,7 @@ def run(args, work):
     inf = next(p.name for p in package if p.suffix == ".inf")
     disk = args.output / "vm.qcow2"
     disk.unlink(missing_ok=True)
-    overlay(base, disk, files)
+    overlay(base, disk, [*files, *([(args.anyui, "/Libraries/libanyui.so")] if args.anyui else [])])
     inject_esp_kernel(base / DISK, disk, flat)
     os.environ["ANYOS_VM_PREVIEW_LABEL"] = "AMD-Intel/Live"
     os.environ["GUEST_SCREEN"] = "1024x768"
@@ -198,6 +198,7 @@ if __name__ == "__main__":
     cli.add_argument("--base", type=Path, default=REPO / "build/common-base/current")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--kernel", type=Path, required=True)
+    cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
     cli.add_argument("--compositor", default="/System/compositor/compositor", help="its place in the image")
     cli.add_argument("--output", type=Path, required=True)
     args = cli.parse_args()
