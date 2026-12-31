@@ -84,9 +84,12 @@ pub extern "C" fn anyui_textfield_insert_char(id: ControlId, code: u32) -> u32 {
 
 #[no_mangle]
 pub extern "C" fn anyui_textfield_set_capture_tab(id: ControlId, enabled: u32) -> u32 {
-    let Some(field) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_textfield) else {
-        return 0;
-    };
+    let Some(control) = state().controls.iter_mut().find(|c| c.id() == id) else { return 0 };
+    if let Some(field) = control::cast_mut::<controls::date_time_picker::DateTimePicker>(control, ControlKind::DateTimePicker) {
+        field.capture_tab = enabled != 0;
+        return 1;
+    }
+    let Some(field) = as_textfield(control) else { return 0 };
     field.capture_tab = enabled != 0;
     1
 }
@@ -143,6 +146,19 @@ pub extern "C" fn anyui_textfield_select_all(id: ControlId) {
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
         if let Some(tf) = as_textfield(ctrl) {
             tf.select_all();
+        }
+    }
+}
+
+/// Progress of a task behind the text of a field, 0 to 1000. It only moves
+/// forward and fades out at 1000. Larger values let it fade out where it is.
+/// Without `glide` it takes its new state at once, for another task.
+#[no_mangle]
+pub extern "C" fn anyui_textfield_set_progress(id: ControlId, value: u32, glide: u32) {
+    if let Some(field) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_textfield) {
+        let value = (value <= controls::field_progress::FULL).then_some(value);
+        if field.progress.set(value, glide != 0) {
+            field.text_base.base.mark_dirty();
         }
     }
 }

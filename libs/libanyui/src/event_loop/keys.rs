@@ -11,9 +11,21 @@ use crate::event_loop::menus::{combo_row, dismiss_popup, forward_popup_key, open
 use crate::event_loop::tooltip::dismiss_tooltip;
 use crate::state::AnyuiState;
 
+/// The next key has to wait until the callbacks of this one have run.
+pub(super) fn boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) -> bool {
+    shortcut(ev) || tab_boundary(st, events, ev)
+}
+
+/// A shortcut may move the focus, as Ctrl+L in a browser. What is typed after
+/// it belongs there, even if all keys arrive at once after a delay.
+fn shortcut(ev: &[u32; 5]) -> bool {
+    // Ctrl with Alt is AltGr, which writes letters.
+    ev[0] == compositor::EVT_KEY_DOWN && ev[4] & (control::MOD_CTRL | control::MOD_ALT) == control::MOD_CTRL
+}
+
 /// A queued click or earlier key can change focus before Tab is dispatched.
 /// Only the focused field can consume Tab. This check just bounds the batch.
-pub(super) fn tab_boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) -> bool {
+fn tab_boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) -> bool {
     if ev[0] != compositor::EVT_KEY_DOWN || ev[2] != control::KEY_TAB || ev[4] & !control::MOD_SHIFT != 0 {
         return false;
     }
@@ -28,8 +40,7 @@ pub(super) fn tab_boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) 
         && matches!(e[0], compositor::EVT_MOUSE_DOWN | compositor::EVT_KEY_DOWN));
     st.controls.iter().any(|c| {
         (may_move || st.focused == Some(c.id()))
-            && control::cast_ref::<crate::controls::textfield::TextField>(c, ControlKind::TextField)
-                .is_some_and(|field| field.captures_tab())
+            && super::deferred::captures_tab(c)
             && accepts_input(&st.controls, window, c.id())
     })
 }
@@ -94,15 +105,17 @@ pub(crate) fn key_pressed(
     }
     if let Some(focus_id) = focused {
         if let Some(idx) = control::find_idx(&st.controls, focus_id) {
+            let tab = keycode == control::KEY_TAB && modifiers & !control::MOD_SHIFT == 0;
+            let tab_stays = tab && super::deferred::tab_stays(&st.controls[idx], modifiers);
             let resp =
                 st.controls[idx].handle_key_down(keycode, char_code, modifiers);
             st.controls[idx].base_mut().mark_dirty();
 
             handled = resp.consumed;
-            if handled && keycode == control::KEY_TAB && modifiers & !control::MOD_SHIFT == 0 {
+            if handled && tab && !tab_stays {
                 super::deferred::arm(st, win_id, focus_id);
             }
-            if resp.consumed || st.controls[idx].kind() == ControlKind::Canvas {
+            if resp.consumed && !tab_stays || st.controls[idx].kind() == ControlKind::Canvas {
                 fire_key_callback(
                     &st.controls,
                     focus_id,

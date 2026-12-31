@@ -111,7 +111,8 @@ uint32_t SHELL(SHGetFolderPathW, 20) SHGetFolderPathW(uintptr_t hwnd, uint32_t f
     if ((token && token != UINTPTR_MAX) || mode > 1 || (folder & ~0xf0ffu) ||
         (folder & 0xc000u) == 0xc000u) // CREATE and DONT_VERIFY are incompatible.
         return 0x80070057;
-    const uint16_t *p = folder_path(folder & 255);
+    uint16_t own[260];
+    const uint16_t *p = folder_path(folder & 255, own);
     if (!p)
         return 0x80070057;
     for (unsigned i = 0;; i++)
@@ -193,30 +194,32 @@ IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
 #endif
 
 #include "known_folder_data.h"
-static const uint16_t *known_folder(const uint8_t *id) {
+static const uint16_t *known_folder(const uint8_t *id, uint16_t own[260]) {
     const KnownFolderInfo *info = known_folder_info(id);
     if (!info)
         return NULL;
+    const uint16_t *path;
     switch (info->kind) {
-    case 100: return u"C:\\Users\\Default\\AppData\\LocalLow";
-    case 101: return u"C:\\Windows\\System32";
-    case 102: return u"C:\\Program Files";
-    case 103: return u"C:\\Program Files\\Common Files";
-    case 104: return u"C:\\Users";
-    case 105: return u"C:\\Users\\Default\\Downloads";
-    case 106: return u"C:\\Users\\Public";
-    case 107: return u"C:\\Users\\Public\\Downloads";
-    case 108: return u"C:\\Users\\Default\\Saved Games";
-    case 109: return u"C:\\Users\\Default\\Contacts";
-    case 110: return u"C:\\Users\\Default\\Links";
-    case 111: return u"C:\\Users\\Default\\Searches";
-    case 112: return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch";
-    case 113: return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\ImplicitAppShortcuts";
-    case 114: return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned";
-    case 115: return u"C:\\Users\\Default\\AppData\\Local\\Programs";
-    case 116: return u"C:\\Users\\Default\\AppData\\Local\\Programs\\Common";
-    default: return folder_path(info->kind);
+    case 100: path = u"C:\\Users\\Default\\AppData\\LocalLow"; break;
+    case 101: path = u"C:\\Windows\\System32"; break;
+    case 102: path = u"C:\\Program Files"; break;
+    case 103: path = u"C:\\Program Files\\Common Files"; break;
+    case 104: path = u"C:\\Users"; break;
+    case 105: path = u"C:\\Users\\Default\\Downloads"; break;
+    case 106: path = u"C:\\Users\\Public"; break;
+    case 107: path = u"C:\\Users\\Public\\Downloads"; break;
+    case 108: path = u"C:\\Users\\Default\\Saved Games"; break;
+    case 109: path = u"C:\\Users\\Default\\Contacts"; break;
+    case 110: path = u"C:\\Users\\Default\\Links"; break;
+    case 111: path = u"C:\\Users\\Default\\Searches"; break;
+    case 112: path = u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch"; break;
+    case 113: path = u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\ImplicitAppShortcuts"; break;
+    case 114: path = u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned"; break;
+    case 115: path = u"C:\\Users\\Default\\AppData\\Local\\Programs"; break;
+    case 116: path = u"C:\\Users\\Default\\AppData\\Local\\Programs\\Common"; break;
+    default: return folder_path(info->kind, own);
     }
+    return own_path(path, own);
 }
 uint32_t SHELL(SHGetKnownFolderPath, 16)
     SHGetKnownFolderPath(const uint8_t *id, uint32_t flags, uintptr_t token, uint16_t **out) {
@@ -225,7 +228,8 @@ uint32_t SHELL(SHGetKnownFolderPath, 16)
     *out = NULL;
     if (!id || (token && token != UINTPTR_MAX) || (flags & ~0xdc00u) || (flags & 0xc000u) == 0xc000u)
         return 0x80070057;
-    const uint16_t *path = known_folder(id);
+    uint16_t own[260];
+    const uint16_t *path = known_folder(id, own);
     if (!path)
         return 0x80070002;
     uint16_t checked[260];

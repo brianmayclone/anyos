@@ -3,6 +3,7 @@
 
     python3 tests/lab/linux_root.py DIRECTORY
 
+The build host needs GCC and the Linux DRM headers drm/drm.h and drm/i915_drm.h.
 Takes programs and libraries unchanged from Debian 12, with the checksums of
 Debian's list, and adds tests/drivers/gles_client.c as /usr/bin/gles. Nothing
 of it is part of anyOS or of its images for users.
@@ -89,7 +90,8 @@ def make(target):
     for waste in ("usr/share/doc", "usr/share/man", "usr/share/locale", "usr/share/X11", "usr/share/zoneinfo", "usr/lib/udev"):
         shutil.rmtree(target / waste, ignore_errors=True)
     libraries = target / "usr/lib/x86_64-linux-gnu"
-    subprocess.run(["gcc", "-O1", "-Wall", ROOT / "tests/drivers/gles_client.c", "-o", target / "usr/bin/gles",
+    # GCC 15 defaults to GNU23. Its strtoul symbol requires glibc 2.38, but the lab uses 2.36.
+    subprocess.run(["gcc", "-std=gnu11", "-O1", "-Wall", ROOT / "tests/drivers/gles_client.c", "-o", target / "usr/bin/gles",
                     f"-L{libraries}", "-l:libEGL.so.1", "-l:libGLESv2.so.2",
                     f"-Wl,-rpath-link,{libraries}", "-Wl,--allow-shlib-undefined"], check=True)
     return chosen

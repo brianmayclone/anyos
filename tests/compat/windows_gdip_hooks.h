@@ -28,13 +28,15 @@ static int test_gdip_hooks(void) {
         start(&startup, &input, &hooks) || !startup || !hooks.hook || !hooks.unhook ||
         hooks.hook(NULL) != 2)
         return 0;
+    int (__stdcall *attach)(uintptr_t *) = GetProcAddress(dll, "GdiplusNotificationHook");
+    void (__stdcall *detach)(uintptr_t) = GetProcAddress(dll, "GdiplusNotificationUnhook");
+    if (!attach || !detach || attach(NULL) != 2) return 0;
     for (unsigned i = 0; i < 65; ++i) {
-        if (hooks.hook(&token) || !token || token == startup || token == old)
+        if ((i & 1 ? hooks.hook : attach)(&token) || !token || token == startup || token == old)
             return 0;
-        hooks.unhook(old);
-        hooks.unhook(token);
+        (i & 1 ? detach : hooks.unhook)(token);
         old = token;
     }
     stop(startup);
-    return hooks.hook(&token) == 18 && !token;
+    return hooks.hook(&token) == 18 && !token && attach(&token) == 18 && !token;
 }

@@ -216,8 +216,8 @@ pub(super) fn el_click(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         // A link follows its address even outside the document.
         if read_tag_name(vm, nid).eq_ignore_ascii_case("a") {
             follow_link(vm, nid);
-        } else if let Some(real) = get_bridge(vm).and_then(|b| b.resolve_node_id(nid)) {
-            queue_click_default_action(vm, real);
+        } else {
+            queue_click_default_action(vm, nid);
         }
     }
     target.set_hidden_property("__clickInProgress".into(), JsValue::Bool(false));
@@ -483,19 +483,21 @@ pub(super) fn follow_link(vm: &mut Vm, node: i64) {
     bridge.pending_navigation_requests.push(crate::js::PendingNavigationRequest { url: href.into(), replace: false, download });
 }
 
-pub(super) fn queue_click_default_action(vm: &mut Vm, node_id: usize) {
-    let tag = read_tag_name(vm, node_id as i64).to_ascii_lowercase();
+pub(super) fn queue_click_default_action(vm: &mut Vm, node_id: i64) {
+    let tag = read_tag_name(vm, node_id).to_ascii_lowercase();
     if tag == "a" {
-        return follow_link(vm, node_id as i64);
+        return follow_link(vm, node_id);
     }
 
-    let ty = match read_attribute(vm, node_id as i64, "type") {
+    let ty = match read_attribute(vm, node_id, "type") {
         JsValue::String(s) => s.to_ascii_lowercase(),
         _ => String::new(),
     };
     if tag == "input" && ty == "file" {
         if let Some(bridge) = get_bridge(vm) {
-            bridge.mutations.push(crate::js::DomMutation::ChooseFiles { node_id });
+            bridge.mutations.push(crate::js::DomMutation::ChooseFiles {
+                node_id: form_owner::queued(node_id),
+            });
         }
         return;
     }
@@ -511,62 +513,12 @@ pub(super) fn queue_click_default_action(vm: &mut Vm, node_id: usize) {
     if !is_submit && !is_reset {
         return;
     }
-    let Some(form_id) = find_form_for_click_default(vm, node_id) else {
+    let Some(form) = form_owner::form_owner(vm, node_id) else {
         return;
     };
-    if is_submit && dialog::script_submit(vm, form_id as i64, Some(node_id as i64), true) {
-        return;
+    if is_reset {
+        form_owner::reset(vm, form);
+    } else if !dialog::script_submit(vm, form, Some(node_id), true) {
+        form_owner::submit(vm, node_id);
     }
-    if let Some(bridge) = get_bridge(vm) {
-        if is_reset {
-            bridge.mutations.push(crate::js::DomMutation::FormReset {
-                form_node_id: form_id,
-            });
-        } else {
-            bridge.mutations.push(crate::js::DomMutation::FormSubmit {
-                form_node_id: node_id,
-            });
-        }
-    }
-}
-
-pub(super) fn find_form_for_click_default(vm: &mut Vm, node_id: usize) -> Option<usize> {
-    find_form_owner_id(vm, node_id as i64)
-}
-
-pub(super) fn form_owner_element(vm: &mut Vm, node_id: i64) -> JsValue {
-    let Some(form_id) = find_form_owner_id(vm, node_id) else {
-        return JsValue::Null;
-    };
-    make_element(vm, form_id as i64)
-}
-
-pub(super) fn find_form_owner_id(vm: &mut Vm, node_id: i64) -> Option<usize> {
-    if node_id < 0 {
-        return None;
-    }
-    let node_id = node_id as usize;
-    if let JsValue::String(form_attr) = read_attribute(vm, node_id as i64, "form") {
-        if let Some(bridge) = get_bridge(vm) {
-            let dom = bridge.dom();
-            for id in 0..dom.nodes.len() {
-                if matches!(dom.tag(id), Some(crate::dom::Tag::Form))
-                    && dom.attr(id, "id") == Some(form_attr.as_str())
-                {
-                    return Some(id);
-                }
-            }
-        }
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let mut cur = Some(node_id);
-        while let Some(id) = cur {
-            if matches!(dom.tag(id), Some(crate::dom::Tag::Form)) {
-                return Some(id);
-            }
-            cur = dom.nodes.get(id).and_then(|n| n.parent);
-        }
-    }
-    None
 }

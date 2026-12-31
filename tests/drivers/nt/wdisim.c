@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // A WDI Wi-Fi driver without hardware. It offers one open network and sends
 // every frame back to its sender. The network "wdisa1" is protected: it starts
-// the key exchange, wants its own security element back and then hangs up. It checks the order of calls, the messages
+// the key exchange, wants its own security element back and then hangs up. The
+// network "wdisa2" allows only WPA3: the driver asks for the first frame of the
+// exchange and then reports a wrong password. It checks the order of calls, the messages
 // and the layout of frames, and stops the test with a bug check otherwise.
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -62,13 +64,14 @@ static const u8 *find(const u8 *p, u32 n, u16 id, u32 *length) {
 static const u8 beacon[] = {0,0,0,0,0,0,0,0, 100,0, 1,0, 0,6,'w','d','i','s','i','m', 1,4,0x82,0x84,0x8b,0x96, 3,1,6};
 // Protected neighbours, as many as a block of flats has
 static const u8 rsn[] = {48,20, 1,0, 0,15,172,4, 1,0, 0,15,172,4, 1,0, 0,15,172,2, 0,0};
+static const u8 sae[] = {48,20, 1,0, 0,15,172,4, 1,0, 0,15,172,4, 1,0, 0,15,172,8, 0xc0,0};
 static void networks(void) {
 	u32 signal[2] = {(u32)-50, 90}, channel[2] = {6, 1};
 	for (u32 i = 0; i <= 32; i++) {
 		u8 id[6], b[sizeof beacon + sizeof rsn];
 		memcpy(id, ap, 6);
 		memcpy(b, beacon, sizeof beacon);
-		memcpy(b + sizeof beacon, rsn, sizeof rsn);
+		memcpy(b + sizeof beacon, i == 2 ? sae : rsn, sizeof rsn);
 		if (i) {
 			id[4] = (u8)i;
 			b[10] = 0x11;
@@ -87,14 +90,20 @@ static void networks(void) {
 	}
 }
 static u32 capabilities(u8 *answer) {
-	u8 v[47];
+	u8 v[55];
 	begin(0xffff);
 	u32 at = open_field(0x21);
 	memset(v, 0, sizeof v);
 	AT(u32, v, 0) = 1500;
 	AT(u16, v, 8) = 24;      // room in front of a frame
 	memcpy(v + 10, own, 6);
+	v[51] = 1;               // WPA3
 	add(0x0f, v, sizeof v);
+	close_field(at);
+	at = open_field(0x22);
+	memset(v, 0, sizeof v);
+	v[34] = 1;               // protected management frames
+	add(0x11, v, 45);
 	close_field(at);
 	at = open_field(0xb8);
 	memset(v, 0, 18);
@@ -152,6 +161,18 @@ static void connected(void) {
 	stage = 5;
 	if (secure) exchange();
 }
+// Ask for the first frame of the exchange, or report how it ended.
+static void ask(u32 kind, u32 status) {
+	u8 id[6];
+	memcpy(id, ap, 6);
+	id[4] = 2;
+	begin(PORT);
+	add(2, id, 6);
+	add(0x14b, &kind, 4);
+	if (status) add(0x14c, &status, 4);
+	report(134);
+}
+static int direct;
 static u32 request(void *adapter, u8 *r) {
 	u32 oid = AT(u32, r, 0x20), n = AT(u32, r, 0x30), k;
 	u8 *b = AT(u8 *, r, 0x28);
@@ -159,7 +180,7 @@ static u32 request(void *adapter, u8 *r) {
 	CHECK(AT(u32, r, 0x34) >= 2048);
 	const u8 *f = b + 16;
 	n -= 16;
-	u32 answer = 16;
+	u32 answer = 16, m;
 	switch (oid & 0xffff) {
 	case 37: CHECK(stage == 2 && path); answer = capabilities(b); break;
 	case 85: CHECK(path && find(f, n, 0xd8, &k) && k % 3 == 0); break;
@@ -184,11 +205,14 @@ static u32 request(void *adapter, u8 *r) {
 		u32 m = k;
 		CHECK(p && find(p, m, 0x3f, &k) && k == 14);
 		CHECK((t = find(p, m, 0x3b, &k)) && k == 6 && t[0] == 'w');
-		CHECK((t = find(p, m, 0x3c, &k)) && k == 4 && (*t == 1 || *t == 7));
+		CHECK((t = find(p, m, 0x3c, &k)) && k == 4 && (*t == 1 || *t == 7 || *t == 9));
 		secure = *t == 7;
+		u32 modern = *t == 9;
+		CHECK(find(p, m, 0x3f, &k)[3] == modern); // protected management frames
 		CHECK(find(p, m, 0x3d, &k) && find(p, m, 0x3e, &k));
 		p = find(f, n, 0x34, &m);
-		CHECK(p && (t = find(p, m, 2, &k)) && k == 6 && t[5] == 2 && find(p, m, 10, &k) && k == sizeof beacon + (secure ? sizeof rsn : 0));
+		CHECK(p && (t = find(p, m, 2, &k)) && k == 6 && t[5] == 2 && find(p, m, 10, &k) && k == sizeof beacon + (secure || modern ? sizeof rsn : 0));
+		if (modern) { ask(0, 0); break; }
 		connected();
 		break;
 	}
@@ -215,6 +239,16 @@ static u32 request(void *adapter, u8 *r) {
 		exempt = AT(u16, t, 0);
 		break;
 	}
+	case 135: {
+		const u8 *t = find(f, n, 0x14f, &k), *c = find(f, n, 0x150, &m);
+		CHECK(direct && t && k == 4 && AT(u32, t, 0) == 0 && c);
+		CHECK((t = find(f, n, 2, &k)) && k == 6 && t[4] == 2);
+		CHECK((t = find(c, m, 0x152, &k)) && k == 2 && AT(u16, t, 0) == 19);
+		CHECK(find(c, m, 0x153, &k) && k == 32 && find(c, m, 0x154, &k) && k == 64);
+		CHECK(!find(c, m, 0x155, &k));
+		ask(3, 35);
+		break;
+	}
 	case 11: case 30: break;
 	default: CHECK(0);
 	}
@@ -225,6 +259,12 @@ static u32 request(void *adapter, u8 *r) {
 	if (++late & 1) return 0;
 	NdisMOidRequestComplete(miniport, r, 0);
 	return 0x103;
+}
+static u32 urgent(void *adapter, u8 *r) {
+	direct = 1;
+	u32 status = request(adapter, r);
+	direct = 0;
+	return status;
 }
 
 // ---- packets -------------------------------------------------------------------
@@ -410,10 +450,11 @@ static u32 start(void *a) {
 u32 DriverEntry(void *driver, void *registry) {
 	static u8 mini[0x98], wifi[0x70];
 	static void *handle;
-	AT(u32, mini, 0) = 0x0090028a;
+	AT(u32, mini, 0) = 0x0098028a;
 	mini[4] = 6;
 	mini[5] = 50;
 	AT(void *, mini, 0x40) = request;
+	AT(void *, mini, 0x88) = urgent;
 	AT(u32, wifi, 0) = 0x007001c0;
 	AT(u32, wifi, 4) = 0x1010c;
 	AT(void *, wifi, 0x08) = allocate;

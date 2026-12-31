@@ -16,14 +16,18 @@ const EXT_KEY_SHARE: u16 = 51;
 /// Secure renegotiation (RFC 5746). We never renegotiate.
 const EXT_RENEGOTIATION_INFO: u16 = 0xff01;
 
-/// Build the extensions block for a TLS 1.3 ClientHello.
-///
-/// Includes: SNI, supported_versions, supported_groups, signature_algorithms, key_share.
-pub fn build_client_hello_extensions(host: &str, x25519_public: &[u8; 32]) -> Vec<u8> {
-    build_extensions(host, x25519_public, None)
+const EXT_COOKIE: u16 = 44;
+
+/// What differs between the first and a second ClientHello
+pub(super) struct Offer<'a> {
+    /// Groups with our public keys, in the order of supported_groups
+    pub(super) keys: &'a [(u16, Vec<u8>)],
+    /// Sent back to a server that asked for a second one
+    pub(super) cookie: Option<&'a [u8]>,
 }
 
-fn build_extensions(host: &str, x25519_public: &[u8; 32], p256: Option<&[u8; 65]>) -> Vec<u8> {
+/// Build the extensions block for a ClientHello.
+fn build_extensions(host: &str, offer: &Offer) -> Vec<u8> {
     let mut extensions = Vec::new();
 
     // SNI (Server Name Indication)
@@ -38,7 +42,12 @@ fn build_extensions(host: &str, x25519_public: &[u8; 32], p256: Option<&[u8; 65]
     // Supported Versions (we support TLS 1.3 and 1.2)
     append_supported_versions(&mut extensions);
 
-    append_key_share(&mut extensions, x25519_public, p256);
+    append_key_share(&mut extensions, offer.keys);
+    if let Some(cookie) = offer.cookie {
+        push_u16(&mut extensions, EXT_COOKIE);
+        push_u16(&mut extensions, cookie.len() as u16);
+        extensions.extend_from_slice(cookie);
+    }
 
     // TLS 1.2 only: uncompressed points, a bound master secret, no renegotiation.
     extensions.extend_from_slice(&[0, EXT_EC_POINT_FORMATS as u8, 0, 2, 1, 0]);
@@ -81,9 +90,11 @@ fn append_sni_extension(buf: &mut Vec<u8>, host: &str) {
     buf.extend_from_slice(host_bytes);
 }
 
-/// supported_groups: X25519 + secp256r1.
+/// supported_groups. The first ClientHello has no key for secp384r1, a server
+/// that needs it asks.
 fn append_supported_groups(buf: &mut Vec<u8>) {
-    let groups = [NamedGroup::X25519 as u16, NamedGroup::Secp256r1 as u16];
+    let groups =
+        [NamedGroup::X25519 as u16, NamedGroup::Secp256r1 as u16, NamedGroup::Secp384r1 as u16];
     let list_len = groups.len() * 2;
 
     push_u16(buf, EXT_SUPPORTED_GROUPS);
@@ -117,18 +128,15 @@ fn append_supported_versions(buf: &mut Vec<u8>) {
 }
 
 /// RFC 8446 section 4.2.8. Supply shares in supported_groups order.
-fn append_key_share(buf: &mut Vec<u8>, x25519_public: &[u8; 32], p256: Option<&[u8; 65]>) {
-    let shares_len = 4 + 32 + if p256.is_some() { 4 + 65 } else { 0 };
+fn append_key_share(buf: &mut Vec<u8>, keys: &[(u16, Vec<u8>)]) {
+    let shares_len = keys.iter().map(|(_, key)| 4 + key.len() as u16).sum::<u16>();
     push_u16(buf, EXT_KEY_SHARE);
     push_u16(buf, 2 + shares_len);
     push_u16(buf, shares_len);
-    push_u16(buf, NamedGroup::X25519 as u16);
-    push_u16(buf, 32);
-    buf.extend_from_slice(x25519_public);
-    if let Some(point) = p256 {
-        push_u16(buf, NamedGroup::Secp256r1 as u16);
-        push_u16(buf, 65);
-        buf.extend_from_slice(point);
+    for (group, key) in keys {
+        push_u16(buf, *group);
+        push_u16(buf, key.len() as u16);
+        buf.extend_from_slice(key);
     }
 }
 
@@ -192,16 +200,7 @@ fn push_u16(buf: &mut Vec<u8>, val: u16) {
 }
 
 /// Build a full ClientHello message (handshake type 0x01 + body).
-pub fn build_client_hello(random: &[u8; 32], host: &str, x25519_public: &[u8; 32]) -> Vec<u8> {
-    client_hello(random, host, x25519_public, None)
-}
-
-pub(super) fn client_hello(
-    random: &[u8; 32],
-    host: &str,
-    x25519_public: &[u8; 32],
-    p256: Option<&[u8; 65]>,
-) -> Vec<u8> {
+pub(super) fn client_hello(random: &[u8; 32], host: &str, offer: &Offer) -> Vec<u8> {
     let mut body = Vec::with_capacity(512);
 
     // Client Version: TLS 1.2 (0x0303) for compatibility (real version in extensions)
@@ -236,7 +235,7 @@ pub(super) fn client_hello(
     body.push(0); // null compression
 
     // Extensions
-    let extensions = build_extensions(host, x25519_public, p256);
+    let extensions = build_extensions(host, offer);
     push_u16(&mut body, extensions.len() as u16);
     body.extend_from_slice(&extensions);
 

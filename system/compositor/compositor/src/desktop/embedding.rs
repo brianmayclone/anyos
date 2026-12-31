@@ -17,6 +17,19 @@ pub(super) struct Embedded {
     pub clip: Rect,
     /// False if the mouse reaches the window below.
     pub input: bool,
+    /// The containing window has not been seen yet, unlike one that went away.
+    pub waiting: bool,
+}
+
+impl Embedded {
+    /// The place in a window that is not known yet. The program may put the
+    /// focus into its new window before that.
+    const NEW: Self = Self { parent: 0, clip: HIDDEN, input: false, waiting: true };
+
+    /// The containing window went away, and with it the way to this one.
+    pub fn orphaned(&self) -> bool {
+        self.parent == 0 && !self.waiting
+    }
 }
 
 const HIDDEN: Rect = Rect { x: 0, y: 0, width: 0, height: 0 };
@@ -88,7 +101,7 @@ impl Desktop {
         }
         let layer = self.windows[idx].layer_id;
         let clip = inside.then_some(HIDDEN);
-        self.windows[idx].embedded = inside.then_some(Embedded { parent: 0, clip: HIDDEN, input: false });
+        self.windows[idx].embedded = inside.then_some(Embedded::NEW);
         self.compositor.clip_layer(layer, clip);
         if let Some(i) = self.compositor.layer_index(layer) {
             self.compositor.layers[i].has_shadow = !inside;
@@ -97,10 +110,15 @@ impl Desktop {
 
     /// Bring embedded windows to the place their containing window gives them.
     pub(crate) fn follow_embedded(&mut self) {
+        let mut attached = false;
         for idx in 0..self.windows.len() {
             if self.windows[idx].embedded.is_some() {
                 self.follow(idx);
+                attached = true;
             }
+        }
+        if attached {
+            self.refocus_if_hidden();
         }
     }
 
@@ -112,7 +130,8 @@ impl Desktop {
             self.windows.iter().find(|w| w.owner_tid == p.parent_host && w.id != id && p.parent_host != 0)
         });
         let (Some(place), Some(parent)) = (place, parent) else {
-            return self.place_embedded(idx, Embedded { parent: 0, clip: HIDDEN, input: false }, None);
+            let waiting = old.is_some_and(|e| e.waiting);
+            return self.place_embedded(idx, Embedded { waiting, ..Embedded::NEW }, None);
         };
         let above = parent.id;
         let bar = if parent.is_borderless() { 0 } else { title_bar_height() as i32 };
@@ -127,7 +146,7 @@ impl Desktop {
             area.intersect(&outer).unwrap_or(HIDDEN)
         };
         let [x, y] = place.at.map(|v| pixels(v, place.scale));
-        self.place_embedded(idx, Embedded { parent: above, clip, input: place.input != 0 }, Some((area.x + x, area.y + y)));
+        self.place_embedded(idx, Embedded { parent: above, clip, input: place.input != 0, waiting: false }, Some((area.x + x, area.y + y)));
         // Join the stack of the containing window without taking the focus.
         if old.is_some_and(|e| e.parent != above) {
             let top = self.windows.iter().rev()
@@ -141,7 +160,9 @@ impl Desktop {
                 if let Some(left) = old.map(|e| e.parent) {
                     self.blur(left, Some(focused));
                 }
-                self.activate_containers(focused);
+                if self.focus_allowed(focused) {
+                    self.activate_containers(focused);
+                }
             }
         }
     }

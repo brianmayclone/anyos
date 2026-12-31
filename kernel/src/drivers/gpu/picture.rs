@@ -216,12 +216,11 @@ impl<H: Send> GpuDriver for Picture<H> {
         true
     }
     fn unregister_back_buffer(&mut self) -> bool {
-        let free = self.frame.is_none() || self.copier.as_mut().is_none_or(|c| c.source(None, 0, 0));
-        if free {
-            if let Some((frame, c)) = self.frame.take().zip(self.copier.as_ref()) {
-                c.unmap(frame.map, frame.pages);
-            }
-        }
+        let Some((frame, c)) = self.frame.take().zip(self.copier.as_mut()) else { return true };
+        let free = c.source(None, 0, 0);
+        c.unmap(frame.map, frame.pages);
+        // A card that keeps the frame gets no other one. Its pages stay with the compositor.
+        self.broken |= !free;
         free
     }
     fn has_dma_back_buffer(&self) -> bool {
@@ -273,6 +272,16 @@ pub(crate) fn choose(params: &str) {
 /// Whether the desktop is on a module's picture
 pub(crate) fn showing() -> bool {
     SHOWING.lock().is_some()
+}
+/// The card that shows the desktop through a module, and that driver's name
+pub(crate) fn driver() -> Option<((u8, u8, u8), String)> {
+    let card = (*SHOWING.lock())?;
+    let name = super::with_gpu(|gpu| String::from(gpu.name()));
+    Some((card, name.unwrap_or_else(|| String::from("Driver module"))))
+}
+#[cfg(feature = "kunit")]
+pub(crate) fn test_show(card: Option<(u8, u8, u8)>) -> Option<(u8, u8, u8)> {
+    core::mem::replace(&mut *SHOWING.lock(), card)
 }
 fn fits((width, height): (u32, u32), pitch: u32, bytes: usize) -> bool {
     width != 0 && height != 0 && width.checked_mul(4).is_some_and(|row| row <= pitch) && pitch as usize * height as usize <= bytes
@@ -327,4 +336,43 @@ pub(crate) fn show<H: Send + 'static>(
     crate::drivers::input::vmmouse::update_screen_size(width, height);
     crate::drivers::vmmdev::set_screen_size(width as u16, height as u16);
     true
+}
+
+/// The card stops in the middle of a session and never gives the frame back.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_card_keeps_frame(ctx: &mut crate::kunit::TestContext) {
+    use alloc::{sync::Arc, vec};
+    use core::sync::atomic::AtomicUsize;
+    struct Stuck(u64, Arc<AtomicUsize>);
+    impl Copier for Stuck {
+        fn source(&mut self, pages: Option<&[u64]>, _: u32, _: u32) -> bool {
+            pages.is_some() || self.1.fetch_add(1, Ordering::Relaxed) > 9
+        }
+        fn copy(&mut self, _: u32, _: u32, _: u32, _: u32) -> bool {
+            false
+        }
+        fn map(&self, _: &[u64]) -> Option<u64> {
+            Some(self.0)
+        }
+        fn unmap(&self, _: u64, _: usize) {}
+    }
+    const SIZE: (u32, u32) = (128, 128);
+    let (frame, mut screen) = (vec![7u32; 128 * 128], vec![0u32; 128 * 128]);
+    let (map, asked) = (frame.as_ptr() as u64, Arc::new(AtomicUsize::new(0)));
+    let mut picture = Picture {
+        name: String::from("test"), kernel: screen.as_mut_ptr() as u64, pages: vec![0], mode: SIZE,
+        modes: Modes { sizes: vec![SIZE], edid: None, set: Box::new(|_, _| false) }, owner: (0, 0, 0), pitch: 128 * 4,
+        copier: Some(Box::new(Stuck(map, asked.clone()))), broken: true,
+        frame: Some(Frame { size: SIZE, map, pages: 16, offset: 0 }), copies: 0, copied: 0, _hold: (),
+    };
+    picture.transfer_rect(0, 0, 128, 128);
+    ctx.expect_true(screen.iter().all(|&p| p == 7), "the processor copies");
+    ctx.expect_true(!picture.unregister_back_buffer(), "the compositor has to keep the memory");
+    ctx.expect_true(!picture.has_dma_back_buffer(), "nobody copies from the old frame any more");
+    screen.fill(0);
+    picture.transfer_rect(0, 0, 128, 128);
+    ctx.expect_true(screen.iter().all(|&p| p == 0), "the screen belongs to the compositor");
+    ctx.expect_true(!picture.register_back_buffer(&[0], 0), "the card gets no other frame");
+    ctx.expect_true(picture.unregister_back_buffer(), "nothing is left to release");
+    ctx.expect_true(asked.load(Ordering::Relaxed) == 1, "the desktop waits for the card only once");
 }

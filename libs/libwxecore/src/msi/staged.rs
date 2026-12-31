@@ -33,6 +33,15 @@ impl Content for Input<'_> {
         Some(())
     }
 
+    fn verify_image(&self) -> Option<()> {
+        if let Self::External { id, files, .. } = self {
+            // Loose, streamed external and already installed files have no
+            // cabinet bytes in the preflight index.
+            return files.memory(id).map_or(Some(()), super::pe_checksum::verify);
+        }
+        super::pe_checksum::verify(self)
+    }
+
     fn whole(&self, path: &str) -> Option<Vec<u8>> {
         if let Self::External { id, files, .. } = self {
             return files.load(id).or_else(|| files.installed(id, path));

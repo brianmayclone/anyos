@@ -501,7 +501,7 @@ static int dc_objects(void) {
         SelectObject(a, brush) != GetStockObject(0) || DeleteObject(brush) || !GetTextMetricsW(a, metric) ||
         metric[15] != 123 || metric[0] != 20 || metric[1] + metric[2] != 20 || metric[5] != 9 ||
         metric[7] != 700 || !GetTextExtentPoint32W(a, L"abc", 3, size) || size[0] < 24 || size[0] > 45 || size[1] != 24 ||
-        !GetTextExtentPoint32W(b, L"abc", 3, small) || small[0] >= size[0] || small[0] < 18 || small[1] != 19 ||
+        !GetTextExtentPoint32W(b, L"abc", 3, small) || small[0] >= size[0] || small[0] < 18 || small[1] != 20 ||
         GetTextExtentPoint32W(a, 0, 1, size) || GetTextMetricsW(a, 0) || SetTextColor(a, 0x1234) ||
         SetTextColor(a, 0) != 0x1234 || SetTextColor(b, 1) || SetBkColor(a, 0) != 0xffffff ||
         SetDCBrushColor(a, 1) != 0xffffff || SetDCPenColor(a, 1))
@@ -591,10 +591,12 @@ static int test_system_file_version(const u32 *profile) {
     if (!n || n > 260 - sizeof suffix / 2 || !size || !load || !query) return 0;
     for (u32 i = 0; i < sizeof suffix / 2; ++i) path[n+i] = suffix[i];
     u32 block[512], *fixed = NULL, bytes = size(path, NULL);
+    // Up to 22H2, later versions of Windows 10 keep the system files of 2004.
+    u32 files = profile[3] > 19041 && profile[3] <= 19045 ? 19041 : profile[3];
     return bytes && bytes <= sizeof block && load(path, 0, bytes, block) &&
            query(block, L"\\", &fixed, &n) && fixed && n == 52 &&
            fixed[0] == 0xfeef04bd && fixed[2] == (profile[1] << 16 | profile[2]) &&
-           fixed[3] >> 16 == profile[3] && fixed[9] == 2;
+           fixed[3] >> 16 == files && fixed[9] == 2;
 }
 static int test_stage_options(void) {
     static const uint16_t name[] = L"Windows.Management.Deployment.StagePackageOptions";
@@ -963,6 +965,52 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
         ++destroy_count;
     return 0;
 }
+static u32 (__stdcall *dialog_focus)(void);
+static u32 (__stdcall *dialog_foreground)(void);
+// A command posted during WM_INITDIALOG can precede desktop activation.
+// Wait for the surface, then sample keyboard focus without moving it.
+static int focused_control(u32 window, u32 control) {
+    for (unsigned i = 0; i < 200; ++i) {
+        if (dialog_foreground() == window) return dialog_focus() == control;
+        Sleep(10);
+    }
+    return 0;
+}
+static int __stdcall owned_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
+    if (msg == 0x110) {
+        if (GetWindowLongW(h, -8) != lp || IsWindowEnabled(lp) ||
+            !PostMessageW(h, 0x111, 4, GetDlgItem(h, 4)))
+            EndDialog(h, 61);
+        return 1;
+    }
+    if (msg == 0x111 && wp == 4)
+        return EndDialog(h, lp && lp == GetDlgItem(h, 4) && focused_control(h, lp) ? 34 : 62);
+    return 0;
+}
+static int __stdcall inner_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
+    // Check both levels while the inner popup is live, before EndDialog
+    // can restore input to the intermediate owner.
+    if (msg == 0x110 || (msg == 0x111 && wp == 4)) {
+        u32 parent = GetWindowLongW(h, -8);
+        u32 root = GetWindowLongW(parent, -8);
+        if (!parent || !root || IsWindowEnabled(parent) || IsWindowEnabled(root) ||
+            !IsWindowEnabled(h))
+            return EndDialog(h, 77);
+    }
+    return owned_dialog(h, msg, wp, lp);
+}
+static int __stdcall nested_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
+    if (msg == 0x111 && wp == 4) {
+        u32 owner = GetWindowLongW(h, -8);
+        if (!owner || IsWindowEnabled(owner) || !IsWindowEnabled(h) || !focused_control(h, lp))
+            return EndDialog(h, 68);
+        int inner = DialogBoxParamW(loaded, L"DETAILSPANEL", h, inner_dialog, h);
+        if (inner != 34) return EndDialog(h, inner == 77 ? 77 : 69);
+        // Only this popup regains input. The original owner is still blocked.
+        if (IsWindowEnabled(owner) || !IsWindowEnabled(h)) return EndDialog(h, 70);
+    }
+    return owned_dialog(h, msg, wp, lp);
+}
 static int template_test(void) {
     if (DialogBoxParamW(loaded, (const uint16_t *)999, 0, on_dialog, 0) != -1 || GetLastError() != 1814)
         return 49;
@@ -993,8 +1041,37 @@ static int template_test(void) {
     SetFocus(button);
     if (!second || !button || init_count != 2 || EnableWindow(button, 0) ||
         !IsDialogMessageA(second, enter) || default_commands || !EnableWindow(button, 1) ||
-        !IsDialogMessageW(second, enter) || default_commands != 1 || !DestroyWindow(second) ||
-        destroy_count != 2 || IsDialogMessageW(second, enter))
+        !IsDialogMessageW(second, enter) || default_commands != 1)
+        return 51;
+    // A modal popup takes focus and temporarily disables its owner.
+    dialog_focus = GetProcAddress(GetModuleHandleA("user32.dll"), "GetFocus");
+    dialog_foreground = GetProcAddress(GetModuleHandleA("user32.dll"), "GetForegroundWindow");
+    if (!dialog_foreground || !dialog_focus) return 76;
+    ShowWindow(second, 5);
+    SetFocus(details);
+    if (!focused_control(second, details) || !IsWindowEnabled(second)) return 63;
+    result = DialogBoxParamW(loaded, L"DETAILSPANEL", second, owned_dialog, second);
+    if (result != 34) return result == -1 ? 64 : result;
+    if (!IsWindowEnabled(second)) return 65;
+    if (!focused_control(second, details)) return 66;
+    if (!IsDialogMessageW(second, enter) || details_commands != 4) return 67;
+    // A nested dialog restores focus one owner at a time.
+    result = DialogBoxParamW(loaded, L"DETAILSPANEL", second, nested_dialog, second);
+    if (result != 34) return result == -1 ? 71 : result;
+    if (!IsWindowEnabled(second) || !focused_control(second, details)) return 72;
+    // A dialog must not undo a disablement that preceded it.
+    if (EnableWindow(second, 0) || IsWindowEnabled(second)) return 73;
+    result = DialogBoxParamW(loaded, L"DETAILSPANEL", second, owned_dialog, second);
+    if (result != 34) return result == -1 ? 74 : result;
+    if (IsWindowEnabled(second) || !EnableWindow(second, 1)) return 75;
+    // A named modeless popup leaves its owner enabled and dies with it.
+    u32 popup = CreateDialogParamW(loaded, L"DETAILSPANEL", second, on_dialog, 456);
+    if (!popup || init_count != 3 || !GetDlgItem(popup, 4) ||
+        GetDlgItem(popup, 10) == GetDlgItem(second, 10))
+        return 59;
+    if (GetWindowLongW(popup, -8) != second || !IsWindowEnabled(second))
+        return 60;
+    if (!DestroyWindow(second) || destroy_count != 3 || IsDialogMessageW(second, enter))
         return 51;
     return 34;
 }

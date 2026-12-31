@@ -24,6 +24,71 @@ fn amd64_dir64_and_alignment_padding() {
     }
 }
 
+fn unpadded_pair() -> Vec<u8> {
+    let mut data = image();
+    data.resize(12288, 0);
+    data[4] = 10;
+    // The second header starts immediately after the first DIR64 entry.
+    data[10..20].copy_from_slice(&[0, 32, 0, 0, 10, 0, 0, 0, 3, 0xa0]);
+    data[8195..8203].copy_from_slice(&0x180000400_u64.to_le_bytes());
+    data
+}
+
+#[test]
+fn amd64_consecutive_unpadded_dir64_blocks() {
+    let mut data = unpadded_pair();
+    let mut expected = data.clone();
+    expected[4097..4105].copy_from_slice(&0x280000200_u64.to_le_bytes());
+    expected[8195..8203].copy_from_slice(&0x280000400_u64.to_le_bytes());
+    reloc::apply(&mut data, 0..20, 0x100000000, 12288, |_, rva, width| {
+        assert_eq!(width, 8);
+        Some(rva as usize)
+    })
+    .unwrap();
+    assert_eq!(data, expected);
+}
+
+#[test]
+fn unpadded_blocks_still_require_complete_headers_and_whole_entries() {
+    // Incomplete second header or entry, even with readable bytes after the directory.
+    for end in 11..20 {
+        let mut data = unpadded_pair();
+        assert!(reloc::apply(&mut data, 0..end, 1, 12288, |_, rva, _| Some(rva as usize)).is_err());
+    }
+    for size in [0_u32, 6, 9, 11, 12, u32::MAX] {
+        let mut data = unpadded_pair();
+        data[14..18].copy_from_slice(&size.to_le_bytes());
+        let end = match size {
+            9 => 19,
+            11 => 21,
+            _ => 20,
+        };
+        assert!(reloc::apply(&mut data, 0..end, 1, 12288, |_, rva, _| Some(rva as usize)).is_err());
+    }
+}
+
+#[test]
+fn unpadded_dir64_cannot_overwrite_the_next_header_or_entry() {
+    for target in [10, 19] {
+        let mut data = unpadded_pair();
+        assert!(reloc::apply(&mut data, 0..20, 1, 12288, |_, _, _| Some(target)).is_err());
+        assert_eq!(&data[..20], &unpadded_pair()[..20]);
+    }
+}
+
+#[test]
+fn i386_rejects_unpadded_highlow_even_with_an_aligned_directory_size() {
+    for end in [10, 20] {
+        let mut data = unpadded_pair();
+        data[9] = 0x30;
+        data[19] = 0x30;
+        assert!(reloc::apply_image(&mut data, 0..end, 1, 12288, true, |_, _, _| {
+            panic!("unaligned i386 block reached target lookup")
+        })
+        .is_err());
+    }
+}
+
 #[test]
 fn rejects_bad_blocks_and_targets() {
     for (offset, value) in [

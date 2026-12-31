@@ -102,7 +102,11 @@ Drive C is the folder `/System/var/wxe/drive_c`. There is no other drive letter.
 | `C:\Folder\file`, `\Folder\file` | Below the folder of drive C |
 | `C:file`, `file` | In the current folder |
 | `\\?\C:\…`, `\??\C:\…` | The same as `C:\…` |
-| `/Users/…` | A path of anyOS, used as it is. This is how a program opens a document outside drive C |
+| `C:\Users\NAME\Desktop`, `Documents`, `Downloads`, `Music`, `Pictures`, `Videos` | The folder of the user, `/Users/NAME/…`. There is no second one ([user-folders.md](../user-folders.md)) |
+| `C:\Users\NAME\…` | The rest of the profile, such as `AppData`, on drive C. Each account has its own |
+| `C:\Users\Default\…` | The former name of the profile of the current user. Services have no other |
+| `C:\anyOS\…` | Any other place of anyOS, such as `C:\anyOS\Volumes\STICK`. Only a name, no list shows it |
+| `/Users/…` | A path of anyOS, used as it is |
 | `C:\Windows\Sysnative` | For 32-bit programs: the real `System32` |
 | `\\.\pipe\name` | A named pipe, not a file |
 | `NUL`, `CONIN$`, `CONOUT$` | Nothing, and the console |
@@ -110,6 +114,9 @@ Drive C is the folder `/System/var/wxe/drive_c`. There is no other drive letter.
 `dos_path_to_native` in `syscall/windows/mod.rs` does this translation. Every
 service that takes a path uses it. A second translation somewhere else would
 sooner or later give another answer to the question whose file it is.
+`native_to_dos_path` is the way back. Each place has exactly one name there.
+What is outside of drive C is decided in `places.rs`, before any right is
+checked. The rights are those of the real place.
 
 Handles for files are descriptors of anyOS. What Windows adds is kept beside
 them: sharing modes and deletion on close in `sharing.rs`, locked ranges in

@@ -84,7 +84,7 @@ pub struct RichTextEditor {
     pub(crate) focused: bool,
     pub(crate) read_only: bool,
     dragging: bool,
-    scroll_y: Cell<i32>,
+    pub(crate) scroll_y: Cell<i32>,
     pref_x: Option<i32>,
     ver: Cell<u32>,
     layout: RefCell<Layout>,
@@ -1826,6 +1826,14 @@ impl Control for RichTextEditor {
                 self.move_cursor(target, shift);
                 return EventResponse::CONSUMED;
             }
+            // Without a caret, the arrows move the text.
+            KEY_UP | KEY_DOWN if self.read_only && !shift => {
+                let step = crate::theme::scale_i32(if keycode == KEY_UP { -40 } else { 40 });
+                self.scroll_y
+                    .set((self.scroll_y.get() + step).clamp(0, self.max_scroll()));
+                self.text_base.base.mark_dirty();
+                return EventResponse::CONSUMED;
+            }
             KEY_UP => {
                 self.vertical_move(-1, shift);
                 return EventResponse::CONSUMED;
@@ -1875,8 +1883,9 @@ impl Control for RichTextEditor {
             _ => {}
         }
 
+        // Tab goes on to the next control, Escape belongs to the window.
         if self.read_only {
-            return EventResponse::CONSUMED;
+            return if keycode == KEY_ENTER { EventResponse::CONSUMED } else { EventResponse::IGNORED };
         }
 
         if keycode == KEY_ENTER {

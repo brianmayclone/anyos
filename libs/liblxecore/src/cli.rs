@@ -54,10 +54,13 @@ mod vendor_install;
 mod toolchain_install;
 #[path = "blender.rs"]
 mod blender;
+#[path = "finish.rs"]
+mod finish;
 #[path = "office.rs"]
 mod office;
 #[path = "vulkan.rs"]
 mod vulkan;
+use finish::{finish_install, make_up_for_install};
 
 pub fn run_cli(raw: &str) {
     let mut verbose = false;
@@ -75,7 +78,16 @@ pub fn run_cli(raw: &str) {
         args.next();
     }
     let argv: Vec<&str> = args.collect();
-    daemon::set_subject(crate::subject::of(&argv));
+    let local_file = crate::subject::local_file(&argv, raw);
+    if argv.first() == Some(&"pkg") && local_file.is_none() {
+        log_error!("lxe pkg: expected install <file.deb> or install-for <package> <file.deb>");
+        process::exit(1);
+    }
+    daemon::set_subject(if local_file.is_some() {
+        String::from("local deb")
+    } else {
+        crate::subject::of(&argv)
+    });
     let mut config = match argv.first().copied() {
         Some("run" | "gui" | "desktop-run" | "chrome") => LxeConfig::launch_paths(),
         _ => LxeConfig::load(),
@@ -103,7 +115,8 @@ pub fn run_cli(raw: &str) {
         None | Some("help") | Some("--help") | Some("-h") => usage(),
         Some("status") => status(&config),
         Some("init" | "setup") => {
-            if !init(&mut config, argv[0] == "init", verbose) {
+            // Only root can set the password of root.
+            if !init(&mut config, argv[0] == "init" && process::getuid() == 0, verbose) {
                 process::exit(1);
             }
         }
@@ -147,6 +160,9 @@ pub fn run_cli(raw: &str) {
                 log_error!("lxe: missing or unsupported desktop entry");
                 process::exit(1);
             };
+            if let Some(address) = argv.get(2) {
+                process::exit(crate::desktop::addresses::open(&mut config, &entry, address));
+            }
             if entry.terminal {
                 let command = alloc::format!("Terminal --run lxe run --user {}", entry.argv.join(" "));
                 if process::launch_app("/Applications/Terminal.app", &command) == u32::MAX {
@@ -198,12 +214,13 @@ pub fn run_cli(raw: &str) {
             }
         }
         Some("chrome") => chrome(&config, &argv[1..]),
-        Some("shell") => shell(&mut config, &argv[1..]),
-        Some("pkg") => {
-            // One whole path, spaces included
-            let path = raw.split_once(" install ").map(|(_, path)| path.trim().trim_matches('"'));
-            pkg(&mut config, argv.get(1).copied(), path.filter(|path| !path.is_empty()), verbose)
+        Some("shell") => {
+            let status = shell(&mut config, &argv[1..]).unwrap_or(1);
+            if status != 0 {
+                process::exit(status);
+            }
         }
+        Some("pkg") => pkg(&mut config, local_file.unwrap(), verbose),
         Some(path) if path.starts_with('/') => {
             // A file that the user opens. The path is everything that is left.
             let child = process::spawn("/System/bin/lxeopen", &alloc::format!("lxeopen {}", raw.trim_start()));
@@ -234,7 +251,7 @@ fn usage() {
     println!("Usage:");
     println!("  lxe [--verbose] status");
     println!("  lxe [--verbose] setup    (unattended Debian installation)");
-    println!("  lxe [--verbose] init    (also configure the Linux root password)");
+    println!("  lxe [--verbose] init    (also configure the Linux root password when run as root)");
     println!("  lxe [--verbose] repair");
     println!("  lxe desktop-install <claude-desktop | claude-code | chatgpt | code | slack-desktop | teams-web> [verified.deb]");
     println!("  lxe desktop-remove <claude-desktop | claude-code | chatgpt | code | slack-desktop>");
@@ -254,6 +271,7 @@ fn usage() {
     println!("  lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]");
     println!("  lxe [--verbose] shell [bash-args...]");
     println!("  lxe [--verbose] pkg install <file.deb>");
+    println!("  lxe [--verbose] pkg install-for <package> <file.deb>");
     println!("  lxe snap info <file.snap>  (read an unverified local manifest)");
     println!("  lxe snap ls <file.snap> [directory]  (list without following links)");
     println!("  lxe [--verbose] apt install <package> [package...]");
@@ -336,7 +354,7 @@ fn user_launcher_installed(config: &LxeConfig) -> bool {
     true
 }
 
-fn gui(config: &LxeConfig, args: &[&str]) -> bool {
+pub(crate) fn gui(config: &LxeConfig, args: &[&str]) -> bool {
     match gui_status(config, args) {
         Some(0) => true,
         Some(code) => {
@@ -393,6 +411,7 @@ fn gui_status(config: &LxeConfig, mut args: &[&str]) -> Option<u32> {
         log_error!("lxe gui: argument list too long");
         return None;
     }
+    make_up_for_install(config);
     let child = process::spawn("/System/bin/lxegui", &command);
     if child == u32::MAX {
         log_error!("lxe gui: application failed");
@@ -604,7 +623,7 @@ fn status(config: &LxeConfig) {
     }
 }
 
-fn run(config: &mut LxeConfig, mut args: &[&str]) -> Option<u32> {
+pub(crate) fn run(config: &mut LxeConfig, mut args: &[&str]) -> Option<u32> {
     if args.first() == Some(&"--local-only") {
         // Without the rule the program would be open to others.
         if !process::listen_only_locally() {
@@ -668,6 +687,7 @@ fn script_name(rootfs: &str, program: &str, path: &str) -> Option<String> {
 
 /// Programs run settings from their home folder. lxed has just prepared it.
 fn own_home(config: &LxeConfig) -> bool {
+    anyos_std::user_dirs::ensure(); // The home folder leads to them.
     let uid = process::getuid();
     let usable = crate::homes::usable(config, uid);
     if !usable {
@@ -678,67 +698,37 @@ fn own_home(config: &LxeConfig) -> bool {
     usable
 }
 
-fn shell(config: &mut LxeConfig, args: &[&str]) {
-    let pty_bridge = args.first().copied() == Some("--pty-bridge");
-    if !pty_bridge {
-        open_shell_app(config);
-        return;
-    }
-
-    let args = &args[1..];
-    let lease = match daemon::acquire_run(config, "shell") {
-        Ok(lease) => lease,
-        Err(err) => {
-            log_fatal!("lxe shell: lxed unavailable: {}", err);
-            return;
-        }
-    };
-    if !own_home(config) {
-        lease.release();
-        return;
-    }
-    println!("LXE rootfs: {}", config.rootfs);
-    println!("lxe shell: preparing runtime...");
-    ensure_rootfs_layout(config);
-    println!("lxe shell: syncing dpkg status...");
-    sync_dpkg_status(config, &config.rootfs);
-    let Some(path) = find_linux_bash(&config.rootfs) else {
-        log_error!("lxe shell: bash not found");
-        log_warn!("lxe shell: run 'lxe init' or install bash first");
-        lease.release();
-        return;
-    };
-    let child_args = if args.is_empty() {
-        String::from("-i")
-    } else {
-        join_args(args)
-    };
-    println!("lxe shell: starting bash {}", child_args);
-    println!();
-    run_linux_process(config, "lxe shell", &path, &child_args);
-    lease.release();
-}
-
-fn open_shell_app(config: &LxeConfig) {
+/// Run bash in the terminal that called. LXE Shell opens a Terminal for it.
+fn shell(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
     match shell_availability(config) {
         LxeShellAvailability::Ready { .. } => {}
         LxeShellAvailability::MissingRootfs { rootfs } => {
             log_error!("lxe shell: LXE is not installed at {}", rootfs);
             log_warn!("lxe shell: run 'lxe init' first");
-            return;
+            return None;
         }
         LxeShellAvailability::MissingBash { rootfs } => {
             log_error!("lxe shell: bash is not installed in {}", rootfs);
             log_warn!("lxe shell: run 'lxe apt install bash' or re-run 'lxe init'");
-            return;
+            return None;
         }
     }
-
-    let tid = process::launch_app("/Applications/Management/LXE Shell.app/LXE Shell", "");
-    if tid == u32::MAX {
-        log_fatal!("lxe shell: failed to open LXE Shell.app");
-        log_warn!("lxe shell: internal fallback for diagnostics: lxe shell --pty-bridge");
-    }
+    let lease = match daemon::acquire_run(config, "shell") {
+        Ok(lease) => lease,
+        Err(err) => {
+            log_fatal!("lxe shell: lxed unavailable: {}", err);
+            return None;
+        }
+    };
+    let status = own_home(config).then(|| {
+        ensure_rootfs_layout(config);
+        sync_dpkg_status(config, &config.rootfs);
+        let path = find_linux_bash(&config.rootfs)?;
+        let args = if args.is_empty() { String::from("-i") } else { join_args(args) };
+        run_linux_process(config, "lxe shell", &path, &args)
+    });
+    lease.release();
+    status.flatten()
 }
 
 fn init(config: &mut LxeConfig, configure_password: bool, verbose: bool) -> bool {
@@ -805,40 +795,35 @@ fn resolve_run_path(rootfs: &str, path: &str) -> String {
     }
 }
 
-fn pkg(config: &mut LxeConfig, command: Option<&str>, path: Option<&str>, verbose: bool) {
-    match command {
-        Some("install") => {
-            if let Some(path) = path {
-                let lease = match daemon::acquire_write(config, "pkg") {
-                    Ok(lease) => lease,
-                    Err(err) => {
-                        log_fatal!("lxe pkg: {}", err);
-                        process::exit(1);
-                    }
-                };
-                ensure_rootfs_layout(config);
-                let result = install_file(config, path, verbose);
-                lease.release();
-                match result {
-                    Ok(name) => log_ok!("lxe pkg: installed '{}'", name),
-                    Err(reason) => {
-                        log_error!("lxe pkg: {}", reason);
-                        process::exit(1);
-                    }
-                }
-            } else {
-                log_error!("lxe pkg install: missing .deb path");
-            }
+fn pkg(config: &mut LxeConfig, file: crate::subject::LocalFile<'_>, verbose: bool) {
+    let lease = match daemon::acquire_write(config, "pkg") {
+        Ok(lease) => lease,
+        Err(err) => {
+            log_fatal!("lxe pkg: {}", err);
+            process::exit(1);
         }
-        _ => log_error!("lxe pkg: expected install <file.deb>"),
+    };
+    ensure_rootfs_layout(config);
+    let result = install_file(config, file, verbose);
+    lease.release();
+    match result {
+        Ok(name) => log_ok!("lxe pkg: installed '{}'", name),
+        Err(reason) => {
+            log_error!("lxe pkg: {}", reason);
+            process::exit(1);
+        }
     }
 }
 
 /// Installs a package file with everything that it needs. The caller holds the
 /// lease.
-fn install_file(config: &mut LxeConfig, path: &str, verbose: bool) -> Result<String, &'static str> {
+fn install_file(config: &mut LxeConfig, file: crate::subject::LocalFile<'_>, verbose: bool) -> Result<String, &'static str> {
+    let path = file.path;
     let data = crate::package::read_file(path, usize::MAX).ok_or("cannot read the file")?;
     let info = crate::package::file_info(config, &data, path)?;
+    if file.expected.is_some_and(|name| name != info.package) {
+        return Err("package name does not match");
+    }
     let mut progress = InstallProgress::new(verbose, 1, "package");
     let Some(plan) = crate::package::resolve_file_plan(config, &info, &config.rootfs, &mut progress) else {
         progress.finish();
@@ -1023,66 +1008,6 @@ fn install_plan(
 
     sync_dpkg_status(config, &config.rootfs);
     finish_install(config, true)
-}
-
-// LXE extracts archives without running Debian maintainer scripts. Do the
-// toolkit setup once under the same write lease, regardless of the frontend.
-fn finish_install(config: &LxeConfig, changed: bool) -> bool {
-    crate::rootfs::repair_tool_links(&config.rootfs);
-    let installed =
-        |name| crate::rootfs::file_size(&linux_path_in_rootfs(&config.rootfs, name)) != 0;
-    if (changed || !installed("/etc/ld.so.cache"))
-        && (installed("/usr/sbin/ldconfig") || installed("/sbin/ldconfig"))
-        && !run_ldconfig(config)
-    {
-        return false;
-    }
-    if !office::configure(config) {
-        return false;
-    }
-    for (tool, args, cache) in [
-        (
-            "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders",
-            "--update-cache",
-            "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
-        ),
-        (
-            "/usr/bin/glib-compile-schemas",
-            "/usr/share/glib-2.0/schemas",
-            "/usr/share/glib-2.0/schemas/gschemas.compiled",
-        ),
-        (
-            "/usr/bin/update-mime-database",
-            "/usr/share/mime",
-            "/usr/share/mime/mime.cache",
-        ),
-        (
-            "/usr/bin/fc-cache",
-            "",
-            "/var/cache/fontconfig/CACHEDIR.TAG",
-        ),
-    ] {
-        if installed(tool)
-            && (changed || !installed(cache))
-            && (args.is_empty()
-                || args.starts_with('-')
-                || path_exists(&linux_path_in_rootfs(&config.rootfs, args)))
-        {
-            let path = linux_path_in_rootfs(&config.rootfs, tool);
-            if run_linux_process(config, "lxe apt", &path, args) != Some(0) {
-                log_warn!("lxe apt: {} failed", tool);
-                return false;
-            }
-        }
-    }
-    // These tools ran with the account that installs. The files are for all.
-    for cache in ["/etc/ld.so.cache", "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
-        "/usr/share/glib-2.0/schemas/gschemas.compiled", "/usr/share/mime", "/var/cache/fontconfig"] {
-        crate::rootfs::give_to_root(&linux_path_in_rootfs(&config.rootfs, cache));
-    }
-    let published = crate::desktop::sync(config, false);
-    fs::sync();
-    published
 }
 
 /// Print the apt-style "The following NEW packages will be installed:" block,

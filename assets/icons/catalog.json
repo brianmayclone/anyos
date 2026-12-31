@@ -49,6 +49,9 @@
     "sysroot/System/media/icons/devices/network.ico",
     "sysroot/System/media/icons/apps/netmon.ico"
   ],
+  "devices/wireless": [
+    "sysroot/System/media/icons/devices/wireless.ico"
+  ],
   "devices/other": [
     "sysroot/System/media/icons/devices/other.ico",
     "sysroot/System/media/icons/devices/generic.ico"

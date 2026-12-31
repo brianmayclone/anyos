@@ -64,9 +64,7 @@ pub(crate) fn pill(
 
 /// Tree-node icon from the system icon set (silently skipped if unknown).
 pub(crate) fn tree_icon(tree: &anyui::TreeView, node: u32, glyph: &str, color: u32) {
-    if let Some(icon) = anyui::Icon::system(glyph, anyui::IconType::Outline, color, 16) {
-        tree.set_node_icon(node, &icon.pixels, 16, 16);
-    }
+    tree.set_node_symbol(node, glyph, color);
 }
 
 /// Glyph for a mail folder.

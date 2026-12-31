@@ -126,7 +126,7 @@ pub(crate) fn update_delete(a: &crate::state::AppState) {
     let enabled = a.current_account < a.config.accounts.len()
         && a.selected_msg_idx.is_some_and(|i| i < a.messages.len())
         && !msgview::tab_in_front();
-    a.row_menu.set_text(&super::list::row_items(enabled, a.current_folder == "Trash"));
+    a.row_menu.set_text(&super::list::row_items(enabled, a.current_folder == "Trash", super::list::marks(a)));
     let flags = if enabled { 0 } else { anyui::MENU_FLAG_DISABLED };
     a.menu_bar.update_item(13, flags);
     let archive = if a.current_folder == "Archive" { anyui::MENU_FLAG_DISABLED } else { flags };
@@ -148,6 +148,11 @@ pub(crate) fn bind_toolbar(menu: &anyui::ContextMenu) {
 }
 
 pub(crate) fn bind_window(win: &anyui::Window) {
+    win.on_theme_changed(|_| {
+        super::list::color_selection(&app().msg_grid);
+        super::filters::fit(app(), true);
+        super::list::refresh_grid();
+    });
     win.on_key_down(|e| {
         if e.keycode==anyui::KEY_ESCAPE {app().suggestions.hide();return;}
         if e.ctrl() {

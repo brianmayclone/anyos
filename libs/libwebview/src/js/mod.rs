@@ -29,6 +29,7 @@ mod fetch;
 mod referrer;
 mod http;
 pub use http::resolve_from_base;
+pub use local::data_content;
 pub(crate) mod frame_svg;
 pub(crate) mod selector;
 pub use selector::find_first as query_selector;
@@ -48,6 +49,7 @@ mod late;
 mod local;
 mod transport;
 mod errors;
+pub mod problems;
 mod edits;
 mod events;
 mod motion;
@@ -57,7 +59,7 @@ mod reading;
 mod scripts;
 mod setup;
 mod timers;
-mod images;
+pub(crate) mod images;
 mod lists;
 mod page_scroll;
 mod transformed;
@@ -739,13 +741,14 @@ struct DomBridge {
     sheet_cache: Option<(usize, Vec<i64>)>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
-    image_sizes: images::Sizes,
+    pictures: images::Pictures,
     history: Rc<RefCell<History>>,
     abort_links: Rc<RefCell<window::abort::Links>>,
     intersections: Rc<RefCell<intersection::Observers>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     workers: Rc<RefCell<workers::Workers>>,
+    locks: Rc<webapi::locks::Client>,
     pub(crate) fonts: Rc<RefCell<fonts::Fonts>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
@@ -953,7 +956,9 @@ pub enum DomMutation {
         value: i32,
         smooth: Option<bool>,
     },
-    /// JS `form.submit()` — programmatic form submission.
+    /// JS `form.submit()` — programmatic form submission. Until the changes
+    /// are applied, the numbers of the form, its button or a field may be
+    /// those of nodes the script has just made (`form_owner::queued`).
     FormSubmit {
         form_node_id: usize,
     },
@@ -1785,6 +1790,7 @@ pub struct JsRuntime {
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     workers: Rc<RefCell<workers::Workers>>,
+    locks: Rc<webapi::locks::Client>,
     pub(crate) fonts: Rc<RefCell<fonts::Fonts>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
@@ -1806,7 +1812,7 @@ pub struct JsRuntime {
     image_events: alloc::collections::VecDeque<usize>,
     style_events: alloc::collections::VecDeque<style_events::StyleEvent>,
     image_outcomes: BTreeMap<usize, (String, &'static str)>,
-    image_sizes: images::Sizes,
+    pictures: images::Pictures,
     late: late::Late,
     http_get: Option<HttpTransport>,
     pub pending_http_requests: Vec<PendingHttpRequest>,
@@ -2320,6 +2326,7 @@ impl JsRuntime {
             observers: Rc::default(),
             canvases: Rc::default(),
             workers: Rc::default(),
+            locks: Rc::default(),
             fonts: Rc::default(),
             element_wrappers: Wrappers::new(),
             live_frames: BTreeMap::new(),
@@ -2339,7 +2346,7 @@ impl JsRuntime {
             image_events: Default::default(),
             style_events: Default::default(),
             image_outcomes: BTreeMap::new(),
-            image_sizes: images::Sizes::default(),
+            pictures: images::Pictures::default(),
             http_get: None,
             late: Default::default(),
             stand_in: None,
@@ -2532,12 +2539,12 @@ impl JsRuntime {
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
-            image_sizes: self.image_sizes.clone(),
+            pictures: self.pictures.clone(),
             history: self.history.clone(),
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(), locks: self.locks.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             popup: self.popup.clone(),
             printing: self.printing.clone(),
@@ -2624,6 +2631,7 @@ impl JsRuntime {
         self.mouse_pointer.set(MousePointer::default());
         self.canvases.borrow_mut().clear();
         self.workers = Rc::default();
+        self.locks = Rc::default();
         self.fonts = Rc::default();
         self.element_wrappers.clear();
         self.live_frames.clear();
@@ -2647,7 +2655,7 @@ impl JsRuntime {
         self.image_events.clear();
         self.style_events.clear();
         self.image_outcomes.clear();
-        self.image_sizes = Default::default();
+        self.pictures = Default::default();
         self.http_get = None;
         self.pending_http_requests.clear();
         self.pending_navigation_requests.clear();
@@ -2789,8 +2797,8 @@ impl JsRuntime {
     }
 
     /// Record what a source decoded to, before its events run.
-    pub(super) fn image_decoded(&mut self, src: &str, size: (u32, u32)) {
-        self.image_sizes.borrow_mut().insert(src.into(), size);
+    pub(super) fn image_decoded(&mut self, src: &str, picture: images::Picture) {
+        self.pictures.borrow_mut().insert(src.into(), picture);
     }
 
     // A detached new Image() still receives completion events. Match direct

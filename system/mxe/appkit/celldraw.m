@@ -46,6 +46,25 @@ static int look(NSCell *c) { return ([c isHighlighted] ? LOOK_PRESSED : 0) | ([c
 - (void)drawWithFrame:(NSRect)r inView:(NSView *)v { [self drawInteriorWithFrame:r inView:v]; }
 - (void)highlight:(BOOL)y withFrame:(NSRect)r inView:(NSView *)v { [self setHighlighted:y]; [self drawWithFrame:r inView:v]; }
 - (BOOL)startTrackingAt:(NSPoint)p inView:(NSView *)v { return YES; } - (BOOL)continueTracking:(NSPoint)p at:(NSPoint)q inView:(NSView *)v { return YES; } - (void)stopTracking:(NSPoint)p at:(NSPoint)q inView:(NSView *)v mouseIsUp:(BOOL)y { }
+// Programs call this from their own `mouseDown:`. A button that is let go inside does what it is for.
+- (BOOL)trackMouse:(NSEvent *)e inRect:(NSRect)r ofView:(NSView *)v untilMouseUp:(BOOL)whole {
+  NSPoint last = [v convertPoint:[e locationInWindow] fromView:nil];
+  if (![self isEnabled] || ![self startTrackingAt:last inView:v]) return NO;
+  for (;;) @autoreleasepool {
+    NSEvent *n = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged untilDate:[NSDate distantFuture] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+    if (!n) return NO;
+    const NSPoint p = [v convertPoint:[n locationInWindow] fromView:nil];
+    const BOOL up = [n type] == NSEventTypeLeftMouseUp, in = NSPointInRect(p, r);
+    if (up || (!in && !whole) || ![self continueTracking:last at:p inView:v]) {
+      [self stopTracking:last at:p inView:v mouseIsUp:up];
+      if (!up || !in) return NO;
+      NSControl *o = [self _owner];
+      if (o) [o performClick:nil]; else if ([self action]) [NSApp sendAction:[self action] to:[self target] from:v];
+      return YES;
+    }
+    last = p;
+  }
+}
 @end
 @implementation NSTextFieldCell (Drawing)
 - (void)drawWithFrame:(NSRect)r inView:(NSView *)v { if ([self isBezeled] || [self isBordered]) control_paint(r, KIND_TEXTFIELD, 0, look(self), 0, NO); else if ([self drawsBackground] && [self backgroundColor]) { [[self backgroundColor] set]; NSRectFill(r); } [self drawInteriorWithFrame:r inView:v]; }
@@ -130,7 +149,7 @@ static char ticks_key, place_key;
 - (NSRect)alignmentRectForFrame:(NSRect)r { return r; } - (NSRect)frameForAlignmentRect:(NSRect)r { return r; }
 - (void)displayRectIgnoringOpacity:(NSRect)r inContext:(NSGraphicsContext *)g {
   CGContextRef c = [g CGContext]; if (!c || [self isHidden]) return; [NSGraphicsContext saveGraphicsState]; [NSGraphicsContext setCurrentContext:g]; CGContextSaveGState(c);
-  @try { [self drawRect:r]; for (NSView *v in [self subviews]) { NSRect f = [v frame]; BOOL flip = [v isFlipped] != [g isFlipped]; CGContextSaveGState(c); CGContextTranslateCTM(c, f.origin.x, f.origin.y + (flip ? f.size.height : 0)); if (flip) CGContextScaleCTM(c, 1, -1); [v displayRectIgnoringOpacity:[v bounds] inContext:flip ? [NSGraphicsContext graphicsContextWithCGContext:c flipped:[v isFlipped]] : g]; CGContextRestoreGState(c); } }
+  @try { draw_view(self, r); for (NSView *v in [self subviews]) { NSRect f = [v frame]; BOOL flip = [v isFlipped] != [g isFlipped]; CGContextSaveGState(c); CGContextTranslateCTM(c, f.origin.x, f.origin.y + (flip ? f.size.height : 0)); if (flip) CGContextScaleCTM(c, 1, -1); [v displayRectIgnoringOpacity:[v bounds] inContext:flip ? [NSGraphicsContext graphicsContextWithCGContext:c flipped:[v isFlipped]] : g]; CGContextRestoreGState(c); } }
   @finally { CGContextRestoreGState(c); [NSGraphicsContext restoreGraphicsState]; }
 }
 - (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)r { NSInteger w = MAX(1, (NSInteger)ceil(r.size.width)), h = MAX(1, (NSInteger)ceil(r.size.height)); return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:w * 4 bitsPerPixel:32] autorelease]; }

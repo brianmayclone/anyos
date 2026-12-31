@@ -16,6 +16,10 @@ use crate::kunit::{TestCase, TestContext, TestSuite};
 pub static SUITE: TestSuite = TestSuite {
     name: "vfs_readahead",
     cases: &[
+        TestCase {
+            name: "explicit_ranges_cover_boundary_pages",
+            run: test_explicit_ranges,
+        },
         #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "block_readahead_ignores_backward_jumps",
@@ -152,4 +156,18 @@ fn test_block_readahead(ctx: &mut TestContext) {
     ctx.expect_eq(read_ahead_window(previous, 1008), 128, "small forward gap");
     ctx.expect_eq(read_ahead_window(previous, 1009), minimum, "large gap");
     ctx.expect_eq(read_ahead_window(u64::MAX, 1), minimum, "LBA wrap");
+}
+
+fn test_explicit_ranges(ctx: &mut TestContext) {
+    use crate::fs::vfs::prefetch::hint_range;
+    let page = crate::memory::FRAME_SIZE as u64;
+    let cap = 2 * page;
+    let size = 5 * page + 1;
+    let range = |offset: u64, len: u64| Some(ExFatPrefetch { offset, len: len as usize });
+    ctx.expect_eq(hint_range(page - 1, 2, size, cap), range(0, cap), "both pages");
+    ctx.expect_eq(hint_range(page, 0, size, cap), range(page, cap), "zero length honours cap");
+    ctx.expect_eq(hint_range(size - 1, page, size, cap), range(size - 1, 1), "last byte");
+    ctx.expect_eq(hint_range(size, 1, size, cap), None, "EOF");
+    ctx.expect_eq(hint_range(0, page, size, 0), None, "low memory");
+    ctx.expect_eq(hint_range(u64::MAX, 1, size, cap), None, "no offset wrap");
 }

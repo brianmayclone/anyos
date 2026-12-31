@@ -187,7 +187,9 @@ __declspec(dllexport) int ReadDirectoryChangesW(uintptr_t file, u32 *buf, u32 by
     (void)count; // Asynchronous calls return the length with the completion.
     if (!buf || ((uintptr_t)buf & 3) || bytes < 12 || !mask)
         return fail(87);
-    if (!op || callback || (mask & ~0x5fu))
+    // libuv always asks for access times (0x20) and permissions (0x100) as
+    // well. They are not reported, but everything else is.
+    if (!op || callback || (mask & ~0x17fu) || !(mask & 0x5f))
         return fail(50);
     uintptr_t binding[2];
     lock_watches();

@@ -77,9 +77,18 @@ pub fn begin(s: &mut GameState, opts: &str) {
                 s.settings.depth = depth;
             }
         }
+        // --date=40812: month, day and hour of another day.
+        #[cfg(feature = "scenes")]
+        if let Some(date) = number(opts, "--date=") {
+            crate::almanac::choose(date);
+        }
         // --taa: edges from several pictures.
         if has(opts, "--taa") {
             s.settings.smoothing = settings::Smoothing::Pictures;
+        }
+        // --smoothing=smaa, msaa4, fsr and so on, as in the settings.
+        if let Some(way) = value(opts, "--smoothing=").and_then(settings::Smoothing::named) {
+            s.settings.smoothing = way;
         }
         for (arg, way) in [("--dlaa", settings::Smoothing::Card), ("--dlss", settings::Smoothing::CardFine), ("--dlss-fast", settings::Smoothing::CardFast)] {
             if has(opts, arg) {

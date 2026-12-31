@@ -2,6 +2,7 @@
 // IDXGISwapChain to IDXGISwapChain3: identity, descriptions and small settings.
 #include "swapchain.h"
 #include "factory.h"
+#include "output.h"
 #include "provider.h"
 #include "queue_buffers.h"
 #include "swap_buffers.h"
@@ -90,6 +91,7 @@ static Hr swap_output(Swap *s, void **out) {
     *out = NULL; // not restricted
     return 0;
 }
+static Hr swap_monitor(Swap *s, void **out) { (void)s; return dx_output(out); }
 static Hr swap_set_background(Swap *s, const float *color) {
     if (!color) return INVALID_CALL;
     __builtin_memcpy(s->background,color,sizeof s->background);
@@ -168,7 +170,7 @@ static Hr swap_set_color(Swap *s, unsigned space) { (void)s; return space ? INVA
 const void *const swap_methods[] = {
     swap_query,com_retain,swap_release,com_set_data,com_set_interface,com_get_data,swap_factory,
     swap_device,swap_present,swap_buffer,swap_set_fullscreen,swap_fullscreen,swap_desc,swap_resize,
-    swap_resize_target,com_unsupported,com_unsupported,swap_count,
+    swap_resize_target,swap_monitor,com_unsupported,swap_count,
     swap_desc1,swap_fullscreen_desc,swap_window,swap_core_window,swap_present1,swap_mono,
     swap_output,swap_set_background,swap_background,swap_set_rotation,swap_rotation,
     swap_set_source,swap_source,swap_set_latency,swap_latency,swap_waitable,swap_set_matrix,swap_matrix,

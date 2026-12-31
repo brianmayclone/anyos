@@ -419,6 +419,7 @@ pub fn session(machine: bool) {
     // The lock above makes this the only system runner since boot.
     if machine {
         let config = libwxecore::config::WxeConfig::defaults();
+        libwxecore::pending_moves::carry_out(&config);
         if let Some(path) = libwxecore::rootfs::automatic_services(&config) {
             let tid = process::wxe_spawn_service(&path, "");
             if tid == 0 || tid == u32::MAX {

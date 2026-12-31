@@ -117,19 +117,36 @@ pub fn init() {
 // Both 32-bit and 64-bit entry points extract args into u32 and call this.
 // =========================================================================
 
+/// Only asked where the capabilities do not suffice.
+fn current_command_may(syscall_num: u32) -> bool {
+    use crate::task::{commands, scheduler};
+    scheduler::thread_limits(scheduler::current_tid()).is_some_and(|limits| commands::may_call(syscall_num, &limits))
+}
+
 fn syscall_capability_allowed(syscall_num: u32) -> bool {
     use crate::task::users::driver_visit;
     if driver_visit::is_current() && !driver_visit::may_call(syscall_num) {
         crate::serial_println!("DENIED: {} ({}) during a visit for drivers", table::syscall_name(syscall_num), syscall_num);
         return false;
     }
+    use crate::task::draw_only;
+    let closed_to_drawing = draw_only::begun() && !draw_only::may_call(syscall_num);
     let required = crate::task::capabilities::required_cap(syscall_num);
-    if required == 0 {
+    if required == 0 && !closed_to_drawing {
         return true;
     }
 
-    let caps = crate::task::scheduler::current_thread_capabilities();
-    if caps & required == required {
+    let (caps, draws_only) = crate::task::scheduler::current_thread_rights();
+    if closed_to_drawing && draws_only {
+        if draw_only::may_tell(handlers::sys_uptime_ms()) {
+            crate::serial_println!("DENIED: {} ({}) for a program that only draws", table::syscall_name(syscall_num), syscall_num);
+        }
+        return false;
+    }
+    if required == 0 {
+        return true;
+    }
+    if caps & required == required || current_command_may(syscall_num) {
         true
     } else {
         crate::serial_println!(
@@ -167,7 +184,7 @@ pub(crate) fn dispatch_inner(
     match syscall_num {
         // The adapter list, like SYS_GPU_INFO, is read-only. Creating
         // sessions and submitting frames still require CAP_DISPLAY.
-        SYS_GPU_VIDEO if arg1 == libgpu_abi::encode::QUERY as u64 =>
+        SYS_GPU_VIDEO if arg1 == libgpu_abi::encode::QUERY as u64 && !crate::task::draw_only::is_current() =>
             return handlers::sys_gpu_video(0, arg2, arg3, arg4, arg5),
         SYS_UPTIME_MS => return handlers::sys_uptime_ms(),
         SYS_YIELD => return handlers::sys_yield(),
@@ -207,6 +224,8 @@ pub(crate) fn dispatch_inner(
         SYS_SPAWN_FILES => handlers::sys_spawn_files(arg1, arg2 as u32, arg3, arg4 as u32, arg5),
         SYS_LOCAL_ONLY => handlers::sys_local_only(arg1 as u32),
         SYS_TCP_LISTEN_LOCAL => handlers::sys_tcp_listen_local(arg1 as u32, arg2 as u32),
+        SYS_DRAW_ONLY => handlers::sys_draw_only(arg1 as u32),
+        SYS_LXE_UNIX if !crate::task::draw_only::may_use_stream(arg1) && crate::task::draw_only::is_current() => u32::MAX,
         SYS_LXE_UNIX => linux::native_unix(arg1, arg2 as u32, arg3, arg4),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2, arg3 as u32),
@@ -244,6 +263,7 @@ pub(crate) fn dispatch_inner(
         SYS_LIST_MOUNTS => handlers::sys_list_mounts(arg1, arg2 as u32),
         SYS_STATFS => handlers::sys_statfs(arg1, arg2 as u32, arg3),
         SYS_RENAME => handlers::sys_rename(arg1, arg2),
+        SYS_RENAME_NEW => handlers::sys_rename_new(arg1, arg2),
         SYS_LSEEK64 => handlers::sys_lseek64(arg1 as u32, arg2 as i64, arg3 as u32, arg4),
         SYS_LSEEK => handlers::sys_lseek(arg1 as u32, arg2 as u32, arg3 as u32),
         SYS_FSTAT => handlers::sys_fstat(arg1 as u32, arg2),
@@ -282,7 +302,11 @@ pub(crate) fn dispatch_inner(
         SYS_TCP_LISTEN => handlers::sys_tcp_listen(arg1 as u32, arg2 as u32),
         SYS_TCP_ACCEPT => handlers::sys_tcp_accept(arg1 as u32, arg2),
         SYS_TCP_ACCEPT_NOWAIT => handlers::sys_tcp_accept_nowait(arg1 as u32, arg2),
-        SYS_TCP_LIST => handlers::sys_tcp_list(arg1, arg2 as u32),
+        SYS_TCP_LIST => handlers::sys_tcp_list(arg1, arg2 as u32, false),
+        SYS_TCP_LIST_EXT => match arg3 {
+            20 => handlers::sys_tcp_list(arg1, arg2 as u32, true),
+            _ => u32::MAX,
+        },
 
         // Network polling
         SYS_NET_POLL => handlers::sys_net_poll(),
@@ -353,6 +377,7 @@ pub(crate) fn dispatch_inner(
             7 => handlers::sys_embedded_placement(arg2 as u32, arg3),
             op => handlers::sys_desktop_session(op),
         },
+        SYS_RUN_AS_ADMIN => handlers::authorization::elevation::sys_run_as_admin(arg1 as u32, arg2, arg3 as u32),
         SYS_AUTHORIZE => handlers::authorization::dispatch(arg1 as u32, arg2 as u32, arg3),
 
         // Audio
@@ -451,6 +476,7 @@ pub(crate) fn dispatch_inner(
             }
         }
         SYS_CONFIGURE_DIRECTORY => handlers::sys_configure_directory(arg1, arg2, arg3, arg4, arg5),
+        SYS_FIRST_ACCOUNT => handlers::sys_first_account(arg1, arg2),
         SYS_GETUSERNAME => handlers::sys_getusername(arg1 as u32, arg2, arg3 as u32),
         SYS_GETHOMEDIR => handlers::sys_gethomedir(arg1 as u32, arg2, arg3 as u32),
         SYS_SET_IDENTITY => handlers::sys_set_identity(arg1 as u32),

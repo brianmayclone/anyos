@@ -21,6 +21,8 @@ const SHAPED: u8 = 1;
 const CLEAR: u8 = 2;
 /// Lies on ground that may sink beside it.
 const LEAFY: u8 = 4;
+/// Another module draws it.
+const HIDDEN: u8 = 8;
 
 fn traits(id: block::Id) -> u8 {
     let shaped = block::is_shaped(id) || id == block::WOOD_LOG;
@@ -69,11 +71,17 @@ impl Cells {
         self.ids[self.at(x, y, z)]
     }
 
+    /// Leave a cell to another module. Its neighbours stay as they are.
+    pub fn hide(&mut self, x: i32, y: i32, z: i32) {
+        let own = self.at(x, y, z);
+        self.traits[own] |= HIDDEN;
+    }
+
     /// False if a face is surely hidden, by the rules of `visible_face_cell`.
     pub fn may_show(&self, x: i32, y: i32, z: i32, face: usize) -> bool {
         let own = self.at(x, y, z);
         let id = self.ids[own];
-        if id == block::AIR {
+        if id == block::AIR || self.traits[own] & HIDDEN != 0 {
             return false;
         }
         let (dx, dy, dz) = FACE_DIRS[face];

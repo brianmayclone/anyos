@@ -129,6 +129,26 @@ on Alt+F4 (T60136) and on File → Exit (T62108). The guest logged ten
 `VMA_REGISTRY` timeouts of 187–312 ms. Their connection to the IDE
 exits is unknown. We did not test the debugger.
 
+### Community startup on 30 December 2026
+
+We started the installed IDE twice offline in one disposable NVMe overlay
+with precompiled .NET assemblies, four KVM CPUs and 6 GiB of RAM. We used
+the kernel from `9f9a86548be4` and the WXE runtime from `a71286e53c96`
+with `--compat-build 17763`. Both runs showed the project chooser at
+1600 × 900. Alt+F4 returned to the desktop after each run. The observer
+stopped before closing the IDE, so these checks do not establish its exit
+code or resolve [#2671](https://github.com/brianmayclone/anyos/issues/2671).
+
+The observer sampled the process list every 100 ms. It measured from the
+first sighting of `devenv.exe` to that of its child `BackgroundDownload.exe`.
+The first and second starts took 9.39 and 5.44 seconds by this measure.
+The whole guest read 502 and 67 MiB in the first 40 seconds of each run.
+
+At `d76e4f2ac` the respective medians were 8.3 seconds across 24 guests
+and 4.6 seconds across eight second starts. Both new observations fell
+within the earlier ranges of 6.6–11.0 and 3.8–6.6 seconds. A single guest
+with elevated host I/O pressure at first launch cannot establish a trend.
+
 ### Repeated workload selection checks
 
 Ten additional guests on 6fe6ecbe7f40 used the same two installer files
@@ -205,6 +225,13 @@ not opened yet, WXE says so in a message.
 WXE has its own `msiexec.exe` for setup programs and the command line. Paths of
 a program in quotes may contain spaces.
 
+When opening an MSI in Finder requires the Windows Installer, WXE reads
+the platform from the package's [Template Summary property](https://learn.microsoft.com/en-us/windows/win32/msi/template-summary).
+An `x64` platform selects the 64-bit engine in `System32`, which can load
+64-bit action DLLs. Other platforms and missing or unreadable hints keep
+the 32-bit default in `SysWOW64`. This choice does not grant permission
+to install. Explicit engine paths on the command line are unchanged.
+
 ```text
 wxe run C:/Windows/SysWOW64/msiexec.exe /i C:/Setup/Game.msi /qb
 wxe run C:/Windows/SysWOW64/msiexec.exe /x {PRODUCT-CODE} /qn
@@ -267,7 +294,7 @@ Setup programs create shortcuts with `IShellLinkW` or `IShellLinkA` and
 `IPersistFile`. WXE writes and reads `.lnk` files with target, arguments,
 folder, description, icon and further properties, such as the application ID.
 
-Shortcuts below `Start Menu\Programs` appear as applications in the anyOS
+Shortcuts directly in `Start Menu` and below `Start Menu\Programs` appear in the anyOS
 launcher, with the icon of the program. WXE makes a small bundle in
 `/Applications` for each when a Windows program ends, and removes it together
 with the shortcut. `wxe apps` does the same on request. Shortcuts to documents

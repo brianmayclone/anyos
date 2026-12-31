@@ -17,8 +17,9 @@ bleibt unabhängig davon verfügbar.
    vollständig gelöscht und die Löschung bestätigt sein. Ein Besuch,
    eine andere Grafikwahl oder ein geändertes Modul verwirft den Versuch.
    Setup und temporäre Systeme ändern die Vormerkung nicht.
-4. „Test für diesen Start“ bedeutet nur, dass der Treiber ausgewählt
-   wurde. Das Modul kann danach noch beim Laden oder beim Start scheitern.
+4. „Läuft, nur für diesen Start“ steht am Gerät, wenn der Desktop über i915
+   läuft. Sonst steht dort „Nicht aktiv“, und das Systemprotokoll
+   nennt den Grund. Bis 0.6.8798 stand in beiden Fällen „Test für diesen Start“.
    Beim folgenden Neustart gilt wieder die normale Wahl.
 
 Mit `driverctl i915-status` die Adresse und gegebenenfalls die Nummer prüfen.
@@ -27,6 +28,67 @@ Mit `driverctl i915-status` die Adresse und gegebenenfalls die Nummer prüfen.
 Die Argumente sind dezimal. Für beide Änderungen gilt die bestehende
 Administratorfreigabe. Bei einem Schreibfehler den Status vor dem Neustart
 erneut prüfen. Scheitert auch die Rücknahme, kann die Wahl erhalten bleiben.
+
+## Dauerhaft benutzen
+
+Zeigt i915 nach dem Einmaltest den Desktop, bietet dieselbe Schaltfläche
+„Intel-Treiber dauerhaft benutzen“ an (`driverctl i915-always on`). In
+anderen Starts geht das nicht. So hat genau diese Karte mit genau diesem
+Modul wenigstens einmal ein Bild gezeigt.
+
+- Jeder Versuch steht auf der Platte, bevor das Modul geladen wird. Lässt sich
+  das nicht sichern, startet i915 nicht.
+- Als gelungen gilt ein Start 60 s nach einer Anmeldung am Bildschirm, wenn i915
+  den Desktop zeigt und die Karte nicht ausgefallen ist. Nach der Anmeldung
+  genügt auch ein geordnetes Herunterfahren. Eine Anmeldung über SSH, FTP oder RDP
+  zählt nicht. Fernsteuerung über VNC kann der Kernel davon nicht unterscheiden.
+- Sonst schaltet der nächste Start i915 ab und nimmt das Bild der Firmware. Das gilt
+  auch, wenn jemand am Anmeldebildschirm ausschaltet, ohne sich anzumelden.
+- Eine andere Karte oder ein anderes Modul, etwa nach einem Update, schaltet
+  ebenfalls ab. Danach sind Einmaltest und Einschalten zu wiederholen.
+- „Without added drivers“ und jede Grafikwahl im Startmenü gehen vor und ändern
+  die Einstellung nicht.
+- Stürzt der Computer erst später ab, bleibt i915 eingeschaltet.
+
+Ausschalten: dieselbe Schaltfläche oder `driverctl i915-always off`.
+`driverctl i915-always status` nennt den Stand und den Grund einer Abschaltung.
+
+Der [Regeltest](../drivers/graphics_lasting.rs) läuft auf dem Entwicklungsrechner.
+Am 29.12.2026 lief dies am Modell `8086:9B41` in einer VM, je Fehlerfall auf einer
+eigenen Kopie der Platte:
+
+| Fall | Nachgestellt durch | Nächster Start |
+| --- | --- | --- |
+| Absturz | VM beendet, während i915 lud | Bild der Firmware, Grund genannt |
+| Hänger | Karte antwortet nicht mehr, nach 25 s ausgeschaltet | ebenso |
+| Dunkler Schirm | niemand meldet sich an, VM am Anmeldebild hart beendet | ebenso |
+| Kein Bild über i915 | kein Bildschirm am Modell, trotzdem angemeldet | ebenso |
+| „Without added drivers“ | Wahl im Startmenü | Einstellung unverändert |
+| Gelungener Start | 60 s nach der Anmeldung, einmal kurz und geordnet beendet | wieder i915 |
+| Ausgeschaltet | `driverctl i915-always off` | Bild der Firmware |
+
+Auf einem echten Gerät ist das Dauerhafte noch nicht gelaufen.
+
+## Erster Lauf auf einem echten Gerät
+
+Am 29.12.2026 startete i915 auf einem ThinkPad P15s Gen 1 (`8086:9B41`)
+mit der veröffentlichten Version 0.6.8798 über die Wahl im Geräte-Manager.
+Das Protokoll nannte nach 0,8 s den Desktop mit 1920 × 1080 und 9 Größen,
+nach 2,5 s die geprüfte Kopie durch die Karte und nach 428 s insgesamt
+4096 Kopien mit 8657 MiB. `i915/kbl_dmc_ver1_04.bin` fehlte, deshalb blieb
+die Energieverwaltung zur Laufzeit aus. Nicht geprüft: 3D, Helligkeit,
+zweiter Bildschirm, Ruhezustand und Dauerbetrieb.
+
+Der Geräte-Manager nannte trotzdem „Intel firmware display“ als Treiber
+und zeigte die Diagnose der eingebauten 2D-Beschleunigung. Danach wurde
+beides korrigiert.
+
+Am Modell `8086:9B41` in einer VM (0.6.8916 mit diesen Änderungen) nannten
+Geräteliste und Geräte-Manager nach dem einmaligen Test „Intel graphics
+driver (i915)“. Mit der [mitgelieferten Datei](../../drivers/gpu/intel/linux/firmware.sha256)
+meldete i915 „Finished loading DMC firmware“ (v1.4). Ohne sie lief der
+Desktop im vorherigen Durchgang ebenso. Ob sie am echten Gerät Strom spart,
+ist nicht gemessen.
 
 ## Modellprüfung auf dem Entwicklungsrechner
 
@@ -230,3 +292,22 @@ Kernel 0.6.8101 und Intel-Modell ohne Monitor:
 
 Für den Start mit `gpu=off` enthält das Protokoll keine Größenangabe zur
 Vormerkung. Der Nachweis stützt sich hier auf den folgenden Normalstart.
+
+## 3D auf dem P15s Gen 1 (#1966)
+
+1. Vor dem Versuch die PCI-Kennung `8086:9B41` und den tatsächlich gestarteten
+   i915-Treiber prüfen. Die erfolgreiche 2D-Kopie bleibt Voraussetzung.
+2. Den Lab-Root mit `tests/lab/linux_root.py` erneuern. Zuerst im Modell die
+   Auftragseinreichung prüfen. Für den P15s bei `graphics.py` oder
+   `direct.py --programs build/lab-root` die Option `--i915-chip 9B41`
+   ergänzen. Das Protokoll muss vor dem Renderer die Zeile
+   `GLES device: /dev/dri/renderD128 i915 8086:9B41` enthalten.
+   Der [Lab-Test](../../docs/hardware-lab.md)
+   erwartet auf Hardware einen Intel-Renderer, fehlerfreie GL-Aufrufe und
+   alle 4032 Prüfwerte aus dem 64 × 64 großen Bild. Ein Softwarelauf allein
+   kann nur das Prüfprogramm bestätigen.
+3. Am P15s den einmaligen Start mit Rückfall beibehalten. Im Linux-Gastprogramm
+   über Mesa und den Renderknoten zeichnen und zurücklesen. Bei Hänger,
+   Grafikfehler oder fehlender Rückgabe der Karte abbrechen. Erst nach
+   bestätigter Rücklese ein Fenster mit DRI3 und Present prüfen. Für native
+   Anwendungen bleibt der Anschluss an den Grafikdienst ein eigener Schritt.

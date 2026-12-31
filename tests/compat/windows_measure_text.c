@@ -8,14 +8,96 @@ typedef uintptr_t H;
 typedef struct { U style; H(__stdcall *proc)(H, U, H, H); int cls, wnd; H inst, icon, cursor, brush; const W *menu, *name; } WC;
 #define API(type) __declspec(dllimport) type __stdcall
 API(void) ExitProcess(U);
+API(void) OutputDebugStringA(const char *);
 API(H) GetModuleHandleW(const W *);
 API(W) RegisterClassW(const WC *);
 API(H) CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
 API(H) DefWindowProcW(H, U, H, H);
 API(H) GetDC(H);
 API(H) CreateCompatibleDC(H);
+API(H) CreateDIBSection(H, const void *, U, void **, H, U);
+API(int) GdiFlush(void);
+API(int) DeleteDC(H);
+API(int) ReleaseDC(H, H);
+API(H) CreateFontW(int, int, int, int, int, U, U, U, U, U, U, U, U, const W *);
+API(H) SelectObject(H, H);
+API(int) DeleteObject(H);
+API(int) GetTextExtentPoint32W(H, const W *, int, int *);
 API(int) DrawTextW(H, const W *, int, int *, U);
 #define CHECK(ok) do { if (!(ok)) ExitProcess(__LINE__); } while (0)
+
+// Installer captions are sized on the display DC before the first window.
+// Keep the font and wrapping constraint identical across both measurements.
+typedef struct { int narrow[2], wide[2], wrapped[4]; } Caption;
+
+// Log both sets of dimensions before comparing them. The exit code
+// identifies the first mismatch even when several metrics changed.
+static void report(const Caption *c) {
+    int values[] = {c->narrow[0], c->narrow[1], c->wide[0], c->wide[1], c->wrapped[2], c->wrapped[3]};
+    char line[96] = "WXE caption";
+    unsigned at = 11;
+    for (unsigned i = 0; i < 6; ++i) {
+        char digits[10];
+        unsigned count = 0, value = (unsigned)values[i];
+        do {
+            digits[count++] = '0' + value % 10;
+            value /= 10;
+        } while (value);
+        line[at++] = i % 2 ? 'x' : ' ';
+        while (count) line[at++] = digits[--count];
+    }
+    line[at++] = '\n';
+    line[at] = 0;
+    OutputDebugStringA(line);
+}
+
+static void caption(H font, Caption *out) {
+    H dc = GetDC(0);
+    CHECK(dc);
+    H old = SelectObject(dc, font);
+    CHECK(old && old != (H)-1);
+    CHECK(GetTextExtentPoint32W(dc, L"iiii", 4, out->narrow));
+    CHECK(GetTextExtentPoint32W(dc, L"WWWW", 4, out->wide));
+    CHECK(out->narrow[0] > 0 && out->wide[0] > out->narrow[0]);
+    CHECK(out->narrow[1] > 0 && out->wide[1] == out->narrow[1]);
+
+    out->wrapped[2] = 100;
+    int height = DrawTextW(dc, L"Für die Installation wird Platz benötigt", -1,
+                           out->wrapped, 0x410); // DT_CALCRECT | DT_WORDBREAK
+    CHECK(height > out->wide[1] && out->wrapped[3] == height);
+    CHECK(out->wrapped[2] > 0 && out->wrapped[2] <= 100);
+    CHECK(SelectObject(dc, old) == font);
+    CHECK(ReleaseDC(0, dc));
+}
+
+// A capital H has a flat bottom at the baseline. At 16 px the built-in
+// face has 16 pixels above and 4 below it. Check ink, not antialias weights.
+static void baseline(H font) {
+    enum { width = 32, height = 44 };
+    const struct { U size; int w, h; W planes, bits; U rest[6]; } info =
+        {.size = 40, .w = width, .h = -height, .planes = 1, .bits = 32};
+    H dc = CreateCompatibleDC(0);
+    CHECK(dc);
+    void *bits = 0;
+    H bitmap = CreateDIBSection(dc, &info, 0, &bits, 0, 0);
+    CHECK(bitmap && bits);
+    H old = SelectObject(dc, bitmap);
+    H previous = SelectObject(dc, font);
+    CHECK(old && previous);
+    U *pixels = bits;
+    for (int i = 0; i < width * height; ++i) pixels[i] = 0xffffffff;
+    int rect[4] = {0, 0, width, height};
+    CHECK(DrawTextW(dc, L"H\r\ng", 4, rect, 0) > 0);
+    CHECK(GdiFlush());
+    int bottom[2] = {-1, -1};
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if ((pixels[y * width + x] & 255) < 128) bottom[y >= 20] = y;
+    CHECK(bottom[0] == 15);
+    CHECK(bottom[1] >= 36 && bottom[1] < 40);
+    CHECK(SelectObject(dc, previous) == font && SelectObject(dc, old) == bitmap);
+    CHECK(DeleteObject(bitmap) && DeleteDC(dc));
+}
 
 static void measure(H dc) {
     static const int widths[] = {400, 0};
@@ -40,6 +122,11 @@ static void measure(H dc) {
 
 void mainCRTStartup(void) {
     H instance = GetModuleHandleW(0);
+    H font = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, L"Segoe UI");
+    CHECK(font);
+    Caption before = {0}, after = {0};
+    caption(font, &before);
+    baseline(font);
     measure(CreateCompatibleDC(0));
     WC c = {.proc = DefWindowProcW, .inst = instance, .name = L"Measure"};
     CHECK(RegisterClassW(&c));
@@ -49,6 +136,16 @@ void mainCRTStartup(void) {
     H top = CreateWindowExW(0, c.name, L"", 0x00cf0000, 60, 60, 300, 200, main, 0, instance, 0);
     H list = CreateWindowExW(0, L"LISTBOX", L"", 0x40210151, 0, 0, 200, 90, top, 0, instance, 0);
     CHECK(top && list);
+    caption(font, &after);
+    baseline(font);
+    report(&before);
+    report(&after);
+    for (int i = 0; i < 2; ++i) {
+        CHECK(before.narrow[i] == after.narrow[i]);
+        CHECK(before.wide[i] == after.wide[i]);
+    }
+    for (int i = 0; i < 4; ++i) CHECK(before.wrapped[i] == after.wrapped[i]);
+    CHECK(DeleteObject(font));
     measure(GetDC(list));
     measure(CreateCompatibleDC(0));
     ExitProcess(0);

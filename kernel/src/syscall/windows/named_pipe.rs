@@ -271,7 +271,9 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
     if !super::super::syscall_capability_allowed(super::super::SYS_PIPE2) {
         return Err(5);
     }
-    if mode != 3 {
+    // libuv opens a pipe like a file that it writes anew. The pipe is there
+    // already, so all of these only open it.
+    if !(2..=5).contains(&mode) {
         return Err(50);
     }
     let key = name(path)?;
@@ -286,11 +288,15 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
     let required = required & !4;
     let mut error = 2u32;
     let space = security::Names::current();
+    // A setup program that has asked for an administrator talks to its approved
+    // part through a pipe of its own.
+    let asker = crate::task::scheduler::current_asker();
     let endpoint = {
         let list = SERVERS.lock();
         let mut found = None;
         for server in list.iter().filter_map(Weak::upgrade) {
-            if !space.finds(server.uid, server.shared) || key != server.name {
+            let known = space.finds(server.uid, server.shared) || asker != 0 && server.uid == asker;
+            if !known || key != server.name {
                 continue;
             }
             if !server.policy.permits_sync(server.uid, uid, gid, limits, logged_in, required) {
@@ -366,13 +372,15 @@ fn ready(path: u64, ms: u32) -> Result<u64, u32> {
     let space = security::Names::current();
     let places = [doorstep()];
     let sleeper = Sleeper::new(&places);
+    let asker = crate::task::scheduler::current_asker();
     loop {
         sleeper.look();
         let mut timeout = None;
         {
             let list = SERVERS.lock();
             for server in list.iter().filter_map(Weak::upgrade) {
-                if !space.finds(server.uid, server.shared) || key != server.name {
+                let known = space.finds(server.uid, server.shared) || asker != 0 && server.uid == asker;
+                if !known || key != server.name {
                     continue;
                 }
                 if server.channel.lock().listening {
@@ -408,7 +416,11 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         own_news().tell();
         return Ok(1);
     }
-    let end = lookup(h).ok_or(6u32)?;
+    let Some(end) = lookup(h) else {
+        // An anonymous pipe carries bytes and waits, which can be asked for.
+        let anonymous = op == 10 && super::map_fd_handle(h).and_then(super::sharing::pipe_rights).is_some();
+        return if !anonymous { Err(6) } else if arg == 0 { Ok(1) } else { Err(if arg & 1 != 0 { 50 } else { 87 }) };
+    };
     if matches!(op, 1 | 2 | 9 | 16) {
         // Before the attempt, so that whatever changes afterwards is told.
         end.follower.store(handles::current_identity().map_or(0, |id| id.0), Ordering::SeqCst);

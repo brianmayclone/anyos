@@ -46,7 +46,7 @@ NSArray *NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory d, NSSearchPa
     {NSAdminApplicationDirectory, "Applications/Utilities", "/Applications/Utilities", "/System/Applications/Utilities"}, {NSLibraryDirectory, "Library", "/Library", "/System/Library"}, {NSDeveloperDirectory, "Developer", "/Developer", NULL}, {NSUserDirectory, NULL, "/Users", NULL},
     {NSDocumentationDirectory, "Library/Documentation", "/Library/Documentation", "/System/Library/Documentation"}, {NSDocumentDirectory, "Documents", NULL, NULL}, {NSCoreServiceDirectory, NULL, NULL, "/System/Library/CoreServices"}, {NSAutosavedInformationDirectory, "Library/Autosave Information", NULL, NULL},
     {NSDesktopDirectory, "Desktop", NULL, NULL}, {NSCachesDirectory, "Library/Caches", "/Library/Caches", "/System/Library/Caches"}, {NSApplicationSupportDirectory, "Library/Application Support", "/Library/Application Support", NULL}, {NSDownloadsDirectory, "Downloads", NULL, NULL},
-    {NSInputMethodsDirectory, "Library/Input Methods", "/Library/Input Methods", "/System/Library/Input Methods"}, {NSMoviesDirectory, "Movies", NULL, NULL}, {NSMusicDirectory, "Music", NULL, NULL}, {NSPicturesDirectory, "Pictures", NULL, NULL},
+    {NSInputMethodsDirectory, "Library/Input Methods", "/Library/Input Methods", "/System/Library/Input Methods"}, {NSMoviesDirectory, "Videos", NULL, NULL}, {NSMusicDirectory, "Music", NULL, NULL}, {NSPicturesDirectory, "Pictures", NULL, NULL},
     {NSPrinterDescriptionDirectory, NULL, NULL, "/System/Library/Printers/PPDs"}, {NSSharedPublicDirectory, "Public", NULL, NULL}, {NSPreferencePanesDirectory, "Library/PreferencePanes", "/Library/PreferencePanes", "/System/Library/PreferencePanes"}, {NSApplicationScriptsDirectory, "Library/Application Scripts", NULL, NULL},
     {NSAllApplicationsDirectory, "Applications", "/Applications", "/System/Applications"}, {NSAllLibrariesDirectory, "Library", "/Library", "/System/Library"}, {NSTrashDirectory, ".Trash", NULL, NULL}};
   NSMutableArray *a = [NSMutableArray array];
@@ -195,6 +195,7 @@ static BOOL within(NSString *b, NSString *a) { char x[1025], y[1025]; if (!realp
   return YES;
 }
 - (NSArray *)contentsOfDirectoryAtPath:(NSString *)p error:(NSError **)e { NSMutableArray *a = [NSMutableArray array]; return result(names(p, a), NO, p, e) ? a : nil; }
+- (NSArray *)directoryContentsAtPath:(NSString *)p { return [self contentsOfDirectoryAtPath:p error:NULL]; }
 - (NSArray *)subpathsOfDirectoryAtPath:(NSString *)p error:(NSError **)e { DIR *d = opendir(PATH(p)); if (!result(d ? 0 : -1, NO, p, e)) return nil; closedir(d); return [[self enumeratorAtPath:p] allObjects]; }
 - (NSArray *)subpathsAtPath:(NSString *)p { return [self subpathsOfDirectoryAtPath:p error:NULL]; }
 - (NSArray *)contentsOfDirectoryAtURL:(NSURL *)u includingPropertiesForKeys:(NSArray *)k options:(NSDirectoryEnumerationOptions)o error:(NSError **)e {

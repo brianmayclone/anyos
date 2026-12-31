@@ -166,8 +166,9 @@ impl Scratch for Unpacked {
 }
 
 /// What a package holds besides its applications and shared files. None of it is installed.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Rest {
+    package: Option<Signature>,
     pub scripts: bool,
     pub files: usize,
 }
@@ -190,7 +191,8 @@ type Contents = (Volume, Vec<usize>, Vec<Shared>, Rest);
 
 fn package(source: Box<dyn Source>, progress: &Progress) -> Result<Contents> {
     let archive = Archive::open(source).map_err(text)?;
-    if let Signature::Damaged(why) = signature::package(&archive) {
+    let signer = signature::package(&archive);
+    if let Signature::Damaged(why) = signer {
         return Err(format!("the signature of the package is not valid: {}", why));
     }
     let package = pkg::open(&archive, Unpacked::new()?, &mut |_| progress.check().map_err(|_| Error::Io)).map_err(text)?;
@@ -200,7 +202,7 @@ fn package(source: Box<dyn Source>, progress: &Progress) -> Result<Contents> {
     }
     let shared = libmxecore::shared::files(&package.volume).map_err(text)?;
     let files = files.saturating_sub(shared.iter().filter(|s| !s.folder).count());
-    Ok((package.volume, apps, shared, Rest { scripts: package.scripts, files }))
+    Ok((package.volume, apps, shared, Rest { package: Some(signer), scripts: package.scripts, files }))
 }
 
 /// Finds the applications of an image or package.
@@ -244,11 +246,12 @@ pub fn load_open(file: Image, progress: &Progress) -> Result<Loaded> {
     inspect(contents(file, progress)?, progress)
 }
 
-fn inspect((volume, nodes, shared, rest): Contents, progress: &Progress) -> Result<Loaded> {
+fn inspect((volume, nodes, shared, mut rest): Contents, progress: &Progress) -> Result<Loaded> {
     let mut apps = Vec::new();
     for node in nodes {
         let named = |e| format!("{}: {}", volume.nodes[node].name, e);
-        let app = libmxecore::inspect(&volume, node).map_err(named)?;
+        let inspect = if rest.package.is_some() { libmxecore::inspect_package } else { libmxecore::inspect };
+        let app = inspect(&volume, node).map_err(named)?;
         let read = |n: usize, at: u64, buf: &mut [u8]| {
             progress.check().map_err(|_| Error::Io)?;
             volume.read(n, at, buf)
@@ -257,8 +260,15 @@ fn inspect((volume, nodes, shared, rest): Contents, progress: &Progress) -> Resu
         if let Signature::Damaged(why) = signature {
             return Err(format!("the signature of {} is not valid: {}", app.name, why));
         }
+        // The bundle signature does not cover a separate package component.
+        let signature = if app.uses_package_frameworks() && rest.package.as_ref() != Some(&signature) {
+            Signature::Unknown("the app and its framework package have no matching signature")
+        } else {
+            signature
+        };
         apps.push((app, signature));
     }
+    rest.files = rest.files.saturating_sub(libmxecore::framework_files(&volume, apps.iter().map(|(app, _)| app)));
     Ok(Loaded { volume, apps, shared, rest })
 }
 
@@ -327,60 +337,121 @@ pub fn install(image: &str) -> Result<()> {
     let progress = Progress::new();
     let found = load(image, &progress)?;
     found.describe();
-    for path in install_all(&found, &progress)? {
+    for path in install_all(found, &progress, |_, _| Ok(()))? {
         println!("Installed {}", path);
     }
     Ok(())
 }
 
 /// Returns the new bundles.
-pub fn install_all(found: &Loaded, progress: &Progress) -> Result<Vec<String>> {
+pub fn install_all(mut found: Loaded, progress: &Progress,
+                   confirm: impl FnOnce(&Loaded, bool) -> Result<()>) -> Result<Vec<String>> {
     if let Some(message) = unsuitable(&found.apps) {
         return Err(message);
     }
+    // Resolve every destination before confirmation or writing shared files.
+    // The chosen name also counts toward the path limit in libmxecore::plan.
+    let mut targets: Vec<(String, bool)> = Vec::new();
+    for (app, _) in &mut found.apps {
+        let (name, replace) = destination(app)?;
+        let path = format!("{APPLICATIONS}/{name}.app");
+        let key = path.to_lowercase();
+        if targets.iter().any(|(other, _)| other.to_lowercase() == key) {
+            return Err(format!("the package contains two applications for {path}"));
+        }
+        app.name = name;
+        targets.push((path, replace));
+    }
+    confirm(&found, targets.iter().any(|(_, replace)| *replace))?;
     // Every file also needs a cluster and a directory entry.
     let files = found.apps.iter().map(|(app, _)| app.files).sum::<usize>() + found.shared.len();
     if found.size() + files as u64 * 8192 > fs::statfs(APPLICATIONS).map_or(u64::MAX, |s| s.free_bytes) {
         return Err("not enough free space".into());
     }
     let _approval = Action::Applications.request().map_err(String::from)?;
+    for ((app, _), (path, replace)) in found.apps.iter().zip(&targets) {
+        check_target(path, &app.id, *replace)?;
+    }
     shared::install(&found.volume, &found.shared, progress)?;
-    let paths = found.apps.iter().map(|(app, _)| install_app(&found.volume, app, progress)).collect();
+    let paths = found.apps.iter().zip(targets).map(|((app, _), (path, replace))| {
+        install_app(&found.volume, app, path, replace, progress)
+    }).collect();
     fs::sync();
     paths
 }
 
-fn target(app: &App) -> String {
-    format!("{}/{}.app", APPLICATIONS, app.name)
+#[derive(PartialEq)]
+enum Slot {
+    Free,
+    Matching,
+    Occupied,
 }
 
-/// Whether this application is there already, in any version.
-pub fn installed(app: &App) -> bool {
-    value(&target(app), "mxe_id=").as_deref() == Some(app.id.as_str())
+// A launcher from another platform, a link, or an unreadable bundle is
+// never a replacement candidate, even when its display name matches.
+fn slot(path: &str, id: &str) -> Slot {
+    let mut stat = [0; 7];
+    match fs::lstat_result(path, &mut stat) {
+        Err(anyos_std::error::Error::NotFound) => return Slot::Free,
+        Ok(_) if stat[0] == 1 && stat[2] & 1 == 0 => {}
+        _ => return Slot::Occupied,
+    }
+    let file = format!("{path}/Info.conf");
+    if fs::lstat(&file, &mut stat) == 0 && stat[0] == 0 && stat[2] & 1 == 0 {
+        if let Ok(info) = fs::read_to_string(&file) {
+            let saved = info.lines().find_map(|line| line.strip_prefix("mxe_id="));
+            if !id.is_empty() && saved == Some(id) && info.lines().any(|line| line.starts_with(MARK)) {
+                return Slot::Matching;
+            }
+        }
+    }
+    Slot::Occupied
 }
 
-fn install_app(volume: &Volume, app: &App, progress: &Progress) -> Result<String> {
+/// Look for an update before choosing a free name. Removing the other
+/// launcher must not cause the next update to create a second Mac copy.
+fn destination(app: &App) -> Result<(String, bool)> {
     if app.name.is_empty() || app.name.starts_with('.') {
         return Err("the application has no usable name".into());
     }
-    let plan = libmxecore::plan(volume, app).map_err(|e| format!("{}: {}", app.name, e))?;
-    let path = target(app);
-    let replace = exists(&path);
-    if replace && !installed(app) {
-        return Err(format!("{} exists and is a different application", path));
+    let mut free = None;
+    for name in [app.name.clone(), format!("{} (Mac)", app.name)] {
+        match slot(&format!("{APPLICATIONS}/{name}.app"), &app.id) {
+            Slot::Matching => return Ok((name, true)),
+            Slot::Free if app.id.is_empty() => return Ok((name, false)),
+            Slot::Occupied if app.id.is_empty() => {
+                return Err(format!("{name} is already in use and the new app has no bundle identifier"));
+            }
+            Slot::Free if free.is_none() => free = Some(name),
+            _ => {}
+        }
     }
+    free.map(|name| (name, false)).ok_or_else(|| format!("{} and {} (Mac) are already in use", app.name, app.name))
+}
+
+fn check_target(path: &str, id: &str, replace: bool) -> Result<()> {
+    let expected = if replace { Slot::Matching } else { Slot::Free };
+    if slot(path, id) != expected {
+        return Err(format!("{path} changed during installation"));
+    }
+    Ok(())
+}
+
+fn install_app(volume: &Volume, app: &App, path: String, replace: bool, progress: &Progress) -> Result<String> {
+    let plan = libmxecore::plan(volume, app).map_err(|e| format!("{}: {}", app.name, e))?;
     let stage = format!("{}/.mxe-{}", APPLICATIONS, process::getpid());
     let old = format!("{}-old", stage);
     if exists(&stage) || fs::mkdir(&stage) != 0 {
         return Err(format!("no permission to write to {}", APPLICATIONS));
     }
     let result = fill(volume, app, &plan, &stage, progress).and_then(|()| {
-        if replace && fs::rename(&path, &old) != 0 {
+        check_target(&path, &app.id, replace)?;
+        if replace && fs::rename_new(&path, &old).is_err() {
             return Err(format!("cannot replace {}", path));
         }
-        if fs::rename(&stage, &path) != 0 {
-            if replace {
-                fs::rename(&old, &path);
+        if fs::rename_new(&stage, &path).is_err() {
+            if replace && fs::rename_new(&old, &path).is_err() {
+                return Err(format!("cannot restore {path}, the previous application is in {old}"));
             }
             return Err(format!("cannot create {}", path));
         }

@@ -1335,6 +1335,11 @@ pub fn parse(html: &str) -> Dom {
                 if in_implicit_head_mode && is_ws && Some(parent) == body_id {
                     continue;
                 }
+                // "before html" and "before head" ignore whitespace, so that
+                // the head is the first child of the document element.
+                if is_ws && parent == root && dom.nodes[root].children.is_empty() {
+                    continue;
+                }
                 // Non-whitespace text inside body content marks the end of
                 // implicit head mode. Text inside head descendants (e.g. CSS
                 // inside <style>) does not.

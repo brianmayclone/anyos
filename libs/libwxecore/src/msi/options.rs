@@ -2,6 +2,14 @@
 //! interpretation or environment interpolation is performed here.
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
+#[derive(Clone)]
+pub(super) struct LateLocation {
+    pub action: String,
+    pub dll: String,
+    pub existing: bool,
+    pub observed: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Options {
     pub values: BTreeMap<String, String>,
@@ -10,7 +18,17 @@ pub(super) struct Options {
     pub search: Option<super::appsearch::Search>,
     pub registry: bool,
     pub immediate: bool,
+    /// The live session passed LaunchConditions before the first DLL.
+    pub launch_checked: bool,
+    /// Type 19 conditions already false at their position in the live session.
+    pub checked_stops: Vec<String>,
+    /// Live negative answers for deferred actions guarded by their own name.
+    /// These are neither property assignments nor receipt replay inputs.
+    pub inactive_pairs: Vec<String>,
     pub cost_action: Option<String>,
+    /// A step immediately following CostFinalize in the late live session.
+    /// This does not imply execution of early discovery or lifecycle hooks.
+    pub late_location: Option<LateLocation>,
     /// DLL actions between CostFinalize and the start of the script that the
     /// live session has already run or passed over.
     pub script_actions: Vec<String>,
@@ -21,11 +39,36 @@ pub(super) struct Options {
     pub empty_native_schedule: bool,
     /// Rows that these actions added to the Registry table.
     pub rows: Vec<super::registry::Row>,
-    /// No product that the Upgrade table names is installed.
+    /// The worker has resolved the Upgrade table before planning.
     pub unrelated: bool,
 }
 
 impl Options {
+    pub(super) fn record_late_cost(&mut self, late: &[super::schedule::Live], existing: bool) {
+        self.late_location = late.windows(3).find_map(|steps| {
+            (steps[0].name == "CostFinalize" && steps.iter().all(|s| s.condition.is_none())
+                && self.script_actions.iter().any(|name| name == steps[2].name))
+                .then(|| LateLocation {
+                    action: String::from(steps[1].name),
+                    dll: String::from(steps[2].name),
+                    existing,
+                    observed: None,
+                })
+        });
+    }
+
+    pub(super) fn session_input(&self) -> Vec<u8> {
+        let mut initial = Vec::new();
+        for (name, value) in &self.values {
+            for field in [name, value] {
+                for unit in field.encode_utf16().chain(core::iter::once(0)) {
+                    initial.extend_from_slice(&unit.to_le_bytes());
+                }
+            }
+        }
+        initial
+    }
+
     pub fn parse(line: &str) -> Result<Self, u32> {
         Self::parse_detailed(line).map_err(|_| 1639)
     }
@@ -141,10 +184,6 @@ impl Options {
                             })
                 }
                 "REBOOT" => matches!(value.as_bytes().first(), Some(b'R' | b'r' | b'S' | b's')),
-                "MSIRESTARTMANAGERCONTROL" => {
-                    value.eq_ignore_ascii_case("Disable")
-                        || value.eq_ignore_ascii_case("DisableShutdown")
-                }
                 "MSIFASTINSTALL" => value.parse::<u32>().is_ok_and(|v| v <= 7),
                 "REINSTALLMODE" => {
                     !value.is_empty()
@@ -222,6 +261,12 @@ mod tests {
             let o = Options::parse(&alloc::format!("SETUPEXEDIR={dir}")).unwrap();
             assert_eq!(o.validate_install(false), Err(1639));
         }
+    }
+
+    #[test]
+    fn other_values_leave_the_restart_manager_as_it_is() {
+        let line = "REBOOT=ReallySuppress MSIDISABLERMRESTART=0 MSIRESTARTMANAGERCONTROL=0  ALLUSERS=1";
+        assert_eq!(Options::parse(line).unwrap().validate_install(false), Ok(()));
     }
 
     #[test]

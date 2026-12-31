@@ -923,7 +923,10 @@ fn mappable(buffer: *const u8, count: u32) -> bool {
 pub(crate) fn flush(disk: u8) -> bool {
     let Some(drive) = drive(disk) else { return false };
     let _active = drive.enter();
-    drive.with_retry(|| if drive.volatile_cache { drive.flush() } else { Ok(()) })
+    drive.with_retry(|| match drive.volatile_cache {
+        true => drive.flush().map(|()| { super::answered(true); }),
+        false => Ok(()), // nothing is sent, so nothing answers
+    })
 }
 
 /// Read sectors from the first drive.

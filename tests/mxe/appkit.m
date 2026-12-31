@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
+#include <malloc/malloc.h>
 #include <stdio.h>
 static int checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; printf("FAILED line %d: %s\n", __LINE__, #c); } } while (0)
@@ -51,6 +52,14 @@ static void drawing(void) {
   NSMutableParagraphStyle *m = [[NSMutableParagraphStyle alloc] init]; m.alignment = NSTextAlignmentRight; m.lineSpacing = 4; m.lineBreakMode = NSLineBreakByTruncatingTail; CHECK(m.alignment == NSTextAlignmentRight && m.lineBreakMode == NSLineBreakByTruncatingTail); NEAR(m.lineSpacing, 4); CHECK([NSParagraphStyle defaultParagraphStyle].lineSpacing == 0); CHECK([[NSFont boldSystemFontOfSize:12].familyName isEqual:@"Inter"]); CHECK([NSFont userFixedPitchFontOfSize:12].fixedPitch);
 }
 static NSEvent *key(NSString *k, NSEventModifierFlags f) { return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f timestamp:0 windowNumber:0 context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:0]; }
+// SWT does this with the menus of the program and keeps a pointer in the new variable.
+static void menu_of_a_toolkit(void) {
+  Class own = objc_allocateClassPair([NSMenu class], "ToolkitMenu", 0);
+  CHECK(class_addIvar(own, "handle", sizeof(void *), 3, "^v")); objc_registerClassPair(own);
+  NSMenu *m = [[NSMenu alloc] initWithTitle:@"Room"];
+  CHECK(malloc_size((__bridge void *)m) >= class_getInstanceSize(own));
+  object_setClass(m, own); CHECK([m.title isEqual:@"Room"] && [m isKindOfClass:[NSMenu class]]);
+}
 static void rest(void) {
   Target *t = [Target new]; NSMenu *bar = [[NSMenu alloc] initWithTitle:@""], *file = [[NSMenu alloc] initWithTitle:@"File"]; NSMenuItem *top = [bar addItemWithTitle:@"File" action:NULL keyEquivalent:@""]; top.submenu = file; NSMenuItem *o = [file addItemWithTitle:@"Open" action:@selector(hit:) keyEquivalent:@"o"], *n = [file addItemWithTitle:@"No" action:@selector(hit:) keyEquivalent:@"n"], *S = [file addItemWithTitle:@"Save as" action:@selector(hit:) keyEquivalent:@"S"]; o.target = n.target = S.target = t; n.tag = 99; [file addItem:[NSMenuItem separatorItem]];
   CHECK(o.preferredImageVisibility == NSMenuItemImageVisibilityAutomatic);
@@ -124,6 +133,24 @@ static void commands(void) {
   CHECK(means(0x7f, 0, @"deleteBackward:") && means(0x7f, S, @"deleteBackward:") && means(0x7f, O, @"deleteWordBackward:") && means(0x7f, M, @"deleteToBeginningOfLine:") && means('\t', S, @"insertBacktab:") && means('\r', 0, @"insertNewline:"));
   CHECK(means('a', C, @"moveToBeginningOfParagraph:") && means('k', C, @"deleteToEndOfParagraph:") && means('q', C, @"noop:") && means('A', S, @"'A'") && means('a', 0, @"'a'") && means('a', M, @""));
 }
+// The views of SWT look for shortcuts themselves: its menus know them only while they are open.
+@interface KeyProbe : NSView @property NSEventModifierFlags seen; @end
+@implementation KeyProbe
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)e { self.seen = e.modifierFlags; }
+@end
+@interface SWTKeyProbe : KeyProbe @end
+@implementation SWTKeyProbe @end
+static NSEventModifierFlags pressed(KeyProbe *v, NSString *k, unsigned short code) {
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 60) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+  w.releasedWhenClosed = NO; w.contentView = v; CHECK([w makeFirstResponder:v]);
+  [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:w.windowNumber context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:code]];
+  [w close]; return v.seen;
+}
+static void shortcuts_of_a_toolkit(void) {
+  CHECK(pressed([KeyProbe new], @"s", 1) == NSEventModifierFlagControl);
+  CHECK(pressed([SWTKeyProbe new], @"s", 1) == NSEventModifierFlagCommand);
+}
 static void keyboard(void) {
   void *c = dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_NOW); CHECK(c != NULL); if (!c) return;
   CFTypeRef (*current)(void) = dlsym(c, "TISCopyCurrentKeyboardLayoutInputSource"); void *(*get)(CFTypeRef, CFStringRef) = dlsym(c, "TISGetInputSourceProperty"); CFStringRef *data = dlsym(c, "kTISPropertyUnicodeKeyLayoutData"), *name = dlsym(c, "kTISPropertyLocalizedName");
@@ -143,5 +170,5 @@ static void protocols(void) {
 }
 int main(int argc, const char **argv) { @autoreleasepool {
   if (argc > 1 && !strcmp(argv[1], "window")) { static Demo *d; d = [Demo new]; [NSApplication sharedApplication].delegate = d; [NSApp run]; return 0; }
-  [NSApplication sharedApplication]; geometry(); drawing(); rest(); keyboard(); commands(); protocols(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+  [NSApplication sharedApplication]; geometry(); drawing(); rest(); menu_of_a_toolkit(); shortcuts_of_a_toolkit(); keyboard(); commands(); protocols(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
 } }

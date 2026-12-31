@@ -1,6 +1,8 @@
 /* Edge-triggered epoll: data that arrives after the program emptied a buffer
  * must be reported, even if the program did not wait in between.
  *   lxe run /opt/linux_epoll_edge
+ * The terminal of a window is checked by hand: run it there with "keys" and
+ * type ten letters quickly.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -115,8 +117,29 @@ static void udp(void) {
     close(queue), close(a), close(b);
 }
 
-int main(void) {
+/* Keys typed between a read and the next wait. */
+static int keys(void) {
+    struct termios old, raw;
+    char data[64];
+    int have = 0, queue = watch(0, EPOLLIN);
+    tcgetattr(0, &old);
+    raw = old;
+    cfmakeraw(&raw);
+    tcsetattr(0, TCSANOW, &raw);
+    puts("TYPE TEN LETTERS\r");
+    while (have < 10 && events(queue, have ? 4000 : 30000) & EPOLLIN) {
+        int n = read(0, data, sizeof data);
+        if (n > 0) have += n;
+        usleep(300000);
+    }
+    tcsetattr(0, TCSANOW, &old);
+    printf("linux_epoll_edge keys: %s, %d of 10\n", have == 10 ? "PASS" : "FAILED", have);
+    return have != 10;
+}
+
+int main(int argc, char **argv) {
     int fds[2], master, slave;
+    if (argc > 1 && !strcmp(argv[1], "keys")) return keys();
     check(pipe(fds) == 0, "pipe", "creation");
     input("pipe", fds[0], fds[1]);
     check(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0, "socket pair", "creation");

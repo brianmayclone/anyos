@@ -205,7 +205,10 @@ pub(super) unsafe fn message(id: u16, buffer: *mut u8, input: u32, room: u32) ->
     let Some(nic) = own() else { return (FAILURE, 0) };
     let s = nic.state();
     s.answer = None;
-    let sent = super::wdinic::command(s.driver[8], s.adapter, id, buffer, input, room);
+    // Urgent requests have an entrance of their own, if the driver names one.
+    let direct = id == super::wdisae::ANSWER && s.driver[17] != 0;
+    let entrance = s.driver[if direct { 17 } else { 8 }];
+    let sent = super::wdinic::command(entrance, s.adapter, id, buffer, input, room);
     let (p, mut status) = match sent {
         Ok(sent) => sent,
         Err(status) => return (status, 0),

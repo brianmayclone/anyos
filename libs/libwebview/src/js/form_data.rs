@@ -67,8 +67,36 @@ fn file_of(vm: &mut Vm, blob: &JsValue, name: &str) -> Option<JsValue> {
     vm.construct_value(&class, &[parts, JsValue::String(name.into()), options], &class)
 }
 
+/// Pages find out with a wrong submitter whether the browser knows this
+/// argument at all. Without the error they add the button a second time.
+fn check(vm: &mut Vm, form: Option<&JsValue>, submitter: Option<&JsValue>) -> bool {
+    let tag = |vm: &mut Vm, node: &JsValue| match element::extract_node_id(node) {
+        -9999 => String::new(),
+        id => read_tag_name(vm, id),
+    };
+    let Some(form) = form.filter(|form| !form.is_undefined()) else { return true };
+    if tag(vm, form) != "FORM" {
+        vm.throw_native(vm.make_type_error("FormData takes a form element"));
+        return false;
+    }
+    let Some(submitter) = submitter.filter(|node| !node.is_undefined() && !node.is_null()) else { return true };
+    let kind = vm.get_property_invoking_getter(submitter, "type").to_js_string();
+    if !matches!((tag(vm, submitter).as_str(), kind.as_str()), ("BUTTON", "submit") | ("INPUT", "submit" | "image")) {
+        vm.throw_native(vm.make_type_error("The submitter is not a submit button"));
+        return false;
+    }
+    if !vm.get_property_invoking_getter(submitter, "form").strict_eq(form) {
+        window::exception::throw(vm, "NotFoundError", "The submitter belongs to another form");
+        return false;
+    }
+    true
+}
+
 /// `new FormData()` or `new FormData(form, submitter)`.
 pub(super) fn construct(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if !check(vm, args.first(), args.get(1)) {
+        return JsValue::Undefined;
+    }
     let form = JsValue::new_object();
     let entries = form_entries(vm, args.first(), args.get(1));
     write(&form, entries);
@@ -414,6 +442,18 @@ mod tests {
             const own = new FormData(f); console.log([...own.keys()].join(), own.get('up').name === '', own.get('up').size, own.get('c'));
         "#);
         assert_eq!(out, "true true blob p.png image/png c.txt 2 7\na,b,c text\nTypeError\nTypeError\na,up,c true 0 on");
+    }
+
+    #[test]
+    fn the_submitter_must_be_a_submit_button_of_the_form() {
+        let out = run(r#"
+            const make = (tag, type) => { const node = document.createElement(tag); if (type) node.type = type; node.name = 'n'; node.value = 'v'; return node; };
+            const form = make('form'), own = make('button'), plain = make('button', 'button'), other = make('button');
+            form.append(own, plain);
+            for (const args of [[], [undefined], [form], [form, null], [form, own], [form, 0], [form, plain], [form, other], [form, form], [null], [own]])
+                try { console.log(new FormData(...args).get('n')); } catch (error) { console.log(error.name); }
+        "#);
+        assert_eq!(out, "null\nnull\nnull\nnull\nv\nTypeError\nTypeError\nNotFoundError\nTypeError\nTypeError\nTypeError");
     }
 
     #[test]

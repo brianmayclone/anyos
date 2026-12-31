@@ -84,6 +84,7 @@ pub fn read(d: u8, l: u32, n: u32, b: &mut [u8]) -> bool {
             return false;
         }
         done += k;
+        super::answered(true);
     }
     true
 }
@@ -107,6 +108,7 @@ pub fn write(d: u8, l: u32, n: u32, b: &[u8]) -> bool {
             return false;
         }
         done += k;
+        super::answered(true);
     }
     true
 }
@@ -114,7 +116,7 @@ pub fn flush(d: u8) -> bool {
     if crate::net::namespace::current().id() != 0 {
         return false;
     }
-    session(d).map(|s| s.lock().flush()).unwrap_or(false)
+    session(d).is_some_and(|s| super::answered(s.lock().flush()))
 }
 pub fn is_mount(path: &str) -> bool {
     REGISTRY.lock().iter().any(|e| e.path == path)

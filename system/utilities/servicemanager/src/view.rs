@@ -479,6 +479,7 @@ pub fn show_actions() {
     v.power.set_text(if alive { t("Stop") } else { t("Start") });
     style(&v.power, true, (!alive).then_some(tc.accent));
     v.restart.set_visible(alive);
+    style(&v.restart, true, None);
     v.remove.set_visible(service.is_some());
     v.remove.set_text(if a.confirm_remove {
         t("Really remove?")

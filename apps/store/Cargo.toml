@@ -6,10 +6,15 @@ edition = "2021"
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
 libdesktop = { path = "../../libs/libdesktop" }
+libconf_schema = { path = "../../libs/libconf_schema" }
+libstoreterms = { path = "../../libs/libstoreterms" }
+libmsstore = { path = "../../libs/libmsstore", features = ["installation"] }
 libaxe = { path = "../../libs/libaxe" }
 dynlink = { path = "../../libs/dynlink" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libhttp_client = { path = "../../libs/libhttp_client" }
+libhttpwire = { path = "../../libs/libhttpwire" }
+libhttps = { path = "../../libs/libhttps" }
 libimage_client = { path = "../../libs/libimage_client" }
 liblxecore = { path = "../../libs/liblxecore" }
 libmxecore = { path = "../../libs/libmxecore" }

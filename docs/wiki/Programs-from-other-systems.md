@@ -5,7 +5,7 @@ each program: whether it can be installed, and whether a real task worked.
 
 ## Linux (release candidate)
 
-- Easiest: the page **Debian** in the [App Store](App-Store.md).
+- Easiest: search in the [App Store](App-Store.md).
 - Or double-click a download in Finder. anyOS asks first, then it installs a **.deb**
   package with everything it needs, or starts an **AppImage**.
 - In Terminal: `lxe apt install PACKAGE`
@@ -21,7 +21,7 @@ with Linux programs yet. [More about the clipboard](../lxe/cli.md#clipboard)
 ## Windows (beta)
 
 - Double-click an **.exe** file in Finder to start it. No setup is needed first.
-- Double-click an **.msi** file, check the target and choose **Install**.
+- Double-click an **.msi** file, check the file name and choose **Authorize**.
 - Afterwards, the file types of an installed program appear in **Open With**. Your own
   choice for a file type stays.
 - In Terminal: `wxe run tool.exe`. It ends with the exit code of the program and works with
@@ -32,11 +32,9 @@ Get programs only from their makers. You need your own license.
 
 ## Android (beta)
 
-> **Android apps cannot be installed yet in the published versions of anyOS.** They lack
-> the Android system files. Only the game Orbit is included. The steps below work only with an image that
-> [you build yourself](../building.md). [Details](../axe/README.md#published-versions)
+Since 0.6.8798, anyOS on x86-64 includes [Android 14](../axe/README.md#published-versions).
 
-- Easiest: the page **Android** in the App Store.
+- Search for the app in the App Store and choose **Get**.
 - Or double-click an **.apk**, **.apks**, **.apkm** or **.xapk** file in Finder.
 
 Programs that need Google services may not work.
@@ -44,7 +42,7 @@ Programs that need Google services may not work.
 
 ## macOS (beta)
 
-- Easiest: the page **macOS** in the App Store.
+- Easiest: search in the App Store.
 - Or double-click a **.dmg** or **.pkg** file, or an unpacked Mac app.
 - Afterwards, documents of the app open with a double click too.
 - Since anyOS 0.6, a program with translations appears in the language of the desktop.
@@ -55,6 +53,12 @@ VSCodium needs 8 GB of memory.
 
 Programs for Apple silicon and for Intel Macs can run. Many programs do not start yet.
 [List](../app-compatibility.md#macos-apps) · [Guide](../mxe/README.md)
+
+## Commands of anyOS in these programs
+
+A program for Linux, Windows or macOS can use the commands of anyOS as well: put `aos`
+in front, for example `aos sysinfo`. The desktop asks once whether the program may do
+that. The command has your rights, never more. [More about aos](../aos.md)
 
 ## It does not work?
 

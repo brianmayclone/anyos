@@ -4,14 +4,13 @@
 //! Every endpoint has memory of its own here, so that the controller never
 //! reaches the memory of a program. Nothing waits: a transfer is started, and
 //! somebody asks later how it went.
+use super::iso::STOP_ENDPOINT;
 use super::*;
 use alloc::boxed::Box;
 
 const PAGES: usize = 16;
 /// Longest transfer
 pub(in crate::drivers::usb) const MOST: usize = PAGES * 4096;
-
-const STOP_ENDPOINT: u32 = 15;
 
 /// One attachment of one device. Nothing of it is valid for a later one.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -312,29 +311,6 @@ pub(in crate::drivers::usb) fn choose(h: Handle, old: &[u8], new: &[UsbEndpoint]
         }
         result
     })
-}
-
-impl XhciController {
-    /// Stop an endpoint, or wake it after an error, and go on behind what was
-    /// in its ring.
-    fn skip(&mut self, idx: usize, dci: usize, how: u32) -> ResultHC<()> {
-        let id = self.slots[idx].id;
-        if let Err(error) = self.endpoint_command(how, id, dci, 0) {
-            // It may have halted in the meantime, or stopped because of an
-            // error that needs no reset.
-            if error != COMMAND_REFUSED {
-                return Err(error);
-            }
-            let other = if how == STOP_ENDPOINT { TRB_RESET_ENDPOINT } else { STOP_ENDPOINT };
-            match self.endpoint_command(other, id, dci, 0) {
-                Err(error) if error != COMMAND_REFUSED => return Err(error),
-                _ => {}
-            }
-        }
-        let ring = self.slots[idx].endpoints[dci].as_ref().ok_or("xHCI: no endpoint")?;
-        let dequeue = ring.next_ptr() | ring.cycle as u64;
-        self.endpoint_command(TRB_SET_DEQUEUE, id, dci, dequeue).map(|_| ())
-    }
 }
 
 #[cfg(feature = "kunit")]

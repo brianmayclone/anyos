@@ -7,7 +7,7 @@ use super::*;
 /// An entry set where it lies in its directory.
 pub(super) struct Place {
     part: DirPart,
-    found: FoundEntry,
+    pub(super) found: FoundEntry,
 }
 
 impl Place {
@@ -35,6 +35,53 @@ impl Place {
     }
 }
 
+impl ExFatFsDriver {
+    /// The way to both names, all checks and the change happen under one lock
+    /// of the volume. No link is followed. Without `replace` the new name must
+    /// be free, also in another case.
+    pub(crate) fn rename_entry_of(&self, old: &str, new: &str, replace: bool) -> Result<(), FsError> {
+        use crate::fs::vfs::path::split_parent_name;
+        let ((old_parent, old_name), (new_parent, new_name)) = (split_parent_name(old)?, split_parent_name(new)?);
+        let mut fs = self.lock_inner();
+        let from = fs.checked_parent(old_parent, old_name, false)?;
+        let to = fs.checked_parent(new_parent, new_name, true)?;
+        if crate::fs::path::below_any_case(new, old) {
+            return Err(FsError::InvalidPath);
+        }
+        if replace { fs.rename_entry(from, old_name, to, new_name) } else { fs.rename_to_free(from, old_name, to, new_name) }
+    }
+
+    /// Rename an entry that `allowed` accepts by its owner and mode. The way to
+    /// both names, the check and the rename happen under one lock. No link is
+    /// followed, and a link or a name of a shared file is refused.
+    pub(crate) fn rename_if(
+        &self, old: &str, new: &str, replace: bool, allowed: impl Fn(u16, u16) -> bool,
+    ) -> Result<(), FsError> {
+        let (old_parent, old_name) = crate::fs::vfs::path::split_parent_name(old)?;
+        let (new_parent, new_name) = crate::fs::vfs::path::split_parent_name(new)?;
+        let mut fs = self.lock_inner();
+        let from = fs.checked_parent(old_parent, old_name, false)?;
+        let to = fs.checked_parent(new_parent, new_name, true)?;
+        if crate::fs::path::below_any_case(new, old) {
+            return Err(FsError::InvalidPath);
+        }
+        let (_, kind, _, link, uid, _, mode, ..) = fs.lookup_in_dir(from, old_name).map_err(|e| match e {
+            FsError::HardLink(_) => FsError::PermissionDenied,
+            e => e,
+        })?;
+        if link || !allowed(uid, mode) {
+            return Err(FsError::PermissionDenied);
+        }
+        match fs.lookup_in_dir(to, new_name) {
+            Err(FsError::NotFound) => {}
+            Ok(_) | Err(FsError::HardLink(_)) if replace && kind == FileType::Regular => {}
+            Ok(_) | Err(FsError::HardLink(_)) => return Err(FsError::AlreadyExists),
+            Err(e) => return Err(e),
+        }
+        fs.rename_entry(from, old_name, to, new_name)
+    }
+}
+
 impl ExFatFs {
     pub(super) fn place(&self, dir: u32, name: &str) -> Result<Place, FsError> {
         let mut cur = dir;
@@ -58,6 +105,33 @@ impl ExFatFs {
         }
         self.metadata_dirty = true;
         result
+    }
+
+    /// Rename to a name that is still free. A power failure during an earlier
+    /// attempt can have left both names. They share the content, and giving the
+    /// file a third name would let a removal of one destroy the others. Then
+    /// only the old name goes away.
+    pub(super) fn rename_to_free(&mut self, from: u32, old: &str, to: u32, new: &str) -> Result<(), FsError> {
+        match self.lookup_in_dir(to, new) {
+            Err(FsError::NotFound) => return self.rename_entry(from, old, to, new),
+            Ok(_) => {}
+            Err(FsError::HardLink(_)) => return Err(FsError::AlreadyExists),
+            Err(e) => return Err(e),
+        }
+        let (source, target) = (self.place(from, old)?, self.place(to, new)?);
+        let (a, b) = (source.found, target.found);
+        let same = !source.is(&target) && a.link().is_none() && b.link().is_none()
+            && a.first_cluster >= 2 && a.first_cluster == b.first_cluster
+            && (a.attributes ^ b.attributes) & ATTR_DIRECTORY == 0;
+        if !same {
+            return Err(FsError::AlreadyExists);
+        }
+        let result = self.link_barrier().and_then(|()| {
+            let mut source = self.place(from, old)?;
+            self.clear(&mut source)
+        });
+        self.dir_cache_remove(from, old);
+        self.changed(&[from, to], result)
     }
 
     /// Remove an entry set from its directory.
@@ -157,7 +231,7 @@ impl ExFatFs {
 
     /// The entry set of the source with another name. Attributes, ownership,
     /// times and the valid length stay as they are.
-    fn renamed_set(&mut self, source: &Place, name: &[u16]) -> Result<(Vec<u8>, FoundEntry), FsError> {
+    pub(super) fn renamed_set(&mut self, source: &Place, name: &[u16]) -> Result<(Vec<u8>, FoundEntry), FsError> {
         let found = source.found;
         let old = &source.part.data[source.range()];
         // Do not trust that a file without FAT links is still contiguous: a
@@ -165,6 +239,8 @@ impl ExFatFs {
         let chained = found.contiguous && found.first_cluster >= 2 && found.data_length > 0;
         if chained {
             self.materialize_contiguous_chain(found.first_cluster, found.data_length)?;
+            // A full cache can evict a sector directly. Persist the chain
+            // before a directory entry can stop using the contiguous flag.
             self.link_barrier()?;
         }
         let contiguous = found.contiguous && !chained;
@@ -259,7 +335,17 @@ impl ExFatFs {
         );
         // From here on the rename has happened. An error can only leave
         // clusters behind that nothing uses.
-        let released = self.link_barrier().and_then(|()| match old.link() {
+        // A single sector changes both names together. free_chain already
+        // delays reuse until that sector is durable. For separate writes
+        // finish removing the old name before returning to the caller.
+        let files = (old.attributes | entry.attributes) & (ATTR_DIRECTORY | ATTR_SYMLINK) == 0
+            && old.link().is_none() && entry.link().is_none();
+        let ready = if together && files && self.ordered_entries() {
+            Ok(())
+        } else {
+            self.link_barrier()
+        };
+        let released = ready.and_then(|()| match old.link() {
             Some(id) => self.drop_link(id),
             None => {
                 if old.attributes & ATTR_DIRECTORY != 0 {

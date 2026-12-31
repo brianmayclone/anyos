@@ -362,3 +362,10 @@ anyui_marshal_set_text
     anyui_deferred_tab
     anyui_radiobutton_set_pass_enter
     anyui_datagrid_remap_selection
+    anyui_tabbar_set_busy
+    anyui_textfield_set_progress
+    anyui_tile_grid_set_options
+    anyui_tile_grid_set_picture
+    anyui_tile_grid_full_height
+    anyui_tile_grid_take_move
+    anyui_checkbox_set_pass_enter

@@ -1,6 +1,6 @@
 use super::*;
 
-mod args;
+pub(crate) mod args;
 mod variables;
 pub(crate) mod temp;
 #[cfg(target_arch = "x86_64")]
@@ -10,9 +10,12 @@ pub(crate) mod shared;
 #[cfg(target_arch = "x86_64")]
 mod assembly;
 mod reloc;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) use reloc::test as test_relocations;
 pub(crate) mod gaps;
 #[cfg(target_arch = "x86_64")]
 mod api_set;
+pub(crate) mod approval;
 pub(crate) use args::split as split_command_line;
 
 #[cfg(target_arch = "x86_64")]
@@ -182,14 +185,15 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None, None, account, false)
+    load_and_run_with_args_x86_64(path, name, args::CommandLine::of(args), stdio, None, None, None, 0, None, false, None, None, None,
+        account.map(|ids| approval::Account { ids, approved: None }), false)
 }
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn load_and_run_with_args_x86_64(
     path: &str,
     name: &str,
-    args: &str,
+    line: args::CommandLine<'_>,
     stdio: super::SpawnStdio,
     inherited: Option<(crate::task::scheduler::InheritedFiles, Option<&[u64]>)>,
     working_directory: Option<&str>,
@@ -203,10 +207,11 @@ pub(crate) fn load_and_run_with_args_x86_64(
     show: Option<u8>,
     new_console: Option<crate::syscall::windows::console::Streams>,
     // Runs as this account and not as the one of the creator.
-    account: Option<(u16, u16)>,
+    account: Option<approval::Account>,
     // Begins a process group, see `console_events`.
     new_group: bool,
 ) -> Result<u32, &'static str> {
+    let args = line.args;
     // The program, its libraries and its identifier come from one place. A
     // link could lead elsewhere between two of them.
     let path = &*crate::task::app_id::real_path(path);
@@ -226,6 +231,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
     }
+
+    approval::check(account.as_ref(), &data, &info, path, environment.as_deref())?;
+    let approved = account.and_then(|account| account.approved);
 
     // An IL-only program has no native 64-bit code of its own. As in Windows
     // it becomes the main image, and the thread starts in the shim of the
@@ -273,23 +281,23 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
         .ok_or("Failed to create user page directory")?;
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
-    use crate::memory::user_vmap::{MMAP_LIMIT, PE32_LIMIT, PE32_LOW};
+    use crate::memory::user_vmap::{MMAP_LIMIT, PE32_LARGE_LIMIT, PE32_LIMIT, PE32_LOW};
     let low = match (info.i386, info.large_address) {
         (false, _) => (MMAP_BASE, MMAP_LIMIT),
-        (true, true) => (PE32_LOW, MMAP_LIMIT),
+        (true, true) => (PE32_LOW, PE32_LARGE_LIMIT),
         (true, false) => (PE32_LOW, PE32_LIMIT),
     };
     let mmap_start = low.0 + mmap_rand as u64 * PAGE_SIZE;
     crate::memory::vma::init_process_in(pd_phys, mmap_start, low);
     let environment = environment.map(|vars| wow64_environment(vars, info.i386));
-    let place = crate::syscall::windows::background::Place::of_child(account.is_some());
+    let place = crate::syscall::windows::background::Place::of_child(account.is_some() && approved.is_none());
     // First, so that nothing else takes its fixed address.
     let loaded = if let Err(why) = crate::syscall::windows::shared_data::show(pd_phys) {
         Err(why)
     } else if info.i386 {
-        pe32::load(data, pd_phys, info, path, args, environment, place)
+        pe32::load(data, pd_phys, info, path, line, environment, place)
     } else {
-        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args, environment, managed, place)
+        load_pe_image_into_pd(&data, pd_phys, &info, path, name, line, environment, managed, place)
     };
     // Transfer only explicitly inheritable Windows objects, before the
     // child is published. An ordinary launch never receives these slots.
@@ -338,14 +346,14 @@ pub(crate) fn load_and_run_with_args_x86_64(
         scheduler::set_thread_abi(tid, AbiPersonality::WindowsX86_64);
         scheduler::set_thread_windows_gs_base(tid, WXE_TEB_BASE);
     }
-    // A native WXE launch may come from outside the DOS namespace.
-    // In that case use the executable directory on C: when available.
+    // A program that anyOS starts begins in its own folder, unless the
+    // starter is in one of drive C.
     // A Windows child inherits the caller's directory even when loading
     // its image from a different folder.
     let mut cwd_bytes = [0u8; 512];
     let length = scheduler::current_thread_cwd(&mut cwd_bytes);
     let inherited_cwd = core::str::from_utf8(&cwd_bytes[..length]).unwrap_or("");
-    let on_c_drive = |dir: &str| drive_c_suffix(dir).is_some();
+    let on_c_drive = |dir: &str| crate::syscall::windows::places::on_drive(dir).is_some();
     let windows_parent = matches!(
         scheduler::current_thread_abi(),
         AbiPersonality::WindowsX86_64 | AbiPersonality::WindowsI386
@@ -359,7 +367,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     } else {
         path.rsplit_once('/')
             .map(|(dir, _)| dir)
-            .filter(|dir| dir.len() < 512 && on_c_drive(dir))
+            .filter(|dir| !dir.is_empty() && dir.len() < 512)
             .unwrap_or(WXE_DRIVE_C_ROOT)
     };
     scheduler::set_thread_cwd(tid, cwd);
@@ -400,10 +408,26 @@ pub(crate) fn load_and_run_with_args_x86_64(
 
     // As on Windows, a thread that runs as a caller starts programs of its
     // own process.
-    let (uid, gid) = account.unwrap_or_else(crate::task::scheduler::current_process_identity);
+    let (uid, gid) = account.map_or_else(crate::task::scheduler::current_process_identity, |account| account.ids);
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
+    if !windows_parent {
+        crate::task::commands::note(tid, path, args);
+    } else if let Some(starter) = scheduler::current_starter().filter(|_| account.is_none()) {
+        scheduler::set_starter(tid, starter);
+    }
     if let Some(limits) = limits {
         crate::task::scheduler::install_limits(tid, limits);
+    }
+    if account.is_some() {
+        // Neither a job of the creator nor whom that one works for
+        crate::task::scheduler::install_limits(tid, crate::task::restriction::Limits {
+            asker: approved.map_or(0, |approved| approved.asker), ..crate::task::restriction::Limits::NONE
+        });
+    }
+    if approval::too_late(tid) {
+        scheduler::kill_thread(tid);
+        crate::syscall::windows::cleanup_process(pd_phys.as_u64());
+        return Err("wxe: whoever has asked for the program has signed out");
     }
     if !scheduler::job_admits(tid) {
         scheduler::kill_thread(tid);
@@ -415,15 +439,6 @@ pub(crate) fn load_and_run_with_args_x86_64(
     }
     crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, boost);
     crate::syscall::windows::set_startup_show(pd_phys.as_u64(), show);
-    // As on Windows, the request means nothing to a program with windows.
-    if let Some(streams) = new_console.filter(|_| info.console) {
-        crate::syscall::windows::set_new_console(pd_phys.as_u64(), streams);
-    }
-    // The child may end at once. Only a handle from before its start is certain.
-    if let Some(handle) = handle {
-        *handle = crate::syscall::windows::open_child(pd_phys.as_u64());
-    }
-
     crate::serial_verbose_println!(
         "wxe spawn: '{}' -> T{} ({}, {} pages, preferred={:#x}, entry={:#x})",
         path,
@@ -446,6 +461,19 @@ pub(crate) fn load_and_run_with_args_x86_64(
     if let Some((files, _)) = inherited {
         files.install(tid);
     }
+    // As on Windows, the request means nothing to a program with windows.
+    if let Some(streams) = new_console.filter(|_| info.console) {
+        if !crate::syscall::windows::console::set_new_console(pd_phys.as_u64(), tid, streams) {
+            scheduler::kill_thread(tid);
+            crate::syscall::windows::cleanup_process(pd_phys.as_u64());
+            return Err("wxe: console closed before child launch");
+        }
+    }
+    // The child may end at once. Only a handle from before its start is certain.
+    if let Some(handle) = handle {
+        *handle = crate::syscall::windows::open_child(pd_phys.as_u64(), approved.is_some());
+    }
+
     crate::task::scheduler::start_windows_process(tid, suspended);
     Ok(tid)
 }
@@ -457,7 +485,7 @@ fn load_pe_image_into_pd(
     info: &PeImageInfo,
     path: &str,
     name: &str,
-    args: &str,
+    line: args::CommandLine<'_>,
     environment: Option<Vec<String>>,
     managed: bool,
     place: crate::syscall::windows::background::Place,
@@ -554,7 +582,7 @@ fn load_pe_image_into_pd(
         &imports,
         path,
         name,
-        args,
+        line,
         environment,
         aslr_stack_top,
         stack_bottom,
@@ -617,7 +645,7 @@ fn install_wxe_process_block(
     imports: &WxeLoadContext,
     path: &str,
     name: &str,
-    args: &str,
+    line: args::CommandLine<'_>,
     environment: Option<Vec<String>>,
     stack_top: u64,
     stack_bottom: u64,
@@ -633,8 +661,8 @@ fn install_wxe_process_block(
 
     let mut block = alloc::vec![0u8; WXE_PROCESS_BLOCK_SIZE];
     let image_path = native_to_windows_image_path(path);
-    let command_line = build_windows_command_line(&image_path, args);
-    let arguments = args::Block::new(WXE_ARGUMENTS_BASE, &command_line, &image_path, args)
+    let command_line = line.text(&image_path);
+    let arguments = args::Block::new(WXE_ARGUMENTS_BASE, &command_line, &image_path, line.args)
         .ok_or("wxe: command line too long")?;
     let argument_pages = virtual_mem::map_pages_range_in_pd(
         pd_phys,
@@ -864,7 +892,7 @@ fn for_windows(name: &str) -> bool {
 }
 
 fn default_environment_entries(wow64: bool) -> Vec<String> {
-    let mut entries = profile_environment(wow64, true);
+    let mut entries = profile_environment(wow64, Some(&own_profile()));
     // `wxe run --env NAME=VALUE` stores WXE_ENV_NAME in the native launcher.
     // Only a first Windows process takes these. Its children inherit.
     let mut own = alloc::vec![0u8; 8192];
@@ -923,24 +951,31 @@ fn wow64_environment(mut vars: Vec<String>, wow64: bool) -> Vec<String> {
 /// the language and the settings of WXE, for example the version of Windows.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn service_environment(starter: Vec<String>) -> Vec<String> {
-    let mut entries = profile_environment(false, true);
+    let mut entries = profile_environment(false, Some(SERVICE_PROFILE));
     entries.extend(starter.into_iter().filter(|e| e.split_once('=').is_some_and(|(name, _)| for_windows(name))));
     entries
 }
 
-/// Machine defaults, optionally including the provisioned local profile.
+const SERVICE_PROFILE: &str = "C:\\Users\\Default";
+
+/// The profile of the account that the current thread runs as.
+pub(crate) fn own_profile() -> String {
+    crate::syscall::windows::places::profile(crate::task::scheduler::current_thread_uid())
+}
+
+/// Machine defaults, optionally including a local profile.
 /// Never include private overrides from the caller's process environment.
-pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<String> {
+pub(crate) fn profile_environment(wow64: bool, profile: Option<&str>) -> Vec<String> {
     let mut entries = Vec::new();
     entries.push(String::from("OS=Windows_NT"));
     entries.push(String::from("COMSPEC=C:\\Windows\\System32\\cmd.exe"));
     entries.push(String::from("SystemDrive=C:"));
     entries.push(String::from("SystemRoot=C:\\Windows"));
     entries.push(String::from("WINDIR=C:\\Windows"));
-    if include_profile {
-        entries.push(String::from("USERPROFILE=C:\\Users\\Default"));
-        entries.push(String::from("APPDATA=C:\\Users\\Default\\AppData\\Roaming"));
-        entries.push(String::from("LOCALAPPDATA=C:\\Users\\Default\\AppData\\Local"));
+    if let Some(profile) = profile {
+        entries.push(alloc::format!("USERPROFILE={profile}"));
+        entries.push(alloc::format!("APPDATA={profile}\\AppData\\Roaming"));
+        entries.push(alloc::format!("LOCALAPPDATA={profile}\\AppData\\Local"));
     }
     entries.push(String::from("PROGRAMDATA=C:\\ProgramData"));
     // Both architectures see the explicit 32-bit and 64-bit directories.
@@ -981,7 +1016,7 @@ pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<Str
         let count = crate::arch::hal::cpu_count().clamp(1, 64);
         entries.push(alloc::format!("NUMBER_OF_PROCESSORS={count}"));
     }
-    temp::defaults(&mut entries, include_profile);
+    temp::defaults(&mut entries, profile);
     entries.push(String::from("PATHEXT=.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"));
     entries.push(String::from(
         "PATH=C:\\Windows\\System32;C:\\Windows;C:\\Program Files\\Sysinternals;C:\\Program Files\\Microsoft\\Edit",
@@ -989,56 +1024,7 @@ pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<Str
     entries
 }
 
-// The native exFAT launch path can differ in case from the configured
-// drive root. Match complete path components, preserving the file spelling.
-fn drive_c_suffix(path: &str) -> Option<&str> {
-    let n = WXE_DRIVE_C_ROOT.len();
-    let prefix = path.get(..n)?;
-    let rest = &path[n..];
-    (prefix.eq_ignore_ascii_case(WXE_DRIVE_C_ROOT)
-        && (rest.is_empty() || rest.starts_with('/'))).then_some(rest)
-}
-
-fn native_to_windows_image_path(path: &str) -> String {
-    if let Some(rest) = drive_c_suffix(path) {
-        let mut out = String::from("C:");
-        if rest.is_empty() {
-            out.push('\\');
-        } else {
-            for ch in rest.chars() {
-                out.push(if ch == '/' { '\\' } else { ch });
-            }
-        }
-        out
-    } else {
-        String::from(path)
-    }
-}
-
-fn build_windows_command_line(image_path: &str, args: &str) -> String {
-    let mut out = String::new();
-    quote_windows_arg(image_path, &mut out);
-    if !args.trim().is_empty() {
-        out.push(' ');
-        out.push_str(args.trim());
-    }
-    out
-}
-
-fn quote_windows_arg(arg: &str, out: &mut String) {
-    if arg.bytes().any(|b| b == b' ' || b == b'\t' || b == b'"') {
-        out.push('"');
-        for ch in arg.chars() {
-            if ch == '"' {
-                out.push('\\');
-            }
-            out.push(ch);
-        }
-        out.push('"');
-    } else {
-        out.push_str(arg);
-    }
-}
+use crate::syscall::windows::native_to_dos_path as native_to_windows_image_path;
 
 fn windows_basename(path: &str) -> String {
     path.rsplit(|c| c == '\\' || c == '/')
@@ -2453,11 +2439,16 @@ fn protect_mapped_page_range(
     Ok(())
 }
 
+/// Windows maps the pages that the virtual size fills and leaves the rest of
+/// the file alone. Installers keep their package in there, far larger than the
+/// image. Without a virtual size, the size in the file counts.
 fn parse_section(data: &[u8], off: usize) -> Result<PeSection, &'static str> {
+    let virtual_size = read_u32(data, off + 8)?;
+    let mapped = if virtual_size == 0 { u32::MAX } else { virtual_size.checked_next_multiple_of(4096).unwrap_or(u32::MAX) };
     Ok(PeSection {
-        virtual_size: read_u32(data, off + 8)?,
+        virtual_size,
         virtual_address: read_u32(data, off + 12)?,
-        raw_size: read_u32(data, off + 16)?,
+        raw_size: read_u32(data, off + 16)?.min(mapped),
         raw_ptr: read_u32(data, off + 20)?,
         characteristics: read_u32(data, off + 36)?,
     })

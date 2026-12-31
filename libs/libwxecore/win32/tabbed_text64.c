@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
-// PE32+: text with tab stops, and keys by their ANSI character.
-#include "calls64.h"
+// PE32 and PE32+: text with tab stops, and keys by their ANSI character.
+#include "dispatcher.h"
+typedef uintptr_t Handle;
+typedef struct { int x, y; } Point;
 
-DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-int TextOutW(Handle, int, int, const u16 *, int);
-int GetTextExtentPoint32W(Handle, const void *, int, Point *);
-int GetTextMetricsW(Handle, void *);
-short VkKeyScanW(u16);
-short VkKeyScanExW(u16, Handle);
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+int __stdcall TextOutW(Handle, int, int, const u16 *, int);
+int __stdcall GetTextExtentPoint32W(Handle, const void *, int, Point *);
+int __stdcall GetTextMetricsW(Handle, void *);
+short __stdcall VkKeyScanW(u16);
+short __stdcall VkKeyScanExW(u16, Handle);
 void *malloc(size_t);
 void free(void *);
 
@@ -61,11 +63,11 @@ static u32 tabbed(Handle dc, int x, int y, const u16 *text, int n, const Tabs *t
     return (u16)(at - x) | (u32)(u16)height << 16;
 }
 
-EXPORT int TabbedTextOutW(Handle dc, int x, int y, const u16 *text, int n, int count, const int *stops, int origin) {
+int WIN(TabbedTextOutW, 32) TabbedTextOutW(Handle dc, int x, int y, const u16 *text, int n, int count, const int *stops, int origin) {
     Tabs t;
     return tabs(dc, count, stops, origin, &t) ? (int)tabbed(dc, x, y, text, n, &t, 1) : 0;
 }
-EXPORT u32 GetTabbedTextExtentW(Handle dc, const u16 *text, int n, int count, const int *stops) {
+u32 WIN(GetTabbedTextExtentW, 20) GetTabbedTextExtentW(Handle dc, const u16 *text, int n, int count, const int *stops) {
     Tabs t;
     return tabs(dc, count, stops, 0, &t) ? tabbed(dc, 0, 0, text, n, &t, 0) : 0;
 }
@@ -75,24 +77,31 @@ static u16 *widen(const char *text, int *n) {
     if (wide) *n = MultiByteToWideChar(0, 0, text, *n, wide, *n);
     return wide;
 }
-EXPORT int TabbedTextOutA(Handle dc, int x, int y, const char *text, int n, int count, const int *stops, int origin) {
+int WIN(TabbedTextOutA, 32) TabbedTextOutA(Handle dc, int x, int y, const char *text, int n, int count, const int *stops, int origin) {
     u16 *wide = widen(text, &n);
     int result = wide ? TabbedTextOutW(dc, x, y, wide, n, count, stops, origin) : 0;
     free(wide);
     return result;
 }
-EXPORT u32 GetTabbedTextExtentA(Handle dc, const char *text, int n, int count, const int *stops) {
+u32 WIN(GetTabbedTextExtentA, 20) GetTabbedTextExtentA(Handle dc, const char *text, int n, int count, const int *stops) {
     u16 *wide = widen(text, &n);
     u32 result = wide ? GetTabbedTextExtentW(dc, wide, n, count, stops) : 0;
     free(wide);
     return result;
 }
 
-EXPORT short VkKeyScanA(char c) {
+
+#ifdef _M_X64
+__declspec(dllexport) short VkKeyScanA(char c) {
     u16 wide = 0;
     return MultiByteToWideChar(0, 0, &c, 1, &wide, 1) == 1 ? VkKeyScanW(wide) : -1;
 }
-EXPORT short VkKeyScanExA(char c, Handle layout) {
+__declspec(dllexport) short VkKeyScanExA(char c, Handle layout) {
     u16 wide = 0;
     return MultiByteToWideChar(0, 0, &c, 1, &wide, 1) == 1 ? VkKeyScanExW(wide, layout) : -1;
 }
+#endif
+
+#ifdef _M_IX86
+#include "gray_text32.h"
+#endif

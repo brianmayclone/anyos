@@ -258,3 +258,78 @@ fn an_empty_grid_forgets_marks_focus_and_anchor_even_at_row_zero() {
         assert_eq!(selected(&t), [2]);
     }
 }
+
+fn press(table: &mut DataGrid, row: i32) -> i32 {
+    let y = table.header_height as i32 + row * table.row_height as i32 + 4;
+    crate::state().last_modifiers = 0;
+    table.handle_mouse_down(20, y, 1);
+    y
+}
+
+#[test]
+fn dragging_a_selected_row_keeps_the_whole_selection_until_a_click() {
+    let mut grid = table(2);
+    grid.base_mut().draggable = true;
+    grid.handle_key_down(0, b'a' as u32, MOD_CTRL);
+    assert_eq!(selected(&grid), [0, 1]);
+    let y = press(&mut grid, 1);
+    grid.handle_mouse_move(40, y);
+    assert_eq!(selected(&grid), [0, 1]);
+    assert_eq!(grid.base().state, 1);
+    // A drag (also when canceled) consumes the release without a click.
+    let y = press(&mut grid, 0);
+    assert_eq!(selected(&grid), [0, 1]);
+    grid.handle_mouse_up(20, y, 1);
+    assert!(grid.handle_click(20, y, 1).fire_change);
+    assert_eq!(selected(&grid), [0]);
+}
+
+#[test]
+fn dragging_a_new_row_replaces_the_selection_and_modifiers_keep_working() {
+    let mut grid = table(5);
+    grid.base_mut().draggable = true;
+    click(&mut grid, 1, 0);
+    click(&mut grid, 3, MOD_SHIFT);
+    press(&mut grid, 2);
+    assert_eq!(selected(&grid), [1, 2, 3]);
+    click(&mut grid, 2, MOD_CTRL);
+    assert_eq!(selected(&grid), [1, 3]);
+    press(&mut grid, 4);
+    assert_eq!(selected(&grid), [4]);
+}
+
+#[test]
+fn non_draggable_table_selects_on_press() {
+    let mut grid = table(3);
+    click(&mut grid, 0, 0);
+    click(&mut grid, 2, MOD_CTRL);
+    press(&mut grid, 2);
+    assert_eq!(selected(&grid), [2]);
+}
+
+#[test]
+fn clicking_a_selected_sorted_row_keeps_the_viewport() {
+    let mut grid = table(40);
+    grid.base_mut().draggable = true;
+    for row in 0..40 {
+        grid.set_cell(row, 0, format!("{row:02}").as_bytes());
+    }
+    grid.sort_by(0, crate::data_grid::SortDirection::Descending);
+    grid.handle_key_down(0, b'a' as u32, MOD_CTRL);
+    click(&mut grid, 0, 0);
+    assert_eq!(selected(&grid), [39]);
+    assert_eq!(grid.scroll_y, 0);
+}
+
+#[test]
+fn a_click_below_the_last_row_removes_the_selection() {
+    let mut table = table(3);
+    click(&mut table, 1, 0);
+    click(&mut table, 5, MOD_CTRL);
+    assert_eq!(selected(&table), [1]);
+    click(&mut table, 5, 0);
+    assert!(selected(&table).is_empty());
+    click(&mut table, 1, 0);
+    right_click(&mut table, 5);
+    assert!(selected(&table).is_empty());
+}

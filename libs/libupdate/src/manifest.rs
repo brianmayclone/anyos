@@ -7,6 +7,16 @@ pub const KERNEL: &str = "/System/krnl64";
 pub const EFI: &str = "/boot/System/kernel.bin";
 pub const BIOS: &str = "/boot/System/krnl64";
 
+/// Whether an update left the old kernel. `None`: it does not tell its version,
+/// which kernels do only since this check exists.
+pub fn kernel_is_older(kernel: Option<&str>, system: &str) -> bool {
+    match (kernel.map(version), version(system)) {
+        (_, Err(_)) | (Some(Err(_)), _) => false,
+        (None, Ok(_)) => true,
+        (Some(Ok(kernel)), Ok(system)) => kernel < system,
+    }
+}
+
 /// The kernel this computer starts, `there` says which of `EFI`, `BIOS` and
 /// `KERNEL` exist. The kernel mounts no boot volume that is damaged or holds
 /// files of others. With UEFI it would start the old kernel again then.
@@ -185,6 +195,15 @@ mod tests {
         assert_eq!(kernel_path(false, [false, true, true]), Ok(BIOS));
         assert_eq!(kernel_path(false, [false, false, true]), Ok(KERNEL));
         assert_eq!(kernel_path(false, [false; 3]), Err("unsupported"));
+    }
+    #[test]
+    fn a_kernel_that_stayed_is_noticed() {
+        assert!(kernel_is_older(None, "0.7.1"));
+        assert!(kernel_is_older(Some("0.6.8798"), "0.6.9000"));
+        assert!(!kernel_is_older(Some("0.6.9000"), "0.6.9000"));
+        assert!(!kernel_is_older(Some("0.6.9001"), "0.6.9000"));
+        // Builds without a version
+        assert!(!kernel_is_older(Some(""), "0.6.9000") && !kernel_is_older(None, "dev"));
     }
     #[test]
     fn verify_offsets_and_sizes() {

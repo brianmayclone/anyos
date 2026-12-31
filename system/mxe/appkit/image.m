@@ -96,7 +96,7 @@ static NSArray *data_reps(NSData *d) { if ([d length] > 8 && !memcmp([d bytes], 
 static NSMutableDictionary *names(void) { static NSMutableDictionary *n; static dispatch_once_t once; dispatch_once(&once, ^{ n = [[NSMutableDictionary alloc] init]; }); return n; }
 - (id)init { return [self initWithSize:NSZeroSize]; } - (id)initWithSize:(NSSize)s { if ((self = [super init])) { _reps = [[NSMutableArray alloc] init]; _size = s; } return self; }
 - (void)dealloc { [_reps release]; [_name release]; [_canvas release]; [_words release]; [_back release]; [super dealloc]; }
-- (id)copyWithZone:(NSZone *)z { NSImage *i = [[[self class] alloc] initWithSize:_size]; for (NSImageRep *r in _reps) { NSImageRep *k = [r copy]; [i->_reps addObject:k]; [k release]; } i->_template = _template; i->_flipped = _flipped; i->_caps = _caps; i->_mode = _mode; i->_words = [_words copy]; i->_back = [_back copy]; return i; }
+- (id)copyWithZone:(NSZone *)z { NSImage *i = [[[self class] alloc] initWithSize:_size]; for (NSImageRep *r in _reps) { NSImageRep *k = [r copy]; [i->_reps addObject:k]; [k release]; } i->_cachedSeparately = _cachedSeparately; i->_template = _template; i->_flipped = _flipped; i->_caps = _caps; i->_mode = _mode; i->_words = [_words copy]; i->_back = [_back copy]; return i; }
 - (id)_with:(NSArray *)r { if (![r count]) { [self release]; return nil; } if ((self = [self initWithSize:NSZeroSize])) [_reps addObjectsFromArray:r]; return self; }
 - (id)initWithData:(NSData *)d { return [self _with:data_reps(d)]; }
 - (id)initWithContentsOfURL:(NSURL *)u { return [u isFileURL] ? [self initWithContentsOfFile:[u path]] : [self initWithData:[NSData dataWithContentsOfURL:u]]; }
@@ -130,8 +130,11 @@ static NSImage *file(NSBundle *b, NSString *n) {
 // Most programs keep their pictures in one catalog.
 extern uint32_t *mxe_catalog_picture(const void *data, size_t n, const char *name, int scale, uint32_t *out);
 static void release_pixels(void *info, const void *data, size_t n) { free((void *)data); }
+NSData *asset_catalog(NSBundle *b) {
+  static char key; NSData *d; @synchronized(b) { d = objc_getAssociatedObject(b, &key); if (!d) { NSString *p = [b pathForResource:@"Assets" ofType:@"car"]; d = p ? [NSData dataWithContentsOfFile:p] : nil; if (!d) d = [NSData data]; objc_setAssociatedObject(b, &key, d, OBJC_ASSOCIATION_RETAIN); } } return d;
+}
 static NSImage *from_catalog(NSBundle *b, NSString *n) {
-  static char key; NSData *d; @synchronized(b) { d = objc_getAssociatedObject(b, &key); if (!d) { NSString *p = [b pathForResource:@"Assets" ofType:@"car"]; d = p ? [NSData dataWithContentsOfFile:p] : nil; if (!d) d = [NSData data]; objc_setAssociatedObject(b, &key, d, OBJC_ASSOCIATION_RETAIN); } } if (![d length]) return nil; NSImage *i = nil;
+  NSData *d = asset_catalog(b); if (![d length]) return nil; NSImage *i = nil;
   for (int k = 1; k <= 3; k++) {
     uint32_t f[3], *px = mxe_catalog_picture([d bytes], [d length], [n UTF8String], k, f); if (!px) continue; size_t bytes = (size_t)f[0] * f[1] * 4; CGColorSpaceRef s = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); CGDataProviderRef p = CGDataProviderCreateWithData(NULL, px, bytes, release_pixels); CGImageRef m = CGImageCreate(f[0], f[1], 8, 32, f[0] * 4, s, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, p, NULL, true, kCGRenderingIntentDefault); CGDataProviderRelease(p); CGColorSpaceRelease(s); if (!m) continue;
     NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithCGImage:m]; CGImageRelease(m); [r setSize:NSMakeSize(f[0] / (double)k, f[1] / (double)k)]; if (!i) i = [[[NSImage alloc] initWithSize:[r size]] autorelease]; [i addRepresentation:r]; [r release]; if (f[2]) [i setTemplate:YES];

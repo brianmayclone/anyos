@@ -19,6 +19,7 @@ struct Delivery {
     printer: Driver,
     id: u32,
     document: queue::Document,
+    stop: queue::Stop,
 }
 static INBOX: AtomicPtr<Delivery> = AtomicPtr::new(core::ptr::null_mut());
 static DELIVERED: AtomicBool = AtomicBool::new(false);
@@ -58,6 +59,7 @@ fn main() {
     let mut idle_since = sys::uptime_ms();
     loop {
         let now = sys::uptime_ms();
+        queue.stoppable = matches!(printer, Some(Driver::Usb(..)));
         let Ok(served) = printing::serve(&mut buf, |uid, msg| {
             if msg == [protocol::GET_PRINTER] {
                 let mut result = alloc::vec![0];
@@ -127,11 +129,12 @@ fn main() {
             }
         }
         if worker.is_none() {
-            if let Some((id, document)) = queue.start(now) {
+            if let Some((id, document, stop)) = queue.start(now) {
                 let item = Box::new(Delivery {
                     printer: printer.as_ref().unwrap().clone(),
                     id,
                     document,
+                    stop,
                 });
                 DELIVERED.store(false, Ordering::Relaxed);
                 INBOX.store(Box::into_raw(item), Ordering::Release);
@@ -185,7 +188,8 @@ fn deliver() {
     };
     let (ip, port, header) = match &item.printer {
         Driver::Usb(device, _) => {
-            DELIVERED.store(printing::usb_send(*device, data), Ordering::Release);
+            let sent = printing::usb_send(*device, data, || item.stop.asked());
+            DELIVERED.store(sent, Ordering::Release);
             return;
         }
         Driver::Socket(ip, port, _) => (*ip, *port, alloc::vec![]),

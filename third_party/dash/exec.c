@@ -105,20 +105,23 @@ STATIC int describe_command(struct output *, char *, const char *, int);
  */
 
 void
-shellexec(char **argv, const char *path, int idx)
+shellexec(char **argv, const char *path, int idx, char *name)
 {
+	char *const file = argv[0];
 	char *cmdname;
 	int e;
 	char **envp;
 	int exerrno;
 
 	envp = environment();
-	if (strchr(argv[0], '/') != NULL) {
-		tryexec(argv[0], argv, envp);
+	if (name)
+		argv[0] = name;	/* exec -a */
+	if (strchr(file, '/') != NULL) {
+		tryexec(file, argv, envp);
 		e = errno;
 	} else {
 		e = ENOENT;
-		while (padvance(&path, argv[0]) >= 0) {
+		while (padvance(&path, file) >= 0) {
 			cmdname = stackblock();
 			if (--idx < 0 && pathopt == NULL) {
 				tryexec(cmdname, argv, envp);
@@ -142,8 +145,8 @@ shellexec(char **argv, const char *path, int idx)
 	}
 	exitstatus = exerrno;
 	TRACE(("shellexec failed for %s, errno %d, suppressint %d\n",
-		argv[0], e, suppressint ));
-	exerror(EXEND, "%s: %s", argv[0], errmsg(e, E_EXEC));
+		file, e, suppressint ));
+	exerror(EXEND, "%s: %s", file, errmsg(e, E_EXEC));
 	/* NOTREACHED */
 }
 

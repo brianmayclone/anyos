@@ -4,7 +4,7 @@ use crate::data::{now, Data};
 use crate::date::*;
 use crate::model::*;
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::i18n::either;
+use anyos_std::i18n::{either, month_short};
 use libanyui_client as ui;
 
 pub const GUTTER: i32 = 56;

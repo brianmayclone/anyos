@@ -68,7 +68,24 @@ add_custom_command(
   COMMENT "Building unprivileged Linux launcher for LXE"
   VERBATIM
 )
-set(C_TOOLCHAIN_DEPS "${LXE_USER_ELF}")
+# `aos` for Linux programs, just as independent.
+set(LXE_AOS_ELF "${LXE_USER_DIR}/aos")
+if(CMAKE_HOST_UNIX)
+  set(LXE_AOS_PERMISSIONS COMMAND chmod 0755 "${LXE_AOS_ELF}")
+endif()
+add_custom_command(
+  OUTPUT "${LXE_AOS_ELF}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}"
+  COMMAND ${CLANG_ENV} ${CLANG_EXECUTABLE}
+    --target=x86_64-linux-gnu -Oz -Wall -Wextra -ffreestanding
+    -fno-stack-protector -fno-pie -nostdlib -static -fuse-ld=lld -Wl,-s
+    -o "${LXE_AOS_ELF}" "${CMAKE_SOURCE_DIR}/bin/lxe/linux/aos.c"
+  ${LXE_AOS_PERMISSIONS}
+  DEPENDS "${CMAKE_SOURCE_DIR}/bin/lxe/linux/aos.c" "${CMAKE_SOURCE_DIR}/libs/aos/help.inc"
+  COMMENT "Building aos for Linux programs"
+  VERBATIM
+)
+set(C_TOOLCHAIN_DEPS "${LXE_USER_ELF}" "${LXE_AOS_ELF}")
 
 # Build the opt-in Linux ICD with the host's Linux libc and Vulkan headers.
 # Keep its manifest outside the loader's default scan directories.
@@ -115,6 +132,24 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
       COMMENT "Building LXE StatusNotifierItem bridge"
       VERBATIM
     )
+    # Links from Linux programs to the browser of the user.
+    set(LXE_LINKS_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/links")
+    set(LXE_LINKS_ELF "${LXE_USER_DIR}/xdg-open")
+    set(LXE_LINKS_DIR "${SYSROOT_DIR}/System/var/lxe/rootfs/usr/local/share/applications")
+    set(LXE_LINKS_FILES "${LXE_LINKS_DIR}/anyos-browser.desktop" "${LXE_LINKS_DIR}/anyos-installer.desktop" "${LXE_LINKS_DIR}/mimeapps.list")
+    add_custom_command(
+      OUTPUT "${LXE_LINKS_ELF}" ${LXE_LINKS_FILES}
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}" "${LXE_LINKS_DIR}"
+      COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s "-I${LXE_XCB_INCLUDE_DIR}"
+        "${LXE_LINKS_SRC}/main.c" "${LXE_XCB_LIBRARY}" -o "${LXE_LINKS_ELF}"
+      COMMAND ${CMAKE_COMMAND} -E copy "${LXE_LINKS_SRC}/anyos-browser.desktop" "${LXE_LINKS_SRC}/anyos-installer.desktop" "${LXE_LINKS_SRC}/mimeapps.list" "${LXE_LINKS_DIR}/"
+      COMMAND chmod 0755 "${LXE_LINKS_ELF}"
+      DEPENDS "${LXE_LINKS_SRC}/main.c" "${LXE_LINKS_SRC}/anyos-browser.desktop" "${LXE_LINKS_SRC}/anyos-installer.desktop" "${LXE_LINKS_SRC}/mimeapps.list"
+      COMMENT "Building LXE link opener"
+      VERBATIM
+    )
+    list(APPEND C_TOOLCHAIN_DEPS "${LXE_LINKS_ELF}")
+
     # The session bus starts the Secret Service when a program asks for it.
     set(LXE_SECRETS_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/secrets")
     set(LXE_SECRETS_ELF "${LXE_USER_DIR}/lxe-secrets")
@@ -229,7 +264,8 @@ endif()
 
 # An update leaves /System/var alone. So the helpers of LXE also come in a
 # place that it replaces, and lxed takes them from there.
-set(LXE_HELPERS "${LXE_USER_ELF}" ${LXE_TRAY_ELF} ${LXE_SESSION_ELF} ${LXE_SECRETS_ELF} ${LXE_SOUND_ELF} ${LXE_GRID_ELF} ${LXE_NSS_SO})
+set(LXE_HELPERS "${LXE_USER_ELF}" "${LXE_AOS_ELF}" ${LXE_TRAY_ELF} ${LXE_SESSION_ELF} ${LXE_SECRETS_ELF} ${LXE_SOUND_ELF} ${LXE_GRID_ELF} ${LXE_NSS_SO}
+  ${LXE_LINKS_ELF} ${LXE_LINKS_FILES} "${CMAKE_SOURCE_DIR}/bin/lxe/linux/fonts/52-anyos-fonts.conf")
 if(LXE_SECRETS_ELF)
   list(APPEND LXE_HELPERS "${LXE_SECRETS_DIR}/org.freedesktop.secrets.service")
 endif()

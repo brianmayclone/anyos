@@ -175,16 +175,18 @@ impl Originals {
             return None;
         }
         self.sequence = self.sequence.wrapping_add(1);
-        // A short name: the whole command must fit into 255 bytes.
         let folder = expected.dest.rsplit_once('/')?.0;
         let temp = format!("{folder}/.icon-{}-{}.part", process::getpid(), self.sequence);
         let args = format!("wget -q -O {temp} {}", expected.url);
-        if args.len() > 255 {
+        if args.len() >= process::ARGS_MAX {
             return None;
         }
         let _ = fs::unlink(&temp);
         let pid = process::spawn("/System/bin/wget", &args);
-        if !matches!(pid, 0 | u32::MAX) {
+        if matches!(pid, 0 | u32::MAX) {
+            // No child will report this failure to poll().
+            self.failed.push(expected.digest);
+        } else {
             self.pending.push(Pending { pid, temp, expected });
         }
         None

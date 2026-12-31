@@ -43,7 +43,7 @@ static NSImage *app_icon; static id services_provider;
 @implementation NSApplication (NSServices)
 - (NSDockTile *)dockTile { static NSDockTile *t; if (!t) t = [[NSDockTile alloc] init]; return t; }
 - (NSImage *)applicationIconImage { if (!app_icon) { NSString *n = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleIconFile"]; app_icon = [(n ? [NSImage imageNamed:[n stringByDeletingPathExtension]] : nil) retain]; if (!app_icon) app_icon = [[[NSWorkspace sharedWorkspace] iconForFileType:@"app"] retain]; } return app_icon; } - (void)setApplicationIconImage:(NSImage *)i { [i retain]; [app_icon release]; app_icon = i; }
-- (NSAppearance *)appearance { return nil; } - (void)setAppearance:(NSAppearance *)a { } - (NSAppearance *)effectiveAppearance { return [NSAppearance currentDrawingAppearance]; } - (id)servicesProvider { return services_provider; } - (void)setServicesProvider:(id)o { services_provider = o; } - (NSInteger)requestUserAttention:(NSInteger)t { return 0; } - (void)cancelUserAttentionRequest:(NSInteger)t { }
+- (id)servicesProvider { return services_provider; } - (void)setServicesProvider:(id)o { services_provider = o; } - (NSInteger)requestUserAttention:(NSInteger)t { return 0; } - (void)cancelUserAttentionRequest:(NSInteger)t { }
 @end
 @implementation NSWorkspaceOpenConfiguration { BOOL _hides, _quiet, _asks, _more, _recent; NSArray *_arguments; }
 + (id)configuration { return [[[self alloc] init] autorelease]; } - (id)copyWithZone:(NSZone *)z { NSWorkspaceOpenConfiguration *c = [[[self class] alloc] init]; c->_hides = _hides; c->_quiet = _quiet; c->_asks = _asks; c->_more = _more; c->_recent = _recent; c->_arguments = [_arguments copy]; return c; } - (void)dealloc { [_arguments release]; [super dealloc]; }
@@ -147,12 +147,6 @@ NAMED(NSViewAnimationTargetKey, "NSViewAnimationTargetKey") NAMED(NSViewAnimatio
 @end
 @implementation NSSharingServicePicker { __weak id _delegate; }
 - (id)initWithItems:(NSArray *)a { return [super init]; } VALUE(id, delegate, setDelegate, _delegate) - (void)showRelativeToRect:(NSRect)r ofView:(NSView *)v preferredEdge:(NSRectEdge)e { }
-@end
-@implementation NSDocumentController { NSMutableArray *_recent; }
-SHARED(sharedDocumentController, NSDocumentController)
-- (id)init { if ((self = [super init])) { _recent = [[NSMutableArray alloc] init]; for (NSString *p in [[NSUserDefaults standardUserDefaults] stringArrayForKey:@"NSRecentDocuments"]) [_recent addObject:[NSURL fileURLWithPath:p]]; } return self; }
-- (void)_keep { NSMutableArray *a = [NSMutableArray array]; for (NSURL *u in _recent) [a addObject:[u path]]; [[NSUserDefaults standardUserDefaults] setObject:a forKey:@"NSRecentDocuments"]; }
-- (NSArray *)recentDocumentURLs { return [[_recent copy] autorelease]; } - (NSArray *)documents { return [NSArray array]; } - (void)noteNewRecentDocumentURL:(NSURL *)u { if (![u isFileURL]) return; [[u retain] autorelease]; [_recent removeObject:u]; [_recent insertObject:u atIndex:0]; if ([_recent count] > 10) [_recent removeLastObject]; [self _keep]; } - (void)clearRecentDocuments:(id)s { [_recent removeAllObjects]; [self _keep]; }
 @end
 @implementation NSHelpManager
 SHARED(sharedHelpManager, NSHelpManager) - (void)openHelpAnchor:(NSString *)a inBook:(NSString *)b { } - (void)findString:(NSString *)q inBook:(NSString *)b { }

@@ -13,31 +13,7 @@ static uint32_t call(uint64_t nr, uint64_t a, uint64_t b, uint64_t c) {
     return nr;
 }
 
-/* Ask for a file and count what arrives. */
-static uint32_t fetch(char file) {
-    struct {
-        unsigned char host[4];
-        uint16_t port, pad;
-        uint32_t timeout;
-    } dest = {{10, 0, 2, 2}, SERVER_PORT, 0, 3000};
-    uint32_t sock = call(SYS_TCP_CONNECT, (uintptr_t)&dest, 0, 0);
-    if (sock == UINT32_MAX)
-        return 0;
-    char req[] = "GET /0 HTTP/1.1\r\nHost: 10.0.2.2\r\nConnection: close\r\n\r\n";
-    req[5] = file;
-    uint32_t total = 0;
-    if (call(SYS_TCP_SEND, sock, (uintptr_t)req, sizeof(req) - 1) == sizeof(req) - 1) {
-        static uint8_t buf[16384];
-        for (;;) {
-            uint32_t n = call(SYS_TCP_RECV, sock, (uintptr_t)buf, sizeof buf);
-            if (!n || n > sizeof buf)
-                break;
-            total += n;
-        }
-    }
-    call(SYS_TCP_CLOSE, sock, 0, 0);
-    return total;
-}
+#include "probe_fetch.h"
 
 static void report(const char *what, uint32_t round) {
     char row[] = "ENDED 00000 ....\n";
@@ -51,28 +27,47 @@ static void report(const char *what, uint32_t round) {
 }
 
 __attribute__((noreturn, used)) static void start(void) {
-    int failed = !fetch('s');
-    uint32_t round = 0;
+    int failed = fetch('s', 64) != 0;
+    if (failed)
+        report("dead", 0);
+    uint32_t round = 0, retries = 0;
     for (; round < ROUNDS && !failed; round++) {
         uint32_t ids[CHILDREN];
         for (int i = 0; i < CHILDREN; i++) {
             ids[i] = call(SYS_FORK, 0, 0, 0);
-            if (!ids[i]) {
+            if (ids[i] == UINT32_MAX) {
+                failed = 1;
+            } else if (!ids[i]) {
                 /* Without end, until somebody ends it */
                 for (;;)
-                    fetch('b');
+                    fetch('b', 4 * 1024 * 1024);
             }
         }
         call(SYS_SLEEP, 20 + round * 7 % 41, 0, 0);
         for (int i = 0; i < CHILDREN; i++) {
+            if (ids[i] == UINT32_MAX)
+                continue;
             call(SYS_KILL, ids[i], 9, 0);
             call(SYS_WAITPID, ids[i], 0, 0);
         }
         /* A second attempt: one frame may be lost with the ended program. */
-        failed = !fetch('s') && !fetch('s');
+        if (failed)
+            report("fork", round + 1);
+        else {
+            int error;
+            failed = after_exit(&error) != 0;
+            if (error) {
+                retries++;
+                char retry[] = "try0";
+                retry[3] += error;
+                report(retry, round + 1);
+            }
+        }
         if (failed || round % 100 == 99 || round + 1 == ROUNDS)
             report(failed ? "dead" : "good", round + 1);
     }
+    if (!failed)
+        report("redo", retries);
     call(SYS_EXIT, failed, 0, 0);
     __builtin_unreachable();
 }

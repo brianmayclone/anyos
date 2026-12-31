@@ -1,3 +1,5 @@
+mod time;
+
 use alloc::{
     format,
     string::{String, ToString},
@@ -373,13 +375,11 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:module:proc" => raw_syscall_stub(0x0102),
         "win32:module:load-a" => load_library_stub(0x0103),
         "win32:module:load-w" | "win32:module:load-ex-w" => load_library_stub(0x0104),
-        "win32:console:std-handle" => sign_extend_ecx_stub(),
-        "win32:console:set-std-handle" => return_u32(1),
         "win32:file:create-a" => raw_syscall_stub(0x0105),
         "win32:file:create-w" => raw_syscall_stub(0x0106),
         "win32:console:read-a" | "win32:console:read-w" => nt_io_file_stub(4),
         "win32:console:write-a" | "win32:console:write-w" => nt_io_file_stub(5),
-        "win32:child:spawn" => priv_syscall_stub(0x029f),
+        "win32:child:spawn" => priv_syscall_stub(0x029f), "win32:child:elevate" => priv_syscall_stub(0x0341),
         "win32:child:idle" => priv_syscall_stub(0x02db),
         "win32:child:terminate" => priv_syscall_stub(0x030c),
         "win32:child:poll" => priv_syscall_stub(0x02a0),
@@ -455,11 +455,11 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:long-path-w" => priv_syscall_stub(0x0294),
         "win32:handle:close" => nt_status_bool_stub(3),
         "win32:time:sleep" => sleep_stub(),
-        "win32:time:qpc" => qpc_stub(),
-        "win32:time:qpf" => qpf_stub(),
+        "win32:time:qpc" => time::qpc_stub(),
+        "win32:time:qpf" => time::qpf_stub(),
         "win32:time:process" => priv_syscall_stub(0x0304),
         "win32:time:thread" => priv_syscall_stub(0x0305),
-        "win32:time:filetime" => system_time_stub(),
+        "win32:time:filetime" => time::system_time_stub(),
         "win32:memory:alloc" => virtual_alloc_stub(),
         "win32:memory:free" => virtual_free_stub(),
         "win32:mutex:create-w" => priv_syscall_stub(0x029c),
@@ -621,7 +621,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:console:screen-info" => priv_syscall_stub(0x0213),
         "win32:console:get-mode" => priv_syscall_stub(0x0214),
         "win32:console:set-mode" => priv_syscall_stub(0x0215),
-        "win32:console:open" => priv_syscall_stub(0x0217),
+        "win32:console:open" => priv_syscall_stub(0x0217), "win32:console:pseudo" => priv_syscall_stub(0x0342),
         "win32:console:close" => priv_syscall_stub(0x0218),
         "win32:console:keys" => priv_syscall_stub(0x0219),
         "win32:console:processes" => priv_syscall_stub(0x0328),
@@ -632,7 +632,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:startup-info-w" => priv_syscall_stub(0x0220),
         "win32:dir:get-w" => priv_syscall_stub(0x0225),
         "win32:dir:set-w" => priv_syscall_stub(0x0226),
-        "win32:osf-handle" => priv_syscall_stub(0x0240),
         "win32:acp" => return_u32(1252),
         "stub:one" => return_u32(1),
         "stub:zero" => return_u32(0),
@@ -715,6 +714,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:child" => raw_syscall_stub(libwxeui::GET_DLG_ITEM),
         "anyui:window:position" => raw_syscall_stub(libwxeui::SET_POS),
         "anyui:window:move" => raw_syscall_stub(libwxeui::MOVE_WINDOW),
+        "wxe-ui:edit:stream-in" => raw_syscall_stub(libwxeui::STREAM_IN),
+        "wxe-ui:edit:load-failed" => raw_syscall_stub(libwxeui::EDIT_LOAD_FAILED),
         "wxe-ui:message:send-w" => send_message_stub(libwxeui::SEND_W),
         "wxe-ui:message:send-a" => send_message_stub(libwxeui::SEND_A),
         "anyui:window:parent" => raw_syscall_stub(libwxeui::GET_PARENT),
@@ -1054,41 +1055,6 @@ fn exit_process_stub() -> Vec<u8> {
     out
 }
 
-fn qpc_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x4C, 0x8B, 0xD1]); // mov r10, rcx
-    out.extend_from_slice(&[0x31, 0xD2]); // xor edx, edx
-    out.push(0xB8);
-    out.extend_from_slice(&8u32.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05]); // syscall
-    out.extend_from_slice(&[0x85, 0xC0]); // test eax, eax
-    out.extend_from_slice(&[0x0F, 0x94, 0xC0]); // sete al
-    out.extend_from_slice(&[0x0F, 0xB6, 0xC0, 0xC3]); // movzx eax, al; ret
-    out
-}
-
-fn qpf_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x48, 0xB8]);
-    out.extend_from_slice(&10_000_000u64.to_le_bytes());
-    out.extend_from_slice(&[0x48, 0x89, 0x01]); // mov [rcx], rax
-    out.extend_from_slice(&[0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3]);
-    out
-}
-
-fn system_time_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x4C, 0x8B, 0xD1]);
-    out.push(0xB8);
-    out.extend_from_slice(&7u32.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05, 0xC3]);
-    out
-}
-
-fn sign_extend_ecx_stub() -> Vec<u8> {
-    Vec::from([0x48, 0x63, 0xC1, 0xC3])
-}
-
 fn nt_status_bool_stub(id: u32) -> Vec<u8> {
     let mut out = nt_syscall_stub_without_ret(id);
     append_status_bool_return(&mut out, 0);
@@ -1297,6 +1263,9 @@ fn return_u64(value: u64) -> Vec<u8> {
     out
 }
 
+#[path = "wxedll/ordinals.rs"]
+mod ordinals;
+
 fn build_export_section(
     dll_name: &str,
     exports: &[ExportDef],
@@ -1305,116 +1274,7 @@ fn build_export_section(
 ) -> Vec<u8> {
     let n = exports.len();
     let eat_off = 40usize;
-    // Keep names sorted while reserving the documented import ordinals.
-    // The PE ordinal base is one, so the EAT slot is ordinal minus one.
-    // SHELL32 callers also import private helpers by ordinal. Never let a
-    // missing helper resolve to a sorted name with a different signature.
-    let shell = dll_name.eq_ignore_ascii_case("shell32.dll");
-    let mut slots: Vec<usize> = (0..n).collect();
-    if shell {
-        for (idx, export) in exports.iter().enumerate() {
-            slots[idx] = match export.name.as_str() {
-                "SHChangeNotifyRegister" => 2,
-                "SHChangeNotifyDeregister" => 4,
-                "ILFindLastID" => 16,
-                "ILRemoveLastID" => 17,
-                "ILClone" => 18,
-                "ILCloneFirst" => 19,
-                "ILIsEqual" => 21,
-                "ILIsParent" => 23,
-                "ILFindChild" => 24,
-                "ILCombine" => 25,
-                "SHRestricted" => 100,
-                "ILGetSize" => 152,
-                "ILGetNext" => 153,
-                "ILFree" => 155,
-                "ILCreateFromPathW" => 190,
-                "SHCreateDirectory" => 165,
-                "SHChangeNotification_Lock" => 644,
-                "SHChangeNotification_Unlock" => 645,
-                "IsUserAnAdmin" => 680,
-                "SHGetImageList" => 727,
-                _ => 4096 + idx,
-            } - 1;
-        }
-    } else if dll_name.eq_ignore_ascii_case("shlwapi.dll") {
-        for (idx, export) in exports.iter().enumerate() {
-            slots[idx] = match export.name.as_str() {
-                "SHCreateMemStream" => 12,
-                "SHGetAcceptLanguagesW" => 14,
-                "ConnectToConnectionPoint" => 168,
-                "IUnknown_GetWindow" => 172,
-                "IUnknown_QueryService" => 176,
-                "IStream_Read" => 184,
-                "IStream_Write" => 212,
-                "QISearch" => 219,
-                "IsOS" => 437,
-                _ => 4096 + idx,
-            } - 1;
-        }
-    } else if dll_name.eq_ignore_ascii_case("comctl32.dll") {
-        // Applications can import common controls by ordinal, including the
-        // subclass helpers. Keep those stable when the named exports change.
-        for (idx, export) in exports.iter().enumerate() {
-            slots[idx] = match export.name.as_str() {
-                "InitCommonControls" => 17,
-                "TaskDialog" => 344,
-                "TaskDialogIndirect" => 345,
-                "LoadIconWithScaleDown" => 381,
-                "SetWindowSubclass" => 410,
-                "GetWindowSubclass" => 411,
-                "RemoveWindowSubclass" => 412,
-                "DefSubclassProc" => 413,
-                _ => 4096 + idx,
-            } - 1;
-        }
-    } else if dll_name.eq_ignore_ascii_case("hlink.dll") {
-        // Office imports all of these by ordinal.
-        for (idx, export) in exports.iter().enumerate() {
-            slots[idx] = match export.name.as_str() {
-                "HlinkCreateFromMoniker" => 3,
-                "HlinkCreateFromString" => 4,
-                "HlinkCreateFromData" => 5,
-                "HlinkCreateBrowseContext" => 6,
-                "HlinkClone" => 7,
-                "HlinkNavigateToStringReference" => 8,
-                "HlinkOnNavigate" => 9,
-                "HlinkNavigate" => 10,
-                "HlinkUpdateStackItem" => 11,
-                "HlinkOnRenameDocument" => 12,
-                "HlinkResolveMonikerForData" => 14,
-                "HlinkResolveStringForData" => 15,
-                "HlinkParseDisplayName" => 18,
-                "HlinkQueryCreateFromData" => 20,
-                "HlinkSetSpecialReference" => 21,
-                "HlinkGetSpecialReference" => 22,
-                "HlinkCreateShortcut" => 23,
-                "HlinkResolveShortcut" => 24,
-                "HlinkIsShortcut" => 25,
-                "HlinkResolveShortcutToString" => 26,
-                "HlinkCreateShortcutFromString" => 27,
-                "HlinkGetValueFromParams" => 28,
-                "HlinkCreateShortcutFromMoniker" => 29,
-                "HlinkResolveShortcutToMoniker" => 30,
-                "HlinkTranslateURL" => 31,
-                "HlinkCreateExtensionServices" => 32,
-                "HlinkPreprocessMoniker" => 33,
-                _ => 4096 + idx,
-            } - 1;
-        }
-    } else if dll_name.eq_ignore_ascii_case("winspool.drv") {
-        // The default printer functions have no names in the import library
-        // of Windows.
-        for (idx, export) in exports.iter().enumerate() {
-            slots[idx] = match export.name.as_str() {
-                "GetDefaultPrinterA" => 201,
-                "SetDefaultPrinterA" => 202,
-                "GetDefaultPrinterW" => 203,
-                "SetDefaultPrinterW" => 204,
-                _ => 4096 + idx,
-            } - 1;
-        }
-    }
+    let slots = ordinals::slots(dll_name, exports);
     let functions = slots.iter().max().map_or(0, |slot| *slot + 1);
     let name_ptrs_off = eat_off + functions * 4;
     let ordinals_off = name_ptrs_off + n * 4;

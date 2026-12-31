@@ -64,18 +64,38 @@ pub fn read(ports: &mut impl Ports, address: u8) -> Option<u8> {
     Some(ports.data())
 }
 
-/// Number of the event that waits, if the controller announces one.
-pub fn query(ports: &mut impl Ports) -> Option<u8> {
+/// What the controller says when asked for the event that waits
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// It does not announce one.
+    Nothing,
+    /// It announced one, but its number is zero.
+    Empty,
+    /// It announced one and did not answer in time.
+    Silent,
+    Event(u8),
+}
+
+/// Ask for the number of the event that waits, if the controller announces one.
+pub fn query(ports: &mut impl Ports) -> Answer {
     const EVENT: u8 = 0x20;
     if ports.status() == 0xff || ports.status() & EVENT == 0 {
-        return None;
+        return Answer::Nothing;
     }
+    match ask(ports) {
+        Some(0) => Answer::Empty,
+        Some(number) => Answer::Event(number),
+        None => Answer::Silent,
+    }
+}
+
+fn ask(ports: &mut impl Ports) -> Option<u8> {
     wait(ports, INPUT_FULL, 0)?;
     for _ in 0..4 {
         if ports.status() & OUTPUT_FULL == 0 {
             ports.command(QUERY);
             wait(ports, OUTPUT_FULL, OUTPUT_FULL)?;
-            return Some(ports.data()).filter(|n| *n != 0);
+            return Some(ports.data());
         }
         ports.data();
     }

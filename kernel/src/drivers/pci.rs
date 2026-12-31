@@ -308,6 +308,17 @@ pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
     false
 }
 
+/// Read the current resources only if the function still matches the
+/// identity recorded before a queued PCI operation.
+pub(crate) fn revalidate(p: &PciDevice) -> Option<PciDevice> {
+    probe_function(p.bus, p.device, p.function).filter(|now| {
+        now.vendor_id == p.vendor_id && now.device_id == p.device_id
+            && now.subsystem == p.subsystem && now.revision_id == p.revision_id
+            && now.class_code == p.class_code && now.subclass == p.subclass
+            && now.prog_if == p.prog_if && now.header_type == p.header_type
+    })
+}
+
 /// Take a function that was plugged in into the list.
 pub(crate) fn add(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
     let found = probe_function(bus, device, function)?;

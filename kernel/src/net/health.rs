@@ -58,7 +58,7 @@ const WORDS: usize = 16;
 const ADAPTERS: usize = 8;
 pub const BYTES: usize = (WORDS + ADAPTERS * 8) * 4;
 
-/// 16 general numbers, then 8 for each adapter in the order of operation 37.
+/// 16 general numbers, then 8 for each adapter whose driver reports any.
 pub(crate) fn report() -> [u8; BYTES] {
     let mut words = [0u32; WORDS + ADAPTERS * 8];
     let stats = super::io_stats();
@@ -67,7 +67,7 @@ pub(crate) fn report() -> [u8; BYTES] {
     let neighbors = super::arp::entries_with_age();
     let answer = neighbors.iter().find(|n| n.0 == gateway).map_or(NEVER, |n| ms(n.2));
     words[..13].copy_from_slice(&[
-        1, // version of this layout
+        2, // version of this layout
         stats.rx_packets as u32,
         RECEIVED.age_ms(),
         stats.tx_packets as u32,
@@ -81,12 +81,24 @@ pub(crate) fn report() -> [u8; BYTES] {
         LEASED.age_ms(),
         LEASE_FAILURES.load(Relaxed),
     ]);
-    let adapters = crate::drivers::network::adapters();
-    for (row, a) in words[WORDS..].chunks_exact_mut(8).zip(&adapters) {
-        if let Some(h) = a.health {
-            row[..4].copy_from_slice(&[1, h.interrupts, h.unread, h.unsent]);
-            row[4..7].copy_from_slice(&h.registers);
-        }
+    // The generation tells which adapter it is, and is a new one after a switch.
+    let rows = crate::drivers::network::adapters().into_iter().filter_map(|a| {
+        let generation = if a.preferred {
+            let (cfg, _, generation) = super::physical_config_identity();
+            // Switched since the adapters were counted
+            if cfg.mac.0 != a.mac {
+                return None;
+            }
+            generation
+        } else {
+            super::links::state(a.mac)?.1
+        };
+        Some((a.health?, generation as u32))
+    });
+    for (row, (h, generation)) in words[WORDS..].chunks_exact_mut(8).zip(rows) {
+        row[..4].copy_from_slice(&[1, h.interrupts, h.unread, h.unsent]);
+        row[4..7].copy_from_slice(&h.registers);
+        row[7] = generation;
     }
     let mut out = [0; BYTES];
     for (to, word) in out.chunks_exact_mut(4).zip(words) {

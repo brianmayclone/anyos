@@ -147,7 +147,10 @@ CRT int _open(const char *path, int flags, ...) {
 
 #ifdef _M_IX86
 CRT intptr_t _get_osfhandle(int fd) {
-    u32 handle = (unsigned)fd < 3 ? GetStdHandle(-10 - fd) : (u32)fd;
+#else
+CRT intptr_t WxeGetOsfHandle(int fd) {
+#endif
+    uintptr_t handle = handle_of(fd);
     if (fd < 0 || !GetFileType(handle)) {
         crt_errno = 9;
         return -1;
@@ -155,9 +158,8 @@ CRT intptr_t _get_osfhandle(int fd) {
     return handle;
 }
 
-#endif
-
 CRT int _close(int fd) {
+    if ((unsigned)fd < 3) return fclose(standard + fd);
     // Forgotten first: as soon as the handle is closed, its number can be used again.
     if (fd > 2) set_mode_of(fd, 0);
     if (fd < 0 || !CloseHandle(handle_of(fd))) {
@@ -187,4 +189,12 @@ CRT long _lseek(int fd, long offset, int method) {
         return -1;
     }
     return (long)result;
+}
+
+// Resolve standard descriptors through the current redirection, too.
+CRT int _isatty(int fd) {
+    uintptr_t h = handle_of(fd);
+    u32 kind = h == UINTPTR_MAX ? 0 : GetFileType(h);
+    if (!kind && (h == UINTPTR_MAX || GetLastError() == 6)) crt_errno = 9;
+    return kind == 2 ? 0x40 : 0;
 }

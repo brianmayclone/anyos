@@ -9,17 +9,24 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
     if let Some(model) = wifi_model(p) {
         use anyos_std::net;
         let mut buf = [0; 192];
-        if let Some(reason) = net::wifi_ax201_reason(&mut buf) {
+        let reason = net::wifi_ax201_reason(&mut buf).map(crate::wireless::reason);
+        let status = (0..8).map_while(net::wifi_intel_status).find(|s| s.0 == model);
+        let runs = status.is_some_and(|s| s.3 != 0);
+        if !runs {
+            d.idle = Some(reason.clone().unwrap_or_default());
+        }
+        // A Windows driver has nothing to do with the errors of ours.
+        if let Some(reason) = reason.filter(|_| runs || p.driver.is_empty()) {
             d.add(t("Last error", "Letzter Fehler"), reason);
         }
-        if let Some((_, checked, blocked, phase, beacons)) = (0..8)
-            .map_while(net::wifi_intel_status).find(|s| s.0 == model)
-        {
-            d.add(t("Firmware file", "Firmwaredatei"), if checked {
-                t("Verified", "Geprüft")
-            } else {
-                t("Unverified", "Ungeprüft")
-            });
+        if let Some((_, checked, blocked, phase, beacons)) = status {
+            if runs {
+                d.add(t("Firmware file", "Firmwaredatei"), if checked {
+                    t("Verified", "Geprüft")
+                } else {
+                    t("Unverified", "Ungeprüft")
+                });
+            }
             if let Some(blocked) = blocked {
                 d.add(t("Radio switch", "Funkschalter"), if blocked {
                     t("Blocked", "Gesperrt")
@@ -30,8 +37,10 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
             if phase == 6 {
                 d.add(t("Initial beacons", "Erste Beacons"), format!("{}{}", beacons, if beacons == 511 { "+" } else { "" }));
             }
+            if !runs {
+                return;
+            }
             d.add(t("Radio startup", "Funkstart"), match phase {
-                0 => t("Off", "Aus"),
                 1 => t("Hardware checks", "Hardwareprüfung"),
                 2 => t("Firmware startup", "Firmwarestart"),
                 3 => t("Read NVM", "NVM lesen"),
@@ -43,7 +52,7 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
         }
         return;
     }
-    if (p.vendor, p.product, p.bus, p.device, p.function) == (0x8086, 0x9b41, 0, 2, 0) {
+    if (p.vendor, p.product, p.bus, p.device, p.function) == (0x8086, 0x9b41, 0, 2, 0) && p.driver == "Intel firmware display" {
         if let Some(reason) = adapters::intel_fallback(&mut [0; 192]) {
             d.add(t("2D fallback", "2D-Diagnose"), reason);
         }

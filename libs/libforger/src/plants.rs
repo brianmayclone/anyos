@@ -113,7 +113,7 @@ impl Plants {
                 continue;
             }
             let wheat = block::wheat(id).is_some();
-            let time = if wheat { WHEAT } else { SAPLING };
+            let time = if wheat || id == block::SPROUT { WHEAT } else { SAPLING };
             let time = if wheat && outside > 0.3 && bees::visited(world, at) { time / bees::HELPS } else { time };
             if self.random.unit() < TICK / time * warmth * water * light(world, at) {
                 self.advance(world, at, false);
@@ -146,6 +146,7 @@ impl Plants {
         }
         match id {
             block::SAPLING => world.set_block(x, y, z, block::YOUNG_OAK),
+            block::SPROUT => world.set_block(x, y, z, block::SUNFLOWER),
             block::PINE_SAPLING => world.set_block(x, y, z, block::YOUNG_PINE),
             block::YOUNG_OAK | block::YOUNG_PINE => return self.trees.shoot(world, [x, y - 1, z], id == block::YOUNG_PINE, fast),
             _ => return false,
@@ -244,6 +245,10 @@ impl Plants {
             block::PICKAXE if matches!(id, block::GRASS | block::DIRT) => {
                 world.set_block(x, y, z, block::FIELD);
                 Some(false)
+            }
+            block::SEEDS if holds(block::SPROUT, id) => {
+                world.set_block(x, y + 1, z, block::SPROUT);
+                Some(true)
             }
             block::WHEAT if block::is_field(id) => {
                 world.set_block(x, y + 1, z, block::wheat_cell(0));

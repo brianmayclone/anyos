@@ -24,7 +24,9 @@ fn drawn(side: u16, scale: u32) -> (usize, usize) {
 fn symbols_follow_the_scale_of_the_display() {
     let _theme = crate::keep_theme();
     // A symbol for 100 %, and one the program already made for the display
-    let sizes = [(16, 100, 16), (16, 150, 24), (16, 200, 32), (14, 100, 14), (14, 200, 28), (24, 150, 24), (32, 200, 32)]
+    let sizes = [(16, 100, 16), (16, 150, 24), (16, 200, 32), (14, 100, 14), (14, 200, 28), (24, 150, 24), (32, 200, 32),
+        // The display has another scale since then.
+        (32, 100, 16), (16, 200, 32), (24, 200, 32)]
         .map(|(side, scale, wanted)| (drawn(side, scale), (wanted, wanted)));
     unsafe { theme::test_scale(100) };
     for (got, wanted) in sizes {

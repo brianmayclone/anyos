@@ -78,6 +78,8 @@ static os_unfair_lock content_lock = OS_UNFAIR_LOCK_INIT;
 - (BOOL)_holds:(id)c { os_unfair_lock_lock(&content_lock); BOOL y = _contents == c; os_unfair_lock_unlock(&content_lock); return y; }
 - (void)_take:(id)c { os_unfair_lock_lock(&content_lock); id old = _contents; _contents = c; os_unfair_lock_unlock(&content_lock); [old release]; }
 - (void)setContents:(id)c { [self _take:[c retain]]; _drawn = NO; [self _changed]; } // the same memory may show something new
+// Chromium drew into the picture that the layer already shows.
+- (void)setContentsChanged { if (_contents) [self setContents:_contents]; }
 - (id)delegate { return objc_loadWeak(&_delegate); } - (void)setDelegate:(id)d { objc_storeWeak(&_delegate, d); }
 - (BOOL)contentsAreFlipped { BOOL f = NO; for (CALayer *l = self; l; l = l->_super) f ^= l->_flipped; return f; } - (BOOL)wantsExtendedDynamicRangeContent { return NO; } - (void)setWantsExtendedDynamicRangeContent:(BOOL)y { }
 // The screen shows the usual range of brightness.

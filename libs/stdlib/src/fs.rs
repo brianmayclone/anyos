@@ -317,6 +317,21 @@ pub fn rename(old_path: &str, new_path: &str) -> u32 {
     ))
 }
 
+/// Move a file, folder or link to a name that is still free. Nothing is ever
+/// replaced, and no link is followed, also none on the way. The error is a
+/// number of Linux: 17 the name is taken, 18 the caller has to copy, because
+/// the names are on different volumes or differ in their protection.
+pub fn rename_new(old_path: &str, new_path: &str) -> Result<(), i32> {
+    let mut old_buf = [0u8; PATH_MAX + 1];
+    let mut new_buf = [0u8; PATH_MAX + 1];
+    prepare_path(old_path, &mut old_buf);
+    prepare_path(new_path, &mut new_buf);
+    match syscall2(SYS_RENAME_NEW, old_buf.as_ptr() as u64, new_buf.as_ptr() as u64) as i32 {
+        0 => Ok(()),
+        error => Err(-error),
+    }
+}
+
 /// Truncate a file to zero length. Returns 0 on success, u32::MAX on error.
 pub fn truncate(path: &str) -> u32 {
     let mut buf = [0u8; PATH_MAX + 1];

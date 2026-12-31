@@ -11,6 +11,24 @@ macro_rules! serial_verbose_println {
 mod dhcp;
 #[path = "../../kernel/src/net/types.rs"]
 mod types;
+mod lease {
+    pub use crate::times::Times;
+}
+mod times {
+    #[derive(Clone, Copy)]
+    pub struct Times;
+    impl Times {
+        pub fn new(_: Option<u32>, _: Option<u32>, _: Option<u32>) -> Option<Self> {
+            None
+        }
+    }
+}
+fn uptime_ms() -> u64 {
+    0
+}
+fn next_station(_: u64, _: types::Ipv4Addr) -> Option<types::MacAddr> {
+    None
+}
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 static CHANGE_ON_REQUEST: AtomicBool = AtomicBool::new(false);
 static CLOCK: AtomicU32 = AtomicU32::new(0);

@@ -245,7 +245,7 @@ pub(super) fn mount(file: u16, ns: u32) -> Result<Arc<vfs::tmpfs::Volume>, i32> 
         b
     };
     let lease = Arc::new(Lease { file, ns });
-    let mut volume = vfs::tmpfs::squashfs::load_fd(b.file.0).map_err(fs_errno)?;
+    let mut volume = vfs::tmpfs::squashfs::load_fd(b.file.0, b.clone()).map_err(fs_errno)?;
     Arc::make_mut(&mut volume).loop_lease = Some(lease);
     Ok(volume)
 }

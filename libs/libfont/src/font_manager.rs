@@ -341,7 +341,8 @@ impl FontManager {
                 if gid != 0 { return (gid, id); }
             }
         }
-        (0, primary)
+        // Better a character of the same shape than an empty box.
+        crate::lookalike::of(ch).map_or((0, primary), |twin| self.resolve(primary, twin, false))
     }
 
     /// Glyph and face that show a character. Measuring and drawing share it.
@@ -733,8 +734,10 @@ impl Drop for ManagerLock {
 
 // ─── Public API (called from extern "C" exports) ────────────────────────
 
-/// System font filenames (indexed by font ID 0-6).
-const FONT_FILENAMES: [&[u8]; 7] = [
+pub const SYSTEM_FONTS: usize = 8;
+
+/// System font filenames, indexed by font ID.
+const FONT_FILENAMES: [&[u8]; SYSTEM_FONTS] = [
     b"inter-regular.ttf",           // ID 0 — primary UI font
     b"inter-bold.ttf",      // ID 1
     b"inter-light.ttf",      // ID 2
@@ -742,6 +745,7 @@ const FONT_FILENAMES: [&[u8]; 7] = [
     b"jetbrains-mono.ttf",     // ID 4 — monospace
     b"NotoColorEmoji.ttf",  // ID 5 — emoji
     b"dejavu-sans.ttf",     // ID 6 — symbols and further scripts
+    b"eb-garamond.ttf",     // ID 7 — serif for books, lazy
 ];
 
 /// Initialize the font manager.
@@ -1435,6 +1439,20 @@ mod rendering_tests {
             for text in ["iiii", "AVAV", "To. ", "├──┤"] {
                 assert_eq!(measure_string(text, id, size).0, cell * 4, "{text} {size}");
             }
+        }
+        unload_font(id);
+    }
+
+    #[test]
+    fn characters_that_no_font_has_show_one_of_the_same_shape() {
+        let id = load_font_data(MONO.to_vec()) as u16;
+        let render = |text| {
+            let mut pixels = vec![0; 64 * 32];
+            draw_string_buf(pixels.as_mut_ptr(), 64, 32, 0, 0, u32::MAX, id, 16, text);
+            pixels
+        };
+        for (missing, twin) in [("⏵⏵", "▶▶"), ("⎿ a", "└ a")] {
+            assert!(render(missing) == render(twin) && measure_string(missing, id, 16) == measure_string(twin, id, 16), "{missing}");
         }
         unload_font(id);
     }

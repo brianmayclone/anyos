@@ -231,3 +231,22 @@ fn added_names_never_push_menu_commands_past_the_desktop_limit() {
         assert_eq!(group.items[90].item_id, 99);
     }
 }
+
+#[test]
+fn keyboard_request_selects_only_a_supplied_menu_or_the_program_menu() {
+    let mut bar = MenuBarBuilder::new().menu("File").item(1, "New", 0).end_menu();
+    let data = bar.build();
+    assert_eq!(MenuBarDef::parse_request(data).unwrap().1, None);
+    assert!(MenuBarDef::parse_request(b"MKEY").is_none());
+    for index in [0u32, u32::MAX, 1, 100] {
+        let request = [b"MKEY".as_slice(), &index.to_le_bytes(), data].concat();
+        let parsed = MenuBarDef::parse_request(&request);
+        if index == 0 || index == u32::MAX {
+            let (def, key) = parsed.unwrap();
+            assert_eq!(def.menus[0].title, "File");
+            assert_eq!(key, Some(index));
+        } else {
+            assert!(parsed.is_none());
+        }
+    }
+}

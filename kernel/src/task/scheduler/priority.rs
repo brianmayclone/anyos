@@ -169,18 +169,17 @@ pub fn set_thread_critical(tid: u32) {
 
 /// Get the capability bitmask for the currently running thread.
 pub fn current_thread_capabilities() -> crate::task::capabilities::CapSet {
+    current_thread_rights().0
+}
+
+/// The capabilities, and whether the thread only draws, with one lock.
+pub fn current_thread_rights() -> (crate::task::capabilities::CapSet, bool) {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
     let guard = SCHEDULER.lock();
-    let cpu_id = get_cpu_id();
-    let sched = match guard.as_ref() {
-        Some(s) => s,
-        None => return 0,
-    };
-    if let Some(idx) = sched.current_idx(cpu_id) {
-        let thread = &sched.threads[idx];
-        return crate::task::capabilities::within(thread.capabilities, thread.limits.current);
-    }
-    0
+    let Some(sched) = guard.as_ref() else { return (0, false) };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return (0, false) };
+    let thread = &sched.threads[idx];
+    (crate::task::capabilities::within(thread.capabilities, thread.limits.current), thread.limits.draw_only)
 }
 
 /// Set the capability bitmask for a thread (called by loader after spawn).
@@ -250,6 +249,12 @@ pub fn current_system_image() -> u32 {
     s.current_idx(get_cpu_id()).map(|i| s.threads[i].system_image).unwrap_or(0)
 }
 
+/// The sign-in at this computer that the running program comes from, or 0
+pub(crate) fn current_sign_in() -> u32 {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].sign_in)).unwrap_or(0)
+}
+
 /// Return kernel-owned application identity and UID for a live thread.
 pub fn thread_app_identity(tid: u32) -> Option<([u8; 64], u16, crate::task::capabilities::CapSet, u32)> {
     let guard = SCHEDULER.lock();
@@ -268,7 +273,7 @@ pub fn current_thread_uid() -> u16 {
         None => return 0,
     };
     if let Some(idx) = sched.current_idx(cpu_id) {
-        return sched.threads[idx].uid;
+        return sched.threads[idx].acts().0;
     }
     0
 }
@@ -277,13 +282,23 @@ pub fn current_thread_uid() -> u16 {
 pub(crate) fn current_thread_credentials() -> (u16, u16, Restriction) {
     let guard = SCHEDULER.lock();
     guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| &s.threads[i]))
-        .map_or((0, 0, Restriction::NONE), |t| (t.uid, t.gid, t.limits.current))
+        .map_or((0, 0, Restriction::NONE), |t| (t.acts().0, t.acts().1, t.limits.current))
 }
 
 /// Is the running thread uid 0 with all its rights?
 pub fn current_thread_is_root() -> bool {
     let (uid, _, limits) = current_thread_credentials();
     uid == 0 && limits.is_none()
+}
+
+/// Who asked for the approved installation that is running, or 0. A sandbox
+/// of it and a thread that acts for somebody have nobody.
+pub(crate) fn current_asker() -> u16 {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| &s.threads[i])).map_or(0, |t| {
+        let whole = t.limits.process.is_none() && t.limits.current.is_none() && t.limits.home.is_none();
+        if whole && t.uid == crate::task::users::windows_setup::UID { t.limits.asker as u16 } else { 0 }
+    })
 }
 
 pub(crate) fn thread_limits(tid: u32) -> Option<Limits> {
@@ -391,21 +406,40 @@ pub(crate) fn install_limits(tid: u32, limits: Limits) {
 /// From now on this process and what it starts listen only for connections
 /// of the same user on this computer. There is no way back.
 pub(crate) fn listen_only_locally() {
+    give_up(|limits| limits.local_only = true);
+}
+
+/// From now on this process and what it starts make only the calls in
+/// `task::draw_only`. There is no way back.
+pub(crate) fn draw_only() {
+    give_up(|limits| limits.draw_only = true);
+}
+
+/// Change the limits of all threads of the current process.
+fn give_up(change: impl Fn(&mut Limits)) {
     let mut guard = SCHEDULER.lock();
     let Some(sched) = guard.as_mut() else { return };
     let Some(current) = sched.current_idx(get_cpu_id()) else { return };
     let space = sched.threads[current].page_directory;
-    sched.threads[current].limits.local_only = true;
+    change(&mut sched.threads[current].limits);
     if space.is_some() {
         for thread in sched.threads.iter_mut().filter(|t| t.page_directory == space) {
-            thread.limits.local_only = true;
+            change(&mut thread.limits);
         }
     }
 }
 
 pub(crate) fn listens_only_locally() -> bool {
+    current_limits().is_some_and(|limits| limits.local_only)
+}
+
+pub(crate) fn draws_only() -> bool {
+    current_limits().is_some_and(|limits| limits.draw_only)
+}
+
+fn current_limits() -> Option<Limits> {
     let guard = SCHEDULER.lock();
-    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].limits.local_only)).unwrap_or(false)
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].limits))
 }
 
 /// Tighten the limits of all threads in an address space.
@@ -496,7 +530,7 @@ pub fn current_thread_gid() -> u16 {
         None => return 0,
     };
     if let Some(idx) = sched.current_idx(cpu_id) {
-        return sched.threads[idx].gid;
+        return sched.threads[idx].acts().1;
     }
     0
 }
@@ -541,6 +575,36 @@ pub fn set_thread_identity(tid: u32, uid: u16, gid: u16) {
     };
     if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.set_identity(uid, gid);
+    }
+}
+
+/// The running thread of a user writes a file of the system, after the kernel
+/// has checked what the user wants. Only for paths and data of the kernel. The
+/// thread does not get back to its program before this ends, and all others
+/// still see its user. `None` for a thread with limits or one that acts for
+/// somebody else.
+pub(crate) struct AsSystem(u32);
+
+impl AsSystem {
+    pub(crate) fn begin() -> Option<Self> {
+        let mut guard = SCHEDULER.lock();
+        let sched = guard.as_mut()?;
+        let index = sched.current_idx(get_cpu_id())?;
+        let thread = &mut sched.threads[index];
+        let limits = &thread.limits;
+        if !limits.process.is_none() || !limits.current.is_none() || limits.home.is_some() || limits.acting != 0 {
+            return None;
+        }
+        thread.as_system = true;
+        Some(Self(thread.tid))
+    }
+}
+
+impl Drop for AsSystem {
+    fn drop(&mut self) {
+        if let Some(thread) = SCHEDULER.lock().as_mut().and_then(|s| s.thread_by_tid_mut(self.0)) {
+            thread.as_system = false;
+        }
     }
 }
 
@@ -735,6 +799,45 @@ pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIden
     let sched = guard.as_ref().expect("LXE syscall outside scheduler");
     let idx = sched.current_idx(get_cpu_id()).expect("LXE syscall outside process");
     sched.threads[idx].linux_identity.clone()
+}
+
+/// Who started the calling program, see `commands`.
+pub(crate) fn current_starter() -> Option<alloc::sync::Arc<crate::task::commands::Starter>> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    sched.threads[sched.current_idx(get_cpu_id())?].linux_identity.starter().cloned()
+}
+
+/// Whether the process `tid` that `starter` was made for still runs.
+pub(crate) fn runs_from(tid: u32, starter: &alloc::sync::Arc<crate::task::commands::Starter>) -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.find_idx(tid).map(|i| &s.threads[i])).is_some_and(|thread| {
+        thread.state != crate::task::thread::ThreadState::Terminated
+            && thread.linux_identity.starter().is_some_and(|own| alloc::sync::Arc::ptr_eq(own, starter))
+    })
+}
+
+/// Only for loaders, before the program runs.
+pub(crate) fn set_starter(tid: u32, starter: alloc::sync::Arc<crate::task::commands::Starter>) {
+    let mut guard = SCHEDULER.lock();
+    if let Some(thread) = guard.as_mut().and_then(|s| s.thread_by_tid_mut(tid)) {
+        thread.linux_identity.set_starter(Some(starter));
+    }
+}
+
+/// Whether this thread is a command of a foreign program.
+pub(crate) fn current_is_command() -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].limits.command)).unwrap_or(false)
+}
+
+/// The old flags of personality(2) of the calling thread.
+pub(crate) fn current_linux_personality(new: Option<u32>) -> u32 {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return 0 };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return 0 };
+    let value = &mut sched.threads[idx].linux_identity.personality;
+    core::mem::replace(value, new.unwrap_or(*value))
 }
 
 /// See `LinuxIdentity::for_administrator`.
@@ -946,7 +1049,10 @@ pub(crate) fn linux_task_ids(tid: u32) -> alloc::vec::Vec<u32> {
 /// accept the native ID of namespace init as a second local name for PID 1.
 pub(crate) fn linux_pid_translate(pid: u32, to_native: bool) -> Option<u32> {
     let guard = SCHEDULER.lock();
-    let sched = guard.as_ref()?;
+    translate_pid(guard.as_ref()?, pid, to_native)
+}
+
+pub(super) fn translate_pid(sched: &Scheduler, pid: u32, to_native: bool) -> Option<u32> {
     let me = &sched.threads[sched.current_idx(get_cpu_id())?];
     let Some(ns) = &me.linux_identity.pids else { return Some(pid) };
     let init = ns.init_tid();

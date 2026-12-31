@@ -10,6 +10,7 @@
 
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use libanyui_client as ui_lib;
@@ -24,7 +25,7 @@ macro_rules! surf_net_log {
         anyos_std::println!(
             "[surf-net {:>8}ms] {}",
             anyos_std::sys::uptime_ms(),
-            libwebview::url_privacy::diagnostic(&alloc::format!($($arg)*))
+            $crate::log_privacy::clean(&alloc::format!($($arg)*))
         )
     };
 }
@@ -38,6 +39,7 @@ mod resources;
 pub(crate) use cache::{current_unix_secs, disk_cache_put};
 pub(crate) use frames::FrameScripts;
 pub(crate) use messages::*;
+pub(crate) use resources::from_other_origin;
 use messages::QueuedFetchRequest;
 use cache::*;
 use pages::fetch_error_msg;
@@ -428,8 +430,9 @@ fn record_started(req: &FetchRequest) -> u32 {
         FetchRequest::Video { url, tab_index, .. } => {
             crate::devtools::record_request_started(*tab_index, "GET", "video", url)
         }
-        FetchRequest::IframeSnapshot { url, tab_index, .. } => {
-            crate::devtools::record_request_started(*tab_index, "GET", "iframe", url)
+        FetchRequest::IframeSnapshot { url, tab_index, posted, .. } => {
+            let method = if posted.is_some() { "POST" } else { "GET" };
+            crate::devtools::record_request_started(*tab_index, method, "iframe", url)
         }
         FetchRequest::Font { url, tab_index, .. } => {
             crate::devtools::record_request_started(*tab_index, "GET", "font", url)
@@ -508,13 +511,19 @@ pub(crate) fn image_backlog_full(tab_index: usize, limit: usize) -> bool {
 /// Give results of one page back, so that the next UI poll sees them first.
 /// Processing an earlier one may have started another page in the tab.
 pub(crate) fn put_results_back(results: Vec<FetchResult>) {
+    defer_results(results);
+    notify_result_ready();
+}
+
+// When a script holds the DOM, let the poll timer retry without repeatedly
+// waking the UI while the same script still runs.
+pub(crate) fn defer_results(results: Vec<FetchResult>) {
     let Some(page) = results.first().map(FetchResult::page) else { return };
     with_mailboxes(|boxes| {
         if PAGES.is_valid(page) {
             boxes.put_back(page, results);
         }
     });
-    notify_result_ready();
 }
 
 /// The number of the page that follows `previous` in its tab. Pending
@@ -1031,6 +1040,10 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
     pool.files = match queued.req {
         FetchRequest::Navigate { .. } | FetchRequest::NavigatePost { .. } => http::Files::HandOver,
         _ => http::Files::Read,
+    };
+    pool.step = match &queued.req {
+        FetchRequest::Navigate { step, .. } | FetchRequest::NavigatePost { step, .. } => Some(step.clone()),
+        _ => None,
     };
     let req = queued.req;
 

@@ -105,15 +105,38 @@ beim Abziehen zuerst die nachgelagerten Geräte entfernt.
 ```bash
 python3 tests/compat/xhci_hub.py --output build/usb-control --direct
 python3 tests/compat/xhci_hub.py --output build/usb-hotplug --ethernet
+python3 tests/compat/xhci_hub.py --output build/usb-dhcp --nested --dhcp
+python3 tests/compat/xhci_hub.py --output build/usb-reconnect --nested --reconnect
 python3 tests/compat/xhci_hub.py --output build/usb-nested --ethernet --nested --at-boot \
   --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf
 ```
 
+Für einen Vergleich mit einer echten ISO-Installation und persönlichem Erstkonto
+`--image INSTALLATION.qcow2` verwenden. Der Test erzeugt darauf eine temporäre
+Wegwerfkopie und erwartet die Anmeldung mit UID 1000. Der Test bestätigt die
+Kontoauswahl mit der Eingabetaste und gibt kein Kennwort ein. Eine Anmeldung
+an einem kennwortgeschützten Erstkonto ist damit nicht belegt.
+Der Test verwendet den installierten Kernel. Die Optionen `--root`, `--kernel` und `--base` sind
+dabei ausgeschlossen. Läufe auf der gemeinsamen Basis dienen der Kerneldiagnose.
+
 Für jeden Lauf einen neuen Ausgabeordner verwenden. Mit `--kernel` ersetzt der
-Test den Kernel nur im Overlay. `--direct` prüft die Geräte ohne Hub.
+Test beide Kernelkopien im privaten Overlay auf der EFI- und der Datenpartition.
+Nach dem Lauf bleiben die Protokolle im Ausgabeordner. Die temporäre Testplatte
+wird auch bei einem Testfehler entfernt. `--direct` prüft die Geräte ohne Hub.
 `--at-boot` verbindet sie schon vor dem Start. `--nested` verwendet zwei Hubs.
-`--ethernet` prüft die Anmeldung und Entfernung des USB-Netzwerkadapters
-ohne Netzwerkverkehr. QEMUs `usb-hub` arbeitet mit 12 Mbit/s. SuperSpeed,
+`--ethernet` prüft die Anmeldung und Entfernung des USB-Netzwerkadapters.
+`--dhcp` schließt diese Prüfung ein und verbindet den Adapter beim Einstecken
+mit einem isolierten QEMU-Netz. Jeder Durchgang verwendet eine neue
+MAC-Adresse und ein eigenes Subnetz, damit eine bestehende Adresse nicht
+genügt. Der Test verlangt ein Angebot für 10.77.N.15 (N ab 1), die passende
+Anfrage und eine DHCP-Bestätigung.
+`--reconnect` verwendet dieselbe MAC-Adresse bei jedem Anschluss. Eine
+lokale Gegenstelle über einen Unix-Socket vergibt die Adresse 192.0.2.8.
+Sie erwartet pro Durchgang vier ICMP-Echoantworten von dieser Adresse
+mit neuen Sequenznummern. Die Gegenstelle zählt DHCP-Bestätigungen auch
+bei erneuter Vergabe derselben Adresse. Beide Netztests setzen Hotplug voraus
+und messen keinen Durchsatz.
+QEMUs `usb-hub` arbeitet mit 12 Mbit/s. SuperSpeed,
 USB-C-Stromversorgung und Display-Ausgabe benötigen separate Hardwaretests.
 
 ## DPI
@@ -311,7 +334,33 @@ Pixel, englische Menüs und die deutsche Tastaturbelegung.
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package calc
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package gimp --nvme
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package godot --nvme
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package mousepad --nvme
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package teams-web --nvme
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package icon-retry --nvme
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package debian-retry --nvme
 ```
+
+Der Mousepad-Test prüft beide Starter des Debian-Pakets. Beim Klick auf
+„Öffnen“ muss der Store die Rechte für Mousepad anfragen und anschließend
+`/usr/bin/mousepad` starten. Vergleiche das Symbol vor der Installation
+(`find`) mit der Detailseite (`installed`), dem Dock (`launched-2`), dem
+App-Menü (`launcher`) und dem ausgewählten Finder-Eintrag (`finder`).
+Der Test für Teams (Web) installiert die Firefox-Verknüpfung und erfasst
+dieselben Ansichten bis auf das Dock. Er öffnet Teams nicht.
+
+Mit `--package icon-retry` startet der Store ohne Netzverbindung und mit
+leerem persönlichem Bildcache. Der Test verbindet den Gast wieder und prüft,
+ob das blaue Teams-Symbol innerhalb von 90 Sekunden in derselben Suchzeile
+erscheint. Der Text der Zeile muss dabei pixelgleich bleiben. Dieser Test
+installiert keine Anwendung.
+
+Für `--package debian-retry` muss auch das Abbild frei von vorinstallierten
+AppStream-Symbolarchiven sein. Der Test prüft denselben Ablauf am gelben
+Mousepad-Stift aus Debian AppStream. Vor dem Wiederverbinden legt er
+mit Umschalt+Tab den Fokus auf den Treffer. Der blaue Fokusrahmen muss
+auch nach dem Laden des Symbols sichtbar bleiben. Danach muss die
+Eingabetaste die Detailseite mit dem großen Stiftsymbol öffnen, ohne
+LXE zu starten (Bild `keyboard-detail`).
 
 Der [Rechtetest](https://github.com/brianmayclone/anyos/issues/924) prüft
 `/tmp` und `/var/tmp` in einem separaten Overlay. Er erwartet zwei vom
@@ -697,3 +746,39 @@ an Port 1.1. Nach dem Entfernen und Wiederanschließen des Tastatur-Hubs
 müssen beide Eingabegeräte weiter funktionieren. Der getrennte Netzwerktest
 `tests/drivers/usb_hotplug.py --hub` prüft DHCP sowie Wiederanschließen eines
 USB-Ethernet-Adapters. Der emulierte Hub arbeitet mit USB Full Speed.
+
+## WXE-Installationen vor einem Release
+
+Beide Tests einzeln über die VM-Warteschlange auf der veröffentlichten
+`clean`-Basis starten. Für Release-Tests `$CANDIDATE` auf die Commit-ID des
+Kandidaten setzen. Die Prüfung bricht bei einer abweichenden Basis vor dem
+Anlegen der Testplatte ab. Für Einzelproben kann die Option entfallen.
+Installer und Ausgaben bleiben lokal. Für jeden Lauf ein eigenes Verzeichnis
+und einen sichtbaren Vorschautitel verwenden.
+
+```bash
+ANYOS_VM_PREVIEW_LABEL="WXE/7-Zip 25.01" python3 tests/compat/windows_7zip_close.py "$MEDIA/7z2501-x64.exe" --expected-commit "$CANDIDATE"
+```
+
+Der Offline-Test prüft die Prüfsumme, den Exit des Installers und zweimal
+Fensteraufbau und Schließen von 7zFM mit Alt+F4. Bilder und Gastprotokoll
+liegen im ausgegebenen Verzeichnis.
+
+Visual Studio benötigt vorab die ausdrückliche Freigabe für beide
+unbeaufsichtigten Installationen und den Online-Download. Ohne Freigabe
+diesen Test auslassen und im Releasebericht als ungeprüft kennzeichnen.
+`$MEDIA` enthält die [beiden Originaldateien](../../docs/wxe/README.md#visual-studio-community-2026).
+
+```bash
+ANYOS_VM_PREVIEW_LABEL="WXE/Visual Studio Community" GUEST_MEMORY=8192 GUEST_SCREEN=1600x900 \
+  python3 tests/compat/windows_visual_studio.py "$MEDIA" --expected-commit "$CANDIDATE" --output build/vs-release-1 --authorized-online-install
+```
+
+Dieser Ablauf ist noch im Gast zu prüfen. Er fordert nach .NET Framework 4.8
+die Desktopentwicklung für .NET an. Beide Starter müssen mit Status 0 enden.
+Nach sync und VM-Stopp prüft der Test die PE-Kopfzeilen und Abschnittsgrenzen
+von devenv.exe und MSBuild.exe im zuvor fehlenden Installationsordner.
+SPIN TIMEOUT wird getrennt gezählt. Das private Overlay wird verworfen.
+Der Versuch prüft weder IDE-Start noch Projektbau. Für die frühere interaktive
+Installation standen 26 GiB bereit. Ob der Platz auf der 16-GiB-Basis
+ausreicht, ist offen.

@@ -40,6 +40,12 @@ fn worker_main(port: u16, sites: Vec<SiteConfig>) -> ! {
         process::exit(1);
     }
 
+    // Ports below 1024 need root, visitors do not get its rights.
+    if !process::give_up_administrator() {
+        println!("httpd: port {} stays closed, the rights of root could not be given up", port);
+        process::exit(1);
+    }
+
     println!("httpd: worker listening on port {}", port);
     connections::serve(listener, port, sites)
 }

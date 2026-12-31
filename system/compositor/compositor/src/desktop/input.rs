@@ -319,7 +319,11 @@ impl Desktop {
                         needs_compose = true;
                     }
                     if evt[0] == INPUT_MOUSE_SCROLL {
-                        if self.approval.is_none() { self.handle_scroll(evt[1] as i32); }
+                        if self.approval.is_some() {
+                            self.approval_scroll(evt[1] as i32);
+                        } else {
+                            self.handle_scroll(evt[1] as i32);
+                        }
                         continue;
                     }
                     let dx = evt[3] as i32;
@@ -825,9 +829,7 @@ impl Desktop {
                         self.close_shortcut_overlay();
                         if win_id != 0 {
                             // Un-minimize if needed
-                            if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                                self.restore_window(idx);
-                            }
+                            self.bring_back(win_id);
                             self.focus_window(win_id);
                         }
                     }
@@ -863,22 +865,7 @@ impl Desktop {
                                 crate::menu::APP_MENU_QUIT => {
                                     self.push_event(win_id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
                                 }
-                                crate::menu::APP_MENU_HIDE => {
-                                    if let Some(idx) =
-                                        self.windows.iter().position(|w| w.id == win_id)
-                                    {
-                                        self.hide_window(idx);
-                                    }
-                                    let next = self
-                                        .windows
-                                        .iter()
-                                        .rev()
-                                        .find(|w| w.id != win_id && w.x >= 0)
-                                        .map(|w| w.id);
-                                    if let Some(nid) = next {
-                                        self.focus_window(nid);
-                                    }
-                                }
+                                crate::menu::APP_MENU_HIDE => self.hide_app(self.owner_of(win_id)),
                                 _ => {
                                     let menu_idx = self
                                         .menu_bar
@@ -935,7 +922,7 @@ impl Desktop {
                 // If the clicked window has a modal child, block the click and
                 // redirect focus to the modal child instead.
                 if self.blocked_by_dialog(win_id) {
-                    // focus_window will walk the chain to the topmost modal
+                    self.show_with_dialogs(win_id);
                     self.focus_window(win_id);
                     return;
                 }
@@ -1054,8 +1041,9 @@ impl Desktop {
                     }
                     _ => {}
                 }
-            } else {
-                // Clicked on empty desktop — defocus window
+            } else if self.windows.iter().any(|w| w.flags & super::window::WIN_FLAG_DESKTOP != 0) {
+                // Clicked on empty desktop, defocus the window. The setup and
+                // the installer run without a desktop and keep the keyboard.
                 if let Some(old_id) = self.focused_window {
                     self.blur(old_id, None);
                     self.focused_window = None;
@@ -1484,9 +1472,7 @@ impl Desktop {
                 }
                 if let Some(win_id) = target {
                     // Un-minimize if needed
-                    if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                        self.restore_window(idx);
-                    }
+                    self.bring_back(win_id);
                     self.focus_window(win_id);
                     return;
                 }
@@ -1556,10 +1542,7 @@ impl Desktop {
                             self.close_shortcut_overlay();
                             if win_id != 0 {
                                 // Un-minimize if needed
-                                if let Some(idx) = self.windows.iter().position(|w| w.id == win_id)
-                                {
-                                    self.restore_window(idx);
-                                }
+                                self.bring_back(win_id);
                                 self.focus_window(win_id);
                             }
                         }
@@ -1620,12 +1603,12 @@ impl Desktop {
                 // Forward Escape to focused app (for dialog/popup dismiss)
             }
 
-            // F10: Activate menubar keyboard navigation. A program that uses
-            // F10 itself keeps it, and the menu bar is on Alt+F10 instead.
+            // F10: Activate menubar keyboard navigation. A program that uses F10
+            // itself keeps it, by a menu item or for the window. Alt+F10 is left.
             if key_code == KEY_F10
                 && !ctrl
                 && self.menubar_effective_visible()
-                && alt == self.menu_bar.names_keys("F10")
+                && alt == (self.menu_bar.names_keys("F10") || self.focused_window_keeps_f10())
             {
                 self.activate_menubar_keyboard();
                 return;
@@ -1901,6 +1884,7 @@ impl Desktop {
     /// The program gets a click for each button. An event before it tells a
     /// secondary click, which programs without a menu need not know.
     pub(crate) fn push_status_icon_event(&mut self, owner_tid: u32, icon_id: u32, secondary: bool) {
+        self.hidden_apps.answer(owner_tid);
         let (x, y) = (self.mouse_x as u32, self.mouse_y as u32);
         if let Some(win) = self.windows.iter_mut().find(|w| w.owner_tid == owner_tid) {
             if win.events.len() < 255 {
@@ -2059,7 +2043,7 @@ impl Desktop {
     }
 
     /// Activate menubar keyboard navigation: open the first app menu.
-    fn activate_menubar_keyboard(&mut self) {
+    pub(super) fn activate_menubar_keyboard(&mut self) {
         if !self.menubar_effective_visible() {
             return;
         }
@@ -2084,7 +2068,7 @@ impl Desktop {
     }
 
     /// Open a menu and highlight its first item, or close it if it is open.
-    fn open_menu_with_keys(&mut self, menu_idx: usize) {
+    pub(super) fn open_menu_with_keys(&mut self, menu_idx: usize) {
         // An open list of the program closes when it loses the focus.
         if let Some(parent) = self.popup_parent {
             self.focus_window(parent);
@@ -2238,20 +2222,7 @@ impl Desktop {
                     crate::menu::APP_MENU_QUIT => {
                         self.push_event(win_id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
                     }
-                    crate::menu::APP_MENU_HIDE => {
-                        if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                            self.hide_window(idx);
-                        }
-                        let next = self
-                            .windows
-                            .iter()
-                            .rev()
-                            .find(|w| w.id != win_id && w.x >= 0)
-                            .map(|w| w.id);
-                        if let Some(nid) = next {
-                            self.focus_window(nid);
-                        }
-                    }
+                    crate::menu::APP_MENU_HIDE => self.hide_app(self.owner_of(win_id)),
                     _ => {
                         self.push_event(win_id, [EVENT_MENU_ITEM, menu_idx as u32, item_id, 0, 0]);
                     }

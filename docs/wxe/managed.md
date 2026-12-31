@@ -66,8 +66,8 @@ redirected children, sort keys and hashes.
 the first one makes a missing directory
 ([test](../../tests/compat/windows_nt_open_options.c)).
 `GetFileInformationByHandleEx` lists an open directory
-([test](../../tests/compat/windows_handle_listing.c)). 32-bit programs have
-neither `NtOpenFile` nor these lists yet.
+([test](../../tests/compat/windows_handle_listing.c)). 32-bit programs do not
+have these lists yet.
 
 ## .NET Framework 4.8
 

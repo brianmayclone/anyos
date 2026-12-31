@@ -45,7 +45,7 @@ pub struct BssInfo {
 /// No callbacks below execute with the management lock held.
 pub trait Radio: Sync {
     fn scan(&self, generation: u64) -> bool;
-    /// Transition requires SAE and PMF, without automatic PSK fallback.
+    /// A network in transition also admits stations that only know WPA2.
     fn supports(&self, security: WifiSecurity) -> bool;
     fn join(&self, generation: u64, bss: &BssInfo, credential: &[u8]) -> bool;
     fn cancel(&self, generation: u64);
@@ -59,7 +59,7 @@ pub enum Refusal {
     None = 0,
     /// The password cannot belong to this network.
     Password = 1,
-    /// The access point now announces another name.
+    /// The access point now announces another name, or is gone.
     Name = 2,
     /// The access point now announces another protection.
     Protection = 3,
@@ -67,8 +67,10 @@ pub enum Refusal {
     Unsupported = 4,
     /// The access point did not let the station in.
     Association = 5,
-    /// It ended while the keys were exchanged, often because of the password.
+    /// The access point has another key, most likely from another password.
     Handshake = 6,
+    /// It ended while the keys were exchanged. Nothing points to the password.
+    Interrupted = 7,
 }
 
 struct Management {
@@ -86,7 +88,7 @@ impl Management {
     fn down(&mut self) {
         let step = match self.state {
             WifiState::Associating { .. } => Refusal::Association,
-            WifiState::Authenticating { .. } => Refusal::Handshake,
+            WifiState::Authenticating { .. } => Refusal::Interrupted,
             _ => Refusal::None,
         };
         if self.refusal == Refusal::None {
@@ -186,18 +188,31 @@ pub fn start_scan() -> bool {
 }
 
 pub fn report_bss(id: u64, frame: &[u8], rssi: i8, channel: u8) {
+    record_bss(id, frame, rssi, channel, false);
+}
+
+/// For drivers that must join on the exact frequency of a cached frame.
+/// An adjacent-channel report must not displace a usable observation.
+pub(crate) fn report_on_channel(id: u64, frame: &[u8], rssi: i8, channel: u8) -> bool {
+    record_bss(id, frame, rssi, channel, true)
+}
+
+fn record_bss(id: u64, frame: &[u8], rssi: i8, channel: u8, exact: bool) -> bool {
     if frame.len() < 36
         || !matches!(frame[0], 0x80 | 0x50)
         || frame[10..16] != frame[16..22]
         || frame[16] & 1 != 0
         || frame[16..22] == [0; 6]
     {
-        return;
+        return false;
     }
     let Some(ie) = Beacon::parse(u16::from_le_bytes([frame[34], frame[35]]), &frame[36..]) else {
-        return;
+        return false;
     };
-    let Some(name) = ie.ssid else { return };
+    if exact && ie.channel.is_some_and(|advertised| advertised != channel) {
+        return false;
+    }
+    let Some(name) = ie.ssid else { return false };
     let mut bss = BssInfo {
         bssid: frame[16..22].try_into().unwrap(),
         ssid: [0; 32],
@@ -209,21 +224,29 @@ pub fn report_bss(id: u64, frame: &[u8], rssi: i8, channel: u8) {
     bss.ssid[..name.len()].copy_from_slice(name);
     let mut m = current();
     if id != m.generation || !matches!(m.state, WifiState::Scanning) {
-        return;
+        return false;
     }
     if let Some(old) = m.results.iter_mut().find(|r| r.bssid == bss.bssid) {
-        // A missing PHY report must not erase a measurement from this scan.
-        if bss.rssi == i8::MIN && old.channel == bss.channel && old.security == bss.security {
-            bss.rssi = old.rssi;
-        }
         if name.is_empty() && old.security == bss.security {
             bss.ssid = old.ssid;
             bss.ssid_len = old.ssid_len;
         }
+        // A missing PHY report can reuse a measurement for the same
+        // network only. Compare the resolved name, including its length.
+        if bss.rssi == i8::MIN
+            && old.channel == bss.channel
+            && old.security == bss.security
+            && old.ssid[..old.ssid_len] == bss.ssid[..bss.ssid_len]
+        {
+            bss.rssi = old.rssi;
+        }
         *old = bss;
     } else if m.results.len() < SCAN_LIMIT {
         m.results.push(bss);
+    } else {
+        return false;
     }
+    true
 }
 
 pub fn complete_scan(id: u64) {
@@ -237,17 +260,21 @@ pub fn get_scan_results() -> Vec<BssInfo> {
     current().results.clone()
 }
 
-/// The original ABI only specifies an SSID and an optional PSK. It cannot
-/// express SAE, enterprise credentials or an explicit legacy WPA policy.
+/// The original ABI only specifies an SSID and an optional password.
 pub fn connect(ssid: &[u8], credential: &[u8]) -> bool {
     if !(1..=32).contains(&ssid.len()) {
         return false;
     }
-    let security = match credential.len() {
-        0 => WifiSecurity::Open,
-        8..=63 if credential.iter().all(|b| (32..=126).contains(b)) => WifiSecurity::Wpa2Personal,
-        64 if credential.iter().all(u8::is_ascii_hexdigit) => WifiSecurity::Wpa2Personal,
-        _ => return false,
+    let security = if credential.is_empty() {
+        WifiSecurity::Open
+    } else {
+        // The strongest network of that name decides what the password is for.
+        current()
+            .results
+            .iter()
+            .filter(|b| &b.ssid[..b.ssid_len] == ssid && b.security != WifiSecurity::Open)
+            .max_by_key(|b| b.rssi)
+            .map_or(WifiSecurity::Wpa2Personal, |b| b.security)
     };
     join(ssid, security, None, credential)
 }
@@ -263,24 +290,32 @@ pub fn join(ssid: &[u8], security: WifiSecurity, peer: Option<[u8; 6]>, credenti
         return false;
     }
     let (radio, generation, bss) = {
-        let m = current();
+        let mut m = current();
         let Some(radio) = m.radio else { return false };
         if !matches!(m.state, WifiState::Disconnected) {
             return false;
         }
+        // The reason of an earlier attempt says nothing about this one.
+        m.refusal = Refusal::None;
         let matches = m
             .results
             .iter()
             .filter(|b| &b.ssid[..b.ssid_len] == ssid && peer.is_none_or(|p| p == b.bssid));
         if matches.clone().any(|b| b.security != security) {
+            m.refusal = Refusal::Protection;
             return false;
         }
         let Some(bss) = matches.max_by_key(|b| b.rssi).cloned() else {
+            m.refusal = Refusal::Name;
             return false;
         };
         (radio, m.generation, bss)
     };
     if !radio.supports(security) {
+        let mut m = current();
+        if m.generation == generation && matches!(m.state, WifiState::Disconnected) {
+            m.refusal = Refusal::Unsupported;
+        }
         return false;
     }
     let id = {
@@ -293,7 +328,6 @@ pub fn join(ssid: &[u8], security: WifiSecurity, peer: Option<[u8; 6]>, credenti
         {
             return false;
         }
-        m.refusal = Refusal::None;
         begin(
             &mut m,
             WifiState::Associating {
@@ -374,6 +408,14 @@ pub fn refuse(id: u64, why: Refusal) {
     let mut m = current();
     if id == m.generation {
         m.refusal = why;
+    }
+}
+
+/// The access point did not accept the key of this attempt. `link_down` follows.
+pub fn key_rejected(id: u64) {
+    let mut m = current();
+    if id == m.generation && matches!(m.state, WifiState::Authenticating { .. }) {
+        m.refusal = Refusal::Handshake;
     }
 }
 

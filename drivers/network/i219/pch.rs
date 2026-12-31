@@ -1,4 +1,4 @@
-//! Network controllers inside Intel chipsets, from 6 Series (82579) to today
+//! Network controllers inside Intel chipsets, from 5 Series (82577, 82578) to today
 //! (I219). Register definitions cross-checked against Intel's e1000e in Linux
 //! v6.8 and its BSD licensed counterpart in FreeBSD (e1000_ich8lan.c).
 //! Only take over D0, firmware-initialized copper devices. What a start over
@@ -7,6 +7,8 @@
 /// Generations that need different settings, oldest first.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub enum Family {
+    /// 5 Series: 82577 in notebooks, 82578 in desktop computers
+    Ibex,
     /// 6 and 7 Series: 82579
     Cougar,
     /// 8 and 9 Series: I217 and I218
@@ -21,6 +23,7 @@ pub enum Family {
 
 pub fn family(id: u16) -> Option<Family> {
     Some(match id {
+        0x10ea | 0x10eb | 0x10ef | 0x10f0 => Family::Ibex,
         0x1502 | 0x1503 => Family::Cougar,
         0x153a | 0x153b | 0x155a | 0x1559 | 0x15a0..=0x15a3 => Family::Lynx,
         0x156f | 0x1570 | 0x15b7..=0x15b9 | 0x15d6..=0x15d8 | 0x15e3 | 0x0d53 | 0x0d55 => {
@@ -34,13 +37,26 @@ pub fn family(id: u16) -> Option<Family> {
     })
 }
 
+/// Every name `name` can give. Sleep looks adapters up by them.
+pub const NAMES: [&str; 6] = [
+    "Intel 82577 Gigabit Ethernet",
+    "Intel 82578 Gigabit Ethernet",
+    "Intel 82579 Gigabit Ethernet",
+    "Intel Ethernet Connection I217",
+    "Intel Ethernet Connection I218",
+    "Intel Ethernet Connection I219",
+];
+
 pub fn name(id: u16) -> Option<&'static str> {
-    Some(match id {
-        0x1502 | 0x1503 => "Intel 82579 Gigabit Ethernet",
-        0x153a | 0x153b => "Intel Ethernet Connection I217",
-        0x155a | 0x1559 | 0x15a0..=0x15a3 => "Intel Ethernet Connection I218",
-        _ => family(id).map(|_| "Intel Ethernet Connection I219")?,
-    })
+    family(id)?;
+    Some(NAMES[match id {
+        0x10ea | 0x10eb => 0,
+        0x10ef | 0x10f0 => 1,
+        0x1502 | 0x1503 => 2,
+        0x153a | 0x153b => 3,
+        0x155a | 0x1559 | 0x15a0..=0x15a3 => 4,
+        _ => 5,
+    }])
 }
 
 const MANC: u32 = 0x5820;
@@ -153,7 +169,7 @@ fn require_phy(bus: &impl Bus) -> Result<u32> {
     Ok(held)
 }
 
-fn mdio(bus: &mut impl Bus, addr: u32, reg: u32, value: Option<u16>) -> Result<u16> {
+pub(super) fn mdio(bus: &mut impl Bus, addr: u32, reg: u32, value: Option<u16>) -> Result<u16> {
     require_phy(bus)?;
     let target = (addr << 21) | (reg << 16);
     let operation = match value {
@@ -165,7 +181,7 @@ fn mdio(bus: &mut impl Bus, addr: u32, reg: u32, value: Option<u16>) -> Result<u
         bus.wait_us(50);
         let result = bus.read(MDIC);
         if result & (1 << 28) != 0 {
-            if bus.family() == Family::Cougar {
+            if bus.family() <= Family::Cougar {
                 // Without a pause the next access returns the same data.
                 bus.wait_us(100);
             }
@@ -179,14 +195,28 @@ fn mdio(bus: &mut impl Bus, addr: u32, reg: u32, value: Option<u16>) -> Result<u
     Err("MDIC timeout")
 }
 
+/// Upper half of the identity of the port in the 82578, which comes from
+/// another maker
+const DESKTOP: u16 = 0x004d;
+
 fn copper(bus: &mut impl Bus) -> Result<()> {
     // HV page 0 is addressed via PHY 2. Only the page selector uses PHY 1.
     let phy = u32::from(mdio(bus, 2, 2, None)?) << 16 | u32::from(mdio(bus, 2, 3, None)?);
-    let cougar = bus.family() == Family::Cougar;
-    if phy & !15 != if cougar { 0x0154_0090 } else { 0x0154_00a0 } {
+    let family = bus.family();
+    let expected = match family {
+        Family::Ibex => 0x0154_0050,
+        Family::Cougar => 0x0154_0090,
+        _ => 0x0154_00a0,
+    };
+    let desktop = family == Family::Ibex && phy & !15 == u32::from(DESKTOP) << 16 | 0xd040;
+    if phy & !15 != expected && !desktop {
         return Err("unexpected PCH PHY");
     }
-    if cougar {
+    let mut stalls = false;
+    if family == Family::Ibex {
+        stalls = first_port(bus, phy & 15, desktop)?;
+    }
+    if family == Family::Cougar {
         paged(bus, 769, 16, |v| v | 0x400)?; // Slow access
         // A noisy link stays up, until the noise was too high five times.
         extended(bus, 0x084f, 0x34)?;
@@ -196,24 +226,99 @@ fn copper(bus: &mut impl Bus) -> Result<()> {
     if control & 0xc000 != 0 {
         return Err("PHY reset or loopback active");
     }
-    if control & 0x1c00 == 0x1000 && bus.read(STATUS) & 2 != 0 {
+    if control & 0x1c00 == 0x1000 && bus.read(STATUS) & 2 != 0 && !stalls {
         return Ok(());
     }
     mdio(bus, 1, 31, Some(0))?;
     // CRS on half-duplex TX, copper downshift, auto MDI/MDIX.
-    let cfg = mdio(bus, 2, 22, None)?;
-    let mdi = mdio(bus, 2, 18, None)?;
+    let (mut cfg, mut mdi) = (0, 0);
+    if desktop {
+        super::desktop::set_up(bus, phy & 15)?;
+    } else {
+        cfg = mdio(bus, 2, 22, None)?;
+        mdi = mdio(bus, 2, 18, None)?;
+    }
     let anar = mdio(bus, 2, 4, None)?;
     let gigabit = mdio(bus, 2, 9, None)?;
     if [cfg, mdi, anar, gigabit].contains(&0xffff) {
         return Err("invalid PHY configuration");
     }
-    mdio(bus, 2, 22, Some(cfg | 0x8c00))?;
-    mdio(bus, 2, 18, Some((mdi & !0x600) | 0x400))?;
+    if !desktop {
+        mdio(bus, 2, 22, Some(cfg | 0x8c00))?;
+        mdio(bus, 2, 18, Some((mdi & !0x600) | 0x400))?;
+    }
     // Advertise 10/100 half and full, 1000 full. No pause frames.
     mdio(bus, 2, 4, Some((anar & !0xfff) | 0x1e1))?;
     mdio(bus, 2, 9, Some((gigabit & !0x300) | 0x200))?;
     mdio(bus, 2, 0, Some((control & !0x0c00) | 0x1200))?;
+    Ok(())
+}
+
+const PHY_CTRL: u32 = 0xf10;
+const FEXTNVM: u32 = 0x28;
+const KMRN: u32 = 0x34;
+const CRC_OFFSET: u32 = 0x5f50;
+
+/// Corrections the PHY of the 5 Series needs after each reset. True if its
+/// receiver may hang until it is started anew.
+fn first_port(bus: &mut impl Bus, revision: u32, desktop: bool) -> Result<bool> {
+    if !desktop {
+        paged(bus, 769, 16, |v| v | 0x400)?; // Slow access
+    }
+    if revision == 1 || revision == 2 && !desktop {
+        paged(bus, 769, 25, |_| 0x4431)?; // No early preamble
+        paged(bus, 770, 16, |_| 0xa204)?;
+    }
+    // Half duplex on a busy hub loses the link otherwise.
+    // Waking through the network blocks reception on the 82578.
+    let wakes = core::cell::Cell::new(false);
+    paged(bus, 769, 17, |v| {
+        wakes.set(desktop && v & 1 << 4 != 0);
+        v & if desktop { 0xef } else { 0xff }
+    })?;
+    if !desktop {
+        // A noisy link stays up.
+        extended(bus, 0x0887, 0x34)?;
+    }
+    // The board says whether gigabit is off or the slowest speed preferred.
+    // Set both here if the chip leaves this to the driver.
+    if bus.read(EXTCNF) & 1 << 3 == 0 && bus.read(FEXTNVM) & 1 << 27 != 0 {
+        let board = bus.read(PHY_CTRL);
+        let wanted = (board & 1 << 6 | (board & 1 << 1) << 1) as u16;
+        paged(bus, 768, 25, |v| match v & !0x44 | wanted {
+            same if same == v => v,
+            new => new | 0x400, // Negotiate again
+        })?;
+    }
+    stay_awake(bus)?;
+    Ok(wakes.get())
+}
+
+/// The sender hangs if the link between MAC and PHY may sleep at gigabit
+/// speed. It stays awake at every speed, which costs a little power.
+fn stay_awake(bus: &mut impl Bus) -> Result<()> {
+    require_phy(bus)?;
+    bus.write(KMRN, 7 << 16 | 1 << 21);
+    bus.wait_us(2);
+    let old = bus.read(KMRN) & 0xffff;
+    if old & 2 == 0 {
+        return Ok(());
+    }
+    bus.write(KMRN, 7 << 16 | old & !2);
+    bus.wait_us(20);
+    // The MAC notices when its speed is forced for a moment.
+    let (ctrl, ext) = (bus.read(CTRL), bus.read(EXT));
+    if ctrl == u32::MAX || ext == u32::MAX {
+        return Err("PCH inaccessible");
+    }
+    bus.write(CTRL, ctrl & !0x300 | 1 << 11);
+    bus.write(EXT, ext | 1 << 15);
+    let _ = bus.read(STATUS);
+    bus.wait_us(20);
+    bus.write(CTRL, ctrl);
+    bus.write(EXT, ext);
+    let _ = bus.read(STATUS);
+    bus.wait_us(20);
     Ok(())
 }
 
@@ -331,7 +436,7 @@ fn release(bus: &mut impl Bus) -> Result<()> {
 }
 
 /// Registers above 15 are paged. The upper pages belong to PHY 1.
-fn paged(bus: &mut impl Bus, page: u32, reg: u32, change: impl Fn(u16) -> u16) -> Result<()> {
+pub(super) fn paged(bus: &mut impl Bus, page: u32, reg: u32, change: impl Fn(u16) -> u16) -> Result<()> {
     let addr = if page >= 768 { 1 } else { 2 };
     mdio(bus, 1, 31, Some((page << 5) as u16))?;
     let old = mdio(bus, addr, reg, None)?;
@@ -373,6 +478,11 @@ pub const LINK: u32 = 0xc3;
 /// Timing that depends on the negotiated speed. Without it frames get lost.
 /// Returns false while the firmware uses the PHY.
 pub fn tune(bus: &mut impl Bus, link: u32) -> Result<bool> {
+    with_port(bus, |bus| tune_owned(bus, link))
+}
+
+/// Returns false while the firmware uses the PHY.
+pub(super) fn with_port<B: Bus>(bus: &mut B, work: impl FnOnce(&mut B) -> Result<()>) -> Result<bool> {
     let held = bus.read(EXTCNF);
     if firmware_transfers(bus) || held & SWFLAG != 0 {
         return Ok(false);
@@ -381,7 +491,7 @@ pub fn tune(bus: &mut impl Bus, link: u32) -> Result<bool> {
     if bus.read(EXTCNF) & SWFLAG == 0 {
         return Ok(false);
     }
-    let result = tune_owned(bus, link);
+    let result = work(bus);
     release(bus)?;
     result.map(|_| true)
 }
@@ -391,6 +501,16 @@ fn tune_owned(bus: &mut impl Bus, link: u32) -> Result<()> {
     let full = link & 1 != 0;
     let gigabit = link & 0x80 != 0;
     let slowest = link & 0xc0 == 0;
+    if family == Family::Ibex {
+        // Reception hangs without this after the cable was plugged in or out.
+        let up = link & 2 != 0;
+        paged(bus, 770, 19, |_| if up { 0x0100 } else { 0x4100 })?;
+        if !up {
+            return Ok(());
+        }
+        stay_awake(bus)?;
+        return paged(bus, 770, 16, |v| v & !0x7000 | u16::from(!full) << 12);
+    }
     let (gap, latency) = match (full, gigabit) {
         (false, false) if slowest => (0xff, 0),
         (true, false) if family >= Family::Sunrise => (0xc, 1),
@@ -467,14 +587,14 @@ fn answers(bus: &mut impl Bus) -> Result<bool> {
     }
     let id = mdio(bus, 2, 2, None);
     release(bus)?;
-    Ok(id == Ok(0x0154))
+    Ok(id == Ok(0x0154) || bus.family() == Family::Ibex && id == Ok(DESKTOP))
 }
 
 /// After a sleep the PHY may still be on the slow management bus. Switch its
 /// power off and on, as the e1000e driver does, unless the firmware uses it.
 pub fn connect(bus: &mut impl Bus) -> Result<()> {
-    let cougar = bus.family() == Family::Cougar;
-    if cougar {
+    let early = bus.family() <= Family::Cougar;
+    if early {
         // These chips do not tell.
         if answers(bus)? {
             return Ok(());
@@ -483,7 +603,9 @@ pub fn connect(bus: &mut impl Bus) -> Result<()> {
         return Ok(());
     }
     // Nothing else here takes the power of the PHY from the firmware.
-    if bus.read(FWSM) & (1 << 24 | 1 << 6) != 1 << 6 {
+    let fwsm = bus.read(FWSM);
+    let in_charge = bus.family() == Family::Ibex && fwsm & 1 << 15 != 0;
+    if fwsm & (1 << 24 | 1 << 6) != 1 << 6 || in_charge {
         return Err("firmware holds the PHY");
     }
     // The PHY gets 50 ms to load its settings.
@@ -492,7 +614,7 @@ pub fn connect(bus: &mut impl Bus) -> Result<()> {
     let _ = bus.read(STATUS);
     bus.wait_us(1000);
     bus.update(CTRL, LANPHYPC_OVERRIDE, 0);
-    if cougar {
+    if early {
         bus.wait_us(50_000);
         return Ok(());
     }
@@ -602,6 +724,10 @@ pub fn configure(bus: &mut impl Bus, rx: u64, tx: u64, len: u32) -> Result<()> {
         bus.update(q + 0x28, 0x003f003f, 0x0141001f);
     }
     bus.update(TX + 0x40, 0, 0x0d800000);
+    if bus.family() == Family::Ibex {
+        // A damaged start of a frame counts as a wrong checksum.
+        bus.write(CRC_OFFSET, 0x6565_6565);
+    }
     if bus.family() == Family::Sunrise {
         // These chips corrupt or hang the sender with three open requests.
         bus.update(0xf28, 0, 1 << 16);

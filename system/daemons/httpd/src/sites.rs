@@ -1,18 +1,13 @@
 //! The sites and the settings of the server in the registry of anyOS.
 use anyos_std::{format, vec, String, Vec};
 use libconf::{ConfClient, ConfValue, NodeKind, RegistryScope};
-use libconf_schema::{default_bool, default_int, default_string, manifest, ServiceSchema};
+use libconf_schema::{default_bool, default_string, manifest, ServiceSchema};
 
-const HTTPD_DIRS: &[&str] = &["config", "sites", "sites/default"];
+const SITES: &str = "services/httpd/sites";
+const HTTPD_DIRS: &[&str] = &["config"];
 const HTTPD_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/default_index_csv", "index.html,index.htm"),
     default_bool("config/log", true),
-    default_string("sites/default/name", "Default Web Site"),
-    default_int("sites/default/port", 80),
-    default_string("sites/default/root", "/Users/Shared/www"),
-    default_string("sites/default/index_csv", "index.html,index.htm"),
-    default_bool("sites/default/enabled", true),
-    default_string("sites/default/rewrites_blob", ""),
 ];
 const HTTPD_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "services/httpd",
@@ -46,6 +41,29 @@ pub struct SiteConfig {
 
 fn register_manifest() {
     let _ = HTTPD_SCHEMA.register();
+}
+
+/// A site for the first start. Not beside one that the user has made, it would
+/// answer in its place, and not again after the user has removed it.
+fn first_site(client: &mut ConfClient) {
+    use RegistryScope::System;
+    if !matches!(client.get(System, SITES), Err(libconf::ConfError::Remote(why)) if why == "not_found") {
+        return;
+    }
+    let base = format!("{SITES}/default");
+    if client.mkdir(System, SITES).is_err() || client.mkdir(System, &base).is_err() {
+        return;
+    }
+    let text = |value: &str| ConfValue::String(String::from(value));
+    for (key, value) in [
+        ("name", text("Default Web Site")),
+        ("port", ConfValue::Int(80)),
+        ("root", text("/Users/Shared/www")),
+        ("index_csv", text("index.html,index.htm")),
+        ("enabled", ConfValue::Bool(true)),
+    ] {
+        let _ = client.set(System, &format!("{base}/{key}"), value);
+    }
 }
 
 fn split_csv(value: &str) -> Vec<String> {
@@ -228,7 +246,8 @@ pub fn load_all_sites(default_index: &[String]) -> Vec<SiteConfig> {
     let Ok(mut client) = ConfClient::connect("httpd") else {
         return sites;
     };
-    let Ok(items) = client.list(RegistryScope::System, "services/httpd/sites") else {
+    first_site(&mut client);
+    let Ok(items) = client.list(RegistryScope::System, SITES) else {
         return sites;
     };
 

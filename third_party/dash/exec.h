@@ -62,7 +62,7 @@ union node;
 
 extern const char *pathopt;	/* set by padvance */
 
-void shellexec(char **, const char *, int)
+void shellexec(char **, const char *, int, char *)
     __attribute__((__noreturn__));
 int padvance_magic(const char **path, const char *name, int magic);
 int hashcmd(int, char **);

@@ -3,9 +3,17 @@
 #![no_std]
 #![no_main]
 
+/// Like those of the standard library, for a view behind a pipe as well.
+macro_rules! println {
+    ($($arg:tt)*) => { terminal::show(1, format!("{}\n", format_args!($($arg)*)).as_bytes()) };
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => { terminal::show(2, format!("{}\n", format_args!($($arg)*)).as_bytes()) };
+}
+
 mod terminal;
 
-use anyos_std::{args, eprintln, format, fs, ipc, print, println, process, shell, String, Vec};
+use anyos_std::{args, format, fs, ipc, process, shell, String, Vec};
 use libshellcommon::{
     interpreter::{self, ShellAction, ShellOutput, ShellState},
     LogicalOp, ScriptControl, ScriptError, ScriptExecResult, ScriptExecutor, ShellStmt,
@@ -29,7 +37,7 @@ struct Output(bool);
 impl ShellOutput for Output {
     fn write_str(&mut self, s: &str) {
         self.0 = false;
-        fs::write(1, s.as_bytes());
+        terminal::show(1, s.as_bytes());
     }
     fn write_char(&mut self, ch: char) {
         if self.0 && ch == '\n' {
@@ -48,6 +56,8 @@ fn relay(
     mut input: Option<shell::InputFeed>,
     mut output: Option<shell::FileOutput>,
 ) -> u32 {
+    // Only pipes, no terminal that completes the line ends
+    let plain = input.is_some();
     let mut buf = [0u8; 4096];
     let mut exit = None;
     // After the end of the program, others can still write into its pipe.
@@ -93,7 +103,11 @@ fn relay(
             process::sleep(5);
             continue;
         }
-        fs::write(1, &buf[..count as usize]);
+        if plain {
+            terminal::show(1, &buf[..count as usize]);
+        } else {
+            terminal::pass_on(&buf[..count as usize]);
+        }
     }
 }
 
@@ -107,7 +121,7 @@ fn relay_errors(pipe: u32) {
         if count == 0 || count == u32::MAX {
             return;
         }
-        fs::write(2, &buf[..count as usize]);
+        terminal::show(2, &buf[..count as usize]);
         left = left.saturating_sub(count as usize);
     }
 }
@@ -245,11 +259,12 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
             }
             ShellAction::PromptPassword { username } => {
                 // su asks itself, over the prompt that is already there.
-                print!("\r");
+                terminal::pass_on(b"\r");
                 foreground("/System/bin/su", &format!("su {}", username), None, None)
             }
             ShellAction::Reboot | ShellAction::Shutdown => {
-                println!("sh: use the system terminal for this action");
+                process::request_power_off(matches!(action, ShellAction::Reboot));
+                eprintln!("sh: not permitted");
                 1
             }
         };
@@ -354,6 +369,10 @@ fn main() -> u32 {
     }
     if let Some(size) = raw.strip_prefix("-t") {
         return terminal::run(&mut state, size);
+    }
+    // Without a view around it, such as in a terminal of Linux
+    if raw.is_empty() && anyos_std::fs::isatty(0) != 0 && ipc::has_terminal() {
+        return terminal::run_here(&mut state);
     }
     if !raw.is_empty() && !raw.starts_with('-') {
         let words = args::tokenize(raw);

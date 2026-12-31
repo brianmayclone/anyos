@@ -47,5 +47,5 @@ static void present(void *info, const uint32_t *pixels, int w, int h) {
 @end
 // A program that draws with OpenGL does so in drawRect:, but not into the memory of the view.
 @implementation NSView (OpenGL)
-- (void)_drawGL { if ([self isKindOfClass:[NSOpenGLView class]]) [(NSOpenGLView *)self _ready]; if ([self _draws]) @autoreleasepool { [self drawRect:_bounds]; } }
+- (void)_drawGL { if ([self isKindOfClass:[NSOpenGLView class]]) [(NSOpenGLView *)self _ready]; if ([self _draws]) @autoreleasepool { draw_view(self, _bounds); } }
 @end

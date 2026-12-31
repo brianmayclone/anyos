@@ -560,7 +560,6 @@ int WIN(GetUserGeoID, 4) GetUserGeoID(u32 kind) {
     return -1;
 }
 
-#ifndef _M_IX86
 // GEOIDs of the countries with known names
 static const struct { u16 id; u16 iso2[3], iso3[4]; const u16 *name; } places[] = {
     {12, L"AU", L"AUS", L"Australia"}, {14, L"AT", L"AUT", L"Austria"}, {21, L"BE", L"BEL", L"Belgium"},
@@ -595,7 +594,6 @@ int WIN(GetGeoInfoW, 20) GetGeoInfoW(int id, u32 kind, u16 *out, int cap, u16 la
     for (int i = 0; i < n; ++i) out[i] = text[i];
     return n;
 }
-#endif
 
 int WIN(IsValidLocale, 8) IsValidLocale(u32 id, u32 flags) {
     if ((flags != 1 && flags != 2) || id <= 0x400 || id == 0x800)

@@ -10,7 +10,7 @@ pub fn spawn(op: Operation) {
     if let Ok(thread) = process::Thread::spawn_with_stack(worker_entry, 384 * 1024, "lxemanager") {
         core::mem::forget(thread);
     } else {
-        fail("Could not start LXE Manager worker thread.");
+        fail("Could not start the setup of Linux.");
     }
 }
 

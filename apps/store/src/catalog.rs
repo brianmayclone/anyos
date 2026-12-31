@@ -5,6 +5,26 @@ use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 // Some desktop programs require an engine listed only in Debian Recommends.
 // Keep these reviewed package pairs independent of the remote AppStream feed.
 const COMPANIONS: &str = include_str!("../debian-companions.tsv");
+// AppStream sometimes lists the package with the desktop data instead
+// of the executable. Only reviewed package IDs can redirect installation.
+const PROGRAMS: &str = include_str!("../debian-programs.tsv");
+
+fn desktop_packages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PROGRAMS.lines().filter_map(|line| line.split_once('\t'))
+}
+
+pub fn desktop_data(package: &str) -> &str {
+    desktop_packages()
+        .find_map(|(data, app)| (package == app).then_some(data))
+        .unwrap_or(package)
+}
+
+fn program(package: &str) -> &str {
+    desktop_packages()
+        .find_map(|(data, app)| (package == data).then_some(app))
+        .unwrap_or(package)
+}
+
 const HEADER: &str = "anyos-store-v1\tbookworm\tamd64";
 pub const MAX_BYTES: usize = 128 * 1024;
 
@@ -42,6 +62,8 @@ pub enum PackageKey {
     Android(String),
     Mac(String),
     Native(String),
+    Bundle(String),
+    Windows(String),
     Linux(String),
 }
 
@@ -91,13 +113,25 @@ pub fn launcher<'a>(
         desktop.get(leaf).map(|path| (key, path))
     });
     let (key, first) = candidates.next()?;
-    let mut selected = key.eq_ignore_ascii_case(display).then_some(first);
+    // A package can publish a reverse-DNS desktop ID alongside a settings
+    // helper. Require both the package ID and title to match its final
+    // component, and count competing matches across the entire manifest.
+    let matches = |key: &str| {
+        key.eq_ignore_ascii_case(display)
+            || key.rsplit_once('.').is_some_and(|(namespace, leaf)| {
+                namespace.contains('.')
+                    && namespace.split('.').all(|part| !part.is_empty())
+                    && leaf == id
+                    && leaf.eq_ignore_ascii_case(display)
+            })
+    };
+    let mut selected = matches(key).then_some(first);
     let mut multiple = false;
     for (key, path) in candidates {
         if path != first {
             multiple = true;
         }
-        if key.eq_ignore_ascii_case(display) {
+        if matches(key) {
             if selected.is_some_and(|other| other != path) {
                 return None;
             }
@@ -367,7 +401,9 @@ pub fn search_debian(index: &str, known: &[Entry], query: &str) -> Vec<Entry> {
         else {
             continue;
         };
-        if !q.is_empty() && !id.contains(q) && !name.to_ascii_lowercase().contains(q) {
+        let data = id;
+        let id = program(data);
+        if !q.is_empty() && !id.contains(q) && !data.contains(q) && !name.to_ascii_lowercase().contains(q) {
             continue;
         }
         if !valid_package(id)
@@ -376,7 +412,10 @@ pub fn search_debian(index: &str, known: &[Entry], query: &str) -> Vec<Entry> {
         {
             continue;
         }
-        let entry = Entry::experimental(id, name, category);
+        let mut entry = Entry::experimental(id, name, category);
+        if data != id {
+            entry.aliases = data.into();
+        }
         if id == q {
             results.insert(0, entry);
         } else {
@@ -384,7 +423,7 @@ pub fn search_debian(index: &str, known: &[Entry], query: &str) -> Vec<Entry> {
         }
     }
     if results.is_empty() && valid_package(q) && !known.iter().any(|app| app.matches(q)) {
-        results.push(Entry::experimental(q, q, "utils"));
+        results.push(Entry::experimental(program(q), q, "utils"));
     }
     results
 }
@@ -577,6 +616,21 @@ mod tests {
     }
 
     #[test]
+    fn desktop_data_alias_installs_the_program() {
+        let apps = tested(None);
+        for query in ["codeblocks-common", "codeblocks", "Code::Blocks IDE"] {
+            let entries = debian(&apps, query);
+            assert_eq!(entries.len(), 1);
+            let app = &entries[0];
+            assert!(app.matches(query));
+            assert_eq!(app.id, "codeblocks");
+            assert_eq!(desktop_data(&app.id), "codeblocks-common");
+            assert_eq!(app.coverage, Coverage::Experimental);
+            assert_eq!(app.command().as_deref(), Some("lxe apt install -y codeblocks"));
+        }
+    }
+
+    #[test]
     fn appstream_and_manual_packages() {
         let apps = tested(None);
         assert!(debian(&apps, "").len() > 1500);
@@ -643,6 +697,25 @@ mod launcher_tests {
         assert_eq!(office_module("sdraw").unwrap().0, "libreoffice-draw");
         assert_eq!(office_module("simpress").unwrap().0, "libreoffice-impress");
         assert_eq!(office_module("Libre Office Writer").unwrap().0, "libreoffice-writer");
+    }
+
+    #[test]
+    fn package_owns_main_desktop_and_settings_helper() {
+        let entries = BTreeMap::from([
+            ("org.xfce.mousepad".into(), "/Mousepad.app".into()),
+            ("org.xfce.mousepad-settings".into(), "/Text Editor Settings.app".into()),
+            ("org.other.mousepad".into(), "/Other.app".into()),
+        ]);
+        let main = "/usr/share/applications/org.xfce.mousepad.desktop";
+        let settings = "/usr/share/applications/org.xfce.mousepad-settings.desktop";
+        let other = "/usr/share/applications/org.other.mousepad.desktop";
+        let resolve = |id, list| launcher(id, "Mousepad", &entries, || Some(list));
+        for list in [format!("{main}\n{settings}"), format!("{settings}\n{main}")] {
+            assert_eq!(resolve("mousepad", list.clone()), entries.get("org.xfce.mousepad"));
+            assert!(resolve("editor", list).is_none());
+        }
+        assert!(resolve("mousepad", format!("{settings}\n{main}\n{other}")).is_none());
+        assert!(resolve("mousepad", String::new()).is_none());
     }
 
     #[test]

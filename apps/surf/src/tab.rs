@@ -15,7 +15,7 @@ use crate::script_order::{self, Next, Slot};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const SYSTEM_FONT_REGULAR: u32 = 0;
 const SYSTEM_FONT_BOLD: u32 = 1;
@@ -284,6 +284,8 @@ pub(crate) enum PageLoadPhase {
 
 pub(crate) struct PageLoadState {
     pub(crate) cancelled: Arc<AtomicBool>,
+    /// How far the network has come with the document, see `load_progress::STEPS`.
+    pub(crate) step: Arc<AtomicU32>,
     /// Generation counter for the current navigation.
     pub(crate) generation: u32,
     /// A menu command received while the worker holds this document.
@@ -341,6 +343,7 @@ impl PageLoadState {
             generation: 0,
             print_requested: false,
             cancelled: Arc::new(AtomicBool::new(false)),
+            step: Default::default(),
             replace_history: false,
             revisit: false,
             phase: PageLoadPhase::Idle,
@@ -353,6 +356,7 @@ impl PageLoadState {
     pub(crate) fn begin_navigation(&mut self, generation: u32, replace_history: bool) {
         self.cancelled.store(true, Ordering::Relaxed);
         self.cancelled = Arc::new(AtomicBool::new(false));
+        self.step = Default::default();
         self.generation = generation;
         self.print_requested = false;
         self.replace_history = replace_history;
@@ -416,6 +420,17 @@ impl PageLoadState {
 }
 
 impl TabState {
+    pub(crate) fn accepts_frame_response(&self, node: usize, revision: u64, src: &str) -> bool {
+        self.frame_revisions.get(&node) == Some(&revision)
+            && self.webview.accepts_frame_response(node, src)
+    }
+
+    pub(crate) fn begin_frame_navigation(&mut self, node: usize) -> u64 {
+        let revision = self.frame_revisions.entry(node).or_default();
+        *revision += 1;
+        *revision
+    }
+
     /// Drop image work only once a replacement document takes over.
     pub(crate) fn clear_document_images_and_view(&mut self) {
         self.webview.navigate_clear();
@@ -423,6 +438,7 @@ impl TabState {
         self.requested_image_urls.clear();
         self.image_request_aliases.clear();
         self.requested_iframe_snapshots.clear();
+        self.frame_revisions.clear();
         self.deferred_images_inflight.clear();
         self.early_images_inflight.clear();
     }
@@ -504,12 +520,15 @@ pub(crate) struct TabState {
     pub(crate) search_instead: Option<String>,
     /// The server was refused; a warning covers the page.
     pub(crate) not_opened: Option<crate::not_opened::Refusal>,
+    pub(crate) other_browser: crate::other_browser::Notice,
     /// The document on its way answers a form that was posted.
     pub(crate) posted: bool,
     /// Parsed URL of the currently loaded page.
     pub(crate) current_url: Option<crate::http::Url>,
     /// `<title>` extracted from the last loaded page.
     pub(crate) page_title: String,
+    pub(crate) pending_site: Option<crate::start_page::Visit>,
+    pub(crate) preview_of: Option<String>,
     /// Current tab favicon pixels (ARGB8888), normally 16x16.
     pub(crate) favicon_pixels: Vec<u32>,
     pub(crate) favicon_w: u32,
@@ -525,6 +544,7 @@ pub(crate) struct TabState {
     pub(crate) status_text: String,
     /// Whether this tab is currently loading (navigation in progress).
     pub(crate) is_loading: bool,
+    pub(crate) progress: crate::load_progress::LoadProgress,
     /// Last script destination, dispatch time, and consecutive requests.
     /// User navigation resets this so an automatic reload loop cannot
     /// monopolize the tab or repeatedly discard an in-flight response.
@@ -556,6 +576,8 @@ pub(crate) struct TabState {
     pub(crate) image_request_aliases: Vec<ImageRequestAlias>,
     /// Iframe snapshot keys already queued during this navigation.
     pub(crate) requested_iframe_snapshots: Vec<String>,
+    /// Form navigations replace the child document without changing iframe.src.
+    pub(crate) frame_revisions: alloc::collections::BTreeMap<usize, u64>,
     /// Keep the bounded submitted batch until completion. A cancelled
     /// generation produces no completion for a retained document.
     pub(crate) deferred_images_inflight: Vec<DeferredImageRequest>,
@@ -566,6 +588,8 @@ pub(crate) struct TabState {
     /// External CSS has completed and background images should be discovered
     /// after the next layout refreshes the computed-style cache.
     pub(crate) css_background_scan_pending: bool,
+    /// The current document changed scale before image requests could resume.
+    pub(crate) density_images_pending: bool,
     /// Fingerprints of inline SVGs already rasterised for this document.
     /// Inline drawings were made before their styles were known, or have text,
     /// whose fonts may still arrive: look again after the next layout.
@@ -604,9 +628,12 @@ impl TabState {
             url_text: String::new(),
             search_instead: None,
             not_opened: None,
+            other_browser: Default::default(),
             posted: false,
             current_url: None,
             page_title: String::new(),
+            pending_site: None,
+            preview_of: None,
             favicon_pixels: Vec::new(),
             favicon_w: 0,
             favicon_h: 0,
@@ -616,6 +643,7 @@ impl TabState {
             pending_traversal: None,
             status_text: status("Ready"),
             is_loading: false,
+            progress: Default::default(),
             script_navigation: None,
             net_selection: None,
             net_entries: Vec::new(),
@@ -633,10 +661,12 @@ impl TabState {
             requested_image_urls: Vec::new(),
             image_request_aliases: Vec::new(),
             requested_iframe_snapshots: Vec::new(),
+            frame_revisions: alloc::collections::BTreeMap::new(),
             deferred_images_inflight: Vec::new(),
             early_images_inflight: Vec::new(),
             stylesheet_links: Default::default(),
             css_background_scan_pending: false,
+            density_images_pending: false,
             inline_svgs_wait: false,
             inline_svg_cache: alloc::collections::BTreeMap::new(),
             svg_sprites: Default::default(),
@@ -661,6 +691,11 @@ impl TabState {
         self.history.current()
     }
 
+    /// The addresses before this page, the last one first.
+    pub(crate) fn earlier(&self) -> impl Iterator<Item = &str> {
+        (1..).map_while(|steps: isize| self.history.destination(-steps).map(|(_, url)| url))
+    }
+
     /// Remember where the reader is, before the view shows something else.
     pub(crate) fn leave_place(&mut self) {
         let own = !self.js_worker_busy && self.webview.js_runtime().restores_scrolling();
@@ -680,6 +715,7 @@ impl TabState {
 
     /// A new document starts at its top.
     pub(crate) fn start_at_top(&mut self) {
+        self.density_images_pending = false;
         self.leave_place();
         self.webview.scroll_view().set_scroll_offsets(0, 0);
     }
@@ -703,7 +739,7 @@ impl TabState {
         } else if !self.url_text.is_empty() {
             &self.url_text
         } else {
-            "New Tab"
+            anyos_std::i18n::t("New Tab")
         };
         String::from(base)
     }
@@ -747,8 +783,21 @@ pub(crate) fn open_typed(text: &str) {
             return;
         }
     };
-    st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
-    navigate(&url);
+    open_from_bar(&url, instead);
+}
+
+/// Search for these words, even if they look like an address.
+pub(crate) fn search(words: &str) {
+    let config = &crate::state().config;
+    if let Some(template) = crate::address::template(&config.search_engine, &config.search_url) {
+        open_from_bar(&crate::address::search_url(template, words), None);
+    }
+}
+
+fn open_from_bar(url: &str, instead: Option<String>) {
+    let st = crate::state();
+    st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(url);
+    navigate(url);
     st.tabs[st.active_tab].search_instead = instead;
     // The keys now belong to the page, and the next click into the address
     // field selects the address again.
@@ -779,7 +828,11 @@ pub(crate) fn stay_with_status(index: usize, message: String) {
         if let Some(dom) = tab.webview.dom() {
             crate::resources::queue_favicon(dom, &url, index);
         }
-        crate::pump_deferred_images_for_tab(index);
+        if tab.density_images_pending {
+            crate::rendering::refresh_density_images(index);
+        } else {
+            crate::pump_deferred_images_for_tab(index);
+        }
     } else {
         tab.load_state.mark_failed();
         tab.url_text.clear();
@@ -908,6 +961,7 @@ fn open(url_str: &str, visit: Visit) {
         url,
         cookies,
         generation,
+        step: st.tabs[st.active_tab].load_state.step.clone(),
     });
     crate::ensure_net_poll_timer();
 }
@@ -964,6 +1018,7 @@ pub(crate) fn navigate_post(url_str: &str, posted: crate::http::Posted) {
         posted,
         cookies,
         generation,
+        step: st.tabs[st.active_tab].load_state.step.clone(),
     });
     crate::ensure_net_poll_timer();
 }

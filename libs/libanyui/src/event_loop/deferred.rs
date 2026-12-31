@@ -3,7 +3,7 @@
 use super::focus::accepts_input;
 use crate::control::{self, ControlId, ControlKind};
 use crate::state::{state, AnyuiState};
-use crate::{compositor as comp, controls::textfield::TextField, syscall::uptime_ms};
+use crate::{compositor as comp, controls::date_time_picker::DateTimePicker, controls::textfield::TextField, syscall::uptime_ms};
 use alloc::collections::VecDeque;
 
 type Event = [u32; 5];
@@ -93,10 +93,21 @@ fn valid_target(st: &AnyuiState, window: ControlId, target: ControlId) -> bool {
         && accepts_input(&st.controls, window, target)
 }
 
+/// Fields whose owner decides where Tab goes.
+pub(super) fn captures_tab(c: &alloc::boxed::Box<dyn control::Control>) -> bool {
+    control::cast_ref::<TextField>(c, ControlKind::TextField).is_some_and(|field| field.captures_tab())
+        || control::cast_ref::<DateTimePicker>(c, ControlKind::DateTimePicker).is_some_and(|field| field.captures_tab())
+}
+
+/// Tab still has a part to go to within this field, its owner need not know.
+pub(super) fn tab_stays(c: &alloc::boxed::Box<dyn control::Control>, modifiers: u32) -> bool {
+    control::cast_ref::<DateTimePicker>(c, ControlKind::DateTimePicker)
+        .is_some_and(|field| field.captures_tab() && !field.tab_leaves(modifiers))
+}
+
 fn reserved(st: &AnyuiState, id: ControlId) -> bool {
     control::find_idx(&st.controls, id)
-        .and_then(|i| control::cast_ref::<TextField>(&st.controls[i], ControlKind::TextField))
-        .is_some_and(|field| field.captures_tab())
+        .is_some_and(|i| captures_tab(&st.controls[i]))
 }
 
 fn valid(st: &AnyuiState) -> bool {

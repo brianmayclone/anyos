@@ -6,6 +6,7 @@
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod capture;
+pub(crate) mod commands;
 mod debug;
 pub(crate) mod accounts;
 pub(crate) mod print;
@@ -16,8 +17,9 @@ mod display;
 pub(crate) mod driver_visit;
 mod filesystem;
 pub(crate) mod helpers;
-mod io;
+pub(crate) mod io;
 mod ipc;
+mod last_sync;
 #[cfg(target_arch = "x86_64")]
 mod monitor;
 pub(crate) mod net;

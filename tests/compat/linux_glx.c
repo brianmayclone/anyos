@@ -40,6 +40,35 @@ static void paint(Display *dpy, Window window, const unsigned char color[3]) {
     require(rgb == (unsigned long)((color[0] << 16) | (color[1] << 8) | color[2]), "front buffer");
 }
 
+static unsigned long shown(Display *dpy, Window window, int x, int y) {
+    XImage *image = XGetImage(dpy, window, x, y, 1, 1, AllPlanes, ZPixmap);
+    require(image != NULL, "XGetImage");
+    unsigned long rgb = XGetPixel(image, 0, 0) & 0xffffff;
+    XDestroyImage(image);
+    return rgb;
+}
+
+/* Only the named part may change. Clutter draws nothing outside of it. */
+static void check_part(Display *dpy, int screen, Window window, const unsigned char color[3]) {
+    require(strstr(glXQueryExtensionsString(dpy, screen), "GLX_MESA_copy_sub_buffer") != NULL,
+            "GLX_MESA_copy_sub_buffer missing");
+    void (*copy)(Display *, GLXDrawable, int, int, int, int) =
+        (void *)glXGetProcAddressARB((const GLubyte *)"glXCopySubBufferMESA");
+    unsigned long old = (color[0] << 16) | (color[1] << 8) | color[2];
+    glClearColor(0, 1, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    copy(dpy, window, 16, 8, 32, 24);
+    glXWaitGL();
+    XSync(dpy, False);
+    const int bottom = HEIGHT - 1 - 8, top = HEIGHT - 8 - 24;
+    require(shown(dpy, window, 16, bottom) == 0x00ff00 && shown(dpy, window, 47, top) == 0x00ff00,
+            "part not copied");
+    require(shown(dpy, window, 15, bottom) == old && shown(dpy, window, 48, top) == old &&
+            shown(dpy, window, 16, bottom + 1) == old && shown(dpy, window, 47, top - 1) == old &&
+            shown(dpy, window, 16, 8) == old, "copied outside of the part");
+    puts("GLX part PASS");
+}
+
 static void check_pbuffer(Display *dpy, int screen, GLXContext context, XVisualInfo *visual) {
     int attributes[] = { GLX_DRAWABLE_TYPE, GLX_PBUFFER_BIT, GLX_RENDER_TYPE, GLX_RGBA_BIT,
                          GLX_VISUAL_ID, (int)visual->visualid, None };
@@ -114,6 +143,7 @@ int main(int argc, char **argv) {
     const unsigned char colors[][3] = { {0xe1,0x15,0x25}, {0x11,0x3b,0xd4} };
     for (int i = 0; i < 2; ++i) {
         paint(dpy, window, colors[i]);
+        check_part(dpy, screen, window, colors[i]);
         XEvent e;
         do {
             XNextEvent(dpy, &e);

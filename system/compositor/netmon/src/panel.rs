@@ -554,8 +554,8 @@ impl Panel<'_> {
             if w.current(ap) {
                 button = "Disconnect";
                 valid = true;
-            } else if !capable {
-                self.hint(18, 207, "Profile unavailable on this adapter");
+            } else if !capable && w.message.is_empty() {
+                self.problem(18, 207, 304, wireless::unsupported(ap.security));
             } else if ap.security == net::WifiSecurity::Open {
                 self.hint(18, 207, "Open network · no encryption");
             }

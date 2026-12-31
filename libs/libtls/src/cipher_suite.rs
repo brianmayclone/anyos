@@ -111,6 +111,8 @@ pub enum NamedGroup {
     X25519 = 0x001D,
     /// secp256r1 / P-256 (fallback)
     Secp256r1 = 0x0017,
+    /// secp384r1 / P-384. Some servers accept no other of ours.
+    Secp384r1 = 0x0018,
 }
 
 /// Signature algorithms (RFC 8446 Section 4.2.3).

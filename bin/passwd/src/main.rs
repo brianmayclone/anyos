@@ -47,6 +47,9 @@ fn main() {
         let ret = anyos_std::users::chpasswd(username, old_password, new_password);
         if ret == 0 {
             anyos_std::println!("passwd: password updated for '{}'", username);
+            forget_hint(caller_uid, username);
+        } else if ret == anyos_std::users::NOT_SAVED {
+            anyos_std::println!("passwd: the new password could not be saved, the old one still works");
         } else if !is_root {
             anyos_std::println!("passwd: authentication failed or permission denied");
         } else {
@@ -81,9 +84,35 @@ fn main() {
     let ret = anyos_std::users::chpasswd(username, &old_pw, &new_pw);
     if ret == 0 {
         anyos_std::println!("passwd: password updated for '{}'", username);
+        forget_hint(caller_uid, username);
+    } else if ret == anyos_std::users::NOT_SAVED {
+        anyos_std::println!("passwd: the new password could not be saved, the old one still works");
     } else if !is_root {
         anyos_std::println!("passwd: authentication failed or permission denied");
     } else {
         anyos_std::println!("passwd: failed to update password for '{}'", username);
+    }
+}
+
+/// The hint of the account on the sign-in screen belonged to the old password.
+/// Only root changes the password of another account.
+fn forget_hint(caller: u16, username: &str) {
+    let mut own = [0u8; 32];
+    let len = anyos_std::process::getusername(caller, &mut own) as usize;
+    if own.get(..len) == Some(username.as_bytes()) {
+        let _ = libconf_schema::profile("passwd").write_string("password_hint", "");
+        return;
+    }
+    let mut list = anyos_std::vec![0u8; 16384];
+    let len = (anyos_std::users::listusers(&mut list) as usize).min(list.len());
+    let uid = core::str::from_utf8(&list[..len]).ok().and_then(|text| {
+        text.lines().find_map(|line| {
+            let mut fields = line.split(':');
+            let uid = fields.next()?.parse::<u16>().ok()?;
+            (fields.next() == Some(username)).then_some(uid)
+        })
+    });
+    if let (Some(uid), Ok(mut client)) = (uid, libconf::ConfClient::connect("passwd")) {
+        let _ = client.set_for_user(uid, "profiles/password_hint", libconf::ConfValue::String("".into()));
     }
 }

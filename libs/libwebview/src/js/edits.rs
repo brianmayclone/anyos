@@ -37,7 +37,7 @@ impl JsRuntime {
     pub fn apply_mutations(&mut self, dom: &mut Dom) -> BTreeMap<i64, usize> {
         self.document_changed();
         let mut mutations = core::mem::take(&mut self.mutations);
-        let host_side_effects: Vec<DomMutation> = mutations
+        let mut host_side_effects: Vec<DomMutation> = mutations
             .iter()
             .filter(|m| {
                 matches!(
@@ -76,6 +76,20 @@ impl JsRuntime {
                 _ => {}
             }
         }
+
+        // Forms and fields may have been made in the same turn.
+        host_side_effects.retain_mut(|effect| match effect {
+            DomMutation::FormSubmit { form_node_id: node }
+            | DomMutation::FormReset { form_node_id: node }
+            | DomMutation::ChooseFiles { node_id: node } => {
+                match resolve_id(*node as i64, &id_map, &self.real_node_ids) {
+                    Some(real) => *node = real,
+                    None => return false,
+                }
+                true
+            }
+            _ => true,
+        });
 
         // A virtual element becomes a real arena node at commit. Keep its
         // object identity and update the dispatch ID, including any listeners

@@ -21,6 +21,8 @@ mod parser;
 mod types;
 #[path = "../../apps/forger/src/render/gpu_shaders.rs"]
 mod rich;
+#[path = "../../apps/forger/src/render/fsr.rs"]
+mod fsr;
 #[path = "../../apps/forger/src/render/shaders.rs"]
 mod plain;
 #[path = "../../apps/forger/src/render/traced_shader.rs"]
@@ -49,6 +51,12 @@ fn operations(module: &[u32]) -> Vec<u32> {
 }
 
 fn check(name: &str, source: &str, stage: u32) -> Vec<u32> {
+    // libgl does not mind these words, other drivers refuse the shader.
+    const RESERVED: &str = " asm class union enum typedef template this packed goto switch default inline noinline volatile public static extern external interface long short double half fixed unsigned superp input output sizeof cast namespace using sampler1D sampler3D ";
+    let code: String = source.lines().map(|l| l.split("//").next().unwrap()).collect::<Vec<_>>().join("\n");
+    for word in code.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()) {
+        assert!(!RESERVED.contains(&format!(" {word} ")), "{name}: `{word}` is reserved");
+    }
     let module = words(source, stage);
     let found = operations(&module);
     if let Ok(validator) = std::env::var("SPIRV_VAL") {
@@ -74,10 +82,11 @@ fn every_shader_of_forger_is_valid() {
         check(name, source, types::GL_VERTEX_SHADER);
     }
     for (name, source) in [
+        ("sprays", rich::FS_SPRAYS),
         ("terrain", rich::FS_TERRAIN), ("layered", &land), ("traced", &lit), ("tint", rich::FS_TINT), ("copy", rich::FS_COPY),
         ("occlusion", rich::FS_OCCLUSION), ("bright", rich::FS_BRIGHT), ("blur", rich::FS_BLUR), ("rays", rich::FS_RAYS),
         ("mist", rich::FS_MIST), ("beams", rich::FS_BEAMS), ("focus", rich::FS_FOCUS), ("picture", rich::FS_PICTURE),
-        ("gather", rich::FS_GATHER), ("moves", rich::FS_MOVES), ("sharp", rich::FS_SHARP), ("smooth", rich::FS_SMOOTH),
+        ("gather", rich::FS_GATHER), ("moves", rich::FS_MOVES), ("sharp", rich::FS_SHARP), ("easu", fsr::FS_EASU), ("rcas", fsr::FS_RCAS), ("smooth", rich::FS_SMOOTH),
         ("shore", rich::FS_SHORE), ("ice", rich::FS_ICE), ("block", plain::FS_BLOCK), ("shadow", plain::FS_SHADOW), ("sky", plain::FS_SKY),
         ("glass", plain::FS_GLASS), ("refract", plain::FS_GLASS_REFRACT), ("water", plain::FS_WATER),
         ("reflect", plain::FS_REFLECT), ("mirror", plain::FS_MIRROR), ("fall", plain::FS_FALL), ("bubble", plain::FS_BUBBLE), ("smoke", plain::FS_SMOKE),
@@ -90,6 +99,8 @@ fn every_shader_of_forger_is_valid() {
 fn discarding_blocks_and_every_operation_are_valid() {
     let found = check("discard", "void main() { gl_FragColor = vec4(1.0); discard; gl_FragColor = vec4(0.5); }", types::GL_FRAGMENT_SHADER);
     assert_eq!(found.iter().filter(|o| **o == 252).count(), 1);
+    let found = check("cut", "uniform float a; void main() { if (a < 0.5) discard; gl_FragColor = vec4(1.0); }", types::GL_FRAGMENT_SHADER);
+    assert!(found.contains(&250) && found.contains(&252));
     let found = check("blocks", "uniform float a; uniform sampler2D t; varying vec2 uv;
         void main() { vec4 c = vec4(0.0); if (a > 0.5) { c = texture2D(t, uv); if (a > 0.8) { c.x = 1.0; } else { c.yz = uv; } }
         gl_FragColor = c; }", types::GL_FRAGMENT_SHADER);

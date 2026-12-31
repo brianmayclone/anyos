@@ -373,7 +373,7 @@ pub(crate) fn management_loop(
             let status = process::try_waitpid(*login_tid);
             if status != process::STILL_RUNNING {
                 let is_crash = status > 128 && status < 256;
-                let is_cancelled = status == u32::MAX;
+                let is_cancelled = status == u32::MAX || super::bootstrap::no_account(*login_tid, status);
 
                 if is_crash || is_cancelled {
                     login_retries += 1;
@@ -397,7 +397,7 @@ pub(crate) fn management_loop(
                         *login_pending = false;
                         login_failed = true;
                     } else {
-                        let new_tid = process::spawn("/System/login", "");
+                        let new_tid = super::bootstrap::spawn_sign_in();
                         if new_tid != u32::MAX {
                             *login_tid = new_tid;
                             println!("compositor: login re-spawned (TID={})", new_tid);
@@ -773,7 +773,7 @@ fn persist_last_login_user(username: &str) {
 /// Use a language for the system menu and for every program started from now on.
 pub(super) fn apply_language(lang: Option<&str>) {
     let lang = lang
-        .filter(|v| matches!(*v, "en" | "de" | "fr" | "it" | "gsw"))
+        .filter(|v| anyos_std::i18n::LANG_CODES.contains(v))
         .unwrap_or("en");
     anyos_std::env::set("LANG", lang);
     acquire_lock();

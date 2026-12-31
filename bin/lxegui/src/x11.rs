@@ -15,10 +15,13 @@ use libdesktop::dock_icon;
 mod background;
 mod buttons;
 mod clipboard;
+mod file_paths;
 mod crossing;
 mod xi;
 mod drawable;
+mod embed;
 mod keyring;
+mod links;
 mod glx;
 mod indirect;
 #[path = "x11/indirect/software.rs"]
@@ -26,12 +29,13 @@ mod software;
 mod present;
 mod protocol;
 mod record;
+mod shaped;
 pub(crate) mod shared;
 pub(crate) mod shm;
 mod size;
 mod tray_menu;
 use core::cell::{Cell, RefCell};
-use drawable::{value, Drawables, GraphicsContext};
+use drawable::{shape, value, Drawables, GraphicsContext};
 use protocol::{coord, id, put16, put32, word, State};
 
 const DISPLAY_CLOSED: &str = "display connection closed";
@@ -160,6 +164,7 @@ struct View {
     window: ui::Window,
     canvas: ui::Canvas,
     inputs: Events,
+    drop_target: clipboard::drop::Target,
     locked: Rc<Cell<bool>>,
     changes: size::Changes,
 }
@@ -219,10 +224,11 @@ struct Display {
     program: String,
     tray: BTreeMap<u32, TrayItem>,
     tree: Drawables,
+    embed: embed::Embed,
     base: u32,
     glx: glx::Glx,
     present_events: present::Present,
-    /// The client can pass descriptors, so it may use the graphics card.
+    /// Direct rendering needs both a local socket and a render node.
     local: bool,
     descriptors: transport::Descriptors,
     shared: shared::Shared,
@@ -418,9 +424,13 @@ impl Display {
         let title = if flags & ui::WIN_FLAG_BORDERLESS != 0 { 0 } else {
             dpi::scale_size(28, self.desktop.scale)
         };
-        if surface.depth == 32 && flags & ui::WIN_FLAG_BORDERLESS != 0 {
-            win.set_color(0);
+        if flags & ui::WIN_FLAG_BORDERLESS != 0 {
+            if surface.depth == 32 || self.tree.shapes.is_cut(xid) {
+                win.set_color(0);
+            }
+            self.tree.shapes.frameless.insert(xid);
         }
+        let surface = self.tree.get(xid)?;
         let canvas = ui::Canvas::new(lw, lh);
         if !canvas.set_pixel_size(cw, ch) && (lw, lh) != (cw, ch) {
             win.destroy();
@@ -542,7 +552,11 @@ impl Display {
             let exit = fullscreen_event.clone();
             win.on_fullscreen_enter(move |_| enter.set(Some(true)));
             win.on_fullscreen_exit(move |_| exit.set(Some(false)));
-            win.set_fullscreen_capable(self.state.fullscreen(xid));
+            if self.state.fullscreen(xid) {
+                win.enter_fullscreen_with_escape();
+            } else {
+                win.set_fullscreen_capable(false);
+            }
         }
         let changes = size::Changes::default();
         if resizable {
@@ -551,6 +565,7 @@ impl Display {
             let maximized = changes.maximized.clone();
             win.on_maximized(move |on| maximized.set(Some(on)));
         }
+        let drop_target = clipboard::drop::Target::attach(&canvas);
         self.views.insert(
             xid,
             View {
@@ -563,6 +578,7 @@ impl Display {
                 display_size: Cell::new((cw, ch)),
                 canvas,
                 inputs,
+                drop_target,
                 locked,
                 changes,
             },
@@ -1120,7 +1136,8 @@ impl Display {
         let s = self.tree.get(xid)?;
         if s.events & (1 << 15) != 0
             && protocol::map_state(&self.tree, xid) == 2
-            && self.views.keys().any(|&top| self.tree.belongs(xid, top))
+            && (self.views.keys().any(|&top| self.tree.belongs(xid, top))
+                || self.embed.shown(self.tree.outermost(xid)))
         {
             let mut expose = packet(12);
             put32(&mut expose, 4, xid);
@@ -1140,7 +1157,9 @@ impl Display {
     }
 
     fn client_size(&self, xid: u32, size: (u32, u32)) -> (u32, u32) {
-        if !self.tree.get(xid).is_ok_and(|s| s.parent == ROOT && !s.override_redirect) {
+        if self.embed.parent(xid).is_some()
+            || !self.tree.get(xid).is_ok_and(|s| s.parent == ROOT && !s.override_redirect)
+        {
             return size;
         }
         let (_, _, w, h) = self.desktop.area;
@@ -1204,7 +1223,7 @@ impl Display {
             send(fd, &event)?;
         }
         self.dirty = true;
-        if xid == self.tree.top && !self.tray.contains_key(&xid) {
+        if xid == self.tree.top && !self.tray.contains_key(&xid) && self.embed.parent(xid).is_none() {
             self.open()?;
             if activate {
                 Self::set_focus(&self.tree, &mut self.focus, &self.xi, self.pointer, fd, xid, 1)?;
@@ -1328,7 +1347,8 @@ impl Display {
         else { return Ok(false) };
         if axes[2] != view.windowed.is_some() {
             if axes[2] {
-                view.window.set_fullscreen_capable(true);
+                // Slide shows and players have their own use for Escape.
+                view.window.enter_fullscreen_with_escape();
             } else {
                 view.window.exit_fullscreen();
             }
@@ -1423,6 +1443,7 @@ impl Display {
                     Err(code) => return error(code, xid),
                 };
                 self.release_grabs(xid);
+                self.xi.release_hidden(&self.tree);
                 self.close_view(xid);
                 if let Some(item) = self.tray.get_mut(&xid) {
                     item.native = None;
@@ -1499,7 +1520,7 @@ impl Display {
                                         .title(xid)
                                         .and_then(|b| core::str::from_utf8(b).ok())
                                         .filter(|s| !s.is_empty())
-                                        .unwrap_or("LXE");
+                                        .unwrap_or("Linux");
                                     ui::show_notification(
                                         title,
                                         msg,
@@ -1779,7 +1800,7 @@ impl Display {
                 let mut out = protocol::reply(SEQUENCE.load(Ordering::Relaxed), children.len() * 4);
                 put32(&mut out, 8, ROOT);
                 if win != ROOT {
-                    put32(&mut out, 12, self.tree.get(win)?.parent);
+                    put32(&mut out, 12, self.embed.parent(win).unwrap_or(self.tree.get(win)?.parent));
                 }
                 put16(&mut out, 16, children.len() as u16);
                 for (i, &id) in children.iter().enumerate() {
@@ -1927,7 +1948,7 @@ impl Display {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
                 }
             }
-            16..=21 | 44..=46 | 49..=50 | 78..=85 | 88 | 91..=92 | 94..=97 | 101..=106 | 112 | 119 => {
+            16..=21 | 44..=46 | 49..=50 | 78..=85 | 88 | 91..=92 | 94..=97 | 101..=108 | 112 | 115 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                     if reply.first() == Some(&0) {
@@ -2202,6 +2223,10 @@ impl Display {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 send(fd, &keyring::answer(seq, b, &self.program, &mut libkeyring::System))?;
             }
+            links::OPCODE => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                send(fd, &links::answer(seq, b, super::open_page))?;
+            }
             protocol::XINERAMA => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 let valid = b.len() >= 8 && (id(b, 4) == ROOT || self.tree.get(id(b, 4)).is_ok());
@@ -2221,6 +2246,8 @@ impl Display {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 send(fd, &self.state.cursor_name(seq, b))?;
             }
+            shape::OPCODE => self.reshape(fd, b)?,
+            protocol::XFIXES if b[1] == 21 && b.len() == 20 => self.reshape(fd, b)?,
             protocol::XFIXES => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 send(fd, &self.regions.request(seq, b, self.base))?;
@@ -2456,17 +2483,6 @@ impl Display {
                 }
                 self.dirty |= dest.mapped;
             }
-            // ForceScreenSaver targets this virtual display only. It has
-            // no idle timer or screensaver, so neither Reset nor Active
-            // affects the host session.
-            115 => {
-                let seq = SEQUENCE.load(Ordering::Relaxed);
-                if b.len() != 4 {
-                    send(fd, &protocol::error(seq, 16, 115, 0))?;
-                } else if b[1] > 1 {
-                    send(fd, &protocol::error(seq, 2, 115, b[1] as u32))?;
-                }
-            }
             127 => {}
             op => {
                 anyos_std::println!("lxe gui: unsupported X11 request {}", op);
@@ -2567,11 +2583,6 @@ fn shared_memory(
 }
 
 impl Connection {
-    fn new(socket: Socket, base: u32) -> Self {
-        let local = transport::is_local(socket.0);
-        Self::with(Some(socket), local, base)
-    }
-
     fn with(socket: Option<Socket>, local: bool, base: u32) -> Self {
         Self {
             socket,
@@ -2689,12 +2700,16 @@ impl Connection {
                 }
                 if clipboard::is_for_bridge(request) && before.iter_mut().chain(after.iter_mut())
                     .find(|c| c.base == clipboard::BASE)
-                    .is_some_and(|c| clipboard::request(&mut c.display, request))
+                    .is_some_and(|c| clipboard::request(&mut c.display, self.base, request))
                 {
                     // Done.
                 } else if matches!(request[0], 22..=24) {
+                    let to_bridge = request[0] == 24 && request.len() == 24
+                        && selections.owner(id(request, 8)).is_some_and(|o| o.0 == clipboard::BASE);
                     let valid = |win| {
                         let base = win & !protocol::RESOURCE_MASK;
+                        // The toolkit may own a helper window on this connection.
+                        if to_bridge && base != self.base { return false; }
                         let is_window = |d: &Display| {
                             d.base == base && d.tree.get(win).is_ok_and(|s| s.parent != 0)
                         };
@@ -2760,6 +2775,8 @@ impl Connection {
                             send(fd, &protocol::error(sequence, 11, 55, 0))?,
                         Ok(gc) => { self.display.gc.insert(xid, gc); }
                     }
+                } else if embed::request(fd, sequence, request, &mut self.display, before, after)? {
+                    // Done.
                 } else if let Some(owner) =
                     protocol::drawable_owner(request).filter(|&base| base != self.base)
                 {
@@ -2792,8 +2809,9 @@ impl Connection {
                         )?;
                     }
                 } else {
-                    self.display.request(fd, request, None, (fd, sequence), (before, after))?;
+                    self.display.request(fd, request, None, (fd, sequence), (&mut *before, &mut *after))?;
                     if request[0] == 4 {
+                        embed::settle(fd, sequence, &mut self.display, before, after);
                         events = selections.retire(1, |_, win| {
                             win & !protocol::RESOURCE_MASK == self.base
                                 && !self.display.tree.surfaces.contains_key(&win)
@@ -2851,6 +2869,7 @@ fn sockets(clients: &[Connection]) -> Vec<u32> {
 
 pub(super) fn serve(
     listener: Socket,
+    direct: bool,
     mut mesa: Option<crate::virpipe::Server>,
     child: &mut super::Client,
     application: &str,
@@ -2891,7 +2910,7 @@ pub(super) fn serve(
                     next = (next - 1) % 126 + 2;
                 }
                 idle_ms = 5;
-                let mut connection = Connection::new(socket, next << 21);
+                let mut connection = Connection::with(Some(socket), direct, next << 21);
                 connection.display.application = String::from(application);
                 connection.display.program = String::from(program);
                 if let Some(first) = clients.first() {
@@ -3008,6 +3027,7 @@ pub(super) fn serve(
             }
             index += 1;
         }
+        embed::tend(&mut clients);
         clipboard.step(now, &mut clients, &mut selections);
         background.check(now, &clients, child, application);
         let visible = clients.iter().any(|c| c.display.visible());
@@ -3016,6 +3036,7 @@ pub(super) fn serve(
             let artwork = clients.iter().find_map(|c| c.display.tray_artwork.clone());
             let changed = artwork.as_ref().map(Rc::as_ptr) != tray_artwork.as_ref().map(Rc::as_ptr);
             tray_artwork = artwork;
+            embed::show(&mut clients);
             for client in &mut clients {
                 if changed && !client.display.tray.is_empty() {
                     client.display.dirty = true;

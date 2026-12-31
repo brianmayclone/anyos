@@ -75,9 +75,7 @@ pub fn show() {
         rows.push(None);
         for template in group.members {
             let node = tree.add_child(root, t(template.title));
-            if let Some(icon) = ui::Icon::system(template.icon, ui::IconType::Outline, tc.accent, 16) {
-                tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-            }
+            tree.set_node_symbol(node, template.icon, tc.accent);
             rows.push(Some(template));
         }
         tree.set_expanded(root, at == 0);

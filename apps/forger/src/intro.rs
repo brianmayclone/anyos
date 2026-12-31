@@ -71,7 +71,12 @@ fn center((eye, target): (V3, V3)) -> V3 {
 }
 
 pub fn next(s: &mut GameState, now: u32) -> Option<View> {
+    let speaks = crate::voices::heard(s);
     let intro = s.intro.as_mut()?;
+    if speaks && intro.duration != 0 {
+        // A recording that came late is still heard to its end.
+        intro.duration = intro.duration.max(now.wrapping_sub(intro.since) + 700);
+    }
     if intro.duration != 0 && now.wrapping_sub(intro.since) >= intro.duration {
         intro.line += 1;
         if intro.line == LINES.len() {

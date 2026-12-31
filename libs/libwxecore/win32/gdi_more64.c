@@ -22,27 +22,6 @@ int BitBlt(Handle, int, int, int, int, Handle, int, int, u32);
 DISPATCH_IMPORT int ClientToScreen(Handle, Point *);
 DISPATCH_IMPORT int GetClientRect(Handle, Rect *);
 
-EXPORT int FrameRgn(Handle dc, Handle region, Handle brush, int w, int h) {
-    static const signed char moves[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-    Rect box;
-    if (!brush || w <= 0 || h <= 0 || !GetRgnBox(region, &box)) return fail_with(87);
-    Handle inner = CreateRectRgn(0, 0, 0, 0), moved = CreateRectRgn(0, 0, 0, 0);
-    int ok = inner && moved && CombineRgn(inner, region, 0, 5); // RGN_COPY
-    for (unsigned i = 0; i < 4 && ok; ++i) {
-        CombineRgn(moved, region, 0, 5);
-        OffsetRgn(moved, moves[i][0] * w, moves[i][1] * h);
-        ok = CombineRgn(inner, inner, moved, 1); // RGN_AND
-    }
-    if (ok) ok = CombineRgn(inner, region, inner, 4) && SaveDC(dc); // RGN_DIFF
-    if (ok) {
-        ExtSelectClipRgn(dc, inner, 1);
-        ok = FillRect(dc, &box, brush) != 0;
-        RestoreDC(dc, -1);
-    }
-    DeleteObject(inner);
-    DeleteObject(moved);
-    return ok;
-}
 EXPORT int GetDCOrgEx(Handle dc, Point *out) {
     if (!out) return fail_with(87);
     *out = (Point){0, 0};

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// anyOS currently publishes one active IPv4 adapter. Loopback and stale
-// configurations are not separate entries in GetAdaptersInfo.
+// IP Helper exposes the active IPv4 adapter, or the configured loopback
+// interface when offline. GetAdaptersInfo and connectivity queries stay
+// limited to hardware.
 #include "dispatcher.h"
 #include <stddef.h>
 #ifdef _M_IX86
@@ -92,6 +93,33 @@ static u32 adapter_info(Adapter *out, u32 *bytes, unsigned char live[24]) {
     return 0;
 }
 
+// SYS_NET_CONFIG command 5 counts hardware only. Command 7 also describes
+// the local link, including on an isolated network stack.
+enum { SOFTWARE_LOOPBACK = 24 };
+static u32 address_info(Adapter *out, uint8_t live[24]) {
+    u32 bytes = sizeof *out;
+    u32 error = adapter_info(out, &bytes, live);
+    if (error != 232) return error;
+    uint8_t configs[8][128];
+    u32 count = WxeNetworkInfo(7, configs);
+    if (count > 8) return 5;
+    for (u32 i = 0; i < count; ++i) {
+        const uint8_t *cfg = configs[i];
+        if (cfg[0] != 2 || cfg[18] != 127) continue;
+        if (!cfg[1] || cfg[1] > 16) return 13;
+        for (size_t j = 0; j < sizeof *out; ++j) ((uint8_t *)out)[j] = 0;
+        out->index = i + 1;
+        out->type = SOFTWARE_LOOPBACK;
+        for (unsigned j = 0; j < cfg[1]; ++j) out->name[j] = (char)cfg[2 + j];
+        __builtin_memcpy(out->description, "Loopback", sizeof "Loopback");
+        // Only address and netmask. No router, name server or MAC.
+        for (unsigned j = 0; j < 24; ++j) live[j] = j < 8 ? cfg[18 + j] : 0;
+        live[22] = 1;
+        return 0;
+    }
+    return 232;
+}
+
 // An interface has three names: its index, a LUID (type and number) and a
 // GUID. WXE derives the GUID from the index, so that it stays the same.
 typedef struct { u32 a; uint16_t b, c; uint8_t d[8]; } InterfaceGuid;
@@ -118,13 +146,14 @@ static uint64_t interface_luid(const Adapter *a) {
     return ((uint64_t)a->type << 48) | ((uint64_t)a->index << 24);
 }
 static u32 interface_info(Adapter *info, unsigned char live[24]) {
-    u32 bytes = sizeof *info, error = adapter_info(info, &bytes, live);
+    u32 error = address_info(info, live);
     return error == 232 ? 2 : error; // no adapter: ERROR_FILE_NOT_FOUND
 }
 int wxe_network_guid(void *out) {
     Adapter info;
     unsigned char live[24];
-    if (interface_info(&info, live)) return 0;
+    u32 bytes = sizeof info;
+    if (adapter_info(&info, &bytes, live)) return 0;
     *(InterfaceGuid *)out = interface_guid(info.index);
     return 1;
 }
@@ -189,15 +218,22 @@ u32 WIN(GetIfEntry2, 4) GetIfEntry2(InterfaceRow *row) {
     for (unsigned i = 0; i < info.address_length && i < 8; ++i) row->address[i] = row->permanent[i] = info.mac[i];
     row->mtu = 1500;
     row->type = info.type;
-    row->physical_medium = 14; // NdisPhysicalMedium802_3, media type 802.3
-    row->access = 2;           // broadcast
-    row->flags = 0x05;         // hardware interface with a connector
+    if (info.type == SOFTWARE_LOOPBACK) {
+        row->media = 17; // NdisMediumLoopback
+        row->access = 1; // loopback
+    } else {
+        row->physical_medium = 14; // NdisPhysicalMedium802_3, media type 802.3
+        row->access = 2;           // broadcast
+        row->flags = 0x05;         // hardware interface with a connector
+    }
     row->status = row->connected = live[22] ? 1 : 2;
     row->admin = 1;
     row->connection = 1; // dedicated
     row->send_speed = row->receive_speed = UINT64_MAX; // unknown
     return 0;
 }
+
+#include "interface_table.h"
 
 // WinRT uses the same capability-checked interface inventory as IP Helper.
 // Changes in link, IPv4 address or gateway are observable without probing
@@ -297,7 +333,8 @@ u32 WIN(GetBestRoute, 12) GetBestRoute(u32 dest, u32 source, IpRoute *out) {
     unsigned char live[24];
     u32 ip, mask, gateway;
     if (!out) return 87;
-    if (interface_info(&info, live)) return 1231; // ERROR_NETWORK_UNREACHABLE
+    u32 bytes = sizeof info;
+    if (adapter_info(&info, &bytes, live)) return 1231; // ERROR_NETWORK_UNREACHABLE
     __builtin_memcpy(&ip, live, 4), __builtin_memcpy(&mask, live + 4, 4), __builtin_memcpy(&gateway, live + 8, 4);
     int direct = !((dest ^ ip) & mask);
     if (!ip || (!direct && !gateway)) return 1231;
@@ -363,6 +400,7 @@ _Static_assert(sizeof(UnicastNode) == (sizeof(void *) == 4 ? 48 : 64) &&
 static int nonzero_ip(const uint8_t *ip) {
     return ip[0] | ip[1] | ip[2] | ip[3];
 }
+#include "best_route.h"
 static void fill_node(IpNode *node, u32 length, uint8_t *addr, const uint8_t *ip) {
     node->length = length;
     node->address = addr;
@@ -378,8 +416,7 @@ GetAdaptersAddresses(u32 family, u32 flags, void *reserved, AdapterResult *out, 
     if (flags & ~0xbffu) return 50; // 0x800 skips the DNS suffix, which is empty
     Adapter info;
     uint8_t live[24];
-    u32 size = sizeof info;
-    u32 error = adapter_info(&info, &size, live);
+    u32 error = address_info(&info, live);
     if (error) return error;
     if (!out || *bytes < sizeof *out) {
         *bytes = sizeof *out;
@@ -405,7 +442,7 @@ GetAdaptersAddresses(u32 family, u32 flags, void *reserved, AdapterResult *out, 
     a->type = info.type;
     a->status = live[22] ? 1 : 2;
     a->flags = 0x80 | (info.dhcp ? 4 : 0); // IPv4 enabled, optional DHCP
-    a->luid = ((uint64_t)a->type << 48) | ((uint64_t)a->index << 24);
+    a->luid = interface_luid(&info);
     if (nonzero_ip(live)) {
         uint8_t network[4];
         unsigned bits = 0;

@@ -128,7 +128,7 @@ static uintptr_t stage_action(const Unit *path, const Byte *image, unsigned size
 }
 
 #ifdef _M_X64
-static unsigned run_host32(unsigned session, const char *entry, const Byte *image, unsigned size) {
+static unsigned run_host32(unsigned session, const char *entry, const Byte *image, unsigned size, int ignore_result) {
     Unit directory[64], host[80], dll[80];
     unsigned n = action_path(directory);
     if (!n || !CreateDirectoryW(directory, NULL))
@@ -144,7 +144,7 @@ static unsigned run_host32(unsigned session, const char *entry, const Byte *imag
     if (binary != UINTPTR_MAX) {
         uintptr_t program = stage_action(host, host32, sizeof host32);
         if (program != UINTPTR_MAX) {
-            result = exchange_action(session, host, entry);
+            result = exchange_action(session, host, entry, ignore_result);
             CloseHandle(program);
             if (!DeleteFileW(host))
                 result = ACTION_FAILED;
@@ -161,7 +161,7 @@ static unsigned run_host32(unsigned session, const char *entry, const Byte *imag
 #endif
 
 static unsigned load_action(struct ActionModule *out, const Byte *image, unsigned size,
-                            unsigned session, const char *entry, int *hosted) {
+                            unsigned session, const char *entry, int *hosted, int ignore_result) {
     if (size < 64 || u16(image) != 0x5a4d)
         return OPEN_FAILED;
     unsigned pe = u32(image + 60);
@@ -171,12 +171,13 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
     (void)session;
     (void)entry;
     (void)hosted;
+    (void)ignore_result;
     if (u16(image + pe + 4) != 0x14c || u16(image + pe + 24) != 0x10b)
         return BAD_PLATFORM;
 #else
     if (u16(image + pe + 4) == 0x14c && u16(image + pe + 24) == 0x10b) {
         *hosted = 1;
-        return run_host32(session, entry, image, size);
+        return run_host32(session, entry, image, size, ignore_result);
     }
     if (u16(image + pe + 4) != 0x8664 || u16(image + pe + 24) != 0x20b)
         return BAD_PLATFORM;
@@ -243,7 +244,7 @@ static unsigned API async_entry(void *arg) {
         async_cleanup(work);
         return ACTION_FAILED;
     }
-    return call_custom_action(work->proc, work->session);
+    return call_custom_action(work->proc, work->session, 0);
 }
 
 static unsigned start_async(unsigned session, struct ActionModule *module, ActionProc proc) {
@@ -276,9 +277,7 @@ static unsigned start_async(unsigned session, struct ActionModule *module, Actio
 
 static unsigned run_dll_action(unsigned session, struct Session *state, unsigned db, unsigned row,
                                unsigned type) {
-#ifndef _M_IX86
-    (void)type;
-#endif
+    const int ignore_result = type == (1 | 0x40) || type == (1 | 0x100 | 0x40);
     unsigned binary = 0;
     Unit source[128], target[256];
     char entry[256];
@@ -322,7 +321,7 @@ static unsigned run_dll_action(unsigned session, struct Session *state, unsigned
             else
                 result = MsiRecordReadStream(binary, 1, payload, &n);
             if (!result)
-                result = load_action(module, payload, n, session, entry, &hosted);
+                result = load_action(module, payload, n, session, entry, &hosted, ignore_result);
             discard(payload);
             if (hosted) {
                 MsiCloseHandle(binary);
@@ -348,7 +347,8 @@ static unsigned run_dll_action(unsigned session, struct Session *state, unsigned
         if (action && type == (1 | 0x40 | 0x80))
             return start_async(session, module, action);
 #endif
-        result = action ? call_custom_action(action, session) : ACTION_FAILED;
+        if (!action) return ACTION_FAILED;
+        result = call_custom_action(action, session, ignore_result);
     }
     return result;
 }
@@ -547,16 +547,16 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
         // FirstSequence changes scheduling between UI and execute sequences.
         // An explicit immediate invocation still calls the DLL synchronously.
         case 1 | 0x100:
+        case 1 | 0x40: // Continue applies only to the invoked DLL result.
+        case 1 | 0x100 | 0x40: // FirstSequence + Continue
             result = run_dll_action(session, state, db, row, type);
-            break;
-        case 1 | 0x40: // Continue, whatever the DLL reports
-            run_dll_action(session, state, db, row, type);
             break;
         case 19: // The condition for ending the installation holds.
             OutputDebugStringA("[wxe-msi] the package ends the installation with a message\n");
             result = ACTION_FAILED;
             break;
         case 51:
+        case 51 | 0x100: // FirstSequence does not change an explicit invocation.
             result = run_property_action(session, row);
             break;
         default:

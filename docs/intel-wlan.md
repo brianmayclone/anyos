@@ -55,6 +55,22 @@ authorize a test. See [the device call](syscalls.md#one-wi-fi-test-boot-on-x86-6
 and [the selection model](../tests/drivers/wifi_trial.rs). The model cannot
 verify radio operation, storage durability or an actual reboot.
 
+### Use it at every start
+
+While the built-in driver is connected during such a test, the same button
+offers it for every start. This also applies to the Realtek RTL8852BE and
+RTL8852CE. The kernel notes each attempt on disk before it begins. The attempt
+counts as successful when the radio has run for a minute, or until an orderly
+shutdown before that. Otherwise the next start uses the previous driver until
+somebody switches it on again. A radio that is gone for a minute later on counts
+as a failure, too, and so may a radio switch on the computer. A computer that
+always crashes later than a minute after its start tries the driver again each
+time. Switch it off with `driverctl wifi-always off BUS SLOT FUNCTION`, or start
+with `nodrivers`. The driver has not been fully tested on these adapters.
+
+`driverctl wifi-always status BUS SLOT FUNCTION` shows the present state. The
+model is in [wifi_lasting.rs](../tests/drivers/wifi_lasting.rs).
+
 ### Interrupted boot test (#1898)
 
 The 0.6.7922 kernel and Device Manager ran on a private exFAT overlay of
@@ -161,8 +177,9 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
 - TLC_MNG_CONFIG hands the legacy rates of the access point to the firmware,
   which selects up to 54 Mbit/s for data. Management and key exchange use
   the lowest basic rate. Up to 32 data frames are in flight.
-- 802.11n and newer rates, aggregation, WPA3 and protected management
-  frames are not implemented.
+- 802.11n and newer rates and aggregation are not implemented.
+- WPA3-Personal and protected management frames were checked against hostapd
+  on the host, not with a card.
 - SESSION_PROTECTION reserves 900 ms on the channel of the access point.
   Authentication starts only after the firmware reports that the window
   is open.

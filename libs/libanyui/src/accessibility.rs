@@ -644,6 +644,8 @@ fn kind_name(k: ControlKind) -> &'static str {
         ControlKind::AntiAliasFilterContainer => "AntiAliasFilterContainer",
         ControlKind::RichTextEditor => "RichTextEditor",
         ControlKind::Timeline => "Timeline",
+        ControlKind::TileGrid => "TileGrid",
+        ControlKind::SuggestionList => "SuggestionList",
         ControlKind::Spinner => "Spinner",
         ControlKind::PlainButton => "PlainButton",
         ControlKind::DateTimePicker => "DateTimePicker",

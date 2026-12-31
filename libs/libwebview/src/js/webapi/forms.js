@@ -50,7 +50,11 @@
     if (node.hasAttribute('required')) {
       if (type === 'checkbox') v.valueMissing = !node.checked;
       else if (type === 'radio') v.valueMissing = !Array.prototype.some.call((own(node) || document).querySelectorAll('input[type=radio]'), function (r) { return r.getAttribute('name') === node.getAttribute('name') && r.checked; });
-      else v.valueMissing = value === '';
+      else if (node.localName === 'select' && !node.multiple) {
+        var index = node.selectedIndex;
+        v.valueMissing = index < 0 || (index === 0 && value === '' &&
+          !(+node.getAttribute('size') > 1) && node.options[0].parentNode === node);
+      } else v.valueMissing = value === '';
     }
     v.typeMismatch = value !== '' && (type === 'email' ? !(node.hasAttribute('multiple') ? value.split(',') : [value]).every(function (m) { return /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(m.trim()); }) : type === 'url' ? !/^[a-z][a-z0-9+.-]*:\S+$/i.test(value) : false);
     v.patternMismatch = false;
@@ -132,27 +136,38 @@
   method(form, 'checkValidity', function () { return Array.from(this.elements).map(function (n) { return n.checkValidity ? n.checkValidity() : true; }).every(Boolean); });
   method(form, 'reportValidity', function () { var bad = Array.from(this.elements).filter(function (n) { return n.checkValidity && !n.checkValidity(); }); if (bad[0]) bad[0].focus(); return !bad.length; });
 
-  // The displayed option. A script choice wins over the selected attribute.
+  // Native selection and script selection both mark the option itself.
+  // Its position distinguishes options even when their values are identical.
   var chosen = new WeakMap(), select = P('Select'), option = P('Option');
   function options(node) { return Array.prototype.slice.call(node.querySelectorAll('option')); }
   function current(node) {
     var all = options(node), marked = -1, picked = chosen.get(node);
-    // A choice of the user arrives as a new value attribute.
+    all.forEach(function (o, i) { if (o.hasAttribute('selected')) marked = i; });
+    if (!node.multiple) {
+      if (marked >= 0) return marked;
+      if (node.hasAttribute('\0selectempty') || +node.getAttribute('size') > 1) return -1;
+      return all.findIndex(function (o) { return !o.hasAttribute('disabled') && !(o.parentNode !== node && o.parentNode.hasAttribute('disabled')); });
+    }
     var shown = node.getAttribute('value');
     if (shown !== null && (!picked || picked.shown !== shown)) { var hit = all.findIndex(function (o) { return o.value === shown; }); if (hit >= 0) return hit; }
     if (picked) { if (picked.option === null) return -1; var at = all.indexOf(picked.option); if (at >= 0) return at; }
-    all.forEach(function (o, i) { if (o.hasAttribute('selected')) marked = i; });
-    if (marked >= 0 || node.multiple || +node.getAttribute('size') > 1) return marked;
-    return all.findIndex(function (o) { return !o.hasAttribute('disabled'); });
+    return marked;
   }
   function choose(node, picked) {
-    if (picked && !node.multiple) node.setAttribute('value', picked.value);
-    chosen.set(node, { option: picked, shown: node.getAttribute('value') });
+    // A single selection lives on the option. Remember only an explicit
+    // empty selection so removing an option cannot restore an older choice.
+    if (node.multiple) chosen.set(node, { option: picked, shown: node.getAttribute('value') });
+    else if (node.hasAttribute('\0selectempty') !== !picked) w.__selectEmpty(node, !picked);
     options(node).forEach(function (o) { if (o === picked) o.setAttribute('selected', ''); else if (!node.multiple && o.hasAttribute('selected')) o.removeAttribute('selected'); });
   }
   property(select, 'value', function () { var o = options(this)[current(this)]; return o ? o.value : ''; }, function (v) { v = String(v); choose(this, options(this).find(function (o) { return o.value === v; }) || null); });
   property(select, 'selectedIndex', function () { return current(this); }, function (i) { choose(this, options(this)[i] || null); });
-  property(select, 'selectedOptions', function () { var self = this; return collection(this.multiple ? options(this).filter(function (o) { return o.hasAttribute('selected'); }) : options(this).filter(function (o, i) { return i === current(self); })); });
+  property(select, 'selectedOptions', function () {
+    var all = options(this);
+    if (this.multiple) return collection(all.filter(function (o) { return o.hasAttribute('selected'); }));
+    var picked = all[current(this)];
+    return collection(picked ? [picked] : []);
+  });
   property(select, 'length', function () { return options(this).length; }, function (n) { var all = options(this); for (var i = all.length; i > n; i--) all[i - 1].remove(); for (i = all.length; i < n; i++) this.appendChild(document.createElement('option')); });
   method(select, 'item', function (i) { return options(this)[i] || null; });
   method(select, 'namedItem', function (k) { return collection(options(this)).namedItem(k); });
@@ -166,7 +181,7 @@
   property(option, 'form', function () { return this.closest('form'); });
   property(option, 'label', function () { var l = this.getAttribute('label'); return l === null ? this.textContent.trim().replace(/\s+/g, ' ') : l; }, function (v) { this.setAttribute('label', v); });
   property(P('Label'), 'control', function () { var id = this.getAttribute('for'); if (id !== null) { var n = id && document.getElementById(id); return n && n.matches('button,input:not([type=hidden]),meter,output,progress,select,textarea') ? n : null; } return this.querySelector('button,input:not([type=hidden]),meter,output,progress,select,textarea'); });
-  property(P('Label'), 'form', function () { return this.control ? this.control.closest('form') : null; });
+  property(P('Label'), 'form', function () { return this.control ? this.control.form || null : null; });
 
   // Tables (HTML 4.9).
   var table = P('Table'), section = P('TableSection'), row = P('TableRow');

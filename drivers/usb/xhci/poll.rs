@@ -21,10 +21,25 @@ pub(super) enum Receive {
         bytes: usize,
     },
     Ready(usize),
+    /// Ended by Stop Endpoint after so many bytes
+    Stopped(usize),
     Failed,
 }
 
+/// 4.6.9: the report about a request that Stop Endpoint ended. Its length is
+/// what the device did not take or send. The other codes for a stop carry no
+/// such length, and count as failed.
+pub(super) const CC_STOPPED: u8 = 26;
+
 impl Receive {
+    pub(super) fn stopped(&mut self, ptr: u64, residual: usize) {
+        if let Self::Waiting { trb, bytes } = *self {
+            if ptr == trb && residual <= bytes {
+                *self = Self::Stopped(bytes - residual);
+            }
+        }
+    }
+
     pub(super) fn complete(&mut self, ptr: u64, residual: usize, success: bool) {
         if let Self::Waiting { trb, bytes } = *self {
             if ptr == trb {
@@ -63,5 +78,23 @@ mod tests {
         r = waiting;
         r.complete(32, 65, true);
         assert_eq!(r, Receive::Failed);
+    }
+    #[test]
+    fn a_stop_tells_how_much_was_taken() {
+        let waiting = Receive::Waiting { trb: 32, bytes: 4096 };
+        for (ptr, residual, expected) in [
+            (32, 4096, Receive::Stopped(0)),
+            (32, 3584, Receive::Stopped(512)),
+            (32, 0, Receive::Stopped(4096)),
+            (32, 4097, waiting),
+            (16, 0, waiting),
+        ] {
+            let mut r = waiting;
+            r.stopped(ptr, residual);
+            assert_eq!(r, expected);
+        }
+        let mut r = Receive::Ready(4096);
+        r.stopped(32, 4096);
+        assert_eq!(r, Receive::Ready(4096));
     }
 }

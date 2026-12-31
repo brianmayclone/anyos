@@ -20,6 +20,8 @@ static unsigned cost_metadata(struct Database *db, struct CostPlan *plan, int fe
     if (!open_table(db, v, table) || !cost_column(db, v, 0, table, 2, 1) ||
         !cost_column(db, v, col, feature ? L"Level" : L"Directory_", 2, !feature))
         goto done;
+    if (feature && !cost_column(db, v, 1, L"Feature_Parent", 2, 1))
+        plan->flat_features = 0;
     for (unsigned i = 0; i < v->rows; ++i) {
         unsigned id = u16(v->data.p + 2 * i);
         unsigned value = u16(v->data.p + v->columns[col].offset + 2 * i);
@@ -29,6 +31,8 @@ static unsigned cost_metadata(struct Database *db, struct CostPlan *plan, int fe
         if (feature) {
             if (entry->feature || value < 0x8000)
                 goto done;
+            if (plan->flat_features && u16(v->data.p + v->columns[1].offset + 2 * i))
+                plan->flat_features = 0;
             entry->feature = 1;
             entry->level = value ^ 0x8000;
         } else {
@@ -52,6 +56,7 @@ static unsigned cost_initialize(unsigned handle, struct Database *db, struct Ses
     if (!plan)
         return NO_MEMORY;
     plan->count = count;
+    plan->flat_features = 1;
     lock_slots();
     unsigned result = cost_metadata(db, plan, 0);
     if (!result)
@@ -107,7 +112,7 @@ done:
 
 #include "msi_dirs.h"
 
-// Only the default level-based selection is supported by this UI pass.
+// This pass supports default levels and ADDLOCAL=ALL for flat features.
 // Leave the transaction planner responsible for validating the install.
 // INSTALLSTATE_LOCAL for a component that this session will install.
 static int cost_state(unsigned handle, const Unit *name) {
@@ -127,7 +132,17 @@ static unsigned cost_finalize(unsigned session, unsigned db, struct Database *pa
         return ACTION_FAILED;
     if (action_has_rows(package, L"Condition"))
         return NOT_SUPPORTED;
-    static const Unit *const selections[] = {L"ADDLOCAL", L"ADDSOURCE", L"REMOVE", L"ADVERTISE",
+    Unit local[4];
+    unsigned length = 4;
+    unsigned result = MsiGetPropertyW(session, L"ADDLOCAL", local, &length);
+    if (result)
+        return result == MORE_DATA ? NOT_SUPPORTED : result;
+    // The transaction planner also excludes level zero. Parent selection
+    // needs inheritance rules that are not available in this session pass.
+    if (length && (!plan->flat_features || length != 3 || upper(local[0]) != 'A' ||
+                   upper(local[1]) != 'L' || upper(local[2]) != 'L'))
+        return NOT_SUPPORTED;
+    static const Unit *const selections[] = {L"ADDSOURCE", L"REMOVE", L"ADVERTISE",
                                               L"ADDDEFAULT", L"COMPADDLOCAL", L"COMPADDSOURCE",
                                               L"REINSTALL"};
     for (unsigned i = 0; i < sizeof selections / sizeof selections[0]; ++i) {
@@ -164,7 +179,7 @@ static unsigned cost_finalize(unsigned session, unsigned db, struct Database *pa
                     break;
                 }
                 unsigned minimum = plan->entries[fid].level;
-                if (minimum && minimum <= (unsigned)level)
+                if (minimum && (length || minimum <= (unsigned)level))
                     plan->entries[cid].selected = 1;
             }
         }

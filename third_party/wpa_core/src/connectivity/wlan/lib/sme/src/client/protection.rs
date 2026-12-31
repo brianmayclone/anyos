@@ -67,6 +67,8 @@ impl SecurityContext<'_> {
         }
         #[cfg(feature = "wpa3")]
         if let Mode::Wpa3(method) = self.mode
+            // An AP that offers both methods also takes the older one.
+            && method == crate::PweMethod::Direct
             && method != crate::PweMethod::from_rsnxe(self.rsnxe)
         {
             return Err(UnsupportedMode);

@@ -11,7 +11,8 @@
 
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::syscall::handlers::helpers::{
-    copy_to_user_bytes, copy_user_bytes, is_user_range_accessible, is_valid_user_ptr,
+    compare_user_cstr, copy_to_user_bytes, copy_user_bytes, is_user_range_accessible, is_valid_user_ptr,
+    read_user_array,
 };
 
 /// First address at or above the non-canonical / kernel half (user space is
@@ -80,6 +81,10 @@ fn test_copy_user_bytes(ctx: &mut TestContext) {
         copy_user_bytes(0x4000, 16, 8).is_none(),
         "copy_user_bytes(len>max) -> None",
     );
+    ctx.expect_true(read_user_array::<8>(0).is_none(), "read_user_array(NULL) -> None");
+    ctx.expect_true(read_user_array::<8>(USER_TOP - 4).is_none(), "read_user_array(crossing) -> None");
+    ctx.expect_true(compare_user_cstr(KERNEL_HALF, b"a", 8).is_none(), "compare_user_cstr(kernel) -> None");
+    ctx.expect_true(compare_user_cstr(u64::MAX - 1, b"a", 8).is_none(), "compare_user_cstr(overflow) -> None");
 }
 
 fn test_copy_to_user_bytes(ctx: &mut TestContext) {

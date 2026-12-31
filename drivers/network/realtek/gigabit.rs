@@ -1,6 +1,7 @@
 //! RTL8168, RTL8111 and RTL810x. Order of steps after OpenBSD's re.c, how the
 //! 8168G and later ones are taken from the firmware after Realtek's driver for
-//! FreeBSD.
+//! FreeBSD. What the 8168H may not switch off to save power was taken from
+//! the behaviour of Linux, without its code.
 use super::registers::*;
 
 const TX_POLL: u32 = 0x38;
@@ -16,11 +17,16 @@ const ERI_DATA: u32 = 0x70;
 const ERI: u32 = 0x74;
 /// Window to the registers of the controller inside.
 const MAC_CPU: u32 = 0xb0;
+/// Window to all registers of the port, of the lanes to the computer
+const DEEP: u32 = 0xb8;
+const LANES: u32 = 0x80;
 const POWER: u32 = 0xd0;
+const POWER_OFF_STATE: u32 = 0xf2;
 const LISTS: u32 = 0xd2;
 const FIFO: u32 = 0xd3;
 const CONFIG2: u32 = 0x53;
 const CONFIG3: u32 = 0x54;
+const CONFIG5: u32 = 0x56;
 const LEDS: u32 = 0x1b;
 const BUSY: u32 = 1 << 31;
 /// The firmware holds the chip to manage or wake the computer.
@@ -147,6 +153,41 @@ impl Chip {
         }
     }
 
+    fn window_read<B: Bus>(bus: &mut B, window: u32, at: u32) -> Option<u16> {
+        bus.write32(window, at << 16);
+        bus.until(200, 10, |b| b.read32(window) & BUSY != 0).then(|| bus.read32(window) as u16)
+    }
+    /// True if that changed something
+    fn window<B: Bus>(bus: &mut B, late: &mut Late, window: u32, at: u32, clear: u16, set: u16) -> bool {
+        let Some(old) = Self::window_read(bus, window, at) else {
+            late.settings += 1;
+            return false;
+        };
+        let new = old & !clear | set;
+        if new != old {
+            bus.write32(window, BUSY | at << 16 | u32::from(new));
+            late.settings += u8::from(!bus.until(200, 10, |b| b.read32(window) & BUSY == 0));
+            bus.wait_us(10);
+        }
+        new != old
+    }
+    fn deep<B: Bus>(bus: &mut B, late: &mut Late, reg: u32, clear: u16, set: u16) -> bool {
+        Self::window(bus, late, DEEP, reg >> 1, clear, set)
+    }
+
+    /// The port must not save energy either. If only the network side stops
+    /// it, the partner still falls silent between frames and nobody here
+    /// expects that. True if the partner has to be told.
+    fn keep_port_awake<B: Bus>(&self, bus: &mut B, late: &mut Late) -> bool {
+        Self::deep(bus, late, 0xa432, 1 << 4, 0);
+        // Not without a cable, the 8168H also not at 10 Mbit/s or when idle.
+        Self::deep(bus, late, 0xa430, if self.h { 1 << 2 | 1 } else { 1 << 2 }, 0);
+        if self.h {
+            Self::deep(bus, late, 0xa442, 1 << 7, 0);
+        }
+        Self::deep(bus, late, 0xa5d0, 0x0006, 0)
+    }
+
     /// Take the chip from the firmware, which may keep it for waking up or
     /// managing the computer. Until then it answers only for a while or not
     /// at all.
@@ -175,6 +216,25 @@ impl Chip {
         Self::mac_write(bus, 0xfc26, 0);
 
         if self.h {
+            // Levels and timing of the lanes to the computer
+            for (at, clear, set) in [
+                (0x1e, 0x0800, 0x0001),
+                (0x1d, 0, 0x0800),
+                (0x05, u16::MAX, 0x2089),
+                (0x06, u16::MAX, 0x5881),
+                (0x04, u16::MAX, 0x854a),
+                (0x01, u16::MAX, 0x068b),
+            ] {
+                Self::window(bus, late, LANES, at, clear, set);
+            }
+            // The port has measured the clock. The network side needs it for
+            // its millisecond.
+            let ticks = Self::window_read(bus, DEEP, 0xc426 >> 1).unwrap_or(0) & 0x3fff;
+            if ticks != 0 {
+                Self::mac(bus, 0xd412, 0x0fff, (16_000_000 / u32::from(ticks)) as u16 & 0x0fff);
+            }
+            // No deeper sleep of the link either
+            Self::mac(bus, 0xe092, 0x00ff, 0);
             Self::mac(bus, 0xd400, 0x0001, 0);
             Self::mac(bus, 0xe63e, 0x000e, 0);
             Self::mac(bus, 0xe63e, 0, 0x0001);
@@ -212,8 +272,12 @@ impl Chip {
         }
         bus.change8(LEDS, 0x07, 0);
         bus.change8(LOCK, 0, UNLOCKED);
-        // Do not sleep deeply while no cable is connected.
-        bus.change8(CONFIG3, 0x01, 0);
+        // Do not sleep deeply while no cable is connected, nor get ready to
+        // lose the link to the computer.
+        bus.change8(CONFIG3, 0x03, 0);
+        // Nor on the PCI Express link, as the multi-gigabit chips.
+        bus.change8(CONFIG2, 0x80, 0);
+        bus.change8(CONFIG5, 0x01, 0);
         if !self.managed {
             bus.change8(CONFIG2, 0, 0x20);
         }
@@ -221,7 +285,11 @@ impl Chip {
         if !self.managed {
             bus.write8(TX_FETCH, 4);
             Self::mac_write(bus, 0xc140, 0xffff);
-            bus.change8(POWER, 0, 0x40);
+        }
+        if self.h || self.managed {
+            // Parts of the chip would go to sleep when little is received.
+            bus.change8(POWER, 0xc0, 0);
+            bus.change8(POWER_OFF_STATE, 0x40, 0);
         }
     }
 
@@ -273,6 +341,7 @@ impl Chip {
             Self::port_write(bus, 0x1f, 0);
             Self::port_write(bus, 0x0e, 0);
         }
+        let tell = self.gate && self.keep_port_awake(bus, &mut late);
         // This register comes before all others.
         bus.write16(CPLUS, 0x0001 | 0x0008 | if self.statistics_off { 0x0080 } else { 0x0002 });
         write_mac(bus, mac);
@@ -291,14 +360,18 @@ impl Chip {
         bus.write32(RX_CONFIG, receive | ACCEPT);
         // Firmware or a previous system may have left the port asleep.
         match Self::port_read(bus, 0) {
-            Some(control) if control & 0x0800 != 0 || control & 0x1000 == 0 => {
+            Some(control) if tell || control & 0x0800 != 0 || control & 0x1000 == 0 => {
                 Self::port_write(bus, 0, 0x1200)
             }
             _ => {}
         }
         bus.write16(STATUS, u16::MAX);
-        bus.write16(MASK, EVENTS);
         Ok((mac, late))
+    }
+
+    /// Announce events, also one that came up since the start.
+    pub fn listen<B: Bus>(bus: &mut B) {
+        bus.write16(MASK, EVENTS);
     }
 
     pub fn send<B: Bus>(bus: &mut B) {

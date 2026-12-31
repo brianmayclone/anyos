@@ -1,6 +1,6 @@
 //! The Media table maps ranges of file sequence numbers to their source.
 use super::{long, word, Streams};
-use alloc::vec::Vec;
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 pub(super) struct Medium<'a> {
     pub last: usize,
@@ -86,3 +86,28 @@ pub(super) fn external(media: &[Medium]) -> bool {
     media.iter().any(|m| !m.cabinet.starts_with('#'))
 }
 
+/// The media hold every file of a chosen part and none without a row of its
+/// own. Only a file of a part that stays out may be missing.
+pub(super) fn complete<T>(listed: &[(&str, bool)], data: &BTreeMap<String, T>) -> Option<()> {
+    let rows: BTreeMap<_, _> = listed.iter().copied().collect();
+    let there = |id: &&str| data.contains_key(*id);
+    (rows.len() == listed.len()
+        && data.keys().all(|id| rows.contains_key(id.as_str()))
+        && rows.iter().all(|(id, chosen)| !chosen || there(id))).then_some(())
+}
+
+#[cfg(test)]
+mod complete_tests {
+    use super::*;
+
+    #[test]
+    fn only_files_of_parts_that_stay_out_can_be_missing() {
+        let holds = |ids: &[&str]| ids.iter().map(|id| (String::from(*id), ())).collect::<BTreeMap<_, _>>();
+        let listed = [("a", true), ("b", false)];
+        assert!(complete(&listed, &holds(&["a"])).is_some());
+        assert!(complete(&listed, &holds(&["a", "b"])).is_some());
+        assert!(complete(&listed, &holds(&["b"])).is_none(), "a chosen file is missing");
+        assert!(complete(&listed, &holds(&["a", "c"])).is_none(), "nobody lists c");
+        assert!(complete(&[("a", true), ("a", false)], &holds(&["a"])).is_none(), "listed twice");
+    }
+}

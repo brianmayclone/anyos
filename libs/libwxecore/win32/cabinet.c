@@ -460,7 +460,8 @@ static int read_tables(Context *ctx, intptr_t fd, u8 *head, Cabinet *cab, u8 **m
     u32 flags = le16(head + 30), size = le32(head + 8), files = le32(head + 16), n = le16(head + 26);
     if (flags & ~4u)
         return 6; // multi-volume
-    if (size < 40 || size > INT32_MAX || !n || files < 36 || files > size || files > MAX_TABLES)
+    // A cabinet without files needs no folder. Setup programs carry such ones.
+    if (size < 36 || size > INT32_MAX || (!n && le16(head + 28)) || files < 36 || files > size || files > MAX_TABLES)
         return 4;
     // The folder records come first and tell where the contents begin.
     u8 *data = ctx->alloc(files);

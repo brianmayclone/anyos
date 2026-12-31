@@ -2236,6 +2236,11 @@ pub fn handle_cow_fault(cr2: u64, may_enable_irqs: bool) -> bool {
     let copy = read_pte(virt);
     unlock_page_table_mutation(saved);
 
+    // Another thread has just given the page back. The instruction runs again
+    // and then finds no page, for which it gets a new one.
+    if result.is_none() && copy & PAGE_PRESENT == 0 {
+        return true;
+    }
     let Some(old_pte) = result else { return false };
     if copy & (settling | PAGE_WRITABLE) != settling {
         if old_pte != 0 {
@@ -2470,6 +2475,16 @@ pub(crate) fn exchange_readonly_pages(src: u64, dst: u64, len: u64) -> bool {
 /// page-table level. Release the mutation lock between leaf tables.
 pub(crate) fn protect_user_pages(addr: u64, end: u64, prot: u64) -> bool {
     apply_user_protection(addr, end, prot, false)
+}
+
+/// The same for pages that the program has never touched, because it does not
+/// know their address yet. The kernel fills new pages through its own window,
+/// so a processor can only have guessed a translation from the pages beside
+/// them, and then the change counts there a little later. Asking all processors
+/// that run the program would take longer than everything else in the start of
+/// a thread.
+pub(crate) fn protect_untouched_pages(addr: u64, end: u64, prot: u64) -> bool {
+    change_user_protection(addr, end, prot, false).1
 }
 
 /// Let read-only pages of a shared object be copied on write. Each entry keeps
@@ -2871,6 +2886,8 @@ pub fn kunit_cow_fork_and_fault() -> bool {
             handle_cow_fault(DATA, false)
                 && read_pte(VirtAddr::new(DATA)) & ADDR_MASK == data.as_u64()
                 && !handle_cow_fault(TEXT, false)
+                // Given back since the fault: once more, without a page.
+                && handle_cow_fault(ANON + (1 << 30), false)
                 && !try_reclaim_exclusive_cow(VirtAddr::new(TEXT))
                 && try_reclaim_exclusive_cow(VirtAddr::new(ANON))
                 && read_pte(VirtAddr::new(ANON)) & (ADDR_MASK | PTE_COW | PAGE_WRITABLE | PAGE_NX)

@@ -63,3 +63,38 @@ fn private_names_tell_whether_a_class_made_an_object() {
         [A.has(new A), A.has(new B), A.has({}), A.own(A), A.own({}), A.not({}), A.has(proxy), seen.length, error].join('|')",
         "true,true,true|true,true,true|false,false,false|true|false|no|false,false,false|0|TypeError");
 }
+
+#[test]
+fn nothing_inherits_from_itself() {
+    for make in ["function () {}", "() => 1", "Function.prototype.toString", "[]", "{}"] {
+        for (change, expected) in [
+            ("Object.setPrototypeOf(v, Object.create(v))", "TypeError"),
+            ("v.__proto__ = Object.create(v)", "TypeError"),
+            ("Object.setPrototypeOf(v, v)", "TypeError"),
+            ("Object.setPrototypeOf(v, Object.setPrototypeOf([], v))", "TypeError"),
+            ("Object.setPrototypeOf(v, Object.setPrototypeOf(() => 2, v))", "TypeError"),
+            ("Reflect.setPrototypeOf(v, Object.create(v))", "false"),
+            ("Reflect.setPrototypeOf(v, { q: 1 }) && v.q === 1", "true"),
+        ] {
+            check(&format!("(() => {{ const v = {make}; let r; try {{ r = {change} }} catch (e) {{ r = e.name }} return r + ' ' + (v.missing === undefined) }})()"),
+                &format!("{expected} true"));
+        }
+    }
+}
+
+#[test]
+fn words_with_a_meaning_are_divided_as_names() {
+    // From the random order of the GSAP animation library.
+    check("(() => { const from = 9, wrap = 2, ratios = 0; return ratios ? 1 : from / wrap | 0 })() + '/'", "4/");
+    check("(() => { let n = 0; for (const of of /a(b)/.exec('ab')) n += of.length; return n })()", "3");
+}
+
+#[test]
+fn a_circle_made_by_an_own_property_does_not_hang() {
+    // `defineProperty` goes past the check, and so can data of a page.
+    for (make, link) in [("[]", "[]"), ("{}", "{}"), ("{}", "[]"), ("[]", "() => 1")] {
+        check(&format!("(() => {{ const v = {make}, w = Object.setPrototypeOf({link}, v);
+            Object.defineProperty(v, '__proto__', {{ value: w, configurable: true }});
+            return [Reflect.setPrototypeOf({{}}, w), Reflect.setPrototypeOf([], v)].join() }})()"), "false,false");
+    }
+}

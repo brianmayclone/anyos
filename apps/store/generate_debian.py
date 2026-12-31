@@ -18,6 +18,18 @@ CATEGORIES = {
 }
 
 
+def program_rank(entry):
+    """Lower wins. Keep archive order for ties, including unnamed helpers."""
+    package = entry["Package"]
+    stem = str(entry.get("ID", "")).removesuffix(".desktop").rsplit(".", 1)[-1]
+    title = " ".join(str(entry.get("Name", {}).get("C", "")).lower().split())
+    if package in (stem.lower(), title.replace(" ", "-")):
+        return 0
+    if package == title.replace(" ", ""):
+        return 1
+    return 2
+
+
 def generate(data, icons):
     entries = yaml.load_all(data, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     if next(entries).get("Origin") != "debian-bookworm-main":
@@ -31,10 +43,8 @@ def generate(data, icons):
             raise ValueError(f"Unexpected package name {package!r}")
         category = next((v for k, v in CATEGORIES.items() if k in entry.get("Categories", [])), "utils")
         title = " ".join(str(entry.get("Name", {}).get("C", package)).split())
-        stem = str(entry.get("ID", "")).removesuffix(".desktop").rsplit(".", 1)[-1]
-        named = package in (stem.lower(), title.lower().replace(" ", "-"))
         cached = (entry.get("Icon") or {}).get("cached") or [{}]
-        rows.setdefault(package, []).append((not named, title or package, category, cached[0].get("name", "")))
+        rows.setdefault(package, []).append((program_rank(entry), title or package, category, cached[0].get("name", "")))
     with open(icons, "w", encoding="utf-8") as output:
         for package, programs in sorted(rows.items()):
             # The sort is stable, so the first program stays in front.

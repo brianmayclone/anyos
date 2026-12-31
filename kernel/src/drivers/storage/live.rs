@@ -116,6 +116,11 @@ fn disk_write(disk: u8, lba: u32, buf: &[u8]) -> bool {
     done
 }
 
+/// Bring what was written to the disk below, past its cache.
+fn disk_flush(disk: u8) -> bool {
+    super::flush_disk_now(Attachment::capture(disk))
+}
+
 impl Medium {
     /// Read sectors from a position in units of 2048 bytes plus `skip` sectors.
     fn read(self, disc: u32, skip: u32, buf: &mut [u8]) -> bool {
@@ -378,7 +383,7 @@ impl Saved {
 
     /// Bring the map to the disk, after everything it refers to.
     fn flush(&mut self, free: &mut Vec<u32>) -> bool {
-        if !super::flush_disk_now(self.disk) {
+        if !disk_flush(self.disk) {
             return false;
         }
         if self.changed.is_empty() {
@@ -397,7 +402,7 @@ impl Saved {
             }
             done.push(sector);
         }
-        if !super::flush_disk_now(self.disk) {
+        if !disk_flush(self.disk) {
             return false;
         }
         for sector in done {
@@ -481,7 +486,7 @@ impl Live {
             at += count;
         }
         // The header comes last, so that an interrupted start is repeated.
-        if !old && !(super::flush_disk_now(disk) && saved.write_header(&volume, slots) && super::flush_disk_now(disk)) {
+        if !old && !(disk_flush(disk) && saved.write_header(&volume, slots) && disk_flush(disk)) {
             return Err(StoreError::Disk);
         }
         let mut map = Map::new(volume.blocks);

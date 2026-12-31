@@ -7,6 +7,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
+use crate::settings::Smoothing;
 use crate::materials::Reader;
 use crate::weather::Weather;
 use crate::world::World;
@@ -55,6 +56,16 @@ pub mod lighthouse;
 mod trains;
 #[path = "render/overall.rs"]
 mod overall;
+#[path = "render/fsr.rs"]
+mod fsr;
+#[path = "render/strain.rs"]
+mod strain;
+#[path = "render/edges.rs"]
+mod edges;
+#[path = "render/past.rs"]
+mod past;
+#[path = "render/motion.rs"]
+pub mod motion;
 #[path = "render/movers.rs"]
 pub mod movers;
 #[path = "render/insects.rs"]
@@ -77,6 +88,8 @@ mod flesh;
 mod beasts;
 #[path = "render/dents.rs"]
 mod dents;
+#[path = "render/field.rs"]
+mod field;
 #[path = "render/foliage.rs"]
 mod foliage;
 #[path = "render/mirror.rs"]
@@ -109,6 +122,8 @@ mod machines;
 mod bowmen;
 #[path = "render/tackle.rs"]
 mod tackle;
+#[path = "render/cove.rs"]
+pub mod cove;
 #[path = "render/glow.rs"]
 mod glow;
 #[path = "render/ice.rs"]
@@ -145,7 +160,9 @@ pub const FOV: f32 = 70.0;
 pub struct Renderer {
     raytrace_enabled: bool,
     pub traced: traced::Traced,
-    pub smoothing: crate::settings::Smoothing,
+    pub smoothing: Smoothing,
+    /// The game chooses it, by how well the card keeps up.
+    strain: Option<strain::Strain>,
     pub focus: focus::Focus,
     /// How blurred things out of focus are, in parts of the height.
     pub blur: f32,
@@ -173,6 +190,8 @@ pub struct Renderer {
     pub phases: phases::Phases,
     lamps: lamps::Lamps,
     foliage: foliage::Foliage,
+    turf: foliage::Foliage,
+    field: field::Field,
     /// Draws what water mirrors, and the water that shows it. Made for the
     /// first picture that needs it.
     mirror: Option<(mirror::Mirror, Water)>,
@@ -195,6 +214,7 @@ pub struct Renderer {
     upload: Option<layers::Upload>,
     u_near: i32,
     terrain_tex: u32,
+    branches: Option<foliage::Branches>,
     normal_tex: u32,
     pub sky_vbo: u32,
     // Block shader uniform/attrib locations
@@ -222,6 +242,7 @@ pub struct Renderer {
     // Sky shader locations
     sky: Atmosphere,
     water: [Water; 2],
+    pools: water::Pools,
     glass: Water,
     clouds: u32,
     surface: SurfaceMap,
@@ -236,6 +257,9 @@ pub struct Renderer {
     /// Everything that moves, filled before each picture.
     pub movers: movers::Movers,
     movers_vbo: u32,
+    /// Where it all was, and that for the graphics card.
+    past: motion::Past,
+    past_vbo: u32,
     // Camera
     /// Upright field of view in degrees.
     pub fov: f32,
@@ -247,6 +271,8 @@ pub struct Renderer {
     pub under: bool,
     /// The eye is in lava.
     pub molten: bool,
+    /// Shooting stars cross the night.
+    pub falls: bool,
     /// Blocks the rivers stand above their usual level.
     rise: f32,
     sea: crate::world::sea::Sea,
@@ -309,6 +335,28 @@ impl Renderer {
         self.post.is_some() && enlarge::size([1920, 1080], 1).is_some()
     }
 
+    /// Whether a way to smooth edges works on this card.
+    pub fn can(&self, way: Smoothing) -> bool {
+        match way {
+            _ if way.quality().is_some() => self.enlarges(),
+            Smoothing::Shapes => edges::smaa_ready(),
+            _ => way.samples() == 1 || way.samples() <= edges::most(),
+        }
+    }
+
+    /// The way that is used: the one for this card, or the next best if it
+    /// does not have the wished one.
+    pub fn suits(&self, wish: Smoothing) -> Smoothing {
+        match wish {
+            Smoothing::Auto if self.post.is_none() => Smoothing::Fast,
+            Smoothing::Auto if self.enlarges() => Smoothing::CardFine,
+            Smoothing::Auto => [Smoothing::Pictures, Smoothing::Small, Smoothing::Smaller][self.strain.map_or(0, |s| s.step) as usize],
+            _ if self.can(wish) => wish,
+            _ if wish.quality().is_some() => Smoothing::Pictures,
+            _ => Smoothing::Fast,
+        }
+    }
+
     pub fn set_rays(&mut self, enabled: bool) {
         let on = enabled && self.rays_available();
         if on == self.traced.on {
@@ -317,7 +365,7 @@ impl Renderer {
         self.traced.on = on;
         anyos_std::println!("forger: ray tracing {}", if on { "on" } else { "off" });
         self.traced.colours(&self.painted);
-        for chunk in self.chunk_vbos.values() {
+        for chunk in self.chunk_vbos.values().chain(self.field.buffers.values()) {
             if on {
                 self.traced.chunk_from_buffer(chunk.vbo, &chunk.ranges);
             } else {
@@ -348,7 +396,10 @@ impl Renderer {
             gl::delete_buffers(&ids);
         }
         self.chunk_vbos.clear();
+        self.pools.clear();
         self.foliage.clear();
+        self.turf.clear();
+        self.field.clear(&self.traced);
         self.surface.chunks.clear();
         self.shade.forget();
         self.surface.origin = None;
@@ -374,6 +425,8 @@ impl Renderer {
         }
         let key = (cx, cz);
         self.foliage.changed(key);
+        self.turf.changed(key);
+        self.field.changed(key);
         self.skies.take(key, mesh.sky);
         self.lamps.changed(cx, cz);
         self.shade.changed(cx, cz);
@@ -419,10 +472,14 @@ impl Renderer {
 
     /// Let the light of the torches spread around the camera.
     pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
+        self.field.turn(world, &self.chunk_vbos, &self.traced, eye, crate::clock::hour(now), now);
         if self.post.is_some() && self.leaves && !self.bare {
-            self.foliage.grow(world, eye);
+            let wide = self.fog_distance >= 190.0;
+            self.foliage.grow(world, eye, wide);
+            self.turf.grow(world, eye, wide);
         } else {
             self.foliage.clear();
+            self.turf.clear();
         }
         self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, now);
     }
@@ -468,7 +525,19 @@ impl Renderer {
         }
     }
 
+    pub fn set_smoothing(&mut self, wish: Smoothing) {
+        // Phones draw smaller pictures already.
+        let auto = wish == Smoothing::Auto && !crate::touch::on();
+        self.strain = auto.then(|| self.strain.unwrap_or_default());
+        gl::shadow_spare(self.strain.is_some_and(|s| s.step > 0));
+        self.smoothing = self.suits(wish);
+    }
+
     pub fn adapt_view_distance(&mut self, fps: f32) {
+        if self.strain.as_mut().is_some_and(|s| s.second(fps)) {
+            self.smoothing = self.suits(Smoothing::Auto);
+            gl::shadow_spare(true);
+        }
         if self.sight.is_some() {
             return;
         }

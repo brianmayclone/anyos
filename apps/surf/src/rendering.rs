@@ -24,6 +24,7 @@ pub(crate) enum RenderWork {
 
 /// Resize the active tab's webview to match the content area.
 pub(crate) fn resize_active_webview_now() {
+    crate::start_page::resize();
     let st = state();
     let (w, h) = st.content_view.get_size();
     if w <= 0 || h <= 0 || st.active_tab >= st.tabs.len() {
@@ -42,21 +43,35 @@ pub(crate) fn resize_active_webview_now() {
             return;
         }
         tab.webview.resize_scaled(w, h, scale);
-        if density_changed && !matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument | PageLoadPhase::Failed) {
-            if let Some(url) = tab.current_url.clone() {
-                if url.scheme == "file" {
-                    if tab::load_local_images(index, &url.path) {
-                        state().tabs[index].webview.relayout();
-                    }
-                } else {
-                    resources::queue_images(&url, index, false);
-                    promote_viewport_deferred_images_for_tab(index);
-                    pump_deferred_images_for_tab(index);
-                }
-            }
+        if density_changed {
+            tab.density_images_pending = true;
+            refresh_density_images(index);
         }
     }
     media::fullscreen::repaint();
+}
+
+/// A resize can change currentSrc while navigation still owns the network
+/// generation. Only resume discovery if the previous document survives.
+pub(crate) fn refresh_density_images(index: usize) {
+    let tab = &mut state().tabs[index];
+    if !tab.density_images_pending
+        || matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument | PageLoadPhase::Failed)
+        || tab.js_worker_busy || tab.webview.dom().is_none()
+    {
+        return;
+    }
+    let Some(url) = tab.current_url.clone() else { return };
+    tab.density_images_pending = false;
+    if url.scheme == "file" {
+        if tab::load_local_images(index, &url.path) {
+            state().tabs[index].webview.relayout();
+        }
+    } else {
+        resources::queue_images(&url, index, false);
+        promote_viewport_deferred_images_for_tab(index);
+        pump_deferred_images_for_tab(index);
+    }
 }
 
 pub(crate) fn active_tab_has_viewport_size_mismatch() -> bool {

@@ -54,6 +54,9 @@ pub(crate) fn clear_dirty(controls: &mut [Box<dyn Control>], id: ControlId) {
     if let Some(canvas) = control::cast_mut::<crate::controls::canvas::Canvas>(&mut controls[idx], ControlKind::Canvas) {
         canvas.drawn();
     }
+    if let Some(bar) = control::cast_mut::<crate::controls::tabbar::TabBar>(&mut controls[idx], ControlKind::TabBar) {
+        bar.busy.painted();
+    }
     for child in 0..controls[idx].children().len() {
         let cid = controls[idx].children()[child];
         clear_dirty(controls, cid);

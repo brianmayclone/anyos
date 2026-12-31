@@ -9,7 +9,8 @@ RETRY_STATUSES = (200, 503, 503, 200, 503, 200, 502, 200, 404, 200, 503)
 # The network worker follows redirects. Only the final response for each
 # top-level navigation appears in the UI's completion log.
 PREFIX = rb"^\[surf \+\d+ms @\d+ms\] \[surf\] "
-START = re.compile(PREFIX + rb"starting\.\.\.\r?$", re.MULTILINE)
+# The three dots look like an address to the filter for private data.
+START = re.compile(PREFIX + rb"(?:starting\.\.\.|\[address\])\r?$", re.MULTILINE)
 DONE = re.compile(PREFIX + rb"nav done: tab=(\d+) status=(\d+) bytes=\d+ gen=(\d+)\r?$", re.MULTILINE)
 
 

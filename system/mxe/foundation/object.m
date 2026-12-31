@@ -110,15 +110,24 @@ void NSLog(NSString *format, ...) { va_list a; va_start(a, format); NSLogv(forma
 
 // ---- exceptions
 
+FOUNDATION_EXPORT int backtrace(void **, int);
+FOUNDATION_EXPORT char **backtrace_symbols(void *const *, int);
 static NSUncaughtExceptionHandler *uncaught;
+// Where it was thrown. Otherwise nobody can tell which part of a large program failed.
+static void tell_stack(NSArray *a) {
+  void *p[128]; int n = 0; for (NSNumber *v in a) if (n < 128) p[n++] = (void *)[v unsignedLongValue];
+  char **s = n ? backtrace_symbols(p, n) : NULL; if (!s) return;
+  fprintf(stderr, "*** First throw call stack:\n"); for (int i = 0; i < n; i++) fprintf(stderr, "%s\n", s[i]);
+  free(s);
+}
 static void report(id e) {
   if (![e isKindOfClass:[NSException class]]) { fprintf(stderr, "*** Terminating app due to uncaught exception of class '%s'\n", object_getClassName(e)); return; }
   if (uncaught) uncaught(e);
   fprintf(stderr, "*** Terminating app due to uncaught exception '%s', reason: '%s'\n", [[e name] UTF8String], [[e reason] UTF8String]);
+  tell_stack([e callStackReturnAddresses]);
 }
 NSUncaughtExceptionHandler *NSGetUncaughtExceptionHandler(void) { return uncaught; }
 void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler *h) { uncaught = h; }
-FOUNDATION_EXPORT int backtrace(void **, int);
 @implementation NSException
 @synthesize name = _name, reason = _reason, userInfo = _userInfo;
 + (BOOL)supportsSecureCoding { return YES; }

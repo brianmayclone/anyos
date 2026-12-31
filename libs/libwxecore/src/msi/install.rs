@@ -27,6 +27,17 @@ fn reader(fd: u32) -> impl FnMut(usize, &mut [u8]) -> Option<()> {
     }
 }
 
+// The desktop already read the CFB header on this descriptor.
+pub(crate) fn engine(fd: u32) -> &'static str {
+    let size = fs::lseek64(fd, 0, fs::SEEK_END);
+    if let Some(size) = size {
+        if fs::lseek64(fd, 0, fs::SEEK_SET) == Some(0) && super::platform::is_x64(size as usize, reader(fd)) {
+            return "Windows/System32/msiexec.exe";
+        }
+    }
+    "Windows/SysWOW64/msiexec.exe"
+}
+
 pub fn verify(path: &str) -> Result<(), &'static str> {
     let size = check(path, 0).ok_or("Cannot stat MSI package.")?;
     let result = if size <= super::compound::MAX_INPUT {

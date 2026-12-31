@@ -116,12 +116,29 @@ fn run() -> Result<()> {
     if action.starts_with("driver-") {
         return driver_update::run(action, args);
     }
-    let install = matches!(action, "install" | "install-local");
+    let mut args = args.peekable();
+    if action == "install-all" {
+        // One question for all of it, so nothing here ends the rest.
+        if process::getuid() != 0 {
+            return Err("admin");
+        }
+        while let Some(address) = args.next_if(|s| s.as_bytes().get(2) == Some(&b':')) {
+            println!("DRIVER NEXT");
+            if let Err(code) = windows_update::install(address) {
+                println!("UPDATE ERROR {}", code);
+            }
+        }
+        if args.peek().is_none() {
+            return Ok(());
+        }
+        println!("DRIVER NEXT");
+    }
+    let install = matches!(action, "install" | "install-all" | "install-local");
     if install && process::getuid() != 0 {
         return Err("admin");
     }
     let local = match action {
-        "check" | "install" => None,
+        "check" | "install" | "install-all" => None,
         "check-local" | "install-local" => Some(
             args.next()
                 .filter(|s| s.starts_with('/') && s.len() <= 215)

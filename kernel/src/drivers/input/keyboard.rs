@@ -52,6 +52,9 @@ pub enum Key {
     LeftAlt,
     RightAlt,
     CapsLock,
+    NumLock,
+    ScrollLock,
+    Break,
     Delete,
     Home,
     End,
@@ -75,6 +78,7 @@ pub struct Modifiers {
     pub caps_lock: bool,
     /// The number pad enters digits. On from the start.
     pub num_lock: bool,
+    pub scroll_lock: bool,
 }
 
 /// Ring buffer of pending keyboard events.
@@ -86,11 +90,13 @@ static MODIFIERS: Spinlock<Modifiers> = Spinlock::new(Modifiers {
     altgr: false,
     caps_lock: false,
     num_lock: true,
+    scroll_lock: false,
 });
 
 // Serialized by MODIFIERS. Caps Lock is edge-triggered even when the
 // controller repeats its make code while the key is held.
 static CAPS_DOWN: AtomicBool = AtomicBool::new(false);
+static SCROLL_DOWN: AtomicBool = AtomicBool::new(false);
 static NUM_DOWN: AtomicBool = AtomicBool::new(false);
 /// Bytes left of the Pause key: E1 1D 45, then E1 9D C5. They look like Ctrl
 /// and Num Lock.
@@ -147,6 +153,7 @@ fn keypad_char(scancode: u8, is_e0: bool, mods: &Modifiers) -> Option<char> {
 /// the cursor keys and get their own above 0x200.
 pub fn program_code(event: &KeyEvent) -> u32 {
     match event.key {
+        Key::Break => 0x246, // E0 46 shares its low byte with Scroll Lock.
         Key::VolumeUp => 0x130,
         Key::VolumeDown => 0x12E,
         Key::VolumeMute => 0x120,
@@ -183,6 +190,8 @@ pub(crate) fn test_keypad(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(scancode_to_key(0x1C, true, &on) == Key::Enter, "Enter");
     let event = |scancode, key| KeyEvent { scancode, key, pressed: true, modifiers: on };
     ctx.expect_eq(program_code(&event(0x47, Key::Char('7'))), 0x247, "digit code");
+    ctx.expect_eq(program_code(&event(0x46, scancode_to_key(0x46, false, &on))), 0x46, "Scroll Lock code");
+    ctx.expect_eq(program_code(&event(0x46, scancode_to_key(0x46, true, &on))), 0x246, "Break code");
     ctx.expect_eq(program_code(&event(0x47, Key::Home)), 0x47, "Home code");
     ctx.expect_eq(program_code(&event(0x4E, Key::Char('+'))), 0x4E, "plus code");
 }
@@ -195,6 +204,7 @@ fn scancode_to_key(scancode: u8, is_e0: bool, mods: &Modifiers) -> Key {
     // E0-prefixed keys: navigation cluster, right modifiers
     if is_e0 {
         return match scancode {
+            0x46 => Key::Break,
             0x48 => Key::Up,
             0x50 => Key::Down,
             0x4B => Key::Left,
@@ -228,6 +238,8 @@ fn scancode_to_key(scancode: u8, is_e0: bool, mods: &Modifiers) -> Key {
         0x38 => Key::LeftAlt,
         0x39 => Key::Space,
         0x3A => Key::CapsLock,
+        0x45 => Key::NumLock,
+        0x46 => Key::ScrollLock,
         0x3B => Key::F1,
         0x3C => Key::F2,
         0x3D => Key::F3,
@@ -317,6 +329,14 @@ pub fn handle_scancode(scancode: u8) {
                     super::legacy::caps_lock(mods.caps_lock);
                 }
             }
+            0x46 => {
+                if SCROLL_DOWN.swap(pressed, Ordering::Relaxed) == pressed {
+                    return;
+                }
+                if pressed {
+                    mods.scroll_lock = !mods.scroll_lock;
+                }
+            }
             0x45 => {
                 if NUM_DOWN.swap(pressed, Ordering::Relaxed) == pressed {
                     return;
@@ -356,6 +376,9 @@ pub fn handle_scancode(scancode: u8) {
             | Key::LeftSuper
             | Key::RightSuper
             | Key::CapsLock
+            | Key::NumLock
+            | Key::ScrollLock
+            | Key::Break
     );
 
     // Update key-repeat state and DROP hardware/firmware auto-repeat makes.

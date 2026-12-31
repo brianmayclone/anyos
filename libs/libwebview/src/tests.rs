@@ -790,6 +790,32 @@ fn hidden_controls_follow_tree_order_and_disabled_fieldsets() {
 }
 
 #[test]
+fn named_form_target_includes_hidden_frames_and_submitter_overrides() {
+    let mut view = WebView::new(800, 600);
+    view.set_html_no_js(r#"
+        <template><iframe name="answer"></iframe></template>
+        <iframe name="Answer"></iframe>
+        <iframe name="answer" hidden id="first"></iframe>
+        <iframe name="answer"></iframe>
+        <iframe name="other" id="second"></iframe>
+        <iframe name="_self"></iframe>
+        <form id="f" target="answer">
+          <input id="text" formtarget="other">
+          <button id="empty" formtarget=""></button>
+          <button id="same" formtarget="_self"></button>
+        </form>
+        <button id="external" form="f" formtarget="other"></button>"#);
+    let id = |name| find_node_by_id(view.dom().unwrap(), name);
+    for name in ["f", "text"] {
+        assert_eq!(view.form_target_frame(id(name)), Some(id("first")));
+    }
+    assert_eq!(view.form_target_frame(id("external")), Some(id("second")));
+    for name in ["empty", "same"] {
+        assert_eq!(view.form_target_frame(id(name)), None);
+    }
+}
+
+#[test]
 fn controls_can_be_associated_with_form_attribute() {
     let mut wv = WebView::new(800, 600);
     wv.set_url("https://example.test/");

@@ -9,7 +9,7 @@ build() {
     declare -A names=(
         [kernel32]="ExitProcess@4 Sleep@4"
         [ole32]="CoInitializeEx@8 CoUninitialize@0 CoCreateInstance@20"
-        [iphlpapi]="ConvertInterfaceGuidToLuid@8 ConvertInterfaceLuidToGuid@8 ConvertInterfaceIndexToLuid@8 ConvertInterfaceLuidToIndex@8 GetIfEntry2@4"
+        [iphlpapi]="ConvertInterfaceGuidToLuid@8 ConvertInterfaceLuidToGuid@8 ConvertInterfaceIndexToLuid@8 ConvertInterfaceLuidToIndex@8 GetIfEntry2@4 GetIfEntry@4 GetIfTable@12"
         [wininet]="InternetGetConnectedState@8"
     )
     for dll in "${!names[@]}"; do

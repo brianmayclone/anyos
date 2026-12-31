@@ -19,8 +19,8 @@ DRIVE = "/System/var/wxe/drive_c"
 ZIP_SHA256 = "cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779"
 
 
-def stage(args, work):
-    with args.zip.open("rb") as stream:
+def extract_npp(source, work):
+    with source.open("rb") as stream:
         check(hashlib.file_digest(stream, "sha256").hexdigest() == ZIP_SHA256,
               "expected the official Notepad++ 8.9.9.1 portable x64 ZIP")
         stream.seek(0)
@@ -30,6 +30,10 @@ def stage(args, work):
             check(len(files) == 221 and all(
                 (work / "npp" / entry.filename).read_bytes() == archive.read(entry)
                 for entry in files), "incomplete Notepad++ package")
+
+
+def stage(args, work):
+    extract_npp(args.zip, work)
     sample = work / "sample.txt"
     sample.write_bytes(b"ABC")
     disk = work / "npp.qcow2"

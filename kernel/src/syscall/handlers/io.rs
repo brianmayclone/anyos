@@ -15,7 +15,7 @@ const WRITE_COPY_CHUNK: usize = 16 * 1024;
 const MAX_FILE_WRITE_COPY_CHUNK: usize = 128 * 1024;
 const FILE_READ_COPY_CHUNK: usize = 128 * 1024;
 const PIPE_READ_COPY_CHUNK: usize = 16 * 1024;
-const EAGAIN_SENTINEL: u32 = u32::MAX - 10;
+pub(crate) const EAGAIN_SENTINEL: u32 = u32::MAX - 10;
 
 /// A short read should not allocate a fresh heap buffer. The CPU selects
 /// a preferred slot only. The guard keeps ownership across sleeps and
@@ -38,6 +38,9 @@ pub(crate) fn with_read_buffer<T>(len: usize, read: impl FnOnce(&mut [u8]) -> T)
     }
     read(&mut alloc::vec![0u8; len])
 }
+
+/// From `commands::stream`: nobody reads any more.
+pub(crate) const BROKEN_STREAM: u32 = u32::MAX - 31;
 
 /// The program behind this one in a pipeline has ended. Like on Unix, SIGPIPE
 /// ends the writer unless it asked for the error. Windows only has the error.
@@ -165,12 +168,17 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                     }
                     crate::ipc::pty::write_slave(pty_id, &buf)
                 }
+                // A Linux program passed them on, see `task::commands`.
+                FdKind::UnixPty { .. } | FdKind::LinuxSocket { .. } => {
+                    match crate::syscall::linux::commands::stream(fd, entry, buf_ptr, len, true) {
+                        BROKEN_STREAM => broken_pipe(),
+                        n => n,
+                    }
+                }
                 FdKind::PipeRead { .. }
                 | FdKind::LinuxProc { .. }
-                | FdKind::UnixPty { .. }
                 | FdKind::LinuxPath { .. }
                 | FdKind::LinuxEvent { .. }
-                | FdKind::LinuxSocket { .. }
                 | FdKind::LinuxFramebuffer { .. }
                 | FdKind::None => u32::MAX,
             }
@@ -285,12 +293,13 @@ pub(crate) fn read_from_entry(
                 FdKind::PtySlave { pty_id } => {
                     read_pty_to_user(pty_id, buf_ptr, len as usize, !entry.flags.nonblock)
                 }
+                FdKind::UnixPty { .. } | FdKind::LinuxSocket { .. } => {
+                    crate::syscall::linux::commands::stream(fd, entry, buf_ptr, len, false)
+                }
                 FdKind::PipeWrite { .. }
                 | FdKind::LinuxProc { .. }
-                | FdKind::UnixPty { .. }
                 | FdKind::LinuxPath { .. }
                 | FdKind::LinuxEvent { .. }
-                | FdKind::LinuxSocket { .. }
                 | FdKind::LinuxFramebuffer { .. }
                 | FdKind::None => u32::MAX,
             }

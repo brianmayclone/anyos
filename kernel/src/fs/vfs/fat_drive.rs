@@ -10,21 +10,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 pub(super) const ID: u32 = 12;
 
-pub(super) struct Disk {
-    disk: u8,
-    start: u32,
-}
-
-impl Medium for Disk {
-    fn read(&self, sector: u32, buf: &mut [u8]) -> bool {
-        let count = (buf.len() / 512) as u32;
-        // `mount` has checked that the whole volume has 32-bit sectors.
-        crate::drivers::storage::read_sectors_on_disk(self.disk, self.start + sector, count, buf)
-    }
-    fn write(&self, sector: u32, buf: &[u8]) -> bool {
-        crate::drivers::storage::write_sectors_on_disk(self.disk, self.start + sector, (buf.len() / 512) as u32, buf)
-    }
-}
+mod medium;
+pub(super) use medium::{Disk, settle};
 
 pub(super) type Drive = Arc<Mutex<Volume<Disk>>>;
 pub(super) type Guard = crate::sync::mutex::MutexGuard<'static, Volume<Disk>>;
@@ -39,10 +26,7 @@ pub(super) unsafe fn outlived(drive: &Drive) -> &'static Mutex<Volume<Disk>> {
 static MOUNTED: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn mount(path: &str, device: BlockDevice) -> Result<(), FsError> {
-    device.start_lba.checked_add(device.size_sectors)
-        .filter(|end| *end <= u32::MAX as u64)
-        .ok_or(FsError::NotSupported)?;
-    let disk = Disk { disk: device.disk_id, start: device.start_lba as u32 };
+    let disk = medium::resolve(&device)?;
     let mut volume = Volume::open(disk, device.size_sectors)?;
     #[cfg(target_arch = "x86_64")]
     if crate::drivers::storage::read_only(device.disk_id) {
@@ -59,6 +43,7 @@ pub(super) fn mount(path: &str, device: BlockDevice) -> Result<(), FsError> {
     }) {
         return Err(FsError::AlreadyExists);
     }
+    if !disk.current() { return Err(FsError::IoError); }
     state.fat_drives.push((path.into(), Arc::new(Mutex::new(volume))));
     state.mount_points.push(MountPoint { path: path.into(), fs_type: FsType::Fat, device_id: device.id as u32, owner: 0, way: Vec::new() });
     MOUNTED.store(state.fat_drives.len() as u32, Ordering::Release);
@@ -308,18 +293,11 @@ pub(super) fn set_mode(drive: &Drive, rest: &str, mode: u16) -> Result<(), FsErr
 /// disk. The caller stores the disk's cache afterwards.
 pub(super) fn put_away(drive: &Drive, clean: bool) -> u8 {
     let mut volume = drive.lock();
-    if clean {
+    if clean && volume.medium().current() {
         // A failure has made it read-only already.
         let _ = volume.close();
     }
     volume.medium().disk
-}
-
-/// Everything written so far is on the medium.
-pub(super) fn settle(drive: &Drive) -> Result<(), FsError> {
-    let disk = put_away(drive, true);
-    flush_blockcache_for_disks(&[disk]);
-    if crate::drivers::storage::flush_disk_checked(disk) { Ok(()) } else { Err(FsError::IoError) }
 }
 
 pub(super) fn space(drive: &Drive) -> StatFs {

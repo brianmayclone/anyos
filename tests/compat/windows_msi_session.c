@@ -7,6 +7,13 @@ typedef uint16_t W;
 API MsiOpenProductA(const char *, unsigned *);
 API MsiOpenProductW(const W *, unsigned *);
 API MsiOpenPackageW(const W *, unsigned *);
+API MsiOpenDatabaseW(const W *, const W *, unsigned *);
+API MsiDatabaseOpenViewW(unsigned, const W *, unsigned *);
+API MsiViewExecute(unsigned, unsigned);
+API MsiViewFetch(unsigned, unsigned *);
+API MsiRecordReadStream(unsigned, unsigned, unsigned char *, unsigned *);
+API MsiRecordSetStringW(unsigned, unsigned, const W *);
+API MsiRecordDataSize(unsigned, unsigned);
 API MsiGetActiveDatabase(unsigned);
 API MsiGetPropertyW(unsigned, const W *, W *, unsigned *);
 API MsiSetPropertyW(unsigned, const W *, const W *);
@@ -141,6 +148,55 @@ static void product_info(void) {
             ExitProcess(29);
 #endif
 }
+// "#" and the handle of an open database stand for its package.
+static void shared_database(void) {
+    unsigned db = 0, package = 5, size = 64, digits = 1;
+    W text[64], name[12] = L"#";
+    if (MsiOpenDatabaseW(L"C:\\Session.msi", 0, &db) || !db) ExitProcess(50);
+    for (unsigned scale = 1000000000; scale; scale /= 10)
+        if (db >= scale) name[digits++] = '0' + db / scale % 10;
+    name[digits] = 0;
+    if (MsiOpenPackageW(L"#0", &package) != 6 || package || MsiOpenPackageW(name, &package) || !package) ExitProcess(51);
+    if (MsiOpenPackageW(L"#x", &size) != 87) ExitProcess(52);
+    // The file of the package is that of the database.
+    const W *file = L"C:\\Session.msi";
+    size = 64;
+    if (MsiGetPropertyW(package, L"OriginalDatabase", text, &size) || size != 14) ExitProcess(55);
+    for (unsigned i = 0; i < 14; ++i)
+        if (text[i] != file[i]) ExitProcess(55);
+    // So is that of a package from the database of a package.
+    unsigned first = 0, active = 0, again = 5;
+    if (MsiOpenPackageW(file, &first) || !(active = MsiGetActiveDatabase(first))) ExitProcess(59);
+    W second[12] = L"#";
+    digits = 1;
+    for (unsigned scale = 1000000000; scale; scale /= 10)
+        if (active >= scale) second[digits++] = '0' + active / scale % 10;
+    second[digits] = 0;
+    if (MsiOpenPackageW(second, &again) || !again) ExitProcess(60);
+    size = 64;
+    if (MsiCloseHandle(active) || MsiCloseHandle(first) ||
+        MsiGetPropertyW(again, L"OriginalDatabase", text, &size) || size != 14) ExitProcess(61);
+    for (unsigned i = 0; i < 14; ++i)
+        if (text[i] != file[i]) ExitProcess(61);
+    if (MsiCloseHandle(again)) ExitProcess(62);
+    // The package outlives the handle of the database.
+    size = 64;
+    if (MsiCloseHandle(db) || MsiGetPropertyW(package, L"ProductCode", text, &size) || size != 38) ExitProcess(53);
+    if (MsiCloseHandle(package) || MsiOpenPackageW(name, &package) != 6) ExitProcess(54);
+}
+static void data_sizes(void) {
+    unsigned row = MsiCreateRecord(3), db = 0, view = 0, whole = 0, two = 2;
+    unsigned char part[2];
+    if (MsiRecordSetStringW(row, 1, L"123456") || MsiRecordSetInteger(row, 2, 123456) || MsiRecordDataSize(row, 1) != 6 ||
+        MsiRecordDataSize(row, 2) != 4 || MsiRecordDataSize(row, 3) || MsiCloseHandle(row) || MsiRecordDataSize(row, 1)) ExitProcess(56);
+    if (MsiOpenDatabaseW(L"C:\\Session.msi", 0, &db)) ExitProcess(57);
+    // Only if the package has any; reading a part does not change the size.
+    if (!MsiDatabaseOpenViewW(db, L"SELECT `Data` FROM `Binary`", &view) &&
+        (MsiViewExecute(view, 0) || MsiViewFetch(view, &row) || MsiRecordReadStream(row, 1, 0, &whole) || whole < 3 ||
+         MsiRecordReadStream(row, 1, part, &two) || two != 2 || MsiRecordDataSize(row, 1) != whole || MsiCloseHandle(row) ||
+         MsiCloseHandle(view))) ExitProcess(58);
+    MsiCloseHandle(db);
+}
 void mainCRTStartup(void) {
 #ifdef WXE_PROBE_DIFAT
     const W *bad[] = {L"C:\\game\\loop.msi", L"C:\\game\\duplicate.msi", L"C:\\game\\marker.msi"};
@@ -215,5 +271,7 @@ void mainCRTStartup(void) {
         MsiSetPropertyW(package, L"Flag", L"1") != 6 ||
         MsiCloseHandle(package) != 6 || MsiCloseHandle(db))
         ExitProcess(7);
+    shared_database();
+    data_sizes();
     ExitProcess(0);
 }

@@ -4,10 +4,9 @@ extern crate alloc;
 use self::alloc::{format, string::String, vec::Vec};
 
 pub(crate) const MACHINE: &str = r"C:\Windows\Temp";
-pub(crate) const USER: &str = r"C:\Users\Default\AppData\Local\Temp";
 
-pub(crate) fn defaults(entries: &mut Vec<String>, profile: bool) {
-    let path = if profile { USER } else { MACHINE };
+pub(crate) fn defaults(entries: &mut Vec<String>, profile: Option<&str>) {
+    let path = profile.map_or(MACHINE.into(), |profile| format!(r"{profile}\AppData\Local\Temp"));
     entries.push(format!("TEMP={path}"));
     entries.push(format!("TMP={path}"));
 }
@@ -62,10 +61,11 @@ pub(crate) fn directory(mut get: impl FnMut(&str) -> Option<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const USER: &str = r"C:\Users\anna\AppData\Local\Temp";
     #[test]
     fn environments_do_not_alias() {
         let mut user = Vec::new();
-        defaults(&mut user, true);
+        defaults(&mut user, Some(r"C:\Users\anna"));
         let mut service = user.clone();
         service.push(String::from("Temp=override"));
         service.push(String::from("TMPDIR=preserved"));

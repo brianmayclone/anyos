@@ -302,7 +302,7 @@ fn main() {
     anyos_std::i18n::init();
     let mut usb = usb::Monitor::default();
     let mut drivers = drivers::Watch::new();
-    let mut restored = settings::restored();
+    let mut notices: Vec<_> = settings::restored().into_iter().chain(settings::old_kernel()).collect();
     let mut last_scan = None;
     let mut revision = None;
     let interval = anyos_std::sys::tick_hz().max(1);
@@ -317,9 +317,10 @@ fn main() {
             // Let the desktop appear first after a login.
             let ready = now.wrapping_sub(started) >= 4 * interval;
             let installed = ready.then(|| drivers.poll(de)).unwrap_or_default();
-            let restored = if ready { restored.take() } else { None };
-            let messages = installed.into_iter().map(|m| (5000, m)).chain(restored.map(|m| (20_000, m)));
-            for (duration, (head, text)) in messages {
+            let notices = if ready { core::mem::take(&mut notices) } else { Vec::new() };
+            let messages = installed.into_iter().map(|(head, text)| (5000, program::device("other"), head, text))
+                .chain(notices.into_iter().map(|(app, head, text)| (20_000, program::app(app), head, text)));
+            for (duration, icon, head, text) in messages {
                 let head = anyos_std::i18n::t(head);
                 let (mut title, mut msg) = ([0; 64], [0; 128]);
                 title[..head.len()].copy_from_slice(head.as_bytes());
@@ -329,7 +330,7 @@ fn main() {
                 }
                 msg[..n].copy_from_slice(&text.as_bytes()[..n]);
                 let own = anyos_std::process::getpid();
-                enqueue(own, 0, duration, title, head.len(), msg, n, None, program::device("other"));
+                enqueue(own, 0, duration, title, head.len(), msg, n, None, icon);
             }
             // On older kernels poll the small inventory directly. Otherwise
             // read it only after a change and once more to settle the group.

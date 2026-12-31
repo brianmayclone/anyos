@@ -36,6 +36,10 @@ firmware/amdgpu/
 ----------------
   AMD Radeon microcode, see LICENSE.amdgpu there
 
+firmware/i915/
+--------------
+  Intel graphics power saving, see LICENSE.i915 and ORIGIN.txt there
+
 bluetooth/
 ----------
   Intel Bluetooth:

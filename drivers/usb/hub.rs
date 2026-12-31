@@ -155,7 +155,7 @@ fn reset_hub_port(hub: &HubDevice, port: u8) -> Result<UsbSpeed, &'static str> {
 
     // Poll until reset completes (PORT_STATUS_RESET clears)
     for _ in 0..20 {
-        crate::arch::x86::pit::delay_ms(10);
+        super::settle_ms(10);
         let (status, _) = get_port_status(hub, port)?;
         if status & PORT_STATUS_RESET == 0 {
             // Clear reset change
@@ -181,14 +181,14 @@ pub(super) fn reset_child(key: u8) -> Result<UsbSpeed, &'static str> {
 
 fn attach(hub: &HubDevice, port: u8) -> Result<u8, &'static str> {
     let mut speed = reset_hub_port(hub, port)?;
-    crate::arch::x86::pit::delay_ms(super::xhci::RECOVERY_MS);
+    super::settle_ms(super::xhci::RECOVERY_MS);
     if hub.controller == ControllerType::Xhci {
         let mut known = None;
         // The last attempt does without, as in xhci/link.rs.
         if speed != UsbSpeed::Super && hub.failures[port as usize - 1] < 2 {
             known = super::xhci::greet_downstream(hub.usb_addr, port, speed).ok();
             let after = reset_hub_port(hub, port)?;
-            crate::arch::x86::pit::delay_ms(super::xhci::RECOVERY_MS);
+            super::settle_ms(super::xhci::RECOVERY_MS);
             if after != speed {
                 (speed, known) = (after, None);
             }
@@ -250,7 +250,7 @@ fn patient_descriptor(
     for _ in 0..3 {
         match hid_control_transfer(address, controller, speed, packet, &setup, true, length) {
             Ok(d) if d.len() >= 8 => return Ok(d),
-            _ => crate::arch::x86::pit::delay_ms(super::xhci::ADDRESS_MS),
+            _ => super::settle_ms(super::xhci::ADDRESS_MS),
         }
         // One that does not even refuse would only take more time.
         if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > 200 {
@@ -268,7 +268,7 @@ fn enumerate_at(
     new_addr: u8,
     again: Option<&mut dyn FnMut() -> bool>,
 ) -> Result<u8, &'static str> {
-    use crate::arch::x86::pit::delay_ms;
+    use super::settle_ms;
     // Step 1: the question of Windows, answered with at least one packet. The
     // answer is not needed, but tells the packet size.
     let ask = |address, packet, length| patient_descriptor(controller, address, speed, packet, length);
@@ -281,7 +281,7 @@ fn enumerate_at(
         if !again() {
             return Err("gone after the second reset");
         }
-        delay_ms(super::xhci::RECOVERY_MS);
+        settle_ms(super::xhci::RECOVERY_MS);
     }
 
     // Step 2: SET_ADDRESS
@@ -297,7 +297,7 @@ fn enumerate_at(
         return Err("no answer to SET_ADDRESS");
     }
     super::roots::ROUTES.lock().settle(new_addr);
-    delay_ms(super::xhci::ADDRESS_MS);
+    settle_ms(super::xhci::ADDRESS_MS);
 
     // Step 3: GET_DESCRIPTOR full (18 bytes), first 8 if the size is not known
     let max_packet = match packet {
@@ -535,7 +535,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     for p in 1..=num_ports {
         let _ = set_port_feature(&hub, p, PORT_POWER);
     }
-    crate::arch::x86::pit::delay_ms(pwr_delay as u32 * 2 + 10);
+    super::settle_ms(pwr_delay as u32 * 2 + 10);
 
     for port in 1..=num_ports {
         update_port(&mut hub, port, true);

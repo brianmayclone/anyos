@@ -302,7 +302,8 @@ EXPORT int PathCanonicalizeA(char *out, const char *src) {
 // Reuse the WXE shell view so KERNEL32 and SHELL32 always report the
 // same system directories. On a size query the terminating NUL counts.
 static unsigned directory_path(unsigned id, void *out, unsigned cap, int wide) {
-  const Unit *path = folder_path(id);
+  Unit own[260];
+  const Unit *path = folder_path(id, own);
   unsigned length = 0;
   while (path[length])
     ++length;

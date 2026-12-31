@@ -1486,13 +1486,27 @@ fn apply_custom_props_from_decls(
     important: bool,
     node_cp: &mut Vec<(String, String)>,
 ) {
-    for decl in declarations {
+    let properties = declarations.iter().filter_map(|decl| {
         if decl.important != important {
-            continue;
+            return None;
         }
-        if let Property::CustomProperty(ref name) = decl.property {
-            if let Some(val) = custom_property_value_to_string(&decl.value) {
-                store_custom_prop(node_cp, name, &val);
+        let Property::CustomProperty(name) = &decl.property else { return None };
+        Some((name, &decl.value))
+    });
+    // Inserting a large initial theme one name at a time repeatedly shifts
+    // the same strings. Sort references once, last declaration first among
+    // equal names, and allocate only the winning values.
+    if node_cp.is_empty() && declarations.len() >= SORTED_CUSTOM_PROPERTIES {
+        let mut batch: Vec<_> = properties.rev().collect();
+        batch.sort_by(|a, b| a.0.cmp(b.0));
+        batch.dedup_by(|a, b| a.0 == b.0);
+        node_cp.extend(batch.into_iter().filter_map(|(name, value)| {
+            Some((name.clone(), custom_property_value_to_string(value)?))
+        }));
+    } else {
+        for (name, value) in properties {
+            if let Some(value) = custom_property_value_to_string(value) {
+                store_custom_prop(node_cp, name, &value);
             }
         }
     }

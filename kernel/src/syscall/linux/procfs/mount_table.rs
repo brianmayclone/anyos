@@ -20,12 +20,12 @@ fn private_mounts(info: bool) -> Option<String> {
     let mut out = String::new();
     let root = current_linux_rootfs();
     let dev = if root.starts_with(LXE_ROOTFS) { 0x1cfu32 } else { 1 };
-    let show_proc = |out: &mut String, id: usize, parent: usize, target: &str| {
+    let show_proc = |out: &mut String, id: usize, parent: usize, target: &str, access: &str| {
         if info {
-            let _ = writeln!(out, "{} {} 0:2 / {} rw,nosuid,nodev,noexec,relatime - proc proc rw",
+            let _ = writeln!(out, "{} {} 0:2 / {} {access},nosuid,nodev,noexec,relatime - proc proc rw",
                 id, parent, target);
         } else {
-            let _ = writeln!(out, "proc {} proc rw,nosuid,nodev,noexec,relatime 0 0", target);
+            let _ = writeln!(out, "proc {} proc {access},nosuid,nodev,noexec,relatime 0 0", target);
         }
     };
     if !entries.iter().any(|b| b.target.as_ref() == "/") {
@@ -34,7 +34,7 @@ fn private_mounts(info: bool) -> Option<String> {
         } else {
             out.push_str("/dev/root / rootfs rw,relatime 0 0\n");
         }
-        show_proc(&mut out, 2, 1, "/proc");
+        show_proc(&mut out, 2, 1, "/proc", "rw");
         devices::show(&mut out, info);
         let parent = entries.iter().position(|b| b.target.as_ref() == "/dev"
             && b.ram.as_ref().is_some_and(|v| v.quota.devtmpfs)).map_or(1, |i| i + 3);
@@ -138,7 +138,7 @@ fn private_mounts(info: bool) -> Option<String> {
                 let _ = writeln!(out,"proc {} proc ro,nosuid,nodev,noexec,relatime 0 0",target);
             }
         } else if source == "/proc" {
-            show_proc(&mut out, id, parent, &target);
+            show_proc(&mut out, id, parent, &target, if bind.flags & mounts::MS_RDONLY != 0 { "ro" } else { "rw" });
         } else {
             let mut opts = String::from(if bind.flags & mounts::MS_RDONLY != 0 { "ro" } else { "rw" });
             if bind.flags & mounts::MS_NOSUID != 0 { opts.push_str(",nosuid"); }
@@ -152,8 +152,10 @@ fn private_mounts(info: bool) -> Option<String> {
             }
             if source == "/" {
                 // Synthetic proc children must not reuse a regular bind ID.
-                show_proc(&mut out, i + 3 + mounts::MAX_BINDS, id,
-                    &format!("{}/proc", target.trim_end_matches('/')));
+                let proc = format!("{}/proc", target.trim_end_matches('/'));
+                if !entries.iter().any(|b| b.target.as_ref() == proc) {
+                    show_proc(&mut out, i + 3 + mounts::MAX_BINDS, id, &proc, "rw");
+                }
             }
         }
     }

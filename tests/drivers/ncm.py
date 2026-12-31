@@ -5,13 +5,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import socket
 from struct import pack, unpack, unpack_from
-import subprocess
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'compat'))
 from run import Guest, check
+from vm_process import vm_process
 import rndis_peer
 
 DEVICE = bytes([18, 1, 0, 2, 0, 0, 0, 64, 0xfe, 0xca, 13, 0, 0, 1, 0, 0, 0, 1])
@@ -210,8 +210,8 @@ def run(args, monitor, asix=None):
     ]
     if asix and asix.benchmark:
         cmd.extend(["-device", "usb-kbd,bus=usb.0"])
-    proc = subprocess.Popen(cmd)
-    try:
+    cmd.extend(["-fw_cfg", "name=opt/org.anyos/verbose,string=1"])
+    with vm_process(cmd) as proc:
         with socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(5)
             for _ in range(100):
@@ -221,8 +221,6 @@ def run(args, monitor, asix=None):
             sock.connect(str(monitor))
             guest = Guest(proc, sock, log, False)
             guest.wait(rb'\[UEFI\] Framebuffer:', 30)
-            time.sleep(1)
-            guest.key('v')
             name = asix.name if asix else b'RNDIS' if args.rndis else b'CDC-NCM'
             guest.wait(b"Network: registered 'USB " + name + b" Ethernet'", 20)
             if asix:
@@ -235,9 +233,6 @@ def run(args, monitor, asix=None):
             guest.send('device_del nic')
             guest.wait(name + b': USB Ethernet removed', 10)
             print('PASS detach')
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
 
 
 if __name__ == '__main__':

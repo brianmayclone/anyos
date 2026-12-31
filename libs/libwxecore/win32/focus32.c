@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: MIT
-// WM_KILLFOCUS and WM_SETFOCUS of PE32 programs that call SetFocus. The UI host
-// knows which control receives keys, here is what the program was told.
-// Activation and a change to another program are not reported yet: games answer
-// both by pausing or by giving the pointer back.
+// WM_KILLFOCUS and WM_SETFOCUS of PE32 programs around SetFocus, which
+// DefWindowProc calls for an activated window without focus. The UI host knows
+// which control receives keys, here is what the program was told.
+// A change to another program is not reported yet: games answer it by pausing
+// or by giving the pointer back.
 #include "window_table.h"
 #include "focus32.h"
 intptr_t __stdcall SendMessageW(uintptr_t, u32, uintptr_t, intptr_t);
 extern void *wxe_own_proc(u32 h);
+u32 __stdcall GetFocus(void);
 enum { KILL = 8, SET = 7, ROOT_END = 0x40000000 };
-static struct { u32 tid, window; } told[THREADS];
+typedef struct { u32 tid, window, away; } Told;
+static Told told[THREADS];
 
 // The record of the calling thread, or NULL. Under the window lock.
-static u32 *record(void) {
+static Told *record(void) {
     const u32 tid = GetCurrentThreadId();
     const unsigned slot = wxe_queue_slot(tid);
     if (slot >= THREADS) return NULL;
-    if (told[slot].tid != tid) told[slot].tid = tid, told[slot].window = 0;
-    return &told[slot].window;
+    if (told[slot].tid != tid) told[slot].tid = tid, told[slot].window = told[slot].away = 0;
+    return &told[slot];
 }
 static void send(u32 h, u32 message, u32 other) {
     // A native control without a procedure of the program has no use for it.
@@ -25,12 +28,12 @@ static void send(u32 h, u32 message, u32 other) {
 
 int wxe_focus_leave(u32 h, u32 old) {
     wxe_window_lock();
-    u32 *known = record();
-    const u32 before = known ? *known : 0;
+    Told *known = record();
+    const u32 before = known ? known->window : 0;
     // The host names controls only. A top-level window that was told has the
     // focus, however often a game asks for it.
     const int same = !known || (before == h && (!h || h < ROOT_END || old == h));
-    if (known) *known = h;
+    if (known) known->window = h, known->away = 0;
     const int alive = before && wxe_window_thread(before) == GetCurrentThreadId();
     wxe_window_unlock();
     if (same) return FOCUS_KNOWN;
@@ -38,10 +41,25 @@ int wxe_focus_leave(u32 h, u32 old) {
     // The handler may have moved the focus or destroyed the new window.
     wxe_window_lock();
     known = record();
-    const int current = known && *known == h && (!h || wxe_window_thread(h));
+    const int current = known && known->window == h && (!h || wxe_window_thread(h));
     wxe_window_unlock();
     return current ? FOCUS_MOVES : FOCUS_TAKEN;
 }
 void wxe_focus_arrive(u32 h, u32 old) {
     if (h) send(h, SET, old == h ? 0 : old);
+}
+u32 wxe_focus_root(void) {
+    wxe_window_lock();
+    const Told *known = record();
+    const u32 h = known ? known->window : 0;
+    const int mine = h && h < ROOT_END && !known->away && wxe_window_thread(h) == GetCurrentThreadId();
+    wxe_window_unlock();
+    return mine ? h : 0;
+}
+int wxe_focus_activated(u32 active) {
+    wxe_window_lock();
+    Told *known = record();
+    if (known) known->away = !active;
+    wxe_window_unlock();
+    return active && !GetFocus();
 }

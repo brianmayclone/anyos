@@ -122,12 +122,13 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         // particular, embeds unsigned long fields in fb_fix_screeninfo.
         // Drivers know the 32-bit layout of their own requests.
         48 => return linux_old_signal(a, b),
+        136 => LINUX_SYS_PERSONALITY,
         54 if module_dev::is_open(a as u32) => LINUX_SYS_IOCTL,
         54 if matches!(
             b,
             0x5401..=0x5404 | 0x540e..=0x5410 | 0x5413 | 0x5414 | 0x541b | 0x5421 | 0x5450..=0x5452 | 0x802c542a | 0x402c542b..=0x402c542d
                 | 0x8910 | 0x8912..=0x8915 | 0x8919 | 0x891b | 0x8927 | 0x8933
-                | 0x80045430 | 0x40045431 | 0x80045439 | 0x5441 // Unix98 PTY controls
+                | 0x5420 | 0x80045430 | 0x40045431 | 0x80045438 | 0x80045439 | 0x5441 // Unix98 PTY controls
         ) =>
         {
             LINUX_SYS_IOCTL
@@ -238,10 +239,18 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         219 => LINUX_SYS_MADVISE,
         220 => LINUX_SYS_GETDENTS64,
         224 => LINUX_SYS_GETTID,
+        225 => {
+            args = [a, b | (c << 32), d, 0, 0, 0];
+            LINUX_SYS_READAHEAD
+        }
         240 => return linux_futex(a, b, c, d, e, f, true),
         241 => LINUX_SYS_SCHED_SETAFFINITY,
         242 => LINUX_SYS_SCHED_GETAFFINITY,
         243 => return set_thread_area(a),
+        250 => {
+            args = [a, b | (c << 32), d, e, 0, 0];
+            LINUX_SYS_FADVISE64
+        }
         252 => LINUX_SYS_EXIT_GROUP,
         254 => LINUX_SYS_EPOLL_CREATE,
         255 => LINUX_SYS_EPOLL_CTL,
@@ -260,6 +269,10 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         269 => return linux_fstatfs(a as u32, c),
         270 => LINUX_SYS_TGKILL,
         271 => LINUX_SYS_UTIMES,
+        272 => {
+            args = [a, b | (c << 32), d | (e << 32), f, 0, 0];
+            LINUX_SYS_FADVISE64
+        }
         nr @ 277..=282 => return mqueue::syscall(nr as u64 - 37, a, b, c, d, e, true),
         nr @ 418..=419 => return mqueue::syscall(nr as u64 - 176, a, b, c, d, e, false),
         284 => LINUX_SYS_WAITID,
@@ -303,6 +316,10 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         330 => LINUX_SYS_DUP3,
         331 => LINUX_SYS_PIPE2,
         340 => LINUX_SYS_PRLIMIT64,
+        337 | 417 => {
+            args[5] = u64::from(number == 337);
+            LINUX_SYS_RECVMMSG
+        }
         345 => LINUX_SYS_SENDMMSG,
         351 => LINUX_SYS_SCHED_SETATTR,
         352 => LINUX_SYS_SCHED_GETATTR,
@@ -353,9 +370,13 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         413 => LINUX_SYS_PSELECT6,
         420 => return linux_semop(a, b, c, d),
         422 => LINUX_SYS_FUTEX,
+        434 => LINUX_SYS_PIDFD_OPEN,
         435 => LINUX_SYS_CLONE3,
         436 => LINUX_SYS_CLOSE_RANGE,
+        437 => LINUX_SYS_OPENAT2,
         439 => LINUX_SYS_FACCESSAT2,
+        441 => LINUX_SYS_EPOLL_PWAIT2,
+        452 => LINUX_SYS_FCHMODAT2,
         442 => LINUX_SYS_MOUNT_SETATTR,
         0x4159_564e => return venus::dispatch(args),
         n => {

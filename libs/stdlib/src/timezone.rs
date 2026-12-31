@@ -255,6 +255,8 @@ fn fallback(language: &str) -> &'static str {
         "de" => "Europe/Berlin\tCET-1CEST,M3.5.0,M10.5.0/3",
         "fr" => "Europe/Paris\tCET-1CEST,M3.5.0,M10.5.0/3",
         "it" => "Europe/Rome\tCET-1CEST,M3.5.0,M10.5.0/3",
+        "es" => "Europe/Madrid\tCET-1CEST,M3.5.0,M10.5.0/3",
+        "pl" => "Europe/Warsaw\tCET-1CEST,M3.5.0,M10.5.0/3",
         "gsw" => "Europe/Zurich\tCET-1CEST,M3.5.0,M10.5.0/3",
         _ => "UTC\tUTC0",
     }

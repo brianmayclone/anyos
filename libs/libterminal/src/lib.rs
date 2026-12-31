@@ -7,6 +7,7 @@ extern crate alloc;
 use alloc::{string::String, vec::Vec};
 
 pub mod activity;
+mod edit;
 
 pub const MAX_SCROLLBACK: usize = 10000;
 pub const COLOR_FG: u32 = 0xFFCCCCCC;
@@ -113,6 +114,10 @@ pub struct TerminalBuffer {
     pub osc_buf: Vec<u8>,
     pub activity: activity::Activity,
     pub child_output: bool,
+    /// The program writes into a pipe without a terminal, for example as the
+    /// last one of `a | b`. Nothing has made CR LF of its line ends.
+    pub plain_output: bool,
+    edit: edit::State,
     pub auto_wrap: bool,
     utf8_tail: Vec<u8>,
     pub record: Vec<u8>,
@@ -188,6 +193,8 @@ impl TerminalBuffer {
             osc_buf: Vec::new(),
             activity: activity::Activity::new(),
             child_output: false,
+            plain_output: false,
+            edit: edit::State::default(),
             auto_wrap: true,
             utf8_tail: Vec::new(),
             record: Vec::new(),
@@ -230,80 +237,12 @@ impl TerminalBuffer {
         }
     }
 
-    pub fn clear_soft_wrap_tail(&mut self, row: usize) {
-        let mut r = row;
-        while self.soft_wraps.get(r).copied().unwrap_or(false) {
-            self.soft_wraps[r] = false;
-            r += 1;
-            if r < self.lines.len() {
-                self.lines[r].clear();
-            }
-        }
-    }
-
-    pub fn cursor_up(&mut self, n: usize) {
-        if self.alt_lines.is_some() {
-            self.cursor_row = self.cursor_row.saturating_sub(n);
-            return;
-        }
-
-        for _ in 0..n {
-            if self.cursor_row == 0 {
-                break;
-            }
-            self.cursor_row -= 1;
-            while self.cursor_row > 0
-                && self
-                    .soft_wraps
-                    .get(self.cursor_row - 1)
-                    .copied()
-                    .unwrap_or(false)
-            {
-                self.cursor_row -= 1;
-            }
-        }
-    }
-
     /// Get effective scroll bottom (0 means end of visible area).
     pub fn effective_scroll_bottom(&self) -> usize {
         if self.scroll_bottom == 0 {
             self.visible_rows.saturating_sub(1)
         } else {
             self.scroll_bottom
-        }
-    }
-
-    /// Scroll lines within the scroll region up by one.
-    pub fn scroll_region_up(&mut self) {
-        let top = self.scroll_top + self.scroll_offset;
-        let bot = self.effective_scroll_bottom() + self.scroll_offset;
-        if top < self.lines.len() && bot < self.lines.len() && top < bot {
-            self.lines.remove(top);
-            if top < self.soft_wraps.len() {
-                self.soft_wraps.remove(top);
-            }
-            while self.lines.len() <= bot {
-                self.lines.push(Vec::new());
-                self.soft_wraps.push(false);
-            }
-            self.lines.insert(bot, Vec::new());
-            self.soft_wraps.insert(bot, false);
-        }
-    }
-
-    /// Scroll lines within the scroll region down by one.
-    pub fn scroll_region_down(&mut self) {
-        let top = self.scroll_top + self.scroll_offset;
-        let bot = self.effective_scroll_bottom() + self.scroll_offset;
-        if top < self.lines.len() && bot < self.lines.len() && top < bot {
-            if bot < self.lines.len() {
-                self.lines.remove(bot);
-                if bot < self.soft_wraps.len() {
-                    self.soft_wraps.remove(bot);
-                }
-            }
-            self.lines.insert(top, Vec::new());
-            self.soft_wraps.insert(top, false);
         }
     }
 
@@ -414,7 +353,8 @@ impl TerminalBuffer {
                         self.osc_buf.clear();
                     }
                     '(' | ')' | '*' | '+' => {
-                        self.ansi_state = 5; // charset designation, eat next char
+                        self.edit.choose(ch);
+                        self.ansi_state = 5; // the next one names the character set
                     }
                     '7' => {
                         self.save_cursor();
@@ -425,11 +365,13 @@ impl TerminalBuffer {
                         self.ansi_state = 0;
                     }
                     'M' => {
-                        // Reverse index (scroll down / cursor up)
-                        if self.cursor_row > self.scroll_top + self.scroll_offset {
-                            self.cursor_row -= 1;
-                        } else {
-                            self.scroll_region_down();
+                        self.reverse_index();
+                        self.ansi_state = 0;
+                    }
+                    'D' | 'E' => {
+                        self.line_feed();
+                        if ch == 'E' {
+                            self.cursor_col = 0;
                         }
                         self.ansi_state = 0;
                     }
@@ -439,6 +381,7 @@ impl TerminalBuffer {
                     'c' => {
                         // RIS — full reset
                         self.auto_wrap = true;
+                        self.edit.reset_sets();
                         self.current_fg = COLOR_FG;
                         self.current_bg = 0;
                         self.current_attr = 0;
@@ -527,7 +470,7 @@ impl TerminalBuffer {
                 return;
             }
             5 => {
-                // Charset designation — eat one char
+                self.edit.chosen(ch);
                 self.ansi_state = 0;
                 return;
             }
@@ -552,9 +495,14 @@ impl TerminalBuffer {
                 self.cursor_col = next_tab;
             }
             '\n' | '\x0B' | '\x0C' => {
+                if self.edit.program && !(ch == '\n' && self.plain_output) {
+                    self.leave_wrap();
+                } else {
+                    self.cursor_col = 0;
+                }
                 self.line_feed();
-                self.cursor_col = 0;
             }
+            '\x0E' | '\x0F' => self.edit.shift((ch == '\x0E') as usize),
             '\r' => {
                 self.cursor_col = 0;
             }
@@ -566,6 +514,7 @@ impl TerminalBuffer {
             }
             '\0'..='\x1F' | '\x7F' => {} // no other control character shows
             _ => {
+                let ch = self.edit.shown(ch);
                 let cw = char_width(ch);
 
                 // Combining character: attach to previous cell
@@ -614,6 +563,8 @@ impl TerminalBuffer {
                 }
 
                 self.ensure_line(self.cursor_row);
+                self.split_wide(self.cursor_row, self.cursor_col);
+                self.split_wide(self.cursor_row, self.cursor_col + cw as usize);
                 let line = &mut self.lines[self.cursor_row];
                 let blank = Cell::blank(self.current_fg, 0);
                 while line.len() <= self.cursor_col {
@@ -652,41 +603,6 @@ impl TerminalBuffer {
                     self.cursor_col = self.cursor_col.min(self.cols.saturating_sub(1));
                 }
             }
-        }
-    }
-
-    /// One line down, scrolling at the end of the screen or of the region.
-    fn line_feed(&mut self) {
-        let bot = self.effective_scroll_bottom() + self.scroll_offset;
-        if self.cursor_row == bot {
-            if self.scroll_top == 0 && self.alt_lines.is_none() {
-                // Full-screen (no custom scroll region, not alt screen):
-                // Grow the buffer — keep old top line as scrollback.
-                self.scroll_offset += 1;
-                self.cursor_row = bot + 1; // = new visible bottom
-                self.ensure_line(self.cursor_row);
-                self.lines[self.cursor_row].clear();
-            } else {
-                // Custom scroll region or alt screen: rotate in-place (no scrollback).
-                self.scroll_region_up();
-            }
-        } else {
-            self.cursor_row += 1;
-            self.ensure_line(self.cursor_row);
-            if self.cursor_row >= self.scroll_offset + self.visible_rows {
-                self.scroll_offset = self.cursor_row - self.visible_rows + 1;
-            }
-        }
-        if self.alt_lines.is_none() && self.lines.len() > self.max_scrollback {
-            let excess = self.lines.len() - self.max_scrollback;
-            self.lines.drain(0..excess);
-            if self.soft_wraps.len() >= excess {
-                self.soft_wraps.drain(0..excess);
-            } else {
-                self.soft_wraps.clear();
-            }
-            self.cursor_row = self.cursor_row.saturating_sub(excess);
-            self.scroll_offset = self.scroll_offset.saturating_sub(excess);
         }
     }
 
@@ -747,315 +663,14 @@ impl TerminalBuffer {
             self.leave_wrap();
         }
 
+        if self.edit(cmd, &nums[..num_count]) {
+            return;
+        }
+
         // Theme-aware ANSI color palettes
         let (colors, bright) = (self.palette)();
 
         match cmd {
-            'J' => {
-                let mode = if num_count > 0 { nums[0] } else { 0 };
-                match mode {
-                    0 => {
-                        // Erase from cursor to end of screen
-                        self.ensure_line(self.cursor_row);
-                        let line = &mut self.lines[self.cursor_row];
-                        line.truncate(self.cursor_col);
-                        self.clear_soft_wrap(self.cursor_row);
-                        let last = self.lines.len();
-                        if self.cursor_row + 1 < last {
-                            for r in (self.cursor_row + 1)..last {
-                                self.lines[r].clear();
-                                self.clear_soft_wrap(r);
-                            }
-                        }
-                    }
-                    1 => {
-                        // Erase from start to cursor
-                        let blank = Cell::blank(self.current_fg, 0);
-                        for r in 0..self.cursor_row {
-                            if r < self.lines.len() {
-                                self.lines[r].clear();
-                                self.clear_soft_wrap(r);
-                            }
-                        }
-                        self.ensure_line(self.cursor_row);
-                        let line = &mut self.lines[self.cursor_row];
-                        for i in 0..=self.cursor_col.min(line.len().saturating_sub(1)) {
-                            if i < line.len() {
-                                line[i] = blank;
-                            }
-                        }
-                    }
-                    2 | 3 => {
-                        if self.alt_lines.is_some() {
-                            // In alt screen, just clear visible area
-                            for line in &mut self.lines {
-                                line.clear();
-                            }
-                            for wrapped in &mut self.soft_wraps {
-                                *wrapped = false;
-                            }
-                            self.cursor_row = self.scroll_offset;
-                            self.cursor_col = 0;
-                        } else {
-                            self.lines.clear();
-                            self.lines.push(Vec::new());
-                            self.soft_wraps.clear();
-                            self.soft_wraps.push(false);
-                            self.cursor_row = 0;
-                            self.cursor_col = 0;
-                            self.scroll_offset = 0;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            'H' | 'f' => {
-                let row = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize - 1
-                } else {
-                    0
-                };
-                let col = if num_count > 1 && nums[1] > 0 {
-                    nums[1] as usize - 1
-                } else {
-                    0
-                };
-                self.cursor_row = self.scroll_offset + row;
-                self.cursor_col = col.min(self.cols.saturating_sub(1));
-                self.ensure_line(self.cursor_row);
-            }
-            'K' => {
-                let mode = if num_count > 0 { nums[0] } else { 0 };
-                self.ensure_line(self.cursor_row);
-                let blank = Cell::blank(self.current_fg, 0);
-                let line = &mut self.lines[self.cursor_row];
-                match mode {
-                    0 => {
-                        line.truncate(self.cursor_col);
-                        self.clear_soft_wrap_tail(self.cursor_row);
-                    }
-                    1 => {
-                        for i in 0..=self.cursor_col.min(line.len().saturating_sub(1)) {
-                            if i < line.len() {
-                                line[i] = blank;
-                            }
-                        }
-                    }
-                    2 => {
-                        line.clear();
-                        self.clear_soft_wrap_tail(self.cursor_row);
-                    }
-                    _ => {}
-                }
-            }
-            'A' => {
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                self.cursor_up(n);
-            }
-            'B' => {
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                self.cursor_row += n;
-                self.ensure_line(self.cursor_row);
-            }
-            'C' => {
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                self.cursor_col = (self.cursor_col + n).min(self.cols.saturating_sub(1));
-            }
-            'D' => {
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                self.cursor_col = self.cursor_col.saturating_sub(n);
-            }
-            'E' => {
-                // Cursor Next Line
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                self.cursor_row += n;
-                self.cursor_col = 0;
-                self.ensure_line(self.cursor_row);
-            }
-            'F' => {
-                // Cursor Previous Line
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                self.cursor_up(n);
-                self.cursor_col = 0;
-            }
-            'G' => {
-                // Cursor Horizontal Absolute
-                let col = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize - 1
-                } else {
-                    0
-                };
-                self.cursor_col = col.min(self.cols.saturating_sub(1));
-            }
-            'd' => {
-                // Vertical Line Position Absolute (VPA)
-                let row = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize - 1
-                } else {
-                    0
-                };
-                self.cursor_row = self.scroll_offset + row;
-                self.ensure_line(self.cursor_row);
-            }
-            'L' => {
-                // Insert Lines
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                let bot = self.effective_scroll_bottom() + self.scroll_offset;
-                for _ in 0..n {
-                    if bot < self.lines.len() {
-                        self.lines.remove(bot);
-                        if bot < self.soft_wraps.len() {
-                            self.soft_wraps.remove(bot);
-                        }
-                    }
-                    if self.cursor_row <= self.lines.len() {
-                        self.lines.insert(self.cursor_row, Vec::new());
-                        self.soft_wraps.insert(self.cursor_row, false);
-                    }
-                }
-                self.cursor_col = 0;
-            }
-            'M' => {
-                // Delete Lines
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                let bot = self.effective_scroll_bottom() + self.scroll_offset;
-                for _ in 0..n {
-                    if self.cursor_row < self.lines.len() {
-                        self.lines.remove(self.cursor_row);
-                        if self.cursor_row < self.soft_wraps.len() {
-                            self.soft_wraps.remove(self.cursor_row);
-                        }
-                    }
-                    while self.lines.len() <= bot {
-                        self.lines.push(Vec::new());
-                        self.soft_wraps.push(false);
-                    }
-                    self.lines.insert(bot, Vec::new());
-                    self.soft_wraps.insert(bot, false);
-                }
-                self.cursor_col = 0;
-            }
-            '@' => {
-                // Insert Characters (ICH)
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                self.ensure_line(self.cursor_row);
-                let blank = Cell::blank(self.current_fg, 0);
-                let line = &mut self.lines[self.cursor_row];
-                for _ in 0..n {
-                    if self.cursor_col < line.len() {
-                        line.insert(self.cursor_col, blank);
-                    }
-                }
-                line.truncate(self.cols);
-            }
-            'P' => {
-                // Delete Characters (DCH)
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                self.ensure_line(self.cursor_row);
-                let line = &mut self.lines[self.cursor_row];
-                for _ in 0..n {
-                    if self.cursor_col < line.len() {
-                        line.remove(self.cursor_col);
-                    }
-                }
-            }
-            'X' => {
-                // Erase Characters (ECH)
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                self.ensure_line(self.cursor_row);
-                let blank = Cell::blank(self.current_fg, 0);
-                let line = &mut self.lines[self.cursor_row];
-                for i in 0..n {
-                    let col = self.cursor_col + i;
-                    if col < line.len() {
-                        line[col] = blank;
-                    }
-                }
-            }
-            'S' => {
-                // Scroll Up
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                for _ in 0..n {
-                    self.scroll_region_up();
-                }
-            }
-            'T' => {
-                // Scroll Down
-                let n = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize
-                } else {
-                    1
-                };
-                for _ in 0..n {
-                    self.scroll_region_down();
-                }
-            }
-            'r' => {
-                // DECSTBM — Set Scrolling Region
-                let top = if num_count > 0 && nums[0] > 0 {
-                    nums[0] as usize - 1
-                } else {
-                    0
-                };
-                let bot = if num_count > 1 && nums[1] > 0 {
-                    nums[1] as usize - 1
-                } else {
-                    0
-                };
-                self.scroll_top = top;
-                self.scroll_bottom = bot;
-                // Move cursor to home
-                self.cursor_row = self.scroll_offset;
-                self.cursor_col = 0;
-            }
             'm' => {
                 // SGR (Select Graphic Rendition) — full color + attribute support
                 if num_count == 0 || (num_count == 1 && nums[0] == 0) {
@@ -1391,14 +1006,19 @@ impl TerminalBuffer {
             }
         }
         let bytes = if filter { output.as_slice() } else { bytes };
-        self.current_fg = COLOR_FG;
+        // A program keeps its colours from one read to the next, but does not
+        // start with those of the prompt.
+        let (fg, bg, attr) = self.edit.colours.unwrap_or((COLOR_FG, self.current_bg, self.current_attr));
+        (self.current_fg, self.current_bg, self.current_attr) = (fg, bg, attr);
         self.child_output = true;
         self.feed(bytes);
         self.child_output = false;
+        self.edit.colours = Some((self.current_fg, self.current_bg, self.current_attr));
     }
 
     /// Output of a program. A character may be split between two calls.
     pub fn feed(&mut self, bytes: &[u8]) {
+        let before = core::mem::replace(&mut self.edit.program, true);
         let mut tail = core::mem::take(&mut self.utf8_tail);
         let mut data = if tail.is_empty() {
             bytes
@@ -1427,6 +1047,7 @@ impl TerminalBuffer {
                 }
             }
         }
+        self.edit.program = before;
     }
 
     pub fn finish_child(&mut self, failed: bool, now: u32) {
@@ -1439,6 +1060,8 @@ impl TerminalBuffer {
         self.passthrough = false;
         self.ansi_state = 0;
         self.auto_wrap = true;
+        self.edit.reset_sets();
+        self.edit.colours = None;
         self.activity.finish(failed, now);
     }
 
@@ -1605,6 +1228,48 @@ mod tests {
         // The cursor is still in the last column.
         assert_eq!(screen(&[full.as_bytes(), b"\x1b[6n"]).replies, b"\x1b[1;20R");
         assert_eq!(line(&screen(&[full.as_bytes(), b"\x08ab"]), 0), "x".repeat(18) + "ab");
+    }
+
+    #[test]
+    fn programs_draw_only_what_changes() {
+        // A line feed alone goes straight down, as tmux uses it.
+        let t = screen(&[b"ab\ncd\x1b[2;1Hx"]);
+        assert_eq!((line(&t, 0), line(&t, 1)), ("ab".into(), "x cd".into()));
+        // Lines below the region stay, above it they can be scrolled back to.
+        let t = screen(&[b"1\r\n2\r\n3\r\n4\r\nstatus\x1b[1;4r\x1b[4;1H\r\n5\x1b[5;1H\n\n"]);
+        let all: Vec<String> = (0..t.lines.len()).map(|row| line(&t, row)).collect();
+        assert_eq!((all.join(" "), t.scroll_offset, t.cursor_row), ("1 2 3 4 5 status".into(), 1, 5));
+        // Inserting and deleting lines moves only those of the region.
+        let t = screen(&[b"\x1b[?1049ha\r\nb\r\nc\r\nd\r\ne\x1b[2;4r\x1b[3;1H\x1b[L\x1b[2;1H\x1b[M"]);
+        assert_eq!((0..5).map(|row| line(&t, row)).collect::<Vec<_>>(), ["a", "", "c", "", "e"]);
+        // Repeated characters, boxes, wide characters and coloured rests.
+        assert_eq!(line(&screen(&[b"-\x1b[4bx\x1b(0lqk\x1b(B-lq"]), 0), "-----x┌─┐-lq");
+        assert_eq!(line(&screen(&["漢字\x1b[2Gx".as_bytes()]), 0), " x字\0");
+        let t = screen(&[b"ab\x1b[44m\x1b[K"]);
+        assert_eq!((t.lines[0].len(), t.lines[0][1].bg, t.lines[0][19].bg), (20, 0, 5));
+    }
+
+    #[test]
+    fn lines_without_a_terminal_start_at_the_left() {
+        let mut t = screen(&[]);
+        t.plain_output = true;
+        t.child_bytes(b"one\ntwo\r\nthree\n", false);
+        assert_eq!((0..3).map(|row| line(&t, row)).collect::<Vec<_>>(), ["one", "two", "three"]);
+        assert_eq!(t.cursor_col, 0);
+        t.plain_output = false;
+        t.child_bytes(b"ab\nc", false);
+        assert_eq!(line(&t, 4), "  c");
+    }
+
+    #[test]
+    fn colours_last_from_one_read_to_the_next() {
+        let mut t = screen(&[b"\x1b[32mprompt "]);
+        t.child_bytes(b"a\x1b[31mb", false);
+        t.child_bytes(b"c", false);
+        assert_eq!(t.lines[0][7..10].iter().map(|c| c.fg).collect::<Vec<_>>(), [COLOR_FG, 2, 2]);
+        t.finish_child(false, 0);
+        t.child_bytes(b"d", false);
+        assert_eq!(t.lines[0][10].fg, COLOR_FG);
     }
 
     #[test]

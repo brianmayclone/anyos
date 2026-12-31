@@ -8,6 +8,7 @@ typedef uintptr_t Handle;
 DISPATCH_IMPORT int __stdcall GetModuleHandleExA(u32, const char *, Handle *);
 DISPATCH_IMPORT Handle __stdcall GetModuleHandleW(const u16 *);
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT u32 __stdcall FlsAlloc(void (__stdcall *)(void *));
 DISPATCH_IMPORT int __stdcall FlsFree(u32);
 DISPATCH_IMPORT void *__stdcall FlsGetValue(u32);
@@ -163,16 +164,30 @@ typedef struct {
     const u16 *directory, *resource, *application;
     Handle module;
 } Activation;
-Handle WIN(CreateActCtxW, 4) CreateActCtxW(const Activation *a) {
+// What both forms check before they look at the text of the resource name.
+static int acceptable(const Activation *a) {
     if (!a || a->size != sizeof *a || (a->flags & ~255u))
-        fail(INVALID_PARAMETER);
-    else if (a->flags != (HMODULE_VALID | RESOURCE_NAME_VALID))
-        fail(NOT_SUPPORTED);
-    else if (!a->resource || !a->module || image_at(a->module) != a->module)
-        fail(INVALID_PARAMETER);
-    else
+        return fail(INVALID_PARAMETER);
+    if (a->flags != (HMODULE_VALID | RESOURCE_NAME_VALID))
+        return fail(NOT_SUPPORTED);
+    if (!a->resource || !a->module || image_at(a->module) != a->module)
+        return fail(INVALID_PARAMETER);
+    return 1;
+}
+Handle WIN(CreateActCtxW, 4) CreateActCtxW(const Activation *a) {
+    return acceptable(a) ? from_image(a->module, a->resource, 0) : UINTPTR_MAX;
+}
+// The same layout with narrow text. The resource name is the only text that
+// the accepted flags let the wide form read.
+Handle WIN(CreateActCtxA, 4) CreateActCtxA(const Activation *a) {
+    u16 name[256];
+    if (!acceptable(a))
+        return UINTPTR_MAX;
+    if ((uintptr_t)a->resource <= 65535)
         return from_image(a->module, a->resource, 0);
-    return UINTPTR_MAX;
+    if (!MultiByteToWideChar(0, 0, (const char *)a->resource, -1, name, 256))
+        return UINTPTR_MAX;
+    return from_image(a->module, name, 0);
 }
 
 // FLS owns one stack per thread and drops all outstanding activation

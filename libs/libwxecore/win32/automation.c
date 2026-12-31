@@ -393,9 +393,16 @@ u32 __stdcall VarUI4FromStr(const u16 *text, u32 lcid, u32 flags, u32 *out) {
     return hr;
 }
 #ifdef _M_IX86
+#include "system_time.h"
+int __stdcall GetDateFormatW(u32, u32, const SystemTime *, const u16 *, u16 *, int);
+int __stdcall GetTimeFormatW(u32, u32, const SystemTime *, const u16 *, u16 *, int);
 #define OLE_TIME(name, bytes) int __stdcall name
 #include "variant_time.h"
+u32 __stdcall VarBstrFromDate(double date, u32 lcid, u32 flags, u16 **out) {
+    return date_bstr(date, lcid, flags, out);
+}
 int __stdcall CompareStringW(u32, u32, const u16 *, int, const u16 *, int);
+#include "ole_font32.h"
 u32 __stdcall VarBstrCat(const u16 *a, const u16 *b, u16 **out) {
     if (!out) return AUTO_INVALID;
     u32 n = SysStringByteLen(a), m = SysStringByteLen(b);
@@ -413,6 +420,7 @@ u32 __stdcall VarBstrCmp(const u16 *a, const u16 *b, u32 lcid, u32 flags) {
     return order ? (u32)order - 1 : AUTO_INVALID;
 }
 #define SHARE(name, bytes) __pragma(comment(linker, "/export:" #name "=_" #name "@" #bytes))
+SHARE(VarBstrFromDate, 20) SHARE(OleCreateFontIndirect, 12)
 SHARE(VarUI4FromStr, 16) SHARE(VarBstrCat, 12) SHARE(VarBstrCmp, 16)
 SHARE(VariantTimeToSystemTime, 12) SHARE(SystemTimeToVariantTime, 8)
 SHARE(SafeArrayGetElemsize, 4) SHARE(SafeArrayGetVartype, 8) SHARE(SafeArrayLock, 4) SHARE(SafeArrayUnlock, 4)

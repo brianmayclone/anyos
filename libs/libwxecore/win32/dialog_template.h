@@ -19,7 +19,12 @@ typedef struct {
 typedef struct {
     Item frame, items[128];
     u32 count, font;
+    u16 weight;
+    u8 italic, charset;
     const u16 *face;
+#ifndef _M_IX86
+    const u16 *menu;
+#endif
 } Template;
 static void skip(Reader *r, u32 n) {
     if (r->bad || n > r->remaining) {
@@ -56,6 +61,11 @@ static void geometry(Reader *r, Item *i) {
     if (i->w < 0 || i->h < 0)
         r->bad = 1;
 }
+static int is_static(const u16 *name) {
+    for (unsigned k = 0; k < 6; ++k)
+        if ((name[k] | 32) != (L"static"[k] | 32)) return 0;
+    return !name[6];
+}
 static int parse(Reader r, Template *t) {
     if (r.remaining < 18 || ((uintptr_t)(r.p) & 1))
         return 0;
@@ -80,18 +90,30 @@ static int parse(Reader r, Template *t) {
     f->class_name = field(&r);
     f->title = field(&r);
     // A named class is dispatched separately by the Win64 dialog manager.
-    if (r.bad || (uintptr_t)(menu) <= 65535 || *menu || (uintptr_t)(f->class_name) <= 65535 ||
+    if (r.bad || (uintptr_t)(f->class_name) <= 65535 ||
         (uintptr_t)(f->title) <= 65535)
         return 0;
+#ifdef _M_IX86
+    if ((uintptr_t)menu <= 65535 || *menu) return 0;
+#else
+    t->menu = (uintptr_t)menu <= 65535 || *menu ? menu : NULL;
+#endif
     t->font = 8;
+    t->weight = 400;
+    t->italic = 0;
+    t->charset = 1;
     t->face = NULL;
     if (f->style & 0x40) {
         t->font = word(&r);
         if (t->font == 0x7fff) { // the font of message boxes, without further fields
             t->font = 8;
         } else {
-            if (ex)
-                skip(&r, 4); // weight, italic, charset
+            if (ex) {
+                t->weight = word(&r);
+                u16 attributes = word(&r);
+                t->italic = (u8)attributes;
+                t->charset = attributes >> 8;
+            }
             t->face = field(&r);
             if (r.bad || (uintptr_t)t->face <= 65535) return 0;
         }
@@ -124,36 +146,26 @@ static int parse(Reader r, Template *t) {
 #else
         i->image = NULL;
 #endif
+        if (r.bad)
+            return 0;
         if ((uintptr_t)i->title <= 65535) {
-#ifdef _M_X64
-            // anyUI static controls render text. Use the native font's
-            // symbol for stock dialog icons. Keep application resources
-            // distinct and never treat an ordinal as a string pointer.
-            static const u16 *const symbols[] = {L"\u2297", L"?", L"\u26a0", L"\u24be"};
-            unsigned index = (unsigned)(uintptr_t)i->title - 0x7f01;
-            if (r.bad || !i->title) return 0;
-            if (i->class_name[0] == 0) return 0;
-            for (unsigned k = 0; k < 6; ++k)
-                if ((i->class_name[k] | 32) != (L"static"[k] | 32)) return 0;
-            if (i->class_name[6]) return 0;
-            if ((i->style & 31) == 3 && index < 4) {
-                i->title = symbols[index];
-            } else {
-                if ((i->style & 31) != 3 && (i->style & 31) != 14) return 0;
-                i->image = i->title;
-                i->title = L"";
-            }
-#else
-            if (r.bad || !i->title) return 0;
-            for (unsigned k = 0; k < 6; ++k)
-                if ((i->class_name[k] | 32) != (L"static"[k] | 32)) return 0;
-            if (i->class_name[6]) return 0;
-            // Keep ordinals away from the string marshaler. The control
-            // receives the resource after it has a native child handle.
-            if ((i->style & 31) != 3 && (i->style & 31) != 14) return 0;
-            i->image_id = (u32)(uintptr_t)i->title;
+            // An identifier names the image of a static control. Any other
+            // control starts without text then, as on Windows.
+            unsigned id = (unsigned)(uintptr_t)i->title, kind = i->style & 31;
             i->title = L"";
+            if (id && is_static(i->class_name) && (kind == 3 || kind == 14)) {
+#ifdef _M_X64
+                // anyUI static controls render text. Use the native font's
+                // symbol for stock dialog icons.
+                static const u16 *const symbols[] = {L"\u2297", L"?", L"\u26a0", L"\u24be"};
+                if (kind == 3 && id - 0x7f01 < 4) i->title = symbols[id - 0x7f01];
+                else i->image = (const u16 *)(uintptr_t)id;
+#else
+                // The control receives the resource after it has a native
+                // child handle.
+                i->image_id = id;
 #endif
+            }
         }
         u32 extra = word(&r);
         if (extra) {

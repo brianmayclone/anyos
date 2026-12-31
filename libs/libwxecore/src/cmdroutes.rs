@@ -43,7 +43,7 @@ const IMPL: &[(&str, &str)] = &[
     ("GetModuleFileNameW", "win32:module:filename-w"),
     ("LoadLibraryExW", "win32:module:load-ex-w"),
     // ---- console ----
-    ("GetStdHandle", "win32:console:std-handle"),
+    ("GetStdHandle", "forward:wxegdi.dll!WxeGetStdHandle"),
     ("WriteConsoleW", "win32:console:write-con-w"),
     ("ReadConsoleW", "win32:console:read-con-w"),
     ("WriteConsoleA", "win32:console:write-con-a"),
@@ -118,7 +118,7 @@ const IMPL: &[(&str, &str)] = &[
     ("_o___acrt_iob_func", "ucrt:iob"),
     ("_o___stdio_common_vswprintf", "ucrt:vswprintf"),
     ("_o___stdio_common_vswprintf_s", "ucrt:vswprintf"),
-    ("_o__get_osfhandle", "win32:osf-handle"),
+    ("_o__get_osfhandle", "forward:wxegdi.dll!WxeGetOsfHandle"),
     ("_o_exit", "ucrt:exit"),
     ("_o__exit", "ucrt:exit"),
     ("_o__purecall", "ucrt:exit"),

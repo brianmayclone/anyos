@@ -683,9 +683,7 @@ impl DatabaseView {
         self.lines.clear();
         self.names.clear();
         let icon = |node: u32, name: &str, color: u32| {
-            if let Some(icon) = ui::Icon::system(name, ui::IconType::Outline, color, 16) {
-                self.tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-            }
+            self.tree.set_node_symbol(node, name, color);
         };
         for (at, table) in self.tables.iter().enumerate() {
             let node = self.tree.add_root(&table.name);

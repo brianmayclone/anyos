@@ -1,6 +1,7 @@
 // NSURLSession and small services of Foundation. The argument is the port of
 // tests/mxe/network.py on this computer; without it nothing is loaded.
 #import <Foundation/Foundation.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -37,7 +38,31 @@ static NSData *load(NSURLRequest *q, NSHTTPURLResponse **r, NSError **e) {
   CHECK(until(^{ return __atomic_load_n(&done, __ATOMIC_ACQUIRE); })); if (r) *r = (NSHTTPURLResponse *)answer; if (e) *e = problem; return got;
 }
 
+static int retained, released, changes;
+static const void *storeRetain(const void *info) { if (info == &changes) retained++; return info; }
+static void storeRelease(const void *info) { if (info == &changes) released++; }
+static void storeChanged(SCDynamicStoreRef store, CFArrayRef keys, void *info) { changes++; }
+
+static void dynamicStore(void) {
+  CFStringRef name = CFSTR("MXE network"), key = CFSTR("State:/MXE/Missing");
+  SCDynamicStoreRef plain = SCDynamicStoreCreate(NULL, name, NULL, NULL);
+  CHECK(plain && !SCDynamicStoreCopyValue(plain, key));
+  if (plain) CFRelease(plain);
+  SCDynamicStoreContext context = {.info = &changes, .retain = storeRetain, .release = storeRelease};
+  NSDictionary *options = @{(__bridge NSString *)kSCDynamicStoreUseSessionKeys: @YES};
+  SCDynamicStoreRef store = SCDynamicStoreCreateWithOptions(NULL, name, (__bridge CFDictionaryRef)options, storeChanged, &context);
+  CHECK(store && retained == 1 && !released);
+  CHECK(store && !SCDynamicStoreCopyValue(store, key));
+  CHECK(store && SCDynamicStoreSetNotificationKeys(store, (__bridge CFArrayRef)@[(__bridge NSString *)key], NULL));
+  CFRunLoopSourceRef source = store ? SCDynamicStoreCreateRunLoopSource(NULL, store, 0) : NULL;
+  if (store) CFRelease(store);
+  CHECK(source && !released);
+  if (source) { CFRunLoopSourceInvalidate(source); CFRelease(source); }
+  CHECK(retained == 1 && released == 1 && !changes);
+}
+
 static void services(void) {
+  dynamicStore();
   NSURLRequest *q = [NSURLRequest requestWithURL:[NSURL URLWithString:@"http://a/b"]]; CHECK([q.HTTPMethod isEqual:@"GET"] && q.timeoutInterval == 60); NSMutableURLRequest *m = [q mutableCopy]; CHECK([m isEqual:q]);
   [m setValue:@"1\r\nEvil: 2" forHTTPHeaderField:@"X-A"]; CHECK([[m valueForHTTPHeaderField:@"x-a"] rangeOfString:@"\n"].location == NSNotFound); [m addValue:@"3" forHTTPHeaderField:@"x-a"]; CHECK(m.allHTTPHeaderFields.count == 1 && q.allHTTPHeaderFields.count == 0); m.HTTPMethod = @"POST"; CHECK(![m isEqual:q] && [[m copy] isEqual:m]);
   NSHTTPURLResponse *r = [[NSHTTPURLResponse alloc] initWithURL:q.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{@"content-type": @"Text/HTML; charset=\"UTF-8\"", @"Content-Length": @"12", @"Content-Disposition": @"attachment; filename=\"../../.ssh/evil\""}];

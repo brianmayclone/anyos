@@ -10,4 +10,5 @@ pub mod coverage;
 pub mod dpi;
 pub mod marks;
 pub mod panel;
+pub mod pencil;
 pub mod sampling;

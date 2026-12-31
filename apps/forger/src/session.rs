@@ -7,6 +7,7 @@ mod finds;
 mod gear;
 mod hands;
 mod ride;
+pub use ride::rests;
 mod talk;
 
 use alloc::string::String;

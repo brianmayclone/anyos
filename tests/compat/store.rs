@@ -7,6 +7,18 @@ mod axe_source;
 pub use axe_source::{shared_icon, source, UPSTREAM};
 #[path = "../../apps/store/src/catalog.rs"]
 mod catalog;
+#[path = "../../apps/store/src/categories.rs"]
+mod categories;
+#[path = "../../apps/store/src/native.rs"]
+mod native;
+#[path = "../../apps/store/src/identity.rs"]
+mod identity;
+#[path = "../../apps/store/src/layout.rs"]
+mod layout;
+#[path = "../../apps/store/src/metadata.rs"]
+mod metadata;
+#[path = "../../apps/store/src/grouping.rs"]
+mod grouping;
 #[path = "../../apps/store/src/reason.rs"]
 mod reason;
 #[path = "../../apps/store/src/vendor.rs"]
@@ -31,7 +43,10 @@ fn every_description_is_translated() {
             .lines()
             .filter(|row| !row.starts_with('#'))
             .filter_map(|row| row.split('\t').nth(10));
-        for text in linux.chain(mac).filter(|text| !text.is_empty()) {
+        let winget = include_str!("../../libs/libmsstore/winget/catalog.tsv")
+            .lines()
+            .map(|row| row.rsplit_once('\t').unwrap().1);
+        for text in linux.chain(mac).chain(winget).filter(|text| !text.is_empty()) {
             assert!(texts.contains(&format!("\"{text}\": ")), "{language}: {text}");
         }
     }
@@ -186,5 +201,48 @@ fn icons_of_packages_with_several_programs() {
         let (package, icon) = line.split_once('\t').unwrap();
         assert!(packages.contains(&package), "{package}");
         assert!(icon.starts_with(&format!("{package}_")) && icon.ends_with(".png"), "{icon}");
+    }
+}
+
+#[test]
+fn linux_retry_matches_the_install_action() {
+    let get = reason::linux_install(reason::NOT_APPROVED, false);
+    let local = reason::linux_install(reason::NOT_APPROVED, true);
+    assert!(get.contains("Get"));
+    assert!(local.contains("file") && !local.contains("Get"));
+    assert_eq!(reason::linux_install("Other", true), "Other");
+    for dictionary in [
+        include_str!("../../sysroot/System/translations/de.json"),
+        include_str!("../../sysroot/System/translations/fr.json"),
+        include_str!("../../sysroot/System/translations/it.json"),
+        include_str!("../../sysroot/System/translations/gsw.json"),
+    ] {
+        for key in [get, local] {
+            assert!(dictionary.contains(&format!("\"{key}\": ")));
+        }
+    }
+}
+
+#[test]
+fn windows_status_messages_are_translated() {
+    for (language, dictionary) in [
+        ("de", include_str!("../../sysroot/System/translations/de.json")),
+        ("fr", include_str!("../../sysroot/System/translations/fr.json")),
+        ("it", include_str!("../../sysroot/System/translations/it.json")),
+    ] {
+        for error in [
+            "Installation cancelled", "Administrator approval required", "Restart required",
+            "Invalid MSI checksum", "Installer checksum mismatch", "Download failed",
+            "Cannot save download", "Already installed", "Application bundle not found",
+            "Windows installer failed", "Other",
+        ] {
+            for removing in [true, false] {
+                let key = reason::windows(error, removing);
+                assert!(dictionary.contains(&format!("\"{key}\": ")), "{language}: {key}");
+            }
+        }
+        assert!(dictionary.contains("\"The app opened a window. We did not test its features.\": "));
+        assert!(dictionary.contains("\"Searches start on this device. Clicking “Search Microsoft Store” sends your search term to Microsoft and searches the German catalog.\": "));
+        assert!(dictionary.contains("\"Removal cancelled\": "));
     }
 }

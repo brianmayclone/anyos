@@ -96,6 +96,7 @@ typedef NS_ENUM(NSUInteger, NSWindowButton) { NSWindowCloseButton, NSWindowMinia
 - (void)addTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)c; - (void)insertTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)c atIndex:(NSInteger)i; - (void)removeTitlebarAccessoryViewControllerAtIndex:(NSInteger)i;
 - (void)toggleToolbarShown:(nullable id)s; - (void)runToolbarCustomizationPalette:(nullable id)s;
 - (nullable NSButton *)standardWindowButton:(NSWindowButton)b;
++ (nullable NSButton *)standardWindowButton:(NSWindowButton)b forStyleMask:(NSWindowStyleMask)m;
 @end
 
 // A window that belongs to another one and blocks it.

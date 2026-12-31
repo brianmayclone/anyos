@@ -7,6 +7,7 @@ The APK and catalog are fetched by the guest. The disk is never committed.
 """
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -15,12 +16,26 @@ from PIL import Image
 
 os.environ["ANYOS_VM_PREVIEW"] = "1"
 os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "AXE/Aegis")
-from axe_store import CLOSE_APP, FIRST_ACTION, FIRST_TITLE, Store
+from axe_store import BACK, CLOSE_APP, FIRST_ACTION, FIRST_TITLE, Store
 from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check
+from store_icons import installed_icons
 
-REMOVE = (455, 485)
+REMOVE = (760, 560)
+AEGIS = "com.beemdevelopment.aegis"
+
+
+def check_install(log, *, offline=False):
+    """Match the two install paths in AXE before the launcher appears."""
+    app = re.escape(AEGIS.encode())
+    if offline:
+        check(b"Receiving package data" not in log, "unexpected offline download")
+        start = rb"AXE_CACHE_HIT " + app + rb"\r?\n"
+    else:
+        start = rb"AXE-PROGRESS \d+ Receiving package data.*?AXE-PROGRESS \d+ Checking the publisher"
+    check(re.search(start + rb".*?AXE-PROGRESS \d+ Installing.*?AXE_FINDER_PUBLISHED " +
+                    app + rb"\r?\n", log, re.S), "missing or out-of-order Aegis install steps")
 
 
 def wait_removed(guest):
@@ -51,9 +66,8 @@ def exercise(guest, socket):
     with pointer(guest, socket) as mouse:
         store = Store(guest, mouse)
         store.open()
-        log = store.install("aegis", "com.beemdevelopment.aegis")
-        check(b"Checking the publisher" in log and b"AXE_FINDER_PUBLISHED com.beemdevelopment.aegis" in log,
-              "the package must be checked before it is installed")
+        log = store.install("aegis", AEGIS)
+        check_install(log)
         store.launch()
         time.sleep(4)
         guest.screenshot("open")
@@ -61,8 +75,14 @@ def exercise(guest, socket):
         time.sleep(1)
         store.click(*FIRST_TITLE)
         time.sleep(1)
+        # Aegis lists its permissions above Remove in the right column.
+        mouse((800, 420), *(["wheel-down"] * 40))
         guest.screenshot("remove")
         store.click(*REMOVE)
+        # Removal keeps the page open. Return to the row to check Get.
+        time.sleep(1)
+        mouse((800, 420), *(["wheel-up"] * 40))
+        store.click(*BACK)
         wait_removed(guest)
         print("PASS Store catalog, package check, Aegis window and removal")
 
@@ -70,16 +90,17 @@ def exercise(guest, socket):
 def reinstall_offline(args, disk, socket):
     with boot(args, disk, qmp=socket, standard_user=True) as guest:
         guest.open_terminal()
-        logs = guest.command("axe install com.beemdevelopment.aegis", 90)
-        check(b"AXE_CACHE_HIT com.beemdevelopment.aegis" in logs
-              and b"Receiving package data" not in logs, "no offline cache hit")
-        guest.enter("axe open com.beemdevelopment.aegis")
+        logs = guest.command(f"axe install {AEGIS}", 90)
+        check_install(logs, offline=True)
+        guest.enter(f"axe open {AEGIS}")
         guest.wait(rb"AXE_WINDOW_READY", 90)
         time.sleep(4)
         guest.screenshot("cached")
         with pointer(guest, socket) as mouse:
             mouse(CLOSE_APP, "left-down", "left-up")
-        guest.wait(rb"AXE_WINDOW_CLOSED 0", 25)
+            guest.wait(rb"AXE_WINDOW_CLOSED 0", 25)
+            time.sleep(1)
+            installed_icons(guest, Store(guest, mouse).click, mouse, "aegis", personal=True)
         print("PASS offline Aegis cache after cold boot")
 
 

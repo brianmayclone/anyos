@@ -93,8 +93,18 @@ with the same key as the one for Claude Desktop.
 
 With the installer of Anthropic, version 2.1.357 was signed in and answered
 questions with `-p` and in its own interface. Version 2.1.352 from the App
-Store was opened up to its sign-in menu, also after a restart of anyOS. Work on
-projects is unverified. On a real notebook over Wi-Fi the program could not
+Store was opened up to its sign-in menu, also after a restart of anyOS.
+
+Version 2.1.358 from the installer worked for an hour in a virtual machine, with
+three sessions at once against a mock server and without an account. They ran
+commands, git and ripgrep, read long outputs, changed files and kept commands in
+the background. Dropped and sleeping connections, 40 seconds without a network,
+Ctrl+C, Esc, a pasted text of 64 KB and `tmux` were part of it. Before
+[issue #2850](https://github.com/brianmayclone/anyos/issues/2850) was fixed, no
+new session started after about 25 minutes. Remote Control needs an account and is
+untested. The installation with npm works too, checked with Node.js 18.
+
+On a real notebook over Wi-Fi the program could not
 reach Anthropic. Fixes for [large packets](https://github.com/brianmayclone/anyos/issues/2278)
 and [IPv6 addresses](https://github.com/brianmayclone/anyos/issues/2284) passed
 in guests and are not confirmed on that notebook yet. See

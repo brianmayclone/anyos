@@ -63,7 +63,14 @@ __attribute__((constructor)) static void american(void) {
   layout(0, 58, "  1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./    " "  !@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?    ");
 }
 void MXESetDisplay(int w, int h, int scale); // CoreGraphics
-static void greeting(const Event *e) { const int32_t *v = e->v; if (v[0] == 3) display.microphone = v[1]; else if (v[0] == 1) { display.scale = v[1] >= 50 && v[1] <= 400 ? v[1] : 100; display.width = v[2]; display.height = v[3]; display.dark = v[4]; MXESetDisplay(display.width, display.height, display.scale); } else { display.x = v[1]; display.y = v[2]; display.w = v[3]; display.h = v[4]; } }
+// The program may want another look than the desktop has.
+static bool desktop_dark; static int wanted;
+static void look(void) { display.dark = wanted ? wanted == 1 : desktop_dark; }
+void display_look(int wish) {
+  uint32_t v = (uint32_t)wish; wanted = wish; look();
+  if (display.online) display_send(MESSAGE_APPEARANCE, 0, &v, sizeof v);
+}
+static void greeting(const Event *e) { const int32_t *v = e->v; if (v[0] == 3) display.microphone = v[1]; else if (v[0] == 1) { display.scale = v[1] >= 50 && v[1] <= 400 ? v[1] : 100; display.width = v[2]; display.height = v[3]; desktop_dark = v[4]; look(); MXESetDisplay(display.width, display.height, display.scale); } else { display.x = v[1]; display.y = v[2]; display.w = v[3]; display.h = v[4]; } }
 bool display_read(void) {
   if (!display.online) return false;
   for (;;) { if (room - have < 4096) { uint8_t *more = realloc(input, room + 65536); if (!more) break; input = more; room += 65536; } ssize_t r = recv(fd, input + have, room - have, MSG_DONTWAIT); if (r > 0) { have += (size_t)r; continue; } if (r < 0 && errno == EINTR) continue; if (r == 0 || errno != EAGAIN) gone(); break; }
@@ -83,7 +90,7 @@ bool display_open(void (*handler)(const Event *, const char *)) {
   handle = handler; if (fd >= 0) return display.online; const char *name = getenv("MXE_DISPLAY"); if (!name || !reach(name, 1)) return false;
   // The first program of all has the connection. Those that it starts are sent to one of their own.
   display.w = 0; greeted(); if (elsewhere[0]) { close(fd); fd = -1; have = 0; display.online = false; char next[sizeof elsewhere]; memcpy(next, elsewhere, sizeof next); elsewhere[0] = 0; if (reach(next, 1000)) greeted(); }
-  if (!display.w) { gone(); display.w = 1280; } return display.online;
+  if (!display.w) { gone(); display.w = 1280; } if (wanted) display_look(wanted); return display.online;
 }
 int display_descriptor(void) { return fd; }
 

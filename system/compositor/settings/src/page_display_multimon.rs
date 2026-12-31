@@ -1,19 +1,19 @@
-//! Multi-monitor settings block for the Display page.
+//! The displays on the Display page.
 //!
-//! Shows mirror-mode toggle (Erweitern/Spiegeln), a drag-arrange canvas,
-//! and one detail card per connected output (resolution, orientation,
-//! scale, fractional, enabled). Replaces the standalone display-settings
-//! app — the same logic lives here in the unified Settings UI.
+//! One display shows its resolution and size. With several, a picture of all
+//! displays comes first: drag them into place, click one for its settings.
+//! Nothing changes before "Apply", and everything goes back by itself unless
+//! the user confirms it.
 //!
-//! State that must persist across the closures (outputs vector, drag
-//! offsets, canvas cache) lives in module-level statics following the
-//! existing WP_TIMER pattern.
+//! What must outlive the closures (displays, positions, controls) is in a
+//! static of this module.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::display;
 use anyos_std::i18n;
+use anyos_std::ui::window;
 use libanyui_client as ui;
 use libdisplay_client as displayd;
 use ui::Widget;
@@ -27,27 +27,33 @@ struct State {
     layout_x: Vec<i32>,
     initial_layout_x: Vec<i32>,
     dragging: Option<(usize, i32)>,
-    canvas_id: u32,
-    canvas_w: u32,
-    canvas_h: u32,
+    canvas: Option<ui::Canvas>,
     canvas_scale_num: i32,
     canvas_off_x: i32,
     canvas_off_y: i32,
     selected_idx: Option<usize>,
+    /// Pixels of the picture for 100 units of the layout
+    scale: u32,
     global_mode_id: u32,
-    apply_btn_id: u32,
-    status_label_id: u32,
+    /// The buttons and the texts beside them, below the settings and "Advanced"
+    apply: Vec<(u32, u32)>,
     output_uis: Vec<OutputUi>,
     pending_confirm: Option<PendingConfirm>,
+    hint_id: u32,
+    ticks: u32,
 }
 
 #[derive(Clone)]
 struct OutputUi {
     idx: usize,
+    card_id: u32,
     enabled_id: u32,
     res_combo: ui::ComboBox,
-    orient_combo: ui::ComboBox,
+    orient_combo: Option<ui::ComboBox>,
+    /// The turn that is saved, for a page without that control
+    orientation: u32,
     scale_seg_id: u32,
+    scale_value_id: u32,
     mirror_combo: Option<ui::ComboBox>,
     resolution_opts: Vec<(u32, u32)>,
 }
@@ -82,17 +88,6 @@ fn isqrt_u64(n: u64) -> u64 {
     x
 }
 
-fn pnpid(info: &display::DisplayInfo) -> String {
-    let bytes = info.manufacturer.to_le_bytes();
-    let mut s = String::new();
-    for &b in &bytes[..3] {
-        if b.is_ascii_alphabetic() || b.is_ascii_digit() {
-            s.push(b as char);
-        }
-    }
-    s
-}
-
 fn diagonal_inches(info: &display::DisplayInfo) -> u32 {
     let (w, h) = info.physical_mm_pair();
     if w == 0 && h == 0 {
@@ -102,22 +97,21 @@ fn diagonal_inches(info: &display::DisplayInfo) -> u32 {
     ((d_mm * 100 / 254 + 5) / 10) as u32
 }
 
+/// The name people know it by, and how large it is.
 fn friendly_name(info: &display::DisplayInfo) -> String {
-    let m = pnpid(info);
-    let primary = info.is_primary();
-    if m.is_empty() || m == "UNK" {
-        return if primary {
-            String::from(i18n::t("Main display"))
-        } else {
-            format!("{} {}", i18n::t("Display"), info.id + 1)
-        };
-    }
-    let inches = diagonal_inches(info);
-    if inches > 0 {
-        format!("{}   {}″", m, inches)
+    let name = if info.is_primary() || connected() < 2 {
+        String::from(i18n::t("Main display"))
     } else {
-        format!("{}   ·   {} {}", m, i18n::t("Display"), info.id + 1)
+        i18n::tf("Display {}", &[&format!("{}", info.id + 1)])
+    };
+    match diagonal_inches(info) {
+        0 => name,
+        inches => format!("{}   ·   {}″", name, inches),
     }
+}
+
+fn connected() -> usize {
+    st().infos.iter().filter(|info| info.is_connected()).count()
 }
 
 fn effective_size(info: &display::DisplayInfo) -> (u32, u32) {
@@ -147,13 +141,16 @@ fn resolution_options(info: &display::DisplayInfo) -> Vec<(u32, u32)> {
     out
 }
 
-fn build_combo_items(opts: &[(u32, u32)]) -> String {
+fn build_combo_items(opts: &[(u32, u32)], preferred: (u32, u32)) -> String {
     let mut s = String::new();
     for (i, (w, h)) in opts.iter().enumerate() {
         if i > 0 {
             s.push('|');
         }
         s.push_str(&format!("{} \u{00D7} {}", w, h));
+        if (*w, *h) == preferred {
+            s.push_str(&format!("   ({})", i18n::t("Recommended")));
+        }
     }
     s
 }
@@ -162,20 +159,64 @@ fn select_combo_index(opts: &[(u32, u32)], target: (u32, u32)) -> Option<u32> {
     opts.iter().position(|&p| p == target).map(|i| i as u32)
 }
 
+/// The size a display takes on the desktop with what is chosen on the page.
+fn planned_size(idx: usize) -> (u32, u32) {
+    let output = st().output_uis.iter().find(|output| output.idx == idx);
+    let size = output
+        .and_then(|o| o.resolution_opts.get(o.res_combo.selected_index()? as usize).copied())
+        .unwrap_or_else(|| effective_size(&st().infos[idx]));
+    let turn = output.map_or(0, |o| o.orient_combo.and_then(|c| c.selected_index()).unwrap_or(o.orientation));
+    if display::LayoutEntry::rotation_swaps_dimensions(turn) { (size.1, size.0) } else { size }
+}
+
+/// Where the displays were left. Positions count from the main display, one
+/// that was never placed is on the right.
 fn init_layout_x() {
-    let mut next_x: i32 = 0;
-    let mut xs: Vec<i32> = Vec::with_capacity(st().infos.len());
-    for info in st().infos.iter() {
-        if !info.is_connected() {
-            xs.push(next_x);
-            continue;
+    let client = displayd::DisplaydClient::connect();
+    let xs = st().infos.iter().map(|info| {
+        let saved = client.as_ref().and_then(|c| c.get_output_config(info.edid_hash));
+        match saved.map_or(0, |cfg| cfg.virtual_x) {
+            _ if info.is_primary() => 0,
+            0 => i32::MAX / 2 + info.id as i32,
+            x => x,
         }
-        let (w, _h) = effective_size(info);
-        xs.push(next_x);
-        next_x += w as i32;
+    });
+    st().layout_x = xs.collect();
+    if let Some(client) = client {
+        client.disconnect();
     }
-    st().layout_x = xs;
-    st().initial_layout_x = st().layout_x.clone();
+}
+
+/// Whether the display is switched on, as chosen on the page.
+fn is_on(idx: usize) -> bool {
+    st().output_uis.iter().find(|output| output.idx == idx)
+        .map_or(true, |o| o.enabled_id == 0 || ui::Control::from_id(o.enabled_id).get_state() != 0)
+}
+
+/// Put the displays side by side in their present order, without gaps, and the
+/// main one at the origin. One that is switched off comes last, so that the
+/// pointer can cross between the others.
+fn arrange() {
+    let state = st();
+    let mut order: Vec<usize> = (0..state.infos.len()).filter(|&i| state.infos[i].is_connected()).collect();
+    order.sort_by_key(|&i| (!is_on(i), state.layout_x[i].saturating_add(planned_size(i).0 as i32 / 2)));
+    let mut x = 0;
+    for &i in &order {
+        state.layout_x[i] = x;
+        x += planned_size(i).0 as i32;
+    }
+    let origin = order.iter().find(|&&i| state.infos[i].is_primary()).or(order.first());
+    let origin = origin.map_or(0, |&i| state.layout_x[i]);
+    for i in order {
+        state.layout_x[i] -= origin;
+    }
+}
+
+/// A choice on the page changed: the picture follows.
+fn edited() {
+    arrange();
+    set_changed(true);
+    draw();
 }
 
 fn active_global_mode_is_mirror() -> bool {
@@ -285,7 +326,7 @@ fn output_config_from_controls(ui_state: &OutputUi) -> displayd::OutputConfig {
     } else {
         0
     };
-    cfg.orientation = ui_state.orient_combo.selected_index().unwrap_or(0);
+    cfg.orientation = ui_state.orient_combo.and_then(|c| c.selected_index()).unwrap_or(ui_state.orientation);
     cfg.mode_w = w;
     cfg.mode_h = h;
     cfg.mode_refresh_mhz = if info.refresh_mhz > 0 {
@@ -293,13 +334,7 @@ fn output_config_from_controls(ui_state: &OutputUi) -> displayd::OutputConfig {
     } else {
         60_000
     };
-    // DropDown index n → 100 + n*25 (clamped to the 9-entry range so
-    // an out-of-range state from a stale UI session still produces a
-    // sane percentage).
-    let scale_idx = ui::Control::from_id(ui_state.scale_seg_id)
-        .get_state()
-        .min(8);
-    cfg.scale_percent = 100 + scale_idx * 25;
+    cfg.scale_percent = scale_of(ui::Control::from_id(ui_state.scale_seg_id).get_state());
     cfg.fractional_scale = u32::from(cfg.scale_percent % 100 != 0);
     cfg.virtual_x = st().layout_x.get(ui_state.idx).copied().unwrap_or(0);
     cfg.virtual_y = 0;
@@ -310,10 +345,28 @@ fn output_config_from_controls(ui_state: &OutputUi) -> displayd::OutputConfig {
     cfg
 }
 
+/// The slider has nine steps from 100 % to 300 %.
+fn scale_of(position: u32) -> u32 {
+    100 + (position.min(100) * 8 + 50) / 100 * 25
+}
+
+fn slider_position(scale: u32) -> u32 {
+    (scale.clamp(100, 300) - 100) / 25 * 25 / 2
+}
+
+/// Something waits for "Apply", or nothing does any more.
+fn set_changed(changed: bool) {
+    for &(button, _) in &st().apply {
+        ui::Control::from_id(button).set_enabled(changed);
+    }
+    if changed {
+        set_status(i18n::t("Changes are applied together."));
+    }
+}
+
 fn set_status(text: &str) {
-    let id = st().status_label_id;
-    if id != 0 {
-        ui::Control::from_id(id).set_text(text);
+    for &(_, label) in &st().apply {
+        ui::Control::from_id(label).set_text(text);
     }
 }
 
@@ -352,9 +405,11 @@ fn restore_controls(outputs: &[displayd::OutputConfig], global: &displayd::Globa
         if let Some(idx) = select_combo_index(&output.resolution_opts, (cfg.mode_w, cfg.mode_h)) {
             output.res_combo.set_selected_index(Some(idx));
         }
-        let scale = cfg.scale_percent.clamp(100, 300);
-        ui::Control::from_id(output.scale_seg_id).set_state((scale - 100) / 25);
-        output.orient_combo.set_selected_index(Some(cfg.orientation));
+        ui::Control::from_id(output.scale_seg_id).set_state(slider_position(cfg.scale_percent));
+        ui::Control::from_id(output.scale_value_id).set_text(&format!("{} %", cfg.scale_percent));
+        if let Some(orient) = output.orient_combo {
+            orient.set_selected_index(Some(cfg.orientation));
+        }
         if output.enabled_id != 0 {
             ui::Control::from_id(output.enabled_id).set_state(cfg.enabled);
         }
@@ -366,6 +421,8 @@ fn restore_controls(outputs: &[displayd::OutputConfig], global: &displayd::Globa
             mirror.set_selected_index(Some(index));
         }
     }
+    set_changed(false);
+    draw();
 }
 
 pub(crate) fn rollback_pending() {
@@ -397,6 +454,8 @@ fn confirm_pending() {
             *info = live;
         }
     }
+    set_changed(false);
+    draw();
     set_status(i18n::t("Display changes applied."));
 }
 
@@ -523,20 +582,23 @@ fn apply_pending_settings() {
 // ── Canvas drawing ──────────────────────────────────────────────────────────
 
 fn recalc_canvas_scale(cw: i32, ch: i32) {
-    let mut total_w: i32 = 0;
+    // While a display is dragged, the others stay where they are.
+    if st().dragging.is_some() {
+        return;
+    }
+    let mut left = i32::MAX;
+    let mut right = i32::MIN;
     let mut max_h: i32 = 1;
     for (i, info) in st().infos.iter().enumerate() {
         if !info.is_connected() {
             continue;
         }
-        let (w, h) = effective_size(info);
-        if w == 0 || h == 0 {
-            continue;
-        }
-        let right = st().layout_x[i] + w as i32;
-        total_w = total_w.max(right);
+        let (w, h) = planned_size(i);
+        left = left.min(st().layout_x[i]);
+        right = right.max(st().layout_x[i] + w as i32);
         max_h = max_h.max(h as i32);
     }
+    let total_w = right.saturating_sub(left);
     if total_w <= 0 {
         st().canvas_scale_num = 1;
         st().canvas_off_x = 0;
@@ -552,8 +614,37 @@ fn recalc_canvas_scale(cw: i32, ch: i32) {
     let render_w = total_w * scale / 1000;
     let render_h = max_h * scale / 1000;
     st().canvas_scale_num = scale;
-    st().canvas_off_x = margin + (avail_w - render_w) / 2;
+    st().canvas_off_x = margin + (avail_w - render_w) / 2 - left * scale / 1000;
     st().canvas_off_y = margin + (avail_h - render_h) / 2;
+}
+
+/// Draw the picture again, if there is one.
+fn draw() {
+    if let Some(canvas) = &st().canvas {
+        render_canvas(canvas);
+    }
+}
+
+/// Give the picture the pixels of the screen, so that it stays sharp. True if
+/// its size was another one before.
+fn fit_canvas(canvas: &ui::Canvas) -> bool {
+    let scale = ui::theme::get_scale_factor().max(100);
+    let (w, h) = canvas.get_size();
+    let size = (ui::dpi::scale_size(w, scale), ui::dpi::scale_size(h, scale));
+    if w == 0 || (canvas.get_stride(), canvas.get_height()) == size {
+        return false;
+    }
+    st().scale = scale;
+    canvas.set_pixel_size(size.0, size.1)
+}
+
+fn round_rect(canvas: &ui::Canvas, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
+    let r = r.min(w / 2).min(h / 2);
+    canvas.fill_rect(x + r, y, (w - 2 * r) as u32, h as u32, color);
+    canvas.fill_rect(x, y + r, w as u32, (h - 2 * r) as u32, color);
+    for (cx, cy) in [(x + r, y + r), (x + w - r - 1, y + r), (x + r, y + h - r - 1), (x + w - r - 1, y + h - r - 1)] {
+        canvas.fill_circle(cx, cy, r, color);
+    }
 }
 
 fn render_canvas(canvas: &ui::Canvas) {
@@ -562,38 +653,48 @@ fn render_canvas(canvas: &ui::Canvas) {
     let cw = canvas.get_stride() as i32;
     let ch = canvas.get_height() as i32;
     recalc_canvas_scale(cw, ch);
-    let scale = st().canvas_scale_num;
-    let off_x = st().canvas_off_x;
-    let off_y = st().canvas_off_y;
+    let px = |units: i32| units * st().scale as i32 / 100;
     for (i, info) in st().infos.iter().enumerate() {
-        if !info.is_connected() {
-            continue;
+        let Some((x, y, w, h)) = place(i, info) else { continue };
+        let chosen = Some(i) == st().selected_idx;
+        // A gap keeps displays apart that touch each other.
+        let (x, y, w, h) = (x + px(2), y, (w - px(4)).max(1), h);
+        round_rect(canvas, x, y, w, h, px(8), if chosen { tc.accent } else { tc.control_bg });
+        if info.is_primary() {
+            // The menu bar marks the main display.
+            let bar = if chosen { 0xFFFFFFFF } else { tc.text_secondary };
+            canvas.fill_rect(x + px(10), y + px(7), (w - px(20)).max(1) as u32, px(3) as u32, bar);
         }
-        let (w, h) = effective_size(info);
-        if w == 0 || h == 0 {
-            continue;
-        }
-        let x = off_x + st().layout_x[i] * scale / 1000;
-        let y = off_y;
-        let rw = (w as i32 * scale / 1000).max(20) as u32;
-        let rh = (h as i32 * scale / 1000).max(15) as u32;
-        let bg = if Some(i) == st().selected_idx {
-            tc.accent
-        } else if st().dragging.map(|(d, _)| d) == Some(i) {
-            tc.accent_hover
-        } else if info.is_primary() || info.id == 0 {
-            tc.selection
+        let ink = if chosen {
+            0xFFFFFFFF
+        } else if is_on(i) {
+            tc.text
         } else {
-            tc.placeholder_bg
+            tc.text_disabled
         };
-        canvas.fill_rect(x, y, rw, rh, bg);
-        canvas.draw_rect(x, y, rw, rh, tc.card_border, 1);
-        let label = format!("{}", i + 1);
-        let (lw, lh) = anyos_std::ui::window::font_measure(0, 18, &label);
-        let lx = x + (rw as i32 - lw as i32) / 2;
-        let ly = y + (rh as i32 - lh as i32) / 2;
-        canvas.draw_text(lx, ly, 0xFFFFFFFF, 0, 18, &label);
+        let size = planned_size(i);
+        for (text, font, height, dy) in [
+            (format!("{}", i + 1), 1, 20, -11),
+            (format!("{} \u{00D7} {}", size.0, size.1), 0, 11, 13),
+        ] {
+            let height = px(height) as u16;
+            let (tw, th) = window::font_measure(font, height, &text);
+            if tw as i32 + px(8) < w {
+                canvas.draw_text(x + (w - tw as i32) / 2, y + h / 2 + px(dy) - th as i32 / 2, ink, font.into(), height, &text);
+            }
+        }
     }
+}
+
+/// Where a connected display is in the picture: left, top, width, height.
+fn place(i: usize, info: &display::DisplayInfo) -> Option<(i32, i32, i32, i32)> {
+    let (w, h) = planned_size(i);
+    if !info.is_connected() || w == 0 || h == 0 {
+        return None;
+    }
+    let scale = st().canvas_scale_num.max(1);
+    let x = st().canvas_off_x + st().layout_x[i] * scale / 1000;
+    Some((x, st().canvas_off_y, (w as i32 * scale / 1000).max(20), (h as i32 * scale / 1000).max(15)))
 }
 
 fn canvas_to_virtual_x(cx: i32) -> i32 {
@@ -602,142 +703,102 @@ fn canvas_to_virtual_x(cx: i32) -> i32 {
 }
 
 fn output_at_canvas(cx: i32, cy: i32) -> Option<usize> {
-    let scale = st().canvas_scale_num.max(1);
-    for (i, info) in st().infos.iter().enumerate() {
-        if !info.is_connected() {
-            continue;
-        }
-        let (w, h) = effective_size(info);
-        if w == 0 || h == 0 {
-            continue;
-        }
-        let x = st().canvas_off_x + st().layout_x[i] * scale / 1000;
-        let y = st().canvas_off_y;
-        let rw = (w as i32 * scale / 1000).max(20);
-        let rh = (h as i32 * scale / 1000).max(15);
-        if cx >= x && cx < x + rw && cy >= y && cy < y + rh {
-            return Some(i);
+    st().infos.iter().enumerate().find_map(|(i, info)| {
+        let (x, y, w, h) = place(i, info)?;
+        (cx >= x && cx < x + w && cy >= y && cy < y + h).then_some(i)
+    })
+}
+
+/// Show the settings of the display that is chosen in the picture.
+fn select(idx: usize) {
+    st().selected_idx = Some(idx);
+    for output in &st().output_uis {
+        ui::Control::from_id(output.card_id).set_visible(output.idx == idx);
+    }
+}
+
+/// Called again and again while the page is open. True if the displays are
+/// others than before and the page was built again.
+pub(crate) fn follow() -> bool {
+    let Some(state) = (unsafe { (*core::ptr::addr_of_mut!(STATE)).as_mut() }) else { return false };
+    if let (Some(canvas), None) = (&state.canvas, &state.dragging) {
+        if fit_canvas(canvas) {
+            render_canvas(canvas);
         }
     }
-    None
+    state.ticks = state.ticks.wrapping_add(1);
+    if state.ticks % 4 != 0 || state.pending_confirm.is_some() || same_displays() {
+        return false;
+    }
+    crate::invalidate_all_pages();
+    true
+}
+
+fn same_displays() -> bool {
+    let known = |infos: &[display::DisplayInfo]| -> Vec<(u32, u64)> {
+        infos.iter().filter(|i| i.is_connected()).map(|i| (i.id, i.edid_hash)).collect()
+    };
+    known(&display::list(16)) == known(&st().infos)
+}
+
+/// Ask the graphics driver for displays that were plugged in.
+fn detect() {
+    if st().pending_confirm.is_some() {
+        return;
+    }
+    if let Some(client) = displayd::DisplaydClient::connect() {
+        client.probe_hotplug();
+        client.disconnect();
+    }
+    if same_displays() {
+        set_hint(i18n::t("No other display was found. The graphics driver may support only one."));
+    } else {
+        crate::invalidate_all_pages();
+    }
 }
 
 // ── Build ───────────────────────────────────────────────────────────────────
 
-/// Build the multi-monitor section. Inserts mode card, drag-arrange
-/// canvas (when >1 connected output), and one detail card per
-/// connected output. Returns silently when no displays are advertised.
+/// Build the part of the page for the displays. Without any display that the
+/// driver reports, there is nothing to choose.
 pub(crate) fn build(panel: &ui::View) {
     let infos = display::list(16);
-    if infos.is_empty() {
-        return;
-    }
-
+    let none = infos.is_empty();
+    // Also without any display: the controls of the page before are gone.
     unsafe {
         STATE = Some(State {
             infos,
             layout_x: Vec::new(),
             initial_layout_x: Vec::new(),
             dragging: None,
-            canvas_id: 0,
-            canvas_w: 0,
-            canvas_h: 0,
+            canvas: None,
             canvas_scale_num: 1,
             canvas_off_x: 0,
             canvas_off_y: 0,
             selected_idx: None,
+            scale: 100,
             global_mode_id: 0,
-            apply_btn_id: 0,
-            status_label_id: 0,
+            apply: Vec::new(),
             output_uis: Vec::new(),
             pending_confirm: None,
+            hint_id: 0,
+            ticks: 0,
         });
+    }
+    if none {
+        return;
     }
     init_layout_x();
+    arrange();
+    st().initial_layout_x = st().layout_x.clone();
 
-    let connected: usize = st().infos.iter().filter(|i| i.is_connected()).count();
-
-    // ── Mode card (Erweitern/Spiegeln) ──────────────────────────────────
+    let connected = connected();
+    let main = st().infos.iter().position(|i| i.is_connected() && i.is_primary())
+        .or_else(|| st().infos.iter().position(|i| i.is_connected()));
     if connected > 1 {
-        let mode_card = layout::build_auto_card(panel);
-        let mode_row = layout::build_setting_row(&mode_card, i18n::t("Display mode"), true);
-        let mode_seg =
-            ui::SegmentedControl::new(&format!("{}|{}", i18n::t("Extend"), i18n::t("Mirror")));
-        mode_seg.set_dock(ui::DOCK_FILL);
-    mode_seg.set_margin(196, 8, 0, 8);
-        mode_seg.set_size(220, 28);
-        mode_seg.set_state(if active_global_mode_is_mirror() { 1 } else { 0 });
-        st().global_mode_id = mode_seg.id();
-        mode_row.add(&mode_seg);
-    }
-
-    // ── Drag-arrange canvas ─────────────────────────────────────────────
-    if connected > 1 {
-        let arr_card = layout::build_auto_card(panel);
-        let hdr = layout::build_setting_row(&arr_card, i18n::t("Arrangement"), true);
-        let hint = ui::Label::new(i18n::t("Drag to rearrange"));
-        hint.set_position(200, 12);
-        hint.set_size(340, 20);
-        hint.set_font_size(11);
-        hint.set_text_color(layout::text_dim());
-        hdr.add(&hint);
-
-        const CW: u32 = 552;
-        const CH: u32 = 200;
-        let canvas = ui::Canvas::new(CW, CH);
-        canvas.set_dock(ui::DOCK_TOP);
-        canvas.set_size(CW, CH);
-        canvas.set_margin(24, 4, 24, 12);
-        canvas.set_interactive(true);
-        arr_card.add(&canvas);
-        st().canvas_id = canvas.id();
-        st().canvas_w = CW;
-        st().canvas_h = CH;
-        render_canvas(&canvas);
-
-        let canvas_for_down = canvas.clone();
-        canvas.on_mouse_down(move |cx, cy, _btn| {
-            if let Some(idx) = output_at_canvas(cx, cy) {
-                let virt_click = canvas_to_virtual_x(cx);
-                let offset = virt_click - st().layout_x[idx];
-                st().dragging = Some((idx, offset));
-                st().selected_idx = Some(idx);
-                render_canvas(&canvas_for_down);
-            }
-        });
-        let canvas_for_move = canvas.clone();
-        canvas.on_mouse_move(move |cx, _cy| {
-            if let Some((idx, offset)) = st().dragging {
-                let virt_x = canvas_to_virtual_x(cx) - offset;
-                st().layout_x[idx] = virt_x;
-                render_canvas(&canvas_for_move);
-            }
-        });
-        let canvas_for_up = canvas.clone();
-        canvas.on_mouse_up(move |_cx, _cy, _btn| {
-            if let Some((idx, _)) = st().dragging.take() {
-                const SNAP: i32 = 32;
-                let my_w = effective_size(&st().infos[idx]).0 as i32;
-                let my_left = st().layout_x[idx];
-                let my_right = my_left + my_w;
-                for (j, info) in st().infos.iter().enumerate() {
-                    if j == idx || !info.is_connected() {
-                        continue;
-                    }
-                    let other_left = st().layout_x[j];
-                    let other_right = other_left + effective_size(info).0 as i32;
-                    if (my_left - other_right).abs() < SNAP {
-                        st().layout_x[idx] = other_right;
-                        break;
-                    }
-                    if (my_right - other_left).abs() < SNAP {
-                        st().layout_x[idx] = other_left - my_w;
-                        break;
-                    }
-                }
-                render_canvas(&canvas_for_up);
-            }
-        });
+        layout::section_title(panel, i18n::t("Displays"));
+        st().selected_idx = main;
+        build_picture(panel);
     }
 
     // ── Per-output detail cards ─────────────────────────────────────────
@@ -749,32 +810,175 @@ pub(crate) fn build(panel: &ui::View) {
         build_output_card(panel, idx);
     }
 
-    let apply_card = layout::build_auto_card(panel);
+    if let (true, Some(main)) = (connected > 1, main) {
+        select(main);
+        arrange();
+        st().initial_layout_x = st().layout_x.clone();
+        draw();
+        build_apply_row(&layout::build_auto_card(panel));
+    }
+    if connected == 1 {
+        layout::section_title(panel, i18n::t("Multiple displays"));
+        let card = layout::build_auto_card(panel);
+        build_search_row(&card, i18n::t("Connect another display to extend or mirror this one."));
+    }
+}
+
+/// The mouse counts in units of the layout, the picture in pixels.
+fn pixels(x: i32, y: i32) -> (i32, i32) {
+    let scale = st().scale as i32;
+    (x * scale / 100, y * scale / 100)
+}
+
+/// All displays as they stand beside each other, and how they work together.
+fn build_picture(panel: &ui::View) {
+    let card = layout::build_auto_card(panel);
+    const CW: u32 = 552;
+    const CH: u32 = 170;
+    let canvas = ui::Canvas::new(CW, CH);
+    canvas.set_dock(ui::DOCK_TOP);
+    canvas.set_size(CW, CH);
+    canvas.set_margin(20, 12, 20, 4);
+    canvas.set_interactive(true);
+    card.add(&canvas);
+    st().canvas = Some(canvas.clone());
+    fit_canvas(&canvas);
+    render_canvas(&canvas);
+
+    let canvas_for_down = canvas.clone();
+    canvas.on_mouse_down(move |cx, cy, _btn| {
+        let (cx, cy) = pixels(cx, cy);
+        if let Some(idx) = output_at_canvas(cx, cy) {
+            let virt_click = canvas_to_virtual_x(cx);
+            let offset = virt_click - st().layout_x[idx];
+            st().dragging = Some((idx, offset));
+            select(idx);
+            render_canvas(&canvas_for_down);
+        }
+    });
+    let canvas_for_move = canvas.clone();
+    canvas.on_mouse_move(move |cx, cy| {
+        let (cx, _) = pixels(cx, cy);
+        if let Some((idx, offset)) = st().dragging {
+            let virt_x = canvas_to_virtual_x(cx) - offset;
+            if st().layout_x[idx] != virt_x {
+                st().layout_x[idx] = virt_x;
+                set_changed(true);
+            }
+            render_canvas(&canvas_for_move);
+        }
+    });
+    let canvas_for_up = canvas.clone();
+    canvas.on_mouse_up(move |_cx, _cy, _btn| {
+        if st().dragging.take().is_some() {
+            arrange();
+            render_canvas(&canvas_for_up);
+        }
+    });
+
+    build_search_row(&card, i18n::t("Drag to rearrange"));
+    layout::build_separator(&card);
+    let row = layout::build_setting_row(&card, i18n::t("Display mode"), false);
+    let mode = ui::SegmentedControl::new(&format!("{}|{}", i18n::t("Extend"), i18n::t("Mirror")));
+    mode.set_dock(ui::DOCK_FILL);
+    mode.set_margin(196, 8, 0, 8);
+    mode.set_size(220, 28);
+    mode.set_state(active_global_mode_is_mirror() as u32);
+    mode.on_active_changed(|_| set_changed(true));
+    st().global_mode_id = mode.id();
+    row.add(&mode);
+}
+
+/// Short texts stand beside the button, longer ones take two lines.
+fn set_hint(text: &str) {
+    let hint = ui::Control::from_id(st().hint_id);
+    let top = if ui::measure_text(text, 0, 12).0 > 300 { 7 } else { 16 };
+    hint.set_margin(0, top, 0, 5);
+    hint.set_text(text);
+}
+
+/// A hint, and the button that looks for displays again.
+fn build_search_row(card: &ui::Card, text: &str) {
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
-    row.set_size(0, 52);
+    row.set_size(552, 48);
     row.set_margin(20, 2, 20, 2);
-    // Apply button docks to the right edge of the row so it stays
-    // visible even when the panel is narrower than the original
-    // 552-px design (small viewports, e.g. 640×480). The status label
-    // takes the remaining width.
-    let apply_btn = ui::Button::new(i18n::t("Apply"));
-    apply_btn.set_dock(ui::DOCK_RIGHT);
-    apply_btn.set_size(120, 30);
-    apply_btn.set_margin(8, 11, 0, 11);
-    apply_btn.on_click(|_| apply_pending_settings());
-    row.add(&apply_btn);
-    st().apply_btn_id = apply_btn.id();
+    let caption = i18n::t("Detect displays");
+    let button = ui::Button::new(caption);
+    button.set_dock(ui::DOCK_RIGHT);
+    button.set_size((ui::measure_text(caption, 0, 13).0 + 32).max(120), 30);
+    button.set_margin(12, 9, 0, 9);
+    button.on_click(|_| detect());
+    row.add(&button);
+    let hint = ui::Label::new("");
+    hint.set_dock(ui::DOCK_FILL);
+    hint.set_font_size(12);
+    hint.set_text_color(layout::text_dim());
+    row.add(&hint);
+    st().hint_id = hint.id();
+    set_hint(text);
+    card.add(&row);
+}
 
-    let status = ui::Label::new(i18n::t("Changes are applied together."));
+/// How the displays are turned. Rarely needed, so it is not with the others.
+pub(crate) fn build_orientation(panel: &ui::View) {
+    if unsafe { STATE.is_none() } || st().output_uis.is_empty() {
+        return;
+    }
+    let card = layout::build_auto_card(panel);
+    let several = st().output_uis.len() > 1;
+    for n in 0..st().output_uis.len() {
+        let output = &mut st().output_uis[n];
+        if n > 0 {
+            layout::build_separator(&card);
+        }
+        let name = if several {
+            format!("{} {}", i18n::t("Orientation"), output.idx + 1)
+        } else {
+            String::from(i18n::t("Orientation"))
+        };
+        let row = layout::build_setting_row(&card, &name, n == 0);
+        let turn = ui::ComboBox::new();
+        turn.set_dock(ui::DOCK_FILL);
+        turn.set_margin(196, 8, 0, 8);
+        turn.set_size(280, 28);
+        turn.set_items(&format!(
+            "{}|{}|{}|{}",
+            i18n::t("Landscape"),
+            i18n::t("Portrait"),
+            i18n::t("Landscape (flipped)"),
+            i18n::t("Portrait (flipped)")
+        ));
+        turn.set_selected_index(Some(output.orientation));
+        turn.on_selection_changed(|_| edited());
+        row.add(&turn);
+        output.orient_combo = Some(turn);
+    }
+    build_apply_row(&card);
+}
+
+/// "Apply" for everything that was changed on the page.
+fn build_apply_row(card: &ui::Card) {
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_size(552, 48);
+    row.set_margin(20, 2, 20, 2);
+    let caption = i18n::t("Apply");
+    let button = ui::Button::new(caption);
+    button.set_dock(ui::DOCK_RIGHT);
+    button.set_size((ui::measure_text(caption, 0, 13).0 + 32).max(120), 30);
+    button.set_margin(12, 9, 0, 9);
+    button.set_enabled(false);
+    button.on_click(|_| apply_pending_settings());
+    row.add(&button);
+    let status = ui::Label::new("");
     status.set_dock(ui::DOCK_FILL);
-    status.set_text_color(layout::text_dim());
+    status.set_margin(0, 14, 0, 14);
     status.set_font_size(12);
-    status.set_margin(0, 16, 0, 16);
+    status.set_text_color(layout::text_dim());
     row.add(&status);
-    st().status_label_id = status.id();
-
-    apply_card.add(&row);
+    st().apply.push((button.id(), status.id()));
+    card.add(&row);
 }
 
 fn build_output_card(panel: &ui::View, idx: usize) {
@@ -796,15 +1000,13 @@ fn build_output_card(panel: &ui::View, idx: usize) {
     let enabled_default = persisted
         .map(|p| p.enabled != 0)
         .unwrap_or(info.is_connected());
-    let multiple = st().infos.iter().filter(|o| o.is_connected()).count() > 1;
-    let enabled_id = if multiple {
-        layout::add_toggle_to_row(&hdr, enabled_default).id()
+    let multiple = connected() > 1;
+    // The main display cannot be switched off.
+    let enabled_id = if multiple && !info.is_primary() {
+        let toggle = layout::add_toggle_to_row(&hdr, enabled_default);
+        toggle.on_checked_changed(|_| edited());
+        toggle.id()
     } else {
-        if let Some(icon) = layout::symbol("device-desktop", 24) {
-            icon.set_dock(ui::DOCK_RIGHT);
-            icon.set_margin(0, 10, 0, 10);
-            hdr.add(&icon);
-        }
         0
     };
 
@@ -817,7 +1019,7 @@ fn build_output_card(panel: &ui::View, idx: usize) {
     res_combo.set_dock(ui::DOCK_FILL);
     res_combo.set_margin(196, 8, 0, 8);
     res_combo.set_size(280, 28);
-    res_combo.set_items(&build_combo_items(&opts));
+    res_combo.set_items(&build_combo_items(&opts, (info.preferred_w, info.preferred_h)));
     let cur = match persisted {
         Some(p) if opts.contains(&(p.mode_w, p.mode_h)) => (p.mode_w, p.mode_h),
         _ => (info.current_w, info.current_h),
@@ -825,45 +1027,35 @@ fn build_output_card(panel: &ui::View, idx: usize) {
     if let Some(i) = select_combo_index(&opts, cur) {
         res_combo.set_selected_index(Some(i));
     }
+    res_combo.on_selection_changed(|_| edited());
     res_row.add(&res_combo);
 
     layout::build_separator(&card);
 
-    // Orientation combo
-    let orient_row = layout::build_setting_row(&card, i18n::t("Orientation"), false);
-    let orient_combo = ui::ComboBox::new();
-    orient_combo.set_dock(ui::DOCK_FILL);
-    orient_combo.set_margin(196, 8, 0, 8);
-    orient_combo.set_size(280, 28);
-    orient_combo.set_items(&format!(
-        "{}|{}|{}|{}",
-        i18n::t("Landscape"),
-        i18n::t("Portrait"),
-        i18n::t("Landscape (flipped)"),
-        i18n::t("Portrait (flipped)")
-    ));
-    let orient_idx = persisted.map(|p| p.orientation).unwrap_or(0);
-    orient_combo.set_selected_index(Some(orient_idx.min(3)));
-    orient_row.add(&orient_combo);
-
-    layout::build_separator(&card);
-
-    // Scale dropdown (100 % .. 300 %, 25 % steps). Maps directly onto
-    // the per-output `scale_percent` value persisted by displayd; the
-    // primary output's value is also mirrored into the UISYS shared
-    // page so all anyui apps pick it up. Index n → percent = 100 + n*25.
+    // From 100 % to 300 % in steps of 25. The value of the main display is the
+    // one that all programs use.
     let scale_row = layout::build_setting_row(&card, i18n::t("Scale"), false);
-    let scale_seg = ui::DropDown::new("100 %|125 %|150 %|175 %|200 %|225 %|250 %|275 %|300 %");
-    scale_seg.set_dock(ui::DOCK_FILL);
-    scale_seg.set_margin(196, 8, 0, 8);
-    scale_seg.set_size(280, 28);
     let saved_scale = persisted.map(|p| p.scale_percent).filter(|v| *v >= 100).unwrap_or_else(ui::theme::get_scale_factor);
-    let scale_idx = (saved_scale.saturating_sub(100) / 25).min(8);
-    scale_seg.set_selected_index(scale_idx);
-    scale_row.add(&scale_seg);
-    let scale_seg_id = scale_seg.id();
+    let value = ui::Label::new(&format!("{} %", saved_scale));
+    value.set_dock(ui::DOCK_RIGHT);
+    value.set_size(56, 20);
+    value.set_margin(0, 12, 0, 12);
+    value.set_font_size(13);
+    value.set_text_color(layout::text());
+    value.set_text_align(ui::TEXT_ALIGN_RIGHT);
+    scale_row.add(&value);
+    let slider = ui::Slider::new(slider_position(saved_scale));
+    slider.set_dock(ui::DOCK_FILL);
+    slider.set_margin(196, 10, 12, 10);
+    slider.set_size(280, 24);
+    slider.on_value_changed(move |e| {
+        value.set_text(&format!("{} %", scale_of(e.value)));
+        set_changed(true);
+    });
+    scale_row.add(&slider);
 
-    let mirror_combo = if multiple {
+    // With two displays "Extend" and "Mirror" above say it all.
+    let mirror_combo = if connected() > 2 {
         layout::build_separator(&card);
     // Per-output mirror target. "Extend" leaves this output independent;
     // choosing another display persists mirror_of for mixed 3-monitor setups.
@@ -887,16 +1079,24 @@ fn build_output_card(panel: &ui::View, idx: usize) {
     mirror_combo.set_size(280, 28);
     mirror_combo.set_items(&mirror_items);
     mirror_combo.set_selected_index(Some(selected_mirror));
+    mirror_combo.on_selection_changed(|_| set_changed(true));
     mirror_row.add(&mirror_combo);
         Some(mirror_combo)
     } else { None };
 
+    if !multiple {
+        build_apply_row(&card);
+    }
+
     st().output_uis.push(OutputUi {
         idx,
+        card_id: card.id(),
         enabled_id,
         res_combo,
-        orient_combo,
-        scale_seg_id,
+        orient_combo: None,
+        orientation: persisted.map_or(0, |p| p.orientation.min(3)),
+        scale_seg_id: slider.id(),
+        scale_value_id: value.id(),
         mirror_combo,
         resolution_opts: opts,
     });

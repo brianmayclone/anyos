@@ -552,15 +552,20 @@ fn show_sockets(flags: &Flags) {
             );
 
             if flags.progs {
-                let tid = c.owner_tid as u32;
-                let name = tcache.name_of(tid);
-                let prog = alloc::format!("{}/{}", tid, name);
+                let tid = c.owner_tid;
+                let prog = if tid == 0 {
+                    alloc::string::String::from("-")
+                } else {
+                    alloc::format!("{}/{}", tid, tcache.name_of(tid))
+                };
                 line.push_str(&alloc::format!(" {:<20}", prog));
             }
 
             if flags.extend {
-                let uid = tcache.uid_of(c.owner_tid as u32);
-                let user = ucache.resolve(uid);
+                let user = match tcache.find(c.owner_tid) {
+                    Some(owner) if c.owner_tid != 0 => ucache.resolve(owner.uid),
+                    _ => "-",
+                };
                 line.push_str(&alloc::format!(" {:<11}", user));
             }
 
@@ -596,14 +601,14 @@ fn show_sockets(flags: &Flags) {
             );
 
             if flags.progs {
-                let tid = b.owner_tid as u32;
+                let tid = b.owner_tid;
                 let name = tcache.name_of(tid);
                 let prog = alloc::format!("{}/{}", tid, name);
                 line.push_str(&alloc::format!(" {:<20}", prog));
             }
 
             if flags.extend {
-                let uid = tcache.uid_of(b.owner_tid as u32);
+                let uid = tcache.uid_of(b.owner_tid);
                 let user = ucache.resolve(uid);
                 line.push_str(&alloc::format!(" {:<11}", user));
             }

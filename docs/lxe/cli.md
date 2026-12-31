@@ -57,7 +57,7 @@ lxe run /usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D /v
 
 ## Remove packages
 
-`lxe apt remove galculator` removes a Debian package, as does **Remove** in the App Store. All Linux programs must be closed, and an administrator has to approve it.
+`lxe apt remove galculator` removes a Debian package, as does **Remove** in the App Store. All Linux programs must be closed, and an administrator has to approve it. An account that is an administrator is not asked.
 
 - Packages that LXE installed only as dependencies go as well, once no other package needs them.
 - These stay: the Linux base system, packages you asked for by name, and packages from before LXE kept this record.
@@ -277,7 +277,8 @@ the waiting window cancels just that launch.
 ## Quick start
 
 `lxe setup` installs the configured base packages without asking for a root
-password. Use `lxe init` in Terminal for interactive password configuration.
+password. When root runs `lxe init` in Terminal, it also asks for one. For
+other accounts both commands do the same, they cannot set it.
 If the base installs but the password prompt cannot run or `passwd` fails,
 `lxe init` exits with status 1. The installed base remains available.
 Retry password configuration with `lxe run /usr/bin/passwd root`.
@@ -335,7 +336,8 @@ and looks up the current command on every launch.
   started from the terminal.
 - The LXE package manager resolves Debian dependencies, adds runtime tools
   for X11, GTK and Mesa, and builds the installed toolkit caches. It does
-  not run arbitrary Debian maintainer scripts. Some packages need additional
+  not run arbitrary Debian maintainer scripts. If packages of LaTeX came,
+  went or got another version, it sets LaTeX up again. Some packages need additional
   configuration. A visible icon establishes that the package is installed.
   Consult the Store for the tested functionality of each app.
 
@@ -403,6 +405,8 @@ Run `lxe desktop-install claude-code`, or choose **Get** in the App Store.
 Open **Claude Code** in Finder, or type `lxe run --user /usr/bin/claude` in
 Terminal. The program shows a link for the sign-in. Open it in any browser and
 paste the code into the Terminal. Press Ctrl+C twice to quit.
+The installer of Anthropic works as well: open **LXE Shell**, or type `lxe shell`,
+and run the command from its web page. `claude` is found at once.
 See [tested versions and updates](vendor-desktops.md#claude-code).
 
 ### Audacity
@@ -589,8 +593,8 @@ list. The same publication rules apply to GPU runs.
 ## `lxe init`
 
 Creates the configured Linux base, writes minimal apt configuration,
-bootstraps the configured seed packages and then tries to start `passwd root`
-when the caller has an interactive terminal.
+bootstraps the configured seed packages. If root runs it in an interactive
+terminal, it then starts `passwd root`.
 
 ```sh
 lxe init
@@ -776,11 +780,15 @@ LXE's partial Linux permissions and sandbox support limit isolation.
 
 On x86-64 Linux builds with glibc NSS headers, the default Debian base
 includes `libnss_lxe.so.2`. Local Debian accounts take precedence. When
-a desktop identity has no local entry, glibc can look up the current
-unprivileged user and primary group through this module. This lets
-services such as `dbus-run-session` identify their caller. The fallback
-requires matching real and effective IDs, the launcher home and
-`PR_SET_NO_NEW_PRIVS`. It grants no group memberships or login access.
+an account of anyOS has no local entry, glibc can look up the current
+unprivileged user and primary group through this module, in the shell as
+well as in programs with a window. The user, its group and
+`USER` have the name of the account, or `lxe-UID` if Debian has a user or group
+with that name or it has other characters than
+letters, digits, `_`, `-` and `.`. This lets services such as
+`dbus-run-session` identify their caller. The fallback requires matching real
+and effective IDs and the home folder of the account. It tells nothing about
+other accounts and grants no group memberships or login access.
 
 On an existing base with the module installed, run `lxe repair` to update
 the stock `/etc/nsswitch.conf`. Custom configurations are preserved.

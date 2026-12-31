@@ -10,6 +10,36 @@ use super::program::compile_program;
 use super::sun::SunState;
 use super::{gpu_shaders, traced};
 
+/// One reusable buffer for all the rain in loaded excavations.
+#[derive(Default)]
+pub(super) struct Pools {
+    sheet: crate::mesh::rain::Sheet,
+    pub(super) vbo: u32,
+    pub(super) count: i32,
+}
+
+impl Pools {
+    pub(super) fn clear(&mut self) {
+        self.sheet.clear();
+        self.count = 0;
+    }
+
+    pub(super) fn update(&mut self, world: &crate::world::World, now: u32) {
+        if !self.sheet.update(world, now) {
+            return;
+        }
+        let vertices = &self.sheet.vertices;
+        self.count = (vertices.len() / crate::mesh::FLOATS_PER_VERTEX) as i32;
+        if self.count > 0 {
+            if self.vbo == 0 {
+                gl::gen_buffers(1, core::slice::from_mut(&mut self.vbo));
+            }
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.vbo);
+            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, vertices, gl::GL_STATIC_DRAW);
+        }
+    }
+}
+
 pub(super) struct Atmosphere {
     pub(super) top: i32,
     pub(super) horizon: i32,
@@ -89,19 +119,23 @@ pub(super) struct Water {
 impl Water {
     pub(super) fn new(fragment: &str, linear: bool, traces: bool) -> Self {
         let linear = linear.then(|| Self::linear(fragment));
-        let fragment = linear.as_deref().unwrap_or(fragment);
+        Self::lit(VS_WATER, linear.as_deref().unwrap_or(fragment), traces)
+    }
+
+    /// With the light of rays if the card can follow them.
+    pub(super) fn lit(vertex: &str, fragment: &str, traces: bool) -> Self {
         if let Some(traced) = traces.then(|| traced::water(fragment)).flatten() {
-            let program = compile_program(VS_WATER, &traced);
+            let program = compile_program(vertex, &traced);
             if gl::get_program_link_status(program) {
                 return Self::of(program);
             }
         }
-        Self::of(compile_program(VS_WATER, fragment))
+        Self::of(compile_program(vertex, fragment))
     }
 
     /// The shader for the linear light of the high quality picture.
     pub(super) fn linear(fragment: &str) -> String {
-        fragment.replace(gpu_shaders::WATER_HAZE, gpu_shaders::WATER_AIR).replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR)
+        gpu_shaders::linear_water(fragment)
     }
 
     /// The uniforms glass and water have in common.

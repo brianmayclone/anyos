@@ -1,19 +1,60 @@
-//! Load state of images as scripts see it: `complete` and natural sizes.
+//! Images as scripts see them: `complete`, natural sizes and, for a canvas,
+//! their pixels.
 use super::*;
 
-/// Decoded size per source, zero for a source that failed.
-pub(super) type Sizes = Rc<RefCell<BTreeMap<String, (u32, u32)>>>;
+/// What scripts know about a source.
+#[derive(Clone, Default)]
+pub(crate) struct Picture {
+    /// Zero for a source that failed.
+    pub size: (u32, u32),
+    /// The image cache of the page owns them and may drop them.
+    pub pixels: alloc::sync::Weak<Vec<u32>>,
+    /// Every step of loading it stayed at the origin of the document. The
+    /// address says nothing about that later: its base may have changed.
+    pub own_origin: bool,
+}
+
+pub(super) type Pictures = Rc<RefCell<BTreeMap<String, Picture>>>;
+
+/// An `img` element that can be painted on a canvas.
+pub(super) enum Drawable {
+    /// There is no source yet, or it is still loading.
+    Pending,
+    Broken,
+    Ready {
+        pixels: alloc::sync::Arc<Vec<u32>>,
+        /// Size of the pixels, then the natural size in CSS pixels.
+        size: (u32, u32),
+        natural: (u32, u32),
+        /// Scripts may not read what is painted from it.
+        foreign: bool,
+    },
+}
+
+/// https://html.spec.whatwg.org/#check-the-usability-of-the-image-argument
+pub(super) fn drawable(vm: &mut Vm, image: &JsValue) -> Drawable {
+    let Some((url, decoded)) = selected(vm, image) else { return Drawable::Pending };
+    let Some(natural) = decoded else { return Drawable::Pending };
+    let picture = get_bridge(vm).and_then(|bridge| bridge.pictures.borrow().get(&url).cloned());
+    let Some(picture) = picture else { return Drawable::Pending };
+    if picture.size == (0, 0) {
+        return Drawable::Broken;
+    }
+    let Some(pixels) = picture.pixels.upgrade().filter(|pixels| !pixels.is_empty()) else { return Drawable::Pending };
+    let own = picture.own_origin || url.starts_with("data:") || url.starts_with("blob:");
+    Drawable::Ready { pixels, size: picture.size, natural, foreign: !own }
+}
 
 pub(super) fn install(prototype: &JsValue) {
     let JsValue::Object(object) = prototype else { return };
     let mut object = object.borrow_mut();
     let list: [(&str, fn(&mut Vm, &[JsValue]) -> JsValue); 4] = [
         ("complete", |vm, _| {
-            let source = selected(vm);
+            let source = selected(vm, &vm.current_this.clone());
             JsValue::Bool(source.is_none_or(|(_, size)| size.is_some()))
         }),
         ("currentSrc", |vm, _| {
-            let address = selected(vm).map(|(url, _)| super::http::resolve_request_url(vm, &url)).unwrap_or_default();
+            let address = selected(vm, &vm.current_this.clone()).map(|(url, _)| super::http::resolve_request_url(vm, &url)).unwrap_or_default();
             JsValue::String(address.into())
         }),
         ("naturalWidth", |vm, _| natural(vm, |size| size.0)),
@@ -25,17 +66,17 @@ pub(super) fn install(prototype: &JsValue) {
 }
 
 fn natural(vm: &mut Vm, side: fn((u32, u32)) -> u32) -> JsValue {
-    let size = selected(vm).and_then(|(_, size)| size).unwrap_or_default();
+    let size = selected(vm, &vm.current_this.clone()).and_then(|(_, size)| size).unwrap_or_default();
     JsValue::Number(side(size) as f64)
 }
 
 fn size(vm: &mut Vm, url: &str) -> Option<(u32, u32)> {
-    get_bridge(vm)?.image_sizes.borrow().get(url).copied()
+    Some(get_bridge(vm)?.pictures.borrow().get(url)?.size)
 }
 
 /// The source the page loads for this element, None without any.
-fn selected(vm: &mut Vm) -> Option<(String, Option<(u32, u32)>)> {
-    let id = vm.current_this.get_property("__nodeId").to_number() as i64;
+fn selected(vm: &mut Vm, image: &JsValue) -> Option<(String, Option<(u32, u32)>)> {
+    let id = image.get_property("__nodeId").to_number() as i64;
     let attribute = |vm: &mut Vm, name: &str| match live_attribute(vm, id, name) {
         JsValue::String(value) if !value.trim().is_empty() => Some(String::from(value.as_str())),
         _ => None,
@@ -51,7 +92,7 @@ fn selected(vm: &mut Vm) -> Option<(String, Option<(u32, u32)>)> {
         if settled || choice {
             if let Some(picked) = (node < dom.nodes.len()).then(|| dom.requested_image_source(node)).flatten() {
                 // One decoded URL can serve several elements at different densities.
-                let decoded = bridge.image_sizes.borrow().get(picked.url).copied();
+                let decoded = bridge.pictures.borrow().get(picked.url).map(|picture| picture.size);
                 let css = |px| if px == 0 { 0 } else { picked.css_px(px) as u32 };
                 return Some((picked.url.into(), decoded.map(|(w, h)| (css(w), css(h)))));
             }

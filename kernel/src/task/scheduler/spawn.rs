@@ -141,6 +141,8 @@ fn spawn_blocked_with(
         if windows {
             thread.number_for_windows();
         }
+        // What the desktop starts belongs to whoever is signed in there now.
+        let given = crate::syscall::handlers::given_sign_in();
         crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SPAWN_BLOCKED);
         let mut sched = SCHEDULER.lock();
         let sched = match sched.as_mut() {
@@ -156,6 +158,9 @@ fn spawn_blocked_with(
             thread.linux_identity.devices = parent.linux_identity.devices.clone();
             // No new thread or process may escape a sandbox.
             thread.limits = parent.limits.inherited();
+            thread.sign_in = given.unwrap_or(parent.sign_in);
+            // A foreign program stays the one that asks, also behind native ones.
+            thread.linux_identity.set_starter(parent.linux_identity.starter().cloned());
         }
         thread.worker_start = start;
         let new_tid = sched.add_thread_blocked(thread);
@@ -410,6 +415,7 @@ pub(crate) fn prepare_thread_in_current_process(
             let t = &sched.threads[i];
             (t.stdout_pipe, t.stdin_pipe, t.pty_id)
         });
+        let given_up = parent.map(|i| sched.threads[i].limits);
         #[cfg(target_arch = "x86_64")]
         let generation = parent.map_or(0, |i| sched.threads[i].windows_generation);
         #[cfg(target_arch = "x86_64")]
@@ -421,6 +427,8 @@ pub(crate) fn prepare_thread_in_current_process(
             if !parent_abi.is_linux() || thread.cpu_mask & mask == 0 { thread.cpu_mask = mask; }
             thread.cpu_mask &= mask;
             thread.page_directory = Some(pd);
+            // Until here `give_up` did not find this thread by its address space.
+            if let Some(process) = &given_up { thread.limits.give_up_with(process); }
             thread.pcid = parent_pcid; // Same address space = same PCID
             #[cfg(target_arch = "x86_64")]
             {
@@ -643,6 +651,7 @@ pub fn create_linux_clone_thread(
             thread.limits = parent.limits.inherited();
                 thread.parent_tid = parent.tid;
                 thread.batch = parent.batch;
+                thread.process_serial = parent.process_serial;
                 thread.linux_job = parent.linux_job;
                 thread.linux_subreaper = parent.linux_subreaper;
                 thread.fd_table = copied.map_or(parent_fd_table, InheritedFiles::into_shared);
@@ -730,6 +739,10 @@ impl InheritedFiles {
             let mut files = FdTable::new();
             files.entries[0] = reader;
             files.entries[1] = writer;
+            // Reserve stderr locally so the first worker file cannot receive diagnostics.
+            if !files.alloc_at(2, FdKind::Tty) {
+                return None;
+            }
             Some(files)
         })
     }
@@ -827,6 +840,29 @@ impl InheritedFiles {
             }
             Some(files)
         })
+    }
+
+    /// Input, output and errors alone. A native program does not expect to be
+    /// told to try again, so it waits whatever the caller does.
+    pub(crate) fn standard() -> Option<Self> {
+        Self::snapshot(|source| {
+            let mut files = FdTable::new();
+            for fd in 0..3 {
+                files.entries[fd] = source.get(fd as u32).copied().unwrap_or(crate::fs::fd_table::FdEntry::EMPTY);
+                files.entries[fd].flags = Default::default();
+            }
+            Some(files)
+        })
+    }
+
+    /// The terminal that the input comes from, 0 without one
+    pub(crate) fn terminal(&self) -> u32 {
+        match self.0.as_ref().and_then(|files| files.get(0)).map(|entry| entry.kind) {
+            Some(FdKind::UnixPty { end }) if !end.master => end.id,
+            Some(FdKind::PtySlave { pty_id }) => pty_id,
+            Some(FdKind::Tty) => super::current_thread_pty_id(),
+            _ => 0,
+        }
     }
 
     /// The new blocked thread initially has only its terminal slots.

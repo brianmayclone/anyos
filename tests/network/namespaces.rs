@@ -36,6 +36,9 @@ impl Stack {
         }
         let listener = net::tcp_listen(PORT, 4);
         assert_ne!(listener, ERROR);
+        let owner = net::tcp_list().into_iter().find(|c| c.local_port == PORT && c.state == 8).unwrap();
+        assert_eq!(owner.owner_tid, process::getpid());
+        assert!(net::program_listens("netnstest", PORT));
         assert_eq!(net::tcp_listen(PORT, 4), ERROR);
         assert_eq!(net::udp_bind(PORT), 0);
         assert_eq!(net::udp_bind(PORT), ERROR);
@@ -140,6 +143,9 @@ fn main() {
     initial.enter();
     assert_eq!(process::waitpid(child), 0);
     b.enter();
+    let binding = net::udp_list().into_iter().find(|b| b.port == PORT).unwrap();
+    assert_eq!(binding.owner_tid, process::getpid());
+    assert_eq!(binding.recv_queue_len, 1);
     let mut packet = [0; 32];
     assert_eq!(net::udp_recvfrom(PORT, &mut packet), 9);
     assert_eq!(packet[8], b'C');

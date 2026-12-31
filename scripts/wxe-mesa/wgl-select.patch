@@ -1,0 +1,230 @@
+--- a/src/gallium/targets/wgl/wgl.c
++++ b/src/gallium/targets/wgl/wgl.c
+@@ -131,22 +131,20 @@
+
++   /* Choose once for this process. Do not retain the thread-local buffer
++    * returned by the Windows environment reader across driver calls. */
++   sw_only |= debug_get_bool_option("D3D_ALWAYS_SOFTWARE", false);
++   const char *mode = debug_get_option("WXE_OPENGL", "");
++   bool direct = !strcmp(mode, "direct");
++   bool force_zink = !strcmp(mode, "zink");
++   if (!direct && !force_zink) {
++      const char *driver = debug_get_option("GALLIUM_DRIVER", "");
++      direct = !strcmp(driver, "virpipe") || !strcmp(driver, "softpipe");
++      sw_only |= !strcmp(driver, "softpipe");
++      force_zink = !strcmp(driver, "zink");
++   }
+    const char *const drivers[] = {
+-      debug_get_option("GALLIUM_DRIVER", ""),
++      force_zink || (!sw_only && !direct) ? "zink" : "",
+       sw_only ? "" : "virpipe",
+-#ifdef GALLIUM_D3D12
+-      sw_only ? "" : "d3d12",
+-#endif
+-#ifdef GALLIUM_ZINK
+-      sw_only ? "" : "zink",
+-#endif
+-#if defined(GALLIUM_LLVMPIPE)
+-      "llvmpipe",
+-#endif
+-#if defined(GALLIUM_SOFTPIPE)
+       "softpipe",
+-#endif
+    };
+
+-   /* If the default driver screen creation fails, fall back to the next option in the
+-    * sorted list. Don't do this if GALLIUM_DRIVER is specified.
+-    */
+    for (unsigned i = 0; i < ARRAY_SIZE(drivers); ++i) {
+@@ -157,4 +155,2 @@
+       }
+-      if (i == 0 && drivers[i][0] != '\0')
+-         break;
+    }
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -1676,2 +1676,42 @@
+
++static bool
++wgl_presentable(struct zink_screen *screen, VkPhysicalDevice pdev)
++{
++   uint32_t count = 0;
++   VKSCR(GetPhysicalDeviceQueueFamilyProperties)(pdev, &count, NULL);
++   if (!count)
++      return false;
++   VkQueueFamilyProperties *queues = calloc(count, sizeof(*queues));
++   if (!queues)
++      return false;
++   VKSCR(GetPhysicalDeviceQueueFamilyProperties)(pdev, &count, queues);
++   bool present = false;
++   for (uint32_t i = 0; i < count; ++i) {
++      if (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
++         PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR support =
++            (PFN_vkGetPhysicalDeviceWin32PresentationSupportKHR)
++            screen->vk_GetInstanceProcAddr(screen->instance, "vkGetPhysicalDeviceWin32PresentationSupportKHR");
++         present = support && support(pdev, i);
++         break;
++      }
++   }
++   free(queues);
++   if (!present)
++      return false;
++
++   count = 0;
++   if (VKSCR(EnumerateDeviceExtensionProperties)(pdev, NULL, &count, NULL) != VK_SUCCESS || !count)
++      return false;
++   VkExtensionProperties *extensions = calloc(count, sizeof(*extensions));
++   if (!extensions)
++      return false;
++   bool swapchain = false;
++   if (VKSCR(EnumerateDeviceExtensionProperties)(pdev, NULL, &count, extensions) == VK_SUCCESS) {
++      for (uint32_t i = 0; i < count; ++i)
++         swapchain |= !strcmp(extensions[i].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
++   }
++   free(extensions);
++   return swapchain;
++}
++
+ static void
+@@ -1703,4 +1743,6 @@
+       result = VKSCR(EnumeratePhysicalDevices)(screen->instance, &pdev_count, pdevs);
+-      assert(result == VK_SUCCESS);
+-      assert(pdev_count > 0);
++      if (result != VK_SUCCESS || !pdev_count) {
++         free(pdevs);
++         return;
++      }
+
+@@ -1714,4 +1756,3 @@
+
+-      if (idx != -1)
+-         /* valid cpu device */
++      if (idx != -1 && wgl_presentable(screen, pdevs[idx]))
+          screen->pdev = pdevs[idx];
+@@ -1720,3 +1761,3 @@
+
+-      if (idx == -1)
++      if (!screen->pdev)
+          return;
+@@ -1724,21 +1765,35 @@
+    } else {
+-      VkPhysicalDevice pdev;
+-      unsigned pdev_count = 1;
+-      VkResult result = VKSCR(EnumeratePhysicalDevices)(screen->instance, &pdev_count, &pdev);
+-      if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+-         if (!screen->driver_name_is_inferred)
+-            mesa_loge("ZINK: vkEnumeratePhysicalDevices failed (%s)", vk_Result_to_str(result));
++      /* WGL must not select the CPU ICD simply because it comes first.
++       * As in the anyOS Windows Zink port, allow software for an explicit
++       * Zink request. A Venus device backed by llvmpipe is still a CPU. */
++      const char *mode = debug_get_option("WXE_OPENGL", "");
++      bool forced = !strcmp(mode, "zink") ||
++                    (!strcmp(debug_get_option("GALLIUM_DRIVER", ""), "zink"));
++      uint32_t count = 0;
++      if (VKSCR(EnumeratePhysicalDevices)(screen->instance, &count, NULL) != VK_SUCCESS || !count)
+          return;
+-      }
+-      if (!pdev_count)
++      VkPhysicalDevice *devices = calloc(count, sizeof(*devices));
++      if (!devices)
+          return;
+-      screen->pdev = pdev;
++      if (VKSCR(EnumeratePhysicalDevices)(screen->instance, &count, devices) == VK_SUCCESS) {
++         for (uint32_t i = 0; i < count; ++i) {
++            VkPhysicalDeviceProperties props;
++            VKSCR(GetPhysicalDeviceProperties)(devices[i], &props);
++            bool gpu = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
++                       props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
++            if ((!gpu && !forced) || !wgl_presentable(screen, devices[i]))
++               continue;
++            if (gpu) {
++               screen->pdev = devices[i];
++               break;
++            }
++            if (forced && !screen->pdev)
++               screen->pdev = devices[i];
++         }
++      }
++      free(devices);
++      if (!screen->pdev)
++         return;
+    }
+    VKSCR(GetPhysicalDeviceProperties)(screen->pdev, &screen->info.props);
+-
+-   /* allow software rendering only if forced by the user */
+-   if (!cpu && screen->info.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+-      screen->pdev = VK_NULL_HANDLE;
+-      return;
+-   }
+
+@@ -2708,7 +2763,15 @@
+
++   struct zink_device *zdev = malloc(sizeof(*zdev));
++   if (!zdev) {
++      simple_mtx_unlock(&device_lock);
++      return VK_NULL_HANDLE;
++   }
+    VkResult result = VKSCR(CreateDevice)(screen->pdev, dci, NULL, &dev);
+-   if (result != VK_SUCCESS)
++   if (result != VK_SUCCESS) {
++      free(zdev);
++      simple_mtx_unlock(&device_lock);
+       mesa_loge("ZINK: vkCreateDevice failed (%s)", vk_Result_to_str(result));
+-
+-   struct zink_device *zdev = malloc(sizeof(struct zink_device));
++      return VK_NULL_HANDLE;
++   }
++
+    zdev->refcount = 1;
+@@ -3337,6 +3400,10 @@
+    if (++instance_refcount == 1) {
++      memset(&instance_info, 0, sizeof(instance_info));
+       instance_info.loader_version = zink_get_loader_version(screen);
+       instance = zink_create_instance(screen, &instance_info);
+-      if (!instance)
++      if (!instance) {
++         --instance_refcount;
++         simple_mtx_unlock(&instance_lock);
+          goto fail;
++      }
+    } else {
+@@ -3348,2 +3415,5 @@
+
++   vk_instance_uncompacted_dispatch_table_load(&screen->vk.instance,
++                                                screen->vk_GetInstanceProcAddr,
++                                                screen->instance);
+    if (zink_debug & ZINK_DEBUG_VALIDATION) {
+@@ -3357,5 +3427,2 @@
+
+-   vk_instance_uncompacted_dispatch_table_load(&screen->vk.instance,
+-                                                screen->vk_GetInstanceProcAddr,
+-                                                screen->instance);
+    vk_physical_device_uncompacted_dispatch_table_load(&screen->vk.physical_device,
+@@ -3372,2 +3439,4 @@
+
++   if (!screen->instance_info->have_KHR_surface || !screen->instance_info->have_KHR_win32_surface)
++      goto fail;
+    choose_pdev(screen, dev_major, dev_minor, adapter_luid);
+@@ -3395,2 +3464,5 @@
+    }
++
++   if (!screen->info.have_KHR_swapchain)
++      goto fail;
+
+@@ -3751,3 +3823,3 @@
+
+-   return &ret->base;
++   return ret ? &ret->base : NULL;
+ }
+--- a/src/gallium/drivers/zink/zink_instance.py
++++ b/src/gallium/drivers/zink/zink_instance.py
+@@ -264,3 +264,4 @@
+    GET_PROC_ADDR_INSTANCE_LOCAL(screen, NULL, CreateInstance);
+-   assert(vk_CreateInstance);
++   if (!vk_CreateInstance)
++      return VK_NULL_HANDLE;
+
+@@ -271,2 +272,3 @@
+           mesa_loge("ZINK: vkCreateInstance failed (%s)", vk_Result_to_str(err));
++      return VK_NULL_HANDLE;
+    }

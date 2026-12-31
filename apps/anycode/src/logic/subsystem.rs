@@ -125,16 +125,16 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                     &args,
                     root,
                 );
-                task.display_label = format!("WXE · dotnet {label} {name}");
+                task.display_label = format!("Windows · dotnet {label} {name}");
                 tasks.push(task);
             }
         }
         return tasks
             .is_empty()
-            .then_some("Unsupported WXE path. Try a shorter project path.");
+            .then_some("Unsupported Windows path. Try a shorter project path.");
     }
     if linux_command(root, "cargo", "build").is_none() {
-        return Some("LXE needs a short project path without spaces.");
+        return Some("Linux needs a short project path without spaces.");
     }
     if project.gtk && !file(&format!("{LINUX}/usr/include/gtk-4.0/gtk/gtk.h")) {
         return Some("The tools for desktop programs are missing. Choose Build > Install Tools.");
@@ -293,7 +293,7 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                 if project.npm_scripts.iter().any(|s| s.name == key) {
                     let mut script = task(category, key, "node", &format!("{NPM} run {key}"));
                     if let Some(script) = &mut script {
-                        script.display_label = format!("LXE · npm run {key}");
+                        script.display_label = format!("Linux · npm run {key}");
                     }
                     tasks.extend(script);
                 }
@@ -310,7 +310,7 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                 let name = path::basename(&program);
                 let mut run = task(Run, name, "env", &format!("{} -u {name}", python::interpreter(root)));
                 if let Some(run) = &mut run {
-                    run.display_label = format!("LXE · python {name}");
+                    run.display_label = format!("Linux · python {name}");
                     run.program = Some(program.clone());
                 }
                 tasks.extend(run);
@@ -318,7 +318,7 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             if let Some((make, fill)) = python::install_commands(root) {
                 let mut install = task(Build, "Install Packages", "env", &fill);
                 if let Some(install) = &mut install {
-                    install.display_label = format!("LXE · {}", fill.replace(" --disable-pip-version-check --no-input", ""));
+                    install.display_label = format!("Linux · {}", fill.replace(" --disable-pip-version-check --no-input", ""));
                     install.before = task(Build, "Environment", "env", &make).filter(|_| !python::has_environment(root)).map(Box::new);
                 }
                 tasks.extend(install);
@@ -333,7 +333,7 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                 // A library.
                 add(Build, "Build", "go", "build ./...");
             } else if let Some(mut build) = task(Build, "Build", GO_TOOL, if release { "release" } else { "debug" }) {
-                build.display_label = format!("LXE · go build -o {}/ ./...", go::PROGRAMS);
+                build.display_label = format!("Linux · go build -o {}/ ./...", go::PROGRAMS);
                 tasks.push(build);
             }
             for program in programs.iter().filter(|p| !p.contains(' ')).take(MAX_PROGRAMS) {
@@ -356,7 +356,7 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             }
             for (category, label, name) in [(Build, "Build", "build"), (Test, "Test", "test"), (Build, "Package", "package"), (Build, "Clean", "clean")] {
                 if let Some(mut found) = task(category, label, java::TOOL, &format!("android {name}")) {
-                    found.display_label = format!("LXE · gradle {name}");
+                    found.display_label = format!("Linux · gradle {name}");
                     tasks.push(found);
                 }
             }
@@ -369,8 +369,8 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             let mut add = |category, label: &str, arguments: &str, program: Option<&java::Source>| {
                 let Some(mut found) = task(category, label, java::TOOL, arguments) else { return };
                 found.display_label = match program {
-                    Some(program) => format!("LXE · java {}", program.class),
-                    None => format!("LXE · {} {arguments}", java::builder_of(root).command),
+                    Some(program) => format!("Linux · java {}", program.class),
+                    None => format!("Linux · {} {arguments}", java::builder_of(root).command),
                 };
                 found.program = program.map(|p| p.file.clone());
                 tasks.push(found);
@@ -409,7 +409,7 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         }
     };
     if tasks.is_empty() {
-        missing.or(Some("Check the LXE project path."))
+        missing.or(Some("Check the Linux project path."))
     } else {
         None
     }
@@ -438,7 +438,7 @@ fn linux_dotnet_tasks(project: &Project, targets: &DotnetTargets, name: &str, ta
             tasks.push(task);
         }
     }
-    tasks.is_empty().then_some("LXE needs a short project path without spaces.")
+    tasks.is_empty().then_some("Linux needs a short project path without spaces.")
 }
 
 /// Building with the sources of the running anyOS, and cleaning up.
@@ -459,7 +459,7 @@ fn add_make(project: &Project, tasks: &mut Vec<Task>) {
         let mut task = Task::new(label, category, "/System/bin/lxe", &args, root);
         // Nobody reads the whole number of the version.
         let short = arguments.replace(&*version, version.get(..9).unwrap_or(&version));
-        task.display_label = format!("LXE · make {short}");
+        task.display_label = format!("Linux · make {short}");
         tasks.push(task);
     }
 }
@@ -502,7 +502,7 @@ fn linux_task_named(root: &str, category: TaskCategory, label: &str, program: &s
     };
     command.map(|args| {
         let mut task = Task::new(label, category, "/System/bin/lxe", &args, root);
-        task.display_label = format!("LXE · {program} {arguments}");
+        task.display_label = format!("Linux · {program} {arguments}");
         task
     })
 }

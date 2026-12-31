@@ -43,6 +43,8 @@ pub use icon::{Icon, IconType};
 pub mod theme;
 
 #[cfg(not(feature = "host"))]
+pub mod admin;
+#[cfg(not(feature = "host"))]
 pub mod bars;
 #[cfg(not(feature = "host"))]
 pub mod form;

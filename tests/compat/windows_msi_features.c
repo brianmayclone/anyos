@@ -10,6 +10,22 @@ IMPORT int MsiGetUserInfoW(const Unit *, Unit *, unsigned *, Unit *, unsigned *,
 IMPORT int MsiUseFeatureW(const Unit *, const Unit *);
 IMPORT int MsiUseFeatureExW(const Unit *, const Unit *, unsigned, unsigned);
 IMPORT unsigned GetFileAttributesW(const Unit *);
+#ifdef WXE_DEFERRED_MARKERS
+IMPORT int DeleteFileW(const Unit *);
+static int expected_markers(int executed, int extra) {
+    if ((GetFileAttributesW(L"C:\\probe.execute") != UINT32_MAX) != executed) return 0;
+#ifdef WXE_DEFERRED_REMOVE_MARKER
+    if (GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX) return 0;
+#endif
+#ifdef WXE_DEFERRED_FEATURE
+    return (GetFileAttributesW(L"C:\\probe.extra") != UINT32_MAX) == (executed && extra) &&
+           (GetFileAttributesW(L"C:\\probe.noextra") != UINT32_MAX) == (executed && !extra);
+#else
+    (void)extra;
+    return 1;
+#endif
+}
+#endif
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #define PRODUCT L"{72EA19D2-8A74-46C9-BDE8-AB876113ADB1}"
 #define BASE L"C:\\Program Files (x86)\\MsiFeatures"
@@ -48,6 +64,9 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
     unsigned result = MsiInstallProductW(MSI, properties);
     if (result)
         ExitProcess(result);
+#ifdef WXE_DEFERRED_MARKERS
+    if (!expected_markers(1, 1)) ExitProcess(99);
+#endif
     if ((GetFileAttributesW(MAIN_FILE) != UINT32_MAX) != main)
         ExitProcess(stage + 1);
     // A negative expectation is advertised, with no private file on disk.
@@ -146,21 +165,77 @@ void mainCRTStartup(void) {
     if (GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(1);
 #ifdef WXE_DEFERRED
+#ifdef WXE_DEFERRED_MARKERS
+    if (!expected_markers(0, 0)) ExitProcess(97);
+#endif
+#if defined(WXE_DEFERRED_FEATURE) && defined(WXE_DEFERRED_REMOVE_MARKER)
+    // Enabling the independent DLL leaves two active calls at one position.
+    if (MsiInstallProductW(MSI, L"SKIP_EXTRA=1") != 1620 ||
+        GetFileAttributesW(BASE) != UINT32_MAX || !expected_markers(0, 0) ||
+        GetFileAttributesW(L"C:\\probe.undo") != UINT32_MAX ||
+        GetFileAttributesW(L"C:\\probe.commit") != UINT32_MAX) ExitProcess(100);
+#endif
     unsigned status = MsiInstallProductW(MSI, L"PUBLIC_FLAG=1");
     if (status != 1602) ExitProcess(status ? status : 94);
     if (GetFileAttributesW(BASE) != UINT32_MAX ||
         GetFileAttributesW(L"C:\\probe.undo") == UINT32_MAX ||
         GetFileAttributesW(L"C:\\probe.commit") != UINT32_MAX) ExitProcess(95);
+#ifdef WXE_DEFERRED_MARKERS
+    // The successful transaction must create its own execute marker.
+    if (!expected_markers(1, 0) || !DeleteFileW(L"C:\\probe.execute")) ExitProcess(98);
+#ifdef WXE_DEFERRED_FEATURE
+    if (!DeleteFileW(L"C:\\probe.noextra")) ExitProcess(98);
+#endif
+#endif
     check(L"PUBLIC_FLAG=0 ADDLOCAL=ALL", 1, 1, 10);
     if (GetFileAttributesW(L"C:\\probe.commit") == UINT32_MAX) ExitProcess(96);
+#ifdef WXE_DEFERRED_MARKERS
+    if (!expected_markers(1, 1)) ExitProcess(99);
+#endif
     ExitProcess(0);
 #endif
 #ifdef WXE_SCHEDULED
+#ifdef WXE_SCHEDULED_LAUNCH
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"BLOCK_LAUNCH=1") != 1603 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(82);
+#elif defined(WXE_PRIVATE_STOP)
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"STOP_MODE=E") != 1602 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(87);
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"STOP_MODE=S") != 1603 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(88);
+#elif defined(WXE_SCHEDULED_STOP)
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"BLOCK_ACTION=1") != 1603 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(83);
+#elif defined(WXE_SCHEDULED_PRODUCT)
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"PIDKEY=UNVALIDATED") != 1603 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(84);
+#endif
     if (MsiInstallProductW(L"C:\\CancelAction.msi", 0) != 1602 ||
         GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(80);
     if (MsiInstallProductW(MSI, 0) != 1603 || GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(81);
+#ifdef WXE_TEST_SCOPE
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"CHANGE_SCOPE=1") != 50 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(86);
+#endif
+#ifdef WXE_TEST_REMOVE_TIE
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"CHANGE_REMOVE=1") != 50 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(85);
+#endif
+#ifdef WXE_SCHEDULED_CONDITION
+    check(L"SKIP_VERIFY=1", 1, 0, 110);
+#endif
+#ifdef WXE_TEST_COSTED
+    check(L"PUBLIC_FLAG=1", 1, 0, 100);
+#endif
     check(L"PUBLIC_FLAG=1 ADDLOCAL=ALL", 1, 1, 90);
     ExitProcess(0);
 #endif

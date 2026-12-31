@@ -78,3 +78,19 @@ int WIN(FlashWindowEx, 4) FlashWindowEx(const FlashInfo *info) {
     return wxe_own_window(info->window) ? GetActiveWindow() == info->window : fail(1400);
 }
 int WIN(OpenIcon, 4) OpenIcon(u32 h) { return wxe_own_window(h) ? (ShowWindow(h, 9), 1) : fail(1400); }
+int WIN(FlashWindow, 8) FlashWindow(u32 h, int invert) {
+    (void)invert;
+    const FlashInfo once = {.size = sizeof once, .window = h, .count = 1};
+    return FlashWindowEx(&once);
+}
+
+// Keys that work in every program belong to the desktop.
+int WIN(RegisterHotKey, 16) RegisterHotKey(u32 h, int id, u32 modifiers, u32 key) {
+    return (void)h, (void)id, (void)modifiers, (void)key, fail(1409); // taken by another program
+}
+int WIN(UnregisterHotKey, 8) UnregisterHotKey(u32 h, int id) { return (void)h, (void)id, fail(1419); }
+u32 __stdcall GetKeyboardLayout(u32);
+// The desktop chooses the layout, a program gets the active one.
+u32 WIN(LoadKeyboardLayoutA, 8) LoadKeyboardLayoutA(const char *name, u32 flags) {
+    return (void)flags, name ? GetKeyboardLayout(0) : (u32)fail(87);
+}

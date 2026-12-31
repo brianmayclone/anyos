@@ -211,6 +211,11 @@ struct firmware { size_t size; const u8 *data; void *priv; };
 int lx_firmware(const struct firmware **, const char *);
 #define request_firmware(f, n, d) ((void)(d), lx_firmware(f, n))
 #define firmware_request_nowarn(f, n, d) ((void)(d), lx_firmware(f, n))
+typedef void (*lx_firmware_callback)(const struct firmware *, void *);
+void lx_firmware_closing(bool closing);
+int lx_request_firmware(const char *, void *, lx_firmware_callback);
+#define request_firmware_nowait(module, event, name, dev, flags, arg, cb) \
+	((void)(dev), lx_request_firmware(name, arg, cb))
 void lx_firmware_release(const struct firmware *);
 #define release_firmware(f) lx_firmware_release(f)
 

@@ -871,3 +871,79 @@ fn template_base_does_not_redirect_import_map_targets() {
         <base href="/visible/"><script type=importmap>{"imports":{"part":"./part.js"}}</script>"#);
     assert_eq!(view.mapped_module(page, page, "part").as_deref(), Some("https://example.test/visible/part.js"));
 }
+
+/// Before the service gives up its access, it has drawn with everything once.
+#[test]
+fn a_service_prepares_itself_by_drawing() {
+    assert!(libwebpage::prepare(None));
+}
+
+/// A page of text has links too. Following one needs no script.
+#[test]
+fn links_work_without_scripts() {
+    let mut program = Program::new();
+    program.ask(WatchNavigation { enabled: true }).unwrap();
+    program.ask(LoadStatic {
+        text: "<body style='margin:0'><a href='b' onclick='document.title=1' style='display:block;height:40px'><b>Link</b></a>
+            <a href='player://time/5' style='display:block;height:40px'>1:00</a>
+            <a href='JavaScript:alert(1)' style='display:block;height:40px'>No</a>
+            <a href='file:///etc/passwd' style='display:block;height:40px'>No</a>
+            <p style='height:900px'>Text".into(),
+        base: "https://example.test/a".into(),
+        mime: "text/html".into(),
+    }).unwrap();
+    program.settle();
+    let mut release = |program: &mut Program, y: i32, end: i32| {
+        for (action, y) in [(1, y), (2, end)] {
+            program.ask(Pointer { action, button: 0, x: 10_000, y: y * 1000, time: 5 }).unwrap();
+        }
+        program.navigation().into_iter().map(|n| n.address).collect::<Vec<_>>()
+    };
+    assert_eq!(release(&mut program, 10, 12), ["https://example.test/b"]);
+    assert!(release(&mut program, 10, 30).is_empty(), "dragged");
+    assert_eq!(release(&mut program, 50, 50), ["player://time/5"]);
+    assert!(release(&mut program, 95, 95).is_empty(), "script");
+    program.ask(Scroll { x: 0, y: 80, relative: false }).unwrap();
+    assert!(release(&mut program, 50, 50).is_empty(), "file");
+    assert!(release(&mut program, 95, 95).is_empty(), "text");
+    assert!(release(&mut program, 95, 50).is_empty(), "began outside");
+}
+
+/// The service for texts runs no script, not even in the empty first page.
+#[test]
+fn a_service_for_texts_refuses_scripts() {
+    let mut program = Program::open(Connection::text_only());
+    let refused = |reports: Vec<Report>| assert!(matches!(reports[..], [Report::Unsupported(_)]), "{reports:?}");
+    refused(program.ask(RunScript { source: "document.title = 'Ran'".into() }).unwrap());
+    let page = "<title>Text</title><script>document.title = 'Ran'</script>";
+    program.ask(LoadStatic { text: page.into(), base: String::new(), mime: String::new() }).unwrap();
+    assert_eq!(last_state(&program.settle()).title, "Text");
+    refused(program.ask(LoadText { text: page.into(), base: String::new(), mime: String::new() }).unwrap());
+    refused(program.ask(RunScript { source: "1".into() }).unwrap());
+    program.ask(LoadStatic { text: "<title>Next</title>".into(), base: String::new(), mime: String::new() }).unwrap();
+    assert_eq!(last_state(&program.settle()).title, "Next");
+}
+
+/// Pictures inside the text are part of it. Others would need the network.
+#[test]
+fn text_shows_the_pictures_that_it_contains() {
+    fn decode(content: &[u8], most: usize) -> Option<(Vec<u32>, u32, u32)> {
+        assert_eq!(most, if content == b"GREEN" { 32 << 20 } else { (32 << 20) - 100 }, "once each, {content:?}");
+        match content {
+            b"GREEN" => Some((vec![0xff00ff00; 100], 10, 10)),
+            b"RED" => Some((vec![0xffff0000; 200], 10, 20)),
+            _ => None,
+        }
+    }
+    let mut program = Program::open(Connection::text_only().decoding(decode));
+    program.ask(LoadStatic {
+        text: "<style>body{margin:0}img{display:block}div{height:10px;background:#0000ff}</style>
+            <img src='data:image/png;base64,UkVE'><div></div><img src='https://example.test/a.png' width=9 height=5>
+            <div style='background:url(data:,GREEN)'></div>".into(),
+        base: String::new(),
+        mime: String::new(),
+    }).unwrap();
+    let number = last_picture(&program.settle()).number;
+    let colors = [5, 19, 25, 40].map(|y| program.pixel(number, 5, y));
+    assert_eq!(colors, [0xffff0000, 0xffff0000, 0xff0000ff, 0xff00ff00]);
+}

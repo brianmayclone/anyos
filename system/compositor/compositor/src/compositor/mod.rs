@@ -289,14 +289,11 @@ impl Compositor {
 
     /// Resize the compositor for a new screen resolution.
     /// Reallocates the back buffer and updates dimensions. Layers are NOT touched.
-    pub fn resize_fb(&mut self, new_width: u32, new_height: u32, new_pitch: u32, rotation: u8) -> bool {
-        if self.gmr_active {
-            // Release the DMA mapping before Vec::drop can recycle its pages.
-            if anyos_std::ipc::gpu_register_backbuffer(0, 0) != 0 {
-                return false;
-            }
-            self.gmr_active = false;
-        }
+    pub fn resize_fb(&mut self, new_width: u32, new_height: u32, new_pitch: u32, rotation: u8) {
+        // Release the DMA mapping before Vec::drop can recycle its pages. A card
+        // that hangs may still read there, so then they stay allocated.
+        let keep = self.gmr_active && anyos_std::ipc::gpu_register_backbuffer(0, 0) != 0;
+        self.gmr_active = false;
         let primary = &mut self.outputs[0];
         primary.rotation = rotation;
         primary.fb_width = new_width;
@@ -308,9 +305,13 @@ impl Compositor {
         let native_height = if rotation & 1 == 0 { new_height } else { new_width };
         self.live_scanout = new_pitch.checked_mul(native_height).is_some_and(anyos_std::ipc::gpu_live_scanout);
         self.live_blits = self.live_scanout && anyos_std::ui::window::gpu_has_accel();
-        self.back_buffer = unsafe {
+        let old = core::mem::replace(&mut self.back_buffer, unsafe {
             BackBuffer::new(self.fb_ptr, new_width, new_height, new_pitch, rotation)
-        };
+        });
+        if keep {
+            anyos_std::println!("compositor: the card keeps the old frame");
+            core::mem::forget(old);
+        }
         self.blur_temp = Vec::with_capacity(new_width.max(new_height) as usize);
         self.blur_generation = self.blur_generation.wrapping_add(1);
         self.try_enable_gmr();
@@ -331,6 +332,5 @@ impl Compositor {
             let native_height = if rotation & 1 == 0 { new_height } else { new_width };
             alloc.update_fb(new_pitch, native_height, anyos_std::ipc::gpu_vram_size());
         }
-        true
     }
 }

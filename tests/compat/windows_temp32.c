@@ -18,7 +18,7 @@ API int CreateProcessW(const W *, W *, void *, void *, int, U, void *, const W *
 API U WaitForSingleObject(U, U);
 API int GetExitCodeProcess(U, U *);
 API int CloseHandle(U);
-static const W user[] = L"C:\\Users\\Default\\AppData\\Local\\Temp";
+static const W user[] = L"C:\\Users\\root\\AppData\\Local\\Temp";
 static const W machine[] = L"C:\\Windows\\Temp";
 
 static int equal(const W *s, const W *t) {

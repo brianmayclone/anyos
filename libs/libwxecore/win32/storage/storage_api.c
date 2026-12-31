@@ -23,6 +23,9 @@ static u32 check_mode(u32 mode) {
     u32 share = mode & STGM_SHARE;
     return (mode & ~KNOWN_MODES) || (mode & STGM_ACCESS) == STGM_ACCESS || share > 0x40 ? STG_E_FLAG : 0;
 }
+// PE32 keeps its direct file writer in docfile.h. The ILockBytes entry
+// points below use the same in-memory tree and serializer at either width.
+#ifdef _M_X64
 static u32 create_file(const u16 *path, u32 mode, u32 shift, Storage **out) {
     u16 folder[261], temporary[261];
     u32 hr = check_mode(mode);
@@ -108,10 +111,13 @@ StgOpenStorageEx(const u16 *path, u32 mode, u32 format, u32 attributes, StorageO
     u32 hr = open_file(path, mode, &s);
     return hr ? hr : query(s, iid, out);
 }
+#endif
+
 u32 WIN(StgCreateDocfileOnILockBytes, 16)
 StgCreateDocfileOnILockBytes(LockBytes *bytes, u32 mode, u32 reserved, Storage **out) {
-    if (!out || !bytes) return STG_E_BADPTR;
+    if (!out) return STG_E_BADPTR;
     *out = NULL;
+    if (!bytes) return STG_E_BADPTR;
     if (reserved) return STG_E_INVALIDPARAM;
     u32 hr = check_mode(mode);
     if (hr || !(mode & STGM_CREATE) || !(mode & STGM_ACCESS)) return STG_E_FLAG;
@@ -121,8 +127,9 @@ StgCreateDocfileOnILockBytes(LockBytes *bytes, u32 mode, u32 reserved, Storage *
 }
 u32 WIN(StgOpenStorageOnILockBytes, 24)
 StgOpenStorageOnILockBytes(LockBytes *bytes, Storage *priority, u32 mode, u16 **exclude, u32 reserved, Storage **out) {
-    if (!out || !bytes) return STG_E_BADPTR;
+    if (!out) return STG_E_BADPTR;
     *out = NULL;
+    if (!bytes) return STG_E_BADPTR;
     if (reserved) return STG_E_INVALIDPARAM;
     if (priority || exclude) return STG_E_UNIMPLEMENTED;
     u32 hr = check_mode(mode);
@@ -133,6 +140,7 @@ StgOpenStorageOnILockBytes(LockBytes *bytes, Storage *priority, u32 mode, u16 **
     hr = stg_store_bytes(bytes, &store);
     return hr ? hr : stg_open_root(store, mode, 0, 0, out);
 }
+#ifdef _M_X64
 u32 WIN(StgSetTimes, 16) StgSetTimes(const u16 *path, const void *created, const void *accessed, const void *modified) {
     uintptr_t file = path ? CreateFileW(path, 0x40000000, 3, NULL, 3, 0, 0) : UINTPTR_MAX;
     if (file == UINTPTR_MAX) return STG_E_FILENOTFOUND;
@@ -140,3 +148,4 @@ u32 WIN(StgSetTimes, 16) StgSetTimes(const u16 *path, const void *created, const
     dispatch_close(file);
     return ok ? 0 : STG_E_ACCESSDENIED;
 }
+#endif

@@ -103,7 +103,10 @@ struct Location {
 }
 
 mod columns;
+mod context_menu;
+mod empty_space;
 mod selection;
+mod recheck;
 mod copying;
 mod clipboard;
 use libdesktop::label;
@@ -187,6 +190,10 @@ fn load_locations() -> Vec<Location> {
                 locations.insert(0, Location { name: String::from(i18n::t("Desktop")), path });
             }
         }
+        let path = start_folder();
+        if path != "/" && locations.len() < MAX_LOCATIONS && !locations.iter().any(|loc| loc.path == path) {
+            locations.insert(0, Location { name: String::from(i18n::t("Home")), path });
+        }
     }
     // Display the current user's launchers without granting access to the
     // system Applications directory or modifying the default sidebar.
@@ -200,6 +207,14 @@ fn load_locations() -> Vec<Location> {
         }
     }
     locations
+}
+
+/// Where a window without a wish begins: with the files of the user.
+fn start_folder() -> String {
+    let mut stat = [0; 7];
+    anyos_std::user_dirs::home()
+        .filter(|home| fs::stat(home, &mut stat) == 0 && stat[0] == 1)
+        .unwrap_or_else(|| String::from("/"))
 }
 
 fn personal_applications() -> Option<String> {
@@ -247,6 +262,7 @@ fn location_name_for_path(path: &str) -> String {
 // File entry
 // ============================================================================
 
+#[derive(PartialEq)]
 struct FileEntry {
     name: String,
     entry_type: u8,
@@ -1112,6 +1128,7 @@ fn rebuild_sidebar() {
             "/Libraries" => "books",
             "/System/bin" => "terminal",
             "/" => "device-desktop",
+            path if path == start_folder() => "home",
             path if path.ends_with("/Desktop") => "device-desktop",
             path if path.ends_with("/Documents") => "files",
             path if path.ends_with("/Downloads") => "download",
@@ -1219,7 +1236,8 @@ fn transfer_to(moving: bool) {
         s.sb_sel_label.set_text(i18n::t("Select files or folders first"));
         return;
     }
-    let sources = selected.iter().map(|&i| build_full_path(&s.cwd, s.entries[i].name_str())).collect();
+    let sources: Vec<_> = selected.iter().map(|&i| build_full_path(&s.cwd, s.entries[i].name_str())).collect();
+    if moving && sources.iter().any(|path| refused(path)) { return; }
     if let Some(dir) = ui::FileDialog::open_folder() {
         copying::start(sources, dir, moving);
     }
@@ -1378,7 +1396,7 @@ fn refused(path: &str) -> bool {
     let reason = if transfers::protected(path) {
         i18n::t("anyOS needs this item. It cannot be deleted, moved or renamed.")
     } else if transfers::for_all_users(path) && !anyos_std::authorization::Action::Applications.allowed() {
-        i18n::t("This app is there for all users. Only an administrator can change it. You can remove it in Settings or in the App Store.")
+        i18n::t("This app is there for all users and stays in its place. You can remove it in Settings or in the App Store.")
     } else if volumes::in_use(path) {
         i18n::t("A drive is mounted in this folder. Eject the drive first, then you can move, rename or delete the folder.")
     } else {
@@ -1505,136 +1523,6 @@ fn add_to_dock(idx: usize) {
     anyos_std::ipc::evt_chan_emit(dock_chan, &[1, 0, 0, 0, 0]);
 
     s.sb_sel_label.set_text(i18n::t("Added to Dock"));
-}
-
-fn handle_context_action(index: u32) {
-    // Use the menu variant that was stored at right-click time (by update_context_menu),
-    // NOT the current entry type — the directory or selection may have changed since then.
-    let mut variant = app().ctx_menu_variant;
-    let mut index = index;
-    if variant == 4 {
-        if index == 2 {
-            show_share_with();
-            return;
-        }
-        variant = 2;
-        index -= (index > 2) as u32;
-    }
-
-    // Variant 3 = background menu (no selection), only Paste at index 0
-    if variant == 3 {
-        if index == 0 {
-            paste_entry();
-        }
-        return;
-    }
-
-    // Resolve paste index for the active variant (paste needs no selection)
-    // variant 0: Open|Add to Dock|Show Package Contents|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
-    // variant 1: Open|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
-    // variant 2: Open|Open With...|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
-    // variant 4: like 2 with Share With... in third place
-    let paste_idx = match variant {
-        0 => 6u32,
-        1 => 4,
-        _ => 5,
-    };
-    if index == paste_idx {
-        paste_entry();
-        return;
-    }
-
-    // All other actions require a valid selection
-    let s = app();
-    let sel = s.grid.selected_row();
-    if sel == u32::MAX {
-        return;
-    }
-    let idx = sel as usize;
-    if idx >= s.entries.len() {
-        return;
-    }
-
-    if variant == 0 {
-        // Open|Add to Dock|Show Package Contents|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
-        match index {
-            0 => open_entry(idx),
-            1 => add_to_dock(idx),
-            2 => show_package_contents(idx),
-            4 => cut_selected(),
-            5 => copy_selected(),
-            8 => start_rename(idx),
-            9 => confirm_delete(),
-            11 => copy_path(idx),
-            12 => show_properties(idx),
-            _ => {}
-        }
-    } else if variant == 1 {
-        // Open|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
-        match index {
-            0 => open_entry(idx),
-            2 => cut_selected(),
-            3 => copy_selected(),
-            6 => start_rename(idx),
-            7 => confirm_delete(),
-            9 => copy_path(idx),
-            10 => show_properties(idx),
-            _ => {}
-        }
-    } else {
-        // Open|Open With...|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
-        match index {
-            0 => open_entry(idx),
-            1 => show_open_with(idx, ""),
-            3 => cut_selected(),
-            4 => copy_selected(),
-            7 => start_rename(idx),
-            8 => confirm_delete(),
-            10 => copy_path(idx),
-            11 => show_properties(idx),
-            _ => {}
-        }
-    }
-}
-
-fn update_context_menu() {
-    let s = app();
-    let sel = s.grid.selected_row();
-
-    if sel == u32::MAX || sel as usize >= s.entries.len() {
-        // No selection — show a minimal menu with just Paste
-        s.ctx_menu_variant = 3; // 3 = background (no selection)
-        s.ctx_menu.set_text(i18n::t("Paste"));
-        return;
-    }
-
-    let idx = sel as usize;
-    let is_app = s.entries[idx].is_app_bundle();
-    let is_dir = s.entries[idx].entry_type == TYPE_DIR;
-
-    let (menu_text, variant) = if is_app {
-        (i18n::t("Open|Add to Dock|Show Package Contents|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties"), 0u32)
-    } else if is_dir {
-        (
-            i18n::t("Open|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties"),
-            1u32,
-        )
-    } else if !sharing_apps(&selected_files()).is_empty() {
-        (
-            i18n::t("Open|Open With...|Share With...|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties"),
-            4u32,
-        )
-    } else {
-        (
-            i18n::t("Open|Open With...|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties"),
-            2u32,
-        )
-    };
-
-    s.ctx_menu_variant = variant;
-
-    // Update existing context menu text (don't create a new one — it wouldn't have a parent)
-    s.ctx_menu.set_text(menu_text);
 }
 
 // ============================================================================
@@ -2113,11 +2001,7 @@ fn show_properties(idx: usize) {
         let size_str = fmt_size(dir_bytes);
         prop_row!("Size:", &size_str);
 
-        let contains_str = if dir_files == 1 {
-            String::from(i18n::t("1 file"))
-        } else {
-            i18n::tf("{} files", &[&(dir_files)])
-        };
+        let contains_str = i18n::count(dir_files as u64, "1 file", "{} files [few]", "{} files");
         prop_row!("Contains:", &contains_str);
     } else {
         let size_str = if file_size >= 1024 {
@@ -2241,6 +2125,7 @@ fn refresh_view() {
     s.icon_empty.set_visible(s.view_mode == VIEW_ICONS && s.entries.is_empty());
     if s.view_mode != VIEW_ICONS {
         populate_grid();
+        app().grid.set_scroll_offset(0);
     } else {
         populate_icon_view();
     }
@@ -2334,7 +2219,8 @@ fn draw_path() {
     let width = s.path_box.get_size().0.max(120);
     let bg = ui::Label::new("");
     bg.set_size(width, 30);
-    bg.set_color(tc.control_bg);
+    // White like every other field, as light buttons have the colour of the bar.
+    bg.set_color(if ui::theme::is_light() { tc.input_bg } else { tc.control_bg });
     bg.set_tooltip(&s.cwd);
     bg.on_click_raw(crumb_click, 0);
     s.crumbs.add(&bg);
@@ -2490,8 +2376,6 @@ fn populate_grid() {
             s.grid.set_cell_icon(i as u32, 0, pixels, w, h);
         }
     }
-
-    s.grid.set_scroll_offset(0);
 }
 
 // ============================================================================
@@ -2559,6 +2443,7 @@ fn populate_icon_view() {
         cell.add(&lbl);
 
         // Click → select, double-click → open, right-click → select + context menu
+        recheck::protect_clicks(&cell);
         cell.on_click_raw(icon_item_click_handler, i as u64);
         cell.on_double_click_raw(icon_item_dblclick_handler, i as u64);
         cell.on_event_raw(ui::EVENT_CONTEXT_MENU, icon_item_context_handler, i as u64);
@@ -2592,13 +2477,36 @@ fn fit_icon_rows() {
 fn selection_text(entry: &FileEntry, folder: &str) -> String {
     let name = entry.shown_name(folder);
     if entry.entry_type == TYPE_DIR {
-        anyos_std::format!("{} {}", name, i18n::t("selected"))
+        i18n::tf("Selected: {}", &[&name])
     } else {
         anyos_std::format!("{}    ·    {}", name, fmt_size(entry.size))
     }
 }
 
-fn update_selection_status_multi() {
+fn update_grid_selection() {
+    context_menu::update();
+    // Count how many rows are selected
+    let s = app();
+    let n = s.entries.len();
+    let mut sel_count = 0usize;
+    let mut last_sel = usize::MAX;
+    for i in 0..n {
+        if s.grid.is_row_selected(i as u32) {
+            sel_count += 1;
+            last_sel = i;
+        }
+    }
+    if sel_count == 0 {
+        s.sb_sel_label.set_text("");
+    } else if sel_count == 1 {
+        update_selection_status(last_sel);
+    } else {
+        let text = i18n::tf("{} items selected", &[&sel_count]);
+        s.sb_sel_label.set_text(&text);
+    }
+}
+
+fn selection_shown() {
     let s = app();
     let sel_count = s.icon_selected.iter().filter(|&&b| b).count();
     if sel_count == 0 {
@@ -2611,7 +2519,7 @@ fn update_selection_status_multi() {
             }
         }
     } else {
-        let text = anyos_std::format!("{} {}", sel_count, i18n::t("items selected"));
+        let text = i18n::tf("{} items selected", &[&sel_count]);
         s.sb_sel_label.set_text(&text);
     }
 }
@@ -2644,8 +2552,11 @@ fn icon_set_selected(idx: usize, selected: bool) {
     }
     s.icon_selected[idx] = selected;
     if idx < s.icon_item_ids.len() {
+        // Pale, so that the name and the blue folder stay visible on it.
         let color = if selected {
-            ui::theme::colors().selection
+            let tc = ui::theme::colors();
+            let share = |shift: u32| ((tc.selection >> shift & 255) * 3 + (tc.window_bg >> shift & 255) * 7) / 10 << shift;
+            0xFF00_0000 | share(16) | share(8) | share(0)
         } else {
             0x00000000
         };
@@ -2692,7 +2603,7 @@ fn select_icon_item_with_mods(idx: usize, mods: u32) {
     // Sync DataGrid selection for context menu (use first selected)
     let s = app();
     s.grid.set_selected_row(idx as u32);
-    update_selection_status_multi();
+    selection_shown();
 }
 
 /// Get the currently focused icon index (anchor or first selected).
@@ -2768,8 +2679,8 @@ extern "C" fn icon_item_context_handler(_control_id: u32, _event_type: u32, user
         app().icon_anchor = idx;
     }
     app().grid.set_selected_row(idx as u32);
-    update_context_menu();
-    update_selection_status_multi();
+    context_menu::update();
+    selection_shown();
 }
 
 extern "C" fn grid_drag_start_handler(_control_id: u32, _event_type: u32, _userdata: u64) {
@@ -2954,12 +2865,13 @@ fn main() {
     grid.set_selection_mode(ui::SELECTION_MULTI);
     grid.set_margin(0, 0, 0, 0);
     grid.set_draggable(true);
+    recheck::protect_clicks(&grid);
     grid.on_drag_start_raw(grid_drag_start_handler, 0);
 
     // Context menu — attached to grid AND added to parent panel (required!)
     let ctx_menu = ui::ContextMenu::new(i18n::t("Open|Copy Path"));
     ctx_menu.on_item_click(|e| {
-        handle_context_action(e.index);
+        context_menu::choose(e.index);
     });
     grid.set_context_menu(&ctx_menu);
 
@@ -2990,6 +2902,8 @@ fn main() {
     icon_flow.set_padding(8, 8, 8, 8);
     icon_scroll.add(&icon_flow);
 
+    empty_space::attach(&icon_scroll, &ctx_menu);
+    empty_space::attach(&icon_flow, &ctx_menu);
     content_panel.add(&icon_scroll);
     content_panel.set_drop_target(true);
     content_panel.set_drop_formats(ui::dnd_format_mask(ui::DND_FORMAT_FILES));
@@ -3062,11 +2976,7 @@ fn main() {
     rebuild_sidebar();
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw_args = process::args(&mut args_buf);
-    let initial_path = if !raw_args.is_empty() && raw_args.starts_with('/') {
-        raw_args
-    } else {
-        "/"
-    };
+    let initial_path = if raw_args.starts_with('/') { String::from(raw_args) } else { start_folder() };
     let saved_view = finder_schema().read_i64("config/view_mode").unwrap_or(0);
     set_view_mode(if (0..=2).contains(&saved_view) { saved_view as u32 } else { VIEW_LIST });
     match raw_args.strip_prefix("--choose ") {
@@ -3082,7 +2992,7 @@ fn main() {
             });
             TIMER.store(timer, Ordering::Relaxed);
         }
-        None => navigate(initial_path),
+        None => navigate(&initial_path),
     }
 
     // ── Event handlers ───────────────────────────────────────────────────
@@ -3157,28 +3067,7 @@ fn main() {
     });
 
     // DataGrid: selection changed → update context menu + status bar
-    grid.on_selection_changed(|_| {
-        update_context_menu();
-        // Count how many rows are selected
-        let s = app();
-        let n = s.entries.len();
-        let mut sel_count = 0usize;
-        let mut last_sel = usize::MAX;
-        for i in 0..n {
-            if s.grid.is_row_selected(i as u32) {
-                sel_count += 1;
-                last_sel = i;
-            }
-        }
-        if sel_count == 0 {
-            s.sb_sel_label.set_text("");
-        } else if sel_count == 1 {
-            update_selection_status(last_sel);
-        } else {
-            let text = anyos_std::format!("{} {}", sel_count, i18n::t("items selected"));
-            s.sb_sel_label.set_text(&text);
-        }
-    });
+    grid.on_selection_changed(|_| update_grid_selection());
 
     // Keyboard shortcuts
     win.on_key_down(|ke| {
@@ -3194,10 +3083,28 @@ fn main() {
             return;
         }
 
+        if ke.ctrl() && ke.shift() && matches!(ke.char_code, 0x4E | 0x6E) {
+            empty_space::new_folder();
+            return;
+        }
         if ke.ctrl() && ke.char_code == 'l' as u32 {
             edit_path();
             return;
         }
+        // The icon view owns its selection independently of the hidden grid.
+        if ke.ctrl() && matches!(ke.char_code, 0x41 | 0x61) && app().view_mode == VIEW_ICONS {
+            if !app().rename_active && !app().icon_selected.is_empty() {
+                let anchor = icon_focused_index().unwrap_or(0);
+                for idx in 0..app().icon_selected.len() {
+                    icon_set_selected(idx, true);
+                }
+                app().icon_anchor = anchor;
+                app().grid.set_selected_row(anchor as u32);
+                selection_shown();
+            }
+            return;
+        }
+
         // Ctrl+C: copy selected entries
         if ke.ctrl() && ke.char_code == 'c' as u32 {
             copy_selected();
@@ -3333,6 +3240,8 @@ fn main() {
     // ── Menu bar ─────────────────────────────────────────────────────────
     let mut mb = ui::MenuBarBuilder::new()
         .menu(i18n::t("File"))
+        .item(3, i18n::t("New Folder"), 0)
+        .separator()
         .item(2, i18n::t("Quit"), 0)
         .end_menu()
         .menu(i18n::t("Edit"))
@@ -3366,6 +3275,7 @@ fn main() {
     let menu: &'static ui::MenuBar = anyos_std::Box::leak(anyos_std::Box::new(ui::MenuBar::set(win.id(), menu_data)));
     menu.on_item(move |e| match e.item_id {
         2 => copying::leave(),
+        3 => empty_space::new_folder(),
         10 => cut_selected(),
         11 => copy_selected(),
         12 => paste_entry(),
@@ -3392,10 +3302,13 @@ fn main() {
     });
 
     // ── Run ──────────────────────────────────────────────────────────────
+    win.on_focus(|_| recheck::request());
+    win.on_blur(|_| recheck::leave());
     let subscription = anyos_std::ipc::evt_sys_subscribe(0);
     let mut ticks = 0;
     ui::set_timer(500, move || {
         network::poll();
+        recheck::retry();
         if app().view_mode == VIEW_ICONS { fit_icon_rows(); }
         ticks += 1;
         if volumes::mounts_changed(subscription) || ticks >= 6 {

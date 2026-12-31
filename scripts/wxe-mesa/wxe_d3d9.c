@@ -499,6 +499,8 @@ static ID3DAdapter9 *open_adapter(void)
          id->DeviceId = 0x13c2;
          d3d_match_vendor_id(id, 0x10de, 0x13c2, "NV124");
          d3d_fill_driver_version(id);
+         /* Pair Nine's 13.4052 with the 9.18 prefix for the virtual adapter. */
+         id->DriverVersionHighPart = 9 << 16 | 18;
          d3d_fill_cardname(id);
          id->DeviceIdentifier = (GUID){0xaeb2cdd4, 0x6e41, 0x43ea, {0x94, 0x1c, 0x83, 0x61, 0xcc, 0x76, 0x07, 0x81}};
          if (FAILED(NineAdapter9_new(ctx, (struct NineAdapter9 **)&adapter)))

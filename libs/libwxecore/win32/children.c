@@ -5,6 +5,7 @@
 // PE32+ returns the kernel's process handle, which other processes can take
 // over. There a record only serves the first thread and the job.
 #include "dispatcher.h"
+#include "pseudo_console.h"
 
 #ifdef _M_IX86
 #define WxeSpawnChild(app, args, wide, fds) wxe_call(0x29f, U(app), U(args), wide, U(fds))
@@ -48,9 +49,9 @@ enum { COUNT = 64 };
 typedef struct {
     uintptr_t handle;
     u32 tid, open, done, code, priority;
+    uintptr_t copies[16];
 #ifdef _WIN64
     uintptr_t job;
-    uintptr_t copies[16];
     uintptr_t own; // handle of this record, keeps the process known after its end
 #endif
 } Child;
@@ -69,11 +70,9 @@ static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
 static u32 reference(Child *c, uintptr_t h) {
     if (c->handle == (h & ~(uintptr_t)1))
         return c->open & (1u << (h & 1));
-#ifdef _WIN64
     for (unsigned i = 0; i < 16; ++i)
         if ((c->open & (16u << i)) && c->copies[i] == h)
             return 16u << i;
-#endif
     return 0;
 }
 static Child *lookup(uintptr_t h) {
@@ -85,32 +84,9 @@ static Child *lookup(uintptr_t h) {
 }
 
 static int is_child(uintptr_t h) { return (h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD; }
-#ifdef _WIN64
-DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
-DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
-DISPATCH_IMPORT u32 WxeNativeProcessId(uintptr_t);
-DISPATCH_IMPORT int WxeNativeExitCode(uintptr_t, u32 *);
-int wxe_is_child(uintptr_t h) { return is_child(h); }
-// The process of a first thread. The handle stays valid after its end.
-uintptr_t wxe_child_owner(uintptr_t thread, u32 access) {
-    enter();
-    Child *child = lookup(thread);
-    uintptr_t process = 0;
-    if (child && !(child->own && WxeNativeDuplicate(UINTPTR_MAX, child->own, UINTPTR_MAX, &process, access, 0, 0)))
-        process = OpenProcess(access, 0, child->tid);
-    u32 error = !child ? 6 : GetLastError();
-    leave();
-    if (!process) SetLastError(error);
-    return process;
-}
-__declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
-                                              uintptr_t *out, u32 access, int inherit, u32 flags) {
-    // Without a target process, DUPLICATE_CLOSE_SOURCE only closes the handle.
-    if (src == UINTPTR_MAX && !dst && (flags & 1)) return CloseHandle(object);
-    if ((object & ~DISPATCH_ID_MASK) == DISPATCH_TOKEN && src == UINTPTR_MAX)
-        return wxe_duplicate_token(src, object, dst, out, access, inherit, flags);
-    if ((object & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
-        return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
+// A copy for this process with the same rights. It stands for the same child and
+// has a lifetime of its own.
+int wxe_duplicate_child(uintptr_t src, uintptr_t object, uintptr_t dst, uintptr_t *out, int inherit, u32 flags) {
     if (!out || (flags & ~3u)) {
         SetLastError(87);
         return 0;
@@ -143,12 +119,42 @@ __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, 
     *out = h;
     return 1;
 }
+#ifdef _WIN64
+DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
+DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
+DISPATCH_IMPORT u32 WxeNativeProcessId(uintptr_t);
+DISPATCH_IMPORT int WxeNativeExitCode(uintptr_t, u32 *);
+int wxe_is_child(uintptr_t h) { return is_child(h); }
+// The process of a first thread. The handle stays valid after its end.
+uintptr_t wxe_child_owner(uintptr_t thread, u32 access) {
+    enter();
+    Child *child = lookup(thread);
+    uintptr_t process = 0;
+    if (child && !(child->own && WxeNativeDuplicate(UINTPTR_MAX, child->own, UINTPTR_MAX, &process, access, 0, 0)))
+        process = OpenProcess(access, 0, child->tid);
+    u32 error = !child ? 6 : GetLastError();
+    leave();
+    if (!process) SetLastError(error);
+    return process;
+}
+__declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
+                                              uintptr_t *out, u32 access, int inherit, u32 flags) {
+    // Without a target process, DUPLICATE_CLOSE_SOURCE only closes the handle.
+    if (src == UINTPTR_MAX && !dst && (flags & 1)) return CloseHandle(object);
+    if ((object & ~DISPATCH_ID_MASK) == DISPATCH_TOKEN && src == UINTPTR_MAX)
+        return wxe_duplicate_token(src, object, dst, out, access, inherit, flags);
+    if (!is_child(object))
+        return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
+    return wxe_duplicate_child(src, object, dst, out, inherit, flags);
+}
 #endif
 
 static int has_process_handle(Child *c) {
 #ifdef _WIN64
     return c->open != 0;
 #else
+    for (unsigned i = 0; i < 16; ++i)
+        if ((c->open & (16u << i)) && !(c->copies[i] & 1)) return 1;
     return c->open & 1;
 #endif
 }
@@ -338,13 +344,14 @@ typedef struct {
     u32 single; // attributes that are one number, by bit
     u32 childless;
     uintptr_t job;
+    u32 console;
 } StartupAttributes;
 #ifdef _WIN64
 u32 ResumeThread(uintptr_t);
 enum { STARTUP_MAGIC = 0x57584541 };
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 static int used(const StartupAttributes *list) {
-    return (list->handles != NULL) + list->mitigations + (list->job != 0) + (list->single >> 14 & 1) +
+    return (list->handles != NULL) + list->mitigations + (list->job != 0) + (list->console != 0) + (list->single >> 14 & 1) +
            (list->single >> 15 & 1) + (list->single >> 18 & 1) + (list->single >> 26 & 1);
 }
 int WIN(InitializeProcThreadAttributeList, 16)
@@ -435,6 +442,21 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
         if (key == 0x2000e) list->childless = *(const u32 *)value & 1;
         return 1;
     }
+#ifdef _WIN64
+    if (key == 0x20016) { // PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, the value is the HPCON itself
+        if (bytes != sizeof(uintptr_t) || list->console || list->capacity <= (u32)used(list)) {
+            SetLastError(list->console ? 698 : 87);
+            return 0;
+        }
+        // Keep the ID even if the caller closes and reuses the handle.
+        list->console = wxe_pseudo_id(value);
+        if (!list->console) {
+            SetLastError(6);
+            return 0;
+        }
+        return 1;
+    }
+#endif
     if (key != 0x20002) { // PROC_THREAD_ATTRIBUTE_HANDLE_LIST
         // Never discard an unsupported mitigation or security request.
         SetLastError(50);
@@ -458,10 +480,13 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
 }
 #endif
 
-static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
+static int launch(const void *app, const void *tail, const void *exact, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes, const uint64_t *limits, u32 show);
 static u32 priority_class(uintptr_t handle, u32 wanted);
+// Only for launch(): start what an administrator has just agreed to.
+static const u32 BY_ADMINISTRATOR = 0x80000000u;
+static uint64_t start_approved(void);
 enum {
     NORMAL_CLASS = 0x20,
     IDLE_CLASS = 0x40,
@@ -570,9 +595,14 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     const void *tail = NULL;
     if (!wxe_split_executable(line, wide, name, &tail))
         return 0;
+    // The new program sees this line as it is, except for a path with spaces
+    // that had no quotes. It gets them, as in Windows.
+    const void *exact = line && unit(line, 0, wide) ? line : NULL;
     if (!app) {
+        const void *rest = tail;
         if (tail)
             absolute_image(line, wide, name, &tail);
+        if (tail != rest) exact = NULL;
         find_image(name, wide);
         app = name;
     }
@@ -662,7 +692,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     }
     // Bit 14 asks for the console, bit 15 keeps the redirected streams.
     u32 console = flags & new_console ? startup->flags & use_std ? 0xc000 : 0x4000 : 0;
-    int started = launch(app, tail, cwd, inherit || null ? streams : NULL, env, out, wide, flags, attributes, limits,
+    int started = launch(app, tail, batch ? NULL : exact, cwd, inherit || null ? streams : NULL, env, out, wide, flags, attributes, limits,
                          console | (startup->flags & use_show ? 512 | (startup->show & 15u) << 10 : 0));
     if (batch) {
         u32 error = GetLastError();
@@ -699,7 +729,7 @@ static const void *redirect_system(const void *app, int wide, u16 *copy, u32 cap
     return attributes == UINT32_MAX || (attributes & 16) ? app : copy;
 }
 #endif
-static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
+static int launch(const void *app, const void *tail, const void *exact, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes, const uint64_t *limits, u32 show) {
     // Without a class the child gets NORMAL, or a lower one of its creator.
@@ -732,9 +762,10 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 #else
     leave();
 #endif
-    uint64_t options[6] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
+    uint64_t options[8] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
                            attributes ? (uintptr_t)attributes->handles : 0,
-                           attributes ? attributes->count : 0, limits ? *limits : 0};
+                           attributes ? attributes->count : 0, limits ? *limits : 0,
+                           (uintptr_t)exact};
     u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | choice | show;
     if (options[3])
         mode |= 16;
@@ -749,18 +780,28 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 #endif
     if (flags & 4) mode |= 128; // CREATE_SUSPENDED
     if (flags & 0x200) mode |= 0x40000; // CREATE_NEW_PROCESS_GROUP
+    if (exact) mode |= 0x80000;
 #ifdef _M_IX86
     u16 system[512];
     app = redirect_system(app, wide, system, 512);
 #endif
+#ifdef _WIN64
+    if (attributes && attributes->console) {
+        // Bit 15 alone. A window of its own is not wanted then.
+        mode = (mode & ~0xc000u) | 0x8000;
+        options[7] = attributes->console;
+    }
+#endif
     SetLastError(0);
-    uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & (22 | 256)) ? (const void *)options : streams);
+    int has_options = (mode & (22 | 256 | 0x80000)) || (mode & 0xc000) == 0x8000;
+    uint64_t spawned = flags & BY_ADMINISTRATOR ? start_approved()
+        : WxeSpawnChild(app, tail, mode, has_options ? (const void *)options : streams);
     u32 tid = (u32)spawned, refused = GetLastError();
     enter();
     if (!tid) {
         child->open = 0;
         leave();
-        SetLastError(refused == 367 || refused == 1816 ? refused : 2);
+        SetLastError(refused == 367 || refused == 1816 || refused == 740 || flags & BY_ADMINISTRATOR ? refused : 2);
         return 0;
     }
     uintptr_t handle = DISPATCH_CHILD | ((++generation << 7) & DISPATCH_ID_MASK) | (slot << 1);
@@ -770,7 +811,7 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     handle = spawned >> 32;
     int known = handle && WxeNativeDuplicate(UINTPTR_MAX, handle, UINTPTR_MAX, &child->own, 0, 0, 2);
 #else
-    *child = (Child){handle, tid, 3, 0, 0, class};
+    *child = (Child){.handle = handle, .tid = tid, .open = 3, .priority = class};
     uintptr_t thread = handle + 1;
 #endif
     leave();
@@ -929,8 +970,8 @@ static int shell_equal(const void *p, unsigned pos, int wide, const char *litera
     return !unit(p, pos, wide);
 }
 // "runas" starts a program with the rights of an administrator. A process
-// that has them already starts it directly, as on Windows. Nobody can be
-// asked for them here, so any other process is refused.
+// that has them already starts it directly, as on Windows. For any other one
+// somebody is asked, see elevate.h.
 int __stdcall OpenProcessToken(uintptr_t, u32, uintptr_t *);
 int __stdcall GetTokenInformation(uintptr_t, u32, void *, u32, u32 *);
 static int elevated(void) {
@@ -984,6 +1025,8 @@ static int unsupported_options(ShellInfo *info, u32 options) {
 }
 #include "shell_shortcut.h"
 #include "shell_document.h"
+#include "elevate.h"
+static uint64_t start_approved(void) { return WxeElevate(3, NULL, 0); }
 static int execute(ShellInfo *info, int wide) {
     if (!info || info->size != sizeof *info) {
         SetLastError(87);
@@ -1001,11 +1044,11 @@ static int execute(ShellInfo *info, int wide) {
     // site. Bits without a documented meaning are ignored, as on Windows.
     u32 unknown = info->mask & (0x0b20003bu | (wide ? 0 : EXPAND_ENV));
     if (unknown) return unsupported_options(info, unknown);
+    int runas = 0;
     if (info->verb && unit(info->verb, 0, wide) && !shell_equal(info->verb, 0, wide, "open")) {
         if (!shell_equal(info->verb, 0, wide, "runas"))
             return shell_error(info, 1155, 31);
-        if (!elevated())
-            return shell_error(info, 5, 5);
+        runas = !elevated();
     }
     const void *file = info->file, *dir = info->directory;
     u16 item[260];
@@ -1039,7 +1082,7 @@ static int execute(ShellInfo *info, int wide) {
     while (first < end && unit(file, first, wide) == ' ') first++;
     while (end > first && unit(file, end - 1, wide) == ' ') end--;
     if (end - first > 1 && unit(file, first, wide) == '"' && unit(file, end - 1, wide) == '"') first++, end--;
-    union { u16 wide[512]; char narrow[1024]; } name;
+    ShellName name;
     if (end - first != n) {
         n = end - first;
         if (n >= (wide ? 512u : 1024u))
@@ -1051,6 +1094,9 @@ static int execute(ShellInfo *info, int wide) {
         else name.narrow[n] = 0;
         file = &name;
     }
+    const u32 found = in_folder(file, dir, wide, &name);
+    if (found) file = &name, n = found;
+    if (runas && !(n > 4 && shell_equal(file, n - 4, wide, ".lnk"))) return run_as(info, file, dir, wide);
     int page = open_page(file, n, wide);
     if (page > 0) {
         info->instance = 33;
@@ -1062,9 +1108,10 @@ static int execute(ShellInfo *info, int wide) {
     if (n < 4 || !shell_equal(file, n - 4, wide, ".exe"))
         return open_document(info, file, dir, wide);
     Result child;
-    if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,
+    if (!launch(file, info->parameters, NULL, dir && unit(dir, 0, wide) ? dir : NULL,
                 NULL, NULL, &child, wide, 0, NULL, NULL, 512 | ((u32)info->show & 15) << 10)) {
         u32 err = GetLastError();
+        if (err == NEEDS_ADMINISTRATOR) return elevate(info, file, info->parameters, dir, wide);
         return shell_error(info, err, err == 2 ? 2 : 8);
     }
     dispatch_close(child.thread);
@@ -1303,7 +1350,8 @@ void release_children(void) {
     enter();
 #ifdef _WIN64
     for (unsigned i = 0; i < JOB_COUNT; ++i)
-        if (jobs[i].flags & KILL_ON_CLOSE) terminate_members(jobs + i, 0);
+        // This process may be a member and keeps the status that it ends with.
+        if (jobs[i].flags & KILL_ON_CLOSE) WxeRestrict(JOB_END_OTHERS, jobs[i].id, 0);
 #endif
     for (unsigned i = 0; i < COUNT; ++i) {
         Child *c = &children[i];

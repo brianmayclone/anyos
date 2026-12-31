@@ -28,6 +28,21 @@ static int start_helper(const char *path, const char *name, const char *argument
     return -1;
 }
 
+// A second start of the program that brings an address finds the first one on
+// this bus, see libs/liblxecore/src/desktop/addresses.rs. The folder is private.
+static void note_bus(const char *runtime) {
+    const char *display = getenv("DISPLAY"), *bus = getenv("DBUS_SESSION_BUS_ADDRESS");
+    const char *number = display ? strrchr(display, ':') : NULL;
+    char path[112];
+    if (!runtime || !number || !bus || !number[1] || number[1 + strspn(number + 1, "0123456789")] ||
+        snprintf(path, sizeof path, "%s/bus-%s", runtime, number + 1) >= (int)sizeof path) return;
+    int file = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (file < 0) return;
+    size_t len = strlen(bus);
+    if (write(file, bus, len) != (ssize_t)len) unlink(path);
+    close(file);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2 || argv[1][0] != '/') return 126;
     struct pollfd ready[2] = {{-1, POLLIN, 0}, {-1, POLLIN, 0}};
@@ -37,6 +52,7 @@ int main(int argc, char **argv) {
     // It may lack the permission to execute it, see user.c.
     const char *runtime = getenv("XDG_RUNTIME_DIR");
     char folder[96], server[112];
+    note_bus(runtime);
     if (runtime && !getenv("PULSE_SERVER") && access(SOUND, F_OK) == 0 &&
         snprintf(folder, sizeof folder, "%s/pulse.%d", runtime, (int)getpid()) < (int)sizeof folder) {
         const char *slash = strrchr(argv[1], '/');

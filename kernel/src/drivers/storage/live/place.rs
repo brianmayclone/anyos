@@ -51,9 +51,9 @@ pub(crate) fn prepare_stick(dev: &BlockDevice, image: u32) -> Option<Vec<Extent>
     entry[12..].copy_from_slice(&count.to_le_bytes());
     // The partition appears only when its content is valid.
     let done = disk_write(dev.disk_id, lba, &header)
-        && crate::drivers::storage::flush_disk_now(dev.disk_id)
+        && disk_flush(dev.disk_id)
         && disk_write(dev.disk_id, 0, &mbr)
-        && crate::drivers::storage::flush_disk_now(dev.disk_id);
+        && disk_flush(dev.disk_id);
     done.then(|| vec![Extent { lba, blocks: count / SECTORS }])
 }
 

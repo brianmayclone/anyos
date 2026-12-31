@@ -386,6 +386,19 @@ pub fn remove_device(port: u8, controller: ControllerType) {
     }
 }
 
+/// Let a device settle. The processor is free for others meanwhile, except
+/// during the start of the system and with interrupts off.
+pub(super) fn settle_ms(ms: u32) {
+    use crate::arch::x86::pit;
+    if crate::task::scheduler::current_tid() == 0 || !crate::arch::hal::interrupts_enabled() {
+        return pit::delay_ms(ms);
+    }
+    let end = pit::tick_after_ns(u64::from(ms) * 1_000_000) as u32;
+    while (end.wrapping_sub(pit::get_ticks()) as i32) > 0 {
+        crate::task::scheduler::sleep_until(end);
+    }
+}
+
 /// Poll all USB controllers for hot-plug events.
 pub fn poll_all_controllers() {
     uhci::poll_ports();
@@ -405,7 +418,8 @@ pub extern "C" fn poll_thread() {
     loop {
         let (classes, ports) = schedule.due(get_ticks());
         if classes {
-            hid::poll_all();
+            hid::update_lights();
+            hid::poll_all(false);
             gamepad::poll();
             guest::poll();
             cdc_acm::poll_all();
@@ -413,6 +427,7 @@ pub extern "C" fn poll_thread() {
             crate::drivers::bluetooth::usb_transport::poll();
         }
         if ports {
+            xhci::hotplug::service();
             poll_all_controllers();
         }
         if classes || ports {
@@ -422,6 +437,19 @@ pub extern "C" fn poll_thread() {
         let now = get_ticks();
         let wait = schedule.sleep_ms(now, activity);
         crate::task::scheduler::sleep_until(now.wrapping_add(wait));
+    }
+}
+
+/// Keyboards and mice at xHCI controllers. The other worker may be busy for
+/// seconds with a device that does not answer. The older controllers stay with
+/// it, as they keep their lock while they set up a device.
+pub extern "C" fn input_thread() {
+    use crate::arch::x86::pit::get_ticks;
+    loop {
+        let start = get_ticks();
+        let pause = if hid::poll_all(true) { 10u32 } else { 100 };
+        let wait = pause.saturating_sub(get_ticks().wrapping_sub(start)).max(1);
+        crate::task::scheduler::sleep_until(get_ticks().wrapping_add(wait));
     }
 }
 
@@ -479,6 +507,24 @@ pub fn bulk_transfer(
             dev_addr, speed, endpoint, max_packet, toggle, data_phys, len,
         ),
     }
+}
+
+/// Like `bulk_transfer`, for a printer. At xHCI a pause of the device is no
+/// error: the result is what it took until then, also zero.
+pub fn offer(
+    dev_addr: u8,
+    controller: ControllerType,
+    speed: UsbSpeed,
+    endpoint: u8,
+    max_packet: u16,
+    toggle: &mut u8,
+    data_phys: u64,
+    len: usize,
+) -> Result<usize, &'static str> {
+    if controller == ControllerType::Xhci {
+        return xhci::offer(dev_addr, endpoint, data_phys, len, 1000);
+    }
+    bulk_transfer(dev_addr, controller, speed, endpoint, max_packet, toggle, data_phys, len)
 }
 
 /// Perform a single interrupt IN transfer on a HID endpoint.
@@ -786,13 +832,17 @@ impl Driver for UsbHalDriver {
     }
 }
 
+fn xhci_driver() -> Box<dyn Driver> {
+    Box::new(UsbHalDriver { name: "xHCI USB Controller" })
+}
+
 /// Probe: initialize USB controller and return a HAL driver.
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
     let name = match pci.prog_if {
         0x00 => "UHCI USB Controller",
         0x10 => "OHCI USB Controller",
         0x20 => "EHCI USB Controller",
-        0x30 => "xHCI USB Controller",
+        0x30 => return init(pci).then(xhci_driver),
         _ => return None,
     };
     if !init(pci) { return None; }

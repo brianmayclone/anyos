@@ -1,4 +1,4 @@
-use super::{pch::*, Ring};
+use super::{desktop, pch::*, watch::{Sign, Watch}, Ring};
 use alloc::vec::Vec;
 use core::{
     mem::ManuallyDrop,
@@ -34,6 +34,9 @@ pub struct Controller<B: Bus> {
     pub announces: bool,
     /// Link the timing was set for, and failed attempts
     tuned: (u32, u8),
+    /// Looks until the receiver is emptied, 0 if that is not needed
+    settles: u8,
+    pub(super) watch: Watch,
 }
 
 /// Fresh rings on a quiet adapter. The engines stay off.
@@ -80,6 +83,8 @@ impl<B: Bus> Controller<B> {
             fragment: false,
             announces: false,
             tuned: (0, 0),
+            settles: 0,
+            watch: Watch::default(),
         })
     }
 
@@ -116,7 +121,15 @@ impl<B: Bus> Controller<B> {
         arm(&mut self.bus, &self.rx, &self.tx)?;
         (self.received, self.sent, self.completed, self.fragment) = (0, 0, 0, false);
         self.tuned = (0, 0);
+        self.settles = 0;
         self.start()
+    }
+    /// After a failure the watch sees a chip that is off and tries again.
+    pub fn start_anew(&mut self) -> Result<()> {
+        let result = self.pause().and_then(|()| self.resume());
+        // Without this the next look would take it for switched off on purpose.
+        self.enabled |= result.is_err();
+        result
     }
     pub fn enable(&mut self, on: bool) {
         if on == self.enabled {
@@ -151,7 +164,25 @@ impl<B: Bus> Controller<B> {
     }
     pub fn link(&self) -> bool {
         let s = self.bus.read(STATUS);
-        self.enabled && s != u32::MAX && s & 2 != 0
+        // One that failed to start may still have a cable. It must not take
+        // the place of an adapter that works.
+        self.enabled && s != u32::MAX && s & 2 != 0 && self.bus.read(RCTL) & ENABLE != 0
+    }
+
+    /// What can be seen of the chip from outside
+    pub(super) fn sign(&mut self) -> Sign {
+        let working = self.bus.read(RCTL) & self.bus.read(TCTL);
+        if !self.enabled || working == u32::MAX {
+            return Sign::Idle;
+        }
+        if working & ENABLE == 0 {
+            return Sign::Off;
+        }
+        self.reap();
+        if self.completed == self.sent || !self.link() {
+            return Sign::Idle;
+        }
+        Sign::Sending(self.completed)
     }
 
     fn reap(&mut self) {
@@ -198,13 +229,30 @@ impl<B: Bus> Controller<B> {
         true
     }
 
+    /// About ten times a second. The 82578 needs more than 200 ms between a
+    /// new link and this step.
+    pub fn settle(&mut self) {
+        self.settles = match self.settles {
+            0 => 0,
+            1 if desktop::empty_receiver(&mut self.bus) == Ok(false) => 1,
+            left => left - 1,
+        };
+    }
+
     fn follow_link(&mut self) {
         let status = self.bus.read(STATUS);
+        let (link, failed) = self.tuned;
         if status == u32::MAX || status & 2 == 0 {
-            self.tuned = (0, 0);
+            let told = link == 0
+                || status == u32::MAX
+                || self.bus.family() != Family::Ibex
+                || tune(&mut self.bus, 0) != Ok(false);
+            self.settles = 0;
+            if told {
+                self.tuned = (0, 0);
+            }
             return;
         }
-        let (link, failed) = self.tuned;
         if link == status & LINK || failed == TUNE_TRIES {
             return;
         }
@@ -214,6 +262,9 @@ impl<B: Bus> Controller<B> {
             Ok(false) => (link, failed),
             Err(_) => (link, failed + 1),
         };
+        if self.bus.family() == Family::Ibex && self.tuned.0 & 0x82 == 0x82 {
+            self.settles = 4;
+        }
     }
 
     pub fn poll(&mut self, out: &mut Vec<Vec<u8>>) {

@@ -7,6 +7,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+mod selection;
+pub(crate) use selection::{select_missing, single_selection, SELECT_EMPTY};
 mod srcset;
 use srcset::pick_srcset_candidate;
 
@@ -1635,6 +1637,11 @@ pub fn validate_form_control(dom: &Dom, node_id: NodeId) -> ValidationResult {
 
     // Disabled controls are barred from constraint validation (§4.10.21.3).
     if is_disabled {
+        return r;
+    }
+    if is_select && dom.attr(node_id, "multiple").is_none() {
+        if !is_required { return r; }
+        r.value_missing = dom.select_value_missing(node_id);
         return r;
     }
     // Readonly controls skip most validation but not valueMissing.

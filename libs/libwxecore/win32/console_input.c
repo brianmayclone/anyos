@@ -96,25 +96,90 @@ static void text_key(u8 c) {
     int count = MultiByteToWideChar(65001, 0, (char *)bytes, n, units, 2);
     for (int i = 0; i < count; ++i) press(0, units[i], 0);
 }
+static int collect_key(void) {
+    u8 c;
+    if (used + 4 > LIMIT || !next_byte(&c)) return 0;
+    if (c == 0x1b) sequence();
+    else if (c == '\r' || c == '\n') press(0x0d, '\r', 0);
+    else if (c == 0x7f || c == 8) press(8, 8, 0);
+    else if (c == 9) press(9, 9, 0);
+    else if (c < 32) press(c ? c + 64 : ' ', c, CTRL);
+    else text_key(c);
+    return 1;
+}
 // Turn what the terminal has sent into events.
 static void collect(void) {
-    u8 c;
     WxeConsoleKeys(1);
     started = 1;
-    while (used + 4 <= LIMIT && next_byte(&c)) {
-        if (c == 0x1b) sequence();
-        else if (c == '\r' || c == '\n') press(0x0d, '\r', 0);
-        else if (c == 0x7f || c == 8) press(8, 8, 0);
-        else if (c == 9) press(9, 9, 0);
-        else if (c < 32) press(c ? c + 64 : ' ', c, CTRL);
-        else text_key(c);
-    }
+    while (collect_key()) {}
 }
 
 int wxe_console_input(uintptr_t handle) {
     u32 count;
     return IS_INPUT(handle) && WxeConsoleBytes(STANDARD_INPUT, &count);
 }
+#ifdef _M_IX86
+// A scan code or the rest of a UTF-8 character belongs to the CRT, not
+// the Win32 input queue. Both are protected by the same console lock.
+static u8 pending[4];
+static u32 offset, available, readers;
+static Input take_event(void) {
+    Input e = queue[first];
+    first = (first + 1) % LIMIT;
+    --used;
+    return e;
+}
+static void encode_key(Input e) {
+    offset = 0;
+    if (!e.unit && !(e.control & CTRL)) {
+        if (!e.scan) return;
+        pending[0] = (e.control & ENHANCED) ? 0xe0 : 0;
+        pending[1] = (u8)e.scan;
+        if (e.key == 0x7a || e.key == 0x7b) { // F11 and F12 use BIOS extended codes.
+            pending[0] = 0xe0;
+            pending[1] = (u8)(0x85 + e.key - 0x7a);
+        }
+        available = 2;
+        return;
+    }
+    u16 units[2] = {e.unit, 0};
+    int n = 1;
+    if (e.unit >= 0xd800 && e.unit <= 0xdbff && used >= 2) {
+        // text_key queues the two halves together, with an intervening release.
+        Input low = queue[(first + 1) % LIMIT];
+        if (!queue[first].down && low.down && low.unit >= 0xdc00 && low.unit <= 0xdfff) {
+            take_event();
+            units[n++] = take_event().unit;
+        }
+    }
+    available = WideCharToMultiByte(65001, 0, units, n, (char *)pending, sizeof pending, NULL, NULL);
+}
+CRT int _getch(void) {
+    enter();
+    ++readers;
+    while (!available) {
+        if (!wxe_console_input(INPUT_FILE)) break;
+        if (!WxeConsoleKeys(1)) break;
+        if (!used) collect_key();
+        if (used) {
+            Input e = take_event();
+            if (e.down) encode_key(e);
+        } else {
+            leave();
+            Sleep(10);
+            enter();
+        }
+    }
+    if (!--readers && !started) WxeConsoleKeys(0);
+    int result = -1;
+    if (available) {
+        result = pending[offset++];
+        --available;
+    }
+    leave();
+    return result;
+}
+#endif
 u32 wxe_wait_console(u32 ms) {
     for (u32 start = GetTickCount();;) {
         enter();

@@ -676,7 +676,7 @@ fn detect_fast_path(
     uniforms: &[[f32; 4]],
     mat_color: [f32; 3],
 ) -> Option<FastPathInfo> {
-    if ctx.blend {
+    if ctx.blend || fs_ir.discards() {
         return None;
     }
 

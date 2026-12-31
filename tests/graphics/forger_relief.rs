@@ -268,7 +268,7 @@ fn feet_go_up_and_down_but_not_through() {
     let (mut walked, mut walls) = (0, 0);
     for [x, z] in columns(&w).into_iter().step_by(7) {
         let mut at = [x as f32 + 0.5, 0.0, z as f32 + 0.5];
-        let Some(y) = relief::height(&w, at[0], at[2]) else { continue };
+        let Some(y) = relief::height(&w, [at[0], 200.0, at[2]]) else { continue };
         at[1] = y;
         for _ in 0..60 {
             let next = add(at, [0.07, 0.0, 0.02]);
@@ -349,7 +349,7 @@ fn wide_feet_get_over_every_edge_of_the_land() {
             let place = |i: i32| if line % 2 == 0 { [ax, az + i as f32 * 0.072] } else { [az - sz as f32 + sx as f32 + i as f32 * 0.072, ax - sx as f32 + sz as f32] };
             for i in 0..1500 {
                 let ([x, z], [nx, nz]) = (place(i), place(i + 1));
-                let Some(y) = relief::height(&w, x, z) else { continue };
+                let Some(y) = relief::height(&w, [x, 200.0, z]) else { continue };
                 let Tread::Ground(ground) = relief::tread(&w, [x, y, z], [nx, y, nz]) else { continue };
                 // Ground at the feet as whole blocks, trees and walls apart.
                 let hits = |feet: f32| {
@@ -408,4 +408,111 @@ fn the_shore_of_a_pond_ends_at_what_stands_beside_it() {
     // The bed meets the sand there and does not end below it.
     let meets = (-6..=6).flat_map(|i| (-6..=6).map(move |k| (i, k))).filter(|&(i, k)| round(i, k) < 10).all(|(i, k)| Slope::of(&w, x + i, z + k).is_none_or(|s| s.shared == [true; 4]));
     assert!(meets);
+}
+
+/// Moss was an ordinary block once. Whoever was saved on it, stands in a hill
+/// of today.
+fn moss_in_a_hill() -> (World, [i32; 3]) {
+    let mut w = wild();
+    let [x, z] = columns(&w).into_iter().find(|[x, z]| Slope::of(&w, *x, *z).is_none() && (0..9).all(|i| w.natural(x + i % 3 - 1, z + i / 3 - 1) == w.natural(*x, *z))).unwrap();
+    let y = w.natural(x, z);
+    for i in 0..9 {
+        w.set_block(x + i % 3 - 1, y + 1, z + i / 3 - 1, if i == 4 { block::AIR } else { block::GRASS });
+    }
+    w.set_block(x, y, z, block::MOSS);
+    w.chunks.values_mut().for_each(|c| c.survey());
+    (w, [x, y, z])
+}
+
+#[test]
+fn feet_of_an_old_world_come_out_of_the_ground() {
+    let (mut w, [x, y, z]) = moss_in_a_hill();
+    let at = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
+    let way_out = |w: &World, at| relief::way_out(w, at, |feet| relief::room(w, feet, [0.3, 1.8]));
+    assert_eq!(relief::tread(&w, at, at), Tread::Wall);
+    let out = way_out(&w, at).unwrap();
+    assert!(out[0] == at[0] && out[2] == at[2] && out[1] > at[1] + 0.6, "{out:?}");
+    assert!(matches!(relief::tread(&w, out, out), Tread::Ground(g) if (g - out[1]).abs() < 0.001));
+    assert_eq!(way_out(&w, out), None, "once is enough");
+    // Beside it where something is above, and never out of a cave.
+    w.set_block(x, y + 3, z, block::LEAVES);
+    let out = way_out(&w, at).unwrap();
+    assert!((out[0] != at[0] || out[2] != at[2]) && relief::tread(&w, out, out) != Tread::Wall);
+    w.set_block(x, y + 3, z, block::AIR);
+    w.set_block(x, y - 1, z, block::AIR);
+    assert_eq!(way_out(&w, [at[0], y as f32 - 1.0, at[2]]), None);
+}
+
+#[test]
+fn broad_animals_come_out_beside_a_wall() {
+    for species in [Species::Shaggy, Species::Deer, Species::Boar] {
+        let (mut w, [x, y, z]) = moss_in_a_hill();
+        // Right above is less room than a broad animal needs.
+        for i in 0..5 * 4 {
+            w.set_block(x - 1, y + 3 + i / 5, z + i % 5 - 2, block::BRICK);
+        }
+        let mut life = Life::new(1);
+        let at = [x as f32 + 0.2, y as f32 + 1.0, z as f32 + 0.5];
+        assert_eq!(relief::tread(&w, at, at), Tread::Wall);
+        let id = life.add(species, at).id;
+        let who = Person { id: 1, pos: add(at, [12.0, 0.0, 0.0]), ahead: [0.0, 0.0, -1.0], hand: 0, mortal: true };
+        let mut top = 0.0f32;
+        for _ in 0..90 {
+            life.step(&w, &[who], false, 1.0 / 60.0);
+            let pos = life.creatures.iter().find(|c| c.id == id).unwrap().pos;
+            assert!(relief::depth(&w, pos).is_none_or(|deep| deep < 0.62), "{species:?} in the ground at {pos:?}");
+            let (half, height) = species.size();
+            let half = half.min(0.36) - 0.01;
+            let (low, high) = (cell(sub(pos, [half, 0.0, half])), cell(add(pos, [half, height, half])));
+            let brick = |[a, b, c]: [i32; 3]| w.get_block(a, b, c) == block::BRICK;
+            assert!(!(low[0]..=high[0]).any(|a| (low[1]..=high[1]).any(|b| (low[2]..=high[2]).any(|c| brick([a, b, c])))), "{species:?} in a wall at {pos:?}");
+            top = top.max(pos[1]);
+        }
+        assert!(top < y as f32 + 3.2, "{species:?} climbs to {top}");
+    }
+}
+
+/// A world as older games made it: all of it is kept.
+fn before(seed: u32, land: u8) -> World {
+    let mut w = World::with_land(seed, land);
+    w.lines.kept = land::kept::Kept::of(&(-600..600).map(|z| [-600, z, 1200]).collect::<Vec<_>>());
+    w
+}
+
+/// The hill around a shaft does not run together over the floor of the cave.
+#[test]
+fn a_cave_that_is_open_to_the_sky_stays_open() {
+    let (mut shafts, mut hollows) = (0, 0);
+    for seed in [164, 2024, 206587237] {
+        let mut w = before(seed, 8);
+        let (sx, sz) = w.start;
+        w.ensure_chunks_around(sx, sz, 7);
+        for (x, z) in (-100..100).flat_map(|i| (-100..100).map(move |k| (sx + i, sz + k))) {
+            let Some(top) = (1..250).rev().find(|y| w.is_solid(x, *y, z)) else { continue };
+            if matches!(w.get_block(x, top, z), block::LIMESTONE | block::MOSS) && top + 2 < w.height(x, z) {
+                // Only holes that lead nowhere belong to the land around them.
+                if w.natural(x, z) > 0 {
+                    hollows += 1;
+                    assert!(top + 10 > w.height(x, z), "the shaft at {x},{z} is filled");
+                    continue;
+                }
+                shafts += 1;
+                assert!(Slope::of(&w, x, z).is_none(), "the shaft at {x},{z} is filled");
+            }
+        }
+    }
+    assert!(shafts > 10 && hollows > 2, "{shafts} {hollows}");
+}
+
+#[test]
+fn plants_and_crowns_leave_a_cliff_as_it_is() {
+    for on in [block::FERN, block::LEAVES, block::NEEDLES] {
+        let mut w = wild();
+        let [x, z] = columns(&w).into_iter().find(|[x, z]| matches!(Column::of(&w, *x, *z), Column::Open(_))).unwrap();
+        let before = Column::of(&w, x, z);
+        w.set_block(x, before.cell().unwrap() + 1, z, on);
+        assert_eq!(Column::of(&w, x, z), before);
+    }
+    let top = |id| relief::surface([(9, block::FERN), (8, id), (7, block::STONE)].into_iter());
+    assert_eq!([block::MOSS, block::LIMESTONE, block::BRICK].map(top), [8, 8, 0]);
 }

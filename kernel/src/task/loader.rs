@@ -14,6 +14,9 @@ use crate::memory::user_vmap::{
 use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 
+mod root;
+pub(crate) use root::{load_as_root, load_command};
+use root::Account;
 mod anyos;
 mod elf;
 mod flat;
@@ -25,7 +28,7 @@ mod macos;
 pub(crate) use macos::{spawn_mac, MXE_HOST};
 #[cfg(all(target_arch = "x86_64", feature = "kunit"))]
 pub(crate) use macos::test_mac_program;
-mod windows;
+pub(crate) mod windows;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{
     inspection_image as windows_inspection_image, inspection_layout as windows_inspection_layout, inspection_image_size as windows_inspection_image_size,
@@ -33,7 +36,7 @@ pub(crate) use windows::{
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{contract_host, contract_library, foreign_library, load_plugin as load_windows_plugin, load_plugin32 as load_windows_plugin32, plugin_dependency32 as windows_plugin_dependency32};
 #[cfg(target_arch = "x86_64")]
-pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;
+pub(crate) use windows::{args::CommandLine, load_and_run_with_args_x86_64 as load_windows_child};
 #[cfg(target_arch = "x86_64")]
 /// A new process would exceed the process limit of a job.
 pub(crate) const JOB_FULL: &str = "wxe: job is full";
@@ -43,6 +46,7 @@ pub(crate) use windows::shared::{forget as forget_image, reclaim as reclaim_imag
 pub(crate) use windows::gaps::test as test_image_gaps;
 pub(crate) use windows::temp as windows_temp;
 pub(crate) use windows::profile_environment as windows_profile_environment;
+pub(crate) use windows::own_profile as windows_own_profile;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::service_environment;
 pub(crate) use windows::split_command_line as split_windows_command_line;
@@ -1099,10 +1103,9 @@ pub fn load_and_run_with_args_stdio(
 /// The program of a visit, with the account that only the kernel gives.
 #[cfg(feature = "driver-visit")]
 pub(crate) fn load_for_visit(path: &str) -> Result<u32, &'static str> {
-    use crate::task::users::driver_visit::{begins, GID, UID};
-    begins();
+    crate::task::users::driver_visit::begins();
     load_and_run_with_args_abi_stdio(
-        path, "driver-visit", "driverassist visit", crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, None, Some((UID, GID)),
+        path, "driver-visit", "driverassist visit", crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, None, Some(Account::Visit),
     )
 }
 
@@ -1161,8 +1164,7 @@ fn load_and_run_with_args_abi_stdio(
     abi: crate::task::abi::AbiPersonality,
     stdio: SpawnStdio,
     files: Option<crate::task::scheduler::InheritedFiles>,
-    // Runs as this account and not as the one of the creator.
-    account: Option<(u16, u16)>,
+    account: Option<Account>,
 ) -> Result<u32, &'static str> {
     if abi.is_linux() {
         return linux::load_and_run_with_args_stdio(path, name, args, stdio);
@@ -1471,17 +1473,13 @@ fn load_and_run_with_args_abi_stdio(
             if crate::task::permissions::system_bundle(actual_path) { caps } else { crate::task::capabilities::of_user(caps) }
         }
     };
-    let caps = if account.is_some() { crate::task::users::driver_visit::capabilities(caps) } else { caps };
+    let caps = Account::enter(&account, tid, caps);
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     let immutable_app_id = bundle_app_id.unwrap_or_else(|| super::app_id::of(path, None));
     crate::task::scheduler::set_thread_app_id(tid, &immutable_app_id);
     crate::task::scheduler::set_thread_origin(tid, path.into());
     let image = crate::fs::vfs::system_image(load_path);
     crate::task::scheduler::set_system_image(tid, image);
-
-    // Inherit uid/gid from parent thread (processes start with same identity)
-    let (uid, gid) = account.unwrap_or_else(crate::task::scheduler::current_process_identity);
-    crate::task::scheduler::set_thread_identity(tid, uid, gid);
 
     let fmt = if is_elf(&data) { "elf64" } else { "flat" };
     crate::serial_verbose_println!(
@@ -1500,7 +1498,7 @@ fn load_and_run_with_args_abi_stdio(
         files.install(tid);
     }
 
-    inherit_environment(pd_phys);
+    Account::set_variables(&account, pd_phys);
 
     // All setup complete (CR3, pending data, args, CWD, environment, caps). Now make the thread runnable.
     crate::task::scheduler::wake_thread(tid);

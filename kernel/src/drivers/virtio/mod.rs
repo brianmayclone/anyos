@@ -508,8 +508,9 @@ impl VirtioDevice {
     /// Reset the device (write 0 to status).
     pub fn reset(&self) {
         self.write_device_status(0);
-        // Wait for status to read back 0
-        while self.read_device_status() != 0 {
+        // Wait for status to read back 0. A device that was unplugged reads as
+        // ones for ever.
+        while !matches!(self.read_device_status(), 0 | 0xff) {
             core::hint::spin_loop();
         }
     }

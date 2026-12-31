@@ -2,9 +2,9 @@
 
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
-Current releases from F-Droid and IzzyOnDroid, tested from 23 to 29 December 2026.
-These results come from test images. [The published versions of anyOS](README.md#published-versions)
-cannot install Android apps yet.
+F-Droid and IzzyOnDroid releases tested from 23 to 30 December 2026.
+The results include test images and checks after upgrading an existing
+profile to [anyOS 0.6.10009](README.md#published-versions).
 
 257 packages were tried, 76 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
@@ -118,7 +118,7 @@ this round. The other seven apps ran from staged APKs.
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
 | JustChess | 2.5 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Moved a pawn from e2 to e4. Reopening showed the start page. The Store confirmed removal. |
 | King Pong | 2.0.1 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
-| Lichess | 0.32.4 | ARM64 | ✓ | **✓** Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
+| Lichess | 0.33.1 | ARM64 | ✓ | **✓** Flutter. Installed 0.33.1 from the Store on 0.6.9436 with a personal administrator account, sound off. In the puzzle of the day a wrong first move was judged, a hint was shown and the next three moves completed the puzzle ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No account, no game against others. |
 | Luanti | 5.18.1 | x86-64 | ✓ | **✓** 3D. Installed a game from the online catalogue, created a world and looked around in it. |
 | Ludo | 1.0.5 | x86-64 | ✓ | **✓** Rolled the dice in a game against three computer players. |
 | MA Word Maker | v2.6.13 | ARM64 | ✓ | **✓** Solved the first level by swiping over the letters. |
@@ -131,7 +131,7 @@ this round. The other seven apps ran from staged APKs.
 | Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ | **✓** Flutter. Moved the cube in the first level. |
 | MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **✓** Played two moves against Stockfish, it answered both. |
 | Nonogram | 1.0.10 | x86-64 | ✓ | **✓** Solved the first level. |
-| Open Sudoku | 5.0.6 | x86-64 | ✓ | **✓** Solved a whole puzzle. |
+| Open Sudoku | 5.0.6 | x86-64 | ✓ | **✓** Solved a whole puzzle. In a [separate guest test](https://github.com/brianmayclone/anyos/issues/2884) on 0.6.9436, the Store installed 5.1.5 from F-Droid. The tester used a calculation aid and the on-screen keys to solve the first Basic puzzle with no mistakes. |
 | OpenSGolf | 0.9.20 | x86-64 | ✓ | **✓** Bought a site for a new course and built a tee. |
 | OpenTTD | 14.1.rev128 | x86-64 | ✓ | **✓** Created a map and started a game, its time runs. |
 | Planes Android | 0.5.0.8 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
@@ -168,7 +168,7 @@ this round. The other seven apps ran from staged APKs.
 | AndBible: Bible Study | 6.0.1295 | x86-64 | ✓ | **✓** Loaded the catalog from the internet, installed the Luther Bible of 1912 and scrolled in it. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
 | AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Added a card with a front and a back and learned it. |
-| AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **✓** Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
+| AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **✓** Installed from the Store on 0.6.9436 as a normal user. With the stand-in for WebView the tester searched online, opened an episode and streamed it; the position advanced, the sound was not checked. A notice takes the place of the show notes. Before, the app ended there ([#2901](https://github.com/brianmayclone/anyos/issues/2901)). An earlier build played an episode with sound. After the upgrade to 0.6.10009 on the original profile, the app stayed open. A different episode (11KM) showed Stream and Download controls and a notice in place of the show notes. Playback was not tested in this run. In a test build after 0.6.10009 the show notes of the Ubuntu Security Podcast appeared and scrolled, and their links worked. |
 | App Manager | 4.1.1 | x86-64 | ✓ | **?** Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | ArrowLoop | 3.4.0 | ARM64 | ✓ | **✗** Remains at reading its settings. It brings a server as a separate static ARM64 program, which AXE cannot translate yet. |
 | Audio Recorder | 2.6.0 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Saved a 13.7 s stereo AAC-LC file at 44.1 kHz and started playback. The recording was silent until the simulated microphone was allowed, then contained its 1 kHz tone. A previous test without a microphone recorded silence. In the anyOS 0.6.7943 VM under the installer’s administrator account (#2218), the App Store installed the app. It opened again after a cold start and reached the M4A settings. anyOS 0.6.7945 VM with the administrator account (#2218). Installed from the Store. With Open Camera using the simulated camera, denying line input produced 9.87 s of silence. After a cold boot, a second 9.73 s recording was silent for the first three seconds and contained the simulated 1 kHz tone on both channels after approval. Both files used stereo AAC-LC at 44.1 kHz. In a separate test, terminating the AXE host cleared the recording indicator. On restart, the app requested access again and saved a recording after approval. With a standard account on 0.6.7945 (#2556), the original Store launch showed a recording timer despite denied audio access. With Store and AXE from `43dc21cc12`, the app asked for line input and saved 11.35 s of stereo AAC-LC at 44.1 kHz. The first two seconds were silent. After approval, both channels contained the simulated 1 kHz tone. Opening the current APK from a simulated older Store layout recreated the Finder entry and allowed recording after approval. With the current launcher and an older permission list, AXE updated the list on opening. One app permission prompt preceded a separate line input request. In separate tests the Store refused an older launcher and a missing app folder. Reinstalling the same version with `axe install` repaired each entry and preserved a test file. The app opened and recorded the simulated tone in both cases. After a cold boot with the repaired launcher, the previous recording was visible. Only line input required a new decision. |
@@ -215,11 +215,11 @@ this round. The other seven apps ran from staged APKs.
 | FingerList | 1.2.3 | none | ✓ | **?** Asked for the address of a finger server. None was tried. |
 | Flex | 2.2.54 | ARM64 | ✓ | **✓** Flutter. Added a training set, it was still there after the second start. |
 | FluxNews | 3.0.0 | x86-64 | ✓ | **?** Asks for a Miniflux server first. None was available. |
-| Fossify Calendar | 1.12.2 | x86-64 | ✓ | **✓** Earlier test — Entered an event with a title, the month shows it. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Switched from December 2026 to January 2027 and back. Reopened and removed the app. No events were created in this run. |
+| Fossify Calendar | 1.12.2 | x86-64 | ✓ | **✓** Earlier test — Entered an event with a title, the month shows it. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Switched from December 2026 to January 2027 and back. Reopened and removed the app. No events were created in the 0.6.7945 run. On 0.6.10007 with the first personal account, the app was installed from the Store and saved an all-day event for December 30, 2026. Clicking its title or its date opened that day with the event, and the Wednesday below opened January 6, 2027 ([#2897](https://github.com/brianmayclone/anyos/issues/2897)). After the upgrade from 0.6.9436 to 0.6.10009, clicking either the saved event title or the date opened December 30, 2026 with the event. The cell below opened January 6, 2027 without it. The original profile and installation were retained. |
 | Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
 | Fossify Documents | 1.3.0 | x86-64 | ✓ | **✓** Created a text file with the save dialog of anyOS and wrote in it. The file has the text in anyOS, too. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Earlier test — Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Denied access to photos and videos twice. The gallery remained empty. Reopened and removed the app. Viewing and zooming were not tested in this run. |
-| Fossify Music Player | 1.8.6 | x86-64 | ? | **✗** anyOS 0.5.7397 VM (#2218, [#2535](https://github.com/brianmayclone/anyos/issues/2535)). Installed the APK. Opening an M4A directly closed the window. After permission, the library listed the recording but two playback attempts failed in the media session before decoding. A previous test played a tone while minimized. |
+| Fossify Music Player | 1.8.6 | x86-64 | ✓ | **✓** anyOS 0.6.8685 VM with the fix from 29 December 2026 (#2218, [#2535](https://github.com/brianmayclone/anyos/issues/2535)). Installed the APK. After refusing and later allowing access to music, the library listed an M4A and played it with sound. On 0.6.9435 a standard user installed it from the Store, and after a cold boot a song played from the library and when opened directly. Before the player has read the library once, opening a file directly closes it. |
 | Fractal Forge | 1.2.2 | x86-64 | ✓ | **✓** Opened the Mandelbrot set and zoomed into it with the mouse wheel. |
 | Freqcast | 3.24.0 | x86-64 | ✓ | **✗** anyOS 0.5.7397 VM (#2218, [#2536](https://github.com/brianmayclone/anyos/issues/2536)). Saved a local AAC station but reported a network error before requesting the audio in the isolated guest. An earlier online test played an Internet station. |
 | GeauxWeather | 1.0.25 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Searched for a city and got its current weather and the curve of the day. |
@@ -236,19 +236,19 @@ this round. The other seven apps ran from staged APKs.
 | InterTune | 0.13.7 | x86-64 | ✓ | **?** Finished the introduction and loaded the start page with pictures. No song was played. |
 | Jami | 20261208-01 | x86-64 | ✓ | **?** Opened the page to create an account. No account was created. |
 | Jellyfin | 2.7.3 | x86-64 | ✓ | **?** Opened the search for servers. It needs an own server. |
-| Joplin | 3.7.14 | x86-64 | ✓ | **✓** Wrote a note, the list shows it. The first start takes about ten seconds. |
+| Joplin | 3.7.14 | x86-64 | ✓ | **✗** Installed from the Store on 0.6.9436 as a normal user. The app shows and edits the text of notes in a WebView, so the text of a note can be neither read nor written ([#2901](https://github.com/brianmayclone/anyos/issues/2901)). With the stand-in for WebView a new note with a title appears in the list, and a note that was opened for editing kept its text. Before, the app ended there. An earlier build with a WebView wrote a note. After the upgrade to 0.6.10009 on the original profile, the app stayed open. New note showed “Error loading page” in the editor. The test did not establish that the note body could be edited. |
 | Jotdown | 3.7.0-FOSS | none | ✓ | **✓** Added a PDF from the folder of the user, it is on the shelf with its first page. |
 | Just (Video) Player | 0.217 | ARM64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Installed the APK and opened an Open Camera MP4 from Downloads. The picture moved and the capture contained its 1 kHz tone. The player declined an audio-only M4A. Seeking required dragging the slider in an earlier test. In the anyOS 0.6.7943 VM under the installer’s administrator account (#2218), the HTTPS download failed before installation. Playback could not be retested. |
 | Just Delete Me | 3.6 | ARM64 | ✓ | **?** Showed its list of websites. No link was opened. |
 | K-9 Mail | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to adding an account. No account was added. |
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
-| KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **✓** Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
+| KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **✓** Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. KeePassDX Free 4.6.3 from IzzyOnDroid, installed from the Store on 0.6.9436 with a personal administrator account, network and sound off: an empty vault in Documents was created, locked and opened again ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
 | Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
 | KnightLoader | 3.2.2 | ARM64 | ✓ | **?** Opened its start page. It needs a server of its own for downloads. |
 | Koler | 1.7.0 | x86-64 | ✓ | **?** Opened. It makes phone calls and shows contacts, AXE has neither. The app gets no access and says so. |
-| KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. |
+| KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. Also installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off. Its guide could be turned forward and back ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
 | LibreCrate | 0.7.0 | ARM64 | ✓ | **✓** Set a password, added a PDF to the encrypted vault and showed it. |
-| LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. |
+| LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. Version 26.8.4.1, installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off, opened a PDF file and marked a word found with its search ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. A double click on an FB2 book in the Finder opens it in the app. |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |
 | LibreTube | 32.1 | none | ✓ | **✓** Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
@@ -260,18 +260,18 @@ this round. The other seven apps ran from staged APKs.
 | MapFlip | 1.5.6 | x86-64 | ✓ | **✓** Turned a link of Apple Maps into coordinates. |
 | Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. Saved “test 7945” in QuickNote and read it back on the third app launch. The VM stayed running. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
-| Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
+| Material Files | 1.7.5 | x86-64 | ✓ | **✓** Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account. With network and audio disabled, the tester created an empty `Probe38.txt` in Documents and used **Save file** to copy it to Download. Both folders listed the file as 0 B. |
 | MeteoCompare | 1.28.0 | x86-64 | ✓ | **✓** Searched a town and compared the forecasts of nine weather models. |
 | Money Manager Ex | 5.6.3-release | x86-64 | ✓ | **✓** Created a database and an account and booked an expense, the balance was right after the second start. |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ | **✓** Played a film with sound that was opened from Finder. |
 | MPx Player | 2.8.24 | ARM64 | ✓ | **?** Opened and asked for the videos of the user. Nothing was played. |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ | **?** Opened the sign-in page and the settings. No connection was made. |
-| MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
+| MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Installed from [the Store on 0.6.9436](../everyday-80.md) and read a PDF chosen in the file dialog. After the [upgrade to 0.6.10009](../everyday-10009.md), Finder opened the same PDF in MuPDF and its text was visible. |
 | Myne | 5.2.0 | x86-64 | ✓ | **✓** Downloaded a book from its catalog and opened it in the built-in reader. |
 | Neo Store | 1.3.3 | x86-64 | ✓ | **?** Opened the setup. No app was installed. |
-| NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
+| NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. The Store installed 0.29.1 from F-Droid on 0.6.9436 in a personal administrator account with network and sound off. Its lists opened. Creating a channel group without a subscription showed an error message. On [0.6.10009](../everyday-10009.md), the same 0.29.1 installation kept the default resolution of 1080p across an app restart. The original 720p60 setting was restored. Playback was not tested in either 0.29.1 run ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
 | News Provider | 2.7.0 | x86-64 | ✓ | **✓** Added a news feed over the network and read an entry. |
-| Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
+| Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off. After access to videos and pictures was refused, the start page with **Log in** stayed open ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No sign-in. |
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ | **✓** Wrote a note, saved a backup to the desktop and imported it again. |
 | Notes Tech | 3.8.0 | x86-64 | ✓ | **✓** Wrote a note, it is saved and shown. |
@@ -284,7 +284,7 @@ this round. The other seven apps ran from staged APKs.
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenMultiMaps | 1.3.0 | ? | ? | **✗** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. In two guests the app closed before displaying a map because Android WebView was unavailable. A second Store error dialog interrupted the first removal test. The Store confirmed removal on a later attempt. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
-| Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. |
+| Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. In a [separate guest test](https://github.com/brianmayclone/anyos/issues/2884) on 0.6.9436, the Store installed 2026.12.23-1-FDroid. With location services disabled, the tester zoomed the world map, saved a point in Madagascar and reopened it from My Places. |
 | OsmAnd~ | 5.5.4 | ARM64 | ✓ | **✓** Loaded the detailed map of Liechtenstein and showed a place in Vaduz. |
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **✓** Found the sheet in a photo, straightened and cut it out. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
@@ -316,7 +316,7 @@ this round. The other seven apps ran from staged APKs.
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
 | Thenfold | 0.0.16-alpha.2 | none | ✓ | **✓** Wrote a diary entry, it was still there after the second start. |
 | Thirukural Daily | 1.3.1 | none | ✓ | **✓** Showed the verse of the day in Tamil script. |
-| Thunderbird: Free Your Inbox | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to the page for a new account. |
+| Thunderbird: Free Your Inbox | 26.1 | x86-64 | ✓ | **?** Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off. **Get started** led to the page for adding an account ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No sign-in. |
 | Time Tracking | 1.7.0 | ARM64 | ✓ | **✓** Checked in for work, the day shows the time. |
 | Tomato | 2.0.1 | x86-64 | ✓ | **✓** Started a timer, which counted down. |
 | Tor VPN Beta | 1.10.0Beta | ARM64 | ✓ | **?** Go and Rust. Opened the welcome page. No connection was made. |
@@ -332,7 +332,7 @@ this round. The other seven apps ran from staged APKs.
 | VLC | 3.7.2 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. The empty video library reopened after skipping the introduction. Two MP4 files contained identical H.264 packets, one with a silent AAC track and one remuxed without audio ([#2566](https://github.com/brianmayclone/anyos/issues/2566)). Both played offline via `axe open-with`, with matching video at frames 53, 98 and 143. Each guest file matched its HTTP source byte for byte. Via More → Streams over HTTP, the clip with AAC paused at frame 132 for three seconds and resumed to frame 177. The video-only file returned HTTP 206 but reached EOF before the player activity opened. Only the stream list appeared. Another video-only clip also showed no picture over HTTP. Both paired HTTP runs initially logged disabled video. The source and launch method differed between local and HTTP tests, so the cause remains open. In a separate run, selecting Landscape resized the player from 420×629 to 984×553 during playback. The picture stayed at frame 138 during a three-second pause and advanced to frame 182 after resuming. Sensor rotation and audio output were not tested. On 0.6.8350 (standard account), the same HTTP pair reproduced #2566. Both requests returned 206. Without audio, VLC reached EOF before VideoPlayerActivity and stayed on the stream list. With silent AAC, VLC used avcodec and gles2. The picture had visible block artifacts. Two screenshots saved 4.44 seconds apart during the pause were identical. The picture changed after playback resumed. With local files via `axe open-with`, both clips played using avcodec and gles2. The video-only clip showed frames 45 and 96 after a black first screenshot. The clip with silent AAC showed frames 53, 98 and 142. Both guest files matched their HTTP sources byte for byte. The two tests used different launch paths, so the cause remains open. Audio output was not checked. |
 | Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Saved a 15 s mono AAC-LC file at 48 kHz in Documents, listed it and played it to the end. The simulated microphone tone began after permission. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **?** Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
-| Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **✓** Searched, opened the article of the day with its pictures and scrolled in it. |
+| Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **✗** Installed from the Store on 0.6.9436 as a normal user. Without a WebView, articles are missing ([#2901](https://github.com/brianmayclone/anyos/issues/2901)). With the stand-in for WebView the article of the day opens with its picture, its bars and a notice in place of the text, and the app stays open. Before, it ended there. An earlier build with a WebView opened and scrolled an article with pictures. After the upgrade to 0.6.10009 on the original profile, the app stayed open. The Berlin search result opened with a photo and a notice in place of the article text. |
 | Word Hunter Pocket | 1.2.7 | ARM64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened a German book and looked at a word in it. The first page takes about ten seconds. |
 | XFiles | 1.8.0 | x86-64 | ✓ | **✓** Created a folder, searched for a file and went through the storage. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |

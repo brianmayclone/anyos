@@ -22,6 +22,7 @@ pub(crate) mod monitor;
 mod policy;
 pub(crate) mod msr;
 pub(crate) mod quiet;
+pub(crate) mod wakeups;
 
 // ── MSR Constants ───────────────────────────────────────────────────────────
 

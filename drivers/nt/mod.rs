@@ -27,6 +27,7 @@ mod wdfusb;
 mod wdi;
 mod wdm;
 mod wdinic;
+mod wdisae;
 
 pub(crate) use context::{intercept, uses_fpu};
 pub(crate) use memory::tick;
@@ -400,9 +401,12 @@ pub(crate) fn wake() {
         }
     }
 }
-/// A device was plugged in. A package without a user's choice will do.
-pub(crate) fn plugged(p: &PciDevice) {
+/// A device was plugged in. The packages known so far were read without it.
+pub(crate) fn plugging() {
     *PACKAGES.lock() = None;
+}
+/// No driver of anyOS took it. A package without a user's choice will do.
+pub(crate) fn plugged(p: &PciDevice) {
     if READY.load(core::sync::atomic::Ordering::Acquire) {
         if let Some(package) = choose(p) {
             launch(package, p);

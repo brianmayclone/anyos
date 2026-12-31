@@ -15,13 +15,11 @@ struct Search {
     reload: ui::Button,
     timer: u32,
     devices: Rc<RefCell<Vec<Device>>>,
-    editable: bool,
 }
 fn start(
     choices: ui::DropDown,
     reload: ui::Button,
     devices: Rc<RefCell<Vec<Device>>>,
-    editable: bool,
 ) {
     if BUSY.swap(true, Ordering::Acquire) {
         return;
@@ -42,7 +40,6 @@ fn start(
         reload,
         timer: 0,
         devices,
-        editable,
     }));
     unsafe {
         (*ptr).timer = ui::set_timer_raw(100, poll, ptr as u64);
@@ -81,7 +78,7 @@ extern "C" fn poll(_: u32, _: u32, user: u64) {
     drop(devices);
     s.choices.set_items(&items);
     s.choices.set_selected_index(0);
-    s.choices.set_enabled(enabled && s.editable);
+    s.choices.set_enabled(enabled);
 }
 pub(super) fn build(
     row: &ui::View,
@@ -89,7 +86,6 @@ pub(super) fn build(
     field: ui::TextField,
     status: ui::Label,
     save: ui::Button,
-    editable: bool,
 ) {
     let reload = ui::Button::new(t("Refresh"));
     reload.set_dock(ui::DOCK_RIGHT);
@@ -142,6 +138,6 @@ pub(super) fn build(
         status.set_tooltip(t(message));
     });
     let again = devices.clone();
-    reload.on_click(move |_| start(choices, reload, again.clone(), editable));
-    start(choices, reload, devices, editable);
+    reload.on_click(move |_| start(choices, reload, again.clone()));
+    start(choices, reload, devices);
 }

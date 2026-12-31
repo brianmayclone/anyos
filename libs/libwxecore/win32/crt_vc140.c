@@ -17,7 +17,7 @@ extern int iswctype(u16, u16);
 extern char *fgets(char *, int, void *);
 extern int fputs(const char *, void *);
 extern u32 __stdcall ResumeThread(u32), GetCurrentProcess(void), TlsAlloc(void);
-extern int __stdcall CloseHandle(u32), TerminateProcess(u32, u32), TlsSetValue(u32, void *), TlsFree(u32);
+extern int __stdcall CloseHandle(u32), TlsSetValue(u32, void *), TlsFree(u32);
 extern void *__stdcall TlsGetValue(u32);
 extern int __stdcall GetProcessTimes(u32, int64_t *, int64_t *, int64_t *, int64_t *);
 extern void __stdcall GetSystemTimeAsFileTime(int64_t *);
@@ -43,10 +43,6 @@ CRT void *_recalloc(void *p, size_t n, size_t width) {
 
 CRT int _seh_filter_dll(u32 code, void *info) { return code == 0xe06d7363 ? _seh_filter_exe(code, info) : 0; }
 CRT void _c_exit(void) {}
-// STATUS_INVALID_CRUNTIME_PARAMETER
-CRT __declspec(noreturn) void _invalid_parameter_noinfo_noreturn(void) {
-    for (;;) TerminateProcess(GetCurrentProcess(), 0xc0000417);
-}
 
 // The thread of _beginthread closes its own handle at the end.
 typedef struct {
@@ -111,14 +107,15 @@ CRT int64_t _mktime64(int *tm) {
         *_errno() = 22;
         return -1;
     }
-    int month = tm[4] % 12, year = tm[5] + tm[4] / 12 + 1900;
+    int month = tm[4] % 12;
+    int64_t year = (int64_t)tm[5] + tm[4] / 12 + 1900;
     if (month < 0) month += 12, year--;
     int64_t seconds = -1;
     if (year >= 1969 && year <= 3001) {
         static const u16 before[] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
-        int past = year - (month < 2);
-        int days = (year - 1970) * 365 + (past / 4 - past / 100 + past / 400) - 477 + before[month] + tm[3] - 1;
-        seconds = (int64_t)days * 86400 + (int64_t)tm[2] * 3600 + (int64_t)tm[1] * 60 + tm[0];
+        int past = (int)year - (month < 2);
+        int64_t days = (year - 1970) * 365 + (past / 4 - past / 100 + past / 400) - 477 + before[month] + tm[3] - 1;
+        seconds = days * 86400 + (int64_t)tm[2] * 3600 + (int64_t)tm[1] * 60 + tm[0];
     }
     if (seconds < 0 || _gmtime64_s(tm, &seconds)) {
         *_errno() = 22;
@@ -126,6 +123,7 @@ CRT int64_t _mktime64(int *tm) {
     }
     return seconds;
 }
+CRT int64_t _mkgmtime64(int *tm) { return _mktime64(tm); }
 CRT int mktime(int *tm) { // MSVCRT keeps a 32-bit time_t
     int64_t seconds = _mktime64(tm);
     return seconds > INT32_MAX ? -1 : (int)seconds;
@@ -167,4 +165,21 @@ CRT int fputws(const u16 *text, void *stream) {
     if (bytes && WideCharToMultiByte(0, 0, text, -1, bytes, need, NULL, NULL)) result = fputs(bytes, stream);
     free(bytes);
     return result;
+}
+
+// Take a snapshot before calling user code. The handler can replace itself.
+typedef int (__cdecl *NewHandler)(size_t);
+static NewHandler new_handler;
+
+CRT NewHandler _set_new_handler(NewHandler handler) {
+    return __atomic_exchange_n(&new_handler, handler, __ATOMIC_ACQ_REL);
+}
+
+CRT NewHandler _query_new_handler(void) {
+    return __atomic_load_n(&new_handler, __ATOMIC_ACQUIRE);
+}
+
+CRT int _callnewh(size_t size) {
+    NewHandler handler = _query_new_handler();
+    return handler && handler(size);
 }

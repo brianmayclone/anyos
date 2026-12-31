@@ -56,6 +56,8 @@ pub const KIND_LINK_LABEL: u32 = 49;
 pub const KIND_ANTI_ALIAS_FILTER_CONTAINER: u32 = 50;
 pub const KIND_RICH_TEXT_EDITOR: u32 = 51;
 pub const KIND_TIMELINE: u32 = 52;
+pub const KIND_TILE_GRID: u32 = 53;
+pub const KIND_SUGGESTION_LIST: u32 = 54;
 
 // ── DockStyle constants ─────────────────────────────────────────────
 
@@ -239,6 +241,7 @@ struct AnyuiLib {
     textfield_set_password: extern "C" fn(u32, u32),
     textfield_insert_char: Option<extern "C" fn(u32, u32) -> u32>,
     radiobutton_set_pass_enter: Option<extern "C" fn(u32, u32) -> u32>,
+    checkbox_set_pass_enter: Option<extern "C" fn(u32, u32) -> u32>,
     textfield_set_capture_tab: Option<extern "C" fn(u32, u32) -> u32>,
     deferred_tab: Option<extern "C" fn(u32, u32) -> u32>,
     textfield_set_placeholder: extern "C" fn(u32, *const u8, u32),
@@ -250,6 +253,7 @@ struct AnyuiLib {
     textfield_get_selection: extern "C" fn(u32, *mut u32, *mut u32) -> u32,
     textfield_wrap_lines: Option<extern "C" fn(u32, u32) -> u32>,
     textfield_set_max_length: extern "C" fn(u32, u32),
+    textfield_set_progress: Option<extern "C" fn(u32, u32, u32)>,
     textarea_set_read_only: extern "C" fn(u32, u32),
     textarea_select_all: extern "C" fn(u32),
     textarea_set_cursor: extern "C" fn(u32, u32),
@@ -549,6 +553,11 @@ struct AnyuiLib {
     on_menu_item_fn: extern "C" fn(u32, Callback, u64),
     // TabBar extensions
     pub(crate) tabbar_set_pinned: Option<extern "C" fn(u32, u32, u32)>,
+    pub(crate) tabbar_set_busy: Option<extern "C" fn(u32, u32, u32)>,
+    pub(crate) tile_grid_set_options: Option<extern "C" fn(u32, u32, u32, u32)>,
+    pub(crate) tile_grid_set_picture: Option<unsafe extern "C" fn(u32, u32, *const u32, u32, u32, u32)>,
+    pub(crate) tile_grid_full_height: Option<extern "C" fn(u32, u32) -> u32>,
+    pub(crate) tile_grid_take_move: Option<extern "C" fn(u32) -> u32>,
     pub(crate) tabbar_get_pressed: Option<extern "C" fn(u32) -> u32>,
     pub(crate) tabbar_show_plus: extern "C" fn(u32, u32),
     pub(crate) tabbar_set_tab_icon: extern "C" fn(u32, u32, *const u32, u32, u32),
@@ -694,6 +703,7 @@ pub fn init() -> bool {
             textfield_set_password: resolve(&handle, "anyui_textfield_set_password"),
             textfield_insert_char: resolve_optional(&handle, "anyui_textfield_insert_char"),
             radiobutton_set_pass_enter: resolve_optional(&handle, "anyui_radiobutton_set_pass_enter"),
+            checkbox_set_pass_enter: resolve_optional(&handle, "anyui_checkbox_set_pass_enter"),
             textfield_set_capture_tab: resolve_optional(&handle, "anyui_textfield_set_capture_tab"),
             deferred_tab: resolve_optional(&handle, "anyui_deferred_tab"),
             textfield_set_placeholder: resolve(&handle, "anyui_textfield_set_placeholder"),
@@ -705,6 +715,7 @@ pub fn init() -> bool {
             textfield_get_selection: resolve(&handle, "anyui_textfield_get_selection"),
             textfield_wrap_lines: resolve_optional(&handle, "anyui_textfield_wrap_lines"),
             textfield_set_max_length: resolve(&handle, "anyui_textfield_set_max_length"),
+            textfield_set_progress: resolve_optional(&handle, "anyui_textfield_set_progress"),
             textarea_set_read_only: resolve(&handle, "anyui_textarea_set_read_only"),
             textarea_select_all: resolve(&handle, "anyui_textarea_select_all"),
             textarea_set_cursor: resolve(&handle, "anyui_textarea_set_cursor"),
@@ -1024,6 +1035,11 @@ pub fn init() -> bool {
             update_menu_item_fn: resolve(&handle, "anyui_update_menu_item"),
             on_menu_item_fn: resolve(&handle, "anyui_on_menu_item"),
             tabbar_set_pinned: resolve_optional(&handle, "anyui_tabbar_set_pinned"),
+            tabbar_set_busy: resolve_optional(&handle, "anyui_tabbar_set_busy"),
+            tile_grid_set_options: resolve_optional(&handle, "anyui_tile_grid_set_options"),
+            tile_grid_set_picture: resolve_optional(&handle, "anyui_tile_grid_set_picture"),
+            tile_grid_full_height: resolve_optional(&handle, "anyui_tile_grid_full_height"),
+            tile_grid_take_move: resolve_optional(&handle, "anyui_tile_grid_take_move"),
             tabbar_get_pressed: resolve_optional(&handle, "anyui_tabbar_get_pressed"),
             tabbar_show_plus: resolve(&handle, "anyui_tabbar_show_plus"),
             tabbar_set_tab_icon: resolve(&handle, "anyui_tabbar_set_tab_icon"),
@@ -1157,6 +1173,14 @@ impl Control {
     /// Wrap a raw control ID.
     pub fn from_id(id: u32) -> Self {
         Self { id }
+    }
+
+    /// Reserve Tab and Shift+Tab of a text or date field for its key handler. A
+    /// date field moves between its parts first. Off by default.
+    /// Without an on_key_down handler, normal focus traversal still applies.
+    /// Returns false if the library lacks this option or the field is gone.
+    pub fn set_capture_tab(&self, enabled: bool) -> bool {
+        lib().textfield_set_capture_tab.is_some_and(|set| set(self.id, enabled as u32) != 0)
     }
 
     /// Create a control of a kind that is known only at run time, such as one
@@ -1973,7 +1997,8 @@ pub fn marshal_dispatch(cb: extern "C" fn(u64), userdata: u64) {
 }
 
 /// Draw a control that belongs to no window. `look` holds its value, the bits
-/// 1 pressed, 2 disabled, 4 focused, 8 under the pointer, and a colour or 0.
+/// 1 pressed, 2 disabled, 4 focused, 8 under the pointer, 16 on a dark and 32 on
+/// a light background whatever the desktop has, and a colour or 0.
 /// `size` is logical, `width` and `height` are the pixels. False with an older libanyui.
 pub fn draw_control(kind: u32, look: [u32; 3], size: (u32, u32), text: &str, pixels: &mut [u32], width: u32, height: u32) -> bool {
     pixels.len() as u64 >= width as u64 * height as u64

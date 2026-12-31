@@ -56,35 +56,8 @@ EXPORT int GetOverlappedResultEx(uintptr_t file, volatile uint64_t *overlapped, 
     return GetOverlappedResult(file, (void *)overlapped, bytes, 0);
 }
 
-// Windows starts a crashed program again with this command line. anyOS leaves
-// that to the user, the registration itself is checked and kept.
-static u16 restart_line[1024];
-static u32 restart_flags = ~0u;
-EXPORT u32 RegisterApplicationRestart(const u16 *line, u32 flags) {
-    u32 n = 0;
-    if (flags & ~15u) return 0x80070057;
-    while (line && line[n]) if (++n >= 1024) return 0x80070057;
-    for (u32 i = 0; i < n; ++i) restart_line[i] = line[i];
-    restart_line[n] = 0;
-    restart_flags = flags;
-    return 0;
-}
-EXPORT u32 UnregisterApplicationRestart(void) {
-    restart_flags = ~0u;
-    return 0;
-}
-EXPORT u32 GetApplicationRestartSettings(uintptr_t process, u16 *line, u32 *length, u32 *flags) {
-    if (!length || (process != UINTPTR_MAX && !GetProcessId(process))) return 0x80070057;
-    if (process != UINTPTR_MAX || restart_flags == ~0u) return 0x80070490; // not registered
-    u32 n = 1;
-    while (restart_line[n - 1]) ++n;
-    u32 room = *length;
-    *length = n;
-    if (!line || room < n) return line ? 0x8007007a : 0;
-    for (u32 i = 0; i < n; ++i) line[i] = restart_line[i];
-    if (flags) *flags = restart_flags;
-    return 0;
-}
+#include "application_restart.h"
+
 EXPORT u32 RegisterApplicationRecoveryCallback(void *callback, void *context, u32 interval, u32 flags) {
     (void)context;
     return !callback || interval > 300000 || flags ? 0x80070057 : 0;

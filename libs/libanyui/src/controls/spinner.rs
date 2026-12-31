@@ -1,4 +1,5 @@
 use crate::control::{prepare_render, Control, ControlBase, ControlKind};
+use super::ring;
 use crate::{draw, motion};
 
 // Legacy clients still set an explicit phase from 0..48.
@@ -64,23 +65,6 @@ impl Control for Spinner {
         }
         let x = ctx.x + ((ctx.w - d) / 2) as i32;
         let y = ctx.y + ((ctx.h - d) / 2) as i32;
-        let ring = Ring::new(d, start, sweep);
-        for j in 0..d {
-            for i in 0..d {
-                let alpha = ring.alpha(i, j);
-                if alpha != 0 {
-                    draw::blend_at(
-                        surface,
-                        x + i as i32,
-                        y + j as i32,
-                        (color & 0xFFFFFF) | ((alpha * (color >> 24) / 255) << 24),
-                    );
-                }
-            }
-        }
+        ring::draw(surface, x, y, d, color, start, sweep);
     }
 }
-
-#[path = "ring.rs"]
-mod ring;
-use ring::Ring;

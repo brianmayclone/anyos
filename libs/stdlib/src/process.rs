@@ -193,23 +193,35 @@ pub const SIGCONT: u32 = 18;
 ///
 /// This function does not return.
 pub fn shutdown() -> ! {
-    syscall1(SYS_SHUTDOWN, 0);
-    loop {}
+    request_power_off(false);
+    refused()
 }
 
 /// Reboot the system. Requires `CAP_SYSTEM`.
 ///
 /// This function does not return.
 pub fn reboot() -> ! {
-    syscall1(SYS_SHUTDOWN, 1);
-    loop {}
+    request_power_off(true);
+    refused()
+}
+
+/// Like `shutdown` and `reboot`, but returns when the kernel refuses it.
+pub fn request_power_off(restart: bool) {
+    syscall1(SYS_SHUTDOWN, restart as u64);
+}
+
+/// The caller has no way on, but must not keep a processor busy either.
+fn refused() -> ! {
+    loop {
+        sleep(1000);
+    }
 }
 
 /// Like `shutdown` and `reboot`, for the program that has already drawn the
 /// last picture: the kernel leaves it on the screen.
 pub fn power_off(restart: bool) -> ! {
     syscall1(SYS_SHUTDOWN, 2 | restart as u64);
-    loop {}
+    refused()
 }
 
 /// Fork the current process. Returns:
@@ -723,6 +735,13 @@ pub fn get_capabilities() -> u32 {
 /// the same user on this computer when they listen. There is no way back.
 pub fn listen_only_locally() -> bool {
     syscall1(SYS_LOCAL_ONLY, 1) == 1
+}
+
+/// From now on this process and those that it starts have only their memory, the
+/// time and what is open already. There is no way back. A program does this
+/// before it handles pages of others. False if the kernel cannot do it.
+pub fn draw_only() -> bool {
+    syscall1(SYS_DRAW_ONLY, 1) == 1
 }
 
 /// Return the calling thread's user ID.

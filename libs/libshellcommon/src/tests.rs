@@ -96,3 +96,31 @@ fn a_pipeline_expands_its_words_later() {
     assert_eq!(shell::expand_line("echo '$HOME' \"a b\"", "/"), ["echo", "$HOME", "a b"]);
     assert_eq!(shell::expand_line("echo $(date) | cat", "/").join(" "), "echo $(date) | cat");
 }
+
+#[test]
+fn line_ends_are_completed_once() {
+    let all = b"one\ntwo\r\n\n\x0b\x0c\rthree \xc3\xa4\n";
+    let complete = b"one\r\ntwo\r\n\r\n\x0b\x0c\rthree \xc3\xa4\r\n";
+    for at in 0..=all.len() {
+        let mut last = 0;
+        let mut out = crate::complete_line_ends(&all[..at], &mut last);
+        out.extend(crate::complete_line_ends(&all[at..], &mut last));
+        assert_eq!(out, complete, "{at}");
+    }
+}
+
+#[test]
+fn a_part_of_a_variable_can_be_removed() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|failed| failed.into_inner());
+    anyos_std::env::set("cut_path", "/a b/file.tar.gz");
+    anyos_std::env::set("cut_end", ".gz");
+    for (words, result) in [
+        ("\"${cut_path%.*}\"", "/a b/file.tar"), ("\"${cut_path%%.*}\"", "/a b/file"),
+        ("\"${cut_path#*/}\"", "a b/file.tar.gz"), ("\"${cut_path##*/}\"", "file.tar.gz"),
+        ("${cut_path##*/}", "file.tar.gz"), ("\"${cut_path%$cut_end}\"", "/a b/file.tar"),
+        ("\"${cut_path%.zip}\"", "/a b/file.tar.gz"), ("${cut_path##*/}.new", "file.tar.gz.new"),
+        ("${cut_none%x}-", "-"), ("${cut_none:-a%b}", "a%b"), ("${#cut_end}", "3"),
+    ] {
+        assert_eq!(shell::expand_args(words, "/"), [result], "{words}");
+    }
+}

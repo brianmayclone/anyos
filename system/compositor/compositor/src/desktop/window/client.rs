@@ -95,6 +95,7 @@ impl Desktop {
         };
 
         self.windows.push(win);
+        self.hide_new_window(app_tid, id);
         self.assign_fkey_slot(id);
         self.focus_window(id);
 
@@ -185,6 +186,7 @@ impl Desktop {
         };
 
         self.windows.push(win);
+        self.hide_new_window(app_tid, id);
         self.assign_fkey_slot(id);
         self.focus_window(id);
 
@@ -294,6 +296,7 @@ impl Desktop {
                 self.focus_window_no_render(id);
             }
         }
+        self.hide_new_window(app_tid, id);
         // Emit each window event in one write. Formatting directly to stdout
         // allows concurrent kernel traces to split a field between writes.
         let event = alloc::format!(

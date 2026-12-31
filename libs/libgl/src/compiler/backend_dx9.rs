@@ -126,6 +126,7 @@ const D3DSIO_NRM: u32    = 36;
 const D3DSIO_SINCOS: u32 = 37;
 const D3DSIO_ABS: u32    = 35;
 const D3DSIO_DEF: u32    = 81;
+const D3DSIO_TEXKILL: u32 = 65;
 const D3DSIO_TEXLD: u32  = 66;
 
 // ── Register types ──────────────────────────────────────
@@ -670,6 +671,17 @@ fn emit_inst(ctx: &mut CompileCtx, inst: &Inst, program: &ir::Program, is_vertex
             ctx.emit_mov(D3DSPR_TEXCRDOUT, *idx, st, sn);
         }
 
+        Inst::DiscardIf(cond) => {
+            // TEXKILL reads a destination operand and tests for negative
+            // components. Broadcast min(x, -x) to ignore the other lanes.
+            let tmp = ctx.scratch();
+            let x = src_token_broadcast(D3DSPR_TEMP, *cond, 0);
+            ctx.bc.push(D3DSIO_MIN | (3 << 24));
+            ctx.bc.push(dst_token(D3DSPR_TEMP, tmp, D3DSP_WRITEMASK_ALL));
+            ctx.bc.push(x);
+            ctx.bc.push(x | D3DSPSM_NEG);
+            ctx.emit_1dst_0src(D3DSIO_TEXKILL | (1 << 24), D3DSPR_TEMP, tmp);
+        }
         Inst::Discard => {
             // DX9 SM2.0: texkill — discard if any component of src is < 0
             // Not implemented for DX9 backend yet; ignore.

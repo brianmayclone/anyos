@@ -2,7 +2,7 @@
 use super::disk::Disk;
 use super::import::import;
 use super::merge::{merge, steps};
-use super::{writer, Owner};
+use super::{grants, writer, Owner, MAKE, PUT, REMOVE};
 use crate::fs::file::FileFlags;
 use crate::fs::exfat::links_test::{self, Random};
 use crate::fs::vfs::{self, extent_test::{on_test_disk, on_test_volume, remount, MOUNT}, FsError};
@@ -247,6 +247,77 @@ fn joins_services() -> Result<Vec<bool>, u32> {
     merge(&disk)?;
     let above = there(&disk, "KServices") && !there(&disk, "KServices\\KPlain");
     Ok(vec![plain, own, above])
+}
+
+/// The list opens a key of the machine to its users, and nothing else.
+fn lists_open() -> Result<Vec<bool>, u32> {
+    const SOFTWARE: &str = "K800000023\\KSOFTWARE";
+    let (disk, _) = Disk::open(&format!("{MOUNT}/lists"), LIMIT)?;
+    let list = |entries: &[(u8, u8, u32, &[u8])]| {
+        let mut all = vec![];
+        for &(kind, flags, mask, sid) in entries {
+            all.extend_from_slice(&[kind, flags, 8 + sid.len() as u8, 0]);
+            all.extend_from_slice(&mask.to_le_bytes());
+            all.extend_from_slice(sid);
+        }
+        let mut out = vec![0, 0, 0, 0, 2, 0, 8 + all.len() as u8, 0, entries.len() as u8, 0, 0, 0];
+        out.extend_from_slice(&all);
+        out
+    };
+    let users: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0, 0];
+    let admins: &[u8] = &[1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0];
+    const ALL: u32 = 0x1000_0000;
+    for key in ["K800000023", SOFTWARE, "K800000023\\KSYSTEM", "K800000003"] {
+        make(&disk, key)?;
+    }
+    for key in ["Plain", "Open", "Open\\KBelow", "Open\\KClosed", "Here", "Here\\KBelow", "Admins", "Deny", "Values", "Damaged"] {
+        make(&disk, &format!("{SOFTWARE}\\K{key}"))?;
+    }
+    let set = |key: &str, data: &[u8]| put(&disk, &format!("{SOFTWARE}\\K{key}\\S"), data);
+    // The entry that the service of Steam sets for its key
+    set("Open", &list(&[(0, 3, ALL, users), (0, 3, ALL, admins)]))?;
+    set("Open\\KClosed", &list(&[(0, 3, ALL, admins), (0, 3, 0x20019, users)]))?;
+    set("Here", &list(&[(0, 0, ALL, users)]))?;
+    set("Admins", &list(&[(0, 3, ALL, admins)]))?;
+    set("Deny", &list(&[(0, 3, ALL, users), (1, 3, 2, users)]))?;
+    set("Values", &list(&[(0, 3, 2, users)]))?;
+    let whole = list(&[(0, 3, ALL, users)]);
+    set("Damaged", &whole[..whole.len() - 3])?;
+    for key in ["K800000023\\KSYSTEM", "K800000003"] {
+        put(&disk, &format!("{key}\\S"), &whole)?;
+    }
+    let ask = |op: u32, name: &str| grants::allow(&disk, op, &format!("{SOFTWARE}\\K{name}"), 8);
+    let open = [(PUT, "Open\\VX"), (REMOVE, "Open\\VX"), (MAKE, "Open\\KNew"), (PUT, "Open\\KBelow\\VX"), (REMOVE, "Open\\KBelow"),
+        (PUT, "Here\\VX"), (PUT, "Values\\VX")].iter().all(|&(op, name)| ask(op, name).is_ok());
+    let closed = [(PUT, "Plain\\VX"), (MAKE, "Plain\\KNew"), (REMOVE, "Plain"), (PUT, "Open\\KClosed\\VX"), (REMOVE, "Open\\KClosed"),
+        (PUT, "Here\\KBelow\\VX"), (PUT, "Admins\\VX"), (PUT, "Deny\\VX"), (MAKE, "Values\\KNew"), (REMOVE, "Values"), (PUT, "Damaged\\VX"),
+        (MAKE, "New")].iter().all(|&(op, name)| ask(op, name) == Err(5));
+    let own = [PUT, REMOVE].iter().all(|&op| ask(op, "Open\\S") == Err(5) && ask(op, "Open\\KBelow\\S") == Err(5));
+    let there = ask(MAKE, "Plain") == Err(183) && grants::allow(&disk, MAKE, "K800000023", 0) == Err(183);
+    let others = ["K800000023\\KSYSTEM\\VX", "K800000023\\Ksystem\\VX", "K800000003\\VX"].iter().all(|name| grants::allow(&disk, PUT, name, 8) == Err(5));
+    // Not even a list on SOFTWARE itself or in these parts opens them.
+    put(&disk, &format!("{SOFTWARE}\\S"), &whole)?;
+    let mut parts = ask(PUT, "Plain\\VX") == Err(5) && grants::allow(&disk, PUT, &format!("{SOFTWARE}\\VX"), 8) == Err(5);
+    make(&disk, &format!("{SOFTWARE}\\KWOW6432NODE"))?;
+    for part in ["CLASSES", "clients", "MICROSOFT", "POLICIES", "REGISTEREDAPPLICATIONS"] {
+        for key in [String::from(part), format!("WOW6432NODE\\K{part}")] {
+            make(&disk, &format!("{SOFTWARE}\\K{key}"))?;
+            make(&disk, &format!("{SOFTWARE}\\K{key}\\KBELOW"))?;
+            set(&key, &whole)?;
+            set(&format!("{key}\\KBELOW"), &whole)?;
+            parts &= ask(PUT, &format!("{key}\\VX")) == Err(5) && ask(PUT, &format!("{key}\\KBELOW\\VX")) == Err(5);
+        }
+    }
+    let sized = |size: usize| grants::allow(&disk, PUT, &format!("{SOFTWARE}\\KOpen\\VX"), size);
+    let mut limits = sized(grants::VALUE).is_ok() && sized(grants::VALUE + 1) == Err(1450);
+    for i in 0..grants::ENTRIES {
+        put(&disk, &format!("{SOFTWARE}\\KHere\\V{i}"), &[0; 8])?;
+    }
+    limits &= ask(PUT, "Here\\VX") == Err(1450) && ask(PUT, "Here\\V0").is_ok() && ask(REMOVE, "Here\\V0").is_ok() && ask(MAKE, "Here\\KNew").is_ok();
+    let asks = Owner::Machine.lists_serve(1000, false)
+        && [(Owner::Machine, 999, false), (Owner::Machine, 1000, true), (Owner::User(1000), 1000, false)]
+            .iter().all(|&(owner, uid, sandboxed)| !owner.lists_serve(uid, sandboxed));
+    Ok(vec![open, closed, own, there, others, parts, limits, asks])
 }
 
 /// Without room the registry stays usable, and the step succeeds later.
@@ -555,5 +626,8 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "an open key gives nothing to one that is there", "the old keys stay", "it happens once"], joins);
     run("joins again", &["it was stopped at each change", "the next start gets the same result", "a key is never there without its list"], joins_again);
     run("joins services", &["services with ordinary rights come along", "one with its own rights does not", "nor below a key with its own"], joins_services);
+    run("lists of keys", &["a list for users opens its key and those below", "every other key stays closed to them", "nobody but administrators changes a list",
+        "a key that is there is reported as such", "no list opens SYSTEM or another part",
+        "nor what decides about other programs", "size and number are limited", "they serve neither system accounts nor a sandbox"], lists_open);
     run("joins on a full disk", &["a full disk refuses it", "both registries stay as they were", "with room it succeeds"], joins_full);
 }

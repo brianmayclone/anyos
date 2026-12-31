@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// NtQuerySystemInformation: basic information and the process list with this
-// process and its threads. PE32 and PE32+.
+// NtQuerySystemInformation: basic information, processor times and the process
+// list with this process and its threads. PE32 and PE32+.
 #include <stdint.h>
 #include <stddef.h>
 typedef uint32_t U;
@@ -49,6 +49,17 @@ void mainCRTStartup(void) {
         p += next;
     }
     CHECK(own == 1 && main_thread == 1 && second == 1);
+    // Times of every processor, which os.cpus() of Node.js reads. Idle time is part of kernel time.
+    U count = 0;
+    CHECK(!NtQuerySystemInformation(0, data, BASIC, &need) && (count = data[P == 4 ? 40 : 56]) && count <= 64);
+    CHECK(NtQuerySystemInformation(8, data, 47, &need) == 0xc0000004 && need == 48 * count);
+    CHECK(!NtQuerySystemInformation(8, data, 48 * count, &need) && need == 48 * count);
+    uint64_t *times = (uint64_t *)data, all = 0;
+    for (U i = 0; i < count; ++i) {
+        CHECK(times[6 * i + 1] >= times[6 * i]);
+        all += times[6 * i + 1] + times[6 * i + 2];
+    }
+    CHECK(all);
     CHECK(NtQuerySystemInformation(0x7fff, data, sizeof data, &need) == 0xc0000003);
     ExitProcess(0);
 }

@@ -79,6 +79,8 @@ file(GLOB_RECURSE ANYOS_SELFHOST_ANYRC_SRCS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/stdlib/*"
   "${CMAKE_SOURCE_DIR}/libs/libstd/*"
   "${CMAKE_SOURCE_DIR}/libs/libheap/*"
+  "${CMAKE_SOURCE_DIR}/libs/libuserdirs/*"
+  "${CMAKE_SOURCE_DIR}/libs/libusermove/*"
   "${CMAKE_SOURCE_DIR}/libs/dynlink/*"
   "${CMAKE_SOURCE_DIR}/libs/libcorevm_client/*"
   "${CMAKE_SOURCE_DIR}/libs/libhttp_client/*"
@@ -147,6 +149,10 @@ add_custom_command(
     -DDST=${ANYOS_SELFHOST_ROOT}/libs/libheap
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libuserdirs
+    -DDST=${ANYOS_SELFHOST_ROOT}/libs/libuserdirs
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/dynlink
     -DDST=${ANYOS_SELFHOST_ROOT}/libs/dynlink
     -P ${FILTERED_COPY_SCRIPT}
@@ -211,6 +217,7 @@ file(GLOB_RECURSE ANYOS_SOURCE_MIRROR_DEPS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libstd/Cargo.lock"
   "${CMAKE_SOURCE_DIR}/libs/libstd/src/*"
   "${CMAKE_SOURCE_DIR}/libs/libheap/*"
+  "${CMAKE_SOURCE_DIR}/libs/libuserdirs/*"
   "${CMAKE_SOURCE_DIR}/libs/dynlink/*"
   "${CMAKE_SOURCE_DIR}/libs/libcorevm_client/*"
   "${CMAKE_SOURCE_DIR}/libs/libhttp_client/*"
@@ -282,6 +289,10 @@ add_custom_command(
     -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libheap
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libuserdirs
+    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libuserdirs
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/dynlink
     -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/dynlink
     -P ${FILTERED_COPY_SCRIPT}
@@ -349,6 +360,7 @@ set(STDLIB_DEPS
   ${CMAKE_SOURCE_DIR}/libs/stdlib/link.ld
   ${CMAKE_SOURCE_DIR}/libs/libheap/Cargo.toml
   ${CMAKE_SOURCE_DIR}/libs/libheap/src/lib.rs
+  ${CMAKE_SOURCE_DIR}/libs/libuserdirs/Cargo.toml
   ${USER_TARGET_JSON}
 )
 
@@ -374,6 +386,8 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.c" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.gradle" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.sed"
   "${CMAKE_SOURCE_DIR}/libs/libgl/src/rasterizer/terrain.glsl"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/build.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwxecore/keyboard_tables.rs"
+  "${CMAKE_SOURCE_DIR}/kernel/src/drivers/input/layout/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/msvcrt.asm"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/win32/*.asm"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/*.h"
@@ -420,6 +434,16 @@ file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
 )
 
 list(APPEND _WS_RS "${CMAKE_SOURCE_DIR}/apps/contacts/mcp.json" ${_GPU_API} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
+# Store and mxe embed these inputs at compile time. The runtime tables
+# copied by store-data below do not need a workspace rebuild.
+list(APPEND _WS_RS
+  "${CMAKE_SOURCE_DIR}/libs/libmxecore/catalog.tsv"
+  "${CMAKE_SOURCE_DIR}/libs/libmsstore/winget/catalog.tsv"
+  "${CMAKE_SOURCE_DIR}/apps/store/android-categories.tsv"
+  "${CMAKE_SOURCE_DIR}/apps/store/debian-companions.tsv"
+  "${CMAKE_SOURCE_DIR}/apps/store/debian-icons.tsv"
+  "${CMAKE_SOURCE_DIR}/apps/store/vendor-icons.tsv"
+  "${CMAKE_SOURCE_DIR}/assets/screenshots/anyos-blender-cycles.png")
 # The certificate tool embeds its CA bundle and compiles a defensive C adapter.
 list(APPEND _WS_RS
   "${CMAKE_SOURCE_DIR}/apps/anysonar/cert_validate.c"
@@ -439,7 +463,7 @@ if(ANYOS_ARCH STREQUAL "arm64")
   # surf/libhttp TLS now pure Rust (libtls), but libhttp .so build is x86_64-only for now
   list(APPEND _WS_EXCLUDES "--exclude;surf")
 endif()
-option(ANYOS_WEB_VIEW "Include the service that shows web pages for other systems' programs (work in progress)" OFF)
+option(ANYOS_WEB_VIEW "Include the service that shows web pages for other systems' programs" ON)
 if(NOT ANYOS_WEB_VIEW)
   list(APPEND _WS_EXCLUDES "--exclude;webview")
 endif()
@@ -716,8 +740,10 @@ include("${CMAKE_SOURCE_DIR}/cmake/Video.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/Direct3D9.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/Direct3D11.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/Direct3D11x32.cmake")
+include("${CMAKE_SOURCE_DIR}/cmake/Direct3D9x64.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/Direct3D12.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/Direct3DCompiler.cmake")
+include("${CMAKE_SOURCE_DIR}/cmake/VulkanLoader.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/OpenGL.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/GraphicsService.cmake")
 add_dll(uisys ${CMAKE_SOURCE_DIR}/libs/uisys)
@@ -1009,6 +1035,7 @@ add_rust_user_program(date)
 add_rust_user_program(sleep)
 add_rust_user_program(time)
 add_rust_user_program(hostname)
+add_rust_user_program(settingsctl)
 add_rust_user_program(ftp)
 add_rust_user_program(wget)
 add_rust_user_program(curl)
@@ -1433,7 +1460,7 @@ add_app(iconview    ${CMAKE_SOURCE_DIR}/apps/iconview      "Icon Browser")
 add_app(store       ${CMAKE_SOURCE_DIR}/apps/store         "App Store")
 # Data files are independently replaceable and included in offline images.
 set(STORE_DATA_DIR "${SYSROOT_DIR}/System/share/store")
-foreach(_catalog IN ITEMS catalog.tsv debian.tsv android.tsv android-icons.tsv)
+foreach(_catalog IN ITEMS catalog.tsv debian.tsv android.tsv android-icons.tsv details-linux.tsv details-android.tsv)
   add_custom_command(
     OUTPUT "${STORE_DATA_DIR}/${_catalog}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${STORE_DATA_DIR}"
@@ -1445,7 +1472,8 @@ foreach(_catalog IN ITEMS catalog.tsv debian.tsv android.tsv android-icons.tsv)
   list(APPEND SYSTEM_BINS "${STORE_DATA_DIR}/${_catalog}")
 endforeach()
 add_custom_target(store-data DEPENDS "${STORE_DATA_DIR}/catalog.tsv" "${STORE_DATA_DIR}/debian.tsv"
-  "${STORE_DATA_DIR}/android.tsv" "${STORE_DATA_DIR}/android-icons.tsv")
+  "${STORE_DATA_DIR}/android.tsv" "${STORE_DATA_DIR}/android-icons.tsv"
+  "${STORE_DATA_DIR}/details-linux.tsv" "${STORE_DATA_DIR}/details-android.tsv")
 
 add_app(contacts    ${CMAKE_SOURCE_DIR}/apps/contacts      "Contacts")
 if(NOT ANYOS_ARCH STREQUAL "arm64")
@@ -1819,6 +1847,19 @@ foreach(_module IN LISTS ANYOS_DRIVER_MODULES)
     list(APPEND NETWORK_FIRMWARE "${_target}")
   endforeach()
 endforeach()
+# Intel's firmware for the power saving of i915.mod
+set(_i915_firmware "${CMAKE_SOURCE_DIR}/scripts/stage_i915_firmware.py")
+if(ANYOS_DRIVER_MODULES MATCHES "(^|[/;])i915\\.mod(;|$)")
+  add_custom_command(
+    OUTPUT "${CMAKE_BINARY_DIR}/i915-firmware.stamp"
+    COMMAND ${PYTHON_EXECUTABLE} "${_i915_firmware}" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/i915-firmware.stamp"
+    DEPENDS "${SYSROOT_DIR}/.stamp" "${_i915_firmware}" "${CMAKE_SOURCE_DIR}/drivers/gpu/intel/linux/firmware.sha256"
+    COMMENT "Staging Intel's graphics firmware")
+  list(APPEND NETWORK_FIRMWARE "${CMAKE_BINARY_DIR}/i915-firmware.stamp")
+else()
+  execute_process(COMMAND ${PYTHON_EXECUTABLE} "${_i915_firmware}" --remove "${SYSROOT_DIR}"
+    "${CMAKE_BINARY_DIR}/i915-firmware.stamp")
+endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README")
   file(COPY "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README"
        DESTINATION "${SYSROOT_DIR}/System/Drivers")

@@ -4,7 +4,7 @@
 // MinGW locks opened MSVCRT streams through a critical section after FILE.
 static Stream *new_stream(void) {
 #ifdef _M_IX86
-    enum { SECTION = 24 };
+    enum { SECTION = sizeof(OpenStream) - sizeof(Stream) };
     void __stdcall InitializeCriticalSection(void *);
 #else
     enum { SECTION = 40 };
@@ -92,15 +92,37 @@ CRT Stream *_wfsopen(const u16 *path, const u16 *mode, int sharing) {
 
 CRT Stream *_wfopen(const u16 *path, const u16 *mode) { return _wfsopen(path, mode, 0x40); }
 
+// Caller holds the stream lock and owns the FILE allocation.
+static int close_stream(Stream *s) {
+    int slot = standard_index(s);
+
+    int shared = 0;
+    if (slot >= 0 && s->fd != UINTPTR_MAX && s->fd) {
+        for (int i = 0; i < 3; ++i)
+            if (slot != i && GetStdHandle(-10 - i) == s->fd) shared = 1;
+    }
+    int ok = shared || CloseHandle(s->fd);
+    if (ok && slot >= 0) {
+        SetStdHandle(-10 - slot, UINTPTR_MAX);
+        set_mode_of(slot, 0);
+        standard[slot].text = standard[slot].append = 0;
+#ifdef _M_IX86
+        standard[slot].reopened = 0;
+        replace_slot(slot);
+#endif
+    }
+    s->fd = UINTPTR_MAX;
+    s->readable = s->writable = 0;
+    return ok;
+}
+
 CRT int fclose(Stream *s) {
     if (!s) {
         crt_errno = 22;
         return -1;
     }
     _lock_file(s);
-    int ok = CloseHandle(s->fd);
-    s->fd = UINTPTR_MAX;
-    s->readable = s->writable = 0;
+    int ok = close_stream(s);
     _unlock_file(s);
     if (s != standard && s != standard + 1 && s != standard + 2) {
         free(s);
@@ -110,7 +132,13 @@ CRT int fclose(Stream *s) {
     return ok ? 0 : -1;
 }
 
-CRT int feof(Stream *s) { return s ? s->eof : 0; }
+CRT int feof(Stream *s) {
+    if (!s) return 0;
+    _lock_file(s);
+    int eof = s->eof;
+    _unlock_file(s);
+    return eof;
+}
 CRT void clearerr(Stream *s) {
     if (s) {
         _lock_file(s);
@@ -138,8 +166,13 @@ CRT int _fseeki64(Stream *s, int64_t offset, int method) {
         return -1;
     }
     _lock_file(s);
-    if (method == 1 && s->pending && offset != INT64_MIN)
-        offset--;
+    if (method == 1 && s->pending) {
+        if (offset < INT64_MIN + s->pending) {
+            _unlock_file(s);
+            return crt_errno = 22, -1;
+        }
+        offset -= s->pending;
+    }
     int ok = seek_stream(s, offset, method) >= 0;
     if (ok) {
         s->eof = 0;
@@ -157,7 +190,7 @@ CRT int64_t _ftelli64(Stream *s) {
     _lock_file(s);
     int64_t pos = seek_stream(s, 0, 1);
     if (pos > 0 && s->pending)
-        pos--;
+        pos = pos >= s->pending ? pos - s->pending : 0;
     _unlock_file(s);
     return pos;
 }
@@ -200,9 +233,12 @@ CRT size_t fread(void *dest, size_t width, size_t count, Stream *s) {
     u8 *out = dest;
     if (!s->readable)
         io_failure(s, 9);
-    if (s->pending && s->readable) {
-        s->pending = 0;
+    while (s->pending && s->readable && used < bytes) {
         out[used++] = s->pushed;
+        --s->pending;
+#ifdef _M_IX86
+        s->pushed = s->high;
+#endif
     }
     while (s->readable && !s->eof && used < bytes) {
         u32 n = bytes - used, got;

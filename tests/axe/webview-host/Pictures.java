@@ -18,7 +18,7 @@ public class Pictures extends Queued {
     }
     public static void main(String[] args) throws Exception {
         wire = new PipedOutputStream(LocalSocket.in);
-        WebPage page = new WebPage(view, link -> { throw new AssertionError(); }, title -> {}, progress -> {});
+        WebPage page = new WebPage(view, link -> { throw new AssertionError(); }, title -> {}, progress -> {}, scroll -> {}, url -> {});
         try {
             request(1);
             inject(report(0x10001,4).putInt(1));
@@ -40,6 +40,10 @@ public class Pictures extends Queued {
             ack(1);
             page.draw(canvas);
             expect(canvas.pixel == 0xff000002 && view.changes == 1, "new pixel");
+            expect(canvas.top == 0, "initial draw offset");
+            view.scrollY = 87;
+            page.draw(canvas);
+            expect(canvas.top == view.getScrollY(), "bitmap must compensate for view scroll");
             Runnable closed = picture(0);
             page.close();
             closed.run();

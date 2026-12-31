@@ -5,6 +5,8 @@
 
 use alloc::string::String;
 
+use crate::fs::PATH_MAX;
+
 /// Result of a file dialog interaction.
 pub enum FileDialogResult {
     Selected(String),
@@ -34,7 +36,7 @@ pub fn open_file(_starting_path: &str) -> FileDialogResult {
     let Some(api) = ensure_anyui_dialog_api() else {
         return FileDialogResult::Cancelled;
     };
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     let len = (api.open_file)(buf.as_mut_ptr(), buf.len() as u32);
     decode_result(&buf, len)
 }
@@ -46,7 +48,7 @@ pub fn open_folder(_starting_path: &str) -> FileDialogResult {
     let Some(api) = ensure_anyui_dialog_api() else {
         return FileDialogResult::Cancelled;
     };
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     let len = (api.open_folder)(buf.as_mut_ptr(), buf.len() as u32);
     decode_result(&buf, len)
 }
@@ -58,7 +60,7 @@ pub fn save_file(_starting_path: &str, default_name: &str) -> FileDialogResult {
     let Some(api) = ensure_anyui_dialog_api() else {
         return FileDialogResult::Cancelled;
     };
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     let len = (api.save_file)(
         buf.as_mut_ptr(),
         buf.len() as u32,
@@ -75,12 +77,12 @@ pub fn create_folder(_parent_path: &str) -> FileDialogResult {
     let Some(api) = ensure_anyui_dialog_api() else {
         return FileDialogResult::Cancelled;
     };
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     let len = (api.create_folder)(buf.as_mut_ptr(), buf.len() as u32);
     decode_result(&buf, len)
 }
 
-fn decode_result(buf: &[u8; 257], len: u32) -> FileDialogResult {
+fn decode_result(buf: &[u8], len: u32) -> FileDialogResult {
     if len == 0 {
         return FileDialogResult::Cancelled;
     }

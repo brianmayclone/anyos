@@ -375,5 +375,5 @@ pub(super) fn flush() -> bool {
         }
     }
     DIRTY.store(false, Ordering::Release);
-    true
+    super::answered(true)
 }

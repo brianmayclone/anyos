@@ -13,6 +13,7 @@
 mod interactive;
 #[cfg(not(feature = "host"))]
 pub mod interpreter;
+mod line_ends;
 mod script;
 pub mod test_command;
 #[cfg(all(test, feature = "host"))]
@@ -20,6 +21,7 @@ mod tests;
 
 #[cfg(not(feature = "host"))]
 pub use interactive::*;
+pub use line_ends::complete_line_ends;
 pub use script::*;
 // ─── Constants ──────────────────────────────────────────────────────────────
 

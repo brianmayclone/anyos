@@ -19,6 +19,11 @@ fn tr(en: &'static str, de: &'static str) -> &'static str {
     anyos_std::i18n::either(en, de)
 }
 
+pub(super) fn client_ready() -> bool {
+    use net::WifiSecurity::{Wpa2Personal, Wpa3Personal, Transition};
+    [Wpa2Personal, Wpa3Personal, Transition].into_iter().any(net::wifi_supports)
+}
+
 fn candidates() -> Vec<net::BssInfo> {
     let mut list = net::wifi_scan_results(128);
     list.sort_by_key(|ap| core::cmp::Reverse(ap.rssi));
@@ -26,10 +31,7 @@ fn candidates() -> Vec<net::BssInfo> {
     for ap in list {
         // The driver decides which of the reported channels it may use.
         if ap.channel == 0
-            || !matches!(
-                ap.security,
-                net::WifiSecurity::Wpa2Personal | net::WifiSecurity::Open
-            )
+            || !ap.security.station_profile()
             || !net::wifi_supports(ap.security)
         {
             continue;
@@ -57,7 +59,7 @@ fn candidates() -> Vec<net::BssInfo> {
 }
 
 pub(super) fn open() {
-    if !net::wifi_supports(net::WifiSecurity::Wpa2Personal) || OPEN.swap(true, Ordering::AcqRel) {
+    if !client_ready() || OPEN.swap(true, Ordering::AcqRel) {
         return;
     }
     let win = ui::Window::new_with_flags(
@@ -124,7 +126,7 @@ pub(super) fn open() {
         let ap = get();
         let protected = ap
             .as_ref()
-            .is_some_and(|ap| ap.security == net::WifiSecurity::Wpa2Personal);
+            .is_some_and(|ap| ap.security.personal());
         key.set_enabled(protected);
         action.set_enabled(ap.is_some());
         if protected {

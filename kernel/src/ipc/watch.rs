@@ -23,6 +23,14 @@ pub(crate) enum Source {
     Event(u32),
     /// A connection to a listening Unix socket.
     Listener(u32),
+    /// Anything that happens to a TCP connection or listener.
+    Tcp(u32),
+    /// A datagram for a UDP port.
+    Udp(u16),
+    /// A Linux socket became another kind of socket, or has an answer.
+    Socket(u32),
+    /// A change of an address, a link or a USB device.
+    Devices,
 }
 
 struct Entry {
@@ -122,8 +130,13 @@ fn bucket(source: Source) -> &'static Bucket {
         Source::Room(id) => (1, id),
         Source::Event(id) => (2, id),
         Source::Listener(id) => (3, id),
+        Source::Tcp(id) => (4, id),
+        Source::Udp(port) => (5, port.into()),
+        Source::Socket(id) => (6, id),
+        Source::Devices => (7, 0),
     };
-    &WAITING[(id as usize * 4 + kind) % BUCKETS]
+    // Every kind begins at another place, so that small numbers spread.
+    &WAITING[(id as usize * 5 + kind * 16) % BUCKETS]
 }
 
 /// Wake every thread that waits for this source. Call it after the change,
@@ -205,17 +218,27 @@ impl Waiter {
     /// Returns at once if a source changed since the last sleep. The caller
     /// looks at its sources after every return.
     pub(crate) fn sleep(&self, wake_at: u32) {
+        self.sleep_with_signals(wake_at, 0);
+    }
+
+    /// The same, where one of `signals` ends the sleep even if it is blocked.
+    /// False if a signal was there already, so that there was no sleep.
+    pub(crate) fn sleep_with_signals(&self, wake_at: u32, signals: u64) -> bool {
         {
             // A source sets the flag under this lock before it wakes. So it
             // either stops the sleep here or finds a thread that sleeps.
             let mut hit = self.hit.lock();
-            if core::mem::take(&mut *hit) || scheduler::arm_signal_sleep(Some(wake_at)) {
-                return;
+            if core::mem::take(&mut *hit) {
+                return true;
+            }
+            if scheduler::arm_sleep_with_signals(wake_at, signals) {
+                return false;
             }
         }
         scheduler::schedule();
         scheduler::arm_signal_sleep(None);
         *self.hit.lock() = false;
+        true
     }
 }
 

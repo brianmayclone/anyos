@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Bounded USB registration history. Device changes are published under the
 //! registry lock. Readers only take the history lock and never call drivers.
+use crate::ipc::watch::{notify, Source};
 use crate::sync::spinlock::Spinlock;
 
 const CAPACITY: usize = 64;
@@ -52,6 +53,8 @@ pub(super) fn publish(change: UsbChange) {
     let index = history.next as usize % CAPACITY;
     history.changes[index] = Some(change);
     history.next += 1;
+    drop(history);
+    notify(Source::Devices);
 }
 
 pub(crate) fn next_sequence() -> u64 {

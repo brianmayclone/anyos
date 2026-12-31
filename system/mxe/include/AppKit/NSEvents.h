@@ -3,7 +3,7 @@
 #pragma once
 #import <AppKit/NSDrawing.h>
 NS_ASSUME_NONNULL_BEGIN
-@class NSWindow, NSView, NSMenu, NSMenuItem, NSScreen;
+@class NSWindow, NSView, NSMenu, NSMenuItem, NSScreen, NSAppearance;
 typedef NS_ENUM(NSUInteger, NSEventType) { NSEventTypeLeftMouseDown = 1, NSEventTypeLeftMouseUp, NSEventTypeRightMouseDown, NSEventTypeRightMouseUp, NSEventTypeMouseMoved, NSEventTypeLeftMouseDragged, NSEventTypeRightMouseDragged, NSEventTypeMouseEntered, NSEventTypeMouseExited, NSEventTypeKeyDown, NSEventTypeKeyUp, NSEventTypeFlagsChanged, NSEventTypeAppKitDefined, NSEventTypeSystemDefined, NSEventTypeApplicationDefined, NSEventTypePeriodic, NSEventTypeCursorUpdate, NSEventTypeScrollWheel = 22, NSEventTypeOtherMouseDown = 25, NSEventTypeOtherMouseUp, NSEventTypeOtherMouseDragged };
 typedef NS_OPTIONS(unsigned long long, NSEventMask) { NSEventMaskLeftMouseDown = 1 << 1, NSEventMaskLeftMouseUp = 1 << 2, NSEventMaskRightMouseDown = 1 << 3, NSEventMaskRightMouseUp = 1 << 4, NSEventMaskMouseMoved = 1 << 5, NSEventMaskLeftMouseDragged = 1 << 6, NSEventMaskKeyDown = 1 << 10, NSEventMaskKeyUp = 1 << 11, NSEventMaskScrollWheel = 1 << 22, NSEventMaskAny = ~0ull };
 typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags) { NSEventModifierFlagCapsLock = 1 << 16, NSEventModifierFlagShift = 1 << 17, NSEventModifierFlagControl = 1 << 18, NSEventModifierFlagOption = 1 << 19, NSEventModifierFlagCommand = 1 << 20, NSEventModifierFlagNumericPad = 1 << 21, NSEventModifierFlagHelp = 1 << 22, NSEventModifierFlagFunction = 1 << 23, NSEventModifierFlagDeviceIndependentFlagsMask = 0xffff0000 };
@@ -74,6 +74,7 @@ typedef struct _NSModalSession *NSModalSession;
 @property (readonly, copy) NSArray<NSWindow *> *windows, *orderedWindows;
 @property (readonly, getter=isRunning) BOOL running;
 @property (readonly, getter=isActive) BOOL active;
+@property (readonly, getter=isHidden) BOOL hidden;
 @property (readonly, nullable) NSEvent *currentEvent;
 - (void)finishLaunching; - (void)run; - (void)stop:(nullable id)s; - (void)terminate:(nullable id)s; - (void)replyToApplicationShouldTerminate:(BOOL)y;
 - (void)activateIgnoringOtherApps:(BOOL)y; - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p; - (NSApplicationActivationPolicy)activationPolicy;
@@ -93,11 +94,15 @@ APPKIT_EXTERN NSNotificationName const NSApplicationWillFinishLaunchingNotificat
 
 typedef NSInteger NSControlStateValue;
 enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValueOn };
-@interface NSMenu : NSObject <NSCoding>
+@interface NSMenu : NSObject <NSCoding, NSCopying>
+@property (nonatomic, strong, nullable) NSAppearance *appearance;
+@property (nonatomic, readonly) NSAppearance *effectiveAppearance;
 - (instancetype)initWithTitle:(NSString *)t;
 @property (copy) NSString *title;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
 @property (readonly) NSInteger numberOfItems;
+@property (readonly) NSSize size;
+@property CGFloat minimumWidth;
 @property (assign, nullable) NSMenu *supermenu;
 @property (assign, nullable) id delegate;
 @property BOOL autoenablesItems;

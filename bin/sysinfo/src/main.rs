@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+mod wakeups;
+
 anyos_std::entry!(main);
 
 fn profile(id: u32) -> &'static str {
@@ -39,7 +41,10 @@ fn sensors() {
     if temperatures.is_empty() {
         println!("No temperature sensor found");
     }
-    let fans = sys::acpi_fans().unwrap_or_default();
+    let Some(fans) = sys::acpi_fans() else {
+        println!("Fan information unavailable");
+        return;
+    };
     for (i, speed) in fans.iter().enumerate() {
         match speed {
             Some(rpm) => println!("Fan {}: {rpm} rpm", i + 1),
@@ -119,6 +124,7 @@ fn power() {
         "Capabilities HWP={} CPPC={} APERF/MPERF={} hypervisor={}",
         caps & 1 != 0, caps & 2 != 0, caps & 4 != 0, caps & 8 != 0
     );
+    wakeups::print();
 }
 
 fn main() {

@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 build() {
     local machine=$1 target=$2 arch=$3 out=$4 dll
     declare -A names=(
-        [kernel32]="ExitProcess@4 GetTempPathW@8 GetTempFileNameW@16 DeleteFileW@4 CreateFileW@28 ReadFile@20 CloseHandle@4"
+        [kernel32]="ExitProcess@4 GetTempPathW@8 GetTempFileNameW@16 DeleteFileW@4 CreateFileW@28 ReadFile@20 WriteFile@20 CloseHandle@4"
         [ole32]="CreateStreamOnHGlobal@12"
         [gdiplus]="GdiplusStartup@12 GdipCreateBitmapFromScan0@24 GdipBitmapGetPixel@16 GdipDisposeImage@4 GdipGetImageEncodersSize@8 GdipGetImageEncoders@12 GdipSaveImageToStream@16 GdipSaveImageToFile@16 GdipLoadImageFromFile@8 GdipLoadImageFromStream@8"
     )

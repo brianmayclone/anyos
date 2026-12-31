@@ -8,6 +8,8 @@ mod background;
 mod crossing;
 #[path = "../../bin/lxegui/src/x11/keyring.rs"]
 mod keyring;
+#[path = "../../bin/lxegui/src/x11/links.rs"]
+mod links;
 // What keyring.rs takes from libkeyring.
 extern crate self as libkeyring;
 #[path = "../../libs/libkeyring/src/records.rs"]
@@ -681,7 +683,7 @@ fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let answer = protocol::query_extension(7, &ext, false);
     assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
     let names = protocol::query_extension(8, &req(99, 0, 4), false);
-    assert_eq!(names[1], 10);
+    assert_eq!(names[1], 11);
     assert_eq!(&names[51..70], b"\x0cBIG-REQUESTS\x05RANDR");
     assert_eq!(&names[70..110], b"\x0fXInputExtension\x17Generic Event Extension");
     assert_eq!(&names[110..129], b"\x08XINERAMA\x09XKEYBOARD");
@@ -1598,6 +1600,43 @@ fn close_down_mode_is_local_and_rejects_malformed_changes() {
 }
 
 #[test]
+fn screen_saver_settings_belong_to_the_display_and_reject_malformed_changes() {
+    let mut state = State::default();
+    let mut peer = State::default();
+    peer.share_atoms(&state);
+    let set = |timeout: i16, interval: i16, blanking, exposures| {
+        let mut b = req(107, 0, 12);
+        put16(&mut b, 4, timeout as u16);
+        put16(&mut b, 6, interval as u16);
+        b[8..10].copy_from_slice(&[blanking, exposures]);
+        b
+    };
+    let get = |s: &mut State| {
+        let out = reply(s, &req(108, 0, 4));
+        assert_eq!(out.len(), 32);
+        (word(&out, 8), word(&out, 10), out[12], out[13])
+    };
+    let default = get(&mut state);
+    // A slide show asks, turns the screen saver off and restores it.
+    assert!(state.handle(42, &set(0, 30, 0, 0)).unwrap().is_none());
+    assert_eq!(get(&mut peer), (0, 30, 0, 0));
+    assert!(peer.handle(42, &set(-1, -1, 2, 2)).unwrap().is_none());
+    assert_eq!(get(&mut state), default);
+    for (b, code, value) in [
+        (set(-2, 0, 0, 0), 2, -2i32 as u32), (set(0, -9, 0, 0), 2, -9i32 as u32), (set(7, 7, 3, 0), 2, 3),
+        (set(7, 7, 0, 4), 2, 4), (req(107, 0, 8), 16, 0), (req(108, 0, 8), 16, 0),
+        (req(115, 2, 4), 2, 2), (req(115, 0, 8), 16, 0),
+    ] {
+        let err = state.handle(43, &b).unwrap().unwrap();
+        assert_eq!((err[0], err[1], word(&err, 2), id(&err, 4), err[10]), (0, code, 43, value, b[0]));
+        assert_eq!(get(&mut state), default);
+    }
+    for mode in [0, 1] {
+        assert!(state.handle(42, &req(115, mode, 4)).unwrap().is_none());
+    }
+}
+
+#[test]
 fn bell_checks_length_and_signed_percentage_without_closing_the_connection() {
     let mut state = State::default();
     for percent in [-100i8, -1, 0, 1, 100] {
@@ -2285,6 +2324,28 @@ fn a_release_goes_the_way_of_its_press() {
     assert_eq!(press, Some(xi::Route::Core));
     select_pointer(&tree, &mut input, 4, 0b1110000);
     assert_eq!(input.route(&tree, 4, 5, RELEASE, None, press), press);
+}
+
+#[test]
+fn a_hidden_window_does_not_hold_the_pointer() {
+    let (mut tree, mut input) = pointer_windows(&[4], 0);
+    let mut grab = req(xi::OPCODE, 51, 28);
+    put32(&mut grab, 4, 5);
+    put16(&mut grab, 16, 2);
+    grab[18..20].copy_from_slice(&[1, 1]);
+    put16(&mut grab, 22, 1);
+    put32(&mut grab, 24, 0b1110000);
+    assert_eq!(input.request(1, &grab, &tree, (0, 0, 0), 0, 4).unwrap()[8], 0);
+    input.release_hidden(&tree);
+    assert!(input.grabbed());
+    // The window itself or one around it may go.
+    for hidden in [5, 4] {
+        input.request(1, &grab, &tree, (0, 0, 0), 0, 4);
+        tree.get_mut(hidden).unwrap().mapped = false;
+        input.release_hidden(&tree);
+        assert!(!input.grabbed());
+        tree.get_mut(hidden).unwrap().mapped = true;
+    }
 }
 
 #[test]
@@ -3076,7 +3137,7 @@ mod buffers {
             assert_eq!(protocol::query_extension(1, &ext, true)[8..12], answer);
         }
         let names = protocol::query_extension(1, &req(99, 0, 4), true);
-        assert_eq!(names[1], 12);
+        assert_eq!(names[1], 13);
         assert_eq!(names.len(), 32 + id(&names, 4) as usize * 4);
     }
 }
@@ -3488,5 +3549,36 @@ fn a_client_below_its_title_bar_stays_where_it_asks_to_be() {
     assert_eq!(place((0, 0)), (0, 53));
 }
 
+#[path = "x11_shape.rs"]
+mod shape;
+
+#[path = "x11_mirror.rs"]
+mod mirror;
+
 #[path = "x11_dashes.rs"]
 mod dashes;
+
+#[test]
+fn links_go_to_the_browser() {
+    let ask = |address: &[u8], yes: bool| {
+        let mut request = vec![links::OPCODE, 0, 0, 0];
+        request.extend((address.len() as u32).to_le_bytes());
+        request.extend(address);
+        request.resize(request.len().next_multiple_of(4), 0);
+        let mut opened = None;
+        let out = links::answer(7, &request, |address| {
+            opened = Some(address.to_string());
+            yes
+        });
+        assert_eq!((out[0], out.len()), (1, 32));
+        (opened, out[1])
+    };
+    assert_eq!(ask(b"https://claude.ai/login?a=1", true), (Some("https://claude.ai/login?a=1".into()), 1));
+    assert_eq!(ask(b"http://a.de", false), (Some("http://a.de".into()), 0));
+    let long = [b"https://a.de/".as_slice(), &[b'x'; 3000]].concat();
+    for bad in [b"file:///etc/passwd".as_slice(), b"claude://login", b"https:a.de", b"https://a.de/ --refresh x", b"https://a.de/\n", b"\xff", b"", &long] {
+        assert_eq!(ask(bad, true), (None, 0));
+    }
+    let short = [links::OPCODE, 0, 3, 0, 9, 0, 0, 0, b'h', 0, 0, 0];
+    assert_eq!(links::answer(7, &short, |_| unreachable!())[0], 0);
+}

@@ -63,6 +63,20 @@ fn present_stopped_unknown_and_absent_are_distinct() {
 }
 
 #[test]
+fn fan_presence_controls_a_valid_speed() {
+    for (status, expected) in [(0, None), (1, Some(3000))] {
+        let mut sources = battery::Sources::new();
+        let mut body = b"FAN2\x08_HID\x0dPNP0C0B\0\x08_STA".to_vec();
+        body.push(status);
+        body.extend_from_slice(b"\x08_FST\x12\x07\x03\x00\x00\x0b\xb8\x0b");
+        sources.discover(&fan(&body));
+        let mut out = [0; 16];
+        let count = sources.fans(&mut out, |_| panic!());
+        assert_eq!(&out[..count], expected.as_slice());
+    }
+}
+
+#[test]
 fn invalid_checksum_and_unrelated_device_ignored() {
     let mut s = battery::Sources::new();
     let mut invalid = fan(b"FAN0\x08_HID\x0dPNP0C0B\0");

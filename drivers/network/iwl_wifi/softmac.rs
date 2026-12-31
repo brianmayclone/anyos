@@ -8,7 +8,7 @@ use crate::net::wifi::{
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
 use libwifi::{
     station::{
-        worker::{Radio, Worker},
+        worker::{Radio, Refused, Worker},
         Capabilities, Target,
     },
     wpa_core::EntropyError,
@@ -101,13 +101,18 @@ impl Session {
                 pending.push(id, Event::Associate(auth.to_vec()));
                 Client::Open(station)
             }
-            WifiSecurity::Wpa2Personal => {
+            WifiSecurity::Wpa2Personal
+            | WifiSecurity::Transition
+            | WifiSecurity::Wpa3Personal => {
                 let target = Target {
                     station: local,
                     peer: bss.bssid,
                     ssid: &bss.ssid[..bss.ssid_len],
                     beacon: advert,
                     radio: Capabilities {
+                        // The worker protects data and management frames.
+                        ccmp: true,
+                        pmf: true,
                         ofdm_only: bss.channel > 14,
                         ..Default::default()
                     },
@@ -212,6 +217,13 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         if let Client::Protected(worker) = &mut self.client {
+            use crate::net::wifi::{self, Refusal};
+            match worker.refused() {
+                Some(Refused::Password) => wifi::refuse(self.pending.id, Refusal::Handshake),
+                Some(Refused::Association) => wifi::refuse(self.pending.id, Refusal::Association),
+                None if worker.key_rejected() => wifi::key_rejected(self.pending.id),
+                None => {}
+            }
             worker.disconnect(&mut self.pending)
         }
     }

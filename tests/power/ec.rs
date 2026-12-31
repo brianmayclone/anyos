@@ -2,7 +2,7 @@
 //! Embedded controller model with its own clock. No host ports are touched.
 #[path = "../../drivers/platform/acpi_ec.rs"]
 mod acpi_ec;
-use acpi_ec::{read, write, Ports};
+use acpi_ec::{query, read, write, Answer, Ports};
 use std::cell::Cell;
 
 struct Model {
@@ -14,6 +14,8 @@ struct Model {
     latency: u64,
     dead: bool,
     absent: bool,
+    /// Number of the event that waits
+    event: u8,
     longest_spin: u64,
 }
 impl Model {
@@ -27,6 +29,7 @@ impl Model {
             latency,
             dead: false,
             absent: false,
+            event: 0x26,
             longest_spin: 0,
         }
     }
@@ -44,6 +47,10 @@ impl Model {
         match self.pending[..] {
             [0x80, a] => {
                 self.output = Some((self.memory[a as usize], now + self.latency));
+                self.pending.clear();
+            }
+            [0x84] => {
+                self.output = Some((self.event, now + self.latency));
                 self.pending.clear();
             }
             [0x81, a, v] => {
@@ -127,4 +134,16 @@ fn dead_or_absent_controller_is_bounded() {
     assert_eq!(write(&mut ec, 0, 1), None);
     assert!((500_000..510_000).contains(&ec.time.get()));
     assert_eq!(ec.memory[0], 0x5a);
+}
+
+#[test]
+fn an_event_without_a_number_is_told_apart() {
+    let mut ec = Model::new(5);
+    assert_eq!(query(&mut ec), Answer::Event(0x26));
+    ec.event = 0;
+    assert_eq!(query(&mut ec), Answer::Empty);
+    ec.dead = true;
+    assert_eq!(query(&mut ec), Answer::Silent);
+    ec.absent = true;
+    assert_eq!(query(&mut ec), Answer::Nothing);
 }

@@ -38,6 +38,13 @@ static void state(BOOL want) {
     DXGI_SWAP_CHAIN_DESC d;
     CHECK(SUCCEEDED(IDXGISwapChain_GetFullscreenState(chain, &full, NULL)) && full == want);
     CHECK(SUCCEEDED(IDXGISwapChain_GetDesc(chain, &d)) && d.Windowed == !want);
+    // The monitor is told only in full screen, the window is always on it.
+    IDXGIOutput *monitor = NULL, *under = NULL;
+    DXGI_OUTPUT_DESC there;
+    CHECK(SUCCEEDED(IDXGISwapChain_GetFullscreenState(chain, NULL, &monitor)) && !monitor == !want);
+    if (monitor) IDXGIOutput_Release(monitor);
+    CHECK(SUCCEEDED(IDXGISwapChain_GetContainingOutput(chain, &under)) && SUCCEEDED(IDXGIOutput_GetDesc(under, &there)));
+    CHECK(there.Monitor == MonitorFromWindow(d.OutputWindow, 0) && !IDXGIOutput_Release(under));
 }
 static void desktop(int *w, int *h) {
     DEVMODEW m = {.dmSize = sizeof m};

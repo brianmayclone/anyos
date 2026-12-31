@@ -20,6 +20,8 @@ extern void anyos_power_event(uacpi_u32 kind, uacpi_u32 value);
 extern void anyos_connect_sci(void);
 /* The query command of the controller. Zero means nothing is waiting. */
 extern uacpi_u32 anyos_ec_query(void);
+/* Counts a press of the power button (0) or the sleep button (1). */
+extern void anyos_event_button(uacpi_u32 sleep);
 
 #define LEVELS 32
 static struct {
@@ -228,6 +230,7 @@ static void button_work(uacpi_handle kind)
 }
 static uacpi_interrupt_ret button(uacpi_handle kind)
 {
+    anyos_event_button((uacpi_uintptr)kind == EVENT_SLEEP_BUTTON);
     uacpi_kernel_schedule_work(UACPI_WORK_NOTIFICATION, UACPI_NULL, button_work, kind);
     return UACPI_INTERRUPT_HANDLED;
 }

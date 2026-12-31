@@ -13,7 +13,7 @@ printf '%s\n' ExitProcess@4 GetLastError@0 GetTempPathA@8 CreateFileA@28 WriteFi
 printf '%s\n' RegOpenKeyExA@20 RegQueryValueExA@24 RegCloseKey@4 >advapi32
 printf '%s\n' SetupOpenInfFileA@16 SetupCloseInfFile@4 SetupFindFirstLineA@16 SetupFindNextLine@8 \
     SetupGetLineTextA@28 SetupInstallFromInfSectionA@44 SetupDefaultQueueCallbackA@16 \
-    SetupDiGetClassDevsA@16 >setupapi
+    SetupDiGetClassDevsA@16 SetupDiClassGuidsFromNameA@16 SetupDiClassGuidsFromNameW@16 >setupapi
 for width in 32 64; do
     machine=i386 target=i686 link=x86 names=(cat)
     [ $width = 32 ] || machine=i386:x86-64 target=x86_64 link=x64 names=(sed 's/@.*//')

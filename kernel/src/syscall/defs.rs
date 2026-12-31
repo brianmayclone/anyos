@@ -132,6 +132,7 @@ pub const SYS_TCP_SHUTDOWN_WR: u32 = 131;
 pub const SYS_TCP_LISTEN: u32 = 132;
 pub const SYS_TCP_ACCEPT: u32 = 133;
 pub const SYS_TCP_LIST: u32 = 134;
+pub const SYS_TCP_LIST_EXT: u32 = 751;
 pub const SYS_GPU_HAS_ACCEL: u32 = 135;
 pub const SYS_TCP_ACCEPT_NOWAIT: u32 = 136;
 pub const SYS_BOOT_READY: u32 = 137;
@@ -216,6 +217,7 @@ pub const SYS_LISTGROUPS: u32 = 231;
 pub const SYS_GETUSERNAME: u32 = 232;
 pub const SYS_DIRECTORY_PROFILE: u32 = 722;
 pub const SYS_CONFIGURE_DIRECTORY: u32 = 724;
+pub const SYS_FIRST_ACCOUNT: u32 = 749;
 pub const SYS_CPU_AFFINITY: u32 = 725;
 pub const SYS_POWER: u32 = 726;
 /// The visit of Remote Driver Assistance, see `handlers/driver_visit.rs`.
@@ -308,12 +310,18 @@ pub const SYS_SPAWN_REDIRECTED: u32 = 728;
 pub const SYS_SPAWN_FILES: u32 = 735;
 /// Listen only for connections of the same user on this computer.
 pub const SYS_LOCAL_ONLY: u32 = 738;
-/// The same for one listener.
+/// Only draw from now on, see `task::draw_only`.
+pub const SYS_DRAW_ONLY: u32 = 750;
+/// Listen only for the same user, for one listener.
 pub const SYS_TCP_LISTEN_LOCAL: u32 = 739;
 /// Set the time a file was last changed.
 pub const SYS_SET_FILE_TIME: u32 = 729;
 /// The size of a file with 64 bits.
 pub const SYS_FILE_SIZE: u32 = 730;
+/// Start a program of the system as root once an administrator agrees.
+pub const SYS_RUN_AS_ADMIN: u32 = 748;
+/// Rename to a free name, without following links.
+pub const SYS_RENAME_NEW: u32 = 747;
 /// Wakes between the window host of a Windows program and the program.
 pub const SYS_WINDOW_NEWS: u32 = 732;
 pub const SYS_DEBUG_THREADS: u32 = 316;

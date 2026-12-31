@@ -68,6 +68,12 @@ The image build adds AMD's firmware unchanged from linux-firmware 20250917. The
 `LICENSE.amdgpu` permits copies in binary form together with its text, which lies beside the files
 in `/System/Drivers/firmware/amdgpu`.
 
+An image with `i915.mod` also has `i915/kbl_dmc_ver1_04.bin` from there, commit
+`add225168d0d1ba4c174d5eb15272b53de01ad5a`, for the power saving of Kaby Lake, Coffee Lake and
+Comet Lake ([checksums](../drivers/gpu/intel/linux/firmware.sha256)). `LICENSE.i915` permits copies
+in binary form without changes together with its text. The text and the origin lie beside the file in
+`/System/Drivers/firmware/i915`, the text also in `/System/share/licenses/i915-firmware`.
+
 ## Fonts
 
 The fonts in `sysroot/System/fonts` are unmodified release files under the
@@ -81,6 +87,7 @@ are part of the image.
 | `jetbrains-mono.ttf` | `fonts/ttf/JetBrainsMonoNL-Regular.ttf` of [JetBrains Mono 2.304](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304) |
 | `NotoColorEmoji.ttf` | [Noto Emoji](https://github.com/googlefonts/noto-emoji) |
 | `dejavu-sans.ttf` | `ttf/DejaVuSans.ttf` of [DejaVu 2.37](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37) |
+| `eb-garamond.ttf` | `ofl/ebgaramond/EBGaramond[wght].ttf` of [Google Fonts](https://github.com/google/fonts/tree/main/ofl/ebgaramond), SIL Open Font License 1.1 |
 
 ## Intel wireless firmware
 
@@ -240,7 +247,8 @@ native planner through a private stream.
 The x86 kernel builds the include and source directories from
 [uACPI 7.0.0](https://github.com/uACPI/uACPI/tree/686a9a52d9ad72690406d7cada82801377d5e2fa).
 anyOS adds the opt-in `UACPI_FLAG_AML_LOAD_FATAL` in `uacpi.h` and `uacpi.c`
-so input discovery can stop on an incomplete firmware namespace.
+so input discovery can stop on an incomplete firmware namespace, and the
+optional `UACPI_GPE_OBSERVER` in `event.c`, which names the source of an event.
 The [MIT license](uacpi/LICENSE) accompanies the sources.
 
 ## virtio-win

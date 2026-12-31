@@ -17,7 +17,7 @@
 @interface NSView () {
 @public
   NSRect _frame, _bounds; NSView *_superview; NSWindow *_window; NSMutableArray *_subviews; NSString *_toolTip, *_identifier; NSInteger _tag; NSAutoresizingMaskOptions _mask; NSView *_nextKey;
-  BOOL _hidden, _empty, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; id _drawable; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; CALayer *_layer; NSViewController *_controller; // `_number` is the control of the desktop, `_canvas` what the view draws
+  BOOL _hidden, _empty, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; NSRect _strip; Surface _surface; id _drawable; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; CALayer *_layer; NSViewController *_controller; // `_number` is the control of the desktop, `_canvas` what the view draws, in `_strip` of its frame, counted from the upper left corner
 }
 // The control of libanyui that shows this view, and the text to begin with.
 - (int)_kind;
@@ -38,6 +38,7 @@
 - (void)_needCanvas; // for one that draws with OpenGL
 - (void)_drawGL;
 - (BOOL)_draws;
+- (BOOL)_fillsLayer; // it gives its layer the contents itself
 - (BOOL)_scrollsItself; // a control that needs no scroll view around it
 - (CGFloat)_heightFor:(CGFloat)width; // of the contents, -1 without
 - (CGFloat)_baseline:(BOOL)first share:(CGFloat *)k; // the distance from the top is share * height + the result
@@ -48,22 +49,30 @@
 - (void)_pad:(BOOL)y;
 - (BOOL)_slides:(NSRect *)all; // the desktop moves the views inside, which lie in this rectangle
 - (void)_scrolled; // another part of a document is visible
+- (void)_drawUnseen; // its marked layers, while the window is not on the screen
 - (void)_layerSize; // its layer follows the view
 - (void)_leave; // rules above it do not know this view any more
 @end
 @interface NSLayoutConstraint () { @public id _a, _b; NSLayoutAttribute _p, _q; NSLayoutRelation _r; CGFloat _m, _k; NSLayoutPriority _priority; NSString *_name; BOOL _on, _space, _two; NSView *_holder; }
 - (void)_between:(id)a and:(id)b;
 @end
+@interface NSApplication (MainWindow)
+- (void)_setMainWindow:(NSWindow *)window;
+@end
 @interface NSWindow () {
 @public
   NSRect _frame, _before; NSWindowStyleMask _style; NSString *_title; NSView *_content; __weak id _delegate; NSResponder *_first; NSView *_initial, *_tracked; BOOL _asked; NSInteger _level, _number; NSSize _least, _most; NSColor *_background; CGFloat _alpha;
-  BOOL _releases, _visible, _shadow, _moved, _edited, _hides, _opaque, _exists, _resizing, _closing, _laying;
+  BOOL _releases, _visible, _shadow, _moved, _edited, _hides, _opaque, _exists, _resizing, _closing, _laying, _canHide, _hiddenByApp;
   // Above the content: height of all, the view with it, toolbar and accessories.
+  NSSize _tileMin, _tileMax;
+  BOOL _hasTileMin, _hasTileMax;
   NSSize _fitting; CGFloat _top; NSView *_strip; NSToolbar *_toolbar; NSMutableArray *_accessories; NSInteger _barStyle, _titleHidden; NSString *_subtitle, *_saveName; NSUInteger _behavior;
   NSWindow *_sheet, *_parent, *_over; void (^_answer)(NSModalResponse); NSMutableArray *_sheets, *_children, *_inside; NSViewController *_controller;
 }
 - (void)_event:(const Event *)e;
+- (void)_key:(BOOL)on makeMain:(BOOL)makeMain;
 - (void)_key:(BOOL)on; - (void)_passKey;
+- (void)_setHiddenByApp:(BOOL)hidden;
 - (void)_size:(NSSize)s;
 - (void)_bars; // places what is above the content
 @end
@@ -170,5 +179,9 @@ void popup_wait(NSMenu *m, NSWindow *w, NSPoint p); // the same, and returns whe
 // Before and after the views of a tree come into sight or leave it (viewcontroller.m).
 void controllers_will_show(NSView *v, BOOL y);
 void controllers_did_show(NSView *v, BOOL y);
+void tell_desktop_look(void);
+NSData *asset_catalog(NSBundle *b); // `Assets.car`, empty if there is none
+void draw_view(NSView *view, NSRect rect);
+NSView *used_title_bar(NSWindow *w); // nil and hidden unless a program put a view into it
 NSView *frame_of_content(NSView *v); // what lies around the content of a window, nil for other views
 @interface NSWindow (MXEGestures) - (void)_gestures:(NSEvent *)e; @end

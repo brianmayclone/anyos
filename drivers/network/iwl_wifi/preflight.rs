@@ -105,6 +105,77 @@ pub(super) fn loader_candidate(device: u16, config: impl FnMut(u8) -> u32) -> Re
     Ok(id)
 }
 
+/// The configuration space of the adapter
+pub(super) trait Function {
+    fn read(&self, at: u8) -> u32;
+    fn write(&mut self, at: u8, value: u32);
+    /// About a millisecond
+    fn wait(&mut self);
+}
+
+/// Some firmware uses the radio itself and leaves its interrupts or its
+/// memory access on. Only for a function that no driver serves, and that was
+/// identified as `known`. Memory access ends first, so that nothing is under
+/// way when the interrupts go. The loader resets the chip afterwards. Returns
+/// whether there was something to end.
+pub(super) fn quiet(device: u16, known: Candidate, function: &mut impl Function) -> Result<bool> {
+    if candidate(device, |at| function.read(at))? != known {
+        return Err("Intel WLAN PCI identity or loader changed");
+    }
+    // The list is read before anything changes, and once more only at places
+    // that were found here: the device can vanish at any time.
+    let (mut express, mut messages) = (None, [None; 2]);
+    let mut at = function.read(0x34) as u8;
+    for _ in 0..48 {
+        if at < 0x40 || at & 3 != 0 {
+            break;
+        }
+        let head = function.read(at);
+        match head as u8 {
+            0xff => return Err("Intel WLAN does not answer"),
+            0x10 if at <= 0xf4 => express = Some(at + 8),
+            0x05 if head & 1 << 16 != 0 => messages[0] = Some((at, 1 << 16)),
+            0x11 if head & 1 << 31 != 0 => messages[1] = Some((at, 1 << 31)),
+            _ => {}
+        }
+        at = (head >> 8) as u8;
+    }
+    // The upper half holds events that are cleared by writing ones.
+    let command = function.read(4);
+    if command == u32::MAX {
+        return Err("Intel WLAN does not answer");
+    }
+    let mut found = command & 4 != 0;
+    if found {
+        // Without this list nobody can tell when the last request is answered.
+        let express = express.ok_or("Intel WLAN DMA busy")?;
+        function.write(4, command & 0xffff & !4);
+        let ended = |f: &_| {
+            let (command, status) = (Function::read(f, 4), Function::read(f, express));
+            command != u32::MAX && status != u32::MAX && command & 4 == 0 && status & 1 << 21 == 0
+        };
+        for _ in 0..100 {
+            if ended(&*function) {
+                break;
+            }
+            function.wait();
+        }
+        if !ended(&*function) {
+            return Err("Intel WLAN DMA busy");
+        }
+    }
+    for (at, on) in messages.into_iter().flatten() {
+        let head = function.read(at);
+        if head == u32::MAX || head & on == 0 {
+            return Err("Intel WLAN PCI identity or loader changed");
+        }
+        function.write(at, head & !on);
+        found = true;
+    }
+    loader_candidate(device, |at| function.read(at))?;
+    Ok(found)
+}
+
 fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Result<Candidate> {
     let family = pci_family(device).ok_or("unsupported PCI function")?;
     if config(0) != ((u32::from(device) << 16) | 0x8086) || config(12) & 0x007f0000 != 0 {

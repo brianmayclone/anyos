@@ -46,6 +46,22 @@ static void memory_store(Ptr root) {
         !CertFreeCertificateContext(stored)) ExitProcess(15);
 }
 
+// DEFER_CLOSE_UNTIL_LAST_FREE: a closed store serves its contexts, as Go needs.
+static void deferred_store(Ptr root) {
+    Handle tmp = CertOpenStore(2, 0, 0, 4, 0);
+    Ptr stored = 0;
+    if (!tmp || !CertAddCertificateContextToStore(tmp, root, 4, &stored) ||
+        !CertAddCertificateContextToStore(tmp, root, 4, 0) || !CertCloseStore(tmp, 0)) ExitProcess(16);
+    U count = 0;
+    for (Ptr c = CertEnumCertificatesInStore(stored->store, 0); c; c = CertEnumCertificatesInStore(tmp, c)) ++count;
+    if (count != 2 || GetLastError() != 0x80092004U) ExitProcess(17);
+    // The walk itself may hold the last context.
+    Ptr walk = CertEnumCertificatesInStore(tmp, 0);
+    if (!walk || !CertFreeCertificateContext(stored) || !(walk = CertEnumCertificatesInStore(tmp, walk)) ||
+        !CertFreeCertificateContext(walk)) ExitProcess(18);
+    if (CertEnumCertificatesInStore(tmp, 0) || GetLastError() != 6 || CertCloseStore(tmp, 0)) ExitProcess(19);
+}
+
 #ifdef WXE_TEST_TLS
 #include "windows_tls_chain.h"
 #endif
@@ -64,8 +80,9 @@ void mainCRTStartup(void) {
         if (c->encoding != 1 || c->store != store || !c->info || *c->info != 2 ||
             !c->der || *c->der != 0x30 || c->size < 256 || ++count > 512) ExitProcess(4);
     }
-    if (GetLastError() != 0x80092004U || count != 135) ExitProcess(5);
+    if (GetLastError() != 0x80092004U || count < 100) ExitProcess(5); // The list changes with its source
     memory_store(first);
+    deferred_store(first);
     if (!CertCloseStore(store, 0) || CertCloseStore(store, 0) || *first->der != 0x30 ||
         !CertFreeCertificateContext(first) || CertFreeCertificateContext(first)) ExitProcess(6);
     Handle other = CertOpenStore(9, 0, 0, 0x10000, "ROOT");

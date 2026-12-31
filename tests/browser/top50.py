@@ -168,6 +168,14 @@ def reference(browser, document, folder):
         return {"boxes": dict(rects), "chrome": browser.version}
 
 
+def reference_snapshot(browser, folder):
+    # Hash exactly what we pass to Chrome, including the original line endings.
+    data = (folder / "document.html").read_bytes()
+    result = reference(browser, data.decode("utf-8"), folder)
+    result["sha256"] = hashlib.sha256(data).hexdigest()
+    return result
+
+
 def references(rows, root, chrome):
     from playwright.sync_api import sync_playwright, Error
     with sync_playwright() as driver, driver.chromium.launch(
@@ -179,8 +187,7 @@ def references(rows, root, chrome):
             if not source.exists():
                 continue
             try:
-                result = reference(browser, source.read_text(), folder)
-                result["sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+                result = reference_snapshot(browser, folder)
             except (Error, ValueError) as error:
                 result = {"error": type(error).__name__}
             (folder / "reference.json").write_text(json.dumps(result))

@@ -10,7 +10,7 @@ fn dates() {
     assert_eq!(date(2026, 1, 3, "gsw"), "03.01.2026");
     assert_eq!(date(2026, 1, 3, "fr"), "03/01/2026");
     assert_eq!(date(2026, 1, 3, "en"), "2026-01-03");
-    assert_eq!(date(2026, 1, 3, "pl"), "2026-01-03");
+    assert_eq!(date(2026, 1, 3, "xx"), "2026-01-03");
 }
 
 #[test]
@@ -50,4 +50,29 @@ fn sizes_sort_by_their_value() {
     cells.sort_by_key(|c| sort_key::sort_key(c));
     let cells: Vec<_> = cells.iter().map(|c| std::str::from_utf8(c).unwrap()).collect();
     assert_eq!(cells, ["", "-3", "50%", "900 B", "12 KB", "340 KB", "1,15 MB", "1,2 MB", "1.1 GB"]);
+}
+
+#[test]
+fn polish_counts() {
+    let files = |n, lang: &str| quantity::count_key(n, lang, "plik", "pliki", "plików");
+    assert_eq!(files(1, "pl"), "plik");
+    for n in [2, 3, 4, 22, 23, 24, 102, 122, 123, 124] {
+        assert_eq!(files(n, "pl"), "pliki", "{n}");
+    }
+    for n in [0, 5, 10, 11, 12, 13, 14, 15, 21, 25, 101, 112, 113, 114, u64::MAX] {
+        assert_eq!(files(n, "pl"), "plików", "{n}");
+    }
+    for lang in ["en", "de", "gsw", "fr", "it", "es", "xx"] {
+        assert_eq!(files(1, lang), "plik");
+        assert_eq!(files(22, lang), "plików");
+    }
+}
+
+#[test]
+fn polish_and_spanish_formats() {
+    assert_eq!(stored_time("2026-01-03 08:15:30", "pl"), "03.01.2026 08:15");
+    assert_eq!(stored_time("2026-01-03 08:15:30", "es"), "03/01/2026 08:15");
+    for lang in ["pl", "es"] {
+        assert_eq!(size(3 << 19, lang), "1,5 MB");
+    }
 }

@@ -688,6 +688,9 @@ pub fn compile_jit(program: &Program) -> Option<JitCode> {
             e.emit_i32(0);
         }
         if let Some(inst) = program.instructions.get(pc) {
+            if let Inst::DiscardIf(cond) = inst {
+                if *cond >= program.num_regs { return None; }
+            }
             emit_instruction(&mut e, inst, &constants);
         }
     }
@@ -1048,6 +1051,18 @@ fn emit_instruction(e: &mut Emitter, inst: &Inst, const_regs: &[Option<[f32; 4]>
             let off = (*idx as i32) * 16;
             e.movups_load(XMM0, R13, off);
             e.movups_store(RBX, reg_off(*dst), XMM0);
+        }
+        Inst::DiscardIf(cond) => {
+            // Test only x, ignoring the sign bit so both zeros survive.
+            e.emit2(0xf7, 0x83);
+            e.emit_i32(reg_off(*cond));
+            e.emit_i32(0x7fff_ffff);
+            e.emit2(0x0f, 0x84); // jz past the inline return
+            let patch = e.code.len();
+            e.emit_i32(0);
+            emit_instruction(e, &Inst::Discard, const_regs);
+            let delta = (e.code.len() - patch - 4) as i32;
+            e.code[patch..patch + 4].copy_from_slice(&delta.to_le_bytes());
         }
         Inst::Discard => {
             // mov dword [rbp + CTX_DISCARDED], 1

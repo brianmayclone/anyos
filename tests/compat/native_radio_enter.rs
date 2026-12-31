@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Send Enter and Space three times, with at least 300 ms between keys.
-//! Pass "legacy" when the installed library predates set_pass_enter.
+//! Pass "legacy" when the installed library predates set_pass_enter and
+//! "check" to test a check box instead of a radio button.
 #![no_std]
 #![no_main]
 
@@ -21,22 +22,28 @@ fn pump(start: u32) {
     process::sleep(5);
 }
 
+fn changed(event: &ui::CheckedChangedEvent) {
+    if event.checked {
+        CHANGES.fetch_add(1, Relaxed);
+    }
+}
+
 fn main() {
     let mut args = [0; 64];
-    let legacy = process::args(&mut args).trim() == "legacy";
+    let args = process::args(&mut args);
+    let legacy = args.split_whitespace().any(|a| a == "legacy");
+    let check = args.split_whitespace().any(|a| a == "check");
     if !ui::init() {
         process::exit(64);
     }
     let win = ui::Window::new("Radio keys", 100, 100, 320, 160);
-    let radio = ui::RadioButton::new("Choice");
-    radio.set_position(20, 20);
-    radio.set_size(160, 30);
-    radio.on_checked_changed(|event| {
-        if event.checked {
-            CHANGES.fetch_add(1, Relaxed);
-        }
-    });
-    win.add(&radio);
+    let (radio, mark) = (ui::RadioButton::new("Choice"), ui::Checkbox::new("Mark"));
+    radio.on_checked_changed(changed);
+    mark.on_checked_changed(changed);
+    let choice: ui::Control = if check { *mark } else { *radio };
+    choice.set_position(20, 20);
+    choice.set_size(160, 30);
+    win.add(&choice);
     win.on_key_down(|k| {
         if k.keycode == ui::KEY_ENTER {
             ENTERS.fetch_add(1, Relaxed);
@@ -51,12 +58,15 @@ fn main() {
     while sys::uptime_ms().wrapping_sub(start) < 750 {
         pump(start);
     }
-    radio.focus();
+    choice.focus();
     for step in 0..6 {
-        if (step == 2 || step == 4) && radio.set_pass_enter(step == 2) == legacy {
-            process::exit(66);
+        if step == 2 || step == 4 {
+            let set = if check { mark.set_pass_enter(step == 2) } else { radio.set_pass_enter(step == 2) };
+            if set == legacy {
+                process::exit(66);
+            }
         }
-        radio.set_state(0);
+        choice.set_state(0);
         CHANGES.store(0, Relaxed);
         ENTERS.store(0, Relaxed);
         RELEASE.store(0, Relaxed);
@@ -64,12 +74,12 @@ fn main() {
             pump(start);
         }
         let expected = if step % 2 == 0 { ui::KEY_ENTER } else { ui::KEY_SPACE };
-        if RELEASE.load(Relaxed) != expected || !radio.has_focus() {
+        if RELEASE.load(Relaxed) != expected || !choice.has_focus() {
             process::exit(70 + step);
         }
         let pass = step == 2 && !legacy;
         if ENTERS.load(Relaxed) != pass as u32 || CHANGES.load(Relaxed) != (!pass) as u32
-            || radio.get_state() != (!pass) as u32
+            || choice.get_state() != (!pass) as u32
         {
             process::exit(80 + step);
         }

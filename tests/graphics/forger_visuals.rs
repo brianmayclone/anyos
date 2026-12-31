@@ -1,6 +1,12 @@
 //! Exercise the atlas and greedy mesher without a GL context.
 #![allow(dead_code)]
 extern crate alloc;
+extern crate self as anyos_std;
+pub mod i18n {
+    pub fn lang() -> &'static str {
+        "en"
+    }
+}
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
 #[path = "../../libs/libforger/src/circuit.rs"]
@@ -945,8 +951,15 @@ fn holes(scene: &world::World, middle: [i32; 3], seen: usize) -> Vec<([f32; 3], 
     let mut faces: Vec<[[f32; 3]; 3]> = Vec::new();
     for i in 0..25 {
         let m = mesh::build_chunk_mesh(scene, cx + i % 5 - 2, cz + i / 5 - 2);
-        let solid = (m.solid_vertex_count - m.detail_vertex_count) as usize * mesh::FLOATS_PER_VERTEX;
-        for t in m.vertices[..solid].chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
+        // The solid prefix also contains grass and two-sided cutout cards.
+        // Test the entire opaque draw, tracing through open leaf folds so
+        // their back faces neither count as holes nor hide holes below them.
+        let (first, count) = m.ranges.all(mesh::Kind::Terrain);
+        let terrain = &m.vertices[first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX];
+        for t in terrain.chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
+            if t[3] < 0.0 && [block::LEAVES, block::NEEDLES].iter().any(|&id| t[9] == block::translucency(id)) {
+                continue;
+            }
             faces.push([0, 1, 2].map(|k| [0, 1, 2].map(|j| t[k * mesh::FLOATS_PER_VERTEX + j])));
         }
     }
@@ -1329,6 +1342,8 @@ fn no_border_is_torn_where_three_materials_meet() {
 #[test]
 fn bare_sandstone_is_ground_and_a_temple_is_not() {
     let mut scene = world::World::with_land(42, 3);
+    // As an older game made it.
+    scene.lines.kept = land::kept::Kept::of(&(-20..0).map(|z| [-10, z, 20]).collect::<Vec<_>>());
     scene.ensure_chunks_around(45, -226, 2);
     let bare: Vec<[i32; 2]> = (30..60).flat_map(|x| (-240..-212).map(move |z| [x, z])).filter(|&[x, z]| scene.get_block(x, scene.height(x, z), z) == block::SANDSTONE || {
         let top = (1..scene.top(x, z) + 1).rev().find(|&y| scene.is_solid(x, y, z)).unwrap();
@@ -1389,10 +1404,10 @@ fn leaves_cover_the_crowns_evenly() {
         chunk.set(x + 8, y, z + 8, block::NEEDLES);
     }
     scene.chunks.insert((0, 0), chunk);
-    let all = leaves(&scene, 0, 0);
+    let all = leaves(&scene, 0, 0, EACH);
     const N: usize = mesh::FLOATS_PER_VERTEX;
     assert_eq!(all.len(), 2 * 54 * EACH * CORNERS * N);
-    assert_eq!(all, leaves(&scene, 0, 0));
+    assert_eq!(all, leaves(&scene, 0, 0, EACH));
     let mut left = 0;
     for (i, leaf) in all.chunks_exact(CORNERS * N).enumerate() {
         let p = |k: usize| [leaf[k * N], leaf[k * N + 1], leaf[k * N + 2]];
@@ -1406,7 +1421,38 @@ fn leaves_cover_the_crowns_evenly() {
     }
     assert!((14..40).contains(&left), "{left} of the first 54 on one crown");
     scene.chunks.insert((0, 0), world::Chunk::new());
-    assert!(leaves(&scene, 0, 0).is_empty());
+    assert!(leaves(&scene, 0, 0, EACH).is_empty());
+}
+
+/// Blades stand on grass alone, thin out in order, and none grows on snow,
+/// below a block or where the land is too steep.
+#[test]
+fn blades_cover_the_meadow_evenly() {
+    use mesh::turf::{blades, CORNERS, EACH};
+    const N: usize = mesh::FLOATS_PER_VERTEX;
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        chunk.set(x, 5, z, if x < 8 { block::GRASS } else { block::SNOW });
+    }
+    chunk.survey();
+    chunk.set(3, 6, 3, block::STONE);
+    scene.chunks.insert((0, 0), chunk);
+    let few = blades(&scene, 0, 0, 4);
+    assert_eq!(few.len() % (127 * CORNERS * N), 0);
+    assert_eq!(few.len() / N / CORNERS, 127 * 4);
+    let all = blades(&scene, 0, 0, EACH);
+    assert_eq!(all[..few.len()], few);
+    let mut last = 0.0;
+    for blade in all.chunks_exact(CORNERS * N) {
+        let foot = [blade[0], blade[1], blade[2]];
+        assert!(foot[0] < 8.1 && (5.9..6.1).contains(&foot[1]), "{foot:?}");
+        assert!(!((3.1..3.9).contains(&foot[0]) && (3.1..3.9).contains(&foot[2])));
+        assert!(blade[2 * N + 1] - foot[1] < 0.75);
+        let order = blade[9];
+        assert!((0.3..0.421).contains(&order) && order >= last);
+        last = order;
+    }
 }
 
 /// A cactus beside a steep slope is still a cactus, and no hole opens there.
@@ -1427,16 +1473,42 @@ fn cacti_grow_on_steep_slopes() {
     }
 }
 
-/// Twigs that lie on a slope are closed on the side of the ground, which sinks
-/// away there.
+/// A spruce has boughs as long as its needles go, and none where they were
+/// cut off. A hedge of needles without a trunk stays closed.
 #[test]
-fn crowns_on_the_ground_are_closed() {
-    let mut w = world::World::with_land(42, 3);
-    w.ensure_chunks_around(136, 76, 2);
-    assert_eq!([135, 136].map(|x| w.get_block(x, 76, 76)), [block::SNOW, block::NEEDLES]);
-    let m = mesh::build_chunk_mesh(&w, 8, 4);
-    let side = m.vertices.chunks_exact(3 * mesh::FLOATS_PER_VERTEX).filter(|t| t[9] > 0.4 && t.chunks_exact(mesh::FLOATS_PER_VERTEX).all(|v| (v[0] - 136.0).abs() < 0.4 && (75.6..77.4).contains(&v[1]) && (75.6..77.4).contains(&v[2]))).count();
-    assert_eq!(side, 2);
+fn boughs_of_a_spruce_follow_its_needles() {
+    let tree = |cut: bool| {
+        let mut chunk = world::Chunk::new();
+        chunk.set(8, 3, 8, block::GRASS);
+        (4..10).for_each(|y| chunk.set(8, y, 8, block::WOOD_LOG));
+        for (y, r) in [(6, 3i32), (7, 1), (8, 2), (9, 1)] {
+            for (dx, dz) in (-r..=r).flat_map(|i| (-r..=r).map(move |k| (i, k))).filter(|d| *d != (0, 0) && d.0.abs() + d.1.abs() <= r + 1) {
+                if !(cut && dx > 0) {
+                    chunk.set((8 + dx) as usize, y, (8 + dz) as usize, block::NEEDLES);
+                }
+            }
+        }
+        (10..12).for_each(|y| chunk.set(8, y, 8, block::NEEDLES));
+        let mut scene = world::World::new(0);
+        scene.chunks.insert((0, 0), chunk);
+        let m = mesh::build_chunk_mesh(&scene, 0, 0);
+        // Transparent corners of the cards extend beyond the final needle.
+        // Measure the solid shoots used by shadows and rays instead.
+        let (first, count) = m.ranges.all(mesh::Kind::Terrain);
+        let terrain = &m.vertices[first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX];
+        let needles: Vec<_> = terrain.chunks_exact(mesh::FLOATS_PER_VERTEX)
+            .filter(|v| v[9] == block::translucency(block::NEEDLES))
+            .map(|v| [v[0], v[1], v[2]]).collect();
+        let far = |k: usize, sign: f32| needles.iter().map(|p| (p[k] - 8.5) * sign).fold(0.0, f32::max);
+        ([far(0, -1.0), far(0, 1.0), far(2, -1.0), far(2, 1.0)], needles.iter().map(|p| p[1]).fold(0.0, f32::max), needles.len() / 3)
+    };
+    let (sides, high, count) = tree(false);
+    // From the centre of the trunk, the third cell spans 2.5 to 3.5.
+    let reaches_last_cell = |s: &f32| (2.5..=3.5).contains(s);
+    assert!(sides.iter().all(reaches_last_cell) && (12.25..13.0).contains(&high), "{sides:?} {high}");
+    assert!((200..900).contains(&count), "{count} triangles");
+    let (cut, ..) = tree(true);
+    assert!(cut[1] < 1.6 && [cut[0], cut[2], cut[3]].iter().all(reaches_last_cell), "{cut:?}");
 }
 
 /// Looking down at a lake: what stands on its shore is seen upside down just

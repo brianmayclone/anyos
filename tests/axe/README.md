@@ -17,6 +17,19 @@ for a different set of pinned apps. The test minimizes the window after
 the first hit, clicks the icon and checks the score bar and planet motion
 in two screenshots after restoration.
 
+### Drawing inside a smaller view (#2897)
+
+Run the host case in `layers-host/ViewBoundsTest.java` with its header commands.
+Install the `viewbounds` test app on AXE and check for `VIEW_BOUNDS_OK`.
+It compares the canvas with a nested view, including a smaller application clip,
+restoration of the enclosing view, a resize and a request for a partial redraw.
+
+In Fossify Calendar 1.12.2 on the 420 × 629 desktop window, select December
+2026 with Sunday as the first day of the week. Add an all-day event on the
+30th. Check that the sixth row is visible. Click the event and then the date,
+returning to the month after each. Both must open December 30 with the event.
+Click the Wednesday one row below and check January 6, 2027.
+
 ### Orbit launch timing (#2789)
 
 In the coordinated quiet window, use the same test checkout for both
@@ -232,6 +245,14 @@ sh tests/axe/test_fdroid.sh --upstream "$out/TwoFas-6.1.0-41.apk"
 folder of an app that ran on the host. Put it as `axe-import` into the empty data folder of a
 new run: the app has to show the same accounts, the log says `AXE_IMPORTED`, and the archive is
 gone. An archive that was cut short must end the app and stay where it is.
+
+## edit
+
+Adds a line to a text file of the user. Start it and pick a file in Documents, then open
+the same file with it from the Finder: each time the log shows `EDIT_DONE good`, no line
+with `FAILED`, and the Finder shows the file with the new lines. The first start also
+saves `Music/of the app.wav`. Open that with the app too: `EDIT_DONE good song`, listed 1.
+For another account the files do not exist.
 
 ## ARM64 translators
 
@@ -603,11 +624,14 @@ These tests did not cover an update with the same package name.
 ## Media collection
 
 `media/` is a small app too. Build `paths.c` as `lib/ABI/libpaths.so`, once for x86-64 and
-once for ARM64, and package it with `Main.java`. It saves, finds, renames and deletes a
+once for ARM64, and package it with `Main.java` and `Other.java`. It saves, finds, renames and deletes a
 picture, announces a file and then looks for music of the user. With songs in the home
 folder and permission given, it also reads one by address, by path and from native code, and
 checks that it cannot change or delete it. The window shows `Passed`, the log ends with
-`MEDIA_TEST failures=0`.
+`MEDIA_TEST failures=0`. Open a song with it too, once without permission for music and once
+with a song that is in the home folder, and with a file from its own `Music`: it has a path and is in the collection once, also for a
+second process of the app. Start it once more after a run in which it saw songs of the user but
+opened none: their folder has to stay closed.
 
 ## Drag and drop
 
@@ -904,3 +928,44 @@ Android version line. The two files contain synthetic data.
 | 0.5.6143 | Passed | Matched | Preserved | Preserved | 20,326 ms |
 | 0.5.5874 | Passed | Matched | Preserved | Preserved | 37,601 ms |
 | 0.5.5768 | Passed | Matched | Preserved | Preserved | 13,691 ms |
+
+## own
+
+An app keeps files in Pictures, Download and DCIM. In anyOS they have to be in
+`/Users/NAME/Pictures`, `Downloads` and `Pictures/DCIM`. Put a file
+`Downloads/taken.txt` there first: it stays as it is, the one of the app is
+called `taken (1).txt`. The first start ends with `OWN_DONE FIRST good`, its
+second process with `OWN_DONE OTHER good`. Then delete
+`Pictures/Own/user deletes this.txt`, write `newer` into `Pictures/Own/old.txt`
+and open the app again. After `OWN_ASK` allow the pictures: `OWN_DONE SECOND good`.
+The lines with `speed` tell how long 500 small files take.
+
+Before the first start there also have to be files as the update leaves them:
+
+    Pictures/of-user.png                      any picture, one of the user
+    Pictures/Own files/of-before.png          any picture
+    Downloads/Own files/7-before.txt          a line that starts with `before`
+
+and in the store of the account (`~/.axe-store/apps`, for the administrator
+`/System/axe/store/apps`) the record `org.anyos.test.own.files`, with a tab
+between name and place:
+
+    AXE-FILES-1
+    0/Pictures/Before/of-before.png	Pictures/Own files/of-before.png
+    downloads/7-before.txt	Downloads/Own files/7-before.txt
+
+### Clipboard (#2868)
+
+Build and sign the small app in [clipboard](clipboard) with the test key.
+Use a fresh offline desktop with the English UI at 1024×768. Open the APK
+in Finder and install it. When the input field appears in the upright
+window, run [axe_clipboard.exercise](../compat/axe_clipboard.py) with the
+guest and its QMP socket. It uses Surf's address field as a text source
+and never navigates. Keep the screenshots private.
+
+Check the counter after focusing the app, selecting, pasting, clearing
+the app clipboard and pasting again. Expect 0, 0, 1, 1, 2. Compare the
+two pasted fields with the selected sample in Surf. Replay the pixel
+comparisons with `python3 tests/compat/axe_clipboard.py OUTPUT`. They
+check for changes and identical repeated text. Read the actual digits
+and sample separately. This covers one Android activity in one process.

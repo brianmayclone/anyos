@@ -11,6 +11,8 @@ pub struct TextField {
     pub(crate) password_mode: bool,
     pub(crate) capture_tab: bool,
     pub(crate) placeholder: Vec<u8>,
+    /// How far a task has come, behind the text.
+    pub(crate) progress: super::field_progress::FieldProgress,
 
     /// Optional prefix icon code (rendered at left edge).
     pub(crate) prefix_icon: Option<u32>,
@@ -42,6 +44,7 @@ impl TextField {
             password_mode: false,
             capture_tab: false,
             placeholder: Vec::new(),
+            progress: Default::default(),
             prefix_icon: None,
             postfix_icon: None,
             prefix_width: 28,
@@ -382,6 +385,10 @@ impl Control for TextField {
         ControlKind::TextField
     }
 
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        self.progress.advance(now)
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = &self.text_base.base;
         let ctx = prepare_render(b, ax, ay);
@@ -420,6 +427,14 @@ impl Control for TextField {
             }
             crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
         }
+
+        // Inside the edge, so that the field keeps its outline.
+        let edge = crate::theme::scale(1).max(1);
+        let (inner_w, inner_h) = (w.saturating_sub(2 * edge), h.saturating_sub(2 * edge));
+        let radius = if b.style.radius != 0 { crate::theme::scale(b.style.radius) } else { corner };
+        let radius = radius.saturating_sub(edge).min(inner_h / 2);
+        let accent = if b.style.accent != 0 { b.style.accent } else { tc.accent };
+        self.progress.draw(surface, (x + edge as i32, y + edge as i32, inner_w, inner_h), radius, accent);
 
         // Prefix icon placeholder (scaled)
         let icon_sz = crate::theme::scale(12);

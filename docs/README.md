@@ -70,6 +70,7 @@ count, memory, display adapter and host graphics backend with your results.
 
 - [Compatibility](../tests/compat/README.md) covers guest setup and application checks.
 - [Linux desktop apps](../tests/compat/linux_gui.md) cover input, windows and rendering.
+- [Voices and music of Forger](forger-stimmen.md): cast, recording and licences.
 - [Forger campaign](forger-kampagne.md): plan of the story, its decisions and the reckoned playing time (German).
 - [Graphics](../tests/graphics/README.md) includes [Forger](../tests/graphics/forger.md), [VirGL](../tests/graphics/virgl.md) and [compute](../tests/graphics/compute.md).
 - [x86-64 regression checks](revision-x86_64.md) cover the kernel, desktop and graphics.
@@ -82,7 +83,7 @@ space. System services and the compositor live in [system](../system/).
 Look in [apps](../apps/) for desktop applications, [bin](../bin/) for
 command-line tools and [libs](../libs/) for shared libraries.
 
-- [Syscall Reference](syscalls.md) · [Standard Library API](stdlib-api.md) · [confd](confd.md)
+- [Syscall Reference](syscalls.md) · [Standard Library API](stdlib-api.md) · [confd](confd.md) · [Folders of a user](user-folders.md) · [Commands from other systems](aos.md)
 - [Kernel Configuration](kernel-config.md) · [LXE](lxe/README.md) ([architecture](lxe/architecture.md)) · [WXE](wxe/README.md) ([architecture](wxe/architecture.md))
 - [libimage API](libimage-api.md) · [libfont API](libfont-api.md) · [librender API](librender-api.md)
 - [libcompositor API](libcompositor-api.md) · [libgl API](libgl-api.md) · [libm API](libm-api.md)

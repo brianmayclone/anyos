@@ -13,5 +13,7 @@ fn main() -> u32 {
         return 0;
     }
     // CAP_SYSTEM required; the kernel will reject the call for unprivileged users.
-    process::reboot()
+    process::request_power_off(true);
+    anyos_std::eprintln!("reboot: not permitted");
+    1
 }

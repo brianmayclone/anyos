@@ -137,7 +137,12 @@ impl Config {
         let own = self.mode.station_ies();
         // The suites of the profile stand first and must match byte by byte.
         let suites = own.len().checked_sub(2).ok_or(ConfigError::UnsupportedMode)?;
-        if !matches!(self.mode, Mode::Wpa2(_)) || own[0] != rsne::ID {
+        let pmf = self.mode.requires_pmf();
+        // A driver never builds the RSNXE of hash-to-element here.
+        if !pmf && !matches!(self.mode, Mode::Wpa2(_) | Mode::Wpa2TkipGroup)
+            || own[0] != rsne::ID
+            || self.mode.supplicant_rsnxe().is_some()
+        {
             return Err(ConfigError::UnsupportedMode);
         }
         if ie.len() < suites || ie[0] != rsne::ID || usize::from(ie[1]) != ie.len() - 2 {
@@ -148,6 +153,10 @@ impl Config {
         }
         match ie[suites..] {
             [] => {}
+            // The driver may leave open whether it requires protection.
+            [lo, _] | [lo, _, 0, 0] | [lo, _, 0, 0, 0, 0x0f, 0xac, 6]
+                if pmf && lo & 0x82 == 0x80 => {}
+            _ if pmf => return Err(ConfigError::UnsupportedMode),
             // Without pairwise keys or with protected management frames the
             // exchange would be another one.
             [lo, _] | [lo, _, 0, 0] if lo & 0xc2 == 0 => {}

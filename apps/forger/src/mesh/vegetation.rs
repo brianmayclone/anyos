@@ -34,13 +34,38 @@ pub(super) struct Plants<'a> {
     pub sky: Option<Sky>,
     /// Without what is too small to be seen from afar.
     far: bool,
+    /// Without cutout shoots, see `foliage::without_shoots`.
+    bare: bool,
+    corners: Corners,
     pub trees: Vec<f32>,
+    pub sprays: super::foliage::Sprays,
     pub detail: Vec<f32>,
 }
 
 impl<'a> Plants<'a> {
-    pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool) -> Self {
-        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, trees: Vec::new(), detail: Vec::new() }
+    /// The trunks of all trees in a chunk. No single side of a foot tells of
+    /// them: on a hillside any of them may be in the ground.
+    pub fn trunks(&mut self, world: &World, cx: i32, cz: i32) {
+        let Some(chunk) = world.chunks.get(&(cx, cz)) else { return };
+        for (lx, lz) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            let (x, z) = (cx * 16 + lx as i32, cz * 16 + lz as i32);
+            for y in 1..=chunk.max_y {
+                if chunk.get(lx, y, lz) != block::WOOD_LOG || chunk.get(lx, y - 1, lz) == block::WOOD_LOG {
+                    continue;
+                }
+                let Some((base, top)) = tree_column(world, x, y as i32, z) else { continue };
+                let ground = world.get_block(x, base - 1, z);
+                let from = self.trees.len();
+                trunk(&mut self.trees, [x, base, z], top, world.get_block(x, top, z) == block::NEEDLES, (!self.ground.slopes([x, base - 1, z])).then_some(ground), self.far);
+                if self.far {
+                    super::distant::root(&mut self.trees[from..], x, z);
+                }
+            }
+        }
+    }
+
+    pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool, bare: bool) -> Self {
+        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, bare, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
@@ -50,6 +75,15 @@ impl<'a> Plants<'a> {
         cell.exact = !self.far;
         cell.single |= self.sky.as_ref().is_some_and(|s| s.uneven(x + nx, y + ny, z + nz));
         match cell.block_id {
+            // These turn with the sun, see `render/field.rs`.
+            id @ (block::SUNFLOWER | block::SPROUT) => {
+                if face == 0 && self.far && id == block::SUNFLOWER {
+                    let from = self.trees.len();
+                    super::sunflower::distant(&mut self.trees, [x, y, z]);
+                    super::distant::root(&mut self.trees[from..], x, z);
+                }
+                return None;
+            }
             id if block::is_flower(id) => {
                 if face == 0 && !self.far {
                     let ground = self.ground;
@@ -64,28 +98,51 @@ impl<'a> Plants<'a> {
                 }
                 return None;
             }
+            block::NEEDLES if super::spruce::grown(world, [x, y, z]) => return None,
+            block::LEAVES if super::oak::grown(world, [x, y, z]) => return None,
+            block::LEAVES if super::cove::old_crown(world, [x, y, z]) => {
+                let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
+                super::cove::shoots(
+                    &mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z),
+                    world.in_flower(x, z), self.far || self.bare,
+                );
+                return None;
+            }
             block::LEAVES | block::NEEDLES => {
-                crown(&mut self.trees, world, [x, y, z], cell);
+                crown(&mut self.trees, world, &mut self.corners, [x, y, z], cell);
+                if !self.far && world.in_flower(x, z) {
+                    let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
+                    super::cove::blossoms(&mut self.trees, corners.map(|c| (c.0, c.1)), hash(x + face as i32, y, z));
+                }
                 return None;
             }
             block::WOOD_LOG => {
-                if let Some((base, top)) = tree_column(world, x, y, z) {
-                    if face == 2 && y == base {
-                        let ground = world.get_block(x, base - 1, z);
-                        trunk(&mut self.trees, x, base, z, top, (!self.ground.slopes([x, base - 1, z])).then_some(ground), self.far);
-                    }
+                // See `trunks`.
+                if tree_column(world, x, y, z).is_some() {
                     return None;
                 }
             }
             block::CACTUS => {
                 if let Some((base, tall)) = super::cactus::column(world, super::cactus::top(world, [x, y, z])) {
                     if face == 0 && y + 1 == base + tall {
-                        super::cactus::cactus(&mut self.trees, world, [x, base, z], tall);
+                        let ground = (!self.ground.slopes([x, base - 1, z])).then(|| world.get_block(x, base - 1, z));
+                        let from = self.trees.len();
+                        super::cactus::cactus(&mut self.trees, [x, base, z], tall, ground);
+                        if self.far {
+                            super::distant::root(&mut self.trees[from..], x, z);
+                        }
                     }
                     return None;
                 }
             }
+            block::GRAVEL if face == 0 && !self.far && world.get_block(x, y + 1, z) == block::AIR && super::rubble::seen(world, [x, y, z]) => {
+                super::rubble::scatter(&mut self.detail, self.ground, [x, y, z]);
+            }
             block::GRASS if face == 0 && !self.far && world.get_block(x, y + 1, z) == block::AIR => {
+                if world.in_flower(x, z) {
+                    let ground = self.ground;
+                    super::flowers::meadow(&mut self.trees, [x, y + 1, z], &|cx, cz| ground.height(cx, y, cz));
+                }
                 let seed = hash(x, y, z);
                 if seed % 100 < 52 {
                     meadow(&mut self.detail, self.ground, [x, y, z], seed);
@@ -97,43 +154,89 @@ impl<'a> Plants<'a> {
     }
 }
 
-// Adjacent faces must choose identical positions. At a convex corner pull
-// the surface toward occupied cells. The sum also gives a smooth normal.
-// Land is only shown with its neighbours there. Pin contact with other solids to the original grid.
-fn corner(world: &World, [x, y, z]: [i32; 3], face: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let p = [x as f32, y as f32, z as f32];
-    let mut inward = [0.0; 3];
-    let mut count = 0;
-    let mut last = [0; 3];
-    for i in 0..8 {
-        let [dx, dy, dz] = [i & 1, (i >> 1) & 1, (i >> 2) & 1];
-        match world.get_block(x + dx - 1, y + dy - 1, z + dz - 1) {
-            block::AIR => {}
-            block::LEAVES | block::NEEDLES => {
-                for (j, d) in [dx, dy, dz].into_iter().enumerate() {
-                    inward[j] += d as f32 * 2.0 - 1.0;
-                }
-                count += 1;
-                last = [x + dx - 1, y + dy - 1, z + dz - 1];
+/// Corners of crowns that are known already. Several faces share each of them.
+pub(super) struct Corners(Vec<Option<([i32; 3], Option<Corner>)>>);
+
+/// Place and normal of a corner.
+type Corner = ([f32; 3], [f32; 3]);
+
+const KNOWN: usize = 1024;
+
+impl Corners {
+    pub fn new() -> Self {
+        Self(alloc::vec![None; KNOWN])
+    }
+
+    fn at(&mut self, world: &World, at: [i32; 3], face: [f32; 3]) -> Corner {
+        let own = &mut self.0[hash(at[0], at[1], at[2]) as usize % KNOWN];
+        let found = match own {
+            Some((of, corner)) if *of == at => *corner,
+            _ => {
+                let corner = corner(world, at);
+                *own = Some((at, corner));
+                corner
             }
-            _ => return (p, face),
+        };
+        found.unwrap_or((at.map(|c| c as f32), face))
+    }
+}
+
+/// How much the two cells on each side of a corner count, along one axis.
+const NEAR: [f32; 4] = [0.125, 0.375, 0.375, 0.125];
+/// Share of leaves around a corner on the surface of a crown.
+const SURFACE: f32 = 0.46;
+/// Farthest way of a corner along one axis. Beyond the middle of a leaf the
+/// crown would turn inside out.
+const WAY: f32 = 0.44;
+
+// Adjacent faces must choose identical positions. Leaves are blocks, a crown
+// is the soft shape around them: every corner moves to where the leaves near
+// it get half as dense. The way there is also the normal. Contact with other
+// solids stays on the grid.
+fn corner(world: &World, [x, y, z]: [i32; 3]) -> Option<Corner> {
+    let mut inward = [0.0; 3];
+    let (mut dense, mut needles, mut count, mut last) = (0.0, 0.0, 0, [0; 3]);
+    for i in 0..64 {
+        let d = [i & 3, i >> 2 & 3, i >> 4];
+        let at = [x + d[0] as i32 - 2, y + d[1] as i32 - 2, z + d[2] as i32 - 2];
+        let close = d.iter().all(|d| *d == 1 || *d == 2);
+        let id = world.get_block(at[0], at[1], at[2]);
+        if id == block::AIR {
+            continue;
+        }
+        if !block::is_leaves(id) {
+            if close {
+                return None;
+            }
+            continue;
+        }
+        let weight = NEAR[d[0]] * NEAR[d[1]] * NEAR[d[2]];
+        dense += weight;
+        needles += if id == block::NEEDLES { weight } else { 0.0 };
+        for (to, d) in inward.iter_mut().zip(d) {
+            *to += weight * (d as f32 - 1.5);
+        }
+        if close {
+            count += 1;
+            last = at;
         }
     }
+    let long = math::length(inward).max(1e-4);
+    let to = inward.map(|v| v / long);
+    let most = to.iter().fold(0.0, |m: f32, v| m.max(v.abs()));
+    let sharp = count == 1 && inward[1] < 0.0 && tip(world, last);
+    let way = ((SURFACE - dense) * 2.6).clamp(-0.3, WAY / most);
+    // The top of a spruce runs into a point.
+    let (off, loose) = if sharp { ([0, 1, 2].map(|j| (last[j] - [x, y, z][j]) as f32 * 0.92 + 0.46), 0.06) } else { (to.map(|v| v * way), 0.056) };
     let h = hash(x, y, z);
-    let strength = match count {
-        1 if inward[1] < 0.0 && tip(world, last) => 0.46,
-        1 => 0.30,
-        2 => 0.11,
-        3 => 0.045,
-        _ => 0.0,
-    };
-    let loose = if strength > 0.4 { 0.06 } else { 0.32 };
-    let point =
-        [0, 1, 2].map(|j| p[j] + inward[j] * strength + (unit(h, j as u32 * 8) - 0.5) * loose);
-    // Light runs around a crown, its faces are not meant to be seen.
-    let out = math::length(inward);
-    let normal = if out < 0.5 { face } else { [0, 1, 2].map(|j| face[j] * 0.22 - inward[j] / out) };
-    (point, normal)
+    let mut point = [0, 1, 2].map(|j| [x, y, z][j] as f32 + off[j] + (unit(h, j as u32 * 8) - 0.5) * loose);
+    // Branches of a spruce hang at their ends, some longer than others.
+    if !sharp {
+        let end = (1.0 - to[1] * to[1]).max(0.0) * needles / dense.max(1e-4);
+        let reach = (unit(h, 24) - 0.35) * 0.23 * end;
+        point = [point[0] - to[0] * reach, point[1] - 0.38 * end, point[2] - to[2] * reach];
+    }
+    Some((point, to.map(|v| -v)))
 }
 
 /// The last needles at the top of a tree, with nothing around them.
@@ -144,9 +247,10 @@ fn tip(world: &World, [x, y, z]: [i32; 3]) -> bool {
 
 // Negative U selects explicit UVs in the block shader. One tile per curved
 // patch avoids sliding and stretching when a normal crosses the main axis.
-fn crown(out: &mut Vec<f32>, world: &World, block_pos: [i32; 3], cell: MaskCell) {
-    let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
-    let corners = crown_corners(world, block_pos, cell.face);
+fn crown(out: &mut Vec<f32>, world: &World, known: &mut Corners, block_pos: [i32; 3], cell: MaskCell) {
+    // The picture of its top would end at the edge of every block.
+    let (u0, v0, u1, v1) = textures::block_uv(cell.block_id);
+    let corners = crown_corners(world, known, block_pos, cell.face);
     let uv = [(-u0, v1), (-u1, v1), (-u1, v0), (-u0, v0)];
     for i in [0, 1, 2, 0, 2, 3] {
         let (p, normal, light) = corners[i];
@@ -163,7 +267,7 @@ fn crown(out: &mut Vec<f32>, world: &World, block_pos: [i32; 3], cell: MaskCell)
 
 /// Place, normal and light of the corners of a face of a crown,
 /// counterclockwise from outside.
-pub(super) fn crown_corners(world: &World, block_pos: [i32; 3], face: usize) -> [([f32; 3], [f32; 3], f32); 4] {
+pub(super) fn crown_corners(world: &World, known: &mut Corners, block_pos: [i32; 3], face: usize) -> [([f32; 3], [f32; 3], f32); 4] {
     let n = FACE_NORMALS[face];
     let (u, v) = if n[1] != 0.0 {
         ([1.0, 0.0, 0.0], [0.0, 0.0, -n[1]])
@@ -173,29 +277,33 @@ pub(super) fn crown_corners(world: &World, block_pos: [i32; 3], face: usize) -> 
     [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| {
         let lattice =
             [0, 1, 2].map(|i| block_pos[i] + ((1.0 + n[i] + a * u[i] + b * v[i]) * 0.5) as i32);
-        let (p, normal) = corner(world, lattice, n);
-        let color = 0.86 + unit(hash(lattice[0], lattice[1], lattice[2]), 9) * 0.26;
+        let (p, normal) = known.at(world, lattice, n);
+        let h = hash(lattice[0], lattice[1], lattice[2]);
+        // Light from the sky falls on top, hollows and the underside are dark.
+        let color = 0.84 + normal[1] * 0.24 + (unit(h, 24) - 0.5) * 0.15 + unit(h, 9) * 0.08;
         (p, normal, color)
     })
 }
 
+/// More wood in a column is a pillar.
+const TALLEST: i32 = 16;
+
 // Only replace free-standing columns rooted in grass with a leafy crown.
 // Built structures, harvested trees and horizontal logs retain their faces.
-fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32, i32)> {
+pub(super) fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32, i32)> {
     let mut base = y;
-    while y - base < 10 && world.get_block(x, base - 1, z) == block::WOOD_LOG {
+    while y - base < TALLEST && world.get_block(x, base - 1, z) == block::WOOD_LOG {
         base -= 1;
     }
-    if !matches!(world.get_block(x, base - 1, z), block::GRASS | block::SNOW) {
+    if !crate::relief::grown(world.get_block(x, base - 1, z)) {
         return None;
     }
     let mut top = base;
-    while top - base < 10 && world.get_block(x, top, z) == block::WOOD_LOG {
+    while top - base < TALLEST && world.get_block(x, top, z) == block::WOOD_LOG {
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            if !matches!(
-                world.get_block(x + dx, top, z + dz),
-                block::AIR | block::LEAVES | block::NEEDLES
-            ) {
+            // On a slope the ground stands beside its foot.
+            let beside = world.get_block(x + dx, top, z + dz);
+            if !(beside == block::AIR || block::is_leaves(beside) || crate::relief::grown(beside) || block::is_flower(beside) || block::item(beside) == block::NEST) {
                 return None;
             }
         }
@@ -238,7 +346,21 @@ fn limb_of(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32,
     }
 }
 
-fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option<block::Id>, far: bool) {
+/// Open crowns expose the ends of the stem and the upper limbs. Use the
+/// same ring as the bark, with the winding facing up. Internal joints stay open.
+fn cap(out: &mut Vec<f32>, [x, y, z]: [f32; 3], radius: f32, sides: usize) {
+    let (u, v, s, t) = textures::block_uv(block::WOOD_LOG);
+    let step = RING.len() / sides;
+    for i in 1..sides - 1 {
+        for j in [0, i + 1, i] {
+            let [dx, dz] = RING[j * step];
+            let uv = (-(u + (dx + 1.) * 0.5 * (s - u)), v + (dz + 1.) * 0.5 * (t - v));
+            push_vertex(out, [x + dx * radius, y, z + dz * radius], uv, 0.98, [0., 1., 0.], 0.);
+        }
+    }
+}
+
+fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, ground: Option<block::Id>, far: bool) {
     let seed = hash(x, base, z);
     let cx = x as f32 + 0.5;
     let cz = z as f32 + 0.5;
@@ -252,9 +374,17 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option
         ];
         // A young tree is slim.
         let age = (0.3 + 0.14 * height).min(1.0);
-        let radius = age * if y == base { 0.49 } else { 0.39 - 0.18 * scale };
+        let radius = age * match (spruce, y == base) {
+            // It ends in a point, between boughs that do not hide it.
+            (true, true) => 0.4,
+            (true, false) => 0.31 - 0.27 * scale,
+            (false, true) => 0.49,
+            (false, false) => 0.39 - 0.18 * scale,
+        };
         (center, radius)
     };
+    let (end, radius) = stem(top);
+    cap(out, end, radius, if far { 4 } else { 8 });
     if far {
         // One piece down into the slope, its branches hide in the crown.
         let ((a, r0), (b, r1)) = (stem(base), stem(top));
@@ -265,11 +395,12 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option
         let (b, r1) = stem(y + 1);
         limb(out, a, b, r0, r1);
     }
-    for i in 0..if height < 4.0 { 0 } else { 3 } {
+    for i in 0..if height < 4.0 || spruce { 0 } else { 3 } {
         let [dx, dz] = RING[((seed as usize & 7) + i * 3) % 8];
         let (a, _) = stem(top - 3);
         let b = [cx + dx * 1.35, top as f32 - 1.28, cz + dz * 1.35];
         limb(out, a, b, 0.19, 0.075);
+        cap(out, b, 0.075, 8);
     }
     let Some(ground) = ground else {
         // Roots reach down the slope.

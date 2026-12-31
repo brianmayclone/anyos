@@ -16,7 +16,7 @@ pub fn collect<'a>(
         }
         messages.append(&mut rows);
     }
-    messages.sort_by(|left, right| right.date.cmp(&left.date));
+    messages.sort_by_cached_key(|row| core::cmp::Reverse(super::rfc2822::sort_key(&row.date)));
     messages
 }
 

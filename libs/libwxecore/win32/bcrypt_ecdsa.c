@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // ECDSA with the curves P-256, P-384 and P-521 for PE32 and PE32+. Keys
 // belong to the process. A signature is r and s, each as long as the order.
+// Calls with an RSA key go on to bcrypt_rsa.c.
 #include "dispatcher.h"
 #include "bcrypt_ecdsa.h"
+#include "bcrypt_rsa.h"
 #include <bearssl.h>
 
 extern uint8_t __stdcall SystemFunction036(void *, u32);
@@ -160,6 +162,7 @@ u32 WIN(BCryptExportKey, 28)
 BCryptExportKey(uintptr_t id, uintptr_t wrapping, const u16 *type, uint8_t *out, u32 capacity,
                 u32 *written, u32 flags) {
     if (!type || !written || flags) return INVALID_PARAMETER;
+    if (wxe_rsa_bits(id)) return wrapping ? NOT_SUPPORTED : wxe_rsa_export(id, type, out, capacity, written);
     int secret = same(type, private_blob);
     Key key;
     if (!get(id, &key)) return INVALID_HANDLE;
@@ -189,6 +192,7 @@ BCryptImportKeyPair(uintptr_t algorithm, uintptr_t wrapping, const u16 *type, ui
     if (!out) return INVALID_PARAMETER;
     *out = 0;
     if (!type || !blob || wrapping || (flags & ~NO_KEY_VALIDATION)) return INVALID_PARAMETER;
+    if (wxe_bcrypt_is_rsa(algorithm)) return wxe_rsa_import(type, out, blob, size);
     Key key = {0};
     u32 status = algorithm_curve(algorithm, &key.curve), head[2];
     if (status) return status;
@@ -221,6 +225,7 @@ BCryptImportKeyPair(uintptr_t algorithm, uintptr_t wrapping, const u16 *type, ui
 u32 WIN(BCryptSignHash, 32)
 BCryptSignHash(uintptr_t id, const void *padding, const uint8_t *hash, u32 length, uint8_t *out,
                u32 capacity, u32 *written, u32 flags) {
+    if (wxe_rsa_bits(id)) return NOT_SUPPORTED; // public keys only
     if (!written || padding || flags || !hash || !length) return INVALID_PARAMETER;
     Key key;
     if (!get(id, &key)) return INVALID_HANDLE;
@@ -250,7 +255,9 @@ BCryptSignHash(uintptr_t id, const void *padding, const uint8_t *hash, u32 lengt
 u32 WIN(BCryptVerifySignature, 28)
 BCryptVerifySignature(uintptr_t id, const void *padding, const uint8_t *hash, u32 length,
                       const uint8_t *signature, u32 size, u32 flags) {
-    if (padding || flags || !hash || !length || !signature || !size) return INVALID_PARAMETER;
+    if (!hash || !length || !signature || !size) return INVALID_PARAMETER;
+    if (wxe_rsa_bits(id)) return wxe_rsa_verify(id, padding, hash, length, signature, size, flags);
+    if (padding || flags) return INVALID_PARAMETER;
     Key key;
     if (!get(id, &key)) return INVALID_HANDLE;
     u32 n = curves[key.curve].bytes, status;

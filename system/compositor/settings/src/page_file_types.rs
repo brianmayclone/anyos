@@ -29,6 +29,10 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     panel.set_color(layout::bg());
     layout::build_page_header(&panel, t("File Types"), t("Choose which program opens a file when you double-click it."));
 
+    layout::section_title(&panel, t("Internet"));
+    let card = layout::build_auto_card(&panel);
+    browser(&card);
+
     let mut groups: [Vec<FileType>; 4] = Default::default();
     for kind in registry::file_types() {
         groups[group(&kind.ending)].push(kind);
@@ -57,6 +61,25 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     card.add(&hint);
     parent.add(&panel);
     panel.id()
+}
+
+/// The browser for links from programs
+fn browser(card: &ui::Card) {
+    let row = layout::build_setting_row(card, t("Web browser"), true);
+    let browsers = libopen::web::browsers();
+    let names: Vec<String> = browsers.iter().map(|browser| browser.name.replace('|', " ")).collect();
+    let current = libopen::web::default_browser();
+    let choice = ui::DropDown::new(&names.join("|"));
+    choice.set_dock(ui::DOCK_RIGHT);
+    choice.set_size(240, 28);
+    choice.set_margin(8, 8, 0, 8);
+    choice.set_selected_index(browsers.iter().position(|browser| browser.app == current).unwrap_or(0) as u32);
+    choice.on_selection_changed(move |e| {
+        if !browsers.get(e.index as usize).is_some_and(|browser| libopen::web::set_default_browser(&browser.app)) {
+            ui::show_notification(t("File Types"), t("Could not save your settings."), None, 3500);
+        }
+    });
+    row.add(&choice);
 }
 
 fn row(card: &ui::Card, kind: FileType, first: bool) {

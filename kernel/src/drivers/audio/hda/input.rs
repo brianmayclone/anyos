@@ -3,14 +3,17 @@
 //! Only the session broker may start this stream.
 use super::*;
 
+#[path = "../../../../../drivers/audio/hda_backlog.rs"]
+mod backlog;
+
 const SD: u32 = 0x80;
 const PAGES: usize = 16;
 const BYTES: usize = PAGES * BUF_SIZE;
+const _: () = assert!(BYTES == backlog::RING && BUF_SIZE == backlog::PAGE);
 
 pub(super) struct InputDma {
     base: PhysAddr,
-    tail: usize,
-    last: u32,
+    cursor: backlog::Cursor,
 }
 
 impl InputDma {
@@ -20,8 +23,7 @@ impl InputDma {
         let base = physical::alloc_contiguous(PAGES + 1)?;
         let dma = Self {
             base,
-            tail: 0,
-            last: 0,
+            cursor: backlog::Cursor::new(0),
         };
         let bdl = phys_to_virt_or_identity(base) as *mut BdlEntry;
         for i in 0..PAGES {
@@ -88,8 +90,7 @@ pub(crate) fn start(now: u32) -> Option<()> {
     if !control(mmio, 0) || !control(mmio, SD_CTL_SRST) || !control(mmio, 0) {
         return None;
     }
-    dma.tail = 0;
-    dma.last = now;
+    dma.cursor = backlog::Cursor::new(now);
     unsafe {
         core::ptr::write_bytes(dma.buffer(), 0, BYTES);
         mmio_write8(mmio, SD + SD_STS, 0x1c);
@@ -119,23 +120,12 @@ pub(crate) fn read(out: &mut [u8], now: u32) -> Option<usize> {
     if head > BYTES || unsafe { mmio_read8(s.mmio, SD + SD_STS) } & 0x18 != 0 {
         return None;
     }
-    let head = head % BYTES;
-    let elapsed = now.wrapping_sub(dma.last);
-    let mut available = (head + BYTES - dma.tail) % BYTES;
-    // Keep at least one full DMA page between the copy and the writer.
-    if elapsed > 300 || available > BYTES - BUF_SIZE {
-        dma.tail = head;
-        dma.last = now;
-        return Some(0);
-    }
-    available = available.min(out.len()).min(BYTES - dma.tail) & !3;
-    if available > 0 {
+    let (offset, count) = dma.cursor.read(head % BYTES, now, out.len());
+    if count > 0 {
         core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
         unsafe {
-            core::ptr::copy_nonoverlapping(dma.buffer().add(dma.tail), out.as_mut_ptr(), available);
+            core::ptr::copy_nonoverlapping(dma.buffer().add(offset), out.as_mut_ptr(), count);
         }
-        dma.tail = (dma.tail + available) % BYTES;
-        dma.last = now;
     }
-    Some(available)
+    Some(count)
 }

@@ -59,13 +59,15 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @end
 @implementation NSTableHeaderCell
 @end
-@implementation NSButtonCell { @public NSString *_key; int _kind; NSUInteger _bezel; NSImage *_image, *_second; NSCellImagePosition _position; }
+@implementation NSButtonCell { @public NSUInteger _lights, _shows; NSString *_key; int _kind; NSUInteger _bezel; NSImage *_image, *_second; NSCellImagePosition _position; }
 - (int)_sort { return _kind; }
 static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey:k]; return [i isKindOfClass:[NSImage class]] ? i : nil; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _key = [[c decodeObjectForKey:@"NSKeyEquivalent"] copy]; _kind = [c decodeIntForKey:@"NSAuxButtonType"]; _bezel = (NSUInteger)[c decodeIntegerForKey:@"NSBezelStyle"]; uint32_t f = (uint32_t)[c decodeIntForKey:@"NSButtonFlags"]; _bordered = f >> 23 & 1; _image = [image_in(c, @"NSNormalImage") retain]; _second = [image_in(c, @"NSAlternateImage") retain];
-  BOOL start = f >> 20 & 1; _position = !(f >> 19 & 1) ? _image ? NSImageOnly : NSNoImage : f >> 22 & 1 ? NSImageOverlaps : f >> 21 & 1 ? start ? NSImageLeft : NSImageRight : start ? NSImageBelow : NSImageAbove; } return self; } - (void)dealloc { [_key release]; [_image release]; [_second release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key) - (void)setHighlightsBy:(NSUInteger)m { } - (void)setShowsStateBy:(NSUInteger)m { }
+  BOOL start = f >> 20 & 1; _position = !(f >> 19 & 1) ? _image ? NSImageOnly : NSNoImage : f >> 22 & 1 ? NSImageOverlaps : f >> 21 & 1 ? start ? NSImageLeft : NSImageRight : start ? NSImageBelow : NSImageAbove; } return self; } - (void)dealloc { [_key release]; [_image release]; [_second release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key)
 - (NSImage *)image { return _image; } - (void)setImage:(NSImage *)i { [_image autorelease]; _image = [i retain]; }
 - (NSImage *)alternateImage { return _second; } - (void)setAlternateImage:(NSImage *)i { [_second autorelease]; _second = [i retain]; }
+- (NSUInteger)highlightsBy { return _lights; } - (void)setHighlightsBy:(NSUInteger)m { _lights = m; }
+- (NSUInteger)showsStateBy { return _shows; } - (void)setShowsStateBy:(NSUInteger)m { _shows = m; }
 // A cell may belong to a button or draw in a table without one.
 - (void)setButtonType:(NSButtonType)t { _kind = (int)t; [[self _button] setButtonType:t]; }
 - (NSUInteger)bezelStyle { return _bezel; } - (void)setBezelStyle:(NSUInteger)b { _bezel = b; [[self _button] setBezelStyle:b]; }
@@ -74,7 +76,15 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
 @interface NSPopUpButton (Shown)
 - (void)_showItem:(NSMenuItem *)i;
 @end
-@implementation NSPopUpButtonCell { @public NSMenuItem *_chosen, *_shown; BOOL _down, _fixed; }
+@implementation NSPopUpButtonCell { @public NSMenuItem *_chosen, *_shown; BOOL _down, _fixed; NSUInteger _edge; }
+// Zero-initialized cells, including those from a nib, open below the button.
+- (NSRectEdge)preferredEdge { return _edge ? (NSRectEdge)(_edge - 1) : NSMinYEdge; }
+- (void)setPreferredEdge:(NSRectEdge)e { if (e <= NSMaxYEdge) _edge = e + 1; }
+- (id)copyWithZone:(NSZone *)zone {
+  NSPopUpButtonCell *copy = [super copyWithZone:zone];
+  copy.preferredEdge = self.preferredEdge;
+  return copy;
+}
 // A pull-down can show an item that is not in its menu.
 - (NSMenuItem *)menuItem { return _shown; } - (void)setMenuItem:(NSMenuItem *)i { [i retain]; [_shown release]; _shown = i; if ([_view isKindOfClass:[NSPopUpButton class]]) [(NSPopUpButton *)_view _showItem:i]; }
 - (BOOL)usesItemFromMenu { return !_fixed; } - (void)setUsesItemFromMenu:(BOOL)y { _fixed = !y; } - (void)dealloc { [_shown release]; [super dealloc]; }

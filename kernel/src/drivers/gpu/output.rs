@@ -407,3 +407,21 @@ pub enum DisplayEvent {
         remap: bool,
     },
 }
+
+/// displayd stores settings by EDID. Keep the original key on the first
+/// connected output. Distinguish identical panels by their connector, never
+/// by the selected mode, scale or primary flag. Zero means no settings.
+pub fn settings_key(hash: u64, connector: u32, mut used: impl FnMut(u64) -> bool) -> u64 {
+    if hash == 0 || !used(hash) {
+        return hash;
+    }
+    let mut identity = [0u8; 12];
+    identity[..8].copy_from_slice(&hash.to_le_bytes());
+    identity[8..].copy_from_slice(&connector.to_le_bytes());
+    let mut key = edid_hash(&identity);
+    // At most MAX_OUTPUTS - 1 earlier entries can be occupied.
+    while key == 0 || used(key) {
+        key = key.wrapping_add(1);
+    }
+    key
+}

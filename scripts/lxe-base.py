@@ -261,10 +261,12 @@ def stage(args, lock):
             require(not tree.is_relative_to(original), "output inside sysroot")
             # Only the native LXE bridge files belong in a fresh staging tree.
             allowed = {"etc/alsa/conf.d/99-anyos.conf", "usr/local/bin/lxe-grid",
-                       "usr/local/bin/lxe-user", "usr/local/lib/libasound_module_pcm_anyos.so",
+                       "usr/local/bin/lxe-user", "usr/local/bin/aos", "usr/local/lib/libasound_module_pcm_anyos.so",
                        "usr/local/bin/lxe-tray", "usr/local/bin/lxe-tray-session",
                        "usr/local/bin/lxe-secrets", "usr/local/bin/lxe-sound",
                        "usr/local/share/dbus-1/services/org.freedesktop.secrets.service",
+                       "usr/local/bin/xdg-open", "usr/local/share/applications/anyos-browser.desktop", "usr/local/share/applications/anyos-installer.desktop",
+                       "usr/local/share/applications/mimeapps.list",
                        "usr/local/lib/anyos.json", "usr/local/lib/libanyos_vk.so",
                        "usr/lib/x86_64-linux-gnu/libnss_lxe.so.2"}
             base = original / GUEST[1:]

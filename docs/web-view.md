@@ -1,14 +1,44 @@
 # Web pages inside programs of other systems
 
-The optional `webview` service draws pages with the same browser core as Surf.
-Enable it with `-DANYOS_WEB_VIEW=ON`. Work on #2483 covers local pages.
-A Linux test client and an Android test app have used the service in guests.
+The `webview` service draws pages with the same browser core as Surf.
+`-DANYOS_WEB_VIEW=OFF` leaves it out. Android apps use it for text that they
+bring themselves, see below. Work on #2483 covers pages with scripts.
 
 | Part | Task |
 |---|---|
 | [libwebwire](../libs/libwebwire/src/messages.rs) | Message fields and [numbers for C](../libs/libwebwire/include/webwire.h) |
 | [libwebpage](../libs/libwebpage/src/connection.rs) | Views and documents for one connection |
 | [webview](../system/webview/src/main.rs) | Local socket, shared memory and clock |
+
+## Text of Android apps
+
+An Android app that puts its own text into a WebView gets it drawn with
+`LoadStatic`. [Text.java](../bin/axe/runtime/java/org/anyos/axe/web/Text.java)
+decides what counts as such a text. The notice stays for addresses to load,
+for pages with a `<script>` in an app that allows scripts, and for pages that
+only hold pictures or films from elsewhere.
+
+The app asks the desktop for the service when it first has a text.
+[texts.rs](../bin/axe/src/session/texts.rs) then starts one for this app, under
+the account of the user and not for root. With `--text` it answers `LoadText`
+and `RunScript` with `Unsupported`, so an app cannot ask for scripts itself. It ends with the last view.
+Links go to `shouldOverrideUrlLoading` of the app. If the app leaves a web
+address to the view, the browser opens it.
+
+Pictures inside the text as `data:` are decoded with libimage (PNG, JPEG and the
+other formats it knows, no SVG), at most 32 million pixels a page. Pictures from
+the network stay empty. The fonts of the service have no Chinese or Japanese
+letters.
+
+## What the service can reach
+
+Before it accepts the first connection, the service loads the fonts of the
+system, draws a page nobody sees and calls
+[`SYS_DRAW_ONLY`](syscalls.md). From then on the kernel refuses files, new
+connections, other programs and shared memory by number, for good and for all
+its threads. What is open already stays usable. A refused call returns an
+error and does not end the service. Without this call the service ends before
+anybody can connect. Only the test option `--broker` works without it.
 
 ## Start a view
 
@@ -29,7 +59,7 @@ A Linux test client and an Android test app have used the service in guests.
 | Request | Document behavior |
 |---|---|
 | `LoadText` (4) | Runs inline scripts and handles pointer input and `RunScript` |
-| `LoadStatic` (10) | Allows scrolling and resizing, ignores pointer input and returns a script error for `RunScript` |
+| `LoadStatic` (10) | Allows scrolling, resizing and following links, runs nothing and returns a script error for `RunScript` |
 
 Loading a new document resets the script runtime. Older version 1 services
 can reply `Unsupported` to `LoadStatic`. **Never retry this request as
@@ -46,6 +76,8 @@ The report contains a UTF-8 address followed by a 32-bit replace flag.
 Task and flags are zero. The service reports the last HTTP(S) proposal
 per step from a link click or script, including `location.replace`.
 A cancelled click has no default action. Downloads are excluded.
+A page from `LoadStatic` also reports links with a scheme of the app and
+`mailto:`, but never `javascript:`, `data:`, `blob:`, `about:` or `file:`.
 The address is untrusted input. The report grants no permission, makes
 no request and leaves the document in place. The app can ignore it or
 explicitly supply the next document. A new load discards pending proposals.

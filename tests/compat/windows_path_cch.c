@@ -64,5 +64,14 @@ void mainCRTStartup(void) {
     CHECK(22, !PathCchRemoveBackslash(out, 260) && !PathCchRemoveFileSpec(out, 260) && same(out, L"C:\\a\\b"));
     CHECK(23, PathCchIsRoot(L"C:\\") && PathCchIsRoot(L"\\") && PathCchIsRoot(L"\\\\server\\share"));
     CHECK(24, !PathCchIsRoot(L"C:") && !PathCchIsRoot(L"C:\\a") && !PathCchIsRoot(L"") && !PathCchIsRoot(NULL));
+    // A relative directory is canonicalized before a child name is appended.
+    CHECK(25, !PathAllocCanonicalize(L"{bundle}\\", LONG_PATHS, &made) &&
+              same(made, L"{bundle}\\") && !LocalFree(made));
+    CHECK(26, is(L"{bundle}", LONG_PATHS, L"{bundle}") &&
+              is(L"one\\two\\..\\", 0, L"one\\") &&
+              is(L"C:\\one\\\\", SLASH, L"C:\\one\\"));
+    CHECK(27, is(L"folder/", 0, L"folder/") && is(L"folder/", SLASHES, L"folder\\"));
+    CHECK(28, PathCchCanonicalizeEx(out, 4, L"abc\\", 0) == (long)0x8007007a && !out[0]);
+    CHECK(29, !PathCchCanonicalizeEx(out, 5, L"abc\\", 0) && same(out, L"abc\\"));
     ExitProcess(0);
 }

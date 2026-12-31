@@ -1,5 +1,15 @@
 # Offline WebView experiment (#2483)
 
+## Missing WebView on the regular build (#2901)
+
+With the experimental provider off, install the test APK from this directory and open its
+main activity. Its first WebView construction should fail. Check the user
+message about web pages in Android apps, the Android exception from
+`WebViewFactory.getProvider`, `AXE_WINDOW_CLOSED 70` and
+`AXE_FAILURE no web view`. This checks the explanation for the failure.
+
+## Experimental provider
+
 Use only a disposable guest with synthetic data. The service does not yet
 enforce the Android app's file and network permissions. Keep this experiment
 out of release builds.
@@ -261,6 +271,92 @@ matched the same row ranges and color counts. Both exits were zero.
 This run used a fixed 300-pixel viewport. The step after a viewport
 change from 317 to 400 pixels was checked separately on the host.
 
+Launch `PageResize` with `exercise_page_resize` and
+`finish_offline(guest, RESIZE)` to check a 1200-pixel document. At the
+bottom, growing the viewport from 317 to 400 should reduce the offset
+from 883 to 800. The activity checks it in the layout callback and again
+on the next tap. The last two taps should step back to 400 and then 0.
+The image check uses the viewport boundary and the section buttons.
+
+The offline 0.6.8685 guest with probe `d108e877d2` reported offsets
+883, 800, 400 and 0 in order. The layout callback and the check before
+the first step back both saw 800. The button centers in the five pictures
+were at screen y coordinates 94, 111, 194, 294 and 94. Each button had
+11,813 pixels of the expected color. Both exits were zero.
+
+The extended PageResize probe also checks Android scroll listener calls
+and `getScrollY()` against each old and new position. The Android offset
+tracks Surf's asynchronous STATE reports. A page step can therefore
+change the scroll delegate's estimate before the listener fires. Android
+translates the canvas by the negative offset, so AXE draws the already
+scrolled viewport at the corresponding positive offset. Direct Android
+`scrollTo` calls are outside this test.
+
+On 0.6.8685 the extended probe received four listener calls in order.
+The old and new positions formed the sequence 0 → 883 → 800 → 400 → 0.
+Each callback saw its new value in `getScrollY()`. The five button
+centers and pixel counts matched the earlier PageResize run. Window
+and service both exited with status 0.
+
+Launch `PageClear` with `exercise_page_clear` and
+`finish_offline(guest, CLEAR)`. The first tap jumps to the last section.
+After its yellow button appears, the second tap checks the Android offset
+of 900 and calls `clearView()`. Expect zero offset and content height,
+no scrolling in either direction and a blank 400×300 viewport.
+
+The extended probe also submits 24 script requests just before clearing
+the view. Enabling script requests after loading a static document leaves
+the document static. Both a rejected script and a cancelled request must
+return `"null"`. Expect one callback per request in submission order on
+the UI thread, followed by `WEBVIEW_CLEAR_OK callbacks 24`. The guest
+cannot tell which requests reached the service before the close.
+
+The original offline 0.6.8685 run with PageClear confirmed the change from 900
+to 0 and both scroll limits. The red and yellow buttons each contained
+11,813 pixels of the expected color. After clearing, all 120,000 pixels
+of the viewport were black. The service and window exited with status 0.
+
+For direct vertical scroll requests run `PagePosition` with
+`exercise_position` and `finish_offline(guest, POSITION)`. Android
+reports the resulting offset for both `scrollTo` and `scrollBy`. AXE
+sends an absolute position to Surf. The probe checks 217, 517, 900,
+600 and 0 after the calls, including requests beyond both ends. An
+Android listener can see the original out-of-range value before the
+provider clamps it. This probe checks the value after return and the
+next visible picture. It does not exercise horizontal scrolling.
+
+The offline 0.6.8685 PagePosition run reported 217, 517, 900, 600 and 0
+in order. The requests for 1300 and −50 stopped at 900 and 0. The button
+centers in the six pictures were at y coordinates 94, 177, 177, 94, 94
+and 94, each with 11,813 pixels of the expected color. The window and
+service exited with status 0. Each tap made one request.
+
+The extended PagePosition probe adds horizontal requests of 45, −37
+and 80 pixels. Surf reports a document width equal to the viewport
+width and only scrolls vertically. Check that the Android X offset stays
+at zero after each call, both horizontal directions are unavailable and
+the horizontal-only request preserves Y at 517. The image check requires
+the entire 200-pixel button width. The horizontal-only request is checked
+in the activity before the next vertical request, without a separate image.
+
+The extended offline 0.6.8685 run passed all five steps with X at zero.
+Across all six pictures the button occupied columns 302 through 501
+and contained 11,813 pixels of the expected color. The vertical offsets
+matched the earlier run. The window and service exited with status 0.
+
+Run `PageListener` with `exercise_nested` and `finish_offline(guest, NESTED)`
+to exercise a one-shot listener at offset 217. It scrolls to 517 and back
+to 217 before returning. The next tap checks that position and pages up.
+The host probe also checks the two absolute frames and a following
+relative step before the outer Android notification returns.
+
+The offline 0.6.8685 PageListener run confirmed 217 → 517 → 217 in
+the callback. The next tap verified 217 again before paging up. The
+three pictures showed red, green and red at y centers 94, 177 and 94,
+each with 11,813 pixels of the expected color. The intermediate offset
+517 was checked in the callback only. Window and service exited with
+status 0.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
@@ -276,7 +372,12 @@ Use the launcher activity `org.anyos.test.webview.Titles` and
 instance, its URL and the value returned by `getTitle()`.
 The current offline service always sends 1000 thousandths. Expect one
 `onProgressChanged` callback with 100 before the first title. Both title
-callbacks check `getProgress()` and the click must not repeat completion.
+callbacks check `getProgress()`. Expect one `onPageFinished` after the
+initial title on the UI thread, with the explicit base URL. A later
+title or height change must not repeat it. AXE skips `about:blank`
+because the service also reports that address on opening the view.
+The host test replaces the document inside the title callback and
+checks that the old completion is suppressed.
 
 The host reader test supplies intermediate values. AXE rounds down to
 whole percentages, suppresses duplicate percentages and resets progress
@@ -328,6 +429,13 @@ changed the body height. All three readings gave a viewport height of 300.
 Both images retained the 400×300 boundary. The log contained one progress
 callback and two title callbacks through shutdown. The service and window
 exited with status 0.
+
+With AXE `1af8533ff0` on offline 0.6.8685, the UI reported 100 percent,
+the initial title and one `onPageFinished` before `AXE_WINDOW_READY`.
+The button turned green, the title changed and the document grew from
+1200 to 1560 pixels without a second completion. The window and service
+both exited with status 0. The callback alone cannot establish that the
+first frame is visible.
 
 For both Titles and Encoded, use a fresh log with one app launch.
 Close with `Store(guest, mouse).close(marker=rb"AXE_WINDOW_CLOSED 0\s")`

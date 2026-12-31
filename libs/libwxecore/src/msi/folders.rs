@@ -1,6 +1,7 @@
 //! Type 51 folder references are WXE logical properties. They never refer
 //! to the host environment, raw package paths or caller-provided paths.
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 pub(super) type Aliases<'a> = BTreeMap<&'a str, &'static str>;
 
@@ -109,10 +110,59 @@ pub(super) fn canonical(id: &str) -> Option<&'static str> {
 }
 
 pub(super) fn resolve(s: &str) -> Option<&'static str> {
-    STANDARD.iter().find(|(key, _)| *key == s).map(|p| p.1)
+    // SAFETY: `use_profile` stores a table that is never released or changed.
+    let own = unsafe { OWN.load(Ordering::Acquire).as_ref() }.map_or(&[][..], |table| &table[..]);
+    let own = if FORMER.load(Ordering::Acquire) { SHARED_PROFILE } else { own };
+    own.iter().chain(STANDARD).find(|(key, _)| *key == s).map(|p| p.1)
 }
 
-// Same virtual shell folders as WXE folder_path and msi_session.h.
+type Table = Vec<(&'static str, &'static str)>;
+static OWN: AtomicPtr<Table> = AtomicPtr::new(core::ptr::null_mut());
+static FORMER: AtomicBool = AtomicBool::new(false);
+
+/// In the receipt of a product: installed with the folders of `STANDARD`.
+pub(super) const RECEIPT: &str = "Places=2";
+
+/// For products from the time when all accounts shared one profile. Removal and
+/// repair have to look for them where they are.
+const SHARED_PROFILE: &[(&str, &str)] = &[
+    ("StartMenuFolder", r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\"),
+    ("ProgramMenuFolder", r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\"),
+    (
+        "AdminToolsFolder",
+        r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Administrative Tools\",
+    ),
+    ("DesktopFolder", r"C:\Users\Default\Desktop\"),
+    ("AppDataFolder", r"C:\Users\Default\AppData\Roaming\"),
+    ("TempFolder", r"C:\Users\Default\AppData\Local\Temp\"),
+];
+
+/// Chooses the folders for the product with this receipt, None for a new one.
+pub(super) fn choose(receipt: Option<&str>) {
+    FORMER.store(receipt.is_some_and(is_former), Ordering::Release);
+}
+
+fn is_former(receipt: &str) -> bool {
+    !receipt.split(';').any(|field| field == RECEIPT)
+}
+
+/// What the receipt of the product in work has to say about its folders.
+pub(super) fn receipt() -> Option<&'static str> {
+    (!OWN.load(Ordering::Acquire).is_null() && !FORMER.load(Ordering::Acquire)).then_some(RECEIPT)
+}
+
+fn in_profile(folder: &str) -> Table {
+    let own = |path: &str| path.strip_prefix(r"C:\Users\Default").map(|rest| format!(r"C:\{folder}{rest}"));
+    STANDARD.iter().filter_map(|&(key, path)| Some((key, &*Box::leak(own(path)?.into_boxed_str())))).collect()
+}
+
+/// The worker serves one user. `folder` is the profile below C:, `Users/NAME`.
+pub fn use_profile(folder: &str) {
+    OWN.store(Box::leak(Box::new(in_profile(&folder.replace('/', r"\")))), Ordering::Release);
+}
+
+// Same virtual shell folders as WXE folder_path and msi_session.h. Every account
+// uses the same installed products, so their shortcuts are for everybody.
 const STANDARD: &[(&str, &str)] = &[
     ("WindowsVolume", r"C:\"),
     ("WindowsFolder", r"C:\Windows\"),
@@ -128,23 +178,35 @@ const STANDARD: &[(&str, &str)] = &[
     ("CommonAppDataFolder", r"C:\ProgramData\"),
     (
         "StartMenuFolder",
-        r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\",
+        r"C:\ProgramData\Microsoft\Windows\Start Menu\",
     ),
     (
         "ProgramMenuFolder",
-        r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\",
+        r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\",
     ),
     (
         "AdminToolsFolder",
-        r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Administrative Tools\",
+        r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Administrative Tools\",
     ),
-    ("DesktopFolder", r"C:\Users\Default\Desktop\"),
+    ("DesktopFolder", r"C:\Users\Public\Desktop\"),
     ("FontsFolder", r"C:\Windows\Fonts\"),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_belong_to_the_user_and_shortcuts_to_everybody() {
+        let own = in_profile(r"Users\anna");
+        let get = |key: &str| own.iter().find(|p| p.0 == key).map(|p| p.1);
+        assert_eq!(get("AppDataFolder"), Some(r"C:\Users\anna\AppData\Roaming\"));
+        assert_eq!(get("TempFolder"), Some(r"C:\Users\anna\AppData\Local\Temp\"));
+        for shared in ["DesktopFolder", "ProgramMenuFolder", "ProgramFilesFolder"] {
+            assert_eq!(get(shared), None);
+            assert!(!resolve(shared).unwrap().contains("Default"));
+        }
+        assert!(is_former("") && is_former("Main;;SourceDir=C:\\x") && !is_former("Main;;Places=2;SourceDir=C:\\x"));
+    }
     #[test]
     fn caller_destinations_stay_below_the_guest_drive() {
         assert_eq!(guest_path("C:\\").as_deref(), Some(""));

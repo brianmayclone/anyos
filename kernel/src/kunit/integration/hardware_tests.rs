@@ -36,6 +36,10 @@ pub static SUITE: TestSuite = TestSuite {
             },
         },
         TestCase {
+            name: "wakeups_need_the_device_capability",
+            run: test_wakeups_need_the_device_capability,
+        },
+        TestCase {
             name: "acpi_present",
             run: test_acpi_present,
         },
@@ -117,6 +121,22 @@ fn test_power_button_without_a_desktop(ctx: &mut TestContext) {
         ctx.expect_true(!alone(7, 0, 900_000), "a desktop decides itself");
         ctx.expect_true(!alone(0, 900_000, 930_000), "the desktop may come back");
         ctx.expect_true(alone(0, 900_000, 960_000), "it did not come back");
+    }
+    let _ = ctx;
+}
+
+/// The times of keys and threads are not for every program.
+fn test_wakeups_need_the_device_capability(ctx: &mut TestContext) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::{syscall::handlers::sys_sysinfo, task::{capabilities::CAP_DEVICE, scheduler}};
+        let (tid, before) = (scheduler::current_tid(), scheduler::current_thread_capabilities());
+        scheduler::set_thread_capabilities(tid, before & !CAP_DEVICE);
+        ctx.expect_eq(sys_sysinfo(27, 0, 0), u32::MAX, "without the capability");
+        scheduler::set_thread_capabilities(tid, before | CAP_DEVICE);
+        let length = sys_sysinfo(27, 0, 0);
+        ctx.expect_true(length != u32::MAX && length > 8 * 23 && length % 8 == 0, "with it, the length");
+        scheduler::set_thread_capabilities(tid, before);
     }
     let _ = ctx;
 }

@@ -751,3 +751,17 @@ fn button_mouse_sequence_and_space_use_the_final_focus() {
     page.execute_js(&["console.log(trace.join(','))".into()]);
     assert_eq!(page.js_console().join("|"), "aa,aa,ba,ba,cc,cc,dd,dd|aa,aa,ba,ba,cc,cc,dd,dd,bb");
 }
+
+/// A page without scripts has no window yet when a field gets the focus.
+#[test]
+fn tab_leaves_the_clicked_field_of_a_page_without_scripts() {
+    let mut page = WebView::new_headless(480, 240);
+    page.set_html_no_js("<form><input id=name name=n><input id=mail name=m><input id=last name=l></form>");
+    let name = page.find_node_by_id("name").unwrap();
+    page.dispatch_dom_event_and_apply(name, "focus", &EventData::MoveFocus { to: true });
+    assert_eq!(page.dom_focus(), Some(name));
+    for id in ["mail", "last"] {
+        assert!(!page.dispatch_canvas_key(true, tab(false)));
+        focused(&mut page, id);
+    }
+}

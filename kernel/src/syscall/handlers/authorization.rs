@@ -10,6 +10,11 @@ use crate::{
     task::{scheduler, users},
 };
 
+mod commands;
+pub(crate) use commands::{ask_commands, forget_commands, Answer};
+pub(crate) mod elevation;
+pub(crate) mod work;
+
 // Do not let a 32-bit uptime wrap revive an expired approval.
 pub(super) fn monotonic_ms() -> u64 {
     #[cfg(target_arch = "x86_64")]
@@ -24,10 +29,10 @@ pub(super) fn monotonic_ms() -> u64 {
 
 const PENDING_MS: u64 = 90_000;
 const ACTIVE_MS: u64 = 600_000;
-const WAIT: u32 = 1;
-const ALLOWED: u32 = 2;
+pub(crate) const WAIT: u32 = 1;
+pub(crate) const ALLOWED: u32 = 2;
 const DENIED: u32 = 3;
-const BUSY: u32 = 4;
+pub(crate) const BUSY: u32 = 4;
 pub(crate) const LINUX_RUNTIME: u32 = 1;
 pub(crate) const WINDOWS_RUNTIME: u32 = 2;
 /// Drivers that the owner of the computer built. They run in the kernel, so
@@ -49,7 +54,11 @@ const DRIVERCTL: u32 = 13;
 const LINUX_TOOLS: [u32; 3] = [1, 2, 4];
 const WINDOWS_TOOL: u32 = 5;
 /// What the question is about, a text that ends with 0.
-type Subject = [u8; 64];
+type Subject = [u8; 128];
+const NO_SUBJECT: Subject = [0; 128];
+/// A foreign program wants to start commands of anyOS, see `task::commands`.
+/// Only the kernel asks this, and the answer needs no password.
+const COMMANDS: u32 = 14;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Owner {
@@ -133,8 +142,9 @@ pub(super) fn existing_right() -> bool {
     if users::windows_setup::is_current() {
         return false;
     }
-    let uid = scheduler::current_thread_uid();
-    uid == 0 || administrator(uid, scheduler::current_thread_gid())
+    let (uid, gid, limits) = scheduler::current_thread_credentials();
+    // Rights that a program has given up do not come back here.
+    administrator(uid, gid) && !limits.denies(crate::task::restriction::ADMINISTRATORS)
 }
 
 /// Whether nobody has to be asked.
@@ -142,8 +152,9 @@ fn unasked(action: u32) -> bool {
     if action == DRIVER_VISIT {
         return false;
     }
-    if scope(action) == OWN_DRIVERS {
-        return scheduler::current_thread_uid() == 0;
+    // Every account starts the applications, and root as well.
+    if matches!(scope(action), OWN_DRIVERS | APPLICATIONS) {
+        return scheduler::current_thread_uid() == 0 && existing_right();
     }
     existing_right()
 }
@@ -173,7 +184,10 @@ pub(crate) fn applications() -> bool {
     if scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::AnyOs {
         return false;
     }
+    // LXE has the right to install either way: from an answer or, for an
+    // administrator, without one.
     scheduler::current_system_image() == WINDOWS_TOOL
+        || linux_tool()
         || granted(|r| scope(r.action) == LINUX_RUNTIME && LINUX_TOOLS.contains(&r.image))
 }
 
@@ -231,10 +245,7 @@ pub(crate) fn cache_worker(executables: &[&str]) -> bool {
     if root.get(..len) != Some(b"/System/var/lxe/rootfs") {
         return false;
     }
-    let Some(child) = Owner::current() else {
-        return false;
-    };
-    let Some(exe) = scheduler::thread_linux_exe(child.tid) else {
+    let Some(exe) = scheduler::thread_linux_exe(scheduler::current_tid()) else {
         return false;
     };
     if !executables.contains(&exe.as_ref()) {
@@ -242,6 +253,13 @@ pub(crate) fn cache_worker(executables: &[&str]) -> bool {
     }
     let parent = scheduler::current_parent_tid();
     let Some(pd) = scheduler::thread_page_directory(parent) else {
+        return false;
+    };
+    // LXE of an administrator, whom nobody asks.
+    if work::during(work::Worker { tid: parent, address_space: pd.as_u64(), uid: scheduler::current_thread_uid() }) {
+        return true;
+    }
+    let Some(child) = Owner::current() else {
         return false;
     };
     let owner = Owner {
@@ -268,6 +286,9 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
         }
         return dialog(op, arg, ptr);
     }
+    if arg == work::LINUX_WORK && scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::AnyOs {
+        return work::dispatch(op);
+    }
     if scope(arg) == 0 || scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::AnyOs
     {
         return 0;
@@ -280,7 +301,7 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
     };
     let now = monotonic_ms();
     let image = scheduler::current_system_image();
-    let mut subject: Subject = [0; 64];
+    let mut subject: Subject = NO_SUBJECT;
     if arg == DRIVER_VISIT && image != DRIVER_ASSISTANCE {
         return DENIED;
     }
@@ -370,7 +391,7 @@ fn enqueue(q: &mut Queue, owner: Owner, action: u32, image: u32, subject: Subjec
 #[cfg(feature = "kept-drivers")]
 pub(crate) fn keep_drivers(question: &str, about: [u8; 32]) -> u32 {
     let Some(owner) = Owner::visit() else { return DENIED };
-    let mut subject: Subject = [0; 64];
+    let mut subject: Subject = NO_SUBJECT;
     match subject.get_mut(..question.len()) {
         Some(place) if (1..64).contains(&question.len()) => place.copy_from_slice(question.as_bytes()),
         _ => return DENIED,
@@ -447,11 +468,42 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     if op == 7 {
         return copy_to_user_bytes(ptr, &request.subject, request.subject.len()) as u32;
     }
-    if !matches!(op, 5 | 6) {
+    if op == 8 {
+        return match request.action {
+            elevation::ELEVATE => elevation::shown(request.id, request.owner.uid, ptr),
+            COMMANDS => commands::shown(&request, ptr),
+            _ => 0,
+        };
+    }
+    // Whom to suggest while somebody without these rights is asked: root only
+    // if no person manages the computer. The name is no secret here, the list
+    // of accounts is open to every program.
+    if op == 10 {
+        let mut name = [0u8; 32];
+        let Some(uid) = users::first::administrator() else { return 0 };
+        let len = users::get_username(uid, &mut name);
+        return if copy_to_user_bytes(ptr, &name, name.len()) { len as u32 } else { 0 };
+    }
+    // A password answers no question about commands, and no other question
+    // goes without one.
+    let commands = request.action == COMMANDS;
+    if !matches!((op, ptr, commands), (5, ..) | (6, _, false) | (9, 1..=3, true)) {
         return 0;
     }
+    // Other open questions do not offer further tries.
+    if op == 6 && request.action == elevation::ELEVATE && elevation::paused(request.owner.uid, now) {
+        return dialog(5, id, 0);
+    }
     // Never hold the queue lock over a user copy, password hash or scheduler request.
-    let verified = op == 6 && authenticate(ptr);
+    let answers = if op == 6 { authenticate(ptr) } else { None };
+    let verified = match answers {
+        _ if op == 9 => true,
+        Some(uid) if request.action == elevation::ELEVATE => elevation::accepted(request.owner.uid, uid),
+        found => found.is_some(),
+    };
+    if op == 6 && request.action == elevation::ELEVATE {
+        elevation::answered(request.owner.uid, verified);
+    }
     let now = monotonic_ms();
     let session = sys_desktop_session(0);
     let mut q = QUEUE.lock();
@@ -463,26 +515,36 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     if verified {
         r.state = ALLOWED;
         r.since = now;
+        if commands {
+            r.about[8] = ptr as u8;
+        }
     } else {
         r.failures += 1;
         if op == 5 || r.failures >= 3 {
             r.state = DENIED;
         }
+        // After wrong passwords there is a pause already, with its own answer.
+        if op == 5 && !(request.action == elevation::ELEVATE && elevation::paused(request.owner.uid, now)) {
+            let starter = if commands { commands::starter(id) } else { elevation::starter(id) };
+            if let Some(starter) = starter {
+                starter.refuse();
+            }
+        }
     }
     r.state
 }
 
-fn authenticate(ptr: u64) -> bool {
-    let Some(mut buf) = copy_user_bytes(ptr, 160, 160) else {
-        return false;
-    };
+/// The administrator whose name and password these are
+fn authenticate(ptr: u64) -> Option<u16> {
+    let mut buf = copy_user_bytes(ptr, 160, 160)?;
     fn field(bytes: &[u8]) -> Option<&str> {
         core::str::from_utf8(&bytes[..bytes.iter().position(|&b| b == 0)?]).ok()
     }
     let ok = field(&buf[..32])
         .zip(field(&buf[32..]))
         .and_then(|(name, password)| users::authenticate(name, password))
-        .is_some_and(|(uid, gid)| administrator(uid, gid));
+        .filter(|&(uid, gid)| administrator(uid, gid))
+        .map(|(uid, _)| uid);
     for byte in &mut buf {
         unsafe { core::ptr::write_volatile(byte, 0) };
     }

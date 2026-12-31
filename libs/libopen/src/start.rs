@@ -18,7 +18,7 @@ pub enum Opened {
     Failed(&'static str),
 }
 
-const STOPPED: &str = "The program could not be started.";
+pub(crate) const STOPPED: &str = "The program could not be started.";
 
 /// Opens a file, a folder or an application by its full path.
 pub fn open(path: &str) -> Opened {
@@ -96,7 +96,7 @@ pub fn start_program(path: &str) -> Opened {
     started(process::launch_app(path, &format!("\"{path}\"")))
 }
 
-fn started(tid: u32) -> Opened {
+pub(crate) fn started(tid: u32) -> Opened {
     if matches!(tid, 0 | u32::MAX) { Opened::Failed(STOPPED) } else { Opened::Started }
 }
 

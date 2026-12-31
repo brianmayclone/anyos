@@ -7,9 +7,6 @@
 #pragma once
 enum { LARGE_FIXED = 0x08000000 }; // TEXT_FIXED in fixed_font.h
 
-// The host's line height and baseline, for any size.
-static int large_line(unsigned size) { return glyph_pixels(1984 + 494, size); }
-
 // The parts of TextRequest in gdi_text.h that a caller fills in.
 typedef struct {
     unsigned flags, size, width, height, top, rows;
@@ -59,7 +56,10 @@ int wxe_large_text(const uint16_t *s, int n, void *request) {
     if (!s || n < 1 || n > 4096 || !r->size || r->size > 65535) return 0;
     // The outlines here are those of the proportional font.
     if (r->flags & LARGE_FIXED && r->size <= 256) return 0;
-    int step = large_line(r->size), lines = 0, widest = 0;
+    // Match libfont's line_height_internal for the built-in face (zero line gap).
+    // Round each side of the baseline before adding them, even without a window.
+    int ascent = glyph_pixels(1984, r->size);
+    int step = ascent + glyph_pixels(494, r->size), lines = 0, widest = 0;
     int limit = (r->flags & 0x30) == 0x10 && r->width < 1u << 24 ? (int)r->width : 0; // DT_WORDBREAK
     for (int at = 0; at < n; ++lines) {
         int w = large_layout(s, n, &at, NULL, r->flags, r->size, limit, NULL, (Point){0, 0});
@@ -84,7 +84,7 @@ int wxe_large_text(const uint16_t *s, int n, void *request) {
         if (top + step <= 0) continue;
         int extra = (int)r->width - w, x = r->flags & 2 ? extra : r->flags & 1 ? extra / 2 : 0;
         DwCollector sink = {.base.methods = dw_collector, .map = {1, 0, 0, 1, 0, 0}};
-        large_layout(s, at, &start, NULL, r->flags, r->size, 0, &sink.base, (Point){x, top + step * 4 / 5});
+        large_layout(s, at, &start, NULL, r->flags, r->size, 0, &sink.base, (Point){x, top + ascent});
         ok = !sink.failed;
         int y0 = top > 0 ? top : 0, y1 = top + step < (int)r->rows ? top + step : (int)r->rows;
         ok = ok && edge_coverage(sink.edges, sizeof *sink.edges, sink.count, r->width, y0, y1 - y0, r->width,

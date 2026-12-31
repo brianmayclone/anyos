@@ -1,0 +1,16 @@
+[package]
+name = "forger-check"
+version = "0.1.0"
+edition = "2021"
+description = "Tests of what Forger draws, on the host and without a window"
+
+[workspace]
+
+[dependencies]
+libforger = { path = "../../libs/libforger" }
+
+[profile.dev]
+opt-level = 2
+
+[profile.test]
+opt-level = 2

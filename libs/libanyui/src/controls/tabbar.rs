@@ -1,6 +1,9 @@
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 use alloc::vec::Vec;
 
+#[path = "tabbar/busy.rs"]
+pub(crate) mod busy;
+
 const TAB_PAD_X: i32 = 12;
 const CLOSE_BTN_SIZE: i32 = 18;
 const CLOSE_BTN_PAD: i32 = 8;
@@ -24,6 +27,7 @@ pub struct TabBar {
     labels: Vec<Vec<u8>>,
     /// Optional ARGB icons aligned with `labels`.
     icons: Vec<Option<TabIcon>>,
+    pub(crate) busy: busy::Busy,
     /// Which tab is hovered (-1 = none).
     hover_tab: i32,
     /// Whether the close button on the hovered tab is hovered.
@@ -49,6 +53,7 @@ impl TabBar {
             text_base,
             labels: Vec::new(),
             icons: Vec::new(),
+            busy: busy::Busy::default(),
             hover_tab: -1,
             close_hovered: false,
             scroll_offset: 0,
@@ -68,6 +73,7 @@ impl TabBar {
         self.labels.clear();
         if self.text_base.text.is_empty() {
             self.icons.clear();
+            self.busy.truncate(0);
             return;
         }
         let text = &self.text_base.text;
@@ -79,6 +85,7 @@ impl TabBar {
             }
         }
         self.labels.push(text[start..].to_vec());
+        self.busy.truncate(self.labels.len());
         if self.icons.len() > self.labels.len() {
             self.icons.truncate(self.labels.len());
         }
@@ -154,6 +161,17 @@ impl TabBar {
         }
         self.icons[index] = icon;
         self.text_base.base.mark_dirty();
+    }
+
+    /// A tab that is at work shows a turning ring in place of its icon.
+    pub fn set_busy(&mut self, tab: usize, busy: bool) {
+        if tab < self.labels.len() && self.busy.set(tab, busy) {
+            self.text_base.base.mark_dirty();
+        }
+    }
+
+    fn has_icons(&self) -> bool {
+        self.busy.any() || self.icons.iter().any(Option::is_some)
     }
 
     /// Compute overflow layout info (unscaled logical coords).
@@ -352,6 +370,10 @@ impl Control for TabBar {
         ControlKind::TabBar
     }
 
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        self.busy.advance(now)
+    }
+
     fn set_state(&mut self, state: u32) {
         if self.text_base.base.state != state {
             self.text_base.base.state = state;
@@ -372,6 +394,7 @@ impl Control for TabBar {
         let (x, y, w, h) = (ctx.x, ctx.y, ctx.w, ctx.h);
         let active = b.state as usize;
         let tc = crate::theme::colors();
+        self.busy.begin_picture();
 
         // Scaled constants
         let tab_pad_x = crate::theme::scale_i32(TAB_PAD_X);
@@ -389,7 +412,7 @@ impl Control for TabBar {
         // layout for closable tabs, icon tabs and explicit application styles.
         let pages = !self.show_plus
             && self.get_event_callback(crate::control::EVENT_SUBMIT).is_none()
-            && !self.icons.iter().any(Option::is_some);
+            && !self.has_icons();
         let standard = style.bg == 0 && style.active_bg == 0 && style.inactive_bg == 0
             && style.accent == 0 && style.radius == 0 && style.border == 0;
         let pages = pages && standard;
@@ -568,7 +591,11 @@ impl Control for TabBar {
             } else {
                 tab_x + tab_w - tab_pad_x
             };
-            if let Some(Some(icon)) = self.icons.get(i) {
+            if self.busy.is(i) && text_area_right - text_area_left >= crate::theme::scale_i32(16) {
+                let place = (text_area_left - x, tab_y - y);
+                text_area_left += self.busy.draw(surface, (x, y), place, tab_h, tc.text_secondary)
+                    + crate::theme::scale_i32(8);
+            } else if let Some(Some(icon)) = self.icons.get(i) {
                 let icon_w = icon.w as i32;
                 let icon_h = icon.h as i32;
                 if icon_w > 0 && icon_h > 0 && text_area_right - text_area_left >= icon_w {
@@ -601,7 +628,7 @@ impl Control for TabBar {
             };
 
             if (full_tw as i32) <= text_area_w {
-                let text_x = if pages || (standard && self.show_plus && !self.icons.iter().any(Option::is_some)) {
+                let text_x = if pages || (standard && self.show_plus && !self.has_icons()) {
                     (tab_x + (tab_w - full_tw as i32) / 2).min(text_area_right - full_tw as i32)
                 } else {
                     text_area_left

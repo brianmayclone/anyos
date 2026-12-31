@@ -54,6 +54,7 @@ def verify(guest, mode):
         for buffer in ("back", "front"):
             marker = f"GLX {buffer} buffer {color.hex()}".encode()
             check(marker in log, f"missing {buffer} readback, restage the test client")
+    check(log.count(b"GLX part PASS") == 2, "copy of a part missing, restage the test client")
     if mode == " --pbuffer":
         check(b"GLX pbuffer 64x48 PASS" in log, "pbuffer check missing")
     print("PASS Linux GLX readback, red and blue swaps, key input and clean exit")

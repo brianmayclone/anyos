@@ -1,0 +1,77 @@
+//! Settings distinguishes Windows menu entries from package-owned applications.
+extern crate alloc;
+extern crate self as anyos_std;
+
+mod hashmap {
+    pub use std::collections::HashMap;
+}
+#[allow(dead_code)]
+#[path = "../libs/stdlib/src/json.rs"]
+mod json;
+#[path = "../system/compositor/settings/src/page_apps/ownership.rs"]
+mod ownership;
+
+use ownership::{owning_package, windows_launcher};
+
+const ID: &str = "org.wxe.Example-lnk";
+const LINK: &str = "ProgramData/Microsoft/Windows/Start Menu/Programs/Example.lnk";
+const BUNDLE: &str = "/Applications/Example.app";
+
+#[test]
+fn published_shortcuts_accept_mixed_case_link_extensions() {
+    for extension in ["lnk", "LNK", "Lnk"] {
+        let link = LINK.replace(".lnk", &format!(".{extension}"));
+        let info = format!("id={ID}\nname=Example\nexec=Launch\nversion=1.0\nwxe_link={link}\n");
+        assert!(windows_launcher(ID, &info));
+    }
+}
+
+#[test]
+fn a_prefix_or_a_link_alone_is_not_a_windows_launcher() {
+    for id in ["org.wxe.", "org.wxeother.Example", "org.lxe.Example", ""] {
+        let info = format!("id={id}\nexec=Launch\nwxe_link={LINK}\n");
+        assert!(!windows_launcher(id, &info), "{id}");
+    }
+    for fields in [
+        "exec=Launch",
+        "exec=Launch\nwxe_link=",
+        "exec=Launch\nwxe_link=Example.lnk.exe",
+        "wxe_link=Example.lnk",
+        "exec=Launcher\nwxe_link=Example.lnk",
+        "exec=Launch\nother_wxe_link=Example.lnk",
+    ] {
+        let info = format!("id={ID}\n{fields}\n");
+        assert!(!windows_launcher(ID, &info), "{fields}");
+    }
+}
+
+#[test]
+fn package_may_own_the_bundle_or_one_of_its_files() {
+    for path in [BUNDLE, "/Applications/Example.app/Launch"] {
+        let records = json::Value::parse(&format!(
+            r#"{{"packages":{{"example":{{"files":["/Other","{path}"]}}}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(owning_package(&records, BUNDLE).as_deref(), Some("example"));
+    }
+}
+
+#[test]
+fn a_similar_sibling_does_not_own_the_launcher() {
+    for data in [
+        r#"{"packages":{}}"#,
+        r#"{"packages":{"other":{"files":["/Applications/Example.app.old/Launch"]}}}"#,
+    ] {
+        let records = json::Value::parse(data).unwrap();
+        assert_eq!(owning_package(&records, BUNDLE), None);
+    }
+}
+
+#[test]
+fn a_new_owner_cannot_turn_a_menu_confirmation_into_package_removal() {
+    use ownership::confirmed_owner;
+    assert!(confirmed_owner(true, Some("new-owner".into())).is_err());
+    assert_eq!(confirmed_owner(true, None), Ok(None));
+    assert_eq!(confirmed_owner(false, Some("app".into())), Ok(Some("app".into())));
+    assert_eq!(confirmed_owner(false, None), Ok(None));
+}

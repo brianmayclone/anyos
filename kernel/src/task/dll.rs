@@ -1024,6 +1024,10 @@ pub fn handle_dll_demand_page(vaddr: u64) -> bool {
     if vaddr < DLIB_REGION_START || vaddr >= DLIB_REGION_END {
         return false;
     }
+    // The heap of a Linux program can lie there.
+    if crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::LinuxX86_64 {
+        return false;
+    }
 
     let page_base = vaddr & !0xFFF;
 

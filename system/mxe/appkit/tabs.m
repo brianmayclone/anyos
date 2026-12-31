@@ -25,5 +25,6 @@
 @end
 @implementation NSResponder (NSTabRestoring)
 // Programs start without the windows of last time.
++ (NSArray *)restorableStateKeyPaths { return [NSArray array]; } - (void)invalidateRestorableState {}
 - (void)encodeRestorableStateWithCoder:(NSCoder *)c {} - (void)restoreStateWithCoder:(NSCoder *)c {}
 @end

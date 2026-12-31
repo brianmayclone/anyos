@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """HTTP peer for windows_winhttp.c, windows_internet.c and windows_soap.c. Run on the host: winhttp_server.py [PORT]"""
-import re, sys, time
+import gzip, re, sys, time, zlib
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
+from threading import Event
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     left = b"no"
+    gzip_closed = Event()
 
     def log_message(self, *args):
         pass
@@ -60,6 +62,34 @@ class Handler(BaseHTTPRequestHandler):
         echo = f"{self.command} {path} {self.headers.get('X-Probe', '-')} ".encode() + body
         if path in ("/soap", "/soap12"):
             self.soap(body)
+        elif path in ("/coding/gzip", "/coding/deflate", "/coding/gzip/truncated", "/coding/gzip/corrupt",
+                     "/coding/gzip/members", "/coding/gzip/members/corrupt",
+                     "/coding/gzip/members/truncated", "/coding/deflate/members",
+                     "/coding/gzip/no-transform", "/coding/gzip/range", "/coding/gzip/forced"):
+            coding = path.split("/")[2]
+            if not path.endswith("/forced") and coding not in self.headers.get("Accept-Encoding", "").lower():
+                self.answer(406)
+                return
+            data = bytes(i % 251 for i in range(32769))
+            encoded = gzip.compress(data, mtime=0) if coding == "gzip" else zlib.compress(data)
+            if "/members" in path:
+                # An empty middle member must not signal end of the response.
+                if coding == "gzip":
+                    encoded = b"".join(gzip.compress(part, mtime=0)
+                                       for part in (data[:8192], b"", data[8192:]))
+                else:
+                    encoded = zlib.compress(data[:8192]) + zlib.compress(data[8192:])
+            # Keep Content-Length accurate so only the decoder sees the failure.
+            if path.endswith("/truncated"):
+                encoded = encoded[:-8]
+            elif path.endswith("/corrupt"):
+                encoded = encoded[:-8] + bytes([encoded[-8] ^ 1]) + encoded[-7:]
+            fields = {}
+            if path.endswith("/no-transform"):
+                fields["Cache_Control"] = "private, no-transform"
+            elif path.endswith("/range"):
+                fields["Content_Range"] = f"bytes 0-{len(encoded)-1}/{len(encoded)}"
+            self.answer(200, encoded, Content_Encoding=coding, **fields)
         elif path == "/moved":
             self.answer(302, Location="/dir/page?x=1#part")
         elif path == "/dir/page?x=1":
@@ -106,22 +136,35 @@ class Handler(BaseHTTPRequestHandler):
             # The end of the connection comes without notice.
             self.answer(200, str(self.client_address[1]).encode())
             self.close_connection = True
-        elif path == "/leave":
-            # Silent until the client goes away. "/left" tells whether it did.
-            Handler.left = b"no"
+        elif path in ("/leave", "/coding/gzip/leave"):
+            # Hold back the end until the client abandons the request.
+            compressed = path != "/leave"
+            if compressed:
+                Handler.gzip_closed.clear()
+                data = gzip.compress(bytes(i % 251 for i in range(32769)), mtime=0)
+            else:
+                Handler.left = b"no"
             self.send_response(200)
-            self.send_header("Content-Length", "9")
+            if compressed:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(data)) if compressed else "9")
             self.end_headers()
-            self.wfile.write(b"0")
+            self.wfile.write(data[:-8] if compressed else b"0")
             self.connection.settimeout(20)
             try:
-                if not self.connection.recv(1):
-                    Handler.left = b"yes"
+                closed = not self.connection.recv(1)
             except ConnectionError:
-                Handler.left = b"yes"
+                closed = True
             except TimeoutError:
-                pass
+                closed = False
+            if closed:
+                if compressed:
+                    Handler.gzip_closed.set()
+                else:
+                    Handler.left = b"yes"
             self.close_connection = True
+        elif path == "/coding/gzip/left":
+            self.answer(200, b"closed" if Handler.gzip_closed.wait(5) else b"open")
         elif path == "/left":
             self.answer(200, Handler.left)
         elif path == "/large":

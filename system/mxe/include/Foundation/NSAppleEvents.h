@@ -8,7 +8,9 @@
 typedef FourCharCode AEKeyword, AEEventClass, AEEventID, DescType;
 struct AEDesc;
 // A value that programs send each other: a text, a number, a list or a record.
-@interface NSAppleEventDescriptor : NSObject <NSCopying> { id _value; NSMutableArray *_list; NSMutableDictionary *_parts; DescType _type; }
+@interface NSAppleEventDescriptor : NSObject <NSCopying> { id _value; NSMutableArray *_list; NSMutableDictionary *_parts; DescType _type;
+    AEEventClass _eventClass; AEEventID _eventID; struct AEDesc *_native;
+}
 + (NSAppleEventDescriptor *)nullDescriptor;
 + (NSAppleEventDescriptor *)listDescriptor;
 + (NSAppleEventDescriptor *)recordDescriptor;
@@ -20,6 +22,9 @@ struct AEDesc;
 - (instancetype)initListDescriptor;
 - (instancetype)initRecordDescriptor;
 - (instancetype)initWithAEDescNoCopy:(const struct AEDesc *)d;
+@property (readonly) const struct AEDesc *aeDesc;
+@property (readonly) AEEventClass eventClass;
+@property (readonly) AEEventID eventID;
 @property (readonly) DescType descriptorType;
 @property (readonly, copy) NSString *stringValue;
 @property (readonly) SInt32 int32Value;
@@ -33,7 +38,7 @@ struct AEDesc;
 - (NSAppleEventDescriptor *)paramDescriptorForKeyword:(AEKeyword)k;
 - (void)setParamDescriptor:(NSAppleEventDescriptor *)d forKeyword:(AEKeyword)k;
 @end
-@interface NSAppleEventManager : NSObject { NSMutableDictionary *_handlers; }
+@interface NSAppleEventManager : NSObject { NSMutableDictionary *_handlers; NSAppleEventDescriptor *_event, *_reply; }
 + (NSAppleEventManager *)sharedAppleEventManager;
 - (void)setEventHandler:(id)o andSelector:(SEL)s forEventClass:(AEEventClass)c andEventID:(AEEventID)i;
 - (void)removeEventHandlerForEventClass:(AEEventClass)c andEventID:(AEEventID)i;

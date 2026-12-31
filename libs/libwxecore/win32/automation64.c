@@ -62,20 +62,7 @@ OLE u32 GetAltMonthNames(u32 lcid, u16 ***out) {
     return 0;
 }
 OLE u32 VarBstrFromDate(double date, u32 lcid, u32 flags, u16 **out) {
-    Udate value;
-    u16 text[160];
-    int n = 0;
-    if (!out) return BAD_ARG;
-    *out = NULL;
-    if (!split_date(date, &value)) return MISMATCH;
-    int days = (int64_t)date != 0, time = value.st.hour || value.st.minute || value.st.second;
-    int show_date = !(flags & 1) && (days || !time || (flags & 2)), show_time = !(flags & 2) && (time || (flags & 1));
-    if (!lcid) lcid = 0x400;
-    if (show_date) n = GetDateFormatW(lcid, 1, &value.st, NULL, text, 80);
-    if (show_date && !n) return BAD_ARG;
-    if (show_date && show_time) text[n - 1] = ' ';
-    if (show_time && !GetTimeFormatW(lcid, 0, &value.st, NULL, text + n, 80)) return BAD_ARG;
-    return (*out = SysAllocString(text)) ? 0 : NO_MEMORY;
+    return date_bstr(date, lcid, flags, out);
 }
 
 static int is_space(u16 c) { return c == 32 || c == 0xa0 || c == 0x202f || (c >= 9 && c <= 13); }

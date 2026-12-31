@@ -132,8 +132,9 @@ fn load() -> Result<Esp, vfs::FsError> {
     Esp::probe(1, 2048, DISK.with_borrow(|d| d.len() as u32 / 512))
 }
 fn contents(esp: &Esp, path: &str) -> Vec<u8> {
-    let (inode, _, size) = esp.reader().lookup(path).unwrap();
-    esp.reader().read_file_all(inode, size).unwrap()
+    let fs = esp.reader(path).unwrap();
+    let (inode, _, size) = fs.lookup(path).unwrap();
+    fs.read_file_all(inode, size).unwrap()
 }
 
 fn fixture() {
@@ -234,18 +235,139 @@ fn rejects_shared_or_inconsistent_boot_media() {
     fixture();
     DISK.with_borrow_mut(|d| d[257 * 512] ^= 1);
     assert!(load().unwrap().for_upgrade(7).is_err());
+}
+
+/// One slot of a directory: where, name, attributes, first cluster, size
+fn slot(at: usize, name: &[u8; 11], kind: u8, cluster: u16, size: u32) {
+    DISK.with_borrow_mut(|d| {
+        d[at..at + 11].copy_from_slice(name);
+        d[at + 11] = kind;
+        d[at + 26..at + 28].copy_from_slice(&cluster.to_le_bytes());
+        d[at + 28..at + 32].copy_from_slice(&size.to_le_bytes());
+    });
+}
+fn link(cluster: usize, next: u16) {
+    DISK.with_borrow_mut(|d| {
+        for fat in [1, 257] {
+            d[fat * 512 + cluster * 2..][..2].copy_from_slice(&next.to_le_bytes());
+        }
+    });
+}
+const ROOT: usize = 513 * 512;
+const EFI_DIR: usize = 545 * 512;
+const BOOT_DIR: usize = 546 * 512;
+const SYSTEM_DIR: usize = 547 * 512;
+
+/// What Windows and the firmware of a notebook leave on the volume
+fn foreign_files() {
     fixture();
-    DISK.with_borrow_mut(|d| d[545 * 512 + 32..545 * 512 + 43].copy_from_slice(b"MICROSOF   "));
+    slot(ROOT + 64, b"VENDOR  LOG", 0x20, 40, 1000); // clusters 40 and 41
+    link(40, 41);
+    link(41, 0xffff);
+    slot(ROOT + 96, b"SYSTEM~1   ", 0x16, 42, 0);
+    link(42, 0xffff);
+    slot(EFI_DIR + 32, b"MICROSOF   ", 0x10, 43, 0);
+    link(43, 0xffff);
+    slot(BOOT_DIR + 32, b"FBX64   EFI", 0x20, 44, 512);
+    link(44, 0xffff);
+    DISK.with_borrow_mut(|d| (40..45).for_each(|c| d[(543 + c) * 512..][..512].fill(c as u8)));
+}
+
+#[test]
+fn foreign_files_stay_untouched_and_out_of_sight() {
+    foreign_files();
+    let used = load().unwrap().stats().used_bytes;
+    // Every sector of the volume but those of the two FATs, our directories
+    // and free clusters
+    let watched = || DISK.with_borrow(|d| [
+        d[..512].to_vec(), d[ROOT..EFI_DIR + 512].to_vec(), d[583 * 512..588 * 512].to_vec(),
+        [1, 257].iter().flat_map(|fat| d[fat * 512 + 80..fat * 512 + 90].to_vec()).collect(),
+        d[BOOT_DIR + 32..BOOT_DIR + 64].to_vec(),
+    ].concat());
+    let before = watched();
+    exercise();
+    assert_eq!(watched(), before);
+    let mut esp = load().unwrap().for_upgrade(7).unwrap();
+    assert_eq!(esp.stats().used_bytes, used);
+    let names = |path: &str| esp.read_dir(path).unwrap().into_iter().map(|e| e.name.to_uppercase()).collect::<Vec<_>>();
+    assert_eq!(names("/"), ["EFI", "SYSTEM"]);
+    assert_eq!(names("/EFI"), ["BOOT"]);
+    assert_eq!(names("/EFI/BOOT/"), ["BOOTX64.EFI"]);
+    WRITES.set(0);
+    for path in ["/VENDOR.LOG", "/EFI/MICROSOF", "/EFI/BOOT/FBX64.EFI", "/EFI/BOOT/../../VENDOR.LOG", "/System/../VENDOR.LOG"] {
+        assert!(esp.open(path, FileFlags::READ_ONLY).is_err() && esp.reader(path).is_err() && esp.read_dir(path).is_err(), "{path}");
+        assert!(esp.open(path, WRITE).is_err() && esp.delete(path).is_err() && esp.rename(path, KERNEL.0).is_err(), "{path}");
+    }
+    assert!(esp.open("/efi/boot/bootx64.efi", FileFlags::READ_ONLY).is_ok());
+    assert_eq!(WRITES.get(), 0);
+}
+
+#[test]
+fn a_directory_that_the_firmware_extended_is_read_to_its_end() {
+    foreign_files();
+    // The second sector of /EFI/BOOT is cluster 50.
+    link(3, 50);
+    link(50, 0xffff);
+    for i in 2..16 {
+        slot(BOOT_DIR + i * 32, format!("VENDOR{i:02}EFI").as_bytes().try_into().unwrap(), 0x20, 0, 0);
+    }
+    slot(593 * 512, b"GRUBX64 EFI", 0x20, 0, 0);
+    let mut online = load().unwrap();
+    online.open(KERNEL.1, WRITE).unwrap();
+    // No room for a second loader in the sector that one write replaces
+    let mut offline = load().unwrap().for_upgrade(7).unwrap();
+    WRITES.set(0);
+    assert!(matches!(offline.open(EFI.1, WRITE), Err(vfs::FsError::NoSpace)));
+    assert_eq!(WRITES.get(), 0);
+    // One of ours that is out of reach there, and a loop
+    slot(593 * 512, b"BOOTX64 NEW", 0x20, 0, 0);
+    assert!(load().is_err());
+    foreign_files();
+    link(3, 3);
     assert!(load().is_err());
 }
+
 #[test]
-#[ignore = "set ANYOS_ESP_TEST_IMAGE to a 32 MiB ESP mkimage raw disk"]
+fn an_unused_slot_does_not_bring_old_entries_back() {
+    foreign_files();
+    // Behind the end of a directory there may be anything.
+    slot(SYSTEM_DIR + 64, b"KERNEL  BAK", 0x20, 40, 1000);
+    let mut esp = load().unwrap();
+    esp.open(KERNEL.1, WRITE).unwrap();
+    let again = load().unwrap();
+    assert!(again.reader(KERNEL.2).unwrap().lookup(KERNEL.2).is_err());
+}
+
+#[test]
+fn ambiguous_or_shared_files_of_ours_are_refused() {
+    let cases: [(&str, fn()); 9] = [
+        ("second folder", || slot(ROOT + 128, b"SYSTEM     ", 0x10, 60, 0)),
+        ("lower case", || slot(ROOT + 128, b"efi        ", 0x20, 0, 0)),
+        ("second kernel", || slot(SYSTEM_DIR + 32, b"KERNEL  BIN", 0x20, 0, 0)),
+        ("kernel is a folder", || slot(SYSTEM_DIR, b"KERNEL  BIN", 0x10, 6, 0)),
+        ("folder is a file", || slot(EFI_DIR, b"BOOT       ", 0x20, 3, 3)),
+        ("foreign file starts in the kernel", || slot(ROOT + 128, b"OTHER   BIN", 0x20, 6, 3)),
+        ("foreign file runs into the kernel", || link(41, 6)),
+        ("foreign folder is our folder", || slot(EFI_DIR + 64, b"OTHER      ", 0x10, 4, 0)),
+        ("kernel runs into a foreign file", || link(6, 41)),
+    ];
+    for (name, damage) in cases {
+        foreign_files();
+        load().unwrap();
+        damage();
+        assert!(load().is_err(), "{name}");
+    }
+}
+#[test]
+#[ignore = "set ANYOS_ESP_TEST_IMAGE to the raw disk of an image or an installed system"]
 fn real_image_in_memory() {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(std::env::var("ANYOS_ESP_TEST_IMAGE").unwrap()).unwrap();
     f.seek(SeekFrom::Start(2048 * 512)).unwrap();
     let mut d = vec![0; 32 * 1024 * 1024];
     f.read_exact(&mut d).unwrap();
+    // The boot volume of an installed system is smaller than that of an image.
+    d.truncate(u32::from_le_bytes(d[32..36].try_into().unwrap()) as usize * 512);
     DISK.replace(d);
     exercise();
 }
@@ -280,7 +402,7 @@ fn failed_promotion_keeps_the_old_boot_entry_and_revokes_writes() {
     let recovered = load().unwrap();
     assert_eq!(contents(&recovered, EFI.0), old);
     assert_eq!(contents(&recovered, EFI.1), b"next");
-    assert!(recovered.reader().lookup(EFI.2).is_err());
+    assert!(recovered.reader(EFI.2).unwrap().lookup(EFI.2).is_err());
 }
 
 #[test]
@@ -293,4 +415,79 @@ fn cross_linked_bootloader_backup_cannot_be_deleted() {
     });
     assert!(load().is_err());
     assert_eq!(WRITES.get(), 0);
+}
+
+/// Entries of one long name: (number with the mark of the last one, text)
+fn long_name(at: usize, parts: &[(u8, &[u8; 13])], short: &[u8; 11]) {
+    let sum = short.iter().fold(0u8, |sum, c| sum.rotate_right(1).wrapping_add(*c));
+    DISK.with_borrow_mut(|d| {
+        for (i, (seq, text)) in parts.iter().enumerate() {
+            let e = &mut d[at + i * 32..][..32];
+            e.fill(0);
+            (e[0], e[11], e[13]) = (*seq, 0x0f, sum);
+            for (c, o) in text.iter().zip([1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30]) {
+                e[o] = *c;
+            }
+        }
+    });
+    slot(at + parts.len() * 32, short, 0x20, 0, 0);
+}
+
+#[test]
+fn damaged_long_names_fall_back_to_the_short_name() {
+    const X: &[u8; 13] = b"xxxxxxxxxxxxx";
+    let short = b"SHORT   TXT";
+    let at = SYSTEM_DIR + 32;
+    let shown = || {
+        let esp = load().unwrap();
+        let fs = esp.reader("/System").unwrap();
+        // Both ways to read a name
+        assert!(fs.lookup("/System/short.txt").is_ok());
+        let _ = fs.lookup("/System/not-there");
+        let dir = fs.lookup("/System").unwrap().0;
+        fs.read_dir(dir).unwrap().into_iter().map(|e| e.name).collect::<Vec<_>>()
+    };
+    let bad: [&[(u8, &[u8; 13])]; 7] = [
+        &[(0x7f, X)],                           // 63 parts
+        &[(0x55, X)],                           // 21 parts, one more than possible
+        &[(0x40, X)],                           // number 0
+        &[(0x43, X), (1, X)],                   // one is missing
+        &[(0x42, X), (2, X)],                   // twice the same
+        &[(0x42, X)],                           // ends too early
+        &[(0x42, X), (1, X), (1, X)],           // one too many
+    ];
+    for parts in bad {
+        fixture();
+        long_name(at, parts, short);
+        let names = shown();
+        assert!(names.iter().any(|n| n.eq_ignore_ascii_case("short.txt")), "{names:?}");
+        assert!(!names.iter().any(|n| n.contains("xxx")), "{names:?}");
+    }
+    // 63 parts are announced and the last 20 are there. The root has room for them.
+    fixture();
+    let mut parts = vec![(0x7f, X)];
+    parts.extend((1..21).rev().map(|seq| (seq, X)));
+    long_name(ROOT + 64, &parts, short);
+    let esp = load().unwrap();
+    let fs = esp.reader("/").unwrap();
+    assert!(fs.lookup("/short.txt").is_ok());
+    assert!(fs.read_dir(0).unwrap().iter().any(|e| e.name.eq_ignore_ascii_case("short.txt")));
+    // The longest one that is valid: 20 parts, 255 letters
+    fixture();
+    let end = b"xxxxxxxx\0\xff\xff\xff\xff";
+    let mut parts = vec![(0x54, end)];
+    parts.extend((1..20).rev().map(|seq| (seq, X)));
+    long_name(ROOT + 64, &parts, short);
+    let esp = load().unwrap();
+    let names = esp.reader("/").unwrap().read_dir(0).unwrap();
+    assert!(names.iter().any(|e| e.name == "x".repeat(255)));
+}
+
+#[test]
+fn a_folder_in_a_circle_ends() {
+    fixture();
+    link(4, 4);
+    let fs = fat::FatFs::new(1, 2048).unwrap();
+    let dir = fs.lookup("/System").unwrap().0;
+    assert!(fs.read_dir(dir).is_err());
 }

@@ -1,5 +1,7 @@
-//! LXE setup and install transactions. The worker never accesses anyUI.
+//! Store install transactions and LXE setup. The worker never accesses anyUI.
+//! Windows setup and removal are owned by libmsstore, including confirmation.
 use crate::catalog::{self, Entry, Gate};
+use crate::reason::NOT_APPROVED;
 use crate::{
     apkg,
     progress::{self, Phase},
@@ -67,6 +69,10 @@ type Result = core::result::Result<(), &'static str>;
 pub enum Job {
     Linux(Install),
     LinuxRemove(Entry),
+    Windows {
+        product: libmsstore::Product,
+        remove: bool,
+    },
     Android {
         id: String,
         remove: bool,
@@ -199,6 +205,11 @@ impl LineLog {
 pub fn start(request: Job) -> Option<process::Thread> {
     with_log(|l| l.clear());
     match &request {
+        Job::Windows { product, remove } => log_line(&format!(
+            "{} {}",
+            if *remove { "Removing" } else { "Installing" },
+            product.name
+        )),
         Job::Android { id, remove } => log_line(&format!(
             "{} {}",
             if *remove { "Removing" } else { "Installing" },
@@ -222,12 +233,13 @@ pub fn start(request: Job) -> Option<process::Thread> {
     let stages = match &request {
         Job::Linux(r) => {
             let commands = match r.app.id.as_str() {
-                "google-chrome-stable" | "minecraft-launcher" => 3,
+                "google-chrome-stable" | "minecraft-launcher" => 2,
                 _ => 1,
             };
             commands + u32::from(r.setup)
         }
-        Job::LinuxRemove(_) | Job::Native { .. } | Job::Android { .. } | Job::Mac { .. } => 1,
+        Job::LinuxRemove(_) | Job::Native { .. } | Job::Android { .. }
+        | Job::Mac { .. } | Job::Windows { .. } => 1,
     };
     progress::begin(stages);
     SETUP.store(
@@ -237,10 +249,11 @@ pub fn start(request: Job) -> Option<process::Thread> {
     progress::busy(match &request {
         Job::Linux(r) if r.setup => Phase::Setup,
         Job::LinuxRemove(_)
+        | Job::Windows { remove: true, .. }
         | Job::Native { remove: true, .. }
         | Job::Android { remove: true, .. }
         | Job::Mac { remove: true, .. } => Phase::Remove,
-        Job::Native { .. } | Job::Mac { .. } => Phase::Download,
+        Job::Native { .. } | Job::Mac { .. } | Job::Windows { .. } => Phase::Download,
         _ => Phase::Install,
     });
     REQUEST.store(Box::into_raw(Box::new(request)), Ordering::Release);
@@ -255,9 +268,15 @@ fn worker() {
     let Some(request) = take(&REQUEST) else {
         return;
     };
+    let windows_removal = match request.as_ref() {
+        Job::Windows { remove, .. } => Some(*remove),
+        _ => None,
+    };
     let result = match *request {
-        Job::Linux(request) => install(&request),
+        Job::Linux(request) => install(&request)
+            .map_err(|error| crate::reason::linux_install(error, request.local.is_some())),
         Job::LinuxRemove(app) => remove(&app),
+        Job::Windows { product, remove } => windows(&product, remove),
         Job::Android { id, remove } => {
             if !crate::android::valid_id(&id) {
                 Err("Invalid Android package name.")
@@ -279,15 +298,34 @@ fn worker() {
         Ok(()) => log_line("Done."),
         Err(e) => log_line(&format!("ERROR: {e}")),
     }
+    let result = match windows_removal {
+        Some(remove) => result.map_err(|error| crate::reason::windows(error, remove)),
+        None => result,
+    };
     RESULT.store(Box::into_raw(Box::new(result)), Ordering::Release);
 }
-
-const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
 
 pub fn finish() -> Result {
     take(&RESULT)
         .map(|result| *result)
         .unwrap_or(Err("The installer stopped unexpectedly."))
+}
+
+/// A failed setup may already have changed the system. Never run it twice,
+/// including when the account declined authorization or setup needs a restart.
+fn windows(product: &libmsstore::Product, remove: bool) -> Result {
+    if remove {
+        libmsstore::remove(product)?;
+    } else {
+        log_line("Downloading the Windows installer and checking its SHA-256 digest.");
+        libmsstore::install(product, |done, total| {
+            progress::windows_download(done, total);
+            if done == total && total != 0 {
+                log_line("Download complete. Waiting for verification and setup.");
+            }
+        })?;
+    }
+    Ok(())
 }
 
 fn native(package: &apkg::PackageInfo, remove: bool, upgrade: bool) -> Result {
@@ -337,49 +375,44 @@ const LXE: Subsystem = Subsystem {
     name: "lxe",
     path: "/System/bin/lxe",
     ask: true,
-    start: "Could not start LXE.",
-    failed: "LXE could not complete installation. Check the network and available space.",
+    start: "Could not start the Linux environment.",
+    failed: "The installation failed.",
 };
 const AXE: Subsystem = Subsystem {
     name: "axe",
     path: "/System/bin/axe",
     ask: false,
-    start: "Could not start AXE.",
-    failed: "AXE could not complete the request. See Details.",
+    start: "Could not start the Android environment.",
+    failed: "The Android environment could not complete the request. See Details.",
 };
 const MXE: Subsystem = Subsystem {
     name: "mxe",
     path: "/System/bin/mxe",
     ask: false,
-    start: "Could not start MXE.",
-    failed: "MXE could not complete the request. See Details.",
+    start: "Could not start the macOS environment.",
+    failed: "The macOS environment could not complete the request. See Details.",
 };
 
 fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
     let (path, error) = (tool.path, tool.start);
-    if command.len() > 255 {
+    // LXE also uses --progress to report a denied request as exit 77.
+    // Keep it even if the progress pipe cannot be created.
+    let progress_args = tool.ask.then(|| command.replacen("lxe ", "lxe --progress ", 1));
+    let args = progress_args.as_deref().unwrap_or(command);
+    if args.len() >= process::ARGS_MAX {
         return Err("The file path is too long.");
     }
-    let pipe = if command.len() + " --progress".len() <= 255 {
-        ipc::pipe_create(&format!("store-lxe-{}", process::getpid()))
-    } else {
-        0
-    };
+    let pipe = ipc::pipe_create(&format!("store-lxe-{}", process::getpid()));
     log_line(&format!("$ {command}"));
     let code = if pipe == 0 || pipe == u32::MAX {
-        let tid = process::spawn(path, command);
+        let tid = process::spawn(path, args);
         if matches!(tid, 0 | u32::MAX) {
             log_line(error);
             return Err(error);
         }
         process::waitpid(tid)
     } else {
-        let args = if tool.ask {
-            command.replacen("lxe ", "lxe --progress ", 1)
-        } else {
-            String::from(command)
-        };
-        let tid = process::spawn_piped(path, &args, pipe);
+        let tid = process::spawn_piped(path, args, pipe);
         if matches!(tid, 0 | u32::MAX) {
             ipc::pipe_close(pipe);
             log_line(error);
@@ -440,7 +473,7 @@ fn install(request: &Install) -> Result {
     match catalog::gate(ready(&cfg), request.setup) {
         Gate::Install => {}
         Gate::OfferSetup | Gate::Failed => {
-            return Err("LXE is unavailable. Reopen this app to set up LXE.")
+            return Err("The Linux environment is unavailable. Reopen this app to set it up.")
         }
     }
     if request.setup {
@@ -467,7 +500,7 @@ fn install_package(app: &Entry, local: &str, setup: bool) -> Result {
 fn verify(cfg: &LxeConfig, app: &Entry) -> Result {
     if !installed(cfg, &app.id) {
         log_line("Expected files are missing after installation.");
-        return Err("LXE could not verify the installed files.");
+        return Err("The installed files could not be verified.");
     }
     Ok(())
 }
@@ -476,7 +509,7 @@ fn remove(app: &Entry) -> Result {
     let command = app.remove_command().ok_or("Failed to remove")?;
     // The messages of an installation do not fit here.
     run(&command).map_err(|error| match error {
-        NOT_APPROVED => "Administrator approval was not granted.",
+        NOT_APPROVED => crate::reason::REMOVE_NOT_APPROVED,
         _ => "Failed to remove",
     })?;
     if installed(&LxeConfig::load(), &app.id) {
@@ -488,24 +521,29 @@ fn remove(app: &Entry) -> Result {
 fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     if !path.starts_with('/')
         || !path.ends_with(".deb")
-        || path.len() > 230
-        || path.chars().any(|c| c.is_whitespace() || c.is_control())
+        || path.len() > fs::PATH_MAX
+        || path.chars().any(char::is_control)
         || !file(path)
     {
-        return Err("Choose a local .deb file with no spaces in the path.");
+        return Err("Choose a local .deb file.");
     }
-    if id == "minecraft-launcher" {
-        run_first("lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libopengl0 libgl1-mesa-dri libglx-mesa0", setup)?;
-        progress::advance();
-        run("lxe apt install -y libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers")?;
-    } else {
-        // Same dependency groups as the Chrome compatibility test.
-        run_first("lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1", setup)?;
-        progress::advance();
-        run("lxe apt install -y fonts-liberation ca-certificates libcups2 libatk-bridge2.0-0 libatspi2.0-0 libcurl4 libdbus-1-3 libexpat1 libnspr4 libpango-1.0-0 wget xdg-utils")?;
-    }
+    // Resolve all dependencies in one LXE transaction before the local package.
+    const MINECRAFT: &str = concat!(
+        "lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates ",
+        "libopengl0 libgl1-mesa-dri libglx-mesa0 libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers",
+    );
+    const CHROME: &str = concat!(
+        "lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1 ",
+        "fonts-liberation ca-certificates libcups2 libatk-bridge2.0-0 libatspi2.0-0 libcurl4 libdbus-1-3 libexpat1 libnspr4 libpango-1.0-0 wget xdg-utils",
+    );
+    const _: () = {
+        const LIMIT: usize = process::ARGS_MAX - 1 - " --with-setup --progress".len();
+        assert!(MINECRAFT.len() <= LIMIT && CHROME.len() <= LIMIT);
+    };
+    let dependencies = if id == "minecraft-launcher" { MINECRAFT } else { CHROME };
+    run_first(dependencies, setup)?;
     progress::advance();
-    run(&format!("lxe pkg install {path}"))
+    run(&format!("lxe pkg install-for {id} {path}"))
 }
 
 const WRITE_ERROR: &str = "Could not save the application files.";

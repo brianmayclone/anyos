@@ -99,7 +99,7 @@ fn release_order_and_no_implicit_retry() {
     assert!(q.start(0).is_none());
     assert_eq!(q.handle(2, &cmd(RELEASE, b), 0), [0]);
     assert_eq!(q.handle(1, &cmd(RELEASE, a), 0), [0]);
-    let (id, doc) = q.start(0).unwrap();
+    let (id, doc, _) = q.start(0).unwrap();
     assert_eq!(id, b);
     assert_eq!(doc.0, PDF);
     assert!(q.start(0).is_none());
@@ -111,6 +111,80 @@ fn release_order_and_no_implicit_retry() {
     q.finish(a, true, true, 0);
     assert_eq!(q.handle(1, &[LIST], 0)[9], State::Accepted as u8);
     assert!(q.start(0).is_none());
+}
+
+#[test]
+fn a_job_in_a_usb_printer_can_be_ended_by_its_owner() {
+    let mut q = Queue::new(42, true);
+    q.stoppable = true;
+    let a = submit(&mut q, 1);
+    let b = submit(&mut q, 1);
+    for id in [a, b] {
+        assert_eq!(q.handle(1, &cmd(RELEASE, id), 0), [0]);
+    }
+    let (id, _, stop) = q.start(0).unwrap();
+    assert_eq!(id, a);
+    assert_eq!(q.handle(2, &cmd(CANCEL, a), 0), [UNKNOWN]);
+    assert!(!stop.asked());
+    assert_eq!(q.handle(1, &cmd(CANCEL, a), 0), [0]);
+    assert!(stop.asked());
+    // Not before the printer let go of it
+    assert!(q.start(0).is_none());
+    q.finish(a, false, false, 0);
+    assert_eq!(q.handle(1, &cmd(CANCEL, a), 0), [UNKNOWN]);
+    // The next one starts at once, and gets to the printer completely
+    let (id, document, next) = q.start(0).unwrap();
+    assert_eq!(id, b);
+    let mut got = Vec::new();
+    let take = |part: &[u8]| {
+        got.extend_from_slice(part);
+        Some(part.len())
+    };
+    assert!(feed::feed(&document.0, take, || 0, || next.asked(), || {}));
+    assert_eq!(got, PDF);
+    assert!(stop.asked());
+    q.finish(b, true, false, 0);
+    assert_eq!(q.handle(1, &[LIST], 0)[9], State::Sent as u8);
+}
+
+#[path = "../../libs/stdlib/src/printing/feed.rs"]
+mod feed;
+
+#[test]
+fn a_printer_that_rests_gets_every_byte_once() {
+    let data: Vec<u8> = (0..10_000u32).map(|n| (n % 251) as u8).collect();
+    let run = |takes: &[Option<usize>], tick: u32, cancelled: bool| {
+        let (mut got, mut calls, mut time) = (Vec::new(), 0, u32::MAX - 5);
+        let done = feed::feed(
+            &data,
+            |part| {
+                let n = takes.get(calls).copied().unwrap_or(Some(part.len()));
+                calls += 1;
+                got.extend_from_slice(&part[..n.unwrap_or(0).min(part.len())]);
+                n
+            },
+            || {
+                time = time.wrapping_add(tick);
+                time
+            },
+            || cancelled,
+            || {},
+        );
+        (done, got)
+    };
+    let (done, got) = run(&[Some(512), Some(0), Some(0), Some(1), Some(4096)], 1000, false);
+    assert!(done);
+    assert_eq!(got, data);
+    // Unplugged
+    let (done, got) = run(&[Some(512), None], 1000, false);
+    assert!(!done);
+    assert_eq!(got, data[..512]);
+    // More than it was given
+    assert!(!run(&[Some(4097)], 1000, false).0);
+    // Nobody brings paper
+    assert!(!run(&[Some(0); 100], feed::PATIENCE_MS / 50, false).0);
+    // Cancelled
+    assert_eq!(run(&[], 1, true), (false, vec![]));
 }
 
 #[test]

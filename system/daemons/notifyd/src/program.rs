@@ -33,6 +33,11 @@ pub fn device(name: &str) -> Option<Vec<u32>> {
     load(&alloc::format!("/System/media/icons/devices/{name}.ico"))
 }
 
+/// The symbol of an app that a message of the system is about
+pub fn app(bundle: &str) -> Option<Vec<u32>> {
+    load(&icons::app_icon_path(bundle))
+}
+
 /// Icons that were already loaded, by process name.
 #[derive(Default)]
 pub struct Icons(Vec<(String, Vec<u32>)>);

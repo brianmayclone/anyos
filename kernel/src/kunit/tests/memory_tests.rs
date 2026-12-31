@@ -17,6 +17,7 @@ use core::sync::atomic::Ordering;
 pub static SUITE: TestSuite = TestSuite {
     name: "memory",
     cases: &[
+        TestCase { name: "shortage_waits_for_ended_programs", run: shortage_waits_for_ended_programs },
         TestCase {
             name: "bootmem_runs",
             run: crate::memory::physical::test_bootmem_runs,
@@ -28,6 +29,10 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "graphics_memory_of_one_program_is_limited",
             run: crate::drivers::gpu::service::test_plain_limit,
+        },
+        TestCase {
+            name: "card_that_keeps_the_frame_of_the_desktop",
+            run: crate::drivers::gpu::picture::test_card_keeps_frame,
         },
         TestCase {
             name: "heap_committed_nonzero",
@@ -415,4 +420,25 @@ fn test_joined_blocks_shared(ctx: &mut TestContext) {
         virtual_mem::release_shared_frame(frame(i));
     }
     ctx.expect_true(physical::free_frame_count() == before + PAGES, "last reference frees the frames");
+}
+
+fn shortage_waits_for_ended_programs(ctx: &mut TestContext) {
+    use crate::memory::shortage::{next, Next};
+    ctx.expect_true(next(0, 256, 0, 0) == Next::Wait, "no memory: wait for ended programs");
+    ctx.expect_true(next(0, 256, 1500, 0) == Next::Wait, "a slow release has time");
+    ctx.expect_true(next(4096, 256, 1500, 0) == Next::TryAgain, "memory came back");
+    ctx.expect_true(next(4096, 256, 5000, 5000) == Next::TryAgain, "free memory is always enough");
+    ctx.expect_true(next(300, 4096, 10, 0) == Next::Wait, "a fork needs more than a fault");
+    ctx.expect_true(next(300, 4096, 10, 10) == Next::GiveUp, "a fork does not wait for nothing");
+    ctx.expect_true(next(0, 256, 100, 100) == Next::GiveUp, "nothing ended, so nothing comes back");
+    ctx.expect_true(next(0, 256, 2000, 0) == Next::GiveUp, "never without an end");
+    use crate::memory::shortage::{after_wait, note, take};
+    // No thread has such numbers, both share a place.
+    let (own, other) = (0xF000_0001, 0xF000_0101);
+    note(other);
+    ctx.expect_true(!take(own), "the missing frame of another thread is not ours");
+    ctx.expect_true(take(other) && !take(other), "a missing frame counts once");
+    ctx.expect_true(after_wait(true, 300) == Next::TryAgain, "enough memory came back");
+    ctx.expect_true(after_wait(false, 1) == Next::LastTry, "one frame is worth a last try");
+    ctx.expect_true(after_wait(false, 0) == Next::GiveUp, "no frame at all");
 }

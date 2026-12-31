@@ -8,6 +8,7 @@ mod deferred;
 mod duplicate;
 mod environment;
 mod folders;
+pub use folders::use_profile;
 mod font;
 mod installshield;
 mod lifecycle;
@@ -15,8 +16,16 @@ mod media;
 mod metadata;
 mod native_image;
 mod options;
+mod pe_checksum;
+#[cfg(test)]
+mod pe_checksum_tests;
+mod platform;
+#[cfg(test)]
+mod platform_tests;
 mod properties;
 mod registry;
+#[cfg(test)]
+mod preflight_tests;
 mod resources;
 mod schedule;
 mod selfreg;
@@ -129,6 +138,8 @@ pub(crate) mod scratch;
 pub(crate) mod sha256;
 #[cfg(not(feature = "host"))]
 pub(crate) mod query;
+#[cfg(any(test, not(feature = "host")))]
+mod class_receipt;
 #[cfg(not(feature = "host"))]
 pub(crate) mod worker;
 #[cfg(not(any(feature = "host", test)))]
@@ -385,6 +396,9 @@ pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
         let bytes = files.remove(id)?;
         if long(t, 6 * rows + 4 * i)? ^ 0x80000000 != bytes.len() {
             return None;
+        }
+        if word(t, 14 * rows + 2 * i)? & pe_checksum::CHECKSUM != 0 {
+            bytes.verify_image()?;
         }
         if let Some(hash) = hashes.remove(id) {
             if !matches_file_hash(bytes.len(), anyos_std::crypto::md5(&bytes), hash) {
@@ -697,6 +711,10 @@ trait Content: Clone {
     fn read_at(&self, at: usize, out: &mut [u8]) -> Option<()>;
     fn digest(&self) -> Option<[u8; 16]>;
 
+    fn verify_image(&self) -> Option<()> {
+        pe_checksum::verify(self)
+    }
+
     /// All bytes. "path" is the place on the drive of a file without a source
     /// of its own, which is the case for an installed product.
     fn whole(&self, _path: &str) -> Option<Vec<u8>> {
@@ -788,14 +806,16 @@ fn plan_with<T: Content>(
                     | "!_StringPool"
                     | "!Property" | "!Shortcut" | "!RemoveFile"
                     | "!Icon" | "!ModuleComponents" | "!ModuleSignature"
-                    | "!Directory"
-                    | "!DuplicateFile"
+                    | "!ModuleInstallExecuteSequence" | "!ModuleInstallUISequence"
+                    | "!Directory" | "!DuplicateFile"
                     // Presentation tables do not participate in the execute sequence.
                     | "!ActionText" | "!Control" | "!ControlCondition" | "!ControlEvent"
                     | "!CheckBox" | "!ComboBox" | "!ListBox" | "!ListView" | "!Billboard"
                     // Notes of the authoring tool without an effect at run time.
                     | "!ISCustomActionReference" | "!ISDFLInfo" | "!FileSaid"
                     | "!InitializationSequence" | "!SxsMsmGenComponents"
+                    // Texts for the setup program and the signers of later patches.
+                    | "!FeatureExtensionData" | "!MsiPatchCertificate"
                     // Hints for the taskbar of Windows. The shortcut works without them.
                     | "!MsiShortcutProperty"
                     // Dependencies of merged modules and hints for file protection.
@@ -842,6 +862,8 @@ fn plan_with<T: Content>(
                     | "!InstallExecuteSequence"
             )
         {
+            #[cfg(feature = "msi-snapshot-trace")]
+            tables::trace_rejection(key, value.len());
             return None;
         }
     }
@@ -881,7 +903,7 @@ fn plan_with<T: Content>(
     let (mut register_progid, mut unregister_progid) = (false, false);
     let (mut register_types, mut unregister_types) = (false, false);
     let (mut write_environment, mut remove_environment) = (false, false);
-    let steps = sequence::steps(db, &pool, &preview.assignments)?;
+    let steps = sequence::transaction_steps(db, &pool, &preview.assignments, &preview.inactive_deferred)?;
     let modules = selfreg::rows(db, &pool, &steps)?;
     let mut module_paths = BTreeMap::new();
     let mut protected = Vec::new();
@@ -1019,6 +1041,7 @@ fn plan_with<T: Content>(
         replay.search = options.search.clone();
         replay.immediate = options.immediate;
         replay.cost_action = options.cost_action.clone();
+        replay.late_location = options.late_location.clone();
         replay.script_actions = options.script_actions.clone();
         replay.scheduled = options.scheduled.clone();
         replay.rows = options.rows.clone();
@@ -1047,7 +1070,7 @@ fn plan_with<T: Content>(
             replay.values.insert((*id).into(), alloc::format!("C:\\{}", path.replace('/', "\\")));
         }
         let replayed = sequence::cost(db, &replay, true)?;
-        if replayed.aliases != preview.aliases
+        if !sequence::same_inactive(&preview.inactive_deferred, &replayed.inactive_deferred) || replayed.aliases != preview.aliases
             || replayed.overrides != preview.overrides
             || replayed.components != preview.components
             || replayed.advertised != preview.advertised
@@ -1141,9 +1164,13 @@ fn plan_with<T: Content>(
     let table = db.get("!File").map_or(&[][..], |t| &t[..]);
     let sequences = media::sequences(db, &pool)?;
     let rows = sequences.len();
-    if data.len() != rows || media.last().map_or(0, |m| m.last) < rows {
+    if data.len() > rows || media.last().map_or(0, |m| m.last) < rows {
         return None;
     }
+    let listed = (0..rows).map(|r| {
+        Some((text(table, 2 * r)?, paths.get(text(table, 2 * rows + 2 * r)?)?.2))
+    }).collect::<Option<Vec<_>>>()?;
+    media::complete(&listed, &data)?;
     let mut hashes = file_hashes(db, &pool, rows)?;
     let require_hash = !hashes.is_empty();
     let mut seen = alloc::collections::BTreeSet::new();
@@ -1169,16 +1196,19 @@ fn plan_with<T: Content>(
             alloc::format!("{subdir}/{file}")
         };
         let attributes = word(table, 14 * rows + 2 * r)?;
-        // Vital, checksum and the two compression bits need no action here.
-        // The Media table already determines where each payload comes from.
-        let attributes = if attributes == 0 { 0 } else { (attributes ^ 0x8000) & !0x6600 };
-        let readonly = attributes == 1 && options.registry && options.deferred;
+        let attributes = if attributes == 0 { 0 } else { attributes ^ 0x8000 };
+        // Media determines compression. Check flagged embedded files below.
+        let other = attributes & !(0x6200 | pe_checksum::CHECKSUM);
+        let readonly = other == 1 && options.registry && options.deferred;
         if path.len() > 220
-            || (!readonly && attributes != 0)
+            || (!readonly && other != 0)
         {
             return None;
         }
-        let bytes = data.remove(id)?;
+        let Some(bytes) = data.remove(id) else {
+            hashes.remove(id); // of a part that stays out, see media::complete
+            continue;
+        };
         if long(table, 6 * rows + 4 * r)? ^ 0x80000000 != bytes.len() {
             return None;
         }
@@ -1186,10 +1216,13 @@ fn plan_with<T: Content>(
             if !matches_file_hash(bytes.len(), bytes.digest()?, hash) {
                 return None;
             }
-        } else if require_hash && text(table, 10 * rows + 2 * r)?.is_empty() {
+        } else if *active && require_hash && text(table, 10 * rows + 2 * r)?.is_empty() {
             return None;
         }
         if *active {
+            if attributes & pe_checksum::CHECKSUM != 0 {
+                bytes.verify_image()?;
+            }
             type_libraries::read(&mut libraries, id, &path, &bytes)?;
             if readonly || fonts || shortcuts || !libraries.is_empty() || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
@@ -1288,9 +1321,10 @@ fn plan_with<T: Content>(
             }
         }
     }
+    let mut versions = versioning::rules(&versioned);
     let generated = if shortcuts {
         let taken = files.iter().map(|(path, _)| path.to_ascii_lowercase()).collect();
-        shortcut::plan(db, &pool, code, &paths, &installed, &directories, &component_dirs, taken)?
+        shortcut::plan(db, &pool, code, &paths, &installed, &directories, &component_dirs, taken, &mut versions)?
     } else {
         Vec::new()
     };
@@ -1386,7 +1420,7 @@ fn plan_with<T: Content>(
         directory,
         folders,
         files,
-        versions: versioning::rules(&versioned),
+        versions,
         generated,
     })
 }

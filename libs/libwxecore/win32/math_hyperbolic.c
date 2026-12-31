@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PE32+ CRT: hyperbolic functions, their inverses, fused multiply-add and
+// CRT of PE32 and PE32+: hyperbolic functions, their inverses, fused multiply-add and
 // the float variants that have no inline form in the Microsoft headers.
 #include "dispatcher.h"
 #define CRT __declspec(dllexport)
@@ -33,6 +33,9 @@ static double exp_minus_one(double x) {
     return sum;
 }
 
+#ifdef _M_IX86 // see math.c
+double sinh(double), cosh(double), tanh(double);
+#else
 CRT double sinh(double x) {
     double a = magnitude(x);
     if (!(a <= 1e300) || !a) return x;
@@ -65,6 +68,7 @@ CRT double tanh(double x) {
     double e = exp_minus_one(2 * a);
     return sign(e / (e + 2), x);
 }
+#endif
 CRT double asinh(double x) {
     double a = magnitude(x);
     if (!(a <= 1e300) || !a) return x;

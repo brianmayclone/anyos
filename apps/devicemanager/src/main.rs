@@ -71,6 +71,7 @@ struct Manager {
     wireless: ui::IconButton,
     graphics: ui::IconButton,
     graphics_state: graphics::Status,
+    graphics_always: Result<Option<anyos_std::graphics_trial::Always>, i32>,
     report: String,
     summary: ui::Label,
     picture: ui::ImageView,
@@ -170,6 +171,7 @@ impl Manager {
             wireless,
             graphics,
             graphics_state: Ok(None),
+            graphics_always: Ok(None),
             report: String::new(),
             summary,
             picture,
@@ -259,7 +261,7 @@ impl Manager {
         self.summary.set_text_color(tc.text_secondary);
         let mut fields: Vec<(&str, String)> = Vec::new();
         let mut state = Binding::Detected;
-        let mut class = None;
+        let (mut class, mut radio) = (None, false);
         let mut trial = None;
         match self.nodes.get(self.tree.selected() as usize) {
             Some(Node::Item(idx)) => {
@@ -295,7 +297,7 @@ impl Manager {
                         });
                     }
                 }
-                class = Some(d.class);
+                (class, radio) = (Some(d.class), d.wireless);
                 state = d.binding;
                 self.heading.set_text(&d.name);
                 if let Some(model::Hardware::Pci {
@@ -327,8 +329,14 @@ impl Manager {
                     fields.push((t("Added driver", "Zusatztreiber"), driver.about()));
                 }
                 trial = wireless::choice(self);
-                if let Some((_, mode)) = trial {
-                    fields.push(wireless::describe(self.wireless, mode));
+                if let Some(choice) = trial {
+                    fields.push(wireless::describe(self.wireless, choice));
+                    // A test that did not start cannot become the lasting choice.
+                    let idle = choice.mode == anyos_std::wifi_trial::State::Selected && d.idle.is_some();
+                    self.wireless.set_enabled(choice.lasts() || !idle);
+                    if choice.mode == anyos_std::wifi_trial::State::Selected {
+                        wireless::not_started(d, &mut fields);
+                    }
                 }
                 fields.extend(d.properties.iter().cloned());
             }
@@ -391,8 +399,8 @@ impl Manager {
         self.picture.set_visible(class.is_some());
         if let Some(kind) = class {
             let size = ui::dpi::scale_size(56, ui::theme::get_scale_factor());
-            self.picture
-                .set_pixels(&icons::pixels(kind, state, size), size, size);
+            let drawn = if radio { icons::wireless(state, size) } else { icons::pixels(kind, state, size) };
+            self.picture.set_pixels(&drawn, size, size);
         }
         let count = fields.len() as u32;
         let stride = (viewport_h.saturating_sub(6) / count.max(1)).clamp(24, 52);
@@ -473,6 +481,7 @@ impl Manager {
             self.sensors.schedule(&self.devices);
             if !self.read_only {
                 self.graphics_state = anyos_std::graphics_trial::status();
+                self.graphics_always = anyos_std::graphics_trial::always();
             }
             self.ensure_rows();
             // The search field filters the tree only.
@@ -541,10 +550,10 @@ impl Manager {
             let node = self.tree.add_child(parent, &name);
             self.nodes.push(Node::Item(i));
             count += 1;
-            if d.binding.problem() {
-                issues += 1;
+            if d.binding.problem() || d.wireless {
+                issues += u32::from(d.binding.problem());
                 self.tree
-                    .set_node_icon(node, &icons::pixels(d.class, d.binding, size), size, size);
+                    .set_node_icon(node, &d.picture(d.binding, size), size, size);
             } else {
                 self.tree.set_node_icon(node, &icon, size, size);
             }

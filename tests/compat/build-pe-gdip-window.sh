@@ -6,8 +6,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 kernel32=(ExitProcess:4)
 user32=(CreateWindowExW:48 DestroyWindow:4 GetDC:4 ReleaseDC:8)
-gdi32=(GetDeviceCaps:8)
-gdiplus=(GdiplusStartup:12 GdipCreateFromHWND:8 GdipCreateFromHWNDICM:8 GdipCreateFromHDC:8 GdipDeleteGraphics:4 GdipGetDpiX:8 GdipGetDpiY:8 GdipCreateSolidFill:8 GdipFillRectangleI:24)
+gdi32=(GetDeviceCaps:8 GetPaletteEntries:16 DeleteObject:4 SetPixel:16 SetTextColor:8 GetTextColor:4)
+gdiplus=(GdiplusStartup:12 GdipCreateFromHWND:8 GdipCreateFromHWNDICM:8 GdipCreateFromHDC:8 GdipDeleteGraphics:4 GdipGetDpiX:8 GdipGetDpiY:8 GdipCreateSolidFill:8 GdipFillRectangleI:24 GdipCreateHalftonePalette:0 GdipGetDC:8 GdipReleaseDC:8 GdipCreateBitmapFromScan0:24 GdipGetImageGraphicsContext:8 GdipDisposeImage:4)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item
     for dll in kernel32 user32 gdi32 gdiplus; do

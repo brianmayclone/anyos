@@ -12,12 +12,13 @@ typedef struct {
     u32 refs;          // open handles, which all have the same value
     u32 id;            // of the kernel, which also counts descendants
     int empty;         // the last direct member has left, not yet reported
+    uintptr_t self;    // this process, if it is a member
 } Job;
 // The kernel holds the limits of a member, see kernel/src/task/restriction.rs.
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 static Job jobs[JOB_COUNT];
 static u32 job_sequence;
-enum { JOIN_LIMITS = 6, LIMIT_COMMIT = 7, JOB_NEW = 9, JOB_JOIN, JOB_MOST, JOB_ACTIVE, JOB_END, JOB_CLOSE, JOB_RELEASE = 16, JOB_NAMED };
+enum { JOIN_LIMITS = 6, LIMIT_COMMIT = 7, JOB_NEW = 9, JOB_JOIN, JOB_MOST, JOB_ACTIVE, JOB_END, JOB_CLOSE, JOB_RELEASE = 16, JOB_NAMED, JOB_END_OTHERS = 21 };
 
 DISPATCH_IMPORT int WxeTerminateChild(uintptr_t, u32);
 int PostQueuedCompletionStatus(uintptr_t, u32, uintptr_t, uintptr_t);
@@ -33,13 +34,14 @@ static int job_failure(u32 error) {
     return 0;
 }
 
-static int enforce(const Job *j, const Child *c) {
-    return (!j->ui || WxeRestrict(JOIN_LIMITS, c->own, j->ui)) &&
-           (!(j->flags & LIMIT_MEMORY) || WxeRestrict(LIMIT_COMMIT, c->own, j->memory));
+static int enforce(const Job *j, uintptr_t process) {
+    return (!j->ui || WxeRestrict(JOIN_LIMITS, process, j->ui)) &&
+           (!(j->flags & LIMIT_MEMORY) || WxeRestrict(LIMIT_COMMIT, process, j->memory));
 }
 static int enforce_all(const Job *j) {
+    if (j->self && !enforce(j, j->self)) return 0;
     for (unsigned i = 0; i < COUNT; ++i)
-        if (children[i].job == j->handle && !ended(children + i) && !enforce(j, children + i)) return 0;
+        if (children[i].job == j->handle && !ended(children + i) && !enforce(j, children[i].own)) return 0;
     return 1;
 }
 
@@ -178,11 +180,6 @@ DISPATCH_IMPORT u32 NtTerminateProcess(uintptr_t, u32);
 static Child *member_record(uintptr_t process) {
     u32 pid = WxeNativeProcessId(process);
     if (!pid) return NULL;
-    if (pid == GetCurrentProcessId()) {
-        // Its exit would have to end the other members first.
-        SetLastError(50);
-        return NULL;
-    }
     Child *free = NULL;
     for (unsigned i = 0; i < COUNT; ++i) {
         Child *c = children + i;
@@ -200,15 +197,36 @@ static Child *member_record(uintptr_t process) {
     return free;
 }
 
+// Called with the lock held, which it releases. Node.js joins a job itself, so
+// that its children end with it. See release_children for the end.
+static int join_self(Job *j) {
+    if (j->self) return job_failure(5);
+    const u32 pid = GetCurrentProcessId();
+    uintptr_t own = OpenProcess(0x1fffff, 0, pid);
+    if (!own) return job_failure(GetLastError());
+    if (!enforce(j, own) || !WxeRestrict(JOB_JOIN, own, j->id)) {
+        u32 error = GetLastError();
+        dispatch_close(own);
+        return job_failure(error);
+    }
+    j->self = own;
+    ++j->active;
+    j->empty = 0;
+    if (j->port) PostQueuedCompletionStatus(j->port, 6, j->key, pid);
+    leave();
+    return 1;
+}
+
 int WIN(AssignProcessToJobObject, 8)
 AssignProcessToJobObject(uintptr_t handle, uintptr_t process) {
     enter();
     Job *j = job_lookup(handle);
     if (!j) return job_failure(6);
+    if (WxeNativeProcessId(process) == GetCurrentProcessId()) return join_self(j);
     Child *child = member_record(process);
     if (!child) return job_failure(GetLastError());
     if (child->job || ended(child)) return job_failure(5);
-    if (!enforce(j, child)) return job_failure(GetLastError());
+    if (!enforce(j, child->own)) return job_failure(GetLastError());
     if (!WxeRestrict(JOB_JOIN, child->own, j->id)) {
         u32 error = GetLastError();
         // Windows ends a process that would exceed the limit.
@@ -281,6 +299,7 @@ int close_job(uintptr_t handle) {
         c->open &= ~JOB_REF;
         if (!c->open && !c->done) WxePollChild(c->tid, NULL, 1);
     }
+    if (j->self) dispatch_close(j->self);
     WxeRestrict(JOB_CLOSE, j->id, 0);
     *j = (Job){0};
     leave();

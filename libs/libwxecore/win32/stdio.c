@@ -28,6 +28,7 @@ IMPORT u32 API SetFilePointer(uintptr_t, int, int *, u32);
 IMPORT u32 API GetLastError(void);
 IMPORT void API SetLastError(u32);
 IMPORT uintptr_t API GetStdHandle(int);
+IMPORT int API SetStdHandle(u32, uintptr_t);
 IMPORT u32 API GetCurrentThreadId(void);
 #ifdef _M_IX86
 u32 API GetFileType(u32);
@@ -42,9 +43,12 @@ typedef struct {
 #endif
     char *base;
     uintptr_t fd;
-    u8 readable, writable, text, append, eof, pushed, pending;
 #ifdef _M_IX86
-    u8 error;
+    // Keep room for one UTF-16 unit or its multibyte representation.
+    u8 readable : 1, std_slot : 2, reopened : 1, writable : 1;
+    u8 text, append, eof, pushed, high, pending, error;
+#else
+    u8 readable, writable, text, append, eof, pushed, pending;
 #endif
     u32 owner, depth;
 } Stream;
@@ -72,14 +76,57 @@ IMPORT Stream *__acrt_iob_func(unsigned);
 #endif
 #define standard (__acrt_iob_func(0))
 
+// Keep FILE and the MinGW critical section at their ABI offsets.
+#ifdef _M_IX86
+typedef struct {
+    Stream stream;
+    u32 section[6];
+    u32 generation, mode_generation;
+} OpenStream;
+static u32 generations[3], mode_generations[3];
+static void replace_slot(int slot) {
+    __atomic_add_fetch(&generations[slot], 1, __ATOMIC_RELEASE);
+}
+#endif
+
+static int standard_index(Stream *s) {
+#ifdef _M_IX86
+    if (s->std_slot) return s->std_slot - 1;
+#endif
+    for (int i = 0; i < 3; ++i)
+        if (s == standard + i) return i;
+    return -1;
+}
+
 CRT void _lock_file(Stream *s) {
     u32 tid = GetCurrentThreadId();
     if (__atomic_load_n(&s->owner, __ATOMIC_RELAXED) != tid) {
         while (!__sync_bool_compare_and_swap(&s->owner, 0, tid))
             Sleep(1);
-        for (int i = 0; i < 3; i++) {
-            if (s == standard + i) {
-                s->fd = GetStdHandle(-10 - i);
+        int i = standard_index(s);
+        if (i >= 0) {
+#ifdef _M_IX86
+            if (s->std_slot) {
+                OpenStream *alias = (OpenStream *)s;
+                u32 current = __atomic_load_n(&generations[i], __ATOMIC_ACQUIRE);
+                u32 mode = __atomic_load_n(&mode_generations[i], __ATOMIC_ACQUIRE);
+                if (alias->generation != current || alias->mode_generation != mode) {
+                    s->text = standard[i].text;
+                    alias->mode_generation = mode;
+                }
+                if (alias->generation != current) {
+                    s->append = standard[i].append;
+                    s->eof = s->pushed = s->pending = s->error = 0;
+                    alias->generation = current;
+                }
+            }
+#endif
+            s->fd = GetStdHandle(-10 - i);
+            if (s == standard + i
+#ifdef _M_IX86
+                && !s->reopened
+#endif
+            ) {
                 s->readable = i == 0;
                 s->writable = i != 0;
             }
@@ -101,8 +148,14 @@ CRT int _wfopen_s(Stream **out, const u16 *path, const u16 *mode) {
     *out = _wfsopen(path, mode, 0x80);
     return *out ? 0 : crt_errno;
 }
-CRT int fflush(Stream *s) { return s && s->error ? -1 : 0; }
-CRT int ferror(Stream *s) { return s ? s->error : 1; }
+CRT int ferror(Stream *s) {
+    if (!s) return 1;
+    _lock_file(s);
+    int error = s->error;
+    _unlock_file(s);
+    return error;
+}
+CRT int fflush(Stream *s) { return s && ferror(s) ? -1 : 0; }
 // Streams write through, so every requested buffer mode is already satisfied.
 CRT int setvbuf(Stream *s, char *buffer, int mode, size_t size) {
     (void)buffer;
@@ -183,10 +236,12 @@ CRT int __stdio_common_vfprintf(uint64_t opts, Stream *s, const char *fmt, void 
 
 IMPORT int API WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 
-static int write_wide(Stream *s, const u16 *text, int len) {
-    if (!s)
-        return -1;
-    if (!s->text && s != standard + 1 && s != standard + 2)
+static int write_wide_locked(Stream *s, const u16 *text, int len) {
+    int console = s == standard + 1 || s == standard + 2;
+#ifdef _M_IX86
+    console = console && !s->reopened;
+#endif
+    if (!s->text && !console)
         return fwrite(text, sizeof(u16), len, s) == (size_t)len ? len : -1;
     // Binary file streams store UTF-16 code units verbatim. Convert text
     // using the active ANSI code page, then let fwrite expand line endings.
@@ -204,6 +259,16 @@ static int write_wide(Stream *s, const u16 *text, int len) {
              fwrite(bytes, 1, n, s) == (size_t)n;
     free(bytes);
     return ok ? len : -1;
+}
+
+static int write_wide(Stream *s, const u16 *text, int len) {
+    if (!s) return -1;
+    // Resolve a redirected stream before choosing the encoding. fwrite
+    // recursively takes the same lock while writing the converted bytes.
+    _lock_file(s);
+    int result = write_wide_locked(s, text, len);
+    _unlock_file(s);
+    return result;
 }
 
 CRT u16 fputwc(u16 c, Stream *s) {
@@ -226,6 +291,30 @@ CRT int __stdio_common_vfwprintf(uint64_t opts, Stream *s, const u16 *fmt, void 
     return ok ? n : -1;
 }
 
+#ifdef _M_IX86
+extern void _invalid_parameter_noinfo(void);
+// The formatter validates the complete text before any bytes reach the stream.
+static int checked_print(uint64_t opts, Stream *s, const void *fmt, void *locale,
+                         const uintptr_t *args, int wide) {
+    if (s && fmt) {
+        opts |= UINT64_C(1) << 62; // checked_stream in format.c
+        int n = wide ? __stdio_common_vfwprintf(opts, s, fmt, locale, args)
+                     : __stdio_common_vfprintf(opts, s, fmt, locale, args);
+        if (n >= 0 || crt_errno != 22) return n;
+    }
+    crt_errno = 22;
+    _invalid_parameter_noinfo();
+    return -1;
+}
+
+CRT int __stdio_common_vfprintf_s(uint64_t opts, Stream *s, const char *fmt, void *locale, const uintptr_t *args) {
+    return checked_print(opts, s, fmt, locale, args, 0);
+}
+CRT int __stdio_common_vfwprintf_s(uint64_t opts, Stream *s, const u16 *fmt, void *locale, const uintptr_t *args) {
+    return checked_print(opts, s, fmt, locale, args, 1);
+}
+#endif
+
 #include "lowio.h"
 
 // Legacy Win64 MSVCRT callers share the UCRT unbuffered streams. Narrow
@@ -243,14 +332,11 @@ CRT Stream *fopen(const char *path, const char *mode) {
 }
 
 CRT int _fileno(Stream *s) {
-    if (!s || s->fd == UINTPTR_MAX) {
-        crt_errno = 9;
-        return -1;
-    }
-    for (int i = 0; i < 3; ++i)
-        if (s == standard + i)
-            return i;
-    return (int)s->fd;
+    if (!s) return crt_errno = 9, -1;
+    int slot = standard_index(s);
+    uintptr_t h = slot >= 0 ? GetStdHandle(-10 - slot) : s->fd;
+    if (h == UINTPTR_MAX) return crt_errno = 9, -1;
+    return slot >= 0 ? slot : (int)h;
 }
 
 // The stream takes ownership of the descriptor.
@@ -264,6 +350,13 @@ CRT Stream *_fdopen(int fd, const char *mode) {
         binary |= *p == 'b';
         plain &= *p != 't';
     }
+#ifdef _M_IX86
+    if (fd < 3) {
+        s->std_slot = fd + 1;
+        ((OpenStream *)s)->mode_generation = __atomic_load_n(&mode_generations[fd], __ATOMIC_ACQUIRE);
+        ((OpenStream *)s)->generation = __atomic_load_n(&generations[fd], __ATOMIC_ACQUIRE);
+    }
+#endif
     s->fd = fd < 3 ? GetStdHandle(-10 - fd) : (uintptr_t)fd;
     s->readable = *mode == 'r' || update;
     s->writable = *mode != 'r' || update;
@@ -335,6 +428,75 @@ CRT int _dup(int fd) {
     return (int)copy;
 }
 
-#ifndef _M_IX86
+CRT void setbuf(Stream *s, char *buffer) { setvbuf(s, buffer, buffer ? 0 : 4, 512); }
+
+// The three standard streams share the mode with their descriptors.
+CRT int _setmode(int fd, int mode) {
+    if (mode != 0x4000 && mode != 0x8000) {
+        crt_errno = 22;
+        return -1;
+    }
+    if (fd < 0 || !GetFileType(handle_of(fd))) {
+        crt_errno = 9;
+        return -1;
+    }
+    const DescriptorMode *m = mode_of(fd);
+    const u32 flags = m ? m->flags : 0;
+    if (!set_mode_of(fd, (flags & FD_APPEND) | (mode == 0x4000 ? FD_TEXT : 0))) {
+        crt_errno = 24;
+        return -1;
+    }
+    if (fd < 3) {
+        standard[fd].text = mode == 0x4000;
+#ifdef _M_IX86
+        __atomic_add_fetch(&mode_generations[fd], 1, __ATOMIC_RELEASE);
+#endif
+    }
+    return flags & FD_TEXT ? 0x4000 : 0x8000;
+}
+// A descriptor is its handle, so only the standard ones can be replaced.
+CRT int _dup2(int from, int to) {
+    uintptr_t copy, source = handle_of(from);
+    if (from < 0 || !GetFileType(source) || (from != to && (unsigned)to > 2)) {
+        crt_errno = 9;
+        return -1;
+    }
+    if (from == to) return 0;
+    if (!DuplicateHandle(UINTPTR_MAX, source, UINTPTR_MAX, &copy, 0, 1, 2)) {
+        crt_errno = 24;
+        return -1;
+    }
+    const DescriptorMode *m = mode_of(from);
+    u32 flags = m ? m->flags & (FD_TEXT | FD_APPEND) : 0;
+    Stream *stream = standard + to;
+    _lock_file(stream);
+    uintptr_t old = stream->fd;
+    if (!SetStdHandle(-10 - to, copy)) {
+        _unlock_file(stream);
+        CloseHandle(copy);
+        crt_errno = 9;
+        return -1;
+    }
+    set_mode_of(to, flags);
+    stream->fd = copy;
+    stream->text = !!(flags & FD_TEXT);
+    stream->append = !!(flags & FD_APPEND);
+    stream->eof = stream->pushed = stream->pending = stream->error = 0;
+#ifdef _M_IX86
+    stream->reopened = 0;
+    replace_slot(to);
+#endif
+    _unlock_file(stream);
+    // The other standard descriptors can still refer to the old handle.
+    if (old > 2 && old <= INT32_MAX && old != source &&
+        old != GetStdHandle(-10) && old != GetStdHandle(-11) && old != GetStdHandle(-12))
+        CloseHandle(old);
+    return 0;
+}
+
+#include "stdio_extra.h"
+#ifdef _M_IX86
+#include "stdio_reopen32.h"
+#else
 #include "stdio_more64.h"
 #endif

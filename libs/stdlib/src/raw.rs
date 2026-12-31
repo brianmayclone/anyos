@@ -59,6 +59,7 @@ pub(crate) const SYS_SPAWN_STREAMS: u32 = 315;
 pub(crate) const SYS_SPAWN_REDIRECTED: u32 = 728;
 pub(crate) const SYS_SPAWN_FILES: u32 = 735;
 pub(crate) const SYS_LOCAL_ONLY: u32 = 738;
+pub(crate) const SYS_DRAW_ONLY: u32 = 750;
 pub(crate) const SYS_TCP_LISTEN_LOCAL: u32 = 739;
 pub(crate) const SYS_DETACH: u32 = 314;
 pub(crate) const SYS_GETARGS: u32 = 28;
@@ -79,6 +80,7 @@ pub(crate) const SYS_SYMLINK: u32 = 96;
 pub(crate) const SYS_READLINK: u32 = 97;
 pub(crate) const SYS_LSTAT: u32 = 98;
 pub(crate) const SYS_RENAME: u32 = 99;
+pub(crate) const SYS_RENAME_NEW: u32 = 747;
 
 // System information
 pub(crate) const SYS_TIME: u32 = 30;
@@ -152,6 +154,7 @@ pub(crate) const SYS_TCP_STATUS: u32 = 104;
 pub(crate) const SYS_TCP_LISTEN: u32 = 132;
 pub(crate) const SYS_TCP_ACCEPT: u32 = 133;
 pub(crate) const SYS_TCP_LIST: u32 = 134;
+pub(crate) const SYS_TCP_LIST_EXT: u32 = 751;
 pub(crate) const SYS_TCP_ACCEPT_NOWAIT: u32 = 136;
 pub(crate) const SYS_TCP_RECV_AVAILABLE: u32 = 130;
 
@@ -189,6 +192,7 @@ pub(crate) const SYS_DISPLAY_GET_ROTATION: u32 = 706;
 pub(crate) const SYS_DISPLAY_MODES: u32 = 707;
 pub(crate) const SYS_DESKTOP_SESSION: u32 = 708;
 pub(crate) const SYS_AUTHORIZE: u32 = 709;
+pub(crate) const SYS_RUN_AS_ADMIN: u32 = 748;
 
 // Screen capture
 pub(crate) const SYS_CAPTURE_SCREEN: u32 = 161;
@@ -255,6 +259,7 @@ pub(crate) const SYS_LISTGROUPS: u32 = 231;
 pub(crate) const SYS_GETUSERNAME: u32 = 232;
 pub(crate) const SYS_DIRECTORY_PROFILE: u32 = 722;
 pub(crate) const SYS_CONFIGURE_DIRECTORY: u32 = 724;
+pub(crate) const SYS_FIRST_ACCOUNT: u32 = 749;
 pub(crate) const SYS_CPU_AFFINITY: u32 = 725;
 pub(crate) const SYS_POWER: u32 = 726;
 pub(crate) const SYS_DRIVER_VISIT: u32 = 736;

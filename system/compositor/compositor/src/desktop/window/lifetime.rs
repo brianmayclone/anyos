@@ -13,6 +13,13 @@ use crate::desktop::window::{
 };
 
 impl Desktop {
+    pub(in crate::desktop) fn clear_menu_focus(&mut self) {
+        if self.menu_bar.on_focus_change(None, false) {
+            self.draw_menubar();
+            self.compositor.add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
+        }
+    }
+
     /// Create a new window.
     pub fn create_window(
         &mut self,
@@ -123,6 +130,7 @@ impl Desktop {
                     w.modal_owner = 0;
                 }
             }
+            self.hidden_apps.closed(self.windows[idx].owner_tid, id);
             self.close_layer(idx);
             // Leaving full screen above still reads the surface. Release it
             // only now, also for the windows of a process that has ended.
@@ -153,15 +161,7 @@ impl Desktop {
                 if let Some(next_id) = around.or_else(|| self.next_in_focus(id)).or(self.windows.last().map(|w| w.id)) {
                     self.focus_window(next_id);
                 } else {
-                    if self.menu_bar.on_focus_change(None, false) {
-                        self.draw_menubar();
-                        self.compositor.add_damage(Rect::new(
-                            0,
-                            0,
-                            self.screen_width,
-                            menubar_height() + 1,
-                        ));
-                    }
+                    self.clear_menu_focus();
                 }
             }
             // Refresh shortcut overlay if it's open
@@ -206,6 +206,8 @@ impl Desktop {
             self.compositor.add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
         }
         self.app_subs.retain(|(t, _)| *t != tid);
+        // A new program can get the same number.
+        self.hidden_apps.show(tid);
     }
 
     /// Safety net for crashed apps: remove windows/subscriptions whose owner TID no longer exists.
@@ -216,7 +218,7 @@ impl Desktop {
                 candidate_tids.push(win.owner_tid);
             }
         }
-        for &(tid, _) in &self.app_subs {
+        for tid in self.app_subs.iter().map(|(tid, _)| *tid).chain(self.hidden_apps.owners()) {
             if tid != 0 && !candidate_tids.contains(&tid) {
                 candidate_tids.push(tid);
             }

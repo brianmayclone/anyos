@@ -3,6 +3,7 @@
 // surface queue is drained only by its owner. No user pointer crosses
 // the kernel boundary when another thread posts a message.
 #include "desktop_window.h"
+#include "caret64.h"
 #include "dispatcher.h"
 #include "pointer.h"
 #include "window_table.h"
@@ -36,15 +37,18 @@ static u32 last_input_ticks;
 #endif
 static u32 last_message_time[THREADS], last_device[THREADS];
 static u32 last_position[THREADS], native_position[THREADS];
+static int highest_layer, lowest_layer; // see sibling_layer.h
+void wxe_child_layer(uintptr_t, int);
 static unsigned queue_slot(u32 tid);
 // Mouse buttons as of the last mouse message that a thread removed, in the
 // MK_ layout of its wParam. BUTTONS_KNOWN is set by the first one.
 enum { BUTTONS_KNOWN = 0x10000 };
-static u32 queue_buttons[THREADS];
+static u32 queue_buttons[THREADS], menu_key[THREADS];
+static uintptr_t menu_target[THREADS];
 static int queue_button(int vk);
 #ifdef _M_X64
 static unsigned char queue_keys[THREADS][256];
-static unsigned char queue_flips[THREADS][2]; // Caps Lock and Num Lock, see SetKeyboardState
+static unsigned char queue_flips[THREADS][3]; // Caps, Num and Scroll Lock, see SetKeyboardState
 #endif
 // The input association is symmetric. Keep the edges, not just the
 // current groups, so detaching a link can split a group again.
@@ -72,6 +76,8 @@ typedef struct {
     u32 shown, first_size; // see first_size32.h
     u32 size_known, size_state, size_sent; // the last WM_SIZE, see size_report.h
     u32 restyled;          // see window_style32.h
+    int drawn;             // see sibling_layer.h
+    u32 carrier, moved;    // see carrier32.h
 } Owner;
 static u32 generation;
 static Owner owners[WINDOWS];
@@ -173,10 +179,10 @@ static int ensure_queue(void) {
         threads[free_slot] = tid;
         last_message_time[free_slot] = last_device[free_slot] = 0;
         last_position[free_slot] = native_position[free_slot] = 0;
-        queue_buttons[free_slot] = 0;
+        queue_buttons[free_slot] = menu_key[free_slot] = 0;
 #ifdef _M_X64
         __builtin_memset(queue_keys[free_slot], 0, 256);
-        __builtin_memset(queue_flips[free_slot], 0, 2);
+        __builtin_memset(queue_flips[free_slot], 0, sizeof queue_flips[free_slot]);
 #endif
     }
     leave();
@@ -284,6 +290,8 @@ static void release_children(uintptr_t h);
 static void discard(u32 tid, uintptr_t h);
 #endif
 
+#include "menu_keys.h"
+
 struct WindowProperty;
 static void free_properties(struct WindowProperty *list);
 #include "raw_input.h"
@@ -297,6 +305,7 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "erase64.h"
 #include "size_report.h"
 #include "controls64.h"
+#include "sibling_layer.h"
 #include "dwm.h"
 #include "uxtheme.h"
 #include "device_notify.h"
@@ -563,7 +572,7 @@ int bind_window(u32 h, WindowInfo info) {
         if (!owners[i].h) {
             if (!++generation)
                 ++generation;
-            owners[i] = (Owner){.serial = generation, .h = h, .tid = me(),
+            owners[i] = (Owner){.serial = generation, .drawn = ++highest_layer, .h = h, .tid = me(),
                                 .root = parent ? parent->root : h,
                                 .scroll = {{.max = 100}, {.max = 100}, {0}},
                                 .info = info, .extra = extra};
@@ -832,6 +841,9 @@ int wxe_window_captured(void) {
 #endif
 
 #include "window_props.h"
+#ifdef _M_X64
+#include "theme_policy64.h"
+#endif
 #include "rectangles.h"
 #include "win_events.h"
 
@@ -948,7 +960,9 @@ short __stdcall GetAsyncKeyState(int);
 short WIN(GetKeyState, 4) GetKeyState(int vk) {
     int down = vk > 0 && vk != 3 && vk < 7 ? queue_button(vk) : -1;
     if (down < 0) down = GetAsyncKeyState(vk) < 0;
-    return down ? -128 : 0; // Windows sets all upper bits, Qt looks at 0x80.
+    // The async low bit records a recent press, not the native lock state.
+    int toggle = vk == 0x14 || vk == 0x90 || vk == 0x91 ? wxe_call(0x13b, vk, 0, 0, 0) & 1 : 0;
+    return (short)((down ? -128 : 0) | toggle); // Qt also reads bit 7.
 }
 #include "window_state32.h"
 #include "window_enable32.h"
@@ -1062,31 +1076,6 @@ static void discard(u32 tid, uintptr_t h) {
 #ifdef _M_IX86
 static void power_release_window(uintptr_t);
 #include "device_notify.h"
-static void release_owner(Owner *owner) {
-    power_release_window(owner->h);
-    device_release_window(owner->h);
-    raw_destroy(owner->h);
-    if (owner->resource_bitmap)
-        wxe_delete_bitmap(owner->resource_bitmap);
-    if (owner->system_menu)
-        DestroyMenu(owner->system_menu);
-    free_properties(owner->properties);
-    wxe_acc_destroy(owner->annotations);
-    wxe_release_window_dc(owner->h);
-    if (owner->extra)
-        free(owner->extra);
-    *owner = (Owner){0};
-}
-void unbind_window(u32 h) {
-    enter();
-    for (unsigned i = 0; i < WINDOWS; i++)
-        if (owners[i].tid == me() && (owners[i].root == h || owners[i].h == h ||
-                                      ((owners[i].info.style & 0x40000000) && owners[i].info.parent == h))) {
-            discard(me(), owners[i].h);
-            release_owner(&owners[i]);
-        }
-    leave();
-}
 #include "ending.h"
 void release_queue(void) {
     u32 tid = me();
@@ -1211,7 +1200,7 @@ int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
     // Reset both input groups before the link is changed.
     for (unsigned i = 0; i < THREADS; ++i)
         if (threads[i] && (shared_input(a, threads[i]) || shared_input(b, threads[i])))
-            __builtin_memset(queue_keys[i], 0, 256), __builtin_memset(queue_flips[i], 0, 2);
+            __builtin_memset(queue_keys[i], 0, 256), __builtin_memset(queue_flips[i], 0, sizeof queue_flips[i]);
 #endif
     attached[x][y] = attached[y][x] = !!attach;
     leave();
@@ -1361,71 +1350,7 @@ int WIN(ReleaseCapture, 0) ReleaseCapture(void) {
     return 1;
 }
 
-// Managed child windows are composited onto the host canvas. Snapshot
-// their handles before consulting native geometry outside the queue lock.
-static uintptr_t hit_window(uintptr_t parent, const u32 pos[2], u32 flags, u32 tid) {
-    int bounds[4];
-    uintptr_t handles[WINDOWS];
-    u32 serial[WINDOWS];
-    unsigned char ranks[WINDOWS];
-    unsigned n = 0;
-    uintptr_t active = parent ? 0 : GetForegroundWindow();
-    enter();
-    for (unsigned i = 0; i < WINDOWS; ++i) {
-        Window64 *b = bindings + i;
-        if (b->h && (!tid || b->tid == tid) && child_parent(b) == parent &&
-            !((flags & 4) && (b->extended & 0x20))) {
-            handles[n] = b->h;
-            // Topmost windows come first, then the active one below its popups.
-            ranks[n] = parent ? 0 : b->extended & 8 ? 2 : active && (b->h == active || b->parent == active);
-            serial[n++] = b->serial;
-        }
-    }
-    leave();
-    if (!n) return parent;
-    uintptr_t hit = parent;
-    u32 newest = 0, highest = 0;
-    for (unsigned i = 0; i < n; ++i) {
-        uintptr_t h = handles[i];
-        if (ranks[i] < highest || (ranks[i] == highest && serial[i] <= newest) || !GetWindowRect(h, bounds) ||
-            (int)pos[0] < bounds[0] || (int)pos[1] < bounds[1] ||
-            (int)pos[0] >= bounds[2] || (int)pos[1] >= bounds[3] ||
-            ((flags & 1) && !IsWindowVisible(h)) || ((flags & 2) && !IsWindowEnabled(h)))
-            continue;
-        hit = h;
-        highest = ranks[i];
-        newest = serial[i];
-    }
-    return hit;
-}
-
-uintptr_t WIN(ChildWindowFromPointEx, 16)
-    ChildWindowFromPointEx(uintptr_t parent, uint64_t point, u32 flags) {
-    u32 pos[2] = {(u32)point, (u32)(point >> 32)};
-    int bounds[4];
-    if (!parent || !GetClientRect(parent, bounds) ||
-        (int)pos[0] < bounds[0] || (int)pos[1] < bounds[1] ||
-        (int)pos[0] >= bounds[2] || (int)pos[1] >= bounds[3]) return 0;
-    MapWindowPoints(parent, 0, pos, 1);
-    return hit_window(parent, pos, flags, me());
-}
-
-// The compositor owns other applications. Search the managed window
-// tree only, keeping the point in screen coordinates through each level.
-uintptr_t WIN(WindowFromPoint, 8) WindowFromPoint(uint64_t point) {
-    const u32 pos[2] = {(u32)point, (u32)(point >> 32)};
-    uintptr_t h = 0;
-    for (unsigned depth = 0; depth < WINDOWS; ++depth) {
-        uintptr_t next = hit_window(h, pos, 7, 0);
-        if (next == h) return h;
-        h = next;
-    }
-    return 0;
-}
-
-uintptr_t WIN(ChildWindowFromPoint, 12) ChildWindowFromPoint(uintptr_t h, uint64_t point) {
-    return ChildWindowFromPointEx(h, point, 0);
-}
+#include "mouse_target64.h"
 
 // The native host of a hidden window can show one of its children inside a
 // window of another process. Its client area then lies over the containing
@@ -1462,7 +1387,7 @@ static uintptr_t frame_window(uintptr_t root, const u32 *at, u32 pos, int *hit) 
     unsigned n = 1;
     while (n < 17) {
         uintptr_t h = path[n - 1];
-        uintptr_t child = ChildWindowFromPointEx(h, point[0] | ((uint64_t)point[1] << 32), 7);
+        uintptr_t child = child_at(h, point[0] | ((uint64_t)point[1] << 32), 7);
         if (!child || child == h) break;
         MapWindowPoints(h, child, point, 1);
         path[n++] = child;
@@ -1480,7 +1405,7 @@ static void capture_mouse(uint64_t *event) {
     if (event[1] < 0x200 || event[1] > 0x20e) return;
     uintptr_t h = GetCapture();
     if (event[1] == 0x20a || event[1] == 0x20e) {
-        if (h) event[0] = h;
+        event[0] = h ? h : wheel_window(event[0], (u32)event[3]);
         return;
     }
     u32 point[] = {(int16_t)event[3], (int16_t)(event[3] >> 16)};
@@ -1523,7 +1448,7 @@ static void capture_mouse(uint64_t *event) {
         }
         for (unsigned depth = 0; depth < WINDOWS; ++depth) {
             uint64_t pos = point[0] | ((uint64_t)point[1] << 32);
-            uintptr_t child = ChildWindowFromPointEx(h, pos, 7);
+            uintptr_t child = child_at(h, pos, 7 | SKIP_TRANSPARENT);
             if (!child || child == h) break;
             MapWindowPoints(h, child, point, 1);
             h = child;
@@ -1574,6 +1499,7 @@ void wxe_focus_follow(uintptr_t); // focus64.h, dialog.c
 #include "key_target.h"
 #include "radio_click.h"
 #ifdef _M_IX86
+#include "sibling_layer.h"
 #include "mouse_target32.h"
 #endif
 #include "app_activation.h"
@@ -1637,6 +1563,7 @@ static int poll_native(uintptr_t painting, int mail) {
     leave();
     uint64_t event[6];
     int relative = 0, motion[2] = {0, 0};
+    uint64_t held = 0; // What the clip took from the position of a mouse event
 #ifdef _M_IX86
     int status = wxe_call(0x14c, U(event), mail, 0, 0);
     if (status == POLL_MAIL) peer_look(), status = 0;
@@ -1651,7 +1578,8 @@ static int poll_native(uintptr_t painting, int mail) {
     }
     if (status == 1) {
         relative = wxe_relative_mouse(event, motion);
-        wxe_confine_mouse(event);
+        if (!relative) wxe_capture_clipped(event);
+        held = wxe_confine_mouse(event);
         target_mouse(event);
         target_key(event);
         u32 message = event[1];
@@ -1725,7 +1653,8 @@ static int poll_native(uintptr_t painting, int mail) {
         }
         lent_mouse(event);
         relative = wxe_relative_mouse(event, motion);
-        wxe_confine_mouse(event);
+        if (!relative) wxe_capture_clipped(event);
+        held = wxe_confine_mouse(event);
         capture_mouse(event);
     }
 #endif
@@ -1749,9 +1678,11 @@ static int poll_native(uintptr_t painting, int mail) {
     }
     // Mouse lParam is client relative, but MSG.pt and GetMessagePos use
     // screen coordinates. Convert before taking the queue lock.
-    // A logical warp affects legacy messages, never the physical
+    // A logical warp or a clip affects legacy messages, never the physical
     // positions used to compute raw input deltas.
     uintptr_t raw_position = status == 1 ? event[3] : 0;
+    if (held)
+        raw_position = (u16)(raw_position + held) | ((u32)(u16)((raw_position >> 16) + (held >> 16)) << 16);
     int point[2] = {0, 0};
     int mouse = status == 1 && event[1] >= 0x200 && event[1] <= 0x20e;
     if (mouse) {
@@ -1844,14 +1775,15 @@ static int poll_native(uintptr_t painting, int mail) {
                    : msg == 0x200                 ? 2
                    : msg > 0x200 && msg <= 0x20e  ? 4
                                                   : 0x108;
-    queue[count++] = (Message){.tid = me(), .category = category,
+    const u32 ticks = GetTickCount();
+    if (!raw_only(msg))
+        queue[count++] = (Message){.tid = me(), .category = category,
 #ifdef _M_X64
-                               .released = pressed ? up : 0,
+                                   .released = pressed ? up : 0,
 #endif
-                               .data = {.h = event[0], .msg = msg + 2 * twice, .w = event[2], .l = event[3],
-                                        .ticks = GetTickCount()}};
+                                   .data = {.h = event[0], .msg = msg + 2 * twice, .w = event[2], .l = event[3], .ticks = ticks}};
 #ifdef _M_X64
-    if (category < 8) last_input_ticks = queue[count - 1].data.ticks;
+    if (category < 8) last_input_ticks = ticks;
 #endif
     // WM_INPUT and the matching legacy event describe the same sample.
     for (u32 i = start; i < count; ++i) {
@@ -2330,6 +2262,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
 #endif
         m->seen |= m->category & (low || high ? ~0x100u : ~0u);
         if (flags & 1) {
+            menu_key_removed(tid, out->msg);
 #ifdef _M_X64
             // Only native input changes the synchronous keyboard state.
             // Posted WM_KEYDOWN and non-removing peeks leave it unchanged.

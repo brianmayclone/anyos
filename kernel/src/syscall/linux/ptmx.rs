@@ -17,6 +17,9 @@ fn errno(e: EndpointError) -> i32 {
 }
 
 fn node(path: &str) -> Option<(Instance, bool, u32)> {
+    if let Some(id) = bound(path) {
+        return Some((Instance::DEFAULT, false, id));
+    }
     let name = path.rsplit('/').next()?;
     if name != "ptmx" && (name.is_empty() || !name.as_bytes().iter().all(u8::is_ascii_digit)) {
         return None;
@@ -57,6 +60,85 @@ fn node(path: &str) -> Option<(Instance, bool, u32)> {
         false,
         instance.lookup(name.parse().ok()?).unwrap_or(u32::MAX),
     ))
+}
+
+/// The terminal of a Linux program that a sandbox shows under another name,
+/// such as `/dev/console`. Its own `/dev/pts` has other terminals.
+fn bound(path: &str) -> Option<u32> {
+    let abs = linux_strip_rootfs(path);
+    let visible = mounts::pseudo(&abs);
+    (visible != abs.as_str()).then(|| shared(&visible)).flatten()
+}
+
+/// These numbers are never used again, so a name kept after the end of its
+/// terminal does not lead to a new one.
+fn shared(visible: &str) -> Option<u32> {
+    let name = visible.strip_prefix("/dev/pts/")?;
+    if name.starts_with('0') || !name.as_bytes().iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Instance::DEFAULT.lookup(name.parse().ok()?)
+}
+
+/// The terminal of an anyOS window behind a path, called `/dev/pts/N` like
+/// those of Linux programs. Programs such as tmux refuse the name `/dev/tty`.
+/// Both kinds share one count, so a number names one terminal.
+fn window(path: &str) -> Option<u32> {
+    let abs = linux_strip_rootfs(path);
+    let visible = mounts::pseudo(&abs);
+    let name = visible.strip_prefix("/dev/pts/")?;
+    if name.starts_with('0') || !name.as_bytes().iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    // In a file system of its own only a bound terminal is this one.
+    let native = format!("{}{}", current_linux_rootfs(), abs);
+    if visible == abs.as_str() && crate::fs::vfs::tmpfs::volume(&native).is_some_and(|(v, _)| !v.quota.devtmpfs) {
+        return None;
+    }
+    name.parse().ok().filter(|&id| crate::ipc::pty::has_window(id))
+}
+
+/// A sandbox gives its programs the terminal it was started in. That of a
+/// Linux program, such as tmux, keeps its owner and mode under each name.
+pub(super) fn bindable(visible: &str) -> bool {
+    shared(visible).is_some() || visible.strip_prefix("/dev/pts/").and_then(|name| name.parse().ok())
+        .is_some_and(|id| id == scheduler::current_thread_pty_id() && crate::ipc::pty::has_window(id))
+}
+
+/// Opens the native device, as for a bound /dev/null. Every path in the root
+/// of a sandbox can lead to a /dev/pts that has no such file.
+fn name_only(path: &str, flags: u64) -> u64 {
+    if flags & 0o200000 != 0 {
+        return linux_err(ENOTDIR);
+    }
+    opath::open_as("/dev/console", flags, Some(linux_strip_rootfs(path))).map_or_else(linux_err, u64::from)
+}
+
+fn open_window(path: &str, id: u32, flags: u64) -> u64 {
+    if flags & 3 == 3 {
+        return linux_err(EINVAL);
+    }
+    if flags & 0o200000 != 0 {
+        return linux_err(ENOTDIR);
+    }
+    if flags & opath::O_PATH != 0 {
+        return name_only(path, flags);
+    }
+    if flags & 0o300 == 0o300 {
+        return linux_err(EEXIST);
+    }
+    // The window of another program is reached by its descriptor only.
+    if id != scheduler::current_thread_pty_id() {
+        return linux_err(EACCES);
+    }
+    let flags = FdFlags { cloexec: flags & 0o2000000 != 0, nonblock: flags & 0o4000 != 0 };
+    scheduler::current_fd_alloc_flags(FdKind::PtySlave { pty_id: id }, flags).map_or(linux_err(24), u64::from)
+}
+
+/// Descriptor and path tell the same, so that ttyname() finds the name.
+pub(super) fn stat_window(id: u32, ptr: u64, extended: bool) -> u64 {
+    let owner = (scheduler::current_thread_uid(), scheduler::current_thread_gid());
+    put_stat(false, Instance::DEFAULT, id, owner, ptr, extended)
 }
 
 fn permits(uid: u16, gid: u16, mode: u16, want: u16) -> bool {
@@ -152,14 +234,28 @@ pub(super) fn open_controlling(flags: u64) -> Option<u64> {
 }
 
 pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
+    if let Some(id) = window(path) {
+        return Some(open_window(path, id, flags));
+    }
     let (instance, master, id) = node(path)?;
     if mounts::disk_flags(path) & mounts::MS_NODEV as u32 != 0 {
         return Some(linux_err(EACCES));
+    }
+    if flags & opath::O_PATH != 0 {
+        return Some(match id {
+            _ if master => linux_err(EOPNOTSUPP),
+            u32::MAX => linux_err(ENOENT),
+            _ => name_only(path, flags),
+        });
     }
     Some(install(instance, master, id, flags))
 }
 
 pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
+    if let Some(id) = window(path) {
+        let own = id == scheduler::current_thread_pty_id();
+        return Some(if mode & 1 == 0 && (own || mode == 0) { 0 } else { linux_err(EACCES) });
+    }
     let (instance, master, id) = node(path)?;
     let (uid, gid, bits) = if master {
         (0, 0, instance.ptmxmode)
@@ -177,6 +273,9 @@ pub(super) fn access(path: &str, mode: u64) -> Option<u64> {
 }
 
 pub(super) fn stat_path(path: &str, ptr: u64, extended: bool) -> Option<u64> {
+    if let Some(id) = window(path) {
+        return Some(stat_window(id, ptr, extended));
+    }
     let (instance, master, id) = node(path)?;
     Some(stat_node(master, id, Some(instance), ptr, extended))
 }
@@ -198,6 +297,10 @@ fn stat_node(master: bool, id: u32, path: Option<Instance>, ptr: u64, extended: 
             (uid, gid, instance, n)
         }
     };
+    put_stat(master, instance, number, (uid, gid), ptr, extended)
+}
+
+fn put_stat(master: bool, instance: Instance, number: u32, (uid, gid): (u16, u16), ptr: u64, extended: bool) -> u64 {
     let size = if extended {
         256
     } else if compat32() {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Popup menus of a PE32+ program, driven by keys that a timer posts to the
+// Popup menus of PE32 and PE32+ programs, driven by keys that a timer posts to the
 // menu in front. The exit code names the failed check.
 #include <stdint.h>
 typedef uintptr_t H;
@@ -7,7 +7,7 @@ typedef uint32_t U;
 typedef uint16_t W;
 typedef struct { U size, style; void *proc; int extra, window; H instance, icon, cursor, back; const W *menu, *name; H small; } Class;
 typedef struct { H window; U message; H w, l; U time; int x, y; } Message;
-#define I __declspec(dllimport)
+#define I __declspec(dllimport) __stdcall
 I void ExitProcess(U);
 I U GetLastError(void);
 I unsigned short RegisterClassExW(const Class *);
@@ -32,7 +32,7 @@ I int EndMenu(void);
 static H owner, sub;
 static const U *keys;
 static U entered, left, opened, closed, selected, command, end;
-static H proc(H h, U m, H w, H l) {
+static H __stdcall proc(H h, U m, H w, H l) {
     switch (m) {
     case 0x111: command = (U)w; return 0;
     case 0x116: ++entered; return 0;

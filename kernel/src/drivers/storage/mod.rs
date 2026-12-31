@@ -28,6 +28,7 @@ pub mod network_iscsi;
 pub mod network_spec;
 pub mod network_block;
 mod recent_writes;
+mod removable;
 mod sd_csd;
 pub mod sdhci;
 
@@ -54,29 +55,8 @@ pub(crate) struct DeviceIoHandler {
 
 pub(crate) static IO_OVERRIDES: Spinlock<Vec<DeviceIoHandler>> = Spinlock::new(Vec::new());
 
-// Separate from the cache write generation: ordinary writes must never
-// cancel another request. Changes are published under IO_OVERRIDES so a
-// delayed request cannot select a handler installed after submission.
-static ATTACHMENTS: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Attachment {
-    disk: u8,
-    generation: u64,
-}
-
-impl Attachment {
-    fn capture(disk: u8) -> Self {
-        let generation = if disk == 0 { 0 } else {
-            ATTACHMENTS[disk as usize].load(Ordering::Acquire)
-        };
-        Self { disk, generation }
-    }
-
-    fn current(self) -> bool {
-        self == Self::capture(self.disk)
-    }
-}
+mod attachment;
+pub(crate) use attachment::Attachment;
 
 /// Register a per-device I/O handler (called by USB storage driver, etc.).
 pub fn register_device_io(
@@ -100,7 +80,7 @@ fn register_io_handler(
         read_fn,
         write_fn,
     });
-    ATTACHMENTS[disk_id as usize].fetch_add(1, Ordering::Release);
+    attachment::changed(disk_id);
     drop(handlers);
     // A removable device may reuse an earlier disk ID. Drop cached sectors
     // and reject any read-ahead started before the handler changed.
@@ -167,7 +147,7 @@ pub fn unregister_device_io(disk_id: u8) {
     if handlers.len() == old_len {
         return;
     }
-    ATTACHMENTS[disk_id as usize].fetch_add(1, Ordering::Release);
+    attachment::changed(disk_id);
     drop(handlers);
     crate::fs::blockcache::invalidate_disk(disk_id);
 }
@@ -265,6 +245,20 @@ static IO_OPS_TOTAL: AtomicU32 = AtomicU32::new(0);
 /// Requests to all disks so far. A change shows that they still answer.
 pub(crate) fn requests() -> u32 {
     IO_OPS_TOTAL.load(Ordering::Relaxed)
+}
+
+/// What the drives have finished. Nothing that came from a cache, and no
+/// flush that had nothing to do: neither shows that a drive still answers.
+static ANSWERS: AtomicU32 = AtomicU32::new(0);
+/// Passes on whether a command to a drive has succeeded, and counts it if so
+pub(crate) fn answered(ok: bool) -> bool {
+    if ok {
+        ANSWERS.fetch_add(1, Ordering::Relaxed);
+    }
+    ok
+}
+pub(crate) fn answers() -> u32 {
+    ANSWERS.load(Ordering::Relaxed)
 }
 
 /// Keep the prediction per physical disk. The low 32 bits hold the
@@ -803,6 +797,7 @@ fn read_sectors_raw_chunked(
             return false;
         }
         done += batch;
+        answered(true);
         if done < count {
             schedule_between_io_chunks();
         }
@@ -836,6 +831,7 @@ fn write_sectors_raw_chunked(attachment: Attachment, lba: u32, count: u32, buf: 
             return false;
         }
         done += batch;
+        answered(true);
         if done < count {
             schedule_between_io_chunks();
         }
@@ -1419,18 +1415,11 @@ pub fn flush_disk(disk_id: u8) {
 }
 
 pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
-    use crate::fs::blockcache::order;
-    let written = order::before_flush(disk_id);
-    let done = flush_disk_now(disk_id);
-    if done {
-        #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
-        let _ = crate::fs::exfat::links_test::flushed(disk_id);
-        order::after_flush(disk_id, written);
-    }
-    done
+    Attachment::capture(disk_id).flush()
 }
 
-fn flush_disk_now(disk_id: u8) -> bool {
+fn flush_disk_now(attachment: Attachment) -> bool {
+    let disk_id = attachment.disk;
     #[cfg(target_arch = "x86_64")]
     if live::owns(disk_id) {
         return live::flush(disk_id);
@@ -1441,11 +1430,7 @@ fn flush_disk_now(disk_id: u8) -> bool {
         return done;
     }
     if blockdev::is_removable(disk_id) {
-        if ahci::hotplug::owns(disk_id) {
-            return ahci::flush_disk(disk_id);
-        }
-        return crate::drivers::usb::storage::flush(disk_id)
-            .unwrap_or_else(|| has_io_override(disk_id));
+        return removable::flush(attachment);
     }
     if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
         return ata::flush();
@@ -1471,8 +1456,8 @@ fn flush_disk_now(disk_id: u8) -> bool {
     let ok = match (nvme, scsi) {
         (true, _) => nvme::flush(disk_id),
         #[cfg(target_arch = "x86_64")]
-        (_, true) => scsi::flush(disk_id),
-        _ => ahci::flush_disk(disk_id),
+        (_, true) => answered(scsi::flush(disk_id)),
+        _ => answered(ahci::flush_disk(disk_id)),
     };
     if use_legacy_lock {
         io_lock_release();
@@ -1553,7 +1538,7 @@ pub fn ide_probe(_pci: &crate::drivers::pci::PciDevice) -> Option<Box<dyn Driver
 /// Synchronous ESP update. Only a volume validated by the FAT boot probe
 /// can authorize this path. Never widen the general write-back range.
 pub(crate) fn write_esp_sectors(esp: &crate::fs::fat::esp::Esp, lba: u32, data: &[u8]) -> bool {
-    let disk = esp.reader().device_id as u8;
+    let disk = esp.disk();
     #[cfg(target_arch = "x86_64")]
     if read_only(disk) {
         return false;

@@ -38,8 +38,17 @@ impl Desktop {
         self.lock.as_ref().is_none_or(|l| l.tid != 0 && l.tid == owner_tid)
     }
     pub(crate) fn focus_allowed(&self, id: u32) -> bool {
-        self.lock.is_none()
-            || self.windows.iter().any(|w| w.id == id && self.window_allowed(w.owner_tid))
+        // A child in another process also leaves the keyboard when its
+        // containing window goes away.
+        let visible = |w: &super::window::WindowInfo| {
+            w.minimized_at.is_none() && !self.hidden_apps.quiet(w.owner_tid)
+                && w.embedded.is_none_or(|e| !e.orphaned())
+        };
+        let Some(win) = self.windows.iter().find(|w| w.id == id) else { return false };
+        self.window_allowed(win.owner_tid) && visible(win) && (win.embedded.is_none()
+            || self.containers(id).into_iter().skip(1).all(|parent| {
+                self.windows.iter().find(|w| w.id == parent).is_some_and(visible)
+            }))
     }
 
     /// Lock the session and then sleep, if that is wanted. Without a session
@@ -118,7 +127,7 @@ impl Desktop {
         false
     }
 
-    fn drop_focus(&mut self) {
+    pub(super) fn drop_focus(&mut self) {
         self.set_popup_parent(None);
         let Some(id) = self.focused_window.take() else { return };
         self.blur(id, None);

@@ -14,6 +14,7 @@ CRT void *memchr(const void *, int, size_t);
 CRT size_t strlen(const char *);
 CRT size_t wcslen(const u16 *);
 extern void Wxe32Missing(void);
+extern u32 __stdcall MsiDllGetVersion(void *);
 // The primary control block immediately precedes the PEB. Worker
 // threads have a private TEB but share this block for process data.
 static u32 process_block(void) { return DWORD(teb() + 0x30) - 0x1000; }
@@ -81,17 +82,26 @@ int WIN(WriteConsoleA, 20) WriteConsoleA(u32 fd, const char *s, u32 n, u32 *writ
 // enters through the i386 gate. Synchronous Win32 counts are DWORDs.
 // Common statuses emitted by the WXE NT file, memory and wait services.
 #include "nt_status.h"
-u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context,
-                                     u32 *io, const void *buf, u32 len,
-                                     const int64_t *offset, const u32 *key) {
+static u32 nt_transfer(u32 service, u32 fd, u32 event, const void *apc, const void *context, u32 *io,
+                       const void *buf, u32 len, const int64_t *offset, const u32 *key) {
     if (!io || (!buf && len)) return 0xc000000d;
     if (event || apc || context || key)
         return 0xc00000bb; // No APC completion in this gate.
     uint64_t native[2] = {0};
-    u32 status = wxe_call8(5, fd, 0, 0, 0, U(native), U(buf), len, U(offset));
+    u32 status = wxe_call8(service, fd, 0, 0, 0, U(native), U(buf), len, U(offset));
     io[0] = status;
     io[1] = (u32)native[1];
     return status;
+}
+u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context,
+                                     u32 *io, const void *buf, u32 len,
+                                     const int64_t *offset, const u32 *key) {
+    return nt_transfer(5, fd, event, apc, context, io, buf, len, offset, key);
+}
+u32 WIN(NtReadFile, 36) NtReadFile(u32 fd, u32 event, void *apc, void *context,
+                                   u32 *io, void *buf, u32 len,
+                                   const int64_t *offset, const u32 *key) {
+    return nt_transfer(4, fd, event, apc, context, io, buf, len, offset, key);
 }
 int wxe_overlapped(u32, const void *, u32, u32 *, void *, int);
 int wxe_pipe_transfer(u32, void *, u32, u32 *, void *, int);
@@ -312,12 +322,14 @@ u32 WIN(InterlockedCompareExchange, 12) InterlockedCompareExchange(volatile u32 
 }
 int WIN(IsDebuggerPresent, 0) IsDebuggerPresent(void) { return *(u8 *)PTR(DWORD(teb() + 0x30) + 2); }
 int WIN(IsWow64Process, 8) IsWow64Process(u32 handle, int *out) {
-    if (handle != UINT32_MAX || !out) {
-        SetLastError(handle != UINT32_MAX ? 6 : 87);
+    if (!out) {
+        SetLastError(87);
         return 0;
     }
-    *out = 1;
-    return 1;
+    // The kernel answers 1 for a program with 64 bits and 2 for one with 32.
+    const u32 kind = handle == UINT32_MAX ? 2 : wxe_call(0x2dd, handle, 4, 0, 0);
+    if (kind) *out = kind == 2;
+    return kind != 0;
 }
 int WIN(IsWow64Process2, 12) IsWow64Process2(uintptr_t process, uint16_t *machine, uint16_t *native) {
     int wow;
@@ -596,7 +608,7 @@ u32 WIN(CreateThread, 24)
         SetLastError(87);
         return 0;
     }
-    if (attrs && (*attrs != 12 || attrs[1] || attrs[2])) {
+    if (attrs && (attrs[1] || attrs[2])) {
         SetLastError(50);
         return 0;
     }
@@ -631,7 +643,9 @@ int WIN(GetExitCodeThread, 8) GetExitCodeThread(u32 h, u32 *out) {
 
 typedef void(__cdecl *Init)(void);
 typedef int(__cdecl *Check)(void);
-static int app_type, file_mode, new_mode, commit_mode;
+static int app_type, new_mode;
+// Old programs write these two directly instead of asking for their address.
+CRT int _fmode, _commode;
 #define crt_errno (*(int *)PTR(teb() + 0x810))
 CRT int *_errno(void) { return &crt_errno; }
 // worker_entry already initializes the thread-local CRT state and runs
@@ -648,11 +662,11 @@ CRT int _query_app_type(void) { return app_type; }
 CRT int _set_fmode(int mode) {
     if (mode != 0x4000 && mode != 0x8000 && mode != 0x10000)
         return crt_errno = 22;
-    file_mode = mode;
+    _fmode = mode;
     return 0;
 }
-CRT int *__p__fmode(void) { return &file_mode; }
-CRT int *__p__commode(void) { return &commit_mode; }
+CRT int *__p__fmode(void) { return &_fmode; }
+CRT int *__p__commode(void) { return &_commode; }
 CRT int _set_new_mode(int mode) {
     int previous = new_mode;
     if (mode != 0 && mode != 1) {
@@ -833,8 +847,10 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
     return 0;
 }
 
-// Memory of other processes is not reachable from PE32 programs.
 u32 WIN(GetProcessId, 4) GetProcessId(u32);
+#include "application_restart.h"
+
+// Memory of other processes can only be read from PE32 programs.
 static int own_process(u32 process) {
     const u32 id = process == UINT32_MAX ? 0 : GetProcessId(process);
     if (!id && process != UINT32_MAX) return 0; // ERROR_INVALID_HANDLE
@@ -847,7 +863,14 @@ int WIN(VirtualProtectEx, 20) VirtualProtectEx(u32 process, void *address, u32 s
 }
 int WIN(ReadProcessMemory, 20) ReadProcessMemory(u32 process, const void *address, void *out, u32 size, u32 *done) {
     if (done) *done = 0;
-    if (!own_process(process)) return 0;
+    if (process != UINT32_MAX && GetProcessId(process) != GetCurrentProcessId()) {
+        // The kernel checks the rights of the handle.
+        uint64_t copied = 0;
+        const uint64_t args[4] = {U(address), U(out), size, U(&copied)};
+        const u32 read = wxe_call(0x31c, process, 0, U(args), 0);
+        if (done) *done = (u32)copied;
+        return read != 0;
+    }
     if (IsBadReadPtr(address, size) || IsBadWritePtr(out, size)) {
         SetLastError(299); // ERROR_PARTIAL_COPY
         return 0;
@@ -980,6 +1003,7 @@ static const char *msi_export(u32 ordinal) {
     case 17: return "MsiCreateRecord";
     case 18: return "MsiDatabaseApplyTransformA";
     case 31: return "MsiDatabaseOpenViewA";
+    case 19: return "MsiDatabaseApplyTransformW";
     case 32: return "MsiDatabaseOpenViewW";
     case 33: return "MsiDoActionA";
     case 34: return "MsiDoActionW";
@@ -1070,10 +1094,13 @@ static const char *msi_export(u32 ordinal) {
     case 203: return "MsiProvideQualifiedComponentExW";
     case 205: return "MsiEnumRelatedProductsW";
     case 206: return "MsiSetFeatureAttributesA";
+    case 209: return "MsiSourceListClearAllW";
+    case 232: return "MsiOpenPackageExW";
     case 238: return "MsiRemovePatchesW";
     case 246: return "MsiEnumProductsExW";
     case 248: return "MsiGetProductInfoExW";
     case 256: return "MsiSourceListAddSourceExW";
+    case 266: return "MsiSourceListGetInfoW";
     case 281: return "MsiSetExternalUIRecord";
     default: return NULL;
     }
@@ -1096,7 +1123,7 @@ static int xinput(const char *name) {
 }
 static int keyboard_library(const char *name) {
     return equals(name, "kbdus.dll") || equals(name, "kbdgr.dll") || equals(name, "kbdsg.dll") || equals(name, "kbdfr.dll") ||
-           equals(name, "kbdpl1.dll");
+           equals(name, "kbdpl1.dll") || equals(name, "kbdsp.dll");
 }
 static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if (!raw)
@@ -1154,6 +1181,11 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "mpr.dll") || equals(name, "sensapi.dll") || equals(name, "wintypes.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
          equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
+         equals(name, "api-ms-win-core-fibers-l1-1-0.dll") ||
+         equals(name, "api-ms-win-core-fibers-l1-1-1.dll") ||
+         equals(name, "api-ms-win-core-fibers-l1-1-2.dll") ||
+         equals(name, "api-ms-win-core-localization-l1-2-1.dll") ||
+         equals(name, "api-ms-win-core-synch-l1-2-0.dll") ||
          equals(name, "api-ms-win-core-winrt-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-string-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-roparameterizediid-l1-1-0.dll") ||
@@ -1174,6 +1206,12 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || equals(name, "avrt.dll") || equals(name, "avicap32.dll") || equals(name, "mfplat.dll") || equals(name, "mfreadwrite.dll") || equals(name, "mfplay.dll") || equals(name, "oledlg.dll") || xinput(name) || keyboard_library(name) || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "wsock32.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "api-ms-win-crt-filesystem-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-runtime-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-heap-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-time-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-math-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-string-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-stdio-l1-1-0.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
         if (equals(name, "msi.dll")) return U(&msi_module);
@@ -1510,6 +1548,7 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         SetLastError(127);
         return NULL;
     }
+    if (base == U(&msi_module) && U(name) > 65535 && equals(name, "DllGetVersion")) return MsiDllGetVersion;
     const int sockets = base == U(&ws2_32_module) || base == U(&wsock32_module);
     if (sockets || base == U(&oleaut32_module) || base == U(&msi_module)) {
         if (U(name) <= 65535) {
@@ -1523,6 +1562,8 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         base = U(&__ImageBase);
     } else if (base == U(&comctl32_module)) {
         if (U(name) == 17) name = "InitCommonControls";
+        else if (U(name) == 344) name = "TaskDialog";
+        else if (U(name) == 345) name = "TaskDialogIndirect";
         else if (U(name) == 381) name = "LoadIconWithScaleDown";
         base = U(&__ImageBase);
     } else if (base == U(&shlwapi_module)) {
@@ -1821,7 +1862,7 @@ static void system_info(u32 *out, int native) {
     out[0] = native ? wide[0] : 0;
     out[1] = wide[1];
     out[2] = wide[2];
-    out[3] = 0x7ffeffff;
+    out[3] = wide[5] ? 0x7ffeffff : wide[4];
     out[4] = wide[6];
     out[5] = wide[8] > 32 ? 32 : wide[8];
     out[6] = native ? wide[9] : 586;
@@ -1830,11 +1871,11 @@ static void system_info(u32 *out, int native) {
 }
 void WIN(GetNativeSystemInfo, 4) GetNativeSystemInfo(u32 *out) { system_info(out, 1); }
 void WIN(GetSystemInfo, 4) GetSystemInfo(u32 *out) { system_info(out, 0); }
-static u32 system_dir(void *out, u32 cap, int wide, int windows) {
-    static const char system_dir[] = "C:\\Windows\\SysWOW64";
-    static const char windows_dir[] = "C:\\Windows";
-    const char *name = windows ? windows_dir : system_dir;
-    u32 size = windows ? sizeof windows_dir : sizeof system_dir;
+enum { SYSTEM_32, WINDOWS, SYSTEM_64 };
+static u32 system_dir(void *out, u32 cap, int wide, int folder) {
+    static const char names[][20] = {"C:\\Windows\\SysWOW64", "C:\\Windows", "C:\\Windows\\System32"};
+    const char *name = names[folder];
+    u32 size = folder == WINDOWS ? sizeof "C:\\Windows" : sizeof names[0];
     if (cap < size)
         return size;
     if (!out) {
@@ -1849,10 +1890,13 @@ static u32 system_dir(void *out, u32 cap, int wide, int windows) {
     }
     return size - 1;
 }
-u32 WIN(GetSystemDirectoryW, 8) GetSystemDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 0); }
-u32 WIN(GetSystemDirectoryA, 8) GetSystemDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 0); }
-u32 WIN(GetSystemWow64DirectoryW, 8) GetSystemWow64DirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 0); }
-u32 WIN(GetSystemWow64DirectoryA, 8) GetSystemWow64DirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 0); }
+// A setup program switches the redirection off and puts the 64-bit files into
+// "the system directory".
+#define OWN_FOLDER (NATIVE_FOLDER ? SYSTEM_64 : SYSTEM_32)
+u32 WIN(GetSystemDirectoryW, 8) GetSystemDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, OWN_FOLDER); }
+u32 WIN(GetSystemDirectoryA, 8) GetSystemDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, OWN_FOLDER); }
+u32 WIN(GetSystemWow64DirectoryW, 8) GetSystemWow64DirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, SYSTEM_32); }
+u32 WIN(GetSystemWow64DirectoryA, 8) GetSystemWow64DirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, SYSTEM_32); }
 // No file here is encrypted, so an existing one is already in plain text.
 int WIN(DecryptFileW, 8) DecryptFileW(const u16 *name, u32 reserved) {
     if (reserved) {
@@ -1862,8 +1906,8 @@ int WIN(DecryptFileW, 8) DecryptFileW(const u16 *name, u32 reserved) {
     return GetFileAttributesW(name) != UINT32_MAX;
 }
 
-u32 WIN(GetWindowsDirectoryW, 8) GetWindowsDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 1); }
-u32 WIN(GetWindowsDirectoryA, 8) GetWindowsDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 1); }
+u32 WIN(GetWindowsDirectoryW, 8) GetWindowsDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, WINDOWS); }
+u32 WIN(GetWindowsDirectoryA, 8) GetWindowsDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, WINDOWS); }
 
 // MSGBOXPARAMS on x86 has ten DWORD fields. Resource IDs need to be
 // resolved in the caller's module before passing text to the UI service.
@@ -1889,6 +1933,9 @@ int WIN(MessageBoxIndirectW, 4) MessageBoxIndirectW(const u32 *p) {
 
 
 int WIN(SetProcessDPIAware, 0) SetProcessDPIAware(void) { return wxe_call(0x141, 0, 0, 0, 0); }
+int WIN(SetProcessDpiAwarenessContext, 4) SetProcessDpiAwarenessContext(int context) {
+    return wxe_call(0x142, (u32)context, 0, 0, 0);
+}
 int WIN(IsProcessDPIAware, 0) IsProcessDPIAware(void) { return wxe_call(0x143, 0, 0, 0, 0); }
 u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(u32 process, int *awareness) {
     if (!awareness) return 0x80070057u;
@@ -2116,9 +2163,7 @@ ReplaceFileW(const u16 *dst, const u16 *src, const u16 *backup, u32 flags,
     return wxe_call(0x29b, U(dst), U(src), U(backup), flags);
 }
 
-int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) {
-    return wxe_call(0x2a8, U(from), U(to), flags, 0);
-}
+int __stdcall MoveFileExW(const u16 *, const u16 *, u32); // delayed_move.c
 int WIN(MoveFileW, 8) MoveFileW(const u16 *from, const u16 *to) { return MoveFileExW(from, to, 2); }
 int WIN(RemoveDirectoryW, 4) RemoveDirectoryW(const u16 *name) { return wxe_call(0x2b4, U(name), 0, 0, 0); }
 int WIN(DeleteFileW, 4) DeleteFileW(const u16 *name) { return wxe_call(0x29a, U(name), 0, 0, 0); }
@@ -2139,11 +2184,7 @@ int WIN(DeleteFileA, 4) DeleteFileA(const char *name) {
     return DeleteFileW(path);
 }
 int WIN(CreateDirectoryW, 8) CreateDirectoryW(const u16 *path, const u32 *attrs) {
-    if (attrs && attrs[0] != 12) {
-        SetLastError(87);
-        return 0;
-    }
-    if (attrs && attrs[1]) {
+    if (attrs && attrs[1]) { // The length is not looked at, as in Windows.
         extern u32 wxe_directory_mode(const void *, u32 *);
         u32 mode;
         u32 error = wxe_directory_mode((const void *)attrs[1], &mode);
@@ -2160,7 +2201,8 @@ u32 WIN(GetTempFileNameW, 16) GetTempFileNameW(const u16 *dir, const u16 *prefix
 }
 static u32 open_file(const u16 *name, u32 access, u32 share, const u32 *attrs,
                      u32 mode, u32 flags, u32 source) {
-    if ((attrs && (attrs[0] < 12 || attrs[1])) || source) {
+    // Windows does not look at the length. .NET 8 passes zeros throughout.
+    if ((attrs && attrs[1]) || source) {
         SetLastError(50);
         return UINT32_MAX;
     }
@@ -2261,6 +2303,7 @@ int WIN(SetFilePointerEx, 20) SetFilePointerEx(u32 h, int64_t distance, int64_t 
 
 int WIN(CloseHandle, 4) CloseHandle(u32);
 int wxe_duplicate_token(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
+int wxe_duplicate_child(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, int, u32);
 int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target, u32 *out,
                                               u32 access, int inherit, u32 flags) {
     // Without a target process, DUPLICATE_CLOSE_SOURCE only closes the handle.
@@ -2271,6 +2314,8 @@ int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target,
     }
     if (out && object >> 24 == 0x5a && source == UINT32_MAX) // DISPATCH_TOKEN
         return wxe_duplicate_token(source, object, target, (uintptr_t *)out, access, inherit, flags);
+    if (object >> 24 == 0x51) // DISPATCH_CHILD
+        return wxe_duplicate_child(source, object, target, (uintptr_t *)out, inherit, flags);
     // Native WXE writes a 64-bit handle. PE32 exposes only a DWORD.
     uint64_t value = 0;
     if (!wxe_call8(0x273, source, object, target, U(&value), access, inherit, flags, 0))

@@ -307,6 +307,20 @@ fn malformed_global_stack_and_feature_data_do_not_switch_modes() {
 }
 
 #[test]
+fn short_touchpad_report_breaks_contact_but_other_ids_do_not() {
+    let mut pad = pointer::Pointer::parse(&ptp_descriptor()).unwrap();
+    let screen = (4096, 4096);
+    let at = |x| frame(contact(1, x, 500), [0; 5], 1, false);
+    assert_eq!(pad.decode(&at(100), screen), Some((0, 0, 0, 0)));
+    assert_eq!(pad.decode(&[3], screen), None);
+    assert_eq!(pad.decode(&at(110), screen), Some((10, 0, 0, 0)));
+    let lift = frame([0; 5], [0; 5], 0, false);
+    assert_eq!(pad.decode(&lift[..lift.len() - 1], screen), None);
+    assert_eq!(pad.decode(&at(3000), screen), Some((0, 0, 0, 0)));
+    assert_eq!(pad.decode(&at(3007), screen), Some((7, 0, 0, 0)));
+}
+
+#[test]
 fn interrupted_hybrid_frame_does_not_jump_when_contact_id_is_reused() {
     let mut pad = pointer::Pointer::parse(&ptp_descriptor()).unwrap();
     let mut report = |x, n| {

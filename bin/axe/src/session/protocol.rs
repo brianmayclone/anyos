@@ -49,6 +49,10 @@ pub(crate) mod message {
     pub const WAKE: u32 = 21;
     /// What the app keeps awake, 1 display and 2 computer.
     pub const AWAKE: u32 = 22;
+    /// Comes with a connection for the files of one process, see own.rs.
+    pub const FILES: u32 = 23;
+    /// The app has a text to show and waits for the service, see texts.rs.
+    pub const WEB_TEXT: u32 = 24;
 }
 
 pub(crate) fn word(data: &[u8], index: usize) -> Option<u32> {

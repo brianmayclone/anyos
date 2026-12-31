@@ -29,6 +29,13 @@ pub(super) fn child_identity() -> Result<LinuxIdentity, i32> {
         .ok_or(EPERM)
 }
 
+/// The content of `max_user_namespaces`. Root gets none, see `nest`. Bubblewrap
+/// reads this and then uses the rights that root has anyway.
+pub(super) fn most_users() -> u32 {
+    let root = scheduler::current_thread_uid() == 0 || scheduler::current_thread_gid() == 0;
+    if root { 0 } else { 32768 }
+}
+
 pub(super) fn unshare(flags: u64) -> u64 {
     if flags == 0 {
         return 0;
@@ -402,6 +409,8 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
         | LINUX_SYS_RECVFROM
         | LINUX_SYS_SENDMSG
         | LINUX_SYS_RECVMSG
+        | LINUX_SYS_RECVMMSG
+        | LINUX_SYS_EPOLL_PWAIT2
         | LINUX_SYS_SENDMMSG
         | LINUX_SYS_SHUTDOWN
         | LINUX_SYS_GETSOCKNAME

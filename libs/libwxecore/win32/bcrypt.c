@@ -4,6 +4,7 @@
 // default provider, by its name or without one. No other provider exists.
 #include "dispatcher.h"
 #include "bcrypt_ecdsa.h"
+#include "bcrypt_rsa.h"
 #include <bearssl.h>
 
 extern uint8_t __stdcall SystemFunction036(void *, u32);
@@ -22,6 +23,7 @@ enum {
     REUSABLE = 0x20,
     RNG = 1,
     AES = 2,
+    RSA = 3,
     ECDSA = 8, // ECDSA + curve
     DIGEST = 16, // DIGEST + index into digests
     HASHES = 256,
@@ -144,6 +146,7 @@ u32 WIN(BCryptOpenAlgorithmProvider, 16)
 #ifdef _WIN64
     if (equal(name, L"AES")) kind = AES;
 #endif
+    if (equal(name, L"RSA")) kind = RSA;
     for (u32 i = 0; i < ECDSA_CURVES; ++i)
         if (equal(name, wxe_ecdsa_names[i])) kind = ECDSA + i;
     if (!kind || (provider && !equal(provider, L"Microsoft Primitive Provider")))
@@ -184,8 +187,15 @@ int wxe_bcrypt_curve(uintptr_t h) {
     if (!h || a.id != h) return -1;
     return a.kind >= ECDSA && a.kind < ECDSA + ECDSA_CURVES ? (int)a.kind - ECDSA : -2;
 }
+int wxe_bcrypt_is_rsa(uintptr_t h) {
+    lock();
+    const Algorithm *a = &algorithms[h & 31];
+    int rsa = h && a->id == h && a->kind == RSA;
+    unlock();
+    return rsa;
+}
 u32 WIN(BCryptDestroyKey, 4) BCryptDestroyKey(uintptr_t h) {
-    if (wxe_ecdsa_destroy(h)) return 0;
+    if (wxe_ecdsa_destroy(h) || wxe_rsa_destroy(h)) return 0;
 #ifdef _WIN64
     return aes_destroy(h);
 #else
@@ -222,6 +232,8 @@ u32 WIN(BCryptGetProperty, 24)
     unlock();
     int curve = wxe_ecdsa_key_curve(h);
     if (curve >= 0) kind = ECDSA + (u32)curve;
+    u32 rsa_bits = wxe_rsa_bits(h); // of a key, an algorithm has no length
+    if (rsa_bits) kind = RSA;
     if (!h || !kind)
         return INVALID_HANDLE;
     int ecdsa = kind >= ECDSA && kind < ECDSA + ECDSA_CURVES;
@@ -230,7 +242,7 @@ u32 WIN(BCryptGetProperty, 24)
     u32 length = sizeof(value);
     if (equal(key, L"AlgorithmName")) {
         const u16 *name = digest ? digest->name : ecdsa ? wxe_ecdsa_names[kind - ECDSA]
-                        : kind == AES ? L"AES" : L"RNG";
+                        : kind == AES ? L"AES" : kind == RSA ? L"RSA" : L"RNG";
         for (length = 2; name[length / 2 - 1]; length += 2) {}
         data = name;
 #ifdef _WIN64
@@ -242,6 +254,10 @@ u32 WIN(BCryptGetProperty, 24)
         data = L"ChainingModeCBC";
         length = sizeof(L"ChainingModeCBC");
 #endif
+    } else if (rsa_bits && (equal(key, L"KeyLength") || equal(key, L"KeyStrength"))) {
+        value = rsa_bits;
+    } else if (rsa_bits && (equal(key, L"SignatureLength") || equal(key, L"BlockLength"))) {
+        value = (rsa_bits + 7) / 8;
     } else if (ecdsa && equal(key, L"KeyLength")) {
         value = wxe_ecdsa_bits(kind - ECDSA);
     } else if (ecdsa && equal(key, L"SignatureLength")) {

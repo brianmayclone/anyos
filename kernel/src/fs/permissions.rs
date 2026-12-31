@@ -46,7 +46,9 @@ pub fn needed_to_delete(folder_mode: u16) -> u16 {
 pub fn check_permission(file_uid: u16, file_gid: u16, mode: u16, needed: u16) -> bool {
     let (thread_uid, thread_gid, restriction) = crate::task::scheduler::current_thread_credentials();
     if !restriction.is_none() {
-        let member = thread_gid == file_gid || crate::task::users::is_member(thread_uid, file_gid);
+        // The group of the administrators is one of the rights that are gone.
+        let gone = file_gid == 0 && restriction.denies(crate::task::restriction::ADMINISTRATORS);
+        let member = !gone && (thread_gid == file_gid || crate::task::users::is_member(thread_uid, file_gid));
         let caller = crate::task::restriction::Caller { uid: thread_uid, member };
         return restriction.permits_file(caller, file_uid, mode, needed);
     }
@@ -56,8 +58,19 @@ pub fn check_permission(file_uid: u16, file_gid: u16, mode: u16, needed: u16) ->
         return true;
     }
 
+    if needed == PERM_READ && reads_for_asker(thread_uid, file_uid, crate::task::scheduler::current_asker) {
+        return mode >> 8 & PERM_READ != 0;
+    }
     let class = class_of(thread_uid, thread_gid, file_uid, file_gid);
     (mode >> (4 * class)) & needed == needed
+}
+
+/// Whether an approved Windows installation reads a file as the user who has
+/// asked for it. The setup program and what it brings lie in private folders
+/// of this user. This is only for reading, and to get into those folders. What
+/// in them is open to all is so for the installation as well.
+pub fn reads_for_asker(uid: u16, file_uid: u16, asker: impl FnOnce() -> u16) -> bool {
+    uid == crate::task::users::windows_setup::UID && file_uid >= 1000 && asker() == file_uid
 }
 
 /// Which rights of a file hold for somebody: 2 those of the owner, 1 those of
@@ -90,6 +103,9 @@ pub fn may_enter(uid: u16, gid: u16, mode: u16) -> bool {
         return true;
     }
     let (thread_uid, thread_gid, _) = crate::task::scheduler::current_thread_credentials();
+    if reads_for_asker(thread_uid, uid, crate::task::scheduler::current_asker) {
+        return open(2);
+    }
     may_override(thread_uid, crate::task::linux_identity::CAP_DAC_OVERRIDE)
         || open(class_of(thread_uid, thread_gid, uid, gid))
 }

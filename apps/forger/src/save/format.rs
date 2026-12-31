@@ -26,8 +26,8 @@ use crate::physics::train::{Car, Train};
 use crate::net::server::Absent;
 
 /// Counts up when an older game could not read all of a world. Since 2 there
-/// are blocks beyond 255.
-pub(super) const FORMAT: u32 = 2;
+/// are blocks beyond 255, since 3 every world has its lake and what belongs to it.
+pub(super) const FORMAT: u32 = 3;
 
 pub(super) fn read_index(text: &str) -> Vec<WorldSummary> {
     let Ok(root) = Value::parse(text) else {
@@ -54,6 +54,20 @@ pub(super) fn read_index(text: &str) -> Vec<WorldSummary> {
 
 fn land_of(v: &Value) -> u8 {
     crate::land::known(v["land"].as_u64().unwrap_or(0))
+}
+
+/// The place of the lake, if it can be one.
+fn lake_of(v: &Value) -> Option<[i32; 3]> {
+    let n = |i: usize| v.as_array()?.get(i)?.as_i64();
+    let border = crate::net::protocol::BORDER as i64;
+    let inside = |n: &i64| n.abs() < border;
+    let (x, z) = (n(0).filter(inside)?, n(2).filter(inside)?);
+    Some([x as i32, crate::world::SEA_LEVEL + 1, z as i32])
+}
+
+/// Rows of chunks.
+fn rows_of(v: &Value) -> Option<Vec<[i32; 3]>> {
+    v.as_array().map(|_| lore::numbers(v).chunks_exact(3).map(|r| [r[0], r[1], r[2]].map(|n| n as i32)).collect())
 }
 
 pub(super) fn write_index(items: &[WorldSummary]) -> String {
@@ -220,6 +234,7 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
         yaw: root["player"]["yaw"].as_f64().unwrap_or(0.0) as f32,
         pitch: root["player"]["pitch"].as_f64().unwrap_or(0.0) as f32,
         flying: root["player"]["flying"].as_bool().unwrap_or(false),
+        rested: root["player"]["rested"].as_bool().unwrap_or(false),
     };
 
     let mut inventory_counts = [0u16; block::KINDS];
@@ -290,6 +305,9 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
     }
 
     let snapshot = WorldSnapshot {
+        lake: lake_of(&root["lake"]),
+        kept: rows_of(&root["kept"]),
+        trodden: rows_of(&root["trodden"]),
         lore: lore::read(&root["lore"]),
         markets: market::read(&root["markets"]),
         charts: charts::read(&root["charts"]),
@@ -349,6 +367,18 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
     root.set("name", snapshot.summary.name.clone().into());
     root.set("seed", snapshot.summary.seed.into());
     root.set("land", (snapshot.summary.land as u32).into());
+    if let Some(at) = snapshot.lake {
+        let mut place = Value::new_array();
+        at.into_iter().for_each(|n| place.push((n as i64).into()));
+        root.set("lake", place);
+    }
+
+    for (name, rows) in [("kept", &snapshot.kept), ("trodden", &snapshot.trodden)] {
+        let Some(rows) = rows else { continue };
+        let mut all = Value::new_array();
+        rows.iter().flatten().for_each(|n| all.push((*n as i64).into()));
+        root.set(name, all);
+    }
 
     let mut player = Value::new_object();
     player.set("x", (snapshot.player.x as f64).into());
@@ -357,6 +387,7 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
     player.set("yaw", (snapshot.player.yaw as f64).into());
     player.set("pitch", (snapshot.player.pitch as f64).into());
     player.set("flying", snapshot.player.flying.into());
+    player.set("rested", snapshot.player.rested.into());
     player.set("new_spawn", snapshot.player.new_spawn.into());
     player.set("hour", (snapshot.player.hour as f64).into());
     player.set("survival", snapshot.player.vitals.survival.into());

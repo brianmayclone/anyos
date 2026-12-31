@@ -210,7 +210,8 @@ typedef struct {
     // WinINet objects: request flags, credentials for a Basic challenge and
     // whether completion reports the handle of InternetOpenUrl.
     int internet, ansi, op_handle;
-    u32 inet_flags;
+    u32 inet_flags, decoding;
+    struct HttpDecoder *decoder;
     char *user, *password;
 } Http;
 static Http *table[SLOTS];
@@ -246,7 +247,9 @@ static void hang_up(Http *p) {
     p->tx = p->rx = p->spare = 0;
 }
 #include "http_cookies.h"
+static void reset_decoder(Http *p);
 static void dispose(Http *p) {
+    reset_decoder(p);
     hang_up(p);
     if (p->kind == SESSION && p->jar)
         forget_cookies(p->jar, 1);
@@ -422,6 +425,7 @@ static Http *create(u32 kind, Http *parent) {
         p->redirects = parent->redirects;
         p->jar = parent->jar;
         p->internet = parent->internet;
+        p->decoding = parent->decoding;
         p->ansi = parent->ansi;
         if (parent->user && parent->password) {
             p->user = duplicate(parent->user);

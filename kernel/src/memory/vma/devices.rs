@@ -42,7 +42,7 @@ impl Drop for Area {
 pub(super) struct Mapping {
     /// Address of the area's first byte, even when that part is unmapped.
     base: u64,
-    ranges: Ranges,
+    pub(super) ranges: Ranges,
     area: Arc<Area>,
 }
 

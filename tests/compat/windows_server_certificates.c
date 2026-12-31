@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // WinHTTP, Schannel, chains and the TLS policy agree on public servers whose
-// certificates have a known fault. Needs the Internet (badssl.com, ssl.com). The exit
+// certificates have a known fault. Needs the Internet (badssl.com, ssl.com, microsoft.com). The exit
 // code is 0, 10 * server + check or 100000 * server + the error of WinHTTP.
 #include <stddef.h>
 #include <stdint.h>
@@ -37,6 +37,8 @@ static const struct {
     {L"self-signed.badssl.com", "self-signed.badssl.com", 8, 0x80090325, 0x800b0109},
     {L"untrusted-root.badssl.com", "untrusted-root.badssl.com", 8, 0x80090325, 0x800b0109},
     {L"revoked-rsa-dv.ssl.com", "revoked-rsa-dv.ssl.com", 4, 0x80092010, 0x800b010c},
+    // Only Windows programs trust the authority of this one.
+    {L"msedge.api.cdp.microsoft.com", "msedge.api.cdp.microsoft.com", 0, 0, 0},
 };
 static U at, fault;
 static void __stdcall notify(H h, uintptr_t context, U event, void *data, U n) {
@@ -143,8 +145,10 @@ static void end(Handle *cred, Handle *ctx) {
 static U policy(const Chain *chain, const W *host, U checks) {
     Ssl ssl = {sizeof ssl, 2, checks, host};
     Policy want = {sizeof want, 0, &ssl};
-    Result result = {sizeof result, 1, 0, 0, NULL};
+    Result result = {sizeof result, 1, 0, 0, NULL}, unsized = {0, 1, 0, 0, NULL};
     CHECK(8, CertVerifyCertificateChainPolicy(4, chain, &want, &result));
+    // Go programs leave out the size. The answer has to be the same.
+    CHECK(8, CertVerifyCertificateChainPolicy(4, chain, &want, &unsized) && unsized.error == result.error);
     return result.error;
 }
 static void session(void) {
@@ -156,7 +160,8 @@ static void session(void) {
     const Chain *chain = NULL;
     static Wanted wanted = {sizeof(Wanted), {0}};
     CHECK(7, !QueryContextAttributesA(&ctx, 0x53, &leaf) && leaf);
-    CHECK(7, CertGetCertificateChain(0, leaf, NULL, leaf->store, &wanted, 0, NULL, &chain) && chain);
+    // 0x80 asks for lower quality chains as well, as Go programs do.
+    CHECK(7, CertGetCertificateChain(0, leaf, NULL, leaf->store, &wanted, 0x80, NULL, &chain) && chain);
     // A chain does not know the server yet, so a wrong name is no error there.
     U error = servers[at].policy;
     CHECK(8, !chain->errors == (!error || error == 0x800b010f));

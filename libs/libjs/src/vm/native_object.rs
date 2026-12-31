@@ -11,7 +11,7 @@ use crate::value::*;
 const HIDDEN_PROTO_OVERRIDE: &str = "__proto__";
 const HIDDEN_NULL_PROTO: &str = "__null_proto__";
 
-fn object_prototype_value(vm: &Vm, obj: &JsObject) -> JsValue {
+pub(super) fn object_prototype_value(vm: &Vm, obj: &JsObject) -> JsValue {
     if let Some(prop) = obj.properties.get(HIDDEN_PROTO_OVERRIDE) {
         return prop.value.clone();
     }
@@ -1122,26 +1122,6 @@ fn prototype_slots_equal(
     }
 }
 
-fn would_create_prototype_cycle(
-    target: &Rc<RefCell<JsObject>>,
-    new_proto: &Option<Rc<RefCell<JsObject>>>,
-) -> bool {
-    let mut current = new_proto.clone();
-    let mut seen = Vec::new();
-    while let Some(obj) = current {
-        if Rc::ptr_eq(&obj, target) {
-            return true;
-        }
-        let ptr = Rc::as_ptr(&obj) as usize;
-        if seen.contains(&ptr) {
-            return false;
-        }
-        seen.push(ptr);
-        current = obj.borrow().prototype.clone();
-    }
-    false
-}
-
 pub(crate) fn set_prototype_of_internal(
     vm: &mut Vm,
     obj: &Rc<RefCell<JsObject>>,
@@ -1155,7 +1135,9 @@ pub(crate) fn set_prototype_of_internal(
     if Rc::ptr_eq(obj, &vm.object_proto) {
         return new_proto.is_none();
     }
-    if would_create_prototype_cycle(obj, &new_proto) {
+    if new_proto.as_ref().is_some_and(|proto| {
+        vm.prototype_closes_circle(&JsValue::Object(obj.clone()), &JsValue::Object(proto.clone()))
+    }) {
         return false;
     }
     {
@@ -1190,6 +1172,10 @@ pub fn object_set_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             return JsValue::Undefined;
         }
     };
+    if vm.prototype_closes_circle(&obj, &proto) {
+        vm.throw_native(vm.make_type_error("Cyclic __proto__ value"));
+        return JsValue::Undefined;
+    }
     match &obj {
         JsValue::Object(o) => {
             match &new_proto {
@@ -1252,20 +1238,7 @@ pub fn object_set_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             obj
         }
         JsValue::Function(f) => {
-            let mut link = new_proto.clone();
-            while let Some(JsValue::Function(parent)) = &link {
-                if Rc::ptr_eq(parent, f) {
-                    vm.throw_native(vm.make_type_error("Cyclic __proto__ value"));
-                    return JsValue::Undefined;
-                }
-                let next = parent.borrow().object_proto.clone();
-                link = next;
-            }
-            match new_proto {
-                Some(proto) => f.borrow_mut().object_proto = Some(proto),
-                None => f.borrow_mut().object_proto = None,
-                Some(_) => unreachable!(),
-            }
+            f.borrow_mut().object_proto = new_proto;
             obj
         }
         _ => obj,

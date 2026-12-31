@@ -40,7 +40,14 @@ fn load(name: &str, size: u32) -> Option<Icon> {
 }
 
 pub fn pixels(class: Class, state: Binding, size: u32) -> Vec<u32> {
-    let Some(mut icon) = load(name(class), size).or_else(|| load("other", size)) else {
+    draw(name(class), state, size)
+}
+/// An adapter for radio networks instead of the socket for a cable
+pub fn wireless(state: Binding, size: u32) -> Vec<u32> {
+    draw("wireless", state, size)
+}
+fn draw(name: &str, state: Binding, size: u32) -> Vec<u32> {
+    let Some(mut icon) = load(name, size).or_else(|| load("other", size)) else {
         return vec![0; (size * size) as usize];
     };
     let badge = match state {

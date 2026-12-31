@@ -103,7 +103,7 @@ Wichtige Entscheidungen:
 - Jede Gruppe hat einen eigenen Eintrag mit `id`, Name, Farbe und Icon sowie optionaler
   Sortierung. Umbenennen oder Löschen wirkt auf alle Mitglieder. Beim Löschen bleiben die Kontakte erhalten.
 - **Vordefiniert** sind "Familie", "Freunde", "Arbeit" und "Favoriten". Sie sind lokalisiert
-  (de/fr/it/gsw), lassen sich aber umbenennen oder ausblenden.
+  (de/fr/it/gsw/es/pl), lassen sich aber umbenennen oder ausblenden.
 - **Systemgruppen** wie "Auto" (aus Mails gelernte Absender) und "Zuletzt hinzugefügt" sind schreibgeschützt.
   "Auto" taucht im Autocomplete auf, aber nicht in der normalen Kontaktliste.
 - **Smarte Gruppen** sind gespeicherte Filter, z. B. "alle mit Geburtstag im nächsten Monat" oder

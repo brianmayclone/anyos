@@ -1,0 +1,42 @@
+// How the user wants captions of films to look.
+#pragma once
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreText/CoreText.h>
+
+CF_EXTERN_C_BEGIN
+typedef CF_ENUM(CFIndex, MACaptionAppearanceDomain) { kMACaptionAppearanceDomainDefault = 0, kMACaptionAppearanceDomainUser = 1 };
+typedef CF_ENUM(CFIndex, MACaptionAppearanceDisplayType) { kMACaptionAppearanceDisplayTypeForcedOnly = 0, kMACaptionAppearanceDisplayTypeAutomatic = 1, kMACaptionAppearanceDisplayTypeAlwaysOn = 2 };
+// Whether a look given by the film counts more.
+typedef CF_ENUM(CFIndex, MACaptionAppearanceBehavior) { kMACaptionAppearanceBehaviorUseValue = 0, kMACaptionAppearanceBehaviorUseContentIfAvailable = 1 };
+typedef CF_ENUM(CFIndex, MACaptionAppearanceFontStyle) {
+  kMACaptionAppearanceFontStyleDefault = 0, kMACaptionAppearanceFontStyleMonospacedWithSerif, kMACaptionAppearanceFontStyleProportionalWithSerif,
+  kMACaptionAppearanceFontStyleMonospacedWithoutSerif, kMACaptionAppearanceFontStyleProportionalWithoutSerif, kMACaptionAppearanceFontStyleCasual,
+  kMACaptionAppearanceFontStyleCursive, kMACaptionAppearanceFontStyleSmallCapital
+};
+typedef CF_ENUM(CFIndex, MACaptionAppearanceTextEdgeStyle) {
+  kMACaptionAppearanceTextEdgeStyleUndefined = 0, kMACaptionAppearanceTextEdgeStyleNone, kMACaptionAppearanceTextEdgeStyleRaised,
+  kMACaptionAppearanceTextEdgeStyleDepressed, kMACaptionAppearanceTextEdgeStyleUniform, kMACaptionAppearanceTextEdgeStyleDropShadow
+};
+
+extern const CFStringRef kMACaptionAppearanceSettingsChangedNotification;
+extern const CFStringRef MAMediaCharacteristicDescribesMusicAndSoundForAccessibility, MAMediaCharacteristicTranscribesSpokenDialogForAccessibility, MAMediaCharacteristicDescribesVideoForAccessibility;
+
+bool MACaptionAppearanceAddSelectedLanguage(MACaptionAppearanceDomain d, CFStringRef language);
+CFArrayRef MACaptionAppearanceCopySelectedLanguages(MACaptionAppearanceDomain d);
+CFArrayRef MACaptionAppearanceCopyPreferredCaptioningMediaCharacteristics(MACaptionAppearanceDomain d);
+CFArrayRef MAAudibleMediaCopyPreferredCharacteristics(void);
+MACaptionAppearanceDisplayType MACaptionAppearanceGetDisplayType(MACaptionAppearanceDomain d);
+void MACaptionAppearanceSetDisplayType(MACaptionAppearanceDomain d, MACaptionAppearanceDisplayType t);
+
+CGColorRef MACaptionAppearanceCopyForegroundColor(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b);
+CGColorRef MACaptionAppearanceCopyBackgroundColor(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b);
+CGColorRef MACaptionAppearanceCopyWindowColor(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b);
+CGFloat MACaptionAppearanceGetForegroundOpacity(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b);
+CGFloat MACaptionAppearanceGetBackgroundOpacity(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b);
+CGFloat MACaptionAppearanceGetWindowOpacity(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b);
+CGFloat MACaptionAppearanceGetWindowRoundedCornerRadius(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b);
+CGFloat MACaptionAppearanceGetRelativeCharacterSize(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b);
+MACaptionAppearanceTextEdgeStyle MACaptionAppearanceGetTextEdgeStyle(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b);
+CTFontDescriptorRef MACaptionAppearanceCopyFontDescriptorForStyle(MACaptionAppearanceDomain d, MACaptionAppearanceBehavior *b, MACaptionAppearanceFontStyle s);
+CF_EXTERN_C_END

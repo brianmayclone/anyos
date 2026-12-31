@@ -1,0 +1,10 @@
+CreatePseudoConsole=forward:wxegdi.dll!CreatePseudoConsole
+ResizePseudoConsole=forward:wxegdi.dll!ResizePseudoConsole
+ClosePseudoConsole=forward:wxegdi.dll!ClosePseudoConsole
+ConptyCreatePseudoConsole=forward:wxegdi.dll!CreatePseudoConsole
+ConptyResizePseudoConsole=forward:wxegdi.dll!ResizePseudoConsole
+ConptyClosePseudoConsole=forward:wxegdi.dll!ClosePseudoConsole
+ConptyReleasePseudoConsole=forward:wxegdi.dll!ReleasePseudoConsole
+ConptyShowHidePseudoConsole=forward:wxegdi.dll!ConptyShowHidePseudoConsole
+ConptyReparentPseudoConsole=forward:wxegdi.dll!ConptyReparentPseudoConsole
+ConptyClearPseudoConsole=forward:wxegdi.dll!ConptyClearPseudoConsole

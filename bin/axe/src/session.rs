@@ -24,6 +24,7 @@ mod layout;
 mod notice;
 mod picture;
 mod protocol;
+mod texts;
 mod web;
 
 pub use describe::{describe, Accepted, Description};
@@ -76,7 +77,6 @@ struct State {
     requests: Vec<String>,
     running: Option<Running>,
     failure: String,
-    clipboard: String,
     scale: u32,
     frame: u32,
     /// When the first frame came, and whether the frames are visible.
@@ -87,6 +87,7 @@ struct State {
     awake: awake::Awake,
     closing: bool,
     gone: bool,
+    texts: texts::Texts,
     wishes: Vec<Wish>,
     folders: Folders,
 }
@@ -116,6 +117,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
     let a = app();
     match kind {
         message::BUFFER => receive_buffer(data)?,
+        message::FILES if !a.descriptors.is_empty() => crate::own::connect(a.descriptors.remove(0)),
         message::FRAME => receive_frame(data)?,
         message::TITLE => {
             let title = text(data, 80);
@@ -135,7 +137,6 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
         }
         message::CLIPBOARD => {
             if let Ok(text) = core::str::from_utf8(data) {
-                a.clipboard = String::from(text);
                 ui::clipboard_set(text);
             }
         }
@@ -172,6 +173,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
             a.awake.want(core::str::from_utf8(data).ok()?.parse().ok()?);
             awake::tick();
         }
+        message::WEB_TEXT => a.texts.want(),
         message::SHAPE => reshape(data == b"wide"),
         message::PICK if a.wishes.len() < 4 => {
             let flags = word(data, 1)?;
@@ -221,6 +223,8 @@ fn locale() -> &'static str {
         ("fr", _) => "fr-FR",
         ("it", "Europe/Zurich") => "it-CH",
         ("it", _) => "it-IT",
+        ("es", _) => "es-ES",
+        ("pl", _) => "pl-PL",
         (_, "Europe/London") => "en-GB",
         _ => "en-US",
     }
@@ -405,7 +409,9 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         if libaxe::messages() == Some(true) { " +MESSAGES=1" } else { "" },
         anyos_std::camera::available().map_or(String::new(), |m| format!(" +CAMERA={}x{}", m.width, m.height))
     );
+    let texts = texts::Texts::new(&mut args);
     let _web = web::Service::start(&mut args, online, installed.as_ref());
+    crate::own::prepare(package);
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
         return Err(crate::apps::NO_RUNTIME.into());
@@ -436,7 +442,6 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             requests: Vec::new(),
             running: Some(running),
             failure: String::new(),
-            clipboard: String::new(),
             scale,
             frame: 0,
             first: 0,
@@ -446,6 +451,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             awake: awake::Awake::new(),
             closing: false,
             gone: false,
+            texts,
             wishes: Vec::new(),
             folders: Folders::of(package),
         });

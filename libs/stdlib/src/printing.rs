@@ -6,6 +6,7 @@ use alloc::{vec, vec::Vec};
 #[doc(hidden)]
 pub mod ipp;
 pub mod discovery;
+mod feed;
 #[doc(hidden)]
 pub mod protocol;
 pub use protocol::State;
@@ -141,7 +142,8 @@ pub fn jobs() -> Result<Vec<Job>, &'static str> {
 pub fn release(id: u32) -> Result<(), &'static str> {
     request(RELEASE, id).map(|_| ())
 }
-/// Discard a pending job or forget its result. Sending cannot be undone.
+/// Discard a pending job or forget its result. A printer at USB gets no more of
+/// a job that it already prints. Sending to others cannot be undone.
 pub fn cancel(id: u32) -> Result<(), &'static str> {
     request(CANCEL, id).map(|_| ())
 }
@@ -194,11 +196,9 @@ pub fn usb_printers() -> Vec<u32> {
         .collect()
 }
 #[doc(hidden)]
-pub fn usb_send(id: u32, data: &[u8]) -> bool {
-    !data.is_empty()
-        && data
-            .chunks(4096)
-            .all(|part| send(8, id, part) as usize == part.len())
+pub fn usb_send(id: u32, data: &[u8], stop: impl FnMut() -> bool) -> bool {
+    let send = |part: &[u8]| Some(send(8, id, part)).filter(|n| *n != u32::MAX).map(|n| n as usize);
+    feed::feed(data, send, crate::sys::uptime_ms, stop, || crate::process::sleep(200))
 }
 
 /// Ask only the selected destination about its document formats. This sends

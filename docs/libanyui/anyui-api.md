@@ -53,6 +53,8 @@ The **anyui** framework is a Windows Forms-inspired UI toolkit providing 44 cont
   - [ScrollView](#scrollview)
   - [Sidebar](#sidebar)
   - [NavigationBar](#navigationbar)
+  - [TileGrid](#tilegrid)
+  - [SuggestionList](#suggestionlist)
   - [TabBar](#tabbar)
   - [Toolbar](#toolbar)
   - [Alert](#alert)
@@ -615,7 +617,13 @@ fn set_password_mode(&self, enabled: bool)
 fn select_all(&self)                              // Select all text in the field
 fn on_text_changed(&self, f: impl FnMut(&TextChangedEvent) + 'static)
 fn on_submit(&self, f: impl FnMut(&SubmitEvent) + 'static)   // Enter key
+fn set_progress(&self, value: Option<u32>)        // 0 to 1000 behind the text
+fn switch_progress(&self, value: Option<u32>)     // the same at once, for other content
 ```
+
+The progress glides forward to its value and never moves back. At 1000 it
+fills the field and fades out, `None` lets it fade out where it is, as after a
+failure. Nothing runs while it rests.
 
 Use `set_text()` / `get_text()` from Control base to read/write content.
 
@@ -655,8 +663,12 @@ Checkbox with label. State: 0=unchecked, non-zero=checked.
 
 ```rust
 Checkbox::new(label: &str) -> Self
+fn set_pass_enter(&self, enabled: bool) -> bool
 fn on_checked_changed(&self, f: impl FnMut(&CheckedChangedEvent) + 'static)
 ```
+
+Enter and Space both change the mark. After `set_pass_enter(true)` only
+Space does, and the window gets Enter, as described for the radio button.
 
 ### RadioButton
 
@@ -1167,6 +1179,8 @@ fn add_child(&self, parent: u32, text: &str) -> u32
 fn remove_node(&self, index: u32)                   // Removes descendants too
 fn set_node_text(&self, index: u32, text: &str)
 fn set_node_icon(&self, index: u32, pixels: &[u32], w: u32, h: u32)
+/// A symbol of the system, drawn for the scale of the display
+fn set_node_symbol(&self, index: u32, name: &str, color: u32)
 fn set_node_icon_from_file(&self, index: u32, path: &str, size: u32)
 fn set_node_style(&self, index: u32, style: u32)    // STYLE_NORMAL or STYLE_BOLD
 fn set_node_text_color(&self, index: u32, color: u32)  // 0=default
@@ -1318,6 +1332,42 @@ Top navigation bar container.
 NavigationBar::new(title: &str) -> Self
 ```
 
+### TileGrid
+
+Large tiles with a picture and a name, for places that are opened often. Tiles
+can be dragged, or moved with Ctrl and an arrow key.
+
+```rust
+TileGrid::new() -> Self
+fn set_tiles(&self, tiles: impl Iterator<Item = (&str, bool)>, pinned_menu: &ContextMenu, adding: bool)
+fn set_picture(&self, tile: usize, pixels: &[u32], w: u32, h: u32, kind: TilePicture)
+fn full_height(&self, width: u32) -> u32
+fn pressed(&self) -> Option<usize>    // The tile a context menu belongs to
+fn on_open(&self, f)                  // Click or Enter, the plus has the number behind the last tile
+fn on_remove(&self, f)                // Delete key
+fn on_move(&self, f: impl FnMut(from, to))
+```
+
+`true` in `set_tiles` shows a pin and gives the tile `pinned_menu`. The other
+tiles use the menu of `set_context_menu`. Set the tiles anew after a move.
+
+### SuggestionList
+
+A card with suggestions below a field, inside the window. The field keeps the
+keyboard, and the app calls `step` for the arrow keys.
+
+```rust
+SuggestionList::new() -> Self
+fn show(&self, typed: &str, rows: impl Iterator<Item = Suggestion>)  // Hidden without rows
+fn step(&self, down: bool, rows: usize) -> Option<usize>
+fn chosen(&self) -> Option<usize>
+fn on_open(&self, f)                  // A row was clicked
+struct Suggestion { icon: &str, text: &str, remark: &str }
+```
+
+Add it to the window last and without docking. It is `MARGIN` wider than its
+card on both sides, for the shadow. Typed words are bold.
+
 ### TabBar
 
 Multi-tab interface with closable tabs.
@@ -1331,6 +1381,7 @@ fn on_tab_close(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
 fn set_pinned(&self, count: u32, menu: &ContextMenu)   // the first tabs stay in view and show a pin
 fn pressed_tab(&self) -> Option<usize>                 // the tab that a context menu belongs to
 fn on_double_click(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)  // Double-click on a tab
+fn set_tab_busy(&self, index: u32, busy: bool)         // a turning ring in place of the icon
 ```
 
 ### Toolbar
@@ -1525,8 +1576,8 @@ fn update_item(&self, item_id: u32, new_flags: u32)      // Update item flags at
 
 `item_with_keys(id, label, keys, flags)` shows the keys of a command at the right
 of its item. The program handles the keys itself. The desktop opens the menu bar
-with F10; if a menu names F10, that key goes to the program and Alt+F10 opens the
-menu bar. Ctrl+F1 to F12 choose a window, with Shift they go to the program.
+with F10; if a menu names F10 or the host of a Windows program asked for it, that key goes to
+the program and Alt+F10 opens the menu bar. Ctrl+F1 to F12 choose a window, with Shift they go to the program.
 
 **Builder:**
 

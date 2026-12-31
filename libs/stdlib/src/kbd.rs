@@ -27,6 +27,7 @@ pub fn layout_name(info: &LayoutInfo) -> &str {
         "de-CH" => crate::i18n::t("German (Switzerland)"),
         "fr-FR" => crate::i18n::t("French"),
         "pl-PL" => crate::i18n::t("Polish"),
+        "es-ES" => crate::i18n::t("Spanish"),
         code => code,
     }
 }

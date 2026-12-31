@@ -11,6 +11,7 @@ use crate::memory::user_vmap::{MMAP64_BASE, MMAP_BASE, MMAP_LIMIT, PE32_BASE, PE
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
+mod pe32;
 pub(crate) mod reservation;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
 pub(crate) mod section_test;
@@ -208,6 +209,9 @@ struct ProcessVmas {
     lazy: lazy_files::Table,
     /// Bounds of the low mapping window.
     low: (u64, u64),
+    /// Smallest PE32 mmap request known not to fit since the last unmap.
+    pe32_miss: Option<u64>,
+    pe32_reported: bool,
     /// Hint for next allocation search (replaces the old mmap_next bump pointer).
     mmap_hint: u64,
     /// Hint for native 64-bit high mmap allocations.
@@ -299,6 +303,8 @@ pub(crate) fn init_process_in(pd: PhysAddr, mmap_hint: u64, low: (u64, u64)) {
         #[cfg(target_arch = "x86_64")]
         lazy: Default::default(),
         low,
+        pe32_miss: None,
+        pe32_reported: false,
         mmap_hint: mmap_hint.max(low.0),
         mmap64_hint: MMAP64_BASE,
         #[cfg(target_arch = "x86_64")]
@@ -388,11 +394,25 @@ fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
         // Old programs rely on low addresses, as D3DX does with handles that
         // are negated pointers. Go above 2 GiB only when all below is taken,
         // and never let short-lived thread stacks move the search forward.
-        let addr = proc
+        // Inserting another mapping cannot make any of the three gaps larger.
+        if proc.pe32_miss.is_some_and(|miss| size >= miss) {
+            return None;
+        }
+        let Some(addr) = proc
             .vmas
             .gap(PE32_BASE, size, limit.min(LOW_2G))
             .or_else(|| proc.vmas.gap(PE32_LOW, size, limit.min(LOW_2G)))
-            .or_else(|| proc.vmas.gap(PE32_BASE, size, limit))?;
+            .or_else(|| proc.vmas.gap(PE32_BASE, size, limit))
+        else {
+            proc.pe32_miss = Some(size);
+            if !proc.pe32_reported {
+                proc.pe32_reported = true;
+                let stats = pe32::occupancy(proc);
+                drop(reg);
+                stats.report(size);
+            }
+            return None;
+        };
         return proc.vmas.insert(addr, addr + size).then_some(addr);
     }
 
@@ -491,6 +511,9 @@ fn free_range(pd: PhysAddr, addr: u64, size: u64, _leaving: bool) {
         false
     });
     proc.vmas.remove(addr, free_end);
+    if addr < proc.low.1 && free_end > proc.low.0 {
+        proc.pe32_miss = None;
+    }
     proc.maps.remove(addr, free_end);
     shared_files::remove(&mut proc.files, addr, free_end);
     #[cfg(target_arch = "x86_64")]
@@ -531,6 +554,8 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
         pd: dst_pd,
         low: reg.iter().find(|p| p.pd == src_pd).map_or((MMAP_BASE, MMAP_LIMIT), |p| p.low),
         vmas: cloned_vmas,
+        pe32_miss: None,
+        pe32_reported: false,
         #[cfg(target_arch = "x86_64")]
         leaving: Vec::new(),
         usage: reg.iter().find(|p| p.pd == src_pd)

@@ -38,9 +38,79 @@ final class Gallery extends ContentProvider {
     private static final String USER = "/data/media/0/anyOS/";
     private static native void show(String path, long size);
     private static int open(String path) {
-        try { return Folders.read(path.substring(USER.length())).detachFd(); } catch (FileNotFoundException e) { return -1; }
+        try { return read(path.substring(USER.length())).detachFd(); } catch (FileNotFoundException x) { return -1; }
+    }
+    /** Files the user has opened with the app, by the path that stands for them. */
+    private static final Map<String, Documents.Entry> opened = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final String OPENED = USER + ".opened/";
+    /** One of the user's files. Those the app was given need no further question. */
+    private static ParcelFileDescriptor read(String name) throws FileNotFoundException {
+        Documents.Entry e = opened.get(USER + name);
+        return e != null ? Documents.open(e, "r") : Folders.read(name);
+    }
+    /**
+     * A path for a file the user has opened with the app. As on Android it is
+     * part of the collection too: players look for it there. Null if there is none.
+     */
+    static String path(Documents.Entry e, android.system.StructStat stat) {
+        holder();
+        String[] fresh = new String[1];
+        String path;
+        synchronized (instance) { path = instance.opened(e, stat, fresh); }
+        // Reading the file takes time, and the collection must not wait for it.
+        if (fresh[0] != null) instance.add(new String[] {fresh[0], "0", "" + stat.st_size, "" + stat.st_mtime}, Documents.type(e.name).startsWith("audio/") ? AUDIO : VIDEO);
+        return path;
+    }
+    private String opened(Documents.Entry e, android.system.StructStat stat, String[] added) {
+        for (Map.Entry<String, Documents.Entry> known : opened.entrySet()) if (known.getValue() == e) return known.getKey();
+        if (e.name.indexOf('/') >= 0) return null;
+        // Made by the app itself: it has a path and an entry already.
+        walk();
+        try (Cursor c = table().rawQuery("SELECT _data FROM files WHERE _data NOT LIKE '" + USER + "%' AND _display_name=? AND _size=" + stat.st_size
+                + " AND date_modified=" + stat.st_mtime + " AND is_pending=0 AND is_trashed=0", new String[] {e.name})) {
+            while (c.moveToNext()) if (new File(c.getString(0)).length() == stat.st_size) return c.getString(0);
+        }
+        String path = null;
+        // Perhaps it is in the collection from the last time, with the number that the app knows.
+        try (Cursor c = table().rawQuery("SELECT _data FROM files WHERE _data LIKE '" + USER + "%' AND _display_name=? AND _size=" + stat.st_size
+                + " AND date_modified=" + stat.st_mtime, new String[] {e.name})) {
+            while (path == null && c.moveToNext()) if (!opened.containsKey(c.getString(0))) path = c.getString(0);
+        }
+        boolean fresh = path == null;
+        if (fresh) path = OPENED + opened.size() + "/anyOS/" + e.name;
+        File f = new File(path);
+        stand(f, stat.st_size, stat.st_mtime);
+        lock(new File(USER));
+        if (!f.isFile()) return null;
+        opened.put(path, e);
+        if (fresh) added[0] = path.substring(USER.length());
+        else table().execSQL("UPDATE files SET is_pending=0 WHERE _data=?", new Object[] {path});
+        return path;
+    }
+    /** Whether this file of the user is there already because the app was given it. */
+    private static boolean given(String name, long size, long time) {
+        for (String path : opened.keySet()) {
+            File f = new File(path);
+            if (path.startsWith(OPENED) && f.getName().equals(name) && f.length() == size && f.lastModified() / 1000 == time) return true;
+        }
+        return false;
+    }
+    /** Delete a folder. A link goes, not what it leads to. */
+    private static void clear(File f) {
+        File[] all = java.nio.file.Files.isSymbolicLink(f.toPath()) ? null : f.listFiles();
+        if (all != null) {
+            f.setWritable(true);
+            for (File one : all) clear(one);
+        }
+        f.getParentFile().setWritable(true);
+        f.delete();
     }
     private static final int IMAGE = 1, AUDIO = 2, VIDEO = 3;
+    /**
+     * Numbers up to here belong to no file. Android gives the first ones to its
+     * folders, so players use small numbers for lists of their own.
+     */
+    private static final int RESERVED = 1000;
     private static final String[] NUMBERS = {"_size", "date_added", "date_modified", "datetaken", "bucket_id", "media_type",
             "is_pending", "is_trashed", "is_favorite", "is_download", "is_drm", "date_expires", "width", "height", "orientation",
             "duration", "bitrate", "artist_id", "album_id", "genre_id", "track", "year", "is_music", "is_ringtone", "is_alarm",
@@ -87,16 +157,42 @@ final class Gallery extends ContentProvider {
         try {
             table = SQLiteDatabase.openOrCreateDatabase(TABLE, null);
             table.execSQL(s + ")");
+            reserve(table);
             // Until the user agrees again, those of the last time are out of reach.
             table.execSQL("UPDATE files SET is_pending=1 WHERE _data LIKE '" + USER + "%'");
+            // Those the app was given are gone.
+            table.execSQL("DELETE FROM files WHERE _data LIKE '" + OPENED + "%'");
+            if (new File(OPENED).exists()) {
+                clear(new File(OPENED));
+                lock(new File(USER));
+            }
         } catch (android.database.sqlite.SQLiteException e) {
             Log.w("AXE", "AXE_MEDIA " + e);
             if (table != null) table.close();
             SQLiteDatabase.deleteDatabase(TABLE);
             table = SQLiteDatabase.openOrCreateDatabase(TABLE, null);
             table.execSQL(s + ")");
+            reserve(table);
         }
         return table;
+    }
+    /** Move the files behind the reserved numbers, once for each table. */
+    private static void reserve(SQLiteDatabase t) {
+        t.beginTransaction();
+        try {
+            if (t.getVersion() == 0) {
+                // Over negative numbers, so that no two files ever share one.
+                t.execSQL("UPDATE files SET _id=-_id-" + RESERVED);
+                t.execSQL("UPDATE files SET _id=-_id");
+                t.execSQL("UPDATE sqlite_sequence SET seq=seq+" + RESERVED + " WHERE name='files'");
+                t.execSQL("INSERT INTO sqlite_sequence(name, seq) SELECT 'files', " + RESERVED
+                        + " WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='files')");
+                t.setVersion(1);
+            }
+            t.setTransactionSuccessful();
+        } finally {
+            t.endTransaction();
+        }
     }
 
     // --- Files to rows ------------------------------------------------------
@@ -216,10 +312,12 @@ final class Gallery extends ContentProvider {
                     String[] e = line.split("\u001f");
                     if (e.length != 4) continue;
                     long[] k = known.remove(USER + e[0]);
+                    if (k == null && given(new File(e[0]).getName(), Long.parseLong(e[2]), Long.parseLong(e[3]))) continue;
                     stand(new File(USER + e[0]), Long.parseLong(e[2]), Long.parseLong(e[3]));
                     if (k != null && k[1] == Long.parseLong(e[2]) && k[2] == Long.parseLong(e[3])) table.execSQL("UPDATE files SET is_pending=0 WHERE _id=" + k[0]);
                     else fresh.add(e);
                 }
+                known.keySet().removeAll(opened.keySet());
                 for (Map.Entry<String, long[]> gone : known.entrySet()) {
                     table.delete("files", "_id=" + gone.getValue()[0], null);
                     File f = new File(gone.getKey());
@@ -261,7 +359,7 @@ final class Gallery extends ContentProvider {
     private static void lock(File dir) {
         File[] all = dir.listFiles();
         if (all == null) return;
-        for (File f : all) if (f.isDirectory()) lock(f);
+        for (File f : all) if (f.isDirectory() && !java.nio.file.Files.isSymbolicLink(f.toPath())) lock(f);
         dir.setWritable(false);
     }
     private void announce(int kind) {
@@ -280,7 +378,7 @@ final class Gallery extends ContentProvider {
         v.put("generation_added", time);
         v.put("generation_modified", time);
         for (String no : new String[] {"is_pending", "is_trashed", "is_favorite", "is_drm"}) v.put(no, 0);
-        try (ParcelFileDescriptor fd = Folders.read(e[0])) {
+        try (ParcelFileDescriptor fd = read(e[0])) {
             content(fd, f, v, kind);
         } catch (IOException | RuntimeException x) {
             Log.i("AXE", "AXE_MEDIA " + v.getAsString("mime_type") + " " + x);
@@ -473,15 +571,21 @@ final class Gallery extends ContentProvider {
     }
     @Override public Cursor query(Uri u, String[] columns, Bundle q, CancellationSignal signal) {
         // Before the lock: others go on while the user thinks about it.
-        if (u.getPathSegments().size() > 1 && u.getPathSegments().get(0).startsWith(MediaStore.VOLUME_EXTERNAL))
+        if (u.getPathSegments().size() > 1 && u.getPathSegments().get(0).startsWith(MediaStore.VOLUME_EXTERNAL) && !own(u))
             library(u.getPathSegments().get(1), q == null ? "" : q.getString(ContentResolver.QUERY_ARG_SQL_SELECTION, "") + Arrays.toString(q.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)));
         return find(u, columns, q == null ? Bundle.EMPTY : q, signal);
+    }
+    /** The address of one file which the app has itself. That is no reason to ask for those of the user. */
+    private synchronized boolean own(Uri u) {
+        Place p = new Place(u);
+        return !p.nothing && p.id >= 0 && p.files() && !found(p, null, null).isEmpty();
     }
     private synchronized Cursor find(Uri u, String[] columns, Bundle q, CancellationSignal signal) {
         String first = u.getPathSegments().isEmpty() ? "" : u.getLastPathSegment();
         if (first.equals("version") || first.equals("fs_id")) {
             MatrixCursor c = new MatrixCursor(new String[] {first});
-            c.addRow(new Object[] {1});
+            // A new version tells apps to forget the numbers they know.
+            c.addRow(new Object[] {first.equals("version") ? 2 : 1});
             return c;
         }
         Place p = new Place(u);
@@ -648,7 +752,7 @@ final class Gallery extends ContentProvider {
         String user = user(u);
         if (user != null) {
             if (m != ParcelFileDescriptor.MODE_READ_ONLY) throw new FileNotFoundException("This file of the user cannot be changed.");
-            return Folders.read(user);
+            return read(user);
         }
         File f = file(u);
         if (m == ParcelFileDescriptor.MODE_READ_ONLY) return ParcelFileDescriptor.open(f, m);
@@ -681,7 +785,7 @@ final class Gallery extends ContentProvider {
             }
         }
         for (String s : songs) try {
-            return small(s.startsWith(USER) ? Folders.read(s.substring(USER.length())) : ParcelFileDescriptor.open(new File(s), ParcelFileDescriptor.MODE_READ_ONLY), true, 512, 512);
+            return small(s.startsWith(USER) ? read(s.substring(USER.length())) : ParcelFileDescriptor.open(new File(s), ParcelFileDescriptor.MODE_READ_ONLY), true, 512, 512);
         } catch (FileNotFoundException e) { /* the next one */ }
         throw new FileNotFoundException("There is no picture.");
     }

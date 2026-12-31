@@ -92,7 +92,7 @@ impl Rsne {
     pub fn for_station(mode: Mode) -> Self {
         Rsne {
             version: VERSION,
-            group_data_cipher_suite: mode.selected_cipher(),
+            group_data_cipher_suite: mode.selected_group_cipher(),
             pairwise_cipher_suites: [mode.selected_cipher()].into_iter().collect(),
             akm_suites: [mode.selected_akm()].into_iter().collect(),
             rsn_capabilities: Some(mode.rsn_capabilities()),
@@ -306,7 +306,7 @@ fn parse_rsne(input: &[u8], mode: Mode, ignore_pmkids: bool) -> IResult<&[u8], R
                 le_u8,
                 le_u8,
                 verify(le_u16, |&v| v == VERSION),
-                verify(cipher, |&c| c == selected),
+                verify(cipher, |&c| c == mode.selected_group_cipher()),
                 verify(read_suite_list::<cipher::Cipher>, |s: &SuiteList<_>| s.contains(&selected)),
                 verify(read_suite_list::<akm::Akm>, |s: &SuiteList<_>| {
                     s.contains(&mode.selected_akm())

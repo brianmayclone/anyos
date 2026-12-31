@@ -32,7 +32,7 @@ pub fn mount_uefi_boot() {
     let driver = match Esp::probe(dev.disk_id, dev.start_lba as u32, dev.size_sectors as u32) {
         Ok(driver) => driver,
         Err(e) => {
-            crate::serial_verbose_println!("  ESP not mounted: {:?}", e);
+            crate::serial_println!("  /boot not mounted, updates are not possible: {:?}", e);
             return;
         }
     };
@@ -255,7 +255,7 @@ pub(super) fn open(
 
 pub(super) fn stat(driver: &Volume, path: &str) -> Result<StatResult, FsError> {
     let driver = driver.lock();
-    let (_, file_type, size, mtime) = driver.reader().stat_path(path)?;
+    let (_, file_type, size, mtime) = driver.reader(path)?.stat_path(path)?;
     let mode = if file_type == FileType::Directory {
         0o755
     } else {
@@ -274,18 +274,12 @@ pub(super) fn stat(driver: &Volume, path: &str) -> Result<StatResult, FsError> {
 }
 
 pub(super) fn read_dir(driver: &Volume, rel: &str) -> Result<Vec<DirEntry>, FsError> {
-    let driver = driver.lock();
-    let fs = driver.reader();
-    let (inode, kind, _) = fs.lookup(rel)?;
-    if kind != FileType::Directory {
-        return Err(FsError::NotADirectory);
-    }
-    fs.read_dir(inode)
+    driver.lock().read_dir(rel)
 }
 
 pub(super) fn read_all(driver: &Volume, rel: &str) -> Result<Vec<u8>, FsError> {
     let driver = driver.lock();
-    let fs = driver.reader();
+    let fs = driver.reader(rel)?;
     let (inode, kind, size) = fs.lookup(rel)?;
     if kind != FileType::Regular {
         return Err(FsError::IsADirectory);

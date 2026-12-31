@@ -9,22 +9,30 @@ import android.widget.FrameLayout;
 
 /** Each tap starts a sequence after the previous picture is visible. */
 public class Paging extends Activity {
-    private class Probe extends WebView {
+    protected class Probe extends WebView {
         Probe() { super(Paging.this); }
+
+        boolean fixedWidth() {
+            return getScrollX() == 0 && computeHorizontalScrollOffset() == 0
+                    && computeHorizontalScrollRange() == getWidth()
+                    && computeHorizontalScrollExtent() == getWidth()
+                    && !canScrollHorizontally(-1) && !canScrollHorizontally(1);
+        }
 
         boolean matches(int offset) {
             int height = 900 + lastHeight();
-            return computeVerticalScrollRange() == height && computeVerticalScrollExtent() == 300
+            return computeVerticalScrollRange() == height && computeVerticalScrollExtent() == getHeight()
                     && computeVerticalScrollOffset() == offset
                     && canScrollVertically(-1) == (offset > 0)
-                    && canScrollVertically(1) == (offset < height - 300);
+                    && canScrollVertically(1) == (offset < height - getHeight());
         }
     }
 
-    private Probe page;
+    protected Probe page;
     private int[] offsets;
     private int step;
 
+    protected int viewportHeight() { return 300; }
     protected int lastHeight() { return 300; }
 
     @Override public void onCreate(Bundle state) {
@@ -35,7 +43,7 @@ public class Paging extends Activity {
         int end = 600 + lastHeight();
         offsets = new int[]{0, 300, end, end - 300, 0, end - 600, end, 600, 0,
                 300, 600, end, end - 300, end - 600, 0};
-        root.addView(page, new FrameLayout.LayoutParams(400, 300));
+        root.addView(page, new FrameLayout.LayoutParams(400, viewportHeight()));
         setContentView(root);
         String html = "<!doctype html><style>body{margin:0}div{height:300px}"
                 + "button{display:block;width:200px;height:60px;border:0}</style>";

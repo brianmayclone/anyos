@@ -257,7 +257,9 @@ dependencies = [
  "libgpu_abi",
  "libinf",
  "libiso",
+ "libkeymap",
  "libregstore",
+ "libuserdirs",
  "libwifi",
  "libwxeui",
  "md-5",
@@ -273,6 +275,7 @@ name = "anyos_std"
 version = "0.1.0"
 dependencies = [
  "libheap",
+ "libuserdirs",
  "libwifi",
 ]
 
@@ -470,6 +473,7 @@ dependencies = [
  "libopen",
  "libsyscall",
  "libtls",
+ "libuserdirs",
  "libwebwire",
  "libzip",
 ]
@@ -841,6 +845,7 @@ dependencies = [
  "libconf",
  "libconf_schema",
  "libdesktop",
+ "libdevices",
  "libdisplay_client",
  "libfont_client",
  "libgpu",
@@ -1853,6 +1858,8 @@ dependencies = [
  "libimage_client",
  "libinstall",
  "libupdate",
+ "libuserdirs",
+ "libusermove",
 ]
 
 [[package]]
@@ -1959,6 +1966,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libkeymap",
 ]
 
 [[package]]
@@ -2296,6 +2304,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libkeymap"
+version = "0.1.0"
+
+[[package]]
 name = "libkeyring"
 version = "0.1.0"
 dependencies = [
@@ -2352,12 +2364,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "libmsstore"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libhttps",
+ "libhttpwire",
+ "libshelllink",
+ "libtls",
+]
+
+[[package]]
 name = "libmxecore"
 version = "0.1.0"
 dependencies = [
  "libdmg",
  "libmacho",
  "libtls",
+ "libuserdirs",
 ]
 
 [[package]]
@@ -2476,6 +2500,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libshelllink"
+version = "0.1.0"
+
+[[package]]
 name = "libssh"
 version = "0.1.0"
 dependencies = [
@@ -2489,6 +2517,15 @@ name = "libstd"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+]
+
+[[package]]
+name = "libstoreterms"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libconf_schema",
 ]
 
 [[package]]
@@ -2571,6 +2608,18 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libtls",
+]
+
+[[package]]
+name = "libuserdirs"
+version = "0.1.0"
+
+[[package]]
+name = "libusermove"
+version = "0.1.0"
+dependencies = [
+ "libaxe",
+ "libuserdirs",
 ]
 
 [[package]]
@@ -2694,8 +2743,11 @@ dependencies = [
  "libconf_schema",
  "libhttp_client",
  "libhttps",
+ "libkeymap",
  "libpeinfo",
+ "libshelllink",
  "libtls",
+ "libuserdirs",
  "libwxeui",
  "libzip_client",
  "webpki-root-certs",
@@ -3083,6 +3135,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libpixel",
+ "libupdate",
 ]
 
 [[package]]
@@ -3194,6 +3247,8 @@ name = "passwd"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libconf",
+ "libconf_schema",
 ]
 
 [[package]]
@@ -3708,6 +3763,7 @@ dependencies = [
  "libaccounts",
  "libanyui_client",
  "libaxe",
+ "libconf",
  "libconf_schema",
  "libdevices",
  "libdisplay_client",
@@ -3716,8 +3772,18 @@ dependencies = [
  "libopen",
  "libpixel",
  "librdp_config",
+ "libstoreterms",
  "libtls",
  "libwifipanel",
+]
+
+[[package]]
+name = "settingsctl"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libconf",
+ "librdp_config",
 ]
 
 [[package]]
@@ -3891,11 +3957,16 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libaxe",
+ "libconf_schema",
  "libdesktop",
  "libhttp_client",
+ "libhttps",
+ "libhttpwire",
  "libimage_client",
  "liblxecore",
+ "libmsstore",
  "libmxecore",
+ "libstoreterms",
  "libtls",
  "libzip_client",
 ]
@@ -3944,9 +4015,11 @@ dependencies = [
  "libconf_schema",
  "libfont_client",
  "libimage_client",
+ "libopen",
  "libpixel",
  "libprint",
  "libpublicsuffix",
+ "libstd",
  "libsvg_client",
  "libtls",
  "libvideo",
@@ -4392,6 +4465,8 @@ name = "webview"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libfont_client",
+ "libimage_client",
  "libwebpage",
  "libwebwire",
 ]

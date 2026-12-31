@@ -13,6 +13,10 @@ pub fn reach(map: u32) -> f32 {
     }
 }
 
+/// Milliseconds the shadows of the land may get old while others are drawn
+/// over them. The sun does not get far in that time.
+pub const STILL: u32 = 200;
+
 /// The map as it was drawn last.
 #[derive(Clone, Copy)]
 struct Drawn {

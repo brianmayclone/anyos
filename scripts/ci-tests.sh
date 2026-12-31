@@ -15,7 +15,7 @@ for file in \
     apps/anymail/tests/host/lib.rs \
     libs/libwindrivers/src/catalog.rs apps/installer/src/progress.rs system/daemons/displayd/src/density.rs drivers/storage/ide/prd.rs \
     system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs \
-    kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs libs/libgpu_abi/src/lib.rs \
+    kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs libs/libgpu_abi/src/lib.rs libs/libuserdirs/src/lib.rs \
     libs/libdevices/src/{model,names}.rs kernel/src/drivers/pci_served.rs kernel/src/arch/x86/acpi_pm/consumption.rs libs/libzip_client/src/names.rs libs/libpixel/src/lib.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
     # Go on after a failure, so that one run names them all.
@@ -36,6 +36,8 @@ fi
 rustc --edition 2021 -Awarnings --test -O --cfg 'feature="ps2-synaptics"' tests/drivers/ps2.rs -o build/ci-tests/ps2_synaptics
 build/ci-tests/ps2_synaptics
 iasl -p build/ci-tests/touchpad tests/drivers/touchpad.asl
+rustc --edition 2021 -Awarnings --test tests/storage/update_esp.rs -o build/ci-tests/update_esp
+build/ci-tests/update_esp
 rustc --edition 2021 -Awarnings --test tests/drivers/device_names.rs -o build/ci-tests/device_names
 build/ci-tests/device_names
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid
@@ -53,11 +55,13 @@ cc -std=c11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
 build/ci-tests/touchpad_aml build/ci-tests/ax201_board.aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml build/ci-tests/touchpad_amd.aml build/ci-tests/i2c_several_ssdt.aml build/ci-tests/i2c_limit.aml
 rustc --edition 2021 --test tests/power/listed.rs -o build/ci-tests/listed
 build/ci-tests/listed
+rustc --edition 2021 --test tests/power/wakeups.rs -o build/ci-tests/wakeups
+build/ci-tests/wakeups
 iasl -p build/ci-tests/control tests/power/control.asl
 cc -std=gnu11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include tests/power/control.c third_party/uacpi/source/*.c -o build/ci-tests/control
 build/ci-tests/control build/ci-tests/control.aml
 iasl -p build/ci-tests/events tests/power/events.asl
-cc -std=gnu11 -O2 -Ithird_party/uacpi/include tests/power/events.c third_party/uacpi/source/*.c -o build/ci-tests/events
+cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/events.c third_party/uacpi/source/*.c -o build/ci-tests/events
 build/ci-tests/events build/ci-tests/events.aml
 rustc --edition 2021 -Awarnings --test -O drivers/gpu/intel/backlight.rs -o build/ci-tests/backlight
 build/ci-tests/backlight
@@ -69,13 +73,21 @@ cc -O2 -fno-builtin -w -DWXE64 -Wl,-z,noexecstack tests/compat/memory_blocks_hos
 build/ci-tests/memory_blocks
 cc -O2 -Wall -Wextra tests/compat/layer_pixels_host.c -o build/ci-tests/layer_pixels
 build/ci-tests/layer_pixels
+cc -O2 -Wall -Wextra -fshort-wchar tests/compat/msi_shared_value_host.c -o build/ci-tests/msi_shared_value
+build/ci-tests/msi_shared_value
+cc -O2 -Wall -Wextra tests/compat/pending_moves_host.c -o build/ci-tests/pending_moves
+build/ci-tests/pending_moves
 # With the PulseAudio library, if the computer has it.
 python3 tests/audio/lxe_sound.py
+if command -v pkg-config >/dev/null && pkg-config --exists xcb; then
+    python3 tests/compat/lxe_installer.py
+fi
 cc -O2 -Wall -Wextra tests/audio/wasapi_capture_host.c -o build/ci-tests/wasapi_capture
 build/ci-tests/wasapi_capture
 python3 tests/compat/serial_log_test.py
+python3 tests/compat/test_serial_exit.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
-cargo test --locked --target x86_64-unknown-linux-gnu -p libaxe --lib
+cargo test --locked --target x86_64-unknown-linux-gnu -p libaxe -p libuserdirs -p libusermove --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libmachine -p libwasm -p libwebwire --features libmachine/host,libwasm/host
 cargo test --locked --target x86_64-unknown-linux-gnu --manifest-path libs/libphysics/Cargo.toml --target-dir build/ci-tests/libphysics --features host --lib
@@ -100,6 +112,7 @@ python3 tests/source_structure.py
 python3 tests/private_data.py
 python3 tests/wxe_dll_lists.py
 python3 tests/licenses.py
+python3 tests/drivers/i915_firmware.py
 python3 tests/assist/closed.py
 python3 tests/place_dll.py
 python3 tests/build_wiki.py

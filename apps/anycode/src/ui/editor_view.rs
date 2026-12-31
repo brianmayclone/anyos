@@ -548,10 +548,7 @@ impl EditorView {
         self.completion_list.clear();
         for (icon, tint, label) in items {
             let node = self.completion_list.add_root(label);
-            if let Some(icon) = ui::Icon::system(icon, ui::IconType::Outline, *tint, 16) {
-                self.completion_list
-                    .set_node_icon(node, &icon.pixels, icon.width, icon.height);
-            }
+            self.completion_list.set_node_symbol(node, icon, *tint);
         }
         self.completion_list.set_selected(0);
         self.completion_detail.set_visible(!detail.is_empty());

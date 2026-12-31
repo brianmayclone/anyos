@@ -3,6 +3,7 @@
 // the PE, including access to caller buffers. Only a completed window image
 // is handed to the native host through the existing checked DIB service.
 #include "win32/dib_mirror.h"
+#include "win32/caret_pixels.h"
 #include "graphics_stats.h"
 #include "font.h"
 #include <stddef.h>
@@ -404,6 +405,7 @@ static Image *image(Context *d) {
     wxe_dib_load(&d->selected[BITMAP]->mirror);
   return im;
 }
+#include "gdi_unseen.h"
 static Rect restrict_bounds(Rect box, Rect clip) {
   box.left = max_i(box.left, clip.left);
   box.top = max_i(box.top, clip.top);
@@ -524,13 +526,8 @@ static int present_surface(Surface *slot, Handle id) {
 // Paint the caret only into the synchronous presentation. GDI reads
 // and subsequent application drawing still see the original pixels.
 static void invert_caret(Surface *s) {
-  Image *im = &s->bitmap.image;
-  if (!s->caret_width || !im->bits) return;
-  int64_t right = (int64_t)s->caret_x + s->caret_width;
-  int64_t bottom = (int64_t)s->caret_y + s->caret_height;
-  for (int y = max_i(s->caret_y, 0); y < bottom && y < im->h; ++y)
-    for (int x = max_i(s->caret_x, 0); x < right && x < im->w; ++x)
-      if (!s->gray || !((x ^ y) & 1)) row(im, y)[x] ^= 0xffffff;
+  invert_caret_pixels(&s->bitmap.image, (CaretPixels){s->caret_x, s->caret_y,
+                      s->caret_width, s->caret_height, s->gray});
 }
 int wxe_dc_present(Handle id) {
   Surface *slot = find_surface(id);
@@ -541,76 +538,7 @@ int wxe_dc_present(Handle id) {
   return ok;
 }
 #ifndef _M_IX86
-IMPORT int WxeLayerPixels(Handle, int, int, unsigned, unsigned, int, int,
-                          unsigned, unsigned, const void *, const void *, unsigned);
-EXPORT int SetWindowPos(Handle, Handle, int, int, int, int, unsigned);
-intptr_t GetWindowLongPtrW(Handle, int);
-#include "layer_pixels.h"
-// The program supplies the whole picture.
-static int update_layer(Handle window, const int *place, const int *extent, Handle source, const int *origin,
-                        Color key, const unsigned char *blend, unsigned flags, int fixed) {
-  LayerMix mix = {layer_key(key), flags & 1, (flags & 2) && blend && blend[3] == 1, (flags & 2) && blend ? blend[2] : 255};
-  if (!(GetWindowLongPtrW(window, -20) & 0x80000) || child_dc(window) || flags > 4 || (!extent) != (!source) ||
-      ((flags & 2) && (!blend || blend[0] || blend[3] > 1))) {
-    SetLastError(87);
-    return 0;
-  }
-  Rect now;
-  if (fixed && extent && GetClientRect(window, &now) && (now.right != extent[0] || now.bottom != extent[1])) {
-    SetLastError(31); // ERROR_GEN_FAILURE
-    return 0;
-  }
-  if (place && !SetWindowPos(window, 0, place[0], place[1], 0, 0, 0x15)) return 0;
-  if (!source) return 1;
-  if (extent[0] <= 0 || extent[1] <= 0 || extent[0] > 4096 || extent[1] > 4096 || !GetClientRect(window, &now)) {
-    SetLastError(87);
-    return 0;
-  }
-  if ((now.right != extent[0] || now.bottom != extent[1]) &&
-      !SetWindowPos(window, 0, 0, 0, extent[0], extent[1], 0x16))
-    return 0;
-  Image *im = image(context(source)), out = {0};
-  if (!im || !allocate(&out, extent[0], extent[1], 0)) {
-    SetLastError(im ? 8 : 6);
-    return 0;
-  }
-  for (int y = 0; y < extent[1]; ++y) {
-    int64_t sy = (int64_t)y + (origin ? origin[1] : 0);
-    layer_line(row(&out, y), extent[0], sy < 0 || sy >= im->h ? NULL : row(im, (int)sy), im->w, origin ? origin[0] : 0, mix);
-  }
-  Header info = {.size = 40, .width = out.w, .height = -out.h, .planes = 1, .depth = 32};
-  int ok = WxeLayerPixels(window, 0, 0, out.w, out.h, 0, 0, 0, out.h, out.bits, &info, 0) == out.h;
-  release(&out);
-  if (!ok) SetLastError(31);
-  return ok;
-}
-EXPORT int UpdateLayeredWindow(Handle window, Handle screen, const int *place, const int *extent, Handle source,
-                               const int *origin, Color key, const unsigned char *blend, unsigned flags) {
-  (void)screen;
-  return update_layer(window, place, extent, source, origin, key, blend, flags, 0);
-}
-typedef struct {
-  unsigned size;
-  Handle screen;
-  const int *place, *extent;
-  Handle source;
-  const int *origin;
-  Color key;
-  const unsigned char *blend;
-  unsigned flags;
-  const Rect *dirty;
-} LayerUpdate;
-_Static_assert(sizeof(LayerUpdate) == 80, "UPDATELAYEREDWINDOWINFO");
-// The changed part is a hint. The whole picture is always at hand.
-// ULW_EX_NORESIZE (8) forbids a picture of another size than the window.
-EXPORT int UpdateLayeredWindowIndirect(Handle window, const LayerUpdate *u) {
-  if (!u || u->size != sizeof *u) {
-    SetLastError(87);
-    return 0;
-  }
-  return update_layer(window, u->place, u->extent, u->source, u->origin, u->key, u->blend, u->flags & ~8u,
-                      (u->flags & 8) != 0);
-}
+#include "gdi_layered.h"
 #endif
 void wxe_repaint_layer(Handle id) {
   Surface *slot = find_surface(id);
@@ -630,11 +558,12 @@ int wxe_draw_caret(Handle h, int x, int y, int width, int height, int gray) {
   s->dc.dirty = 1;
   return wxe_dc_present(h);
 }
+static int present_fitted(Handle id);
 EXPORT int GdiFlush(void) {
   int ok = 1;
   for (unsigned i = 0; i < SURFACES; ++i) {
     Handle id = __atomic_load_n(&surfaces[i].owner, __ATOMIC_ACQUIRE);
-    if (id && id != UINTPTR_MAX && is_display_dc(id) && !wxe_dc_present(id))
+    if (id && id != UINTPTR_MAX && is_display_dc(id) && !present_fitted(id))
       ok = 0;
   }
   return ok;
@@ -681,14 +610,7 @@ void wxe_dc_fit(Handle id) {
   Rect bounds;
   if (context(id) && GetClientRect(id, &bounds)) resize_display_dc(id, bounds, 0);
 }
-// A program can also draw after a new size without BeginPaint. A window that
-// has no pixels yet gets them with its first drawing.
-static void fit_to_window(Handle id) {
-  Context *d = context(id);
-  Rect bounds;
-  if (d && d->selected[BITMAP]->image.bits && GetClientRect(id, &bounds))
-    resize_display_dc(id, bounds, 1);
-}
+#include "gdi_kept.h"
 EXPORT int SaveDC(Handle);
 EXPORT int RestoreDC(Handle, int);
 EXPORT int IntersectClipRect(Handle, int, int, int, int);
@@ -727,11 +649,11 @@ EXPORT int ReleaseDC(Handle window, Handle id) {
       return 0;
     // Desktop and message-only window DCs own no pixels to publish.
     Handle surface = window == 1 ? 0 : WxeGetSurface(window);
-    int ok = surface ? wxe_dc_present(surface) : window == 1 || IsWindow(window);
+    int ok = surface ? present_fitted(surface) : window == 1 || IsWindow(window);
     release_context(&contexts[i]);
     return ok;
   }
-  return window && id && WxeGetSurface(window) == id && wxe_dc_present(id);
+  return window && id && WxeGetSurface(window) == id && present_fitted(id);
 }
 // Kernels predating VREFRESH return zero. Use the nominal anyOS virtual
 // desktop cadence only then. A zero rate breaks frame-time calculations.
@@ -1326,7 +1248,10 @@ static int transfer(Handle bm, unsigned start, unsigned count, void *data,
                   .bytes = (uint32_t)(wxe_dib_stride(im->w, depth) * im->h)};
     return im->h;
   }
-  if (!data || !valid_dib(h) || h->width != im->w ||
+  // GetObject returns the native BI_BITFIELDS masks of a DIB section.
+  // Read those rows as BGRA, keeping indexed transfers on the paths above.
+  int native_masks = !write && h->compression == 3 && valid_section(h);
+  if (!data || (!valid_dib(h) && !native_masks) || h->width != im->w ||
       (h->height < 0 ? -h->height : h->height) != im->h ||
       start >= (unsigned)im->h || count > (unsigned)im->h - start)
     return 0;
@@ -1409,6 +1334,7 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
       !limited(dx) || !limited(dy) || !limited(dw) || !limited(dh) ||
       dw <= 0 || dh <= 0)
     return 0;
+  if (beyond(d, target, dx + dw, dy + dh)) fit_kept_dc(d->id);
   Rect clip = dc_bounds(d, image_bounds(target));
   int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
   int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
@@ -1460,10 +1386,11 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
   RECORD(d, wxe_meta_blit(m, id, alpha >= 0, (const int[]){dx, dy, dw, dh}, src, (const int[]){sx, sy, sw, sh}, alpha >= 0 ? (unsigned)alpha << 16 | (premult ? 1u << 24 : 0) : SRCCOPY));
   Context *s = context(src);
   Image *target = image(d), *source = image(s);
-  if (!target || !source || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 ||
+  if (!source || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 ||
       !limited(dx) || !limited(dy) || !limited(sx) || !limited(sy) ||
       !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh))
     return 0;
+  if (!d) return draws_nothing(id);
   if (!map_xy(d, &dx, &dy, 0) || !map_xy(s, &sx, &sy, 0) ||
       !map_length(&dw, d->world.xx, d->window_ext.x, d->viewport_ext.x) ||
       !map_length(&dh, d->world.yy, d->window_ext.y, d->viewport_ext.y) ||
@@ -1477,6 +1404,8 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
   int dst_mono = d->selected[BITMAP]->monochrome;
   if (alpha >= 0 && (src_mono || dst_mono))
     return 0;
+  if (!target) return draws_nothing(id);
+  if (beyond(d, target, dx + dw, dy + dh)) fit_kept_dc(d->id);
   Rect clip = dc_bounds(d, image_bounds(target));
   int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
   int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
@@ -1866,7 +1795,7 @@ EXPORT unsigned GetLayout(Handle id) {
   return context(id) ? 0 : UINT32_MAX;
 }
 EXPORT unsigned SetLayout(Handle id, unsigned layout) {
-  if (!context(id)) return UINT32_MAX;
+  if (!context(id) && !draws_nothing(id)) return UINT32_MAX;
   if (!layout) return 0;
   SetLastError(50);
   return UINT32_MAX;

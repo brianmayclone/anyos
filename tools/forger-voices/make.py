@@ -60,6 +60,12 @@ def lines():
     for text in re.findall(TEXT, ending):
         if len(text) > 20:
             out.append(("Narrator", words(text), "ending"))
+    book = (ROOT / "apps/forger/src/tome.rs").read_text()
+    out.append(("Storyteller", words(re.search(r"const TITLE: &str = " + TEXT, book)[1]), "lake"))
+    for text in re.findall("^    " + TEXT + ",$", book, re.M):
+        out.append(("Storyteller", words(text), "lake"))
+    rest = (ROOT / "apps/forger/src/reader.rs").read_text()
+    out.append(("Far", words(re.search(r"const REST: &str = " + TEXT, rest)[1]), "lake"))
     return list(dict.fromkeys(out))
 
 
@@ -72,7 +78,7 @@ def translations(language):
 def spoken(language):
     """Speaker, words on the picture, and where they belong."""
     table = translations(language)
-    return [(who, text if table is None else table[text], where) for who, text, where in lines()]
+    return [(who, text if table is None else table.get(text, text), where) for who, text, where in lines()]
 
 
 CAST = json.loads((HERE / "cast.json").read_text())
@@ -84,6 +90,8 @@ def request(who, text, language):
     for name, sound in SPEECH["names"].get(language, {}).items():
         text = re.sub(rf"\b{name}\b", sound, text)
     how = SPEECH["ways"].get(who, "")
+    if "request" in CAST[who]:
+        return {"text": how + text, "language_code": language} | CAST[who]["request"]
     return {
         "text": how + text,
         "model_id": SPEECH["model"],
@@ -103,7 +111,9 @@ def key(who, text):
 
 def recording(who, text, language):
     ask = request(who, text, language)
-    ask["seed"] = SPEECH["again"].get(key(who, text), 1)
+    if CAST[who].get("finished"):
+        # Mixed by hand, it stays exactly like this.
+        return CACHE / language / (key(who, text) + ".mp3"), ask
     name = hashlib.sha256(json.dumps([CAST[who].get("voice"), ask], sort_keys=True).encode()).hexdigest()[:24]
     return CACHE / language / (name + ".mp3"), ask
 
@@ -117,7 +127,7 @@ def read(languages, only="", limit=None):
     for language in languages:
         for (who, text, where), (_, english, _) in zip(spoken(language), lines()):
             path, ask = recording(who, text, language)
-            if not path.exists() and (not only or re.search(only, f"{who} {where} {english}")):
+            if not path.exists() and not CAST[who].get("finished") and (not only or re.search(only, f"{who} {where} {english}")):
                 todo[path] = (who, ask)
     todo = dict(list(todo.items())[:limit])
     used, _ = service.spent()
@@ -150,8 +160,8 @@ TIDY = ("silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.04,
         "highpass=f=60,loudnorm=I=-18:TP=-2:LRA=9,afade=t=in:d=0.01")
 
 
-def tidy(source, target, *codec):
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", source, "-af", TIDY, "-ac", "1", "-ar", "48000", "-map_metadata", "-1", "-fflags", "+bitexact", *codec, target], check=True)
+def tidy(source, target, *codec, way=TIDY):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", source, "-af", way, "-ac", "1", "-ar", "48000", "-map_metadata", "-1", "-fflags", "+bitexact", *codec, target], check=True)
 
 
 def pack():
@@ -168,9 +178,9 @@ def pack():
                 wanted.add(name)
                 file = folder / name
                 if not file.exists() or file.stat().st_mtime < source.stat().st_mtime:
-                    jobs.append((source, file))
+                    jobs.append((source, file, "anull" if CAST[who].get("finished") else TIDY))
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
-            list(pool.map(lambda j: tidy(*j, "-c:a", "libvorbis", "-q:a", "2"), jobs))
+            list(pool.map(lambda j: tidy(*j[:2], "-c:a", "libvorbis", "-q:a", "4" if j[2] != TIDY else "2", way=j[2]), jobs))
         for old in folder.iterdir():
             if old.name not in wanted:
                 old.unlink()

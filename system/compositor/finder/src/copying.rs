@@ -1,7 +1,7 @@
 //! Copying and moving in the background, with a window that shows how far it is.
 use super::transfers::{self, going_on, BYTES, CHECKING, STOP};
 use super::{app, i18n, refresh_current, ui, Widget};
-use anyos_std::{fs, process::Thread, Box, String, Vec};
+use anyos_std::{authorization::Action, fs, process::Thread, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 /// Small copies are done before a window would be of use.
@@ -35,6 +35,10 @@ struct Shown {
 
 static JOB: AtomicPtr<Job> = AtomicPtr::new(core::ptr::null_mut());
 static FINISHED: AtomicBool = AtomicBool::new(false);
+/// The password prompt is open.
+static ASKING: AtomicBool = AtomicBool::new(false);
+/// Nobody agreed, so nothing was changed.
+static DECLINED: AtomicBool = AtomicBool::new(false);
 static CURRENT: AtomicU32 = AtomicU32::new(0);
 static SUCCEEDED: AtomicU32 = AtomicU32::new(0);
 static TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -43,6 +47,20 @@ fn work() {
     let job = JOB.swap(core::ptr::null_mut(), Ordering::Acquire);
     if !job.is_null() {
         let job = unsafe { Box::from_raw(job) };
+        // Something new for all users. `refused` in Finder explains why the apps
+        // that are there stay. The approval belongs to this thread and ends with
+        // the copy.
+        let approval = transfers::shared_folder(&job.folder).then(|| {
+            ASKING.store(true, Ordering::Relaxed);
+            let answer = Action::Applications.request();
+            ASKING.store(false, Ordering::Relaxed);
+            answer
+        });
+        if matches!(approval, Some(Err(_))) {
+            DECLINED.store(true, Ordering::Relaxed);
+            FINISHED.store(true, Ordering::Release);
+            return;
+        }
         TOTAL.store(job.sources.iter().map(|path| size(path, 0)).sum(), Ordering::Relaxed);
         for (i, path) in job.sources.iter().enumerate() {
             if going_on().is_none() {
@@ -82,7 +100,7 @@ pub fn start(sources: Vec<String>, folder: String, moving: bool) {
     if sources.is_empty() || app().copying.is_some() {
         return;
     }
-    for flag in [&STOP, &FINISHED, &CHECKING] {
+    for flag in [&STOP, &FINISHED, &CHECKING, &ASKING, &DECLINED] {
         flag.store(false, Ordering::Relaxed);
     }
     for count in [&CURRENT, &SUCCEEDED] {
@@ -128,6 +146,10 @@ fn tick() {
         return;
     }
     if operation.window.is_none() {
+        if ASKING.load(Ordering::Relaxed) {
+            operation.started = anyos_std::sys::uptime_ms();
+            return;
+        }
         if anyos_std::sys::uptime_ms().wrapping_sub(operation.started) < WINDOW_AFTER_MS {
             return;
         }
@@ -219,7 +241,9 @@ fn finish() {
         s.clipboard.moved(&operation.sources);
     }
     refresh_current();
-    let text = if stopped {
+    let text = if DECLINED.load(Ordering::Relaxed) {
+        String::from(i18n::t("Cancelled"))
+    } else if stopped {
         i18n::tf("{} files processed (cancelled)", &[&done])
     } else if all == 1 {
         String::from(i18n::t(match (operation.moving, done) {

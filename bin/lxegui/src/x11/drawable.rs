@@ -8,6 +8,10 @@ use core::cell::RefCell;
 mod angle;
 #[path = "dashes.rs"]
 mod dashes;
+#[path = "shape.rs"]
+pub(super) mod shape;
+#[path = "mirror.rs"]
+mod mirror;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
@@ -704,6 +708,7 @@ pub(super) struct Drawables {
     /// Toolkits create hidden leader/selection windows before the visible one.
     pub roots: Vec<u32>,
     pub top: u32,
+    pub shapes: shape::Shapes,
 }
 impl Drawables {
     /// A display whose window manager window exists, but stays unlisted.
@@ -1044,8 +1049,10 @@ impl Drawables {
         }
         for child in self.descendants(window) {
             self.surfaces.remove(&child);
+            self.shapes.forget(child);
         }
         self.surfaces.remove(&window);
+        self.shapes.forget(window);
     }
 
     fn origin(&self, mut window: u32) -> Result<(i32, i32)> {
@@ -1142,6 +1149,7 @@ impl Drawables {
             .find(|i| {
                 self.surfaces.get(i).is_some_and(|s| {
                     s.mapped && x >= s.x && y >= s.y && x < s.x + s.w as i32 && y < s.y + s.h as i32
+                        && self.shapes.hit(*i, x - s.x, y - s.y)
                 })
             })
             .unwrap_or(0);
@@ -1202,8 +1210,8 @@ impl Drawables {
             }
             return Ok(());
         }
-        let pixels = if xid == self.top {
-            self.compose(scratch).unwrap_or(&s.pixels)
+        let pixels = if s.parent == 1 {
+            self.compose_of(xid, scratch).unwrap_or(&s.pixels)
         } else {
             &s.pixels
         };
@@ -1293,7 +1301,15 @@ impl Drawables {
     }
 
     pub fn compose<'a>(&'a self, buffer: &'a mut Vec<u32>) -> Option<&'a [u32]> {
-        let top = self.surfaces.get(&self.top)?;
+        self.compose_of(self.top, buffer)
+    }
+
+    /// Any window with everything inside it
+    pub fn compose_of<'a>(&'a self, window: u32, buffer: &'a mut Vec<u32>) -> Option<&'a [u32]> {
+        if self.has_cut(window) {
+            return self.compose_cut(window, buffer);
+        }
+        let top = self.surfaces.get(&window)?;
         // Avoid staging a whole frame when a single surface supplies every
         // pixel. Child composition below is opaque, including for depth 32.
         let front = top.children.iter().rev()

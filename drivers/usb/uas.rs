@@ -117,3 +117,47 @@ pub fn reply(iu: &[u8]) -> Option<Reply> {
         _ => None,
     }
 }
+
+/// Only a matching completion releases tag 1. An interrupted transfer leaves
+/// it reserved until the device is detached, including a failed command send.
+#[derive(Default)]
+pub(super) struct CommandSlot {
+    pending: bool,
+}
+
+impl CommandSlot {
+    pub(super) fn pending(&self) -> bool {
+        self.pending
+    }
+
+    pub(super) fn begin(&mut self, cdb: [u8; 16]) -> Result<[u8; 32], &'static str> {
+        if self.pending {
+            return Err("UAS previous command incomplete");
+        }
+        self.pending = true;
+        Ok(command(cdb))
+    }
+
+    pub(super) fn ready(&mut self, response: Reply, input: bool) -> Result<(), &'static str> {
+        match response {
+            Reply::ReadReady if input => Ok(()),
+            Reply::WriteReady if !input => Ok(()),
+            Reply::Complete(_) => {
+                self.pending = false;
+                Err("UAS missing data phase")
+            }
+            _ => Err("UAS wrong data direction"),
+        }
+    }
+
+    pub(super) fn finish(&mut self, response: Reply) -> Result<u32, &'static str> {
+        let Reply::Complete(status) = response else {
+            return Err("UAS missing completion");
+        };
+        self.pending = false;
+        if status != 0 {
+            return Err("UAS SCSI status");
+        }
+        Ok(0)
+    }
+}

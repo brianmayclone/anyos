@@ -30,6 +30,8 @@ pub mod expander;
 #[path = "../libs/libanyui/src/controls/groupbox.rs"]
 pub mod groupbox;
 fn mark_needs_layout() {}
+#[path = "../libs/libanyui/src/controls/date_entry.rs"]
+mod date_entry;
 #[path = "../libs/libanyui/src/controls/date_time_picker.rs"]
 mod date_time_picker;
 #[path = "../libs/libanyui/src/controls/split_view.rs"]
@@ -92,6 +94,7 @@ mod caret_tests;
 #[path = "anyui/long_text.rs"]
 mod long_text_tests;
 mod icon_button {
+    pub fn symbol_pixels(_: &str, _: bool, _: u32, _: u32) -> Option<Vec<u32>> { None }
     pub fn blit_alpha_opacity(_: &crate::draw::Surface, _: i32, _: i32, _: u32, _: u32, _: &[u32], _: u32) {}
 }
 #[path = "../libs/libanyui/src/sort_key.rs"]
@@ -104,6 +107,16 @@ mod table_selection_tests;
 mod tabbar;
 #[path = "anyui/tabs.rs"]
 mod tab_tests;
+#[path = "../libs/libanyui/src/controls/tile_grid/mod.rs"]
+mod tile_grid;
+#[path = "anyui/tiles.rs"]
+mod tile_tests;
+#[path = "../libs/libanyui/src/controls/suggestion_list.rs"]
+mod suggestion_list;
+#[path = "anyui/suggestions.rs"]
+mod suggestion_tests;
+#[path = "anyui/rich_reading.rs"]
+mod rich_reading_tests;
 #[path = "anyui/headings.rs"]
 mod heading_tests;
 #[path = "anyui/follow.rs"]
@@ -122,6 +135,8 @@ pub mod chrome;
 pub mod mark;
 #[path = "../libs/libanyui/src/controls/label.rs"]
 mod label;
+#[path = "../libs/libanyui/src/controls/field_progress.rs"]
+mod field_progress;
 #[path = "../libs/libanyui/src/controls/textfield.rs"]
 pub mod textfield;
 #[path = "../libs/libanyui/src/text_hit.rs"]
@@ -149,6 +164,9 @@ fn mark_needs_repaint() {}
 mod syscall {
     pub fn uptime_ms() -> u32 {
         0
+    }
+    pub fn year() -> u32 {
+        2027
     }
     pub fn open(_: &str, _: u32) -> u32 {
         u32::MAX
@@ -234,6 +252,7 @@ mod draw {
             Rect::new(0, 0, s.1, s.2),
         );
     }
+    pub(crate) fn blend_at(s: &Surface, x: i32, y: i32, color: u32) { fill_rect(s, x, y, 1, 1, color) }
     pub fn draw_border(_: &Surface, _: i32, _: i32, _: u32, _: u32, _: u32) {}
     pub fn draw_shadow_rounded_rect(
         _: &Surface,

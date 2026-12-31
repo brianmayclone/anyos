@@ -15,6 +15,7 @@ typedef void (*Ended)(id, SEL, id, NSInteger, void *);
 @end
 
 @implementation NSSavePanel (NSOldSheets)
+- (NSString *)directory { return [[self directoryURL] path]; }
 - (void)beginSheetForDirectory:(NSString *)p file:(NSString *)f modalForWindow:(NSWindow *)w modalDelegate:(id)d didEndSelector:(SEL)e contextInfo:(void *)x {
     if (p) [self setDirectory:p];
     if (f) [self setNameFieldStringValue:f];
@@ -22,6 +23,8 @@ typedef void (*Ended)(id, SEL, id, NSInteger, void *);
 }
 @end
 @implementation NSOpenPanel (NSOldSheets)
+- (NSInteger)runModalForTypes:(NSArray *)t { [self setAllowedFileTypes:t]; return [self runModal]; }
+- (NSInteger)runModalForDirectory:(NSString *)p file:(NSString *)f types:(NSArray *)t { [self setAllowedFileTypes:t]; return [self runModalForDirectory:p file:f]; }
 - (void)beginSheetForDirectory:(NSString *)p file:(NSString *)f types:(NSArray *)t modalForWindow:(NSWindow *)w modalDelegate:(id)d didEndSelector:(SEL)e contextInfo:(void *)x {
     [self setAllowedFileTypes:t];
     [self beginSheetForDirectory:p file:f modalForWindow:w modalDelegate:d didEndSelector:e contextInfo:x];

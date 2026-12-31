@@ -84,7 +84,8 @@ void check_inventory(void) {
     }
     if (usb_matching && usb_seen == 3)
         emit("PASS USB EXTENDED\n");
-    if (call(SYS_SYSINFO, 16, (uintptr_t)fan, sizeof(fan)) == 2 && fan[0] == 4660 && fan[1] == 0)
+    if (call(SYS_SYSINFO, 16, (uintptr_t)fan, sizeof(fan)) == 4 &&
+        fan[0] == 4660 && fan[1] == 0 && fan[2] == UINT32_MAX && fan[3] == UINT32_MAX)
         emit("PASS FAN\n");
     if (call(SYS_SYSINFO, 15, (uintptr_t)&method, 4) == 4 && method == 7)
         emit("PASS TPM\n");

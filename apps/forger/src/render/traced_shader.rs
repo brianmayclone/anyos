@@ -26,15 +26,15 @@ const CHANGES: [(&str, &str); 4] = [
 ];
 
 /// What changes in the shaders of the water. It lets light through, so what is
-/// known at its ground tells how much there is in the room. In the open that
-/// is all of it, and nothing changes.
+/// known at its ground tells how much there is in the room. Only where the sky
+/// hardly reaches, or steps in the bed of a lake would show as dark patches.
 const WET: [(&str, &str); 2] = [
     ("void main() {\n", "uniform sampler2D uTraced;\nuniform vec3 uTracing;\nuniform vec3 uOutside;\nvoid main() {\n"),
     (
-        "    vec3 color = mix(water, sky, fresnel) +",
+        "    vec3 color = (mix(water, sky, fresnel) + sparkle * 0.56) * min(1.0 + vBed, 1.0);",
         "    vec4 traced = texture2D(uTraced, gl_FragCoord.xy * uTracing.xy);
     vec3 room = clamp((traced.rgb + uOutside * traced.a * 0.6) * 1.3 / uOutside, 0.03, 1.0);
-    vec3 color = mix(water, sky, fresnel) * mix(vec3(1.0), sqrt(room), uTracing.z) +",
+    vec3 color = (mix(water, sky, fresnel) + sparkle * 0.56) * mix(vec3(min(1.0 + vBed, 1.0)), sqrt(room), uTracing.z * clamp(vBed * -3.0, 0.0, 1.0));",
     ),
 ];
 

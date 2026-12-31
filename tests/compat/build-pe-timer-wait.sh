@@ -5,7 +5,8 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 names="ExitProcess:4 CreateWaitableTimerW:12 SetWaitableTimer:24 CancelWaitableTimer:4 CloseHandle:4
-WaitForSingleObject:8 CreateThread:24 Sleep:4 GetTickCount:0 GetSystemTimeAsFileTime:4"
+WaitForSingleObject:8 CreateThread:24 Sleep:4 GetTickCount:0 GetSystemTimeAsFileTime:4
+OpenWaitableTimerW:12 OpenWaitableTimerA:12 GetLastError:0"
 build() {
     printf 'LIBRARY kernel32.dll\nEXPORTS\n' >"$work/k.def"
     for n in $names; do

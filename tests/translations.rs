@@ -7,6 +7,17 @@ mod catalog;
 use catalog::Catalog;
 use std::{collections::BTreeMap, path::PathBuf, process::Command};
 
+#[path = "../libs/stdlib/src/i18n/languages.rs"]
+mod languages;
+
+#[test]
+fn language_ids_survive_partial_media() {
+    assert_eq!(languages::choices(|_| true).1, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(languages::choices(|code| code == "pl"), ("English|Polski".into(), vec![0, 6]));
+    assert_eq!(languages::choices(|code| code == "es"), ("English|Español".into(), vec![0, 5]));
+    assert_eq!(languages::polish_month(12), "grudnia");
+}
+
 const SOURCE: &str = "sysroot/System/translations";
 
 fn size(lang: &str) -> u32 {
@@ -33,7 +44,9 @@ fn expected(lang: &str) -> BTreeMap<String, String> {
 #[test]
 fn every_text_of_every_language() {
     let folder = built("all");
-    for lang in ["de", "fr", "it", "gsw"] {
+    for lang in &languages::CODES[1..] {
+        let lang = *lang;
+        if matches!(lang, "es" | "pl") && !std::path::Path::new(SOURCE).join(format!("{lang}.json")).exists() { continue; }
         let mut texts = if lang == "gsw" { expected("de") } else { BTreeMap::new() };
         texts.extend(expected(lang));
         let fallback = if lang == "gsw" { size("de") } else { 0 };

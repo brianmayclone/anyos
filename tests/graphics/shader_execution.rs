@@ -865,13 +865,13 @@ fn mat3_products_preserve_the_column_layout_in_a_local_matrix() {
 mod forger_gpu;
 
 /// Where the shader of the land puts a point that lies this far away.
-fn seen_at(p: &ir::Program, away: f32, morph: [f32; 4], at: [f32; 3], uv: [f32; 2], stuff: f32) -> [f32; 4] {
+fn seen_at(p: &ir::Program, away: f32, morph: [f32; 3], at: [f32; 3], uv: [f32; 2], stuff: f32) -> [f32; 4] {
     let mut uniforms = Vec::new();
     for u in &p.uniforms {
         match u.name.as_str() {
             "uMVP" | "uLightMVP" => uniforms.extend([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]]),
             "uEye" => uniforms.push([at[0] - away, 70.0, at[2], 0.0]),
-            "uMorph" => uniforms.push(morph),
+            "uMorph" => uniforms.push([morph[0], morph[1], morph[2], 0.0]),
             _ => uniforms.push([0.0; 4]),
         }
     }
@@ -894,21 +894,17 @@ fn seen_at(p: &ir::Program, away: f32, morph: [f32; 4], at: [f32; 3], uv: [f32; 
 #[test]
 fn shapes_reach_the_next_level_of_detail_step_by_step() {
     let p = compile(forger_gpu::VS_TERRAIN, GL_VERTEX_SHADER).unwrap();
-    let morph = [2.0, 70.0, 1.0 / 30.0, 1.0];
-    // A leaf, and a point of the ground that has to sink by six blocks.
-    let leaf = |away| seen_at(&p, away, morph, [103.2, 81.1, -40.7], [-0.3, 0.2], 0.65);
+    let morph = [70.0, 1.0 / 30.0, 1.0];
+    // A point of the ground that has to sink by six blocks.
     let land = |away| seen_at(&p, away, morph, [102.0, 80.0, -41.0], [-0.03, (0.5 - 6.0 / 64.0) * 0.125], 0.0128);
-    assert_eq!(leaf(60.0)[..3], [103.2, 81.1, -40.7]);
-    assert_eq!(leaf(101.0)[..3], [104.0, 82.0, -40.0]);
     assert!((land(60.0)[1] - 80.0).abs() < 0.001 && (land(101.0)[1] - 74.0).abs() < 0.01, "{:?}", land(101.0));
     for i in 0..1000 {
         let away = 60.0 + i as f32 * 0.05;
-        for (a, b) in [(leaf(away), leaf(away + 0.05)), (land(away), land(away + 0.05))] {
-            assert!((0..3).all(|k| (a[k] - b[k]).abs() < 0.02), "jumps at {away}");
-        }
+        let (a, b) = (land(away), land(away + 0.05));
+        assert!((0..3).all(|k| (a[k] - b[k]).abs() < 0.02), "jumps at {away}");
     }
-    // Stone, wood and tufts of grass stay where they are.
-    for (uv, stuff) in [([0.3, 0.2], 0.0), ([-0.3, 0.2], 0.0), ([-0.3, 0.2], 0.35)] {
+    // Stone, wood, leaves and tufts of grass stay where they are.
+    for (uv, stuff) in [([0.3, 0.2], 0.0), ([-0.3, 0.2], 0.0), ([-0.3, 0.2], 0.35), ([-0.3, 0.2], 0.65)] {
         assert_eq!(seen_at(&p, 200.0, morph, [103.2, 81.1, -40.7], uv, stuff)[..3], [103.2, 81.1, -40.7]);
     }
 }
@@ -955,5 +951,31 @@ fn foam_follows_high_water_onto_the_land() {
     // Just risen water is not foam as a whole, only its edge.
     for rise in [0.08, 0.1, 0.15, 0.2] {
         assert!(shore(rise, [-1.0, 0.0]) < 0.35, "all white at {rise}: {}", shore(rise, [-1.0, 0.0]));
+    }
+}
+
+#[test]
+fn nested_discard_skips_only_selected_fragments() {
+    let p = compile("uniform vec2 flags; void main() {
+        if (flags.x > 0.0) {
+            if (flags.y > 0.0) { gl_FragColor = vec4(0.0); } else { discard; }
+        }
+        gl_FragColor = vec4(1.0);
+    }", types::GL_FRAGMENT_SHADER).unwrap();
+    let mut exec = backend_sw::ShaderExec::new(p.num_regs, 0);
+    for (x, y, discard) in [(0., 0., false), (1., 0., true), (1., 1., false), (0., 1., false)] {
+        exec.reset_fragment();
+        exec.execute(&p, &[], &[[x, y, 0., 0.]], None, |_, _, _| unreachable!());
+        assert_eq!(exec.discarded, discard);
+        if !discard {
+            assert_eq!(exec.frag_color, [1.; 4]);
+        }
+    }
+    for (source, reason) in [
+        ("void main() { for (int i=0; i<0; i=i+1) { if (true) discard; } }", "inside a loop"),
+        ("void helper() { if (true) discard; } void main() { gl_FragColor = vec4(1.0); }", "outside main"),
+    ] {
+        let error = compile(source, types::GL_FRAGMENT_SHADER).err().unwrap();
+        assert!(error.contains(reason), "{error}");
     }
 }

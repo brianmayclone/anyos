@@ -28,6 +28,10 @@ pub mod chosen;
 pub mod crosshair;
 #[path = "ui/breath.rs"]
 mod breath;
+#[path = "ui/tome.rs"]
+pub mod tome;
+#[path = "ui/terminal.rs"]
+pub mod terminal;
 #[path = "ui/diary.rs"]
 pub mod diary;
 #[path = "ui/chart.rs"]

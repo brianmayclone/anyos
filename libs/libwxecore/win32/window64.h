@@ -57,6 +57,7 @@ typedef struct {
     const u16 *class_name; // of a control drawn by the desktop
     uintptr_t front;       // the program's procedure before such a control, see derived64.h
     int front_ended;
+    int drawn; // see sibling_layer.h
 } Window64;
 static Window64 bindings[WINDOWS];
 #define MESSAGE_ONLY (UINTPTR_MAX - 2) // HWND_MESSAGE as parent

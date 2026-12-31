@@ -10,6 +10,7 @@ void free(void *);
 const u32 *wxe_source_pixels(u32, int *, int *);
 void wxe_repaint_layer(u32 window);
 int wxe_layer_attributes(u32 window, int set, u32 *value);
+int wxe_own_window(u32);
 enum { CHILD_LAYER = 0x184, LAYER_PIXELS = 0x18a, FIRST_CHILD = 0x40000000, EXTENT = 4096 };
 
 static int fail(u32 error) {
@@ -21,6 +22,7 @@ static int layered(u32 window) { return (GetWindowLongW(window, -20) & 0x80000) 
 // The program supplies the whole picture.
 static int update(u32 window, const int *place, const int *extent, u32 source, const int *origin, u32 key,
                   const u8 *blend, u32 flags, int fixed) {
+    if (!wxe_own_window(window)) return fail(1400);
     if (!layered(window) || window >= FIRST_CHILD || flags > 4 || !extent != !source ||
         ((flags & 2) && (!blend || blend[0] || blend[3] > 1)))
         return fail(87);

@@ -152,6 +152,7 @@ fn system(dll: &str) -> bool {
             | "kbdsg.dll"
             | "kbdfr.dll"
             | "kbdpl1.dll"
+            | "kbdsp.dll"
             | "d3d9.dll"
             | "ddraw.dll"
             | "dsound.dll"
@@ -316,10 +317,16 @@ fn link(
             } else if let Some(base) = mapped {
                 crate::syscall::windows::resolve_user_export_by_ordinal(base, raw as u16, 0)
                     .map(|a| a as u32)
-            } else if dll == "comctl32.dll" && raw == 0x8000_0011 {
-                exports.get("InitCommonControls").copied()
-            } else if dll == "comctl32.dll" && raw == 0x8000_017d {
-                exports.get("LoadIconWithScaleDown").copied()
+            } else if dll == "comctl32.dll" {
+                // Keep the dynamic imports in win32/runtime.c in sync.
+                match raw & 0x7fff_ffff {
+                    17 => exports.get("InitCommonControls"),
+                    344 => exports.get("TaskDialog"),
+                    345 => exports.get("TaskDialogIndirect"),
+                    381 => exports.get("LoadIconWithScaleDown"),
+                    _ => None,
+                }
+                .copied()
             } else if dll == "shell32.dll" && raw == 0x8000_00a5 {
                 exports.get("SHCreateDirectory").copied()
             } else if dll == "shell32.dll" && raw == 0x8000_02a8 {
@@ -354,6 +361,7 @@ fn link(
                     8 => exports.get("MsiCloseHandle"),
                     17 => exports.get("MsiCreateRecord"),
                     18 => exports.get("MsiDatabaseApplyTransformA"),
+                    19 => exports.get("MsiDatabaseApplyTransformW"),
                     31 => exports.get("MsiDatabaseOpenViewA"),
                     32 => exports.get("MsiDatabaseOpenViewW"),
                     33 => exports.get("MsiDoActionA"),
@@ -445,10 +453,13 @@ fn link(
                     203 => exports.get("MsiProvideQualifiedComponentExW"),
                     205 => exports.get("MsiEnumRelatedProductsW"),
                     206 => exports.get("MsiSetFeatureAttributesA"),
+                    209 => exports.get("MsiSourceListClearAllW"),
+                    232 => exports.get("MsiOpenPackageExW"),
                     238 => exports.get("MsiRemovePatchesW"),
                     246 => exports.get("MsiEnumProductsExW"),
                     248 => exports.get("MsiGetProductInfoExW"),
                     256 => exports.get("MsiSourceListAddSourceExW"),
+                    266 => exports.get("MsiSourceListGetInfoW"),
                     281 => exports.get("MsiSetExternalUIRecord"),
                     _ => None,
                 }
@@ -714,10 +725,11 @@ pub(super) fn load(
     pd: PhysAddr,
     mut info: PeImageInfo,
     path: &str,
-    args: &str,
+    line: args::CommandLine<'_>,
     environment: Option<Vec<String>>,
     place: crate::syscall::windows::background::Place,
 ) -> Result<super::super::LoadResult, &'static str> {
+    let args = line.args;
     let mut runtime = crate::fs::vfs::read_file_to_vec(RUNTIME_PATH)
         .map_err(|_| "wxe: missing SysWOW64 runtime")?;
     let mut rt = inspect_pe(&runtime, true)?;
@@ -811,7 +823,7 @@ pub(super) fn load(
         modules.len()
     );
     let image = native_to_windows_image_path(path);
-    let command = build_windows_command_line(&image, args);
+    let command = line.text(&image);
     let nt_build = crate::syscall::windows::child_nt_build();
     let variables = variables::Block::new(VARIABLES, &env, 4).ok_or("wxe: environment too large")?;
     pages += allocate(pd, VARIABLES, (variables.bytes.len() as u64).div_ceil(PAGE_SIZE))?;
@@ -946,6 +958,15 @@ pub(super) fn load(
     })
 }
 
+/// LoadLibrary of a program, such as the library with the code of a .NET
+/// program: only its pages are wanted. As on Windows nothing in it runs and
+/// its imports stay as they are in the file.
+fn as_loaded_program(info: &mut PeImageInfo) {
+    info.entry_rva = 0;
+    info.tls_rva = 0;
+    info.tls_size = 0;
+}
+
 fn read_plugin(path: &str) -> Result<(Vec<u8>, PeImageInfo), &'static str> {
     // Drive C links to libraries of the system.
     let file = match super::image::Library32::open(path) {
@@ -954,9 +975,12 @@ fn read_plugin(path: &str) -> Result<(Vec<u8>, PeImageInfo), &'static str> {
         _ => return Err("wxe: PE32 plugin access denied"),
     };
     let data = file.read().map_err(|_| BAD)?;
-    let info = inspect_pe(&data, true)?;
-    if !info.i386 || !info.is_dll {
+    let mut info = inspect_pe(&data, true)?;
+    if !info.i386 {
         return Err("wxe: not an i386 DLL");
+    }
+    if !info.is_dll {
+        as_loaded_program(&mut info);
     }
     if info.size_of_image > 128 << 20 {
         return Err("wxe: PE32 plugin image exceeds 128 MiB");
@@ -979,6 +1003,9 @@ pub(crate) fn plugin_dependency32(
     loop {
         let at = chain.last().map_or(path, |(_, p)| p.as_str());
         let (data, info) = read_plugin(at)?;
+        if !info.is_dll {
+            break;
+        }
         modules::bind(assemblies, app, &data, &info);
         let beside = at.rsplit_once('/').map_or("", |(dir, _)| dir);
         let mut next = None;
@@ -1027,7 +1054,7 @@ pub(crate) fn load_plugin32(
 ) -> Result<(WxeProcessModuleInit, u64, Bound), &'static str> {
     let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
     let (mut data, mut info) = read_plugin(path)?;
-    let uses = modules::dependencies(&data, &info, false)?;
+    let uses = if info.is_dll { modules::dependencies(&data, &info, false)? } else { Vec::new() };
     let size = align_up(info.size_of_image as u64, PAGE_SIZE);
     let from = end.max(0x3000_0000);
     let free = |from| crate::memory::vma::image_gap(pd, from, size, RUNTIME);
@@ -1063,7 +1090,9 @@ pub(crate) fn load_plugin32(
     };
     let pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
     let result = (|| {
-        link(pd, &data, &info, None, &imports.0, &[], loaded, &mut imports.1)?;
+        if info.is_dll {
+            link(pd, &data, &info, None, &imports.0, &[], loaded, &mut imports.1)?;
+        }
         if let Some(idx) = index {
             copy_to_user_pd(pd, base + idx as u64, &slot.to_le_bytes());
         }

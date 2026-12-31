@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import struct
+from typing import NamedTuple
 
 
 def require(condition, message):
@@ -20,7 +21,24 @@ def entry_type(image, guest_path):
     return _access(image, guest_path, None)
 
 
-def _access(image, guest_path, output):
+class EntryMetadata(NamedTuple):
+    name: str
+    uid: int
+    gid: int
+    mode: int
+
+
+def entry_metadata(image, guest_path):
+    """Stored basename and native ownership bits for an anyOS exFAT entry."""
+    return _access(image, guest_path, None, metadata=True)
+
+
+def directory_entries(image, guest_path):
+    """Return all live names including duplicates, or None for a missing directory."""
+    return _access(image, guest_path, None, listing=True)
+
+
+def _access(image, guest_path, output, *, metadata=False, listing=False):
     with image.open("rb") as disk:
         def read(offset, length):
             disk.seek(offset)
@@ -62,7 +80,7 @@ def _access(image, guest_path, output):
                 if length is None and cluster >= 0xfffffff8:
                     break
 
-        def lookup(directory, name):
+        def contents(directory):
             entries = (block[i:i + 32] for block in blocks(*directory)
                        for i in range(0, len(block), 32))
             for entry in entries:
@@ -75,31 +93,43 @@ def _access(image, guest_path, output):
                         and extra[0][0] == 0xc0, "invalid directory entry")
                 stream = extra[0]
                 raw = b"".join(e[2:] for e in extra[1:] if e[0] == 0xc1)
-                if raw[:stream[3] * 2].decode("utf-16le").casefold() == name.casefold():
+                stored = raw[:stream[3] * 2].decode("utf-16le")
+                yield stored, entry, stream
+
+        def lookup(directory, name):
+            for stored, entry, stream in contents(directory):
+                if stored.casefold() == name.casefold():
+                    # Native uid/gid/mode, as read by kernel/src/fs/exfat.rs.
+                    info = EntryMetadata(stored, *struct.unpack_from("<HHH", entry, 6)) if metadata else None
                     first, length = struct.unpack_from("<IQ", stream, 20)
                     valid, = struct.unpack_from("<Q", stream, 8)
                     # mkimage encodes FAT-chained directories with zero stream
                     # length. Walk their FAT chain just like the volume root.
                     if entry[4] & 0x10 and not length and not valid and not stream[1] & 2:
-                        return (first, None, False), None, True
+                        return (first, None, False), None, True, info
                     # A file may have no initialized bytes. The final truncate
                     # supplies zeros between ValidDataLength and DataLength.
                     require(valid <= length <= count * 4096, "invalid stream length")
                     require(not (entry[4] & 0x10) or length > 0, "empty directory stream")
-                    return (first, length, bool(stream[1] & 2)), valid, bool(entry[4] & 0x10)
+                    return (first, length, bool(stream[1] & 2)), valid, bool(entry[4] & 0x10), info
             return None
 
-        current, directory = (root, None, False), True
-        for part in guest_path.strip("/").split("/"):
+        current, directory, info = (root, None, False), True, None
+        for part in ([] if listing and guest_path == "/" else guest_path.strip("/").split("/")):
             require(directory and part not in ("", ".", ".."), "invalid guest path")
             entry = lookup(current, part)
             if entry is None:
                 if output is None:
                     return None
                 raise FileNotFoundError(part)
-            current, valid, directory = entry
+            current, valid, directory, info = entry
             if directory:
                 require(valid == current[1], "partially initialized directory")
+        if listing:
+            require(directory, "expected a directory")
+            return [name for name, _, _ in contents(current)]
+        if metadata:
+            return info
         if output is None:
             return "directory" if directory else "file"
         require(not directory, "expected a file")

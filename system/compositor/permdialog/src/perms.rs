@@ -55,7 +55,7 @@ pub const PERM_GROUPS: &[PermGroup] = &[
     PermGroup {
         mask: CAP_PRINT,
         name: "Printing",
-        desc: "Manage your print jobs and send documents to the printer",
+        desc: "Print documents and manage your print jobs",
     },
     PermGroup {
         mask: CAP_HYPERVISOR,

@@ -20,6 +20,7 @@ pub fn lines() -> Vec<Line> {
         ("Game", "Made by the anyOS contributors. Free software with the MIT license."),
         ("Voices", "Made with artificial intelligence by ElevenLabs. None of them belongs to a real person."),
         ("Typeface", "Inter by The Inter Project Authors, with the SIL Open Font License."),
+        ("Smooth edges", "SMAA by Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez. FidelityFX Super Resolution by AMD. Both with the MIT license."),
     ] {
         all.push(Line::Head(t(head)));
         all.push(Line::Text(t(text)));

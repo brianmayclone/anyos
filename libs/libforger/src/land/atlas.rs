@@ -4,7 +4,8 @@
 
 use alloc::vec::Vec;
 
-use super::{wild, Region};
+use super::cove::Cove;
+use super::{wild, Lines, Region};
 use crate::world::SEA_LEVEL;
 
 /// Places around one that are taken together, twice.
@@ -16,6 +17,7 @@ type Place = [f32; 5];
 
 pub struct Atlas {
     seed: u32,
+    lake: Option<Cove>,
     /// Its north-western corner, blocks between two places, places on a side.
     corner: [i32; 2],
     scale: i32,
@@ -29,8 +31,8 @@ fn blend(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
 }
 
 impl Atlas {
-    pub fn new(seed: u32, middle: [i32; 2], scale: i32, side: i32) -> Self {
-        Self { seed, corner: middle.map(|m| m - side / 2 * scale), scale, side, places: Vec::new() }
+    pub fn new(lines: &Lines, middle: [i32; 2], scale: i32, side: i32) -> Self {
+        Self { seed: lines.of.seed, lake: lines.cove(), corner: middle.map(|m| m - side / 2 * scale), scale, side, places: Vec::new() }
     }
 
     /// Look at the next row. False once all are known.
@@ -71,6 +73,15 @@ impl Atlas {
         }
     }
 
+    /// How much of a place is the still lake. It is part of no wild land.
+    fn lake(&self, x: i32, y: i32) -> f32 {
+        const PARTS: i32 = 6;
+        let Some(lake) = &self.lake else { return 0.0 };
+        let at = |v: i32, part: i32, k: usize| self.corner[k] + v * self.scale + (2 * part + 1 - PARTS) * self.scale / (2 * PARTS);
+        let parts = (0..PARTS * PARTS).filter(|i| lake.wet(at(x, i % PARTS, 0), at(y, i / PARTS, 1)));
+        parts.count() as f32 / (PARTS * PARTS) as f32
+    }
+
     /// The colours of all places, row by row.
     pub fn colors(mut self) -> Vec<u32> {
         self.smooth();
@@ -90,7 +101,7 @@ impl Atlas {
             // Light from the north west.
             let slope = (height - at(x - 1, y)[0]) + (height - at(x, y - 1)[0]);
             c = blend(c, if slope > 0.0 { [255.0, 246.0, 220.0] } else { [58.0, 42.0, 28.0] }, slope.abs().min(8.0) * 0.026);
-            c = blend(c, [84.0, 134.0, 156.0], (wet - 0.12) * 3.2);
+            c = blend(c, [84.0, 134.0, 156.0], (wet.max(self.lake(x, y)) - 0.12) * 3.2);
             c.iter().fold(0xFF, |out, v| out << 8 | *v as u32)
         };
         (0..side * side).map(|n| color(n % side, n / side)).collect()

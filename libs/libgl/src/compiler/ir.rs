@@ -169,6 +169,8 @@ pub enum Inst {
 
     /// Discard the current fragment (fragment shader only).
     Discard,
+    /// Kill the fragment if the first component of the predicate is nonzero.
+    DiscardIf(Reg),
 }
 
 /// One vec4 register for every matrix column or scalar/vector uniform.
@@ -231,4 +233,17 @@ pub fn link_varyings(vs: &Program, fs: &mut Program, capacity: usize) -> bool {
     // the fragment shader does not read a vertex output.
     fs.varyings = vs.varyings.clone();
     true
+}
+
+impl Inst {
+    pub fn is_discard(&self) -> bool {
+        matches!(self, Inst::Discard | Inst::DiscardIf(_))
+    }
+}
+
+impl Program {
+    /// Depth-only and material shortcuts cannot bypass a fragment kill.
+    pub fn discards(&self) -> bool {
+        self.instructions.iter().any(Inst::is_discard)
+    }
 }

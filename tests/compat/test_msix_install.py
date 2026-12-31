@@ -23,15 +23,18 @@ CORRUPT, NO_SIGNATURE, BAD_DIGEST = "80080206", "800b0100", "80096010"
 BLOCK_MAP, BAD_BLOCK, MANIFEST = "80080205", "80080207", "80080204"
 
 
-def build(folder):
+def build(folder, *, stage=False):
     wxe, zlib_dir = REPO / "libs/libwxecore/win32", REPO / "third_party/libgit2/deps/zlib"
     bear = REPO / "third_party/bearssl"
     out = folder / "msix_host"
-    flags = ["-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-fshort-wchar", "-fno-builtin",
-             "-D__declspec(x)=", "-D__stdcall=", "-w", "-DZ_SOLO", "-I", bear / "inc", "-I", bear / "src", "-I", zlib_dir]
+    flags = ["-O1", "-g", "-no-pie", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-fshort-wchar", "-fno-builtin",
+             "-D__declspec(x)=", "-D__stdcall=", "-D__cdecl=", "-w", "-DZ_SOLO", "-I", bear / "inc", "-I", bear / "src", "-I", zlib_dir]
     sources = [wxe / f"{n}.c" for n in ("msix_archive", "msix_deploy", "package_identity", "package_inventory", "xml_parser", "xml_query")]
     sources += [zlib_dir / f"{n}.c" for n in ("inflate", "inftrees", "inffast", "adler32", "crc32", "zutil")]
     sources += [bear / "src" / f"{n}.c" for n in ("hash/sha2small", "codec/dec32be", "codec/enc32be")]
+    if stage:
+        flags.extend(["-DWXE_STAGE_HOST", "-ffunction-sections", "-Wl,--gc-sections", "-I", wxe])
+        sources.extend([Path(__file__).with_name("winrt_stage_host.c"), wxe / "package_manager.c"])
     subprocess.run(["gcc", *flags, Path(__file__).with_name("msix_host.c"), *sources, "-o", out], check=True)
     return out
 

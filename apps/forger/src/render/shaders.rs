@@ -92,11 +92,18 @@ uniform float uVeil;
 
 macro_rules! sky_radiance {
     () => {
-        "
+        sky_radiance!("    sky = mix(sky, uSkyBottom, clamp(-ray.y * 4.0, 0.0, 1.0));
+")
+    };
+    // Water never mirrors what is below the horizon.
+    ($below:expr) => {
+        concat!(
+            "
     float elevation = clamp(ray.y * 1.45, 0.0, 1.0);
     vec3 sky = mix(uSkyHorizon, uSkyTop, elevation);
-    sky = mix(sky, uSkyBottom, clamp(-ray.y * 4.0, 0.0, 1.0));
-    float light = dot(ray, uSunDir);
+",
+            $below,
+            "    float light = dot(ray, uSunDir);
     float disc = clamp((light - uSunSize) * 1800.0, 0.0, 1.0);
     float glow = clamp((light - 0.91) * 11.1, 0.0, 1.0);
     sky = mix(sky, uSunColor, glow * glow * 0.52 * uSunOpacity);
@@ -113,6 +120,7 @@ macro_rules! sky_radiance {
     vec3 vapor = mix(uSkyHorizon, uSunColor, 0.62 * uSunOpacity);
     sky = mix(sky, vapor, cover * edge * 0.84 * clamp(travel, 0.0, 1.0));
 "
+        )
     };
 }
 
@@ -121,6 +129,9 @@ pub const FS_SKY: &str = concat!(
     "uniform sampler2D uClouds;
 uniform vec4 uFront;
 uniform vec3 uFrontColor;
+uniform vec3 uFallFrom;
+uniform vec3 uFallTo;
+uniform vec2 uFall;
 varying vec2 vPos;
 uniform vec3 uCamFwd;
 uniform vec3 uCamRight;
@@ -354,7 +365,8 @@ void main() {
     vec3 water = mix(shallow, deep, vDepth) * (0.32 + 0.78 * uBrightness);
     float caustic = max(1.0 - 4.5 * abs(a + b + fine * 0.46), 0.0);
     water += vec3(0.22, 0.27, 0.19) * caustic * caustic * vBed;
-    float glint = clamp((dot(ray, uSunDir) - 0.987) * 78.0, 0.0, 1.0);
+    float toward = dot(ray, uSunDir);
+    float glint = clamp((toward - 0.987) * 78.0, 0.0, 1.0);
     vec3 sparkle = uSunColor * (glint * glint * uSunOpacity * openSky);
     // Below ground it is as dark as the rock around it.
     vec3 color = (mix(water, sky, fresnel) + sparkle * 0.56) * min(1.0 + vBed, 1.0);
@@ -414,7 +426,7 @@ macro_rules! four_steps {
 }
 
 pub const FS_REFLECT: &str = water!(concat!(
-    sky_radiance!(),
+    sky_radiance!(""),
     "
     openSky *= 1.0 - cover * edge * 0.8;
     // The local texture stacks 32 horizontal 128x128 slices vertically.
@@ -489,7 +501,7 @@ pub const FS_REFLECT: &str = water!(concat!(
 /// Water that looks up what it mirrors in a picture, see mirror.rs. Waves push
 /// the place about, up and down more than aside.
 pub const FS_MIRRORED: &str = water!(concat!(
-    sky_radiance!(),
+    sky_radiance!(""),
     "
     openSky *= 1.0 - cover * edge * 0.8;
     vec2 at = vec2(vPlace.x, -vPlace.y) / vPlace.z * 0.5 + 0.5;

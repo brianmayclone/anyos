@@ -13,11 +13,16 @@ struct Provider {
     id: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
-const PROVIDERS: [Provider; 6] = [
+const PROVIDERS: [Provider; 10] = [
     Provider {
         name: "Direct3D 9",
         id: "/System/share/wxe/d3d9.id",
         files: &[("/System/share/wxe/d3d9.dll", "Windows/SysWOW64/wxe-d3d9.dll")],
+    },
+    Provider {
+        name: "Direct3D 9 for 64-bit programs",
+        id: "/System/share/wxe/d3d9_64.id",
+        files: &[("/System/share/wxe/d3d9_64.dll", "Windows/System32/wxe-d3d9.dll")],
     },
     Provider {
         name: "Direct3D 11",
@@ -47,6 +52,25 @@ const PROVIDERS: [Provider; 6] = [
             ("/System/share/wxe/d3d12core.dll", "Windows/System32/d3d12core.dll"),
         ],
     },
+    // Programs that use Vulkan themselves. vulkan_registry.rs names the drivers.
+    Provider {
+        name: "The Vulkan loader",
+        id: "/System/share/wxe/vulkan_loader.id",
+        files: &[
+            ("/System/share/wxe/vulkan_loader.dll", "Windows/System32/vulkan-1.dll"),
+            ("/System/share/wxe/wxe-vulkan.json", "Windows/System32/wxe-vulkan.json"),
+            ("/System/share/wxe/wxe-vulkan-card.json", "Windows/System32/wxe-vulkan-card.json"),
+        ],
+    },
+    // On its own: a program may have brought a loader for one kind of programs only.
+    Provider {
+        name: "The Vulkan loader for 32-bit programs",
+        id: "/System/share/wxe/vulkan_loader.id",
+        files: &[
+            ("/System/share/wxe/vulkan_loader_32.dll", "Windows/SysWOW64/vulkan-1.dll"),
+            ("/System/share/wxe/wxe-vulkan.json", "Windows/SysWOW64/wxe-vulkan.json"),
+        ],
+    },
     // The same compiler for both kinds of programs.
     Provider {
         name: "The shader compiler",
@@ -62,6 +86,14 @@ const PROVIDERS: [Provider; 6] = [
         files: &[
             ("/System/share/wxe/opengl32.dll", "Windows/System32/opengl32.dll"),
             ("/System/share/wxe/wxe_gallium_wgl.dll", "Windows/System32/wxe_gallium_wgl.dll"),
+        ],
+    },
+    Provider {
+        name: "OpenGL for 32-bit programs",
+        id: "/System/share/wxe/opengl_32.id",
+        files: &[
+            ("/System/share/wxe/opengl32_32.dll", "Windows/SysWOW64/opengl32.dll"),
+            ("/System/share/wxe/wxe_gallium_wgl_32.dll", "Windows/SysWOW64/wxe_gallium_wgl.dll"),
         ],
     },
 ];

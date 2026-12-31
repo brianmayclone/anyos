@@ -206,7 +206,7 @@ fn glyph(c: char) -> Option<&'static [u8]> {
     // The order of tools/boot_font.py
     let index = match c {
         ' '..='~' => c as usize - 32,
-        _ => 95 + "ÄÖÜäöüß".chars().position(|known| known == c)?,
+        _ => 95 + "ÄÖÜäöüßÁÉÍÓÚÑáéíóúñ¿¡ĄĆĘŁŃŚŹŻąćęłńśźż".chars().position(|known| known == c)?,
     };
     let size = 1 + CELL_W * CELL_H;
     let at = 2 + index * size;

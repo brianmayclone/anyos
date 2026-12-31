@@ -3,7 +3,7 @@
 use crate::cipher_suite::CipherSuite;
 use crate::crypto::{chacha20poly1305, gcm};
 use crate::error::TlsError;
-use crate::handshake::{extensions, tls12, tls13, NegotiatedVersion};
+use crate::handshake::{extensions, retry, tls12, tls13, NegotiatedVersion};
 use crate::record::{
     ContentType, ProtocolVersion, RecordHeader, MAX_RECORD_PAYLOAD, RECORD_HEADER_SIZE,
 };
@@ -50,40 +50,42 @@ impl TlsConnection {
         if transport_random(&mut client_random) != 32 {
             return Err(TlsError::KeyExchangeFailed);
         }
-        let client_hello = shares.client_hello(&client_random, host);
-
-        // Start transcript
-        let mut transcript = Vec::with_capacity(4096);
-        transcript.extend_from_slice(&client_hello);
-
-        // Send ClientHello record
+        // Everything the client sent and received before the ServerHello
+        let mut client_hello = shares.client_hello(&client_random, host);
         send_plaintext_record(fd, ContentType::Handshake as u8, &client_hello)?;
+        let mut server_hello = recv_server_hello(fd, false)?;
+        let mut version = detect_version(&server_hello);
+        let mut sent = retry::FIRST.to_vec();
 
-        // Receive ServerHello
-        let (content_type, mut server_hello) = recv_record(fd)?;
-        if content_type == ContentType::Alert as u8 {
-            return Err(TlsError::AlertReceived);
-        }
-        // A long ServerHello may continue in the next record.
-        while tls12::message_length(&server_hello).is_none_or(|length| server_hello.len() < length) {
-            let (content_type, more) = recv_record(fd)?;
-            if content_type != ContentType::Handshake as u8 || more.is_empty() {
+        if version == NegotiatedVersion::Tls13 && retry::is_retry(&server_hello) {
+            // Nothing else may follow in the same message.
+            if tls12::message_length(&server_hello) != Some(server_hello.len()) {
                 return Err(TlsError::UnexpectedMessage);
             }
-            server_hello.extend_from_slice(&more);
+            let suite = parse_cipher_suite(&server_hello)?;
+            if !CipherSuite::TLS13_SUITES.contains(&suite) {
+                return Err(TlsError::NoCipherSuite);
+            }
+            let (second, groups) =
+                retry::client_hello(&shares, &client_random, host, &server_hello)?;
+            sent = groups;
+            send_plaintext_record(fd, ContentType::Handshake as u8, &second)?;
+            client_hello = retry::transcript(suite, &client_hello, &server_hello, &second);
+            server_hello = recv_server_hello(fd, true)?;
+            version = detect_version(&server_hello);
+            // The server has to keep to its choice, and may ask only once.
+            if version != NegotiatedVersion::Tls13
+                || retry::is_retry(&server_hello)
+                || parse_cipher_suite(&server_hello)? != suite
+            {
+                return Err(TlsError::UnexpectedMessage);
+            }
         }
-        if server_hello.is_empty() || server_hello[0] != 0x02 {
-            return Err(TlsError::UnexpectedMessage);
-        }
-        transcript.extend_from_slice(&server_hello);
-
-        // Determine negotiated version
-        let version = detect_version(&server_hello);
 
         match version {
             NegotiatedVersion::Tls13 => {
                 // Continue TLS 1.3 handshake from the ServerHello we already received.
-                let hs = do_tls13_continuation(fd, &shares, &client_hello, &server_hello, verify)?;
+                let hs = do_tls13_continuation(fd, &shares, &sent, &client_hello, &server_hello, verify)?;
                 if verify {
                     crate::trust::verify(&hs.peer_chain, host)?;
                 }
@@ -462,14 +464,39 @@ fn recv_exact_raw(fd: u32, buf: &mut [u8]) -> Result<(), TlsError> {
     Ok(())
 }
 
+/// The ServerHello, and in TLS 1.2 perhaps messages behind it. After a second
+/// ClientHello the server may first send a ChangeCipherSpec, which means nothing.
+fn recv_server_hello(fd: u32, second: bool) -> Result<Vec<u8>, TlsError> {
+    let (mut content_type, mut hello) = recv_record(fd)?;
+    if second && content_type == ContentType::ChangeCipherSpec as u8 {
+        (content_type, hello) = recv_record(fd)?;
+    }
+    if content_type == ContentType::Alert as u8 {
+        return Err(TlsError::AlertReceived);
+    }
+    // A long ServerHello may continue in the next record.
+    while tls12::message_length(&hello).is_none_or(|length| hello.len() < length) {
+        let (content_type, more) = recv_record(fd)?;
+        if content_type != ContentType::Handshake as u8 || more.is_empty() {
+            return Err(TlsError::UnexpectedMessage);
+        }
+        hello.extend_from_slice(&more);
+    }
+    if hello.first() != Some(&0x02) {
+        return Err(TlsError::UnexpectedMessage);
+    }
+    Ok(hello)
+}
+
 const CERTIFICATE: u8 = 11;
 const CERTIFICATE_VERIFY: u8 = 15;
 const FINISHED: u8 = 20;
 
 /// Continue TLS 1.3 handshake after we've already exchanged ClientHello/ServerHello.
-fn do_tls13_continuation(
+pub(crate) fn do_tls13_continuation(
     fd: u32,
     shares: &tls13::ClientShares,
+    sent: &[u16],
     client_hello: &[u8],
     server_hello: &[u8],
     verify: bool,
@@ -477,6 +504,10 @@ fn do_tls13_continuation(
     // Parse ServerHello for cipher suite and key share
     let (cipher_suite, (group, server_key_data)) = parse_server_hello_full(server_hello)?;
 
+    // Only a group whose public key the server got (RFC 8446 section 4.2.8)
+    if !sent.contains(&group) {
+        return Err(TlsError::KeyExchangeFailed);
+    }
     let shared_secret = shares.agree(group, &server_key_data)?;
 
     // Build transcript from the messages we already have
@@ -722,7 +753,7 @@ fn parse_server_hello_full(server_hello: &[u8]) -> Result<(CipherSuite, (u16, Ve
 
 // -- Crypto helpers (reused from tls13 module pattern) --
 
-fn compute_hash(data: &[u8], suite: CipherSuite) -> Vec<u8> {
+pub(crate) fn compute_hash(data: &[u8], suite: CipherSuite) -> Vec<u8> {
     match suite {
         CipherSuite::Aes256GcmSha384 => crate::crypto::sha384::sha384(data).to_vec(),
         _ => crate::crypto::sha256::sha256(data).to_vec(),

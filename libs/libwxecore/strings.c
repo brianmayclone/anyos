@@ -677,13 +677,12 @@ range:
     return *_errno() = 34;
 }
 
-// UCRT measures all capacities in UTF-16 code units, including the NUL.
-// Validate the full split before returning any components to the caller.
-EXPORT int _wsplitpath_s(const Unit *path, Unit *drive, size_t drive_n,
-                         Unit *dir, size_t dir_n, Unit *name, size_t name_n,
-                         Unit *ext, size_t ext_n) {
-    Unit *out[] = {drive, dir, name, ext};
-    size_t cap[] = {drive_n, dir_n, name_n, ext_n};
+// Each capacity includes the terminator and counts elements of the caller's type.
+static Unit path_unit(const void *path, size_t i, size_t width) {
+    return width == 1 ? ((const uint8_t *)path)[i] : ((const Unit *)path)[i];
+}
+
+static int split_checked(const void *path, size_t width, void **out, const size_t *cap) {
     int error = 22;
     for (unsigned i = 0; i < 4; ++i)
         if (!!out[i] != !!cap[i])
@@ -691,13 +690,15 @@ EXPORT int _wsplitpath_s(const Unit *path, Unit *drive, size_t drive_n,
     if (!path)
         goto fail;
 
-    size_t start = path[0] && path[1] == ':' ? 2 : 0;
+    size_t start = path_unit(path, 0, width) && path_unit(path, 1, width) == ':' ? 2 : 0;
     size_t file = start, dot = SIZE_MAX, end = start;
-    for (; path[end]; ++end) {
-        if (path[end] == '/' || path[end] == '\\') {
+    for (;; ++end) {
+        Unit c = path_unit(path, end, width);
+        if (!c) break;
+        if (c == '/' || c == '\\') {
             file = end + 1;
             dot = SIZE_MAX;
-        } else if (path[end] == '.') {
+        } else if (c == '.') {
             dot = end;
         }
     }
@@ -710,17 +711,37 @@ EXPORT int _wsplitpath_s(const Unit *path, Unit *drive, size_t drive_n,
     for (unsigned i = 0; i < 4; ++i) {
         if (!out[i])
             continue;
-        size_t n = part[i + 1] - part[i];
-        for (size_t j = 0; j < n; ++j)
-            out[i][j] = path[part[i] + j];
-        out[i][n] = 0;
+        size_t bytes = (part[i + 1] - part[i]) * width;
+        uint8_t *dst = out[i];
+        const uint8_t *src = (const uint8_t *)path + part[i] * width;
+        for (size_t j = 0; j < bytes; ++j)
+            dst[j] = src[j];
+        for (size_t j = 0; j < width; ++j)
+            dst[bytes + j] = 0;
     }
     return 0;
 fail:
     for (unsigned i = 0; i < 4; ++i)
         if (out[i] && cap[i])
-            out[i][0] = 0;
+            for (size_t j = 0; j < width; ++j)
+                ((uint8_t *)out[i])[j] = 0;
     return *_errno() = error;
+}
+
+EXPORT int _wsplitpath_s(const Unit *path, Unit *drive, size_t drive_n,
+                         Unit *dir, size_t dir_n, Unit *name, size_t name_n,
+                         Unit *ext, size_t ext_n) {
+    void *out[] = {drive, dir, name, ext};
+    size_t cap[] = {drive_n, dir_n, name_n, ext_n};
+    return split_checked(path, sizeof *path, out, cap);
+}
+
+EXPORT int _splitpath_s(const char *path, char *drive, size_t drive_n,
+                         char *dir, size_t dir_n, char *name, size_t name_n,
+                         char *ext, size_t ext_n) {
+    void *out[] = {drive, dir, name, ext};
+    size_t cap[] = {drive_n, dir_n, name_n, ext_n};
+    return split_checked(path, sizeof *path, out, cap);
 }
 
 EXPORT size_t wcsnlen(const Unit *s, size_t max) {

@@ -140,6 +140,30 @@ pub fn set_subpixel(enabled: bool) {
     (lib().font_set_subpixel)(if enabled { 1 } else { 0 });
 }
 
+/// Load every font of the system now instead of when a text first needs it, for
+/// a program that gives up its access to them. After `init`. False if the
+/// system library is too old to tell which there are.
+pub fn load_all() -> bool {
+    let count = system_count();
+    for id in 0..count {
+        line_height(id, 16);
+    }
+    count != 0
+}
+
+/// The fonts of the system have the numbers below this one. 0 with older
+/// system libraries.
+pub fn system_count() -> u32 {
+    #[cfg(not(feature = "host"))]
+    {
+        let Some(raw) = dynlink::dl_sym(&lib()._handle, "font_system_count") else { return 0 };
+        let count: extern "C" fn() -> u32 = unsafe { core::mem::transmute(raw) };
+        count()
+    }
+    #[cfg(feature = "host")]
+    unsafe { font_system_count() }
+}
+
 // ═══════════════════════════════════════════════════════════
 // Host mode: call libfont via extern "C" (linked by the final binary)
 // ═══════════════════════════════════════════════════════════
@@ -175,6 +199,7 @@ extern "C" {
     fn font_ascent(font_id: u32, size: u16) -> u32;
     fn font_cut(font_id: u32, weight: u32, width: u32) -> u32;
     fn font_join(font_id: u32, other: u32) -> u32;
+    fn font_system_count() -> u32;
     fn font_measure_fine(font_id: u32, size: u16, text: *const u8, len: u32, out_w: *mut i32, out_h: *mut u32);
     fn font_set_subpixel(enabled: u32);
     fn font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32;

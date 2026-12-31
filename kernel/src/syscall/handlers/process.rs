@@ -350,6 +350,7 @@ fn change_program_break(old_brk: u64, increment: i64) -> u64 {
     use crate::memory::physical;
     use crate::memory::user_vmap::{DLIB_REGION_START, HEAP_LIMIT};
     use crate::memory::virtual_mem;
+    use crate::task::scheduler;
 
     if old_brk == 0 {
         if crate::task::scheduler::current_thread_abi()
@@ -364,6 +365,7 @@ fn change_program_break(old_brk: u64, increment: i64) -> u64 {
     }
 
     const PAGE_SIZE: u64 = 4096;
+    let linux = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::LinuxX86_64;
 
     if increment > 0 {
         let new_brk = match old_brk.checked_add(increment as u64) {
@@ -386,17 +388,8 @@ fn change_program_break(old_brk: u64, increment: i64) -> u64 {
             // Prevent low legacy heaps from growing into the DLIB region.
             // DLLs are demand-paged there; heap writes would corrupt their
             // export tables.
-            if old_brk < DLIB_REGION_START && new_brk >= DLIB_REGION_START {
-                if crate::task::scheduler::current_thread_abi()
-                    == crate::task::abi::AbiPersonality::LinuxX86_64
-                {
-                    crate::serial_verbose_println!(
-                        "lxe linux sbrk: reject dlib-cross old={:#x} new={:#x} inc={}",
-                        old_brk,
-                        new_brk,
-                        increment
-                    );
-                }
+            // Linux programs have none of them.
+            if !linux && old_brk < DLIB_REGION_START && new_brk >= DLIB_REGION_START {
                 return u64::MAX;
             }
 
@@ -450,6 +443,19 @@ fn change_program_break(old_brk: u64, increment: i64) -> u64 {
         {
             return u64::MAX;
         }
+        // Something else was mapped at a wished address, maybe without a page yet.
+        #[cfg(target_arch = "x86_64")]
+        if linux && new_page_end > old_page_end
+            && scheduler::current_thread_page_directory()
+                .is_some_and(|pd| crate::memory::vma::gap_end(pd, old_page_end, new_page_end) != Some(new_page_end))
+        {
+            return u64::MAX;
+        }
+        // Programs try how much they get, and what they do not get stays free.
+        let give_up = |reached: u64| {
+            if linux { discard_process_pages(old_page_end, reached); }
+            u64::MAX
+        };
 
         let mut addr = old_page_end;
         let mut pages_mapped = 0u32;
@@ -470,7 +476,7 @@ fn change_program_break(old_brk: u64, increment: i64) -> u64 {
                                 addr
                             );
                         }
-                        return u64::MAX;
+                        return give_up(addr);
                     }
                     if !virtual_mem::map_page(VirtAddr::new(addr), phys, 0x02 | 0x04) {
                         physical::free_frame(phys);
@@ -484,7 +490,7 @@ fn change_program_break(old_brk: u64, increment: i64) -> u64 {
                                 addr
                             );
                         }
-                        return u64::MAX;
+                        return give_up(addr);
                     }
                     pages_mapped += 1;
                 } else {
@@ -498,7 +504,7 @@ fn change_program_break(old_brk: u64, increment: i64) -> u64 {
                             addr
                         );
                     }
-                    return u64::MAX;
+                    return give_up(addr);
                 }
             }
             addr += PAGE_SIZE;
@@ -1260,10 +1266,7 @@ pub fn sys_lxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
     let (stdio, _held) = crate::task::loader::SpawnStdio::of_caller();
 
     match crate::task::loader::load_and_run_linux_with_args_stdio(path, name, args, stdio) {
-        Ok(tid) => {
-            crate::task::scheduler::set_thread_cwd(tid, "/");
-            tid
-        }
+        Ok(tid) => tid,
         Err(e) => {
             crate::serial_verbose_println!("sys_lxe_spawn: FAILED path='{}': {}", path, e);
             u32::MAX
@@ -1386,6 +1389,7 @@ pub(crate) fn sys_fork_scoped(
     use crate::task::loader::{fork_child_trampoline, ForkChildRegs};
     use crate::task::scheduler;
 
+    crate::memory::shortage::before_fork();
     // 1. Capture parent state in a single lock
     // The other threads change neither pages nor mappings until all is copied.
     let gate = scheduler::current_thread_page_directory().map(virtual_mem::ForkGate::close);

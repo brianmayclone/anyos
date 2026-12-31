@@ -270,6 +270,8 @@ impl Renderer {
         let node_id = bx.node_id.unwrap_or(0);
         let w = bx.width;
         let h = bx.height;
+        // The page shows border and background.
+        let (bg, fg, font_size) = (0, self.default_control_fg(bx), form_control_font_size(bx));
 
         if let Some(fc) = self
             .form_controls
@@ -279,6 +281,9 @@ impl Renderer {
             let ctrl = ui::Control::from_id(fc.control_id);
             ctrl.set_position(x, y);
             ctrl.set_size(w as u32, h as u32);
+            ctrl.set_color(bg);
+            ctrl.set_text_color(fg);
+            ctrl.set_font_size(font_size);
             ctrl.set_enabled(!bx.form.disabled);
             fc.seen = true;
             fc.doc_x = x;
@@ -305,9 +310,7 @@ impl Renderer {
             FormFieldKind::Date | FormFieldKind::Month | FormFieldKind::Week => {
                 let dp = ui::DatePicker::new();
                 if let Some(ref val) = bx.form.value {
-                    if let Some((y, m, d)) = parse_date_value(val) {
-                        dp.set_date(d, m, y);
-                    }
+                    dp.set_state(crate::forms::values::parse_value_to_packed(val, kind));
                 }
                 dp.set_position(x, y);
                 dp.set_size(w as u32, h as u32);
@@ -333,8 +336,17 @@ impl Renderer {
             }
         };
 
+        let control = ui::Control::from_id(control_id);
+        control.set_color(bg);
+        control.set_text_color(fg);
+        control.set_font_size(font_size);
+        let captures_tab = self.tab_navigation && control.set_capture_tab(true);
+        self.watch_text(control_id);
+        if let Some(callback) = self.submit_cb {
+            control.on_event_raw(ui::EVENT_SUBMIT, callback, self.submit_cb_ud);
+        }
         self.form_controls.push(FormControl {
-            captures_tab: false,
+            captures_tab,
             control_id,
             node_id,
             kind,

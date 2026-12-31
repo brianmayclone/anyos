@@ -69,13 +69,6 @@ impl TextField {
         self.ctrl.textfield_selection()
     }
 
-    /// Reserve Tab and Shift+Tab for this field's key handler. Off by default.
-    /// Without an on_key_down handler, normal focus traversal still applies.
-    /// Returns false if the library lacks this option or the field is gone.
-    pub fn set_capture_tab(&self, enabled: bool) -> bool {
-        lib().textfield_set_capture_tab.is_some_and(|set| set(self.ctrl.id, enabled as u32) != 0)
-    }
-
     pub fn set_password_mode(&self, enabled: bool) {
         (lib().textfield_set_password)(self.ctrl.id, enabled as u32);
     }
@@ -83,6 +76,23 @@ impl TextField {
     /// Set the maximum text length in bytes (0 = unlimited).
     pub fn set_max_length(&self, max_len: u32) {
         (lib().textfield_set_max_length)(self.ctrl.id, max_len);
+    }
+
+    /// Progress of a task behind the text, 0 to 1000. It glides forward, never
+    /// back, and fades out at 1000. None lets it fade out where it is.
+    pub fn set_progress(&self, value: Option<u32>) {
+        self.show_progress(value, true);
+    }
+
+    /// The field now belongs to another task, which has come this far.
+    pub fn switch_progress(&self, value: Option<u32>) {
+        self.show_progress(value, false);
+    }
+
+    fn show_progress(&self, value: Option<u32>, glide: bool) {
+        if let Some(set) = lib().textfield_set_progress {
+            set(self.ctrl.id, value.map_or(u32::MAX, |value| value.min(1000)), glide as u32);
+        }
     }
 
     pub fn on_text_changed(&self, mut f: impl FnMut(&TextChangedEvent) + 'static) {

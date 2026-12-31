@@ -92,6 +92,24 @@ pub(super) fn unused_directory(db: &Streams, pool: &[&str], key: &str) -> Option
     Some(true)
 }
 
+// Only the execute sequence runs here. FirstSequence therefore sets the
+// property once at its scheduled position. Preserve all other flag combinations.
+pub(super) fn execute_kind(table: &[u8], offset: usize) -> Option<usize> {
+    let kind = word(table, offset)? ^ 0x8000;
+    Some(if kind == (51 | 0x100) { 51 } else { kind })
+}
+
+// A plain Continue action alone does not extend the required prefix.
+// When it precedes a required DLL its property changes still matter.
+fn prefix_dll(kind: usize) -> bool {
+    kind != 65 && super::sequence::immediate_dll(kind)
+}
+
+mod conditional_tail;
+mod installed_feature;
+mod deferred_pair;
+pub(super) mod scope;
+mod continue_group;
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
 
 fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>> {
@@ -103,7 +121,7 @@ fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>
     let mut actions = BTreeMap::new();
     for r in 0..count {
         let name = *pool.get(word(table, 2 * r)?)?;
-        let kind = word(table, 2 * (count + r))? ^ 0x8000;
+        let kind = execute_kind(table, 2 * (count + r))?;
         let extra = if width == 12 {
             long(table, 8 * count + 4 * r)?
         } else {
@@ -114,6 +132,89 @@ fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>
         }
     }
     Some(actions)
+}
+
+// A literal zero cannot become true after an earlier DLL changes properties.
+// Exclude these calls only from comparisons. All rows must remain visible to
+// validation, including checks for a custom action shadowing a standard one.
+fn disabled_dll(actions: &Actions, step: &super::sequence::Step) -> bool {
+    step.order > 0 && step.condition.trim() == "0"
+        && matches!(actions.get(step.name), Some(&(kind, 0, _)) if super::sequence::immediate_dll(kind))
+}
+
+// A merge module can initialize its private copies of standard folders
+// immediately before one synchronous FirstSequence call. Use stable table
+// order only if the DLL comes last and every assignment copies its own
+// folder directly. Never reorder calls or infer dependencies from a name.
+fn module_inputs(
+    db: &Streams,
+    pool: &[&str],
+    table: &[u8],
+    actions: &Actions,
+    group: &[super::sequence::Step],
+) -> Option<bool> {
+    let Some((call, inputs)) = group.split_last() else { return Some(false) };
+    let Some(&(257 | 321, 0, row)) = actions.get(call.name) else { return Some(false) };
+    if inputs.is_empty() || inputs.len() >= 128 || builtin(call.name) || disabled_dll(actions, call) {
+        return Some(false);
+    }
+    let count = actions.len();
+    let mut keys = BTreeMap::new();
+    for step in inputs {
+        let Some(&(51, 0, r)) = actions.get(step.name) else { return Some(false) };
+        let key = *pool.get(word(table, 2 * (2 * count + r))?)?;
+        let text = *pool.get(word(table, 2 * (3 * count + r))?)?;
+        let Some(folder) = super::folders::canonical(key) else { return Some(false) };
+        // These folders are available from the live session before costing.
+        if !matches!(folder, "SystemFolder" | "System64Folder" | "ProgramFilesFolder"
+            | "ProgramFiles64Folder" | "CommonFilesFolder" | "CommonFiles64Folder" | "WindowsFolder")
+            || !step.condition.is_empty() || builtin(step.name) || key == folder
+            || text.strip_prefix('[').and_then(|v| v.strip_suffix(']')) != Some(folder)
+            || keys.insert(key, ()).is_some()
+        {
+            return Some(false);
+        }
+    }
+    validate_dll(db, pool, table, count, row)?;
+    Some(true)
+}
+
+pub(super) fn for_order<'s, 'a>(
+    db: &Streams,
+    pool: &[&'a str],
+    steps: &'s [super::sequence::Step<'a>], inactive: &alloc::collections::BTreeSet<&str>,
+) -> Option<Vec<&'s super::sequence::Step<'a>>> {
+    let Some(table) = db.get("!CustomAction") else { return Some(steps.iter().collect()) };
+    if !steps.windows(2).any(|p| p[0].order > 0 && p[0].order == p[1].order) {
+        return Some(steps.iter().collect());
+    }
+    let actions = index(db, pool, table)?;
+    deferred_pair::compare(db, pool, table, &actions, steps, inactive)
+}
+
+fn order_rows<'s, 'a>(
+    db: &Streams,
+    pool: &[&'a str],
+    table: &[u8],
+    actions: &Actions,
+    steps: &'s [super::sequence::Step<'a>],
+) -> Option<Vec<&'s super::sequence::Step<'a>>> {
+    let cost = steps.iter().find(|s| s.order > 0 && s.name == "CostFinalize");
+    let groups = continue_group::orders(db, pool, table, actions, steps)?;
+    let mut rows = Vec::new();
+    for group in steps.chunk_by(|a, b| a.order == b.order) {
+        let order = group[0].order;
+        if groups.contains(&order) || (group.len() > 1 && order > 0 && cost.is_some_and(|c| order < c.order)
+            && module_inputs(db, pool, table, actions, group)?)
+        {
+            // Only the comparison view collapses the group. The dispatcher
+            // and the transaction validator still receive every original row.
+            rows.push(group.last()?);
+        } else {
+            rows.extend(group.iter().filter(|s| !disabled_dll(actions, s)));
+        }
+    }
+    Some(rows)
 }
 
 fn validate_dll(db: &Streams, pool: &[&str], table: &[u8], count: usize, row: usize) -> Option<()> {
@@ -241,9 +342,11 @@ pub(super) fn cost_prefix<'a>(
         return None;
     }
     let start = at(last_early)?;
+    // Include the full last group, even if a disabled DLL separates two active rows.
+    let boundary = steps.partition_point(|s| s.order <= steps[end].order);
     if start >= end
-        || !matches!(actions.get(last_early), Some((1 | 193 | 257, 0, _)))
-        || steps[..=end + 1]
+        || !matches!(actions.get(last_early), Some(&(kind, 0, _)) if prefix_dll(kind))
+        || order_rows(db, &pool, table, &actions, &steps[..boundary])?
             .windows(2)
             .any(|p| p[0].order > 0 && p[0].order == p[1].order)
     {
@@ -332,6 +435,8 @@ pub(super) fn after_commit<'a>(db: &'a Streams) -> Option<Vec<&'a str>> {
 pub(super) struct Live<'a> {
     pub name: &'a str,
     pub condition: Option<&'a str>,
+    pub require_no_remove: bool,
+    pub check_scope: bool,
 }
 
 /// Standard actions that only add operations to the script. Nothing of it
@@ -355,14 +460,8 @@ fn writes_script(name: &str) -> bool {
     )
 }
 
-/// Live steps up to the last immediate DLL action before the script runs,
-/// without those in `done`, and the names of the actions among them that the
-/// session decides about. Everything in between has to be known to change
-/// nothing yet.
-///
-/// Not every package allows that for the whole script: a condition can depend
-/// on what a search found. The steps before the first change remain then, and
-/// the planner deals with the actions behind it.
+/// Plan pending live calls through the last immediate DLL and return their names.
+/// If the whole script cannot be planned, try the prefix before the first change.
 pub(super) fn before_files<'a>(
     db: &'a Streams,
     options: &super::options::Options,
@@ -393,7 +492,6 @@ fn live_steps<'a>(
     let Some(start) = first.or_else(|| at("InstallInitialize")) else {
         return none;
     };
-    // The script runs at the first of these actions, or a part of it changes something.
     let runs = |name: &str| matches!(name, "InstallExecute" | "InstallExecuteAgain" | "InstallFinalize");
     let changes = |name: &str| {
         matches!(name, "ProcessComponents" | "CreateFolders" | "InstallFiles"
@@ -404,8 +502,8 @@ fn live_steps<'a>(
         .position(|s| runs(s.name) || !whole && changes(s.name))
         .map_or(steps.len(), |i| start + i);
     let is_dll = |s: &super::sequence::Step| {
-        // The result of 65 does not matter to the package.
-        matches!(actions.get(s.name), Some((kind @ (1 | 65 | 193 | 257), 0, _)) if whole || *kind != 65)
+        matches!(actions.get(s.name), Some(&(kind, 0, _))
+            if prefix_dll(kind) || (whole && kind == 65))
             && !super::lifecycle::hook(s.name)
             && !super::native_image::action(s.name)
     };
@@ -424,7 +522,30 @@ fn live_steps<'a>(
     let (mut plan, mut names) = (Vec::new(), Vec::new());
     // Whether a DLL action may have changed any property.
     let mut touched = steps[..start].iter().any(|s| is_dll(s) && done.contains(&s.name));
+    let cost = at("CostFinalize");
+    let groups = continue_group::orders(db, &pool, table, &actions, &steps)?;
+    if conditional_tail::conflict(&steps, &groups, options) { return None; }
+    let same_scope = scope::unchanged(db, &pool, &steps, options);
+    let last = if let Some(cost) = first {
+        conditional_tail::extend(db, &steps[..end], &actions, cost, last, &groups, known, same_scope)
+    } else { last };
+    let mut completed = 0;
     for (i, step) in steps[..=last].iter().enumerate() {
+        if i < completed { continue; }
+        // Only fully dispatched groups can be skipped.
+        if cost.is_some_and(|end| i < end) && step.order > 0
+            && (i == 0 || steps[i - 1].order != step.order)
+            && steps.get(i + 1).is_some_and(|s| s.order == step.order)
+        {
+            let end = steps.partition_point(|s| s.order <= step.order);
+            let group = &steps[i..end];
+            if group.iter().all(|s| done.contains(&s.name))
+                && module_inputs(db, &pool, table, &actions, group)?
+            {
+                completed = end;
+                continue;
+            }
+        }
         if step.order <= 0 || super::native_image::action(step.name) {
             continue;
         }
@@ -440,7 +561,7 @@ fn live_steps<'a>(
         }
         for other in steps[i + 1..].iter().take_while(|s| s.order == step.order) {
             let standard = action.is_none() && !actions.contains_key(other.name);
-            if !standard
+            if !standard && !groups.contains(&step.order)
                 && known(other) != Some(false)
                 && !independent(&pool, table, &actions, step, other)?
             {
@@ -450,7 +571,7 @@ fn live_steps<'a>(
         if done.contains(&step.name) {
             continue;
         }
-        let live = Live { name: step.name, condition: active.is_none().then_some(step.condition) };
+        let live = conditional_tail::live(step, active, &groups, same_scope);
         match (step.name, action) {
             // The planner adds deferred actions to the script.
             (_, Some(&(kind, 0, _))) if kind & 1024 != 0 => (),
@@ -459,11 +580,11 @@ fn live_steps<'a>(
                 names.push(step.name);
                 plan.push(live);
             }
-            // The planner needs to know the value of an assignment.
+            _ if live.check_scope => plan.push(live),
             (_, Some(_)) if active.is_none() && !is_dll(step) => return None,
             (_, Some((51, 0, _))) => plan.push(live),
             (_, Some(&(35, 0, row))) if unused_directory(db, &pool, field(row, 2)?)? => (),
-            (_, Some(&(1 | 65 | 193 | 257, 0, row))) => {
+            (_, Some(&(kind, 0, row))) if super::sequence::immediate_dll(kind) => {
                 validate_dll(db, &pool, table, count, row)?;
                 if i >= start {
                     names.push(step.name);
@@ -489,6 +610,9 @@ fn live_steps<'a>(
             ) => (),
             _ => return None,
         }
+    }
+    if first.is_some() {
+        installed_feature::record(db, &pool, table, &actions, &steps[..end], last, &mut names)?;
     }
     (plan.len() <= 128).then_some((plan, names))
 }
@@ -568,13 +692,23 @@ pub(super) fn early(db: &Streams) -> Option<Vec<&str>> {
     early_for(db, &Default::default(), |_| None)
 }
 
+#[cfg(test)]
 pub(super) fn early_for<'a>(
     db: &'a Streams,
     options: &super::options::Options,
     fresh: impl FnOnce(&str) -> Option<bool>,
 ) -> Option<Vec<&'a str>> {
+    early_plan(db, options, fresh).map(|(names, _)| names)
+}
+
+pub(super) fn early_plan<'a>(
+    db: &'a Streams,
+    options: &super::options::Options,
+    fresh: impl FnOnce(&str) -> Option<bool>,
+) -> Option<(Vec<&'a str>, BTreeMap<&'a str, &'a str>)> {
+    let mut stops = BTreeMap::new();
     let Some(table) = db.get("!CustomAction") else {
-        return Some(Vec::new());
+        return Some((Vec::new(), stops));
     };
     let pool = strings(db)?;
     let actions = index(db, &pool, table)?;
@@ -586,21 +720,21 @@ pub(super) fn early_for<'a>(
         .iter()
         .rposition(|s| {
             s.order > 0
-                && matches!(actions.get(s.name), Some((1 | 193 | 257, 0, _)))
+                && matches!(actions.get(s.name), Some(&(kind, 0, _)) if prefix_dll(kind))
                 // Actions for maintenance do not extend the prefix.
                 && super::sequence::given_condition(db, &pool, options, s.condition) != Some(false)
         })
     else {
-        return Some(Vec::new());
+        return Some((Vec::new(), stops));
     };
     // No action may be dispatched while its order relative to costing
     // or another prefix action is ambiguous, including at the boundary.
     // Assignments that do not depend on each other have no order to lose.
-    for (i, step) in ordered[..=last].iter().enumerate() {
-        if step.order <= 0 {
-            continue;
-        }
-        for other in ordered[i + 1..].iter().take_while(|s| s.order == step.order) {
+    let rows = order_rows(db, &pool, table, &actions, &ordered)?;
+    for (i, step) in rows.iter().enumerate() {
+        if step.order > ordered[last].order { break; }
+        if step.order <= 0 { continue; }
+        for other in rows[i + 1..].iter().take_while(|s| s.order == step.order) {
             if !independent(&pool, table, &actions, step, other)? {
                 return None;
             }
@@ -608,8 +742,26 @@ pub(super) fn early_for<'a>(
     }
     let mut plan = Vec::new();
     let mut is_new = Some(fresh);
+    let mut called_dll = false;
     for step in &ordered[..=last] {
         if step.order <= 0 {
+            continue;
+        }
+        // Product validation reads ProductID and PIDKEY from the live
+        // session. Leave key handling to the standard MSI action.
+        if step.name == "ValidateProductID" {
+            if actions.contains_key(step.name) || !step.condition.is_empty() {
+                return None;
+            }
+            plan.push(step.name);
+            continue;
+        }
+        // A DLL can change the input of an error action. Evaluate it at
+        // its original position, even when the initial value was false.
+        if called_dll && matches!(actions.get(step.name), Some((19, 0, _))) {
+            if step.name == "LaunchConditions" { return None; }
+            stops.insert(step.name, step.condition);
+            plan.push(step.name);
             continue;
         }
         // Only resolve installation state against the local product cache.
@@ -647,28 +799,36 @@ pub(super) fn early_for<'a>(
         match (step.name, actions.get(step.name)) {
             // The worker refuses packages with related products beforehand.
             ("FindRelatedProducts", None) => (),
+            // The worker records this name as a successful standard action.
+            ("LaunchConditions", Some(_)) => return None,
             ("LaunchConditions", None) if empty("!LaunchCondition") => (),
+            // The preview has no DLL writes. Run the same check in the live
+            // session before any DLL can change its inputs.
+            ("LaunchConditions", None) if step.condition.is_empty() && !called_dll => {
+                plan.push(step.name);
+            }
             ("AppSearch", None) => plan.push(step.name),
             // MsiInstallProduct starts a fresh execute-only session. Each
             // FirstSequence action occurs once in this ordered sequence.
             (_, Some((51, 0, _))) => plan.push(step.name),
-            (_, Some(&(1 | 193 | 257, 0, row))) => {
+            (_, Some(&(kind, 0, row))) if super::sequence::immediate_dll(kind) => {
                 // Check the whole prefix before starting an asynchronous
                 // server. The PE host resolves the actual export at load time.
                 validate_dll(db, &pool, table, actions.len(), row)?;
+                called_dll = true;
                 plan.push(step.name);
             }
             _ => return None,
         }
     }
-    (plan.len() <= 128).then_some(plan)
+    (plan.len() <= 128).then_some((plan, stops))
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     // Tables are given as columns of texts, numbers follow a "#".
-    fn sample(tables: &[(&str, &[&[&str]])]) -> Streams {
+    pub(in super::super) fn sample(tables: &[(&str, &[&[&str]])]) -> Streams {
         let mut db = Streams::new();
         let (mut pool, mut data, mut ids) = (vec![0; 4], Vec::new(), Vec::new());
         for (name, columns) in tables {
@@ -697,10 +857,251 @@ mod tests {
     }
 
     #[test]
+    fn module_inputs_are_not_replayed_by_a_later_live_call() {
+        let package = |source: &str, active: &str| sample(&[
+            ("Property", &[&["ProductCode"], &["{11111111-2222-3333-4444-555555555555}"]]),
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Alias", "Call", "Later"], &["#51", "#321", "#1"],
+                &["SystemFolder.11111111_1111_1111_1111_111111111111", source, "Lib"],
+                &["[SystemFolder]", "Entry", "Next"], &["", "", "", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["Alias", "Call", "CostFinalize", "Later"], &["", active, "", ""],
+                &["#31", "#31", "#1000", "#1100"],
+            ]),
+        ]);
+        let db = package("Lib", "1");
+        let done = early(&db).unwrap();
+        assert_eq!(done, ["Alias", "Call"]);
+        let live = |done: &[&str]| live_steps(&db, &Default::default(), done, &|_| Some(true), true);
+        let (plan, names) = live(&done).unwrap();
+        assert_eq!(names, ["Later"]);
+        assert_eq!(plan.iter().map(|s| s.name).collect::<Vec<_>>(), ["CostFinalize", "Later"]);
+        assert!(live(&["Alias"]).is_none());
+        let disabled = package("Missing", "0");
+        let pool = strings(&disabled).unwrap();
+        assert!(super::super::sequence::steps(&disabled, &pool, &Default::default()).is_some());
+        assert!(early(&package("Missing", "1")).is_none());
+    }
+
+    #[test]
+    fn module_inputs_preserve_table_order_before_one_call() {
+        let first = "SystemFolder.11111111_1111_1111_1111_111111111111";
+        let second = "System64Folder.22222222_2222_2222_2222_222222222222";
+        let package = |names: [&str; 4], key: &str, value: &str, kind: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["A", "B", "Run"], &["#51", "#51", kind], &[first, key, "Lib"],
+                &["[SystemFolder]", value, "Entry"], &["", "", "", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &names, &["", "", "", ""], &["#31", "#31", "#31", "#1000"],
+            ]),
+        ]);
+        let order = ["B", "A", "Run", "CostFinalize"];
+        let value = "[System64Folder]";
+        let db = package(order, second, value, "#321");
+        assert_eq!(early(&db).unwrap(), ["B", "A", "Run"]);
+        let pool = strings(&db).unwrap();
+        let plan = super::super::sequence::steps(&db, &pool, &Default::default()).unwrap();
+        assert_eq!(plan.iter().map(|s| s.name).collect::<Vec<_>>(), order);
+        for bad in [
+            package(["Run", "A", "B", "CostFinalize"], second, value, "#321"),
+            package(order, first, "[SystemFolder]", "#321"),
+            package(order, second, "[SystemFolder]", "#321"),
+            package(order, "System64Folder", value, "#321"),
+            package(order, second, value, "#193"),
+            package(order, second, value, "#1"),
+        ] {
+            assert!(early(&bad).is_none());
+            assert!(super::super::sequence::steps(&bad, &strings(&bad).unwrap(), &Default::default()).is_none());
+        }
+    }
+
+    #[test]
+    fn disabled_dll_does_not_hide_an_active_sequence_tie() {
+        let package = |left: &str, middle: &str, right: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["A", "B", "C"], &["#321", "#1", "#1"], &["Lib", "Lib", "Lib"],
+                &["Set", "Cancel", "Verify"], &["", "", "", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["A", "B", "C", "CostFinalize"], &[left, middle, right, ""],
+                &["#31", "#31", "#31", "#1000"],
+            ]),
+        ]);
+        for (conds, expected) in [(("1", "0", "0"), "A"), (("0", "0", "1"), "C")] {
+            let db = package(conds.0, conds.1, conds.2);
+            let pool = strings(&db).unwrap();
+            assert_eq!(ordered_steps(&db, &pool).unwrap().len(), 4);
+            assert_eq!(early(&db).unwrap(), [expected]);
+            let plan = super::super::sequence::steps(&db, &pool, &Default::default()).unwrap();
+            assert_eq!(plan.len(), 4);
+        }
+        let db = package("1", "0", "0");
+        let mut pool = strings(&db).unwrap();
+        let hidden = pool.iter().position(|name| *name == "B").unwrap();
+        pool[hidden] = "InstallInitialize";
+        let plan = super::super::sequence::steps(&db, &pool, &Default::default()).unwrap();
+        assert_eq!(plan[1].name, "InstallInitialize");
+        for right in ["1", "UNKNOWN"] {
+            let db = package("1", "0", right);
+            assert!(early(&db).is_none());
+            assert!(super::super::sequence::steps(&db, &strings(&db).unwrap(), &Default::default()).is_none());
+        }
+    }
+
+    #[test]
+    fn early_product_validation_preserves_call_order() {
+        let package = |order: &str, condition: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Set", "Check"], &["#1", "#1"], &["Lib", "Lib"],
+                &["Set", "Verify"], &["", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["Set", "ValidateProductID", "Check", "CostFinalize"],
+                &["", condition, "", ""], &["#31", order, "#33", "#1000"],
+            ]),
+        ]);
+        assert_eq!(early(&package("#32", "")).unwrap(), ["Set", "ValidateProductID", "Check"]);
+        assert_eq!(early(&package("#34", "")).unwrap(), ["Set", "Check"]);
+        assert!(early(&package("#31", "")).is_none());
+        assert!(early(&package("#32", "Flag")).is_none());
+        let collision = sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[&["ValidateProductID"], &["#1"], &["Lib"], &["Set"], &["", ""]]),
+            ("InstallExecuteSequence", &[
+                &["ValidateProductID", "CostFinalize"], &["", ""], &["#30", "#1000"],
+            ]),
+        ]);
+        assert!(early(&collision).is_none());
+    }
+
+    #[test]
+    fn early_stop_uses_live_properties_only_after_a_dll() {
+        let package = |order: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Set", "Stop", "Verify"], &["#1", "#19", "#1"],
+                &["Lib", "", "Lib"], &["Set", "Blocked", "Verify"], &["", "", "", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["Set", "Stop", "Verify", "CostFinalize"],
+                &["", "Flag = 7", "", ""], &["#31", order, "#33", "#1000"],
+            ]),
+        ]);
+        let db = package("#32");
+        let (names, stops) = early_plan(&db, &Default::default(), |_| None).unwrap();
+        assert_eq!(names, ["Set", "Stop", "Verify"]);
+        assert_eq!(stops.get("Stop"), Some(&"Flag = 7"));
+        assert!(early(&package("#30")).is_none());
+        assert!(early(&package("#31")).is_none());
+        assert_eq!(early(&package("#34")).unwrap(), ["Set", "Verify"]);
+    }
+
+    #[test]
+    fn early_launch_checks_run_before_dll_property_changes() {
+        let package = |order: &str, condition: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Produce", "Consume"], &["#1", "#1"], &["Lib", "Lib"],
+                &["Set", "Verify"], &["", "", "", ""],
+            ]),
+            ("LaunchCondition", &[&["NOT Flag"], &["Blocked"]]),
+            ("InstallExecuteSequence", &[
+                &["Produce", "Consume", "LaunchConditions", "CostFinalize"],
+                &["", "", condition, ""], &["#31", "#33", order, "#1000"],
+            ]),
+        ]);
+        let db = package("#30", "");
+        assert_eq!(early(&db).unwrap(), ["LaunchConditions", "Produce", "Consume"]);
+        assert!(early(&package("#32", "")).is_none());
+        assert!(early(&package("#30", "1")).is_none());
+        assert!(early(&package("#31", "")).is_none());
+        let collision = sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[&["LaunchConditions"], &["#1"], &["Lib"], &["Set"], &["", ""]]),
+            ("InstallExecuteSequence", &[
+                &["LaunchConditions", "CostFinalize"], &["", ""], &["#30", "#1000"],
+            ]),
+        ]);
+        assert!(early(&collision).is_none());
+    }
+
+    #[test]
+    fn continue_before_a_required_dll_preserves_the_property_producer() {
+        let package = |source: &str, condition: &str, order: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Produce", "Consume"], &["#65", "#1"], &[source, "Lib"],
+                &["Set", "Verify"], &["", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["Consume", "Produce", "CostFinalize"], &["", condition, ""],
+                &["#32", order, "#1000"],
+            ]),
+        ]);
+        assert_eq!(early(&package("Lib", "1", "#31")).unwrap(), ["Produce", "Consume"]);
+        assert_eq!(early(&package("Lib", "0", "#31")).unwrap(), ["Consume"]);
+        assert_eq!(early(&package("Lib", "1", "#33")).unwrap(), ["Consume"]);
+        assert!(early(&package("Missing", "1", "#31")).is_none());
+        assert!(early(&package("Lib", "UNKNOWN", "#31")).is_none());
+        assert!(early(&package("Lib", "1", "#32")).is_none());
+    }
+
+    #[test]
+    fn first_sequence_continue_preserves_dll_order_and_validation() {
+        let package = |kind: &str, source: &str, condition: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Set", "Run"], &["#307", kind], &["PROP", source],
+                &["text", "Entry"], &["", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["Set", "Run", "CostFinalize"], &["", condition, ""], &["#50", "#60", "#1000"],
+            ]),
+        ]);
+        assert_eq!(early(&package("#321", "Lib", "1")).unwrap(), ["Set", "Run"]);
+        assert!(early(&package("#321", "Lib", "0")).unwrap().is_empty());
+        assert!(early(&package("#321", "Missing", "1")).is_none());
+        assert!(!super::super::sequence::immediate_dll(449)); // Async + FirstSequence + Continue
+    }
+
+    #[test]
+    fn first_sequence_property_precedes_costing() {
+        use super::super::sequence::{cost, preview};
+        let package = |kind: &str, position: &str, condition: &str, extra: &str| sample(&[
+            ("Directory", &[&["TARGETDIR"], &[""], &["SourceDir"]]),
+            ("CustomAction", &[&["Set"], &[kind], &["MODERN"], &["TRUE"], &[extra, ""]]),
+            ("Component", &[&["Test"], &[""], &["TARGETDIR"], &["#0"], &["NOT MODERN"], &[""]]),
+            ("InstallExecuteSequence", &[
+                &["Set", "CostFinalize"], &[condition, ""], &[position, "#1000"],
+            ]),
+        ]);
+        let options = Default::default();
+        for kind in ["#51", "#307"] {
+            let db = package(kind, "#797", "VersionNT>=602", "");
+            assert_eq!(preview(&db).unwrap().components, [("Test", Some(false))]);
+            assert_eq!(cost(&db, &options, true).unwrap().components, [("Test", Some(false))]);
+            let skipped = package(kind, "#797", "VersionNT<602", "");
+            assert_eq!(cost(&skipped, &options, true).unwrap().components, [("Test", None)]);
+            let late = package(kind, "#1001", "VersionNT>=602", "");
+            assert_eq!(preview(&late).unwrap().components, [("Test", None)]);
+        }
+        // OncePerProcess, combined flags and non-null ExtendedType remain unsupported.
+        for (kind, extra) in [("#563", ""), ("#371", ""), ("#307", "#1")] {
+            assert!(cost(&package(kind, "#797", "1", extra), &options, true).is_none());
+        }
+    }
+
+    #[test]
     fn actions_before_the_first_change() {
         const CODE: &str = "{11111111-2222-3333-4444-555555555555}";
         let steps = ["InstallInitialize", "Set", "Skip", "Run", "InstallFiles", "After"];
-        let sample = |second: &str| {
+        let sample = |second: &str, kind: &str| {
             sample(&[
                 ("Property", &[&["ProductCode"], &[CODE]]),
                 ("Binary", &[&["Lib"], &[""]]),
@@ -708,7 +1109,7 @@ mod tests {
                     "CustomAction",
                     &[
                         &["Set", "Skip", "Run", "After"],
-                        &["#51", "#1", "#1", "#1"],
+                        &[kind, "#1", "#1", "#1"],
                         &["PROP", "Lib", "Lib", "Lib"],
                         &["text", "Entry", "Entry", "Entry"],
                         &["", "", "", "", "", "", "", ""],
@@ -724,17 +1125,19 @@ mod tests {
                 ),
             ])
         };
-        let db = sample("Set");
+        let db = sample("Set", "#51");
         let options = Default::default();
-        let live = |name| Live { name, condition: None };
+        let live = |name| Live { name, condition: None, require_no_remove: false, check_scope: false };
         // The files of "After" are not there before the script runs either.
-        let expected = (vec![live("Set"), live("Run"), live("After")], vec!["Run", "After"]);
-        assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some(expected));
+        let expected = || (vec![live("Set"), live("Run"), live("After")], vec!["Run", "After"]);
+        assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some(expected()));
+        let db = sample("Set", "#307");
+        assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some(expected()));
         let rest = before_files(&db, &options, &["Set"], |_| Some(true)).unwrap().0;
         assert_eq!(rest, [live("Run"), live("After")]);
         assert!(before_files(&db, &options, &[], |_| Some(false)).is_none());
         // An unknown step in front of the action could change something.
-        assert!(before_files(&sample("Unknown"), &options, &[], |_| Some(true)).is_none());
+        assert!(before_files(&sample("Unknown", "#51"), &options, &[], |_| Some(true)).is_none());
     }
 
     #[test]
@@ -949,6 +1352,7 @@ mod tests {
             "ProductCode",
             code,
             "Other",
+            "0",
         ] {
             pool.extend_from_slice(&(s.len() as u16).to_le_bytes());
             pool.extend_from_slice(&1u16.to_le_bytes());
@@ -981,6 +1385,17 @@ mod tests {
                 "SetLocation"
             ]
         );
+        let mut tied = db.clone();
+        tied.insert("!CustomAction".into(), words(&[
+            1, 8, 16, 0x8001, 0x8033, 0x8001, 1, 10, 1, 1, 11, 1, 0, 0, 0, 0, 0, 0,
+        ]));
+        for (init, allowed) in [(0x8009, true), (0x8008, false)] {
+            tied.insert("!InstallExecuteSequence".into(), words(&[
+                1, 2, 3, 4, 5, 6, 7, 8, 16, 9, 0, 0, 0, 0, 0, 0, 0, 13, 17, 0,
+                0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8008, init,
+            ]));
+            assert_eq!(cost_prefix(&tied, "Start", fresh).is_some(), allowed);
+        }
         assert!(cost_prefix(&db, "Start", |_| None).is_none());
         assert!(cost_prefix(&db, "Start", |_| Some(false)).is_none());
         assert!(cost_prefix(&db, "Other", fresh).is_none());
@@ -1079,27 +1494,7 @@ mod tests {
         db.get_mut("!CustomAction").unwrap()[4] = 0x81;
         assert!(early_for(&db, &Default::default(), |_| Some(true)).is_none());
     }
-
-    #[test]
-    #[ignore = "WXE_TEST_STORAGES_MSI must point to a package"]
-    fn steps_of_a_package() {
-        use std::os::unix::fs::FileExt;
-        let file = std::fs::File::open(std::env::var("WXE_TEST_STORAGES_MSI").unwrap()).unwrap();
-        let size = file.metadata().unwrap().len() as usize;
-        let db = super::super::compound::decode_metadata(size, |at, out: &mut [u8]| file.read_exact_at(out, at as u64).ok()).unwrap();
-        let pool = strings(&db).unwrap();
-        let options = super::super::options::Options::default();
-        std::println!("installshield {:?}", super::super::installshield::validate(&db, &pool).is_some());
-        std::println!("source {:?}", super::super::properties::reads_source(&db, &pool));
-        std::println!("index {:?}", index(&db, &pool, db.get("!CustomAction").unwrap()).is_some());
-        std::println!("steps {:?}", ordered_steps(&db, &pool).is_some());
-        std::println!("early {:?}", early_for(&db, &options, |_| Some(true)));
-        std::println!("late {:?}", before_files(&db, &options, &[], |_| Some(true)));
-        std::println!("after {:?}", after_commit(&db));
-        for step in ordered_steps(&db, &pool).unwrap_or_default() {
-            std::println!("{} {} {:?} first={:?} given={:?}", step.order, step.name, step.condition,
-                super::super::sequence::first_condition(&db, &pool, step.condition),
-                super::super::sequence::given_condition(&db, &pool, &options, step.condition));
-        }
-    }
 }
+
+pub(super) mod guards;
+#[cfg(test)] mod diagnostic;

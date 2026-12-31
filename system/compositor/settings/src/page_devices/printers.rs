@@ -12,7 +12,6 @@ pub(super) fn build(panel: &ui::View) {
     let card = layout::build_auto_card(panel);
     let address = anyos_std::fs::read_to_string("/System/etc/printer.conf").unwrap_or_default();
     let address = address.trim();
-    let editable = process::getuid() == 0;
     let mut items = format!(
         "{}|IPP · {}|IPP · PDF|IPP · PostScript|IPP · PCL 5|JetDirect · PostScript|JetDirect · PCL 5",
         t("None"),
@@ -58,7 +57,6 @@ pub(super) fn build(panel: &ui::View) {
     dd.set_size(220, 28);
     dd.set_margin(196, 8, 0, 8);
     dd.set_selected_index(index as u32);
-    dd.set_enabled(editable);
     row.add(&dd);
     layout::build_separator(&card);
     let row = layout::build_setting_row(&card, t("Network address"), false);
@@ -78,7 +76,6 @@ pub(super) fn build(panel: &ui::View) {
     let save = ui::Button::new(t("Apply"));
     save.set_dock(ui::DOCK_RIGHT);
     save.set_size(106, 32);
-    save.set_enabled(editable);
     actions.add(&save);
     let status = ui::Label::new("");
     status.set_dock(ui::DOCK_FILL);
@@ -87,35 +84,28 @@ pub(super) fn build(panel: &ui::View) {
     status.set_text_color(layout::text_dim());
     actions.add(&status);
     let update = move |idx| {
-        field.set_enabled(editable && matches!(idx, 1..=6));
+        field.set_enabled(matches!(idx, 1..=6));
         field.set_placeholder(match idx {
             1..=4 => "printer.example.org/ipp/print",
             5 | 6 => "192.0.2.10:9100",
             _ => "",
         });
-        status.set_text(t(if !editable {
-            "Administrator account required"
-        } else {
-            match idx {
-                0 => "Select a printer to enable delivery",
-                1 => "Detect formats · unencrypted network",
-                2 => "PDF documents · unencrypted network",
-                3 | 5 => "Text documents · unencrypted network",
-                4 | 6 => "Requires PCL 5 · unencrypted network",
-                n if n % 2 == 0 => "Text documents · USB PCL 5 printer",
-                _ => "Text documents · USB PostScript printer",
-            }
+        status.set_text(t(match idx {
+            0 => "Select a printer to enable delivery",
+            1 => "Detect formats · unencrypted network",
+            2 => "PDF documents · unencrypted network",
+            3 | 5 => "Text documents · unencrypted network",
+            4 | 6 => "Requires PCL 5 · unencrypted network",
+            n if n % 2 == 0 => "Text documents · USB PCL 5 printer",
+            _ => "Text documents · USB PostScript printer",
         }));
     };
     update(index as u32);
-    discovery::build(&found, dd, field, status, save, editable);
+    discovery::build(&found, dd, field, status, save);
     dd.on_selection_changed(move |e| {
-        save.set_enabled(editable);
+        save.set_enabled(true);
         update(e.index)
     });
-    if !editable {
-        return;
-    }
     save.on_click(move |_| {
         let mut buf = [0; 256];
         let n = field.get_text(&mut buf) as usize;
@@ -147,16 +137,28 @@ pub(super) fn build(panel: &ui::View) {
                 None => return,
             },
         };
-        if matches!(dd.selected_index(), 1 | 4) {
+        if dd.selected_index() == 1 {
             start(endpoint, dd, field, save, status);
             return;
         }
-        let msg = match printing::configure(&endpoint) {
-            Ok(()) => "Printer settings saved",
-            Err(msg) => msg,
-        };
-        status.set_text(t(msg));
-        status.set_tooltip(t(msg));
+        store(&endpoint, save, status, "Printer settings saved");
+    });
+}
+
+fn show(status: ui::Label, text: &str) {
+    status.set_text(t(text));
+    status.set_tooltip(t(text));
+}
+fn store(endpoint: &str, save: ui::Button, status: ui::Label, saved: &'static str) {
+    save.set_enabled(false);
+    let address = if endpoint.is_empty() { "none" } else { endpoint };
+    if address.contains(char::is_whitespace) {
+        save.set_enabled(true);
+        return show(status, "Invalid printer address");
+    }
+    crate::change::apply(&format!("printer {address}"), move |result| {
+        save.set_enabled(true);
+        show(status, result.as_ref().map_or_else(|text| text.as_str(), |_| saved));
     });
 }
 
@@ -164,18 +166,14 @@ pub(super) fn build(panel: &ui::View) {
 // the URI. UI controls stay on the main thread.
 struct Task {
     uri: String,
-    result: Result<Option<printing::ipp::Attributes>, &'static str>,
+    result: Result<printing::ipp::Attributes, &'static str>,
 }
 static TASK: AtomicPtr<Task> = AtomicPtr::new(core::ptr::null_mut());
 fn work() {
     let task = TASK.load(Ordering::Acquire);
     // The event loop retains this allocation until the worker has joined.
     let task_ref = unsafe { &mut *task };
-    task_ref.result = if task_ref.uri.starts_with("pcl5+ipp://") {
-        printing::configure(&task_ref.uri).map(|_| None)
-    } else {
-        printing::configure_ipp(&task_ref.uri).map(Some)
-    };
+    task_ref.result = printing::probe(&task_ref.uri);
     TASK.store(task, Ordering::Release);
 }
 struct Pending {
@@ -233,23 +231,18 @@ extern "C" fn poll(_: u32, _: u32, user: u64) {
     p.dd.set_enabled(true);
     p.field.set_enabled(true);
     p.save.set_enabled(true);
-    let msg = match task.result {
-        Ok(None) => "Printer saved · PCL 5",
-        Ok(Some(a)) if a.pdf => {
+    match task.result {
+        Ok(a) if a.pdf => {
             p.dd.set_selected_index(2);
-            if a.postscript {
-                "PDF selected · PostScript also available"
-            } else {
-                "Printer saved · PDF"
-            }
+            let also = "PDF selected · PostScript also available";
+            store(&task.uri, p.save, p.status, if a.postscript { also } else { "Printer saved · PDF" });
         }
-        Ok(Some(_)) => {
+        Ok(a) if a.postscript => {
             p.dd.set_selected_index(3);
-            "Printer saved · PostScript"
+            store(&format!("ps+{}", task.uri), p.save, p.status, "Printer saved · PostScript");
         }
-        Err(msg) => msg,
-    };
-    p.status.set_text(t(msg));
-    p.status.set_tooltip(t(msg));
+        Ok(_) => show(p.status, "Printer reports no PDF or PostScript support"),
+        Err(text) => show(p.status, text),
+    }
 }
 mod discovery;

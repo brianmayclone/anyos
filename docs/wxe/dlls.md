@@ -4,6 +4,32 @@ Windows console programs normally call Win32 APIs exported from DLLs, not raw
 kernel syscalls. WXE therefore needs real PE DLLs in the WXE root and a clear
 routing rule from those DLLs down to the anyOS kernel.
 
+## PE32 invalid parameter handlers
+
+The built-in CRT provides process-wide and thread-local invalid parameter
+handlers. A thread with no handler of its own uses the process handler.
+`_invalid_parameter` forwards all five arguments. Its no-info variant passes
+zeros. A returning handler allows execution to continue unless the caller
+used `_invalid_parameter_noinfo_noreturn`. That entry point terminates the
+process with `0xc0000417` after the handler returns. Calling `_invoke_watson`
+directly skips the handler.
+
+Build the [PE32 probes](../../tests/compat/windows_invalid_parameter32.c)
+with `bash tests/compat/build-pe-invalid-parameter32.sh build/invalid`.
+Run each executable separately with `wxe run --status` after `wxe setup`.
+
+| Executable | Expected exit | Checks |
+| --- | --- | --- |
+| invalid32.exe | 0 | API-set lookup, imports, handler exchange, worker isolation and restoration |
+| invalidend32.exe | 3221226519 | Prints `INVALID handler` once before termination |
+| watson32.exe | 3221226519 | Direct termination without the installed handler |
+| unset32.exe | 3221226519 | No handler installed |
+
+Dynamic lookup recognizes `api-ms-win-crt-runtime-l1-1-0.dll`. The test
+also checks rejection of the invented version ending in `1-1-99.dll`.
+These probes call the validation entry points directly. They do not cover
+validation inside other CRT functions.
+
 ## Win64 calendar storage across threads
 
 For [#1290](https://github.com/brianmayclone/anyos/issues/1290), build the
@@ -344,6 +370,22 @@ exited zero, all 39 screen areas matched and the BLIT counter again
 reached 22. The desktop reported four stalls of 481–814 ms. This run
 checks content and ordering only. It does not measure frame latency.
 
+### A window that grows under a kept DC (#2804)
+
+The kernel only takes a frame that has the present size of its window. A
+program that keeps the DC of a window and never calls `BeginPaint` used to
+keep the old size too, so every later frame was refused. A copy that reaches
+beyond the stored pixels, and a refused frame, now fit them to the client
+area first. A thread that presents under the lock of the window, as DXGI does,
+still loses that one frame and fits the next. A minimized window keeps its pixels. SDL draws like this, and so
+does the loading window of Steam.
+
+[windows_kept_dc.c](../../tests/compat/windows_kept_dc.c) removes the frame of
+a window, whose client area then grows to 700×440, and copies two pictures.
+[windows_kept_dc.py](../../tests/compat/windows_kept_dc.py) checks the screen.
+Without the change both pictures were missing at all four points. The probe
+covers PE32+ only.
+
 ## Layering
 
 ```text
@@ -522,6 +564,22 @@ copy-on-write views remain unsupported.
 The CRT descriptor bridge includes `_open_osfhandle`,
 `_get_osfhandle`, `_fstat64` and `_close` for the regular files GLib opens.
 
+For PE32 programs, `_setmode` switches between text and binary transfers
+and preserves append mode. `_dup2` accepts a valid descriptor as its own
+target or redirects one of the three standard descriptors. Other descriptor
+numbers are native handles and cannot be assigned arbitrarily. Streams write
+through even when given a buffer with `setbuf`. The
+[descriptor and signal probe](../../tests/compat/windows_crt_io_signal.c)
+checks physical bytes after redirection and explicit `raise` calls. Win64
+standard handle redirection remains open under #2848.
+
+The [path probe](../../tests/compat/windows_crt_paths32.c) covers directory
+creation, renaming, the read-only attribute and the 32-bit file size with
+64-bit timestamps. WXE uses UTC for the CRT timezone accessors. The
+[calendar](../../tests/compat/windows_crt_calendar32.c) and
+[validation](../../tests/compat/windows_crt_validation32.c) probes exercise
+these imports and the allocation and invalid-argument handlers separately.
+
 ## Win64 text and native controls
 
 The [visual probe](../../tests/compat/windows_visual.c) draws UTF-16 samples
@@ -609,6 +667,31 @@ may end at once. Addresses with spaces, quotes or characters outside ASCII and
 those longer than 235 characters are refused with `ERROR_NO_ASSOCIATION`, like
 all other schemes and documents. The
 [page test](../../tests/compat/windows_open_page.c) covers both.
+
+## Shell launch errors
+
+For a direct executable, `ShellExecuteExA/W` checks the Windows token
+when the caller requests `runas`. An elevated caller can launch directly.
+For a standard desktop caller, the kernel checks the candidate before
+asking for approval. A missing executable fails with error 2 in both
+paths. A sandbox that cannot request elevation can instead receive 5.
+
+Build the [shell probe](../../tests/compat/windows_shell_elevation.c) with
+`bash tests/compat/build-pe-setup-calls.sh shell32.exe shell64.exe --shell-elevation`.
+Run both programs under each account on disposable WXE drives without
+`C:\missing-shell-elevation-test.exe`. Check the token reported by each
+program and exit code 0. For both `open` and `runas`, the ANSI and Unicode
+calls must return false, clear `hProcess` and set both `hInstApp` and the
+last error to 2.
+
+On clean d2da02ab92c6 with WXE built from 35f9927438, both binaries returned
+0 under root and under a standard account. They reported elevated and
+standard tokens respectively.
+
+The [CutePDF Writer report](https://github.com/brianmayclone/anyos/issues/2882)
+records error 5 after the temporary installer started on 0.6.9436. That
+run did not establish the verb or token state. The missing-file probe
+does not exercise installer approval or printer driver installation.
 
 ## Processes and handles
 
@@ -791,7 +874,7 @@ Current WXE NT service IDs are fixed by the `win10_19041` WXE profile:
 | `0x000d` | `NtQueryInformationThread`, `ZwQueryInformationThread` | class 0 basic info |
 | `0x000e` | `NtCreateFile`, `ZwCreateFile` | OBJECT_ATTRIBUTES path open/create routed to anyOS fd handles |
 | `0x000f` | `NtOpenFile`, `ZwOpenFile` | OBJECT_ATTRIBUTES path open routed to anyOS fd handles |
-| `0x0010` | `NtQueryInformationFile`, `ZwQueryInformationFile` | FileStandardInformation for fd-backed handles |
+| `0x0010` | `WxeNtQueryInformationFile` behind `NtQueryInformationFile`, `ZwQueryInformationFile` | FileStandardInformation and FileModeInformation. `nt_file_query.h` answers the basic, internal, position, network open and all classes with Win32 calls |
 | `0x0100`-`0x010a` | WXE private Win32 helpers | module lookup/export lookup and CreateFile/FileAttributes/GetFileSizeEx/SetFilePointerEx thunks |
 
 The real Windows syscall numbers are intentionally not reused. WXE's generated
@@ -1691,8 +1774,11 @@ accepted, but `ConnectivityChanged` is not raised yet, and network objects are
 not available. `InternetGetConnectedState` uses the same state.
 
 The adapter has a GUID that is derived from its index. IP Helper converts
-between GUID, LUID and index, and `GetIfEntry2` describes the adapter without
-traffic counters. `tests/compat/build-pe-netlist.sh OUT32 OUT64` builds the
+between GUID, LUID and index, and `GetIfEntry2`, `GetIfEntry` and `GetIfTable`
+describe the adapter without traffic counters. `GetBestRoute2` names the
+interface, the router and the own address for a destination; Node.js does not
+start its name resolution without it. There is no IPv6 route, and none to
+127.0.0.0/8 while a network adapter is present. `tests/compat/build-pe-netlist.sh OUT32 OUT64` builds the
 test, exit code 0. It needs a guest with a gateway and a name server; QEMU user
 networking with `restrict=on` hands out neither.
 
@@ -1942,6 +2028,66 @@ that the program writes itself. It shows web pages through the WebView2 runtime,
 installed for the width of the program. In a 32-bit program every COM method removes its own
 arguments from the stack. Methods without a function therefore come from `win32/com_stubs.h`,
 where the number of arguments is part of the name. Test: `build-pe-webbrowser.sh OUTPUT [32]`.
+
+When the control shows “This page cannot be displayed”, check the
+`wxe browser:` debug messages. They distinguish an unsupported address type,
+a missing runtime registration, a DLL load or entry point failure, a data
+folder problem, environment or controller creation failure and a rejected
+navigation request. These messages omit the address and local paths.
+A missing runtime and an unsupported protocol can both produce
+`NavigateError` with `0x800c000d`.
+
+Run the windowless probe in both widths with `wxe run` after `wxe setup`.
+The probe writes a document into `about:blank`, cancels an unsupported
+navigation in `NavigateError`, then starts a replacement from the same
+event. It checks the original document, location, title, busy state,
+completion events and history. It also checks the uncancelled error path.
+On the clean 0.6.9171 guest both probes exited with 30 using WXE from
+0.6.9436 and with 0 after the correction. This exercises the local
+control. It does not test a sign-in or restore an already accepted
+WebView2 navigation.
+
+### Local WebView2 test
+
+The [Win64 probe](../../tests/compat/windows_webview2.c) opens a fixed
+version of the Microsoft runtime through its loader. It checks the source
+of both script messages, exchanges `ready`, `ping` and `pong`, and verifies
+the final addresses, titles and HTTP status codes. The guest can reach
+only the local test server through the forwarded port. Supply a private
+copy of the x64 runtime and loader. Keep both out of the system image.
+
+```sh
+python3 tests/compat/windows_webview2.py --nvme --output "$NEW_DIRECTORY" \
+  --runtime "$RUNTIME" --loader "$LOADER"
+```
+
+The runner uses the clean shared base. To test a different build, supply
+its matching `--kernel` (ELF), `--wxe` and `--wxeui`. A mixed run with
+the old kernel and newer WXE ended at controller creation with
+`0x80070002` before the browser process started. The newer WXE sends
+a command-line flag that the old kernel rejects.
+
+On 30 December 2026 the probe passed on clean 0.6.9171 (`a71286e53c96`)
+and again on that base with the 0.6.9436 kernel, wxeui and WXE with the
+local error handling changes. Runtime 159.0.4402.72 loaded the first
+page, exchanged messages, followed a 302 to a second page and showed
+the title of the 404 response. Both processes exited with 0.
+
+Add `--control` to test [WebBrowser runtime discovery](../../tests/compat/windows_webpage.c)
+before the direct WebView2 test. Use a disposable clean guest without an
+existing WebView2 policy. The [helper](../../tests/compat/windows_webview2_policy.c)
+only writes a newly created policy key in that guest. It exits with 183
+if the key already exists. The runner deletes the overlay at the end.
+
+In separate tests on both guest configurations,
+copying the fixed runtime alone left the control without a registered
+folder. It reported `0x800c000d` before any HTTP request. Setting the
+`*` string under `HKCU\Software\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder`
+to the fixed version directory in the temporary guest let the same probe
+load the page, handle the custom scheme redirect, report 404 and submit
+the form. The probe used the isolated server address `10.0.2.100:8795`.
+Neither probe establishes why Word's Account → Sign in dialog failed
+in [#2215](https://github.com/brianmayclone/anyos/issues/2215).
 
 ### WebBrowser clipping
 

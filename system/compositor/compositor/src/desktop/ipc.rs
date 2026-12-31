@@ -292,7 +292,7 @@ impl Desktop {
                 None
             }
             proto::CMD_SET_MENU => {
-                self.take_menu(cmd[1], cmd[2]);
+                self.take_menu(cmd[1], cmd[2], cmd[3]);
                 self.has_read(cmd[2], cmd[3])
             }
             proto::CMD_ADD_STATUS_ICON => {
@@ -428,6 +428,9 @@ impl Desktop {
                 let (index, window) = owned.next()?;
                 if owned.next().is_some() || window.fullscreen { return None; }
                 let id = window.id;
+                if traits & WIN_FLAG_OWN_F10 != 0 {
+                    self.windows[index].flags |= WIN_FLAG_OWN_F10;
+                }
                 if traits & proto::TASK_FRAME_TRAITS != 0 {
                     const MASK: u32 = WIN_FLAG_NOT_RESIZABLE | WIN_FLAG_NO_MINIMIZE
                         | WIN_FLAG_NO_MAXIMIZE | WIN_FLAG_ALPHA_HIT_TEST | WIN_FLAG_NO_FOCUS_ON_CLICK;
@@ -528,38 +531,11 @@ impl Desktop {
                 Some((None, [proto::CMD_SET_TASK_VISIBILITY, tid, id, 0, 0]))
             }
             proto::CMD_FOCUS_BY_TID => {
-                let owner_tid = cmd[1];
-                if let Some(win_id) = self
-                    .windows
-                    .iter()
-                    .find(|w| w.owner_tid == owner_tid)
-                    .map(|w| w.id)
-                {
-                    if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                        self.restore_window(idx);
-                    }
-                    self.focus_window(win_id);
-                }
+                self.focus_app(cmd[1]);
                 None
             }
             proto::CMD_HIDE_BY_TID => {
-                let owner_tid = cmd[1];
-                // Hide all windows of this TID (save bounds, move off-screen)
-                for idx in 0..self.windows.len() {
-                    if self.windows[idx].owner_tid == owner_tid && self.windows[idx].x >= 0 {
-                        self.hide_window(idx);
-                    }
-                }
-                // Focus next visible window
-                if let Some(next_id) = self
-                    .windows
-                    .iter()
-                    .rev()
-                    .find(|w| w.owner_tid != owner_tid && w.x >= 0)
-                    .map(|w| w.id)
-                {
-                    self.focus_window(next_id);
-                }
+                self.hide_app(cmd[1]);
                 None
             }
             proto::CMD_MINIMIZE_WINDOW => {
@@ -1259,8 +1235,10 @@ impl Desktop {
         // mapping is still empty until the client sends CMD_PRESENT. Reading
         // it now blanks the content and acknowledges a frame never sent.
         self.render_titlebar(window_id);
-        self.fit_after_growth(idx, before);
-        self.fit_after_scale(idx);
+        if self.windows[idx].minimized_at.is_none() {
+            self.fit_after_growth(idx, before);
+            self.fit_after_scale(idx);
+        }
         (old_shm_id != 0 && !self.windows.iter().any(|w| w.shm_id == old_shm_id))
             .then_some(old_shm_id)
     }

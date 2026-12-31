@@ -1,4 +1,4 @@
-//! One-boot wireless driver selection for Device Manager and driverctl.
+//! Built-in wireless driver for one boot, or for every one, for Device Manager and driverctl.
 //! Only driverctl can change the choice with administrator approval.
 use crate::{
     authorization::Action,
@@ -26,17 +26,47 @@ pub fn state(at: [u8; 3]) -> Option<State> {
     }
 }
 
+/// What the next start does, once "at every start" was switched on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Always {
+    On,
+    /// On, but this start has not proved itself yet.
+    Trying,
+    /// Off, because the driver did not work at a start.
+    Failed,
+}
+
+pub fn always(at: [u8; 3]) -> Option<Always> {
+    match request(at, 5) {
+        1 => Some(Always::On),
+        2 => Some(Always::Trying),
+        3 => Some(Always::Failed),
+        _ => None,
+    }
+}
+
+/// On works only while the built-in driver is connected: error -16 otherwise.
+pub fn set_always(at: [u8; 3], on: bool) -> Result<(), i32> {
+    approved(at, on, "Always", if on { 3 } else { 4 }).map(drop)
+}
+
 pub fn change(at: [u8; 3], enable: bool) -> Result<(), i32> {
-    let name = alloc::format!("WiFi-Test-{:02x}-{:02x}-{}", at[0], at[1], at[2]);
+    match approved(at, enable, "Test", if enable { 1 } else { 2 })? {
+        0 => Err(-19),
+        _ => Ok(()),
+    }
+}
+
+fn approved(at: [u8; 3], enable: bool, what: &str, operation: u8) -> Result<i32, i32> {
+    let name = alloc::format!("WiFi-{what}-{:02x}-{:02x}-{}", at[0], at[1], at[2]);
     let action = if enable {
         Action::InstallDriver
     } else {
         Action::RemoveDriver
     };
     let _approval = action.request_for(&name).map_err(|_| -13)?;
-    match request(at, if enable { 1 } else { 2 }) {
-        1..=3 => Ok(()),
-        0 => Err(-19),
+    match request(at, operation) {
+        code @ 0..=3 => Ok(code),
         code => Err(code),
     }
 }

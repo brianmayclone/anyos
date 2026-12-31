@@ -210,6 +210,65 @@ fn everything_comes_back_and_nothing_is_lost_by_saving_again() {
 }
 
 #[test]
+fn draining_old_water_keeps_its_level_and_leaves_untracked_pools_alone() {
+    let summary = save::create_world("Pool", 42, true).unwrap();
+    let mut old = load_world(&summary.id).unwrap();
+    for x in 3..=5 {
+        old.modifications.insert((x, 180, 8), block::WATER);
+    }
+    // Worlds from before rain have no levels, including for excavated air.
+    old.modifications.insert((6, 180, 8), block::AIR);
+    assert!(save_world_snapshot(&old));
+    let (mut old, sim) = awake(&summary.id);
+    assert!(sim.world.rain.stored.is_empty());
+    old.keep(&sim);
+    old.rain.insert([3, 180, 8], 0.75);
+    old.rain.insert([4, 180, 8], 1.0);
+    assert!(save_world_snapshot(&old));
+    let (_, mut sim) = awake(&summary.id);
+    sim.world.generate_chunk(0, 0);
+    assert_eq!(sim.world.rain.stored, old.rain);
+    assert_eq!(sim.world.get_block(3, 180, 8), block::WATER);
+    assert_eq!(sim.world.water_top(3, 180, 8), Some(180.75));
+    assert_eq!(sim.world.get_block(4, 180, 8), block::WATER);
+    assert_eq!(sim.world.get_block(5, 180, 8), block::WATER);
+    assert_eq!(sim.world.get_block(6, 180, 8), block::AIR);
+}
+
+#[test]
+fn a_partly_levelled_trench_resumes_when_its_chunk_returns() {
+    let summary = save::create_world("Trench", 42, true).unwrap();
+    let (mut snapshot, mut sim) = awake(&summary.id);
+    for (x, z) in [(7, 8), (10, 8), (8, 7), (8, 9), (9, 7), (9, 9)] {
+        sim.world.set_block(x, 180, z, block::STONE);
+    }
+    let left = [8, 180, 8];
+    let right = [9, 180, 8];
+    for (cell, level) in [(left, 0.8123457), (right, 0.1876543)] {
+        sim.world.set_block(cell[0], 179, 8, block::STONE);
+        sim.world.set_block(cell[0], 180, 8, block::AIR);
+        sim.world.catch_rain(cell, level);
+    }
+    snapshot.keep(&sim);
+    assert!(save_world_snapshot(&snapshot));
+    let (mut snapshot, mut loaded) = awake(&summary.id);
+    let world = &mut loaded.world;
+    assert_eq!(world.rain.stored, sim.world.rain.stored);
+    world.generate_chunk(0, 0);
+    assert_eq!(world.water_top(9, 180, 8), Some(180.0 + sim.world.rain.stored[&right]));
+    for _ in 0..120 {
+        world.collect_rain(0.0, 1.0 / 60.0);
+    }
+    let levels = &world.rain.stored;
+    assert!(levels[&right] > sim.world.rain.stored[&right]);
+    assert!(levels[&left] < sim.world.rain.stored[&left]);
+    snapshot.keep(&loaded);
+    assert!(save_world_snapshot(&snapshot));
+    let (_, again) = awake(&summary.id);
+    assert_eq!(again.world.rain.stored, loaded.world.rain.stored);
+}
+
+#[test]
 fn the_story_and_what_guests_own_come_back() {
     let summary = save::create_world("Eikdal", 42, true).unwrap();
     let mut snapshot = load_world(&summary.id).unwrap();
@@ -304,7 +363,7 @@ fn older_worlds_keep_the_first_original_and_upgrade_on_save() {
     assert_eq!(load_world("old").unwrap().summary.seed, 72);
     assert!(save_world_snapshot(&world));
     let saved = json::Value::parse(&text("old")).unwrap();
-    assert_eq!(saved["format"].as_u64(), Some(2));
+    assert_eq!(saved["format"].as_u64(), Some(3));
     assert_eq!(saved["blocks"].as_str(), Some("-3,68,2,1;"));
     assert_eq!(load_world("old").unwrap().modifications, world.modifications);
     assert_eq!(fs::read_to_string(&backup).unwrap().as_bytes(), old);
@@ -329,6 +388,25 @@ fn a_backup_must_be_readable_after_writing_and_on_retry() {
     assert_eq!(fs::read_to_string(&backup).unwrap(), old);
     assert_eq!(load_world("verify").unwrap().summary.seed, 72);
     assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+}
+
+/// Which chunks stay as they were is settled once, and never again.
+#[test]
+fn an_old_world_remembers_what_stays_as_it_was() {
+    fs::write_bytes(&save::world_file_path("holes"), br#"{"format":2,"seed":7,"land":7,"modifications":[{"x":900,"y":70,"z":20,"id":1}]}"#).unwrap();
+    let mut first = load_world("holes").unwrap();
+    assert_eq!(first.kept, None);
+    let world = first.world();
+    assert!(world.lines.kept.holds(56, 1) && world.lines.kept.holds(55, 0) && !world.lines.kept.holds(80, 1));
+    first.keep(&Sim::new(world));
+    first.modifications.insert((1300, 70, 20), block::BRICK);
+    assert!(save_world_snapshot(&first));
+    let mut again = load_world("holes").unwrap();
+    assert!(again.kept.is_some() && again.kept == first.kept);
+    assert!(!again.world().lines.kept.holds(81, 1));
+    // A new world has nothing to keep.
+    let new = save::create_world("New", 7, true).unwrap();
+    assert_eq!(load_world(&new.id).unwrap().kept, Some(Vec::new()));
 }
 
 #[test]
@@ -364,7 +442,7 @@ fn an_old_world_can_be_retried_after_a_failed_backup() {
     assert_eq!(text("retry"), old);
     assert_eq!(fs::read_to_string(&backup).unwrap(), old);
     assert!(save_world_snapshot(&world));
-    assert_eq!(json::Value::parse(&text("retry")).unwrap()["format"].as_u64(), Some(2));
+    assert_eq!(json::Value::parse(&text("retry")).unwrap()["format"].as_u64(), Some(3));
     assert_eq!(load_world("retry").unwrap().summary.seed, 73);
     assert_eq!(fs::read_to_string(&backup).unwrap(), old);
 }
@@ -376,7 +454,7 @@ fn damaged_and_future_worlds_are_left_alone() {
     for input in [
         r#"{"seed":"#,
         "null", "true", "42", r#""world""#, "[]",
-        r#"{"format":3,"seed":42}"#,
+        r#"{"format":4,"seed":42}"#,
         r#"{"format":4294967297}"#,
         r#"{"format":4294967298}"#,
         r#"{"format":2.5}"#,
@@ -401,8 +479,9 @@ fn only_legacy_worlds_get_an_original_copy() {
         ("unversioned", r#"{"seed":71}"#, true),
         ("legacy", r#"{"format":1,"seed":71}"#, true),
         ("decimal", r#"{"format":1.0,"seed":71}"#, true),
-        ("current", r#"{"format":2,"seed":71}"#, false),
-        ("exponent", r#"{"format":2e0,"seed":71}"#, false),
+        ("previous", r#"{"format":2,"seed":71}"#, true),
+        ("current", r#"{"format":3,"seed":71}"#, false),
+        ("exponent", r#"{"format":3e0,"seed":71}"#, false),
     ] {
         let path = save::world_file_path(id);
         fs::write_bytes(&path, input.as_bytes()).unwrap();
@@ -412,7 +491,7 @@ fn only_legacy_worlds_get_an_original_copy() {
         assert!(save_world_snapshot(&world));
         assert_eq!(load_world(id).unwrap().summary.seed, 71, "{input}");
         if legacy {
-            assert_eq!(fs::read_to_string(&save::original_path(id, 1)).unwrap(), input);
+            assert_eq!(fs::read_to_string(&save::original_path(id, if id == "previous" { 2 } else { 1 })).unwrap(), input);
         } else {
             assert_eq!(fs::with(&format!("{}/worlds/{id}/", save::data_root())), [path]);
         }

@@ -14,7 +14,7 @@ wxe init
 wxe init --bootstrap-ms --accept-microsoft-licenses
 wxe repair
 wxe bootstrap-ms --accept-microsoft-licenses
-wxe run [--status] [--env NAME=VALUE]... [--compat-build 17763|19041] <windows-pe> [args...]
+wxe run [--status] [--env NAME=VALUE]... [--compat-build 17763|19041|19045] <windows-pe> [args...]
 wxe gimp [--version]
 wxe libreoffice [--version | --writer | --calc | --draw | --impress]
 wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
@@ -33,7 +33,19 @@ wxe import-ms <source>
 `wxe run --compat-build 17763 application.exe` selects the Windows 10
 1809 build for this process and its Windows children. Use the option when
 checking software whose prerequisites vary by Windows build. The next
-ordinary launch uses 19041. WXE rejects other values before launching.
+ordinary launch uses 19045 (22H2), the last build of Windows 10. WXE also
+accepts 19041 and rejects other values before launching.
+
+An ordinary launch requests 19045. A launcher without permission to set
+variables can request the inherited build explicitly. If a parent set
+17763, pass `--compat-build 17763` to keep it. Missing and unrecognized
+values have the kernel default of 19045. Changing the build and passing explicit
+`--env` values require permission to set environment variables. WXE
+reports an error before starting the program if either change fails.
+When the launcher cannot list its full environment, Windows programs inherit
+the loader defaults and the `WXE_ENV_*` entries in the first 8192 bytes
+of the environment. The launcher
+then skips additional environment values from the registry.
 
 The selection changes the PEB build, Windows version APIs and the registry
 values `CurrentBuild` and `CurrentBuildNumber` in both Windows ABIs. Installed
@@ -45,7 +57,7 @@ lists the framework releases supplied by each Windows version.
 To check inheritance, build both probes with
 `tests/compat/build-pe-compat-profile.sh build/wxe-build-test`. Place both files at the
 root of drive C. Run `wxe run --compat-build 17763 C:\build64.exe` and then
-`wxe run C:\build64.exe`. The process should return 17763 and then 19041.
+`wxe run C:\build64.exe`. The process should return 17763 and then 19045.
 The 64-bit probe checks the 32-bit child even with a replacement environment.
 
 ### Optional applications

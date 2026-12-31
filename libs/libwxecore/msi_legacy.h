@@ -22,15 +22,6 @@ unsigned API MsiFormatRecordA(unsigned session, unsigned record, char *out, unsi
     return status;
 }
 
-unsigned API MsiRecordDataSize(unsigned record, unsigned field) {
-    unsigned size = 0;
-    if (MsiRecordIsNull(record, field))
-        return 0;
-    if (MsiRecordGetInteger(record, field) != INT32_MIN)
-        return 4;
-    return MsiRecordGetStringW(record, field, NULL, &size) ? 0 : size;
-}
-
 unsigned API MsiGetLanguage(unsigned session) {
     Unit text[12];
     unsigned size = 12, value = 0;

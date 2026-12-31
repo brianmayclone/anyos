@@ -1,0 +1,5 @@
+[package]
+name = "libshelllink"
+version = "0.1.0"
+edition = "2021"
+description = "Read and write local Windows shell links without loading a Windows runtime"

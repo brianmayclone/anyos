@@ -18,6 +18,7 @@ mod attributes;
 mod boxes;
 mod children;
 mod dispatch;
+mod form_owner;
 mod input_selection;
 mod links;
 mod reflected;
@@ -941,7 +942,7 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
         tag_name.as_str(),
         "INPUT" | "TEXTAREA" | "SELECT" | "BUTTON" | "FIELDSET" | "OUTPUT"
     ) {
-        obj.set(String::from("form"), form_owner_element(vm, node_id));
+        form_owner::install(&mut obj);
     }
 
     // Early bootstrap wrappers can predate the DOM prototypes.
@@ -990,13 +991,7 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
                 if dialog::script_submit(vm, nid, None, false) {
                     return JsValue::Undefined;
                 }
-                if nid >= 0 {
-                    if let Some(bridge) = get_bridge(vm) {
-                        bridge.mutations.push(crate::js::DomMutation::FormSubmit {
-                            form_node_id: nid as usize,
-                        });
-                    }
-                }
+                form_owner::submit(vm, nid);
                 JsValue::Undefined
             }),
         );
@@ -1009,14 +1004,7 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
                 if dialog::script_submit(vm, nid, submitter, true) {
                     return JsValue::Undefined;
                 }
-                let source = submitter.unwrap_or(nid);
-                if source >= 0 {
-                    if let Some(bridge) = get_bridge(vm) {
-                        bridge.mutations.push(crate::js::DomMutation::FormSubmit {
-                            form_node_id: source as usize,
-                        });
-                    }
-                }
+                form_owner::submit(vm, submitter.unwrap_or(nid));
                 JsValue::Undefined
             }),
         );
@@ -1025,13 +1013,7 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
             native_fn("reset", |vm, _args| {
                 let this = vm.current_this.clone();
                 let nid = extract_node_id(&this);
-                if nid >= 0 {
-                    if let Some(bridge) = get_bridge(vm) {
-                        bridge.mutations.push(crate::js::DomMutation::FormReset {
-                            form_node_id: nid as usize,
-                        });
-                    }
-                }
+                form_owner::reset(vm, nid);
                 JsValue::Undefined
             }),
         );
@@ -1130,12 +1112,6 @@ fn element_from_template(vm: &mut Vm, node_id: i64, tag_name: &str) -> Option<Js
     obj.prototype = Some(constructor.borrow().prototype.clone()?);
     obj.set_hook = None;
     put(&mut obj, "__nodeId", JsValue::Number(node_id as f64));
-    if matches!(tag_name, "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON") {
-    }
-    if matches!(tag_name, "INPUT" | "TEXTAREA" | "SELECT" | "BUTTON" | "FIELDSET" | "OUTPUT") {
-        let form = form_owner_element(vm, node_id);
-        put(&mut obj, "form", form);
-    }
     obj.set_hook = Some(dom_property_hook);
     obj.set_hook_data = node_id as usize as *mut u8;
     let element = JsValue::Object(Rc::new(RefCell::new(obj)));
@@ -1431,6 +1407,7 @@ mod live_tests;
 pub(super) mod placement;
 mod position;
 mod frame_dom;
+mod frame_writing;
 mod inner_text;
 pub(super) mod live_frame;
 pub(crate) use live_frame::nested::Waiting as WaitingFrame;
@@ -2109,6 +2086,24 @@ fn camel_case(name: &str) -> String {
 // ═══════════════════════════════════════════════════════════
 // Helpers
 // ═══════════════════════════════════════════════════════════
+
+/// Keep the explicit empty state with the DOM for layout and validation.
+pub(super) fn mark_empty_select(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(node) = args.first() else { return JsValue::Undefined };
+    let node_id = extract_node_id(node);
+    let name = crate::dom::SELECT_EMPTY.into();
+    if let Some(bridge) = get_bridge(vm) {
+        if args.get(1).is_some_and(JsValue::to_boolean) {
+            queue_attribute(bridge, node_id, name, String::new());
+        } else {
+            if let Some(node) = bridge.get_virtual_mut(node_id) {
+                node.attrs.retain(|(key, _)| key != &name);
+            }
+            bridge.mutations.push(DomMutation::RemoveAttribute { node_id, name });
+        }
+    }
+    JsValue::Undefined
+}
 
 /// Extract `__nodeId` from a JsValue element object (public for sibling modules).
 pub fn extract_node_id_pub(val: &JsValue) -> i64 {

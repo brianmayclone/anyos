@@ -197,6 +197,23 @@ int WIN(CreateTimerQueueTimer, 28)
     return fail(4);
 }
 
+int WIN(ChangeTimerQueueTimer, 16) ChangeTimerQueueTimer(Handle queue, Handle h, u32 due, u32 period) {
+    enter();
+    Entry *t = &entries[h % CAPACITY];
+    if (!h || t->id != h || t->queue != queue || t->deleting) {
+        leave();
+        return fail(6);
+    }
+    // A timer without a period that has fired stays as it is, as in Windows.
+    if (t->armed) {
+        t->deadline = GetTickCount64() + due;
+        t->period = t->flags & ONLY_ONCE ? 0 : period;
+        SetEvent(changed);
+    }
+    leave();
+    return 1;
+}
+
 int WIN(DeleteTimerQueueTimer, 12) DeleteTimerQueueTimer(Handle queue, Handle h, Handle completion) {
     if (!h)
         return fail(6);

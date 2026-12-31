@@ -8,6 +8,10 @@ windows   answers only hosts that asked for 64 bytes of the device descriptor
           before they reset the port and gave it an address
 short     gives no answer to a question for only 8 bytes, which Windows never asks
 whole     a full speed device that sends its whole description to any question
+busy      gives no answer to the first two questions for its configuration after
+          every reset of the port
+long      tells its configuration only to hosts that ask for 255 bytes, as Windows does
+broken    never tells its configuration. The log has to name it
 mute      never ends its first two transfers, so the host has to give them up
 gone      never ends any transfer. A keyboard beside it has to work all the same
 
@@ -61,6 +65,13 @@ class Device:
             return HANGS
         if self.kind == "slow" and self.silent:
             self.silent -= 1
+            self.refused += 1
+            return None
+        if value == 0x200 and (self.kind == "broken" or self.kind == "busy" and self.silent):
+            self.silent -= 1
+            self.refused += 1
+            return None
+        if self.kind == "long" and value == 0x200 and size < 255:
             self.refused += 1
             return None
         if self.kind == "windows" and not self.known:
@@ -138,7 +149,7 @@ CONTROLLERS = {"xhci": "qemu-xhci", "ehci": "usb-ehci", "uhci": "piix3-usb-uhci"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("kind", choices=("slow", "windows", "short", "whole", "mute", "gone"))
+    parser.add_argument("kind", choices=("slow", "windows", "short", "whole", "busy", "long", "broken", "mute", "gone"))
     parser.add_argument("--controller", choices=CONTROLLERS, default="xhci")
     parser.add_argument("--disk", type=Path, required=True)
     parser.add_argument("--log", type=Path, required=True)
@@ -174,9 +185,15 @@ def main():
     log = args.log.read_text(errors="replace")
     if args.kind == "gone":
         found = bool(re.search(r"0627:0001", log)) and device.refused > 0
+    if args.kind == "broken":
+        found = bool(re.search(r"enumeration failed: device 1209:0001 [^\n]*\(configuration\)", log))
     if given_up := re.search(r"[^\n]*(no longer answers|switched off)[^\n]*", log):
         print(given_up[0])
         found = False
+    held = max((int(ms) for ms in re.findall(r"xHCI: lock held (\d+) ms", log)), default=0)
+    print(f"All USB devices waited for up to {held} ms")
+    pause = max((int(ms) for ms in re.findall(r"USB-HID\] nobody asked for (\d+) ms", log)), default=0)
+    print(f"Keyboards and mice waited for up to {pause} ms")
     print(f"{'PASS' if found else 'FAIL'} {args.kind}: {device.resets} resets, {device.refused} questions without an answer")
     return not found
 

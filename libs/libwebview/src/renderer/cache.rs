@@ -1,5 +1,6 @@
 use alloc::collections::BTreeSet;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
@@ -81,10 +82,13 @@ pub(crate) enum Extent {
 /// Image cache entry (decoded pixel data).
 pub struct ImageEntry {
     pub src: String,
-    pub pixels: Vec<u32>,
+    /// Shared with the scripts of the page, which may paint them on a canvas.
+    pub pixels: Arc<Vec<u32>>,
     pub width: u32,
     pub height: u32,
     pub(crate) extent: Extent,
+    /// Every step of loading it stayed at the origin of the document.
+    pub(crate) own_origin: bool,
     /// Independent of URL, tab, allocator address and LRU touches.
     pub(super) revision: u64,
     pub(super) opaque: bool,
@@ -106,7 +110,25 @@ impl ImageEntry {
         }
         let revision = Self::next_revision();
         let opaque = pixels[..expected].iter().all(|p| p >> 24 == 255);
-        Some(Self { src, pixels, width, height, extent: Extent::Fixed, revision, opaque, scaled_rows: RefCell::new(None), drawing: None, sizes: Default::default(), generation: Cell::new(0) })
+        Some(Self { src, pixels: Arc::new(pixels), width, height, extent: Extent::Fixed, own_origin: false, revision, opaque, scaled_rows: RefCell::new(None), drawing: None, sizes: Default::default(), generation: Cell::new(0) })
+    }
+
+    /// The same picture under another name, without a copy of the pixels.
+    pub(crate) fn alias(&self, src: String) -> Self {
+        Self {
+            src,
+            pixels: self.pixels.clone(),
+            width: self.width,
+            height: self.height,
+            extent: self.extent,
+            own_origin: self.own_origin,
+            revision: Self::next_revision(),
+            opaque: self.opaque,
+            scaled_rows: RefCell::new(None),
+            drawing: self.drawing.clone(),
+            sizes: Default::default(),
+            generation: Cell::new(0),
+        }
     }
 
     fn next_revision() -> u64 {
@@ -165,10 +187,11 @@ impl ImageCache {
         let mut cache = Self::new();
         cache.entries.extend(sizes.iter().map(|(src, width, height, extent)| ImageEntry {
             src: src.clone(),
-            pixels: Vec::new(),
+            pixels: Arc::default(),
             width: *width,
             height: *height,
             extent: *extent,
+            own_origin: false,
             revision: ImageEntry::next_revision(),
             opaque: false,
             scaled_rows: RefCell::new(None),
@@ -245,7 +268,10 @@ impl ImageCache {
         let generation = self.bump_generation();
         if let Some(entry) = self.entries.iter_mut().find(|e| e.src == src) {
             if entry.width == w && entry.height == h && entry.pixels.len() == frame.len() {
-                core::mem::swap(frame, &mut entry.pixels);
+                match Arc::get_mut(&mut entry.pixels) {
+                    Some(pixels) => core::mem::swap(frame, pixels),
+                    None => entry.pixels = Arc::new(frame.clone()),
+                }
                 entry.generation.set(generation);
                 entry.scaled_rows.get_mut().take();
                 entry.opaque = true;
@@ -295,6 +321,12 @@ impl ImageCache {
         }
     }
 
+    pub(crate) fn set_own_origin(&mut self, src: &str, own: bool) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.src == src) {
+            entry.own_origin = own;
+        }
+    }
+
     pub(crate) fn drawing(&self, src: &str) -> Option<super::Drawing> {
         self.peek(src)?.drawing.clone()
     }
@@ -324,7 +356,7 @@ impl ImageCache {
             self.total_bytes -= entry.byte_size();
             entry.scaled_rows.get_mut().take();
             entry.sizes = Default::default();
-            entry.pixels = Vec::new();
+            entry.pixels = Arc::default();
         }
         before - self.total_bytes
     }
@@ -351,7 +383,7 @@ impl ImageCache {
             // clear() would retain the entire allocation for an empty image.
             entry.scaled_rows.get_mut().take();
             entry.sizes = Default::default();
-            entry.pixels = Vec::new();
+            entry.pixels = Arc::default();
         }
     }
 }

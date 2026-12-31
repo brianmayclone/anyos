@@ -173,7 +173,7 @@ impl Tray {
             } else if !item.tip.is_empty() {
                 &item.tip
             } else {
-                "WXE"
+                "Windows"
             };
             self.client
                 .show_notification(name, &text(&packet.info), item.image.as_ref(), 0);

@@ -23,6 +23,7 @@ struct Tool {
 // draws just the single row of labels, leaving the page to the client.
 const TAB_ROW_HEIGHT: u32 = 28;
 const COMBO_HEIGHT: u32 = 26;
+const ABOVE_SIBLINGS: u32 = 0x2000_0000; // sibling_order.h
 const BEHIND_SIBLINGS: u32 = 0x4000_0000; // sibling_order.h
 struct Child {
     tab_height: u32,
@@ -501,7 +502,7 @@ impl Controls {
             .store(incomplete as u32, Ordering::Release);
         if incomplete {
             win.set_title(&alloc::format!(
-                "WXE: document not loaded, Ctrl+S disabled - {}",
+                "Windows: document not loaded, Ctrl+S disabled - {}",
                 self.title
             ));
         } else {
@@ -572,6 +573,14 @@ impl Controls {
         if let Some(page) = &child.page { page.move_behind(&child.ctrl); }
         self.children[idx].drawn = order;
         self.children[idx].z_order = below;
+        Some(())
+    }
+
+    // HWND_TOP changes sibling order without activating the host window.
+    fn raise_child(&mut self, target: u32) -> Option<()> {
+        let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
+        Self::in_front(&mut self.children, idx);
+        self.children[idx].z_order = self.children.iter().map(|ch| ch.z_order).max()? + 1;
         Some(())
     }
 
@@ -665,11 +674,7 @@ impl Controls {
         if op == BRING_TO_TOP {
             // A PE can only address this host's window or one of its controls.
             if target != self.parent {
-                // Keep keyboard traversal and dialog IDs independent of stacking.
-                let next = self.children.iter().map(|ch| ch.z_order).max().unwrap_or(0) + 1;
-                let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
-                Self::in_front(&mut self.children, idx);
-                self.children[idx].z_order = next;
+                self.raise_child(target)?;
             }
             // The desktop keeps a hidden window like a minimized one and would
             // put it on the screen. In Windows it stays hidden.
@@ -881,6 +886,7 @@ impl Controls {
                 }
                 BUTTON if matches!(button_type, 2 | 5) => {
                     let check = ui::Checkbox::new(text);
+                    check.set_pass_enter(true); // As for a radio button.
                     let (id, mark) = (check.id(), mark.clone());
                     check.on_checked_changed(move |_| {
                         ui::Control::from_id(id).set_state((mark.get() != 0) as u32);
@@ -902,6 +908,7 @@ impl Controls {
                 }
                 BUTTON if matches!(button_type, 3 | 6) => {
                     let check = ui::Checkbox::new(text);
+                    check.set_pass_enter(true); // As for a radio button.
                     check.on_checked_changed(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
                     *check
                 }
@@ -1417,6 +1424,7 @@ impl Controls {
             SET_POS => {
                 self.labels_changed = true;
                 if e & BEHIND_SIBLINGS != 0 { let _ = self.behind(target); }
+                else if e & ABOVE_SIBLINGS != 0 { self.raise_child(target)?; }
                 let child = self.children.iter_mut().find(|ch| ch.hwnd == target)?;
                 if e & 2 == 0 {
                     ctrl.set_position(pos(a), pos(b));

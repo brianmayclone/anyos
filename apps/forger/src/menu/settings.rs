@@ -1,5 +1,6 @@
-//! The settings in two parts, the picture and the game.
+//! The settings for the picture, the game and sound.
 
+use alloc::vec::Vec;
 use anyos_std::i18n::t;
 
 use super::view::{View, ROW};
@@ -8,19 +9,19 @@ use crate::settings::{DayLength, DepthBlur, Sight, Smoothing};
 use crate::state::{AppMode, GameState};
 
 /// Rows of the larger part, so the page keeps its size.
-const ROWS: i32 = 9;
+const ROWS: i32 = 10;
 const TABS: i32 = 46;
 
 pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
     let (x, top, w, foot) = page(v, t("Settings"), 74 + TABS + ROWS * ROW + 70);
-    for (part, name) in ["Picture", "Game"].into_iter().enumerate() {
-        if v.button(x + part as i32 * (w / 2 + 4), top, w / 2 - 4, t(name), m.part == part as u8) {
+    for (part, name) in ["Picture", "Game", "Sound"].into_iter().enumerate() {
+        if v.button(x + part as i32 * ((w + 8) / 3), top, (w - 16) / 3, t(name), m.part == part as u8) {
             m.part = part as u8;
         }
     }
     let mut y = top + TABS;
     // Low pictures have the rows closer together, above the buttons.
-    let rows = if m.part == 0 { ROWS - !s.renderer.rays_available() as i32 } else { ROWS + 1 + 2 * crate::touch::on() as i32 };
+    let rows = if m.part == 0 { ROWS - !s.renderer.rays_available() as i32 } else { 7 + 2 * crate::touch::on() as i32 };
     let step = ((foot - 6 - y) / rows).clamp(30, ROW);
     let mut next = || {
         y += step;
@@ -49,13 +50,21 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
                 c.sight = Sight::ALL[sight as usize % 4];
                 changed = true;
             }
-            // DLSS is only offered where it works.
-            let (names, many) = if s.renderer.enlarges() { (t("Off|Fast|Smooth|DLAA|DLSS Quality|DLSS Performance"), 6) } else { (t("Off|Fast|Smooth"), 3) };
-            let mut smoothing = (c.smoothing as u32).min(many - 1);
-            if v.choice(x, next(), w, t("Antialiasing"), names, &mut smoothing) {
-                c.smoothing = Smoothing::ALL[(smoothing % many) as usize];
+            // Only what this card can do.
+            let ways: Vec<_> = Smoothing::ALL.into_iter().filter(|way| s.renderer.can(*way)).collect();
+            let mut at = ways.iter().position(|way| *way == c.smoothing).unwrap_or(0);
+            let names: Vec<_> = ways
+                .iter()
+                .map(|way| match way {
+                    Smoothing::Auto => alloc::format!("{} ({})", t("Auto"), t(s.renderer.suits(*way).name())),
+                    _ => t(way.name()).into(),
+                })
+                .collect();
+            if v.pick(x, next(), w, t("Antialiasing"), &names, &mut at) {
+                c.smoothing = ways[at];
                 changed = true;
             }
+            v.p.text(x + 24, next() + 1, 12, crate::paint::QUIET, t(ways[at].effect()));
             let mut depth = c.depth as u32;
             if v.choice(x, next(), w, t("Depth of field"), t("Off|Light|Strong"), &mut depth) {
                 c.depth = DepthBlur::ALL[depth as usize % 3];
@@ -66,7 +75,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
             changed |= v.switch(x, next(), w, t("Ray tracing"), &mut c.rays);
         }
         changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
-    } else {
+    } else if m.part == 1 {
         let mut day = c.day_length as u32;
         if v.choice(x, next(), w, t("Day length"), t("Short|Normal|Long"), &mut day) {
             c.day_length = [DayLength::Short, DayLength::Normal, DayLength::Long][day as usize % 3];
@@ -75,11 +84,6 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         changed |= v.switch(x, next(), w, t("Weather and seasons"), &mut c.weather);
         changed |= v.switch(x, next(), w, t("Show tasks"), &mut c.tasks);
         changed |= v.switch(x, next(), w, t("Hints"), &mut c.hints);
-        changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
-        changed |= v.switch(x, next(), w, t("Speech output"), &mut c.speech);
-        if c.speech {
-            changed |= v.slider(x, next(), w, t("Volume of the voices"), &mut c.speech_volume);
-        }
         changed |= v.slider(x, next(), w, t(crate::touch::say("Mouse speed")), &mut c.mouse_speed);
         if crate::touch::on() {
             changed |= v.switch(x, next(), w, t("Adapt to this phone"), &mut c.sparing);
@@ -97,6 +101,16 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
             if v.switch(x, next(), w, t("Fly"), &mut on) {
                 out = Some(Action::Fly(on));
             }
+        }
+    } else {
+        changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
+        changed |= v.switch(x, next(), w, t("Speech output"), &mut c.speech);
+        if c.speech {
+            changed |= v.slider(x, next(), w, t("Volume of the voices"), &mut c.speech_volume);
+        }
+        changed |= v.switch(x, next(), w, t("Music"), &mut c.music);
+        if c.music {
+            changed |= v.slider(x, next(), w, t("Music volume"), &mut c.music_volume);
         }
     }
     if changed {

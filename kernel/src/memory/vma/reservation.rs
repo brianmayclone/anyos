@@ -611,10 +611,20 @@ pub(crate) fn decommit(pd: PhysAddr, base: u64, size: u64) -> Option<(u64, u64)>
 }
 
 /// MEM_RESET releases resident frames without changing commit or protection.
-/// A later fault repopulates each page from the private zero-fill path.
+/// A later fault repopulates each page from the private zero-fill path. Pages
+/// that are only reserved hold nothing and are passed over: Chromium resets
+/// whole sparse cages of several GiB and stops if that fails.
 pub(crate) fn reset(pd: PhysAddr, base: u64, size: u64) -> Option<(u64, u64)> {
     if size == 0 { return None; }
     discard(pd, base, size, true)
+}
+
+/// The next committed pages from `at` on, up to `end`.
+fn committed_run(pd: PhysAddr, start: u64, at: u64, end: u64) -> Option<(u64, u64)> {
+    let reg = VMA_REGISTRY.lock();
+    let r = reg.iter().find(|p| p.pd == pd)?.reservations.iter().find(|r| r.base <= start && start < r.end)?;
+    let (lo, hi) = r.committed.next(at)?;
+    (at < end && lo < end).then_some((lo.max(at), hi.min(end)))
 }
 
 fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)> {
@@ -630,10 +640,7 @@ fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)
         if end > r.end || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi) {
             return None;
         }
-        if reset {
-            let (lo, hi) = r.committed.next(start)?;
-            if lo > start || hi < end { return None; }
-        } else if !r.committed.next(start).is_some_and(|(lo, _)| lo < end) {
+        if !reset && !r.committed.next(start).is_some_and(|(lo, _)| lo < end) {
             return Some((start, end - start));
         }
         // Exclude overlapping range changes until shootdown completes.
@@ -647,7 +654,16 @@ fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)
         r.discarding.push((start, end));
         end
     };
-    discard_pages(pd, start, end);
+    if reset {
+        // Only what is committed, the rest can be very large.
+        let mut at = start;
+        while let Some((lo, hi)) = committed_run(pd, start, at, end) {
+            discard_pages(pd, lo, hi);
+            at = hi;
+        }
+    } else {
+        discard_pages(pd, start, end);
+    }
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let r = proc.reservations.iter_mut().find(|r| r.base <= start && start < r.end)?;

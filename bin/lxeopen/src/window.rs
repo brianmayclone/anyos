@@ -10,6 +10,10 @@ const STACK: usize = 512 * 1024;
 /// A program that is still there after this time has started.
 const STARTED_MS: u32 = 4000;
 
+/// Instead of a path: the user chose a file that no Linux program can see, see
+/// desktop/documents.rs of liblxecore.
+pub const UNSEEN: &str = "--unseen";
+
 const BUSY: u32 = 0;
 const NEWS_READY: u32 = 1;
 /// The user has seen the news and decides.
@@ -44,6 +48,9 @@ fn worker() {
 }
 
 fn work(path: &str) -> task::Result<()> {
+    if path == UNSEEN {
+        return Err("Linux programs cannot see this file. Copy it to your Documents folder and open it there.".into());
+    }
     let offer = task::check(path)?;
     let (package, image) = match &offer {
         Offer::Package { name, setup, .. } => (Some((name.clone(), *setup)), false),

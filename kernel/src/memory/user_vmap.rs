@@ -58,6 +58,9 @@ pub const LXE_PIE_BASE: u64 = 0x1000_0000;
 pub const PE32_LOW: u64 = PROGRAM_LOAD_ADDR;
 pub const PE32_BASE: u64 = 0x4000_0000;
 pub const PE32_LIMIT: u64 = 0x7FFF_0000;
+/// The same for a large-address aware executable. As on 64-bit Windows it may
+/// use everything up to the last 64 KiB below 4 GiB.
+pub const PE32_LARGE_LIMIT: u64 = 0xFFFF_0000;
 
 /// Bottom of the 64-bit mmap region (above the historical 4 GiB ceiling).
 pub const MMAP64_BASE: u64 = 0x0000_0001_0000_0000;

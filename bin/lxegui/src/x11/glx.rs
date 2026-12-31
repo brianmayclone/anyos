@@ -23,7 +23,10 @@ const SCREEN: u32 = 0x800c;
 const RGBA_TYPE: u32 = 0x8014;
 const RENDER_TYPE: u32 = 0x8011;
 const VENDOR_NAMES_EXT: u32 = 0x20f6;
-const EXTENSIONS:&[u8]=b"GLX_ARB_create_context GLX_ARB_create_context_profile GLX_EXT_create_context_es_profile GLX_EXT_create_context_es2_profile GLX_EXT_visual_info GLX_EXT_visual_rating GLX_EXT_libglvnd";
+// A direct client gets copy_sub_buffer only if the server names it too. Clutter
+// then sends just the changed part, instead of a front buffer that is black
+// everywhere else.
+const EXTENSIONS:&[u8]=b"GLX_ARB_create_context GLX_ARB_create_context_profile GLX_EXT_create_context_es_profile GLX_EXT_create_context_es2_profile GLX_EXT_visual_info GLX_EXT_visual_rating GLX_EXT_libglvnd GLX_MESA_copy_sub_buffer";
 const MAX_RESOURCES: usize = 256;
 
 fn string(seq: u16, text: &[u8]) -> Vec<u8> {

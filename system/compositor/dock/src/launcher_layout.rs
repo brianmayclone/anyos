@@ -27,6 +27,26 @@ pub struct Frame {
     pub columns: usize,
 }
 
+/// Only subfolders of the system catalog are launcher sections. Personal
+/// apps appear at the top level, without their storage path as a heading.
+pub fn bundle_parts(path: &str) -> (&str, &str) {
+    if let Some(inner) = path.strip_prefix("/Applications/") {
+        inner.rsplit_once('/').unwrap_or(("", inner))
+    } else {
+        ("", path.rsplit('/').next().unwrap_or(path))
+    }
+}
+
+/// The titles of all programs. Where several have the same name, those made
+/// for another system also say for which one.
+pub fn tell_apart(programs: &[(&str, &str)]) -> Vec<String> {
+    let same = |a: &str, b: &str| fold(a) == fold(b);
+    programs.iter().map(|&(name, made_for)| {
+        let shared = programs.iter().filter(|other| same(other.0, name)).count() > 1;
+        if shared && !made_for.is_empty() { alloc::format!("{name} ({made_for})") } else { name.into() }
+    }).collect()
+}
+
 pub fn columns(edge: Edge, inset: i32, screen: (i32, i32)) -> usize {
     let free = screen.0 - 2 * EDGE - if edge == Edge::Bottom { 0 } else { inset + DOCK_GAP - EDGE };
     ((free.min(screen.0 * 3 / 4) - 2 * PAD) / CELL.0).clamp(1, 7) as usize
@@ -137,6 +157,23 @@ pub fn rank(query: &str, names: &[String], keywords: &str) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn programs_with_one_name_say_what_they_were_made_for() {
+        let programs = [("Firefox", "Linux"), ("firefox", "Android"), ("Notepad", ""), ("Notepad", "Windows"),
+                        ("Thunderbird (Mac)", "Mac"), ("Geany", "Linux")];
+        assert_eq!(tell_apart(&programs), ["Firefox (Linux)", "firefox (Android)", "Notepad", "Notepad (Windows)",
+                                           "Thunderbird (Mac)", "Geany"]);
+    }
+
+    #[test]
+    fn launcher_sections_never_expose_personal_storage_paths() {
+        for path in ["/Applications/Test.app", "/System/axe/Applications/Test.app",
+                     "/Users/Test/Applications/Test.app", "/Users/Applications/Applications/Test.app"] {
+            assert_eq!(bundle_parts(path), ("", "Test.app"));
+        }
+        assert_eq!(bundle_parts("/Applications/Management/Test.app"), ("Management", "Test.app"));
+    }
+
     const SCREENS: [(i32, i32); 5] = [(640, 480), (1024, 768), (1366, 768), (1920, 1080), (3440, 1440)];
 
     #[test]

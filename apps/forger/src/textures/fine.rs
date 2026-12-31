@@ -67,20 +67,26 @@ pub fn crack(u: f32, v: f32, f: i32, seed: u32, width: f32) -> f32 {
 
 /// Stones side by side: way to the gap in parts of a stone, and its number.
 pub fn stones(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> (f32, u32) {
+    let (gap, number, _) = shards(u, v, fx, fy, seed);
+    (gap, number)
+}
+
+/// The same, and the way from the middle of the stone.
+fn shards(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> (f32, u32, [f32; 2]) {
     let (x, y) = (u * fx as f32, v * fy as f32);
     let (ix, iy) = (floor(x), floor(y));
-    let (mut first, mut second, mut number) = (9.0f32, 9.0f32, 0);
+    let (mut first, mut second, mut number, mut off) = (9.0f32, 9.0f32, 0, [0.0; 2]);
     for (a, b) in (0..9).map(|i| (ix + i % 3 - 1, iy + i / 3 - 1)) {
         let (wx, wy) = (a.rem_euclid(fx), b.rem_euclid(fy));
         let (dx, dy) = (a as f32 + 0.5 + (chance(wx, wy, seed) - 0.5) * 0.8 - x, b as f32 + 0.5 + (chance(wx, wy, seed + 1) - 0.5) * 0.8 - y);
         let far = sqrt(dx * dx + dy * dy);
         if far < first {
-            (second, first, number) = (first, far, hash(wx, wy, seed + 2));
+            (second, first, number, off) = (first, far, hash(wx, wy, seed + 2), [-dx, -dy]);
         } else if far < second {
             second = far;
         }
     }
-    (second - first, number)
+    (second - first, number, off)
 }
 
 pub fn tint(base: [f32; 3], light: f32) -> [f32; 3] {
@@ -164,13 +170,42 @@ fn cobbles(u: f32, v: f32) -> Point {
     (blend(tint([72.0, 70.0, 70.0], grain * 0.4), stone, body), dome * 11.0 + grain * 0.05)
 }
 
+/// Broken stones of three sizes, heaped upon each other. Each has a few flat
+/// sides that lean its own way, and it is dark where they meet.
 fn gravel(u: f32, v: f32) -> Point {
-    let (gap, number) = stones(u, v, 11, 11, 200);
-    let body = smooth(0.03, 0.2, gap);
-    let own = (number % 64) as f32 / 64.0;
-    let grain = noise(u, v, 80, 80, 203) * 9.0 + noise(u, v, 24, 24, 204) * 8.0;
-    let stone = tint(blend([112.0, 104.0, 102.0], [172.0, 162.0, 154.0], own), grain);
-    (blend([70.0, 63.0, 60.0], stone, body), smooth(0.03, 0.55, gap) * 7.0)
+    let grain = noise(u, v, 90, 90, 203) * 0.6 + noise(u, v, 40, 40, 204) * 0.4;
+    let mut color = tint([92.0, 85.0, 78.0], grain * 26.0);
+    let mut height = grain * 0.8;
+    for (many, seed, of) in [(38, 219, 1), (25, 200, 2), (17, 207, 2), (11, 211, 3)] {
+        let (du, dv) = (noise(u, v, 26, 26, seed + 1) * 0.005, noise(u, v, 26, 26, seed + 2) * 0.005);
+        let (gap, number, off) = shards(turn(u + du), turn(v + dv), many, many, seed);
+        if number / 64 % of != 0 {
+            continue;
+        }
+        let rim = 0.05 + (number >> 12 & 7) as f32 * 0.02;
+        let body = smooth(rim, rim + 0.05, gap);
+        // Three sides that rise from the rim, the lowest one counts, and a top.
+        let turned = (number >> 15 & 255) as f32 * 0.02454;
+        let sides = (0..3).map(|k| {
+            let (sin, cos) = sin_cos((turned + k as f32 * 2.0944) % 6.2832);
+            0.44 + (number >> (3 * k) & 7) as f32 * 0.02 - (off[0] * cos + off[1] * sin) * 0.85
+        });
+        let lean = off[0] * ((number >> 20 & 15) as f32 / 15.0 - 0.5) * 0.7 + off[1] * ((number >> 24 & 15) as f32 / 15.0 - 0.5) * 0.7;
+        let top = sides.fold(0.40 + lean, f32::min).min((gap - rim) * 1.5).max(0.0);
+        let own = (number % 64) as f32 / 64.0;
+        let warm = blend([126.0, 119.0, 112.0], [186.0, 177.0, 164.0], own);
+        let stone = match number >> 9 & 7 {
+            0 | 1 => blend(warm, [134.0, 138.0, 143.0], 0.6),
+            2 => blend(warm, [158.0, 138.0, 118.0], 0.5),
+            _ => warm,
+        };
+        // No light gets down between them.
+        let deep = 0.55 + 0.45 * smooth(0.0, 0.26, top);
+        let shade = 1.0 - 0.45 * smooth(rim - 0.12, rim, gap) * (1.0 - body);
+        color = blend(color.map(|c| c * shade), tint(stone, grain * 16.0).map(|c| c * deep), body);
+        height = height * (1.0 - body * 0.85) + (top * 0.8 + 0.16) * 256.0 / many as f32 * body;
+    }
+    (color, height)
 }
 
 fn ore(id: block::Id, u: f32, v: f32) -> Point {
@@ -427,7 +462,7 @@ struct Leaf {
     wraps: bool,
 }
 
-fn stamp(tile: &mut [Point], size: usize, leaf: &Leaf) {
+fn stamp(tile: &mut [Point], size: usize, leaf: &Leaf, oak: bool) {
     let s = size as f32;
     let reach = (leaf.half[0] + leaf.half[1]) * s;
     let (cx, cy) = (leaf.at[0] * s, leaf.at[1] * s);
@@ -439,6 +474,11 @@ fn stamp(tile: &mut [Point], size: usize, leaf: &Leaf) {
             }
             let (dx, dy) = ((x as f32 + 0.5 - cx) / s, (y as f32 + 0.5 - cy) / s);
             let (a, b) = ((dx * cos + dy * sin) / leaf.half[0], (dy * cos - dx * sin) / leaf.half[1]);
+            if oak {
+                let cell = &mut tile[y.rem_euclid(size as i32) as usize * size + x.rem_euclid(size as i32) as usize];
+                super::leaves::oak(cell, a, b, leaf.color, leaf.rise[0] + a + 1.0, (0.65 / (leaf.half[1] * s)).min(0.35));
+                continue;
+            }
             // Broad near the root, pointed at the tip.
             let width = (1.0 - a * a) * (1.0 - a * 0.35);
             if a.abs() >= 1.0 || b.abs() >= width {
@@ -461,7 +501,7 @@ fn plants(id: block::Id, size: usize) -> Vec<Point> {
         CANOPY => [66.0, 112.0, 44.0],
         block::LEAVES => [30.0, 68.0, 34.0],
         NEEDLE_TOP => [42.0, 80.0, 64.0],
-        block::NEEDLES => [20.0, 46.0, 40.0],
+        block::NEEDLES => [25.0, 56.0, 43.0],
         _ => [82.0, 128.0, 50.0],
     };
     let mut tile: Vec<Point> = (0..size * size)
@@ -486,7 +526,7 @@ fn plants(id: block::Id, size: usize) -> Vec<Point> {
             block::GRASS | GRASS_BANK => [108.0 + green * 17.0, 160.0, 58.0],
             CANOPY => [104.0 + green * 15.0, 158.0, 56.0],
             block::LEAVES => [60.0 + green * 13.0, 120.0, 52.0],
-            NEEDLE_TOP => [62.0 + green * 10.0, 110.0, 82.0],
+            NEEDLE_TOP => [43.0 + green * 10.0, 88.0, 66.0],
             _ => [36.0 + green * 8.0, 76.0, 62.0],
         };
         let layer = i as f32 / count as f32;
@@ -508,7 +548,10 @@ fn plants(id: block::Id, size: usize) -> Vec<Point> {
             leaf.color = tint(color, own * 15.0 - r(1) * 16.0);
             leaf.wraps = false;
         }
-        stamp(&mut tile, size, &leaf);
+        stamp(&mut tile, size, &leaf, matches!(id, CANOPY | block::LEAVES));
+    }
+    if matches!(id, CANOPY | NEEDLE_TOP) {
+        super::leaves::foreground(&mut tile, size, needles);
     }
     tile
 }
@@ -527,7 +570,9 @@ fn tile(id: block::Id, size: usize) -> Vec<Point> {
 
 /// The same picture for the small atlas, `None` if that has its own.
 pub fn reduced(id: block::Id) -> Option<Vec<(Color, i16)>> {
-    painted(id, 0.5, 0.5)?;
+    if !matches!(id, block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
+        painted(id, 0.5, 0.5)?;
+    }
     let large = tile(id, TEX_SIZE * 2);
     let quarter = |x: usize, y: usize| [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| large[(y * 2 + b) * TEX_SIZE * 2 + x * 2 + a]);
     Some(

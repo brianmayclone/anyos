@@ -55,7 +55,7 @@ enum { NM_CLICK = -2, NM_DBLCLK = -3, NM_RETURN = -4, NM_RCLICK = -5, NM_SETFOCU
        NM_CUSTOMDRAW = -12, NM_RELEASEDCAPTURE = -16 };
 enum { COLOR_WINDOW = 5, COLOR_TEXT = 8, COLOR_LIT = 13, COLOR_LIT_TEXT = 14, COLOR_FACE = 15, COLOR_LINE = 16 };
 // DrawText: one line, centred vertically, no prefix, dots at the end.
-enum { DRAW_LINE = 0x20 | 4 | 0x800 | 0x8000, DRAW_MEASURE = 0x20 | 0x400 | 0x800 };
+enum { DRAW_LINE = 0x20 | 4 | 0x800 | 0x8000 };
 typedef struct { uintptr_t hwnd, id; int code; } NoticeHeader; // NMHDR
 
 static inline u32 style_of(uintptr_t h) { return (u32)GetWindowLongPtrW(h, -16); }
@@ -101,17 +101,7 @@ static inline int same_letter(u16 a, u16 b) {
     return a == b;
 }
 
-// Without WM_SETFONT these controls use the font of the interface.
-static inline uintptr_t font_or_default(uintptr_t font) { return font ? font : GetStockObject(17); }
-static inline int text_width(uintptr_t font, const u16 *text, int *height) {
-    uintptr_t dc = CreateCompatibleDC(0), old = dc ? SelectObject(dc, font_or_default(font)) : 0;
-    int r[4] = {0};
-    if (dc && text) DrawTextW(dc, text, -1, r, DRAW_MEASURE);
-    if (old) SelectObject(dc, old);
-    if (dc) DeleteDC(dc);
-    if (height) *height = r[3];
-    return r[2];
-}
+#include "control_measure.h"
 static inline void box(uintptr_t dc, int x, int y, int w, int h, u32 color) {
     int r[] = {x, y, x + w, y + h};
     if (w <= 0 || h <= 0) return;

@@ -9,6 +9,8 @@ fn programs_and_folders_of_the_system() {
     assert_eq!(key("/Applications", "Calculator.app"), Some("Calculator"));
     assert_eq!(key("/Applications/Management/", "Service Manager.app"), Some("Service Manager"));
     assert_eq!(key("/Applications", "anysonar.app"), Some("anySonar"));
+    assert_eq!(key("/Applications/Management", "LXE Manager.app"), Some("Linux Manager"));
+    assert_eq!(key("/Applications/Management", "LXE Shell.app"), Some("Linux Shell"));
     assert_eq!(key("/", "Applications"), Some("Applications"));
     assert_eq!(key("", "Users"), Some("Users"));
     assert_eq!(key("/Applications", "Management"), Some("Management"));
@@ -19,6 +21,9 @@ fn programs_and_folders_of_the_system() {
 fn names_of_the_user_stay() {
     assert_eq!(key("/Users/anna/Documents", "Desktop"), None);
     assert_eq!(key("/Users/anna", "Calculator.app"), None);
+    assert_eq!(key("/Users/anna/Applications", "LXE Shell.app"), None);
+    assert_eq!(key("/Applications", "LXE Shell.app"), Some("LXE Shell"));
+    assert_eq!(key("/Applications/Management", "LXE Shell"), None);
     assert_eq!(key("/Users", "Music"), None);
     assert_eq!(key("/mnt/usb", "Applications"), None);
     assert_eq!(key("/ApplicationsOld", "Calculator.app"), None);

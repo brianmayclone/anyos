@@ -1,4 +1,5 @@
 """Offline checks for Surf's static capture format."""
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,28 @@ class CaptureTest(unittest.TestCase):
         rows = top50.sites()
         self.assertEqual(len(rows), 50)
         self.assertTrue(all(row["url"].startswith("https://") for row in rows))
+
+    def test_reference_preserves_utf8_and_line_endings(self):
+        data = "<pre>ö\r\n界\rnext\n</pre>".encode()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(top50, "reference", return_value={}) as render:
+            folder = Path(tmp)
+            (folder / "document.html").write_bytes(data)
+            top50.reference_snapshot(None, folder)
+            self.assertEqual(render.call_args.args[1].encode(), data)
+
+    def test_reference_hash_describes_rendered_input(self):
+        data = b"<title>First</title>"
+
+        def render(browser, document, folder):
+            self.assertEqual(document.encode(), data)
+            (folder / "document.html").write_bytes(b"<title>Second</title>")
+            return {}
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(top50, "reference", render):
+            folder = Path(tmp)
+            (folder / "document.html").write_bytes(data)
+            result = top50.reference_snapshot(None, folder)
+            self.assertEqual(result["sha256"], hashlib.sha256(data).hexdigest())
 
     def test_preserves_sheet_order_and_ignores_script_markup(self):
         page = """<html lang="en"><base href="/assets/">

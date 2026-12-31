@@ -17,11 +17,15 @@ RETIRED_PROGRAMS = {"aslctl", "asld", "aslconsoled", "aslfsd", "aslnetd", "aslob
 # CMake leaves out parts whose tools are missing. A release needs them all.
 PARTS = (
     *(f"System/share/wxe/{name}.dll" for name in (
-        "d3d9", "d3d11", "vulkan", "vulkan_card", "d3d11_32", "dxgi_32", "vulkan_32", "d3d12", "d3d12core", "opengl32")),
+        "d3d9", "d3d9_64", "d3d11", "vulkan", "vulkan_card", "d3d11_32", "dxgi_32", "vulkan_32", "d3d12", "d3d12core",
+        "opengl32", "wxe_gallium_wgl", "opengl32_32", "wxe_gallium_wgl_32")),
+    "System/share/licenses/mesa/opengl.rst",
+    "System/share/licenses/mesa/opengl_32.rst",
     "System/share/lxe/vulkan/libvulkan_anyos.so",
     *(f"System/share/lxe/helpers/{name}" for name in (
-        "lxe-user", "lxe-tray", "lxe-tray-session", "lxe-sound", "lxe-secrets", "lxe-grid", "libnss_lxe.so.2",
-        "org.freedesktop.secrets.service", "libasound_module_pcm_anyos.so")),
+        "lxe-user", "aos", "lxe-tray", "lxe-tray-session", "lxe-sound", "lxe-secrets", "lxe-grid", "libnss_lxe.so.2",
+        "org.freedesktop.secrets.service", "libasound_module_pcm_anyos.so", "52-anyos-fonts.conf",
+        "xdg-open", "anyos-browser.desktop", "anyos-installer.desktop", "mimeapps.list")),
     "System/bin/graphics-service",
     "System/mxe/bin/mxe-host",
     "System/share/axe/android.list",

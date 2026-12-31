@@ -38,6 +38,12 @@ NSView *frame_of_content(NSView *v) {
   return r;
 }
 - (void)_setNeedsDisplayInRect:(NSRect)r { [[self contentView] setNeedsDisplayInRect:r]; }
+- (void)setIsVisible:(BOOL)y { if (y) [self orderFront:nil]; else [self orderOut:nil]; }
+- (void)setIsZoomed:(BOOL)y { if (y != [self isZoomed]) [self zoom:nil]; }
+// All events of a program come from one queue.
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)m untilDate:(NSDate *)d inMode:(NSRunLoopMode)mode dequeue:(BOOL)y { return [NSApp nextEventMatchingMask:m untilDate:d inMode:mode dequeue:y]; }
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)m { return [NSApp nextEventMatchingMask:m untilDate:[NSDate distantFuture] inMode:NSEventTrackingRunLoopMode dequeue:YES]; }
+- (BOOL)isAutodisplay { return YES; } - (void)setAutodisplay:(BOOL)y {}
 - (void)disableSnapshotRestoration {}
 - (void)enableSnapshotRestoration {}
 // There is one desktop, which has all windows.

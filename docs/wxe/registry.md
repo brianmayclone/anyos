@@ -22,6 +22,25 @@ application hives (`RegLoadAppKey`) in a section that their programs share.
 As on Windows, `HKLM\SOFTWARE` exists once for each kind. `HKLM\SYSTEM` and
 the list of time zones are the same for both (`shared_place` in `registry.c`).
 
+Under `HKCU\Software\Classes`, WXE separates CLSID, DirectShow, Interface,
+Media Type and MediaFoundation by architecture. ProgIDs remain shared.
+An explicit view on a child lookup below CLSID applies to that lookup.
+The parent keeps its view. Switching views on a volatile class is unsupported.
+
+Older installations may have registered an x86 DLL in the shared branch.
+When the 32-bit CLSID is absent, a read-only open of the full
+`CLSID\{GUID}\InprocServer32` path through HKCR or the corresponding HKCU
+path can still find the default value and `ThreadingModel`. WXE checks
+the DLL header at the absolute drive path without loading the module.
+This fallback neither moves keys nor enumerates old registrations.
+Missing files, expandable paths and 64-bit DLLs do not qualify.
+
+To reproduce the update test, build `tests/compat/build-pe-user-legacy.sh`
+with an output directory. Put both test DLLs at the root of drive C in
+a disposable guest. Run `alt.exe` with the old WXE, update WXE alone,
+then run `verify.exe`. Both programs should exit with zero.
+`build-pe-user-classes.sh` builds the separate cross-view probes.
+
 Earlier versions had a second `HKLM\SYSTEM` for 32-bit programs. On the first
 access after an update, the kernel (`hives/merge.rs`) copies what only that one
 has. Values that are already there win, and a key with its own access list gives
@@ -148,6 +167,15 @@ come from all of the memory, not from the lowest 64 MiB that drivers need.
   neither through links nor mounts. The files also belong to root alone (0600).
 - The kernel checks each access: only root and approved installations change
   the keys of the machine, and users get only their own keys.
+- An access list can open a key to the users of the computer, as setup programs
+  do for a key that their program writes later (`hives/grants.rs`). It counts
+  only for keys of a program below `HKLM\SOFTWARE`, never for SYSTEM, Classes,
+  Clients, Microsoft, Policies or RegisteredApplications, and not for programs
+  in a sandbox. Only root and approved installations set such a list. Users can
+  write values up to 64 KiB, 1024 entries per key, and nothing new once the file
+  has 256 MiB (error 1450). As on Windows, a service with more rights must not
+  trust what it reads in such a key. If an administrator changes the list while
+  a change is under way, the former list may count once more.
 
 ## Accounts
 

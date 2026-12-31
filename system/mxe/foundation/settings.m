@@ -9,7 +9,7 @@ NSString *const NSGlobalDomain = @"NSGlobalDomain", *const NSArgumentDomain = @"
 NSNotificationName const NSUserDefaultsDidChangeNotification = @"NSUserDefaultsDidChangeNotification";
 
 // `-key value` on the command line.
-static NSDictionary *arguments(void) {
+static NSDictionary *command_line(void) {
   static NSDictionary *all; static dispatch_once_t once;
   dispatch_once(&once, ^{
     // Programs take arguments out of the list, which then ends early.
@@ -21,6 +21,14 @@ static NSDictionary *arguments(void) {
   });
   return all;
 }
+// Domains that only last as long as the program. Chromium takes the arguments away.
+static NSMutableDictionary *domains(void) {
+  static NSMutableDictionary *all; static dispatch_once_t once;
+  dispatch_once(&once, ^{ all = [[NSMutableDictionary alloc] initWithObjectsAndKeys:command_line(), NSArgumentDomain, nil]; });
+  return all;
+}
+static NSDictionary *volatile_domain(NSString *n) { NSMutableDictionary *all = domains(); @synchronized(all) { return [[[all objectForKey:n] retain] autorelease]; } }
+static NSDictionary *arguments(void) { return volatile_domain(NSArgumentDomain); }
 @implementation NSUserDefaults
 #define APP ((CFStringRef)(_suite ? _suite : (NSString *)kCFPreferencesCurrentApplication))
 static NSUserDefaults *standard; static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -80,9 +88,14 @@ static NSDictionary *stored(CFStringRef app) { NSDictionary *d = AUTO(CFPreferen
   NSMutableDictionary *d = [NSMutableDictionary dictionary]; @synchronized(_registered) { [d addEntriesFromDictionary:_registered]; }
   [d addEntriesFromDictionary:stored(kCFPreferencesAnyApplication)]; [d addEntriesFromDictionary:stored(APP)]; [d addEntriesFromDictionary:arguments()]; return d;
 }
-- (NSArray *)volatileDomainNames { return [NSArray arrayWithObjects:NSArgumentDomain, NSRegistrationDomain, nil]; }
-- (NSDictionary *)volatileDomainForName:(NSString *)n { if ([n isEqualToString:NSArgumentDomain]) return arguments(); @synchronized(_registered) { return [n isEqualToString:NSRegistrationDomain] ? [[_registered copy] autorelease] : nil; } }
-- (void)setVolatileDomain:(NSDictionary *)d forName:(NSString *)n { if ([n isEqualToString:NSRegistrationDomain]) @synchronized(_registered) { [_registered setDictionary:d]; } }
+- (NSArray *)volatileDomainNames { NSMutableDictionary *all = domains(); @synchronized(all) { return [[all allKeys] arrayByAddingObject:NSRegistrationDomain]; } }
+- (NSDictionary *)volatileDomainForName:(NSString *)n { if (![n isEqualToString:NSRegistrationDomain]) return n ? volatile_domain(n) : nil; @synchronized(_registered) { return [[_registered copy] autorelease]; } }
+- (void)setVolatileDomain:(NSDictionary *)d forName:(NSString *)n {
+  CHECK_NIL(n); NSMutableDictionary *all = domains();
+  if ([n isEqualToString:NSRegistrationDomain]) @synchronized(_registered) { [_registered setDictionary:d ? d : [NSDictionary dictionary]]; }
+  else @synchronized(all) { if (d) [all setObject:[[d copy] autorelease] forKey:n]; else [all removeObjectForKey:n]; }
+}
+- (void)removeVolatileDomainForName:(NSString *)n { [self setVolatileDomain:nil forName:n]; }
 static CFStringRef domain(NSString *n) { return [n isEqualToString:NSGlobalDomain] ? kCFPreferencesAnyApplication : (CFStringRef)n; }
 - (NSDictionary *)persistentDomainForName:(NSString *)n { NSDictionary *d = stored(domain(n)); return [d count] ? d : nil; }
 - (void)setPersistentDomain:(NSDictionary *)d forName:(NSString *)n {

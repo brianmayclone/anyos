@@ -3,15 +3,19 @@
 use super::*;
 use crate::fs::vfs::tmpfs;
 use crate::task::{
-    linux_identity::{BindEntry, DirectoryBind, MountNamespace},
+    linux_identity::{BindEntry, DirectoryBind, Hidden, MountNamespace},
     scheduler,
 };
 use alloc::{borrow::Cow, format, sync::Arc};
 
 mod dev_shm;
 mod files;
+mod proc;
 mod propagation;
 mod ram_options;
+
+use proc::{attach_proc, bind_proc, protect_sysctls, remount_proc};
+pub(super) use proc::{readonly_proc, readonly_sysctls};
 
 pub(super) const MS_RDONLY: u64 = 1;
 pub(super) const MS_NOSUID: u64 = 2;
@@ -32,6 +36,7 @@ const MNT_DETACH: u64 = 2;
 // Container runtimes bind individual configuration files, libraries,
 // and sockets. Keep an explicit per-namespace bound for recursive copies.
 pub(super) const MAX_BINDS: usize = 512;
+const HIDDEN_LEVELS: usize = 4;
 
 // The initial LXE root and its implicit procfs start at mount zero.
 // Copies of the namespace preserve ids, but each new bind gets its own.
@@ -129,6 +134,9 @@ pub(super) fn translate(path: &str) -> Option<String> {
 // Until the VFS provides stable directory handles, do not rename a bound
 // root or its ancestors in the namespace that owns the binding.
 pub(super) fn busy(native: &str) -> bool {
+    if user_folders::fixed(native) {
+        return true;
+    }
     let Some(ns) = current() else { return false };
     let path = linux_strip_rootfs(native);
     let table = ns.bindings.lock();
@@ -324,6 +332,10 @@ fn blocked_device(flags: u64, source: &str) -> bool {
 /// Consult only the calling LXE namespace. Neither the system mount table
 /// nor a second LXE namespace can see these attachments.
 pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
+    user_folders::mounted(path, namespace_mount(path))
+}
+
+fn namespace_mount(path: &str) -> Option<tmpfs::Route> {
     if !scheduler::current_thread_abi().is_linux() {
         return None;
     }
@@ -412,11 +424,20 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
     if !scheduler::current_thread_abi().is_linux() {
         return pin.is_none().then_some(path);
     }
+    let root = current_linux_rootfs();
+    let Some(name) = user_folders::opened_as(&root, &path) else { return name_in_tree(&root, path, pin) };
+    let own = pin.filter(|pin| current().is_some_and(|ns| ns.bindings.lock().iter().any(|b| Arc::ptr_eq(&b.pin, pin))));
+    // A program with a tree of its own may have no name for a file that a
+    // native program has handed over. It keeps the real one then, as any
+    // other file outside of the Linux root.
+    name_in_tree(&root, name, own).or(Some(path))
+}
+
+fn name_in_tree(root: &str, path: String, pin: Option<Arc<()>>) -> Option<String> {
     let Some(ns) = current() else {
         return pin.is_none().then_some(path);
     };
-    let root = current_linux_rootfs();
-    if !linux_path_under_rootfs(&root, &path) {
+    if !linux_path_under_rootfs(root, &path) {
         return Some(path);
     }
     let local = if path == root {
@@ -433,7 +454,7 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
                     Some(BindEntry::PinnedDirectory { .. }) => linux_path_under_rootfs(&b.source, local),
                     _ => false,
                 })?;
-            return Some(rebase(&rebase(local, &alias.source, &alias.target), "/", &root));
+            return Some(rebase(&rebase(local, &alias.source, &alias.target), "/", root));
         }
         return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. } | BindEntry::PinnedDirectory { .. }))) {
             None
@@ -457,7 +478,7 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
         if bind.source.as_ref() == "/" || linux_path_under_rootfs(&bind.source, local) {
             let alias = rebase(local, &bind.source, &bind.target);
             if covering(&table, &alias).is_some_and(|b| core::ptr::eq(b, bind)) {
-                return Some(rebase(&alias, "/", &root));
+                return Some(rebase(&alias, "/", root));
             }
         }
     }
@@ -532,7 +553,7 @@ pub(super) fn disk_flags(native: &str) -> u32 {
 /// attachment is a detach handle only, never a path back to the disk.
 fn stack_disk(ns: &MountNamespace, new: &str) -> Result<(), i32> {
     let mut table = ns.bindings.lock();
-    if new.len() >= 512 || pivoted(&table) || table.len() >= MAX_BINDS { return Err(EINVAL); }
+    if new.len() >= 512 || pivoted(&table) || used(&table) >= MAX_BINDS { return Err(EINVAL); }
     let entry = covering(&table, new).ok_or(EINVAL)?;
     if entry.target.as_ref() != new || entry.source.as_ref() != new || entry.flags != 0
         || !propagation::pinned_directory(entry) { return Err(EINVAL); }
@@ -555,7 +576,7 @@ fn stack_disk(ns: &MountNamespace, new: &str) -> Result<(), i32> {
         });
     }
     next.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()), mount_id: 0, shared: 0, master: 0,
         source: Arc::from("/"), target: Arc::from(STACK), flags: 0, ram: None, entry: None,
     });
@@ -664,7 +685,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         return Err(EINVAL);
     }
     let inherited = shm.filter(|_| covering(&table, dev_shm::PATH).is_none());
-    if table.len() + 1 + usize::from(inherited.is_some()) > MAX_BINDS {
+    if used(&table) + 1 + usize::from(inherited.is_some()) > MAX_BINDS {
         return Err(ENOMEM);
     }
     if table
@@ -678,7 +699,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     }
     if let Some(volume) = inherited {
         table.push(DirectoryBind {
-            buried: false,
+            hides: Hidden::Nothing,
             pin: Arc::new(()),
             mount_id: next_mount_id()?,
             shared: 0,
@@ -698,7 +719,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         });
     }
     table.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: 0,
         shared: 0,
@@ -745,7 +766,7 @@ fn mount_mqueue(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Resu
     }
     require_directory(&target)?;
     let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS {
+    if used(&table) >= MAX_BINDS {
         return Err(ENOMEM);
     }
     if table
@@ -760,7 +781,7 @@ fn mount_mqueue(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Resu
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -814,7 +835,7 @@ fn mount_devpts(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Resu
     require_directory(&target)?;
     let ram = tmpfs::Volume::devpts(opts).map_err(fs_errno)?;
     let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if used(&table) >= MAX_BINDS { return Err(ENOMEM); }
     if table.iter().any(|b| linux_path_under_rootfs(&target, &b.target))
         || !covering(&table, &target).is_some_and(|parent| {
             parent.shared == 0 && parent.master == 0 && parent.ram.as_ref().is_some_and(|v| !v.readonly)
@@ -822,7 +843,7 @@ fn mount_devpts(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Resu
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -851,9 +872,13 @@ fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs:
         // Processes of its own only, in memory that it has mounted. The proc
         // of an older PID namespace can have masks that this would remove.
         if sysfs || owner.owner != user.id { return Err(EPERM); }
-        return attach_proc(ns, &bind_path(target)?);
+        return attach_proc(ns, &bind_path(target)?, false);
     }
     let target = bind_path(target)?;
+    // Bubblewrap of root mounts it in the root that it has built in memory.
+    if !sysfs && pivoted(&ns.bindings.lock()) {
+        return attach_proc(ns, &target, false);
+    }
     let path = canonical(&target)?;
     let pin = crate::fs::vfs::file_bind::pin(path).map_err(fs_errno)?;
     require_directory(&target)?;
@@ -864,14 +889,14 @@ fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs:
         ("/proc", None, BindEntry::Proc { owner, _pin: pin })
     };
     let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if used(&table) >= MAX_BINDS { return Err(ENOMEM); }
     if pivoted(&table) || table.iter().any(|b| linux_path_under_rootfs(&target, &b.target))
         || !covering(&table, &target).is_some_and(|b| disk_ancestor(b, &target) && b.master == 0)
     {
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -885,130 +910,10 @@ fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs:
     Ok(())
 }
 
-/// A proc bind references LXE's existing synthetic procfs. It does not
-/// publish native devices or create a global proc mount.
-/// A separate mount for /proc/sys. Never expose a writable interval
-/// while the runtime prepares a subsequent read-only bind remount.
-fn protect_sysctls(ns: &MountNamespace, target: &str, remount: bool) -> Result<(), i32> {
-    let mut table = ns.bindings.lock();
-    let parent = covering(&table, target).ok_or(EPERM)?;
-    let Some(BindEntry::Proc { .. }) = &parent.entry else { return Err(EPERM); };
-    if parent.shared != 0 || parent.master != 0 { return Err(EPERM); }
-    let restrictions = MS_RDONLY | MS_NODEV | MS_NOEXEC | MS_NOSUID;
-    if remount {
-        return (parent.target.as_ref() == target && parent.source.as_ref() == "/proc/sys"
-            && parent.flags == restrictions).then_some(()).ok_or(EINVAL);
-    }
-    if parent.source.as_ref() != "/proc" || target.strip_prefix(parent.target.as_ref()) != Some("/sys")
-        || table.iter().any(|b| linux_path_under_rootfs(target, &b.target)) {
-        return Err(EBUSY);
-    }
-    if table.len() == MAX_BINDS { return Err(ENOMEM); }
-    let entry = parent.entry.clone();
-    table.push(DirectoryBind {
-        buried: false,
-        pin: Arc::new(()), mount_id: next_mount_id()?, shared: 0, master: 0,
-        source: Arc::from("/proc/sys"), target: Arc::from(target),
-        flags: restrictions, ram: None, entry,
-    });
-    Ok(())
-}
-
-pub(super) fn readonly_sysctls(path: &str) -> bool {
-    let Some(ns) = current() else { return false; };
-    let table = ns.bindings.lock();
-    covering(&table, path).is_some_and(|b| b.source.as_ref() == "/proc/sys"
-        && b.flags & MS_RDONLY != 0 && matches!(b.entry, Some(BindEntry::Proc { .. })))
-}
-
-/// After a pivot, a bind can show all of /proc or a single entry of it. A
-/// sandbox shows a program nothing but itself that way.
-fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> {
-    if source == "/" || target == "/" {
-        return Err(EPERM);
-    }
-    let visible = pseudo(source).into_owned();
-    match visible.strip_prefix("/proc") {
-        Some("") => attach_proc(ns, target),
-        Some("/self") => {
-            // The link is followed now: the mount stays with this process.
-            let own = scheduler::linux_pid_visible(scheduler::linux_process_id());
-            attach_proc_entry(ns, format!("/proc/{}", own), target, true)
-        }
-        Some("/sys") => attach_proc_entry(ns, visible, target, true),
-        Some("/cpuinfo" | "/meminfo" | "/stat" | "/version" | "/uptime" | "/loadavg" | "/filesystems") => {
-            attach_proc_entry(ns, visible, target, false)
-        }
-        Some(name) if name.len() > 1 && name[1..].bytes().all(|c| c.is_ascii_digit()) => {
-            attach_proc_entry(ns, visible, target, true)
-        }
-        Some(_) if visible_proc_node(&visible).is_none() => Err(ENOENT),
-        _ => Err(EPERM),
-    }
-}
-
-fn attach_proc_entry(ns: &MountNamespace, source: String, target: &str, directory: bool) -> Result<(), i32> {
-    use crate::fs::file::FileType;
-    if visible_proc_node(&source).is_none() { return Err(ENOENT); }
-    let covered = crate::fs::vfs::lstat(&canonical(target)?).map_err(fs_errno)?;
-    if covered.is_symlink { return Err(EOPNOTSUPP); }
-    if (covered.file_type == FileType::Directory) != directory { return Err(ENOTDIR); }
-    let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS { return Err(ENOMEM); }
-    if !pivoted(&table)
-        || !covering(&table, target).is_some_and(|b| b.ram.is_some())
-        || table.iter().any(|b| linux_path_under_rootfs(target, &b.target))
-    {
-        return Err(EBUSY);
-    }
-    table.push(DirectoryBind {
-        buried: false,
-        pin: Arc::new(()),
-        mount_id: next_mount_id()?,
-        shared: 0,
-        master: 0,
-        source: Arc::from(source),
-        target: Arc::from(target),
-        flags: 0,
-        ram: None,
-        entry: None,
-    });
-    Ok(())
-}
-
-/// Show the processes that the caller sees in a memory tree after a pivot.
-fn attach_proc(ns: &MountNamespace, target: &str) -> Result<(), i32> {
-    require_directory(target)?;
-    let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS {
-        return Err(ENOMEM);
-    }
-    if !pivoted(&table)
-        || !covering(&table, target).is_some_and(|b| b.ram.is_some())
-        || table
-            .iter()
-            .any(|b| linux_path_under_rootfs(target, &b.target))
-    {
-        return Err(EBUSY);
-    }
-    table.push(DirectoryBind {
-        buried: false,
-        pin: Arc::new(()),
-        mount_id: next_mount_id()?,
-        shared: 0,
-        master: 0,
-        source: Arc::from("/proc"),
-        target: Arc::from(target),
-        flags: 0,
-        ram: None,
-        entry: None,
-    });
-    Ok(())
-}
-
 /// The harmless endpoints that a container builds its own /dev from.
 fn bindable_device(name: &str) -> bool {
     matches!(name, "/dev/null" | "/dev/zero" | "/dev/full" | "/dev/random" | "/dev/urandom" | "/dev/tty")
+        || ptmx::bindable(name)
 }
 
 /// Attach one visible endpoint to a regular file in memory. The entry only
@@ -1021,7 +926,7 @@ fn bind_device(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i3
     if covered.is_symlink { return Err(EOPNOTSUPP); }
     if covered.file_type != FileType::Regular { return Err(ENOTDIR); }
     let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if used(&table) >= MAX_BINDS { return Err(ENOMEM); }
     let flags = covering(&table, source).ok_or(EINVAL)?.flags;
     if !pivoted(&table) || !covering(&table, target).is_some_and(|b| b.ram.is_some())
         || table.iter().any(|b| linux_path_under_rootfs(target, &b.target))
@@ -1029,7 +934,7 @@ fn bind_device(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i3
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -1069,7 +974,7 @@ fn mount_ram(
         None
     };
     let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS {
+    if used(&table) >= MAX_BINDS {
         return Err(ENOMEM);
     }
     // A private memory mount already covers this part of the pinned disk
@@ -1086,13 +991,13 @@ fn mount_ram(
                 })
         });
     let pivoted = pivoted(&table);
-    // After pivot_root a private sandbox can stack a tmpfs on an existing
-    // mount. Keep the namespace root and any child mounts in place.
-    let may_stack = pivoted && ns.owner.is_some() && target != "/";
+    // After pivot_root a tmpfs can cover an existing mount, and those below
+    // it, as the /dev of a sandbox does. Keep the namespace root in place.
+    let may_stack = pivoted && target != "/";
+    let buried = may_stack && buries(&table, &target)?;
     let stacked = table.iter().any(|b| b.target.as_ref() == target);
     if table.iter().any(|b| {
-        (linux_path_under_rootfs(&target, &b.target)
-            && (!may_stack || b.target.as_ref() != target))
+        (linux_path_under_rootfs(&target, &b.target) && !may_stack)
             || (!pivoted
                 && !nested_tmpfs
                 && b.ram.is_none()
@@ -1110,11 +1015,12 @@ fn mount_ram(
     };
     // covering and umount select the last entry at the same path.
     let mount_id = next_mount_id()?;
+    let hides = if buried { bury(&mut table, &target) } else { Hidden::Nothing };
     let at = if stacked { table.len() } else { 0 };
     table.insert(
         at,
         DirectoryBind {
-            buried: false,
+            hides,
             pin: Arc::new(()),
             mount_id,
             shared: 0,
@@ -1130,6 +1036,42 @@ fn mount_ram(
         },
     );
     Ok(())
+}
+
+/// How many mounts a table holds, with those that others hide.
+fn used(table: &[DirectoryBind]) -> usize {
+    Hidden::count(table, HIDDEN_LEVELS).unwrap_or(MAX_BINDS)
+}
+
+/// Whether a mount at the target would hide others below it.
+fn buries(table: &[DirectoryBind], target: &str) -> Result<bool, i32> {
+    let mut found = false;
+    for b in table.iter().filter(|b| b.target.as_ref() != target && linux_path_under_rootfs(target, &b.target)) {
+        found = true;
+        // The new mount adds a level.
+        if Hidden::count(core::slice::from_ref(b), HIDDEN_LEVELS - 1).is_none() { return Err(ENOMEM); }
+    }
+    Ok(found)
+}
+
+/// Take them out of the table for the new mount. Their names start at the
+/// target, which another pivot_root can move.
+fn bury(table: &mut Vec<DirectoryBind>, target: &str) -> Hidden {
+    let mut hidden = Vec::new();
+    let mut i = 0;
+    while i < table.len() {
+        match table[i].target.strip_prefix(target).filter(|name| name.starts_with('/')).map(Arc::from) {
+            Some(name) => hidden.push(DirectoryBind { target: name, ..table.remove(i) }),
+            None => i += 1,
+        }
+    }
+    Hidden::Mounts(hidden)
+}
+
+/// The mount at `path` has gone. Show what it has hidden.
+fn unbury(table: &mut Vec<DirectoryBind>, path: &str, bind: &mut DirectoryBind) {
+    let Hidden::Mounts(hidden) = core::mem::replace(&mut bind.hides, Hidden::Nothing) else { return };
+    table.extend(hidden.into_iter().map(|b| DirectoryBind { target: format!("{path}{}", b.target).into(), ..b }));
 }
 
 /// Copy a visible socket or a directory with its MS_REC descendants.
@@ -1203,36 +1145,33 @@ fn bind_subtree(
     if ram.is_none() && ((!recursive && backing == "/") || linux_path_under_rootfs("/proc", &backing)) {
         return Err(EOPNOTSUPP);
     }
-    let dest = covering(&table, target).ok_or(EINVAL)?;
-    let below = |b: &DirectoryBind| b.target.as_ref() != target && linux_path_under_rootfs(target, &b.target);
-    let buries = table.iter().any(below);
+    covering(&table, target).ok_or(EINVAL)?;
+    let buried = buries(&table, target)?;
     // A sandbox may cover a directory in which it has mounted before.
-    if buries && (ns.owner.is_none() || !pivoted(&table) || linux_path_under_rootfs(target, source)) {
+    if buried && (!pivoted(&table) || linux_path_under_rootfs(target, source)) {
         return Err(EBUSY);
     }
-    let inherited = if dest.ram.is_none() {
-        dest.flags
-    } else {
-        dest.flags & MS_RDONLY
-    };
-    if table.len() == MAX_BINDS {
+    if used(&table) >= MAX_BINDS {
         return Err(ENOMEM);
     }
     let leaf = entry.is_some() || ram.as_ref().is_some_and(|v| v.file_only());
     let mut copy = DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
         master: 0,
         target: Arc::from(target),
         source: Arc::from(backing),
-        flags: root.flags | inherited,
+        flags: root.flags,
         ram,
         entry,
     };
-    set_flags(&mut copy, root.flags | inherited);
+    // Only the mount of the source counts. A sandbox binds the one folder that
+    // may change into a system that is read-only.
+    set_flags(&mut copy, root.flags);
     let mut copies = alloc::vec![copy];
+    let mut restricted = Vec::new();
     if recursive && !leaf {
         for b in table
             .iter()
@@ -1241,16 +1180,20 @@ fn bind_subtree(
             if b.ram.as_ref().is_some_and(|v| v.quota.char_devices) {
                 return Err(EPERM);
             }
-            if table.len() + copies.len() >= MAX_BINDS {
+            if used(&table) + copies.len() >= MAX_BINDS {
                 return Err(ENOMEM);
             }
             let name = rebase(&b.target, source, target);
             if name.len() > 4096 {
                 return Err(36);
             }
+            let mount_id = next_mount_id()?;
+            if ns.readonly_proc.lock().contains(&b.mount_id) { restricted.push(mount_id); }
             copies.push(DirectoryBind {
+                // What it hides has an identity of its own and is not copied.
+                hides: if let Hidden::Nothing = b.hides { Hidden::Nothing } else { Hidden::Locked },
                 pin: Arc::new(()),
-                mount_id: next_mount_id()?,
+                mount_id,
                 shared: 0,
                 master: 0,
                 target: Arc::from(name),
@@ -1258,18 +1201,9 @@ fn bind_subtree(
             });
         }
     }
-    let mut hidden = Vec::new();
-    if buries {
-        copies[0].buried = true;
-        for i in (0..table.len()).rev() {
-            if below(&table[i]) {
-                hidden.push(table.remove(i));
-            }
-        }
-    }
+    proc::restrict(ns, &restricted)?;
+    if buried { copies[0].hides = bury(&mut table, target); }
     table.extend(copies);
-    drop(table);
-    drop(hidden);
     Ok(())
 }
 
@@ -1315,6 +1249,9 @@ fn set_flags(entry: &mut DirectoryBind, flags: u64) {
 /// Only allow tightening a mount. Read-only applies to the selected
 /// mount, leaving separate writable bindings of the same volume intact.
 fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
+    if flags & !(MS_BIND | MS_REMOUNT | MS_SILENT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RELATIME) == 0 {
+        if let Some(result) = mount_path(target).ok().and_then(|path| remount_proc(ns, &path, flags)) { return result; }
+    }
     if flags & !(MS_REC | MS_SILENT) == (MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
         let path = mount_path(target)?;
         let table = ns.bindings.lock();
@@ -1383,7 +1320,7 @@ fn bind_ram(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> 
     }
     require_directory(target)?;
     let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if used(&table) >= MAX_BINDS { return Err(ENOMEM); }
     let Some(src) = covering(&table, source) else { return Err(EINVAL); };
     if pivoted(&table) || src.target.as_ref() != source || src.shared != 0 || src.master != 0
         || !src.ram.as_ref().is_some_and(|ram| Arc::ptr_eq(ram, &volume))
@@ -1398,7 +1335,7 @@ fn bind_ram(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> 
     }
     let flags = src.flags | MS_NOEXEC | MS_NODEV | MS_NOSUID;
     table.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -1422,7 +1359,7 @@ fn bind_controller(ns: &MountNamespace, source: String, target: String) -> Resul
     require_directory(&target)?;
     let covered = tmpfs::node(&canonical(&target)?).ok_or(ENOENT)?;
     let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if used(&table) >= MAX_BINDS { return Err(ENOMEM); }
     let Some(parent) = covering(&table, &target) else { return Err(EPERM); };
     if parent.shared != 0 || parent.master != 0 || !parent.target.ends_with("/fs/cgroup")
         || target.strip_prefix(parent.target.as_ref()) != Some(devices::controller_suffix(controller))
@@ -1432,7 +1369,7 @@ fn bind_controller(ns: &MountNamespace, source: String, target: String) -> Resul
         return Err(EPERM);
     }
     table.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -1627,7 +1564,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                 let pin = crate::fs::vfs::file_bind::pin(path).map_err(fs_errno)?;
                 require_directory(&target)?;
                 let mut table = ns.bindings.lock();
-                if table.len() == MAX_BINDS {
+                if used(&table) >= MAX_BINDS {
                     return Err(ENOMEM);
                 }
                 if pivoted(&table) || table.iter().any(|b| {
@@ -1637,7 +1574,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                     return Err(EBUSY);
                 }
                 table.push(DirectoryBind {
-                    buried: false,
+                    hides: Hidden::Nothing,
                     pin: Arc::new(()),
                     mount_id: next_mount_id()?,
                     shared: 0,
@@ -1665,7 +1602,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     require_directory(&source)?;
     require_directory(&target)?;
     let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS {
+    if used(&table) >= MAX_BINDS {
         return Err(ENOMEM);
     }
     if table.iter().any(|b| {
@@ -1674,7 +1611,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -1768,7 +1705,7 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
     let Some(pos) = table.iter().rposition(|b| *b.target == path) else {
         return linux_err(EINVAL);
     };
-    if table[pos].buried {
+    if matches!(table[pos].hides, Hidden::Locked) {
         return linux_err(EBUSY);
     }
     // A concurrent MS_SHARED must not turn a local umount into an
@@ -1785,7 +1722,8 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
         {
             return linux_err(EBUSY);
         }
-        let removed = table.remove(pos);
+        let mut removed = table.remove(pos);
+        unbury(&mut table, &path, &mut removed);
         drop(table);
         drop(removed);
     } else {
@@ -1799,6 +1737,7 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
                 removed.push(table.remove(i));
             }
         }
+        if let Some(own) = removed.iter_mut().find(|b| *b.target == path) { unbury(&mut table, &path, own); }
         drop(table);
         drop(removed);
     }

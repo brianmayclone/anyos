@@ -223,10 +223,8 @@ __declspec(dllimport) uint16_t *API ILClone(const void *);
 __declspec(dllimport) uint16_t *API ILFindLastID(const void *);
 __declspec(dllimport) uint16_t *API ILCloneFirst(const void *);
 IMPORT ILRemoveLastID(void *);
-#ifdef _WIN64
 __declspec(dllimport) void *API GetModuleHandleA(const char *);
 __declspec(dllimport) void *API GetProcAddress(void *, const char *);
-#endif
 static U test_combine(const uint16_t *path, uint16_t *list) {
 #ifdef _WIN64
     void *module = GetModuleHandleA("shell32.dll");
@@ -430,7 +428,8 @@ static U test_items(void) {
 #ifdef _WIN64
     U probe = test_storage_probe(path);
     if (probe) return probe;
-    U (*props)(const uint16_t *, void *, U, const U *, void *) =
+#endif
+    U (API *props)(const uint16_t *, void *, U, const U *, void *) =
         GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetPropertyStoreFromParsingName");
     static const U pid[] = {0x886d8eeb,0x44468cf2,0xbacd028d,0x99cfbd1d};
     void **store = NULL;
@@ -438,28 +437,36 @@ static U test_items(void) {
         store || props(path, NULL, 0, pid, &store) || !store) return 130;
     void **methods = *store;
     U key[5], total;
-    uint64_t value[3];
-    if (((U (*)(void *, U *))methods[3])(store, &total) || total < 5 ||
-        ((U (*)(void *, U, U *))methods[4])(store, 0, key) || key[4] != 12 ||
-        ((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
+    // PROPVARIANT occupies 16 bytes on PE32, 24 on PE32+. Keep a guard
+    // immediately after it for both GetValue and PropVariantClear.
+    enum { words = 1 + sizeof(void *) / 4 };
+    const uint64_t guard = UINT64_C(0xaabbccdd11223344);
+    uint64_t value[words + 1];
+    value[words] = guard;
+    U (API *get)(void *, U *, void *) = methods[5];
+    if (((U (API *)(void *, U *))methods[3])(store, &total) || total < 5 ||
+        ((U (API *)(void *, U, U *))methods[4])(store, 0, key) || key[4] != 12 ||
+        get(store, key, value) || value[words] != guard ||
         value[0] != 21 || !value[1]) return 131;
-    U (*clear)(uint64_t *) = GetProcAddress(GetModuleHandleA("ole32.dll"), "PropVariantClear");
-    if (!clear || clear(value) || value[0] || value[1] || value[2] || clear(value)) return 134;
+    U (API *clear)(uint64_t *) = GetProcAddress(GetModuleHandleA("ole32.dll"), "PropVariantClear");
+    if (!clear || clear(value) || value[words] != guard) return 134;
+    for (U i = 0; i < words; ++i) if (value[i]) return 134;
+    if (clear(value) || value[words] != guard) return 134;
     U previous = refs;
     add(&persist);
     value[0] = 13;
     value[1] = (uintptr_t)&persist;
-    if (clear(value) || value[0] || refs != previous) return 135;
+    if (clear(value) || value[0] || refs != previous || value[words] != guard) return 135;
     value[0] = 0xffff;
-    if (clear(value) != 0x80030057 || value[0] != 0xffff) return 136;
+    if (clear(value) != 0x80030057 || value[0] != 0xffff || value[words] != guard) return 136;
     key[4] = 99999;
-    if (((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
-        value[0] || value[1] || value[2] ||
-        ((U (*)(void *))methods[2])(store)) return 132;
+    for (U i = 0; i < words; ++i) value[i] = UINT64_MAX;
+    if (get(store, key, value) || value[words] != guard) return 132;
+    for (U i = 0; i < words; ++i) if (value[i]) return 132;
+    if (((U (API *)(void *))methods[2])(store)) return 132;
     Moniker *ctx;
     if (CreateBindCtx(0, &ctx) || props(path, ctx, 8, pid, &store) || !store ||
         MK(ctx,2)(ctx) || MK((Moniker *)store,2)((Moniker *)store)) return 133;
-#endif
     uint16_t *list, *copy, text[260];
 #ifdef _WIN64
     U (*known_list)(const U *, U, uintptr_t, uint16_t **) =

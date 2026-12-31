@@ -125,9 +125,9 @@ fn press(world: &World, at: V3, ahead: V3, size: f32, shape: Shape) -> Option<Pr
     let ground = soft(world, at)?;
     let top = cell(add(at, [0.0, -0.1, 0.0]))[1] as f32 + 1.0;
     // Not the land below a bridge or a roof somebody walks on.
-    let slope = relief::height(world, at[0], at[2]).filter(|h| (h - top).abs() < 1.2);
+    let slope = relief::height(world, at).filter(|h| (h - top).abs() < 1.2);
     let level = slope.unwrap_or(top);
-    let up = slope.and_then(|_| relief::normal(world, at[0], at[2])).map_or([0.0, 1.0, 0.0], normalize);
+    let up = slope.and_then(|_| relief::normal(world, at)).map_or([0.0, 1.0, 0.0], normalize);
     let right = normalize(cross(up, Turn::facing(ahead).0[2]));
     let turn = Turn([right, up, cross(right, up)]);
     Some(Print { at: [at[0], level, at[2]], turn, size, ground, age: 0.0, shape })

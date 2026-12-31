@@ -90,47 +90,47 @@ impl Renderer {
         }
     }
 
-    pub(super) fn render_shadow_chunks(&self, light_mvp: &Mat4) {
+    /// The land, if it is not in the map already, and then all that moves.
+    pub(super) fn render_shadows(&self, light_mvp: &Mat4, land: bool) {
         gl::use_program(self.shadow_program);
         gl::uniform_matrix4fv(self.u_shadow_pass_light_mvp, false, light_mvp);
         gl::enable(gl::GL_DEPTH_TEST);
         gl::depth_func(gl::GL_LESS);
         gl::disable(gl::GL_BLEND);
-
-        gl::enable_vertex_attrib_array(self.a_shadow_position as u32);
-        for chunk in self.chunk_vbos.values() {
-            let (first, solid_count) = chunk.ranges.draw(light_mvp, Kind::Terrain, false, self.rise);
-            if solid_count == 0 {
-                continue;
+        let position = self.a_shadow_position as u32;
+        gl::enable_vertex_attrib_array(position);
+        let draw = |vbo: u32, first: i32, count: i32| {
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
+            gl::vertex_attrib_pointer(position, 3, gl::GL_FLOAT, false, STRIDE, 0);
+            gl::draw_arrays(gl::GL_TRIANGLES, first, count);
+        };
+        if land {
+            for chunk in self.chunk_vbos.values().chain(self.field.buffers.values()) {
+                let (first, count) = chunk.ranges.draw(light_mvp, Kind::Terrain, false, self.rise);
+                if count > 0 {
+                    draw(chunk.vbo, first as i32, count as i32);
+                }
             }
-            gl::bind_buffer(gl::GL_ARRAY_BUFFER, chunk.vbo);
-            gl::vertex_attrib_pointer(
-                self.a_shadow_position as u32,
-                3,
-                gl::GL_FLOAT,
-                false,
-                STRIDE,
-                0,
-            );
-            gl::draw_arrays(gl::GL_TRIANGLES, first as i32, solid_count as i32);
+            if !self.movers.vertices.is_empty() {
+                gl::shadow_pass_keep();
+            }
         }
         if !self.movers.vertices.is_empty() {
-            gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
-            gl::vertex_attrib_pointer(self.a_shadow_position as u32, 3, gl::GL_FLOAT, false, STRIDE, 0);
-            gl::draw_arrays(gl::GL_TRIANGLES, 0, (self.movers.vertices.len() / FLOATS_PER_VERTEX) as i32);
+            draw(self.movers_vbo, 0, (self.movers.vertices.len() / FLOATS_PER_VERTEX) as i32);
         }
-        gl::disable_vertex_attrib_array(self.a_shadow_position as u32);
+        gl::disable_vertex_attrib_array(position);
     }
 
     /// Draw the land upside down for the nearest water in view and tell how
     /// high that stands. Water at another height mirrors only the sky.
     pub(super) fn mirror_land(&mut self, sun: &SunState, eye: [f32; 3], size: [u32; 2], light_mvp: &Mat4, shadows: bool) -> Option<f32> {
-        if !self.raytrace_enabled || self.post.is_none() || self.under || self.traced.on {
+        if !self.raytrace_enabled || self.post.is_none() || self.under {
             return None;
         }
         // Not at the start: small devices never need it. Not when water comes
         // into view either, that would halt the game.
-        self.mirror.get_or_insert_with(mirror::with_water);
+        let traces = self.traced.ready;
+        self.mirror.get_or_insert_with(|| mirror::with_water(traces));
         let mvp = mat4_mul(&perspective(self.fov, size[0] as f32 / size[1] as f32, post::NEAR, post::FAR), &look_matrix(eye[0], eye[1], eye[2], self.yaw, self.pitch));
         let level = self.chunk_vbos.iter()
             .filter_map(|(key, c)| Some((self.visible_chunk_delta(key.0, key.1, eye[0], eye[2])?.2, c.ranges.water_level(&mvp, self.rise, eye[1])?)))
@@ -149,7 +149,7 @@ impl Renderer {
             shadow: shadows.then(gl::shadow_get_texture),
             atlas: self.atlas_tex,
         }, size);
-        for (key, chunk) in &self.chunk_vbos {
+        for (key, chunk) in self.chunk_vbos.iter().chain(&self.field.buffers) {
             if self.visible_chunk_delta(key.0, key.1, eye[0], eye[2]).is_some_and(|d| d.2 < mirror::REACH * mirror::REACH) {
                 let (first, count) = chunk.ranges.draw(&below, Kind::Terrain, false, self.rise);
                 if count > 0 {
@@ -176,7 +176,7 @@ impl Renderer {
     }
 
     pub(super) fn draw_chunk_group(&mut self, cam_x: f32, cam_z: f32, mvp: &Mat4, pass: Kind) {
-        for (&(cx, cz), chunk) in &self.chunk_vbos {
+        for (&(cx, cz), chunk) in self.chunk_vbos.iter().chain(&self.field.buffers) {
             let Some((_, _, dist_sq)) = self.visible_chunk_delta(cx, cz, cam_x, cam_z) else {
                 continue;
             };
@@ -212,7 +212,7 @@ impl Renderer {
     pub(super) fn draw_distant(&self, kind: Kind) {
         let Some(far) = self.far.as_ref().filter(|_| self.wide) else { return };
         let morph = gl::get_uniform_location(self.block_program, "uMorph");
-        let level = |m: far::Morph| gl::uniform4f(morph, m[0], m[1], m[2], m[3]);
+        let level = |m: far::Morph| gl::uniform3f(morph, m[0], m[1], m[2]);
         far.draw(kind, level, |vbo, first, count| self.draw_triangles(vbo, first as i32, count as i32));
     }
 

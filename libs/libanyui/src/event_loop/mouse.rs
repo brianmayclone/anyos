@@ -9,7 +9,7 @@ use crate::dialogs::tr;
 use crate::event_loop::callbacks::{PendingCallback, fire_event_callback, fire_key_callback};
 use crate::event_loop::drag::maybe_begin_drag;
 use crate::event_loop::menus::{combo_row, dismiss_popup, open_dropdown};
-use crate::event_loop::pointer::{canvas_wheel, is_point_in_control, locked_viewport_wheel};
+use crate::event_loop::pointer::{canvas_wheel, hover_target, is_point_in_control, locked_viewport_wheel};
 use crate::event_loop::tooltip::dismiss_tooltip;
 use crate::state::AnyuiState;
 
@@ -44,7 +44,7 @@ fn update_pointer(
     st.last_mouse_y = my;
 
     // Update hover tracking (MouseEnter / MouseLeave)
-    let new_hover = control::hit_test_any(&st.controls, win_id, mx, my, 0, 0);
+    let new_hover = hover_target(&st.controls, win_id, mx, my);
     let old_hover = st.hovered;
 
     if new_hover != old_hover {
@@ -219,15 +219,7 @@ pub(crate) fn button_pressed(
         let old_focus = st.focused;
         if old_focus != Some(new_focus) {
             if let Some(old_id) = old_focus {
-                if let Some(idx) = control::find_idx(&st.controls, old_id) {
-                    st.controls[idx].handle_blur();
-                    fire_event_callback(
-                        &st.controls,
-                        old_id,
-                        control::EVENT_BLUR,
-                        pending_cbs,
-                    );
-                }
+                super::focus::blur(st, old_id, pending_cbs);
             }
             if let Some(idx) = control::find_idx(&st.controls, new_focus) {
                 if st.controls[idx].accepts_focus() {
@@ -247,15 +239,7 @@ pub(crate) fn button_pressed(
         }
     } else {
         if let Some(old_id) = st.focused {
-            if let Some(idx) = control::find_idx(&st.controls, old_id) {
-                st.controls[idx].handle_blur();
-                fire_event_callback(
-                    &st.controls,
-                    old_id,
-                    control::EVENT_BLUR,
-                    pending_cbs,
-                );
-            }
+            super::focus::blur(st, old_id, pending_cbs);
         }
         st.focused = None;
     }
@@ -404,6 +388,13 @@ fn secondary_click(
         control::EVENT_CONTEXT_MENU,
         pending_cbs,
     );
+    // The program may fill the menu for this place first.
+    if control::find_idx(&st.controls, target_id).is_some_and(|i| {
+        st.controls[i].get_event_callback(control::EVENT_CONTEXT_MENU).is_some()
+    }) {
+        st.asked_menu = Some((st.windows[wi], target_id, mx, my));
+        return;
+    }
 
     // Auto-attach a built-in Cut/Copy/Paste/Select All
     // context menu for text-input controls that don't
@@ -465,29 +456,7 @@ fn secondary_click(
         }
     }
 
-    // If control has a context menu, show it as a popup window
-    if let Some(idx2) = control::find_idx(&st.controls, target_id) {
-        let row_menu = control::cast_ref::<
-            crate::controls::tree_view::TreeView,
-        >(
-            &st.controls[idx2],
-            ControlKind::TreeView,
-        )
-        .and_then(|tree| tree.hovered_menu());
-        let tabs = control::cast_ref::<crate::controls::tabbar::TabBar>(
-            &st.controls[idx2],
-            ControlKind::TabBar,
-        );
-        if let Some(menu_id) = match tabs {
-            Some(bar) => bar.menu(),
-            None => row_menu.or(st.controls[idx2].base().context_menu),
-        }
-        {
-            dismiss_popup(st);
-            let owner = dyn_text_target.map_or(popup::Owner::Menu, popup::Owner::TextEdit);
-            popup::open(st, wi, menu_id, (mx, my, 0, 0), popup_layout::Kind::Pointer, owner);
-        }
-    }
+    open_menu(st, wi, target_id, (mx, my), dyn_text_target);
 
     // If we synthesized a built-in text-edit menu but the
     // popup never opened (e.g. compositor::create_window
@@ -511,6 +480,54 @@ fn secondary_click(
                     st.controls.retain(|c| c.id() != orphan);
                 }
             }
+        }
+    }
+}
+
+/// Opens the menu whose program has just been told about the click.
+pub(crate) fn open_asked_menu(st: &mut AnyuiState) {
+    let Some((window, target, x, y)) = st.asked_menu.take() else { return };
+    if let Some(wi) = st.windows.iter().position(|w| *w == window) {
+        open_menu(st, wi, target, (x, y), None);
+    }
+}
+
+/// If the control has a context menu, show it as a popup window.
+fn open_menu(
+    st: &mut AnyuiState,
+    wi: usize,
+    target_id: ControlId,
+    (mx, my): (i32, i32),
+    text_target: Option<ControlId>,
+) {
+    if let Some(idx2) = control::find_idx(&st.controls, target_id) {
+        let row_menu = control::cast_ref::<
+            crate::controls::tree_view::TreeView,
+        >(
+            &st.controls[idx2],
+            ControlKind::TreeView,
+        )
+        .and_then(|tree| tree.hovered_menu());
+        let tabs = control::cast_ref::<crate::controls::tabbar::TabBar>(
+            &st.controls[idx2],
+            ControlKind::TabBar,
+        );
+        if let Some(menu_id) = match tabs {
+            Some(bar) => bar.menu(),
+            None if st.controls[idx2].kind() == ControlKind::TileGrid => {
+                control::cast_ref::<crate::controls::tile_grid::TileGrid>(&st.controls[idx2], ControlKind::TileGrid)
+                    .and_then(|grid| grid.menu())
+            }
+            None => row_menu.or(st.controls[idx2].base().context_menu),
+        }
+        {
+            dismiss_popup(st);
+            // Keys begin at the top, not at what was chosen the last time.
+            if let Some(menu) = control::find_idx(&st.controls, menu_id) {
+                st.controls[menu].base_mut().state = 0;
+            }
+            let owner = text_target.map_or(popup::Owner::Menu, popup::Owner::TextEdit);
+            popup::open(st, wi, menu_id, (mx, my, 0, 0), popup_layout::Kind::Pointer, owner);
         }
     }
 }
@@ -591,12 +608,10 @@ fn click(
             &mut st.controls, idx2,
         );
 
-        fire_event_callback(
-            &st.controls,
-            target_id,
-            control::EVENT_CLICK,
-            pending_cbs,
-        );
+        // The end of a drag and the space around tiles open nothing.
+        if click_resp.fire_click || st.controls[idx2].kind() != ControlKind::TileGrid {
+            fire_event_callback(&st.controls, target_id, control::EVENT_CLICK, pending_cbs);
+        }
 
         if click_resp.fire_click && st.controls[idx2].kind() == ControlKind::TabBar {
             fire_event_callback(
@@ -739,9 +754,7 @@ pub(crate) fn wheel_turned(
     // The control under a resting pointer may be gone, for
     // example after a page was built again.
     if st.hovered.is_none_or(|id| control::find_idx(&st.controls, id).is_none()) {
-        st.hovered = control::hit_test_any(
-            &st.controls, win_id, st.last_mouse_x, st.last_mouse_y, 0, 0,
-        );
+        st.hovered = hover_target(&st.controls, win_id, st.last_mouse_x, st.last_mouse_y);
     }
 
     // Shift + wheel → horizontal scroll. Bubble up from

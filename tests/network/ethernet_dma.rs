@@ -16,6 +16,8 @@ mod bus;
 mod pcie;
 #[path = "../../drivers/network/igc.rs"]
 mod igc;
+#[path = "../../drivers/network/watch.rs"]
+mod watch;
 #[path = "../../kernel/src/net/primary_rx.rs"]
 mod primary_rx;
 #[path = "../../drivers/network/rtl_ring.rs"]
@@ -36,6 +38,12 @@ mod sync {
             pub fn lock(&self) -> std::sync::MutexGuard<'_, T> {
                 self.0.try_lock().expect("recursive driver lock")
             }
+            pub fn try_lock(&self) -> Option<std::sync::MutexGuard<'_, T>> {
+                self.0.try_lock().ok()
+            }
+            pub fn is_locked(&self) -> bool {
+                self.try_lock().is_none()
+            }
         }
     }
 }
@@ -55,6 +63,12 @@ mod task {
         pub fn current_tid() -> u32 {
             1
         }
+        pub fn try_wake_thread(_: u32) -> bool {
+            true
+        }
+        pub fn deferred_wake(_: u32) {}
+        pub fn prepare_to_block_until(_: u32) {}
+        pub fn schedule() {}
     }
 }
 
@@ -75,6 +89,10 @@ mod memory {
             let addr = FIRST_FRAME + pages.len() as u64 * 4096;
             pages.push(Some(Box::new([u64::MAX; 512])));
             Some(PhysAddr::new(addr))
+        }
+        /// No driver here takes pages in a row.
+        pub fn alloc_contiguous_with(_: usize, _: FrameAllocPolicy) -> Option<PhysAddr> {
+            None
         }
         pub fn free_frame(frame: PhysAddr) {
             let index = ((frame.as_u64() - FIRST_FRAME) / 4096) as usize;
@@ -101,6 +119,14 @@ mod memory {
 }
 
 mod arch {
+    pub mod hal {
+        pub fn timer_current_ticks() -> u32 {
+            0
+        }
+        pub fn interrupts_enabled() -> bool {
+            true
+        }
+    }
     pub mod x86 {
         pub mod pit {
             pub fn delay_ms(_: u32) {}
@@ -159,9 +185,12 @@ mod drivers {
     }
     pub mod network {
         pub fn refresh_primary_identity() {}
-        pub fn poll_others(_: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {}
-        pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
-            crate::driver().as_mut().unwrap().poll_rx_into(out)
+        pub fn poll_others(_: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) -> bool {
+            true
+        }
+        pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) -> bool {
+            crate::driver().as_mut().unwrap().poll_rx_into(out);
+            true
         }
     }
 }
@@ -177,12 +206,17 @@ mod ethernet {
 }
 
 trait NetworkDriver: Send {
+    fn place(&self) -> Option<(u8, u8, u8)>;
     fn name(&self) -> &str;
     fn transmit(&mut self, data: &[u8]) -> bool;
     fn get_mac(&self) -> [u8; 6];
     fn link_up(&self) -> bool;
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>);
     fn retire(&mut self) -> bool;
+    fn tend(&mut self, _now: u32) -> bool {
+        false
+    }
+    fn restart(&mut self) {}
 }
 fn driver() -> MutexGuard<'static, Option<Box<dyn NetworkDriver>>> {
     DRIVER

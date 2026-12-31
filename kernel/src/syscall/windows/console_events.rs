@@ -230,6 +230,8 @@ pub(super) fn cleanup(pd: u64) {
     let pid = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd).and_then(|p| p.identity).map(|(pid, _)| pid);
     if let Some(pid) = pid {
         pty::windows_leaves(pid);
+        #[cfg(target_arch = "x86_64")]
+        super::pseudo_console::settle();
     }
 }
 

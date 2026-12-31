@@ -30,7 +30,7 @@ class WebViewTest(unittest.TestCase):
         ready = b"AXE_WINDOW_READY\n"
         close = b"AXE_WINDOW_CLOSED 0\n"
         exit_line = b"lxe exit: tid=42 parent=7 code=0 waiter=0\n"
-        for expected in (web.TITLES, web.ENCODED, web.PAGING):
+        for expected in (web.TITLES, web.ENCODED, web.PAGING, web.RESIZE, web.CLEAR, web.POSITION, web.NESTED):
             callbacks = b"\n".join(expected) + b"\n"
             prefix = start + ready + callbacks
             for ending in (close + exit_line, exit_line + close):
@@ -45,6 +45,45 @@ class WebViewTest(unittest.TestCase):
                         callbacks + start + ready + close + exit_line):
                 with self.assertRaises(RuntimeError):
                     web.verify_offline(bad, expected)
+
+    def test_cleared_page_requires_full_desktop(self):
+        for size in ((1, 1), (1023, 768), (1024, 767), (1025, 768)):
+            with self.subTest(size=size):
+                self.assertFalse(web.cleared_page(Image.new("RGB", size)))
+
+    def test_cleared_page(self):
+        image = Image.new("RGB", (1024, 768), "blue")
+        for color in ("black", "white"):
+            image.paste(color, (302, 65, 702, 365))
+            self.assertTrue(web.cleared_page(image))
+            image.putpixel((701, 364), web.YELLOW)
+            self.assertFalse(web.cleared_page(image))
+        image.paste(web.YELLOW, (302, 65, 702, 365))
+        self.assertFalse(web.cleared_page(image))
+
+    def test_page_resize(self):
+        guest = Mock()
+        centers = [(401, 94), (401, 111), (401, 194), (401, 294), (401, 94)]
+        with patch.object(web, "pointer"), patch.object(web, "wait_button") as button:
+            guest.wait.side_effect = web.RESIZE[1::2]
+            button.side_effect = centers
+            web.exercise_page_resize(guest, None)
+            self.assertEqual([c.kwargs["height"] for c in button.call_args_list],
+                             [317, 317, 400, 400, 400])
+            for index in (2, 3):
+                stale = centers.copy()
+                stale[index] = (401, stale[index][1] - 83)
+                guest.wait.side_effect = web.RESIZE[1::2]
+                button.side_effect = stale
+                with self.assertRaisesRegex(RuntimeError, f"resize step {index}"):
+                    web.exercise_page_resize(guest, None)
+
+    def test_viewport_height(self):
+        for height in (317, 400):
+            image = Image.new("RGB", (1024, 768))
+            image.paste("white", (302, 65, 702, 65 + height))
+            for delta in (-1, 0, 1):
+                self.assertEqual(web.initial_size(image, height + delta), delta == 0)
 
     def test_short_page(self):
         # Expected absolute scroll positions, including the last six single steps.
@@ -67,6 +106,8 @@ class WebViewTest(unittest.TestCase):
     def test_titles(self):
         progress = b"WEBVIEW_PROGRESS_OK 100\r\n"
         first = progress + b"WEBVIEW_TITLE_OK 1 Page of a program\r\n"
+        finished = b"WEBVIEW_FINISHED_OK initial\r\n"
+        first += finished
         height = b"WEBVIEW_HEIGHT_OK before 1200 300\r\nWEBVIEW_HEIGHT_OK after 1200 300\r\n"
         grown = b"WEBVIEW_HEIGHT_OK grown 1560 300\r\n"
         second = height + b"WEBVIEW_TITLE_OK 2 Changed\r\n" + grown
@@ -77,6 +118,7 @@ class WebViewTest(unittest.TestCase):
             web.exercise_titles(guest, None)
             guest.wait.assert_called_once()
             for bad in (first, second + first, first + second * 2, first + second + b"WEBVIEW_FAILED",
+                        first.replace(finished, b"") + second, first + second + finished,
                         first[len(progress):] + second, first + progress + second,
                         first.replace(b"100", b"99") + second,
                         first + second.replace(b"1200", b"300", 1),
@@ -124,6 +166,21 @@ class WebViewTest(unittest.TestCase):
         image.paste("white", (365, 85, 440, 105))
         self.assertEqual(web.button(image, web.RED), (401, 94))
         self.assertIsNone(web.button(image, web.GREEN))
+
+    def test_horizontal_button_offset(self):
+        for delta in (-1, 0, 1):
+            with self.subTest(delta=delta):
+                image = Image.new("RGB", (1024, 768))
+                x = 302 + delta
+                image.paste(web.GREEN, (x, 148, x + 200, 208))
+                self.assertEqual(web.button(image, web.GREEN, top=148), (401 + delta, 177))
+
+        # Android can clip the first column at the viewport boundary.
+        image = Image.new("RGB", (1024, 768))
+        image.paste(web.GREEN, (302, 148, 501, 208))
+        self.assertIsNone(web.button(image, web.GREEN, top=148, exact_width=True))
+        image.paste(web.GREEN, (501, 148, 502, 208))
+        self.assertEqual(web.button(image, web.GREEN, top=148, exact_width=True), (401, 177))
 
     def test_short_page_button_offset(self):
         for delta in (-1, 0, 1):

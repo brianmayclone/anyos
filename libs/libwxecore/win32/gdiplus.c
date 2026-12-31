@@ -7,11 +7,11 @@
 #include "gdiplus/emfplus.h"
 #ifndef _M_IX86
 int wxe_read_image(void *, u8 **, u32 *);
-int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
 u32 *wxe_dc_pixels(uintptr_t, int *, int *, int *);
 int wxe_dc_valid(uintptr_t, const u32 *, u32, u32);
 int GdiFlush(void);
 #endif
+int wxe_png_stream(const u8 *, u32, u32, u32 *, u32 *, u32 **);
 void wxe_dc_begin(uintptr_t);
 void wxe_dc_end(uintptr_t);
 
@@ -46,7 +46,7 @@ static int active(void) {
     return 0;
 }
 int gdip_active(void) { return active(); }
-static int __stdcall hook(uintptr_t *out) {
+int WIN(GdiplusNotificationHook, 4) GdiplusNotificationHook(uintptr_t *out) {
     if (!out) return INVALID;
     lock_sessions();
     int enabled = suppressed != 0;
@@ -55,7 +55,7 @@ static int __stdcall hook(uintptr_t *out) {
     *out = token;
     return !enabled ? UNINITIALIZED : token ? OK : NO_MEMORY;
 }
-static void __stdcall unhook(uintptr_t token) {
+void WIN(GdiplusNotificationUnhook, 4) GdiplusNotificationUnhook(uintptr_t token) {
     lock_sessions();
     if (loops[token & 31] == token)
         loops[token & 31] = 0;
@@ -77,8 +77,8 @@ int WIN(GdiplusStartup, 12) GdiplusStartup(uintptr_t *out, const u32 *input, uin
         ++suppressed;
     unlock_sessions();
     if (hooks) {
-        hooks[0] = manual && token ? (uintptr_t)hook : 0;
-        hooks[1] = manual && token ? (uintptr_t)unhook : 0;
+        hooks[0] = manual && token ? (uintptr_t)GdiplusNotificationHook : 0;
+        hooks[1] = manual && token ? (uintptr_t)GdiplusNotificationUnhook : 0;
     }
     *out = token;
     return token ? OK : NO_MEMORY;
@@ -112,7 +112,7 @@ int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap
     if (status)
         return status;
     int bmp = size >= 2 && bytes[0] == 'B' && bytes[1] == 'M';
-    status = (bmp ? bmp_decode : wxe_png)(bytes, size, MAX_SIDE, &width, &height, &pixels);
+    status = (bmp ? bmp_decode : wxe_png_stream)(bytes, size, MAX_SIDE, &width, &height, &pixels);
     Bitmap about = {0};
     gp_image_about(bytes, size, &about);
     free(bytes);
@@ -176,8 +176,12 @@ int WIN(GdipCloneImage, 8) GdipCloneImage(const Bitmap *b, Bitmap **out) {
     }
     return status;
 }
-#ifndef _M_IX86
+#ifdef _M_IX86
+u32 *wxe_bitmap_snapshot(u32, int *, int *, int *);
+u32 __stdcall GetLastError(void);
+#else
 const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
+#endif
 int WIN(GdipCreateBitmapFromHBITMAP, 12)
     GdipCreateBitmapFromHBITMAP(uintptr_t handle, uintptr_t palette, Bitmap **out) {
     if (!out)
@@ -185,6 +189,20 @@ int WIN(GdipCreateBitmapFromHBITMAP, 12)
     *out = NULL;
     if (palette)
         return UNSUPPORTED;
+#ifdef _M_IX86
+    if (!active()) return UNINITIALIZED;
+    // The PE32 bitmap table lends no raw pointers. Take ownership of a
+    // top-down copy so deleting or modifying the HBITMAP cannot affect us.
+    int width, height, mono;
+    u32 *bits = wxe_bitmap_snapshot(handle, &width, &height, &mono);
+    if (!bits) return GetLastError() == 8 ? NO_MEMORY : INVALID;
+    int status = GdipCreateBitmapFromScan0(width, height, width * 4, RGB32, bits, out);
+    if (status) free(bits);
+    else {
+        for (int i = 0; i < width * height; ++i) bits[i] |= 0xff000000u;
+        (*out)->owns = 1;
+    }
+#else
     int width, height, pitch;
     const u32 *src = wxe_bitmap_pixels(handle, &width, &height, &pitch);
     if (!src)
@@ -199,9 +217,9 @@ int WIN(GdipCreateBitmapFromHBITMAP, 12)
                 dst[x] = src[y * pitch + x] | 0xff000000u;
         }
     }
+#endif
     return status;
 }
-#endif
 // A converted HICON owns its pixels independently of the source handle.
 int gdip_copy_argb(u32 *pixels, int width, int height, void **out) {
     Bitmap view = {.width = width, .height = height, .pitch = width, .pixels = pixels};
@@ -400,9 +418,8 @@ int gp_release_image_dc(Graphics *g) {
     return valid ? OK : FAILURE;
 }
 
-#ifndef _M_IX86
-int SaveDC(uintptr_t);
-int RestoreDC(uintptr_t, int);
+int __stdcall SaveDC(uintptr_t);
+int __stdcall RestoreDC(uintptr_t, int);
 
 // A graphics object created on a DC lends that DC and restores its state.
 // For image targets use a top-down DIB so GDI never owns application memory.
@@ -411,9 +428,9 @@ int WIN(GdipGetDC, 8) GdipGetDC(Graphics *g, uintptr_t *out) {
     *out = 0;
     if (g->borrowed) return BUSY;
     Bitmap *b = g->target;
-    if (b->meta) { // What GDI draws becomes part of the file.
+    if (GP_META(g)) { // What GDI draws becomes part of the file.
         int status = gp_meta_state(g, PLUS_GET_DC, 0, NULL, 0);
-        if (!status) *out = g->borrowed = b->meta->dc;
+        if (!status) *out = g->borrowed = GP_META(g)->dc;
         return status;
     }
     uintptr_t dc = g->dc;
@@ -429,12 +446,11 @@ int WIN(GdipGetDC, 8) GdipGetDC(Graphics *g, uintptr_t *out) {
 }
 int WIN(GdipReleaseDC, 8) GdipReleaseDC(Graphics *g, uintptr_t dc) {
     if (!g || !dc || dc != g->borrowed) return INVALID;
-    if (!g->target->meta && !g->dc) return gp_release_image_dc(g);
+    if (!GP_META(g) && !g->dc) return gp_release_image_dc(g);
     g->borrowed = 0;
-    if (g->target->meta) return OK;
+    if (GP_META(g)) return OK;
     return RestoreDC(dc, g->saved) ? OK : FAILURE;
 }
-#endif
 int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
     if (!g)
         return INVALID;

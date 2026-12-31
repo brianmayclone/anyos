@@ -1,20 +1,21 @@
 //! Shows the start menu and the desktop of Windows programs in anyOS.
 //!
-//! Setup programs leave shortcuts below `Start Menu\Programs`. Each one that
+//! Setup programs leave shortcuts in `Start Menu` or below `Programs`. Each one that
 //! starts a program becomes a small bundle in `/Applications`, with the icon
 //! of the shortcut. The bundle only names the shortcut, which is read again
 //! for every start.
 //!
 //! Shortcuts on the Windows desktop become the same bundles on the desktop of
 //! the signed-in user. Each user has an own list of them.
-use crate::{config::WxeConfig, file_types, registry_store, shell_link};
+use crate::{config::WxeConfig, file_types, profile, registry_store, shell_link};
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::{fs, process};
+use anyos_std::{fs, process, user_dirs};
 
 const APPLICATIONS: &str = "/Applications";
 const LAUNCHER: &str = "/System/bin/wxelaunch";
 const MARK: &str = "wxe_link=";
 const OPENS: &str = "opens=";
+/// Below drive C. Setups that run for the machine use the profile Default.
 const MENUS: [&str; 2] = [
     "ProgramData/Microsoft/Windows/Start Menu/Programs",
     "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
@@ -47,7 +48,7 @@ fn native(config: &WxeConfig, path: &str) -> Option<String> {
     if rest.contains([':', '"', '\0', '\n', '\r']) || rest.split(['\\', '/']).any(|part| part == "..") {
         return None;
     }
-    Some(format!("{}/{}", config.drive_c, rest.replace('\\', "/")))
+    Some(crate::profile::native(config, &rest.replace('\\', "/")))
 }
 
 fn collect(root: &str, menu: &str, folder: &str, depth: usize, found: &mut Vec<Item>) {
@@ -266,12 +267,45 @@ fn user_desktop() -> Option<String> {
 /// user with the one of Windows. Programs a user took out of `/Applications`
 /// or off the desktop stay away until `restore` asks for them.
 pub fn sync(config: &WxeConfig, restore: bool) -> bool {
-    let menu = mirror(config, &MENUS, 0, APPLICATIONS, &format!("{}/start-menu", config.db), restore);
+    let mut ok = mirror(config, &MENUS, 0, APPLICATIONS, &format!("{}/start-menu", config.db), restore);
+    let (uid, own) = (process::getuid(), profile::folder());
+    // Others cannot read the menu of this user, so it has its own list.
+    let account = user_dirs::account().is_some();
+    if account {
+        let menu = format!("{own}/{}", profile::MENU);
+        ok &= mirror(config, &[&menu], 0, APPLICATIONS, &format!("{}/start-menu-{uid}", config.db), restore);
+    }
     associate(config);
-    let Some(desktop) = user_desktop() else { return menu };
-    let registry = format!("{}/desktop-{}", config.db, process::getuid());
+    let Some(desktop) = user_desktop() else { return ok };
+    let kept = format!("{own}/{}", profile::DESKTOP);
+    if account {
+        adopt(config, &desktop, &format!("{}/{kept}", config.drive_c));
+    }
+    let registry = format!("{}/desktop-{uid}", config.db);
     // Only what lies on the desktop itself, not in its folders.
-    mirror(config, &DESKTOPS, MAX_DEPTH, &desktop, &registry, restore) && menu
+    mirror(config, &[DESKTOPS[0], DESKTOPS[1], &kept], MAX_DEPTH, &desktop, &registry, restore) && ok
+}
+
+/// The desktop is the one of anyOS, on which the shortcut of a setup lies as a
+/// file. Takes those to programs away, the mirror shows them as applications.
+/// A shortcut whose program is gone goes too.
+fn adopt(config: &WxeConfig, desktop: &str, kept: &str) {
+    let works = |path: &str| read(path).is_some_and(|link| program(config, &link).is_some());
+    let links = |folder: &str| -> Vec<String> {
+        let names = fs::read_dir(folder).into_iter().flatten().filter(|entry| !entry.is_dir() && !entry.is_symlink);
+        names.map(|entry| String::from(entry.name.as_str()))
+            .filter(|name| name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lnk"))).collect()
+    };
+    for name in links(kept) {
+        if !works(&format!("{kept}/{name}")) {
+            let _ = fs::unlink(&format!("{kept}/{name}"));
+        }
+    }
+    for name in links(desktop) {
+        if works(&format!("{desktop}/{name}")) {
+            let _ = fs::rename(&format!("{desktop}/{name}"), &format!("{kept}/{name}"));
+        }
+    }
 }
 
 /// Keeps the bundles below `root` in line with the shortcuts in `sources`.
@@ -279,6 +313,11 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
     let mut items = Vec::new();
     for source in sources {
         collect(&config.drive_c, source, "", depth, &mut items);
+        // CSIDL_STARTMENU is also a destination in its own right. Only its
+        // immediate files belong here. Programs already has its own walk.
+        if let Some(parent) = source.strip_suffix("/Programs") {
+            collect(&config.drive_c, parent, "", MAX_DEPTH, &mut items);
+        }
     }
     let known = fs::read_to_string(registry).unwrap_or_default();
     let mut names: Vec<String> = known.lines().map(String::from).collect();
@@ -290,7 +329,12 @@ fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, regist
     let mut present = Vec::new();
     published(root, 0, &mut present);
     // The user may have put a bundle of the other kind here.
-    present.retain(|(link, _)| sources.iter().any(|source| link.starts_with(source)));
+    present.retain(|(link, _)| sources.iter().any(|source| {
+        link.strip_prefix(*source).is_some_and(|tail| tail.starts_with('/'))
+            || source.strip_suffix("/Programs").is_some_and(|parent| {
+                link.rsplit_once('/').is_some_and(|(dir, _)| dir == parent)
+            })
+    }));
     let mut ok = true;
     for (link, bundle) in present.iter().filter(|(link, _)| !items.iter().any(|item| item.link == *link)) {
         if remove(bundle) {

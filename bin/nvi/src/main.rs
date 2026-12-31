@@ -29,13 +29,47 @@ enum Key {
     Ctrl(u8), // 'a'..'z'
 }
 
-fn read_key() -> Key {
+/// Bytes that arrived with the last key. Several come at once when somebody
+/// types fast or pastes.
+struct Typed {
+    bytes: [u8; 64],
+    at: usize,
+    end: usize,
+}
+
+impl Typed {
+    /// One key in front of `buf`, and its length
+    fn next(&mut self, buf: &mut [u8; 8]) -> usize {
+        let left = &self.bytes[self.at..self.end];
+        let n = key_length(left);
+        buf[..n].copy_from_slice(&left[..n]);
+        self.at += n;
+        n
+    }
+}
+
+fn key_length(bytes: &[u8]) -> usize {
+    match bytes {
+        [] => 0,
+        [0x1b, b'O', _, ..] => 3,
+        [0x1b, b'[', rest @ ..] => match rest.iter().take(6).position(|b| (b'@'..=b'~').contains(b)) {
+            Some(last) => last + 3,
+            None => bytes.len().min(8),
+        },
+        _ => 1,
+    }
+}
+
+fn read_key(typed: &mut Typed) -> Key {
+    if typed.at == typed.end {
+        let n = anyos_std::fs::read(0, &mut typed.bytes);
+        (typed.at, typed.end) = (0, if n > typed.bytes.len() as u32 { 0 } else { n as usize });
+    }
     let mut buf = [0u8; 8];
-    let n = anyos_std::fs::read(0, &mut buf);
-    if n == 0 || n == u32::MAX {
+    let n = typed.next(&mut buf);
+    if n == 0 {
         return Key::None;
     }
-    let n = n as usize;
     match buf[0] {
         b'\n' => Key::Enter,
         b'\t' => Key::Tab,
@@ -106,8 +140,12 @@ fn move_cursor(row: usize, col: usize) {
 
 // ── Editor state ────────────────────────────────────────────────────────────
 
-const ROWS: usize = 24;
-const COLS: usize = 80;
+/// Rows and columns that the editor uses.
+fn terminal_size(told: Option<(u32, u32)>) -> (usize, usize) {
+    let (cols, rows) = told.unwrap_or((80, 24));
+    // The text console wraps a line that fills the last column.
+    ((rows as usize).max(3), (cols as usize).saturating_sub(1).max(20))
+}
 
 #[derive(PartialEq, Clone, Copy)]
 enum Mode {
@@ -118,6 +156,8 @@ enum Mode {
 }
 
 struct Editor {
+    rows: usize,
+    cols: usize,
     lines: Vec<Vec<u8>>,
     cx: usize,
     cy: usize,
@@ -150,6 +190,8 @@ struct Editor {
 impl Editor {
     fn new() -> Self {
         Editor {
+            rows: 24,
+            cols: 79,
             lines: alloc::vec![Vec::new()],
             cx: 0,
             cy: 0,
@@ -174,11 +216,7 @@ impl Editor {
     }
 
     fn screen_rows(&self) -> usize {
-        if ROWS > 2 {
-            ROWS - 2
-        } else {
-            1
-        } // status line + command/message line
+        self.rows - 2 // status line + command/message line
     }
 
     fn load_file(&mut self, path: &[u8]) {
@@ -333,8 +371,8 @@ impl Editor {
         if self.cx < self.col_off {
             self.col_off = self.cx;
         }
-        if self.cx >= self.col_off + COLS {
-            self.col_off = self.cx - COLS + 1;
+        if self.cx >= self.col_off + self.cols {
+            self.col_off = self.cx - self.cols + 1;
         }
     }
 
@@ -691,7 +729,7 @@ impl Editor {
             if file_row < self.lines.len() {
                 let line = &self.lines[file_row];
                 if self.col_off < line.len() {
-                    let end = (self.col_off + COLS).min(line.len());
+                    let end = (self.col_off + self.cols).min(line.len());
                     out(&line[self.col_off..end]);
                 }
             } else {
@@ -703,11 +741,13 @@ impl Editor {
         // Status line (reverse video)
         out(b"\x1b[7m");
         // Left side: filename + modified + line count
+        // The mode and the line numbers also need their place.
+        let room = self.cols.saturating_sub(24).clamp(1, 30);
         if self.filename.is_empty() {
             out(b"[No Name]");
         } else {
-            let show = if self.filename.len() > 30 {
-                &self.filename[self.filename.len() - 30..]
+            let show = if self.filename.len() > room {
+                &self.filename[self.filename.len() - room..]
             } else {
                 &self.filename
             };
@@ -719,7 +759,7 @@ impl Editor {
         let left_used = if self.filename.is_empty() {
             9
         } else {
-            self.filename.len().min(30)
+            self.filename.len().min(room)
         } + if self.modified { 4 } else { 0 };
 
         // Right side: mode + line/total
@@ -764,8 +804,8 @@ impl Editor {
 
         // Pad between left and right
         let total_used = left_used + rlen;
-        if total_used < COLS {
-            for _ in 0..(COLS - total_used) {
+        if total_used < self.cols {
+            for _ in 0..(self.cols - total_used) {
                 out(b" ");
             }
         }
@@ -793,8 +833,8 @@ impl Editor {
                     let elapsed = anyos_std::sys::uptime().wrapping_sub(self.msg_time);
                     let hz = anyos_std::sys::tick_hz();
                     if hz > 0 && elapsed < hz * 5 {
-                        let show = if self.message.len() > COLS {
-                            &self.message[..COLS]
+                        let show = if self.message.len() > self.cols {
+                            &self.message[..self.cols]
                         } else {
                             &self.message
                         };
@@ -810,10 +850,10 @@ impl Editor {
         // Position cursor
         match self.mode {
             Mode::Command => {
-                move_cursor(ROWS, 2 + self.cmd_buf.len());
+                move_cursor(self.rows, 2 + self.cmd_buf.len());
             }
             Mode::Search => {
-                move_cursor(ROWS, 2 + self.search_buf.len());
+                move_cursor(self.rows, 2 + self.search_buf.len());
             }
             _ => {
                 let cursor_row = 1 + (self.cy - self.row_off);
@@ -1349,9 +1389,17 @@ fn main() {
     // Clear screen
     out(b"\x1b[2J");
 
+    let mut typed = Typed { bytes: [0; 64], at: 0, end: 0 };
     while editor.running {
+        // Single keys and no echo, until this program ends. It also names the
+        // size of the window, which may change at any time.
+        let size = terminal_size(anyos_std::ipc::terminal_keys(true));
+        if size != (editor.rows, editor.cols) {
+            (editor.rows, editor.cols) = size;
+            out(b"\x1b[2J");
+        }
         editor.render();
-        let key = read_key();
+        let key = read_key(&mut typed);
         if key != Key::None {
             editor.process_key(key);
         } else {

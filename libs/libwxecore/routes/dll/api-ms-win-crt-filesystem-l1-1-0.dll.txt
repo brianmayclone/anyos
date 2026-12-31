@@ -8,6 +8,7 @@ _wstat64=forward:wxegdi.dll!_wstat64
 _waccess=forward:wxegdi.dll!_waccess
 _wmkdir=forward:wxegdi.dll!_wmkdir
 _wmakepath_s=forward:wxegdi.dll!_wmakepath_s
+_splitpath_s=forward:wxegdi.dll!_splitpath_s
 _wsplitpath_s=forward:wxegdi.dll!_wsplitpath_s
 _mkdir=forward:wxegdi.dll!_mkdir
 _stat64=forward:wxegdi.dll!_stat64

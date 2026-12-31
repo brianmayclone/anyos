@@ -25,13 +25,21 @@ pub(crate) fn desktop_clipboard_sequence(session: u32) -> u32 {
     if session != 0 && value >> 32 == session as u64 { value as u32 } else { 0 }
 }
 
+static SESSION: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The sign-in that a program gets from its creator: the one of the desktop if
+/// that starts it, otherwise `None`, and it keeps the one of the creator.
+/// Takes no lock, the scheduler asks for every new thread.
+pub(crate) fn given_sign_in() -> Option<u32> {
+    is_compositor().then(|| SESSION.load(Ordering::Acquire))
+}
+
 /// Only the compositor can publish the foreground user. The high half is
 /// a generation so even a logout followed by login as the same user
 /// invalidates existing remote connections. Zero means no desktop.
 pub fn sys_desktop_session(op: u32) -> u32 {
     use core::sync::atomic::AtomicU32;
     use crate::task::scheduler;
-    static SESSION: AtomicU32 = AtomicU32::new(0);
     static GENERATION: AtomicU32 = AtomicU32::new(0);
     static FRAME: AtomicU32 = AtomicU32::new(0);
     // A counter is enough for consumers to skip duplicate captures.
@@ -76,7 +84,10 @@ pub fn sys_desktop_session(op: u32) -> u32 {
         }
         2 => {
             CLIPBOARD.store(0, Ordering::Release);
-            SESSION.store(0, Ordering::Release);
+            let ended = SESSION.swap(0, Ordering::AcqRel);
+            // What somebody approved for this user does not outlive the sign-in.
+            #[cfg(target_arch = "x86_64")]
+            scheduler::terminate_approved(ended);
             0
         }
         4 => FRAME.fetch_add(1, Ordering::Release).wrapping_add(1),
@@ -2363,6 +2374,11 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
             } else {
                 info.edid_hash
             };
+            if info.connected {
+                e.edid_hash = crate::drivers::gpu::output::settings_key(e.edid_hash, info.id, |key| {
+                    entries[..i as usize].iter().any(|old| old.connected != 0 && old.edid_hash == key)
+                });
+            }
             e.manufacturer = u32::from_le_bytes(info.manufacturer);
             if let Some(target) = info.mirror_of {
                 e.flags |= 2;

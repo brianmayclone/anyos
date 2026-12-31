@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SHELLEXECUTEINFO uses native pointer width. Both parents open an i386
 // child and verify that the process handle represents its actual lifetime.
-typedef struct {
-    unsigned size, mask;
-    uintptr_t owner;
-    const void *verb, *file, *args, *dir;
-    int show;
-    uintptr_t instance, list, class_name, class_key;
-    unsigned hotkey;
-    uintptr_t icon, process;
-} TestShellInfo;
-__declspec(dllimport) int __stdcall ShellExecuteExW(TestShellInfo *);
-__declspec(dllimport) int __stdcall ShellExecuteExA(TestShellInfo *);
+#include "windows_shell_info.h"
 
 __declspec(dllimport) uintptr_t __stdcall ShellExecuteW(uintptr_t, const uint16_t *, const uint16_t *,
                                                        const uint16_t *, const uint16_t *, int);

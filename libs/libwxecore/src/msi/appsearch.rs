@@ -227,7 +227,15 @@ pub(super) fn query(
                 {
                     return None;
                 }
-                let base = expand(dir, &props)?.replace(r"\\", r"\");
+                // Resolve only exact, nonrecursive shell-folder parents.
+                // These are search locations, never installation destinations.
+                let base = match dir {
+                    "[DesktopFolder]" if levels != 0x8001 && !props.contains_key("DesktopFolder") =>
+                        String::from(super::folders::resolve("DesktopFolder")?),
+                    "[StartupFolder]" if levels != 0x8001 && !props.contains_key("StartupFolder") =>
+                        format!(r"{}Microsoft\Windows\Start Menu\Programs\Startup", super::folders::resolve("AppDataFolder")?),
+                    _ => expand(dir, &props)?.replace(r"\\", r"\"),
+                };
                 let path = format!(r"{}\{name}", base.trim_end_matches('\\'));
                 let rel = path.strip_prefix(r"C:\")?;
                 (path.len() < 480 && rel.split('\\').all(super::safe_leaf)).then_some(path)
@@ -361,7 +369,7 @@ mod tests {
     }
 
     // Tables hold numbers of strings, column after column.
-    fn table(pool: &mut Vec<&'static str>, rows: &[&[&'static str]]) -> Vec<u8> {
+    pub(super) fn table(pool: &mut Vec<&'static str>, rows: &[&[&'static str]]) -> Vec<u8> {
         let mut out = Vec::new();
         for column in 0..rows[0].len() {
             for row in rows {
@@ -530,3 +538,8 @@ mod tests {
         );
     }
 }
+
+
+#[cfg(test)]
+#[path = "appsearch/shortcut_tests.rs"]
+mod shortcut_tests;

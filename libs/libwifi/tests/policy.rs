@@ -112,6 +112,11 @@ fn policy_distinguishes_personal_enterprise_transition_and_enhanced_open() {
         (&[8], PMF, Wpa3Personal),
         (&[2, 8], MFPC, Transition),
         (&[8, 2], MFPC, Transition),
+        // Not a way in with WPA3, but one with WPA2
+        (&[2, 8], 0, Wpa2Personal),
+        (&[2, 8], 1 << 6, Protected),
+        (&[6, 8], 0, Protected),
+        (&[8], 0, Protected),
         (&[1], 0, Wpa2Enterprise),
         (&[5], MFPC, Wpa2Enterprise),
         (&[5], PMF, Wpa3Enterprise),
@@ -139,7 +144,6 @@ fn invalid_pmf_cipher_and_mixed_profiles_remain_protected() {
         rsn(&[2], MFPR),
         rsn(&[8], 0),
         rsn(&[8], MFPC),
-        rsn(&[2, 8], 0),
         rsn(&[18], MFPC),
         rsn(&[18, 8], PMF),
         rsn(&[1, 2], PMF),
@@ -217,7 +221,7 @@ fn input_rules_are_specific_to_the_requested_profile() {
     }
     for mode in [WpaPersonal, Wpa2Personal] {
         assert!(mode.personal());
-        for input in [&[b' '; 8][..], &[b'~'; 63], &[b'A'; 64]] {
+        for input in [&[b' '; 8][..], &[b'~'; 63], &[b'A'; 64], "Grüße 123".as_bytes()] {
             assert!(mode.accepts(input));
         }
         for input in [
@@ -226,6 +230,8 @@ fn input_rules_are_specific_to_the_requested_profile() {
             &[b'A'; 65],
             &[0x1F; 8],
             &[127; 8],
+            &[0xFF; 8],
+            "Grüße".as_bytes(),
         ] {
             assert!(!mode.accepts(input));
         }
@@ -238,6 +244,8 @@ fn input_rules_are_specific_to_the_requested_profile() {
         for bad in [&[][..], b"a\0b", &[0xFF], &[b'x'; 64]] {
             assert!(!mode.accepts(bad));
         }
+        // A raw key fits only where a WPA2 station may join.
+        assert_eq!(mode.accepts(&[b'a'; 64]), mode == Transition);
     }
     for mode in [Protected, WpaEnterprise, Wpa2Enterprise, Wpa3Enterprise] {
         assert!(!mode.personal());
@@ -267,6 +275,8 @@ mod station {
                 ccmp: true,
                 pmf: true,
                 tkip: true,
+                group_tkip: true,
+                sae_loop_only: false,
                 ofdm_only: false,
             },
             beacon,
@@ -319,7 +329,6 @@ mod station {
     #[test]
     fn no_implicit_fallback_to_legacy_or_personal_modes() {
         for ies in [
-            rsn(&[2, 8], MFPC),
             rsn(&[8], PMF),
             rsn(&[1], 0),
             rsn(&[5], PMF),
@@ -341,6 +350,69 @@ mod station {
         reject(t, WPA2);
         t.radio.pmf = false;
         reject(t, Mode::Wpa2Pmf);
+    }
+
+    #[test]
+    fn a_station_without_sae_joins_a_network_in_transition_with_wpa2() {
+        let plain = |radio| Capabilities { pmf: false, ..radio };
+        let joins = |ies: &[u8], adjust: fn(Capabilities) -> Capabilities| {
+            let b = Beacon::parse(PRIVACY, ies).unwrap();
+            let t = target(&b);
+            let t = Target { radio: adjust(t.radio), ..t };
+            t.personal(b"test-only", || true).map(|p| p.ies().to_vec())
+        };
+        let expected = |akm, caps| Ok(rsn(&[akm], caps));
+        for akms in [&[2, 8][..], &[8, 2], &[2, 4, 8, 9], &[2, 6, 8]] {
+            assert_eq!(joins(&rsn(akms, MFPC), plain), expected(2, 0), "{akms:?}");
+        }
+        // The caller decides whether to use SAE there.
+        assert_eq!(joins(&rsn(&[2, 8], MFPC), |r| r), expected(2, 0));
+        // Management protection is demanded, or there is only WPA3.
+        assert_eq!(joins(&rsn(&[2, 8], PMF), plain), Err(Error::Unsupported));
+        assert_eq!(joins(&rsn(&[8], PMF), plain), Err(Error::Unsupported));
+        // Beside plain WPA2: fast transition and the newer key derivation
+        for akms in [&[2, 4][..], &[4, 2], &[2, 6]] {
+            assert_eq!(joins(&rsn(akms, 0), plain), expected(2, 0), "{akms:?}");
+        }
+        assert_eq!(joins(&rsn(&[2], PMF), |r| r), expected(2, PMF));
+        assert_eq!(joins(&rsn(&[6], PMF), |r| r), expected(6, PMF));
+    }
+
+    #[test]
+    fn a_capable_adapter_uses_sae_in_transition() {
+        let uses = |akms: &[u8], caps, radio: fn(&mut Capabilities), key: &[u8]| {
+            let ies = [element(0, b"lab"), rsn(akms, caps)].concat();
+            let beacon = Beacon::parse(PRIVACY, &ies).unwrap();
+            let mut chosen = target(&beacon);
+            radio(&mut chosen.radio);
+            chosen.uses_sae(key)
+        };
+        assert!(uses(&[2, 8], MFPC, |_| (), b"test-only"));
+        assert!(!uses(&[2, 8], MFPC, |r| r.pmf = false, b"test-only"));
+        assert!(!uses(&[2, 8], MFPC, |r| r.ccmp = false, b"test-only"));
+        assert!(!uses(&[2, 8], MFPC, |_| (), &[b'a'; 64]));
+        assert!(!uses(&[2], MFPC, |_| (), b"test-only"));
+        // Nothing leads from a network with WPA3 only to WPA2.
+        assert!(uses(&[8], MFPC | MFPR, |r| r.pmf = false, b"test-only"));
+    }
+
+    #[test]
+    fn group_frames_may_use_tkip_beside_ccmp() {
+        for pairwise in [&[CCMP][..], &[TKIP, CCMP]] {
+            let ies = suites(false, TKIP, pairwise, &[2], 0);
+            let b = Beacon::parse(PRIVACY, &ies).unwrap();
+            assert_eq!(b.security(), Security::Wpa2Personal);
+            let t = target(&b);
+            let p = t.personal(b"test-only", || true).unwrap();
+            assert_eq!(p.group_cipher(), Cipher::Tkip);
+            assert_eq!(p.ies(), suites(false, TKIP, &[CCMP], &[2], 0));
+            let radio = Capabilities { group_tkip: false, ..t.radio };
+            let refused = Target { radio, ..t }.personal(b"test-only", || true);
+            assert!(matches!(refused, Err(Error::Unsupported)));
+        }
+        let ies = suites(false, TKIP, &[TKIP], &[2], 0);
+        let b = Beacon::parse(PRIVACY, &ies).unwrap();
+        assert!(target(&b).personal(b"test-only", || true).is_err());
     }
 
     #[test]
@@ -368,5 +440,25 @@ mod station {
                 ));
             }
         }
+    }
+}
+
+#[test]
+fn station_selection_preserves_the_advertised_mode() {
+    use libwifi::{select_station, AmbiguousProfile};
+    use Security::*;
+    assert_eq!(select_station([].into_iter()), Ok(None));
+    for mode in [Open, Wpa2Personal, Wpa3Personal, Transition] {
+        assert!(mode.station_profile());
+        let cells = [(mode, -72), (mode, -35), (mode, -58)];
+        assert_eq!(select_station(cells.into_iter()), Ok(Some(1)));
+    }
+    for mode in [WpaPersonal, WpaEnterprise, Wpa2Enterprise, Wpa3Enterprise, Owe, Protected] {
+        assert!(!mode.station_profile());
+    }
+    for other in [Open, Transition, Wpa3Personal, Wpa2Enterprise, Protected] {
+        let cells = [(Wpa2Personal, -30), (other, -80)];
+        assert_eq!(select_station(cells.into_iter()), Err(AmbiguousProfile));
+        assert_eq!(select_station(cells.into_iter().rev()), Err(AmbiguousProfile));
     }
 }

@@ -396,9 +396,7 @@ impl TestingPanel {
     }
 
     fn icon(&self, node: u32, name: &str, color: u32) {
-        if let Some(icon) = ui::Icon::system(name, ui::IconType::Outline, color, ICON) {
-            self.tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-        }
+        self.tree.set_node_symbol(node, name, color);
     }
 
     fn add(&mut self, parent: Option<u32>, text: &str, row: Row) -> u32 {

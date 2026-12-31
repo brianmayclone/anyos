@@ -183,6 +183,21 @@ and exited with `0xc0000005`. The default run recorded two samples in
 did not list that DLL. Neither run tested the later date and time changes
 in [#2579](https://github.com/brianmayclone/anyos/issues/2579).
 
+### The null read at startup
+
+On 29 December 2026 the fault reproduced on 0.6.8685 without a graphics
+card. The last Direct3D 9 call was `GetAdapterMonitor`. The game then
+listed the DirectDraw adapters, looked for the one with that monitor and
+copied its GUID. `DirectDrawEnumerateEx` had reported the primary display
+with a monitor but without a GUID, so the copy read address zero.
+
+The primary display now comes without either. With
+`DDENUM_ATTACHEDSECONDARYDEVICES` the adapter follows with both, and
+`DirectDrawCreate` accepts its GUID. The [DirectDraw probe](../../tests/compat/windows_ddraw32.c)
+returned 1 before the change and 0 after it. In the same setup the game
+no longer faulted within 90 seconds. It opened a full-screen window and
+then showed "Cannot initialize DirectInput. (DirectX 8 required.)".
+
 ### File information lookups
 
 The original PE32 launch log included two unsuccessful dynamic lookups,
@@ -301,6 +316,50 @@ installation of a game work.
   `bash tests/compat/build-pe-destroy-tree.sh` builds the probe for that.
 - A game that ends while it draws must not stop the desktop. The kernel waits
   until nobody holds the graphics card before it ends threads.
+
+### Offline startup checks on 30 December 2026
+
+These observations come from existing guest logs and screenshots, before
+the follow-up changes to WXE. The tests used separate development builds.
+
+- [Age of Empires III](https://github.com/brianmayclone/anyos/issues/2830).
+  In three logs the line immediately before the null read at
+  `age3.exe+0x2b16a0` reports an unregistered COM class
+  `{94297043-bd82-4dfd-b0de-8177739c6d20}`. That line lacks a thread ID.
+  Compare the requesting thread and interface with the exception before
+  attributing the crash to activation. The error reporter starts afterwards.
+- [Steam](https://github.com/brianmayclone/anyos/issues/2831).
+  In all three failing starts an assertion reports error 232 from
+  `GetAdaptersAddresses`. The later read in `crashhandler64.dll+0x6310`
+  is at offset `0x218` within a page each time. The owner and lifetime
+  of that page remain unknown. Check the assertion and exit 100 separately.
+- [Empire at War](https://github.com/brianmayclone/anyos/issues/2832).
+  Three calls from `msvcp140.dll+0x1bc1` hit an unresolved import before
+  the logger fails. Slot 2 in that library maps to `_calloc_base`. The
+  executable also has a slot 2 for `_strupr_s`, but the return address
+  belongs to the library. Recheck the calls with the CRT exports present.
+  The loader also reports a missing `VCRUNTIME140_1.dll`. The game opens
+  `PGCrashCollector.logger.properties`. Opening the relative path
+  `log/CrashLog.txt` fails with error 3 (path not found) just before
+  a log4cxx `IOException`. In a follow-up guest run the 2022 x64 runtime
+  installer returned 1638 with the 2015 runtime installed. Placing the
+  Microsoft `VCRUNTIME140_1.dll` beside the executable let the game open
+  a window even with the log directory missing. It then reported
+  “Could not find any compatible Direct3D devices”. Verify the complete
+  runtime upgrade and Direct3D 9 device selection separately.
+- [iBomber Defense](https://github.com/brianmayclone/anyos/issues/2833).
+  The OpenAL installer exited with zero before the loader rejected an
+  import of the PE32 program. The earlier message does not identify the DLL.
+- [Trackmania](https://github.com/brianmayclone/anyos/issues/2834).
+  Four calls from `gameoverlayrenderer64.dll+0x810aa` hit the unresolved
+  `PSAPI!GetModuleBaseNameA` import. This identifies the caller.
+  The cause of initialization error 3 remains open.
+- [BattleBit Remastered](https://github.com/brianmayclone/anyos/issues/2457).
+  On a VM with kernel 0.6.9172, Steam started `BattleBitEAC.exe`, followed by
+  `EasyAntiCheat.exe` and `BattleBit.exe`. The first two processes exited
+  with zero. Two identical 1920 × 1080 screenshots show the game asking
+  for Easy Anti-Cheat to be installed and used. This does not establish
+  that the service was available or that online play works.
 
 ## Age of Empires II HD offline
 

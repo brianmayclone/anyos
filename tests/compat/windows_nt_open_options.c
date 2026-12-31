@@ -4,18 +4,23 @@
 // not for a request that is refused. The exit code is the line of the first failed check.
 typedef unsigned U;
 typedef unsigned short W;
+#ifdef _WIN64
 typedef unsigned long long P;
+#else
+typedef unsigned P;
+#endif
 #define API __declspec(dllimport)
+#define S __stdcall
 typedef struct { W length, capacity; const W *text; } String;
 typedef struct { U size; P root; const String *name; U flags; void *security, *qos; } Attributes;
 typedef struct { P status, information; } Io;
-API U NtCreateFile(P *, U, const Attributes *, Io *, void *, U, U, U, U, void *, U);
-API U NtOpenFile(P *, U, const Attributes *, Io *, U, U);
-API int CloseHandle(P);
-API int RemoveDirectoryW(const W *);
-API int DeleteFileW(const W *);
-API U GetFileAttributesW(const W *);
-API __declspec(noreturn) void ExitProcess(U);
+API U S NtCreateFile(P *, U, const Attributes *, Io *, void *, U, U, U, U, void *, U);
+API U S NtOpenFile(P *, U, const Attributes *, Io *, U, U);
+API int S CloseHandle(P);
+API int S RemoveDirectoryW(const W *);
+API int S DeleteFileW(const W *);
+API U S GetFileAttributesW(const W *);
+API __declspec(noreturn) void S ExitProcess(U);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 enum { OPEN = 1, CREATE, OPEN_IF, OVERWRITE, OVERWRITE_IF };
 enum { DIRECTORY = 1, NO_DIRECTORY = 0x40, READ = 0x80100080, WRITE = 0xc0100080 };
@@ -63,6 +68,16 @@ void start(void) {
     CHECK(!call(DOS FILE, READ, 0, NO_DIRECTORY));
     CHECK(call(DOS FILE, READ, 0, DIRECTORY) == 0xc0000103);
     CHECK(call(DOS FILE, READ, OPEN_IF, DIRECTORY) == 0xc0000103);
+    // The same file by its name below the open folder.
+    P folder;
+    String name = {sizeof DOS FOLDER - 2, sizeof DOS FOLDER, DOS FOLDER}, below = {10, 12, L"a.txt"}, full = {12, 14, L"\\a.txt"};
+    Attributes a = {sizeof a, 0, &name, 0x40, 0, 0};
+    CHECK(!NtOpenFile(&folder, READ, &a, &io, 7, DIRECTORY | 0x20) && folder && io.information == 1);
+    a.root = folder, a.name = &below;
+    CHECK(!NtOpenFile(&handle, READ, &a, &io, 7, NO_DIRECTORY | 0x20) && CloseHandle(handle));
+    a.name = &full;
+    CHECK(NtOpenFile(&handle, READ, &a, &io, 7, 0x20) == 0xc000003b);
+    CHECK(CloseHandle(folder));
     CHECK(DeleteFileW(FILE) && RemoveDirectoryW(FOLDER));
     ExitProcess(0);
 }

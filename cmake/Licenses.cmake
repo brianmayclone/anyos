@@ -7,6 +7,7 @@
 # "NAME|FILE" goes to /System/share/licenses/NAME/
 set(ANYOS_LICENSES
   "anyos|LICENSE"
+  "atheros|drivers/network/atheros/LICENSE"
   "bearssl|third_party/bearssl/LICENSE.txt"
   "brotli-decompressor|libs/libfont/THIRD-PARTY-NOTICES"
   "bzip2|third_party/bzip2/LICENSE"
@@ -31,6 +32,7 @@ set(ANYOS_LICENSES
   "toybox|third_party/toybox/LICENSE"
   "uacpi|third_party/uacpi/LICENSE"
   "webp|libs/libimage/src/webp/codec/LICENSE-MIT"
+  "winget-pkgs|libs/libmsstore/winget/LICENSE"
   "wpa_core|third_party/wpa_core/LICENSE"
   "wpa_core|third_party/wpa_core/PATENTS"
   "zlib|third_party/zlib/LICENSE"
@@ -57,6 +59,7 @@ set(ANYOS_LICENSES_ELSEWHERE
   "third_party/ntfs-3g/COPYING.LIB|cmake/UserPrograms.cmake installs it with the source"
   "third_party/openh264/LICENSE|scripts/build_mxe_video.py installs it"
   "third_party/virtio-win/LICENSE|cmake/UserPrograms.cmake installs it beside the drivers"
+  "tools/forger-voices/LICENSE-music.txt|tools/forger-voices/music.py packs it as LICENSE.txt with the music"
   "tools/forger-voices/LICENSE-voices.txt|tools/forger-voices/make.py packs it as LICENSE.txt with the voices"
 )
 

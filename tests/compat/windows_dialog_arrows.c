@@ -38,9 +38,9 @@ static H radio[5], sender, command;
 static U count;
 static const U ids[] = {51, 120, 27, 85, 90};
 
-#ifdef TEST_TAB_SPACE
+#if defined(TEST_TAB_SPACE) || defined(TEST_TAB_ALT)
 static int tab_stops(U index);
-static int space_pending, command_stops;
+static int activation_pending, command_stops;
 #endif
 
 static L __stdcall proc(H h, U msg, H w, L l) {
@@ -48,10 +48,14 @@ static L __stdcall proc(H h, U msg, H w, L l) {
         ++count;
         sender = (H)l;
         command = w;
-#ifdef TEST_TAB_SPACE
-        if (space_pending) {
+#if defined(TEST_TAB_SPACE) || defined(TEST_TAB_ALT)
+        if (activation_pending) {
             command_stops = tab_stops(2);
+#ifdef TEST_TAB_ALT
+            OutputDebugStringA(command_stops ? "DIALOG_ALT_COMMAND_OK\n" : "DIALOG_ALT_COMMAND_BAD\n");
+#else
             OutputDebugStringA(command_stops ? "DIALOG_SPACE_COMMAND_OK\n" : "DIALOG_SPACE_COMMAND_BAD\n");
+#endif
         }
 #endif
         return 0;
@@ -243,7 +247,11 @@ void mainCRTStartup(void) {
             CHECK(label);
         }
 #endif
-        radio[i] = CreateWindowExW(0, L"BUTTON", L"Choice", style, 10, 10 + i * 32,
+        const W *caption = L"Choice";
+#ifdef TEST_TAB_ALT
+        if (i == 2) caption = L"&Choice";
+#endif
+        radio[i] = CreateWindowExW(0, L"BUTTON", caption, style, 10, 10 + i * 32,
                                    180, 24, host, ids[i], kind.module, 0);
         CHECK(radio[i]);
     }
@@ -272,21 +280,56 @@ void mainCRTStartup(void) {
             SendMessageW(radio[i], 0xf1, i == 0 || i == 1 || i == 4, 0);
         OutputDebugStringA("DIALOG_INITIAL\n");
         failures |= tab_return(host, 1, wide);
+#if defined(TEST_TAB_SPACE) || defined(TEST_TAB_ALT)
 #ifdef TEST_TAB_SPACE
         SetFocus(radio[2]);
         CHECK(GetFocus() == radio[2] && selected(1));
+#else
+        CHECK(GetFocus() == radio[1] && selected(1));
+#endif
         count = 0;
+#ifdef TEST_TAB_SPACE
         OutputDebugStringA("DIALOG_SPACE_BEGIN\n");
+#else
+        OutputDebugStringA("DIALOG_ALT_BEGIN\n");
+#endif
         command_stops = 0;
-        space_pending = 1;
-        U space = queued(host, 0x20, 2, 2, wide);
-        space_pending = 0;
+        activation_pending = 1;
+#ifdef TEST_TAB_SPACE
+        CHECK(!(queued(host, 0x20, 2, 2, wide) & 32));
+#else
+        // WXEUI handles the mnemonic before the guest receives a key pair.
+        OutputDebugStringA(wide ? "DIALOG_READY_W\n" : "DIALOG_READY_A\n");
+        U begin = GetTickCount(), first = 0;
+        do {
+            CHECK(GetTickCount() - begin < 15000);
+            Message msg;
+            if (!PeekMessageW(&msg, 0, 0, 0, 1)) {
+                Sleep(5);
+                continue;
+            }
+            if (!(wide ? IsDialogMessageW(host, &msg) : IsDialogMessageA(host, &msg))) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (count && !first) first = GetTickCount();
+        } while (!first || GetTickCount() - first < 750);
+#endif
+        activation_pending = 0;
         if (!command_stops) failures |= 32;
-        CHECK(!(space & 32) && GetFocus() == radio[2] && selected(2));
+        CHECK(GetFocus() == radio[2] && selected(2));
         CHECK(count == 1 && sender == radio[2] && command == ids[2]);
+#ifdef TEST_TAB_SPACE
         OutputDebugStringA("DIALOG_SPACE_SELECTED\n");
+#else
+        OutputDebugStringA("DIALOG_ALT_SELECTED\n");
+#endif
         failures |= tab_return(host, 2, wide);
+#ifdef TEST_TAB_SPACE
         OutputDebugStringA("DIALOG_SPACE_END\n");
+#else
+        OutputDebugStringA("DIALOG_ALT_END\n");
+#endif
 #endif
 #endif
         failures |= offer(host, 0x27, 1, 2, wide); // Right

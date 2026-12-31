@@ -1,7 +1,7 @@
 //! DHCP client -- obtains IP configuration from a DHCP server.
 //! Implements the 4-step handshake: DISCOVER -> OFFER -> REQUEST -> ACK.
 
-use super::types::{Ipv4Addr, MacAddr};
+use super::{lease::Times, types::{Ipv4Addr, MacAddr}};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -11,6 +11,7 @@ struct Exchange {
     mac: MacAddr,
     generation: u64,
     xid: u32,
+    asked: u64,
 }
 
 const DHCP_SERVER_PORT: u16 = 67;
@@ -20,6 +21,10 @@ const DHCP_DISCOVER: u8 = 1;
 const DHCP_OFFER: u8 = 2;
 const DHCP_REQUEST: u8 = 3;
 const DHCP_ACK: u8 = 5;
+const DHCP_NAK: u8 = 6;
+
+/// The server does not let us have the address.
+pub const REFUSED: &str = "DHCP address refused";
 
 const DHCP_MAGIC: [u8; 4] = [99, 130, 83, 99];
 
@@ -31,26 +36,65 @@ pub struct DhcpResult {
     pub gateway: Ipv4Addr,
     pub dns: Ipv4Addr,
     pub server_ip: Ipv4Addr,
+    pub mac: MacAddr,
+    /// `uptime_ms` before the question. The time of the address counts from there.
+    pub asked: u64,
+    /// `None` for an address that does not end
+    pub times: Option<Times>,
+}
+
+fn exchange(generation: u64) -> Option<(Exchange, Ipv4Addr)> {
+    let cfg = super::links::config(generation)?;
+    let xid = NEXT_XID.fetch_add(1, Ordering::Relaxed);
+    let exchange = Exchange {
+        mac: cfg.mac,
+        generation,
+        xid: xid.wrapping_add(crate::arch::hal::timer_current_ticks()),
+        asked: super::uptime_ms(),
+    };
+    Some((exchange, cfg.ip))
+}
+
+/// The port, given back also after an error
+struct Port;
+impl Port {
+    fn take() -> Result<Self, &'static str> {
+        if super::udp::bind(DHCP_CLIENT_PORT) { Ok(Self) } else { Err("DHCP busy") }
+    }
+}
+impl Drop for Port {
+    fn drop(&mut self) {
+        super::udp::unbind(DHCP_CLIENT_PORT);
+    }
+}
+
+/// Ask to keep an address that is in use: its server, or all without one.
+pub fn renew(generation: u64, ip: Ipv4Addr, server: Option<Ipv4Addr>) -> Result<DhcpResult, &'static str> {
+    let Some((exchange, current)) = exchange(generation) else {
+        return Err("physical link changed");
+    };
+    if current != ip {
+        return Err("address changed");
+    }
+    let to = server.unwrap_or(Ipv4Addr::BROADCAST);
+    let mac = super::next_station(generation, to).ok_or("no way to the DHCP server")?;
+    let _port = Port::take()?;
+    let mut request = build_dhcp_packet(DHCP_REQUEST, &exchange, Ipv4Addr::ZERO, Ipv4Addr::ZERO);
+    // The address is ours, so the answer comes to it and not to everybody.
+    request[10] = 0;
+    request[12..16].copy_from_slice(&ip.0);
+    super::udp::send_raw(ip, to, mac, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, &request, generation);
+    let answer = wait_dhcp_response(DHCP_ACK, 500, &exchange)?;
+    if answer.ip == ip { Ok(answer) } else { Err("DHCP answer for another address") }
 }
 
 /// Run DHCP discovery and return the assigned configuration.
 pub fn discover(expected_generation: Option<u64>) -> Result<DhcpResult, &'static str> {
     let generation = expected_generation.unwrap_or_else(super::physical_generation);
-    let Some(mac) = super::links::config(generation).map(|cfg| cfg.mac) else {
+    let Some((exchange, _)) = exchange(generation) else {
         return Err("physical link changed");
     };
-    let exchange = Exchange {
-        mac,
-        generation,
-        xid: NEXT_XID
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(crate::arch::hal::timer_current_ticks()),
-    };
-
-    // Bind to DHCP client port
-    if !super::udp::bind(DHCP_CLIENT_PORT) {
-        return Err("DHCP busy");
-    }
+    let _port = Port::take()?;
 
     // --- Send DISCOVER ---
     let discover = build_dhcp_packet(DHCP_DISCOVER, &exchange, Ipv4Addr::ZERO, Ipv4Addr::ZERO);
@@ -69,15 +113,11 @@ pub fn discover(expected_generation: Option<u64>) -> Result<DhcpResult, &'static
     // --- Wait for OFFER ---
     let offer = match wait_dhcp_response(DHCP_OFFER, 500, &exchange) {
         Ok(offer) => offer,
-        Err(_) => {
-            super::udp::unbind(DHCP_CLIENT_PORT);
-            return Err("no DHCP OFFER (no server responded to DISCOVER)");
-        }
+        Err(_) => return Err("no DHCP OFFER (no server responded to DISCOVER)"),
     };
     crate::serial_verbose_println!("  DHCP: OFFER received - IP {}", offer.ip);
 
     if !super::links::alive(generation) {
-        super::udp::unbind(DHCP_CLIENT_PORT);
         return Err("link changed");
     }
     // --- Send REQUEST ---
@@ -97,14 +137,9 @@ pub fn discover(expected_generation: Option<u64>) -> Result<DhcpResult, &'static
     // --- Wait for ACK ---
     let ack = match wait_dhcp_response(DHCP_ACK, 500, &exchange) {
         Ok(ack) => ack,
-        Err(_) => {
-            super::udp::unbind(DHCP_CLIENT_PORT);
-            return Err("no DHCP ACK after REQUEST");
-        }
+        Err(_) => return Err("no DHCP ACK after REQUEST"),
     };
     crate::serial_verbose_println!("  DHCP: ACK received");
-
-    super::udp::unbind(DHCP_CLIENT_PORT);
 
     Ok(ack)
 }
@@ -124,6 +159,9 @@ fn wait_dhcp_response(
 
         if let Some(dgram) = super::udp::recv(DHCP_CLIENT_PORT) {
             if dgram.src_port == DHCP_SERVER_PORT {
+                if expected_type == DHCP_ACK && parse_dhcp_response(&dgram.data, DHCP_NAK, exchange).is_some() {
+                    return Err(REFUSED);
+                }
                 if let Some(result) = parse_dhcp_response(&dgram.data, expected_type, exchange) {
                     return Ok(result);
                 }
@@ -176,7 +214,8 @@ fn build_dhcp_packet(
     pkt[off + 2] = msg_type;
     off += 3;
 
-    if msg_type == DHCP_REQUEST {
+    // Who renews an address sends neither.
+    if msg_type == DHCP_REQUEST && requested_ip != Ipv4Addr::ZERO {
         // Option 50: Requested IP
         pkt[off] = 50;
         pkt[off + 1] = 4;
@@ -234,6 +273,7 @@ fn parse_dhcp_response(data: &[u8], expected_type: u8, exchange: &Exchange) -> O
     let mut gateway = Ipv4Addr::ZERO;
     let mut dns = Ipv4Addr::ZERO;
     let mut msg_type: u8 = 0;
+    let (mut end, mut renew, mut rebind) = (None, None, None);
 
     let mut off = 240;
     while off < data.len() {
@@ -253,7 +293,11 @@ fn parse_dhcp_response(data: &[u8], expected_type: u8, exchange: &Exchange) -> O
             break;
         }
 
+        let seconds = || data[off + 2..].first_chunk().map(|b| u32::from_be_bytes(*b));
         match opt {
+            51 if len == 4 => end = seconds(),
+            58 if len == 4 => renew = seconds(),
+            59 if len == 4 => rebind = seconds(),
             53 if len >= 1 => msg_type = data[off + 2],
             1 if len >= 4 => {
                 mask = Ipv4Addr([data[off + 2], data[off + 3], data[off + 4], data[off + 5]])
@@ -284,6 +328,9 @@ fn parse_dhcp_response(data: &[u8], expected_type: u8, exchange: &Exchange) -> O
         gateway,
         dns,
         server_ip,
+        mac: exchange.mac,
+        asked: exchange.asked,
+        times: Times::new(end, renew, rebind),
     })
 }
 
@@ -296,6 +343,7 @@ mod tests {
             mac: MacAddr([2, 1, 2, 3, 4, 5]),
             generation: 7,
             xid: 0x12345678,
+            asked: 0,
         };
         let mut reply = vec![0u8; 244];
         reply[0..3].copy_from_slice(&[2, 1, 6]);

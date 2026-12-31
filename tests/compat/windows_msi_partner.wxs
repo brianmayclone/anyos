@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product UpgradeCode="4F5AEEC8-1536-4D14-820F-A92B76719912" Id="A8ED80E3-0791-437A-B026-F45F43465C6C" Name="anyOS MSI partner" Language="1033" Version="1.0.0" Manufacturer="anyOS">
+    <Package InstallerVersion="200" Compressed="yes"/>
+    <Media Id="1" Cabinet="partner.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFilesFolder">
+        <Directory Id="INSTALLDIR" Name="MsiPartner">
+          <Component Id="Partner" Guid="66D7B624-82BF-42BC-8E52-FD41CB4B550E" Win64="yes">
+            <File Id="PartnerFile" Source="partner.txt" KeyPath="yes"/>
+            <RegistryValue Id="PartnerValue" Root="HKLM" Key="SYSTEM\WxeShared2673" Name="Marker" Type="string" Value="second-value"/>
+            <?ifdef var.SOFTWARE_CONTROL?>
+            <RegistryValue Id="PartnerValueView" Root="HKLM" Key="SOFTWARE\WxeShared2673" Name="Marker" Type="string" Value="x86-partner"/>
+            <?endif?>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Partner" Level="1"><ComponentRef Id="Partner"/></Feature>
+  </Product>
+</Wix>

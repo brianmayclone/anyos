@@ -4,10 +4,37 @@ use alloc::string::String;
 
 pub const OFFLINE: &str = "Check your internet connection and try again.";
 
+pub const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
+
+const FILE_NOT_APPROVED: &str = "Administrator approval was not granted. Select the file again to retry.";
+pub const REMOVE_NOT_APPROVED: &str = "Administrator approval was not granted.";
+
+// LXE reports all unsuccessful approval requests with the same status.
+pub fn approval_missing(error: &str) -> bool {
+    matches!(error, NOT_APPROVED | FILE_NOT_APPROVED | REMOVE_NOT_APPROVED)
+}
+
+#[test]
+fn approval_outcomes_keep_their_retry_action() {
+    assert!(approval_missing(linux_install(NOT_APPROVED, false)));
+    assert!(approval_missing(linux_install(NOT_APPROVED, true)));
+    assert!(approval_missing(REMOVE_NOT_APPROVED));
+    assert_ne!(linux_install(NOT_APPROVED, true), NOT_APPROVED);
+    assert!(!approval_missing("Failed to remove"));
+    assert!(!approval_missing("Installation cancelled"));
+}
+
+pub fn linux_install(error: &'static str, local_file: bool) -> &'static str {
+    match error {
+        NOT_APPROVED if local_file => FILE_NOT_APPROVED,
+        _ => error,
+    }
+}
+
 /// Skip the final generic worker summary and look for the actual diagnostic of
 /// the tool.
-fn diagnostic(log: &str) -> Option<&str> {
-    log.lines().rev().find_map(|line| {
+fn diagnostics(log: &str) -> impl Iterator<Item = &str> {
+    log.lines().rev().filter_map(|line| {
         let text = line.trim();
         let reason = text
             .strip_prefix("[ERROR]")
@@ -32,9 +59,83 @@ fn offline(log: &str, reason: &str) -> bool {
         })
 }
 
+const INCOMPLETE: &str = "Linux package setup is incomplete. See Details and try installing again in the Store.";
+
 pub fn of(log: &str) -> Option<String> {
-    let reason = diagnostic(log)?;
-    Some(if offline(log, reason) { OFFLINE.into() } else { reason.chars().take(180).collect() })
+    let mut errors = diagnostics(log);
+    let reason = errors.next()?;
+    let incomplete = reason.starts_with("lxe ")
+        && reason.contains(": incomplete setup. Retry with lxe ");
+    // The setup summary can follow the actual error. Ignore older attempts.
+    let cause = if incomplete { errors.next().unwrap_or(reason) } else { reason };
+    if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
+        return Some(INCOMPLETE.into());
+    }
+    if reason == "lxe pkg: package name does not match" {
+        return Some("This file is for a different package. Choose the file for this app.".into());
+    }
+    if offline(log, reason) {
+        return Some(OFFLINE.into());
+    }
+    if incomplete {
+        return Some(INCOMPLETE.into());
+    }
+    Some(plain(reason).chars().take(180).collect())
+}
+
+const NOT_OURS: &str = "The app is not installed, or the Store did not install it.";
+
+/// The tools name themselves in their messages. The user knows the systems.
+fn plain(reason: &str) -> String {
+    let known = match reason {
+        "Another AXE transaction is running" => "Another Android installation is running.",
+        "The app is not installed, or LXE did not install it." => NOT_OURS,
+        _ if reason.ends_with(" is not an application installed by MXE") => NOT_OURS,
+        "the image contains an installer package of an old kind, which MXE does not support" => {
+            "The image contains an installer package of an old kind that is not supported."
+        }
+        _ if reason.starts_with("lxe init: bootstrap incomplete") => INCOMPLETE,
+        _ => "",
+    };
+    if !known.is_empty() {
+        return known.into();
+    }
+    // Leave out the command, as in `lxe apt: `.
+    let text = match reason.split_once(": ") {
+        Some((command, text)) if command.starts_with("lxe ") && command.split(' ').count() == 2 => text,
+        _ => reason,
+    };
+    let mut out = String::new();
+    for part in text.split_inclusive(|c: char| !c.is_ascii_alphanumeric()) {
+        let word = part.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        out.push_str(match word {
+            "LXE" => "Linux",
+            "AXE" => "Android",
+            "MXE" => "macOS",
+            "WXE" => "Windows",
+            _ => word,
+        });
+        out.push_str(&part[word.len()..]);
+    }
+    out
+}
+
+#[test]
+fn reasons_name_the_system_and_not_the_tool() {
+    let told = |line: &str| of(&std::format!("{line}\n")).unwrap();
+    assert_eq!(told("axe: Another AXE transaction is running"), "Another Android installation is running.");
+    assert_eq!(told("[ERROR] lxe apt: disk is full"), "disk is full");
+    assert_eq!(told("mxe: a.app is not an application installed by MXE"), NOT_OURS);
+    assert_eq!(told("[ERROR] AXE: größer, LXE!"), "Android: größer, Linux!");
+    assert_eq!(told("[ERROR] file RELAXED: gone"), "file RELAXED: gone");
+}
+
+#[test]
+fn a_different_package_requires_another_file() {
+    let log = "[ERROR] libhttp failed with status 0\n\
+               [ERROR] lxe pkg: package name does not match\n\
+               lxe exited with code 1\nERROR: The installation failed.\n";
+    assert_eq!(of(log).as_deref(), Some("This file is for a different package. Choose the file for this app."));
 }
 
 #[test]
@@ -44,10 +145,25 @@ fn a_missing_network_is_named() {
          [ERROR]\tdownload: failed after 4 attempts: wget exited with status 4\n\
          [ERROR]\tdownload: failed after 4 attempts: libhttp failed with status {status} error 2\n\
          [ERROR]\tlxe init: bootstrap incomplete; see diagnostics above\n\
-         ERROR: LXE could not complete installation.\n");
+         ERROR: The installation failed.\n");
     assert_eq!(of(&setup(0)).as_deref(), Some(OFFLINE));
-    assert_eq!(of(&setup(404)).as_deref(), Some("lxe init: bootstrap incomplete; see diagnostics above"));
+    assert_eq!(of(&setup(404)).as_deref(), Some(INCOMPLETE));
     assert_eq!(of("axe: Refresh the app catalog first\n").as_deref(), Some(OFFLINE));
+}
+
+#[test]
+fn incomplete_linux_setup_offers_a_store_retry() {
+    for name in ["blender", "libreoffice"] {
+        let log = std::format!("[ERROR] lxe {name}: incomplete setup. Retry with lxe {name} --setup.\n");
+        assert_eq!(of(&log).as_deref(), Some(INCOMPLETE));
+        let cache = "[ERROR]\tlxe ldconfig: '/sbin/ldconfig' exited with status 1\n";
+        assert_eq!(of(cache).as_deref(), Some(INCOMPLETE));
+        assert_eq!(of(&std::format!("{cache}{log}")).as_deref(), Some(INCOMPLETE));
+        let earlier = "[ERROR] libhttp failed with status 0\n";
+        assert_eq!(of(&std::format!("{earlier}{cache}{log}")).as_deref(), Some(INCOMPLETE));
+        let offline = std::format!("[ERROR] libhttp failed with status 0\n{log}");
+        assert_eq!(of(&offline).as_deref(), Some(OFFLINE));
+    }
 }
 
 #[test]
@@ -57,4 +173,42 @@ fn other_reasons_stay() {
                [ERROR]\tlxe apt remove: vim is needed by git\n[ERROR]\tAdministrator approval missing\n";
     assert_eq!(of(log).as_deref(), Some("vim is needed by git"));
     assert_eq!(of("all good\n"), None);
+}
+
+/// Keep library diagnostics in the worker log. Only these translation keys
+/// reach the status bar and alert, including for previously unknown errors.
+pub fn windows(error: &str, removing: bool) -> &'static str {
+    match error {
+        "Installation cancelled" => "Installation cancelled",
+        "Administrator approval required" => "Administrator approval is required.",
+        "Restart required" => "Restart required",
+        "Invalid MSI checksum" | "Original MSI package not found"
+        | "Windows installation has changed" | "Windows product not installed" =>
+            "This installation could not be verified.",
+        _ if removing => "The app could not be removed.",
+        "Installer checksum mismatch" => "The download could not be verified. Try again.",
+        "Download failed" => "The download failed. Check your internet connection and try again.",
+        "Cannot allocate download name" | "Cannot create download" | "Cannot publish download"
+        | "Cannot save download" => "The installer could not be saved. Check the available space.",
+        "Already installed" | "Already installed from another listing"
+        | "Another version is installed" => "This app is already installed.",
+        "Ambiguous application bundle" | "Ambiguous or unchanged registration"
+        | "Ambiguous registration" | "Application bundle not found"
+        | "Conflicting bundle path" | "Conflicting installation metadata"
+        | "Conflicting registration" | "No installation change detected"
+        | "Windows Installer package was not registered" =>
+            "The installer finished, but the app could not be identified.",
+        _ => "The app could not be installed.",
+    }
+}
+
+#[test]
+fn windows_errors_keep_technical_details_out_of_alerts() {
+    assert_eq!(windows("Installation cancelled", true), "Installation cancelled");
+    assert_eq!(windows("Already installed from another listing", false), "This app is already installed.");
+    assert_eq!(windows("Conflicting installation metadata", false),
+        "The installer finished, but the app could not be identified.");
+    assert_eq!(windows("Installer checksum mismatch", false), "The download could not be verified. Try again.");
+    assert_eq!(windows("Unknown failure", true), "The app could not be removed.");
+    assert_eq!(windows("Unknown failure", false), "The app could not be installed.");
 }

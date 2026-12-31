@@ -5,6 +5,7 @@
 // account of anyOS belongs to the Users group, so Users means everybody.
 #include "dispatcher.h"
 #include "file_rights.h"
+#include "administrator.h"
 
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
@@ -26,10 +27,7 @@ typedef struct {
 } DirectoryAttributes;
 
 int WIN(WxeCreateDirectory, 8) WxeCreateDirectory(const u16 *path, const DirectoryAttributes *attrs) {
-    if (attrs && attrs->length != sizeof(*attrs)) {
-        SetLastError(87);
-        return 0;
-    }
+    // Windows does not look at the length here. The .NET runtimes leave it 0.
     if (!attrs || !attrs->descriptor) return WxeMakeDirectory(path);
     u32 mode;
     u32 status = wxe_directory_mode(attrs->descriptor, &mode);
@@ -50,7 +48,9 @@ static int who(const u32 *sid, u32 group) {
     if (sid[0] == 0x101 && sid[1] == 3u << 24 && !sid[2]) return CREATOR;
     if (sid[0] != 0x201) return NOBODY;
     if (sid[1] == 5u << 24 && sid[2] == 32) return sid[3] == 544 ? ADMINS : sid[3] == 545 ? USERS : NOBODY;
-    if (sid[1] == 22u << 24 && sid[2] == 1 && !sid[3]) return ROOT;
+    // Setup programs name their own account beside the administrators, for
+    // example Inno Setup for its temporary folder.
+    if (sid[1] == 22u << 24 && sid[2] == 1 && administrator(sid[3])) return ROOT;
     if (sid[1] == 22u << 24 && sid[2] == 2 && sid[3] == group) return GROUP;
     return NOBODY;
 }
@@ -87,9 +87,14 @@ u32 wxe_list_mode(const void *list, int directory, u32 group, u32 *mode) {
         if (flags != 11 && rights[one][SELF] < right) rights[one][SELF] = right;
         if (flags && rights[one][CHILDREN] < right) rights[one][CHILDREN] = right;
     }
+    // A list for administrators alone needs no heirs: nobody else gets through
+    // the folder to what is created in it.
+    int closed = 1;
+    for (u32 i = 0; i <= GROUP; ++i)
+        if (i != ADMINS && i != SYSTEM && i != ROOT && (rights[i][SELF] != NONE || rights[i][CHILDREN] != NONE)) closed = 0;
     for (u32 i = 0; i <= GROUP; ++i) {
         if (!directory) rights[i][CHILDREN] = rights[i][SELF];
-        if (rights[i][SELF] != rights[i][CHILDREN]) return 50;
+        if (rights[i][SELF] != rights[i][CHILDREN] && !(closed && rights[i][CHILDREN] == NONE)) return 50;
     }
 #define right_of(one) rights[one][SELF]
     // Root passes every check, a list that says otherwise is not in force.

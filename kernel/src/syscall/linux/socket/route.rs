@@ -320,6 +320,8 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
         cursor,
         ..r
     });
+    drop(table);
+    wakes::changed(id);
     0
 }
 
@@ -485,6 +487,8 @@ fn queue_reply(id: u32, key: u64, protocol: u16, buf: &[u8], kind: u16, single: 
     r.family = buf[16];
     r.seq = u32::from_le_bytes(buf[8..12].try_into().unwrap());
     table[index].state = LinuxSocketState::Route(r);
+    drop(table);
+    wakes::changed(id);
     buf.len() as u64
 }
 

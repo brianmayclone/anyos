@@ -55,12 +55,7 @@ fn native_file(name: &str) -> Option<String> {
     {
         return None;
     }
-    let path = dos_path_to_native(name)?;
-    let relative = path.strip_prefix(WXE_DRIVE_C_ROOT)?.strip_prefix('/')?;
-    if relative.is_empty() || !relative.chars().eq(name[3..].chars().map(|c| if c == '\\' { '/' } else { c })) {
-        return None;
-    }
-    Some(path)
+    dos_path_to_native(name)
 }
 
 fn map_files(input: &str, to_native: bool) -> Result<String, u32> {
@@ -70,7 +65,8 @@ fn map_files(input: &str, to_native: bool) -> Result<String, u32> {
             native_file(item).ok_or(INVALID_PARAMETER)?
         } else {
             let dos = crt::native_to_dos_path(item);
-            if native_file(&dos).as_deref() != Some(item) {
+            let mapped = native_file(&dos).ok_or(INVALID_PARAMETER)?;
+            if !places::same_native_path(item, &mapped) {
                 return Err(INVALID_PARAMETER);
             }
             dos

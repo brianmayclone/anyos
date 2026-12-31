@@ -36,6 +36,8 @@ pub(crate) trait Files {
     fn create(&self, id: &str, path: &str) -> Result<(), &'static str>;
     fn matches(&self, id: &str, path: &str) -> bool;
     fn hash(&self, id: &str) -> Option<[u8; 16]>;
+    /// Cabinet entries already decoded in memory, including mixed media.
+    fn memory(&self, id: &str) -> Option<&Vec<u8>>;
     /// The whole file, checked like a created one.
     fn load(&self, id: &str) -> Option<Vec<u8>>;
     /// The unchanged file of an installed product, by its path on the drive.
@@ -239,7 +241,9 @@ impl<S: Source> Payload<S> {
                     (source.size(&path) == Some(len)).then_some(path)
                 })?)
             } else {
-                let (found, place, size) = packed.remove(id)?;
+                // The table can list files that no installation needs, such as the
+                // setup program itself. Their cabinet leaves them out.
+                let Some((found, place, size)) = packed.remove(id) else { return Some(()) };
                 (found == medium && size == len).then_some(place)?
             };
             items.insert(id.into(), Item { place, len, hash }).is_none().then_some(())
@@ -495,6 +499,10 @@ impl<S: Source> Files for Payload<S> {
         self.items.get(id)?.hash
     }
 
+    fn memory(&self, id: &str) -> Option<&Vec<u8>> {
+        self.memory.get(id)
+    }
+
     fn load(&self, id: &str) -> Option<Vec<u8>> {
         let item = self.items.get(id)?;
         let mut data = Vec::with_capacity(item.len);
@@ -550,5 +558,116 @@ impl<S: Source> Files for Payload<S> {
             text.push_str(&format!(" {id}\n"));
         }
         text.into_bytes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Folder(BTreeMap<&'static str, Vec<u8>>);
+    impl Source for Folder {
+        fn size(&self, path: &str) -> Option<usize> {
+            self.0.get(path).map(Vec::len)
+        }
+        fn read(&self, path: &str, at: usize, out: &mut [u8]) -> Option<()> {
+            out.copy_from_slice(self.0.get(path)?.get(at..at + out.len())?);
+            Some(())
+        }
+    }
+
+    // One folder, stored, with files of three bytes that follow each other.
+    fn cabinet_of(ids: &[&str]) -> Vec<u8> {
+        let table: Vec<u8> = ids.iter().enumerate().flat_map(|(i, id)| {
+            let mut row = [3u32.to_le_bytes(), (3 * i as u32).to_le_bytes(), [0; 4], [0; 4]].concat();
+            row.extend_from_slice(id.as_bytes());
+            row.push(0);
+            row
+        }).collect();
+        let data = vec![b'x'; 3 * ids.len()];
+        let start = 44 + table.len();
+        let mut cab = b"MSCF".to_vec();
+        for value in [0, (start + 8 + data.len()) as u32, 0, 44, 0, 0x10103, ids.len() as u32, 0] {
+            cab.extend_from_slice(&value.to_le_bytes());
+        }
+        cab[24..28].copy_from_slice(&[3, 1, 1, 0]);
+        cab.extend_from_slice(&(start as u32).to_le_bytes());
+        cab.extend_from_slice(&[1, 0, 0, 0]);
+        cab.extend_from_slice(&table);
+        cab.extend_from_slice(&[0; 4]);
+        cab.extend_from_slice(&[data.len() as u8, 0, data.len() as u8, 0]);
+        cab.extend_from_slice(&data);
+        cab
+    }
+
+    // The File table lists `a` and `b`, both of three bytes, in `data.cab`.
+    fn package() -> (Streams, Vec<&'static str>) {
+        let pool = vec!["", "root", "part", "a", "b", "data.cab", "SourceDir", "File", "Media"];
+        let words = |values: &[u16]| values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
+        let mut file = words(&[3, 4, 2, 2, 3, 4]);
+        file.extend_from_slice(&[0x80000003u32.to_le_bytes(); 2].concat());
+        file.extend_from_slice(&words(&[0, 0, 0, 0, 0, 0, 0x8001, 0x8002]));
+        // Table, number, name and type of each column. Only the file size has four bytes.
+        let columns: Vec<(u16, u16)> = (1..=8).map(|i| (7, i)).chain((1..=6).map(|i| (8, i))).collect();
+        let mut catalog: Vec<u16> = columns.iter().map(|c| c.0).collect();
+        catalog.extend(columns.iter().map(|c| c.1 | 0x8000));
+        catalog.extend(columns.iter().map(|_| 0));
+        catalog.extend(columns.iter().map(|&c| if c == (7, 4) { 0x8104 } else { 0x8102 }));
+        let db = Streams::from([
+            ("!_Columns".into(), words(&catalog)),
+            ("!Directory".into(), words(&[1, 0, 6])),
+            ("!Component".into(), words(&[2, 0, 1, 0, 0, 0])),
+            ("!File".into(), file),
+            ("!Media".into(), words(&[0x8001, 0x8002, 0, 5, 0, 0])),
+        ]);
+        (db, pool)
+    }
+
+    #[test]
+    fn a_cabinet_can_leave_out_files_but_not_add_any() {
+        let (db, pool) = package();
+        let open = |ids: &[&str]| {
+            let files = BTreeMap::from([("data.cab", cabinet_of(ids))]);
+            Payload::open(&db, &pool, Folder(files)).map(|p| p.inputs().into_keys().collect::<Vec<_>>())
+        };
+        assert_eq!(open(&["a", "b"]), Some(vec!["a".into(), "b".into()]));
+        // The setup of Visual C++ 2008 lists its own program files this way.
+        assert_eq!(open(&["b"]), Some(vec!["b".into()]));
+        assert_eq!(open(&["a", "b", "c"]), None);
+    }
+
+    #[test]
+    #[ignore = "WXE_TEST_VC2008 points at the unpacked vc_red.msi with vc_red.cab"]
+    fn visual_cpp_2008_installs_only_what_its_cabinet_holds() {
+        struct Disk(std::path::PathBuf);
+        impl Source for Disk {
+            fn size(&self, path: &str) -> Option<usize> {
+                Some(std::fs::metadata(self.0.join(path)).ok()?.len() as usize)
+            }
+            fn read(&self, path: &str, at: usize, out: &mut [u8]) -> Option<()> {
+                use std::os::unix::fs::FileExt;
+                std::fs::File::open(self.0.join(path)).ok()?.read_exact_at(out, at as u64).ok()
+            }
+        }
+        let path = std::path::PathBuf::from(std::env::var("WXE_TEST_VC2008").unwrap());
+        let db = super::super::compound::decode(&std::fs::read(&path).unwrap()).unwrap();
+        let pool = super::super::strings(&db).unwrap();
+        let payload = Payload::open(&db, &pool, Disk(path.parent().unwrap().into())).unwrap();
+        let mut options = super::super::options::Options::parse("USING_EXUIH_SILENT=1").unwrap();
+        (options.registry, options.deferred, options.immediate, options.unrelated) = (true, true, true, true);
+        options.search = super::super::appsearch::query(&db, &options, |_, _, _| Ok(None)).ok();
+        let plan = |without: &str| {
+            let mut inputs = payload.inputs();
+            inputs.remove(without);
+            super::super::plan_with(&db, &options, |_| Some(inputs)).map(|p| p.files.len())
+        };
+        assert_eq!(plan(""), Some(41));
+        let runtime = "ul_msvcr90.dll.30729.6161.Microsoft_VC90_CRT_x86.QFE";
+        assert_eq!(plan(runtime), None, "a file of a chosen part has to be there");
+        // Removal knows the files by their digests and never sees the cabinet.
+        let known = Payload::<Disk>::installed(&db, &pool, b"", "/drive").unwrap();
+        options.replay = true;
+        let removal = super::super::plan_with(&db, &options, |_| Some(known.inputs()));
+        assert_eq!(removal.map(|p| p.files.len()), Some(41));
     }
 }

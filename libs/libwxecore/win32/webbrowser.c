@@ -116,6 +116,11 @@ struct Browser {
     void *sink[POINT_COUNT][SINKS];
     u16 *url, *title, *status, *history[HISTORY];
     int entries, entry;
+    // Keep the displayed location until the runtime accepts a request or
+    // the host accepts our local error page.
+    u16 *previous_url;
+    int previous_web, pending_entry, pending;
+    u32 previous_error;
     u32 generation, error;
     int16_t visible, silent, offline, as_browser, drop_target, theater, address_bar, resizable, status_bar, full_screen,
         menu_bar;
@@ -198,14 +203,6 @@ static void document_shown(Document *d) {
 
 // ---- navigation ----
 // Says which kind of address was refused. The rest of it may be private.
-static void report_address(const u16 *url) {
-    char line[96] = "wxe browser: no page for addresses of the kind ";
-    u32 at = 0, i = 0;
-    while (line[at]) ++at;
-    while (i < 24 && url[i] && url[i] != ':') line[at++] = url[i] < 128 ? (char)url[i] : '?', ++i;
-    line[at++] = '\n', line[at] = 0;
-    say(line);
-}
 static void announce(Browser *b, u16 *url, const Variant *flags, const Variant *target, const Variant *post,
                      const Variant *headers, int16_t *cancel) {
     Variant empty = {0}, place = text_value(url);
@@ -226,6 +223,23 @@ static void remember(Browser *b, const u16 *url) {
     u16 *copy = SysAllocStringLen(url, length(url));
     if (copy) b->history[b->entries++] = copy;
     b->entry = b->entries - 1;
+}
+static void accept_location(Browser *b) {
+    if (!b->pending) return;
+    if (b->pending_entry < 0) remember(b, b->url);
+    else b->entry = b->pending_entry;
+    SysFreeString(b->previous_url);
+    b->previous_url = NULL;
+    b->pending = 0;
+}
+static void restore_location(Browser *b) {
+    if (!b->pending) return;
+    SysFreeString(b->url);
+    b->url = b->previous_url;
+    b->previous_url = NULL;
+    b->on_web = b->previous_web;
+    b->error = b->previous_error;
+    b->pending = 0;
 }
 static u32 stop(Browser *b);
 static void arrive(Browser *b, u32 generation);
@@ -268,34 +282,43 @@ static u32 navigate(Browser *b, const u16 *address, const Variant *flags, const 
         hr = (u32)ABORTED;
         SysFreeString(url);
     } else {
-        SysFreeString(b->url);
+        web_stop(b);
+        restore_location(b);
+        b->previous_url = b->url;
+        b->previous_web = b->on_web;
+        b->previous_error = b->error;
+        b->pending_entry = entry;
+        b->pending = 1;
         b->url = url;
         b->error = 0;
-        web_stop(b);
         b->on_web = is_web(url);
         if (after(url, "about:")) { // programs write to a blank page before its events arrive
+            accept_location(b);
             forget_document(b);
             b->document = document_create(b);
         } else if (!b->on_web) {
             b->error = UNKNOWN_PROTOCOL;
-            report_address(url);
+            say("wxe browser: unsupported address type\n");
         }
-        if (entry < 0) remember(b, url);
-        else b->entry = entry;
         b->busy = 1;
         u32 generation = ++b->generation;
         set_state(b, LOADING);
         fire(b, 106, NULL, 0); // DownloadBegin
         // An event may have closed the control or started another page.
         if (!b->closing && generation == b->generation) {
-            if (b->on_web && (b->error = web_navigate(b, url, post, headers))) {
-                report_address(url);
+            u32 error = b->on_web ? web_navigate(b, url, post, headers) : 0;
+            // A runtime callback can finish or replace this navigation inline.
+            if (b->closing || generation != b->generation || !b->busy) goto done;
+            if (error) {
+                b->error = error;
+                if (b->web) web_forget_request(b->web);
                 b->on_web = 0;
             }
             web_layout(b);
             if (!b->on_web && !PostMessageW(b->helper, ARRIVE, generation, 0)) hr = FAILED;
         }
     }
+done:
     drop(FACE(b, AS_BROWSER));
     return hr;
 }
@@ -310,7 +333,16 @@ static void arrive(Browser *b, u32 generation) {
         Variant args[5] = {{.type = VT_BYREF | VT_BOOL, .object = &cancel}, by_reference(&code), by_reference(&frame),
                            by_reference(&place), self_value(b)};
         fire(b, 271, args, 5); // NavigateError
+        // The host can replace the failed navigation inside NavigateError.
+        // Its new document and completion events belong to the new request.
+        if (b->closing || generation != b->generation) goto done;
+        if (cancel) {
+            b->error = 0;
+            stop(b);
+            goto done;
+        }
     }
+    accept_location(b);
     if (b->error || !b->document || !b->document->title) put(&b->title, b->error ? L"" : b->url);
     if (b->error && !b->on_web) {
         forget_document(b);
@@ -329,6 +361,7 @@ static void arrive(Browser *b, u32 generation) {
         set_state(b, COMPLETE);
         fire(b, 259, refs, 2); // DocumentComplete
     }
+done:
     SysFreeString(url);
     drop(FACE(b, AS_BROWSER));
 }
@@ -339,11 +372,13 @@ static u32 go(Browser *b, int step) {
 }
 static u32 stop(Browser *b) {
     if (!b->busy) return 0;
-    ++b->generation;
+    u32 generation = ++b->generation;
     web_stop(b);
+    restore_location(b);
+    web_layout(b);
     b->busy = 0;
     fire(b, 104, NULL, 0);
-    set_state(b, COMPLETE);
+    if (!b->closing && generation == b->generation) set_state(b, COMPLETE);
     return 0;
 }
 
@@ -511,6 +546,7 @@ static u32 browser_release(Browser *b) {
     close_browser(b);
     if (b->helper) DestroyWindow(b->helper);
     forget_document(b);
+    SysFreeString(b->previous_url);
     SysFreeString(b->url), SysFreeString(b->title), SysFreeString(b->status);
     while (b->entries) SysFreeString(b->history[--b->entries]);
     free(b);

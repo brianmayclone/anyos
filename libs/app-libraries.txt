@@ -9,6 +9,7 @@
 /libs/libheap/
 /libs/libwifi/
 /libs/libsyscall/
+/libs/libuserdirs/
 /libs/libgpu_abi/
 /libs/libzip/
 /libs/libdesktop/

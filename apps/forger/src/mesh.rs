@@ -16,6 +16,22 @@ pub mod distant;
 mod crops;
 #[path = "mesh/apiary.rs"]
 mod apiary;
+#[path = "mesh/castle.rs"]
+mod castle;
+#[path = "mesh/study.rs"]
+pub mod study;
+#[path = "mesh/hall.rs"]
+pub mod hall;
+#[path = "mesh/knight.rs"]
+mod knight;
+#[path = "mesh/vault.rs"]
+mod vault;
+#[path = "mesh/letters.rs"]
+mod letters;
+#[path = "mesh/cove.rs"]
+mod cove;
+#[path = "mesh/sunflower.rs"]
+pub mod sunflower;
 #[path = "mesh/flowers.rs"]
 mod flowers;
 #[path = "mesh/duct.rs"]
@@ -43,12 +59,16 @@ pub mod rigging;
 mod cactus;
 #[path = "mesh/flood.rs"]
 mod flood;
+#[path = "mesh/rain.rs"]
+pub mod rain;
 #[path = "mesh/masonry.rs"]
 mod masonry;
 #[path = "mesh/portal.rs"]
 mod portal;
 #[path = "mesh/tunnel.rs"]
 mod tunnel;
+#[path = "mesh/shingles.rs"]
+pub mod shingles;
 #[path = "mesh/roofs.rs"]
 mod roofs;
 #[path = "mesh/ground.rs"]
@@ -59,12 +79,22 @@ mod cells;
 pub mod caves;
 #[path = "mesh/foliage.rs"]
 pub mod foliage;
+#[path = "mesh/turf.rs"]
+pub mod turf;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
 #[path = "mesh/shelter.rs"]
 pub mod shelter;
 #[path = "mesh/skylight.rs"]
 pub mod skylight;
+#[path = "mesh/viaduct.rs"]
+mod viaduct;
+#[path = "mesh/rubble.rs"]
+mod rubble;
+#[path = "mesh/oak.rs"]
+mod oak;
+#[path = "mesh/spruce.rs"]
+mod spruce;
 #[path = "mesh/sunlight.rs"]
 pub mod sunlight;
 #[path = "mesh/visibility.rs"]
@@ -138,19 +168,24 @@ pub struct ChunkMesh {
 }
 
 pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
-    build(world, cx, cz, &ground::Ground::new(world, cx, cz), false)
+    chunk_mesh(world, cx, cz, foliage::bare())
+}
+
+/// The same with or without cutout shoots, see `foliage::without_shoots`.
+pub fn chunk_mesh(world: &World, cx: i32, cz: i32, bare: bool) -> ChunkMesh {
+    build(world, cx, cz, &ground::Ground::new(world, cx, cz), false, bare)
 }
 
 /// `far` leaves out grown ground and everything too small to be seen from
 /// afar, see `distant`.
-fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) -> ChunkMesh {
+fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, bare: bool) -> ChunkMesh {
     let surface = world.chunks.get(&(cx, cz)).filter(|_| !far).and_then(surface::build);
     let mut ranges = Ranges::default();
     let mut layers: [Vec<f32>; CHUNK_Y / 16] = Default::default();
     let mut water_vertices = Vec::with_capacity(8 * 1024);
     let mut glass: Vec<f32> = Vec::new();
     let mut torches = Vec::new();
-    let mut plants = vegetation::Plants::new(world, cx, cz, ground, far);
+    let mut plants = vegetation::Plants::new(world, cx, cz, ground, far, bare);
     let mut vertex_count: u32 = 0;
     let mut water_vertex_count: u32 = 0;
     let mut mask_a: Vec<Option<MaskCell>> = Vec::new();
@@ -180,7 +215,10 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         };
     }
 
-    let cells = cells::Cells::new(world, cx, cz, max_y);
+    let mut cells = cells::Cells::new(world, cx, cz, max_y);
+    let slopes = if far { Vec::new() } else { shingles::find(world, cx, cz) };
+    slopes.iter().for_each(|([x, z], p)| cells.hide(*x, p.y, *z));
+    let arches = viaduct::find(world, cx, cz, &mut cells);
     // Cells up to here belong to the ground, which is drawn apart.
     let mut own = [0; CHUNK_X * CHUNK_Z];
     let mut low = 0;
@@ -305,8 +343,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
@@ -361,8 +399,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
@@ -402,8 +440,27 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         );
     }
 
+    plants.trunks(world, cx, cz);
+    ground.feet(world, &mut plants.trees);
     tunnel::build(world, cx, cz, far, &mut plants.trees);
+    viaduct::build(&arches, far, &mut plants.trees);
     if !far {
+        viaduct::beds(world, cx, cz, &mut plants.trees);
+    }
+    castle::build(world, cx, cz, far, &mut plants.trees);
+    // Only solid branches and leaf clusters enter the opaque ray and
+    // shadow meshes. Distant regions are rasterized exclusively.
+    let mut sprays = plants.sprays;
+    let (mut crowns, mut hulls) = (Vec::new(), Vec::new());
+    let wood = if far { &mut crowns } else { &mut plants.trees };
+    spruce::build(wood, &mut sprays, world, cx, cz, far, bare);
+    oak::build(wood, &mut sprays, world, cx, cz, far, bare);
+    if far {
+        spruce::hulls(&mut hulls, world, cx, cz);
+        oak::hulls(&mut hulls, world, cx, cz);
+    }
+    if !far {
+        shingles::build(world, &slopes, &mut layers);
         roofs::build(world, cx, cz, &mut layers);
         flood::build(world, cx, cz, ground, &mut water_vertices);
         caves::darken(plants.sky.as_ref(), &mut water_vertices);
@@ -416,7 +473,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
         vertex_count as usize * FLOATS_PER_VERTEX
-            + plants.trees.len()
+            + plants.trees.len() + crowns.len() + hulls.len()
+            + sprays.main.len() + sprays.close.len()
             + plants.detail.len()
             + glass.len()
             + water_vertices.len(),
@@ -426,6 +484,14 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     }
     ranges.append(&mut vertices, &mut plants.trees, Kind::Terrain);
     ranges.append(&mut vertices, &mut plants.detail, Kind::Grass);
+    ranges.append(&mut vertices, &mut crowns, Kind::Crowns);
+    ranges.append(&mut vertices, &mut hulls, Kind::Hulls);
+    for (part, kind) in [(&mut sprays.main, Kind::Sprays), (&mut sprays.close, Kind::Tips)] {
+        if !part.is_empty() {
+            sunlight::mark(world, cx, cz, part);
+            ranges.append(&mut vertices, part, kind);
+        }
+    }
     vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     let solid_vertex_count = vertex_count;
     rims(&mut glass);
@@ -515,7 +581,9 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         return None;
     }
 
-    if id == block::WATER && face != 0 {
+    // A filled excavation keeps its water block while draining. Its surface
+    // follows the stored fraction every frame, even between chunk rebuilds.
+    if id == block::WATER && (face != 0 || world.rain.stored.contains_key(&[wx, wy, wz])) {
         return None;
     }
 
@@ -653,7 +721,7 @@ fn greedy_mask<F>(
     }
 }
 
-fn push_vertex(
+pub fn push_vertex(
     vertices: &mut Vec<f32>,
     pos: [f32; 3],
     uv: (f32, f32),

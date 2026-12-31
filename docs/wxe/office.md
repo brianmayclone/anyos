@@ -2,6 +2,93 @@
 
 [Windows compatibility matrix](../app-compatibility.md#windows-apps) · [Reproduce the offline check](#reproduce-the-offline-check)
 
+## Opening Office installers from Downloads
+
+On 30 December 2026 we used Surf on a disposable copy of an anyOS
+0.6.9436 ISO installation with its first personal administrator account.
+Microsoft 365 Apps required sign-in before the desktop suite download.
+We stopped at that page.
+
+The Office Deployment Tool 16.0.20527.20150 started from Downloads in
+both Finder and Surf. Both launches showed the extraction folder picker
+without showing the license dialog first. We cancelled both. The EXE
+matched the root test and a separate Microsoft download (3,308,152 bytes,
+SHA-256 `28bc762075c758b5ef841fe94487565168deeed59f78ded5d5dfdfb08a9e827a`).
+
+In each launch WXE logged a temporary file followed by error 5 from
+`restricted_directory` (mode `0xf00`) and error 123 from `create_directory`.
+The first launch then tried to open `\eula.txt` and got error 2. The log
+does not identify the path or operation requested from the first service.
+Both parent and child exited with code 0 after cancellation.
+
+For [#2883](https://github.com/brianmayclone/anyos/issues/2883) we repeated
+both launches on a fresh copy of the same personal installation with only
+the kernel replaced (`78ec7f1c8bc1`, reported version 0.6.9439). Surf
+downloaded the same EXE again, verified by SHA-256. Finder and Surf both
+showed the license text with the acceptance box unchecked. In both runs
+`create_directory` returned 183 (already exists) and WXE successfully
+opened `eula.txt` under the user's full temporary path, first in
+`OWP0001.tmp` and then in `OWP0002.tmp`. Neither previous error recurred.
+We cancelled both dialogs before acceptance or extraction. This check
+covers the first administrator account only.
+
+For comparison we used Surf as root on a disposable anyOS 0.6.9436
+LXE image. Its metadata named an older commit. We compared the kernel ELF,
+Surf, Finder, compositor, WXE and WXE UI in the base build with the release
+build at `84c2e0fd67`. All six matched. We used the
+[desktop download procedure](../../tests/compat/windows_apps.md#office-downloads-through-the-desktop)
+without a guest terminal or a manual copy into drive C.
+
+- Microsoft 365 Apps required sign-in to install the desktop suite. We
+  stopped there.
+- The Office Deployment Tool 16.0.20527.20150 opened its license dialog
+  from both Finder and Surf's download list. We cancelled both launches.
+- For Microsoft 365 Access Runtime, the German 64-bit link downloaded
+  `OfficeSetup.exe`. Double-clicking it in Surf's download list started
+  the 32-bit bootstrapper from `/Users/root/Downloads`. WXE logged a
+  successful open of `C:\Users\root\Downloads\OfficeSetup.exe`. The
+  64-bit Click-to-Run service and client started and the download window
+  showed the Access icon.
+- We saved the German 32-bit download as `OfficeSetup für Access (1).exe`.
+  Finder and Surf displayed the same name.
+
+## Word startup and App-V reads on 30 December 2026
+
+We compared WXE at `9f9a86548be4` (A) with a private experiment (B) that
+copied App-V registry files of at least 256 KiB from read-only file views
+into the parser's existing buffer. Each run used a fresh overlay of the
+same offline installation, the kernel from A and the WXE UI from
+`a71286e53c96`. The guest used KVM, four CPUs, 6 GiB and NVMe. We ran
+`wxe setup` again after the runtime had settled and checked the installed
+`wxegdi.dll` and `msi.dll` hashes after shutdown.
+
+From the launch command we sampled the screen every 0.8 seconds. We took
+the first frame that stayed within 0.05% of the final image for at least
+three samples. We cropped out the menu bar and dock, resized to 256 × 166
+and counted RGB channel differences of at least 14. We checked the final
+images against the theme picker over Word and the start page without it,
+respectively. We returned to the terminal between launches. This measured
+visible readiness, without opening a document or checking process exit codes.
+
+| Pair and order | First start A / B (s) | Second start A / B (s) | First 20 s A / B (MiB) | Second 12 s A / B (MiB) |
+| --- | --- | --- | --- | --- |
+| 1 AB | 18.49 / 10.44 | 4.05 / 3.25 | 274.51 / 248.91 | 63.61 / 36.74 |
+| 2 BA | 7.23 / 16.84 | 1.62 / 3.25 | 272.36 / 250.61 | 71.67 / 36.67 |
+| 3 AB | 8.02 / 4.02 | 3.22 / 1.62 | 274.89 / 286.30 | 67.23 / 35.71 |
+
+We repeated one A run where the picker first appeared on the second
+launch and one B run with host I/O pressure above 20%. QEMU counted
+reads for the whole guest. On the second launch the median fell from
+67.23 to 36.67 MiB and from 1,280 to 774 read requests. Assigning each
+request to the file at its starting cluster puts roughly 33 and 1 MiB,
+respectively, in App-V registry files.
+
+The median first and second times were 8.02 and 3.22 seconds for A,
+10.44 and 3.25 for B. On 27 December the corresponding Word medians
+were 6.0 and 1.2 seconds in seven guests with a different system build.
+Host load varied widely. These runs show lower repeat read traffic,
+with no reliable improvement in startup time.
+
 ## German x64 deployment checks on 29 December 2026
 
 On anyOS 0.6.8685, the Office Deployment Tool completed two fresh installations
@@ -85,6 +172,24 @@ All seven saved archives passed CRC checks and contained parseable
 presentation XML and the expected number of slide XML files. There
 was no manual editing or visual comparison of slide content.
 
+## Word privacy screens after the Office update on 28 December 2026
+
+The [update test](https://github.com/brianmayclone/anyos/issues/2494)
+used an experimental system and no signed-in Office account. In the
+recorded Word session the license agreement appeared first. A separate
+page explained required diagnostics and offered **Weiter**. The next
+page offered both **Optionale Daten senden** and **Keine optionalen Daten
+senden**. The pointer was over the latter in the capture. A further
+page described connected experiences and showed **Fertig**.
+
+The following captures show the Word start page and a blank document.
+Word reported that the trial had expired and editing was disabled. The
+process exited with code 0. The privacy screens therefore did not prevent
+this session from reaching a document. The captures do not establish which
+choice was saved, whether it persisted after restart or what data was sent.
+This was a review of the earlier run, separate from the fresh installations
+and the PowerPoint automation failure above.
+
 ## Current desktop results
 
 **Word reaches the document window.** The German x64 build displays a blank page,
@@ -163,6 +268,33 @@ attempt removes. Links in such a folder are removed and not followed.
 with changed archives, maps and signatures, names that lead out of the folder,
 links, a full disk and a failing registry. `windows_authenticode.py --package`
 checks real signatures and foreign certificates.
+
+#### Python Install Manager 26.5
+
+On anyOS 0.6.9436, the first personal administrator downloaded
+`python-manager-26.5.msix` from python.org in Surf and opened it from
+Downloads in Finder ([#2875](https://github.com/brianmayclone/anyos/issues/2875)).
+Both `appxdeploy.exe` and its launcher returned `0x8009200D`
+(`AUTH_BAD_MESSAGE`). WXE could not process the signature message.
+The installer in 0.6.9436 used the same warning for several errors,
+including a missing signature and an untrusted root. The current installer
+reports that it could not read the package signature for this status.
+The exact field and the signer’s trust chain remain unknown.
+
+WXE accepts the Microsoft package signature profile described above.
+The additional vendor checks in `authenticode_vendor.h` cover PE, MSI and
+CAB files only. The package check stops before installation on this error.
+The result applies to this MSIX from Finder. The WinRT staging API and
+standalone Python installers have separate paths.
+
+The [offline dialog test](../../tests/compat/windows_msix_messages.py)
+compared the two front ends on the same technical root guest
+(`a71286e53c96`). A local package with an unreadable signature returned
+`0x8009200D` in both runs. Only the warning text changed. For a package
+without a signature, both runs returned `0x800B0100` and the dialog
+contents matched pixel for pixel. Neither test installed a package.
+
+#### Package identity and trust data
 
 A process belongs to a package if its program lies in the folder of a
 registered package whose manifest names the same identity
@@ -481,9 +613,9 @@ executable by path, optionally keep its process handle and specify a
 working directory without changing the parent. The Unicode version
 can expand environment variables in the file and directory names. The
 guest probes exercise quoted arguments, mixed-case `open`, child exit
-status and handle ownership. The verb `runas` starts a program only if the
-caller already has administrator rights. File associations, a request for
-those rights, other verbs and URI launch are outside this subset.
+status and handle ownership. The verb `runas` asks for an administrator, see
+[Authorization](../authorization.md#windows-programs-that-need-an-administrator).
+Other verbs are outside this subset.
 
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. A trace of
@@ -601,6 +733,24 @@ registry and services accordingly. Only the system account can do that. The
 process, new threads, child processes and its COM classes keep their own account.
 `ImpersonateLoggedOnUser` and `SetThreadToken` work the same way. The token of a
 caller can be queried and used, but it does not start a program as that user.
+
+An ordinary account starts a service if the access list stored with the service
+grants it `SERVICE_START`. In these lists authenticated users, interactive users
+and `BUILTIN\Users` stand for every account of a person. A service without a list
+starts only for administrators. The caller passes the name and the arguments, and
+the kernel (`windows/service_request.rs`) reads everything else from the registry
+of the machine. Conditions:
+
+- The caller is a program of the user signed in at the computer, not a sandbox
+  or a service.
+- The program of the service is in `Common Files`, `System32` or `SysWOW64`, with
+  all links resolved. Ordinary accounts cannot change these folders.
+- The services in `DependOnService` already run.
+
+The service runs as `windows-setup` and inherits nothing from the caller. Users
+cannot stop, change or delete services, even if the list allows it: the handle
+opens, and `ControlService` answers with 5. The test is
+`tests/compat/build-pe-user-service.sh`.
 
 Click-to-Run depends on this: at the first start of an Office program by a new
 account it asks the service to publish the package for that account.
@@ -944,6 +1094,8 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   Win64 overlapped transfer. The binding follows the open file description
   across duplicates and expires on final close.
 - Win64 `ReadDirectoryChangesW` supports overlapped completion-port requests.
+  Access times and changed permissions can be asked for along with other changes
+  but are never reported.
   `GetQueuedCompletionStatus` checks pending directory snapshots every
   100 ms while waiting, including subdirectories on request. Closing the
   directory cancels its pending requests. Each process can have 32 watches,
@@ -1007,6 +1159,40 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   `INTERNET_STATUS_REQUEST_COMPLETE`. Cookies follow RFC 6265 and are kept
   per process; nothing is stored on disk. There is no cache, dialog, proxy,
   FTP or Gopher session. `tests/compat/windows_internet.c` checks both ABIs.
+- [WinINet HTTP decoding](https://github.com/brianmayclone/anyos/issues/75)
+  is off by default. Set `INTERNET_OPTION_HTTP_DECODING` on the request
+  and include the desired coding in `Accept-Encoding`. WXE decodes gzip
+  or zlib-wrapped deflate as the application reads the response. A gzip
+  response can contain multiple members, including empty ones. Each member
+  must end with its own valid trailer.
+  Responses with `Content-Range` or `Cache-Control: no-transform` stay encoded.
+  Raw deflate is unsupported. A second zlib stream triggers error 12175.
+
+  Run `tests/compat/winhttp_server.py` on the host and build the probes with
+  `bash tests/compat/build-pe-internet.sh net32.exe net64.exe --decoding-only`.
+  On the technical root guest at `a71286e53c96`, stock WXE rejected option
+  65 with error 12009 in both ABIs. The first decoder passed eleven cases
+  but failed on consecutive gzip members (exit 71). Both synchronous
+  probes now pass all fifteen cases, including an empty middle member.
+  Each compared 32,769 decoded bytes per coding in reads of up to 73 bytes
+  and checked data availability through EOF. Truncated and corrupt final
+  gzip members returned error 12175.
+  The encoded controls checked the first byte and total length bounds.
+  A separate synchronous check sends the same request three times, reading
+  to EOF before each reuse. With decoding on, off and on again, only the
+  middle response exposes `Content-Encoding` and `Content-Length`. Its
+  byte count matches the encoded length. Both decoded bodies match the
+  original 32,769 bytes.
+  Another check closes the request after 73 decoded bytes while more bytes
+  are available and the server is withholding the gzip trailer. A new
+  request on the same WinINet connection handle receives only the server's
+  confirmation that the original TCP connection closed.
+  Both probes also passed three asynchronous cases. With a nonzero request
+  context, the initial availability query completed on a worker thread for
+  multi-member gzip and zlib-wrapped deflate. Both yielded all 32,769 bytes.
+  A read of a gzip response with a corrupt final member delivered error
+  12175 through the completion callback after at least 8,192 decoded bytes.
+  These probes use a local server. They do not exercise an installer.
 - [Volatile registry keys](https://github.com/brianmayclone/anyos/issues/234)
   use bounded in-memory storage. A PE32 parent exchanged values with a
   Win64 child. After rebooting the same disk the persistent reply remained

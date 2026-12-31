@@ -7,6 +7,12 @@
 pub mod base64;
 #[path = "../../apps/anymail/src/storage/maildir.rs"]
 mod maildir;
+#[path = "../../apps/anymail/src/storage/remote_map.rs"]
+mod remote_map;
+#[path = "../../apps/anymail/src/storage/exchange_index.rs"]
+mod exchange_index;
+#[path = "exchange_index.rs"]
+mod exchange_test;
 #[path = "../../apps/anymail/src/move_batch.rs"]
 mod move_batch;
 #[path = "../../apps/anymail/src/pop3_delivery.rs"]
@@ -57,7 +63,8 @@ fn main() {
         );
         let mut row = mime::parse_headers_only(raw.as_bytes());
         row.uid = 42;
-        row.date = alloc::format!("2026-01-0{} 10:00:00", i + 1);
+        // The second account is newer in UTC despite the earlier local date.
+        row.date = ["2026-01-02 00:15:00 +0200", "2026-01-01 23:30:00 +0000"][i].into();
         row.flags = FLAG_FLAGGED;
         maildir::save_index(&index(id), &[row]);
         maildir::save_message(&body(id), raw.as_bytes());
@@ -88,6 +95,9 @@ fn main() {
             None
         );
     }
+    assert_eq!(rows[0].date, "2026-01-01 23:30:00 +0000");
+    assert_eq!(rows[1].date, "2026-01-02 00:15:00 +0200");
+    anyos_std::println!("MAIL_UNIFIED_UTC_OK");
     let uids = unified::selected_uids(&rows, &[0], accounts[1]);
     assert_eq!(uids.as_slice(), &[42]);
     unified::apply_flag(&mut rows, accounts[1], &uids, FLAG_SEEN, true);
@@ -137,6 +147,8 @@ fn main() {
     check_body_import(&base);
     check_db_body_import(&base);
     check_body_write(&base);
+    check_index_batches(&base);
+    exchange_test::check(&base);
     pop3_test::check(&base);
     pop3_wire::check();
     pop3_wire::check_lists();
@@ -625,9 +637,17 @@ fn check_db_body_import(base: &str) {
     let encoded = base64::encode_str(&raw);
     let source = "SELECT raw_message FROM msg_body WHERE folder = 'Drafts' AND uid = 14";
     let chunks = "SELECT chunk_idx FROM msg_body_chunk WHERE folder = 'Drafts' AND uid = 14";
+    // UIDs are folder-local. A successful migration must retire only the Drafts row.
+    let neighbor = base64::encode_str(b"same UID in Sent");
+    let check_neighbor = |db: &libdb_client::Database| {
+        let rows = db.query("SELECT raw_message FROM msg_body WHERE folder = 'Sent' AND uid = 14").unwrap();
+        assert_eq!(rows.row_count(), 1);
+        assert_eq!(rows.get_text(0, 0).as_ref(), Some(&neighbor));
+    };
     {
         let db = open();
         db.exec(&alloc::format!("INSERT INTO msg_body (folder, uid, raw_message) VALUES ('Drafts', 14, '{encoded}')")).unwrap();
+        db.exec(&alloc::format!("INSERT INTO msg_body (folder, uid, raw_message) VALUES ('Sent', 14, '{neighbor}')")).unwrap();
         block_second_chunk(&db);
         db.flush().unwrap();
     }
@@ -641,6 +661,7 @@ fn check_db_body_import(base: &str) {
         assert_eq!(old.get_text(0, 0).as_ref(), Some(&encoded));
         assert_eq!(count, 0);
         assert_eq!(loaded.as_deref(), Some(raw.as_slice()));
+        check_neighbor(&db);
     }
     {
         let db = open();
@@ -652,12 +673,14 @@ fn check_db_body_import(base: &str) {
         let db = open();
         assert_eq!(db.query(source).unwrap().row_count(), 0);
         assert_eq!(db.query(chunks).unwrap().row_count(), 2);
+        check_neighbor(&db);
     }
     anyos_std::println!("MAIL_DB_BODY_IMPORT_OK");
 }
 
 fn check_body_write(base: &str) {
     for (account, replace) in [("00000011", false), ("00000012", true)] {
+        let chunks = "SELECT chunk_idx FROM msg_body_chunk WHERE folder = 'INBOX' AND uid = 16";
         assert!(maildir::ensure_dirs(base, account));
         let path = maildir::message_path(base, account, "INBOX", 16);
         let db_path = alloc::format!("{base}/accounts/{account}/mailindex.db");
@@ -683,6 +706,7 @@ fn check_body_write(base: &str) {
             assert_eq!(loaded.len(), expected.len());
             assert_eq!(loaded, expected);
             assert_eq!(file, raw);
+            assert_eq!(open().query(chunks).unwrap().row_count(), if replace { 1 } else { 0 });
         }
         {
             let db = open();
@@ -692,6 +716,7 @@ fn check_body_write(base: &str) {
         maildir::save_message(&path, &raw);
         assert!(anyos_std::fs::read_to_vec(&path).is_err());
         assert_eq!(maildir::load_message(&path).unwrap(), raw);
+        assert_eq!(open().query(chunks).unwrap().row_count(), 2);
         anyos_std::println!("MAIL_BODY_WRITE_RETRY_OK replace={}", replace);
     }
     anyos_std::println!("MAIL_BODY_WRITE_OK");
@@ -713,4 +738,71 @@ fn check_pop3_bytes(base: &str) {
     });
     assert!(saved.is_some() && deleted);
     anyos_std::println!("MAIL_POP3_WIRE_OK bytes={}", received.len());
+}
+
+fn check_index_batches(base: &str) {
+    let row = |uid, subject: &str, flags| {
+        let mut m = message::MessageSummary::new();
+        m.uid = uid;
+        m.subject = subject.into();
+        // Exercise the quoted preview that previously rejected the entire IMAP batch.
+        m.preview = alloc::format!("Qapla'! {subject}");
+        m.flags = flags;
+        m
+    };
+    for (account, table, append) in [
+        ("00000013", "msg_head", false), ("00000014", "msg_meta", false),
+        ("00000015", "msg_head", true), ("00000016", "msg_meta", true),
+    ] {
+        assert!(maildir::ensure_dirs(base, account));
+        let path = maildir::index_path(base, account, "INBOX");
+        let other = maildir::index_path(base, account, "Other");
+        let db_path = alloc::format!("{base}/accounts/{account}/mailindex.db");
+        let write = if append { maildir::append_index } else { maildir::save_index };
+        let old = [row(1, "First", FLAG_SEEN), row(2, "Last", FLAG_FLAGGED)];
+        let neighbor = [row(7, "Neighbor", FLAG_SEEN | FLAG_FLAGGED)];
+        let blocker = maildir::index_path(base, account, "Blocker");
+        assert!(maildir::save_index(&path, &old));
+        assert!(maildir::save_index(&other, &neighbor));
+        assert!(maildir::save_index(&blocker, &[row(5, "Reserved", 0)]));
+        // Reject the middle row in just one table, independently of SQL quoting.
+        {
+            let db = libdb_client::Database::open(&db_path).unwrap();
+            db.exec(&alloc::format!("CREATE UNIQUE INDEX reject_middle ON {table} (uid)")).unwrap();
+            db.flush().unwrap();
+        }
+        let batch = [row(4, "A", FLAG_SEEN | FLAG_FLAGGED), row(5, "B", FLAG_FLAGGED), row(6, "C", FLAG_SEEN)];
+        assert!(!write(&path, &batch));
+        let matches = |path: &str, expected: &[message::MessageSummary]| {
+            let rows = maildir::load_index(path);
+            rows.len() == expected.len() && expected.iter().all(|e| rows.iter().any(|r|
+                r.uid == e.uid && r.subject == e.subject && r.preview == e.preview && r.flags == e.flags))
+        };
+        let check_counts = |expected| {
+            let db = libdb_client::Database::open(&db_path).unwrap();
+            for name in ["msg_head", "msg_meta"] {
+                let sql = alloc::format!("SELECT uid FROM {name} WHERE folder = 'INBOX'");
+                assert_eq!(db.query(&sql).unwrap().row_count() as usize, expected);
+            }
+        };
+        check_counts(2);
+        assert!(matches(&other, &neighbor));
+        assert!(matches(&path, &old));
+        anyos_std::println!("MAIL_INDEX_BATCH {} append={} original=2", table, append);
+        assert!(maildir::save_index(&blocker, &[]));
+        assert!(write(&path, &batch));
+        let mut expected = if append { old.to_vec() } else { alloc::vec::Vec::new() };
+        expected.extend(batch);
+        check_counts(expected.len());
+        anyos_std::println!("MAIL_INDEX_BATCH {} append={} retry={}", table, append, expected.len());
+        assert!(matches(&path, &expected));
+        assert!(matches(&other, &neighbor));
+        assert!(maildir::append_index(&path, &[]));
+        assert!(matches(&path, &expected));
+        assert!(maildir::save_index(&path, &[]));
+        check_counts(0);
+        assert!(maildir::load_index(&path).is_empty());
+        assert!(matches(&other, &neighbor));
+    }
+    anyos_std::println!("MAIL_INDEX_BATCH_OK");
 }

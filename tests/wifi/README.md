@@ -42,6 +42,18 @@ offline. They do not configure an enterprise network or contact a RADIUS
 service. Treat this code as experimental until the complete radio path
 and cryptography have been independently validated.
 
+## Against a real access point, without a radio
+
+`tests/wifi/hostapd/run.sh FOLDER` joins networks of hostapd 2.11 with the
+client that the Intel and Realtek drivers use. Both run on the host and
+exchange 802.11 frames through a pipe. No network interface takes part. The
+source of hostapd (BSD) is not in the repository: unpack
+`https://w1.fi/releases/hostapd-2.11.tar.gz` and name its folder. Every line
+of `CASES` in `hostapd/src/main.rs` is one network: WPA2, WPA2 beside WPA,
+TKIP for group frames, transition mode, required management protection, SAE
+with both methods, wrong passwords, lost frames, renewed group keys and
+forged farewells. This proves the exchange, not a radio or its driver.
+
 ## Reproduction
 
 Use an x86-64 build with a populated Cargo cache, QEMU with KVM and OVMF,

@@ -8,6 +8,14 @@ use crate::sync::spinlock::Spinlock;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+/// Pages read from and written to swap since the start
+static MOVED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+pub fn moved_pages() -> (u64, u64) {
+    (MOVED[0].load(Ordering::Relaxed), MOVED[1].load(Ordering::Relaxed))
+}
 
 const MAX_SWAP_AREAS: usize = 8;
 const PAGE_SIZE: u64 = FRAME_SIZE as u64;
@@ -323,6 +331,7 @@ fn begin_slot_io(slot: SwapSlot, write: bool) -> Result<(Backing, u64), SwapErro
         .and_then(Option::as_mut)
         .ok_or(SwapError::BadSlot)?;
     area.begin(slot.page(), write)?;
+    MOVED[usize::from(write)].fetch_add(1, Ordering::Relaxed);
     Ok((area.backing.clone(), u64::from(slot.page()) * PAGE_SIZE))
 }
 

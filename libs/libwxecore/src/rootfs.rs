@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use anyos_std::fs;
 
 use crate::config::WxeConfig;
+use crate::profile_folders::{FOLDER_SETTINGS, MENU_FOLDERS, PROFILE_FOLDERS};
 use crate::runtime_files::{self, Expected};
 
 const DLL_MANIFEST: &str = "\
@@ -99,6 +100,7 @@ kbdgr.dll
 kbdsg.dll
 kbdfr.dll
 kbdpl1.dll
+kbdsp.dll
 sensapi.dll
 winmm.dll
 msi.dll
@@ -165,6 +167,7 @@ imagehlp.dll
 mswsock.dll
 dbghelp.dll
 dhcpcsvc.dll
+conpty.dll
 avrt.dll
 msacm32.dll
 avicap32.dll
@@ -319,6 +322,7 @@ const BASE_DLLS: &[&str] = &[
     "kbdsg.dll",
     "kbdfr.dll",
     "kbdpl1.dll",
+    "kbdsp.dll",
     "sensapi.dll",
     "winmm.dll",
     "msi.dll",
@@ -405,6 +409,7 @@ const BASE_DLLS: &[&str] = &[
     "mswsock.dll",
     "dbghelp.dll",
     "dhcpcsvc.dll",
+    "conpty.dll",
     "avrt.dll",
     "msacm32.dll",
     "avicap32.dll",
@@ -479,6 +484,7 @@ fn expected_files(config: &WxeConfig) -> Vec<Expected> {
     files.extend(MSCOREE.into_iter().chain(PROGRAMS).map(|(path, image)| (drive(path), image)));
     files.extend(METADATA_PATHS.iter().map(|path| (drive(path), METADATA)));
     files.extend(DISM_PATHS.iter().map(|path| (drive(path), DISM)));
+    files.extend(AOS_PATHS.iter().map(|path| (drive(path), AOS)));
     files.extend(PE32_RUNTIME_PATHS.iter().map(|path| (drive(path), WXE32)));
     files
 }
@@ -507,6 +513,7 @@ fn rest_ready(config: &WxeConfig) -> bool {
     if !crate::msi::service::present(&config.drive_c)
         || !crate::clr_registry::present(&config.drive_c)
         || !crate::directx_registry::present(&config.drive_c)
+        || !crate::vulkan_registry::present(&config.drive_c)
         || !crate::system_folders::present(&config.drive_c)
         || !crate::environment::present(&config.drive_c)
         || !crate::typelib_registry::present(&config.drive_c)
@@ -541,57 +548,6 @@ fn rest_ready(config: &WxeConfig) -> bool {
 }
 
 const ICONS: &str = "/System/media/icons";
-
-/// The other folders of a new profile, each after its parent. The shell
-/// functions only return folders that exist (folder_paths.h, shell_folders.h).
-const PROFILE_FOLDERS: &[&str] = &[
-    "Users/Default/Favorites",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/SendTo",
-    "Users/Default/Music",
-    "Users/Default/Videos",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Network Shortcuts",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Templates",
-    "ProgramData/Microsoft/Windows/Start Menu/Programs/Startup",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Printer Shortcuts",
-    "Users/Default/AppData/Local/Microsoft",
-    "Users/Default/AppData/Local/Microsoft/Windows",
-    "Users/Default/AppData/Local/Microsoft/Windows/INetCache",
-    "Users/Default/AppData/Local/Microsoft/Windows/INetCookies",
-    "Users/Default/AppData/Local/Microsoft/Windows/History",
-    "Users/Default/Pictures",
-    "ProgramData/Microsoft/Windows/Templates",
-    "ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Administrative Tools",
-    "Users/Public/Music",
-    "Users/Public/Pictures",
-    "Users/Public/Videos",
-    "Windows/Resources",
-    "Users/Default/AppData/Local/Microsoft/Windows/Burn",
-    "Users/Default/AppData/Local/Microsoft/Windows/Burn/Burn",
-    "Users/Default/Downloads",
-    "Users/Public/Downloads",
-    "Users/Default/Saved Games",
-    "Users/Default/Contacts",
-    "Users/Default/Links",
-    "Users/Default/Searches",
-    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer",
-    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch",
-    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned",
-    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/ImplicitAppShortcuts",
-    "Users/Default/AppData/Local/Programs",
-    "Users/Default/AppData/Local/Programs/Common",
-];
-
-/// Setup programs remove the folders of the start menu that they find empty,
-/// and publish no shortcut if one of these is missing afterwards. Like on
-/// Windows, a file with the settings of the folder keeps them.
-const MENU_FOLDERS: [&str; 4] = [
-    "ProgramData/Microsoft/Windows/Start Menu",
-    "ProgramData/Microsoft/Windows/Start Menu/Programs",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu",
-    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
-];
 
 fn desktop_ini(config: &WxeConfig, dir: &str) -> String {
     join(&join(&config.drive_c, dir), "desktop.ini")
@@ -691,7 +647,7 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     for dir in MENU_FOLDERS {
         let file = desktop_ini(config, dir);
         if !path_exists(&file) {
-            ok &= fs::write_bytes(&file, b"[.ShellClassInfo]\r\n").is_ok();
+            ok &= fs::write_bytes(&file, FOLDER_SETTINGS).is_ok();
         }
     }
 
@@ -795,6 +751,8 @@ const METADATA_PATHS: [&str; 2] = [
 ];
 static DISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dism.exe"));
 /// 32-bit setups find the same program through their own system directory.
+const AOS_PATHS: [&str; 2] = ["Windows/System32/aos.exe", "Windows/SysWOW64/aos.exe"];
+static AOS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/aos.exe"));
 const DISM_PATHS: [&str; 2] = ["Windows/System32/dism.exe", "Windows/SysWOW64/dism.exe"];
 static SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
 static LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
@@ -859,6 +817,9 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     }
     for path in DISM_PATHS {
         ok &= fs::write_bytes(&join(&config.drive_c, path), DISM).is_ok();
+    }
+    for path in AOS_PATHS {
+        ok &= fs::write_bytes(&join(&config.drive_c, path), AOS).is_ok();
     }
     let mut seed = 1u32;
 
@@ -939,6 +900,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok && crate::msi::service::seed(&config.drive_c)
         && crate::clr_registry::seed(&config.drive_c)
         && crate::directx_registry::seed(&config.drive_c)
+        && crate::vulkan_registry::seed(&config.drive_c)
         && crate::system_folders::seed(&config.drive_c)
         && crate::environment::seed(&config.drive_c)
         && crate::typelib_registry::seed(&config.drive_c)

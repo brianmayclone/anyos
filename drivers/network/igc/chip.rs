@@ -10,10 +10,6 @@ const EECD: u32 = 0x0010;
 const PORT: u32 = 0x0020;
 const RCTL: u32 = 0x0100;
 const TCTL: u32 = 0x0400;
-// The interrupt registers moved here with the 82576.
-const ICR: u32 = 0x1500;
-const IMS: u32 = 0x1508;
-const IMC: u32 = 0x150c;
 const EITR: u32 = 0x1680;
 const RXPBS: u32 = 0x2404;
 const TXPBS: u32 = 0x3404;
@@ -34,6 +30,24 @@ const TAIL: u32 = 0x18;
 const QUEUE: u32 = 0x28;
 pub const RX_TAIL: u32 = RX + TAIL;
 pub const TX_TAIL: u32 = TX + TAIL;
+
+/// Where a chip has its interrupt registers. Elsewhere, writing does nothing and
+/// reading gives 0, so frames would only be found by looking for them.
+#[derive(Clone, Copy)]
+pub struct Interrupts {
+    /// What happened. Reading acknowledges it.
+    cause: u32,
+    allow: u32,
+    forbid: u32,
+}
+/// `old` is the 82576.
+pub const fn interrupts(old: bool) -> Interrupts {
+    if old {
+        Interrupts { cause: 0xc0, allow: 0xd0, forbid: 0xd8 }
+    } else {
+        Interrupts { cause: 0x1500, allow: 0x1508, forbid: 0x150c }
+    }
+}
 
 const NO_MASTER: u32 = 1 << 2;
 const LINK_UP: u32 = 1 << 6;
@@ -56,10 +70,10 @@ fn usable(mac: [u8; 6]) -> bool {
 
 /// End all memory accesses. What the firmware or a previous system set up is
 /// gone afterwards.
-pub fn stop<B: Bus>(bus: &mut B) {
+pub fn stop<B: Bus>(bus: &mut B, at: Interrupts) {
     bus.change32(CTRL, 0, NO_MASTER);
     bus.until(800, 100, |b| b.read32(STATUS) & MASTER == 0);
-    bus.write32(IMC, u32::MAX);
+    bus.write32(at.forbid, u32::MAX);
     bus.write32(RCTL, 0);
     bus.write32(TCTL, 1 << 3);
     bus.read32(STATUS);
@@ -69,8 +83,8 @@ pub fn stop<B: Bus>(bus: &mut B) {
     // Without a memory for them it never reports the end.
     bus.wait_us(20_000);
     bus.until(10, 1000, |b| b.read32(EECD) & SETTINGS_READ != 0);
-    bus.write32(IMC, u32::MAX);
-    bus.read32(ICR);
+    bus.write32(at.forbid, u32::MAX);
+    bus.read32(at.cause);
 }
 
 fn address<B: Bus>(bus: &mut B) -> Option<[u8; 6]> {
@@ -143,7 +157,7 @@ pub fn start<B: Bus>(bus: &mut B, old: bool, number: u32, rx: u64, tx: u64, entr
         bus.write32(RXPBS, 0x0000_00a2);
         bus.write32(TXPBS, 0x0400_0014);
     }
-    stop(bus);
+    stop(bus, interrupts(old));
     let mac = address(bus).ok_or("no network address")?;
     bus.write32(ADDRESS, u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]));
     bus.write32(ADDRESS + 4, 1 << 31 | u32::from(mac[5]) << 8 | u32::from(mac[4]));
@@ -164,24 +178,29 @@ pub fn start<B: Bus>(bus: &mut B, old: bool, number: u32, rx: u64, tx: u64, entr
     Ok(mac)
 }
 
-/// Let the chip announce events. One that is waiting is announced at once.
-pub fn listen<B: Bus>(bus: &mut B) {
-    bus.write32(IMS, EVENTS);
+/// Both directions are switched on.
+pub fn works<B: Bus>(bus: &B) -> bool {
+    bus.read32(RCTL) & bus.read32(TCTL) & 2 != 0 && bus.read32(TX + QUEUE) & QUEUE_ON != 0
 }
 
-pub fn silence<B: Bus>(bus: &mut B) {
-    bus.write32(IMC, u32::MAX);
+/// Let the chip announce events. One that is waiting is announced at once.
+pub fn listen<B: Bus>(bus: &mut B, at: Interrupts) {
+    bus.write32(at.allow, EVENTS);
+}
+
+pub fn silence<B: Bus>(bus: &mut B, at: Interrupts) {
+    bus.write32(at.forbid, u32::MAX);
 }
 
 /// Acknowledge what happened. True if frames may be waiting. A message is only
 /// sent when the first event comes up, so they are allowed anew each time.
-pub fn events<B: Bus>(bus: &mut B) -> Option<bool> {
-    let happened = bus.read32(ICR);
+pub fn events<B: Bus>(bus: &mut B, at: Interrupts) -> Option<bool> {
+    let happened = bus.read32(at.cause);
     if happened == 0 || happened == u32::MAX {
         return None;
     }
-    silence(bus);
-    listen(bus);
+    silence(bus, at);
+    listen(bus, at);
     Some(happened & (EVENTS & !(1 << 2)) != 0)
 }
 

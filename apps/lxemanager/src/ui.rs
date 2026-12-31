@@ -50,7 +50,7 @@ fn button(win: &ui::Window) -> ui::Button {
 pub fn build(installation: Installation, install: bool) {
     let flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
     let p = Placement::current();
-    let win = ui::Window::new_with_flags("LXE Manager", p.x, p.y, p.width, p.height, flags);
+    let win = ui::Window::new_with_flags(t("Linux Manager"), p.x, p.y, p.width, p.height, flags);
     let details = ui::ScrollView::new();
     win.add(&details);
     let icon = ui::ImageView::new(36, 36);
@@ -267,19 +267,19 @@ impl App {
                 self.page(ScreenMode::Welcome);
                 self.title.set_text(t("Run Linux apps on anyOS?"));
                 self.body
-                    .set_text(t("LXE adds a Debian environment for Linux programs."));
+                    .set_text(t("This adds a Debian environment for Linux programs."));
                 self.hint
                     .set_text(t("Installation downloads packages from the internet."));
                 self.status
-                    .set_text(t("You can also install it later in LXE Manager."));
-                self.primary.set_text(t("Install LXE"));
+                    .set_text(t("You can also install it later in Linux Manager."));
+                self.primary.set_text(t("Install"));
                 self.secondary.set_text(t("Cancel"));
             }
             Installation::Ready => {
                 self.page(ScreenMode::Manage);
                 self.title.set_text(t("Linux is available"));
                 self.body
-                    .set_text(t("Open LXE Shell to run Linux commands."));
+                    .set_text(t("Open Linux Shell to run Linux commands."));
                 self.hint.set_text(t(
                     "Repair checks the installation and restores missing files.",
                 ));
@@ -289,7 +289,7 @@ impl App {
             }
             Installation::Partial => {
                 self.page(ScreenMode::Manage);
-                self.title.set_text(t("Finish installing LXE"));
+                self.title.set_text(t("Finish setting up Linux"));
                 self.body.set_text(t("The installation is not complete."));
                 self.hint
                     .set_text(t("Resume to download and install missing packages."));
@@ -313,12 +313,12 @@ impl App {
             return;
         }
         self.page(ScreenMode::Confirm);
-        self.title.set_text(t("Remove LXE?"));
+        self.title.set_text(t("Remove Linux support?"));
         self.body
             .set_text(t("This permanently removes the Linux environment"));
         self.hint
             .set_text(t("and files stored inside it. Downloaded packages stay."));
-        self.primary.set_text(t("Remove LXE"));
+        self.primary.set_text(t("Remove"));
         self.secondary.set_text(t("Cancel"));
         self.layout();
     }
@@ -347,7 +347,7 @@ impl App {
                 if anyos_std::fs::stat(path, &mut [0; 7]) != 0 {
                     self.start(Operation::Repair);
                 } else if process::launch_app(path, "") == u32::MAX {
-                    self.status.set_text(t("Couldn’t open LXE Shell."));
+                    self.status.set_text(t("Couldn’t open Linux Shell."));
                     self.layout();
                 } else {
                     ui::quit();
@@ -372,9 +372,9 @@ impl App {
         self.page(ScreenMode::Progress);
         self.active_operation = op;
         self.title.set_text(match op {
-            Operation::Install => t("Installing LXE"),
-            Operation::Repair => t("Repairing LXE"),
-            Operation::Delete => t("Removing LXE"),
+            Operation::Install => t("Installing Linux support"),
+            Operation::Repair => t("Repairing Linux support"),
+            Operation::Delete => t("Removing Linux support"),
         });
         self.primary.set_text(t("Details"));
         self.body.set_text(t("Preparing…"));
@@ -394,20 +394,20 @@ impl App {
             self.timer_id = 0;
             self.page(ScreenMode::Done);
             if WORKER_ERROR.load(Ordering::Acquire) {
-                self.title.set_text(t("LXE setup stopped"));
+                self.title.set_text(t("Linux setup stopped"));
                 self.body.set_text(&ERROR.read());
                 self.hint.set_text("");
-                self.status.set_text(t("Reopen LXE Manager to try again."));
+                self.status.set_text(t("Reopen Linux Manager to try again."));
             } else {
                 if self.active_operation == Operation::Delete {
-                    self.title.set_text(t("LXE removed"));
+                    self.title.set_text(t("Linux support removed"));
                     self.body
-                        .set_text(t("You can install it again in LXE Manager."));
+                        .set_text(t("You can install it again in Linux Manager."));
                     self.hint.set_text(t("Your downloaded packages were kept."));
                 } else {
-                    self.title.set_text(t("LXE is ready"));
+                    self.title.set_text(t("Linux is ready"));
                     self.body
-                        .set_text(t("Open LXE Shell to start using Linux."));
+                        .set_text(t("Open Linux Shell to start using Linux."));
                     self.hint
                         .set_text(t("You’ll find it in Applications under Management."));
                 }

@@ -4,7 +4,7 @@ Save your work and back up important files first.
 
 ## In Settings
 
-1. Sign in as **root**.
+1. Sign in. During the installation anyOS asks for the password of an administrator.
 2. Open **Settings → Software Update** and choose **Check for Updates**.
 3. Choose **Install all**. Do not switch the computer off.
 4. Restart when anyOS asks for it. Drivers work without a restart.
@@ -26,10 +26,10 @@ The first command prints the newest version. In the second one, write its number
 
 ## Programs
 
-- **Android** programs update themselves. You can turn that off in
-  **Settings → Software Update**. In the published versions of anyOS, they
-  [cannot be installed yet](../axe/README.md#published-versions).
-- **App Store → Updates** lists new versions of native, Android and macOS programs.
+- The App Store updates **Android** apps automatically by default.
+  To manage them yourself, turn off **Update Android apps automatically**
+  in **Settings → Software Update**.
+- **App Store → Updates** lists new versions from all supported sources.
 - **Linux** programs are not updated there yet.
 
 ## Older versions

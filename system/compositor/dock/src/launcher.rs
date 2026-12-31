@@ -1,4 +1,4 @@
-//! The app launcher: every program from /Applications with a search field.
+//! The app launcher: system and personal programs with a search field.
 //! It opens above the Dock from its first icon or with the Windows key.
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -348,6 +348,8 @@ pub fn open(a: &mut DockApp) {
         anyui::WIN_FLAG_BORDERLESS | anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_ALWAYS_ON_TOP
             | anyui::WIN_FLAG_SKIP_TASKBAR | anyui::WIN_FLAG_ALPHA_HIT_TEST);
     win.set_color(0);
+    // Blur the desktop behind the panel even without a hardware glass effect.
+    anyui::set_blur_behind(&win, 18);
     let canvas = anyui::Canvas::new(w, h);
     canvas.set_position(0, 0);
     canvas.set_interactive(true);
@@ -607,8 +609,9 @@ fn draw(l: &mut Launcher, catalog: &Catalog) {
     let fb = &mut l.fb;
     fb.clear();
     let pointer = l.frame.pointer.map(|at| Pointer { edge: dock_edge(), at });
+    // No shadow: the desktop would blur what is behind it as well.
     fb.panel(left, top, panel.w as u32, panel.h as u32, RADIUS,
-        &Panel { spread: 24, shadow: 0x48000000, pointer, ..tooltip_panel() });
+        &Panel { fill: (tooltip_bg() & 0x00FFFFFF) | 0xB8000000, shadow: 0, pointer, ..tooltip_panel() });
 
     let (sx, sy) = (search.x + ox, search.y + oy);
     fb.fill_rounded_rect(sx, sy, search.w as u32, search.h as u32, 12, faint(if is_light() { 0x10 } else { 0x1A }));

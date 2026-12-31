@@ -5,6 +5,7 @@ SymGetOptions=forward:wxegdi.dll!SymGetOptions
 SymCleanup=forward:wxegdi.dll!SymCleanup
 SymGetModuleBase64=forward:wxegdi.dll!SymGetModuleBase64
 SymFromAddr=forward:wxegdi.dll!SymFromAddr
+UnDecorateSymbolName=forward:wxegdi.dll!UnDecorateSymbolName
 SymFunctionTableAccess64=forward:wxegdi.dll!SymFunctionTableAccess64
 SymGetSearchPathW=forward:wxegdi.dll!SymGetSearchPathW
 SymSetSearchPathW=forward:wxegdi.dll!SymSetSearchPathW

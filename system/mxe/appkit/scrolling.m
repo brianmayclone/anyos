@@ -25,6 +25,11 @@ static CGFloat needed(CGFloat from, CGFloat length, CGFloat at, CGFloat room) {
   // A scroll view may lie in another one.
   return [s scrollRectToVisible:[c convertRect:NSIntersectionRect(r, [c bounds]) toView:s]] || moved;
 }
+// While the mouse is held outside of what is visible.
+- (BOOL)autoscroll:(NSEvent *)e {
+  const NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil];
+  return !NSPointInRect(p, [self visibleRect]) && [self scrollRectToVisible:NSMakeRect(p.x, p.y, 1, 1)];
+}
 - (void)scrollPoint:(NSPoint)p {
   NSScrollView *s = [self enclosingScrollView];
   NSClipView *c = [s contentView];

@@ -492,6 +492,34 @@ static int customs(void) {
     return 0;
 }
 
+// An editor draws a line of text into a target of its own, flushes it, uses its
+// bitmap, and goes on with the next line, all without EndDraw.
+static int flushed(void) {
+    static const float size[] = {8, 8};
+    static const float red[] = {1, 0, 0, 1}, green[] = {0, 1, 0, 1}, all[] = {0, 0, 8, 8}, below[] = {0, 8, 8, 16};
+    Object *line, *bitmap;
+    CHECK(110, !FN(context, 12, unsigned, const float *, void *, void *, unsigned, Object **)(context, size, 0, 0, 0, &line));
+    CHECK(111, !FN(line, 57, unsigned, Object **)(line, &bitmap));
+    void (*show)(Object *, Object *, const float *, float, unsigned, const float *) =
+        FN(context, 26, void, Object *, const float *, float, unsigned, const float *);
+    void (*paint)(Object *, const float *) = FN(line, 47, void, const float *);
+    unsigned (*flush)(Object *, void *, void *) = FN(line, 42, unsigned, void *, void *);
+    begin(0, 0, 0, 1);
+    FN(line, 48, void)(line);
+    paint(line, red);
+    CHECK(112, !flush(line, 0, 0));
+    show(context, bitmap, all, 1, 0, 0);
+    paint(line, green);
+    CHECK(113, !flush(line, 0, 0));
+    show(context, bitmap, below, 1, 0, 0);
+    CHECK(114, !FN(line, 49, unsigned, void *, void *)(line, 0, 0));
+    CHECK(115, !end());
+    CHECK(116, near(pixels[4][4], 0xffff0000) && near(pixels[12][4], 0xff00ff00) && near(pixels[20][4], 0xff000000));
+    DROP(bitmap);
+    DROP(line);
+    return 0;
+}
+
 void mainCRTStartup(void) {
     int code = setup();
     if (!code) code = blends();
@@ -499,5 +527,6 @@ void mainCRTStartup(void) {
     if (!code) code = effects();
     if (!code) code = layers();
     if (!code) code = customs();
+    if (!code) code = flushed();
     ExitProcess((unsigned)code);
 }

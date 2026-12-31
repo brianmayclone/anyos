@@ -86,6 +86,25 @@ static MSI_HANDLERS: [AtomicU64; MSI_VECTOR_COUNT] = {
     [NULL; MSI_VECTOR_COUNT]
 };
 
+/// The device behind each vector: PCI address, vendor and device number.
+static OWNERS: [AtomicU64; MSI_VECTOR_COUNT] = [const { AtomicU64::new(0) }; MSI_VECTOR_COUNT];
+
+/// Remember for diagnostics who uses a vector.
+pub fn set_owner(vector: u8, dev: &PciDevice) {
+    if let Some(owner) = vector.checked_sub(MSI_VECTOR_BASE).and_then(|i| OWNERS.get(i as usize)) {
+        let address = (dev.bus as u64) << 8 | (dev.device as u64) << 3 | dev.function as u64;
+        owner.store(address << 32 | (dev.vendor_id as u64) << 16 | dev.device_id as u64, Ordering::Release);
+    }
+}
+
+/// Interrupt number (vector minus 32) and device of each vector with a known owner
+pub fn owners() -> alloc::vec::Vec<[u64; 2]> {
+    OWNERS.iter().enumerate()
+        .map(|(i, owner)| [(MSI_VECTOR_BASE as usize - 32 + i) as u64, owner.load(Ordering::Acquire)])
+        .filter(|[_, owner]| *owner != 0)
+        .collect()
+}
+
 /// Allocate a free MSI vector. Returns None if all vectors are exhausted.
 pub fn alloc_vector() -> Option<u8> {
     for i in 0..MSI_VECTOR_COUNT {
@@ -111,6 +130,7 @@ pub fn free_vector(vector: u8) {
     let bit = i % 64;
     MSI_ALLOC_BITMAP[word].fetch_and(!(1u64 << bit), Ordering::Release);
     MSI_HANDLERS[i].store(0, Ordering::Release);
+    OWNERS[i].store(0, Ordering::Release);
 }
 
 /// Register an IRQ handler for an MSI vector.
@@ -261,6 +281,7 @@ pub fn find_msix_cap(dev: &PciDevice) -> Option<MsixCapability> {
 pub fn enable_msi(dev: &PciDevice) -> Option<u8> {
     let cap = find_msi_cap(dev)?;
     let vector = alloc_vector()?;
+    set_owner(vector, dev);
     let apic_id = crate::arch::x86::apic::lapic_id();
 
     let addr = msi_address(apic_id);

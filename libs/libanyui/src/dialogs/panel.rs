@@ -3,6 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::fs::DirEntry;
+use anyos_std::user_dirs::{windows::{self, Place}, Account};
 
 use super::types::Types;
 
@@ -43,6 +44,16 @@ impl Panel {
         panel.drive = next();
         panel.types = Types::parse(&next(), &next());
         Some(panel)
+    }
+
+    /// The folder to show for `path`. The program sees the folders of the user
+    /// on its drive C, where only empty ones with the same names stand for them.
+    pub fn place(&self, path: &str, account: Option<&Account>) -> Option<String> {
+        let rest = path.strip_prefix(self.drive.as_str()).filter(|rest| !self.drive.is_empty() && rest.starts_with('/'))?;
+        match windows::real(rest, account?)? {
+            Place::Real(place) => Some(place),
+            Place::Drive(_) => None,
+        }
     }
 
     fn has(&self, flag: u32) -> bool {
@@ -111,6 +122,19 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_of_the_user_on_drive_c() {
+        let p = Panel::parse("1\x1F\x1F\x1F\x1F\x1F\x1F/w").unwrap();
+        let anna = Account::new(1000, "/Users/anna");
+        let place = |path| p.place(path, anna.as_ref());
+        assert_eq!(place("/w/Users/anna/Documents/a").as_deref(), Some("/Users/anna/Documents/a"));
+        for same in ["/w", "/w/Users/anna", "/w/Users/anna/AppData", "/w/Users/root/Documents", "/ww/Users/anna/Documents", "/Users/anna/Documents"] {
+            assert_eq!(place(same), None, "{same}");
+        }
+        assert_eq!(p.place("/w/Users/anna/Documents", None), None);
+        assert_eq!(Panel::parse("1").unwrap().place("/Users/anna/Documents", anna.as_ref()), None);
+    }
 
     #[test]
     fn names_and_extensions() {

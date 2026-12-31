@@ -155,6 +155,18 @@ pub fn pour(s: &mut GameState) -> bool {
 /// Throw out the line of the rod in the hand. False without one.
 pub fn cast(s: &mut GameState) -> bool {
     let (me, pos) = (own(s), place(s));
+    if super::ride::rests(s) {
+        if s.sim.angling.line(me).is_none() {
+            match &mut s.session {
+                Session::Guest { client, .. } => client.send(ToServer::Cast([0.0, 0.0, 1.0])),
+                _ => s.sim.toss(me),
+            }
+            if let Some(sound) = &mut s.sound {
+                sound.near(crate::audio::sounds::CAST, 0.5);
+            }
+        }
+        return true;
+    }
     if s.inventory.selected_block() != Some(block::ROD) || s.player.seat.is_some() || crate::angling::dives(&s.sim.world, pos) {
         return false;
     }

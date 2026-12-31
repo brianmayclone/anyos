@@ -13,9 +13,10 @@ use alloc::vec::Vec;
 use libgl_client as gl;
 
 // The core, under the names it had when it was a part of this program.
-use libforger::{angling, archery, beacon, block, campaign, circuit, clock, diving, fire, gait, goals, hearth, held, inventory, lab, land, life, machines, math, noise, outside, physics, plants, prints, reactor, relief, research, rest, sim, story, survival, tokamak, weather, world};
+use libforger::{angling, archery, beacon, block, campaign, circuit, clock, diving, fire, gait, goals, hearth, held, inventory, lab, land, life, machines, math, music, noise, outside, physics, plants, prints, reactor, relief, research, rest, sim, story, survival, tokamak, weather, world};
 
 mod advice;
+mod almanac;
 mod audio;
 mod quiet;
 mod caverns;
@@ -55,6 +56,9 @@ mod state;
 mod surface;
 #[allow(dead_code)] // The tool that paints them uses more of it.
 mod textures;
+mod terminal;
+mod reader;
+mod tome;
 mod theatre;
 #[cfg_attr(not(target_family = "wasm"), path = "touch/none.rs")]
 mod touch;

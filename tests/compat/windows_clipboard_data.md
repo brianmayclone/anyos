@@ -347,3 +347,44 @@ owner and marker until it closed the clipboard. On reopening it read B
 and the marker was gone. All four combinations failed exclusion.
 The calls were ordered by waiting for the child to exit. There were
 no simultaneous writes or measurements of propagation time.
+
+### Text between two editors (#2864)
+
+Run `python3 tests/compat/windows_npp_clipboard.py --base BASE --nvme
+--zip NPP_ZIP --output NEW_DIRECTORY` with the original Notepad++ 8.9.9.1
+portable x64 archive. Use the stock 1024×768 desktop and an offline
+disposable root session. The probe injects two short UTF-8 files, selects
+text with the keyboard, changes focus with the mouse, pastes with Ctrl+V
+and saves in each editor. After sync and VM stop it checks every byte,
+including the original first lines and each editor's own line ending.
+
+On 0.6.9436 the first interactive run used the 9436-lxe publication
+(manifest 5e8414f8ff). The kernel ELF, compositor, Finder, libanyui, WXE,
+wxeui and native Notepad matched the candidate build. Native Notepad saved
+`Native Grüße 🦊`, LF and `Windows Äpfel 🥝` (39 bytes). Notepad++ saved
+the lines in reverse order with CRLF (40 bytes). This covers plain text.
+It does not check rich text, image transfer or the appearance of the emoji.
+
+### Automated Finder file-list exchange
+
+Build the three probes above and run the following in a fresh output directory
+on a clean 1024×768 baseline. Use a Finder build containing the exFAT copy
+mode fix from #3024. Omit `--finder` once the baseline includes that fix.
+
+```sh
+python3 tests/compat/finder_windows_clipboard.py --probes "$PROBES" \
+    --nvme --build "$BASE" --base "$BASE" --finder "$FINDER" --output "$OUT"
+```
+
+As a standard user, Finder copies both entries with Ctrl+A and Ctrl+C.
+Each Windows reader checks their display order after Finder exits.
+Before each Windows writer runs, the native peer replaces the list with
+control text. After the writer exits, the peer checks the URI list in
+reverse order and Finder pastes with Ctrl+V into a new directory.
+The stopped disk must contain both original files and both pairs of
+copies with matching names, bytes and modes. The copies belong to the
+standard account. These probes use CF_HDROP directly on the Windows side.
+
+Repeat with `--lowercase-drive` and a different output directory to open
+the same source through `/system` instead of `/System`. Both variants
+require the same successful results.

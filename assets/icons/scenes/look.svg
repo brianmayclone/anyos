@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 200">
+<!-- Half bright, half dark: the look of the desktop -->
+<defs>
+<linearGradient id="sceneblue" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#a9cdf3"/><stop offset="1" stop-color="#4a7fc4"/></linearGradient>
+<linearGradient id="wavea" x1="0" y1="0" x2="1" y2="0.4"><stop offset="0" stop-color="#6fa8f2"/><stop offset="1" stop-color="#8f86e6"/></linearGradient>
+<linearGradient id="waveb" x1="0" y1="0" x2="1" y2="0.3"><stop offset="0" stop-color="#8f9df0"/><stop offset="1" stop-color="#b79be8"/></linearGradient>
+</defs>
+<rect width="560" height="200" fill="url(#sceneblue)"/>
+<path d="M0 104C110 62 214 82 316 112S492 128 560 84V200H0z" fill="url(#wavea)" fill-opacity="0.5"/>
+<path d="M0 162C96 128 196 142 296 164S474 176 560 134V200H0z" fill="url(#waveb)" fill-opacity="0.7"/>
+<circle cx="280" cy="103" r="54" fill="#1d3b70" fill-opacity="0.18"/>
+<circle cx="280" cy="99" r="54" fill="#ffffff"/>
+<path d="M280 53.5a45.500 45.500 0 0 1 0 91z" fill="#27325e"/>
+<path d="M280.500 56a43 43 0 0 0 0 86" fill="none" stroke="#27325e" stroke-width="5"/>
+</svg>

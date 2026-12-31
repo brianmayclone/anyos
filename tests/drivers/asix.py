@@ -18,9 +18,144 @@ from ethernet_peer import CLIENT, SERVER, Peer, echo, ip_packet
 DEVICE = bytes.fromhex('12 01 0002 ff ff 00 40 950b 2077 0100 000000 01')
 
 
+def packet(frame):
+    n = len(frame)
+    return pack('<HH', n, n ^ 65535) + frame + bytes(n % 2)
+
+
+def unpack_ax88772(block, mps):
+    """Return a frame only after validating the complete USB OUT transfer."""
+    check(len(block) >= 4, 'short TX header')
+    size, inverse = unpack('<HH', block[:4])
+    check(size ^ inverse == 65535 and 14 <= size <= 1514, 'TX length')
+    end = 4 + size
+    check(len(block) >= end, f'short TX frame: buffered {len(block)}, expected at least {end}')
+    padding = bytes.fromhex('0000ffff') if end % mps == 0 else b''
+    check(block[end:] == padding, 'TX padding')
+    return bytes(block[4:end])
+
+
+class EchoTrace:
+    """Track variable-size probes at the two ends of the usbredir fixture."""
+    def __init__(self, count):
+        self.count = count
+        self.stages = {}
+        self.headers = {}
+
+    def sequence(self, frame, kind):
+        if (len(frame) < 42 or frame[12:15] != b'\x08\x00\x45' or frame[23] != 1
+                or frame[34:36] != bytes([kind, 0]) or frame[38:40] != b'\x00\x05'):
+            return None
+        seq, = unpack('!H', frame[40:42])
+        if seq >= self.count:
+            return None
+        return seq
+
+    def outgoing(self, block, token):
+        if len(block) < 46:
+            return
+        seq = self.sequence(block[4:46], 0)
+        if seq is not None:
+            # After an aborted transfer this buffer may contain a later write.
+            self.stages[seq] = f'USB OUT buffered ({len(block)} bytes, token {token})'
+
+    def decode_out(self, block, mps, fragments):
+        """Describe observed usbredir boundaries on failure, never salvage a reply."""
+        try:
+            return unpack_ax88772(block, mps)
+        except RuntimeError as error:
+            details = []
+            for offset, token, stamp in fragments:
+                gap = (stamp - fragments[0][2]) // 1_000_000
+                detail = f"offset={offset} token={token} +{gap}ms"
+                seq = self.sequence(block[offset + 4:offset + 46], 0)
+                if seq is not None:
+                    payload = echo(0, seq, self.count)
+                    size = 34 + len(payload)
+                    if block[offset:offset + 4] == pack('<HH', size, size ^ 65535):
+                        detail += f" echo-header={seq}"
+                        if block[offset + 38:offset + 4 + size] == payload:
+                            detail += " complete-icmp"
+                details.append(detail)
+            raise RuntimeError(f"{error} USB OUT fragments: {', '.join(details)}") from error
+
+    def record(self, frame, kind):
+        seq = self.sequence(frame, kind)
+        if seq is not None:
+            self.stages[seq] = 'queued' if kind == 8 else 'reply decoded'
+        return seq
+
+    def aggregate(self, seq, block):
+        # The AX88772 fixture prepends one padded 64-byte record.
+        if seq is not None:
+            self.headers[seq] = (len(block), block[:4], block[64:68])
+
+    def sent(self, seq, token):
+        if seq is not None:
+            self.stages[seq] = f'last USB IN fragment sent (token {token})'
+
+    def report(self, replies):
+        seq = next((i for i in range(self.count) if i not in replies), None)
+        if seq is not None:
+            result = f"first missing echo {seq}: {self.stages.get(seq, 'not seen by fixture')}"
+            if seq in self.headers:
+                size, first, second = self.headers[seq]
+                result += f" AX88772 n={size} h0={first.hex()} h64={second.hex()}"
+            return result
+        return f"{sum(stage == 'reply decoded' for stage in self.stages.values())} replies decoded"
+
+
+class DelayedReceive:
+    """Hold the first variable echo on the USB side while still serving control."""
+    poll = ((64, 6, 0, 0, 0), (192, 7, 16, 1, 2), (192, 7, 16, 1, 2),
+            (192, 7, 16, 4, 2), (192, 7, 16, 5, 2), (64, 10, 0, 0, 0))
+
+    def __init__(self, milliseconds):
+        self.seconds = milliseconds / 1000
+        self.start = None
+        self.released = None
+        self.status = Event()
+        self.position = 0
+
+    def hold(self, seq, now):
+        if seq != 0 or self.released is not None:
+            return False
+        if self.start is None:
+            self.start = now
+        if now < self.start + self.seconds:
+            return True
+        self.released = now
+        print(f"USB IN echo 0 held for {now - self.start:.3f}s", flush=True)
+        return False
+
+    def timeout(self, now):
+        if self.start is not None and self.released is None:
+            return max(0, self.start + self.seconds - now)
+        return 45
+
+    def control(self, request, now):
+        if self.start is None or self.status.is_set():
+            return
+        if request == self.poll[0]:
+            print(f"PHY start +{now - self.start:.3f}s from hold", flush=True)
+        if self.released is None:
+            return
+        # Ignore partial polls straddling release. Both latched status reads
+        # and the final handoff to hardware MII control must be observed.
+        if request == self.poll[self.position]:
+            self.position += 1
+        else:
+            self.position = int(request == self.poll[0])
+        if self.position == len(self.poll):
+            print(f"PHY poll served +{now - self.released:.3f}s after release", flush=True)
+            self.status.set()
+
+
 class Cable(Peer):
     def __init__(self, sock, benchmark, transport, variable_count):
         self.transport = transport
+        self.delay = None
+        self.trace = EchoTrace(variable_count)
         self.name = {ax88179_peer: b"AX88179", smsc95xx_peer: b"LAN95xx", None: b"AX88772"}[transport]
         self.benchmark = benchmark
         super().__init__(sock, variable_count)
@@ -28,8 +163,17 @@ class Cable(Peer):
         self.stopped = Event()
         self.restarted = Event()
 
+    def variable_echoes(self):
+        try:
+            super().variable_echoes()
+        finally:
+            print(self.name.decode(), self.trace.report(self.replies), flush=True)
+
     def exercise(self, guest):
         super().exercise(guest)
+        if self.delay:
+            check(self.delay.status.wait(2), 'no complete PHY poll after delayed receive')
+            print("PASS PHY poll after delayed USB IN")
         if not self.benchmark:
             return
 
@@ -92,10 +236,6 @@ def emulate(listener, controller, lan, cable):
                 types[ep], packets[ep] = 2, mps
             send(5, types + intervals + bytes(32) + pack('<32H', *packets))
 
-        def packet(frame):
-            n = len(frame)
-            return pack('<HH', n, n ^ 65535) + frame + bytes(n % 2)
-
         def control(req, bm, value, index, payload):
             if req == 6 and bm == 128:
                 return {0x100: device, 0x200: config}.get(value)
@@ -123,24 +263,30 @@ def emulate(listener, controller, lan, cable):
         send(0, pack('<64sI', b'USB NIC fixture', 0x72))
         states, incoming, replies = [], [], []
         outgoing = bytearray()
+        fragments = []
         header_size = 12
         burst = []
         while True:
-            ready = select.select([sock, lan], [], [], 45)[0]
-            check(ready, 'timeout')
+            timeout = cable.delay.timeout(time.monotonic()) if cable.delay else 45
+            ready = select.select([sock, lan], [], [], timeout)[0]
+            check(ready or timeout < 45, 'timeout')
             if lan in ready:
                 length, = unpack('!I', lan.recv(4, socket.MSG_WAITALL))
                 frame = lan.recv(length, socket.MSG_WAITALL)
                 if length == 60 and frame[23] == 1 and frame[34] == 8:
                     burst.append(frame)
                     if len(burst) == 16:
-                        replies.append(transport.block(burst) if transport else
-                                       b''.join(map(packet, burst)) + bytes.fromhex('0000ffff'))
+                        block = (transport.block(burst) if transport else
+                                 b''.join(map(packet, burst)) + bytes.fromhex('0000ffff'))
+                        replies.append((block, None))
                         burst.clear()
                 else:
                     filler = CLIENT + SERVER + b'\x88\xb5' + bytes(45)
-                    replies.append(transport.block([filler, frame]) if transport else
-                                   packet(filler) + packet(frame))
+                    block = transport.block([filler, frame]) if transport else packet(filler) + packet(frame)
+                    seq = cable.trace.record(frame, 8)
+                    if transport is None:
+                        cable.trace.aggregate(seq, block)
+                    replies.append((block, seq))
             if sock in ready:
                 header = sock.recv(header_size, socket.MSG_WAITALL)
                 if not header:
@@ -162,6 +308,8 @@ def emulate(listener, controller, lan, cable):
                     result = (result or b'')[:size]
                     n = len(result) if bm & 128 else size
                     send(100, pack('<4B3H', ep, req, bm, status, value, index, n) + result, ident)
+                    if cable.delay and status == 0:
+                        cable.delay.control((bm, req, value, index, size), time.monotonic())
                 elif kind == 101:
                     ep, _, n, stream, high = unpack('<BBHIH', data[:10])
                     if ep == 129:
@@ -171,27 +319,37 @@ def emulate(listener, controller, lan, cable):
                             incoming.append((ident, n))
                     else:
                         check(ep == 2, 'wrong output endpoint')
+                        if not transport and len(data) > 10:
+                            fragments.append((len(outgoing), ident, time.monotonic_ns()))
                         outgoing.extend(data[10:])
                         if transport:
                             assert registers.active
                             frame = transport.unpack_packet(outgoing, mps)
                             if frame:
+                                cable.trace.record(frame, 0)
                                 lan.sendall(pack('!I', len(frame)) + frame)
                                 outgoing.clear()
-                        elif n % mps:
-                            size, inverse = unpack('<HH', outgoing[:4])
-                            check(size ^ inverse == 65535 and 14 <= size <= 1514, 'TX length')
-                            check(outgoing[4+size:] == (bytes.fromhex('0000ffff') if (size+4)%mps == 0 else b''), 'padding')
-                            lan.sendall(pack('!I', size) + outgoing[4:4+size])
-                            outgoing.clear()
+                        else:
+                            cable.trace.outgoing(outgoing, ident)
+                            if n % mps:
+                                frame = cable.trace.decode_out(outgoing, mps, fragments)
+                                fragments.clear()
+                                cable.trace.record(frame, 0)
+                                lan.sendall(pack('!I', len(frame)) + frame)
+                                outgoing.clear()
                         send(101, data[:10], ident)
             while incoming and replies:
+                block, seq = replies[0]
+                if cable.delay and cable.delay.hold(seq, time.monotonic()):
+                    break
                 token, limit = incoming.pop(0)
-                data = replies[0][:limit]
-                replies[0] = replies[0][limit:]
-                if not replies[0]:
-                    replies.pop(0)
+                data = block[:limit]
                 send(101, pack('<BBHIH', 129, 0, len(data), 0, 0) + data, token)
+                if len(data) == len(block):
+                    cable.trace.sent(seq, token)
+                    replies.pop(0)
+                else:
+                    replies[0] = (block[limit:], seq)
         if transport:
             assert registers.active and cable.restarted.is_set()
             return
@@ -203,8 +361,10 @@ if __name__ == '__main__':
     family = parser.add_mutually_exclusive_group()
     family.add_argument('--ax88179', action='store_const', dest='transport', const=ax88179_peer)
     family.add_argument('--smsc95xx', action='store_const', dest='transport', const=smsc95xx_peer)
-    parser.add_argument('--variable-count', type=int, choices=(256, 4096), default=256,
-                        help='variable-size echoes in batches of eight after reconnect (default 256)')
+    parser.add_argument('--variable-count', type=int, choices=(256, 4096, 16384, 61440), default=256,
+                        help='variable-size echoes in batches of eight after reconnect (default 256, reserve 4096 IDs for benchmark)')
+    parser.add_argument('--delay-in', type=int, choices=(50, 600, 2000),
+                        help='hold the first AX88772 echo (milliseconds); 2000 outlasts the wait of the driver')
     parser.add_argument('--benchmark', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
@@ -212,12 +372,16 @@ if __name__ == '__main__':
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     parser.add_argument('--controller', choices=('qemu-xhci','pci-ohci'), default='qemu-xhci')
     args = parser.parse_args()
+    if args.delay_in and args.transport:
+        parser.error('--delay-in requires AX88772')
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(Path(tmp)/'device'))
         listener.listen()
         left,right=socket.socketpair()
         with left,right,ThreadPoolExecutor(max_workers=1) as pool:
             peer = Cable(left, args.benchmark, args.transport, args.variable_count)
+            if args.delay_in:
+                peer.delay = DelayedReceive(args.delay_in)
             fixture=pool.submit(emulate,listener,args.controller,right,peer)
             try:
                 run(args,Path(tmp)/'monitor',peer)

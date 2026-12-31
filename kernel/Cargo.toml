@@ -27,6 +27,7 @@ amdvi-guest-test = []
 amdvi-fault-test = ["amdvi-guest-test"]
 
 [dependencies]
+libkeymap = { path = "../libs/libkeymap" }
 bt-classic-sbc = { version = "=0.0.6", default-features = false }
 # Kernel code must not dispatch into SIMD implementations.
 sha2 = { version = "0.10.9", default-features = false, features = ["force-soft"] }
@@ -40,6 +41,7 @@ libgpu_abi = { path = "../libs/libgpu_abi" }
 libinf = { path = "../libs/libinf" }
 libiso = { path = "../libs/libiso" }
 libregstore = { path = "../libs/libregstore" }
+libuserdirs = { path = "../libs/libuserdirs" }
 libwifi = { path = "../libs/libwifi", features = ["station"] }
 libwxeui = { path = "../libs/libwxeui" }
 # Wire-Typen für das In-Kernel-FUSE-Subsystem (Request/Reply-Enums +

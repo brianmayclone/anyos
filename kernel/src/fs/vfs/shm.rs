@@ -346,6 +346,12 @@ pub(crate) fn rename(old: &str, new: &str) -> Result<(), FsError> {
     retire(new, || super::rename(old, new))
 }
 
+/// `change` puts something else in the place of `path`. Whoever has the old file
+/// open keeps it.
+pub(super) fn replacing(path: &str, change: impl FnOnce() -> Result<(), FsError>) -> Result<(), FsError> {
+    retire(path, change)
+}
+
 /// The same for the file behind an open description. It fails if that file does
 /// not have the name `old` any more.
 pub(crate) fn rename_open(id: u32, old: &str, new: &str) -> Result<(), FsError> {

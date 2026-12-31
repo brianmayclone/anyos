@@ -1,6 +1,6 @@
 //! rustc --edition 2021 --test tests/event_bus.rs -o build/event_bus && build/event_bus
 //! Run the kernel bus with host locks. Record every scheduler wake and check
-//! that it runs after dropping the bus lock. The guest test covers actual waits.
+//! that it runs under the bus lock, and news of window hosts after it. The guest test covers actual waits.
 #![allow(dead_code)]
 extern crate alloc;
 
@@ -55,7 +55,8 @@ mod task {
         static WOKEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
         pub fn wake_thread(tid: u32) {
-            assert!(!crate::bus::is_any_bus_locked());
+            // Off the list and awake in one step: a sender can end in between.
+            assert!(crate::bus::is_any_bus_locked());
             WOKEN.lock().unwrap().push(tid);
         }
 
@@ -74,7 +75,7 @@ mod bus;
 
 // One test, since the lock checks see every bus of this process.
 #[test]
-fn bus_wakes_without_its_lock() {
+fn bus_wakes_under_its_lock() {
     broadcast_fanout_timeouts_and_teardown();
     window_host_is_told();
     requests_stay_private();

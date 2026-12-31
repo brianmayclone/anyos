@@ -64,16 +64,31 @@ impl Drop for Secret {
     }
 }
 
+const WPA2_HELPS: &str = "Not supported yet. Set the router to WPA2 or WPA2/WPA3.";
+
+/// Why this adapter cannot join such a network, and what helps
+pub fn unsupported(security: WifiSecurity) -> &'static str {
+    match security {
+        s if s.personal() => WPA2_HELPS,
+        WifiSecurity::WpaEnterprise | WifiSecurity::Wpa2Enterprise | WifiSecurity::Wpa3Enterprise => {
+            "Networks that ask for a user name are not supported yet."
+        }
+        _ => "The protection of this network is not supported yet.",
+    }
+}
+
 /// Why the last attempt failed and what helps, for the user
 fn refusal() -> &'static str {
     match radio::wifi_refusal() {
         Some(WifiRefusal::Password) => "The password does not fit this network.",
         Some(WifiRefusal::Handshake) => "Not connected. Check the password.",
-        Some(WifiRefusal::Association) => "No answer. Move closer to the router.",
+        Some(WifiRefusal::Interrupted) => "The sign-in did not finish. Try again.",
+        // Also a list of allowed devices, or too many of them
+        Some(WifiRefusal::Association) => "No answer or refused. Move closer or check the router.",
         Some(WifiRefusal::Name | WifiRefusal::Protection) => {
             "The network has changed. Search again."
         }
-        Some(WifiRefusal::Unsupported) => "The encryption of this network is not supported yet.",
+        Some(WifiRefusal::Unsupported) => WPA2_HELPS,
         None => "Unable to join this network",
     }
 }
@@ -109,6 +124,8 @@ pub struct Wireless<const ROWS: usize> {
     pub view: View,
     pub message: &'static str,
     pub offset: usize,
+    /// Keep typed passwords only in memory until `keep`: nobody has signed in.
+    pub hold: bool,
     known: Vec<Profile>,
     /// Networks without a saved password, so nobody asks for them twice
     strange: Vec<BssInfo>,
@@ -131,6 +148,7 @@ impl<const ROWS: usize> Wireless<ROWS> {
             view: View::List,
             message: "",
             offset: 0,
+            hold: false,
             known: Vec::new(),
             strange: Vec::new(),
             pending: None,
@@ -304,6 +322,12 @@ impl<const ROWS: usize> Wireless<ROWS> {
         self.settle();
     }
 
+    /// Store the passwords that were held back, for the user of this process.
+    pub fn keep(&mut self) {
+        self.hold = false;
+        self.known.iter().for_each(save);
+    }
+
     fn settle(&mut self) {
         if self.busy() {
             return;
@@ -311,13 +335,17 @@ impl<const ROWS: usize> Wireless<ROWS> {
         if let Some((profile, remember)) = self.pending.take() {
             if !self.current(&profile.ap) {
                 self.message = refusal();
-                if profile.ap.security.personal() && password_to_blame() {
+                let again = radio::wifi_refusal() == Some(WifiRefusal::Interrupted);
+                if again && profile.ap.security.personal() {
+                    // The password may be right, so nobody has to type it again.
+                    self.view = View::Prompt { ap: profile.ap, key: profile.key, remember };
+                } else if profile.ap.security.personal() && password_to_blame() {
                     self.view = View::Prompt { ap: profile.ap, key: Secret::new(), remember };
                 }
             } else if remember {
                 self.last_attempt = None;
-                if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-                    let _ = keyring.store(&profile_name(&profile.ap), profile.key.value());
+                if !self.hold {
+                    save(&profile);
                 }
                 self.known.retain(|p| !same(&p.ap, &profile.ap));
                 self.strange.retain(|b| !same(b, &profile.ap));
@@ -463,6 +491,12 @@ impl<const ROWS: usize> Wireless<ROWS> {
             }
         }
         changed
+    }
+}
+
+fn save(profile: &Profile) {
+    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+        let _ = keyring.store(&profile_name(&profile.ap), profile.key.value());
     }
 }
 

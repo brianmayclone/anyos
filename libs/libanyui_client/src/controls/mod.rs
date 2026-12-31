@@ -26,6 +26,8 @@ mod progressbar;
 mod radiobutton;
 mod searchfield;
 mod segmented;
+mod suggestion_list;
+mod tile_grid;
 mod timeline;
 mod findbar;
 mod slider;
@@ -124,6 +126,8 @@ pub use expander::Expander;
 pub use flowpanel::FlowPanel;
 pub use groupbox::GroupBox;
 pub use listbox::ListBox;
+pub use suggestion_list::{Suggestion, SuggestionList};
+pub use tile_grid::{TileGrid, TilePicture};
 pub use navigationbar::NavigationBar;
 pub use radiogroup::RadioGroup;
 pub use scrollview::ScrollView;
@@ -138,7 +142,7 @@ pub use view::View;
 pub use window::{
     Window, WIN_FLAG_ALPHA_HIT_TEST, WIN_FLAG_ALWAYS_ON_TOP, WIN_FLAG_BORDERLESS,
     WIN_FLAG_NOT_RESIZABLE, WIN_FLAG_NO_CLOSE, WIN_FLAG_NO_MAXIMIZE, WIN_FLAG_NO_MINIMIZE,
-    WIN_FLAG_NO_ACTIVATE, WIN_FLAG_NO_FOCUS_ON_CLICK, WIN_FLAG_DESKTOP, WIN_FLAG_SHADOW, WIN_FLAG_SKIP_TASKBAR,
+    WIN_FLAG_NO_ACTIVATE, WIN_FLAG_NO_FOCUS_ON_CLICK, WIN_FLAG_DESKTOP, WIN_FLAG_SHADOW, WIN_FLAG_SKIP_TASKBAR, WIN_FLAG_OWN_F10,
 };
 
 pub use filedialog::{FileDialog, FilePanel};

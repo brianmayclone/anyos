@@ -53,6 +53,7 @@ struct Row {
     format: &'static str,
 }
 
+const EDITOR: &str = "/System/sbin/fdisk";
 struct Job {
     tid: u32,
     pipe: u32,
@@ -417,9 +418,10 @@ impl Window {
         self.summary.set_text("");
         self.header.set_text(tr("Storage"));
         if let Some(d) = &self.disk {
-            let table = Raw::from_disk(d).and_then(|raw| Table::load(&raw)).ok();
-            self.gpt = table.as_ref().is_some_and(|t| t.is_gpt());
-            self.editable = table.is_some() && process::getuid() == 0;
+            let table = libvolume::guest::layout(d);
+            self.gpt = table.as_ref().is_some_and(|t| t.gpt);
+            // Whoever is not root is asked before a change.
+            self.editable = table.is_some();
             self.header.set_text(if d.removable && !self.setup {
                 tr("Removable storage")
             } else {
@@ -431,7 +433,7 @@ impl Window {
             for v in self.devices.iter().filter(|v| v.disk == d.disk) {
                 self.mounted |= v.mount.is_some();
                 if let Some(i) = v.index {
-                    let p = table.as_ref().and_then(|t| t.part(i).ok());
+                    let p = table.as_ref().and_then(|t| t.part(i));
                     let max = p
                         .and_then(|p| table.as_ref().map(|t| t.space(p)))
                         .unwrap_or(v.sectors);
@@ -593,7 +595,7 @@ impl Window {
             status = tr("Unmount all volumes on this disk before editing partitions.");
         }
         if !self.editable {
-            status = tr("Read only. Check disk layout and administrator access.");
+            status = tr("Read only. This disk has no partitions that can be edited.");
         }
         self.buttons();
         self.notice(status, false);
@@ -877,10 +879,22 @@ impl Window {
         if self.job.is_some() {
             return;
         }
+        let admin = process::getuid() == 0;
+        if !apply && !admin {
+            // The check reads the disk itself, which needs the password. So it
+            // happens together with the change, and there is one question.
+            return self.offer(command, "");
+        }
         let args = format!("fdisk {}{}", command, if apply { " --apply" } else { "" });
+        let mounts = command.starts_with("mount ") || command.starts_with("unmount ");
+        let (program, args) = if mounts {
+            (String::from(EDITOR), args)
+        } else {
+            anyos_std::authorization::as_admin(EDITOR, &args)
+        };
         let pipe = ipc::pipe_create(&format!("diskutil-{}", process::getpid()));
         if pipe != 0 && pipe != u32::MAX {
-            let tid = process::spawn_piped("/System/sbin/fdisk", &args, pipe);
+            let tid = process::spawn_piped(&program, &args, pipe);
             if tid > 0 && tid < process::STOPPED {
                 if apply {
                     process::detach(tid);
@@ -894,7 +908,9 @@ impl Window {
                 });
                 self.buttons();
                 self.notice(
-                    if apply {
+                    if apply && !admin && !mounts {
+                        tr("Waiting for an administrator to agree.")
+                    } else if apply {
                         tr("Applying changes. Keep this disk connected.")
                     } else {
                         tr("Checking volume layout and available space…")
@@ -908,6 +924,27 @@ impl Window {
         self.buttons();
         self.notice(tr("Could not start the disk editor."), true);
     }
+    /// Show what a change would do. The button below starts it.
+    fn offer(&mut self, command: String, detail: &str) {
+        let danger = command.starts_with("initialize ") || command.starts_with("format ") || command.starts_with("delete ");
+        let name = command.split(' ').nth(1).unwrap_or("");
+        let sectors = self.devices.iter().find(|d| d.name() == name).map_or(0, |d| d.sectors);
+        let text = plan::describe(&command, sectors, detail, capacity)
+            .unwrap_or_else(|| String::from(detail.get(5..).unwrap_or(&command)));
+        self.preview = Some(command);
+        self.confirm.set_color(if danger {
+            ui::theme::colors().destructive
+        } else {
+            ui::theme::colors().accent
+        });
+        self.confirm
+            .set_text(if danger { tr("Erase") } else { tr("Apply") });
+        self.buttons();
+        self.notice(&text, danger);
+        if danger {
+            self.status.set_mark(ui::Mark::Warning);
+        }
+    }
     fn done(&mut self, job: Job, code: u32) {
         ipc::pipe_close(job.pipe);
         let text = String::from_utf8_lossy(&job.result);
@@ -917,24 +954,10 @@ impl Window {
             .last()
             .unwrap_or("");
         if code == 0 && !job.apply && message.starts_with("PLAN ") {
-            let danger = job.command.starts_with("initialize ") || job.command.starts_with("format ") || job.command.starts_with("delete ");
-            let name = job.command.split(' ').nth(1).unwrap_or("");
-            let sectors = self.devices.iter().find(|d| d.name() == name).map_or(0, |d| d.sectors);
-            let text = plan::describe(&job.command, sectors, message, capacity)
-                .unwrap_or_else(|| String::from(&message[5..]));
-            self.preview = Some(job.command);
-            self.confirm.set_color(if danger {
-                ui::theme::colors().destructive
-            } else {
-                ui::theme::colors().accent
-            });
-            self.confirm
-                .set_text(if danger { tr("Erase") } else { tr("Apply") });
+            self.offer(job.command, message);
+        } else if code == anyos_std::authorization::NOT_ALLOWED {
+            self.notice(tr("Nothing was changed. An administrator has to agree."), true);
             self.buttons();
-            self.notice(&text, danger);
-            if danger {
-                self.status.set_mark(ui::Mark::Warning);
-            }
         } else {
             self.reload(true);
             if job.apply && code == 0 && message.starts_with("OK ") {

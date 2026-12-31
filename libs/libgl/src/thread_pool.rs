@@ -14,6 +14,7 @@ use crate::rasterizer::ClipVertex;
 use crate::rasterizer::FastPathInfo;
 use crate::state::MAX_TEXTURE_UNITS;
 use crate::syscall;
+use crate::worker::*;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Maximum number of worker threads (hard cap).
@@ -106,18 +107,6 @@ struct SubBatch {
 unsafe impl Send for SubBatch {}
 unsafe impl Sync for SubBatch {}
 
-/// Worker state machine.
-const WORKER_IDLE: u32 = 0;
-const WORKER_WORK: u32 = 1;
-const WORKER_BUSY: u32 = 2;
-const WORKER_EXIT: u32 = 3;
-
-/// Per-worker control block.
-#[repr(C)]
-struct WorkerCtl {
-    state: AtomicU32,
-}
-
 /// Global thread pool state.
 static mut POOL: Option<ThreadPool> = None;
 
@@ -186,6 +175,8 @@ fn band_height(fb_h: u32) -> u32 {
 // Worker thread IDs and stacks
 static mut WORKER_TIDS: [u32; MAX_WORKERS] = [0; MAX_WORKERS];
 static mut WORKER_STACKS: [u64; MAX_WORKERS] = [0; MAX_WORKERS];
+/// This program may not wait for threads, so it draws alone after a close.
+static mut ALONE: bool = false;
 static CURRENT_SUB_BATCH: [AtomicU32; MAX_WORKERS + 1] = [
     AtomicU32::new(u32::MAX),
     AtomicU32::new(u32::MAX),
@@ -198,11 +189,9 @@ static CURRENT_SUB_BATCH: [AtomicU32; MAX_WORKERS + 1] = [
 ];
 
 fn worker_exit_stub() {
-    let tid = syscall::getpid();
-    let _ = syscall::kill(tid, 9);
-    loop {
-        syscall::sleep_us(1000);
-    }
+    let _ = syscall::kill(syscall::getpid(), 9);
+    // An app without the capability `process` may not kill, but it may end.
+    syscall::exit(0);
 }
 
 /// Initialize the thread pool with `n` workers.
@@ -321,15 +310,18 @@ fn worker_main(id: usize) {
             // The caller takes the order back if it finishes first.
             match ctl.state.compare_exchange(WORKER_WORK, WORKER_BUSY, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => break,
-                Err(WORKER_EXIT) => return,
+                Err(WORKER_EXIT) => {
+                    ctl.state.store(WORKER_GONE, Ordering::Release);
+                    return;
+                }
                 Err(_) => {}
             }
             if idle_spins < 2000 {
                 core::hint::spin_loop();
+                idle_spins += 1;
             } else {
-                syscall::sleep_ms(1);
+                ctl.sleep();
             }
-            idle_spins = idle_spins.saturating_add(1);
         }
 
         compute_triangles();
@@ -484,6 +476,9 @@ pub fn ensure_pool(_fb_h: u32) {}
 #[cfg(not(feature = "axe"))]
 pub fn ensure_pool(fb_h: u32) {
     unsafe {
+        if ALONE {
+            return;
+        }
         if POOL.is_none() {
             let n = optimal_worker_count();
             crate::serial_println!("[libgl] thread_pool: spawning {} workers", n);
@@ -506,14 +501,16 @@ pub fn shutdown_pool() {
         if let Some(pool) = POOL.as_mut() {
             let n = pool.num_workers;
             for i in 0..n {
-                pool.workers[i].state.store(WORKER_EXIT, Ordering::Release);
+                pool.workers[i].call(WORKER_EXIT);
             }
-            syscall::sleep_us(2000);
             for i in 0..n {
-                if WORKER_STACKS[i] != 0 {
+                if pool.workers[i].ended(WORKER_TIDS[i]) {
                     syscall::munmap(WORKER_STACKS[i], WORKER_STACK_MAPPING_SIZE as u32);
-                    WORKER_STACKS[i] = 0;
+                } else {
+                    // Its stack stays. Another pool would leave more of them.
+                    ALONE = true;
                 }
+                WORKER_STACKS[i] = 0;
                 WORKER_TIDS[i] = 0;
             }
             pool.num_workers = 0;
@@ -705,10 +702,7 @@ fn fill_sub_batch(
     sb.blend_dst = blend_dst;
     sb.fs_ir_ptr = fs_ir;
     // SAFETY: the program belongs to the context and outlives the draw call.
-    sb.discards = unsafe { &*fs_ir }
-        .instructions
-        .iter()
-        .any(|op| matches!(op, crate::compiler::ir::Inst::Discard));
+    sb.discards = unsafe { &*fs_ir }.discards();
     let uni_len = uniforms.len().min(crate::rasterizer::MAX_UNIFORM_SLOTS);
     sb.uniforms_len = uni_len;
     for i in 0..uni_len {
@@ -879,7 +873,7 @@ pub fn flush_frame(ctx: &mut crate::state::GlContext) {
     JOBS.store(jobs, Ordering::Relaxed);
     TRIS.store(pool.tri_count as u32, Ordering::Relaxed);
     for worker in &pool.workers[..n] {
-        worker.state.store(WORKER_WORK, Ordering::Release);
+        worker.call(WORKER_WORK);
     }
     let mut rest = alloc::vec::Vec::new();
     if jobs > 0 {
@@ -904,7 +898,7 @@ pub fn flush_frame(ctx: &mut crate::state::GlContext) {
             continue;
         }
         let mut wait_spins: u32 = 0;
-        while worker.state.load(Ordering::Acquire) != WORKER_IDLE {
+        while worker.state.load(Ordering::Acquire) == WORKER_BUSY {
             if wait_spins < 100 {
                 core::hint::spin_loop();
             } else {

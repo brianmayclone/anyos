@@ -526,6 +526,8 @@ pub enum ControlKind {
     AntiAliasFilterContainer = 50,
     RichTextEditor = 51,
     Timeline = 52,
+    TileGrid = 53,
+    SuggestionList = 54,
 }
 
 impl ControlKind {
@@ -584,6 +586,8 @@ impl ControlKind {
             50 => Self::AntiAliasFilterContainer,
             51 => Self::RichTextEditor,
             52 => Self::Timeline,
+            53 => Self::TileGrid,
+            54 => Self::SuggestionList,
             _ => Self::View,
         }
     }

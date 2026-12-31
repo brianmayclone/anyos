@@ -108,6 +108,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: scheduler::scheduling_tests::background_turn,
         },
         TestCase {
+            name: "pidfd_identity",
+            run: scheduler::pidfd::test,
+        },
+        TestCase {
             name: "lone_runnable",
             run: scheduler::scheduling_tests::lone_runnable,
         },
@@ -171,6 +175,10 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "linux_interval_timer",
             run: crate::syscall::linux::timer_periods,
+        },
+        TestCase {
+            name: "linux_descriptor_names",
+            run: crate::syscall::linux::descriptor_names,
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
@@ -407,6 +415,7 @@ fn test_save_incomplete_not_picked(ctx: &mut TestContext) {
 }
 
 fn test_reaper_frees_unwatched_helper(ctx: &mut TestContext) {
+    scheduler::kunit_finishing_helper(ctx);
     ctx.expect_true(
         scheduler::kunit_reaper_frees_unwatched_helper(),
         "a helper nobody waits for does not keep its kernel stack",

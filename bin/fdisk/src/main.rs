@@ -122,7 +122,7 @@ fn list(which: Option<u8>) -> Result<()> {
             );
         }
         if let Some(t) = table {
-            for (start, len) in t.gaps() {
+            for (start, len) in t.layout().gaps() {
                 println!("  Free     {:10} {:13}   {} MiB", start, len, len / 2048);
             }
         }
@@ -185,9 +185,11 @@ fn edit(args: &[&str], apply: bool) -> core::result::Result<String, String> {
     let [action, name, rest @ ..] = args else {
         return Err("Run fdisk --help for syntax.".into());
     };
-    let dev = find(name)?;
+    const CHANGED: &str = "Selected volume changed. Refresh first.";
+    // A disk that is connected again has another name.
+    let dev = find(name).map_err(|e| if expected.is_some() { CHANGED } else { e })?;
     if expected.is_some_and(|s| s != dev.identity()) {
-        return Err("Selected volume changed. Refresh first.".into());
+        return Err(CHANGED.into());
     }
     if matches!(*action, "mount" | "unmount") && rest.is_empty() {
         return mount(&dev, action, apply).map_err(String::from);

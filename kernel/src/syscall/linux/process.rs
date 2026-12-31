@@ -1380,7 +1380,7 @@ pub(super) fn linux_uname(buf_ptr: u64) -> u64 {
     write_linux_uts_field(buf_ptr, 1, &names[0]);
     write_linux_uts_field(buf_ptr, 2, RELEASE.as_bytes());
     write_linux_uts_field(buf_ptr, 3, b"#1 anyOS lxe Linux ABI");
-    write_linux_uts_field(buf_ptr, 4, b"x86_64");
+    write_linux_uts_field(buf_ptr, 4, personality::machine());
     write_linux_uts_field(buf_ptr, 5, &names[1]);
     0
 }

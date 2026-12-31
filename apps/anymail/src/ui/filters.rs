@@ -105,7 +105,7 @@ impl Filters {
             changed();
         });
         let caption = ui::Label::new(t("Filtered by:"));
-        caption.set_font_size(11);
+        caption.set_font_size(12);
         caption.set_text_color(tc().text_secondary);
         bar.add(&caption);
         let choice = button(&bar, "chevron-down", "Filter messages", tc().accent);
@@ -190,7 +190,7 @@ pub fn fit(a: &mut AppState, force: bool) {
         .set_color(if f.active { tc().selection } else { 0 });
     let name = t(RULES[f.rule].1);
     let needed = ui::measure_text(name, 0, 12).0 + 49;
-    let prefix = ui::measure_text(t("Filtered by:"), 0, 11).0 + 6;
+    let prefix = ui::measure_text(t("Filtered by:"), 0, 12).0 + 6;
     let cats = inbox && f.categories;
     let room = end.saturating_sub(8);
     let full = room >= needed + if cats { 130 } else { 0 };
@@ -206,7 +206,7 @@ pub fn fit(a: &mut AppState, force: bool) {
     let caption = f.active && full && room >= needed + prefix + if cats { 130 } else { 0 };
     f.caption.set_visible(caption);
     f.choice.set_visible(f.active);
-    f.caption.set_position(left.saturating_sub(prefix) as i32, 13);
+    f.caption.set_position(left.saturating_sub(prefix) as i32, 15);
     f.caption.set_size(prefix, 20);
     f.choice.set_tooltip(name);
     f.choice.set_text(if full { name } else { "" });

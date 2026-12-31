@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 200">
+<!-- A card with a person: the first account -->
+<defs>
+<linearGradient id="sceneblue" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#a9cdf3"/><stop offset="1" stop-color="#4a7fc4"/></linearGradient>
+<linearGradient id="wavea" x1="0" y1="0" x2="1" y2="0.4"><stop offset="0" stop-color="#6fa8f2"/><stop offset="1" stop-color="#8f86e6"/></linearGradient>
+<linearGradient id="waveb" x1="0" y1="0" x2="1" y2="0.3"><stop offset="0" stop-color="#8f9df0"/><stop offset="1" stop-color="#b79be8"/></linearGradient>
+<linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fb2f5"/><stop offset="1" stop-color="#7f78dc"/></linearGradient>
+<clipPath id="round"><circle cx="232" cy="100" r="27"/></clipPath>
+</defs>
+<rect width="560" height="200" fill="url(#sceneblue)"/>
+<path d="M0 104C110 62 214 82 316 112S492 128 560 84V200H0z" fill="url(#wavea)" fill-opacity="0.5"/>
+<path d="M0 162C96 128 196 142 296 164S474 176 560 134V200H0z" fill="url(#waveb)" fill-opacity="0.7"/>
+<rect x="180" y="47" width="200" height="112" rx="16" fill="#1d3b70" fill-opacity="0.18"/>
+<rect x="180" y="43" width="200" height="112" rx="16" fill="#ffffff"/>
+<circle cx="232" cy="100" r="31" fill="url(#face)"/>
+<g clip-path="url(#round)" fill="#ffffff">
+<circle cx="232" cy="92" r="11"/>
+<ellipse cx="232" cy="126" rx="21" ry="18"/>
+</g>
+<g fill="#4a6fb0">
+<rect x="282" y="77" width="74" height="10" rx="5"/>
+<rect x="282" y="96" width="58" height="8" rx="4" fill-opacity="0.45"/>
+<rect x="282" y="113" width="66" height="8" rx="4" fill-opacity="0.45"/>
+</g>
+</svg>

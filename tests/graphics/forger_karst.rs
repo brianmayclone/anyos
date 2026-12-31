@@ -61,9 +61,16 @@ use world::World;
 const DT: f32 = 1.0 / 60.0;
 type Cell = [i32; 3];
 
+/// A world as older games made it: all of it is kept.
+fn before(seed: u32, land: u8) -> World {
+    let mut w = World::with_land(seed, land);
+    w.lines.kept = land::kept::Kept::of(&(-600..600).map(|z| [-600, z, 1200]).collect::<Vec<_>>());
+    w
+}
+
 /// A checksum over all blocks of some chunks.
 fn sum(seed: u32, land: u8) -> u32 {
-    let mut w = World::with_land(seed, land);
+    let mut w = before(seed, land);
     let (x, z) = w.start;
     let mut sum = 0x811C_9DC5u32;
     for (i, j) in (-5..5).flat_map(|i| (-5..5).map(move |j| (i * 7, j * 7))) {

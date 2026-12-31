@@ -652,7 +652,11 @@ mod backend {
                     if normal.is_some() {
                         return normal;
                     }
-                    ZONE_DMA.update(|z| z.alloc_frame()).map(frame_to_phys)
+                    let last = ZONE_DMA.update(|z| z.alloc_frame()).map(frame_to_phys);
+                    if last.is_none() {
+                        crate::memory::shortage::missed();
+                    }
+                    last
                 }
             }
         } else {

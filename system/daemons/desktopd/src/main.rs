@@ -17,6 +17,7 @@ anyos_std::entry!(main);
 
 mod drives;
 mod graphics;
+mod old_files;
 mod visit_drivers;
 mod grid;
 use libdesktop::label;
@@ -417,6 +418,7 @@ fn main() {
     let schema = libconf_schema::profile("desktop");
     let _ = schema.register();
     let positions = Positions::load(&schema.read_string("desktop_positions").unwrap_or_default());
+    anyos_std::user_dirs::ensure();
     let directory = volumes::desktop_path().filter(|dir| {
         let mut stat = [0; 7];
         dir.len() < 255
@@ -503,6 +505,8 @@ fn main() {
     let mut ticks = 0;
     user_dirs::ensure();
     let mut programs_read = false;
+    let mut old_files_read = false;
+    let mut old_files: Option<old_files::Notice> = None;
     // The notification service starts together with the desktop.
     let mut wait = 10;
     let mut explained = false;
@@ -520,9 +524,16 @@ fn main() {
             if !programs_read {
                 programs_read = registry::refresh_own();
             }
+            if !old_files_read {
+                old_files_read = true;
+                old_files = old_files::Notice::show();
+            }
             wait = 60;
         }
         desktop().poll();
+        if let Some(folder) = old_files.as_mut().and_then(old_files::Notice::clicked) {
+            finder(folder);
+        }
         if language.apply() {
             let desktop = desktop();
             menu.set_text(&menu_items(DESKTOP_MENU));

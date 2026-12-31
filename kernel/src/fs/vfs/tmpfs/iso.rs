@@ -5,6 +5,7 @@
 use super::*;
 #[cfg(target_arch = "x86_64")]
 use crate::drivers::storage::optical::Drive;
+use crate::sync::finish::{finish, Caller};
 use core::sync::atomic::AtomicBool;
 use libiso::{Kind, Part};
 
@@ -180,26 +181,33 @@ struct Mounted {
 
 static MOUNTED: Mutex<Vec<Mounted>> = Mutex::new(Vec::new());
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-/// One image at a time, this bounds the memory for reading folders.
-static OPENING: AtomicBool = AtomicBool::new(false);
-
-struct Opening;
-
-impl Opening {
-    fn begin() -> Result<Self, FsError> {
-        if OPENING.swap(true, Ordering::Acquire) { Err(FsError::Busy) } else { Ok(Opening) }
-    }
-}
-
-impl Drop for Opening {
-    fn drop(&mut self) {
-        OPENING.store(false, Ordering::Release);
-    }
-}
+/// One image at a time, this bounds the memory for reading folders. Only
+/// threads of the kernel wait here.
+static OPENING: Mutex<()> = Mutex::new(());
 
 /// An ISO file is named by its path, a drive by its name in /dev.
 pub(crate) fn is_file(device: &str) -> bool {
     device.starts_with('/') && !device.starts_with("//") && !device.starts_with("/dev/")
+}
+
+/// Read the image and add it. Reading takes a while, and a program that ends
+/// in the middle would leave everything read so far in memory.
+fn open_volume(
+    path: String,
+    owner: u16,
+    source: impl FnOnce() -> (Arc<Source>, Option<Arc<Volume>>) + Send + 'static,
+) -> Result<(), FsError> {
+    let work = move |caller: Caller| {
+        let _opening = OPENING.lock();
+        let (source, known) = source();
+        let volume = known.map_or_else(|| build(&source), Ok)?;
+        if caller.gone() {
+            crate::serial_println!("ISO: the program ended while its image was read");
+            return Err(FsError::NotFound);
+        }
+        add(Mounted { path, volume, owner, source })
+    };
+    finish(work).unwrap_or(Err(FsError::Busy))
 }
 
 fn build(source: &Arc<Source>) -> Result<Arc<Volume>, FsError> {
@@ -254,10 +262,9 @@ pub(crate) fn mount(target: &str, path: &str) -> Result<(), FsError> {
         return Err(FsError::InvalidPath);
     }
     let owner = scheduler::current_thread_uid();
-    let _opening = Opening::begin()?;
+    // With the rights of the caller
     let source = Arc::new(Source::open(path)?);
-    let volume = build(&source)?;
-    add(Mounted { path: String::from(target), volume, owner, source })
+    open_volume(String::from(target), owner, move || (source, None))
 }
 
 /// The disc in a drive with this many blocks. It can have several places.
@@ -267,18 +274,12 @@ pub(crate) fn mount_disc(target: &str, drive: Drive, blocks: u32, found: bool) -
         return Err(FsError::InvalidPath);
     }
     let owner = if found { mounts::SEAT } else { scheduler::current_thread_uid() };
-    let _opening = Opening::begin()?;
-    let known = MOUNTED.lock().iter()
-        .find(|image| image.source.drive() == Some(drive))
-        .map(|image| (image.volume.clone(), image.source.clone()));
-    let (volume, source) = match known {
-        Some(known) => known,
-        None => {
-            let source = Arc::new(Source::disc(drive, blocks));
-            (build(&source)?, source)
-        }
-    };
-    add(Mounted { path: String::from(target), volume, owner, source })
+    open_volume(String::from(target), owner, move || {
+        let known = MOUNTED.lock().iter()
+            .find(|image| image.source.drive() == Some(drive))
+            .map(|image| (image.source.clone(), Some(image.volume.clone())));
+        known.unwrap_or_else(|| (Arc::new(Source::disc(drive, blocks)), None))
+    })
 }
 
 /// The drive whose disc is mounted
@@ -326,7 +327,16 @@ pub(crate) fn unmount(target: &str) -> Option<Result<(), FsError>> {
     if !ACTIVE.load(Ordering::Acquire) {
         return None;
     }
-    let uid = scheduler::current_thread_uid();
+    if !MOUNTED.lock().iter().any(|image| image.path == target) {
+        return None;
+    }
+    let (target, uid) = (String::from(target), scheduler::current_thread_uid());
+    // Freeing thousands of names takes a while. A program that ends in the
+    // middle would leave the rest in memory.
+    finish(move |_| remove(&target, uid)).unwrap_or(Some(Err(FsError::Busy)))
+}
+
+fn remove(target: &str, uid: u16) -> Option<Result<(), FsError>> {
     let mut mounted = MOUNTED.lock();
     let at = mounted.iter().position(|image| image.path == target)?;
     if !mounts::releases(mounted[at].owner, uid) {

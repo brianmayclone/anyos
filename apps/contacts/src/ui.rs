@@ -249,7 +249,7 @@ fn nav_item(s: &AppState, y: i32, icon: &str, tint: u32, label: &str, count: Opt
     let l = text(&fit(label, selected, 14, width), 46, y + 6, width + 2, 14, if selected { link() } else { tc.text }, selected);
     bar.add(&l);
     if let Some(n) = count {
-        let c = text(&format!("{}", n), SIDE as i32 - 44, y + 6, 28, 13, tc.text_secondary, false);
+        let c = text(&format!("{}", n), SIDE as i32 - 44, y + 4, 28, 13, tc.text_secondary, false);
         c.set_text_align(ui::TEXT_ALIGN_RIGHT);
         bar.add(&c);
     }

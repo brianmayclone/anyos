@@ -149,6 +149,10 @@ pub fn settled() -> Option<u32> {
     }
     Some(if s.devices.iter().all(|i| i.state == State::Done) { 2500 } else { 5000 })
 }
+/// Whether something is being searched for or installed right now
+pub fn working() -> bool {
+    setup().is_some_and(|s| s.stage != Stage::Connecting) && queue().is_some_and(|q| q.busy())
+}
 /// The introduction goes on. What runs already goes on without a page.
 pub fn detach() {
     if let Some(s) = setup() {

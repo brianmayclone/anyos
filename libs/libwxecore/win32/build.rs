@@ -1,6 +1,6 @@
 use std::{env, path::{Path, PathBuf}, process::Command};
 
-// Both PE variants use the freestanding zlib codec for PNG images.
+// Both PE variants use the freestanding zlib codec for PNG images and HTTP content decoding.
 pub fn inflater(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     let zlib = "../../third_party/libgit2/deps/zlib";
     println!("cargo:rerun-if-changed={zlib}");
@@ -12,7 +12,7 @@ pub fn inflater(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
             .args(target.starts_with("i686").then_some("-msse2"))
             .args([
                 "-Os", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
-                "-DZ_SOLO", "-DNO_GZIP", "-DNO_DIVIDE", "-c",
+                "-DZ_SOLO", "-DNO_DIVIDE", "-c",
             ])
             .arg(format!("{zlib}/{unit}.c"))
             .arg("-o")
@@ -33,10 +33,12 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     println!("cargo:rerun-if-changed={bear}/src");
     println!("cargo:rerun-if-changed=win32/bcrypt_aes.h");
     println!("cargo:rerun-if-changed=win32/bcrypt_ecdsa.h");
+    println!("cargo:rerun-if-changed=win32/bcrypt_rsa.h");
     println!("cargo:rerun-if-changed=win32/cng_functions.c");
     println!("cargo:rerun-if-changed=win32/crt_search32.h");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
     println!("cargo:rerun-if-changed=win32/http_transfer.h");
+    println!("cargo:rerun-if-changed=win32/http_decode.h");
     println!("cargo:rerun-if-changed=win32/http_pool.h");
     println!("cargo:rerun-if-changed=win32/http_cookies.h");
     println!("cargo:rerun-if-changed=win32/http_internet.h");
@@ -93,6 +95,10 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
 }
 
 pub fn build() {
+    println!("cargo:rerun-if-changed=win32/pseudo_console.h");
+    println!("cargo:rerun-if-changed=win32/clipboard64.h");
+    println!("cargo:rerun-if-changed=win32/clipboard_text.h");
+    println!("cargo:rerun-if-changed=win32/clipboard_files.h");
     println!("cargo:rerun-if-changed=win32");
     println!("cargo:rerun-if-changed=../../third_party/minimp3");
     println!("cargo:rerun-if-changed=threadpool.c");
@@ -137,6 +143,7 @@ pub fn build() {
         "nt_information",
         "seh4_32",
         "msvcrt32",
+        "typeinfo",
         "msvcrt_names32",
         "crt_checked",
         "crt_checked32",
@@ -160,6 +167,8 @@ pub fn build() {
         "hid",
         "process",
         "async32",
+        "system_times",
+        "mime_types",
         "ansi32",
         "console",
         "console_window",
@@ -171,6 +180,11 @@ pub fn build() {
         "window_state32",
         "layered32",
         "file_ranges32",
+        "nt_open32",
+        "nls_search",
+        "math_hyperbolic",
+        "processor32",
+        "crt_runtime32",
         "mixer32",
         "process_modules",
         "toolhelp",
@@ -235,6 +249,9 @@ pub fn build() {
         "typelib_registry",
         "automation_registered",
         "quartz",
+        "audio_filters",
+        "audio_media_types",
+        "audio_chain",
         "dinput32",
         "d3d11_32",
         "venus32",
@@ -303,8 +320,22 @@ pub fn build() {
         "setup_inf",
         "find",
         "private_profile",
+        "delayed_move",
         "format",
         "dialog",
+        "tabbed_text64",
+        "dde_params32",
+        "popup_menu64",
+        "caret64",
+        "window_queries32",
+        "ole_clipboard64",
+        "ole_drag",
+        "storage/storage_api",
+        "storage/storage_file",
+        "storage/storage_object",
+        "storage/storage_store",
+        "storage/storage_tree",
+        "taskdialog64",
         "messages",
         "scroll_state",
         "tree_view",
@@ -365,6 +396,9 @@ pub fn build() {
         "audio_compression",
         "app_activation",
         "hardware_profile",
+        "path_spec",
+        "region_drawing",
+        "registry_hive",
         "display_mode",
         "file_streams",
         "winrt_iid",
@@ -397,6 +431,7 @@ pub fn build() {
         "msdelta",
         "bcrypt",
         "bcrypt_ecdsa",
+        "bcrypt_rsa",
         "cng_functions",
         "once",
         "rtl_bitmap",
@@ -408,6 +443,7 @@ pub fn build() {
         "xml_dom",
         "xmllite",
         "webbrowser",
+        "debug_event",
         "ole_embed",
         "ole_create",
         "ole_data",
@@ -425,6 +461,7 @@ pub fn build() {
         "crt_printf",
         "legacy_crt",
         "crt_vc140",
+        "crt_invalid",
         "legacy_kernel",
         "shell_drop32",
         "system_info",
@@ -450,9 +487,9 @@ pub fn build() {
                     "-c",
                 ])
                 // COM methods and client callbacks are __stdcall throughout.
-                .args(matches!(unit, "dwrite32" | "wic" | "wic_encode" | "web_services" | "xmllite" | "webbrowser" | "ole_embed" | "ole_create" | "ole_data").then_some("-mrtd"))
+                .args(matches!(unit, "dwrite32" | "wic" | "wic_encode" | "web_services" | "xmllite" | "webbrowser" | "debug_event" | "ole_embed" | "ole_create" | "ole_data").then_some("-mrtd"))
                 // Clang 18 does not take SSE2 for granted on this target.
-                .args((unit == "memory_blocks").then_some("-msse2"))
+                .args(matches!(unit, "memory_blocks" | "math_hyperbolic").then_some("-msse2"))
                 .arg("-I")
                 .arg(&dir)
                 .arg(format!("-I{bear}/inc"))
@@ -460,7 +497,7 @@ pub fn build() {
                 .arg(
                     if matches!(
                         unit,
-                        "com" | "threadpool" | "wic" | "wic_encode" | "apartment" | "once" | "rtl_bitmap" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
+                        "com" | "threadpool" | "wic" | "wic_encode" | "apartment" | "once" | "rtl_bitmap" | "strings" | "typeinfo" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
                     ) {
                         format!("{unit}.c")
                     } else {
@@ -505,6 +542,7 @@ pub fn build() {
                 "exception32.obj",
                 "seh4_3232.obj",
                 "msvcrt3232.obj",
+                "typeinfo32.obj",
                 "msvcrt_names3232.obj",
                 "crt_checked32.obj",
                 "crt_checked3232.obj",
@@ -547,6 +585,8 @@ pub fn build() {
                 "hid32.obj",
                 "process32.obj",
                 "async3232.obj",
+                "system_times32.obj",
+                "mime_types32.obj",
                 "ansi3232.obj",
                 "console32.obj",
                 "console_window32.obj",
@@ -558,6 +598,11 @@ pub fn build() {
                 "window_state3232.obj",
                 "layered3232.obj",
                 "file_ranges3232.obj",
+                "nt_open3232.obj",
+                "nls_search32.obj",
+                "math_hyperbolic32.obj",
+                "processor3232.obj",
+                "crt_runtime3232.obj",
                 "mixer3232.obj",
                 "process_modules32.obj",
                 "toolhelp32.obj",
@@ -620,6 +665,17 @@ pub fn build() {
                 "/export:_libm_sse2_asin_precise",
                 "/export:_libm_sse2_acos_precise",
                 "/export:_libm_sse2_atan_precise",
+                "/export:__libm_sse2_pow",
+                "/export:__libm_sse2_exp",
+                "/export:__libm_sse2_log",
+                "/export:__libm_sse2_log10",
+                "/export:__libm_sse2_sin",
+                "/export:__libm_sse2_cos",
+                "/export:__libm_sse2_tan",
+                "/export:__libm_sse2_asin",
+                "/export:__libm_sse2_acos",
+                "/export:__libm_sse2_atan",
+                "/export:__libm_sse2_atan2",
                 "gdi32.obj",
                 "d3d9_3232.obj",
                 "dwrite3232.obj",
@@ -632,6 +688,9 @@ pub fn build() {
                 "typelib_registry32.obj",
                 "automation_registered32.obj",
                 "quartz32.obj",
+                "audio_filters32.obj",
+                "audio_media_types32.obj",
+                "audio_chain32.obj",
                 "dinput3232.obj",
                 "d3d11_3232.obj",
                 "venus3232.obj",
@@ -725,6 +784,8 @@ pub fn build() {
                 "/export:MsiRecordSetStreamA=_MsiRecordSetStreamA@12",
                 "/export:MsiSetComponentStateA=_MsiSetComponentStateA@12",
                 "/export:MsiSetFeatureStateA=_MsiSetFeatureStateA@12",
+                "/export:MsiSetFeatureStateW=_MsiSetFeatureStateW@12",
+                "/export:MsiSequenceW=_MsiSequenceW@12",
                 "/export:MsiSetInstallLevel=_MsiSetInstallLevel@8",
                 "/export:MsiVerifyDiskSpace=_MsiVerifyDiskSpace@4",
                 "/export:MsiSetMode=_MsiSetMode@12",
@@ -740,6 +801,10 @@ pub fn build() {
                 "/export:MsiEnumProductsExW=_MsiEnumProductsExW@32",
                 "/export:MsiGetProductInfoExW=_MsiGetProductInfoExW@24",
                 "/export:MsiSourceListAddSourceExW=_MsiSourceListAddSourceExW@24",
+                "/export:MsiDatabaseApplyTransformW=_MsiDatabaseApplyTransformW@12",
+                "/export:MsiSourceListClearAllW=_MsiSourceListClearAllW@12",
+                "/export:MsiOpenPackageExW=_MsiOpenPackageExW@12",
+                "/export:MsiSourceListGetInfoW=_MsiSourceListGetInfoW@28",
                 "/export:MsiFormatRecordW=_MsiFormatRecordW@16",
                 "/export:MsiGetComponentStateW=_MsiGetComponentStateW@16",
                 "/export:MsiGetUserInfoW=_MsiGetUserInfoW@28",
@@ -807,8 +872,22 @@ pub fn build() {
                 "/export:FDIDestroy,@23",
                 "find32.obj",
                 "private_profile32.obj",
+                "delayed_move32.obj",
                 "format32.obj",
                 "dialog32.obj",
+                "tabbed_text6432.obj",
+                "dde_params3232.obj",
+                "popup_menu6432.obj",
+                "caret6432.obj",
+                "window_queries3232.obj",
+                "ole_clipboard6432.obj",
+                "ole_drag32.obj",
+                "storage_storage_api32.obj",
+                "storage_storage_file32.obj",
+                "storage_storage_object32.obj",
+                "storage_storage_store32.obj",
+                "storage_storage_tree32.obj",
+                "taskdialog6432.obj",
                 "messages32.obj",
                 "scroll_state32.obj",
                 "tree_view32.obj",
@@ -868,6 +947,9 @@ pub fn build() {
                 "audio_compression32.obj",
                 "app_activation32.obj",
                 "hardware_profile32.obj",
+                "path_spec32.obj",
+                "region_drawing32.obj",
+                "registry_hive32.obj",
                 "display_mode32.obj",
                 "file_streams32.obj",
                 "http32.obj",
@@ -900,6 +982,7 @@ pub fn build() {
                 "msdelta32.obj",
                 "bcrypt32.obj",
                 "bcrypt_ecdsa32.obj",
+                "bcrypt_rsa32.obj",
                 "cng_functions32.obj",
                 "once32.obj",
                 "nt_string32.obj",
@@ -948,6 +1031,8 @@ pub fn build() {
                 "/export:socket=_socket@12",
                 "/export:WSASocketA=_WSASocketA@24",
                 "/export:WSASocketW=_WSASocketW@24",
+                "/export:WSAEnumProtocolsA=_WSAEnumProtocolsA@12",
+                "/export:WSAEnumProtocolsW=_WSAEnumProtocolsW@12",
                 "/export:WSAIoctl=_WSAIoctl@36",
                 "/export:WSAConnect=_WSAConnect@28",
                 "/export:WSACreateEvent=_WSACreateEvent@0",
@@ -1024,6 +1109,7 @@ pub fn build() {
                 "xml_dom32.obj",
                 "xmllite32.obj",
                 "webbrowser32.obj",
+                "debug_event32.obj",
                 "ole_embed32.obj",
                 "ole_create32.obj",
                 "ole_data32.obj",
@@ -1041,10 +1127,12 @@ pub fn build() {
                 "crt_printf32.obj",
                 "legacy_crt32.obj",
                 "crt_vc14032.obj",
+                "crt_invalid32.obj",
                 "legacy_kernel32.obj",
                 "/export:_adjust_fdiv,DATA",
                 "system_info32.obj",
                 "thread_context3232.obj",
+                "/export:_EH_prolog",
                 "/export:_setjmp3",
                 "/export:longjmp",
                 "services32.obj",

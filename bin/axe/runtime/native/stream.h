@@ -19,5 +19,7 @@ jint host_spawn(JNIEnv *e, jclass, jstring name, jboolean isolated, jboolean win
 // A further process asks the first to start the app again.
 bool axe_ask_restart();
 void axe_send(uint32_t type, const char *text);
+// Only from the first process. The descriptor stays open here.
+bool axe_pass(uint32_t type, int fd);
 // No message may be cut off in the middle when the program is replaced.
 bool axe_hold_output();

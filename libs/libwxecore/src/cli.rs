@@ -31,6 +31,7 @@ macro_rules! log_fatal {
 
 pub fn run_cli(raw: &str) {
     if raw == "--msi-pipe" {
+        crate::msi::use_profile(&crate::profile::folder());
         crate::msi::worker::run();
         return;
     }
@@ -153,7 +154,7 @@ pub fn run_cli(raw: &str) {
             // programs may receive their own "--" as a normal argument.
             // Options for the Windows environment come before either form.
             let mut skip = 1;
-            let mut build = DEFAULT_BUILD;
+            let mut build = crate::environment::DEFAULT_BUILD;
             loop {
                 if argv.get(skip) == Some(&"--status") {
                     SHOW_STATUS.store(true, core::sync::atomic::Ordering::Relaxed);
@@ -163,12 +164,12 @@ pub fn run_cli(raw: &str) {
                 match (argv.get(skip).copied(), argv.get(skip + 1).copied()) {
                     (Some("--env"), Some(entry)) if windows_env(entry) => {}
                     (Some("--env"), _) => {
-                        log_error!("wxe run: expected --env NAME=VALUE");
+                        log_error!("wxe run: cannot set environment variable, expected --env NAME=VALUE and permission to set it");
                         process::exit(1);
                     }
-                    (Some("--compat-build"), Some(wanted @ ("17763" | "19041"))) => build = wanted,
+                    (Some("--compat-build"), Some(wanted @ ("17763" | "19041" | "19045"))) => build = wanted,
                     (Some("--compat-build"), _) => {
-                        log_error!("wxe run: expected compatibility build 17763 or 19041");
+                        log_error!("wxe run: expected compatibility build 17763, 19041 or 19045");
                         process::exit(1);
                     }
                     _ => break,
@@ -271,7 +272,7 @@ fn usage() {
     println!("  wxe msi /i|/x|/inspect|/verify <native-package-path>");
     println!("  wxe package info|add <native-package-path> | remove <full-name>    (MSIX)");
     println!("  wxe inspect <windows-pe>");
-    println!("  wxe run [--compat-build 17763|19041] <windows-pe> [args...]");
+    println!("  wxe run [--compat-build 17763|19041|19045] <windows-pe> [args...]");
     println!("  wxe run -- <path with spaces> [-- args...]");
     println!("  wxe run --env NAME=VALUE ...    (repeatable, before the other options)");
     println!("  wxe run --status ...    (print the exit code of the program into a pipe or file, too)");
@@ -543,6 +544,17 @@ fn wait_for_start(handed_over: bool) {
 }
 
 fn ensure_runtime(config: &WxeConfig) -> bool {
+    if !drive_ready(config) {
+        return false;
+    }
+    if !crate::profile::ensure(config) {
+        log_error!("wxe: {}/{} cannot be used, it has to belong to you alone", config.drive_c, crate::profile::folder());
+        return false;
+    }
+    true
+}
+
+fn drive_ready(config: &WxeConfig) -> bool {
     if crate::rootfs::runtime_unchanged(config) {
         install_providers(config);
         return true;
@@ -651,7 +663,7 @@ fn libreoffice(config: &WxeConfig, args: &[&str]) -> bool {
         }
         // A missing user registry triggers a C++ exception during the UNO
         // bootstrap. Provision an empty registry for new profiles only.
-        let mut profile = join_native(&config.drive_c, "Users/Default/AppData/Roaming");
+        let mut profile = crate::profile::native(config, "Users/Default/AppData/Roaming");
         for component in ["LibreOffice", "4", "user"] {
             profile = join_native(&profile, component);
             if !crate::rootfs::ensure_dir(&profile) {
@@ -759,30 +771,26 @@ pub fn show_error(message: &str) {
 
 /// `file` is what the program opens, a path of anyOS.
 fn open_link(config: &WxeConfig, path: &str, file: Option<&str>) -> Result<(), &'static str> {
-    let link = crate::start_menu::read(path).ok_or("WXE could not read this shortcut.")?;
+    let link = crate::start_menu::read(path).ok_or("This shortcut could not be read.")?;
     let program = crate::start_menu::program(config, &link).ok_or("The program of this shortcut is missing.")?;
     let mut arguments = link.arguments.clone();
     if let Some(file) = file {
-        // Programs take a path apart at its backslashes. A file outside of drive C keeps its path.
-        let file = match file.strip_prefix(config.drive_c.trim_end_matches('/')) {
-            Some(rest) if rest.starts_with('/') => alloc::format!("C:{}", rest.replace('/', "\\")),
-            _ => String::from(file),
-        };
+        let file = crate::profile::shown(config, file);
         arguments = crate::file_types::arguments(&crate::start_menu::file_types(config), &link.target, &file);
     }
-    launch(&program, &[&arguments]).map(|_| ()).ok_or("WXE could not start this Windows program.")
+    launch(&program, &[&arguments]).map(|_| ()).ok_or("This Windows program could not be started.")
 }
 
 /// Desktop opens are always literal native paths, never CLI subcommands.
 pub fn open_document(path: &str) -> Result<(), &'static str> {
     if !path.starts_with('/') || path.len() > 255 || path.contains(['"', '\0', '\r', '\n']) {
-        return Err("WXE cannot open this file name.");
+        return Err("Windows programs with this file name cannot be opened.");
     }
     let ext = path.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
     let msi = ext.eq_ignore_ascii_case("msi");
     let link = ext.eq_ignore_ascii_case("lnk");
     if !msi && !link && !ext.eq_ignore_ascii_case("exe") {
-        return Err("WXE opens Windows programs and Windows Installer packages.");
+        return Err("Only Windows programs and Windows Installer packages can be opened here.");
     }
     wait_for_registry();
     if let Some(message) = crate::registry_store::trouble() {
@@ -790,7 +798,7 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     }
     let config = WxeConfig::load();
     if !ensure_runtime(&config) {
-        return Err("WXE setup failed. Check free space and run wxe repair.");
+        return Err("Windows support could not be set up. Check free space and run wxe repair.");
     }
     if link {
         return open_link(&config, path, None);
@@ -799,28 +807,28 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
         if let Some(problem) = program_problem(path) {
             return Err(problem);
         }
-        return launch(path, &[]).map(|_| ()).ok_or("WXE could not start this Windows program.");
+        return launch(path, &[]).map(|_| ()).ok_or("This Windows program could not be started.");
     }
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
         return Err("This installation package cannot be read. Check that the file still exists and that you may open it.");
     }
-    let package = installer_database(fd);
-    fs::close(fd);
-    if !package {
+    if !installer_database(fd) {
+        fs::close(fd);
         return Err("This installation package is damaged or incomplete. Download it again.");
     }
-    // The native installer shows what it installs and where. Packages with
-    // actions or files next to them need the Windows one. It runs as a 32-bit
-    // program because most packages bring 32-bit actions.
-    match crate::msi::install::run(&config.drive_c, path, false, true) {
-        Err(crate::msi::transaction::UNSUPPORTED) => {}
-        result => {
+    // Only the Windows Installer fallback needs the package architecture.
+    let result = crate::approval::install_package(&config.drive_c, path);
+    let engine = match result {
+        Err(crate::msi::transaction::UNSUPPORTED) => crate::msi::install::engine(fd),
+        _ => {
+            fs::close(fd);
             crate::start_menu::sync(&config, false);
             return result;
         }
-    }
-    let engine = join_native(&config.drive_c, "Windows/SysWOW64/msiexec.exe");
+    };
+    fs::close(fd);
+    let engine = join_native(&config.drive_c, engine);
     let quoted = alloc::format!("\"{}\"", path);
     // It asks first, and it tells the user how it ended.
     match launch(&engine, &["/i", &quoted, "/qf+"]) {
@@ -845,9 +853,6 @@ fn windows_env(entry: &str) -> bool {
         && value.len() <= 256
         && anyos_std::env::set(&anyos_std::format!("WXE_ENV_{}", name), value) == 0
 }
-
-/// The Windows build that programs see unless the caller selects another.
-const DEFAULT_BUILD: &str = "19041";
 
 /// `wxe run --status`: the line with the exit code is wanted in any case.
 static SHOW_STATUS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -874,12 +879,8 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> Option<u32> {
     // cmd.exe runs batch files, as it does for programs that start them.
     let kind = native_path.len().checked_sub(4).and_then(|at| native_path.get(at..)).unwrap_or("");
     let (native_path, batch) = if kind.eq_ignore_ascii_case(".cmd") || kind.eq_ignore_ascii_case(".bat") {
-        let Some(inside) = native_path.strip_prefix(config.drive_c.trim_end_matches('/')) else {
-            log_error!("wxe run: a batch file must be on drive C:");
-            return None;
-        };
-        let file = inside.replace('/', "\\");
-        (join_native(&config.system32(), "cmd.exe"), Some(alloc::format!("/c \"\"C:{}\" {}\"", file, join_args(&args[1..]))))
+        let file = crate::profile::shown(config, &native_path);
+        (join_native(&config.system32(), "cmd.exe"), Some(alloc::format!("/c \"\"{}\" {}\"", file, join_args(&args[1..]))))
     } else {
         (native_path, None)
     };
@@ -887,7 +888,11 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> Option<u32> {
     let arguments = line.as_ref().map_or(&args[1..], |line| &line[..]);
     // The launcher is short-lived. Keep this selector out of the Windows
     // arguments, the persistent configuration and the shared DLL directory.
-    if !ensure_runtime(config) || anyos_std::env::set("WXE_COMPAT_BUILD", build) != 0 {
+    if !ensure_runtime(config) {
+        return None;
+    }
+    if !crate::environment::select_build(build) {
+        log_error!("wxe run: cannot select compatibility build {}", build);
         return None;
     }
     launch(&native_path, arguments)
@@ -914,12 +919,15 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
     wait_for_services();
     let config = WxeConfig::load();
     crate::environment::publish(&config.drive_c);
-    let tid = process::wxe_spawn(native_path, &join_args(args));
-    if tid == u32::MAX {
-        log_fatal!("wxe run: failed to start '{}'", native_path);
-        log_error!("wxe run: check PE subsystem, TLS callbacks, imports and WXE DLL status");
-        return None;
-    }
+    let tid = match crate::approval::start(native_path, &join_args(args)) {
+        Ok(tid) => tid,
+        Err(None) => {
+            log_fatal!("wxe run: failed to start '{}'", native_path);
+            log_error!("wxe run: check PE subsystem, TLS callbacks, imports and WXE DLL status");
+            return None;
+        }
+        cancelled => return cancelled.err().flatten(),
+    };
     let code = process::waitpid(tid);
     // It is not part of what the program says, so it stays out of its file.
     if fs::isatty(1) == 1 || SHOW_STATUS.load(core::sync::atomic::Ordering::Relaxed) {
@@ -1320,7 +1328,7 @@ fn shell_set(config: &WxeConfig, drive: &str, cwd: &str, args: &[String]) {
         println!("COMSPEC={}", config.comspec);
         println!("SystemDrive=C:");
         println!("SystemRoot=C:\\Windows");
-        println!("USERPROFILE=C:\\Users\\Default");
+        println!("USERPROFILE=C:\\{}", crate::profile::folder().replace('/', "\\"));
         println!("CD={}{}", drive, cwd);
         print!("PATH={}{}", drive, cwd);
         for path in executable_search_paths() {
@@ -1510,21 +1518,12 @@ fn resolve_windows_path(
         normalize_windows_cwd(current_cwd, without_drive)
     };
 
-    let mut native = String::from(root);
-    if !native.ends_with('/') {
-        native.push('/');
+    let parts: Vec<&str> = win_path.split(['\\', '/']).filter(|part| !part.is_empty()).collect();
+    let path = parts.join("/");
+    if drive == "C:" {
+        return Some(crate::profile::native(config, &path));
     }
-    for (idx, part) in win_path
-        .split(|c| c == '\\' || c == '/')
-        .filter(|part| !part.is_empty())
-        .enumerate()
-    {
-        if idx > 0 {
-            native.push('/');
-        }
-        native.push_str(part);
-    }
-    Some(native)
+    Some(join_native(root, &path))
 }
 
 fn normalize_windows_cwd(current: &str, raw: &str) -> String {

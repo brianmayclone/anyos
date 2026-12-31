@@ -31,24 +31,18 @@ static char marked_look, usual_paragraph;
   const NSPoint o = [self textContainerOrigin];
   CGFloat part = 0;
   const NSUInteger n = [[self string] length];
-  if (!n) return 0;
+  // Below the last line end the caret stands on a line of its own.
+  const NSRect last = [[self layoutManager] extraLineFragmentRect];
+  if (!n || (last.size.height > 0 && p.y - o.y >= last.origin.y)) return n;
   const NSUInteger i = [[self layoutManager] characterIndexForPoint:NSMakePoint(p.x - o.x, p.y - o.y) inTextContainer:[self textContainer] fractionOfDistanceBetweenInsertionPoints:&part];
-  return MIN(n, i + (part > .5));
+  // Not into the middle of a character.
+  const NSRange whole = i < n ? [[self string] rangeOfComposedCharacterSequenceAtIndex:i] : NSMakeRange(n, 0);
+  return whole.length > 1 ? i > whole.location || part > .5 ? NSMaxRange(whole) : whole.location : MIN(n, i + (part > .5));
 }
 - (BOOL)shouldDrawInsertionPoint { return [self isEditable] && [[self window] firstResponder] == self && ![self selectedRange].length; }
 - (void)drawViewBackgroundInRect:(NSRect)r { if ([self drawsBackground]) { [[self backgroundColor] setFill]; NSRectFill(r); } }
 - (NSParagraphStyle *)defaultParagraphStyle { return objc_getAssociatedObject(self, &usual_paragraph); }
 - (void)setDefaultParagraphStyle:(NSParagraphStyle *)s { objc_setAssociatedObject(self, &usual_paragraph, s, OBJC_ASSOCIATION_COPY); }
-// ---- Moving by pages, where a scroll view shows the text.
-- (void)_page:(int)by {
-  NSScrollView *s = [self enclosingScrollView];
-  NSRect v = [[s contentView] bounds];
-  if (!s) return;
-  v.origin.y = fmax(0, fmin([self frame].size.height - v.size.height, v.origin.y + by * v.size.height));
-  [[s contentView] scrollToPoint:v.origin]; [s reflectScrolledClipView:[s contentView]];
-}
-- (void)pageDown:(id)s { [self _page:1]; }
-- (void)pageUp:(id)s { [self _page:-1]; }
 - (void)changeFont:(id)s {
   if ([self isEditable] && [s respondsToSelector:@selector(convertFont:)] && [self font]) [self setFont:[s convertFont:[self font]]];
 }

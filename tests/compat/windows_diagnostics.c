@@ -60,6 +60,10 @@ static int check_session(void) {
     int status = check_stack();
     if (status)
         return status;
+    char plain[5];
+    if (UnDecorateSymbolName("start", plain, sizeof plain, 0) != 4 || plain[3] != 'r' || plain[4] ||
+        UnDecorateSymbolName("ab", plain, sizeof plain, 0) != 2 || plain[2] || UnDecorateSymbolName("ab", plain, 0, 0))
+        return 26;
     if (!SymCleanup(process) || SymGetModuleBase64(process, pc))
         return 9;
     return 0;

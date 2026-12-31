@@ -1,14 +1,17 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
-use super::scratch::{Scratch, View, PULL};
-use super::staged::cache_name;
-use super::transaction::{check, read, Input, Mode, RECEIPT};
+mod upgrade;
+mod snapshot;
+#[cfg(test)]
+pub(crate) use snapshot::compare_order;
+use snapshot::decode_changes;
+use super::{scratch::{Scratch, View, PULL}, staged::cache_name, transaction::{check, read, Input, Mode, RECEIPT}};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
 
 const MAX_PACKAGE: usize = super::compound::MAX_INPUT;
 // Digest, feature lists and caller-selected directories.
-const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384 + 65536;
+const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384 + 65536 + 2 + super::class_receipt::MARK.len();
 const INVALID: u32 = 87;
 const FAILED: u32 = 1603;
 const UNKNOWN: u32 = 1605;
@@ -334,21 +337,17 @@ fn immediate_call(name: &str, initial: &[u8]) -> Result<super::options::Options,
 
 /// The live session evaluates a condition with what its actions have set.
 fn live_condition(text: &str, initial: &[u8]) -> Result<bool, u32> {
-    let units: Vec<u16> = text.encode_utf16().collect();
     let mut request = Vec::new();
     request.extend_from_slice(&0x5256473eu32.to_le_bytes());
-    request.extend_from_slice(&(units.len() as u32).to_le_bytes());
+    request.extend_from_slice(&(text.encode_utf16().count() as u32).to_le_bytes());
     request.extend_from_slice(&((initial.len() / 2) as u32).to_le_bytes());
-    for unit in units {
-        request.extend_from_slice(&unit.to_le_bytes());
-    }
+    request.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
     send(&request)?;
     send(initial)?;
     let mut reply = [0; 4];
     receive(&mut reply)?;
     match u32::from_le_bytes(reply) {
-        0 => Ok(false),
-        1 => Ok(true),
+        value @ 0..=1 => Ok(value == 1),
         _ => Err(BAD_PACKAGE),
     }
 }
@@ -365,15 +364,14 @@ fn run_early(
     // returns below without issuing any callbacks. A new execution must
     // establish that the product is absent before a Not Installed action.
     let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
-    // Repeating an installation only verifies it. Like removal it plans with
-    // the conditions of the first run and starts no action.
+    // Repeat installs and removals replay the first plan without callbacks.
     let code = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
     let stored = if install { cached(drive, code, false)?.map(|(_, _, stored)| stored) } else { None };
     if let Some(stored) = &stored {
         options.rows = stored_rows(stored).ok_or(FAILED)?;
     }
     super::installshield::validate(db, &pool).ok_or(BAD_PACKAGE)?;
-    let actions = super::schedule::early_for(db, options, |_| Some(true)).ok_or(BAD_PACKAGE)?;
+    let (actions, stops) = super::schedule::early_plan(db, options, |_| Some(true)).ok_or(BAD_PACKAGE)?;
     let mut cost = Vec::new();
     if let Some(last) = actions.last() {
         cost = super::schedule::cost_prefix(db, last, |_| Some(true)).ok_or(BAD_PACKAGE)?;
@@ -388,6 +386,9 @@ fn run_early(
         return Ok(());
     }
     options.script_actions = names.into_iter().chain(after.iter().copied()).map(String::from).collect();
+    if done.is_empty() {
+        options.record_late_cost(&late, stored.is_some());
+    }
     let mut generate = Vec::new();
     let mut finish = Vec::new();
     if !actions.is_empty() {
@@ -400,28 +401,37 @@ fn run_early(
     if !install || stored.is_some() {
         return Ok(());
     }
-    let mut initial = Vec::new();
-    for (name, value) in &options.values {
-        for field in [name, value] {
-            for unit in field.encode_utf16().chain(core::iter::once(0)) {
-                initial.extend_from_slice(&unit.to_le_bytes());
-            }
-        }
-    }
+    let mut initial = options.session_input();
     let mut changes = super::options::Options::default();
+    let mut replies = Vec::new();
     let names = super::schedule::terminal(db).ok_or(BAD_PACKAGE)?;
     terminal.0 = names.map(|name| name.map(String::from));
     // Without InstallExecute the entire deferred script runs at
     // InstallFinalize. Both generation hooks precede its first file change.
     for name in done.into_iter().chain(generate) {
+        if let Some(text) = stops.get(name) {
+            if text.trim().is_empty() || live_condition(text, &initial)? {
+                fs::write(2, b"[wxe-msi] the package ends the installation with a message\n");
+                return Err(FAILED);
+            }
+            options.checked_stops.push(String::from(name));
+            continue;
+        }
         changes = immediate_call(name, &initial)?;
+        replies.push(name);
+        options.launch_checked |= name == "LaunchConditions" && actions.contains(&name);
         initial.clear();
     }
-    let scheduled = |changes: &super::options::Options| {
-        changes.values.keys().filter(|key| key.starts_with(Scheduled::MARK)).count()
-    };
+    let scheduled = |changes: &super::options::Options|
+        changes.values.keys().filter(|key| key.starts_with(Scheduled::MARK)).count();
     let mut known = scheduled(&changes);
     for step in late {
+        if step.check_scope {
+            if !live_condition(r#"ALLUSERS="1""#, &initial)? { return Err(50); }
+            initial.clear();
+            continue;
+        }
+        if step.require_no_remove && live_condition("REMOVE", &initial)? { return Err(50); }
         if let Some(text) = step.condition.filter(|text| !text.trim().is_empty()) {
             let holds = live_condition(text, &initial)?;
             initial.clear();
@@ -430,6 +440,10 @@ fn run_early(
             }
         }
         changes = immediate_call(step.name, &initial)?;
+        if let Some(live) = options.late_location.as_mut().filter(|l| l.action == step.name) {
+            live.observed = changes.get("ARPINSTALLLOCATION").map(String::from);
+        }
+        replies.push(step.name);
         initial.clear();
         // The numbers of the marks give their order.
         for (_, text) in changes.values.iter().filter(|(key, _)| key.starts_with(Scheduled::MARK)).skip(known) {
@@ -438,8 +452,8 @@ fn run_early(
         known = scheduled(&changes);
     }
     terminal.1 = finish.into_iter().chain(after).map(String::from).collect();
-    // The first action of the session brings the command line along.
-    terminal.2 = initial;
+    terminal.2 = initial; // The first action received the command line.
+    if !replies.is_empty() { snapshot::guards(db, &pool, &changes, &replies, options)?; }
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
         use super::registry::{Row, MAX_ROWS};
@@ -485,21 +499,6 @@ fn run_early(
     }
     fs::write(2, b"[wxe-msi] pre-cost actions completed\n");
     Ok(())
-}
-
-fn decode_changes(line: &str) -> Result<super::options::Options, u32> {
-    let mut options = super::options::Options::default();
-    let mut pairs = line.split_terminator('\0');
-    while let Some(key) = pairs.next() {
-        let value = pairs.next().ok_or(INVALID)?;
-        if key.is_empty()
-            || key.encode_utf16().count() > 255
-            || options.values.insert(key.into(), value.into()).is_some()
-        {
-            return Err(INVALID);
-        }
-    }
-    Ok(options)
 }
 
 // Request only the sectors needed for database metadata. No file names,
@@ -825,12 +824,14 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     if check(&drive, 1).is_none() || check(&base, 1).is_none() {
         return Err(FAILED);
     }
+    let mut previous = None;
     let existing = if op != 1 {
         let code = core::str::from_utf8(&bytes).map_err(|_| INVALID)?;
         if !super::product_code(code) {
             return Err(INVALID);
         }
         let (dir, data, selected) = cached(&drive, code, op == 2)?.ok_or(UNKNOWN)?;
+        super::folders::choose(Some(&selected));
         if op != 2 {
             let db = data.with_input(|source| super::query::tables(source, code))?;
             if op == 3 {
@@ -842,34 +843,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
                 None => {}
             }
         }
-        options.values.clear();
-        let mut fields = selected.split(';');
-        let local = fields.next().unwrap_or("");
-        let advertised = fields.next().unwrap_or("");
-        for field in fields {
-            let (id, path) = field.split_once('=').ok_or(FAILED)?;
-            if id == "ALLUSERS" {
-                options.values.insert(id.into(), path.into());
-                continue;
-            }
-            if id == "SourceDir" {
-                options.source = Some(path.into());
-                continue;
-            }
-            if id.starts_with(super::registry::Row::RECEIPT) {
-                continue;
-            }
-            options
-                .values
-                .insert(id.into(), format!("C:\\{}", path.replace('/', "\\")));
-        }
-        if !local.is_empty() {
-            options.values.insert("ADDLOCAL".into(), local.into());
-        }
-        if !advertised.is_empty() {
-            options.values.insert("ADVERTISE".into(), advertised.into());
-        }
-        options.rows = stored_rows(&selected).ok_or(FAILED)?;
+        restore_options(&mut options, &selected)?;
         let existing = (dir, code.to_ascii_uppercase(), selected);
         match data {
             PackageSource::Memory(data) => bytes = data,
@@ -904,7 +878,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
                 if legacy_stream && db.get("!Binary").is_some_and(|t| !t.is_empty()) {
                     return Err(BAD_PACKAGE);
                 }
-                prepare(terminal, db, options, op, &drive)
+                prepare(terminal, db, options, op, &drive, &mut previous)
             },
         )?;
         if legacy_stream && !package.script.is_empty() {
@@ -915,10 +889,12 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
             len: size,
             read_at: &read,
         };
-        return complete(package, source, op, existing, &drive, line, response);
+        return upgrade::replace(&drive, previous, || {
+            complete(package, source, op, existing, &drive, line, response)
+        });
     }
     let db = super::compound::decode(&bytes).ok_or(BAD_PACKAGE)?;
-    let options = prepare(terminal, &db, options, op, &drive)?;
+    let options = prepare(terminal, &db, options, op, &drive, &mut previous)?;
     let rejected = || {
         if op == 1 && db.contains_key("!CustomAction") {
             if let Some(preview) = super::sequence::with_options(&db, &options) {
@@ -944,19 +920,15 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         let mut package =
             super::plan_with(&db, &options, |_| Some(payload.inputs())).ok_or_else(rejected)?;
         package.files.sort_by(|a, b| payload.order(&a.1).cmp(&payload.order(&b.1)));
-        return complete(package, Input::Memory(&bytes), op, existing, &drive, line, response);
+        return upgrade::replace(&drive, previous, || {
+            complete(package, Input::Memory(&bytes), op, existing, &drive, line, response)
+        });
     }
     let package = super::plan(&db, &options).ok_or_else(rejected)?;
     drop(db);
-    complete(
-        package,
-        Input::Memory(&bytes),
-        op,
-        existing,
-        &drive,
-        line,
-        response,
-    )
+    upgrade::replace(&drive, previous, || {
+        complete(package, Input::Memory(&bytes), op, existing, &drive, line, response)
+    })
 }
 
 // The first three fields of a product version take part in comparisons.
@@ -1066,36 +1038,38 @@ fn search(
     })
 }
 
-// Replacing an installed product is not supported. An absent one needs no work.
-fn related(db: &super::Streams, op: u16, drive: &str) -> Result<(), u32> {
-    let Some(table) = db.get("!Upgrade").filter(|t| op == 1 && !t.is_empty()) else {
-        return Ok(());
-    };
-    let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
-    let own = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
-    // Four texts, long attributes and two more texts.
-    let rows = table.len() / 16;
-    if rows > 64 || table.len() != rows * 16 {
-        return Err(BAD_PACKAGE);
-    }
-    let installed = products(drive)?;
-    for row in 0..rows {
-        let text = |col: usize| {
-            super::word(table, 2 * (col * rows + row)).and_then(|i| pool.get(i)).copied()
-        };
-        let id = text(0).filter(|id| super::product_code(id)).ok_or(BAD_PACKAGE)?;
-        let (min, max) = (text(1).ok_or(BAD_PACKAGE)?, text(2).ok_or(BAD_PACKAGE)?);
-        let flags = super::long(table, 8 * rows + 4 * row).ok_or(BAD_PACKAGE)?;
-        for [code, upgrade, found] in &installed {
-            if upgrade.eq_ignore_ascii_case(id)
-                && !code.eq_ignore_ascii_case(own)
-                && upgrade_covers(found, min, max, flags).ok_or(BAD_PACKAGE)?
-            {
-                fs::write(2, b"[wxe-msi] another version of the product is installed\n");
-                return Err(1638);
-            }
+fn restore_options(options: &mut super::options::Options, selected: &str) -> Result<(), u32> {
+    options.values.clear();
+    let mut fields = selected.split(';');
+    let local = fields.next().unwrap_or("");
+    let advertised = fields.next().unwrap_or("");
+    for field in fields {
+        let (id, path) = field.split_once('=').ok_or(FAILED)?;
+        if id == "ALLUSERS" {
+            options.values.insert(id.into(), path.into());
+            continue;
         }
+        if id == "SourceDir" {
+            options.source = Some(path.into());
+            continue;
+        }
+        if id.starts_with(super::registry::Row::RECEIPT)
+            || field == super::folders::RECEIPT
+            || field == super::class_receipt::MARK
+        {
+            continue;
+        }
+        options
+            .values
+            .insert(id.into(), format!("C:\\{}", path.replace('/', "\\")));
     }
+    if !local.is_empty() {
+        options.values.insert("ADDLOCAL".into(), local.into());
+    }
+    if !advertised.is_empty() {
+        options.values.insert("ADVERTISE".into(), advertised.into());
+    }
+    options.rows = stored_rows(selected).ok_or(FAILED)?;
     Ok(())
 }
 
@@ -1136,7 +1110,13 @@ fn prepare(
     mut options: super::options::Options,
     op: u16,
     drive: &str,
+    previous: &mut Option<upgrade::Previous>,
 ) -> Result<super::options::Options, u32> {
+    if op == 1 {
+        let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+        let known = installed_code(db, &pool).map(|code| cached(drive, code, false)).transpose()?.flatten();
+        super::folders::choose(known.as_ref().map(|(_, _, stored)| stored.as_str()));
+    }
     if db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
         let search = search(db, &options, drive)?;
         if op == 1 {
@@ -1151,7 +1131,9 @@ fn prepare(
             return Err(1639);
         }
     }
-    related(db, op, drive)?;
+    if op == 1 {
+        *previous = upgrade::related(db, drive, &mut options)?;
+    }
     options.unrelated = true;
     if op == 1 && db.get("!LockPermissions").is_some_and(|t| !t.is_empty()) {
         fs::write(2, b"[wxe-msi] drive C has no access control lists, permissions of folders are not set\n");
@@ -1195,6 +1177,10 @@ fn prepare(
     }
     if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
         run_early(terminal, db, &mut options, op == 1, drive)?;
+    }
+    // A callback after publication can still fail outside both file journals.
+    if previous.is_some() && !terminal.1.is_empty() {
+        return Err(1638);
     }
     options.registry = true;
     options.deferred = true;
@@ -1460,15 +1446,17 @@ fn package_path(directory: &str, code: &str, response: &mut Vec<u8>) -> Result<(
     Ok(())
 }
 
-fn complete<T: super::staged::Source>(
-    mut package: super::Package<T>,
-    source: Input<'_>,
-    op: u16,
-    existing: Option<(String, String, String)>,
-    drive: &str,
-    line: String,
-    response: &mut Vec<u8>,
-) -> Result<(), u32> {
+fn update_value(v: &super::registry::Value, remove: bool, uninstall: bool) -> Option<Option<(u32, Vec<u8>)>> {
+    // A "+" row creates a persistent key. Never delete a possibly pre-existing key.
+    if v.kind == 0 && (remove || uninstall) {
+        return Some(None);
+    }
+    registry_message(v.root, &v.key, &v.name, Some((v, remove)), false)
+        .ok()
+        .map(|previous| previous.filter(|(kind, _)| *kind != 0))
+}
+
+fn selection<T>(package: &super::Package<T>) -> Result<String, u32> {
     let mut selected = String::new();
     if package.features.len() > 1 {
         for (id, active) in &package.features {
@@ -1487,8 +1475,12 @@ fn complete<T: super::staged::Source>(
         || package.scope.is_some()
         || package.source.is_some()
         || !package.rows.is_empty()
+        || super::folders::receipt().is_some()
     {
         selected.push(';');
+    }
+    if let Some(places) = super::folders::receipt() {
+        selected.push_str(&format!(";{places}"));
     }
     // Repair, queries and removal have to find the same destination.
     for (id, path) in &package.overrides {
@@ -1508,11 +1500,24 @@ fn complete<T: super::staged::Source>(
     if selected.len() - selection > 65536 {
         return Err(BAD_PACKAGE);
     }
+    Ok(selected)
+}
+
+fn complete<T: super::staged::Source>(
+    mut package: super::Package<T>,
+    source: Input<'_>,
+    op: u16,
+    existing: Option<(String, String, String)>,
+    drive: &str,
+    line: String,
+    response: &mut Vec<u8>,
+) -> Result<(), u32> {
+    let mut selected = selection(&package)?;
     let mut verify = false;
     if let Some((dir, code, stored)) = existing {
         if !package.code.eq_ignore_ascii_case(&code)
             || dir != package.directory
-            || stored != selected
+            || !super::class_receipt::select(&mut selected, &mut package.registry, Some(&stored))
         {
             return Err(FAILED);
         }
@@ -1523,11 +1528,13 @@ fn complete<T: super::staged::Source>(
         if !cached_source.matches(source) || dir != package.directory {
             return Err(1638);
         }
-        if stored != selected {
+        if !super::class_receipt::select(&mut selected, &mut package.registry, Some(&stored)) {
             fs::write(2, b"[wxe-msi] maintenance requires feature changes\n");
             return Err(1638);
         }
         verify = true;
+    } else {
+        super::class_receipt::select(&mut selected, &mut package.registry, None);
     }
     if op == 4 {
         if package.advertised.contains(&line) {
@@ -1634,14 +1641,7 @@ fn complete<T: super::staged::Source>(
                     }
                 }
                 let mut update = |v: &super::registry::Value, remove| {
-                    // A "+" row creates a persistent key, never a value. Even
-                    // rollback cannot delete a key that may already have existed.
-                    if v.kind == 0 && (remove || op == 2) {
-                        return Some(None);
-                    }
-                    registry_message(v.root, &v.key, &v.name, Some((v, remove)), false)
-                        .ok()
-                        .map(|previous| previous.filter(|(kind, _)| *kind != 0))
+                    update_value(v, remove, op == 2)
                 };
                 if op == 1 {
                     match font_values(&package.fonts, drive) {
@@ -1700,6 +1700,8 @@ pub(crate) fn run() {
     let mut response = Vec::new();
     let mut terminal = Terminal::default();
     let mut status = request(&mut terminal, &mut response).err().unwrap_or(0);
+    // A cached product may have selected the legacy layout for this request.
+    super::folders::choose(None);
     // Post-finalize failures cannot undo an already committed installation.
     if status == 0 {
         for name in &core::mem::take(&mut terminal.1) {
@@ -1734,4 +1736,14 @@ fn type_info_names_fit_payload_with_terminators() {
     assert_eq!(append_method_name(&mut payload, "Read"), Some(()));
     assert_eq!(&payload[8187..], b"Read\0");
     assert!(append_method_name(&mut payload, "x").is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn class_receipt_is_not_a_directory_override() {
+    let mut options = super::options::Options::default();
+    restore_options(&mut options, "Main;;INSTALLDIR=Example;!ClassViews=2").unwrap();
+    assert_eq!(options.get("ADDLOCAL"), Some("Main"));
+    assert_eq!(options.get("INSTALLDIR"), Some(r"C:\Example"));
+    assert!(options.get("!ClassViews").is_none());
 }
