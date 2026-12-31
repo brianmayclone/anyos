@@ -256,7 +256,7 @@ impl<G: Ground> Engine<G> {
             self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0
                 || windows::show(&self.ground, self.adapter, &self.books.card, 0, &self.tables_shown).is_err()
                 || self.bring_own_again().is_err()
-                || self.write_system().is_err();
+                || self.write_system(true).is_err();
         }
         if !self.off {
             if let Some(root) = self.books.pager.as_ref().map(|p| p.tables().root()) {

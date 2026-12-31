@@ -59,23 +59,22 @@ impl<G: Ground> work::Queue for Paper<'_, G> {
             private_bytes: line.private_bytes,
         })
     }
-    fn submit(&mut self, buffer: Buffer, bytes: u32, private_bytes: u32) -> core::result::Result<(), work::Error> {
+    fn submit(&mut self, buffer: Buffer, bytes: u32, _private_bytes: u32) -> core::result::Result<(), work::Error> {
         let number = self.line.number();
-        let submit = Submit {
+        // The context of the system uses addresses of the card like all others, and work
+        // for such a context comes to the driver in this way only.
+        let submit = SubmitVirtual {
             context: self.line.context,
-            physical: self.line.pages.physical(),
-            bytes: buffer.bytes,
-            end: bytes,
+            address: buffer.address,
+            bytes,
             private: buffer.private,
             private_bytes: buffer.private_bytes,
-            private_end: private_bytes,
             number,
             flags: SUBMIT_PAGING,
-            address: buffer.address,
             node: self.line.node,
             ..Default::default()
         };
-        match self.ground.call(Function::SubmitCommand, self.adapter, &submit as *const Submit as u64) {
+        match self.ground.call(Function::SubmitCommandVirtual, self.adapter, &submit as *const SubmitVirtual as u64) {
             0 => {}
             status => return Err(work::Error::Failed(status)),
         }

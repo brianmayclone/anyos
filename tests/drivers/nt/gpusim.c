@@ -419,6 +419,8 @@ static API u32 build(void *adapter, u8 *p) {
 	if (gpusim_large && (kind == 5 || kind == 6)) return INVALID;  // nothing here is used without page tables
 	if (kind == 11 && !AT(void *, p, 0)) {                 // at once, by the processor
 		if (AT(u32, w, 80)) return INVALID;
+		// The large one says nothing about it, and writes nothing.
+		if (gpusim_large && !AT(void *, p, 296)) return OK;
 		for (u32 i = 0; i < AT(u32, w, 44); i++)
 			AT(u64 *, w, 16)[AT(u32, w, 40) + i] = own(entries[repeat ? 0 : i * 2], entries[repeat ? 1 : i * 2 + 1]);
 		return OK;
@@ -463,18 +465,20 @@ static API u32 build(void *adapter, u8 *p) {
 	}
 	return OK;
 }
-static API u32 submit(void *adapter, void *s) {
-	struct context *c = AT(struct context *, s, 0);
-	// Another node goes on while one hangs.
-	if (!(AT(u32, s, 72) & 1) || hung && stuck == c->node) return INVALID;
-	u32 from = AT(u32, s, 28), to = AT(u32, s, 32);
-	work(c, (struct line *)(AT(u64, s, 16) + direct + from), (to - from) / sizeof(struct line), AT(u32, s, 60));
-	return OK;
-}
 static API u32 submit_virtual(void *adapter, void *s) {
 	struct context *c = AT(struct context *, s, 0);
 	u64 at = AT(u64, s, 8);
 	u32 number = AT(u32, s, 40);
+	if (AT(u32, s, 52) & 1) {                        // of the system: moves memory
+		u32 bytes = AT(u32, s, 16);
+		u8 *first = look(c->root, at, 0);
+		// Another node goes on while one hangs.
+		if (!c->system || hung && stuck == c->node) return INVALID;
+		for (u32 i = 0; i < bytes; i += PAGE)
+			if (!first || look(c->root, at + i, 0) != first + i) { report(9, number, at + i); return OK; }
+		work(c, (struct line *)first, bytes / sizeof(struct line), number);
+		return OK;
+	}
 	if (hung || AT(u32, s, 32) != PRIVATE || AT(u32, s, 36) > PRIVATE) return INVALID;
 	again = AT(u32, s, 52) >> 7 & 1;
 	struct line *l = (struct line *)look(c->root, at, 0);
@@ -564,7 +568,7 @@ void gpusim_table(u64 *f) {
 	f[92] = (u64)show; f[93] = (u64)hide;
 	f[0] = (u64)add; f[1] = (u64)start; f[2] = f[3] = (u64)fine; f[7] = f[13] = (u64)fine; f[5] = (u64)interrupt; f[6] = (u64)dpc;
 	f[16] = (u64)query; f[17] = (u64)create_device; f[18] = (u64)create_allocation; f[19] = (u64)destroy_allocation;
-	f[25] = (u64)submit; f[26] = (u64)preempt; f[27] = (u64)build; f[31] = (u64)reset; f[32] = (u64)fine; f[33] = (u64)escape;
+	f[26] = (u64)preempt; f[27] = (u64)build; f[31] = (u64)reset; f[32] = (u64)fine; f[33] = (u64)escape;
 	f[49] = (u64)destroy_device; f[50] = (u64)open_allocation; f[51] = (u64)close_allocation; f[57] = (u64)create_context; f[58] = (u64)destroy_context;
 	f[21] = (u64)standard; f[53] = (u64)present;
 	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)nothing;

@@ -12,7 +12,7 @@ use super::{
     engine::{Engine, Ground, Outcome, Pages},
     port::Table,
     memory::abi::Query,
-    schedule::abi::{Notice, Submit},
+    schedule::abi::{Notice, SubmitVirtual},
     setup, survey, trial,
 };
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
@@ -112,11 +112,11 @@ impl Ground for Kernel {
         // The table was checked when the driver registered.
         // Tables of a program take thousands of these calls.
         static PAGING: AtomicU32 = AtomicU32::new(0);
-        let shown = !matches!(function, Place::BuildPagingBuffer) || PAGING.fetch_add(1, Ordering::Relaxed) < 60;
+        let shown = !matches!(function, Place::BuildPagingBuffer) || PAGING.fetch_add(1, Ordering::Relaxed) < 160;
         if shown {
             trace::entering(&function, handle, argument);
-            if trace::on() && matches!(function, Place::SubmitCommand) {
-                crate::serial_println!("NT display: {:x?}", unsafe { &*(argument as *const Submit) });
+            if trace::on() && matches!(function, Place::SubmitCommandVirtual) {
+                crate::serial_println!("NT display: {:x?}", unsafe { &*(argument as *const SubmitVirtual) });
             }
         }
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
@@ -244,6 +244,19 @@ impl Own {
                     "NT display: system windows {:#x} to {:#x}, buffer {:#x}, root {:#x}, tables {:#x}, seen at {:#x}",
                     start, end, buffer, root, tables, window
                 );
+                if trace::on() {
+                    // Neighbours that count up page by page need one line only.
+                    let (mut last, mut lines) = ((0, 0), 0);
+                    for (at, value) in engine.tables_seen(256 << 10) {
+                        let follows = at == last.0 + 8 && value.wrapping_sub(last.1) == 0x1000;
+                        last = (at, value);
+                        if !follows && lines < 150 {
+                            lines += 1;
+                            crate::serial_println!("NT display: table entry at {:#x}: {:#018x}", at, value);
+                        }
+                    }
+                    crate::serial_println!("NT display: last table entry at {:#x}: {:#018x}", last.0, last.1);
+                }
                 if let Some(mut own) = self.enter() {
                     *own = Some(engine);
                 }
