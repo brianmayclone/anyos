@@ -388,6 +388,15 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: |pci| crate::drivers::network::rtl8139cp::probe(pci),
         specificity: 3,
     },
+    // ── Aquantia and Marvell AQtion, up to 10 Gbit/s ──
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x1d6a,
+            devices: crate::drivers::network::aquantia::IDS,
+        },
+        factory: crate::drivers::network::aquantia::probe,
+        specificity: 2,
+    },
     // ── Atheros and Killer wired network, on gaming boards ──
     PciDriverEntry {
         match_rule: PciMatch::Family {

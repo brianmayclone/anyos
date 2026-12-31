@@ -7,6 +7,8 @@
 //! Drivers register dynamically via PCI detection in the HAL.
 //! Ethernet IRQs and syscall polling share the primary driver’s ordered RX path.
 
+#[path = "../../../../drivers/network/aquantia/mod.rs"]
+pub mod aquantia;
 pub mod ath_wifi;
 #[path = "../../../../drivers/network/atheros/mod.rs"]
 pub mod atheros;

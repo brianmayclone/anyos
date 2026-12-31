@@ -205,6 +205,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Drivers of Windows give their device the right address for every block of memory. Before, a device could get an address without memory behind it. Tested with network and disk drivers in a virtual machine. (#3105)
 ### Wired network
 
+- New driver for Aquantia and Marvell AQtion adapters with up to 10 Gbit/s: AQC100, AQC107, AQC108, AQC109, AQC111 and AQC112. Checked with a model of the chip, not yet on a real one. (#2713)
 - For trials: with the start parameter `realtek_fw`, adapters with Realtek RTL8168G to RTL8168H, RTL8125, RTL8126 and RTL8127 get the corrections of the maker for their port. Checked with a model of the chips, not yet on a real one. (#2713)
 
 ### Forger

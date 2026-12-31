@@ -7,6 +7,7 @@
 # "NAME|FILE" goes to /System/share/licenses/NAME/
 set(ANYOS_LICENSES
   "anyos|LICENSE"
+  "aquantia|drivers/network/aquantia/LICENSE"
   "atheros|drivers/network/atheros/LICENSE"
   "bearssl|third_party/bearssl/LICENSE.txt"
   "brotli-decompressor|libs/libfont/THIRD-PARTY-NOTICES"
