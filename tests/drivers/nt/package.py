@@ -17,12 +17,21 @@ import tempfile
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tests/compat"))
 import linux_gui
+from run import Guest
 from common_base import overlay
 from guest_probe import build_probe
 
 AT = "00:08.0"
 STORE = "/System/Drivers/nt/1af4-1050"
 REQUEST = "/System/Drivers/nt.display"
+
+
+class Second(Guest):
+    """The second card has no driver, so Settings asks about it before the desktop appears."""
+    def open_terminal(self):
+        self.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=560x451\b", 60)
+        self.key("esc")
+        super().open_terminal()
 
 
 def run(args, work):
@@ -43,6 +52,7 @@ def run(args, work):
     os.environ["ANYOS_VM_PREVIEW_LABEL"] = "AMD-Intel/Paketablage"
     boot = argparse.Namespace(output=args.output, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
                               adjust_qemu=lambda c: c + ["-device", "virtio-gpu-pci,id=second,addr=8"])
+    linux_gui.Guest = Second
     inf = next(p.name for p in package if p.suffix == ".inf")
     with linux_gui.boot(boot, disk, fresh=True, cpus=2) as guest:
         def refused(command, why):
