@@ -258,6 +258,29 @@ static TX_HEAD: AtomicUsize = AtomicUsize::new(0);
 #[cfg(target_arch = "x86_64")]
 static TX_TAIL: AtomicUsize = AtomicUsize::new(0);
 
+/// Lines that were left out because of `busy`, and not yet told
+static LEFT_OUT: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether so much waits that a line which only accompanies a write should be
+/// left out. A full buffer cuts lines in the middle, also those that matter.
+/// Producers that find it half full already help the consumer.
+pub fn busy() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if ASYNC_TX.load(Ordering::Acquire) {
+        let used = TX_HEAD.load(Ordering::Acquire).wrapping_sub(TX_TAIL.load(Ordering::Acquire));
+        if used & (TX_BUF_SIZE - 1) >= TX_BUF_SIZE / 2 {
+            LEFT_OUT.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+    }
+    false
+}
+
+/// How many lines were left out since the last call
+pub fn take_left_out() -> usize {
+    if LEFT_OUT.load(Ordering::Relaxed) == 0 { 0 } else { LEFT_OUT.swap(0, Ordering::Relaxed) }
+}
+
 /// Push one byte into the TX ring buffer.  Returns false if full (byte dropped).
 #[cfg(target_arch = "x86_64")]
 #[inline]

@@ -330,13 +330,19 @@ fn finish_detached_exfat_commit(commit: &DetachedExFatCommit) -> Result<u8, FsEr
     // entry_dirty is false. Compare against the read-side `open-resolve ... size=`
     // log to localize 0-byte files to the write side (commits 0 / skips) vs the
     // read side (commits N, reads back 0).
-    crate::serial_verbose_println!(
-        "[exfat-commit] path={} size={} entry_dirty={} durable={}",
-        commit.path,
-        commit.size,
-        commit.entry_dirty,
-        commit.durable
-    );
+    if crate::drivers::serial::is_verbose() && !crate::drivers::serial::busy() {
+        let left_out = crate::drivers::serial::take_left_out();
+        if left_out != 0 {
+            crate::serial_println!("[exfat-commit] {} lines left out", left_out);
+        }
+        crate::serial_println!(
+            "[exfat-commit] path={} size={} entry_dirty={} durable={}",
+            commit.path,
+            commit.size,
+            commit.entry_dirty,
+            commit.durable
+        );
+    }
     let mut exfat = commit.driver.lock_inner();
     let store = |exfat: &mut crate::fs::exfat::ExFatFs, parent, name: &str| {
         if commit.entry_dirty {
