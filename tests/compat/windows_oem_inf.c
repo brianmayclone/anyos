@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // An INF is stored as oemN.inf and removed again. One of its sections writes a
-// value. Another brings a driver of the kernel, so it changes nothing. Exit code 0, or the failed line.
+// value. Another brings a driver of the kernel. Its file and its entry are there
+// like on Windows, but nothing starts it. Exit code 0, or the failed line.
 #include <stdint.h>
 typedef unsigned U;
 typedef unsigned short W;
@@ -17,15 +18,30 @@ API(U) GetLastError(void);
 API(void) InstallHinfSectionW(uintptr_t, uintptr_t, const W *, int);
 API(U) RegGetValueW(uintptr_t, const W *, const W *, U, U *, void *, U *);
 API(U) RegDeleteKeyW(uintptr_t, const W *);
+API(uintptr_t) OpenSCManagerW(const W *, const W *, U);
+API(uintptr_t) OpenServiceW(uintptr_t, const W *, U);
+API(int) QueryServiceConfigW(uintptr_t, void *, U, U *);
+API(int) QueryServiceStatusEx(uintptr_t, U, U *, U, U *);
+API(int) StartServiceW(uintptr_t, U, const W **);
+API(int) CloseServiceHandle(uintptr_t);
 __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(U);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
+#define DRIVER L"C:\\Users\\Public\\wxehinf.sys"
+#define INSTALLED L"C:\\Windows\\System32\\drivers\\wxehinf.sys"
 #define SOURCE L"C:\\Users\\Public\\wxe-oem.inf"
 
 void start(void) {
     static const char text[] = "[Version]\r\nSignature=\"$WINDOWS NT$\"\r\nProvider=WXE\r\n"
         "[DefaultInstall]\r\nAddReg=Plain\r\n[Plain]\r\nHKLM,Software\\WXE.Hinf,Plain,,x\r\n"
-        "[Driver.NTamd64]\r\nAddReg=Never\r\n[Never]\r\nHKLM,Software\\WXE.Hinf,Never,,x\r\n"
-        "[Driver.NTamd64.Services]\r\nAddService=wxehinf,,Service\r\n[Service]\r\nServiceType=1\r\nStartType=3\r\n";
+        "[DestinationDirs]\r\nDefaultDestDir=12\r\n[SourceDisksFiles]\r\nwxehinf.sys=1\r\n[SourceDisksNames]\r\n1=\"Disk\",,,\r\n"
+        "[Driver.NT]\r\nCopyFiles=Files\r\n[Files]\r\nwxehinf.sys,,,0x60\r\n"
+        "[Driver.NT.Services]\r\nAddService=wxehinf,,Service ; comment\r\n"
+        "[Service]\r\nDisplayName=%Name%\r\nServiceType=1\r\nStartType=2\r\nErrorControl=1\r\n"
+        "ServiceBinary=%12%\\wxehinf.sys\r\n[Strings]\r\nName=\"WXE driver\"\r\n"
+        "[Remove.NT]\r\nDelFiles=Files\r\n[Remove.NT.Services]\r\nDelService=wxehinf,0x200\r\n"
+        "[Refused.NT]\r\nCopyFiles=Files\r\n[Refused.NT.Services]\r\nAddService=wxehinf,,Other\r\n"
+        "[Other]\r\nServiceType=1\r\nStartType=3\r\nErrorControl=1\r\nServiceBinary=%12%\\wxehinf.sys\r\n"
+        "AddReg=Relative\r\n[Relative]\r\nHKR,,Value,,x\r\n";
     uintptr_t file = CreateFileW(SOURCE, 0x40000000, 0, 0, 2, 0x80, 0);
     U done, need = 0;
     CHECK(file != UINTPTR_MAX && WriteFile(file, text, sizeof text - 1, &done, 0) && CloseHandle(file));
@@ -49,8 +65,30 @@ void start(void) {
     CHECK(GetFileAttributesW(path) == ~0u);
     CHECK(!SetupUninstallOEMInfW(name, 1, 0) && GetLastError() == 2);
     const uintptr_t machine = (uintptr_t)(intptr_t)(int)0x80000002;
-    InstallHinfSectionW(0, 0, L"Driver 128 " SOURCE, 0);
-    CHECK(RegGetValueW(machine, L"Software\\WXE.Hinf", L"Never", 0xffff, 0, 0, 0) == 2);
+    file = CreateFileW(DRIVER, 0x40000000, 0, 0, 2, 0x80, 0);
+    CHECK(file != UINTPTR_MAX && WriteFile(file, "none", 4, &done, 0) && CloseHandle(file));
+    uintptr_t manager = OpenSCManagerW(0, 0, 1), service;
+    CHECK(manager);
+    // What is not supported leaves nothing behind.
+    InstallHinfSectionW(0, 0, L"Refused 128 " SOURCE, 0);
+    CHECK(GetFileAttributesW(INSTALLED) == ~0u && !OpenServiceW(manager, L"wxehinf", 5) && GetLastError() == 1060);
+    for (int twice = 0; twice < 2; ++twice) {
+        InstallHinfSectionW(0, 0, L"Driver 128 " SOURCE, 0);
+        CHECK(GetFileAttributesW(INSTALLED) != ~0u);
+        service = OpenServiceW(manager, L"wxehinf", 0x15);
+        CHECK(service);
+        static union { struct { U type, start, error; W *binary, *group; U tag; W *needs, *account, *display; } c; char room[2048]; } config;
+        CHECK(QueryServiceConfigW(service, &config, sizeof config, &need));
+        CHECK(config.c.type == 1 && config.c.start == 2 && config.c.error == 1 && config.c.display[0] == 'W');
+        // ERROR_DRIVER_BLOCKED, and it is still stopped.
+        U state[9] = {0};
+        CHECK(!StartServiceW(service, 0, 0) && GetLastError() == 1275);
+        CHECK(QueryServiceStatusEx(service, 0, state, sizeof state, &need) && state[0] == 1 && state[1] == 1);
+        CHECK(CloseServiceHandle(service));
+    }
+    InstallHinfSectionW(0, 0, L"Remove 128 " SOURCE, 0);
+    CHECK(GetFileAttributesW(INSTALLED) == ~0u && !OpenServiceW(manager, L"wxehinf", 5) && GetLastError() == 1060);
+    CHECK(CloseServiceHandle(manager) && DeleteFileW(DRIVER));
     InstallHinfSectionW(0, 0, L"DefaultInstall 128 " SOURCE, 0);
     CHECK(!RegGetValueW(machine, L"Software\\WXE.Hinf", L"Plain", 0xffff, 0, 0, 0));
     CHECK(!RegDeleteKeyW(machine, L"Software\\WXE.Hinf"));

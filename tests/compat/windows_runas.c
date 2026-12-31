@@ -221,7 +221,7 @@ static U run(const W *command) {
     if (!WriteFile(server, "end", 4, &done, 0)) return 28;
     if (WaitForSingleObject(child, 20000)) return 29;
     if (!GetExitCodeProcess(child, &code)) return 30;
-    return code == 42 ? 0 : code;
+    return code == 42 ? 0 : code ? code : 44;
 }
 void mainCRTStartup(void) {
     W *command = GetCommandLineW();

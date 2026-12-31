@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // InstallHinfSection: a command line that installs one section of an INF.
 // Drivers of the Windows kernel cannot run on anyOS. A section that brings one
-// changes nothing, so no program finds a driver that will never start.
+// stores its files and its entry like on Windows without the device. The service
+// manager refuses to start it.
 #include "dispatcher.h"
 typedef struct SetupInf SetupInf;
 typedef struct { SetupInf *inf, *current; u32 section, line; } InfContext;
@@ -10,6 +11,8 @@ void __stdcall SetupCloseInfFile(SetupInf *);
 int __stdcall SetupFindFirstLineA(SetupInf *, const char *, const char *, InfContext *);
 int __stdcall SetupInstallFromInfSectionA(uintptr_t, SetupInf *, const char *, u32, uintptr_t, const char *, u32,
                                           void *, void *, uintptr_t, void *);
+u32 wxe_inf_services(SetupInf *, const char *, int);
+u32 __stdcall GetLastError(void);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 void __stdcall OutputDebugStringA(const char *);
 enum { SECTION = 128, LINE = 512, REGISTRY_AND_FILES = 4 | 16 };
@@ -42,12 +45,15 @@ void WIN(InstallHinfSectionA, 16) InstallHinfSectionA(uintptr_t window, uintptr_
         unsigned end = hinf_append(name, n, kinds[i]);
         if (!SetupFindFirstLineA(inf, name, NULL, &found)) continue;
         hinf_append(name, end, ".Services");
-        if (SetupFindFirstLineA(inf, name, "AddService", &found)) {
-            OutputDebugStringA("[wxe] setupapi: a driver for Windows cannot run here and is not installed\n");
-        } else {
-            name[end] = 0;
-            SetupInstallFromInfSectionA(window, inf, name, REGISTRY_AND_FILES, 0, NULL, 0, NULL, NULL, 0, NULL);
-        }
+        // Read the services first, so a refused one leaves nothing behind.
+        u32 error = wxe_inf_services(inf, name, 0);
+        name[end] = 0;
+        if (!error && !SetupInstallFromInfSectionA(window, inf, name, REGISTRY_AND_FILES, 0, NULL, 0, NULL, NULL, 0, NULL))
+            error = GetLastError();
+        hinf_append(name, end, ".Services");
+        if (!error) error = wxe_inf_services(inf, name, 1);
+        if (error) OutputDebugStringA("[wxe] setupapi: a section of an INF was not installed\n");
+        SetLastError(error);
         break;
     }
     SetupCloseInfFile(inf);

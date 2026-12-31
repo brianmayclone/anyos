@@ -65,6 +65,8 @@ static u32 pack_arguments(ServiceArgs *to, const u16 *name, u32 count, const u16
 static u32 launch_service(const u16 *name, const Config *cfg, u32 count, const u16 **args, u32 depth) {
     if (cfg->start == 4)
         return 1058;
+    if (driver(cfg->type))
+        return 1275; // ERROR_DRIVER_BLOCKED: anyOS never loads one
     if (cfg->type != 16 || (cfg->start != 2 && cfg->start != 3))
         return UNSUPPORTED;
     if (cfg->account && *cfg->account && !equal(cfg->account, L"LocalSystem"))

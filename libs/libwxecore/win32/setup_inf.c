@@ -255,6 +255,7 @@ static const char *inf_directory(u32 id) {
     switch (id) {
     case 10: return "C:\\Windows";
     case 11: return INF_NATIVE ? "C:\\Windows\\System32" : "C:\\Windows\\SysWOW64";
+    case 12: return "C:\\Windows\\System32\\drivers";
     case 17: return "C:\\Windows\\INF";
     case 18: return "C:\\Windows\\Help";
     case 20: return "C:\\Windows\\Fonts";
@@ -455,6 +456,27 @@ static u32 inf_copy_files(InfCopy *c, char *list) {
     return 0;
 }
 
+// DelFiles names sections with one file per line. A missing file is fine.
+static u32 inf_delete_files(SetupInf *h, char *list, int apply) {
+    char folder[INF_PATH], path[INF_PATH], *names = h->names;
+    __builtin_memcpy(names, list, inf_length(list) + 1);
+    for (list = names; list;) {
+        char *name = inf_field(&list);
+        InfSection *s = name && *name ? inf_section(&h->inf, name) : NULL;
+        if (!s) return ERR_SECTION;
+        if (!inf_target(h, name, folder)) return 50;
+        for (unsigned i = s->start; i < s->end; ++i) {
+            char *key, *rest = inf_line(&h->inf, i, &key), *file = key ? NULL : inf_field(&rest);
+            __builtin_memcpy(path, folder, sizeof path);
+            if (!file || !inf_expand(&h->inf, file, h->value) || !*h->value || !inf_relative(h->value) ||
+                !inf_append(path, h->value))
+                return 13;
+            if (apply && !DeleteFileA(path) && GetLastError() != 2 && GetLastError() != 3) return GetLastError();
+        }
+    }
+    return 0;
+}
+
 static u32 inf_registry(SetupInf *h, char *list, int remove, int apply) {
     RegInf *inf = &h->inf;
     char *names = h->names;
@@ -473,11 +495,12 @@ static u32 inf_registry(SetupInf *h, char *list, int remove, int apply) {
 
 // Directives without support, with the flag that selects them. Zero always applies.
 static const struct { const char *name; u32 flag; } inf_refused[] = {
-    {"UpdateInis", 2}, {"UpdateIniFields", 2}, {"Ini2Reg", 8}, {"BitReg", 4}, {"DelFiles", 16},
+    {"UpdateInis", 2}, {"UpdateIniFields", 2}, {"Ini2Reg", 8}, {"BitReg", 4},
     {"RenFiles", 16}, {"LogConfig", 1}, {"RegisterDlls", 64}, {"UnregisterDlls", 128},
     {"ProfileItems", 256}, {"CopyINF", 512},
 };
 
+#include "setup_services.h"
 int WIN(SetupInstallFromInfSectionA, 44)
     SetupInstallFromInfSectionA(uintptr_t owner, SetupInf *h, const char *section, u32 flags, uintptr_t key,
                                 const char *source, u32 copy, QueueCallback call, void *user,
@@ -509,6 +532,8 @@ int WIN(SetupInstallFromInfSectionA, 44)
                 if (pass == 2 || !(flags & FILES)) continue;
                 error = inf_copy_files(&files, list);
                 ++rows;
+            } else if (inf_equal(name, "DelFiles")) {
+                if (pass != 1 && (flags & FILES)) error = inf_delete_files(h, list, pass == 2);
             } else if (remove || inf_equal(name, "AddReg")) {
                 if (pass != 1 && (flags & REGISTRY)) error = inf_registry(h, list, remove, pass == 2);
             } else if (!pass)

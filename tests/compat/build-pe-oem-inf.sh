@@ -15,7 +15,8 @@ build() { # OUT TARGET MACHINE LIBRARIES
     }
     library kernel32 CreateFileW@28 WriteFile@20 CloseHandle@4 DeleteFileW@4 GetFileAttributesW@4 GetLastError@0 ExitProcess@4
     library setupapi SetupCopyOEMInfW@32 SetupUninstallOEMInfW@12 SetupUninstallOEMInfA@12 InstallHinfSectionW@16
-    library advapi32 RegGetValueW@28 RegDeleteKeyW@8
+    library advapi32 RegGetValueW@28 RegDeleteKeyW@8 OpenSCManagerW@12 OpenServiceW@12 QueryServiceConfigW@16 \
+        QueryServiceStatusEx@20 StartServiceW@12 CloseServiceHandle@4
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
         -c "$source" -o "$tmp/test.obj"
     lld-link /machine:"$machine" /nodefaultlib /subsystem:console /entry:start /out:"$out" "$tmp"/{test.obj,kernel32.lib,setupapi.lib,advapi32.lib}
