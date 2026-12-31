@@ -28,6 +28,29 @@ int API SetMenuItemInfoW(H, U, int, const void *);
 void API ExitProcess(U);
 U API GetACP(void);
 
+// A program shows the submenus of its menu bar in a popup menu as well.
+static void shared_submenu(void) {
+    H bar = CreateMenu(), popup = CreatePopupMenu(), file = CreatePopupMenu();
+    if (!AppendMenuW(file, 0, 60, L"Open") || !AppendMenuW(bar, 0x10, file, L"File") ||
+        !AppendMenuW(popup, 0x10, file, L"File") || GetSubMenu(popup, 0) != file) ExitProcess(50);
+    if (CheckMenuItem(popup, 60, 8) || GetMenuState(bar, 60, 0) != 8) ExitProcess(51);
+    // The popup menu goes, the bar keeps its submenu.
+    if (!RemoveMenu(popup, 0, 0x400) || !DestroyMenu(popup) || !IsMenu(file) || GetSubMenu(bar, 0) != file)
+        ExitProcess(52);
+    popup = CreatePopupMenu();
+    if (!AppendMenuW(popup, 0x10, file, L"File") || !DestroyMenu(popup) || GetSubMenu(bar, 0) != file ||
+        GetMenuItemID(file, 0) != 60) ExitProcess(53);
+    // The bar gives the submenu away, then it ends with the other menu.
+    popup = CreatePopupMenu();
+    if (!AppendMenuW(popup, 0x10, file, L"File") || !RemoveMenu(bar, 0, 0x400) || GetSubMenu(popup, 0) != file ||
+        !DestroyMenu(popup) || IsMenu(file)) ExitProcess(54);
+    // A destroyed submenu leaves no stale handle behind.
+    popup = CreatePopupMenu();
+    file = CreatePopupMenu();
+    if (!AppendMenuW(bar, 0x10, file, L"File") || !AppendMenuW(popup, 0x10, file, L"File") || !DestroyMenu(bar) ||
+        IsMenu(file) || GetSubMenu(popup, 0) || GetMenuItemCount(popup) != 1 || !DestroyMenu(popup)) ExitProcess(55);
+}
+
 static void ansi_menu(void) {
     H m = CreatePopupMenu();
     unsigned short s[8];
@@ -66,6 +89,7 @@ static void ansi_menu(void) {
 }
 
 void mainCRTStartup(void) {
+    shared_submenu();
     H m = CreateMenu();
     unsigned short s[] = L"Text";
     if (!m || !InsertMenuW(m, ~0u, 0x400, 7, s)) ExitProcess(10);
@@ -113,11 +137,13 @@ void mainCRTStartup(void) {
         GetMenuStringW(leaf, 78, s, 5, 0) != 2 || s[0] != 'O' || s[1] != 'K' || s[2])
         ExitProcess(26);
     if (!ModifyMenuW(root, 0, 0x410, sub, L"File") || GetSubMenu(root, 0) != sub ||
-        GetSubMenu(sub, 0) != leaf || ModifyMenuW(root, 0, 0x410, leaf, L"Owned"))
+        GetSubMenu(sub, 0) != leaf)
         ExitProcess(27);
     info.mask = 4;
     if (!GetMenuItemInfoW(root, 0, 1, &info) || info.submenu != sub ||
-        AppendMenuW(leaf, 0x10, root, L"Cycle") || AppendMenuW(root, 0x10, leaf, L"Second parent") ||
+        AppendMenuW(leaf, 0x10, root, L"Cycle") || !AppendMenuW(root, 0x10, leaf, L"Second parent") ||
+        GetSubMenu(root, 1) != leaf || AppendMenuW(leaf, 0x10, sub, L"Cycle") || !RemoveMenu(root, 1, 0x400) ||
+        GetSubMenu(sub, 0) != leaf ||
         AppendMenuW(root, 0x10, m, L"Stale") || GetMenuItemCount(root) != 1) ExitProcess(19);
     if (!RemoveMenu(root, 0, 0x400) || !IsMenu(sub) || GetSubMenu(sub, 0) != leaf ||
         GetMenuItemCount(root) || !InsertMenuW(root, 0, 0x410, sub, L"Again") ||

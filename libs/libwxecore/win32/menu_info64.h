@@ -37,7 +37,6 @@ static int put_info(uintptr_t h, u32 item, int by_position, const MenuItemInfo *
         free(e);
         room = old;
     }
-    h = m->handle;
     u16 *copy = (u16 *)(e + 1);
     const Entry *source = insert ? NULL : *p;
     const u16 *label = text ? text : source ? source->text : L"";
@@ -53,33 +52,24 @@ static int put_info(uintptr_t h, u32 item, int by_position, const MenuItemInfo *
     if (mask & MIIM_DATA_) e->data = info->data;
     if ((mask & MIIM_BITMAP_) && info->size == sizeof *info) e->bitmap = info->bitmap;
     Entry *release = NULL;
-    if (mask & MIIM_SUBMENU_) {
-        uintptr_t id = info->submenu, old = e->submenu;
-        if (id && id != old) {
-            Menu *child = &menus[id & 255];
-            int valid = IsMenu(id) && !child->parent;
-            for (u32 a = (u32)h; valid && a; a = menus[a & 255].parent) if (a == id) valid = 0;
-            if (!valid) {
-                leave_tree();
-                free(e);
-                SetLastError(1401);
-                return 0;
-            }
-            child->parent = (u32)h;
+    int other = (mask & MIIM_SUBMENU_) && info->submenu != e->submenu;
+    if (other) {
+        e->submenu = 0;
+        e->shared = 0;
+        if (info->submenu && !attach(m, e, info->submenu)) {
+            leave_tree();
+            free(e);
+            SetLastError(1401);
+            return 0;
         }
-        if (old && old != id) {
-            Menu *child = &menus[old & 255];
-            child->parent = 0;
-            destroy_tree(child, &release);
-        }
-        e->submenu = (u32)id;
     }
-    e->next = *p;
-    if (!insert) {
-        e->next = (*p)->next;
-        queue_release(*p, &release);
-    }
+    Entry *old = *p;
+    e->next = insert ? old : old->next;
     *p = e;
+    if (!insert) {
+        if (other) detach(old, 1, &release);
+        queue_release(old, &release);
+    }
     leave_tree();
     free_entries(release);
     return 1;

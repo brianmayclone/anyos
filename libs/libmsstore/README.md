@@ -25,6 +25,12 @@ search even when online search fails.
   or multiple records provide no additional evidence for matching an installation.
 - `download(installer, path, progress)` expects a new absolute file name in a
   private directory. Use an MSI suffix for MSI packages and EXE otherwise.
+  An extensionless Microsoft CDN URL must match a supported cache path
+  under `cdn.storeedgefd.dsx.mp.microsoft.com/eus2/cachedpackages/`
+  and contain the full catalog SHA-256 as its cache key. During readback,
+  these downloads also require the DOS executable or compound document
+  signature for the stated installer type. The header alone cannot confirm
+  a valid PE or Windows Installer database.
   The two progress values are the received and expected byte counts. Zero for
   the expected count means the length is unknown. A full progress bar does
   not signal that the file is ready.

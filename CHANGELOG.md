@@ -14,6 +14,15 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
 - In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
 
+### App Store
+
+- The Store recognizes Windows installers delivered by Microsoft under a matching checksum instead of a file name ending in `.exe` or `.msi` (#3050).
+
+### Windows programs
+
+- SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field does not place the cursor there yet, Ctrl+F does (#3022).
+- Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
+
 ### Forger
 
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
