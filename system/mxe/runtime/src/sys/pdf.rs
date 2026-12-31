@@ -174,7 +174,7 @@ pub unsafe extern "C" fn mxe_pdf_put_picture(out: *mut Output, width: usize, hei
         let part = |by: u32| if a == 0 { 0 } else { (((p >> by & 255) * 255 + a / 2) / a).min(255) as u8 };
         [part(16), part(8), part(0), a as u8]
     });
-    (*out).writer.draw(&Command::Picture(Picture { width, height, pixels: pixels.collect(), stencil: stencil != 0 }));
+    (*out).writer.draw(&Command::Picture(Picture { width, height, pixels: pixels.collect::<Vec<u8>>().into(), stencil: stencil != 0 }));
 }
 /// 0 if the letter is not there yet.
 pub unsafe extern "C" fn mxe_pdf_letter(out: *mut Output, font: usize, glyph: u32) -> usize {

@@ -20,6 +20,8 @@ pub enum Lack {
     Characters,
     /// The font is not in the file; another one takes its place.
     Font(String),
+    /// The page is too large, and parts of it are left out.
+    Limit,
 }
 
 /// One letter, in the coordinates of the page.
@@ -204,8 +206,11 @@ impl<'a> Artist<'a> {
                     if look.text.mode != 3 {
                         self.drawn_letter(&font, letter, look.text.source, join(own, place), resources, look, deep);
                     }
-                } else {
+                } else if let Some(left) = self.parts.checked_sub(glyph.path.len()) {
+                    self.parts = left;
                     path.extend(moved(&glyph.path, place));
+                } else {
+                    self.drawing.lacks.insert(Lack::Limit);
                 }
                 if self.reading && self.drawing.letters.len() < LETTERS {
                     let m = join(place, to_page);
@@ -242,7 +247,14 @@ impl<'a> Artist<'a> {
             self.paint(look, &path, fill, stroke, false);
         }
         if mode > 3 {
-            Rc::make_mut(&mut look.text.clip).extend(path);
+            // A saved state keeps its own copy.
+            let copied = if Rc::strong_count(&look.text.clip) > 1 { look.text.clip.len() } else { 0 };
+            if let Some(left) = self.parts.checked_sub(copied) {
+                self.parts = left;
+                Rc::make_mut(&mut look.text.clip).extend(path);
+            } else {
+                self.drawing.lacks.insert(Lack::Limit);
+            }
         }
     }
 

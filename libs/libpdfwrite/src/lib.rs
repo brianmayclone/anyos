@@ -9,6 +9,7 @@ mod write;
 pub use write::Writer;
 
 use alloc::vec::Vec;
+use alloc::sync::Arc;
 
 /// Left, bottom, right and top in points; y grows upwards.
 pub type Rect = [f64; 4];
@@ -33,7 +34,8 @@ pub struct Picture {
     pub width: usize,
     pub height: usize,
     /// Red, green, blue and alpha, not multiplied.
-    pub pixels: Vec<u8>,
+    /// Shared, as a picture can be drawn many times.
+    pub pixels: Arc<Vec<u8>>,
     /// Only alpha counts, the current fill colour shows through.
     pub stencil: bool,
 }

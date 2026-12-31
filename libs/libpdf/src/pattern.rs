@@ -5,7 +5,7 @@ use crate::{rect, Command, Path, Segment};
 
 /// Tiles for one shape.
 const TILES: i64 = 4096;
-/// Commands that all tiles of one shape may have.
+/// Commands and parts of paths that all tiles of one shape may have.
 const COMMANDS: usize = 400_000;
 
 impl<'a> Artist<'a> {
@@ -45,12 +45,15 @@ impl<'a> Artist<'a> {
         let tile = core::mem::replace(&mut self.out, before);
         self.reading = reading;
         let count = (x1 - x0).saturating_add(1).saturating_mul((y1 - y0).saturating_add(1));
-        if count > TILES || tile.len().saturating_mul(count as usize) > COMMANDS {
-            // Too fine to be seen: one even tone instead.
+        let all = weight(&tile).saturating_mul(count.min(TILES + 1) as usize);
+        if count > TILES || all > COMMANDS.min(self.parts) {
+            // Too fine to be seen, or too much: one even tone instead.
+            self.drawing.lacks.insert(crate::Lack::Gradient);
             let ink = tile.iter().rev().find_map(|c| if let Command::FillColour(c) = c { Some(*c) } else { None }).unwrap_or(look.ink);
             self.out.extend([Command::Save, Command::FillColour(ink.map(|v| (v + 1.) / 2.)), Command::Fill { path: path.clone(), even_odd }, Command::Restore]);
             return;
         }
+        self.parts -= all;
         self.out.extend([Command::Save, Command::Clip { path: path.clone(), even_odd }, Command::Transform(join(own, back))]);
         for y in y0..=y1 {
             for x in x0..=x1 {
@@ -63,4 +66,14 @@ impl<'a> Artist<'a> {
         }
         self.out.push(Command::Restore);
     }
+}
+
+/// How much memory commands take, about in parts of paths. Pictures are shared.
+fn weight(all: &[Command]) -> usize {
+    all.iter().map(|c| 2 + match c {
+        Command::Fill { path, .. } | Command::FillStroke { path, .. } | Command::Clip { path, .. } | Command::Stroke(path) => path.len(),
+        Command::Mask(Some(mask)) => weight(&mask.commands),
+        Command::Linear { colours, .. } | Command::Radial { colours, .. } => colours.len(),
+        _ => 0,
+    }).fold(0, usize::saturating_add)
 }
