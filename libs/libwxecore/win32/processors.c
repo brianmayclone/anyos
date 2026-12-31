@@ -99,13 +99,6 @@ int WIN(GetLogicalProcessorInformationEx, 12) GetLogicalProcessorInformationEx(u
 }
 #endif
 
-#ifdef _M_IX86
-// The graphics queue has no priority classes.
-u32 WIN(D3DKMTSetProcessSchedulingPriorityClass, 8) D3DKMTSetProcessSchedulingPriorityClass(u32 process, u32 class) {
-    (void)process, (void)class;
-    return 0xc00000bb; // STATUS_NOT_SUPPORTED
-}
-#endif
 // One processor group and one NUMA node cover the whole computer.
 typedef struct {
     uintptr_t mask;

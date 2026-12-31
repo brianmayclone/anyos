@@ -355,7 +355,13 @@ unsafe extern "win64" fn work_run(p: *mut u8, _: u64) {
 }
 
 // ---- memory for devices -------------------------------------------------------------------------------
-static RUNS: Spinlock<Vec<Run>> = Spinlock::new(Vec::new());
+struct Given {
+    run: Run,
+    /// How often we look at it ourselves
+    held: u32,
+    ended: bool,
+}
+static RUNS: Spinlock<Vec<Given>> = Spinlock::new(Vec::new());
 pub(super) unsafe extern "win64" fn contiguous(
     bytes: usize,
     _lowest: u64,
@@ -372,19 +378,49 @@ pub(super) unsafe extern "win64" fn contiguous(
         return 0;
     }
     let address = run.ptr as u64;
-    RUNS.lock().push(run);
+    RUNS.lock().push(Given { run, held: 0, ended: false });
     address
 }
 /// Where memory that drivers got from `contiguous` is seen. None if any part of
-/// it is something else.
+/// it is something else. It stays until `given_back`, even if the driver frees it.
 pub(super) fn given(physical: u64, bytes: u64) -> Option<u64> {
     let end = physical.checked_add(bytes).filter(|_| bytes != 0)?;
-    let all = RUNS.lock();
-    let run = all.iter().find(|r| physical >= r.physical() && end <= r.physical() + r.bytes as u64)?;
-    Some(run.ptr as u64 + (physical - run.physical()))
+    let mut all = RUNS.lock();
+    let inside = |g: &&mut Given| physical >= g.run.physical() && end <= g.run.physical() + g.run.bytes as u64;
+    let given = all.iter_mut().filter(|g| !g.ended).find(inside)?;
+    given.held += 1;
+    Some(given.run.ptr as u64 + (physical - given.run.physical()))
+}
+/// `address`: as `given` returned it. False if it is something else.
+pub(super) fn given_back(address: u64) -> bool {
+    let_run_go(address, |run| run.ptr as u64)
+}
+/// The same by its place in memory
+pub(super) fn given_back_at(physical: u64) -> bool {
+    let_run_go(physical, Run::physical)
+}
+fn let_run_go(address: u64, start: impl Fn(&Run) -> u64) -> bool {
+    let mut all = RUNS.lock();
+    let inside = |g: &Given| (start(&g.run)..start(&g.run) + g.run.bytes as u64).contains(&address);
+    let Some(i) = all.iter().position(|g| g.held != 0 && inside(g)) else { return false };
+    all[i].held -= 1;
+    if all[i].held == 0 && all[i].ended {
+        let gone = all.swap_remove(i);
+        drop(all);
+        drop(gone);
+    }
+    true
 }
 pub(super) unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
-    RUNS.lock().retain(|r| r.ptr as u64 != address);
+    let mut all = RUNS.lock();
+    let Some(i) = all.iter().position(|g| g.run.ptr as u64 == address && !g.ended) else { return };
+    if all[i].held != 0 {
+        all[i].ended = true;
+        return;
+    }
+    let gone = all.swap_remove(i);
+    drop(all);
+    drop(gone);
 }
 pub(super) unsafe extern "win64" fn mdl_allocate(address: u64, bytes: u32, _: u8, _: u8, _irp: u64) -> *mut u8 {
     let pages = ((address & 4095) + u64::from(bytes)).div_ceil(4096) as usize;

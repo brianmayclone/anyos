@@ -247,6 +247,9 @@ pub fn view(
     let end = range.start + range.size;
     let first = match (range.what, place) {
         (What::Zero, _) => Entries::Same(Entry::EMPTY),
+        (What::Computer { address }, _) => {
+            Entries::Rising(Entry::page(Physical::computer(address), true, false).ok_or(Error::Invalid)?)
+        }
         (What::Memory { offset, write, execute, .. }, Some(place)) => {
             let at = Place { offset: place.offset.checked_add(offset).ok_or(Error::Invalid)?, ..place };
             let at = Physical::card(at).ok_or(Error::Invalid)?;

@@ -10,17 +10,21 @@
 //! | --- | --- |
 //! | `books.rs` | What the card and its programs have |
 //! | `line.rs` | The queue for paging |
+//! | `create.rs` | New allocations and groups of them |
 //! | `memory.rs` | Allocations and addresses |
+//! | `fences.rs` | What programs see directly: fences and locked memory |
 //! | `driver.rs` | What the driver asks for while it is called |
 //! | `jobs.rs` | Work of programs, and resets |
 mod books;
+mod create;
 mod driver;
+mod fences;
 mod jobs;
 mod line;
 mod memory;
 
 use self::{
-    books::{Books, Job, Program},
+    books::{Books, Fence, Job, Kept, Program},
     jobs::Wait,
     line::{Line, Paper},
 };
@@ -72,6 +76,7 @@ impl From<schedule::Error> for Error {
 pub type Result<T> = core::result::Result<T, Error>;
 const INVALID: Error = Error::Memory(MemoryError::Invalid);
 const NO_SPACE: Error = Error::Memory(MemoryError::NoSpace);
+const CONFLICT: Error = Error::Memory(MemoryError::Conflict);
 
 /// Memory of the computer: cleared, in one piece, and it never moves.
 pub trait Pages {
@@ -87,6 +92,10 @@ pub trait Ground: Clone {
     /// Where the processor sees this memory of the card
     fn map(&self, physical: u64, bytes: u64) -> Option<u64>;
     fn unmap(&self, address: u64, bytes: u64);
+    /// The same for programs that look at it: whether it belongs to the card. It
+    /// stays with the card until it is let go as often.
+    fn hold(&self, physical: u64, bytes: u64) -> bool;
+    fn let_go(&self, physical: u64, bytes: u64);
     /// The oldest report of the driver that was not taken yet
     fn notice(&self) -> Option<Notice>;
     /// Until this is taken back, the driver may ask this engine for something from
@@ -116,6 +125,9 @@ pub struct Wish {
     pub common: Vec<u8>,
 }
 
+pub use fences::Seen;
+pub use memory::Protect;
+
 pub struct Engine<G: Ground> {
     ground: G,
     /// What the driver calls its card
@@ -133,12 +145,14 @@ pub struct Engine<G: Ground> {
     running: Vec<(u32, usize, u32, u64)>,
     /// Nodes that were asked to stop, and since when
     stopping: BTreeMap<u32, u64>,
+    /// Those with a value in memory. The scheduler has all of them.
+    fences: BTreeMap<u32, Fence<G::Pages>>,
     /// Memory of the driver that it has not filled yet
     fresh: Vec<u32>,
     /// Addresses of the system that its driver keeps for itself
     system_space: Space,
     /// Allocations that ended while the driver holds on to their names
-    kept: BTreeMap<u32, (u64, u32)>,
+    kept: BTreeMap<u32, Kept>,
     ended: Vec<(u64, Outcome)>,
     next: u32,
     next_job: u64,
@@ -199,7 +213,8 @@ impl<G: Ground> Engine<G> {
             adapter,
             device: 0,
             books: Books {
-                card, allocations: BTreeMap::new(), programs: BTreeMap::new(), pager: None, process: 0, context: 0,
+                card, allocations: BTreeMap::new(),
+            resources: BTreeMap::new(), programs: BTreeMap::new(), pager: None, process: 0, context: 0,
                 window, base, dummy,
             },
             memory,
@@ -210,6 +225,7 @@ impl<G: Ground> Engine<G> {
             jobs: BTreeMap::new(),
             running: Vec::new(),
             stopping: BTreeMap::new(),
+            fences: BTreeMap::new(),
             fresh: Vec::new(),
             system_space,
             kept: BTreeMap::new(),
@@ -334,6 +350,10 @@ impl<G: Ground> Engine<G> {
         let program = self.books.programs.get(&id).ok_or(INVALID)?;
         if program.lost { Err(Error::Lost) } else { Ok(program) }
     }
+    /// The program has to start anew, or it is gone.
+    pub fn lost(&self, program: u32) -> bool {
+        self.program(program).is_err()
+    }
     fn owned(&self, program: u32, allocation: u32) -> Result<()> {
         self.program(program)?;
         let found = self.books.allocations.get(&allocation).filter(|a| a.owner == program);
@@ -350,7 +370,7 @@ impl<G: Ground> Engine<G> {
         let space = Space::new(bits)?;
         let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
         let tables = Tables::new(&levels, bits, root).inspect_err(|_| self.give(root, levels[levels.len() - 1].bytes))?;
-        let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), lost: false };
+        let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), aside: Vec::new(), lost: false };
         // From here on the driver may ask for memory of this program.
         self.books.programs.insert(id, program);
         if let Err(why) = self.begin(id) {
@@ -375,6 +395,8 @@ impl<G: Ground> Engine<G> {
         let Some(program) = self.books.programs.get(&id) else { return };
         let contexts: Vec<u32> = program.contexts.keys().copied().collect();
         contexts.into_iter().for_each(|c| self.remove_context(id, c));
+        let fences: Vec<u32> = self.fences.iter().filter(|(_, f)| f.owner == id).map(|(&f, _)| f).collect();
+        fences.into_iter().for_each(|f| self.remove_fence(f));
         let own = self.books.allocations.iter().filter(|(_, a)| a.owner == id && !a.inner);
         let own: Vec<u32> = own.map(|(&a, _)| a).collect();
         own.into_iter().for_each(|a| self.drop_allocation(a));
@@ -464,13 +486,13 @@ impl<G: Ground> Engine<G> {
     }
     fn leave_system(&mut self) {
         if self.books.context != 0 {
-            self.ground.call(Function::DestroyContext, self.books.context, 0);
+            let _ = self.open_call(Function::DestroyContext, self.books.context, 0);
         }
         if self.device != 0 {
-            self.ground.call(Function::DestroyDevice, self.device, 0);
+            let _ = self.open_call(Function::DestroyDevice, self.device, 0);
         }
         if self.books.process != 0 {
-            self.ground.call(Function::DestroyProcess, self.adapter, self.books.process);
+            let _ = self.open_call(Function::DestroyProcess, self.adapter, self.books.process);
         }
         self.ground.unmap(self.books.window, self.room.borrow().size());
     }

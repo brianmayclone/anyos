@@ -93,6 +93,9 @@ pub fn discover(mut ask: impl FnMut(&Query) -> u32) -> Result<Card> {
 }
 
 impl Segment {
+    pub fn aperture(&self) -> bool {
+        self.flags & APERTURE != 0
+    }
     pub fn seen_by_processor(&self) -> bool {
         self.flags & PROCESSOR != 0 && self.cpu != 0
     }

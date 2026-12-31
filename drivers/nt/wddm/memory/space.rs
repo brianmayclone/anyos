@@ -18,6 +18,8 @@ pub enum What {
     /// From this byte of the allocation on. `protection` comes from the driver's
     /// user part and goes to its kernel part as it is.
     Memory { allocation: u32, offset: u64, write: bool, execute: bool, protection: u64 },
+    /// Memory of the computer in one piece that never moves
+    Computer { address: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +40,7 @@ impl Range {
             What::Memory { allocation, offset, write, execute, protection } => {
                 What::Memory { allocation, offset: offset + (start - self.start), write, execute, protection }
             }
+            What::Computer { address } => What::Computer { address: address + (start - self.start) },
             other => other,
         };
         Self { start, size: end - start, what }

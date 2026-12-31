@@ -54,6 +54,11 @@ rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_full.rs -o build/ci
 build/ci-tests/wddm_full
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_work.rs -o build/ci-tests/wddm_work
 build/ci-tests/wddm_work
+rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_user.rs -o build/ci-tests/wddm_user
+build/ci-tests/wddm_user
+clang -fshort-wchar -fdeclspec -fms-extensions -Wall -Wextra -Werror -Wno-ignored-attributes \
+    tests/compat/display_registry.c -o build/ci-tests/display_registry
+build/ci-tests/display_registry
 cc -O2 -fno-strict-aliasing -w -c tests/drivers/nt/gpusim.c -o build/ci-tests/gpusim.o
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on -C link-arg=build/ci-tests/gpusim.o tests/drivers/nt/wddm_driver.rs -o build/ci-tests/wddm_driver
 build/ci-tests/wddm_driver

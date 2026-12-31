@@ -129,7 +129,8 @@ pub fn test_point(x: u32, y: u32) -> u32 {
 }
 
 /// Order for one start: place, device, subsystem, revision, SHA-256 of the
-/// driver file. Written as `bb:dd.f vvvv:dddd ssss:vvvv rr hash`.
+/// driver file. Written as `bb:dd.f vvvv:dddd ssss:vvvv rr hash`, then `look`
+/// for a start that only asks the driver about its card and gives it no work.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Order {
     pub place: (u8, u8, u8),
@@ -138,6 +139,7 @@ pub struct Order {
     pub subsystem: (u16, u16),
     pub revision: u8,
     pub hash: [u8; 32],
+    pub look: bool,
 }
 
 pub fn order(text: &str) -> Option<Order> {
@@ -159,12 +161,17 @@ pub fn order(text: &str) -> Option<Order> {
     let (device, subsystem) = (pair(words.next()?)?, pair(words.next()?)?);
     let revision = hex(words.next()?, 2)? as u8;
     let digits = words.next()?;
-    if digits.len() != 64 || !digits.is_ascii() || words.next().is_some() {
+    if digits.len() != 64 || !digits.is_ascii() {
         return None;
     }
+    let look = match (words.next(), words.next()) {
+        (None, _) => false,
+        (Some("look"), None) => true,
+        _ => return None,
+    };
     let mut hash = [0; 32];
     for (i, byte) in hash.iter_mut().enumerate() {
         *byte = hex(&digits[i * 2..i * 2 + 2], 2)? as u8;
     }
-    Some(Order { place, device, subsystem, revision, hash })
+    Some(Order { place, device, subsystem, revision, hash, look })
 }

@@ -99,6 +99,8 @@ mod services;
 pub(crate) mod service_request;
 pub(crate) mod sharing;
 mod small_heap;
+#[cfg(target_arch = "x86_64")]
+mod display_driver;
 mod region_info;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod system_region;
@@ -573,6 +575,7 @@ fn detach_process(pd: u64) -> Remains {
     #[cfg(target_arch = "x86_64")]
     {
         services::cleanup(pd);
+        display_driver::cleanup(pd);
         console::cleanup(pd);
         console_events::cleanup(pd);
         pseudo_console::cleanup(pd);
@@ -1403,6 +1406,8 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CONSOLE_KEYS => return console::keys(a1 as u32 != 0),
         #[cfg(target_arch = "x86_64")]
         0x0342 => return pseudo_console::dispatch(a1 as u32, a2, a3, a4 as u32),
+        #[cfg(target_arch = "x86_64")]
+        0x0343 => return display_driver::call(a1 as u32, a2) as u64,
         WXE_PRIV_CONSOLE_PROCESSES => return console::processes(a1, a2 as u32),
         WXE_PRIV_CONSOLE_EVENTS => return console_events::dispatch(a1 as u32, a2 as u32, a3 as u32),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),

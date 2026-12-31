@@ -63,6 +63,9 @@ EXPORT int SetupDiGetDeviceInterfaceDetailW(Set *set, void *interface, void *out
     if (needed) *needed = 0;
     return nothing(set, INVALID_PARAMETER);
 }
+EXPORT int SetupDiGetDeviceInterfaceDetailA(Set *set, void *interface, void *out, U size, U *needed, void *device) {
+    return SetupDiGetDeviceInterfaceDetailW(set, interface, out, size, needed, device); // no interface has a path yet
+}
 EXPORT int SetupDiGetDevicePropertyW(Set *set, void *device, const void *key, U *type, void *out, U size,
                                      U *needed, U flags) {
     (void)device, (void)key, (void)type, (void)out, (void)size, (void)flags;
