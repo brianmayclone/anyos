@@ -139,9 +139,17 @@ pub(super) fn system_time() -> u64 {
     EPOCH.load(Ordering::Relaxed) + crate::arch::x86::pit::elapsed_100ns()
 }
 
-/// Kernel memory with a size in front, aligned to 16 bytes and cleared.
+const PAGE: usize = 4096;
+/// Bytes in front of a block, for its size and alignment
+fn front(align: usize) -> usize {
+    if align == PAGE { PAGE } else { 16 }
+}
+/// Cleared kernel memory. As drivers may expect, a block of a page or more
+/// starts at a page, and a smaller one lies within one page.
 pub(super) fn allocate(bytes: usize) -> *mut u8 {
-    let layout = bytes.checked_add(16).and_then(|n| Layout::from_size_align(n, 16).ok());
+    let small = bytes.checked_add(16).filter(|n| *n < PAGE);
+    let align = small.map_or(PAGE, usize::next_power_of_two).max(16);
+    let layout = bytes.checked_add(front(align)).and_then(|n| Layout::from_size_align(n, align).ok());
     let Some(layout) = layout.filter(|l| l.size() <= 192 << 20) else {
         crate::serial_println!("NT driver: refused {} bytes of memory", bytes);
         return core::ptr::null_mut();
@@ -152,21 +160,24 @@ pub(super) fn allocate(bytes: usize) -> *mut u8 {
             crate::serial_println!("NT driver: no memory for {} bytes", bytes);
             return p;
         }
-        p.cast::<usize>().write(layout.size());
-        p.add(16)
+        let block = p.add(front(align));
+        block.sub(16).cast::<[usize; 2]>().write([layout.size(), align]);
+        block
     }
 }
 pub(super) unsafe fn free(p: *mut u8) {
     if !p.is_null() {
-        let base = p.sub(16);
-        let size = base.cast::<usize>().read();
-        alloc::alloc::dealloc(base, Layout::from_size_align_unchecked(size, 16));
+        let [size, align] = p.sub(16).cast::<[usize; 2]>().read();
+        let base = p.sub(front(align));
+        alloc::alloc::dealloc(base, Layout::from_size_align_unchecked(size, align));
     }
 }
 
 pub(super) fn physical(address: u64) -> Option<u64> {
+    // The kernel heap and driver images lie above the direct map, so its real
+    // end counts.
     let offset = address.wrapping_sub(physmap::PHYSMAP_BASE);
-    if offset < 1 << 46 {
+    if offset < physmap::limit() {
         return Some(offset);
     }
     virtual_mem::virt_to_phys(VirtAddr::new(address))
@@ -203,5 +214,34 @@ impl Drop for Run {
         for i in 0..self.bytes / FRAME_SIZE {
             physical::free_frame(PhysAddr::new(base + (i * FRAME_SIZE) as u64));
         }
+    }
+}
+
+/// Devices get the addresses that the page tables hold, for every size.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_blocks(ctx: &mut crate::kunit::TestContext) {
+    for bytes in [1, 100, 2040, 2049, 4080, 4095, 4096, 4097, 70_000] {
+        let block = allocate(bytes);
+        ctx.expect_true(!block.is_null(), "block");
+        if block.is_null() {
+            continue;
+        }
+        let start = block as usize;
+        let fits = if bytes < PAGE { start % PAGE + bytes <= PAGE } else { start % PAGE == 0 };
+        ctx.expect_true(fits, "within one page or at the start of one");
+        for at in [0, bytes - 1] {
+            let address = (start + at) as u64;
+            let table = virtual_mem::virt_to_phys(VirtAddr::new(address));
+            ctx.expect_true(table.is_some() && physical(address) == table, "address for devices");
+            unsafe { block.add(at).write(0xa5) };
+            let direct = physical(address).and_then(|p| physmap::phys_to_virt(PhysAddr::new(p)));
+            let seen = direct.is_some_and(|p| unsafe { p.read_volatile() } == 0xa5);
+            ctx.expect_true(seen, "same byte through the direct map");
+        }
+        unsafe { free(block) };
+    }
+    if let Some(run) = Run::new(8192) {
+        let table = virtual_mem::virt_to_phys(VirtAddr::new(run.ptr as u64));
+        ctx.expect_true(table == Some(run.physical()), "memory in the direct map");
     }
 }
