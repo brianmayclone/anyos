@@ -10,10 +10,16 @@ card, never loads or unloads a driver of the host and needs no rights of root.
 The guest runs from an overlay that is deleted afterwards. The desktop of the
 guest stays on QEMU's own card. The order for the driver is good for one start.
 
+With --vulkan a program computes and draws through the Vulkan driver of the package,
+see tests/graphics/vulkan_probe/build-windows.sh. It needs --disk, the UEFI image
+of the same build as the kernel. If that works and --service is given, a native
+program does the same through the graphics service, see docs/graphics-api.md.
+
 The steps are read from the serial log. "Started" is not "shows a picture".
 """
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -21,6 +27,7 @@ import time
 
 import display
 from display import DISK, inject_esp_kernel, linux_gui, overlay
+from overlay_files import inject
 
 STEPS = [
     ("loaded", b": loaded at "),
@@ -33,9 +40,41 @@ SLOT = 8
 VIRTUAL = (0x1af4, 0x1050, 0x1af4, 0x1100, 1)
 
 
+C_DRIVE, VULKAN = "/System/var/wxe/drive_c/", "anyos-card"
+
+
 class Guest(display.Guest):
-    def login(self, *_, **__):
-        """The driver starts before the login, and only the log counts."""
+    programs = False
+
+    def login(self, *args, **options):
+        """The driver starts before the login, and without programs only the log counts."""
+        if self.programs:
+            super().login(*args, **options)
+
+    def open_terminal(self):
+        if self.programs:
+            super(display.Guest, self).open_terminal()
+
+
+def draw(guest, args, end):
+    """Vulkan of the package, first alone and then for all programs. Returns what they said."""
+    said = []
+
+    def show(output):
+        said.extend(l.strip().decode(errors="replace") for l in output.splitlines() if b"PROBE " in l)
+
+    left = lambda: max(5, end - time.monotonic())
+    guest.offset = 0
+    guest.wait(b"NT display: engine started", left())
+    guest.command("wxe setup", left())
+    guest.offset = guest.log.stat().st_size
+    guest.enter(f"wxe run /system/bin/probe64.exe c:/{VULKAN}/{args.vulkan_driver.name} 5")
+    output = guest.wait(rb"PROBE PASS|PROBE FAIL[^\r\n]*|wxe run: process \d+ exited with \d+", left())
+    show(output)
+    if b"PROBE PASS" in output and args.service:
+        guest.enter("/System/bin/probe-native 5")
+        show(guest.wait(rb"PROBE (?:PASS|FAIL)[^\r\n]*", left()))
+    return said
 
 
 linux_gui.Guest = Guest
@@ -75,9 +114,17 @@ def main():
     cli.add_argument("--package", type=Path, help="folder of the driver package with its INF file and its settings")
     cli.add_argument("--with", dest="extra", action="append", default=[], metavar="NAME",
                      help="further file of the package that the driver reads, may be repeated")
+    cli.add_argument("--vulkan", type=Path, metavar="PROGRAM", help="let this program compute and draw")
+    cli.add_argument("--vulkan-driver", type=Path, metavar="DLL", help="the Vulkan driver of the package")
+    cli.add_argument("--beside", type=Path, action="append", default=[], metavar="DLL", help="what it needs in its folder")
+    cli.add_argument("--service", type=Path, help="graphics-service.exe, with --native")
+    cli.add_argument("--native", type=Path, help="tests/graphics/native_vulkan")
+    cli.add_argument("--disk", type=Path, help="image in place of --base")
     cli.add_argument("--rehearse", action="store_true", help="a virtual card in place of the real one, tests this script")
     cli.add_argument("--dry", action="store_true", help="show the QEMU arguments for the card and stop")
     args = cli.parse_args()
+    if args.vulkan and not (args.vulkan_driver and args.disk) or args.service and not args.native:
+        cli.error("--vulkan needs --vulkan-driver and --disk, --service needs --native")
     if args.dry:
         print(" ".join(machine(["qemu-system-x86_64", "-m", "0"], args, args.memory)))
         return
@@ -105,16 +152,37 @@ def main():
     if args.package:
         settings = sorted(args.package.glob("*.inf")) + [args.package / name for name in args.extra]
         linux_gui.check(sum(f.suffix == ".inf" for f in settings) == 1, "the package needs exactly one INF file")
-    overlay(base, disk, [(f, folder + f.name) for f in [*settings, args.driver]] + files)
-    inject_esp_kernel(base / DISK, disk, flat)
+    files += [(f, folder + f.name) for f in [*settings, args.driver]]
+    if args.vulkan:
+        Guest.programs = True
+        files += [(args.vulkan, "/System/bin/probe64.exe")]
+        files += [(f, f"{C_DRIVE}{VULKAN}/{f.name}") for f in [args.vulkan_driver, *args.beside]]
+        if args.service:
+            about, running = work / "card.json", work / "nt.running"
+            about.write_text(json.dumps({"file_format_version": "1.0.0", "ICD": {
+                "library_path": f".\\{args.vulkan_driver.name}", "api_version": "1.3.0"}}))
+            running.write_text(f"name=card\nvulkan=C:\\{VULKAN}\\card.json\n")
+            files += [(about, f"{C_DRIVE}{VULKAN}/card.json"), (running, "/System/Drivers/nt.running"),
+                      (args.service, "/System/bin/graphics-service.exe"), (args.native, "/System/bin/probe-native")]
+    if args.disk:
+        image = args.disk.resolve(strict=True)
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", image, disk], check=True)
+        inject(image, disk, files)
+    else:
+        image = base / DISK
+        overlay(base, disk, files)
+    inject_esp_kernel(image, disk, flat)
     boot = argparse.Namespace(output=work, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
                               adjust_qemu=lambda c: machine(c, args, args.memory))
     os.environ["ANYOS_VM_PREVIEW_LABEL"] = "WDDM/card"
     log = work / "verify.log"
-    failed = None
+    failed, said = None, []
+    end = time.monotonic() + args.limit
     try:
-        with linux_gui.boot(boot, disk) as guest:
-            end = time.monotonic() + args.limit
+        with linux_gui.boot(boot, disk, fresh=args.vulkan is not None) as guest:
+            if args.vulkan:
+                said = draw(guest, args, end)
+                end = 0
             while time.monotonic() < end and guest.process.poll() is None:
                 text = log.read_bytes()
                 if any(e in text for e in ENDS):
@@ -136,6 +204,8 @@ def main():
     for sign in ENDS:
         if sign in text:
             print("end:", sign.decode())
+    if args.vulkan:
+        print(*(said or ["PROBE has said nothing"]), sep="\n")
     if failed:
         print("the VM ended early:", failed)
     print("log:", log)
