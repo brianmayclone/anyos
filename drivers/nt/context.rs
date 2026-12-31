@@ -280,7 +280,7 @@ extern "C" fn ended() -> ! {
 pub(super) fn end(domain: &'static Domain) -> bool {
     domain.stop();
     ENDING.store(true, Ordering::Release);
-    for _ in 0..100 {
+    for _ in 0..500 {
         let left = THREADS.lock().iter().any(|(_, c)| c.domain.is_some_and(|d| core::ptr::eq(d, domain)));
         if !left {
             ENDING.store(false, Ordering::Release);

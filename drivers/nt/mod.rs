@@ -323,6 +323,8 @@ pub(crate) fn activate(at: Place) -> u32 {
     if !READY.load(core::sync::atomic::Ordering::Acquire) {
         return LATER;
     }
+    // One change at a time for the cards, there and back.
+    let _one = (p.class_code == 3).then(|| DISPLAYS.lock());
     let windows = RUNNING.lock().iter().any(|r| place(&r.device) == at);
     *PACKAGES.lock() = None;
     if p.class_code == 3 && !usb::is(&p) {
@@ -392,6 +394,8 @@ pub(crate) fn activate(at: Place) -> u32 {
         }
     }
 }
+/// Held while a graphics card changes its driver
+static DISPLAYS: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(());
 /// Whether drivers with 3D start by themselves on a card without the desktop.
 /// Off until one of them has started and stayed on a real card. The order for
 /// one test at the next start works all the same.
@@ -402,8 +406,6 @@ fn start_display(p: &PciDevice) -> u32 {
     const NONE: u32 = (-19i32) as u32;
     const FAILED: u32 = (-5i32) as u32;
     const KEPT: u32 = (-38i32) as u32;
-    static ONE: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(());
-    let _one = ONE.lock();
     wddm::take();
     let Some(package) = choose(p).filter(|k| k.class == "display") else { return NONE };
     // Drivers with 3D bring libraries for programs. To show the desktop they
@@ -442,23 +444,39 @@ fn serves(p: &PciDevice) -> bool {
     JOBS.lock().iter().any(|(_, d)| place(d) == place(p))
         || RUNNING.lock().iter().any(|r| place(&r.device) == place(p))
 }
-/// The card with the desktop goes back to the driver of anyOS.
+/// The driver that got the desktop at `turn` has ended or hangs.
+fn desktop_lost(p: &PciDevice, turn: u32) {
+    let _one = DISPLAYS.lock();
+    // Meanwhile the user may have removed it, and installed another one.
+    if wddm::desktop::turn() == turn {
+        return_desktop(p);
+    }
+}
+/// The card with the desktop goes back to the driver of anyOS. The caller holds
+/// `DISPLAYS`.
 fn return_desktop(p: &PciDevice) {
     if !wddm::desktop::leave() {
         return;
     }
     let why = REPORTS.lock().iter().find(|(at, _)| *at == place(p)).map(|(_, text)| text.clone());
+    // A driver that ends by itself resets the card. Not under the next one.
+    let resets = || RUNNING.lock().iter().any(|r| r.leaving && place(&r.device) == place(p));
+    for _ in 0..500 {
+        if !resets() {
+            break;
+        }
+        context::pause(10);
+    }
+    let mut free = !resets();
     let domain = RUNNING.lock().iter().find(|r| place(&r.device) == place(p)).and_then(|r| r.domain);
     if unplugged(p) {
         // Nobody may touch the card once the other driver has it.
-        if !domain.is_none_or(context::end) {
-            crate::serial_println!("NT driver: a thread of the stopped driver is still there");
-        }
+        free &= domain.is_none_or(context::end);
         if !pci::reset(p, context::pause) {
             pci::bus_master(p, false);
         }
     }
-    wddm::desktop::give_back(p);
+    wddm::desktop::give_back(p, free);
     let why = why.filter(|w| w != "running" && w != "starting").unwrap_or_else(|| "no picture in time".into());
     report(p, alloc::format!("stopped, the former driver shows the desktop: {}", why));
 }
@@ -667,6 +685,8 @@ struct Running {
     domain: Option<&'static context::Domain>,
     device: PciDevice,
     replaced: bool,
+    /// Its last thread is resetting the device.
+    leaving: bool,
 }
 static RUNNING: Spinlock<Vec<Running>> = Spinlock::new(Vec::new());
 /// Package folder of the driver on this thread
@@ -682,15 +702,21 @@ fn release() {
     let device = {
         let mut running = RUNNING.lock();
         let own = context::domain();
-        let index = running.iter().position(|r| {
-            r.thread == tid
-                || matches!((r.domain, own), (Some(a), Some(b)) if core::ptr::eq(a, b))
+        let found = running.iter_mut().find(|r| {
+            !r.leaving && (r.thread == tid
+                || matches!((r.domain, own), (Some(a), Some(b)) if core::ptr::eq(a, b)))
         });
-        index.map(|i| running.swap_remove(i))
+        found.map(|r| {
+            r.leaving = true;
+            (r.device.clone(), r.replaced)
+        })
     };
-    if let Some(Running { device, replaced, .. }) = device {
+    if let Some((device, replaced)) = device {
+        // Others see the device as taken until it has been reset.
+        let gone = || RUNNING.lock().retain(|r| !(r.leaving && place(&r.device) == place(&device)));
         if usb::is(&device) {
             usb::release(&device);
+            gone();
             return context::leave();
         }
         // Whatever state the driver left behind, the next one starts afresh.
@@ -698,6 +724,7 @@ fn release() {
             pci::bus_master(&device, false);
         }
         hal::unregister_pci_binding(&device);
+        gone();
         let units = UNITS.lock().clone();
         use crate::drivers::network::{iwl_wifi, wlan};
         if wlan::resume(&device, units.clone()) || iwl_wifi::resume(&device, units) {
@@ -721,6 +748,7 @@ extern "C" fn worker() {
             domain: None,
             device: device.clone(),
             replaced: package.replace && package.class != "display" && crate::drivers::pci_drivers::has_exact_driver(&device),
+            leaving: false,
         });
         let why = match run(&package, &device) {
             Ok(why) => why,

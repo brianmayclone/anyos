@@ -417,6 +417,10 @@ system, without a restart.
 - If no picture comes within six seconds, or the driver stops or hangs later,
   the driver of anyOS gets the card back and the desktop moves again. A message
   says so. Only if that driver shows nothing either does the computer restart.
+  The driver is noted as failed on the disk before that.
+- A driver that hangs with interrupts switched off cannot be ended: the timer
+  does not reach its thread. Then only switching the computer off helps, and
+  the driver gets one more try.
 - `/System/Drivers/nt.attempts` remembers what became of each driver by its
   checksum. One that failed does not start again. If the computer stopped during
   a start, there is one more try. A new version starts afresh.
@@ -477,7 +481,8 @@ removes the package. `tests/drivers/nt/live.py` moves the desktop of a VM to
 viogpudo and back, also from a driver that hangs. A virtual card proves nothing
 about a real one.
 
-`wxe --prepare-system` runs at every start. While the kernel reports `running`
+`wxe --prepare-system` runs at every start, and `wxe --refresh-graphics` when a
+driver starts or stops later. While the kernel reports `running`
 for the card, it writes what Windows programs look for: `Enum\PCI` with the
 place of the card, the class key with the libraries that the INF names, such as
 `VulkanDriverName`, and a link to the package in `DriverStore\FileRepository`.

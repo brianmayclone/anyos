@@ -28,7 +28,7 @@ from overlay_files import inject_esp_kernel
 ON = b"NT display: the desktop is on this card"
 BACK = b"NT display: the desktop is back on"
 AT = "00:08.0"
-PROGRAMS = ("driverctl", "svc", "compositor", "devicemanager", "notifyd")
+PROGRAMS = ("driverctl", "svc", "compositor", "devicemanager", "notifyd", "wxe")
 
 
 def shown(guest, output, name):
@@ -82,7 +82,8 @@ def run(args, work):
     order = work / "order"
     order.write_text(f"{AT} 1af4:1050 1100:1af4 01 {hashlib.sha256(hang.read_bytes()).hexdigest()}\n")
     files = [(flat, "/System/kernel.bin"), (built["driverctl"], "/System/bin/driverctl"),
-             (built["svc"], "/System/bin/svc"), (built["notifyd"], "/System/notifyd"), (tool, "/System/bin/live_start"),
+             (built["svc"], "/System/bin/svc"), (built["notifyd"], "/System/notifyd"),
+             (built["wxe"], "/System/bin/wxe"), (tool, "/System/bin/live_start"),
              (built["compositor"], args.compositor),
              (built["devicemanager"], "/Applications/Device Manager.app/Device Manager"),
              (order, "/System/gfx/order"), (about, "/System/gfx/hang/driver.conf"), (hang, "/System/gfx/hang/hang.sys")]
@@ -113,7 +114,9 @@ def run(args, work):
         time.sleep(12)
         works = guest.command("cat /System/Drivers/nt.attempts", 20)
         linux_gui.check(b" works" in works, f"not remembered as good: {works!r}")
+        guest.command("cat /System/Drivers/nt.running", 20, expected_status=0)
         guest.command(f"driverctl package-remove {AT}", 60, expected_status=0)
+        guest.command("cat /System/Drivers/nt.running", 20, expected_status=1)
         linux_gui.check(count(BACK) == 1, "the desktop did not come back")
         print("PASS live back", flush=True)
         shown(guest, args.output, "live-back")
