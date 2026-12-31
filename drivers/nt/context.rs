@@ -293,7 +293,7 @@ pub(super) fn finish() -> ! {
 /// requests to the device fail.
 pub(super) fn abandon(why: &str) -> ! {
     crate::serial_println!("NT driver: {}, device stopped", why);
-    if let Some(domain) = domain() {
+    if let Some(domain) = domain().or_else(super::own_domain) {
         domain.stop();
         super::ndis::quarantine(domain);
         super::wdf::quarantine(domain);
@@ -333,8 +333,14 @@ fn show_calls(rsp: u64) {
 pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -> bool {
     // Also after a jump through an empty or wild pointer of the driver.
     let wild = *rip < 0xffff_8000_0000_0000;
-    if !(wild || super::memory::in_image(*rip)) || current().is_none() {
+    let known = current().is_some();
+    if !(wild && known || super::memory::in_image(*rip)) {
         return false;
+    }
+    if !known {
+        // Only this thread and its device end, not the whole system.
+        let known: Vec<u32> = THREADS.lock().iter().map(|(t, _)| *t).collect();
+        crate::serial_println!("NT driver: thread {} is not among those of drivers {:?}", scheduler::current_tid(), known);
     }
     if wild {
         let caller = unsafe { (*rsp as *const u64).read_volatile() };
