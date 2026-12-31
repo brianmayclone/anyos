@@ -18,10 +18,10 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 | **Internet** | Surf (Browser), anyMail, anyzilla (FTP) |
 | **Graphics** | Paint, Image Viewer |
 | **Development** | anyOS Studio, anyUI Demo, GL Demo |
-| **Games** | Minesweeper, Forger |
+| **Games** | Minesweeper, Solitaire, Sudoku, Forger |
 | **Media** | Video Player |
 | **Benchmark** | anyBench |
-| **Diagnostics** | Diagnostics, Screenshot |
+| **Diagnostics** | Diagnostics, [Event Viewer](services.md#event-viewer), Screenshot |
 | **Virtualization** | [AVM](avm-control-center.md) |
 
 ---
@@ -716,6 +716,40 @@ Standard Minesweeper implementation:
 - Flood-fill reveal for empty cells
 - Mine counter and timer
 - Win/lose detection with full board reveal
+
+---
+
+### Solitaire
+**Klondike card game**
+
+| | |
+|---|---|
+| ID | `com.anyos.solitaire` |
+| Category | Games |
+
+- Draw one or three cards, drag with the mouse, double-click puts a card away
+- Only games that can be won, if you want. A solver tries every deal before it is dealt, in a thread of its own
+- Undo without limit, a hint, and Finish once all cards are open
+- Time, moves, points and statistics. A game stays when you close the window
+- Keyboard: arrow keys and Enter move cards, Space draws, H shows a hint, F puts a card away
+- The rules (`game.rs`) and the solver (`solver.rs`) know no window: `tests/solitaire.rs`
+
+---
+
+### Sudoku
+**Number puzzle**
+
+| | |
+|---|---|
+| ID | `com.anyos.sudoku` |
+| Category | Games |
+
+- Four levels. The level says which ways of solving a puzzle needs, not how many cells are free
+- Every puzzle has exactly one solution. Puzzles are made on the computer, in a thread of their own
+- Hints give the reason and show the cells that it is about
+- Notes, mistakes on request, equal digits highlighted, undo, pause and statistics per level
+- Keyboard: arrow keys, 1 to 9, Delete, N for notes, H for a hint, P for a pause
+- The logic (`logic.rs`) and the maker (`puzzle.rs`) know no window: `tests/sudoku.rs`
 
 ---
 

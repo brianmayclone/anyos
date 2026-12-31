@@ -211,6 +211,7 @@ pub(crate) fn button_pressed(
     st.tooltip_pending_id = None; // A press cancels even a newly entered control's tooltip.
     let button = ev[4] & 0xFF;
     st.last_modifiers = (ev[4] >> 8) & 0xFF;
+    control::set_focus_from_end(false);
 
     let hit_id = control::hit_test(&st.controls, win_id, mx, my, 0, 0);
 

@@ -890,11 +890,10 @@ pub(super) fn linux_getcwd(buf_ptr: u64, buf_size: u64) -> u64 {
     if mounts::current().is_some() && linux_absolute_path(".").starts_with(mounts::STACK) {
         return linux_err(ENOENT);
     }
-    let ret = handlers::sys_getcwd(buf_ptr, buf_size as u32);
-    if ret == u32::MAX {
-        linux_err(EINVAL)
-    } else {
-        ret as u64 + 1
+    match handlers::sys_getcwd(buf_ptr, buf_size as u32) {
+        u32::MAX => linux_err(EINVAL),
+        error if (error as i32) < 0 => linux_err(-(error as i32)),
+        len => len as u64 + 1,
     }
 }
 

@@ -204,4 +204,17 @@ mod tests {
             assert!(!field.handle_key_down(KEY_TAB, 9, modifiers).consumed);
         }
     }
+
+    #[test]
+    fn shift_tab_enters_at_the_last_part() {
+        let mut field = picker(b"date", true);
+        // Other tests of this process read the switch as well, so put it back.
+        crate::control::set_focus_from_end(true);
+        field.handle_focus();
+        crate::control::set_focus_from_end(false);
+        assert_eq!(field.active_segment, 2);
+        assert!(!field.tab_leaves(MOD_SHIFT));
+        field.handle_focus();
+        assert_eq!(field.active_segment, 0);
+    }
 }
