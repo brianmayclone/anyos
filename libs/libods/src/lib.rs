@@ -17,14 +17,6 @@ pub use write::{losses, write, Kind};
 /// How the parts of `kept` are marked that come from here.
 pub const FORMAT: &str = "ods";
 
-/// What a file had that is not in the workbook. The workbook remembers it, so that it is named
-/// again when it is saved.
-const LOST: &[&str] = &["changes", "condition", "drawing", "filter", "macros", "part", "pivotTable", "validation"];
-
-fn key(name: &str) -> &'static str {
-    LOST.iter().find(|key| **key == name).unwrap_or(&"part")
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{names::NAMES, number};

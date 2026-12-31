@@ -1,4 +1,4 @@
-//! Prints what was read: `cargo run --example show -- FILE`
+//! Prints what was read: `cargo run --example ods_show -- FILE`
 fn main() {
     let bytes = std::fs::read(std::env::args().nth(1).expect("a name")).expect("the file");
     let read = libods::read(&bytes).expect("a workbook");

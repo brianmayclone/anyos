@@ -221,7 +221,7 @@ fn define(book: &mut Workbook, defined: &[Defined], sheets: &[SheetId], common: 
         let sheet = one.sheet.and_then(|place| sheets.get(usize::from(place))).copied();
         let text = formula::text(&one.steps, &mut Data::new(&one.extra), At::new(0, 0), &mut common.names)?;
         let Some(text) = text else {
-            common.losses.push(Loss { key: "formula", sheet: None });
+            common.losses.push(Loss { key: if common.names.outside { "link" } else { "formula" }, sheet: None });
             continue;
         };
         if one.built_in {

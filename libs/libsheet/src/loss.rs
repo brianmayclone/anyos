@@ -10,3 +10,11 @@ pub struct Loss {
     /// `None`: concerns the whole workbook
     pub sheet: Option<SheetId>,
 }
+
+/// The key for something that another file had and nobody could take over, by its name in
+/// [`Kept`](crate::sheet::Kept). What has no key of its own is a `part`.
+pub fn key(name: &str) -> &'static str {
+    const KEYS: [&str; 13] =
+        ["changes", "chart", "condition", "data-table", "drawing", "filter", "formula", "link", "macros", "pivotTable", "sheet", "style", "validation"];
+    KEYS.into_iter().find(|key| *key == name).unwrap_or("part")
+}

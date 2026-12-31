@@ -3,7 +3,7 @@ use super::{condition, extras, kept::{self, Links, Used}, sheet::{self, Common},
 use crate::{own, FOREIGN, FORMAT};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use libopc::{xml::Writer, Builder, Error, Limits, Package};
-use libsheet::{formula::{Body, File}, Loss, Workbook};
+use libsheet::{formula::{Body, File}, loss::key, sheet::Kept, Loss, Workbook};
 
 /// What the name of the new file says. Excel refuses a file whose name and content disagree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,14 +39,11 @@ pub fn losses(book: &Workbook, kind: Kind) -> Vec<Loss> {
     if kind != Kind::Xlsm && has_macros(book) {
         lose("macros", None);
     }
-    if book.kept.iter().any(|k| k.format != FORMAT && !k.name.starts_with('.')) {
-        lose("part", None);
-    }
+    let foreign = |kept: &&Kept| kept.format != FORMAT && !kept.name.starts_with('.');
+    book.kept.iter().filter(foreign).for_each(|kept| lose(key(&kept.name), None));
     for sheet in book.sheets() {
         let id = Some(sheet.id());
-        if sheet.kept.iter().any(|k| k.format != FORMAT && !k.name.starts_with('.')) {
-            lose("part", id);
-        }
+        sheet.kept.iter().filter(foreign).for_each(|kept| lose(key(&kept.name), id));
         if sheet.validations.iter().any(|v| !condition::list_fits(v)) {
             lose("validation", id);
         }

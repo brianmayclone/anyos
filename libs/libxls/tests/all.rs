@@ -225,10 +225,10 @@ fn everything_is_read() {
     assert_eq!((one.validations[0].areas.as_slice(), one.validations[0].strict), (&[area("E1:E4")][..], true));
 
     let loss = |key| Loss { key, sheet: Some(SheetId(one.id().0)) };
-    assert_eq!(read.losses, [loss("chart"), loss("formula")]);
+    assert_eq!(read.losses, [loss("chart"), loss("link")]);
     // They are named again before the workbook goes into another file.
     let again = libxlsx::losses(book, libxlsx::Kind::Xlsx);
-    assert_eq!(again, [loss("part")]);
+    assert_eq!(again, [loss("chart"), loss("link")]);
 }
 
 #[test]

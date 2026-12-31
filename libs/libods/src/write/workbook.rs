@@ -1,6 +1,6 @@
 //! The parts of the file.
 use super::{cells::Table, chart, condition, extras, root, settings, styles::{self, Found, Once}};
-use crate::{names::VERSION, FORMAT};
+use crate::names::VERSION;
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use libopc::{Builder, Error};
 use libsheet::{Area, Loss, Sheet, SheetId, Workbook};
@@ -32,10 +32,8 @@ pub fn losses(book: &Workbook) -> Vec<Loss> {
     let mut losses = Losses::default();
     let mut kept = |all: &[libsheet::sheet::Kept], sheet: Option<SheetId>| {
         for one in all {
-            if one.format == FORMAT {
-                losses.add(crate::key(&one.name), sheet);
-            } else if !one.name.starts_with('.') {
-                losses.add("part", sheet);
+            if !one.name.starts_with('.') {
+                losses.add(libsheet::loss::key(&one.name), sheet);
             }
         }
     };

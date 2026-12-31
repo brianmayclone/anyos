@@ -318,7 +318,7 @@ fn settings(kind: u16, data: &mut Data, sheet: &mut Sheet, common: &mut Common, 
                         sheet.links.extend((area.first.column..=area.last.column).map(|column| (At::new(row, column), link.clone())));
                     }
                 }
-                _ => later.lost.push("link"),
+                _ => later.lost.push("part"),
             }
         }
         0x1C => {
@@ -390,7 +390,7 @@ fn finish(book: &mut Workbook, id: SheetId, common: &mut Common, later: Later) -
                 cell.value = Value::Error(Wrong::Name);
             }
             if cell.steps.first() != Some(&2) {
-                lost.push("formula");
+                lost.push(if common.names.outside { "link" } else { "formula" });
             }
             book.load_value(id, cell.at, cell.value, cell.style);
             continue;
