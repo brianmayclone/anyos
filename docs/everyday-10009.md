@@ -188,6 +188,16 @@ Rücklesung der beiden Dateien von der Platte identische 149 095 Bytes
 (SHA-256 `420141ed4a3cf29aa6f06c44f72cd71c7cac02fcb05496c3264422721f34cc5e`).
 Der Durchgang prüfte ausschließlich die x64-Ausgabe.
 
+**L13 · Mousepad 0.5.10-2 für Linux**
+Auf 0.6.9436 brach der Editor beim Speichern ab (#2904). Nach Update auf
+0.6.10009 und Paketpflege startete ich Mousepad über das Appmenü.
+Strg+S öffnete den Speicherdialog. Ich speicherte zwei Zeilen unter
+`Documents/MousepadL13.txt` und schloss den Editor. Nach erneutem Start
+zeigte Strg+O die Datei unter „Recent“. Beide Zeilen waren beim Öffnen
+wieder sichtbar. Beide Prozesse endeten mit Status 0. Nach dem Herunterfahren
+stimmten alle 24 Bytes mit der Eingabe überein. Der fehlende Starter im
+Store (#2996) bleibt separat.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
