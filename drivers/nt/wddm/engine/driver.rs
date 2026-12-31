@@ -128,10 +128,16 @@ impl<G: Ground> Engine<G> {
         all.retain(|id| owner(id).is_some());
         let (own, others): (Vec<u32>, Vec<u32>) = all.into_iter().partition(|id| owner(id) == Some(program));
         self.fresh = others;
+        // All of it is there before the first one begins, and it is one piece of work.
+        let (mut list, mut first) = (Vec::new(), Vec::new());
         for id in own {
-            self.show_and(id, |at, address| Operation::Init { allocation: id, at, address })?;
+            let at = self.memory.place(id).ok_or(INVALID)?;
+            let (address, views) = self.lasting(id, at)?;
+            list.extend(views);
+            first.push(Operation::Init { allocation: id, at, address });
         }
-        Ok(())
+        list.append(&mut first);
+        self.run(&list, &[])
     }
 
     pub(super) fn show_and(&mut self, id: u32, then: impl FnOnce(Place, u64) -> Operation) -> Result<()> {
