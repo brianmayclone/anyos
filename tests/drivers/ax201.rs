@@ -1572,6 +1572,10 @@ fn padded_software_qos_keeps_ccmp_envelope() {
     let f = scan::downlink(scan::V1, &mut copy).unwrap();
     assert_eq!(f.len(), 58);
     assert_eq!(f[26..], [0x12; 32]);
+    // Unknown cipher with the key bit set, still encrypted
+    let mut marked = bytes;
+    marked[12..14].copy_from_slice(&0x71bu16.to_le_bytes());
+    assert_eq!(scan::downlink(scan::V1, &mut marked).unwrap()[26..], [0x12; 32]);
     for (where_, val) in [
         (0, 31),
         (0, 65),
