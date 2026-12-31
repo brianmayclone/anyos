@@ -35,6 +35,7 @@ pub struct App {
     paused: bool,
     readable: bool,
     sidebar: sidebar::Sidebar,
+    split: ui::SplitView,
     list: list::List,
     details: details::Details,
     pause: ui::IconButton,
@@ -236,7 +237,7 @@ fn main() {
     let split = ui::SplitView::new();
     split.set_dock(ui::DOCK_FILL);
     split.set_orientation(ui::ORIENTATION_VERTICAL);
-    split.set_split_ratio(68);
+    split.set_split_ratio(details::LIST_SHARE[0]);
     split.set_min_split(30);
     split.set_max_split(85);
     win.add(&split);
@@ -246,7 +247,7 @@ fn main() {
     unsafe {
         APP = Some(App {
             win, store: Store::default(), view: View::default(), filter: Filter::default(), period: 0,
-            reader: sources::Reader::default(), paused: false, readable: true, sidebar, list, details, pause, level, period_box, program,
+            reader: sources::Reader::default(), paused: false, readable: true, sidebar, split, list, details, pause, level, period_box, program,
             programs: Vec::new(), search, status, menu: None,
         });
     }

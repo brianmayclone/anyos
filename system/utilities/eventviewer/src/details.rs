@@ -9,6 +9,8 @@ use ui::Widget;
 
 /// So many messages of one row are listed with their original text.
 const MOST_ORIGINALS: usize = 50;
+/// Percent of the height for the list, without and with the original text.
+pub const LIST_SHARE: [u32; 2] = [68, 45];
 
 pub struct Details {
     empty: ui::Label,
@@ -97,6 +99,7 @@ impl Details {
         toggle.on_click(|_| {
             let d = &mut app().details;
             d.open = !d.open;
+            app().split.set_split_ratio(LIST_SHARE[d.open as usize]);
             refresh_original();
         });
         let copy = button(150);
