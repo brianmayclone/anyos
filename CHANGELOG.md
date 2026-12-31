@@ -95,7 +95,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With Windows drivers for Wi-Fi, networks that allow only WPA3 can be joined if the driver offers WPA3 itself. No adapter has tested this yet (#2555).
 - The built-in Wi-Fi drivers take over new group keys, which many routers send once an hour, instead of losing the connection (#2555).
 - Wi-Fi passwords may contain umlauts and other characters outside ASCII (#2555).
-- When anyOS cannot join a wireless network yet, such as one with WPA3 only, the network menu says what helps: WPA2 or WPA2/WPA3 in the router. It also says so when the router may have refused the computer (#1909).
+- When your Wi-Fi adapter cannot join a network because of its protection, the network menu says what helps, such as WPA2 or WPA2/WPA3 in the router. It also says so when the router may have refused the computer (#1909).
 - FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).
 - USB keyboards and mice reconnect through nested hubs. A keyboard on a second controller remains usable after the first PCIe USB controller is removed and reinserted (#1927, #2800).
 - PCI hotplug checks assigned addresses before starting a driver and defers setup if the device still has bus mastering enabled (#2838).

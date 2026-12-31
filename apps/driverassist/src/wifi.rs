@@ -281,7 +281,7 @@ impl Form {
                 let mut items = String::from(t("Choose a network", "Netzwerk auswählen"));
                 all.iter().for_each(|n| items.push_str(&format!("|{}", name(n))));
                 self.note.set_text(if missing {
-                    t("Some networks are hidden. Set the router to WPA2 or WPA2/WPA3.", "Nicht alle Netze gehen. Wähle im Router WPA2 oder WPA2/WPA3.")
+                    t("Your network is missing? Set the router to WPA2 or WPA2/WPA3.", "Dein Netz fehlt? Wähle im Router WPA2 oder WPA2/WPA3.")
                 } else if all.is_empty() { t("No network was found.", "Es wurde kein Netzwerk gefunden.") } else { "" });
                 *self.networks.borrow_mut() = all;
                 self.list.set_items(&items);
