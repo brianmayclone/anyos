@@ -7,7 +7,7 @@
 //! code runs in host tests.
 use super::memory::{
     abi::{
-        mode, operation, Entry, Fill, Flush, InitContext, UpdateContext, MapAperture, Paging, Physical, SegmentId, Transfer, UnmapAperture,
+        can, mode, operation, Entry, Fill, Flush, InitContext, UpdateContext, MapAperture, Paging, Physical, SegmentId, Transfer, UnmapAperture,
         UpdateTable, Work, REPEAT,
     },
     paging::{Entries, Operation},
@@ -192,6 +192,8 @@ fn fill(
     let kind = match *wanted {
         Operation::Update { space, level, table, address, first, count, ref entries, of, protection } => {
             let mut flags = 0;
+            // Only small pages are used, so the other table is never there.
+            let two = level == 1 && names.can() & can::TWO_TABLES != 0;
             match entries {
                 Entries::Same(entry) => {
                     list.push(entry.fit(names.can()));
@@ -202,6 +204,10 @@ fn fill(
                         list.push(entries.get(i).ok_or(Unknown)?.fit(names.can()));
                     }
                 }
+            }
+            let small = list.len();
+            if two {
+                list.resize(2 * small, Entry::INVALID);
             }
             work.update = UpdateTable {
                 level: level as u32,
@@ -216,7 +222,7 @@ fn fill(
                 offset: of.map_or(0, |(_, offset)| offset),
                 process: names.process(space).ok_or(Unknown)?,
                 mode,
-                entries_64k: 0,
+                entries_64k: if two { list[small..].as_ptr() as u64 } else { 0 },
                 first_address: address,
             };
             operation::UPDATE_TABLE

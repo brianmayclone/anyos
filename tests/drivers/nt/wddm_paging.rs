@@ -63,12 +63,14 @@ impl Card {
         })
     }
 
-    /// The page behind an address, also through the aperture
+    /// The page behind an address. Those of the computer are never named by their
+    /// place in the aperture.
     fn find(&self, space: Option<u32>, address: u64) -> Option<Page> {
         let entry = self.walk(space, address)?;
         assert_eq!(entry.flags & 1, 1);
         let page = Self::target(entry);
-        Some(if page.0 == Some(2) { (None, self.aperture[&page.1]) } else { page })
+        assert_ne!(page.0, Some(2));
+        Some(page)
     }
 
     fn run(&mut self, operations: &[Operation], pages: &HashMap<u32, Vec<u64>>) {
@@ -154,6 +156,12 @@ impl Book for Books {
     }
     fn leaves(&self, space: u32, at: u64, end: u64) -> memory::Result<Vec<tables::Update>> {
         self.spaces[space as usize].1.leaves(at, end)
+    }
+    fn aperture(&self, segment: u32) -> bool {
+        segment == 2
+    }
+    fn physical(&self, allocation: u32) -> bool {
+        allocation % 2 == 0
     }
     fn table(&self, place: Place) -> Option<Physical> {
         Physical::card(place)

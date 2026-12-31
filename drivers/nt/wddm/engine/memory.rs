@@ -19,6 +19,8 @@ use alloc::vec::Vec;
 
 /// CpuVisible in DXGK_ALLOCATIONINFOFLAGS_WDDM2_0
 const VISIBLE: u32 = 1;
+/// AccessedPhysically there
+const PHYSICAL: u32 = 1 << 15;
 /// MDL_PAGES_LOCKED
 const LOCKED: u16 = 2;
 const LIST_HEAD: usize = 48;
@@ -59,7 +61,7 @@ impl<G: Ground> Engine<G> {
                 let visible = info.flags & VISIBLE != 0;
                 let a = Allocation {
                     owner, bytes, handle: info.handle, opened: 0, inner: false, visible, kept: 0, resource: 0, seen: None, pages,
-                    foreign: foreign.take(), list,
+                    foreign: foreign.take(), list, physical: info.flags & PHYSICAL != 0,
                 };
                 self.books.allocations.insert(id, a);
                 Ok(id)

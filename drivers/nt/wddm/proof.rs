@@ -63,7 +63,23 @@ fn draw(engine: &mut Engine<Kernel>, (width, height): (u32, u32)) -> Result<bool
     result.map(|_| good)
 }
 
+/// The smallest work there is: the card empties the page table of a new program and
+/// reports that it is done. Until here only the processor has written.
+fn first_work(engine: &mut Engine<Kernel>) -> Result<(), Error> {
+    let start = pit::elapsed_100ns();
+    let program = engine.add_program()?;
+    crate::serial_println!(
+        "NT display: the card has finished its first work and reported it, {} ms", (pit::elapsed_100ns() - start) / 10_000
+    );
+    engine.remove_program(program);
+    Ok(())
+}
+
 pub(super) fn run(engine: &mut Engine<Kernel>) -> bool {
+    if let Err(why) = first_work(engine) {
+        crate::serial_println!("NT display: the card did not finish its first work, {:?}", why);
+        return false;
+    }
     let mut result = draw(engine, SIZES[0]);
     // More than all memory of a card is invalid, not just without room.
     if matches!(result, Err((_, Error::Memory(memory::Error::NoSpace | memory::Error::Invalid)))) {

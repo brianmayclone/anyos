@@ -12,7 +12,7 @@ use super::{
         memory::{self, abi::SegmentId, PAGE},
         schedule::abi::*,
     },
-    Engine, Error, Ground, Outcome, Pages, Result, CONFLICT, INVALID, MOST_PRIVATE, NO_SPACE,
+    windows::Shown, Engine, Error, Ground, Outcome, Pages, Result, CONFLICT, INVALID, MOST_PRIVATE, NO_SPACE,
 };
 use alloc::{vec, vec::Vec};
 
@@ -140,6 +140,7 @@ pub(super) struct Linear {
     pitch: u32,
     /// Where the processor sees it, if it is on the card
     window: Option<(u64, u64)>,
+    shown: Option<Shown>,
 }
 
 impl Linear {
@@ -184,6 +185,10 @@ impl<G: Ground> Engine<G> {
         let wants = self.program(program)?.contexts.get(&context).ok_or(INVALID)?.wants;
         let mut data = Primary { width, height, format: FORMAT, refresh, source };
         let primary = self.standard(program, PRIMARY, &raw mut data as u64)?;
+        if let Some(a) = self.books.allocations.get_mut(&primary) {
+            // An output has no page tables.
+            a.physical = true;
+        }
         let primary = (primary, self.bring_picture(program, primary)?);
         let bytes = if wants.buffer_bytes == 0 { COMMANDS } else { wants.buffer_bytes };
         if bytes > MOST_COMMANDS || wants.private_bytes as usize > MOST_PRIVATE {
@@ -223,19 +228,27 @@ impl<G: Ground> Engine<G> {
         let at = self.bring_picture(program, id)?;
         let place = self.memory.place(id).ok_or(INVALID)?;
         let segment = &self.books.card.segments[place.segment as usize];
-        let window = if segment.aperture() {
-            None
-        } else if segment.seen_by_processor() {
-            let physical = segment.cpu.checked_add(place.offset).ok_or(INVALID)?;
-            Some((self.ground.map(physical, bytes).ok_or(NO_SPACE)?, bytes))
-        } else {
+        if segment.aperture() {
+            return Ok(Linear { id, at, pitch, window: None, shown: None });
+        }
+        if !segment.seen_by_processor() && segment.window().is_none() {
             return Err(CONFLICT);
+        }
+        let (card, handle) = (&self.books.card, self.books.allocations[&id].handle);
+        let mut windows = self.windows.borrow_mut();
+        let shown = windows.open(&self.ground, self.adapter, card, handle, (place.segment, place.offset, bytes))?;
+        let Some(window) = self.ground.map(shown.physical, bytes) else {
+            windows.close(&self.ground, self.adapter, card, &shown);
+            return Err(NO_SPACE);
         };
-        Ok(Linear { id, at, pitch, window })
+        Ok(Linear { id, at, pitch, window: Some((window, bytes)), shown: Some(shown) })
     }
     pub(super) fn close_window(&self, picture: &Linear) {
         if let Some((window, bytes)) = picture.window {
             self.ground.unmap(window, bytes);
+        }
+        if let Some(shown) = &picture.shown {
+            self.windows.borrow_mut().close(&self.ground, self.adapter, &self.books.card, shown);
         }
     }
 

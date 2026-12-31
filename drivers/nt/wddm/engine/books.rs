@@ -13,6 +13,7 @@ use super::{
         setup::Card,
         work,
     },
+    windows::Shown,
     Pages,
 };
 use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
@@ -33,7 +34,9 @@ pub(super) struct Allocation<P> {
     /// The group it was made in, or 0
     pub(super) resource: u32,
     /// Memory of the card that somebody looks at while it is locked
-    pub(super) seen: Option<u64>,
+    pub(super) seen: Option<Shown>,
+    /// Parts of the card use it without page tables.
+    pub(super) physical: bool,
     pub(super) pages: Vec<P>,
     /// Instead of `pages`: those of somebody else, and what keeps them there
     pub(super) foreign: Option<Foreign>,
@@ -160,6 +163,12 @@ impl<P: Pages> Book for Books<P> {
     }
     fn leaves(&self, space: u32, at: u64, end: u64) -> memory::Result<Vec<Update>> {
         self.programs.get(&space).ok_or(memory::Error::Invalid)?.tables.leaves(at, end)
+    }
+    fn aperture(&self, segment: u32) -> bool {
+        self.card.segments.get(segment as usize).is_some_and(|s| s.aperture())
+    }
+    fn physical(&self, allocation: u32) -> bool {
+        self.allocations.get(&allocation).is_some_and(|a| a.physical)
     }
     fn table(&self, place: Place) -> Option<Physical> {
         Physical::card(place)
