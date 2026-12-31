@@ -72,7 +72,8 @@ int main(void) {
     RECT client;
     CHECK(GetClientRect(window, &client) && client.right == 0);
     fill(0, 1, 0);
-    CHECK(IDXGISwapChain1_Present(chain, 0, 0) != S_OK);
+    /* Current WXE result for a zero-width window. Native Windows behavior is unverified. */
+    CHECK(IDXGISwapChain1_Present(chain, 0, 0) == DXGI_ERROR_INVALID_CALL);
     CHECK(SUCCEEDED(IDXGISwapChain1_GetLastPresentCount(chain, &after)) && after == before + 1);
     CHECK(WaitForSingleObject(next, 1000) == WAIT_OBJECT_0 && WaitForSingleObject(next, 0) == WAIT_TIMEOUT);
     MoveWindow(window, 100, 80, SIDE, SIDE, FALSE);
