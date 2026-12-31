@@ -165,7 +165,7 @@ def beside(machine, letter):
         out = guest.command(f"live_start card {order}", 60)
         linux_gui.check(b"usable: true" in out and b"attempt: Asks" in out and not machine.count(LOADED),
                         f"started without a yes: {out!r}")
-        guest.command(f"ls {RECORDS}/00-08-0", 20, expected_status=1)
+        guest.command(f"cat {RECORDS}/00-08-0", 20, expected_status=1)
         print(f"PASS {machine.name}: nothing starts and nothing is noted without a yes", flush=True)
         if letter == "k":
             guest.enter(f"live_start yes {order}")
@@ -201,7 +201,6 @@ def only_card(machine):
 
 
 def install(guest, letter):
-    guest.command(f"mkdir {STORE}", 20)
     guest.command(f"mkdir {STORE}/1002-5046", 20)
     guest.command(f"cp /System/gfx/gpusim.sys {STORE}/1002-5046/gpusim.sys", 20, expected_status=0)
     guest.command(f"cp /System/gfx/{letter}.conf {STORE}/1002-5046/driver.conf", 20, expected_status=0)
