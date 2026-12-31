@@ -1,4 +1,4 @@
-//! Prints everything that was read: `cargo run --example show -- FILE.xls` (or an XLSX file, to compare)
+//! Prints everything that was read: `cargo run --example xls_show -- FILE.xls` (or an XLSX file, to compare)
 fn main() {
     let bytes = std::fs::read(std::env::args().nth(1).expect("a name")).expect("the file");
     let (book, losses) = if bytes.starts_with(b"PK") {

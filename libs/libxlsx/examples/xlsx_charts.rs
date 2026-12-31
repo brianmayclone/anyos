@@ -1,4 +1,4 @@
-//! Prints the charts of a file: `cargo run --example charts -- FILE`
+//! Prints the charts of a file: `cargo run --example xlsx_charts -- FILE`
 fn main() {
     let bytes = std::fs::read(std::env::args().nth(1).expect("a name")).expect("the file");
     let read = libxlsx::read(&bytes).expect("a workbook");

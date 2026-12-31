@@ -273,3 +273,20 @@ fn damaged_parts(bytes: Vec<u8>, mut seed: u32, rounds: usize) {
         }
     }
 }
+
+#[test]
+fn line_ends_stay_and_lost_letters_are_named() {
+    let mut book = Workbook::new();
+    let id = book.add_sheet("One").unwrap();
+    for (place, text) in [("A1", "a\rb"), ("A2", "a\r\nb"), ("A3", "a\r"), ("A4", "\r")] {
+        book.load_value(id, at(place), Value::text(text), StyleId(0));
+    }
+    let (bytes, losses) = write(&book, Kind::Ods).unwrap();
+    assert_eq!(losses, []);
+    let again = read(&bytes).unwrap().book;
+    for (place, text) in [("A1", "a\nb"), ("A2", "a\nb"), ("A3", "a\n"), ("A4", "\n")] {
+        assert_eq!(*again.sheets()[0].value(at(place)), Value::text(text), "{place}");
+    }
+    book.load_value(id, at("B1"), Value::text("a\u{1}b"), StyleId(0));
+    assert_eq!(write(&book, Kind::Ods).unwrap().1, [Loss { key: "part", sheet: Some(id) }]);
+}

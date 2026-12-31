@@ -29,6 +29,10 @@ impl Losses {
     }
 }
 
+/// What a file had that is not in the workbook. The workbook remembers it, so that it is named
+/// again when it is saved.
+const LOST: &[&str] = &["changes", "condition", "drawing", "filter", "macros", "part", "pivotTable", "validation"];
+
 /// The width of a column that nobody changed, 2.258 cm.
 const USUAL_WIDTH: u32 = 812_800;
 
@@ -63,7 +67,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     }
     book.active = book.active.min(book.sheets().len() - 1);
     book.loaded(no_results);
-    for loss in losses.0.iter().filter(|loss| crate::LOST.contains(&loss.key)) {
+    for loss in losses.0.iter().filter(|loss| LOST.contains(&loss.key)) {
         let kept = Kept { format: crate::FORMAT, name: loss.key.into(), data: Default::default() };
         match loss.sheet.and_then(|id| book.sheet_mut(id)) {
             Some(sheet) => sheet.kept.push(kept),

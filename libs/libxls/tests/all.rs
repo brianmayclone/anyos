@@ -1,5 +1,5 @@
 //! Files made here, record by record, as [MS-XLS] and [MS-CFB] describe them.
-use libsheet::{formula::Body, sheet::{Allow, Relation, When}, style::*, Area, At, Error as Wrong, Grammar, Loss, SheetId, Value};
+use libsheet::{chart::{Corner, Kind, Legend, Stack, Title}, formula::Body, sheet::{Allow, Relation, When}, style::*, Area, At, Error as Wrong, Grammar, Loss, SheetId, Value};
 use libxls::{read, Error};
 
 fn at(text: &str) -> At {
@@ -77,6 +77,31 @@ fn container(name: &str, mut stream: Vec<u8>) -> Vec<u8> {
 }
 
 const TEXT: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xFF, 0xFF];
+
+/// Stacked columns of A2:A3 with a title, an axis with limits and a legend below.
+fn chart(file: &mut File, kind: u16) {
+    file.add(0x1003, &[&[0; 12]]);
+    file.add(0x1033, &[]);
+    file.add(0x1051, &[&[1, 2], &words(&[0, 0, 11]), &[0x3B, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0]]);
+    file.add(0x100D, &[&[0; 2], &short("Sales")]);
+    file.add(0x1006, &[&words(&[0xFFFF, 0, 0, 0])]);
+    file.add(0x1033, &[]);
+    file.add(0x100A, &[&[0; 8], &words(&[1, 0, 10, 10])]);
+    file.add(0x1034, &[]);
+    file.add(0x1034, &[]);
+    file.add(0x101D, &[&words(&[1]), &[0; 16]]);
+    file.add(0x1033, &[]);
+    file.add(0x101F, &[&0f64.to_le_bytes(), &50f64.to_le_bytes(), &[0; 24], &words(&[1])]);
+    file.add(0x1021, &[&words(&[1])]);
+    file.add(0x1034, &[]);
+    file.add(kind, &[&words(&[0, 150, 2])]);
+    file.add(0x1015, &[&[0; 16], &[0, 0, 0, 0]]);
+    file.add(0x1025, &[&[0; 32]]);
+    file.add(0x1033, &[]);
+    file.add(0x100D, &[&[0; 2], &short("Title")]);
+    file.add(0x1027, &[&words(&[1, 0, 0])]);
+    file.add(0x1034, &[]);
+}
 
 /// Two sheets, `One` with everything and `O'Neill`.
 fn stream() -> Vec<u8> {
@@ -164,9 +189,16 @@ fn stream() -> Vec<u8> {
     let list = [&[0x17][..], &short("yes\0no")].concat();
     file.add(0x1BE, &[&(3u32 | 0x180 | 1 << 19).to_le_bytes(), &long("\0"), &long("\0"), &long("\0"), &long("\0"), &words(&[list.len() as u16, 0]), &list, &words(&[0, 0, 1, 0, 3, 4, 4])]);
     // A chart inside of the sheet, its records are not those of the sheet
+    let place = words(&[0, 5, 512, 1, 128, 8, 0, 12, 0]);
+    file.add(0xEC, &[&words(&[0x0F, 0xF004, 200, 0]), &words(&[0, 0xF010, 18, 0]), &place]);
     file.add(0x5D, &[&words(&[0x15, 0x12, 5, 8]), &[0; 14]]);
     file.add(0x809, &[&words(&[0x600, 0x20, 0, 0, 0, 0, 0, 0])]);
     file.add(0x203, &[&words(&[1, 0, 15]), &99f64.to_le_bytes()]);
+    chart(&mut file, 0x1017);
+    file.add(0x0A, &[]);
+    // One of a kind that nobody shows
+    file.add(0x809, &[&words(&[0x600, 0x20, 0, 0, 0, 0, 0, 0])]);
+    chart(&mut file, 0x103E);
     file.add(0x0A, &[]);
     file.add(0x0A, &[]);
     starts[1] = file.0.len() as u32;
@@ -224,11 +256,18 @@ fn everything_is_read() {
     assert!(matches!(&one.validations[0].allow, Allow::List(list) if list.iter().map(|one| &**one).eq(["yes", "no"])));
     assert_eq!((one.validations[0].areas.as_slice(), one.validations[0].strict), (&[area("E1:E4")][..], true));
 
+    let chart = &one.charts[0];
+    assert_eq!((one.charts.len(), chart.kind, chart.stack, chart.legend), (1, Kind::Columns, Stack::Stacked, Legend::Bottom));
+    assert_eq!((chart.first, chart.last.at), (Corner { at: at("F2"), right: 304_800, down: 95_250 }, at("I13")));
+    assert!(matches!((&chart.title, &chart.series[0].name), (Some(Title::Text(title)), Some(Title::Text(name))) if title == "Title" && name == "Sales"));
+    assert_eq!((chart.series[0].values.text(book, Grammar::XLSX).as_str(), chart.series[0].colour), ("One!$A$2:$A$3", Some(Colour::rgb(0xFF0000))));
+    assert_eq!((chart.up.least, chart.up.most, chart.up.grid, chart.across.hidden), (None, Some(50.0), true, true));
+
     let loss = |key| Loss { key, sheet: Some(SheetId(one.id().0)) };
-    assert_eq!(read.losses, [loss("chart"), loss("formula")]);
+    assert_eq!(read.losses, [loss("chart"), loss("link")]);
     // They are named again before the workbook goes into another file.
     let again = libxlsx::losses(book, libxlsx::Kind::Xlsx);
-    assert_eq!(again, [loss("part")]);
+    assert_eq!(again, [loss("chart"), loss("link")]);
 }
 
 #[test]

@@ -263,3 +263,38 @@ fn damaged_parts(bytes: Vec<u8>, mut seed: u32, rounds: usize) {
         }
     }
 }
+
+/// `12a` is no number and there is no text number 99: both are said, and what is there stays.
+#[test]
+fn wrong_values_are_named() {
+    let mut book = Workbook::new();
+    let id = book.add_sheet("One").unwrap();
+    for (place, number) in [("A1", 11111.0), ("A2", 22222.0), ("A3", 3.0)] {
+        book.load_value(id, at(place), Value::Number(number), StyleId(0));
+    }
+    let package = libopc::Package::open(write(&book, Kind::Xlsx).unwrap().0, &libopc::Limits::default()).unwrap();
+    let changed = |from: &str, to: &str| {
+        let mut out = libopc::Builder::opc();
+        for name in package.names().filter(|name| !name.contains("_rels") && !name.starts_with('[')) {
+            let mut data = package.read(name).unwrap();
+            if name.contains("worksheets/") {
+                let text = String::from_utf8(data).unwrap();
+                assert!(text.contains(from));
+                data = text.replace(from, to).into_bytes();
+            }
+            out.add(name, package.content_type(name).unwrap(), data);
+            for link in package.relationships(name).unwrap() {
+                out.relate(name, &link.uri, &link.target);
+            }
+        }
+        out.relate("", "officeDocument", "xl/workbook.xml");
+        read(&out.finish().unwrap()).unwrap()
+    };
+    let named = [Loss { key: "part", sheet: Some(id) }];
+    let odd = changed("<v>11111</v>", "<v>12a</v>");
+    assert_eq!((odd.book.sheets()[0].value(at("A1")), odd.losses.as_slice()), (&Value::text("12a"), &named[..]));
+    let empty = changed("<v>22222</v>", "<v> </v>");
+    assert_eq!((empty.book.sheets()[0].value(at("A2")), empty.losses.as_slice()), (&Value::Empty, &[][..]));
+    let missing = changed("r=\"A3\"", "r=\"A3\" t=\"s\"");
+    assert_eq!((missing.book.sheets()[0].value(at("A3")), missing.losses.as_slice()), (&Value::Empty, &named[..]));
+}

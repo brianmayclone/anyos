@@ -27,6 +27,8 @@ pub struct Names {
     /// Number of the book, first and last sheet
     pub links: Vec<(u16, u16, u16)>,
     pub work: usize,
+    /// The last formula wanted something from another file.
+    pub outside: bool,
 }
 
 /// This workbook, another one or the functions of an add-in.
@@ -48,7 +50,13 @@ pub fn quoted(sheet: &str) -> String {
 }
 
 impl Names {
-    fn target(&self, link: u16) -> Target {
+    fn target(&mut self, link: u16) -> Target {
+        let target = self.find(link);
+        self.outside |= matches!(target, Target::Outside);
+        target
+    }
+
+    fn find(&self, link: u16) -> Target {
         let Some((book, first, last)) = self.links.get(usize::from(link)).copied() else { return Target::Outside };
         match self.books.get(usize::from(book)).map(|book| book.kind) {
             Some(Kind::Own) if usize::from(first.max(last)) < self.sheets.len() => Target::Own(first, last),
@@ -57,7 +65,7 @@ impl Names {
         }
     }
 
-    fn sheet(&self, link: u16) -> Option<String> {
+    fn sheet(&mut self, link: u16) -> Option<String> {
         let Target::Own(first, last) = self.target(link) else { return None };
         let name = |at: u16| self.sheets[usize::from(at)].replace('\'', "''");
         Some(if first == last { format!("'{}'!", name(first)) } else { format!("'{}:{}'!", name(first), name(last)) })
@@ -141,6 +149,7 @@ struct Part {
 /// The text of a formula. `extra` follows the steps and holds arrays. `None` if it uses
 /// something that XLSX files say in another way or not at all.
 pub fn text(steps: &[u8], extra: &mut Data, base: At, names: &mut Names) -> Result<Option<String>, Error> {
+    names.outside = false;
     match steps_to_text(steps, extra, base, names) {
         // Wrong steps spoil this formula only, the result is still there.
         Err(Error::Damaged) => Ok(None),

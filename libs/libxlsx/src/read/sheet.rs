@@ -310,14 +310,18 @@ impl Cells<'_, '_> {
         }
     }
 
-    fn value(&self, kind: &str, text: &str, runs: &mut Vec<(u32, Font)>) -> Value {
+    fn value(&mut self, kind: &str, text: &str, runs: &mut Vec<(u32, Font)>) -> Value {
         match kind {
             "s" => match text.trim().parse::<usize>().ok().and_then(|n| self.common.strings.get(n)) {
                 Some(shared) => {
                     runs.clone_from(&shared.runs);
                     Value::Text(shared.text.clone())
                 }
-                None => Value::Empty,
+                None if text.trim().is_empty() => Value::Empty,
+                None => {
+                    self.common.lose("part", self.id);
+                    Value::Empty
+                }
             },
             "str" | "inlineStr" => Value::text(&strings::unescape(text)),
             "b" => Value::Bool(matches!(text.trim(), "1" | "true")),
@@ -329,7 +333,12 @@ impl Cells<'_, '_> {
             },
             _ => match text.trim().parse::<f64>() {
                 Ok(number) => Value::number(number),
-                Err(_) => Value::Empty,
+                Err(_) if text.trim().is_empty() => Value::Empty,
+                // Not a number after all. What stands there is better than nothing.
+                Err(_) => {
+                    self.common.lose("part", self.id);
+                    Value::text(text)
+                }
             },
         }
     }

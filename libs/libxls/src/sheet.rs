@@ -1,5 +1,5 @@
 //! One sheet.
-use crate::{condition::{self, Place}, formula, link, record::{Data, Records}, text, workbook::{lose, Common}, Error};
+use crate::{chart::{self, Reading}, condition::{self, Place}, formula, link, record::{Data, Records}, text, workbook::{lose, Common}, Error};
 use alloc::{collections::BTreeMap, string::{String, ToString}, vec::Vec};
 use libsheet::{formula::{read_or_keep, Body}, place::{COLUMNS, ROWS}, sheet::{Column, Sheet}, style::Font, Area, At, Error as Wrong, Grammar, SheetId, StyleId, Value, Workbook};
 use libxlsx::common::{column_width, paper, parts};
@@ -40,19 +40,45 @@ struct Later {
 pub fn read(book: &mut Workbook, id: SheetId, mut records: Records, common: &mut Common) -> Result<(), Error> {
     let mut later = Later::default();
     let (mut depth, mut object, mut areas, mut order) = (0u32, 0, Vec::new(), 0);
+    // The box of the next chart, and the chart that is open. `None` after something wrong in it
+    let (mut drawing, mut chart): (&[u8], Option<Reading>) = (&[], None);
     while let Some(mut record) = records.next() {
         let data = &mut record.data;
         match record.kind {
-            0x809 => depth += 1,
+            0x809 => {
+                depth += 1;
+                if depth == 2 {
+                    chart = book.sheet(id).and_then(|sheet| chart::place(drawing, sheet)).map(Reading::new);
+                }
+            }
             0x0A => {
                 depth = depth.saturating_sub(1);
+                if depth == 1 {
+                    match chart.take().and_then(Reading::finish) {
+                        Some((found, more)) => {
+                            sheet_mut(book, id)?.charts.push(found);
+                            if more {
+                                later.lost.push("part");
+                            }
+                        }
+                        None => later.lost.push("chart"),
+                    }
+                }
                 if depth == 0 {
                     break;
                 }
             }
             _ if depth == 0 => return Err(Error::Damaged),
             // Charts are inside of the sheet.
-            _ if depth > 1 => {}
+            kind if depth > 1 => {
+                if let Some(open) = &mut chart {
+                    match open.record(kind, data, book, id, common) {
+                        Err(Error::Damaged) => chart = None,
+                        other => other?,
+                    }
+                }
+            }
+            0xEC => drawing = data.rest(),
             0x5D => object = self::object(data, &mut later)?,
             0x1B6 => {
                 data.skip(10)?;
@@ -109,7 +135,8 @@ fn object(data: &mut Data, later: &mut Later) -> Result<u16, Error> {
     let (kind, number) = (data.u16()?, data.u16()?);
     match kind {
         0x19 => {}
-        5 => later.lost.push("chart"),
+        // Its own records follow.
+        5 => {}
         // The arrow of a filter or of a list
         0x14 => {}
         _ => later.lost.push("drawing"),
@@ -318,7 +345,7 @@ fn settings(kind: u16, data: &mut Data, sheet: &mut Sheet, common: &mut Common, 
                         sheet.links.extend((area.first.column..=area.last.column).map(|column| (At::new(row, column), link.clone())));
                     }
                 }
-                _ => later.lost.push("link"),
+                _ => later.lost.push("part"),
             }
         }
         0x1C => {
@@ -390,7 +417,7 @@ fn finish(book: &mut Workbook, id: SheetId, common: &mut Common, later: Later) -
                 cell.value = Value::Error(Wrong::Name);
             }
             if cell.steps.first() != Some(&2) {
-                lost.push("formula");
+                lost.push(if common.names.outside { "link" } else { "formula" });
             }
             book.load_value(id, cell.at, cell.value, cell.style);
             continue;

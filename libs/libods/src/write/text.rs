@@ -5,7 +5,11 @@ use libopc::xml::Writer;
 /// Writes the text. `runs` say from which byte on which style counts.
 pub fn paragraphs(out: &mut Writer, text: &str, runs: &[(u32, usize)], link: Option<&str>) {
     let mut at = 0;
-    for line in text.split('\n') {
+    // `\r` alone ends a line as well, before `\n` it is a part of it.
+    let ends = |(place, letter): &(usize, u8)| *letter == b'\n' || (*letter == b'\r' && text.as_bytes().get(place + 1) != Some(&b'\n'));
+    let ends = text.bytes().enumerate().filter(ends).map(|(place, _)| place);
+    for line in ends.chain([text.len()]) {
+        let line = &text[at..line];
         out.start("text:p");
         let end = at + line.len();
         let mut from = at;

@@ -1,4 +1,4 @@
-//! Time for a large file: `cargo run --release --example large -- ROWS`
+//! Time for a large file: `cargo run --release --example xlsx_large -- ROWS`
 use libsheet::{Grammar, StyleId, Value, Workbook, At};
 use std::time::Instant;
 

@@ -1,4 +1,4 @@
-//! Prints values and formulas: `cargo run --example cells -- FILE.xls` (or an XLSX file, to compare)
+//! Prints values and formulas: `cargo run --example xls_cells -- FILE.xls` (or an XLSX file, to compare)
 use libsheet::Grammar;
 
 fn main() {
