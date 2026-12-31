@@ -11,18 +11,18 @@ mod bar;
 mod commands;
 mod dialogs;
 mod files;
+mod find;
 mod formats;
 mod inspector;
 mod keys;
 mod pictures;
-mod pointer;
-mod thumbs;
-mod view;
+mod writing;
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use anyos_std::i18n::{self, t, tf};
 use libanyui_client as ui;
-use libdocument::Editor;
+use libpages::{Host, PageView, Paged, Reaction, Zoom};
 use ui::Widget;
 
 anyos_std::entry!(main);
@@ -30,21 +30,31 @@ anyos_std::entry!(main);
 /// The name of the program, the same in every language.
 pub const NAME: &str = "anyPage";
 
+/// A window that is narrower has no room for the thumbnails.
+const FOR_THUMBS: u32 = 960;
+
 pub struct App {
     pub win: ui::Window,
     pub menu: ui::MenuBar,
     pub bar: bar::Bar,
     pub find: ui::FindBar,
     pub inspector: inspector::Inspector,
-    pub thumbs: thumbs::Thumbs,
-    pub facts: ui::Label,
-    pub percent: ui::Label,
-    pub editor: Editor,
-    pub view: view::View,
+    facts: ui::Label,
+    percent: ui::Label,
+    pub view: PageView,
+    pub text: writing::Writing,
     pub file: files::File,
+    /// The user wants to see thumbnails.
+    pub wanted: bool,
     /// What the title and the status bar are made of.
     titled: Option<(u64, bool)>,
-    counted: Option<(u64, usize, bool)>,
+    counted: Option<(u64, usize, usize, bool)>,
+}
+
+impl App {
+    pub fn focus(&self) {
+        self.view.main.canvas.focus();
+    }
 }
 
 static mut APP: Option<App> = None;
@@ -54,6 +64,21 @@ static mut APP: Option<App> = None;
 pub fn app() -> &'static mut App {
     unsafe { APP.as_mut().expect("not started") }
 }
+
+/// Brings mouse and keys from the window to the document.
+pub const HOST: Host = Host {
+    get: || {
+        let a = app();
+        Some((&mut a.view, &mut a.text as &mut dyn Paged))
+    },
+    after: |reaction| {
+        if reaction.subject {
+            app().inspector.stale = true;
+        }
+    },
+    window: || &app().win,
+    clock: anyos_std::sys::uptime_ms,
+};
 
 fn main() {
     if !ui::init() {
@@ -75,8 +100,9 @@ fn main() {
     let find = ui::FindBar::new();
     win.add(&find);
     let inspector = inspector::Inspector::new(&win);
-    let thumbs = thumbs::Thumbs::new(&win);
-    let view = view::View::new(&win, fonts);
+    let view = PageView::new();
+    win.add(&view.thumbs.pane.scroll);
+    win.add(&view.main.scroll);
     let menu = commands::menu(&win);
     unsafe {
         APP = Some(App {
@@ -85,18 +111,21 @@ fn main() {
             bar,
             find,
             inspector,
-            thumbs,
             facts,
             percent,
-            editor: Editor::new(formats::blank()),
             view,
+            text: writing::Writing::new(formats::blank(), fonts),
             file: files::File::default(),
+            wanted: true,
             titled: None,
             counted: None,
         });
     }
-    pointer::connect();
+    let a = app();
+    HOST.connect(&mut a.view);
     keys::connect();
+    a.find.attach_own(Rc::new(find::Finder));
+    commands::zoom_to(Zoom::Percent(100));
     files::show(formats::blank(), files::File::default());
 
     let mut buffer = [0u8; anyos_std::process::ARGS_MAX];
@@ -105,13 +134,11 @@ fn main() {
         files::open(String::from(path));
     }
 
-    let a = app();
     a.win.on_resize(|_| fit());
     a.win.on_close_request(|_| files::unless_unsaved(ui::quit));
     fit();
     ui::set_timer(15, tick);
-    ui::set_timer(530, || app().view.blink());
-    a.view.focus();
+    a.focus();
     ui::run();
 }
 
@@ -121,53 +148,51 @@ fn fit() {
     let width = a.win.get_size().0;
     a.bar.fit(width);
     a.inspector.fit(width);
-    a.thumbs.fit(width);
+    let on = a.wanted && width >= FOR_THUMBS;
+    if a.view.thumbs.is_visible() != on {
+        a.view.thumbs.show(on);
+    }
 }
 
-/// After every command: lays out what has changed and shows it.
+/// After every command that changes the document.
 pub fn changed() {
-    let a = app();
-    a.view.arrange();
-    a.view.reveal();
-    refresh();
-    a.view.focus();
+    let done = app().text.changed();
+    HOST.react(done);
+    app().focus();
 }
 
-/// After a move of the caret or another selection.
-pub fn refresh() {
-    let a = app();
-    a.view.marked = true;
-    a.inspector.stale = true;
-    a.thumbs.stale = true;
+/// After a move of the caret by a command.
+pub fn moved() {
+    let done: Reaction = app().text.moved();
+    HOST.react(done);
 }
 
-/// Draws at most once for all that happened since the last time.
 fn tick() {
+    HOST.tick();
     let a = app();
-    a.view.draw();
     if core::mem::take(&mut a.inspector.stale) {
         a.inspector.show();
         commands::show_state();
         a.find.refresh();
     }
     status();
-    a.thumbs.step();
 }
 
 fn status() {
     let a = app();
-    let (version, changed) = (a.editor.version(), files::is_changed());
+    let editor = &a.text.editor;
+    let (version, changed) = (editor.version(), files::is_changed());
     if a.titled != Some((version, changed)) {
         a.titled = Some((version, changed));
         let name = a.file.name();
         a.win.set_title(&if changed { tf("{} — Edited", &[&name]) } else { name });
     }
-    let selected = !a.editor.selection().is_empty();
-    let now = (version, a.view.page, selected);
+    let selected = !editor.selection().is_empty();
+    let now = (version, a.view.page(), a.text.layout.pages.len(), selected);
     if a.counted != Some(now) || selected {
         a.counted = Some(now);
-        let text = if selected { a.editor.text() } else { a.editor.all_text() };
-        let page = tf("Page {} / {}", &[&(a.view.page + 1), &a.view.layout.pages.len()]);
+        let text = if selected { editor.text() } else { editor.all_text() };
+        let page = tf("Page {} / {}", &[&(now.1 + 1), &now.2]);
         let words = text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
         let count = tf(if selected { "Selected words {}" } else { "Words {}" }, &[&words]);
         a.facts.set_text(&alloc::format!("{page}  ·  {count}"));

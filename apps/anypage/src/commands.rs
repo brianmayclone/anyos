@@ -10,9 +10,9 @@ use libdocument::edit::Place;
 use libdocument::length::Length;
 use libdocument::*;
 use libpages::Zoom;
-use ui::{MenuBarBuilder, MENU_FLAG_DISABLED};
+use ui::{MenuBarBuilder, Widget, MENU_FLAG_DISABLED};
 
-use crate::{app, changed, dialogs, files, refresh};
+use crate::{app, changed, dialogs, files, HOST};
 
 macro_rules! numbered { ($($name:ident)*) => { numbered!(@ 1u32, $($name)*); }; (@ $n:expr, $first:ident $($rest:ident)*) => { pub const $first: u32 = $n; numbered!(@ $n + 1, $($rest)*); }; (@ $n:expr,) => {}; }
 
@@ -56,17 +56,17 @@ pub fn menu(win: &ui::Window) -> ui::MenuBar {
     ];
     let mut builder = MenuBarBuilder::new();
     for (title, items) in MENUS {
-        builder = builder.menu(t(title));
+        let mut menu = builder.menu(t(title));
         for (id, name, combination) in items {
-            builder = match (*name, *combination) {
-                ("", _) => builder.separator(),
-                (name, "") => builder.item(*id, t(name), 0),
+            menu = match (*name, *combination) {
+                ("", _) => menu.separator(),
+                (name, "") => menu.item(*id, t(name), 0),
                 // The last plus is a key itself.
-                (name, "Ctrl++") => builder.item_with_keys(*id, t(name), &alloc::format!("{}++", t("Ctrl")), 0),
-                (name, combination) => builder.item_with_keys(*id, t(name), &keys(combination), 0),
+                (name, "Ctrl++") => menu.item_with_keys(*id, t(name), &alloc::format!("{}++", t("Ctrl")), 0),
+                (name, combination) => menu.item_with_keys(*id, t(name), &keys(combination), 0),
             };
         }
-        builder = builder.end_menu();
+        builder = menu.end_menu();
     }
     let menu = ui::MenuBar::set(win.id(), builder.build());
     menu.on_item(|e| run(e.item_id));
@@ -77,7 +77,7 @@ pub fn menu(win: &ui::Window) -> ui::MenuBar {
 pub fn show_state() {
     static mut SHOWN: [bool; 4] = [true; 4];
     let a = app();
-    let now = [a.editor.can_undo(), a.editor.can_redo(), a.editor.in_table().is_some(), !a.editor.selection().is_empty() || a.view.chosen.is_some()];
+    let now = [a.text.editor.can_undo(), a.text.editor.can_redo(), a.text.editor.in_table().is_some(), !a.text.editor.selection().is_empty() || a.text.chosen.is_some()];
     let old = unsafe { SHOWN };
     unsafe { SHOWN = now };
     let set = |id: u32, on: bool| a.menu.update_item(id, if on { 0 } else { MENU_FLAG_DISABLED });
@@ -97,7 +97,7 @@ pub fn show_state() {
 
 pub fn run(id: u32) {
     let a = app();
-    a.editor.pause();
+    a.text.editor.pause();
     match id {
         NEW => return files::new(),
         OPEN => return files::choose(),
@@ -112,22 +112,29 @@ pub fn run(id: u32) {
         LINK => return dialogs::link(),
         COPY => return copy(),
         INSPECTOR => return a.inspector.toggle(),
-        THUMBS => return a.thumbs.toggle(),
-        ZOOM_IN => return zoom(1, None),
-        ZOOM_OUT => return zoom(-1, None),
+        THUMBS => {
+            let on = !a.view.thumbs.is_visible();
+            a.wanted = on;
+            return a.view.thumbs.show(on);
+        }
+        ZOOM_IN => return zoom(true),
+        ZOOM_OUT => return zoom(false),
         FULL_SIZE => return zoom_to(Zoom::Percent(100)),
         FIT_WIDTH => return zoom_to(Zoom::Width),
         FIT_PAGE => return zoom_to(Zoom::Page),
-        HEADER => return enter(false),
-        FOOTER => return enter(true),
-        SELECT_ALL => {
-            a.view.chosen = None;
-            a.editor.select_all();
-            a.view.focus();
-            return refresh();
+        HEADER | FOOTER => {
+            let done = a.text.enter_margin(a.text.page, id == FOOTER);
+            a.focus();
+            return HOST.react(done);
         }
-        UNDO => drop(a.editor.undo()),
-        REDO => drop(a.editor.redo()),
+        SELECT_ALL => {
+            a.text.chosen = None;
+            a.text.editor.select_all();
+            a.focus();
+            return HOST.react(libpages::Reaction::subject());
+        }
+        UNDO => drop(a.text.editor.undo()),
+        REDO => drop(a.text.editor.redo()),
         CUT => {
             copy();
             delete();
@@ -137,48 +144,48 @@ pub fn run(id: u32) {
         PASTE_PLAIN => paste_plain(),
         TABLE => {
             let width = text_width();
-            a.editor.insert_table(3, 3, width);
+            a.text.editor.insert_table(3, 3, width);
         }
-        PAGE_BREAK => a.editor.insert_object(Object::PageBreak),
+        PAGE_BREAK => a.text.editor.insert_object(Object::PageBreak),
         FOOTNOTE => {
-            if a.editor.selection().caret.address.story == 0 {
-                a.editor.insert_note(NoteKind::Foot);
+            if a.text.editor.selection().caret.address.story == 0 {
+                a.text.editor.insert_note(NoteKind::Foot);
             }
         }
         PAGE_NUMBER => {
-            if a.editor.selection().caret.address.story == 0 {
-                a.editor.number_pages(section());
+            if a.text.editor.selection().caret.address.story == 0 {
+                a.text.editor.number_pages(section());
             } else {
-                a.editor.insert_object(Object::Field(Field { kind: FieldKind::PageNumber, shown: String::from("1") }));
+                a.text.editor.insert_object(Object::Field(Field { kind: FieldKind::PageNumber, shown: String::from("1") }));
             }
         }
         BOLD | ITALIC | UNDERLINE | STRIKE | SUPER | SUB => letters(id),
-        PLAIN => a.editor.plain(),
+        PLAIN => a.text.editor.plain(),
         LEFT | CENTRE | RIGHT | JUSTIFY => {
             let align = [Align::Left, Align::Centre, Align::Right, Align::Justify][(id - LEFT) as usize];
-            a.editor.arrange(&Para { align: Some(align), ..Default::default() });
+            a.text.editor.arrange(&Para { align: Some(align), ..Default::default() });
         }
-        INDENT => a.editor.indent(1),
-        OUTDENT => a.editor.indent(-1),
+        INDENT => a.text.editor.indent(1),
+        OUTDENT => a.text.editor.indent(-1),
         BULLETS | NUMBERS => {
             let kind = if id == BULLETS { NumberKind::Bullet } else { NumberKind::Decimal };
-            let on = a.editor.now().list == Some(kind);
-            a.editor.set_list(Some(kind).filter(|_| !on));
+            let on = a.text.editor.now().list == Some(kind);
+            a.text.editor.set_list(Some(kind).filter(|_| !on));
         }
-        ROW_ABOVE => a.editor.add_row(false),
-        ROW_BELOW => a.editor.add_row(true),
-        COLUMN_LEFT => a.editor.add_column(false),
-        COLUMN_RIGHT => a.editor.add_column(true),
-        DELETE_ROW => a.editor.remove_row(),
-        DELETE_COLUMN => a.editor.remove_column(),
-        DELETE_TABLE => a.editor.remove_table(),
+        ROW_ABOVE => a.text.editor.add_row(false),
+        ROW_BELOW => a.text.editor.add_row(true),
+        COLUMN_LEFT => a.text.editor.add_column(false),
+        COLUMN_RIGHT => a.text.editor.add_column(true),
+        DELETE_ROW => a.text.editor.remove_row(),
+        DELETE_COLUMN => a.text.editor.remove_column(),
+        DELETE_TABLE => a.text.editor.remove_table(),
         _ => return,
     }
     changed();
 }
 
 fn letters(id: u32) {
-    let editor = &mut app().editor;
+    let editor = &mut app().text.editor;
     let now = editor.now().letters;
     let mut letters = Letters::default();
     let on = |value: Option<bool>| Some(value != Some(true));
@@ -200,43 +207,16 @@ fn letters(id: u32) {
 
 /// The section of the page with the caret.
 pub fn section() -> usize {
-    let view = &app().view;
-    view.layout.pages.get(view.page).map_or(0, |p| p.section)
+    app().text.section()
 }
 
 /// Width of a line where the caret stands.
 pub fn text_width() -> Length {
     let a = app();
-    let page = &a.editor.document().section_at(section());
+    let page = a.text.editor.document().section_at(section());
     let columns = page.columns.count.max(1) as Length;
     let all = page.page.width - page.page.left - page.page.right - page.page.gutter;
     ((all - (columns - 1) * page.columns.gap) / columns).max(length::CENTIMETRE)
-}
-
-// ── Header and footer ────────────────────────────────────────────────
-
-/// Puts the caret into the header or footer of the page. An empty one is made.
-fn enter(footer: bool) {
-    let a = app();
-    let story = a.editor.make_margin(section(), footer);
-    a.view.chosen = None;
-    if let Some(address) = a.editor.first_of(story) {
-        let end = a.editor.paragraph(&address).map_or(0, |p| p.text().len());
-        a.editor.place(Place::new(address, end), false);
-    }
-    changed();
-}
-
-/// A double click outside of the text of a page. False if it is beside the text.
-pub fn enter_margin(page: usize, y: Length) -> bool {
-    let a = app();
-    let Some(text) = a.view.layout.pages.get(page).map(|p| p.text) else { return false };
-    if y >= text.y && y < text.bottom() {
-        return false;
-    }
-    a.view.page = page;
-    enter(y >= text.bottom());
-    true
 }
 
 // ── Clipboard ────────────────────────────────────────────────────────
@@ -251,13 +231,13 @@ pub fn forget_copy() {
 
 fn copy() {
     let a = app();
-    let (blocks, text) = match &a.view.chosen {
+    let (blocks, text) = match &a.text.chosen {
         Some((address, at)) => {
-            let Some(part) = a.editor.paragraph(address).map(|p| p.slice(*at..*at + text::OBJECT.len_utf8())) else { return };
+            let Some(part) = a.text.editor.paragraph(address).map(|p| p.slice(*at..*at + text::OBJECT.len_utf8())) else { return };
             (alloc::vec![Block::Paragraph(alloc::rc::Rc::new(part))], String::from(" "))
         }
-        None if a.editor.selection().is_empty() => return,
-        None => (a.editor.copy(), a.editor.text()),
+        None if a.text.editor.selection().is_empty() => return,
+        None => (a.text.editor.copy(), a.text.editor.text()),
     };
     ui::clipboard_set(if text.is_empty() { " " } else { &text });
     unsafe { COPIED = ui::clipboard_sequence().map(|number| (number, blocks)) };
@@ -268,7 +248,7 @@ fn paste() {
     let a = app();
     let own = unsafe { COPIED.as_ref() }.filter(|c| ui::clipboard_sequence() == Some(c.0));
     match own {
-        Some((_, blocks)) => a.editor.paste(blocks.clone()),
+        Some((_, blocks)) => a.text.editor.paste(blocks.clone()),
         None => paste_plain(),
     }
 }
@@ -278,38 +258,34 @@ fn paste_plain() {
     let length = ui::clipboard_get(&mut buffer) as usize;
     let text = String::from_utf8_lossy(&buffer[..length.min(buffer.len())]);
     if !text.is_empty() {
-        app().editor.insert(&text);
+        app().text.editor.insert(&text);
     }
 }
 
 fn delete() {
     let a = app();
-    if let Some((address, at)) = a.view.chosen.take() {
-        a.editor.select(edit::Selection {
+    if let Some((address, at)) = a.text.chosen.take() {
+        a.text.editor.select(edit::Selection {
             anchor: Place::new(address.clone(), at),
             caret: Place::new(address, at + text::OBJECT.len_utf8()),
         });
     }
-    if !a.editor.selection().is_empty() {
-        a.editor.delete();
+    if !a.text.editor.selection().is_empty() {
+        a.text.editor.delete();
     }
 }
 
 // ── Zoom ─────────────────────────────────────────────────────────────
 
-pub const STEPS: [u32; 9] = [50, 75, 100, 125, 150, 175, 200, 300, 400];
-
-pub fn zoom(by: i32, at: Option<(i32, i32)>) {
-    let now = app().view.percent();
-    let next = if by > 0 { STEPS.iter().find(|s| **s > now) } else { STEPS.iter().rev().find(|s| **s < now) };
-    if let Some(next) = next {
-        app().view.zoom_to(Zoom::Percent(*next), at);
-        app().bar.show_zoom();
-    }
+pub fn zoom_to(zoom: Zoom) {
+    let a = app();
+    a.view.set_zoom(&a.text, zoom, None);
+    a.bar.show_zoom();
+    a.focus();
 }
 
-pub fn zoom_to(zoom: Zoom) {
-    app().view.zoom_to(zoom, None);
-    app().bar.show_zoom();
-    app().view.focus();
+fn zoom(larger: bool) {
+    let a = app();
+    a.view.zoom_by(&a.text, larger, None);
+    a.bar.show_zoom();
 }

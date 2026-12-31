@@ -28,7 +28,7 @@ pub fn complain(text: &str) {
 pub fn picture() {
     let panel = ui::FilePanel { owner: app().win.id(), files: true, kinds: "png,jpg,jpeg,gif,bmp", ..Default::default() };
     let chosen = panel.run().pop();
-    app().view.focus();
+    app().focus();
     let Some(path) = chosen else { return };
     let data = anyos_std::fs::read_to_vec(&path).unwrap_or_default();
     let known = crate::pictures::kind(&data).filter(|_| data.len() <= LARGEST);
@@ -36,18 +36,18 @@ pub fn picture() {
         return complain(&tf("{} is no picture that can be inserted.", &[&anyos_std::path::basename(&path)]));
     };
     let a = app();
-    let media = a.editor.add_media(kind, data);
+    let media = a.text.editor.add_media(kind, data);
     // At 96 pixels to the inch, but never wider than the text or as high as the page.
     let (mut w, mut h) = (width as Length * INCH / 96, height as Length * INCH / 96);
     let widest = crate::commands::text_width();
     if w > widest {
         (w, h) = (widest, part(h, w, widest));
     }
-    let highest = a.view.layout.pages.get(a.view.page).map_or(INCH * 6, |p| p.text.h * 8 / 10);
+    let highest = a.text.layout.pages.get(a.text.page).map_or(INCH * 6, |p| p.text.h * 8 / 10);
     if h > highest {
         (w, h) = (part(w, h, highest), highest);
     }
-    a.editor.insert_object(Object::Picture(Rc::new(Picture { media, width: w, height: h, ..Default::default() })));
+    a.text.editor.insert_object(Object::Picture(Rc::new(Picture { media, width: w, height: h, ..Default::default() })));
     changed();
 }
 
@@ -72,7 +72,7 @@ fn ask(title: &str, caption: &str, value: &str, hint: &str, action: &str, accept
     win.add(&field);
     let close = move || {
         win.destroy();
-        app().view.focus();
+        app().focus();
     };
     let finish = Rc::new(move || {
         let value = text(&field);
@@ -107,18 +107,18 @@ fn ask(title: &str, caption: &str, value: &str, hint: &str, action: &str, accept
 }
 
 pub fn link() {
-    let now = app().editor.now().link.map_or(String::new(), |l| String::from(&*l));
+    let now = app().text.editor.now().link.map_or(String::new(), |l| String::from(&*l));
     ask(t("Link"), t("Link address (URL)"), &now, "https://", t("Apply"), |address| {
         let a = app();
         // Without a selection the address itself becomes the text.
-        let inside = a.editor.now().link.is_some();
-        if a.editor.selection().is_empty() && !inside && !address.is_empty() {
-            let start = a.editor.selection().caret.clone();
-            a.editor.insert(address);
-            let end = a.editor.selection().caret.clone();
-            a.editor.select(libdocument::Selection { anchor: start, caret: end });
+        let inside = a.text.editor.now().link.is_some();
+        if a.text.editor.selection().is_empty() && !inside && !address.is_empty() {
+            let start = a.text.editor.selection().caret.clone();
+            a.text.editor.insert(address);
+            let end = a.text.editor.selection().caret.clone();
+            a.text.editor.select(libdocument::Selection { anchor: start, caret: end });
         }
-        a.editor.set_link(Some(address).filter(|a| !a.is_empty()));
+        a.text.editor.set_link(Some(address).filter(|a| !a.is_empty()));
         changed();
     });
 }

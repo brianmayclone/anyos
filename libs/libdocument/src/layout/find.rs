@@ -170,10 +170,10 @@ impl Layout {
         })
     }
 
-    /// Areas of the letters from `from` to `to` of a paragraph, for a selection.
-    pub fn areas(&self, address: &Address, from: usize, to: usize) -> Vec<(usize, Rect)> {
+    /// Areas of the letters from `from` to `to` of a paragraph on a page, for a selection.
+    pub fn areas(&self, address: &Address, from: usize, to: usize, page: usize) -> Vec<Rect> {
         let mut found = Vec::new();
-        for (page, own) in self.pages.iter().enumerate() {
+        if let Some(own) = self.pages.get(page) {
             for (_, line, x, y) in own.lines().filter(|(own, ..)| *own == address) {
                 if from > line.end || to < line.start || from == line.end && from != line.start {
                     continue;
@@ -182,7 +182,7 @@ impl Layout {
                 let left = place(from.max(line.start));
                 // A line that goes on is marked up to its last letter.
                 let right = if to >= line.end { line.pieces.last().map_or(0, |p| p.x + p.width).max(place(line.end)) } else { place(to) };
-                found.push((page, Rect { x: x + left, y, w: (right - left).max(0), h: line.height }));
+                found.push(Rect { x: x + left, y, w: (right - left).max(0), h: line.height });
             }
         }
         found

@@ -39,8 +39,8 @@ pub struct Panel {
     size: Choice,
     sizes: RefCell<Vec<u16>>,
     marks: [Mark; 4],
-    colour: Colour,
-    ground: Colour,
+    colour: Well,
+    ground: Well,
     aligns: [Mark; 4],
     line: Choice,
     before: Number,
@@ -49,12 +49,12 @@ pub struct Panel {
 }
 
 fn format(letters: Letters) {
-    app().editor.format(&letters);
+    app().text.editor.format(&letters);
     changed();
 }
 
 fn arrange(para: Para) {
-    app().editor.arrange(&para);
+    app().text.editor.arrange(&para);
     changed();
 }
 
@@ -68,7 +68,7 @@ impl Panel {
         let style = choice(&row(&style_group), &[], 0, ROOM, |n| {
             let style = app().inspector.text.styles.borrow().get(n).copied();
             if let Some(style) = style {
-                app().editor.set_style(style);
+                app().text.editor.set_style(style);
                 changed();
             }
         });
@@ -95,16 +95,16 @@ impl Panel {
         });
         let line = row(&font_group);
         caption(&line, "Text color");
-        let colour = super::parts::colour(&line, |rgb| format(Letters { colour: Some(libdocument::Colour::Rgb(rgb)), ..Default::default() }));
+        let colour = well(&line, |rgb| format(Letters { colour: Some(Colour::Rgb(rgb)), ..Default::default() }));
         let line = row(&font_group);
         caption(&line, "Highlight");
-        let ground = super::parts::colour(&line, |rgb| format(Letters { ground: Some(libdocument::Colour::Rgb(rgb)), ..Default::default() }));
+        let ground = well(&line, |rgb| format(Letters { ground: Some(Colour::Rgb(rgb)), ..Default::default() }));
         let none = ui::IconButton::new("");
         none.set_flat_style(true);
         none.set_system_icon("x", ui::IconType::Outline, ui::theme::colors().text_secondary, 16);
         none.set_tooltip(t("No Color"));
         place(&line, &none, CONTROL + 54, 28);
-        none.on_click(|_| format(Letters { ground: Some(libdocument::Colour::Auto), ..Default::default() }));
+        none.on_click(|_| format(Letters { ground: Some(Colour::Auto), ..Default::default() }));
 
         let align_group = group(page, "Alignment");
         let line = row(&align_group);
@@ -135,7 +135,7 @@ impl Panel {
         let list_group = group(page, "List");
         let list = choice(&row(&list_group), &LISTS.map(|l| l.0), 0, ROOM, |n| {
             if let Some((_, kind)) = LISTS.get(n) {
-                app().editor.set_list(*kind);
+                app().text.editor.set_list(*kind);
                 changed();
             }
         });
@@ -151,7 +151,7 @@ impl Panel {
         if !on {
             return;
         }
-        let editor = &app().editor;
+        let editor = &app().text.editor;
         let now = editor.now();
         let document = editor.document();
 
@@ -193,8 +193,8 @@ impl Panel {
         for (mark, on) in self.marks.iter().zip([now.letters.bold == Some(true), now.letters.italic == Some(true), lined, now.letters.strike == Some(true)]) {
             mark.show(on);
         }
-        let rgb = |colour: Option<libdocument::Colour>, usual: u32| match colour {
-            Some(libdocument::Colour::Rgb(rgb)) => rgb,
+        let rgb = |colour: Option<Colour>, usual: u32| match colour {
+            Some(Colour::Rgb(rgb)) => rgb,
             _ => usual,
         };
         self.colour.show(rgb(now.letters.colour, 0));

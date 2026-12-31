@@ -151,7 +151,7 @@ pub fn number(row: &ui::View, x: i32, width: u32, accept: impl Fn(f64) + 'static
     let slot = slots.len() - 1;
     field.on_submit(move |_| {
         take(slot);
-        crate::app().view.focus();
+        crate::app().focus();
     });
     field.on_blur_raw(left, slot as u64);
     Number { field, slot }
@@ -204,19 +204,19 @@ impl Number {
     }
 }
 
-pub fn colour(row: &ui::View, chosen: impl Fn(u32) + 'static) -> Colour {
+pub fn well(row: &ui::View, chosen: impl Fn(u32) + 'static) -> Well {
     let well = ui::ColorWell::new();
     place(row, &well, CONTROL, 48);
     well.on_color_selected(move |e| chosen(e.color & 0xFF_FFFF));
-    Colour { well, shown: Cell::new(u32::MAX) }
+    Well { well, shown: Cell::new(u32::MAX) }
 }
 
-pub struct Colour {
+pub struct Well {
     well: ui::ColorWell,
     shown: Cell<u32>,
 }
 
-impl Colour {
+impl Well {
     pub fn show(&self, colour: u32) {
         if self.shown.replace(colour) != colour {
             self.well.set_selected_color(0xFF00_0000 | colour);

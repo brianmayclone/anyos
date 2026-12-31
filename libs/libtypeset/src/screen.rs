@@ -222,8 +222,3 @@ fn span(at: i64, of: i64, size: i64) -> (usize, usize) {
     let end = ((at + 1) * size / of).clamp(start + 1, size);
     (start as usize, end.min(start + 8) as usize)
 }
-
-/// Letters of the user interface on finished pixels, for page numbers below thumbnails.
-pub fn label(pixels: &mut [u32], (width, height): (usize, usize), (x, y): (i32, i32), colour: u32, size: u16, text: &str) {
-    libfont_client::draw_string_buf(pixels.as_mut_ptr(), width as u32, height as u32, x, y, colour, 0, size, text);
-}

@@ -7,8 +7,8 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use anyos_std::i18n::{t, tf};
-use libanyui_client::{FilePanel, QuestionBox};
-use libdocument::{Document, Editor, Loss};
+use libanyui_client::{FilePanel, QuestionBox, Widget};
+use libdocument::{Document, Loss};
 
 use crate::dialogs::complain;
 use crate::formats::{self, Format, Refused};
@@ -33,20 +33,17 @@ impl File {
 }
 
 pub fn is_changed() -> bool {
-    app().editor.version() != app().file.saved
+    app().text.editor.version() != app().file.saved
 }
 
 pub fn show(document: Document, file: File) {
     let a = app();
     crate::commands::forget_copy();
-    a.editor = Editor::new(document);
-    a.file = File { saved: a.editor.version(), ..file };
-    a.view.chosen = None;
-    a.view.page = 0;
-    a.view.layout.reset();
-    a.view.arrange();
-    a.view.pane.scroll_to(0, 0);
-    crate::changed();
+    a.text.open(document);
+    a.file = File { saved: a.text.editor.version(), ..file };
+    a.view.opened(&a.text);
+    a.inspector.stale = true;
+    a.focus();
 }
 
 pub fn new() {
@@ -55,7 +52,7 @@ pub fn new() {
 
 fn ask(title: &str, question: &str, detail: &str, answers: &[&str], on_answer: impl FnOnce(usize) + 'static) {
     QuestionBox::show(&app().win, title, question, detail, answers, |answer| {
-        app().view.focus();
+        app().focus();
         on_answer(answer);
     });
 }
@@ -90,7 +87,7 @@ pub fn choose() {
             ..Default::default()
         };
         let chosen = panel.run().pop();
-        app().view.focus();
+        app().focus();
         if let Some(path) = chosen {
             open(path);
         }
@@ -132,7 +129,7 @@ fn save_then(then: impl FnOnce() + 'static) {
         return save_as_then(then);
     }
     let path = a.file.path.clone();
-    let losses = named(&a.editor.document().losses);
+    let losses = named(&a.text.editor.document().losses);
     if losses.is_empty() {
         return write(path, then);
     }
@@ -193,7 +190,7 @@ fn save_as_then(then: impl FnOnce() + 'static) {
         ..Default::default()
     };
     let chosen = panel.run().pop();
-    app().view.focus();
+    app().focus();
     let Some(path) = chosen else { return };
     let Some(format) = formats::by_path(&path).filter(|f| f.write.is_some()) else {
         return complain(t("Documents cannot be saved with this file extension."));
@@ -215,26 +212,26 @@ fn save_as_then(then: impl FnOnce() + 'static) {
 fn write(path: String, then: impl FnOnce()) {
     let a = app();
     let Some(make) = a.file.format.and_then(|f| f.write) else { return };
-    let data = make(a.editor.document());
+    let data = make(a.text.editor.document());
     // The old file stays until the new one is complete.
     if let Err(error) = anyos_std::fs::write_bytes(&path, &data) {
         return complain(t(error.save_message()));
     }
     a.file.path = path;
-    a.file.saved = a.editor.version();
-    crate::refresh();
+    a.file.saved = a.text.editor.version();
     then();
 }
 
 /// The pages as a PDF file. `range` counts from 1.
 fn pdf(range: Option<(u32, u32)>) -> Option<Vec<u8>> {
     let a = app();
-    let count = a.view.layout.pages.len();
+    let count = a.text.layout.pages.len();
     let range = range.map_or(0..count, |(first, last)| (first.max(1) as usize - 1).min(count)..(last as usize).min(count));
     if range.is_empty() {
         return None;
     }
-    libtypeset::pdf(&a.file.name(), a.editor.document(), &a.view.layout, range, &a.view.fonts, &mut a.view.pictures)
+    let text = &a.text;
+    libtypeset::pdf(&a.file.name(), text.editor.document(), &text.layout, range, &text.fonts, &mut text.pictures.borrow_mut())
 }
 
 pub fn export() {
@@ -248,7 +245,7 @@ pub fn export() {
         types: &[("PDF", "pdf")], first_type: 1, complete: true, ..Default::default()
     };
     let chosen = panel.run().pop();
-    app().view.focus();
+    app().focus();
     let Some(path) = chosen else { return };
     let Some(data) = pdf(None) else {
         return complain(t("The document is too large for a PDF file."));
@@ -260,5 +257,5 @@ pub fn export() {
 
 pub fn print() {
     let a = app();
-    libprint::print_with_completion(Some(&a.win), &a.file.name(), |options| pdf(options.range), || app().view.focus());
+    libprint::print_with_completion(Some(&a.win), &a.file.name(), |options| pdf(options.range), || app().focus());
 }

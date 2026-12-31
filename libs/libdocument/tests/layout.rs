@@ -164,8 +164,8 @@ fn places_lead_back_and_forth() {
             assert_eq!(layout.hit(caret.page, caret.x, caret.y + 1, false), Some((address, at)));
         }
     }
-    let areas = layout.areas(&Address::body(0), 5, 14);
-    assert_eq!(areas.iter().map(|a| (a.1.x - d.section.page.left, a.1.w)).collect::<Vec<_>>(), [(points(25), points(25)), (0, points(20))]);
+    let areas = layout.areas(&Address::body(0), 5, 14, 0);
+    assert_eq!(areas.iter().map(|a| (a.x - d.section.page.left, a.w)).collect::<Vec<_>>(), [(points(25), points(25)), (0, points(20))]);
 }
 
 #[test]

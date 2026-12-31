@@ -24,6 +24,7 @@ pub struct Bar {
 }
 
 const GAP: u32 = 4;
+const STEPS: [u32; 9] = [50, 75, 100, 125, 150, 200, 300, 400, 600];
 
 impl Bar {
     pub fn new(win: &ui::Window) -> Self {
@@ -36,15 +37,15 @@ impl Bar {
             button
         };
         tool("layout-sidebar", "Pages", c::THUMBS);
-        let names: Vec<String> = c::STEPS.iter().map(|p| alloc::format!("{p} %")).chain([String::from(t("Fit Width")), String::from(t("Fit Page"))]).collect();
+        let names: Vec<String> = STEPS.iter().map(|p| alloc::format!("{p} %")).chain([String::from(t("Fit Width")), String::from(t("Fit Page"))]).collect();
         let zoom = ui::DropDown::new(&names.join("|"));
         zoom.set_size(118, ui::bars::FIELD_H);
         zoom.set_tooltip(t("Zoom"));
         zoom.set_selected_index(2);
         zoom.on_selection_changed(|e| {
-            let count = c::STEPS.len() as u32;
+            let count = STEPS.len() as u32;
             c::zoom_to(match e.index {
-                n if n < count => Zoom::Percent(c::STEPS[n as usize]),
+                n if n < count => Zoom::Percent(STEPS[n as usize]),
                 n if n == count => Zoom::Width,
                 _ => Zoom::Page,
             });
@@ -79,11 +80,12 @@ impl Bar {
     }
 
     pub fn show_zoom(&self) {
-        let index = match app().view.zoom {
-            Zoom::Percent(p) => c::STEPS.iter().position(|s| *s == p).unwrap_or(2),
-            Zoom::Width => c::STEPS.len(),
-            Zoom::Page => c::STEPS.len() + 1,
+        let index = match app().view.zoom() {
+            Zoom::Percent(p) => STEPS.iter().position(|s| *s == p),
+            Zoom::Width => Some(STEPS.len()),
+            Zoom::Page => Some(STEPS.len() + 1),
         };
-        self.zoom.set_selected_index(index as u32);
+        // The status bar names every other size.
+        self.zoom.set_selected_index(index.map_or(u32::MAX, |i| i as u32));
     }
 }

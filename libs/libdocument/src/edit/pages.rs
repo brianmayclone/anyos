@@ -53,7 +53,8 @@ impl Editor {
         }
         self.begin(Kind::Other);
         let style = self.margin_style(footer);
-        let paragraph = Paragraph { style, ..Paragraph::default() };
+        let mut paragraph = Paragraph::default();
+        paragraph.style = style;
         self.document.stories.push(Story { blocks: alloc::vec![Block::Paragraph(Rc::new(paragraph))], ..Default::default() });
         let story = self.document.stories.len() - 1;
         let own = self.document.section_mut(section);
@@ -98,7 +99,7 @@ impl Editor {
         [false, true].iter().filter_map(|footer| self.margin(section, *footer)).any(|story| {
             let mut found = false;
             each_paragraph(self.story(story + 1), story + 1, &[], &mut |_, p| {
-                found |= p.objects().any(|(_, o)| matches!(o, Object::Field(Field { kind: FieldKind::PageNumber, .. })));
+                found |= p.objects().iter().any(is_number);
             });
             found
         })
@@ -109,7 +110,8 @@ impl Editor {
         let story = self.make_margin(section, true);
         let style = self.margin_style(true);
         self.begin(Kind::Other);
-        let mut paragraph = Paragraph { style, ..Paragraph::default() };
+        let mut paragraph = Paragraph::default();
+        paragraph.style = style;
         paragraph.own.align = Some(Align::Centre);
         paragraph.push_object(Object::Field(Field { kind: FieldKind::PageNumber, shown: String::from("1") }), Span::default());
         let blocks = &mut self.document.stories[story].blocks;
@@ -129,8 +131,8 @@ impl Editor {
             let Some(story) = self.margin(section, footer) else { continue };
             let mut places = alloc::vec::Vec::new();
             each_paragraph(self.story(story + 1), story + 1, &[], &mut |address, p| {
-                let numbers = p.objects().filter(|(_, o)| matches!(o, Object::Field(Field { kind: FieldKind::PageNumber, .. })));
-                places.extend(numbers.map(|(at, _)| (address.clone(), at)));
+                let marks = p.text().match_indices(crate::text::OBJECT).map(|m| m.0);
+                places.extend(marks.zip(p.objects()).filter(|(_, o)| is_number(o)).map(|(at, _)| (address.clone(), at)));
             });
             for (address, at) in places.into_iter().rev() {
                 if let Some(paragraph) = self.paragraph_mut(&address) {
@@ -151,4 +153,8 @@ impl Editor {
         });
         text
     }
+}
+
+fn is_number(object: &Object) -> bool {
+    matches!(object, Object::Field(Field { kind: FieldKind::PageNumber, .. }))
 }

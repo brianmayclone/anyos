@@ -20,7 +20,7 @@ const LEAST: u32 = 760;
 
 pub struct Inspector {
     panel: ui::View,
-    tabs: ui::Segmented,
+    tabs: ui::SegmentedControl,
     format: ui::ScrollView,
     paper: ui::ScrollView,
     text: text::Panel,
@@ -43,7 +43,7 @@ impl Inspector {
         head.set_dock(ui::DOCK_TOP);
         head.set_size(WIDTH, 48);
         head.set_color(tc.sidebar_bg);
-        let tabs = ui::Segmented::new(&alloc::format!("{}|{}", t("Format"), t("Document")));
+        let tabs = ui::SegmentedControl::new(&alloc::format!("{}|{}", t("Format"), t("Document")));
         tabs.set_position(parts::MARGIN, 10);
         tabs.set_size(parts::ROOM, 28);
         tabs.on_active_changed(|_| {
@@ -93,9 +93,9 @@ impl Inspector {
         if self.tabs.get_state() == 1 {
             return self.document.show();
         }
-        let picture = a.view.chosen.is_some();
+        let picture = a.text.chosen.is_some();
         self.picture.show(picture);
-        self.table.show(!picture && a.editor.in_table().is_some());
+        self.table.show(!picture && a.text.editor.in_table().is_some());
         self.text.show(!picture);
     }
 }

@@ -25,7 +25,7 @@ pub struct Panel {
 }
 
 fn change(change: impl FnOnce(&mut libdocument::Section)) {
-    app().editor.change_section(commands::section(), change);
+    app().text.editor.change_section(commands::section(), change);
     changed();
 }
 
@@ -84,7 +84,7 @@ impl Panel {
             if on {
                 commands::run(if footer { commands::FOOTER } else { commands::HEADER });
             } else {
-                app().editor.remove_margin(section, footer);
+                app().text.editor.remove_margin(section, footer);
                 changed();
             }
         };
@@ -93,7 +93,7 @@ impl Panel {
         let footer = switch(&texts, "Footer", margin(true));
         let numbers = switch(&texts, "Page numbers", |on| {
             let section = commands::section();
-            if on { app().editor.number_pages(section) } else { app().editor.unnumber_pages(section) }
+            if on { app().text.editor.number_pages(section) } else { app().text.editor.unnumber_pages(section) }
             changed();
         });
         let first = switch(&texts, "Different first page", |on| change(|s| s.first_differs = on));
@@ -101,7 +101,7 @@ impl Panel {
     }
 
     pub fn show(&self) {
-        let editor = &app().editor;
+        let editor = &app().text.editor;
         let number = commands::section();
         let section = editor.document().section_at(number);
         let page = &section.page;

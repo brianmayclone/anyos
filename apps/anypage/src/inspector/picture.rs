@@ -4,12 +4,11 @@
 
 use libanyui_client as ui;
 use libdocument::length::{part, points, Length, CENTIMETRE};
-use libdocument::{Float, Object, Picture, Spot, Wrap};
+use libdocument::{Float, Picture, Spot, Wrap};
 use ui::Widget;
 
 use super::parts::*;
 use crate::app;
-use crate::pointer::change_picture;
 
 pub struct Panel {
     groups: [ui::View; 2],
@@ -17,6 +16,11 @@ pub struct Panel {
     height: Number,
     wrap: Choice,
     side: Choice,
+}
+
+fn change_picture(change: impl FnOnce(&mut Picture)) {
+    app().text.change_picture(change);
+    crate::changed();
 }
 
 /// Between half a millimetre and the largest paper.
@@ -67,9 +71,7 @@ impl Panel {
 
     pub fn show(&self, on: bool) {
         self.groups.iter().for_each(|g| g.set_visible(on));
-        let a = app();
-        let Some((address, at)) = a.view.chosen.as_ref().filter(|_| on) else { return };
-        let Some(Object::Picture(picture)) = a.editor.paragraph(address).and_then(|p| p.object_at(*at)) else { return };
+        let Some(picture) = app().text.picture().filter(|_| on) else { return };
         let value = |l: Length| Some(l as f64 / CENTIMETRE as f64);
         self.width.show(value(picture.width), "cm");
         self.height.show(value(picture.height), "cm");
