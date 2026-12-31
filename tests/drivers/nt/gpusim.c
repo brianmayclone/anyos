@@ -47,7 +47,7 @@ static u8 mapped[MOST / STEP];
 #define SWAP(s) (gpusim_large ? (s) >> 1 & 1 | (s) << 1 & 2 : (s))    // the test always calls the card 1
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
 static struct { u64 root, page, entry; } cache[CACHE];
-static struct context { u64 root; u32 system, used, slot, node, works; u64 state, saved, kept; } contexts[16];
+static struct context { u64 root; u32 system, used, slot, node, works; u64 state, saved, kept; u32 shown; } contexts[16];
 static struct context *creating;
 enum { PRIVATE = 24, PRESENT = 0x5c5c5c5c };                    // bytes that go with each work of a program
 enum { SAVED = 3 };                       // pages for the state of a context
@@ -162,7 +162,13 @@ static void work(struct context *c, struct line *l, u32 count, u32 number) {
 	// The card keeps the address of the system for the state, too.
 	for (int i = 0; c->kept && i < 16; i++)
 		if (contexts[i].used && contexts[i].system && contexts[i].root != ~0ull)
-			if (look(contexts[i].root, c->kept, 1) != look(c->root, c->state, 1) || look(c->root, c->kept, 1) != look(c->root, c->state, 1)) { report(4, number, 0); return; }
+			if (look(contexts[i].root, c->kept, 1) != look(c->root, c->state, 1)) { report(4, number, 0); return; }
+	// Its program has it there as well if the driver asked for that, and no other one has.
+	for (int i = 0; c->kept && i < 16; i++)
+		if (contexts[i].used && !contexts[i].system && contexts[i].root != ~0ull) {
+			int own = contexts[i].root == c->root;
+			if ((look(contexts[i].root, c->kept, 1) == look(c->root, c->state, 1)) != (own && c->shown)) { report(4, number, 0); return; }
+		}
 	for (u32 i = 0; i < count; i++) {
 		u64 result = execute(c, l + i);
 		if (result && result <= 3) { hung = result; stuck = c->node; return; }
@@ -306,6 +312,8 @@ static API u32 create_context(void *device, void *c) {
 			if (!contexts[i].system) AT(u32, wish, 68) = 3 << 15;  // the card uses its place, so it has to be told
 			told[slot] = 0;
 			creating = contexts + i;
+			contexts[i].shown = !contexts[i].system && i % 3;
+			AT(u32, wish, 0) = contexts[i].shown ? 2 : 0;
 			u32 status = CB(ask_t, 21)(wish);
 			if (status) { creating = 0; contexts[i].used = allocations[slot].used = 0; return status; }
 			contexts[i].saved = AT(u64, wish, 72);

@@ -8,7 +8,7 @@
 use super::{
     super::memory::{
         self,
-        abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate},
+        abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate, MAP_ADDRESS},
         paging::Operation,
         space::What,
         tables::Place,
@@ -61,6 +61,7 @@ impl<G: Ground> Engine<G> {
         let id = self.hold_pages(program, &info, &mut None)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
+            a.both = wish.kind & MAP_ADDRESS != 0;
             a.visible = false;
         }
         let there = self.memory.want(id).map_err(Error::from).and_then(|steps| self.steps(&steps));

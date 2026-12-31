@@ -26,6 +26,9 @@ pub(super) struct Allocation<P> {
     pub(super) opened: u64,
     /// The driver asked for it itself, and ends it as well.
     pub(super) inner: bool,
+    /// It has the address that the system knows in the space of its program as well,
+    /// because the driver wants that.
+    pub(super) both: bool,
     /// The driver wants to hear where it is.
     pub(super) told: bool,
     /// The driver allows programs to look at it.

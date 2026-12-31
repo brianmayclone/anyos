@@ -128,10 +128,13 @@ pub struct AllocationInfo {
     pub flags2: u32,
 }
 
+/// DXGK_CREATECONTEXTALLOCATIONFLAGS: MapGpuVirtualAddress
+pub const MAP_ADDRESS: u32 = 1 << 1;
 /// DXGKARGCB_CREATECONTEXTALLOCATION: memory that the driver asks for itself
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct DriverAllocation {
+    /// `MAP_ADDRESS` and others
     pub kind: u32,
     pub adapter: u64,
     /// Our names of the device and the context, or 0 for those of the system

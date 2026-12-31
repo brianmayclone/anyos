@@ -114,8 +114,9 @@ impl<G: Ground> Engine<G> {
 
     /// Where the system sees all of the driver's memory, until its end: the driver may
     /// keep the address. Also returns what the card has to do before it is used.
-    /// That of a program lies at the same address there: the driver gets only one, and
-    /// the card uses it for work of the system and of the program.
+    /// If the driver wants an address for the card, that of a program lies at the same
+    /// one in its space: the driver gets only one, and the card uses it for work of the
+    /// system and of the program. No other program sees it.
     pub(super) fn lasting(&mut self, id: u32, place: Place) -> Result<(u64, Vec<Operation>)> {
         let size = self.memory.size(id).ok_or(INVALID)?;
         let bytes = memory::up(size, PAGE).ok_or(INVALID)?;
@@ -123,30 +124,49 @@ impl<G: Ground> Engine<G> {
         if let Some(range) = self.system_space.uses(id).find(whole) {
             return Ok((range.start, Vec::new()));
         }
-        let owner = self.books.allocations.get(&id).filter(|a| a.inner).map(|a| a.owner);
+        let owner = self.books.allocations.get(&id).filter(|a| a.inner && a.both).map(|a| a.owner);
         let owner = owner.filter(|o| self.books.programs.contains_key(o));
         let at = self.free_in_both(owner, bytes)?;
         let what = What::Memory { allocation: id, offset: 0, write: true, execute: false, protection: 0 };
         if let Some(program) = owner {
-            // The program itself must not touch it.
-            if let Some(p) = self.books.programs.get_mut(&program) {
-                p.aside.push((at, at + bytes));
-            }
-            if let Err(why) = self.place_at(program, id, what, size, (at, 0, 0)) {
-                if let Some(p) = self.books.programs.get_mut(&program) {
-                    p.aside.retain(|a| *a != (at, at + bytes));
-                }
-                return Err(why);
-            }
+            self.show_owner(program, id, (at, bytes), (what, size))?;
         }
+        let list = self.show_system((at, bytes), (what, size), place);
+        if let (Err(_), Some(program)) = (&list, owner) {
+            self.hide_owner(program, at, bytes);
+        }
+        Ok((at, list?))
+    }
+
+    fn show_system(&mut self, (at, bytes): (u64, u64), (what, size): (What, u64), place: Place) -> Result<Vec<Operation>> {
         self.system_space.reserve(at, bytes)?;
-        self.system_space.set(at, bytes, what, size)?;
-        match self.system_view(at, bytes, what, place) {
-            Ok(list) => Ok((at, list)),
-            Err(why) => {
-                self.system_space.free(at, bytes)?;
-                Err(why)
-            }
+        let list = match self.system_space.set(at, bytes, what, size) {
+            Ok(_) => self.system_view(at, bytes, what, place),
+            Err(why) => Err(why.into()),
+        };
+        if list.is_err() {
+            self.system_space.free(at, bytes)?;
+        }
+        list
+    }
+
+    /// Our functions do not let the program itself touch it.
+    fn show_owner(&mut self, program: u32, id: u32, (at, bytes): (u64, u64), (what, size): (What, u64)) -> Result<()> {
+        self.books.programs.get_mut(&program).ok_or(INVALID)?.aside.push((at, at + bytes));
+        let shown = self.place_at(program, id, what, size, (at, 0, 0));
+        if shown.is_err() {
+            self.forget_aside(program, at, bytes);
+        }
+        shown.map(|_| ())
+    }
+    fn hide_owner(&mut self, program: u32, at: u64, bytes: u64) {
+        // A card that does not take it back is reset or off, and forgets it that way.
+        let _ = self.take_back(program, at, bytes);
+        self.forget_aside(program, at, bytes);
+    }
+    fn forget_aside(&mut self, program: u32, at: u64, bytes: u64) {
+        if let Some(p) = self.books.programs.get_mut(&program) {
+            p.aside.retain(|a| *a != (at, at + bytes));
         }
     }
 
