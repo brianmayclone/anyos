@@ -135,6 +135,7 @@ pub fn test_point(x: u32, y: u32) -> u32 {
 /// Order for one start: place, device, subsystem, revision, SHA-256 of the
 /// driver file. Written as `bb:dd.f vvvv:dddd ssss:vvvv rr hash`, then `look`
 /// for a start that only asks the driver about its card and gives it no work.
+/// `trace` gives it work and names all calls.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Order {
     pub place: (u8, u8, u8),
@@ -144,6 +145,8 @@ pub struct Order {
     pub revision: u8,
     pub hash: [u8; 32],
     pub look: bool,
+    /// Name all calls of the driver. `look` does that too.
+    pub trace: bool,
 }
 
 pub fn order(text: &str) -> Option<Order> {
@@ -168,14 +171,15 @@ pub fn order(text: &str) -> Option<Order> {
     if digits.len() != 64 || !digits.is_ascii() {
         return None;
     }
-    let look = match (words.next(), words.next()) {
-        (None, _) => false,
-        (Some("look"), None) => true,
+    let (look, trace) = match (words.next(), words.next()) {
+        (None, _) => (false, false),
+        (Some("look"), None) => (true, true),
+        (Some("trace"), None) => (false, true),
         _ => return None,
     };
     let mut hash = [0; 32];
     for (i, byte) in hash.iter_mut().enumerate() {
         *byte = hex(&digits[i * 2..i * 2 + 2], 2)? as u8;
     }
-    Some(Order { place, device, subsystem, revision, hash, look })
+    Some(Order { place, device, subsystem, revision, hash, look, trace })
 }

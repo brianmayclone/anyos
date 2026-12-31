@@ -607,7 +607,7 @@ driver file.
 
 The word `look` at the end only starts the card and asks about it, without work
 for it. The log then lists the functions that the driver calls and the answers
-that failed. `tests/drivers/nt/card.py` starts a VM for this, `--rehearse` with a
+that failed. The word `trace` does the same with work. `tests/drivers/nt/card.py` starts a VM for this, `--rehearse` with a
 virtual card.
 
 A driver with 3D finds the devices of the PCI bus and may change the configuration

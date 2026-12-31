@@ -56,7 +56,7 @@ mod work;
 
 pub(super) use adapter::control;
 pub(super) use port::{find, forget};
-pub(super) use trial::{allows, looks, take, verified};
+pub(super) use trial::{allows, looks, take, traces, verified};
 
 /// For the call of programs, see kernel/src/syscall/windows/display_driver.rs
 pub(crate) mod display {

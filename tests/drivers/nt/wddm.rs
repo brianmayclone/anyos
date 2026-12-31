@@ -28,6 +28,7 @@ fn damaged_orders_start_nothing() {
     let good = format!("01:00.0 1af4:1050 1100:1af4 01 {HASH}");
     assert!(abi::order(&good).is_some_and(|o| !o.look));
     assert!(abi::order(&format!("{good} look")).is_some_and(|o| o.look));
+    assert!(abi::order(&format!("{good} trace")).is_some_and(|o| o.trace && !o.look));
     assert!(abi::order(&format!("{good} look look")).is_none());
     for bad in [
         String::new(),

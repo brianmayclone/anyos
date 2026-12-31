@@ -98,13 +98,12 @@ def main():
     ids = dict(zip(names, VIRTUAL)) if args.rehearse else {n: read(args.card, n) for n in names}
     package = work / "driver.conf"
     package.write_text(f"service=nvlddmkm\nimage={args.driver.name}\nclass=display\n"
-                       f"match={ids['vendor']:04X}:{ids['device']:04X}\n"
-                       + ("trace=6\n" if args.trace else ""))
+                       f"match={ids['vendor']:04X}:{ids['device']:04X}\n")
     place = f"{args.bus}:{0 if args.machine == 'q35' else SLOT:02x}.0"
     order = work / "nt.display"
     order.write_text(f"{place} {ids['vendor']:04x}:{ids['device']:04x} "
                      f"{ids['subsystem_device']:04x}:{ids['subsystem_vendor']:04x} {ids['revision']:02x} "
-                     f"{hashlib.sha256(args.driver.read_bytes()).hexdigest()}{' look' if args.look else ''}\n")
+                     f"{hashlib.sha256(args.driver.read_bytes()).hexdigest()}{' look' if args.look else ' trace' if args.trace else ''}\n")
     folder = f"/System/Drivers/nt/{ids['vendor']:04x}-{ids['device']:04x}/"
     base, disk = args.base.resolve(strict=True), work / "vm.qcow2"
     files = [(order, "/System/Drivers/nt.display"), (flat, "/System/kernel.bin")]
