@@ -173,7 +173,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
 
 /// The same with or without cutout shoots, see `foliage::without_shoots`.
 pub fn chunk_mesh(world: &World, cx: i32, cz: i32, bare: bool) -> ChunkMesh {
-    build(world, cx, cz, &ground::Ground::new(world, cx, cz), false, bare)
+    build(world, cx, cz, &ground::Ground::new(world, cx, cz).unblended(bare), false, bare)
 }
 
 /// `far` leaves out grown ground and everything too small to be seen from

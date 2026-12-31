@@ -161,6 +161,34 @@ fn cinders_are_partly_black() {
     }
 }
 
+/// Without a card for 3D nothing blends two tiles: cinders are basalt then, and
+/// the rock around them is darker, without a step.
+#[test]
+fn cinders_are_light_basalt_without_a_card() {
+    let scene = meadow(|w| {
+        let chunk = w.chunks.get_mut(&(0, 0)).unwrap();
+        for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            chunk.set(x, 19, z, block::BASALT);
+            chunk.set(x, 20, z, if (5..10).contains(&x) { block::GRAVEL } else { block::BASALT });
+        }
+    });
+    let gravel = textures::block_uv(block::GRAVEL);
+    for bare in [false, true] {
+        let out = mesh::chunk_mesh(&scene, 0, 0, bare);
+        let mut pale = 0;
+        for v in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] == 21.0 && v[7] > 0.9 && (1.0..=15.0).contains(&v[0]) && (1.0..=15.0).contains(&v[2])) {
+            pale += (v[3] < 0.0 && (gravel.0..=gravel.2).contains(&-v[3]) && (gravel.1..=gravel.3).contains(&v[4])) as u32;
+            let light = match v[0] as i32 {
+                5 | 10 if bare => 0.8,
+                1..=4 | 11..=15 if bare => 0.6,
+                _ => 1.0,
+            };
+            assert!((v[5] % 8.0 - light).abs() < 1e-4, "{bare} {v:?}");
+        }
+        assert_eq!(pale == 0, bare, "{pale}");
+    }
+}
+
 /// Cinders run into other gravel, with grass beside both. Wherever two columns
 /// share an edge they have the same share of basalt or of grass at its ends.
 #[test]

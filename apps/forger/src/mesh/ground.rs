@@ -73,6 +73,8 @@ pub struct Ground {
     tiles: Vec<block::Id>,
     /// Gravel that a volcano threw onto its own basalt.
     ashes: Vec<bool>,
+    /// Nobody blends two materials, which needs a card for 3D.
+    bare: bool,
     /// Cells of old paving level with the land, see `paving`.
     paved: Vec<Option<i32>>,
 }
@@ -299,7 +301,30 @@ impl Ground {
                 Slope::new(own, ends).or_else(|| (cinders(&tiles, &ashes, x, z) || beside(&tiles, x, z).is_some()).then(level))
             })
             .collect();
-        Self { from, columns, corners, slopes, tiles, ashes, paved }
+        Self { from, columns, corners, slopes, tiles, ashes, bare: false, paved }
+    }
+
+    /// Without a card for 3D cinders are basalt too. It is darker where none
+    /// lie, with soft borders, and level rock like its slopes.
+    pub fn unblended(mut self, bare: bool) -> Self {
+        self.bare = bare;
+        for i in (0..256).filter(|_| bare) {
+            let at = (i / 16 + 1) * WIDE + i % 16 + 1;
+            if let (None, block::BASALT, Some(cell)) = (&self.slopes[i], self.tiles[at], self.columns[at].cell()) {
+                self.slopes[i] = Some(Slope { cell, corners: [cell as f32 + 1.0; 4], shared: [true; 4] });
+            }
+        }
+        self
+    }
+
+    /// The tile of a face from above, and how light it is at each corner.
+    fn shade(&self, cell: MaskCell, x: usize, z: usize) -> (block::Id, [f32; 4]) {
+        let light = FACE_LIGHT[0] * cell.sky();
+        if !self.bare || cell.tex_id != block::BASALT && !self.ashes(x, z) {
+            return (cell.tex_id, [light; 4]);
+        }
+        let ashes = |k: usize| [0, 1, WIDE, WIDE + 1].iter().filter(|&d| self.ashes[(z + k / 2) * WIDE + x + k % 2 + d]).count();
+        (block::BASALT, [0, 1, 2, 3].map(|k| light * (0.6 + ashes(k) as f32 * 0.1)))
     }
 
     /// From afar paving is a block like any other.
@@ -444,13 +469,13 @@ impl Ground {
     }
 
     fn top(&self, out: &mut Vec<f32>, x: i32, z: i32, slope: &Slope, cell: MaskCell) {
-        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let first = ((z - self.from[1]) * 17 + x - self.from[0]) as usize;
-        let light = FACE_LIGHT[0] * cell.sky();
         let (column, row) = ((x - self.from[0]) as usize, (z - self.from[1]) as usize);
         if crowded(&self.tiles, &self.ashes, column, row) {
             return self.fan(out, [x, z], slope, cell);
         }
+        let (tile, lights) = self.shade(cell, column, row);
+        let (u0, v0, u1, v1) = textures::block_uv(tile);
         let other = beside(&self.tiles, column, row).unwrap_or(if cinders(&self.tiles, &self.ashes, column, row) { block::BASALT } else { cell.tex_id });
         let shares = [0, 1, 2, 3].map(|k| if other == cell.tex_id { 0.0 } else { share(&self.tiles, &self.ashes, column, row, k, other) });
         let order = if slope.split() { [0, 3, 1, 0, 2, 3] } else { [0, 2, 1, 1, 2, 3] };
@@ -461,7 +486,7 @@ impl Ground {
             let at = place(k);
             // Negative values carry their own place on the tile.
             let uv = (-[u0, u1][dx], [v0, v1][dz]);
-            push_vertex(out, at, uv, light, leaning(face, self.corners[first + dx + dz * 17].1), mark(other, shares[k]));
+            push_vertex(out, at, uv, lights[k], leaning(face, self.corners[first + dx + dz * 17].1), mark(other, shares[k]));
         }
     }
 
@@ -469,9 +494,10 @@ impl Ground {
     /// every side, each runs into what lies there. They keep to the two
     /// planes of the slope, the middle lies on its fold.
     fn fan(&self, out: &mut Vec<f32>, [x, z]: [i32; 2], slope: &Slope, cell: MaskCell) {
-        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let (column, row) = ((x - self.from[0]) as usize, (z - self.from[1]) as usize);
-        let light = FACE_LIGHT[0] * cell.sky();
+        let (tile, lights) = self.shade(cell, column, row);
+        let (u0, v0, u1, v1) = textures::block_uv(tile);
+        let light = lights.iter().sum::<f32>() * 0.25;
         let normal = |k: usize| self.corners[(row + k / 2) * 17 + column + k % 2].1;
         let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
         let fold = if slope.split() { [0, 3] } else { [1, 2] };
@@ -482,7 +508,7 @@ impl Ground {
             let face = [middle, place(a), place(b)];
             push_vertex(out, middle, (-(u0 + u1) * 0.5, (v0 + v1) * 0.5), light, leaning(face, up), mark(other, 0.0));
             for (k, share) in [(a, shares[0]), (b, shares[1])] {
-                push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), light, leaning(face, normal(k)), mark(other, share));
+                push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), lights[k], leaning(face, normal(k)), mark(other, share));
             }
         }
     }
