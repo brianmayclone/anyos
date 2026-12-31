@@ -7,6 +7,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::math::{hash, smooth, sqrt};
+use crate::words::t;
 
 /// Draws text of the system, white on black.
 pub trait Pen {
@@ -98,7 +99,12 @@ impl Letters {
     pub fn glyph(&self, font: Font, c: char) -> Glyph {
         self.glyphs.get(&(font, c)).or_else(|| self.glyphs.get(&(font, '?'))).copied().unwrap_or_default()
     }
+    /// How wide this text is in the language of the reader.
     pub fn width(&self, font: Font, text: &str) -> f32 {
+        self.wide(font, t(text))
+    }
+    /// The same as it stands there.
+    pub fn wide(&self, font: Font, text: &str) -> f32 {
         text.chars().map(|c| self.glyph(font, c).step).sum()
     }
 }

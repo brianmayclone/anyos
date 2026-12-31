@@ -35,7 +35,7 @@ impl Draw<'_> {
         let bonus = w.site.bonus(b.kind);
         let mut notes: Vec<String> = Vec::new();
         if bonus != 1000 && b.kind != Kind::Tank {
-            notes.push(format!("Guter Standort: {},{} fache Leistung", bonus / 1000, bonus % 1000 / 100));
+            notes.push(say!("Guter Standort: {} fache Leistung", format!("{}{}{}", bonus / 1000, words::comma(), bonus % 1000 / 100)));
         } else if bonus != 1000 {
             notes.push(String::from("Guter Standort: Algen gedeihen doppelt"));
         }
@@ -44,29 +44,29 @@ impl Draw<'_> {
         }
         if matches!(b.kind, Kind::Computer | Kind::SynthHall | Kind::Fusion) {
             let (gives, asks) = w.thinking();
-            notes.push(format!("Rechenleistung: {asks} von {gives} belegt"));
+            notes.push(say!("Rechenleistung: {} von {} belegt", asks, gives));
         }
         if b.kind == Kind::TractorYard {
-            notes.push(format!("{} von {} Äckern bestellt", b.near.len(), crate::rules::farms::FIELDS));
+            notes.push(say!("{} von {} Äckern bestellt", b.near.len(), crate::rules::farms::FIELDS));
         }
         if w.refined(b.kind) != 1000 {
             notes.push(String::from(if b.kind == Kind::Boiler { "Erfindung: braucht 5 % weniger" } else { "Erfindung: 5 % schneller" }));
         }
         if b.kind.leisure() || b.kind.decoration() {
-            notes.push(format!("Häuser in {} Feldern: {}", b.kind.reach(), w.guests(n).count()));
+            notes.push(say!("Häuser in {} Feldern: {}", b.kind.reach(), w.guests(n).count()));
         }
         if let Some(plan) = plan {
             let d = plan.design;
-            notes.push(alloc::format!("Tempo: {} % · Lärm: {} Felder", d.speed(), d.noise()));
+            notes.push(say!("Tempo: {} % · Lärm: {} Felder", d.speed(), d.noise()));
             if power > 0 {
-                notes.push(alloc::format!("Sturmschutz: {} %", d.shield()));
+                notes.push(say!("Sturmschutz: {} %", d.shield()));
             }
         }
         if b.kind == Kind::Makerspace {
-            notes.push(format!("Zufriedenheit ringsum: {}", w.spirit(n)));
+            notes.push(say!("Zufriedenheit ringsum: {}", w.spirit(n)));
         }
         if b.kind.dynamo() {
-            notes.push(format!("Leistung: {} %", b.rate / 10));
+            notes.push(say!("Leistung: {} %", b.rate / 10));
         }
         // Drones between isles, and a crane ship that waits.
         let crane = w.crane_here(false).filter(|_| b.kind.lifts());
@@ -82,7 +82,7 @@ impl Draw<'_> {
         self.p.piece(Part::Dial, [a.x + a.w - 34.0 * k, a.y + 34.0 * k], 1.0);
         let speed = if b.kind == Kind::Boiler { w.boiler_load(n) as f32 / BOILER as f32 } else if !b.on { 0.0 } else if b.runs() { if spec.recipe.is_some() { f32::from(b.rate) / 1000.0 } else { 1.0 } } else { 0.0 };
         self.p.needle([a.x + a.w - 34.0 * k, a.y + 34.0 * k], 20.0 * k, speed, false);
-        self.text(Font::Title, x, y, GOLD, &if house { format!("Haus: {}", LEVELS[usize::from(b.level.clamp(1, 4)) - 1]) } else { String::from(spec.name) });
+        self.text(Font::Title, x, y, GOLD, &if house { say!("Haus: {}", LEVELS[usize::from(b.level.clamp(1, 4)) - 1]) } else { String::from(spec.name) });
         y += self.high(Font::Title) + 4.0 * k;
         if let Some(plan) = plan {
             self.plan_name(x, y, wide - 40.0 * k, &plan.name);
@@ -90,7 +90,7 @@ impl Draw<'_> {
         }
         match trouble {
             Some((text, good)) => {
-                let t = good.map_or(String::from(text), |g| format!("{text} {}", g.name()));
+                let t = good.map_or(String::from(text), |g| say!("{} {}", text, g.name()));
                 self.text(Font::Text, x, y, if b.on { RED } else { PALE }, &t);
             }
             None if house => { self.text(Font::Text, x, y, homes::feeling(b.mood.into()), homes::feeling_name(b.mood)); }
@@ -104,25 +104,25 @@ impl Draw<'_> {
             for (good, n, most) in rows.collect::<Vec<_>>() {
                 self.p.icon(good_icon(good), Area::new(x, y - 2.0 * k, 20.0 * k, 20.0 * k), 1.0);
                 self.text(Font::Text, x + 26.0 * k, y, INK, good.name());
-                self.text(Font::Text, x + 180.0 * k, y, PALE, &format!("{n} / {most}"));
+                self.text(Font::Text, x + 180.0 * k, y, PALE, &say!("{} / {}", n, most));
                 y += line;
             }
         }
         if steam > 0 || power > 0 {
             let (need, name) = if power > 0 { (power, "Strom") } else { (steam, "Dampf") };
             let share = w.net_of(n, power > 0).map_or(0, |t| t.share) / 10;
-            self.text(Font::Text, x, y, INK, &alloc::format!("{}: {} kW, bekommt {} %", name, need, share));
+            self.text(Font::Text, x, y, INK, &say!("{}: {} kW, bekommt {} %", name, need, share));
             y += line;
         }
         if b.kind == Kind::Boiler {
             let load = w.boiler_load(n);
             let (demand, supply) = w.net_of(n, false).map_or((0, 0), |t| (t.demand, t.supply));
             let short = demand > supply;
-            self.text(Font::Text, x, y, INK, &format!("Abgerufen: {load} von {BOILER} kW"));
+            self.text(Font::Text, x, y, INK, &say!("Abgerufen: {} von {} kW", load, BOILER));
             y += line;
             self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), load as f32 / BOILER as f32, if short { RED } else { GREEN });
             y += line;
-            self.text(Font::Text, x, y, if short { RED } else { PALE }, &format!("Bedarf im Netz: {demand} von {supply} kW"));
+            self.text(Font::Text, x, y, if short { RED } else { PALE }, &say!("Bedarf im Netz: {} von {} kW", demand, supply));
             y += line;
         }
         for note in &notes {
@@ -131,17 +131,17 @@ impl Draw<'_> {
         }
         if let Some((most, _)) = store {
             let flow = w.net_of(n, b.kind == Kind::Battery).map_or(0, |t| t.flow);
-            self.text(Font::Text, x, y, INK, &format!("Gespeichert: {} von {} kJ", b.charge, most));
+            self.text(Font::Text, x, y, INK, &say!("Gespeichert: {} von {} kJ", b.charge, most));
             y += line;
             self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), b.charge as f32 / most as f32, GREEN);
             y += line;
-            let text = if flow > 0 { format!("Das Netz lädt mit {flow} kW") } else if flow < 0 { format!("Das Netz entnimmt {} kW", -flow) } else { String::from("In Ruhe") };
+            let text = if flow > 0 { say!("Das Netz lädt mit {} kW", flow) } else if flow < 0 { say!("Das Netz entnimmt {} kW", -flow) } else { String::from("In Ruhe") };
             self.text(Font::Text, x, y, PALE, &text);
             y += line;
         }
         if matches!(b.kind, Kind::Depot | Kind::Drones) {
             let busy = b.driving();
-            self.text(Font::Text, x, y, INK, &format!("{busy} von {} {} unterwegs", b.carts.len(), if b.kind == Kind::Depot { "Karren" } else { "Drohnen" }));
+            self.text(Font::Text, x, y, INK, &say!("{} von {} {} unterwegs", busy, b.carts.len(), if b.kind == Kind::Depot { "Karren" } else { "Drohnen" }));
             y += line;
         }
         if b.kind == Kind::Station {
@@ -163,7 +163,7 @@ impl Draw<'_> {
         let by = a.y + a.h - 42.0 * k;
         if let (Some(ship), Some(over)) = (crane, over) {
             let y = by - if door.is_some() { 64.0 } else { 32.0 } * k;
-            self.button(Area::new(x, y, wide - 40.0 * k, 26.0 * k), Act::Do(Command::Hoist { ship, building: n }), false, &format!("Verladen: {over}"));
+            self.button(Area::new(x, y, wide - 40.0 * k, 26.0 * k), Act::Do(Command::Hoist { ship, building: n }), false, &say!("Verladen: {}", over));
         }
         if let Some((window, name)) = door {
             let wide = if b.kind == Kind::Makerspace { (wide - 46.0 * k) / 2.0 } else { wide - 40.0 * k };
@@ -193,7 +193,7 @@ impl Draw<'_> {
         let at = goals.iter().position(|g| *g == now.map(|r| r.0)).unwrap_or(0);
         let good = now.map_or(Good::Gear, |r| r.1);
         let go = |i: usize| Act::Do(Command::Relay { building: n, order: goals[i % goals.len()].map(|to| (to, good)) });
-        let name = now.map_or(String::from("Fliegen auf dieser Insel"), |r| format!("Fliegen: {}", w.site_of(r.0).place().name));
+        let name = now.map_or(String::from("Fliegen auf dieser Insel"), |r| say!("Fliegen: {}", w.site_of(r.0).place().name));
         self.stepper(a, go(at + goals.len() - 1), go(at + 1), &name);
         let c = Area { y: a.y + 30.0 * k, ..a };
         if let Some((to, good)) = now {
@@ -212,9 +212,9 @@ impl Draw<'_> {
         if let Some(t) = w.line_of(n).and_then(|l| w.train(l.train?)) {
             let name = if t.large { "Große Lok" } else { "Kleine Lok" };
             let what = if !t.stands { "fährt" } else if t.shunts > 0 { "rangiert" } else { "hält" };
-            self.text(Font::Text, x, y, GOLD, &format!("{name} {what}"));
+            self.text(Font::Text, x, y, GOLD, &say!("{} {}", name, what));
             y += line;
-            self.text(Font::Text, x, y, INK, &format!("Ladung: {} von {}", t.count(), Train::space(t.large)));
+            self.text(Font::Text, x, y, INK, &say!("Ladung: {} von {}", t.count(), Train::space(t.large)));
             y += line;
             let mut list: Vec<(u16, Good)> = goods::ALL.into_iter().map(|g| (t.load[g as usize], g)).filter(|l| l.0 > 0).collect();
             list.sort_unstable_by(|a, b| b.cmp(a));
@@ -228,7 +228,7 @@ impl Draw<'_> {
         for (large, name) in [(false, "Kleine Lok"), (true, "Große Lok")] {
             let (crowns, list) = Train::price(large);
             let why = w.can_buy_train(n, large).err();
-            self.button(Area::new(x, y, wide, 24.0 * k), Act::Train(large), why.is_none(), &format!("{name}, {} Waren", Train::space(large)));
+            self.button(Area::new(x, y, wide, 24.0 * k), Act::Train(large), why.is_none(), &say!("{}, {} Waren", name, Train::space(large)));
             y += line + 6.0 * k;
             match why {
                 Some(why) => { self.p.block(self.l, Font::Small, [x, y], wide, PALE, why.text()); }

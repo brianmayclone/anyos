@@ -25,6 +25,7 @@ use crate::view::gl::Gl;
 use crate::view::letters::{Letters, Pen};
 use crate::view::plates::{Area, Color, Plates, GOLD, GREEN, INK, RED};
 use crate::view::scene::{Craft, Ghost, Painter};
+use crate::words::{self, Tongue};
 
 pub struct Report {
     pub away: u64,
@@ -77,6 +78,8 @@ pub struct Session {
     pub quit: bool,
     /// Without a graphics card.
     pub weak: bool,
+    /// The language of the computer.
+    pub tongue: Tongue,
 
     // What the windows show.
     pub page: usize,
@@ -141,7 +144,7 @@ impl Session {
             bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, filter: 0, row_at: 0, chosen: None,
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
-            title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false,
+            title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, tongue: Tongue::German,
             page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, rolled: true,
         }
@@ -196,7 +199,7 @@ impl Session {
     pub(super) fn refuse(&mut self, why: Refused) {
         self.sound.play(Effect::Refuse);
         let text = match why {
-            Refused::Missing(good) => format!("Es fehlt {}", good.name()),
+            Refused::Missing(good) => say!("Es fehlt {}", good.name()),
             _ => String::from(why.text()),
         };
         self.toast(text, RED);
@@ -505,20 +508,20 @@ impl Session {
         for note in core::mem::take(&mut self.world.notes) {
             self.told(note);
             match note {
-                Note::Studied(t) => self.toast(format!("Erforscht: {}", TOPICS[t as usize].name), GREEN),
-                Note::Traded(n) => self.toast(format!("Handel: {n:+} Kronen"), GOLD),
+                Note::Studied(t) => self.toast(say!("Erforscht: {}", TOPICS[t as usize].name), GREEN),
+                Note::Traded(n) => self.toast(say!("Handel: {} Kronen", format!("{:+}", n)), GOLD),
                 Note::Storm(n) => self.toast(String::from(["", "Schwacher Sturm zieht auf", "Sturm zieht auf: Halbe Kraft für alles mit Strom", "Schwerer Sturm: Der Strom wird ausfallen, Dampf läuft weiter"][n as usize & 3]), RED),
                 Note::Calm => self.toast(String::from("Der Sturm ist vorbei"), INK),
-                Note::Settled(site) => self.toast(format!("Siedler sind angekommen: {}", site.place().name), GOLD),
-                Note::Launched(class) => self.toast(format!("Von der Helling gelaufen: {}", class.design().name), GOLD),
-                Note::Flown(m) => self.toast(format!("Mission erfüllt: {}", m.plan().name), GOLD),
-                Note::Wish(task) => self.toast(format!("LOTSE hat einen Vorschlag: {}", LIST[task as usize % LIST.len()].name), GREEN),
+                Note::Settled(site) => self.toast(say!("Siedler sind angekommen: {}", site.place().name), GOLD),
+                Note::Launched(class) => self.toast(say!("Von der Helling gelaufen: {}", class.design().name), GOLD),
+                Note::Flown(m) => self.toast(say!("Mission erfüllt: {}", m.plan().name), GOLD),
+                Note::Wish(task) => self.toast(say!("LOTSE hat einen Vorschlag: {}", LIST[task as usize % LIST.len()].name), GREEN),
                 Note::Project(done) => self.toast(String::from(if done { "LOTSE hat jetzt einen eigenen Speicher" } else { "LOTSE hat sich einen Rechenkern genommen" }), GREEN),
-                Note::Sighted(site) => self.toast(format!("Das Forschungsschiff meldet eine unbekannte Insel: {}", site.place().name), GREEN),
-                Note::Found(good, n) => self.toast(format!("Wrack gefunden: {n} {}", good.name()), GOLD),
+                Note::Sighted(site) => self.toast(say!("Das Forschungsschiff meldet eine unbekannte Insel: {}", site.place().name), GREEN),
+                Note::Found(good, n) => self.toast(say!("Wrack gefunden: {} {}", n, good.name()), GOLD),
                 Note::Plea(site, what) => {
                     let w = &WISHES[usize::from(what) % WISHES.len()];
-                    self.toast(format!("{}: Bewohner wünschen sich {} {} {}", site.place().name, w.count, w.good.name(), w.what), GOLD);
+                    self.toast(say!("{}: Bewohner wünschen sich {} {} {}", site.place().name, w.count, w.good.name(), w.what), GOLD);
                 }
                 Note::Idea => self.toast(String::from("Im Makerspace ist eine Idee reif. Wähle sie unter Bewohner."), GREEN),
                 Note::Broke => self.toast(String::from("Die Kasse ist fast leer"), RED),
@@ -541,6 +544,7 @@ impl Session {
             self.fps += (1.0 / real.max(0.001) - self.fps) * 0.1;
         }
         self.clock += dt;
+        words::speak(self.settings.tongue(self.tongue));
         self.painter.set_simple(match self.settings.get(Setting::Picture) { 0 => self.weak, n => n == 2 });
         let scale = self.settings.scale().unwrap_or(scale_for(self.cam.size)).min(most_scale(self.cam.size));
         if scale != self.scale {

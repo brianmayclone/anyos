@@ -11,6 +11,7 @@ use super::shape::{Detail, Shape};
 use super::vehicles;
 use crate::math::*;
 use crate::rules::{goods, kinds, Good, Kind};
+use crate::words::t;
 
 pub type Color = [f32; 4];
 pub const INK: Color = [0.93, 0.87, 0.74, 1.0];
@@ -187,6 +188,10 @@ impl Plates {
         self.fill(Area::new(b.x, b.y, b.w * value.clamp(0.0, 1.0), b.h), c);
     }
     pub fn text(&mut self, l: &Letters, font: Font, [x, y]: [f32; 2], c: Color, text: &str) -> f32 {
+        self.typed(l, font, [x, y], c, t(text))
+    }
+    /// The same letter by letter, as somebody typed it.
+    pub fn typed(&mut self, l: &Letters, font: Font, [x, y]: [f32; 2], c: Color, text: &str) -> f32 {
         let mut at = x;
         let y = floor(y + 0.5);
         for ch in text.chars() {
@@ -202,13 +207,12 @@ impl Plates {
     pub fn block(&mut self, l: &Letters, font: Font, [x, y]: [f32; 2], wide: f32, c: Color, text: &str) -> f32 {
         let (mut at, mut down) = (0.0, 0.0);
         let high = l.height[font as usize];
-        for word in text.split(' ') {
-            let w = l.width(font, word);
+        for word in t(text).split(' ') {
+            let w = l.wide(font, word);
             if at > 0.0 && at + w > wide {
                 (at, down) = (0.0, down + high);
             }
-            self.text(l, font, [x + at, y + down], c, word);
-            at += w + l.width(font, " ");
+            at += self.typed(l, font, [x + at, y + down], c, word) + l.width(font, " ");
         }
         down + high
     }

@@ -31,7 +31,7 @@ impl Draw<'_> {
             if level > 0 && people == 0 && jobs == 0 {
                 continue;
             }
-            pairs.push((name, format!("{people} / {jobs}"), if people < jobs { RED } else { INK }, 54.0));
+            pairs.push((name, say!("{} / {}", people, jobs), if people < jobs { RED } else { INK }, 54.0));
         }
         let (tons, most) = w.weight();
         let sum = |power: bool| w.nets.iter().filter(|n| n.power == power).fold((0, 0), |a, n| (a.0 + n.supply, a.1 + n.demand));
@@ -39,7 +39,7 @@ impl Draw<'_> {
         let dials: Vec<(&str, i32, i32, String)> = [("Dampf", sum(false), "kW"), ("Strom", sum(true), "kW"), (load, (most, tons), unit)]
             .into_iter()
             .filter(|(_, (supply, demand), _)| *supply > 0 || *demand > 0)
-            .map(|(name, (supply, demand), unit)| (name, supply, demand, format!("{demand} / {supply} {unit}")))
+            .map(|(name, (supply, demand), unit)| (name, supply, demand, say!("{} / {} {}", demand, supply, unit)))
             .collect();
         let r = 16.0 * k;
         let wide = |d: &Self, name: &str, value: &str| d.l.width(Font::Small, name).max(d.l.width(Font::Text, value));
@@ -61,7 +61,7 @@ impl Draw<'_> {
                 x += 2.4 * r + wide(self, name, text) + 16.0 * k;
             } else {
                 if self.hot(Area::new(x, 4.0 * k, 2.0 * r, 2.2 * r)) {
-                    self.late = Some((x.min(self.width() - 180.0 * k), h + 4.0 * k, format!("{name}: {text}")));
+                    self.late = Some((x.min(self.width() - 180.0 * k), h + 4.0 * k, say!("{}: {}", name, text)));
                 }
                 x += 2.0 * r + 8.0 * k;
             }
@@ -94,18 +94,18 @@ impl Draw<'_> {
         let name = |n: u8| ["", "Schwacher Sturm", "Sturm", "Schwerer Sturm"][n as usize & 3];
         let early = if w.flew(Mission::Satellite) { 600_000 } else { 180_000 };
         let (text, c) = match w.next_storm() {
-            None => (format!("Orbit, Sonne {} %", w.sun() / 10), INK),
-            Some((begin, end, n)) if now >= begin && now < end => (format!("{}: noch {}", name(n), clock(end - now)), RED),
-            Some((begin, _, n)) if begin - now.min(begin) < early => (format!("{} in {}", name(n), clock(begin - now.min(begin))), GOLD),
-            _ => (format!("Tag {}, {}, Wind {} kW", now / weather::DAY + 1, if w.sun() > 0 { "hell" } else { "Nacht" }, w.wind()), INK),
+            None => (say!("Orbit, Sonne {} %", w.sun() / 10), INK),
+            Some((begin, end, n)) if now >= begin && now < end => (say!("{}: noch {}", name(n), clock(end - now)), RED),
+            Some((begin, _, n)) if begin - now.min(begin) < early => (say!("{} in {}", name(n), clock(begin - now.min(begin))), GOLD),
+            _ => (say!("Tag {}, {}, Wind {} kW", now / weather::DAY + 1, if w.sun() > 0 { "hell" } else { "Nacht" }, w.wind()), INK),
         };
-        let text = format!("{}: {text}", w.site.place().name);
+        let text = say!("{}: {}", w.site.place().name, text);
         let wide = self.l.width(Font::Small, &text) + 20.0 * k;
         let a = Area::new(self.width() - wide - 8.0 * k, self.head() + 6.0 * k, wide, self.high(Font::Small) + 10.0 * k);
         self.plate(a);
         self.text(Font::Small, a.x + 10.0 * k, a.y + 5.0 * k, c, &text);
         if self.s.settings.get(Setting::Rate) == 1 {
-            let text = format!("{:.0} Bilder/s", self.s.fps);
+            let text = say!("{} Bilder/s", format!("{:.0}", self.s.fps));
             let x = a.x - self.l.width(Font::Small, &text) - 10.0 * k;
             self.text(Font::Small, x, a.y + 5.0 * k, INK, &text);
         }
@@ -155,10 +155,10 @@ impl Draw<'_> {
             if !small {
                 self.text(Font::Text, line.x + 28.0 * k, line.y + 1.0 * k, if n == 0 { PALE } else { INK }, good.name());
             }
-            let count = format!("{n}");
+            let count = format!("{}", n);
             self.text(Font::Text, line.x + wide - 4.0 * k - self.l.width(Font::Text, &count), line.y + 1.0 * k, c, &count);
             if self.hot(line) {
-                self.late = Some((a.x + a.w + 6.0 * k, line.y, format!("{}: {n} von {room}", good.name())));
+                self.late = Some((a.x + a.w + 6.0 * k, line.y, say!("{}: {} von {}", good.name(), n, room)));
             }
         }
     }
@@ -191,7 +191,7 @@ impl Draw<'_> {
         let a = Area { h: high + self.high(Font::Text) + 28.0 * k, ..a };
         self.plate(a);
         let x = a.x + 18.0 * k;
-        self.text(Font::Text, x, a.y + 12.0 * k, GOLD, &format!("{}. {}", n + 1, goal.title));
+        self.text(Font::Text, x, a.y + 12.0 * k, GOLD, &say!("{}. {}", n + 1, goal.title));
         self.p.block(self.l, Font::Small, [x, a.y + 14.0 * k + self.high(Font::Text)], a.w - 34.0 * k, INK, goal.text);
     }
 

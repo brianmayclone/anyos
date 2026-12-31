@@ -196,13 +196,13 @@ impl Shelf {
     pub fn name(&self) -> String {
         const NAMES: [&str; 8] = ["Morgenwerk", "Wolkenschmiede", "Kesselheim", "Zahnrad am Himmel", "Dampfhafen", "Neue Werkstatt", "Hohe Esse", "Messingau"];
         let used = |n: &str| self.cards.iter().any(|c| c.name == n);
-        NAMES.iter().find(|n| !used(n)).map_or_else(|| format!("Insel {}", self.free()), ToString::to_string)
+        NAMES.iter().find(|n| !used(n)).map_or_else(|| say!("Insel {}", self.free()), ToString::to_string)
     }
 }
 
 /// How long ago something was, in words.
 pub fn ago(seconds: u64) -> String {
-    let some = |n: u64, one: &str, many: &str| if n == 1 { format!("vor 1 {one}") } else { format!("vor {n} {many}") };
+    let some = |n: u64, one: &str, many: &str| if n == 1 { say!("vor 1 {}", one) } else { say!("vor {} {}", n, many) };
     match seconds {
         0..=89 => String::from("gerade eben"),
         90..=5399 => some((seconds + 30) / 60, "Minute", "Minuten"),
@@ -213,5 +213,5 @@ pub fn ago(seconds: u64) -> String {
 
 /// The places where a world has settled, for the card.
 pub fn places(isles: u8) -> String {
-    if isles == 1 { String::from(Site::Home.place().name) } else { format!("{isles} Inseln") }
+    if isles == 1 { String::from(Site::Home.place().name) } else { say!("{} Inseln", isles) }
 }

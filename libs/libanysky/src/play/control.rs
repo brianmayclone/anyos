@@ -1,7 +1,6 @@
 //! What the buttons do: windows, commands to the world, and the way in and
 //! out of saved games.
 
-use alloc::format;
 use alloc::string::String;
 
 use super::act::{Act, Closed, Leave, Sure, Tool, Window, WORKSHOP};
@@ -61,8 +60,8 @@ impl Session {
             }
             Act::Pick(tool) => {
                 match tool.closed(&self.world) {
-                    Some(Closed::Unknown(t)) => return self.toast(format!("Erst erforschen: {}", TOPICS[t as usize].name), RED),
-                    Some(Closed::Only(site)) => return self.toast(format!("Das geht nur auf der Insel: {}", site.place().name), RED),
+                    Some(Closed::Unknown(t)) => return self.toast(say!("Erst erforschen: {}", TOPICS[t as usize].name), RED),
+                    Some(Closed::Only(site)) => return self.toast(say!("Das geht nur auf der Insel: {}", site.place().name), RED),
                     Some(Closed::NoAir) => return self.toast(String::from("Hier oben gibt es keine Luft"), RED),
                     None => {}
                 }
@@ -92,7 +91,7 @@ impl Session {
             Act::Ship(n) => self.ship = Some(n),
             Act::Christen(n) => {
                 let Some(s) = self.world.ship(n) else { return };
-                (self.field, self.fresh) = (if s.name.is_empty() { format!("{} {}", s.class.design().name, n + 1) } else { s.name.clone() }, true);
+                (self.field, self.fresh) = (if s.name.is_empty() { say!("{} {}", s.class.design().name, n + 1) } else { s.name.clone() }, true);
                 (self.christens, self.window) = (Some(n), Some(Window::Name));
             }
             Act::Entry(n) => self.entry = n,
@@ -139,7 +138,7 @@ impl Session {
                 if self.shelf.save(None, &name, &mut self.world).is_none() {
                     self.toast(String::from("Das Spiel kann nicht gesichert werden"), RED);
                 } else {
-                    self.toast(format!("Kopie angelegt: {name}"), GREEN);
+                    self.toast(say!("Kopie angelegt: {}", name), GREEN);
                 }
             }
             Act::Leave(l) => self.leave(l),
@@ -191,7 +190,7 @@ impl Session {
                 self.draft = Default::default();
                 let mut n = self.world.plans.len() + 1;
                 loop {
-                    self.field = alloc::format!("Prototyp {}", n);
+                    self.field = say!("Prototyp {}", n);
                     if self.world.plans.iter().all(|plan| plan.name != self.field) {
                         break;
                     }
@@ -293,7 +292,7 @@ impl Session {
                 (self.title, self.game) = (false, None);
                 self.group = Some(1);
                 self.keep();
-                let text = format!("Willkommen in {}", self.name);
+                let text = say!("Willkommen in {}", self.name);
                 self.toast(text, INK);
             }
             Leave::Load(id) => {

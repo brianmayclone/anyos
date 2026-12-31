@@ -4,12 +4,14 @@
 use alloc::format;
 use alloc::string::String;
 
+use crate::words::Tongue;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Setting {
-    Sound, Music, Picture, Size, Speed, Wheel, Keep, Goals, Rate,
+    Sound, Music, Picture, Size, Speed, Wheel, Keep, Goals, Rate, Tongue,
 }
-pub const ALL: [Setting; 9] = [Setting::Sound, Setting::Music, Setting::Picture, Setting::Size, Setting::Speed, Setting::Wheel, Setting::Keep, Setting::Goals, Setting::Rate];
+pub const ALL: [Setting; 10] = [Setting::Sound, Setting::Music, Setting::Picture, Setting::Size, Setting::Speed, Setting::Wheel, Setting::Keep, Setting::Goals, Setting::Rate, Setting::Tongue];
 
 /// Name in the file, name for the player, what it is about, all values and the usual one.
 struct Entry {
@@ -20,7 +22,7 @@ struct Entry {
     usual: u8,
 }
 const LOUD: [&str; 11] = ["aus", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
-static TABLE: [Entry; 9] = [
+static TABLE: [Entry; 10] = [
     Entry { key: "sound", name: "Klänge", text: "Dampf, Räder, Wind und Glocken", values: &LOUD, usual: 6 },
     Entry { key: "music", name: "Musik", text: "Entsteht beim Spielen, jedes Mal anders", values: &LOUD, usual: 4 },
     Entry { key: "picture", name: "Darstellung", text: "Einfach hilft Rechnern ohne Grafikkarte", values: &["automatisch", "voll", "einfach"], usual: 0 },
@@ -30,11 +32,12 @@ static TABLE: [Entry; 9] = [
     Entry { key: "keep", name: "Von selbst sichern", text: "Beim Verlassen immer", values: &["nur beim Verlassen", "jede Minute", "alle 5 Minuten", "alle 10 Minuten"], usual: 1 },
     Entry { key: "goals", name: "Nächste Aufgabe", text: "Die Tafel mit dem, was zu tun ist", values: &["verbergen", "zeigen"], usual: 1 },
     Entry { key: "rate", name: "Bilder je Sekunde", text: "Auch mit F3", values: &["verbergen", "zeigen"], usual: 0 },
+    Entry { key: "language", name: "Sprache", text: "Automatisch ist die des Rechners", values: &["automatisch", "Deutsch", "English"], usual: 0 },
 ];
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Settings {
-    values: [u8; 9],
+    values: [u8; 10],
     /// The island of the first version was already taken over.
     pub moved: bool,
 }
@@ -75,6 +78,10 @@ impl Settings {
     /// How much larger than usual the plates are, `None` for what fits the window.
     pub fn scale(&self) -> Option<f32> {
         [None, Some(1.0), Some(1.25), Some(1.5), Some(2.0), Some(2.5)][usize::from(self.get(Setting::Size))]
+    }
+    /// The language of all texts. `system` is the one of the computer.
+    pub fn tongue(&self, system: Tongue) -> Tongue {
+        [system, Tongue::German, Tongue::English][usize::from(self.get(Setting::Tongue))]
     }
     /// Seconds between two savings, if the game does it by itself.
     pub fn keep(&self) -> Option<f32> {

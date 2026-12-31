@@ -27,7 +27,7 @@ impl Draw<'_> {
         self.text(Font::Huge, x, y, [glow, 0.74 * glow, 0.36 * glow, 1.0], "anySky");
         self.centered(Font::Small, Area::new(a.x, a.y + 110.0 * k, a.w, 20.0 * k), PALE, "Dampf, Inseln und eine alte Stimme");
 
-        let last = self.s.shelf.cards.iter().find(|c| !c.broken).map(|c| format!("{}, {}", c.name, shelf::ago(self.s.shelf.now().saturating_sub(c.stamp))));
+        let last = self.s.shelf.cards.iter().find(|c| !c.broken).map(|c| say!("{}, {}", c.name, shelf::ago(self.s.shelf.now().saturating_sub(c.stamp))));
         let (bw, bh) = (a.w - 76.0 * k, 36.0 * k);
         let mut y = a.y + 140.0 * k;
         if let Some(last) = &last {
@@ -82,9 +82,9 @@ impl Draw<'_> {
         let text = self.s.field.clone();
         let y = a.y + (a.h - self.high(Font::Text)) / 2.0;
         if self.s.fresh {
-            self.p.fill(Area::new(a.x + 10.0 * k, y - 2.0 * k, self.l.width(Font::Text, &text) + 4.0 * k, self.high(Font::Text) + 4.0 * k), [0.12, 0.38, 0.22, 1.0]);
+            self.p.fill(Area::new(a.x + 10.0 * k, y - 2.0 * k, self.l.wide(Font::Text, &text) + 4.0 * k, self.high(Font::Text) + 4.0 * k), [0.12, 0.38, 0.22, 1.0]);
         }
-        let wide = self.text(Font::Text, a.x + 12.0 * k, y, GREEN, &text);
+        let wide = self.p.typed(self.l, Font::Text, [a.x + 12.0 * k, y], GREEN, &text);
         if (self.s.clock * 2.0) as i32 % 2 == 0 {
             self.p.fill(Area::new(a.x + 13.0 * k + wide, y, 2.0 * k, self.high(Font::Text)), GREEN);
         }
@@ -96,7 +96,7 @@ impl Draw<'_> {
         self.text(Font::Text, a.x, a.y + 2.0 * k, GOLD, "Name");
         self.field(Area::new(a.x, a.y + 24.0 * k, a.w, 32.0 * k));
         self.text(Font::Text, a.x, a.y + 74.0 * k, GOLD, "Himmel");
-        let sky = format!("Nr. {:06}", self.s.sky);
+        let sky = say!("Nr. {}", format!("{:06}", self.s.sky));
         self.text(Font::Text, a.x + 76.0 * k, a.y + 74.0 * k, INK, &sky);
         self.button(Area::new(a.x + a.w - 150.0 * k, a.y + 70.0 * k, 150.0 * k, 26.0 * k), Act::OtherSky, false, "Ein anderer");
         self.p.block(self.l, Font::Small, [a.x, a.y + 106.0 * k], a.w, PALE, "Er bestimmt die Form der Inseln, den Wind und die Stürme.");
@@ -125,9 +125,9 @@ impl Draw<'_> {
             let x = c.x + 16.0 * k;
             self.text(Font::Title, x, c.y + 5.0 * k, if card.broken && !on { RED } else { ink }, &card.name);
             let text = if card.broken {
-                format!("Datei {}: beschädigt oder aus einer neueren Version. Sie bleibt, wie sie ist.", card.id)
+                say!("Datei {}: beschädigt oder aus einer neueren Version. Sie bleibt, wie sie ist.", card.id)
             } else {
-                format!("{} Kronen, {} Bewohner, {}, {} gespielt", number(card.crowns), card.people, shelf::places(card.isles), clock(card.played))
+                say!("{} Kronen, {} Bewohner, {}, {} gespielt", number(card.crowns), card.people, shelf::places(card.isles), clock(card.played))
             };
             self.text(Font::Small, x, c.y + 28.0 * k, pale, &text);
             let runs = self.s.game == Some(card.id) && !self.s.title;
@@ -198,7 +198,7 @@ impl Draw<'_> {
         let (title, text, yes) = match what {
             Sure::Delete(id) => {
                 let name = self.s.shelf.cards.iter().find(|c| c.id == id).map_or("", |c| c.name.as_str());
-                ("Löschen", format!("Soll der Spielstand »{name}« für immer gelöscht werden?"), "Löschen")
+                ("Löschen", say!("Soll der Spielstand »{}« für immer gelöscht werden?", name), "Löschen")
             }
             Sure::Leave(_) => ("Nicht gesichert", String::from("Das Spiel konnte nicht gesichert werden. Vielleicht ist kein Platz mehr frei. Wer jetzt geht, verliert alles seit der letzten Sicherung."), "Trotzdem gehen"),
         };

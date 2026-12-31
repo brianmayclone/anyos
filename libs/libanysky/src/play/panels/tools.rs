@@ -42,7 +42,7 @@ impl Draw<'_> {
         if workshop {
             let x = a.x + a.w - extra;
             self.button(Area::new(x, a.y + 7.0 * k, 138.0 * k, 26.0 * k), Act::Open(Window::Bench), false, "Tüftelbank");
-            self.button(Area::new(x, a.y + 36.0 * k, 138.0 * k, 26.0 * k), Act::Open(Window::Plans), false, &alloc::format!("Baupläne  {} / {}", self.s.world.plans.len(), crate::rules::bench::LIMIT));
+            self.button(Area::new(x, a.y + 36.0 * k, 138.0 * k, 26.0 * k), Act::Open(Window::Plans), false, &say!("Baupläne  {} / {}", self.s.world.plans.len(), crate::rules::bench::LIMIT));
         }
         if let Some(tool) = about.or(self.s.tool) {
             self.about(tool, a.y - 8.0 * k);
@@ -59,8 +59,8 @@ impl Draw<'_> {
         let mut probe = Plates::new(self.p.size, k);
         let words = probe.block(self.l, Font::Text, [0.0; 2], wide - 40.0 * k, INK, tool.text());
         let locked = tool.closed(&self.s.world).map(|c| match c {
-            Closed::Unknown(t) => format!("Erst erforschen: {}", TOPICS[t as usize].name),
-            Closed::Only(site) => format!("Nur auf der Insel: {}", site.place().name),
+            Closed::Unknown(t) => say!("Erst erforschen: {}", TOPICS[t as usize].name),
+            Closed::Only(site) => say!("Nur auf der Insel: {}", site.place().name),
             Closed::NoAir => String::from("Hier oben gibt es keine Luft"),
         });
         let rows = spec.map_or(0.0, |(_, s)| 2.0 + f32::from(u8::from(s.recipe.is_some()))) + f32::from(u8::from(locked.is_some()));
@@ -70,10 +70,10 @@ impl Draw<'_> {
         let x = a.x + 20.0 * k;
         let mut y = a.y + 13.0 * k;
         if let Some(plan) = plan {
-            let font = if self.l.width(Font::Title, &plan.name) > wide - 40.0 * k { Font::Text } else { Font::Title };
-            self.p.text(self.l, font, [x, y], GOLD, &plan.name);
+            let font = if self.l.wide(Font::Title, &plan.name) > wide - 40.0 * k { Font::Text } else { Font::Title };
+            self.p.typed(self.l, font, [x, y], GOLD, &plan.name);
             y += line;
-            self.text(Font::Text, x, y, GREEN, &alloc::format!("{} · Tempo: {} % · Lärm: {} Felder", tool.name(), plan.design.speed(), plan.design.noise()));
+            self.text(Font::Text, x, y, GREEN, &say!("{} · Tempo: {} % · Lärm: {} Felder", tool.name(), plan.design.speed(), plan.design.noise()));
         } else {
             self.text(Font::Title, x, y, GOLD, tool.name());
         }
@@ -88,7 +88,7 @@ impl Draw<'_> {
             let (steam, power) = plan.map_or((s.steam, s.power), |p| (p.design.steam(), p.design.power()));
             for (n, unit) in [(steam, "kW Dampf"), (power, "kW Strom"), (i32::from(s.workers), LEVELS[usize::from(s.crew)]), (s.tons, "t"), (s.upkeep as i32, "Kronen/min")] {
                 if n > 0 {
-                    parts.push(format!("{n} {unit}"));
+                    parts.push(say!("{} {}", n, unit));
                 }
             }
             self.text(Font::Small, x, y + 2.0 * k, PALE, &parts.join("  ·  "));

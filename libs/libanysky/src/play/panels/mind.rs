@@ -11,7 +11,7 @@ impl Draw<'_> {
         let (gives, asks) = self.s.world.thinking();
         let x = a.x + a.w - 292.0 * k;
         let c = if asks > gives || gives == 0 { RED } else { GREEN };
-        self.text(Font::Text, x, a.y + 3.0 * k, c, &format!("Rechenleistung: {asks} von {gives}"));
+        self.text(Font::Text, x, a.y + 3.0 * k, c, &say!("Rechenleistung: {} von {}", asks, gives));
         self.p.bar(Area::new(x + 172.0 * k, a.y + 7.0 * k, 116.0 * k, 10.0 * k), asks as f32 / gives.max(1) as f32, c);
     }
 
@@ -52,7 +52,7 @@ impl Draw<'_> {
             self.button(Area::new(a.x + a.w - 122.0 * k, y, 120.0 * k, 25.0 * k), Act::Do(Command::Allow { task: i as u8, mode: next }), mode != Mode::Off, name);
         }
         let mut y = a.y + 38.0 * k + lotse::TASKS as f32 * row;
-        self.text(Font::Small, a.x, y, PALE, &format!("Jede Aufgabe braucht {} Einheiten. Die Lampen zeigen, wie gut LOTSE sie schon beherrscht. {} Taten bisher.", lotse::COST, w.lotse.deeds));
+        self.text(Font::Small, a.x, y, PALE, &say!("Jede Aufgabe braucht {} Einheiten. Die Lampen zeigen, wie gut LOTSE sie schon beherrscht. {} Taten bisher.", lotse::COST, w.lotse.deeds));
         y += 24.0 * k;
         if w.lotse.wishes.is_empty() {
             let text = if w.lotse.modes.contains(&Mode::Ask) { "Im Augenblick hat LOTSE keinen Vorschlag." } else { "»Gib mir Aufgaben, dann erinnere ich mich.«" };
@@ -77,14 +77,14 @@ impl Draw<'_> {
             list.get(usize::from(n)).and_then(Option::as_ref).map_or(("Gebäude", true), |b| (b.kind.spec().name, b.on))
         };
         let what = match wish.what {
-            Command::Switch { building } => { let (n, on) = name(building); format!("{n} {}", if on { "anhalten" } else { "wieder anschalten" }) }
+            Command::Switch { building } => { let (n, on) = name(building); say!("{} {}", n, if on { "anhalten" } else { "wieder anschalten" }) }
             Command::Upgrade { .. } => String::from("ein Wohnhaus aufwerten"),
-            Command::Trade { good, order } => match order.deal { Deal::Sell => format!("{} über {} verkaufen", good.name(), order.level), _ => format!("{} bis {} kaufen", good.name(), order.level) },
-            Command::Cargo { ship, good, way } => if way == 0 { format!("Schiff {} soll {} nicht mehr laden", ship + 1, good.name()) } else { format!("Schiff {} soll {} laden", ship + 1, good.name()) },
-            Command::Study(t) => format!("{} erforschen", TOPICS[t as usize].name),
+            Command::Trade { good, order } => match order.deal { Deal::Sell => say!("{} über {} verkaufen", good.name(), order.level), _ => say!("{} bis {} kaufen", good.name(), order.level) },
+            Command::Cargo { ship, good, way } => if way == 0 { say!("Schiff {} soll {} nicht mehr laden", ship + 1, good.name()) } else { say!("Schiff {} soll {} laden", ship + 1, good.name()) },
+            Command::Study(t) => say!("{} erforschen", TOPICS[t as usize].name),
             _ => String::from("etwas Neues"),
         };
-        format!("{place}: {what}")
+        say!("{}: {}", place, what)
     }
 
     pub(super) fn rules(&mut self) {
@@ -96,7 +96,7 @@ impl Draw<'_> {
         if self.asleep(a) {
             return;
         }
-        let line = |s: Site| format!("Feste Regeln für: {}. Zusammen brauchen alle Regeln {} Einheiten.", s.place().name, lotse::COST);
+        let line = |s: Site| say!("Feste Regeln für: {}. Zusammen brauchen alle Regeln {} Einheiten.", s.place().name, lotse::COST);
         self.text(Font::Small, a.x, a.y + 36.0 * k, PALE, &line(w.site));
         const STEPS: [i8; 2] = [-1, 1];
         for (i, r) in w.rules.iter().enumerate() {

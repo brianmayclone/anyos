@@ -11,8 +11,8 @@ impl Draw<'_> {
         const PAGE: usize = 12;
         let page = self.pages(a, TOPICS.len().div_ceil(PAGE));
         let status = match w.studying {
-            Some((t, _, until)) => format!("{}: noch {}", TOPICS[t as usize].name, clock(until.saturating_sub(w.now))),
-            None => format!("{} von {} erforscht. Bis zu 4 Labore forschen gemeinsam.", w.known.count_ones(), TOPICS.len()),
+            Some((t, _, until)) => say!("{}: noch {}", TOPICS[t as usize].name, clock(until.saturating_sub(w.now))),
+            None => say!("{} von {} erforscht. Bis zu 4 Labore forschen gemeinsam.", w.known.count_ones(), TOPICS.len()),
         };
         self.text(Font::Text, a.x, a.y + a.h - 22.0 * k, PALE, &status);
         let (cw, ch) = ((a.w - 20.0 * k) / 3.0, 90.0 * k);
@@ -37,7 +37,7 @@ impl Draw<'_> {
             } else if known {
                 self.text(Font::Small, x, c.y + 66.0 * k, GREEN, "Erforscht");
             } else if let Some(after) = t.after.filter(|_| !open) {
-                self.text(Font::Small, x, c.y + 66.0 * k, dim, &format!("Nach: {}", TOPICS[after as usize].name));
+                self.text(Font::Small, x, c.y + 66.0 * k, dim, &say!("Nach: {}", TOPICS[after as usize].name));
             } else {
                 self.cost(x, c.y + 64.0 * k, t.crowns, t.goods, false);
             }
@@ -68,7 +68,7 @@ impl Draw<'_> {
                 self.centered(Font::Text, Area::new(a.x + 352.0 * k, y, 48.0 * k, 24.0 * k), INK, &format!("{}", o.level));
                 self.button(Area::new(a.x + 400.0 * k, y, 28.0 * k, 24.0 * k), order(o.deal, (o.level + 10).min(2000)), false, "+");
             }
-            let price = match o.deal { Deal::Buy => format!("{} Kronen", asks(good)), _ => format!("{} Kronen", good.price()) };
+            let price = match o.deal { Deal::Buy => say!("{} Kronen", asks(good)), _ => say!("{} Kronen", good.price()) };
             self.text(Font::Text, a.x + 446.0 * k, y + 2.0 * k, GOLD, &price);
         }
     }
@@ -102,13 +102,13 @@ impl Draw<'_> {
         let list: Vec<(Good, u64)> = goods::ALL.into_iter().map(|g| (g, r.made[g as usize])).filter(|t| t.1 > 0).collect();
         let rows = list.len().div_ceil(2) as f32;
         let a = self.window(490.0, 96.0 + rows * 26.0, "Während du weg warst", "");
-        self.text(Font::Text, a.x, a.y, INK, &format!("Die Fabrik lief {} ohne dich.", clock(r.away)));
-        self.text(Font::Text, a.x, a.y + 24.0 * k, GOLD, &format!("Eingenommen: {} Kronen", number(r.earned)));
+        self.text(Font::Text, a.x, a.y, INK, &say!("Die Fabrik lief {} ohne dich.", clock(r.away)));
+        self.text(Font::Text, a.x, a.y + 24.0 * k, GOLD, &say!("Eingenommen: {} Kronen", number(r.earned)));
         for (i, (good, n)) in list.iter().enumerate() {
             let (x, y) = (a.x + (i % 2) as f32 * 215.0 * k, a.y + 56.0 * k + (i / 2) as f32 * 26.0 * k);
             self.p.icon(good_icon(*good), Area::new(x, y, 22.0 * k, 22.0 * k), 1.0);
             self.text(Font::Text, x + 30.0 * k, y + 2.0 * k, INK, good.name());
-            self.text(Font::Text, x + 140.0 * k, y + 2.0 * k, GREEN, &format!("+{}", number(*n as i64)));
+            self.text(Font::Text, x + 140.0 * k, y + 2.0 * k, GREEN, &say!("+{}", number(*n as i64)));
         }
         self.button(Area::new(a.x + a.w / 2.0 - 60.0 * k, a.y + a.h - 28.0 * k, 120.0 * k, 28.0 * k), Act::Close, true, "Weiter");
     }

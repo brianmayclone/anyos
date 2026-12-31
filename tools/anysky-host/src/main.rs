@@ -25,6 +25,7 @@
 //!   record name 10     writes name.wav
 //!   bare               without the plates in front
 //!   simple             as on computers without a graphics card
+//!   english            all texts in English
 //!   icons              all icons as one picture
 //!   map | tell         the island as text
 //!   shot name          writes name.png             time
@@ -262,6 +263,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "bare" => stage.session.bare = true,
             "simple" => stage.session.weak = true,
+            "english" => stage.session.tongue = libanysky::words::Tongue::English,
             "found" => {
                 let w = &mut stage.session.world;
                 let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");

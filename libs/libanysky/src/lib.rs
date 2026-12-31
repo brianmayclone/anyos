@@ -7,6 +7,9 @@
 
 extern crate alloc;
 
+#[macro_use]
+pub mod words;
+
 pub mod math;
 pub mod play;
 pub mod rules;

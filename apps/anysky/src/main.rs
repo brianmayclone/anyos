@@ -16,6 +16,7 @@ use core::cell::RefCell;
 use anyos_std::sys::uptime_ms;
 use libanysky::play::{Button, Input, Key, Session};
 use libanysky::view::letters::Pen;
+use libanysky::words::Tongue;
 use libanyui_client as ui;
 
 anyos_std::entry!(main);
@@ -82,6 +83,9 @@ fn main() {
     let mut screen = gl::Screen::new(size);
     let mut session = Session::open(Box::new(store::Disk::new()), &mut screen, &mut pen, size.map(|n| n as f32));
     session.weak = !libgl_client::get_hw_backend();
+    anyos_std::i18n::init();
+    // Whoever reads one kind of German reads the other as well.
+    session.tongue = if matches!(anyos_std::i18n::lang(), "de" | "gsw") { Tongue::German } else { Tongue::English };
 
     let inputs: Rc<RefCell<Vec<Input>>> = Rc::default();
     let push = |inputs: &Rc<RefCell<Vec<Input>>>| {

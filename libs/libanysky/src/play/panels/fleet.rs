@@ -30,7 +30,7 @@ impl Draw<'_> {
             let (ink, pale) = if on { ([0.10, 0.06, 0.03, 1.0], [0.24, 0.15, 0.07, 1.0]) } else { (INK, PALE) };
             self.text(Font::Text, c.x + 10.0 * k, c.y + 3.0 * k, ink, &self.ship_name(n));
             let [one, two] = s.ends.map(|e| w.site_of(e).place().name);
-            self.text(Font::Small, c.x + 10.0 * k, c.y + 19.0 * k, pale, &format!("{one} – {two}"));
+            self.text(Font::Small, c.x + 10.0 * k, c.y + 19.0 * k, pale, &say!("{} – {}", one, two));
             self.spots.push((c, Act::Ship(n)));
         }
         self.new_ship(Area::new(left.x, left.y + row * PAGE as f32 + 28.0 * k, left.w, left.h - row * PAGE as f32 - 28.0 * k));
@@ -70,7 +70,7 @@ impl Draw<'_> {
         match hint {
             Some((class, why)) => {
                 let d = class.design();
-                self.text(Font::Small, a.x, y, INK, &if d.space > 0 { format!("{}, {} {}", d.text, d.space, if class == Class::Liner { "Frachtplätze" } else { "Waren" }) } else { String::from(d.text) });
+                self.text(Font::Small, a.x, y, INK, &if d.space > 0 { say!("{}, {} {}", d.text, d.space, if class == Class::Liner { "Frachtplätze" } else { "Waren" }) } else { String::from(d.text) });
                 self.cost(a.x, y + 17.0 * k, d.crowns, d.goods, false);
                 if let Err(why) = why {
                     self.text(Font::Small, a.x, y + 38.0 * k, RED, why.text());
@@ -81,7 +81,7 @@ impl Draw<'_> {
     }
 
     fn ship_name(&self, n: u16) -> String {
-        self.s.world.ship(n).map_or_else(String::new, |s| if s.name.is_empty() { format!("{} {}", s.class.design().name, n + 1) } else { s.name.clone() })
+        self.s.world.ship(n).map_or_else(String::new, |s| if s.name.is_empty() { say!("{} {}", s.class.design().name, n + 1) } else { s.name.clone() })
     }
 
     /// Name, colour and crest of a ship in one row.
@@ -92,9 +92,9 @@ impl Draw<'_> {
         let third = a.w / 3.0;
         self.button(Area { w: third - 4.0 * k, ..a }, Act::Christen(n), false, "Name ändern");
         let paint = Act::Do(Command::Dress { ship: n, paint: (s.paint + 1) % PAINTS, crest: s.crest });
-        self.button(Area { x: a.x + third, w: third - 4.0 * k, ..a }, paint, false, &format!("Rumpf: {}", PAINT[usize::from(s.paint % PAINTS)]));
+        self.button(Area { x: a.x + third, w: third - 4.0 * k, ..a }, paint, false, &say!("Rumpf: {}", PAINT[usize::from(s.paint % PAINTS)]));
         let crest = Act::Do(Command::Dress { ship: n, paint: s.paint, crest: (s.crest + 1) % CRESTS });
-        self.button(Area { x: a.x + 2.0 * third, w: third - 4.0 * k, ..a }, crest, false, &format!("Wappen: {}", CREST[usize::from(s.crest % CRESTS)]));
+        self.button(Area { x: a.x + 2.0 * third, w: third - 4.0 * k, ..a }, crest, false, &say!("Wappen: {}", CREST[usize::from(s.crest % CRESTS)]));
     }
 
     /// What a crane ship or a research ship does, where others have their list.
@@ -106,8 +106,8 @@ impl Draw<'_> {
         if s.class == Class::Scout {
             for text in [
                 String::from("Pendelt zwischen den beiden Inseln und misst dabei den Himmel. Jede Messung verkürzt die laufende Forschung um 15 Sekunden, im Sturm um bis zu 90."),
-                format!("Messungen bisher: {}. Jede dritte führt zu einem Wrack mit brauchbarer Ladung.", w.soundings),
-                if w.soundings < SIGHT { format!("Die Instrumente zeigen etwas im Norden. Noch {} Messungen, dann ist der Ort bestimmt.", SIGHT - w.soundings) } else { String::from("Die Wrackinsel ist auf der Karte eingetragen.") },
+                say!("Messungen bisher: {}. Jede dritte führt zu einem Wrack mit brauchbarer Ladung.", w.soundings),
+                if w.soundings < SIGHT { say!("Die Instrumente zeigen etwas im Norden. Noch {} Messungen, dann ist der Ort bestimmt.", SIGHT - w.soundings) } else { String::from("Die Wrackinsel ist auf der Karte eingetragen.") },
             ] {
                 y += self.p.block(self.l, Font::Text, [a.x, y], a.w, INK, &text) + 10.0 * k;
             }
@@ -116,22 +116,22 @@ impl Draw<'_> {
         let Some(kit) = s.kit else {
             y += self.p.block(self.l, Font::Text, [a.x, y], a.w, INK, "Die Haken sind leer. Wähle auf der Insel, an der das Schiff liegt, ein Gebäude. In seinem Fenster steht dann »Verladen«. Bewohner ziehen mit um, die Ausbaustufe bleibt.") + 12.0 * k;
             if s.stands && !s.new {
-                self.button(Area::new(a.x, y, 260.0 * k, 26.0 * k), Act::Do(Command::Send { ship: n }), false, &format!("Leer fliegen: {there}"));
+                self.button(Area::new(a.x, y, 260.0 * k, 26.0 * k), Act::Do(Command::Send { ship: n }), false, &say!("Leer fliegen: {}", there));
             }
             return;
         };
         self.p.icon(kind_icon(kit.kind), Area::new(a.x, y, 64.0 * k, 64.0 * k), 1.0);
         self.text(Font::Title, a.x + 76.0 * k, y + 8.0 * k, GOLD, kit.kind.spec().name);
-        let text = if kit.people > 0 { format!("Mit {} Bewohnern an Bord", kit.people) } else { String::from("Hängt an vier Seilen unter dem Schiff") };
+        let text = if kit.people > 0 { say!("Mit {} Bewohnern an Bord", kit.people) } else { String::from("Hängt an vier Seilen unter dem Schiff") };
         self.text(Font::Text, a.x + 76.0 * k, y + 36.0 * k, INK, &text);
         y += 78.0 * k;
         if !s.stands {
             self.text(Font::Text, a.x, y, PALE, "Nach der Ankunft kannst du es absetzen.");
         } else if s.berth() == w.here {
             self.button(Area::new(a.x, y, 200.0 * k, 28.0 * k), Act::Pick(Tool::Unload(n, kit.kind)), true, "Platz aussuchen");
-            self.button(Area::new(a.x + 206.0 * k, y, a.w - 206.0 * k, 28.0 * k), Act::Do(Command::Send { ship: n }), false, &format!("Weiter: {there}"));
+            self.button(Area::new(a.x + 206.0 * k, y, a.w - 206.0 * k, 28.0 * k), Act::Do(Command::Send { ship: n }), false, &say!("Weiter: {}", there));
         } else {
-            self.button(Area::new(a.x, y, 260.0 * k, 28.0 * k), Act::Visit(s.berth()), true, &format!("Hinfliegen: {}", w.site_of(s.berth()).place().name));
+            self.button(Area::new(a.x, y, 260.0 * k, 28.0 * k), Act::Visit(s.berth()), true, &say!("Hinfliegen: {}", w.site_of(s.berth()).place().name));
         }
     }
 
@@ -141,9 +141,9 @@ impl Draw<'_> {
         let w = &self.s.world;
         let d = s.class.design();
         let [one, two] = s.ends.map(|e| w.site_of(e).place().name);
-        let state = if s.new { format!("Auf der Helling, noch {}", clock(s.until.saturating_sub(w.now))) } else if s.stands { format!("{}: {}", if s.class == Class::Crane { "Wartet" } else { "Lädt" }, if s.at == 0 { one } else { two }) } else { format!("Unterwegs nach {}, {}", if s.at == 0 { one } else { two }, clock(s.until.saturating_sub(w.now))) };
+        let state = if s.new { say!("Auf der Helling, noch {}", clock(s.until.saturating_sub(w.now))) } else if s.stands { say!("{}: {}", if s.class == Class::Crane { "Wartet" } else { "Lädt" }, if s.at == 0 { one } else { two }) } else { say!("Unterwegs nach {}, {}", if s.at == 0 { one } else { two }, clock(s.until.saturating_sub(w.now))) };
         self.text(Font::Text, a.x, a.y, INK, &state);
-        self.text(Font::Small, a.x, a.y + 18.0 * k, PALE, &if s.class.carries() { format!("{} von {} an Bord, {} Fahrten, braucht {} {} je Fahrt", s.count(), s.space(), s.trips, d.fuel.1, d.fuel.0.name()) } else { format!("{} Fahrten, braucht {} {} je Fahrt", s.trips, d.fuel.1, d.fuel.0.name()) });
+        self.text(Font::Small, a.x, a.y + 18.0 * k, PALE, &if s.class.carries() { say!("{} von {} an Bord, {} Fahrten, braucht {} {} je Fahrt", s.count(), s.space(), s.trips, d.fuel.1, d.fuel.0.name()) } else { say!("{} Fahrten, braucht {} {} je Fahrt", s.trips, d.fuel.1, d.fuel.0.name()) });
         if !s.class.carries() {
             self.errand(Area::new(a.x, a.y + 46.0 * k, a.w, a.h - 110.0 * k), n, s);
         }
@@ -161,7 +161,7 @@ impl Draw<'_> {
                 self.text(Font::Text, c.x + c.w - 20.0 * k, c.y + 4.0 * k, ink, arrow);
             }
             if hot {
-                let text = match way { 1 => format!("{}: {one} → {two}", good.name()), 2 => format!("{}: {two} → {one}", good.name()), _ => format!("{} bleibt an Land. Klicken ändert es.", good.name()) };
+                let text = match way { 1 => say!("{}: {} → {}", good.name(), one, two), 2 => say!("{}: {} → {}", good.name(), two, one), _ => say!("{} bleibt an Land. Klicken ändert es.", good.name()) };
                 let wide = self.l.width(Font::Text, &text) + 28.0 * k;
                 self.late = Some((c.x.min(self.width() - wide), c.y + 30.0 * k, text));
             }
@@ -170,15 +170,15 @@ impl Draw<'_> {
         let y = a.y + a.h - 80.0 * k;
         self.dress(Area::new(a.x, a.y + a.h - 58.0 * k, a.w, 26.0 * k), n, s);
         if s.class.carries() {
-            self.text(Font::Small, a.x, y, PALE, &format!("→ nach {two}    ← nach {one}"));
+            self.text(Font::Small, a.x, y, PALE, &say!("→ nach {}    ← nach {}", two, one));
         }
         let half = a.w / 2.0;
         let by = Area::new(a.x, a.y + a.h - 28.0 * k, half - 4.0 * k, 26.0 * k);
         if let Some((crowns, goods)) = s.better() {
-            self.button(by, Act::Do(Command::Improve { ship: n }), false, &format!("Ausbauen auf Stufe {}", s.level + 2));
+            self.button(by, Act::Do(Command::Improve { ship: n }), false, &say!("Ausbauen auf Stufe {}", s.level + 2));
             if self.hot(by) {
                 let [(g, m), (h, l)] = goods;
-                self.late = Some((by.x, by.y - 34.0 * k, format!("{} Kronen, {m} {}, {l} {}: schneller, ein Viertel mehr Raum", number(crowns), g.name(), h.name())));
+                self.late = Some((by.x, by.y - 34.0 * k, say!("{} Kronen, {} {}, {} {}: schneller, ein Viertel mehr Raum", number(crowns), m, g.name(), l, h.name())));
             }
         } else {
             self.centered(Font::Text, by, GREEN, "Voll ausgebaut");

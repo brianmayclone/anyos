@@ -26,6 +26,7 @@ use crate::math::{cos, floor, mix, sin};
 use crate::view::dress::Part;
 use crate::view::letters::{Font, Letters};
 use crate::view::plates::*;
+use crate::words;
 
 mod bar;
 mod bench;
@@ -98,7 +99,8 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
 /// 12345 as 12.345.
 fn number(n: i64) -> String {
     let a = n.unsigned_abs();
-    let text = if a >= 1_000_000 { format!("{}.{:03}.{:03}", a / 1_000_000, a / 1000 % 1000, a % 1000) } else if a >= 1000 { format!("{}.{:03}", a / 1000, a % 1000) } else { format!("{a}") };
+    let dot = words::thousands();
+    let text = if a >= 1_000_000 { format!("{}{dot}{:03}{dot}{:03}", a / 1_000_000, a / 1000 % 1000, a % 1000) } else if a >= 1000 { format!("{}{dot}{:03}", a / 1000, a % 1000) } else { format!("{a}") };
     if n < 0 { format!("-{text}") } else { text }
 }
 fn clock(ms: u64) -> String {
@@ -163,7 +165,7 @@ impl Draw<'_> {
             let y = a.y + a.h - 25.0 * k;
             let x = a.x + a.w - 160.0 * k;
             self.button(Area::new(x, y, 34.0 * k, 25.0 * k), if page > 0 { Act::Page(-1) } else { Act::Nothing }, false, "<");
-            self.centered(Font::Text, Area::new(x + 34.0 * k, y, 92.0 * k, 25.0 * k), INK, &format!("Seite {} / {pages}", page + 1));
+            self.centered(Font::Text, Area::new(x + 34.0 * k, y, 92.0 * k, 25.0 * k), INK, &say!("Seite {} / {}", page + 1, pages));
             self.button(Area::new(x + 126.0 * k, y, 34.0 * k, 25.0 * k), if page + 1 < pages { Act::Page(1) } else { Act::Nothing }, false, ">");
         }
         page
@@ -188,7 +190,7 @@ impl Draw<'_> {
         let k = self.k;
         let mut at = x;
         if n > 1 || !named {
-            at += self.text(Font::Text, at, y, c, &format!("{n}")) + 3.0 * k;
+            at += self.text(Font::Text, at, y, c, &format!("{}", n)) + 3.0 * k;
         }
         let icon = Area::new(at, y - 2.0 * k, 20.0 * k, 20.0 * k);
         self.p.icon(good_icon(good), icon, 1.0);
@@ -207,13 +209,13 @@ impl Draw<'_> {
             self.text(Font::Text, x, y, GREEN, "kostenlos");
             return;
         }
-        let mut at = x + self.text(Font::Text, x, y, if w.crowns < crowns { RED } else { GOLD }, &format!("{} Kronen", number(crowns)));
+        let mut at = x + self.text(Font::Text, x, y, if w.crowns < crowns { RED } else { GOLD }, &say!("{} Kronen", number(crowns)));
         for (good, n) in list {
             at += 10.0 * k;
             let c = if w.stock[*good as usize] < i32::from(*n) { RED } else { INK };
             let wide = self.good(at, y, *good, *n, c, named);
             if !named && self.hot(Area::new(at, y - 4.0 * k, wide, 24.0 * k)) {
-                self.late = Some((at, y - 34.0 * k, format!("{n} {}, vorhanden: {}", good.name(), w.stock[*good as usize])));
+                self.late = Some((at, y - 34.0 * k, say!("{} {}, vorhanden: {}", n, good.name(), w.stock[*good as usize])));
             }
             at += wide;
         }
@@ -241,8 +243,8 @@ impl Draw<'_> {
         }
         // The cycle on the plate assumes a full supply.
         let tenths = (r.ms + speed as u32 / 2) / speed as u32;
-        let seconds = if tenths % 10 == 0 { format!("{}", tenths / 10) } else { format!("{},{}", tenths / 10, tenths % 10) };
-        self.text(Font::Small, at + 8.0 * k, y + 2.0 * k, PALE, &alloc::format!("alle {} s", seconds));
+        let seconds = if tenths % 10 == 0 { format!("{}", tenths / 10) } else { format!("{}{}{}", tenths / 10, words::comma(), tenths % 10) };
+        self.text(Font::Small, at + 8.0 * k, y + 2.0 * k, PALE, &say!("alle {} s", seconds));
     }
 
     /// A window in the middle, a machine of its own: works above, glass for the

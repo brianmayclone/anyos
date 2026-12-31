@@ -13,7 +13,7 @@ const WIDE: f32 = 706.0;
 
 /// Tenths with a comma, 75 as 7,5.
 fn tenths(n: u32) -> String {
-    if n % 10 == 0 { format!("{}", n / 10) } else { format!("{},{}", n / 10, n % 10) }
+    if n % 10 == 0 { format!("{}", n / 10) } else { format!("{}{}{}", n / 10, words::comma(), n % 10) }
 }
 
 impl Draw<'_> {
@@ -23,7 +23,7 @@ impl Draw<'_> {
         let list = self.s.listed(self.s.filter);
         let first = self.s.first_row(list.len());
         let troubled = self.s.listed(TROUBLE).len();
-        let note = if troubled > 0 { format!("Gebäude mit Störung: {troubled}") } else { String::new() };
+        let note = if troubled > 0 { say!("Gebäude mit Störung: {}", troubled) } else { String::new() };
         let a = self.window(WIDE, 446.0, "Gebäude", &note);
 
         let mut x = a.x;
@@ -55,8 +55,8 @@ impl Draw<'_> {
             x += 146.0 * k;
         }
         let upkeep: i64 = list.iter().filter_map(|n| w.building(*n)).filter(|b| b.on).map(|b| b.kind.spec().upkeep).sum();
-        let range = if list.len() > ROWS { format!("{} bis {last} von {}", first + 1, list.len()) } else { format!("{} Gebäude", list.len()) };
-        self.text(Font::Text, x, y + 4.0 * k, INK, &format!("{range}, Unterhalt {} Kronen", number(upkeep)));
+        let range = if list.len() > ROWS { say!("{} bis {} von {}", first + 1, last, list.len()) } else { say!("{} Gebäude", list.len()) };
+        self.text(Font::Text, x, y + 4.0 * k, INK, &say!("{}, Unterhalt {} Kronen", range, number(upkeep)));
         if self.s.together() && list.iter().any(|n| w.building(*n).is_some_and(|b| b.kind.switched())) {
             let r = a.x + WIDE.min(a.w / k) * k;
             self.button(Area::new(r - 124.0 * k, y, 124.0 * k, 25.0 * k), Act::SwitchListed(true), false, "Alle anschalten");
@@ -81,15 +81,15 @@ impl Draw<'_> {
         self.text(Font::Text, x, y1, if b.on { GOLD } else { PALE }, spec.name);
         let (state, c) = match goals::trouble(w, n) {
             _ if !b.on => (String::from(match b.paused { 0 => "Abgeschaltet", 9 => "Von einer Regel angehalten", _ => "Von LOTSE angehalten" }), PALE),
-            Some((text, good)) => (good.map_or(String::from(text), |g| format!("{text} {}", g.name())), RED),
-            None if b.kind == Kind::House => (format!("{}: {}", homes::feeling_name(b.mood), b.mood), homes::feeling(b.mood.into())),
+            Some((text, good)) => (good.map_or(String::from(text), |g| say!("{} {}", text, g.name())), RED),
+            None if b.kind == Kind::House => (say!("{}: {}", homes::feeling_name(b.mood), b.mood), homes::feeling(b.mood.into())),
             None => (String::from("Läuft"), GREEN),
         };
         self.text(Font::Small, x, y2, c, &state);
 
         let x = a.x + BUSY * k;
         if let Some(busy) = w.busy(n) {
-            self.text(Font::Text, x, y1, if b.on { INK } else { PALE }, &format!("{} %", busy / 10));
+            self.text(Font::Text, x, y1, if b.on { INK } else { PALE }, &say!("{} %", busy / 10));
             // Little to do is nothing bad, only trouble is.
             let c = if goals::trouble(w, n).is_none() { GREEN } else if busy >= 400 { GOLD } else { RED };
             self.p.bar(Area::new(x, y2 + 4.0 * k, 68.0 * k, 8.0 * k), f32::from(busy) / 1000.0, c);
@@ -102,7 +102,7 @@ impl Draw<'_> {
                 for (good, _) in goods {
                     let n = b.a_minute(*good);
                     let from = at;
-                    at += self.text(Font::Small, at, y + 1.0 * k, if n == 0 { PALE } else { c }, &format!("{}{}", if n == 0 { "" } else { sign }, tenths(n))) + 2.0 * k;
+                    at += self.text(Font::Small, at, y + 1.0 * k, if n == 0 { PALE } else { c }, &say!("{}{}", if n == 0 { "" } else { sign }, tenths(n))) + 2.0 * k;
                     self.p.icon(good_icon(*good), Area::new(at, y - 1.0 * k, 18.0 * k, 18.0 * k), light);
                     at += 24.0 * k;
                     if self.hot(Area::new(from, y, at - from, 18.0 * k)) {
@@ -112,9 +112,9 @@ impl Draw<'_> {
             }
         } else {
             let text = match b.kind {
-                Kind::House => format!("{} von {} Bewohnern", b.people, beds(b.level)),
-                Kind::Depot => format!("{} von {} Karren fahren", b.driving(), b.carts.len()),
-                Kind::SteamTank | Kind::Battery => format!("{} kJ", number(b.charge.into())),
+                Kind::House => say!("{} von {} Bewohnern", b.people, beds(b.level)),
+                Kind::Depot => say!("{} von {} Karren fahren", b.driving(), b.carts.len()),
+                Kind::SteamTank | Kind::Battery => say!("{} kJ", number(b.charge.into())),
                 _ => String::new(),
             };
             self.text(Font::Small, x, y1 + 1.0 * k, INK, &text);
@@ -123,16 +123,16 @@ impl Draw<'_> {
         let mut y = y1;
         for d in w.drafts(n).into_iter().flatten() {
             let c = if d.kw == 0 { PALE } else if d.kw > 0 { GREEN } else if d.share < 990 { RED } else { INK };
-            self.text(Font::Small, a.x + ENERGY * k, y + 1.0 * k, c, &format!("{:+} kW {}", d.kw, if d.power { "Strom" } else { "Dampf" }).replace("+0", "0"));
+            self.text(Font::Small, a.x + ENERGY * k, y + 1.0 * k, c, &say!("{} kW {}", format!("{:+}", d.kw), if d.power { "Strom" } else { "Dampf" }).replace("+0", "0"));
             y = y2;
         }
 
         let x = a.x + COST * k;
         if spec.upkeep > 0 {
-            self.text(Font::Small, x, y1 + 1.0 * k, if b.on { INK } else { PALE }, &format!("{} Krone{}", spec.upkeep, if spec.upkeep == 1 { "" } else { "n" }));
+            self.text(Font::Small, x, y1 + 1.0 * k, if b.on { INK } else { PALE }, &if spec.upkeep == 1 { String::from("1 Krone") } else { say!("{} Kronen", spec.upkeep) });
         }
         if spec.workers > 0 {
-            self.text(Font::Small, x, y2, if b.on { INK } else { PALE }, &format!("{} Stelle{}", spec.workers, if spec.workers == 1 { "" } else { "n" }));
+            self.text(Font::Small, x, y2, if b.on { INK } else { PALE }, &if spec.workers == 1 { String::from("1 Stelle") } else { say!("{} Stellen", spec.workers) });
         }
         if b.kind.switched() {
             self.button(Area::new(a.x + SWITCH * k, a.y + 8.0 * k, 52.0 * k, 26.0 * k), Act::Do(Command::Switch { building: n }), b.on, if b.on { "An" } else { "Aus" });

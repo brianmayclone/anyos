@@ -7,6 +7,7 @@ use std::time::{Instant, SystemTime};
 
 use libanysky::play::shelf::Folder;
 use libanysky::play::{Button, Input, Key, Session};
+use libanysky::words::Tongue;
 
 use crate::sound::Speaker;
 use crate::{gl, pen};
@@ -58,6 +59,8 @@ pub fn play(folder: &Path, first: &Path) {
     let (mut host, mut pen) = (gl::Host::new(), pen::Fonts::new());
     let disk = Disk { folder: folder.into(), first: first.into() };
     let mut s = Session::open(Box::new(disk), &mut host, &mut pen, [w as f32, h as f32]);
+    let system = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|n| std::env::var(n).ok().filter(|v| !v.is_empty()));
+    s.tongue = if system.is_some_and(|v| v.starts_with("de")) { Tongue::German } else { Tongue::English };
     let options = minifb::WindowOptions { resize: true, ..Default::default() };
     let mut window = minifb::Window::new("anySky", w, h, options).expect("no window");
     window.set_target_fps(60);

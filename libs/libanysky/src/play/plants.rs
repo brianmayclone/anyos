@@ -1,7 +1,6 @@
 //! The list of all buildings: which of them are shown, and what can be done
 //! from there.
 
-use alloc::format;
 use alloc::vec::Vec;
 
 use super::act::{Tool, Window, GROUPS};
@@ -94,7 +93,7 @@ impl Session {
             }
         }
         if count > 0 {
-            self.toast(format!("{count} Gebäude {}", if on { "angeschaltet" } else { "angehalten" }), if on { GREEN } else { INK });
+            self.toast(say!("{} Gebäude {}", count, if on { "angeschaltet" } else { "angehalten" }), if on { GREEN } else { INK });
         }
     }
 }

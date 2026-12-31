@@ -22,12 +22,12 @@ impl Draw<'_> {
         let line = 24.0 * k;
         let houses = w.all().filter(|(_, b)| b.kind == Kind::House && b.people > 0).count();
 
-        self.text(Font::Text, a.x, a.y, GOLD, &format!("Zufriedenheit: {}", w.site.place().name));
+        self.text(Font::Text, a.x, a.y, GOLD, &say!("Zufriedenheit: {}", w.site.place().name));
         let mut y = a.y + line;
         for (name, (people, mood)) in LEVELS.iter().zip(w.moods()).filter(|l| l.1 .0 > 0) {
-            self.text(Font::Text, a.x, y, INK, &format!("{people} {name}"));
+            self.text(Font::Text, a.x, y, INK, &say!("{} {}", people, name));
             self.p.bar(Area::new(a.x + 150.0 * k, y + 4.0 * k, half - 196.0 * k, 10.0 * k), mood as f32 / 100.0, feeling(mood));
-            self.text(Font::Text, a.x + half - 36.0 * k, y, feeling(mood), &format!("{mood}"));
+            self.text(Font::Text, a.x + half - 36.0 * k, y, feeling(mood), &format!("{}", mood));
             y += line;
         }
         if houses == 0 {
@@ -40,7 +40,7 @@ impl Draw<'_> {
         let missing = self.missing();
         for (count, name) in missing.iter().take(6) {
             self.text(Font::Text, a.x, y, INK, name);
-            self.text(Font::Text, a.x + 150.0 * k, y, PALE, &format!("in {count} von {houses} Häusern"));
+            self.text(Font::Text, a.x + 150.0 * k, y, PALE, &say!("in {} von {} Häusern", count, houses));
             y += line;
         }
         if missing.is_empty() && houses > 0 {
@@ -78,13 +78,13 @@ impl Draw<'_> {
             self.good(a.x, y, wish.good, wish.count, INK, true);
             let next = y + 22.0 * k;
             self.text(Font::Text, a.x, next, INK, wish.what);
-            self.text(Font::Small, a.x, next + 23.0 * k, PALE, &format!("Noch {}. Ein Fest macht alle Häuser ringsum zufriedener.", clock(p.until - w.now)));
+            self.text(Font::Small, a.x, next + 23.0 * k, PALE, &say!("Noch {}. Ein Fest macht alle Häuser ringsum zufriedener.", clock(p.until - w.now)));
             let why = if w.stock[wish.good as usize] >= i32::from(wish.count) { Ok(()) } else { Err(Refused::Missing(wish.good)) };
             let by = next + 44.0 * k;
             self.deed(Area::new(a.x, by, 130.0 * k, 26.0 * k), Act::Do(Command::Grant), why, "Erfüllen");
             self.button(Area::new(a.x + 136.0 * k, by, 110.0 * k, 26.0 * k), Act::GoTo(p.house), false, "Zum Haus");
         } else if let Some(f) = w.feast.filter(|f| f.until > w.now) {
-            self.text(Font::Text, a.x, y, GREEN, &format!("Es wird gefeiert, noch {}.", clock(f.until - w.now)));
+            self.text(Font::Text, a.x, y, GREEN, &say!("Es wird gefeiert, noch {}.", clock(f.until - w.now)));
             self.button(Area::new(a.x, y + 28.0 * k, 110.0 * k, 26.0 * k), Act::GoTo(f.house), false, "Zum Fest");
         } else {
             self.p.block(self.l, Font::Small, [a.x, y], a.w, PALE, "Gerade wünscht sich niemand etwas Besonderes.");
@@ -95,7 +95,7 @@ impl Draw<'_> {
     fn workshop(&mut self, a: Area) {
         let k = self.k;
         let w = &self.s.world;
-        self.text(Font::Text, a.x, a.y, GOLD, &format!("Erfindungen: {} von {}", w.ideas.count_ones(), ideas::COUNT));
+        self.text(Font::Text, a.x, a.y, GOLD, &say!("Erfindungen: {} von {}", w.ideas.count_ones(), ideas::COUNT));
         let y = a.y + 24.0 * k;
         let Some(most) = w.riddle() else {
             self.text(Font::Text, a.x, y, GREEN, "Alles ist erfunden.");
@@ -123,7 +123,7 @@ impl Draw<'_> {
         let Some(b) = w.building(n) else { return y };
         let mut y = y;
         let c = feeling(b.mood.into());
-        self.text(Font::Text, x, y, INK, &format!("{} von {} Bewohnern", b.people, beds(b.level)));
+        self.text(Font::Text, x, y, INK, &say!("{} von {} Bewohnern", b.people, beds(b.level)));
         let bonus = w.decoration_bonus(n);
         if bonus > 0 {
             self.text(Font::Small, x + wide - 70.0 * k, y + 2.0 * k, GREEN, "Deko");
@@ -146,9 +146,9 @@ impl Draw<'_> {
             self.p.piece(if there { Part::Green } else { Part::Amber }, [x + 8.0 * k, y + 8.0 * k], if there { 1.0 } else { 0.6 });
             let text = match comfort.place {
                 _ if there => String::from(comfort.name),
-                None => w.noise(n).and_then(|m| w.building(m)).map_or(String::from("Zu laut"), |m| format!("Zu laut: {}", m.kind.spec().name)),
-                Some(kind) if w.place_for(n, kind).is_some() => format!("Steht still: {}", kind.spec().name),
-                Some(kind) => format!("Fehlt in der Nähe: {}", kind.spec().name),
+                None => w.noise(n).and_then(|m| w.building(m)).map_or(String::from("Zu laut"), |m| say!("Zu laut: {}", m.kind.spec().name)),
+                Some(kind) if w.place_for(n, kind).is_some() => say!("Steht still: {}", kind.spec().name),
+                Some(kind) => say!("Fehlt in der Nähe: {}", kind.spec().name),
             };
             self.text(Font::Text, x + 24.0 * k, y, if there { INK } else { GOLD }, &text);
             y += line;

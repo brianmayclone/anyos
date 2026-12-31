@@ -14,7 +14,7 @@ impl Draw<'_> {
         self.p.bench(Area::new(a.x, a.y, 320.0 * k, 278.0 * k), [d.boiler, d.gears, d.tubes, d.board]);
         self.text(Font::Text, a.x, a.y + 289.0 * k, GOLD, "Name des Bauplans");
         self.field(Area::new(a.x, a.y + 312.0 * k, 320.0 * k, 32.0 * k));
-        self.button(Area::new(a.x, a.y + 355.0 * k, 156.0 * k, 28.0 * k), Act::Open(Window::Plans), false, &alloc::format!("Baupläne  {} / {}", w.plans.len(), LIMIT));
+        self.button(Area::new(a.x, a.y + 355.0 * k, 156.0 * k, 28.0 * k), Act::Open(Window::Plans), false, &say!("Baupläne  {} / {}", w.plans.len(), LIMIT));
         self.button(Area::new(a.x + 162.0 * k, a.y + 355.0 * k, 158.0 * k, 28.0 * k), Act::Open(Window::Homes), false, "Erfindungen");
 
         self.stepper(Area::new(x, a.y, wide, 30.0 * k), Act::Part(0, -1), Act::Part(0, 1), d.kind.spec().name);
@@ -59,11 +59,11 @@ impl Draw<'_> {
 
     fn measures(&mut self, a: Area, d: Design) {
         let k = self.k;
-        let watt = if d.power() > 0 { alloc::format!("{} kW Strom", d.power()) } else { alloc::format!("{} kW Dampf", d.steam()) };
+        let watt = if d.power() > 0 { say!("{} kW Strom", d.power()) } else { say!("{} kW Dampf", d.steam()) };
         let values = [
             ("Tempo", format!("{} %", d.speed()), d.speed() as f32 / 180.0),
             ("Bedarf", watt, (d.power() + d.steam()) as f32 / 100.0),
-            ("Lärm", alloc::format!("{} Felder", d.noise()), d.noise() as f32 / 5.0),
+            ("Lärm", say!("{} Felder", d.noise()), d.noise() as f32 / 5.0),
             ("Sturmschutz", format!("{} %", d.shield()), d.shield() as f32 / 100.0),
         ];
         for (i, (label, value, rate)) in values.iter().enumerate() {
@@ -76,8 +76,8 @@ impl Draw<'_> {
 
     /// A name may itself be a word in the dictionary. Keep the spelling the player chose.
     pub(super) fn plan_name(&mut self, x: f32, y: f32, wide: f32, name: &str) {
-        let font = if self.l.width(Font::Text, name) > wide { Font::Small } else { Font::Text };
-        self.p.text(self.l, font, [x, y], GOLD, name);
+        let font = if self.l.wide(Font::Text, name) > wide { Font::Small } else { Font::Text };
+        self.p.typed(self.l, font, [x, y], GOLD, name);
     }
 
     pub(super) fn plans(&mut self) {

@@ -80,7 +80,7 @@ impl Draw<'_> {
         if let Some(there) = w.isle_at(site) {
             let count = w.buildings_of(there).count();
             let people: u32 = w.buildings_of(there).filter(|b| b.kind == Kind::House).map(|b| u32::from(b.people)).sum();
-            self.text(Font::Text, a.x, y, INK, &format!("{people} Bewohner, {count} Gebäude"));
+            self.text(Font::Text, a.x, y, INK, &say!("{} Bewohner, {} Gebäude", people, count));
             y += line;
             let mut most: Vec<(i32, Good)> = goods::ALL.into_iter().map(|g| (w.stock_of(there)[g as usize], g)).filter(|t| t.0 > 0).collect();
             most.sort_unstable_by(|a, b| b.cmp(a));
@@ -88,7 +88,7 @@ impl Draw<'_> {
             for (n, good) in most.into_iter().take(rows.min(7)) {
                 self.p.icon(good_icon(good), Area::new(a.x, y - 2.0 * k, 20.0 * k, 20.0 * k), 1.0);
                 self.text(Font::Text, a.x + 26.0 * k, y, INK, good.name());
-                let count = format!("{n}");
+                let count = format!("{}", n);
                 self.text(Font::Text, a.x + 190.0 * k - self.l.width(Font::Text, &count), y, PALE, &count);
                 y += line;
             }
@@ -100,17 +100,17 @@ impl Draw<'_> {
             return;
         }
         if let Some((_, until)) = w.settling[site as usize] {
-            self.text(Font::Text, a.x, y, GREEN, &format!("Siedler landen in {}", clock(until.saturating_sub(w.now))));
+            self.text(Font::Text, a.x, y, GREEN, &say!("Siedler landen in {}", clock(until.saturating_sub(w.now))));
             return;
         }
         if site == Site::Orbit {
             self.p.block(self.l, Font::Text, [a.x, y], a.w, PALE, "Die Station fliegt mit einer Rakete hinauf. Siehe Raumfahrt.");
             return;
         }
-        self.text(Font::Text, a.x, y, PALE, &format!("{} Kilometer entfernt", w.site.far(site) / 10));
+        self.text(Font::Text, a.x, y, PALE, &say!("{} Kilometer entfernt", w.site.far(site) / 10));
         y += line;
         if let Some(t) = p.needs.filter(|t| !w.knows(*t)) {
-            self.text(Font::Text, a.x, y, RED, &format!("Erst erforschen: {}", TOPICS[t as usize].name));
+            self.text(Font::Text, a.x, y, RED, &say!("Erst erforschen: {}", TOPICS[t as usize].name));
             return;
         }
         self.cost(a.x, y, p.crowns, p.goods, false);
@@ -135,13 +135,13 @@ impl Draw<'_> {
             self.p.frame(c, false);
             let x = c.x + 14.0 * k;
             let flown = w.flown[m as usize];
-            let title = if flown > 1 { format!("{}, {flown} Flüge", p.name) } else { String::from(p.name) };
+            let title = if flown > 1 { say!("{}, {} Flüge", p.name, flown) } else { String::from(p.name) };
             self.text(Font::Title, x, c.y + 8.0 * k, if flown > 0 { GREEN } else { GOLD }, &title);
             self.p.block(self.l, Font::Small, [x, c.y + 32.0 * k], c.w - 170.0 * k, INK, p.text);
             let b = Area::new(c.x + c.w - 140.0 * k, c.y + 14.0 * k, 126.0 * k, 28.0 * k);
             if let Some((since, until)) = w.flights[m as usize] {
                 self.p.bar(Area::new(b.x, b.y + 8.0 * k, b.w, 10.0 * k), (w.now - since) as f32 / (until - since).max(1) as f32, GREEN);
-                self.text(Font::Small, b.x, b.y + 26.0 * k, PALE, &format!("noch {}", clock(until.saturating_sub(w.now))));
+                self.text(Font::Small, b.x, b.y + 26.0 * k, PALE, &say!("noch {}", clock(until.saturating_sub(w.now))));
             } else if flown > 0 && m != Mission::Asteroid {
                 self.centered(Font::Text, b, GREEN, "Erfüllt");
             } else {
@@ -153,13 +153,13 @@ impl Draw<'_> {
                 let c2 = if w.stock[*good as usize] < i32::from(*n) { RED } else { INK };
                 let wide = self.good(at, c.y + c.h - 27.0 * k, *good, *n, c2, false);
                 if self.hot(Area::new(at, c.y + c.h - 30.0 * k, wide, 24.0 * k)) {
-                    self.late = Some((at, c.y + c.h - 60.0 * k, format!("{n} {}, vorhanden: {}", good.name(), w.stock[*good as usize])));
+                    self.late = Some((at, c.y + c.h - 60.0 * k, say!("{} {}, vorhanden: {}", n, good.name(), w.stock[*good as usize])));
                 }
                 at += wide + 10.0 * k;
             }
             if p.crew > 0 {
                 let there = w.settlers(4);
-                self.text(Font::Text, at + 4.0 * k, c.y + c.h - 27.0 * k, if there < p.crew { RED } else { INK }, &format!("{there} von {} Orbitalisten", p.crew));
+                self.text(Font::Text, at + 4.0 * k, c.y + c.h - 27.0 * k, if there < p.crew { RED } else { INK }, &say!("{} von {} Orbitalisten", there, p.crew));
             }
         }
     }
