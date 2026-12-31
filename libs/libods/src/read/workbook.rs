@@ -53,7 +53,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     if sheets.is_empty() {
         return Err(Error::Damaged);
     }
-    let no_results = body(&content, &mut book, &sheets, &mut styles, &papers, &mut losses)?;
+    let no_results = body(&package, &content, &mut book, &sheets, &mut styles, &papers, &mut losses)?;
     if package.has("settings.xml") {
         settings::read(&text("settings.xml")?, &mut book)?;
     }
@@ -134,11 +134,12 @@ struct Waiting {
     rule: Validation,
 }
 
-fn body(xml: &str, book: &mut Workbook, sheets: &[SheetId], styles: &mut Styles, papers: &Papers, losses: &mut Losses) -> Result<bool, Error> {
+fn body(package: &Package, xml: &str, book: &mut Workbook, sheets: &[SheetId], styles: &mut Styles, papers: &Papers, losses: &mut Losses) -> Result<bool, Error> {
     let mut reader = Reader::new(xml, NAMES);
     let (mut waiting, mut validated) = (BTreeMap::new(), BTreeMap::new());
     let (mut cells, mut no_results) = (0, false);
     let mut next = sheets.iter();
+    let mut frames = Vec::new();
     while let Some(event) = reader.more()? {
         let Event::Start(tag) = event else { continue };
         match tag.key() {
@@ -152,10 +153,12 @@ fn body(xml: &str, book: &mut Workbook, sheets: &[SheetId], styles: &mut Styles,
                     sheet.usual_width = USUAL_WIDTH;
                     sheet.paper = own.page.and_then(|page| papers.pages.get(&page)).cloned().unwrap_or_default();
                 }
-                let mut table = Table { book, id, styles, losses, validated: &mut validated, cells: &mut cells, no_results: &mut no_results, row: 0, column: 0, level: 0, hidden_group: false };
+                let mut table = Table { book, id, styles, losses, validated: &mut validated, cells: &mut cells, no_results: &mut no_results, row: 0, column: 0, level: 0, hidden_group: false, frames: Vec::new() };
                 table.attributes(&tag)?;
                 table.read(&mut reader)?;
                 table.tidy()?;
+                let found = core::mem::take(&mut table.frames);
+                frames.extend(found.into_iter().map(|frame| (id, frame)));
             }
             ("table", "named-expressions") => extras::names(&mut reader, book, None)?,
             ("table", "database-ranges") => extras::filters(&mut reader, book, losses)?,
@@ -168,6 +171,18 @@ fn body(xml: &str, book: &mut Workbook, sheets: &[SheetId], styles: &mut Styles,
                 reader.skip()?;
             }
             _ => reader.skip()?,
+        }
+    }
+    for (id, frame) in frames {
+        match frame.chart(package, book, id) {
+            // Something that the workbook does not know is not in the chart either.
+            Some((chart, more)) => {
+                if more {
+                    losses.add("part", Some(id));
+                }
+                book.sheet_mut(id).ok_or(Error::Damaged)?.charts.push(chart);
+            }
+            None => losses.add("drawing", Some(id)),
         }
     }
     for ((name, sheet), areas) in validated {

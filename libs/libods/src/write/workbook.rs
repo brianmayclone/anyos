@@ -1,5 +1,5 @@
 //! The parts of the file.
-use super::{cells::Table, condition, extras, root, settings, styles::{self, Found, Once}};
+use super::{cells::Table, chart, condition, extras, root, settings, styles::{self, Found, Once}};
 use crate::{names::VERSION, FORMAT};
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use libopc::{Builder, Error};
@@ -45,8 +45,12 @@ pub fn losses(book: &Workbook) -> Vec<Loss> {
         losses.add("macros", None);
     }
     for sheet in book.sheets() {
-        if !sheet.charts.is_empty() {
+        if !sheet.charts.iter().all(chart::fits) {
             losses.add("chart", Some(sheet.id()));
+        }
+        // What only the original of a chart had
+        if sheet.charts.iter().any(|chart| chart.kept.as_ref().is_some_and(|kept| !kept.data.is_empty())) {
+            losses.add("part", Some(sheet.id()));
         }
         if sheet.filter.as_ref().is_some_and(|filter| !extras::filter_fits(filter)) {
             losses.add("filter", Some(sheet.id()));
@@ -99,8 +103,11 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     if any {
         body.end();
     }
+    let mut charts = 1;
     for (place, sheet) in book.sheets().iter().enumerate() {
-        Table { book, sheet, found: &mut found, looks: &mut looks, losses: &mut losses, validated: &validated[place], place }.write(&mut body);
+        let here: Vec<_> = sheet.charts.iter().enumerate().map(|(number, chart)| (chart.first.at, charts + number, chart)).collect();
+        charts += here.len();
+        Table { charts: &here, book, sheet, found: &mut found, looks: &mut looks, losses: &mut losses, validated: &validated[place], place }.write(&mut body);
     }
     extras::names(&mut body, book, None);
     if book.sheets().iter().any(|sheet| sheet.filter.is_some()) {
@@ -121,6 +128,9 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     let cells: Vec<usize> = book.styles.all().map(|style| formats.place(style.format.clone())).collect();
     styles::formats(&mut content, &formats, 'N');
     styles::found(&mut content, &found);
+    if charts > 1 {
+        content.raw("<style:style style:name=\"chart\" style:family=\"graphic\"><style:graphic-properties draw:stroke=\"none\" draw:fill=\"none\"/></style:style>");
+    }
     for (place, sheet) in book.sheets().iter().enumerate() {
         table(&mut content, place, sheet);
     }
@@ -143,6 +153,11 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     to.add("content.xml", "text/xml", content);
     to.add("styles.xml", "text/xml", styles_part(book, &looks, &mut losses));
     to.add("settings.xml", "text/xml", settings::write(book));
+    for (number, chart) in book.sheets().iter().flat_map(|sheet| &sheet.charts).enumerate() {
+        let folder = format!("Object {}/", number + 1);
+        to.folder(&folder, "application/vnd.oasis.opendocument.chart");
+        to.add(&format!("{folder}content.xml"), "text/xml", chart::write(chart, book));
+    }
     Ok((to.finish()?, losses.0))
 }
 

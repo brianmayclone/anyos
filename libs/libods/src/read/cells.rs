@@ -1,5 +1,5 @@
 //! One table with its columns, rows and cells.
-use super::{condition::{self, read_formula, split}, extras, styles::Styles, text::Text, units::{date, duration}, workbook::Losses};
+use super::{chart::Frame, condition::{self, read_formula, split}, extras, styles::Styles, text::Text, units::{date, duration}, workbook::Losses};
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use libopc::{xml::{Event, Reader, Tag}, Error};
 use libsheet::{formula::{Body, Expr}, place::{COLUMNS, ROWS}, sheet::Column, Area, At, Error as Wrong, Sheet, SheetId, StyleId, Value, Workbook};
@@ -24,6 +24,8 @@ pub struct Table<'a> {
     pub column: u32,
     pub level: u8,
     pub hidden_group: bool,
+    /// Pictures and charts. Where they are can only be told when all rows and columns are known.
+    pub frames: Vec<Frame>,
 }
 
 /// What a cell element says, before it is known how often it is repeated.
@@ -87,9 +89,8 @@ impl Table<'_> {
                 ("table", "shapes") => {
                     let outside = reader.depth() - 1;
                     while reader.depth() > outside {
-                        if matches!(reader.next()?, Event::Start(_)) {
-                            self.losses.add("drawing", Some(self.id));
-                        }
+                        let Event::Start(tag) = reader.next()? else { continue };
+                        self.frame(&tag, reader, None)?;
                     }
                 }
                 ("calcext", "conditional-formats") => {
@@ -185,7 +186,7 @@ impl Table<'_> {
                 continue;
             }
             let last = u32::min(COLUMNS, column + count(&tag, "number-columns-repeated").min(COLUMNS));
-            let mut found = self.cell(&tag, reader)?;
+            let mut found = self.cell(&tag, reader, At::new(first.min(ROWS - 1), column.min(COLUMNS - 1)))?;
             found.style = found.style.or(default);
             if first < end && column < last {
                 let area = Area { first: At::new(first, column), last: At::new(end - 1, last - 1) };
@@ -243,7 +244,15 @@ impl Table<'_> {
         if *self.cells > MOST_CELLS { Err(Error::TooLarge) } else { Ok(()) }
     }
 
-    fn cell(&mut self, tag: &Tag, reader: &mut Reader) -> Result<Found, Error> {
+    fn frame(&mut self, tag: &Tag, reader: &mut Reader, cell: Option<At>) -> Result<(), Error> {
+        match Frame::read(tag, reader, cell)? {
+            Some(frame) if self.frames.len() < 10_000 => self.frames.push(frame),
+            _ => self.losses.add("drawing", Some(self.id)),
+        }
+        Ok(())
+    }
+
+    fn cell(&mut self, tag: &Tag, reader: &mut Reader, at: At) -> Result<Found, Error> {
         let mut found = Found {
             value: Value::Empty,
             formula: tag.attr("table", "formula").map(String::from),
@@ -261,10 +270,7 @@ impl Table<'_> {
                 ("text", "p" | "h") => found.text.paragraph(reader)?,
                 ("office", "annotation") => found.note = Some(note(reader)?),
                 ("table", "detective") => reader.skip()?,
-                _ => {
-                    self.losses.add("drawing", Some(self.id));
-                    reader.skip()?;
-                }
+                _ => self.frame(&tag, reader, Some(at))?,
             }
         }
         found.value = self.value(tag, &found.text.all);

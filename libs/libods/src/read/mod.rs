@@ -1,5 +1,6 @@
 //! Reading a workbook.
 mod cells;
+mod chart;
 mod condition;
 mod extras;
 mod settings;
