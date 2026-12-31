@@ -209,6 +209,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Boughs and leaves give way to the wind, and a storm tears at them.
 - Boughs that grow past the trunk of another tree are twigs with needles, no longer flat dark plates.
 - With a 3D card, snow melts first where the sun shines and stays longer below trees and beside houses.
+- Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
+- Without a 3D card, gravel, sand, grass and snow meet in smooth lines instead of a zigzag along the blocks. (#3080)
+- The middle of a sunflower stays with its petals in the wind, and its head is closed from behind. (#3081)
 
 ## 0.6.10009 (2026-12-30)
 
