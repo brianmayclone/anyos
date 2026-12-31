@@ -754,7 +754,7 @@ pub(super) fn linux_statx(
     linux_statx_translated(&path, statx_ptr, (flags & LINUX_AT_SYMLINK_NOFOLLOW) != 0)
 }
 
-fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
+pub(super) fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {

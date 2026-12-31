@@ -523,6 +523,7 @@ pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u
         Some((LINUX_PROC_PID_FD_ENTRY, packed)) if !nofollow && proc_socket_inode(packed).is_some() => {
             Some((LINUX_PROC_PID_SOCKET_TARGET, packed))
         }
+        Some((LINUX_PROC_PID_FD_ENTRY, packed)) if !nofollow && own_descriptor(packed).is_some() => Some((FD_TARGET, packed)),
         node => node,
     }
 }
@@ -925,6 +926,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
         fifo::stat(info, stat_ptr, false);
         return 0;
     }
+    if file == FD_TARGET { return own_descriptor(pid).map_or(linux_err(ENOENT), |fd| linux_fstat(fd, stat_ptr)); }
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(stat_ptr, ino, false));
     }
@@ -1003,6 +1005,7 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
         fifo::stat(info, statx_ptr, true);
         return 0;
     }
+    if file == FD_TARGET { return own_descriptor(pid).map_or(linux_err(ENOENT), |fd| fs::linux_fstatx(fd, statx_ptr)); }
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(statx_ptr, ino, true));
     }
@@ -1280,6 +1283,18 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
 }
 
 const LINUX_PROC_PID_SOCKET_TARGET: u16 = 169;
+/// What is behind a name in /proc/self/fd, unless one of the above
+const FD_TARGET: u16 = 172;
+
+/// The number of a descriptor that the caller has open itself. Those of other
+/// processes are hidden, and a child of vfork may have others than its parent.
+fn own_descriptor(packed: u32) -> Option<u32> {
+    use crate::task::scheduler;
+    let (pid, fd) = unpack_proc_fd(packed);
+    let own = scheduler::linux_owns_fds(pid)
+        && scheduler::thread_fd_get(pid, fd)?.kind == scheduler::current_fd_get(fd)?.kind;
+    own.then_some(fd)
+}
 
 fn proc_fifo_info(packed: u32) -> Option<crate::ipc::anon_pipe::FifoInfo> {
     use crate::{fs::fd_table::FdKind, ipc::anon_pipe, task::scheduler};
