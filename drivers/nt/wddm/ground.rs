@@ -13,7 +13,7 @@ use super::{
     port::Table,
     memory::abi::Query,
     schedule::abi::{Notice, SubmitVirtual},
-    setup, survey, tablelog, trial,
+    report, setup, survey, tablelog, trial,
 };
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
 use alloc::{collections::VecDeque, vec::Vec};
@@ -128,6 +128,10 @@ impl Ground for Kernel {
         // Tables of a program take thousands of these calls.
         static PAGING: AtomicU32 = AtomicU32::new(0);
         let shown = !matches!(function, Place::BuildPagingBuffer) || PAGING.fetch_add(1, Ordering::Relaxed) < 160;
+        // As Windows does it, right before the card is reset.
+        if trace::on() && matches!(function, Place::ResetFromTimeout) {
+            report::write(self, handle);
+        }
         if shown {
             trace::entering(&function, handle, argument);
             if trace::on() && matches!(function, Place::SubmitCommandVirtual) {

@@ -21,6 +21,7 @@
 //! | `requests.rs` | What a driver with 3D asks for |
 //! | `errorlog.rs` | What the driver writes about errors of its card |
 //! | `keys.rs` | Registry keys that the driver makes |
+//! | `report.rs` | In a trace: what the driver says about a card that hangs |
 //! | `tablelog.rs` | In a trace: what page tables hold before and after a call |
 //! | `tokens.rs`, `identity.rs` | On whose behalf the driver is called |
 //! | `proof.rs` | Draws and reads back, to see whether a card works |
@@ -45,6 +46,7 @@ mod present;
 mod programs;
 mod render;
 mod rendering;
+mod report;
 mod requests;
 #[allow(dead_code)] // for programs, #3105
 mod schedule;
