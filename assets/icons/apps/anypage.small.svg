@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="officepage" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7c9bff"/><stop offset="1" stop-color="#2f43c8"/></linearGradient>
+</defs>
+<rect width="16" height="16" rx="3.600" fill="url(#officepage)"/>
+<rect x="6" y="2" width="7" height="9" rx="1" fill="#dfe6ff" fill-opacity="0.550"/>
+<rect x="3" y="4" width="8" height="10" rx="1" fill="#ffffff"/>
+<path d="M4.500 6H8.500V7.500H4.500z" fill="#3550d6"/><path d="M4.500 9H9.500V10H4.500zM4.500 11H8V12H4.500z" fill="#9aa5b5"/>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#0a1020" stroke-opacity="0.160" stroke-width="0.500"/>
+</svg>
