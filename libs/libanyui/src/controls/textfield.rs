@@ -345,10 +345,21 @@ impl TextField {
     }
 }
 
+/// What of the clipboard fits into a field of one line
+pub(super) fn one_line(clip: &[u8]) -> alloc::string::String {
+    let text = core::str::from_utf8(clip).unwrap_or("");
+    text.chars().filter(|ch| !ch.is_control()).collect()
+}
+
+/// The character of a key press without Ctrl
+pub(super) fn typed(char_code: u32, ctrl: bool) -> Option<char> {
+    char::from_u32(char_code).filter(|ch| !ctrl && !ch.is_control())
+}
+
 /// Shown for every character of a password.
 const MASK: &[u8] = "•".as_bytes();
 
-fn floor_boundary(bytes: &[u8], pos: usize) -> usize {
+pub(super) fn floor_boundary(bytes: &[u8], pos: usize) -> usize {
     let mut i = pos.min(bytes.len());
     while i > 0 && i < bytes.len() && bytes[i] & 0xc0 == 0x80 {
         i -= 1;
@@ -356,7 +367,7 @@ fn floor_boundary(bytes: &[u8], pos: usize) -> usize {
     i
 }
 
-fn next_boundary(bytes: &[u8], pos: usize) -> usize {
+pub(super) fn next_boundary(bytes: &[u8], pos: usize) -> usize {
     let mut i = pos.saturating_add(1).min(bytes.len());
     while i < bytes.len() && bytes[i] & 0xc0 == 0x80 {
         i += 1;
@@ -751,7 +762,7 @@ impl Control for TextField {
         }
 
         // Printable character input.
-        if let Some(ch) = char::from_u32(char_code).filter(|ch| !ctrl && !ch.is_control()) {
+        if let Some(ch) = typed(char_code, ctrl) {
             return if self.insert_char(ch) { EventResponse::CHANGED } else { EventResponse::CONSUMED };
         }
 
