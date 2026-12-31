@@ -4,7 +4,7 @@
 use super::{drivers::Bundle, model::Hardware, t};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
-use libinf::{signature::Catalog, Inf, Match, Setup};
+use libinf::{signature::{Catalog, Crypto}, Inf, Match, Setup};
 use libwindrivers::Digests;
 
 #[allow(dead_code)]
@@ -71,6 +71,21 @@ impl Candidate {
         match self {
             Self::Native(b) => format!("anyOS · {}", b.name()),
             Self::Windows(p) => format!("Windows · {} · {} {}", p.provider, p.version, p.date),
+        }
+    }
+    /// What `sysupdate driver-add` needs to find exactly this package again:
+    /// its kind, its digest and its folder. The question for an administrator
+    /// depends on the kind, and the updater refuses one that is not true.
+    pub fn order(&self) -> Result<(&'static str, String, &str)> {
+        match self {
+            Self::Native(b) if !b.approved() => {
+                Err(t("This package is not approved by the system.", "Das System hat dieses Paket nicht freigegeben.").into())
+            }
+            Self::Native(b) => Ok(("anyos", b.digest(), b.folder())),
+            Self::Windows(p) => {
+                let kind = if p.trust == Trust::Signed { "signed" } else { "unsigned" };
+                Ok((kind, p.digest()?, p.folder()))
+            }
         }
     }
     /// Name of the device in the package
@@ -308,6 +323,42 @@ impl Package {
     pub fn version(&self) -> &str {
         &self.version
     }
+    /// The folder of the INF file
+    pub fn folder(&self) -> &str {
+        self.inf.rsplit_once('/').map(|(folder, _)| folder).filter(|f| !f.is_empty()).unwrap_or("/")
+    }
+    /// The files that are installed: INF, signature list, driver files
+    fn parts(&self) -> Result<Vec<&String>> {
+        let mut parts = alloc::vec![&self.inf];
+        parts.extend(locate(&self.files, &self.catalog));
+        for name in self.setup.needed() {
+            parts.push(locate(&self.files, name).ok_or_else(|| {
+                format!("{} {name}", t("The package lacks a file:", "Im Paket fehlt eine Datei:"))
+            })?);
+        }
+        Ok(parts)
+    }
+    /// Identifies the files that are installed, by name and content.
+    pub fn digest(&self) -> Result<String> {
+        let mut all = Vec::new();
+        for path in self.parts()? {
+            all.extend(Digests::sha256(file_name(path).as_bytes()));
+            all.extend(Digests::sha256(&fs::read_to_vec(path).map_err(|_| failed())?));
+        }
+        Ok(Digests::sha256(&all).iter().map(|b| format!("{b:02x}")).collect())
+    }
+    /// Copy the files to `DOWNLOAD`, where nobody else can exchange them.
+    pub fn gather(&self) -> Result<()> {
+        administrator()?;
+        if !clear(DOWNLOAD) || fs::mkdir(DOWNLOAD) != 0 {
+            return Err(failed());
+        }
+        for path in self.parts()? {
+            let data = fs::read_to_vec(path).map_err(|_| failed())?;
+            fs::write_bytes(&format!("{DOWNLOAD}/{}", file_name(path)), &data).map_err(|_| failed())?;
+        }
+        Ok(())
+    }
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
         if exists(&folder(id)) {
             return Err(failed());
@@ -351,18 +402,7 @@ impl Package {
             if good { Ok(()) } else { Err(failed()) }
         };
         let take = |from: &str, name: &str| put(name, &fs::read_to_vec(from).map_err(|_| failed())?);
-        take(&self.inf, file_name(&self.inf))?;
-        // The signature list that belongs to the INF
-        if let Some(path) = locate(&self.files, &self.catalog) {
-            take(path, file_name(path))?;
-        }
-        for name in self.setup.needed() {
-            let Some(path) = locate(&self.files, name) else {
-                return Err(format!(
-                    "{} {name}",
-                    t("The package lacks a file:", "Im Paket fehlt eine Datei:")
-                ));
-            };
+        for path in self.parts()? {
             take(path, file_name(path))?;
         }
         let choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
@@ -449,24 +489,39 @@ fn served(at: [u8; 3]) -> bool {
     })
 }
 /// Hand the device back to its anyOS driver after the package is removed.
+/// The answer is for `message`, as is that of `activate`.
 pub fn give_back(at: [u8; 3]) -> &'static str {
     match anyos_std::sys::start_windows_driver(at) {
-        0 if served(at) => t("Removed. The device uses its anyOS driver again.",
-               "Entfernt. Das Gerät nutzt wieder seinen anyOS-Treiber."),
-        0 => t("Removed. The device has no driver now.",
-               "Entfernt. Das Gerät hat jetzt keinen Treiber."),
-        _ => t("Removed. The change takes effect after a restart.",
-               "Entfernt. Die Änderung wirkt nach einem Neustart."),
+        0 if served(at) => "DRIVER RETURNED",
+        0 => "DRIVER GONE",
+        _ => "DRIVER REMOVED",
     }
 }
 /// Switch the device to the installed package.
 pub fn activate(at: [u8; 3]) -> &'static str {
     match anyos_std::sys::start_windows_driver(at) {
-        0 => t("Installed and started.", "Installiert und gestartet."),
-        -95 => t(
+        0 => "DRIVER STARTED",
+        -95 => "DRIVER WAITS",
+        _ => "DRIVER STORED",
+    }
+}
+/// The text for the user. The updater does not know their language.
+pub fn message(answer: &str) -> Option<&'static str> {
+    Some(match answer {
+        "DRIVER RETURNED" => t("Removed. The device uses its anyOS driver again.",
+               "Entfernt. Das Gerät nutzt wieder seinen anyOS-Treiber."),
+        "DRIVER GONE" => t("Removed. The device has no driver now.",
+               "Entfernt. Das Gerät hat jetzt keinen Treiber."),
+        "DRIVER REMOVED" => t("Removed. The change takes effect after a restart.",
+               "Entfernt. Die Änderung wirkt nach einem Neustart."),
+        "DRIVER STAYS" => t("Removed. The running driver stays until the next start.",
+               "Entfernt. Der laufende Treiber bleibt bis zum nächsten Start aktiv."),
+        "DRIVER STARTED" => t("Installed and started.", "Installiert und gestartet."),
+        "DRIVER WAITS" => t(
             "Installed. Restart anyOS to switch the device to this driver.",
             "Installiert. Nach einem Neustart von anyOS nutzt das Gerät diesen Treiber.",
         ),
-        _ => t("Installed. Restart anyOS.", "Installiert. anyOS bitte neu starten."),
-    }
+        "DRIVER STORED" => t("Installed. Restart anyOS.", "Installiert. anyOS bitte neu starten."),
+        _ => return None,
+    })
 }

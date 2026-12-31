@@ -266,13 +266,20 @@ fn rest(args: &str) -> &str {
 /// come from the hardware, the command only has their places.
 fn devices(line: &str) -> String {
     let mut words = line.split_ascii_whitespace();
-    if words.next() != Some("/System/bin/sysupdate")
-        || !matches!(words.next(), Some("install-all" | "windows-install" | "windows-driver")) {
+    if words.next() != Some("/System/bin/sysupdate") {
         return String::new();
     }
+    // Only these take several devices.
+    let count = match words.next() {
+        Some("install-all") => usize::MAX,
+        Some("windows-install" | "windows-driver" | "driver-remove") => 1,
+        // In front of the device is the kind of the package.
+        Some("driver-add") if words.next().is_some() => 1,
+        _ => return String::new(),
+    };
     let all = anyos_std::sys::driver_targets();
     let mut text = String::new();
-    for word in words {
+    for word in words.take(count) {
         let known = all.iter().find(|t| {
             let [bus, device, function] = t.place;
             format!("{bus:02x}:{device:02x}.{function}") == word

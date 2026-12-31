@@ -1,13 +1,14 @@
-//! Drivers from a folder: search in the background, choice, installation and
-//! removal, for anyOS drivers and Windows packages alike.
+//! Drivers from a folder: search in the background and choice, for anyOS drivers
+//! and Windows packages alike. The updater installs and removes them, after
+//! the desktop has asked for an administrator.
 use super::{
     drivers, message,
     model::Hardware,
-    place, question, t,
+    online, place, question, t,
     windows::{self, Candidate},
     Manager, Node,
 };
-use alloc::{rc::Rc, string::String, vec::Vec};
+use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::process::Thread;
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -161,34 +162,29 @@ fn choose(state: &State, search: Search) {
     let state = state.clone();
     ok.on_click(move |_| {
         ok.set_enabled(false);
-        let Some((location, id, _)) = search.target.hw.target() else { return };
-        let index = list.selected_index() as usize;
-        let result = match search.found.get(index) {
-            _ if !unchanged(&search.target) => Err(changed()),
-            Some(Candidate::Native(b)) => b
-                .apply(search.target.hw, false)
-                .map(|_| {
-                    drivers::activation_message(drivers::activate(search.target.hw, None))
-                        .unwrap_or("")
-                })
-                .map_err(String::from),
-            Some(Candidate::Windows(p)) => p.install(id).map(|_| windows::activate(location)),
-            None => return,
-        };
-        finish(&state, &win, result);
+        let Some(chosen) = search.found.get(list.selected_index() as usize) else { return };
+        let order = chosen.order().and_then(|(kind, digest, folder)| {
+            let place = place_of(&search.target)?;
+            Ok(format!("driver-add {kind} {place} {digest} {folder}"))
+        });
+        win.destroy();
+        change(&state, order);
     });
 }
-fn finish(state: &State, win: &ui::Window, result: Result<&'static str, String>) {
-    win.destroy();
-    windows::clear(windows::DOWNLOAD);
-    state.borrow_mut().populate(true);
-    match result {
-        Err(text) => message(&text),
-        Ok(text) => {
-            ui::MessageBox::show(ui::MessageBoxType::Info, text, None);
-            // The driver reports its state a moment later.
-            state.borrow_mut().populate(true);
+/// Address and number of a device for the updater, if it is still there
+fn place_of(target: &Target) -> Result<String, String> {
+    let here = super::inventory::scan().iter().any(|d| d.key == target.key && d.hardware == Some(target.hw));
+    match target.hw.target() {
+        Some(([bus, device, function], [vendor, product], _)) if here => {
+            Ok(format!("{bus:02x}:{device:02x}.{function} {vendor:04x}:{product:04x}"))
         }
+        _ => Err(t("Device changed. Refresh and retry.", "Gerät geändert. Bitte aktualisieren.").into()),
+    }
+}
+fn change(state: &State, order: Result<String, String>) {
+    match order {
+        Ok(order) => online::change(state, &order),
+        Err(text) => message(&text),
     }
 }
 
@@ -207,27 +203,7 @@ fn remove(state: &State, owner: &ui::Window, target: Target) {
     let state = state.clone();
     ok.on_click(move |_| {
         ok.set_enabled(false);
-        let Some((location, id, _)) = target.hw.target() else { return };
-        let result = if !unchanged(&target) {
-            Err(changed())
-        } else if windows::installed(location, &target.board) {
-            windows::remove(&target.board).map(|_| {
-                windows::decline(id);
-                windows::give_back(location)
-            })
-        } else {
-            drivers::path(target.hw)
-                .ok_or("")
-                .and_then(|p| drivers::Bundle::load(&p, target.hw))
-                .and_then(|b| b.apply(target.hw, true))
-                .map(|_| {
-                    t(
-                        "Removed. The running driver stays until the next start.",
-                        "Entfernt. Der laufende Treiber bleibt bis zum nächsten Start aktiv.",
-                    )
-                })
-                .map_err(String::from)
-        };
-        finish(&state, &win, result);
+        win.destroy();
+        change(&state, place_of(&target).map(|place| format!("driver-remove {place}")));
     });
 }

@@ -110,7 +110,11 @@ loader can load a package itself.
   several devices, for example one that anyOS Install Preparation added. It
   stays then, and a line `skip=VVVV:DDDD` in its `install.conf` keeps the
   package away from the device whose driver was removed.
-  Installation needs an administrator.
+  The question for an administrator comes when the button is pressed, and says so if
+  the package has no valid signature. `sysupdate driver-add` gets the digest of
+  the chosen files, copies them to a folder that only administrators can change, and
+  checks and installs that copy. Files exchanged after the answer are refused.
+  `sysupdate driver-remove` takes the package out again.
 - **At the first sign-in** of an administrator, a card appears before the
   desktop when devices have no driver; after an installation it is a page of the
   introduction. It does not come back at later starts, however it ended. It searches, installs and starts drivers by itself and shows the state

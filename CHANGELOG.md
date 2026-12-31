@@ -38,6 +38,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - `open https://...` opens the page in the browser that you chose. (#3099)
 
+### Device Manager
+
+- Installing a driver from a folder and removing it asks for the password of an administrator instead of refusing. The question warns of a driver without a valid signature. (#3118)
+
 ### Settings
 
 - The arrows on the Software Update page have smooth edges while they turn. (#3071)

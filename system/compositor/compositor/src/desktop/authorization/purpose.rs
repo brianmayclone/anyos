@@ -19,15 +19,19 @@ pub(crate) struct Purpose {
 /// What a program with this name can destroy, and the word for its button. The
 /// clear sentences below need the exact path. A warning does not: rather one
 /// too many than one that another spelling avoids.
-fn loss(name: &str, action: &str) -> Option<(&'static str, &'static str)> {
+fn loss(name: &str, action: &str, second: &str) -> Option<(&'static str, &'static str)> {
     let (allow, erase, format) = (tr("Authorize", "Erlauben"), tr("Delete", "Löschen"), tr("Erase", "Formatieren"));
     let all = tr("Data on a disk is erased for good.", "Daten auf einem Laufwerk werden endgültig gelöscht.");
+    let install = tr("Install", "Installieren");
     match (name, action) {
         ("fdisk", "initialize" | "delete") => Some((all, erase)),
         ("fdisk", "format") | ("mkfs.exfat", _) => Some((all, format)),
         ("fdisk", "create" | "resize") => None,
         ("fdisk", _) => Some((tr("Data on a disk can be lost.", "Daten auf einem Laufwerk können verloren gehen."), allow)),
         ("rm" | "sdel", _) => Some((tr("Files are deleted for good.", "Dateien werden endgültig gelöscht."), erase)),
+        // The updater refuses a package that is not what this word says.
+        ("sysupdate", "driver-add") if !matches!(second, "signed" | "anyos") => Some((
+            tr("It has no valid signature and gets full access.", "Er hat keine gültige Signatur und erhält vollen Zugriff."), install)),
         ("dd", _) => Some((tr("Data can be overwritten.", "Daten können überschrieben werden."), allow)),
         _ => None,
     }
@@ -53,7 +57,7 @@ pub(crate) fn purpose(line: &str) -> Purpose {
     let (install, allow) = (tr("Install", "Installieren"), tr("Authorize", "Erlauben"));
     let (mut name, mut verb) = ("", allow);
     let spelled = super::wording::file_name(path.trim_matches(['"', '\''])).to_ascii_lowercase();
-    let loss = loss(&spelled, first);
+    let loss = loss(&spelled, first, second);
     let text = match (path, first) {
         ("/System/bin/sysupdate", "install") => {
             (name, verb) = (second, install);
@@ -63,9 +67,13 @@ pub(crate) fn purpose(line: &str) -> Purpose {
             verb = install;
             tr("Install updates on this computer?", "Updates auf diesem Computer installieren?")
         }
-        ("/System/bin/sysupdate", "windows-install" | "windows-driver" | "driver-install") => {
+        ("/System/bin/sysupdate", "windows-install" | "windows-driver" | "driver-install" | "driver-add") => {
             verb = install;
             tr("Install a driver on this computer?", "Einen Treiber auf diesem Computer installieren?")
+        }
+        ("/System/bin/sysupdate", "driver-remove") => {
+            verb = tr("Remove", "Entfernen");
+            tr("Remove a driver from this computer?", "Einen Treiber von diesem Computer entfernen?")
         }
         ("/System/bin/driverctl", _) => tr("Change the drivers of this computer?", "Die Treiber dieses Computers ändern?"),
         ("/System/bin/settingsctl", "printer") => tr("Change the default printer?", "Den Standarddrucker ändern?"),
@@ -153,6 +161,18 @@ mod tests {
             assert!(purpose(line).loss.is_some(), "{line}");
         }
         assert_eq!(purpose("/System/sbin/fdisk format hd0p1").verb, "Erase");
+    }
+
+    #[test]
+    fn a_driver_without_a_signature_carries_a_warning() {
+        let add = |kind: &str| purpose(&["/System/bin/sysupdate driver-add ", kind, " 00:19.0 8086:100e 00 /Users/a/my driver"].concat());
+        for kind in ["signed", "anyos"] {
+            assert!(add(kind).loss.is_none() && add(kind).text == "Install a driver on this computer?", "{kind}");
+        }
+        for kind in ["unsigned", "'signed'", "Signed", "other"] {
+            assert!(add(kind).loss.is_some() && add(kind).verb == "Install", "{kind}");
+        }
+        assert_eq!(text("/System/bin/sysupdate driver-remove 00:19.0 8086:100e"), "Remove a driver from this computer?");
     }
 
     #[test]
