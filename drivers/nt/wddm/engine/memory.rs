@@ -108,6 +108,8 @@ impl<G: Ground> Engine<G> {
                 }
             }
         }
+        let gone = self.end_lasting(id);
+        unseen &= self.unseen(&gone);
         // Its program is gone, so nobody looks at it any more.
         while self.memory.held(id) && self.memory.unhold(id).is_ok() {}
         self.forget_seen(id);

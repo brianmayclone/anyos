@@ -51,6 +51,8 @@ impl<G: Ground> work::Queue for Paper<'_, G> {
     }
     fn buffer(&mut self) -> Option<Buffer> {
         let line = &mut *self.line;
+        // What the driver noted for earlier work means nothing for the next one.
+        line.private.fill(0);
         Some(Buffer {
             memory: line.pages.address(),
             bytes: line.bytes,

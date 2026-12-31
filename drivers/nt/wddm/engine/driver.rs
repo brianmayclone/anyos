@@ -66,6 +66,11 @@ impl<G: Ground> Engine<G> {
             self.drop_allocation(id);
             return Err(why);
         }
+        // The card uses it whenever it works for this context, so it never moves.
+        if let Err(why) = self.memory.hold(id) {
+            self.drop_allocation(id);
+            return Err(why.into());
+        }
         self.fresh.push(id);
         wish.ours = id.into();
         Ok(())
@@ -131,8 +136,7 @@ impl<G: Ground> Engine<G> {
 
     pub(super) fn show_and(&mut self, id: u32, then: impl FnOnce(Place, u64) -> Operation) -> Result<()> {
         let place = self.memory.place(id).ok_or(INVALID)?;
-        let pager = self.books.pager.as_ref().ok_or(INVALID)?;
-        let (address, mut list) = pager.show(&self.books, id, place)?;
+        let (address, mut list) = self.lasting(id, place)?;
         list.push(then(place, address));
         self.run(&list, &[])
     }

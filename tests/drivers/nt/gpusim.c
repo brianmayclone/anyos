@@ -44,7 +44,8 @@ static u8 mapped[MOST / STEP];
 #define SWAP(s) (gpusim_large ? (s) >> 1 & 1 | (s) << 1 & 2 : (s))    // the test always calls the card 1
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
 static struct { u64 root, page, entry; } cache[CACHE];
-static struct context { u64 root; u32 system, used, slot, node, works; u64 state, saved; } contexts[16];
+static struct context { u64 root; u32 system, used, slot, node, works; u64 state, saved, kept; } contexts[16];
+static struct context *creating;
 enum { PRIVATE = 24, PRESENT = 0x5c5c5c5c };                    // bytes that go with each work of a program
 enum { SAVED = 3 };                       // pages for the state of a context
 #define STATE(c) (0x5a5a000000000000ull + ((c) - contexts))
@@ -153,6 +154,10 @@ static void work(struct context *c, struct line *l, u32 count, u32 number) {
 		if (state && c->system && !c->works) continue;
 		if (!state || state[0] != STATE(c) || state[511] != STATE(c)) { report(4, number, 0); return; }
 	}
+	// The card keeps the address of the system for the state, too.
+	for (int i = 0; c->kept && i < 16; i++)
+		if (contexts[i].used && contexts[i].system && contexts[i].root != ~0ull)
+			if (look(contexts[i].root, c->kept, 1) != look(c->root, c->state, 1)) { report(4, number, 0); return; }
 	for (u32 i = 0; i < count; i++) {
 		u64 result = execute(c, l + i);
 		if (result && result <= 3) { hung = result; stuck = c->node; return; }
@@ -305,7 +310,10 @@ static API u32 create_context(void *device, void *c) {
 			AT(u64, update, 0) = contexts[i].saved;
 			AT(void *, update, 8) = &pattern;
 			AT(u32, update, 16) = 8;
+			contexts[i].kept = 0;
+			creating = contexts + i;
 			status = contexts[i].state ? CB(ask2_t, 32)(SELF, update) : INVALID;
+			creating = 0;
 			if (status) {
 				CB(ask3_t, 22)(SELF, (void *)contexts[i].saved);
 				contexts[i].used = allocations[slot].used = 0;
@@ -456,6 +464,7 @@ static API u32 build(void *adapter, u8 *p) {
 		} else if (kind == 10) {
 			l.kind = FILL; l.count = AT(u64, AT(u8 *, w, 0), 0) / PAGE; l.b = AT(u64, w, 32);
 		} else if (kind == 13) {
+			if (creating && !creating->system) creating->kept = AT(u64, w, 0);
 			l.kind = FILL; l.count = AT(u64, w, 8) / PAGE; l.b = AT(u64, w, 0); l.c = AT(u64, AT(u8 *, w, 16), 0);
 		} else {
 			// The list of an MDL starts at 48.
