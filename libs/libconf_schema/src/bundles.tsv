@@ -20,6 +20,8 @@ demo_anyui	com.anyos.demo_anyui	/Applications/anyUI Demo.app	demoanyui_widgets	C
 anycode	com.anyos.code	/Applications/anyOS Studio.app	anycode_editors	TabBar,TextEditor,TreeView	Editor tabs and project tree selection
 paint	com.anyos.paint	/Applications/Paint.app	paint_tools	Toolbar,Canvas	Drawing surfaces and toolbars
 minesweeper	com.anyos.minesweeper	/Applications/Minesweeper.app	minesweeper_board	Canvas,Button	Game boards and controls
+solitaire	com.anyos.solitaire	/Applications/Solitaire.app	solitaire_table	Canvas,IconButton	Game boards and controls
+sudoku	com.anyos.sudoku	/Applications/Sudoku.app	sudoku_board	Canvas,Button	Game boards and controls
 webmanager	com.anyos.webmanager	/Applications/Web Manager.app	webmanager_sites	TreeView,Checkbox	Site list selection and service switches
 diff	com.anyos.diff	/Applications/Diff.app	diff_comparison	DataGrid,Toolbar,Button	Comparison grids and buttons
 mdview	com.anyos.mdview	/Applications/Markdown Viewer.app	mdview_preview	TextEditor,TabBar,ScrollView	Rendered document surfaces and editor selection

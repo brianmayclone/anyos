@@ -2194,6 +2194,16 @@ name = "libforger"
 version = "0.1.0"
 
 [[package]]
+name = "libgamekit"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libfont_client",
+ "libpixel",
+]
+
+[[package]]
 name = "libgdbremote"
 version = "0.1.0"
 dependencies = [
@@ -3890,6 +3900,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "solitaire"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libgamekit",
+]
+
+[[package]]
 name = "sort"
 version = "0.1.0"
 dependencies = [
@@ -3998,6 +4018,16 @@ name = "sudo"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+]
+
+[[package]]
+name = "sudoku"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libgamekit",
 ]
 
 [[package]]
