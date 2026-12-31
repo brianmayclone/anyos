@@ -42,6 +42,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Graphics
 
 - GL Demo shows the right shadows with a 3D card, no bright spot in the shadow of the sphere and no fine rings. (#3097)
+
 ### Wi-Fi
 
 - Realtek Wi-Fi cards find the memory they need more reliably on computers with more than 4 GB, such as after waking up. (#1898)
