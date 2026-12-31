@@ -153,6 +153,11 @@ impl NetworkDriver for Controller<Mmio> {
     }
 }
 
+/// Whether an adapter of this name belongs to this driver
+pub(crate) fn named(name: &str) -> bool {
+    pch::NAMES.contains(&name)
+}
+
 fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {
     let bdf = (p.bus, p.device, p.function);
     let read = |offset| pci::pci_config_read32(p.bus, p.device, p.function, offset);

@@ -41,7 +41,6 @@ const PASSIVE: Ops = Ops {
     start: nothing,
     late: nothing,
 };
-const WIRED: Ops = Ops { early: release_wired, late: restart_wired, ..PASSIVE };
 
 /// `early` and `stop` run in this order, `start` and `late` in the opposite
 /// one. A device is stopped before the one it needs.
@@ -73,19 +72,14 @@ static KNOWN: &[Ops] = &[
         ..PASSIVE
     },
     Ops {
-        name: "Intel Ethernet Connection (*",
+        name: CHIPSET,
         busy: || WAKING.load(Ordering::Acquire),
         early: rest_wired,
         stop: || !UNRESTED.load(Ordering::Acquire),
         late: wake_wired,
         ..PASSIVE
     },
-    Ops { name: WIRED_NAMES[0].0, ..WIRED },
-    Ops { name: WIRED_NAMES[1].0, ..WIRED },
-    Ops { name: WIRED_NAMES[2].0, ..WIRED },
-    Ops { name: WIRED_NAMES[3].0, ..WIRED },
-    Ops { name: WIRED_NAMES[4].0, ..WIRED },
-    Ops { name: WIRED_NAMES[5].0, ..WIRED },
+    Ops { name: WIRED, early: release_wired, late: restart_wired, ..PASSIVE },
     Ops { name: "VirtIO Net", stop: network::virtio_net::stop, start: network::virtio_net::start, ..PASSIVE },
     Ops { name: "Intel HDA Audio", stop: audio::hda::power_off, late: audio::hda::power_back, ..PASSIVE },
     Ops {
@@ -144,8 +138,19 @@ static KNOWN: &[Ops] = &[
 /// This driver is listed under the name of its chip.
 const RADIO: &str = "Wi-Fi";
 const MODULES: &str = "driver modules";
+/// Adapters of `network::i219`, each under the name of its chip
+const CHIPSET: &str = "Intel chipset network";
+/// Those in `WIRED_NAMES`
+const WIRED: &str = "wired network";
 
 fn known(name: &str) -> Option<&'static Ops> {
+    let name = if network::i219::named(name) {
+        CHIPSET
+    } else if WIRED_NAMES.iter().any(|(n, _)| *n == name) {
+        WIRED
+    } else {
+        name
+    };
     KNOWN.iter().find(|k| match k.name.strip_suffix('*') {
         Some(start) => name.starts_with(start),
         None => k.name == name,
@@ -155,7 +160,7 @@ fn known(name: &str) -> Option<&'static Ops> {
 /// These adapters start from the beginning. The network stack treats them like
 /// ones that were unplugged, so it asks for a new address. Name in the device
 /// list and in the network stack
-const WIRED_NAMES: [(&str, &str); 8] = [
+const WIRED_NAMES: &[(&str, &str)] = &[
     ("Intel E1000", "Intel E1000"),
     ("Intel 82574L", "Intel 82574L"),
     ("Intel I225/I210 Ethernet", "Intel I225"),
@@ -191,7 +196,7 @@ static RESTED: Spinlock<Option<Box<dyn network::NetworkDriver>>> = Spinlock::new
 static UNRESTED: AtomicBool = AtomicBool::new(false);
 static WAKING: AtomicBool = AtomicBool::new(false);
 fn rest_wired() {
-    let name = hal::drivers().into_iter().map(|(n, _)| n).find(|n| n.starts_with("Intel Ethernet Connection ("));
+    let name = hal::drivers().into_iter().map(|(n, _)| n).find(|n| network::i219::named(n));
     let Some(mut nic) = name.and_then(|n| network::take_wired(&n)) else { return };
     UNRESTED.store(!nic.rest(), Ordering::Release);
     *RESTED.lock() = Some(nic);

@@ -37,15 +37,26 @@ pub fn family(id: u16) -> Option<Family> {
     })
 }
 
+/// Every name `name` can give. Sleep looks adapters up by them.
+pub const NAMES: [&str; 6] = [
+    "Intel 82577 Gigabit Ethernet",
+    "Intel 82578 Gigabit Ethernet",
+    "Intel 82579 Gigabit Ethernet",
+    "Intel Ethernet Connection I217",
+    "Intel Ethernet Connection I218",
+    "Intel Ethernet Connection I219",
+];
+
 pub fn name(id: u16) -> Option<&'static str> {
-    Some(match id {
-        0x10ea | 0x10eb => "Intel 82577 Gigabit Ethernet",
-        0x10ef | 0x10f0 => "Intel 82578 Gigabit Ethernet",
-        0x1502 | 0x1503 => "Intel 82579 Gigabit Ethernet",
-        0x153a | 0x153b => "Intel Ethernet Connection I217",
-        0x155a | 0x1559 | 0x15a0..=0x15a3 => "Intel Ethernet Connection I218",
-        _ => family(id).map(|_| "Intel Ethernet Connection I219")?,
-    })
+    family(id)?;
+    Some(NAMES[match id {
+        0x10ea | 0x10eb => 0,
+        0x10ef | 0x10f0 => 1,
+        0x1502 | 0x1503 => 2,
+        0x153a | 0x153b => 3,
+        0x155a | 0x1559 | 0x15a0..=0x15a3 => 4,
+        _ => 5,
+    }])
 }
 
 const MANC: u32 = 0x5820;

@@ -953,6 +953,17 @@ fn desktop(revision: u16) -> Model {
     m
 }
 #[test]
+fn sleep_knows_every_name() {
+    let mut used: Vec<_> = (0..=u16::MAX).filter_map(name).collect();
+    used.sort();
+    used.dedup();
+    assert_eq!(used, NAMES);
+    assert!((0..=u16::MAX).all(|id| name(id).is_some() == family(id).is_some()));
+    // The table of sleep must not have names of its own that can grow old.
+    let sleep = include_str!("../../kernel/src/drivers/suspend.rs");
+    assert!(sleep.contains("network::i219::named(") && !sleep.contains("\"Intel Ethernet Connection"));
+}
+#[test]
 fn desktop_chips_of_2010_have_another_port() {
     for id in [0x10ef, 0x10f0] {
         assert_eq!((family(id), name(id)), (Some(Family::Ibex), Some("Intel 82578 Gigabit Ethernet")));
