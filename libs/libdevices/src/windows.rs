@@ -417,7 +417,7 @@ impl Package {
         // The kernel starts a driver by the kind of its file, whatever the INF says.
         let good = |name: &str, data: &[u8]| {
             signed.is_none_or(|s| s.covers::<Digests>(data))
-                && (!self.display() || name != self.setup.image || image::model(data) == Some("display"))
+                && (!self.display() || !name.eq_ignore_ascii_case(&self.setup.image) || image::model(data) == Some("display"))
         };
         store(&known, self.setup.needed(), read, good, put).map_err(|fault| match fault {
             Fault::Missing(name) => lacks(&name),

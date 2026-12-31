@@ -6,6 +6,10 @@ use alloc::{string::String, vec::Vec};
 /// A file of the package under the name it gets
 pub type File = (String, Vec<u8>);
 
+/// Files of anyOS in the folder of a package. The kernel follows them, so they
+/// never come from the package.
+const OWN: [&str; 2] = ["driver.conf", "install.conf"];
+
 #[derive(Debug, PartialEq)]
 pub enum Fault<E> {
     Missing(String),
@@ -31,7 +35,7 @@ pub fn store<'a, E>(
         if known.iter().any(|(k, _)| k.eq_ignore_ascii_case(&stored)) {
             continue;
         }
-        if !good(name, &data) {
+        if OWN.iter().any(|own| own.eq_ignore_ascii_case(&stored)) || !good(name, &data) {
             return Err(Fault::Changed);
         }
         put(&stored, &data).map_err(Fault::Write)?;
@@ -77,6 +81,15 @@ mod tests {
         let stored = Folder::default();
         assert_eq!(store(&known, names.iter(), read, good, |n, d| write(&stored, n, d)), Err(Fault::Changed));
         assert!(!stored.borrow().contains_key("a.sys"));
+    }
+
+    #[test]
+    fn refuses_the_files_of_anyos() {
+        let stored = Folder::default();
+        let names = vec!["Driver.conf".to_string()];
+        let read = |name: &str| Some((name.to_string(), vec![1]));
+        assert_eq!(store(&[], names.iter(), read, |_, _| true, |n, d| write(&stored, n, d)), Err(Fault::Changed));
+        assert!(stored.borrow().is_empty());
     }
 
     /// The file changes between two reads: the checked bytes are written.
