@@ -102,7 +102,7 @@ pub fn show(owner: &ui::Window, records: &[(String, Record)], now: usize, points
         let time = |seconds: u64| if seconds == 0 { String::from("–") } else { clock::shown(seconds) };
         let mut lines: Vec<(&str, String)> = anyos_std::vec![
             (t("Games won"), format!("{} / {}  ({share} %)", record.won, record.played)),
-            (t("Best time"), time(record.best_seconds)),
+            (t("Best time without hints"), time(record.best_seconds)),
             (t("Average time"), time(record.all_seconds / record.won.max(1))),
             (t("Won in a row"), format!("{}  ({} {})", record.row, t("best:"), record.best_row)),
         ];

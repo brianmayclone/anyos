@@ -3897,7 +3897,7 @@
   "Reset the statistics?": "Réinitialiser les statistiques ?",
   "All numbers start again at zero.": "Tous les nombres repartent de zéro.",
   "Games won": "Parties gagnées",
-  "Best time": "Meilleur temps",
+  "Best time without hints": "Record sans indice",
   "Average time": "Temps moyen",
   "Won in a row": "Gagnées de suite",
   "best:": "record :",
