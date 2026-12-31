@@ -583,13 +583,20 @@ a PS/2 mouse meanwhile.
 ## Display drivers
 
 Work in progress ([#3105](https://github.com/brianmayclone/anyos/issues/3105)).
-The code in `drivers/nt/wddm` starts a display-only driver. It has shown no
-picture yet, and no driver of NVIDIA, AMD or Intel has run.
+The code in `drivers/nt/wddm` starts display-only drivers and drivers with 3D.
+
+| Driver, unmodified | Where | Result |
+| --- | --- | --- |
+| `viogpudo.sys` | Second card in a VM | Picture with every point compared |
+| `nvlddmkm.sys` 621.47 | RTX 5090 given to a VM | Starts after about 38 s of the boot with the trace on, reports 11 outputs, answers questions about its memory, ran on until the test ended |
+
+The card of NVIDIA has done no work and shown no picture under anyOS. No monitor
+was connected. A restart of the driver was not tried. No driver of AMD or Intel has run.
 
 A display driver does not import `dxgkrnl.sys`. It opens the device
 `\Device\DxgKrnl` and asks for the registration function with request 0x230043
-(measured in viogpudo.sys). Drivers with 3D register in another way, which is
-missing. anyOS offers the interface of WDDM 2.7, which belongs to the Windows
+(measured in viogpudo.sys). Drivers with 3D use the requests 0x23003F and 0x230047
+(measured in nvlddmkm.sys). anyOS offers the interface of WDDM 2.7, which belongs to the Windows
 build it reports.
 
 Such a driver never starts by itself. `/System/Drivers/nt.display` orders one
@@ -597,6 +604,15 @@ start with one line: place, device, subsystem, revision, and the SHA-256 of the
 driver file.
 
     01:00.0 1af4:1050 1100:1af4 01 <64 hexadecimal digits>
+
+The word `look` at the end only starts the card and asks about it, without work
+for it. The log then lists the functions that the driver calls and the answers
+that failed. `tests/drivers/nt/card.py` starts a VM for this, `--rehearse` with a
+virtual card.
+
+A driver with 3D finds the devices of the PCI bus and may change the configuration
+of its own card only. Registry keys that it makes are kept in memory until the
+computer stops. ACPI is not connected with the card: such requests are refused.
 
 The order is deleted before the driver is loaded. A card whose built-in driver
 is active keeps it. Other threads reach the driver only through
@@ -633,13 +649,15 @@ by the processor, paging buffers in memory of the computer), page tables changed
 through addresses of the card, and segments with holes or protected parts.
 So are cards whose memory is neither behind a BAR nor given to the driver by
 anyOS, such as memory that the firmware keeps for integrated graphics.
-Hardware scheduling is not offered. Whether cards of NVIDIA, AMD or Intel fall
-under this is not known.
+Hardware scheduling is not offered. The RTX 5090 was refused at first, with two
+segments and three levels of tables. Whether cards of AMD or Intel fall under
+this is not known.
 
 | Test | What it covers |
 | --- | --- |
 | `tests/drivers/nt/wddm.rs` | Order, registration table and layouts, on the host |
 | `tests/drivers/nt/rtl.rs` | Runtime routines that the drivers of NVIDIA and Intel import, on the host |
+| `tests/drivers/nt/card.py` | A driver on a real card that is given to a VM, or a rehearsal without one |
 | `tests/drivers/nt/display.py` | An unmodified viogpudo.sys on a second card in a VM |
 | `tests/drivers/nt/wddm_memory.rs`, `wddm_paging.rs`, `wddm_schedule.rs`, `wddm_work.rs`, `wddm_full.rs` | The parts of the engine, on the host |
 | `tests/drivers/nt/wddm_driver.rs` | The engine with the test driver `gpusim.c`, whose card exists only in memory, on the host |
