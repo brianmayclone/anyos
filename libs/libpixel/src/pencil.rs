@@ -48,7 +48,8 @@ impl<'a> Pencil<'a> {
                 let seed =
                     (px as u32).wrapping_mul(0x9e3779b9) ^ (py as u32).wrapping_mul(0x85ebca6b);
                 let grain = (seed ^ (seed >> 16)).wrapping_mul(0x7feb352d);
-                let tip = radius + (grain >> 24) as f32 * 0.003 - 0.38;
+                // Keep edge variation below 0.2 physical pixels at every scale.
+                let tip = radius + ((grain >> 24) as f32 - 127.5) * 0.0007;
                 // Signed distance near the edge, without a square root.
                 let coverage = (0.5 + (tip * tip - d2) / (2.0 * tip.max(0.5))).clamp(0.0, 1.0);
                 let alpha = (coverage * (255 - (grain & 7)) as f32) as u32;

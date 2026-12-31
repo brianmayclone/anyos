@@ -178,3 +178,15 @@ fn strokes_clip_to_the_destination() {
     pencil.line([-2.0, 2.0, 2.0], [8.0, 2.0, 2.0]);
     assert_eq!(Some([0, 0, 5, 4]), pencil.damage());
 }
+
+#[test]
+fn pencil_grain_preserves_partial_coverage_along_a_straight_edge() {
+    // At y=2.5 the edge runs through the pixel centres. The grain should
+    // leave a narrow range of half-covered pixels, even on a long stroke.
+    let mut pixels = [0; 128 * 10];
+    let mut pencil = libpixel::pencil::Pencil::new(&mut pixels, 128, 0xffffff).unwrap();
+    pencil.line([0.0, 5.5, 3.0], [128.0, 5.5, 3.0]);
+    for pixel in &pixels[256..384] {
+        assert!((96..=154).contains(&(pixel >> 24)));
+    }
+}
