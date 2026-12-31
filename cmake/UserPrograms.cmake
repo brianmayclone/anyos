@@ -1423,6 +1423,7 @@ add_app(eventviewer ${CMAKE_SOURCE_DIR}/system/utilities/eventviewer  "Event Vie
 add_app(anybout    ${CMAKE_SOURCE_DIR}/system/compositor/anybout     "About anyOS")
 add_app(anytrace    ${CMAKE_SOURCE_DIR}/system/utilities/anytrace     "anyTrace")
 add_app(notepad     ${CMAKE_SOURCE_DIR}/apps/notepad        "Notepad")
+add_app(texts       ${CMAKE_SOURCE_DIR}/apps/texts          "Texts")
 add_app(imgview     ${CMAKE_SOURCE_DIR}/apps/imgview        "Image Viewer")
 add_app(videoplayer ${CMAKE_SOURCE_DIR}/apps/videoplayer    "Video Player")
 add_app_in_folder(diagnostics ${CMAKE_SOURCE_DIR}/apps/diagnostics    "Diagnostics" "Management")

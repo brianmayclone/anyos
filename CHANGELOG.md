@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Texts
+
+- Texts is a new, simple program for letters and notes. It opens and saves RTF files and plain text, with fonts, colours, lists, tables, pictures and links, finds and replaces text, and prints or saves as PDF. Parts of a file that it cannot keep are named before it saves, and it offers to save a copy. (#3094)
+
 ### Forger
 
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
