@@ -108,7 +108,8 @@ pub(super) fn find(luid: [u32; 2]) -> Option<&'static Adapter> {
 }
 
 impl Adapter {
-    /// Work for the control thread that nobody waits for
+    /// Work for the control thread that nobody waits for. It runs as the system, so it
+    /// may only clean up and never carries data of a program.
     pub(super) fn later(&self, work: impl FnOnce(&Adapter) + Send + 'static) {
         self.jobs.lock().push_back(Box::new(work));
     }
@@ -341,20 +342,20 @@ impl Adapter {
         let pending = domain.line.pending.swap(0, Ordering::AcqRel);
         if device != 0 {
             for i in (0..32u32).filter(|i| pending & 1 << i != 0) {
-                context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i));
+                context::timed("interrupt", i.into(), || context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i)));
                 busy = true;
             }
             if self.dpc.swap(false, Ordering::AcqRel) {
-                context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device));
+                context::timed("DPC of the card", 0, || context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device)));
                 busy = true;
             }
         }
         for _ in 0..domain.queued() {
             let Some((dpc, a, b)) = domain.call() else { break };
-            context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
+            context::timed("DPC", dpc as u64, || context.at(DISPATCH, || kernel::run_dpc(dpc, a, b)));
             busy = true;
         }
-        busy | wdm::run_timers(self.host) | system::run_timers(domain, context)
+        busy | context::timed("timers", 0, || wdm::run_timers(self.host) | system::run_timers(domain, context))
     }
 }
 

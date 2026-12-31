@@ -17,6 +17,26 @@ const LINES: u32 = 16000;
 struct Import {
     name: String,
     target: u64,
+    /// Only counted
+    quiet: bool,
+}
+/// Calls of each function since `busiest` was asked last
+static COUNTS: [AtomicU32; ENTRIES] = [const { AtomicU32::new(0) }; ENTRIES];
+
+/// What the driver calls most, for one that polls and never comes to an end
+pub(super) fn busiest() -> String {
+    let mut counts: Vec<(u32, usize)> = Vec::new();
+    for (i, count) in COUNTS.iter().enumerate() {
+        counts.push((count.swap(0, Ordering::Relaxed), i));
+    }
+    counts.sort_unstable_by(|a, b| b.cmp(a));
+    let list = IMPORTS.lock();
+    let mut text = String::new();
+    for (count, i) in counts.iter().take(8).filter(|c| c.0 != 0) {
+        let name = list.get(*i).map_or("?", |import| import.name.as_str());
+        text.push_str(&alloc::format!(" {} {}", name, count));
+    }
+    text
 }
 static IMPORTS: Spinlock<Vec<Import>> = Spinlock::new(Vec::new());
 static LAST: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -73,9 +93,13 @@ extern "C" {
 /// Name the call and return where it goes. `stack` holds the four arguments
 /// in registers, the return address, their room and the further arguments.
 unsafe extern "win64" fn show(number: u32, stack: *mut u64) -> u64 {
+    COUNTS[number as usize % ENTRIES].fetch_add(1, Ordering::Relaxed);
     let (name, target) = {
         let list = IMPORTS.lock();
         let import = &list[number as usize];
+        if import.quiet {
+            return import.target;
+        }
         (import.name.clone(), import.target)
     };
     // The same call many times in a row says nothing new.
@@ -161,9 +185,9 @@ pub(super) fn follow(name: &str, target: u64) -> u64 {
         "KeGetCurrentIrql", "KfRaiseIrql", "KeLowerIrql", "KeGetCurrentProcessorNumberEx", "PsGetCurrentProcessId",
         "KeEnterCriticalRegion", "KeLeaveCriticalRegion", "KeQueryPerformanceCounter",
     ];
-    if target >= end || list.len() == ENTRIES || QUIET.contains(&name) {
+    if target >= end || list.len() == ENTRIES || name == "__chkstk" {
         return target;
     }
-    list.push(Import { name: name.into(), target });
+    list.push(Import { name: name.into(), target, quiet: QUIET.contains(&name) });
     &raw const nt_call_entries as u64 + (list.len() as u64 - 1) * 16
 }
