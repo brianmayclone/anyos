@@ -246,7 +246,6 @@ fn layouts_match_the_published_interface() {
     assert_eq!((size_of::<CreateProcess>(), offset_of!(CreateProcess, name)), (56, 48));
     assert_eq!((size_of::<CreateDevice>(), offset_of!(CreateDevice, process)), (32, 24));
     assert_eq!((size_of::<CreateContext>(), offset_of!(CreateContext, info)), (72, 36));
-    assert_eq!((size_of::<SetRoot>(), offset_of!(SetRoot, entries)), (32, 24));
     assert_eq!((size_of::<Submit>(), offset_of!(Submit, number), offset_of!(Submit, address)), (96, 60, 80));
     assert_eq!((size_of::<SubmitVirtual>(), offset_of!(SubmitVirtual, number)), (64, 40));
     assert_eq!(size_of::<Preempt>(), 16);

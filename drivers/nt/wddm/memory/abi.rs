@@ -31,8 +31,7 @@ pub struct Query {
 pub struct Segments {
     pub count: u32,
     pub list: u64,
-    /// Counted from 1, 0 is memory of the computer.
-    pub paging_segment: u32,
+    pub paging_segment: SegmentId,
     pub paging_bytes: u32,
     pub paging_private_bytes: u32,
     pub stride: u64,
@@ -77,10 +76,19 @@ pub struct MmuCaps {
 #[derive(Clone, Copy, Default)]
 pub struct Level {
     pub index_bits: u32,
-    pub segment: u32,
-    pub paging_segment: u32,
+    pub segment: SegmentId,
+    pub paging_segment: SegmentId,
     pub bytes: u32,
     pub align: u32,
+}
+
+/// DXGKARG_SETROOTPAGETABLE
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SetRoot {
+    pub context: u64,
+    pub table: Physical,
+    pub entries: u32,
 }
 
 /// DXGK_ALLOCATIONINFO
@@ -118,18 +126,44 @@ pub struct CreateAllocation {
     pub flags: u32,
 }
 
+/// How the driver counts segments: from 1, and 0 means memory of the computer. A
+/// `Place` counts from 0. The number is private, so that the two can never be
+/// taken for each other.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SegmentId(u32);
+
+impl SegmentId {
+    pub const COMPUTER: Self = Self(0);
+
+    pub fn card(index: u32) -> Option<Self> {
+        Some(Self(index.checked_add(1)?))
+    }
+
+    /// As `Place` counts, or None for memory of the computer
+    pub fn index(self) -> Option<u32> {
+        self.0.checked_sub(1)
+    }
+}
+
 /// D3DGPU_PHYSICAL_ADDRESS
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Physical {
-    pub segment: u32,
-    pub padding: u32,
-    pub offset: u64,
+    segment: SegmentId,
+    padding: u32,
+    offset: u64,
 }
 
-impl From<Place> for Physical {
-    fn from(place: Place) -> Self {
-        Self { segment: place.segment, padding: 0, offset: place.offset }
+impl Physical {
+    /// In a segment of the card
+    pub fn card(place: Place) -> Option<Self> {
+        Some(Self { segment: SegmentId::card(place.segment)?, padding: 0, offset: place.offset })
+    }
+
+    /// In memory of the computer
+    pub fn computer(address: u64) -> Self {
+        Self { segment: SegmentId::COMPUTER, padding: 0, offset: address }
     }
 }
 
@@ -153,11 +187,11 @@ impl Entry {
     /// Reads give zero.
     pub const EMPTY: Self = Self { flags: Self::ZERO, address: 0 };
 
-    /// A page at this place. Segment 0 is memory of the computer, which the card
-    /// has to see as the processor left it. None for what an entry cannot say.
-    pub fn page(at: Place, write: bool, execute: bool) -> Option<Self> {
+    /// A page there. The card has to see memory of the computer as the processor
+    /// left it. None for what an entry cannot say.
+    pub fn page(at: Physical, write: bool, execute: bool) -> Option<Self> {
         let mut entry = Self::table(at)?;
-        if at.segment == 0 {
+        if at.segment == SegmentId::COMPUTER {
             entry.flags |= Self::COHERENT;
         }
         if !write {
@@ -170,11 +204,11 @@ impl Entry {
     }
 
     /// The table below, for the higher levels
-    pub fn table(at: Place) -> Option<Self> {
-        if at.segment > 31 || at.offset % super::PAGE != 0 {
+    pub fn table(at: Physical) -> Option<Self> {
+        if at.segment.0 > 31 || at.offset % super::PAGE != 0 {
             return None;
         }
-        Some(Self { flags: Self::VALID | u64::from(at.segment) << 5, address: at.offset >> 12 })
+        Some(Self { flags: Self::VALID | u64::from(at.segment.0) << 5, address: at.offset >> 12 })
     }
 }
 
@@ -252,7 +286,7 @@ pub struct Flush {
 pub struct MapAperture {
     pub device: u64,
     pub allocation: u64,
-    pub segment: u32,
+    pub segment: SegmentId,
     pub first_page: u64,
     pub pages: u64,
     pub list: u64,
@@ -266,7 +300,7 @@ pub struct MapAperture {
 pub struct UnmapAperture {
     pub device: u64,
     pub allocation: u64,
-    pub segment: u32,
+    pub segment: SegmentId,
     pub first_page: u64,
     pub pages: u64,
     pub dummy: u64,

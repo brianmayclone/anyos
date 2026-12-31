@@ -466,6 +466,7 @@ fn layouts_match_the_published_interface() {
     layout!(Segment, 96, cpu = 40, invalid_ranges = 56, protected_start = 64, firmware_ranges = 92);
     layout!(MmuCaps, 24, levels = 16);
     layout!(memory::abi::Level, 20);
+    layout!(SetRoot, 32, table = 8, entries = 24);
     layout!(AllocationInfo, 88, size = 16, segments = 44, handle = 56, flags2 = 84);
     layout!(CreateAllocation, 40, flags = 32);
     layout!(Transfer, 64, target_table = 56);
@@ -479,14 +480,25 @@ fn layouts_match_the_published_interface() {
 
 #[test]
 fn entries_say_where_and_how() {
-    use memory::abi::{Entry, Physical};
-    let at = Place { segment: 3, offset: 0x5000 };
+    use memory::abi::{Entry, Physical, SegmentId};
+    let at = Physical::card(Place { segment: 2, offset: 0x5000 }).unwrap();
     assert_eq!(Entry::page(at, true, true), Some(Entry { flags: 1 | 3 << 5, address: 5 }));
     assert_eq!(Entry::page(at, false, false), Some(Entry { flags: 1 | 1 << 3 | 1 << 4 | 3 << 5, address: 5 }));
-    let system = Place { segment: 0, offset: 0x1000 };
+    let system = Physical::computer(0x1000);
     assert_eq!(Entry::page(system, true, true), Some(Entry { flags: 1 | 1 << 2, address: 1 }));
-    assert_eq!(Entry::table(Place { segment: 32, offset: 0 }), None, "five bits only");
-    assert_eq!(Entry::table(Place { segment: 1, offset: 0x800 }), None);
+    assert_eq!(Entry::table(Physical::card(Place { segment: 31, offset: 0 }).unwrap()), None, "five bits only");
+    assert_eq!(Entry::table(Physical::computer(0x800)), None);
     assert_eq!((Entry::INVALID.flags, Entry::EMPTY.flags), (0, 2));
-    assert_eq!(Physical::from(at), Physical { segment: 3, padding: 0, offset: 0x5000 });
+    assert_eq!(Physical::card(Place { segment: u32::MAX, offset: 0 }), None);
+
+    // The first segment of the card is not the memory of the computer.
+    let mut memory = Memory::new(vec![Segment { heap: Heap::new(16 * PAGE), aperture: false }]);
+    let id = memory.create(PAGE, PAGE, &[0]).unwrap();
+    memory.want(id).unwrap();
+    let place = memory.place(id).unwrap();
+    assert_eq!(place.segment, 0);
+    assert_eq!(SegmentId::card(0).unwrap().index(), Some(0));
+    assert_eq!(SegmentId::COMPUTER.index(), None);
+    let entry = Entry::page(Physical::card(place).unwrap(), true, true).unwrap();
+    assert_eq!((entry.flags >> 5 & 31, entry.flags & 1 << 2), (1, 0));
 }

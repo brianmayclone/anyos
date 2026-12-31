@@ -57,17 +57,6 @@ pub struct ContextInfo {
     pub paging_node: u32,
 }
 
-/// DXGKARG_SETROOTPAGETABLE
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct SetRoot {
-    pub context: u64,
-    pub segment: u32,
-    pub padding: u32,
-    pub offset: u64,
-    pub entries: u32,
-}
-
 pub const SUBMIT_PAGING: u32 = 1 << 0;
 
 /// DXGKARG_SUBMITCOMMAND, for paging buffers
@@ -75,6 +64,7 @@ pub const SUBMIT_PAGING: u32 = 1 << 0;
 #[derive(Clone, Copy, Default)]
 pub struct Submit {
     pub context: u64,
+    /// As the driver counts, see `memory::abi::SegmentId`: 0 is the computer.
     pub segment: u32,
     pub physical: u64,
     pub bytes: u32,
