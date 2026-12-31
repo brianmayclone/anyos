@@ -218,7 +218,7 @@ Wiedergabe wurden in diesem Durchgang nicht geprüft.
 
 **L04 · GIMP 2.10.34 für Linux**
 Nach dem Update auf 0.6.10009 und der Paketpflege zeigte der Werkzeugkasten
-wieder Symbole für Pinsel, Schere und Auswahl. Auf 0.6.9436 waren dort
+wieder Symbole für Pinsel, Radierer und Rechteckauswahl. Auf 0.6.9436 waren dort
 Platzhalter mit roten Kreuzen zu sehen (#2904). Im neuen Protokoll fand
 sich keine GdkPixbuf-Meldung. Über Strg+1 öffnete ich `Punkte.xcf`
 (1920 × 1080 Pixel). Der sichtbare Ausschnitt mit allen sieben Punkten
