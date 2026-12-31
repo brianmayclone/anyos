@@ -3,6 +3,7 @@
 //! lies there in tiles, so that a new road changes only the one below it.
 
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use super::camera::{Camera, Sight};
@@ -10,11 +11,12 @@ use super::gl::Gl;
 use super::ground::{self, Land, TILE};
 use super::light::SUN;
 use super::scene::{look_of, middle, quarter, Craft};
-use super::shade::Shade;
+use super::shade::{self, Shade};
 use super::shape::{Detail, Shape, FLOATS};
 use super::{buildings, skin};
 use crate::math::*;
 use crate::rules::island::{Ground, Top, SIDE};
+use crate::rules::land::{high, TOP};
 use crate::rules::{Kind, World};
 
 /// How large a pixel is at least, for each grade.
@@ -103,6 +105,8 @@ pub(super) struct Models {
     keel: Option<Mesh>,
     casts: BTreeMap<Key, Shape>,
     land: Option<Land>,
+    /// Heights below all shadows, and what they were made from.
+    base: Option<(u32, Rc<Vec<u8>>)>,
     seen: (u32, u32),
     haste: u32,
     simple: bool,
@@ -138,7 +142,7 @@ fn grade(dot: f32) -> usize {
 
 impl Models {
     pub fn new(simple: bool) -> Models {
-        Models { kinds: BTreeMap::new(), crafts: BTreeMap::new(), tiles: Vec::new(), keel: None, casts: BTreeMap::new(), land: None, seen: (u32::MAX, u32::MAX), haste: 0, simple }
+        Models { kinds: BTreeMap::new(), crafts: BTreeMap::new(), tiles: Vec::new(), base: None, keel: None, casts: BTreeMap::new(), land: None, seen: (u32::MAX, u32::MAX), haste: 0, simple }
     }
     fn detail(simple: bool, grade: usize) -> Detail {
         Detail { fine: !simple, dot: GRADES[grade] }
@@ -163,7 +167,7 @@ impl Models {
         for (i, t) in self.tiles.iter_mut().enumerate() {
             let at = [i as i32 % (SIDE / TILE), i as i32 / (SIDE / TILE)];
             let (x, z) = (at[0] as f32 * tile, at[1] as f32 * tile);
-            let Some(dot) = by.dot_box([x - 0.5, -land.deepest, z - 0.5], [x + tile + 0.5, 1.4, z + tile + 0.5]) else { continue };
+            let Some(dot) = by.dot_box([x - 0.5, -land.deepest - 1.6, z - 0.5], [x + tile + 0.5, high(TOP) + 1.4, z + tile + 0.5]) else { continue };
             for (model, lines) in [(&mut t.land, false), (&mut t.lines, true)] {
                 let mesh = model.get(gl, grade(dot), &mut self.haste, |g| {
                     let how = Models::detail(simple, g);
@@ -189,7 +193,7 @@ impl Models {
         // Ground and shadows need the most work, roads change neither.
         let mut rock = 17u32;
         for f in &world.fields {
-            rock = hash(rock ^ u32::from(matches!(f.ground, Ground::Rock | Ground::Water)));
+            rock = hash(rock ^ u32::from(matches!(f.ground, Ground::Rock | Ground::Water) || f.posts));
         }
         rock ^= world.site as u32;
         if self.land.is_none() || self.seen.1 != rock {
@@ -199,6 +203,13 @@ impl Models {
         }
         self.seen = (world.changed, rock);
         let land = self.land.as_ref()?;
+        // Another height of the ground anywhere, also below buildings.
+        let lies = (0..SIDE * SIDE).fold(17u32, |h, i| hash(h ^ u32::from_le_bytes(world.corners(i % SIDE, i / SIDE))));
+        let base = match &self.base {
+            Some((seen, base)) if *seen == lies => base.clone(),
+            _ => Rc::new(shade::ground(world, simple)),
+        };
+        self.base = Some((lies, base.clone()));
         let mut changed = false;
         for i in 0..(SIDE / TILE) * (SIDE / TILE) {
             let at = [i % (SIDE / TILE), i / (SIDE / TILE)];
@@ -212,7 +223,9 @@ impl Models {
             for y in at[1] * TILE - 1..=(at[1] + 1) * TILE {
                 for x in at[0] * TILE - 1..=(at[0] + 1) * TILE {
                     let f = world.field(x, y);
-                    below = hash(below ^ f.ground as u32);
+                    let lies = u32::from_le_bytes(world.corners(x, y)) ^ u32::from_le_bytes(world.soil(x, y)).rotate_left(3);
+                    below = hash(hash(below ^ f.ground as u32) ^ lies);
+                    above = hash(above ^ lies);
                     let inside = x >= at[0] * TILE && y >= at[1] * TILE && x < (at[0] + 1) * TILE && y < (at[1] + 1) * TILE;
                     if inside {
                         let free = f.top == Top::Free && f.above == 0 && f.building == 0;
@@ -237,15 +250,14 @@ impl Models {
         if !changed {
             return None;
         }
-        let mut shade = Shade::new(simple);
+        let mut shade = Shade::new(simple, base, SUN);
         for shape in self.tiles.iter().flat_map(|t| &t.casts) {
-            shade.cast(shape, [0.0; 2], [1.0, 0.0], SUN);
+            shade.cast(shape, [0.0; 3], [1.0, 0.0]);
         }
         for (_, b) in world.all() {
             let key = (b.kind, b.level, look_of(b));
             let model = self.casts.entry(key).or_insert_with(|| buildings::model(key.0, key.1, key.2, Detail { fine: true, ..casts }));
-            let m = middle(b);
-            shade.cast(model, [m[0], m[2]], quarter(b.turn), SUN);
+            shade.cast(model, middle(world, b), quarter(b.turn));
             shade.stand([b.x, b.y], b.size());
         }
         Some(shade)

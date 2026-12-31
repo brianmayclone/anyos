@@ -70,6 +70,15 @@ impl Draw<'_> {
         if let Some(deck) = crate::rules::cards::READERS.iter().position(|k| *k == b.kind) {
             notes.push(say!("Karten im Stapel: {} von {}", w.decks[deck].cards.len(), crate::rules::cards::MOST[deck]));
         }
+        if b.kind == Kind::Wind && w.breeze(b) > 100 {
+            notes.push(say!("Höhenwind: +{} %", w.breeze(b) - 100));
+        }
+        if b.kind == Kind::WaterWheel {
+            notes.push(if b.fall > 0 { say!("Gefälle: {} Stufen, +{} kW", b.fall, i32::from(b.fall) * crate::rules::energy::FALL) } else { String::from("Gefälle: keines") });
+        }
+        if w.view(b) > 0 {
+            notes.push(say!("Aussicht: +{} Zufriedenheit", w.view(b)));
+        }
         if b.kind.dynamo() {
             notes.push(say!("Leistung: {} %", b.rate / 10));
         }

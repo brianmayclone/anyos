@@ -16,6 +16,7 @@ use crate::rules::goods;
 use crate::rules::lotse::LIST;
 use crate::rules::pleas::WISHES;
 use crate::rules::island::{Ground, Top, CABLE, PIPE};
+use crate::rules::land::{Lie, BASE};
 use crate::rules::research::TOPICS;
 use crate::rules::sites::Site;
 use crate::rules::world::Note;
@@ -216,12 +217,18 @@ impl Session {
 
     /// The field below the mouse.
     pub fn below(&self) -> Option<[i32; 2]> {
-        self.cam.ground(self.mouse[0], self.mouse[1]).map(|[x, y]| [floor(x) as i32, floor(y) as i32])
+        self.cam.below(&self.world, self.mouse[0], self.mouse[1]).map(|[x, y]| [floor(x) as i32, floor(y) as i32])
     }
 
     fn corner(&self, kind: crate::rules::Kind, [x, y]: [i32; 2]) -> [i32; 2] {
         let [w, h] = kind.size(self.turn);
         [x - (w - 1) / 2, y - (h - 1) / 2]
+    }
+
+    /// The height a building would have here.
+    fn floor(&self, kind: crate::rules::Kind, x: i32, y: i32) -> u8 {
+        let b = crate::rules::world::Building::new(kind, x, y, self.turn % 4);
+        b.fields().filter(|[x, y]| self.world.field(*x, *y).ground != Ground::Sky).flat_map(|[x, y]| self.world.corners(x, y)).max().unwrap_or(BASE)
     }
 
     pub fn ghost(&self) -> Option<Ghost> {
@@ -243,7 +250,7 @@ impl Session {
                 };
                 let goods = price.as_deref().unwrap_or(s.goods);
                 let fits = open(tool) && allowed.is_ok() && w.crowns >= s.crowns && goods.iter().all(|t| w.stock[t.0 as usize] >= i32::from(t.1));
-                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits }
+                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, level: self.floor(kind, x, y), fits }
             }
             Tool::Unload(ship, kind) => {
                 let [x, y] = self.corner(kind, at);
@@ -251,19 +258,19 @@ impl Session {
                     Some(i) => w.can_build_plan(i, x, y, self.turn),
                     None => w.can_build(kind, x, y, self.turn),
                 }.is_ok();
-                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits }
+                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, level: self.floor(kind, x, y), fits }
             }
-            Tool::Platform => Ghost { kind: None, at: World::piece(x, y), size: [4, 4], turn: 0, fits: w.can_lay_platform(x, y).is_ok() },
+            Tool::Platform => Ghost { kind: None, at: World::piece(x, y), size: [4, 4], turn: 0, level: w.deck_level(x, y), fits: w.can_lay_platform(x, y).is_ok() },
             Tool::Clear => {
                 let (at, size) = w.covered(x, y);
-                Ghost { kind: None, at, size, turn: 0, fits: false }
+                Ghost { kind: None, at, size, turn: 0, level: w.corners(x, y)[0], fits: false }
             }
             _ => {
                 let f = w.field(x, y);
                 let free = f.ground != Ground::Sky && f.building == 0;
                 let crosses = matches!((tool, f.top), (Tool::Rail, Top::Road) | (Tool::Road, Top::Rail));
-                let fits = open(tool) && free && (matches!(tool, Tool::Pipe | Tool::Cable) || f.top == Top::Free || crosses);
-                Ghost { kind: None, at, size: [1, 1], turn: 0, fits }
+                let fits = open(tool) && free && (matches!(tool, Tool::Pipe | Tool::Cable) || ((f.top == Top::Free || crosses) && !matches!(w.lie(x, y), Lie::Rough | Lie::Cliff)));
+                Ghost { kind: None, at, size: [1, 1], turn: 0, level: BASE, fits }
             }
         })
     }
@@ -588,6 +595,9 @@ impl Session {
             if step > 0.0 && self.keys.contains(&Key::Char(key)) {
                 self.cam.goal.1 += k * dt;
             }
+        }
+        if !self.title {
+            self.cam.follow(&self.world);
         }
         self.cam.step(dt);
         let goal = if if self.title { super::title::signals(self.clock) } else { self.signal } { 0.0 } else { 1.0 };

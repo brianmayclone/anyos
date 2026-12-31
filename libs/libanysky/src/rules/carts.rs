@@ -8,6 +8,7 @@ use super::people::NEEDS;
 use super::goods::Good;
 use super::island::{index, inside, place};
 use super::kinds::{holds, wants, Kind};
+use super::land::Lie;
 use super::relay::ISLE;
 use super::research::Topic;
 use super::space::Mission;
@@ -91,7 +92,9 @@ impl World {
         if drones {
             return u64::from(far) * GLIDE * if self.storm > 0 { 2 } else { 1 };
         }
-        let time: u64 = way.iter().map(|[x, y]| if self.field(*x, *y).paved { PAVED } else { PACE }).sum();
+        // The way back takes as long as the way there, so a ramp costs half more both ways.
+        let slow = |x: i32, y: i32| if matches!(self.lie(x, y), Lie::Ramp(_)) { 3 } else { 2 };
+        let time: u64 = way.iter().map(|[x, y]| if self.field(*x, *y).paved { PAVED } else { PACE } * slow(*x, *y) / 2).sum();
         if self.invented(super::ideas::CARTS) { time * 95 / 100 } else { time }
     }
 
@@ -107,8 +110,11 @@ impl World {
             let mut from: Vec<Option<(u16, usize)>> = vec![None; self.fields.len()];
             let mut open = VecDeque::new();
             let mut reach: Vec<(u16, u16, Vec<[i32; 2]>)> = Vec::new();
-            for ([x, y], _) in depot.around() {
+            for ([x, y], side) in depot.around() {
                 let i = index(x, y);
+                if !self.touches(x, y, side + 2) {
+                    continue;
+                }
                 let f = &self.fields[i];
                 if f.top.road() {
                     from[i] = Some((1, i));
@@ -127,6 +133,9 @@ impl World {
                     }
                     let k = index(nx, ny);
                     let f = &self.fields[k];
+                    if !(if f.building > 0 { self.touches(x, y, side) } else { self.joins(x, y, side) }) {
+                        continue;
+                    }
                     if f.building > 0 && f.building - 1 != n && !reach.iter().any(|r| r.0 == f.building - 1) {
                         let mut way = vec![[x, y]];
                         let mut at = i;

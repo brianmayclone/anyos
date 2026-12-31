@@ -78,13 +78,13 @@ impl Session {
                 s.steam += 0.4 * n;
             }
         }
-        if w.site == Site::Spring {
+        if w.site != Site::Orbit {
             let water = w.fields.iter().enumerate().filter(|(_, f)| f.ground == Ground::Water);
             s.stream += water.map(|(i, _)| { let [x, y] = place(i); near(x as f32, y as f32) * 0.12 }).sum::<f32>();
         }
         let mut pace = 0.0;
         for t in w.trains.iter().flatten().filter(|t| !t.stands && t.until > t.since) {
-            let part = crate::view::rail::parts(t, w.now);
+            let part = crate::view::rail::parts(w, t, w.now);
             let Some(p) = part.first() else { continue };
             let n = near(p.at[0], p.at[2]) * 2.0;
             if n > s.train {

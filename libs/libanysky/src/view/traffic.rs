@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use super::scene::{middle, Craft, Painter, REACH};
+use super::scene::{middle, upon, Craft, Painter, REACH};
 use super::models::Looker;
 use super::shape::Shape;
 use super::sprites::{Face, Sprites};
@@ -26,7 +26,7 @@ impl Painter {
                 Who::Cart(d, c) => {
                     let Some(dot) = by.dot(at, 1.4) else { continue };
                     s.dot = dot;
-                    let place = mul(&moved(at), &turned(1, turn));
+                    let place = m.place();
                     let large = c == 1;
                     if large {
                         crafts.push((Craft::Truck, at, turn));
@@ -39,7 +39,7 @@ impl Painter {
                     if signs {
                         if let Some(good) = load {
                             for k in 0..4 {
-                                signals.sign(face, [at[0], 0.55 + k as f32 * 0.26, at[2]], 0.28, good as u32 * 31 + k, [0.45, 1.0, 0.6, 1.0 - k as f32 * 0.22]);
+                                signals.sign(face, [at[0], at[1] + 0.53 + k as f32 * 0.26, at[2]], 0.28, good as u32 * 31 + k, [0.45, 1.0, 0.6, 1.0 - k as f32 * 0.22]);
                             }
                         }
                     } else if !self.simple {
@@ -50,11 +50,11 @@ impl Painter {
                 Who::Bus(_) => {
                     let Some(dot) = by.dot(at, 1.4) else { continue };
                     s.dot = dot;
-                    let place = mul(&moved(at), &turned(1, turn));
+                    let place = m.place();
                     crafts.push((Craft::Omnibus, at, turn));
                     s.within(place, |s| bus::moving(s, m.roll));
                     if signs {
-                        signals.sign(face, [at[0], 1.05, at[2]], 0.3, 88, [0.45, 1.0, 0.6, 1.0]);
+                        signals.sign(face, [at[0], at[1] + 1.03, at[2]], 0.3, 88, [0.45, 1.0, 0.6, 1.0]);
                     } else {
                         below.below(at, turn, [1.5, 0.6], 0.7);
                         if !self.simple {
@@ -74,7 +74,7 @@ impl Painter {
                     s.within(mul(&moved(at), &turned(1, turn)), |s| actors::person(s, house.level, h, step));
                     if signs {
                         let need = house.mood < crate::rules::mood::LIFT;
-                        signals.sign(face, [at[0], 0.58, at[2]], 0.2, h, if need { [1.0, 0.62, 0.12, 1.0] } else { [0.6, 1.0, 0.7, 0.9] });
+                        signals.sign(face, [at[0], at[1] + 0.56, at[2]], 0.2, h, if need { [1.0, 0.62, 0.12, 1.0] } else { [0.6, 1.0, 0.7, 0.9] });
                     }
                 }
             }
@@ -86,11 +86,11 @@ impl Painter {
         for train in world.trains.iter().flatten() {
             let full = f32::from(train.count()) / f32::from(Train::space(train.large));
             let way = train.front(world.now) * if train.pulls { 1.0 } else { -1.0 };
-            for p in rail::parts(train, world.now) {
+            for p in rail::parts(world, train, world.now) {
                 let Some(dot) = by.dot(p.at, 2.5) else { continue };
                 s.dot = dot;
                 crafts.push((p.craft, p.at, p.turn));
-                let m = mul(&moved(p.at), &turned(1, p.turn));
+                let m = upon(world, p.at, p.turn, 0.4);
                 s.within(m, |s| rail::moving(s, &p, way, full));
                 let (long, vents): (f32, &[(V3, bool, f32)]) = match p.craft {
                     Craft::Engine => (2.4, &loco::LARGE_VENTS),
@@ -99,7 +99,7 @@ impl Painter {
                 };
                 if signs {
                     for (k, good) in p.good.iter().flat_map(|g| (0..3).map(move |k| (k, *g))) {
-                        signals.sign(face, [p.at[0], 0.7 + k as f32 * 0.28, p.at[2]], 0.30, good as u32 * 31 + k, [0.45, 1.0, 0.6, 1.0 - k as f32 * 0.28]);
+                        signals.sign(face, [p.at[0], p.at[1] + 0.7 + k as f32 * 0.28, p.at[2]], 0.30, good as u32 * 31 + k, [0.45, 1.0, 0.6, 1.0 - k as f32 * 0.28]);
                     }
                 } else if !self.simple {
                     below.below(point(&m, [0.0, 0.02, 0.0]), p.turn, [long, 0.62], 0.7);
@@ -134,8 +134,8 @@ impl Painter {
         for (n, b) in world.all().filter(|(_, b)| b.kind == Kind::Dock) {
             let side = b.around().find(|([x, y], _)| world.field(*x, *y).ground == Ground::Sky).map_or(0, |a| a.1);
             let [ox, oy] = World::neighbour(0, 0, side).map(|v| v as f32);
-            let m = middle(b);
-            let berth = [m[0] + ox * 2.7, 0.15, m[2] + oy * 2.7];
+            let m = middle(world, b);
+            let berth = [m[0] + ox * 2.7, m[1] + 0.15, m[2] + oy * 2.7];
             const GLIDE: f32 = 18.0;
             let Some(visit) = b.visit else { continue };
             let since = (world.now - visit) as f32 / 1000.0;
@@ -185,7 +185,7 @@ impl Painter {
 
 /// The place on a way from 0 to 1 and the direction there. Everybody keeps to
 /// the right by `lane`.
-pub(super) fn along(way: &[[i32; 2]], k: f32, dir: f32, lane: f32) -> (V3, f32) {
+pub(super) fn along(world: &World, way: &[[i32; 2]], k: f32, dir: f32, lane: f32) -> (V3, f32) {
     let last = way.len() - 1;
     let at = |k: f32| {
         let k = k.clamp(0.0, last as f32);
@@ -200,5 +200,6 @@ pub(super) fn along(way: &[[i32; 2]], k: f32, dir: f32, lane: f32) -> (V3, f32) 
     let l = sqrt(d[0] * d[0] + d[1] * d[1]);
     let d = if l > 0.01 { [d[0] / l, d[1] / l] } else { [1.0, 0.0] };
     let p = at(x);
-    ([p[0] - d[1] * lane, 0.024, p[1] + d[0] * lane], atan2(-d[1], d[0]))
+    let p = [p[0] - d[1] * lane, p[1] + d[0] * lane];
+    ([p[0], 0.024 + world.height_at(p[0], p[1]), p[1]], atan2(-d[1], d[0]))
 }

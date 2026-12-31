@@ -1,15 +1,16 @@
 //! Worlds that were saved long ago.
 
+use libanysky::rules::land::BASE;
 use libanysky::rules::{save, Kind};
 
 /// `v1.save` is from before the railway, `v2.save` from before the other isles,
 /// `v3.save` from before crane ships, `v4.save` from before moods and wishes,
 /// `v5.save` has a working makerspace and an ordinary gear shop before blueprints,
 /// `v6.save` has a lamp and three houses at different distances, `v7.save` is a
-/// town from before punched cards.
-const OLD: [&[u8]; 7] = [
+/// town from before punched cards, `v8.save` one from before there were hills.
+const OLD: [&[u8]; 8] = [
     include_bytes!("saves/v1.save"), include_bytes!("saves/v2.save"), include_bytes!("saves/v3.save"), include_bytes!("saves/v4.save"), include_bytes!("saves/v5.save"),
-    include_bytes!("saves/v6.save"), include_bytes!("saves/v7.save"),
+    include_bytes!("saves/v6.save"), include_bytes!("saves/v7.save"), include_bytes!("saves/v8.save"),
 ];
 
 #[test]
@@ -32,6 +33,7 @@ fn an_old_lamp_reaches_farther_as_soon_as_the_town_opens() {
 fn worlds_of_older_versions_still_open() {
     for (n, bytes) in OLD.into_iter().enumerate() {
         let mut w = save::read(bytes).unwrap_or_else(|| panic!("version {}", n + 1));
+        assert!(w.land.iter().all(|l| *l == BASE));
         assert!(w.plans.is_empty() && w.all().all(|(_, b)| b.plan.is_none()));
         let new = save::write(&mut w);
         let mut again = save::read(&new).expect("readable");

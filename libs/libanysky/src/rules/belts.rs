@@ -21,6 +21,9 @@ impl World {
             return false;
         }
         let f = self.field(nx, ny);
+        if !(if f.building > 0 { self.touches(x, y, side) } else { self.joins(x, y, side) }) {
+            return false;
+        }
         if f.building > 0 {
             return self.give(f.building - 1, good);
         }
@@ -105,7 +108,7 @@ impl World {
                 Top::Splitter(to) => to == side,
                 _ => false,
             };
-            if !away || f.item.is_some() {
+            if !away || f.item.is_some() || !self.touches(x, y, side + 2) {
                 continue;
             }
             let Some(b) = self.building_mut(n) else { return };

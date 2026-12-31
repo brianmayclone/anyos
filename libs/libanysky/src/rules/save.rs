@@ -12,6 +12,7 @@ use super::goods::{self, Good};
 use super::ideas;
 use super::island::{self, Ground, Item, Top};
 use super::kinds::Kind;
+use super::land;
 use super::people::beds;
 use super::lotse::{self, Mode, Rule};
 use super::memory;
@@ -27,7 +28,7 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 8;
+pub const VERSION: u16 = 9;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
 const SINGLE: u16 = 2;
@@ -41,6 +42,8 @@ const STANDARD: u16 = 5;
 const SHORT_SIGHT: u16 = 6;
 /// Without punched cards.
 const UNPUNCHED: u16 = 7;
+/// All ground at one height.
+const LEVEL: u16 = 8;
 /// Goods, needs, kinds, topics and places there were at that time.
 const OLD: [usize; 5] = [15, 5, 25, 15, 1];
 const THIRD: [usize; 5] = [25, 9, 48, 28, 8];
@@ -107,6 +110,33 @@ fn write_orders(o: &mut Out, w: &World) {
     }
 }
 
+/// Equal neighbours together: how many and what.
+fn write_runs(o: &mut Out, mut list: impl Iterator<Item = u8>) {
+    let Some(mut last) = list.next() else { return };
+    let mut count = 1;
+    for v in list {
+        if v == last {
+            count += 1;
+            continue;
+        }
+        o.num(count);
+        o.0.push(last);
+        (last, count) = (v, 1);
+    }
+    o.num(count);
+    o.0.push(last);
+}
+fn read_runs(i: &mut In, count: usize) -> Option<Vec<u8>> {
+    let mut list = Vec::with_capacity(count);
+    while list.len() < count {
+        let n = i.upto((count - list.len()) as u64).filter(|n| *n > 0)? as usize;
+        let (&v, rest) = i.0.split_first()?;
+        i.0 = rest;
+        list.resize(list.len() + n, v);
+    }
+    Some(list)
+}
+
 fn write_isle(o: &mut Out, w: &World) {
     o.num(w.site as u64);
     w.stock.iter().for_each(|n| o.num((*n).max(0) as u64));
@@ -128,6 +158,8 @@ fn write_isle(o: &mut Out, w: &World) {
             o.num(u64::from(f.turn));
         }
     }
+    write_runs(o, w.land.iter().copied());
+    write_runs(o, w.fields.iter().map(|f| f.level | u8::from(f.posts) << 7));
     o.num(w.buildings.len() as u64);
     for b in &w.buildings {
         let Some(b) = b else {
@@ -303,7 +335,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         read_made(&mut i, &mut w)?;
         read_orders(&mut i, &mut w)?;
         read_study(&mut i, &mut w)?;
-        read_fields(&mut i, &mut w)?;
+        read_fields(&mut i, &mut w, version)?;
         read_buildings(&mut i, &mut w, version)?;
         read_calendar(&mut i, &mut w, true)?;
         read_trains(&mut i, &mut w, version == FIRST)?;
@@ -327,7 +359,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             w.enter(k);
             read_stock(&mut i, &mut w)?;
             read_orders(&mut i, &mut w)?;
-            read_fields(&mut i, &mut w)?;
+            read_fields(&mut i, &mut w, version)?;
             read_buildings(&mut i, &mut w, version)?;
             read_trains(&mut i, &mut w, false)?;
             w.rules.clear();
@@ -452,7 +484,7 @@ fn read_study(i: &mut In, w: &mut World) -> Option<()> {
     Some(())
 }
 
-fn read_fields(i: &mut In, w: &mut World) -> Option<()> {
+fn read_fields(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     for f in w.fields.iter_mut() {
         let (&b, rest) = i.0.split_first()?;
         i.0 = rest;
@@ -481,6 +513,19 @@ fn read_fields(i: &mut In, w: &mut World) -> Option<()> {
             f.item = item.map(|(good, m)| Item { good, since, stuck: m & 1 != 0, from: (m >> 1 & 3) as u8 });
             f.turn = i.upto(2)? as u8;
         }
+    }
+    w.land = land::flat();
+    if version <= LEVEL {
+        w.fields.iter_mut().for_each(|f| f.level = land::BASE);
+        return Some(());
+    }
+    w.land = read_runs(i, w.land.len())?;
+    let levels = read_runs(i, w.fields.len())?;
+    if w.land.iter().chain(&levels).any(|v| v & 127 > land::TOP) || w.land.iter().any(|v| *v > land::TOP) {
+        return None;
+    }
+    for (f, v) in w.fields.iter_mut().zip(levels) {
+        (f.level, f.posts) = (v & 127, v & 128 != 0);
     }
     Some(())
 }
@@ -533,9 +578,10 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         if version > STANDARD {
             b.plan = read_plan(i, w, b.kind)?;
         }
+        let floor = w.field(b.x, b.y).level;
         for [x, y] in b.fields() {
             let f = w.fields.get_mut(if island::inside(x, y) { island::index(x, y) } else { usize::MAX })?;
-            if f.building != 0 || matches!(f.ground, Ground::Sky | Ground::Water) || f.top != Top::Free || f.above != 0 {
+            if f.building != 0 || f.level != floor || matches!(f.ground, Ground::Sky | Ground::Water) || f.top != Top::Free || f.above != 0 {
                 return None;
             }
             f.building = n as u16 + 1;

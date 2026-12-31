@@ -76,8 +76,8 @@ impl Draw<'_> {
         let r = (13.0 + 1.5 * sin(self.s.clock * 4.0)) * k;
         for n in w.lacking(lack) {
             let Some(b) = w.building(n) else { continue };
-            let [x, _, z] = middle(b);
-            let Some([x, y]) = self.s.cam.screen([x, SIGN, z]) else { continue };
+            let [x, y, z] = middle(&self.s.world, b);
+            let Some([x, y]) = self.s.cam.screen([x, y + SIGN, z]) else { continue };
             let size = self.p.size;
             if x < r || y < r || x > size[0] - r || y > size[1] - r {
                 continue;

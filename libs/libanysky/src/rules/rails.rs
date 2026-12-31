@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 use super::goods::{self, Good};
 use super::island::{index, inside, place};
 use super::kinds::{wants, Kind};
+use super::land::Lie;
 use super::people::NEEDS;
 use super::research::Topic;
 use super::time::Event;
@@ -91,9 +92,25 @@ impl World {
     fn rail(&self, i: usize) -> bool {
         self.fields[i].top.rail()
     }
-    fn beside(i: usize) -> impl Iterator<Item = usize> {
+    /// The fields around one that can be reached from it without a step.
+    fn beside(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         let [x, y] = place(i);
-        (0..4).map(move |side| World::neighbour(x, y, side)).filter(|[x, y]| inside(*x, *y)).map(|[x, y]| index(x, y))
+        (0..4u8).filter_map(move |side| {
+            let [nx, ny] = World::neighbour(x, y, side);
+            let near = inside(nx, ny) && if self.field(nx, ny).building > 0 { self.touches(x, y, side) } else { self.joins(x, y, side) };
+            near.then(|| index(nx, ny))
+        })
+    }
+    /// Whether track may lie here: after each ramp it needs a level field, or
+    /// the train would not get up.
+    pub(super) fn gentle(&self, x: i32, y: i32) -> bool {
+        let steep = |x: i32, y: i32| matches!(self.lie(x, y), Lie::Ramp(_));
+        // Only fields in the direction of the slope matter.
+        let along = |x: i32, y: i32| match self.lie(x, y) { Lie::Ramp(s) => Some([s, (s + 2) % 4]), _ => None };
+        match along(x, y) {
+            None => true,
+            Some(sides) => !sides.into_iter().any(|s| { let [a, b] = World::neighbour(x, y, s); self.field(a, b).top.rail() && steep(a, b) && self.joins(x, y, s) }),
+        }
     }
 
     /// The nearest field that is a goal, with the way there, without the start.
@@ -114,7 +131,7 @@ impl World {
                 way.reverse();
                 return Some(way);
             }
-            for k in World::beside(i) {
+            for k in self.beside(i) {
                 if back[k] == usize::MAX && self.rail(k) {
                     back[k] = i;
                     open.push_back(k);
@@ -135,7 +152,7 @@ impl World {
         for step in 1..=most {
             let mut next = Vec::new();
             for i in &way {
-                for k in World::beside(*i as usize) {
+                for k in self.beside(*i as usize) {
                     if !seen[k] && self.rail(k) {
                         seen[k] = true;
                         next.push(k as u16);
@@ -150,7 +167,7 @@ impl World {
     }
 
     fn stops(&self, station: u16, i: usize) -> bool {
-        World::beside(i).any(|k| self.fields[k].building == station + 1)
+        self.beside(i).any(|k| self.fields[k].building == station + 1)
     }
 
     /// The line a station or train is at.
@@ -194,7 +211,7 @@ impl World {
                 part[from] = mark;
                 while let Some(i) = open.pop_front() {
                     last = i;
-                    for k in World::beside(i) {
+                    for k in self.beside(i) {
                         let n = self.fields[k].building.wrapping_sub(1);
                         if self.building(n).is_some_and(|b| b.kind == Kind::Station) && !stations.contains(&n) {
                             stations.push(n);
@@ -229,7 +246,7 @@ impl World {
     /// Whether new track here would join two lines with a train on each.
     pub(super) fn joins_trains(&self, x: i32, y: i32) -> bool {
         let mut found = None;
-        World::beside(index(x, y)).filter_map(|k| self.lines.get(self.parts[k].checked_sub(1)? as usize)?.train).any(|t| *found.get_or_insert(t) != t)
+        self.beside(index(x, y)).filter_map(|k| self.lines.get(self.parts[k].checked_sub(1)? as usize)?.train).any(|t| *found.get_or_insert(t) != t)
     }
     pub(super) fn under_train(&self, i: usize) -> bool {
         self.trains.iter().flatten().any(|t| t.way.contains(&(i as u16)))
@@ -375,7 +392,8 @@ impl World {
             let [a, b] = [way[way.len() - 2], way[way.len() - 1]].map(|i| place(i as usize));
             let next = [2 * b[0] - a[0], 2 * b[1] - a[1]];
             let i = if inside(next[0], next[1]) { index(next[0], next[1]) } else { break };
-            if !self.rail(i) || way.contains(&(i as u16)) {
+            let last = way.len() - 1;
+            if !self.beside(way[last] as usize).any(|k| k == i) || !self.rail(i) || way.contains(&(i as u16)) {
                 break;
             }
             way.push(i as u16);

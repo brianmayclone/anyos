@@ -6,7 +6,7 @@ use libanysky::rules::research::TOPICS;
 use libanysky::rules::{Command, Kind, World};
 
 pub fn town() -> World {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     let mid = SIDE as f32 / 2.0;
     for (i, f) in w.fields.iter_mut().enumerate() {
         let (x, y) = ((i as i32 % SIDE) as f32 + 0.5 - mid, (i as i32 / SIDE) as f32 + 0.5 - mid);
@@ -145,6 +145,7 @@ pub fn cards() -> World {
     let mut isle = libanysky::rules::sites::Isle::default();
     isle.site = libanysky::rules::sites::Site::Spring;
     isle.fields = isle.site.ground(w.seed);
+    isle.land = libanysky::rules::land::flat();
     w.isles.push(isle);
     w.notes.clear();
     w
@@ -300,6 +301,50 @@ pub fn sky() -> World {
     }
     rich(&mut w);
     w.advance(60_000);
+    w.notes.clear();
+    w
+}
+
+/// A long slope with all that can climb it: roads, belts, a train and pipes.
+pub fn slope() -> World {
+    use libanysky::rules::land::BASE;
+    let mut w = World::plain(1);
+    (w.crowns, w.stock, w.known, w.anywhere) = (1_000_000, [180; COUNT], (1 << TOPICS.len()) - 1, true);
+    let m = SIDE / 2;
+    let row = SIDE + 1;
+    for i in 0..(SIDE * SIDE) as usize {
+        let (x, y) = (i as i32 % SIDE, i as i32 / SIDE);
+        if (m - 14..m + 18).contains(&x) && (m - 9..m + 12).contains(&y) {
+            w.fields[i].ground = Ground::Rock;
+        }
+    }
+    // A step in every fourth column, and a wall behind the last one.
+    for y in 0..row {
+        for x in 0..row {
+            let up = [m + 5, m + 8, m + 11].iter().filter(|s| x >= **s).count() as u8;
+            w.land[(y * row + x) as usize] = BASE + up + if y < m - 5 && x >= m + 11 { 3 } else { 0 };
+        }
+    }
+    for x in m - 12..m + 16 {
+        w.run(Command::Rail { x, y: m + 7 }).unwrap();
+        let _ = w.run(Command::Road { x, y: m + 2 });
+        let _ = w.run(Command::Belt { x, y: m + 5, to: 0 });
+        let _ = w.run(Command::Pipe { x, y: m + 2 });
+        let _ = w.run(Command::Cable { x, y: m + 2 });
+    }
+    use Kind::*;
+    for (kind, x, y) in [(Station, m - 9, m + 8), (Station, m + 11, m + 8), (Depot, m - 7, m + 10), (House, m + 4, m), (House, m + 7, m), (Wind, m + 12, m), (Boiler, m + 6, m + 3), (Tank, m + 9, m + 3), (Condenser, m + 11, m + 10), (Press, m + 9, m)] {
+        w.stock = [180; COUNT];
+        if let Err(e) = w.run(Command::Build { kind, x, y, turn: 0 }) {
+            println!("{kind:?} at {x},{y}: {e:?}");
+        }
+    }
+    w.stock = [180; COUNT];
+    let station = w.field(m - 9, m + 8).building - 1;
+    if let Err(e) = w.run(Command::Train { station, large: true }) {
+        println!("no train: {e:?}");
+    }
+    w.advance(100_000);
     w.notes.clear();
     w
 }

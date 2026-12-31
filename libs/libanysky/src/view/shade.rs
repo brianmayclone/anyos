@@ -2,15 +2,52 @@
 //! the sun sees it. So they look the same on every graphics card and cost
 //! nothing while nobody builds.
 
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::shape::{Shape, FLOATS};
 use crate::math::V3;
 use crate::rules::island::SIDE;
+use crate::rules::land::{high, RISE};
+use crate::rules::World;
 
 /// Heights up to this are kept.
 const HIGHEST: f32 = 16.0;
+/// How far the lowest ground lies below the valley. Everything is counted from there.
+pub const DEEP: f32 = 1.6;
+/// The highest ground in the last part of the picture.
+const GROUND: f32 = 8.0;
+
+/// Spots along each side.
+fn spots(simple: bool) -> usize {
+    if simple { 1024 } else { 2048 }
+}
+
+/// How high the ground is at every spot, 255 for `GROUND`.
+pub fn ground(world: &World, simple: bool) -> Vec<u8> {
+    let side = spots(simple);
+    let per = side / SIDE as usize;
+    let mut out = vec![0; side * side];
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let [a, b, c, d] = world.corners(x, y).map(|l| (high(l) + DEEP) / GROUND * 255.0);
+            for j in 0..per {
+                let row = (y as usize * per + j) * side + x as usize * per;
+                let v = (j as f32 + 0.5) / per as f32;
+                if a == b && b == c && c == d {
+                    out[row..row + per].fill(a as u8);
+                    continue;
+                }
+                for (i, o) in out[row..row + per].iter_mut().enumerate() {
+                    let u = (i as f32 + 0.5) / per as f32;
+                    *o = (if u + v <= 1.0 { a + u * (b - a) + v * (d - a) } else { c + (1.0 - u) * (d - c) + (1.0 - v) * (b - c) } + 0.5) as u8;
+                }
+            }
+        }
+    }
+    out
+}
 
 pub struct Shade {
     pub side: usize,
@@ -19,23 +56,28 @@ pub struct Shade {
     /// For each spot of the ground, seen along the light: height of the highest thing.
     tall: Vec<f32>,
     near: Vec<u8>,
+    /// See `ground`.
+    base: Rc<Vec<u8>>,
+    /// How far the shadow of something one field high reaches.
+    lean: [f32; 2],
 }
 
 impl Shade {
     /// `simple` keeps only light and shadow of the ground itself.
-    pub fn new(simple: bool) -> Self {
-        let side = if simple { 1024 } else { 2048 };
-        Shade { side, per: side as f32 / SIDE as f32, simple, tall: vec![0.0; side * side], near: vec![255; side * side] }
+    pub fn new(simple: bool, base: Rc<Vec<u8>>, sun: V3) -> Self {
+        let side = spots(simple);
+        Shade { base, lean: [sun[0] / sun[1], sun[2] / sun[1]], side, per: side as f32 / SIDE as f32, simple, tall: vec![0.0; side * side], near: vec![255; side * side] }
     }
 
     /// The shadow of a shape at this place with these turns of its corners.
-    pub fn cast(&mut self, shape: &Shape, at: [f32; 2], [c, s]: [f32; 2], sun: V3) {
-        let (kx, kz) = (sun[0] / sun[1], sun[2] / sun[1]);
+    pub fn cast(&mut self, shape: &Shape, at: V3, [c, s]: [f32; 2]) {
+        let [kx, kz] = self.lean;
         let flat = |v: &[f32]| {
-            let (x, z) = (v[0] * c - v[2] * s + at[0], v[0] * s + v[2] * c + at[1]);
-            [(x - v[1] * kx) * self.per, (z - v[1] * kz) * self.per, v[1]]
+            let (x, z) = (v[0] * c - v[2] * s + at[0], v[0] * s + v[2] * c + at[2]);
+            let y = v[1] + at[1];
+            [(x - y * kx) * self.per, (z - y * kz) * self.per, y + DEEP]
         };
-        for t in shape.v.chunks_exact(3 * FLOATS).filter(|t| t[9] < 3.0 && t[1].max(t[FLOATS + 1]).max(t[2 * FLOATS + 1]) > 0.03) {
+        for t in shape.v.chunks_exact(3 * FLOATS).filter(|t| t[9] < 3.0 && t[1].max(t[FLOATS + 1]).max(t[2 * FLOATS + 1]) + at[1] > -DEEP) {
             let p = [flat(&t[..3]), flat(&t[FLOATS..]), flat(&t[2 * FLOATS..])];
             fill(&mut self.tall, self.side, [p[0], p[2], p[1]]);
         }
@@ -50,31 +92,43 @@ impl Shade {
         }
     }
 
+    /// Whether something stands between each spot of the ground and the sun.
+    fn dark(&self) -> impl Iterator<Item = bool> + '_ {
+        let side = self.side as i32;
+        self.base.iter().enumerate().map(move |(i, b)| {
+            let h = f32::from(*b) / 255.0 * GROUND;
+            let (x, y) = (i as i32 % side - ((h - DEEP) * self.lean[0] * self.per) as i32, i as i32 / side - ((h - DEEP) * self.lean[1] * self.per) as i32);
+            // Slopes lean less than this from one spot to the next.
+            (0..side).contains(&x) && (0..side).contains(&y) && self.tall[(y * side + x) as usize] > h + 0.4 * RISE
+        })
+    }
+
     /// Light and shadow of the ground in one grey, for `SWIFT_FS`. Its first
     /// corner lies in the sky and is white.
     pub fn grey(&self) -> Vec<u8> {
-        let (mut cast, mut near) = (self.tall.iter().map(|h| if *h > 0.0 { 105 } else { 255 }).collect::<Vec<u8>>(), self.near.clone());
+        let (mut cast, mut near) = (self.dark().map(|d| if d { 105 } else { 255 }).collect::<Vec<u8>>(), self.near.clone());
         blur(&mut cast, self.side, 1);
         blur(&mut near, self.side, self.side / 170);
         cast.iter().zip(&near).flat_map(|(a, b)| { let v = (u16::from(*a) * u16::from(*b) / 255) as u8; [v, v, v, 255] }).collect()
     }
 
-    /// As a texture. Red and green hold the height, blue the light of the sky.
+    /// As a texture. Red and green hold the height, blue the light of the sky,
+    /// the last part the height of the ground.
     /// The simple one holds light of the sun in red, of the sky in green.
     pub fn finish(mut self) -> Vec<u8> {
         blur(&mut self.near, self.side, self.side / 170);
         let mut out = Vec::with_capacity(self.side * self.side * 4);
         if self.simple {
-            let mut cast: Vec<u8> = self.tall.iter().map(|h| if *h > 0.0 { 40 } else { 255 }).collect();
+            let mut cast: Vec<u8> = self.dark().map(|d| if d { 40 } else { 255 }).collect();
             blur(&mut cast, self.side, 1);
             for (a, b) in cast.iter().zip(&self.near) {
                 out.extend_from_slice(&[*a, *b, 255, 255]);
             }
             return out;
         }
-        for (h, b) in self.tall.iter().zip(&self.near) {
+        for ((h, b), g) in self.tall.iter().zip(&self.near).zip(self.base.iter()) {
             let v = h.clamp(0.0, HIGHEST - 0.1) / HIGHEST * 255.0;
-            out.extend_from_slice(&[v as u8, ((v - v as u8 as f32) * 255.0) as u8, *b, 255]);
+            out.extend_from_slice(&[v as u8, ((v - v as u8 as f32) * 255.0) as u8, *b, *g]);
         }
         out
     }

@@ -30,8 +30,12 @@ pub struct Body {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Spot {
+    /// Above the ground, see `floor`.
     pub at: V3,
     pub turn: f32,
+    /// Height of the ground there and how much it goes up ahead.
+    pub floor: f32,
+    pub rise: f32,
 }
 
 #[derive(Default)]
@@ -65,6 +69,12 @@ pub struct Yard {
 
 pub fn road(world: &World, [x, y]: [i32; 2]) -> bool {
     world.field(x, y).top.road()
+}
+
+/// Whether the road goes on over this side of a field.
+fn on(world: &World, [x, y]: [i32; 2], side: u8) -> bool {
+    let [a, b] = World::neighbour(x, y, side);
+    road(world, [a, b]) && world.joins(x, y, side)
 }
 
 /// The cells below a body, only those on roads.
@@ -104,7 +114,7 @@ pub fn field_of(cell: u16) -> [i32; 2] {
 
 /// Whether this field is a road that only leads straight on.
 fn straight(world: &World, [x, y]: [i32; 2], along_x: bool) -> bool {
-    let sides = AROUND.map(|d| road(world, [x + d[0], y + d[1]]));
+    let sides = [0u8, 1, 2, 3].map(|side| on(world, [x, y], side));
     world.field(x, y).top == Top::Road && sides == if along_x { [true, false, true, false] } else { [false, true, false, true] }
 }
 
@@ -133,7 +143,7 @@ fn calm(world: &World, gates: &[[i32; 2]], cell: u16, along_x: bool) -> bool {
 fn kerb(world: &World, cell: u16) -> bool {
     let [x, y] = field_of(cell);
     let (i, j) = (cell as usize % CELLS % 4, cell as usize / CELLS % 4);
-    let bare = |k: usize| !road(world, [x + AROUND[k][0], y + AROUND[k][1]]);
+    let bare = |k: u8| !on(world, [x, y], k);
     world.field(x, y).top == Top::Road && ((i == 3 && bare(0)) || (j == 3 && bare(1)) || (i == 0 && bare(2)) || (j == 0 && bare(3)))
 }
 
@@ -143,7 +153,7 @@ fn lane(world: &World, way: &[[i32; 2]], off: f32, ends: [f32; 2]) -> (Vec<[f32;
     let mid = |p: [i32; 2]| [p[0] as f32 + 0.5, p[1] as f32 + 0.5];
     let last = way.len() - 1;
     // On a single field there is no direction yet: take the one of the road.
-    let lone = AROUND.iter().find(|d| road(world, [way[0][0] + d[0], way[0][1] + d[1]])).map_or([1.0, 0.0], |d| [d[0] as f32, d[1] as f32]);
+    let lone = (0..4u8).find(|k| on(world, way[0], *k)).map_or([1.0, 0.0], |k| AROUND[k as usize].map(|v| v as f32));
     let into = |i: usize| if last == 0 { lone } else if i == 0 { side(way[0], way[1]) } else { side(way[i - 1], way[i]) };
     let from = |i: usize| if i < last { side(way[i], way[i + 1]) } else { into(i) };
     let put = |i: usize, sign: f32| {
@@ -293,7 +303,7 @@ impl Path {
             if d[0].abs() + d[1].abs() > 0.01 {
                 turn = atan2(-d[1], d[0]);
             }
-            Spot { at: [points[i as usize][0], 0.024, points[i as usize][1]], turn }
+            Spot { at: [points[i as usize][0], 0.024, points[i as usize][1]], turn, floor: 0.0, rise: 0.0 }
         }).collect();
         Path { spots, stop: at, round, ..Path::default() }
     }
@@ -302,6 +312,14 @@ impl Path {
     fn measure(&mut self, world: &World, body: Body, busy: Option<(usize, usize)>) {
         self.cells.clear();
         self.ends.clear();
+        for s in &mut self.spots {
+            let d = [cos(s.turn) * 0.3, -sin(s.turn) * 0.3];
+            let ends = [1.0, -1.0].map(|k| world.height_at(s.at[0] + d[0] * k, s.at[2] + d[1] * k));
+            let mid = world.height_at(s.at[0], s.at[2]);
+            // Beside a wall only the place itself counts.
+            let even = ends.iter().all(|h| (h - mid).abs() < 0.3);
+            (s.floor, s.rise) = if even { ((ends[0] + ends[1]) / 2.0, (ends[0] - ends[1]) / 0.6) } else { (mid, 0.0) };
+        }
         let gates = gates(world);
         for (i, s) in self.spots.iter().enumerate() {
             let begin = self.cells.len();
@@ -344,7 +362,7 @@ impl Path {
         let (a, b) = (self.spots[self.step(i)], self.spots[self.step(i + 1)]);
         let k = (way / GAP - i as f32).clamp(0.0, 1.0);
         let d = b.turn - a.turn;
-        Spot { at: mix3(a.at, b.at, k), turn: a.turn + (d - TAU * floor(d / TAU + 0.5)) * k }
+        Spot { at: mix3(a.at, b.at, k), turn: a.turn + (d - TAU * floor(d / TAU + 0.5)) * k, floor: mix(a.floor, b.floor, k), rise: mix(a.rise, b.rise, k) }
     }
     pub fn bends(&self, i: usize) -> bool {
         let d = self.spots[self.step(i + 1)].turn - self.spots[self.step(i)].turn;

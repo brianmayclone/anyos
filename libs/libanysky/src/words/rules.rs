@@ -1,16 +1,16 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 483] = [
+pub static WORDS: [(&str, &str); 486] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
-    ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
+    ("10 bis 60 kW Strom, je nach Wind. Jede Stufe über dem Tal bringt 5 % mehr.", "10 to 60 kW of power, depending on the wind. Every step above the valley adds 5 %."),
     ("1000 kW Strom. Braucht 10 Einheiten Rechenleistung zur Steuerung.", "1000 kW of power. Needs 10 units of computing power to control it."),
     ("1000 kW aus einer Kammer", "1000 kW from one chamber"),
     ("20 Orbitalisten bringen die Station in den Orbit.", "20 orbitalists bring the station into orbit."),
     ("30 Kristalle und alles, was wir können. Finde heraus, warum LOTSE verstummte.", "30 crystals and all that we can do. Find out why LOTSE fell silent."),
     ("4 Drohnen tragen je 4 Waren im Umkreis von 9 Feldern, ohne Straßen. Bei Sturm landen sie.", "4 drones carry 4 goods each within 9 fields, without roads. They land in a storm."),
     ("40 kW Strom am Tag, nachts nichts.", "40 kW of power by day, nothing by night."),
-    ("50 kW Strom, Tag und Nacht. Gehört an den Bach der Quellinsel.", "50 kW of power, day and night. Belongs at the stream of the spring island."),
+    ("50 kW Strom, Tag und Nacht. Gehört an einen Bach, an Gefälle bringt es bis zu 125 kW.", "50 kW of power, day and night. Belongs at a stream, beside a fall it gives up to 125 kW."),
     ("96 Spalten: zwei Bedingungen je Karte", "96 columns: two conditions on each card"),
     ("Abfahrt mit voller Ladung und neunzehn Leuten.", "Departure with full cargo and nineteen people."),
     ("Abgeschaltete Teile von LOTSE. Wer sucht, findet Rechenkerne.", "Parts of LOTSE, switched off. Whoever searches finds computing cores."),
@@ -105,6 +105,7 @@ pub static WORDS: [(&str, &str); 483] = [
     ("Das alte Rechenzentrum", "The old computing centre"),
     ("Das erste Getriebe", "The first gearbox"),
     ("Das geht gerade nicht", "Not possible right now"),
+    ("Das geht nur auf ebenem Boden und auf geraden Rampen", "This only works on level ground and on straight ramps"),
     ("Das geht nur auf einer bestimmten Insel", "Only possible on a certain island"),
     ("Das lässt sich nicht verladen", "This cannot be loaded aboard"),
     ("Das muss am Bach stehen", "This has to stand at the stream"),
@@ -118,6 +119,7 @@ pub static WORDS: [(&str, &str); 483] = [
     ("Dem Zug fehlen", "The train lacks"),
     ("Der Bach", "The stream"),
     ("Der Bauplan braucht einen Namen", "Give the blueprint a name"),
+    ("Der Boden ist hier zu uneben", "The ground is too uneven here"),
     ("Der Dampfomnibus fährt alle zur Arbeit: Auf dieser Insel schafft jeder ein Viertel mehr.", "The steam omnibus drives everybody to work: on this island each one gets a quarter more done."),
     ("Der Kern in der Mitte", "The core in the middle"),
     ("Der Leser stockt: Die Reihenfolge stimmt noch nicht", "The reader jams: the order is not right yet"),
@@ -212,6 +214,7 @@ pub static WORDS: [(&str, &str); 483] = [
     ("Glashütte", "Glassworks"),
     ("Glashütten und Röhrenwerke arbeiten 5 % schneller", "Glassworks and tube works work 5 % faster"),
     ("Glaspfeife", "Blowpipe"),
+    ("Gleise brauchen vor und nach jeder Rampe ein ebenes Feld", "Track needs a level field before and after every ramp"),
     ("Gleise, Bahnhöfe und die kleine Lok", "Tracks, stations and the small engine"),
     ("Große Karren", "Large carts"),
     ("Handel treiben", "Start trading"),

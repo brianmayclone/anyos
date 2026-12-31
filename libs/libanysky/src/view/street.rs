@@ -73,6 +73,8 @@ pub struct Mover {
     pub who: Who,
     pub at: V3,
     pub turn: f32,
+    /// How much it goes up ahead.
+    pub rise: f32,
     pub load: Option<Good>,
     /// The way it has gone, for wheels and legs.
     pub roll: f32,
@@ -223,7 +225,7 @@ fn stretch(path: &Path, from: usize) -> (usize, Vec<u16>) {
 /// Where cart `c` waits, clear of the next one.
 fn yard(world: &World, depot: u16, c: u8, first: Option<[i32; 2]>) -> Option<Yard> {
     let b = world.building(depot)?;
-    let m = mul(&moved(super::scene::middle(b)), &super::scene::quarter_matrix(b.turn));
+    let m = mul(&moved(super::scene::middle(world, b)), &super::scene::quarter_matrix(b.turn));
     let row = [-0.80, 0.13, 0.98][c as usize % 3];
     let front = direction(&m, [0.0, 0.0, 1.0]);
     let out = first.and_then(|f| b.around().find(|a| a.0 == f)).map_or([0, 1], |a| AROUND[a.1 as usize]);
@@ -232,7 +234,14 @@ fn yard(world: &World, depot: u16, c: u8, first: Option<[i32; 2]>) -> Option<Yar
 
 impl Mover {
     fn new(who: Who, id: u16, body: Body) -> Mover {
-        Mover { who, at: [0.0; 3], turn: 0.0, load: None, roll: 0.0, speed: 0.0, body, out: false, id, path: None, errand: None, pace: 1.0, way: 0.0, upto: 0, wait: 0.0, by: NOBODY, held: Vec::new() }
+        Mover { who, at: [0.0; 3], turn: 0.0, rise: 0.0, load: None, roll: 0.0, speed: 0.0, body, out: false, id, path: None, errand: None, pace: 1.0, way: 0.0, upto: 0, wait: 0.0, by: NOBODY, held: Vec::new() }
+    }
+
+    /// From its own place to the world, leaning with the road.
+    pub fn place(&self) -> M4 {
+        let mut m = mul(&moved(self.at), &turned(1, self.turn));
+        m[1] += self.rise;
+        m
     }
 
     /// Its name when it waits. People do not wait for each other.
@@ -250,13 +259,13 @@ impl Mover {
         }
         (self.path, self.way, self.upto, self.out, self.speed, self.wait) = (Some(path), at as f32 * GAP, to, true, 0.0, 0.0);
         grid.hold(self);
-        self.place();
+        self.stand();
         true
     }
-    fn place(&mut self) {
+    fn stand(&mut self) {
         if let Some(p) = &self.path {
             let s = p.at(self.way);
-            (self.at, self.turn) = (s.at, s.turn);
+            (self.at, self.turn, self.rise) = ([s.at[0], s.at[1] + s.floor, s.at[2]], s.turn, s.rise);
         }
     }
     fn go_home(&mut self, grid: &mut Grid) {
@@ -393,7 +402,7 @@ impl Mover {
             grid.hold(self);
         }
         let facing = self.turn;
-        self.place();
+        self.stand();
         if walks {
             // Turn round on the spot.
             let d = self.turn - facing;
@@ -418,7 +427,7 @@ impl Street {
     /// Something else that stands on the road in this picture.
     fn block(&mut self, world: &World, at: V3, turn: f32, body: Body) {
         let mut cells = Vec::new();
-        cover(world, &Spot { at, turn }, body, &mut cells);
+        cover(world, &Spot { at, turn, floor: 0.0, rise: 0.0 }, body, &mut cells);
         for c in cells {
             if self.grid.cars[c as usize] == NOBODY {
                 self.grid.cars[c as usize] = THING;

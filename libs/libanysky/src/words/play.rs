@@ -1,6 +1,6 @@
 //! Texts of windows, tools and messages, in the order of the German ones.
 
-pub static WORDS: [(&str, &str); 457] = [
+pub static WORDS: [(&str, &str); 461] = [
     ("1 Krone", "1 crown"),
     ("1 Stelle", "1 job"),
     ("1 bis 7", "1 to 7"),
@@ -34,6 +34,7 @@ pub static WORDS: [(&str, &str); 457] = [
     ("Aus keinem der alten Schränke kommt ein Laut. Baue im Kernwerk Rechenkerne und erforsche LOTSE.", "No sound comes from any of the old cabinets. Build computing cores in the core works and research LOTSE."),
     ("Ausbauen auf Stufe {}", "Improve to level {}"),
     ("Auslastung", "Workload"),
+    ("Aussicht: +{} Zufriedenheit", "View: +{} contentment"),
     ("Automatisch ist die des Rechners", "Automatic is that of the computer"),
     ("Bauen", "Build"),
     ("Baukosten je Maschine", "Construction cost per machine"),
@@ -136,6 +137,8 @@ pub static WORDS: [(&str, &str); 457] = [
     ("Gebäude", "Buildings"),
     ("Gebäude drehen", "turn a building"),
     ("Gebäude mit Störung: {}", "Buildings in trouble: {}"),
+    ("Gefälle: keines", "Drop: none"),
+    ("Gefälle: {} Stufen, +{} kW", "Drop: {} steps, +{} kW"),
     ("Gelesen", "Read"),
     ("Gerade wünscht sich niemand etwas Besonderes.", "Nobody has a special wish right now."),
     ("Gesichert", "Saved"),
@@ -165,6 +168,7 @@ pub static WORDS: [(&str, &str); 457] = [
     ("Hohe Esse", "High Forge"),
     ("Hängt an vier Seilen unter dem Schiff", "Hangs from four ropes below the ship"),
     ("Häuser in {} Feldern: {}", "Houses within {} tiles: {}"),
+    ("Höhenwind: +{} %", "High wind: +{} %"),
     ("Im Augenblick hat LOTSE keinen Vorschlag.", "LOTSE has no suggestion at the moment."),
     ("Im Makerspace ist eine Idee reif. Wähle sie unter Bewohner.", "An idea is ripe in the makerspace. Choose it under Residents."),
     ("In Ruhe", "At rest"),

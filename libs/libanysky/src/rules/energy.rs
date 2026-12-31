@@ -13,6 +13,9 @@ use super::world::World;
 pub const BOILER: i32 = 100;
 pub const TURBINE: i32 = 60;
 pub const FUSION: i32 = 1000;
+/// A water wheel beside a calm stream, and more for every step of a fall.
+pub const WHEEL: i32 = 50;
+pub const FALL: i32 = 25;
 /// What a computer gives to the pipes at its walls.
 pub const WARMTH: i32 = 15;
 /// Pipes that lose one kilowatt together.
@@ -161,9 +164,9 @@ impl World {
                 let Some(b) = self.building(n).filter(|b| b.on) else { continue };
                 let gives = match b.kind {
                     Kind::Turbine if nets[k].demand > 0 => TURBINE * steam_for(&nets, n) / 1000,
-                    Kind::Wind => wind,
+                    Kind::Wind => wind * self.breeze(b) / 100,
                     Kind::Solar => 40 * sun / 1000,
-                    Kind::WaterWheel => 50,
+                    Kind::WaterWheel => WHEEL + FALL * i32::from(b.fall),
                     Kind::Fusion if b.work.is_some() => {
                         supply += FUSION * level(b) / 1000 * i32::from(mind) / 1000;
                         continue;

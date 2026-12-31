@@ -2,9 +2,15 @@
 //! nothing but the rules: it builds what the next step needs, and more of
 //! whatever is short.
 
+use std::cell::RefCell;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::rc::Rc;
+
 use libanysky::rules::goods::{self, Good};
-use libanysky::rules::island::{inside, Ground, SIDE};
+use libanysky::rules::island::{index, inside, place, Ground, Top, CABLE, PIECE, PIPE, SIDE};
 use libanysky::rules::kinds::{self, Kind};
+use libanysky::rules::land::Lie;
 use libanysky::rules::mood::comforts;
 use libanysky::rules::people::beds;
 use libanysky::rules::research::Topic;
@@ -36,7 +42,13 @@ pub enum Step {
     Stock(Site, Good, i32),
 }
 
+/// The price of a road to each field, and the field before it.
+type Ways = (Vec<u32>, Vec<usize>);
+
 pub struct Bot {
+    found: RefCell<Option<((u8, u32), Rc<Ways>)>>,
+    /// What found no place, as long as nobody builds.
+    full: RefCell<(u8, u32, Vec<(Kind, Option<[i32; 2]>)>)>,
     pub w: World,
     steps: Vec<Step>,
     pub at: usize,
@@ -50,6 +62,10 @@ pub struct Bot {
     built: [u64; 9],
     /// Who has been looked at in this round.
     seen: Vec<u16>,
+    /// Houses with no room around them for a place to go to.
+    narrow: Vec<[i32; 2]>,
+    /// What found no place in any way, for this state of the isle and step.
+    stuck: Vec<(u8, u32, Kind, Option<[i32; 2]>, usize)>,
     /// More fire is being made for the lifters.
     rescue: bool,
 }
@@ -59,8 +75,8 @@ fn producer(good: Good) -> Option<Kind> {
 }
 
 impl Bot {
-    pub fn new(seed: u32, steps: Vec<Step>) -> Bot {
-        Bot { w: World::new(seed), steps, at: 0, reached: Vec::new(), log: Vec::new(), waits: String::new(), near: None, built: [0; 9], seen: Vec::new(), rescue: false }
+    pub fn new(w: World, steps: Vec<Step>) -> Bot {
+        Bot { found: RefCell::default(), full: RefCell::default(), w, steps, at: 0, reached: Vec::new(), log: Vec::new(), waits: String::new(), near: None, built: [0; 9], seen: Vec::new(), narrow: Vec::new(), stuck: Vec::new(), rescue: false }
     }
 
     fn enter(&mut self, site: Site) -> bool {
@@ -93,117 +109,238 @@ impl Bot {
             r => r.is_ok(),
         }
     }
-    /// How far this row is a road without a gap from one of the joins.
-    fn open(&self, x: i32, row: i32) -> bool {
-        self.w.field(x, row).top.road()
+    /// What it costs to get a road to each field from the first depot, and from
+    /// where one comes. Slopes are fine where the edges meet, sky is bridged.
+    fn ways(&self) -> Rc<Ways> {
+        // Nothing moves as long as nobody builds.
+        let now = (self.w.here, self.w.changed);
+        if let Some((_, ways)) = self.found.borrow().as_ref().filter(|f| f.0 == now) {
+            return ways.clone();
+        }
+        let ways = Rc::new(self.search());
+        *self.found.borrow_mut() = Some((now, ways.clone()));
+        ways
+    }
+    fn search(&self) -> Ways {
+        let w = &self.w;
+        let mut cost = vec![u32::MAX; w.fields.len()];
+        let mut back = vec![usize::MAX; w.fields.len()];
+        let mut open = BinaryHeap::new();
+        let first = w.all().find(|(_, b)| b.kind == Kind::Depot).map(|b| b.1);
+        for ([x, y], side) in first.iter().flat_map(|b| b.around()) {
+            if w.field(x, y).top.road() && w.touches(x, y, (side + 2) % 4) {
+                cost[index(x, y)] = 0;
+                open.push(Reverse((0, index(x, y))));
+            }
+        }
+        while let Some(Reverse((c, i))) = open.pop() {
+            if c > cost[i] {
+                continue;
+            }
+            let [x, y] = place(i);
+            for side in 0..4 {
+                let [a, b] = World::neighbour(x, y, side);
+                if !inside(a, b) || w.field(a, b).building > 0 {
+                    continue;
+                }
+                let f = w.field(a, b);
+                let price = match f.ground {
+                    _ if f.top.road() => 1,
+                    _ if f.top != Top::Free => continue,
+                    Ground::Water => continue,
+                    // Its height is known only once it is there.
+                    Ground::Sky if ROWS.contains(&b) || JOINS.contains(&a) => 30,
+                    Ground::Sky => continue,
+                    _ if ROWS.contains(&b) || JOINS.contains(&a) => 4,
+                    _ => 7,
+                };
+                let sky = f.ground == Ground::Sky || w.field(x, y).ground == Ground::Sky;
+                let lies = |x: i32, y: i32| matches!(w.lie(x, y), Lie::Flat | Lie::Ramp(_));
+                if !sky && !(lies(a, b) && w.joins(x, y, side)) {
+                    continue;
+                }
+                let k = index(a, b);
+                if c + price < cost[k] {
+                    (cost[k], back[k]) = (c + price, i);
+                    open.push(Reverse((c + price, k)));
+                }
+            }
+        }
+        (cost, back)
     }
 
-    /// The row grows until it passes this place.
-    fn reach(&mut self, row: i32, x0: i32, x1: i32) -> bool {
-        // From the join on the same side, and up or down to the first row.
-        let join = JOINS.into_iter().min_by_key(|j| (j - x0).abs()).unwrap();
-        let (a, b) = (row.min(ROWS[0]), row.max(ROWS[0]));
-        for x in join.min(M)..=join.max(M) {
-            if !self.open(x, ROWS[0]) && !self.way(x, ROWS[0]) {
-                return false;
-            }
+    /// The road grows until it is at this place.
+    fn reach(&mut self, door: usize) -> bool {
+        let ways = self.ways();
+        let (cost, back) = (&ways.0, &ways.1);
+        if cost[door] == u32::MAX {
+            return false;
         }
-        let mut list: Vec<i32> = (a..=b).collect();
-        if row < ROWS[0] {
-            list.reverse();
+        let mut list = vec![door];
+        while back[list[list.len() - 1]] != usize::MAX {
+            list.push(back[list[list.len() - 1]]);
         }
-        for y in list {
-            if !self.open(join, y) && !self.way(join, y) {
-                return false;
-            }
+        if !list.into_iter().rev().all(|i| { let [x, y] = place(i); self.way(x, y) }) {
+            return false;
         }
-        let (from, to) = (join.min(x0), join.max(x1));
-        let mut list: Vec<i32> = (from..=to).collect();
-        list.sort_by_key(|x| (x - join).abs());
-        for x in list {
-            if !self.open(x, row) && !self.way(x, row) {
-                return false;
-            }
-        }
-        // Lines may be missing from times when nobody knew cables.
-        for x in from..=to {
-            self.way(x, row);
-        }
-        for y in a..=b {
-            self.way(join, y);
+        // One net for all: lines may be missing on the first road, and from
+        // times when nobody knew cables.
+        let lines = if self.w.knows(Topic::Turbines) || self.w.knows(Topic::Wind) { PIPE | CABLE } else { PIPE };
+        for i in (0..self.w.fields.len()).filter(|i| cost[*i] < u32::MAX && self.w.fields[*i].top.road() && self.w.fields[*i].above & lines != lines).collect::<Vec<_>>() {
+            let [x, y] = place(i);
+            self.way(x, y);
         }
         true
     }
 
-    /// A place at a road, if there is one with solid ground below.
-    fn place(&self, kind: Kind) -> Option<(i32, i32, i32)> {
-        let [bw, bh] = kind.spec().size;
-        let mut best: Option<(i32, (i32, i32, i32))> = None;
-        for (r, row) in ROWS.into_iter().enumerate() {
-            for x in M - 28..M + 27 {
-                if JOINS.iter().any(|j| (x..x + bw).contains(j)) {
-                    continue;
-                }
-                for y in [row - bh, row + 1] {
-                    // A place to go to is of no use far away.
-                    if kind.leisure() && self.near.is_some_and(|[a, b]| (x - a).abs().max((y - b).abs()) > 7) {
-                        continue;
-                    }
-                    if self.w.can_build(kind, x, y, 0).is_ok() {
-                        // Nobody likes to live beside a steam hammer.
-                        let near = |b: &Building| {
-                            let [w, h] = b.size();
-                            (b.x - x - bw).max(x - b.x - w) < 4 && (b.y - y - bh).max(y - b.y - h) < 4
-                        };
-                        let bad = match kind {
-                            Kind::House => self.w.all().filter(|(_, b)| b.kind.loud() && near(b)).count(),
-                            k if k.loud() => self.w.all().filter(|(_, b)| b.kind == Kind::House && near(b)).count(),
-                            _ => 0,
-                        };
-                        let score = 40 * bad.min(5) as i32 + match self.near {
-                            Some([a, b]) => (x - a).abs() + (y - b).abs(),
-                            None => r as i32 * 7 + (x + bw / 2 - M).abs(),
-                        };
-                        if best.is_none_or(|b| score < b.0) {
-                            best = Some((score, (x, y, row)));
-                        }
-                    }
-                }
+    /// A place with solid ground below and the field where its road ends.
+    fn place(&self, kind: Kind) -> Option<(i32, i32, usize)> {
+        let now = (self.w.here, self.w.changed);
+        {
+            let mut full = self.full.borrow_mut();
+            if (full.0, full.1) != now {
+                *full = (now.0, now.1, Vec::new());
             }
+            if full.2.contains(&(kind, self.near)) {
+                return None;
+            }
+        }
+        let [bw, bh] = kind.spec().size;
+        let ways = self.ways();
+        let cost = &ways.0;
+        let mut best: Option<(i32, (i32, i32, usize))> = None;
+        for (x, y) in (1..SIDE - bh).flat_map(|y| (1..SIDE - bw).map(move |x| (x, y))) {
+            // The main roads stay free, if a road can go there at all.
+            let main = |[a, b]: [i32; 2]| ROWS.contains(&b) || JOINS.contains(&a);
+            let b = Building::new(kind, x, y, 0);
+            if b.fields().any(|[a, c]| self.w.field(a, c).building > 0 || self.w.field(a, c).top != Top::Free || (main([a, c]) && cost[index(a, c)] < u32::MAX)) {
+                continue;
+            }
+            // A place to go to is of no use far away.
+            if kind.leisure() && self.near.is_some_and(|[a, b]| (x - a).abs().max((y - b).abs()) > 7) {
+                continue;
+            }
+            let Ok(floor) = self.w.floor_for(kind, b.fields()) else { continue };
+            // A road that is there or on a main row is better than a new one.
+            let door = b.around().filter(|([a, c], side)| self.w.field(*a, *c).ground != Ground::Sky && self.w.rim(*a, *c, side + 2).iter().all(|l| l.abs_diff(floor) <= 1)).map(|([a, c], _)| (cost[index(a, c)], index(a, c))).min();
+            let Some((far, door)) = door.filter(|d| d.0 < u32::MAX) else { continue };
+            let row = ROWS.iter().position(|r| *r == place(door)[1]);
+            let score = far.min(400) as i32 / 8 + match self.near {
+                Some([a, b]) => (x - a).abs() + (y - b).abs() + if row.is_some() { 0 } else { 9 },
+                None => row.map_or(40 + (y + bh / 2 - M).abs(), |r| r as i32 * 7) + (x + bw / 2 - M).abs(),
+            };
+            if best.is_some_and(|b| score >= b.0) || self.w.can_build(kind, x, y, 0).is_err() {
+                continue;
+            }
+            // Nobody likes to live beside a steam hammer.
+            let near = |b: &Building| {
+                let [w, h] = b.size();
+                (b.x - x - bw).max(x - b.x - w) < 4 && (b.y - y - bh).max(y - b.y - h) < 4
+            };
+            let bad = match kind {
+                Kind::House => self.w.all().filter(|(_, b)| b.kind.loud() && near(b)).count(),
+                k if k.loud() => self.w.all().filter(|(_, b)| b.kind == Kind::House && near(b)).count(),
+                _ => 0,
+            };
+            let score = score + 40 * bad.min(5) as i32;
+            if best.is_none_or(|b| score < b.0) {
+                best = Some((score, (x, y, door)));
+            }
+        }
+        // The weight changes without any building.
+        if best.is_none() {
+            self.full.borrow_mut().2.push((kind, self.near));
         }
         best.map(|b| b.1)
     }
 
-    /// More ground at the nearest free place along a row.
+    /// More ground at the nearest place where a road gets onto it, over the
+    /// sky or on posts above a slope.
     fn grow(&mut self) -> bool {
+        let w = &self.w;
+        let ways = self.ways();
+        let cost = &ways.0;
         let mut best: Option<(i32, i32, i32)> = None;
-        for (r, row) in ROWS.into_iter().enumerate() {
-            for x in M - 26..M + 26 {
-                for y in [row - 2, row + 2] {
-                    if inside(x, y) && self.w.field(x, y).ground == Ground::Sky && self.w.can_lay_platform(x, y).is_ok() {
-                        let score = match self.near {
-                            Some([a, b]) => (x - a).abs() + (y - b).abs(),
-                            None => r as i32 * 7 + (x - M).abs(),
-                        };
-                        if best.is_none_or(|b| score < b.0) {
-                            best = Some((score, x, y));
-                        }
-                    }
-                }
+        for (x, y) in (0..SIDE / PIECE).flat_map(|y| (0..SIDE / PIECE).map(move |x| (x * PIECE, y * PIECE))) {
+            if w.can_lay_platform(x, y).is_err() {
+                continue;
+            }
+            let all = || (0..PIECE * PIECE).map(|i| [x + i % PIECE, y + i / PIECE]);
+            let level = w.deck_level(x, y);
+            let sky = all().filter(|[a, b]| w.field(*a, *b).ground == Ground::Sky).count();
+            let gain = if sky > 0 { sky } else { all().filter(|[a, b]| w.field(*a, *b).ground == Ground::Rock && w.lie(*a, *b) != Lie::Flat).count() };
+            let reached = all().flat_map(|[a, b]| (0..4u8).map(move |s| (World::neighbour(a, b, s), s))).any(|([a, b], s)| {
+                inside(a, b) && !(x..x + PIECE).contains(&a) | !(y..y + PIECE).contains(&b) && cost[index(a, b)] < u32::MAX && w.field(a, b).ground != Ground::Sky && w.rim(a, b, s + 2) == [level; 2]
+            });
+            if gain < 6 || !reached {
+                continue;
+            }
+            let [a, b] = self.near.unwrap_or([M, M]);
+            let row = ROWS.iter().position(|r| (y..y + PIECE).contains(&(r - 2)) || (y..y + PIECE).contains(&(r + 2)));
+            let score = match self.near {
+                Some(_) => (x + 2 - a).abs() + (y + 2 - b).abs(),
+                None => row.map_or(70, |r| r as i32 * 7) + (x + 2 - M).abs(),
+            } - gain as i32 / 2;
+            if best.is_none_or(|b| score < b.0) {
+                best = Some((score, x, y));
             }
         }
         if best.is_none() { self.waits.push_str(" and no place for a platform"); }
         best.is_some_and(|(_, x, y)| self.platform(x, y))
     }
 
-    /// The isle is full: a depot goes, where there are plenty of them.
-    fn make_room(&mut self, kind: Kind) -> bool {
-        if kind == Kind::Depot || self.w.count(Kind::Depot) * 12 < self.w.all().count() {
+    /// A depot goes, where there are plenty of them.
+    fn fewer_depots(&mut self) -> bool {
+        if self.w.count(Kind::Depot) * 12 < self.w.all().count() {
             return false;
         }
         let goal = self.near.unwrap_or([M, M]);
         let Some((x, y)) = self.w.all().filter(|(_, b)| b.kind == Kind::Depot).min_by_key(|(_, b)| (b.x - goal[0]).abs() + (b.y - goal[1]).abs()).map(|(_, b)| (b.x, b.y)) else { return false };
         self.w.run(Command::Clear { x, y }).is_ok()
+    }
+
+    /// The isle is full: for what the next step needs, small works and houses
+    /// go. All of it is paid back, and they can stand elsewhere.
+    fn make_room(&mut self, kind: Kind) -> bool {
+        if !kind.leisure() && !matches!(self.steps[self.at], Step::Have(_, k, _) if k == kind) {
+            return kind != Kind::Depot && self.fewer_depots();
+        }
+        let w = &self.w;
+        let [bw, bh] = kind.spec().size;
+        let ways = self.ways();
+        let cost = &ways.0;
+        let mut best: Option<(usize, Vec<[i32; 2]>)> = None;
+        for (x, y) in (1..SIDE - bh).flat_map(|y| (1..SIDE - bw).map(move |x| (x, y))) {
+            if kind.leisure() && self.near.is_some_and(|[a, b]| (x - a).abs().max((y - b).abs()) > 7) {
+                continue;
+            }
+            let b = Building::new(kind, x, y, 0);
+            let mut gone: Vec<[i32; 2]> = Vec::new();
+            let free = b.fields().all(|[a, c]| {
+                let f = w.field(a, c);
+                // The main roads are kept free.
+                if ROWS.contains(&c) || JOINS.contains(&a) {
+                    return false;
+                }
+                match f.building.checked_sub(1).and_then(|n| w.building(n)) {
+                    Some(o) => {
+                        if !gone.contains(&[o.x, o.y]) {
+                            gone.push([o.x, o.y]);
+                        }
+                        matches!(o.kind, Kind::Condenser | Kind::Tank | Kind::Press | Kind::Catcher | Kind::Depot) || o.kind == Kind::House && o.level == 1
+                    }
+                    None => matches!(f.ground, Ground::Rock | Ground::Deck) && f.top == Top::Free,
+                }
+            });
+            if !free || kind.spec().edge && !b.around().any(|([a, c], _)| w.field(a, c).ground == Ground::Sky) {
+                continue;
+            }
+            let Ok(floor) = w.floor_for(kind, b.fields()) else { continue };
+            if b.around().any(|([a, c], side)| cost[index(a, c)] < u32::MAX && w.rim(a, c, side + 2).iter().all(|l| l.abs_diff(floor) <= 1)) && best.as_ref().is_none_or(|b| gone.len() < b.0) {
+                best = Some((gone.len(), gone));
+            }
+        }
+        best.is_some_and(|(_, gone)| gone.into_iter().all(|[x, y]| self.w.run(Command::Clear { x, y }).is_ok()))
     }
 
     fn buy(&mut self, good: Good, n: i32) {
@@ -243,15 +380,17 @@ impl Bot {
             return false;
         }
         let (tons, most) = (self.w.weight().0, self.w.may_carry(kind));
-        let spare = if self.w.knows(Topic::Lift) { 40 } else { 0 };
+        // The last tons belong to the fire of cold lifters.
+        let cold = self.w.all().find(|(_, b)| b.kind == Kind::Lifter && b.rate < 900).map(|b| b.0);
+        let spare = if self.w.knows(Topic::Lift) && !(kind == Kind::Boiler && cold.is_some()) { 40 } else { 0 };
         if tons + self.w.burden(kind) + spare > most && self.w.burden(kind) > 0 {
             let help = if self.w.site == Site::Orbit { Kind::Radiator } else { Kind::Lifter };
             self.waits = format!("{kind:?} is too heavy");
             // More kettles are of no use without more fire.
-            let cold = self.w.all().find(|(_, b)| b.kind == Kind::Lifter && b.rate < 900).map(|b| b.0);
             if let Some(n) = cold {
                 if self.rescue || kind == Kind::Boiler {
-                    return false;
+                    // A depot less, and there is weight for the fire.
+                    return kind == Kind::Boiler && self.fewer_depots();
                 }
                 self.rescue = true;
                 self.seen.clear();
@@ -261,11 +400,23 @@ impl Bot {
             }
             return kind != help && self.build(help);
         }
-        let Some((x, y, row)) = self.place(kind) else {
+        let mut spot = self.place(kind);
+        if spot.is_none() {
             self.waits = format!("no room for {kind:?} at {:?}", self.w.site);
-            return self.grow() || self.make_room(kind);
-        };
-        if !self.reach(row, x, x + s.size[0] - 1) {
+            let now = (self.w.here, self.w.changed, kind, self.near, self.at);
+            if self.stuck.contains(&now) {
+                return false;
+            }
+            // Before somebody else takes the place.
+            if self.grow() || self.make_room(kind) {
+                spot = self.place(kind);
+            } else if self.waits.ends_with("for a platform") {
+                self.stuck.retain(|s| (s.0, s.1) == (now.0, now.1));
+                self.stuck.push(now);
+            }
+        }
+        let Some((x, y, door)) = spot else { return false };
+        if !self.reach(door) {
             self.waits = format!("no way to {kind:?}");
             return false;
         }
@@ -414,7 +565,7 @@ impl Bot {
 
     /// The best house of this level gets the places its people miss.
     fn cheer(&mut self, level: u8) -> bool {
-        let best = self.w.all().filter(|(n, b)| b.kind == Kind::House && b.level == level && self.w.noise(*n).is_none()).max_by_key(|(_, b)| (b.people, b.mood)).map(|b| b.0);
+        let best = self.w.all().filter(|(n, b)| b.kind == Kind::House && b.level == level && self.w.noise(*n).is_none() && !self.narrow.contains(&[b.x, b.y])).max_by_key(|(_, b)| (b.people, b.mood)).map(|b| b.0);
         let Some(n) = best else { return false };
         for c in comforts(level) {
             let Some(kind) = c.place.filter(|k| k.spec().needs.is_none_or(|t| self.w.knows(t))) else { continue };
@@ -429,8 +580,12 @@ impl Bot {
                 continue;
             }
             // Close enough to be used, and not so close that it is heard.
-            self.near = Some([b.x, b.y]);
+            let at = [b.x, b.y];
+            self.near = Some(at);
             let done = self.build(kind);
+            if !done && self.waits.starts_with("no room") {
+                self.narrow.push(at);
+            }
             self.near = None;
             return done;
         }
@@ -445,8 +600,13 @@ impl Bot {
             if self.cheer(level) {
                 return true;
             }
-            // Somebody has to learn before that.
-            let some = self.w.all().any(|(_, b)| b.kind == Kind::House && b.level == level);
+            // Somebody has to learn before that, where there is more room.
+            let some = self.w.all().any(|(_, b)| b.kind == Kind::House && b.level == level && !self.narrow.contains(&[b.x, b.y]));
+            let count = self.w.all().filter(|(_, b)| b.kind == Kind::House && b.level == level).count();
+            if !some && count > 5 {
+                self.narrow.clear();
+                return false;
+            }
             return !some && if level > 1 { self.lift(level - 1) } else { self.build(Kind::House) };
         };
         if let Some((_, goods, _)) = libanysky::rules::people::upgrade(level) {
@@ -579,12 +739,32 @@ impl Bot {
         }
     }
 
+    /// The isle in letters: heights, and which places a road can reach.
+    fn map(&self) -> String {
+        let ways = self.ways();
+        let cost = &ways.0;
+        let line = |y: i32| (0..SIDE).map(|x| {
+            let f = self.w.field(x, y);
+            match f.ground {
+                _ if f.building > 0 => format!("{:.2}", format!("{:?}", self.w.building(f.building - 1).unwrap().kind)),
+                _ if f.top.road() => "==".into(),
+                Ground::Sky => "  ".into(),
+                Ground::Water => "~~".into(),
+                _ => format!("{:x}{}", self.w.corners(x, y)[0], match self.w.lie(x, y) { _ if cost[index(x, y)] < u32::MAX => '.', Lie::Flat => ' ', Lie::Ramp(_) => '/', _ => '^' }),
+            }
+        }).collect::<String>() + "\n";
+        (0..SIDE).map(line).collect()
+    }
+
     /// Play until the last step is done or so many hours have passed. Every
     /// ten seconds there is time for one hand.
     pub fn play(&mut self, hours: u64) -> bool {
-        let mut last = 0;
+        let (mut last, mut since) = (0, 0);
         while self.at < self.steps.len() {
-            if self.w.now > hours * 3_600_000 {
+            // Two hours without a step forward: that will not change any more.
+            if self.w.now > hours * 3_600_000 || self.w.now > since + 7_200_000 {
+                self.w.visit(0);
+                self.log.push(self.map());
                 return false;
             }
             for k in 0..self.w.isles.len() as u8 {
@@ -596,6 +776,7 @@ impl Bot {
                 let t = self.w.now / 1000;
                 self.log.push(format!("{t:>6} step {:?}", self.steps[self.at]));
                 self.at += 1;
+                since = self.w.now;
             }
             self.w.advance(10_000);
             self.w.notes.clear();
@@ -605,6 +786,11 @@ impl Bot {
                 }
             }
             if self.w.now / 600_000 > last {
+                // To look at the town: TOWN=folder
+                if let Ok(folder) = std::env::var("TOWN") {
+                    self.w.visit(0);
+                    std::fs::write(format!("{folder}/{}-{}.save", self.w.seed, last * 10), libanysky::rules::save::write(&mut self.w)).unwrap();
+                }
                 last = self.w.now / 600_000;
                 self.w.visit(0);
                 let w = &self.w;

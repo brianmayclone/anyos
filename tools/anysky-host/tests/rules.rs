@@ -16,7 +16,7 @@ const HOUR: u64 = 60 * MINUTE;
 
 /// An island of rock from edge to edge, everything known and paid.
 fn rich() -> World {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     w.fields.iter_mut().enumerate().for_each(|(i, f)| {
         let (x, y) = (i as i32 % SIDE, i as i32 / SIDE);
         if (1..SIDE - 1).contains(&x) && (1..SIDE - 1).contains(&y) {
@@ -116,7 +116,7 @@ fn belts_feed_a_chain_at_full_speed() {
 
 #[test]
 fn carts_supply_what_lies_at_the_road() {
-    let mut w = World::new(3);
+    let mut w = World::plain(3);
     w.crowns = 5000;
     let y = SIDE / 2 + 2;
     build(&mut w, Kind::Condenser, SIDE / 2 - 5, y + 1);
@@ -311,7 +311,7 @@ fn steam_ignores_storms_and_current_does_not() {
 
 #[test]
 fn what_is_taken_down_is_given_back() {
-    let mut w = World::new(5);
+    let mut w = World::plain(5);
     let (crowns, stock) = (w.crowns, w.stock);
     let (x, y) = (SIDE / 2 + 3, SIDE / 2 + 3);
     for kind in [Kind::Tank, Kind::Kitchen, Kind::Boiler, Kind::Sorter, Kind::Lab] {
@@ -324,7 +324,7 @@ fn what_is_taken_down_is_given_back() {
 
 #[test]
 fn an_empty_island_can_always_begin_again() {
-    let mut w = World::new(6);
+    let mut w = World::plain(6);
     w.crowns = 5;
     w.stock = [0; goods::COUNT];
     let y = SIDE / 2 + 2;
@@ -351,7 +351,7 @@ fn traders_follow_the_orders() {
 
 #[test]
 fn carts_come_home_when_their_goal_is_gone() {
-    let mut w = World::new(3);
+    let mut w = World::plain(3);
     let y = SIDE / 2 + 2;
     let n = build(&mut w, Kind::Tank, SIDE / 2 + 3, y + 1);
     let water = total(&w, Good::Water);
@@ -385,7 +385,7 @@ fn a_splitter_gives_in_turn() {
 
 #[test]
 fn platforms_grow_from_the_island_only() {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     assert_eq!(w.run(Command::Platform { x: 5, y: 5 }), Err(Refused::Apart));
     let x = (SIDE / 2..SIDE).find(|x| w.field(*x, SIDE / 2).ground == Ground::Sky).unwrap();
     w.run(Command::Platform { x, y: SIDE / 2 }).unwrap();
@@ -408,7 +408,7 @@ fn topics_have_their_numbers() {
 
 #[test]
 fn machines_leave_water_to_the_residents() {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     let m = SIDE / 2;
     for x in m - 14..m + 12 {
         let _ = w.run(Command::Road { x, y: m + 2 });
@@ -430,7 +430,7 @@ fn machines_leave_water_to_the_residents() {
 /// What the list of buildings tells must be what really happens.
 #[test]
 fn figures_are_true() {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     w.anywhere = true;
     let m = SIDE / 2;
     w.run(Command::Build { kind: Kind::Condenser, x: m, y: m + 6, turn: 0 }).unwrap();

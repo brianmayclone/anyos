@@ -115,7 +115,7 @@ impl World {
         let h = self.building(house)?;
         self.all().find(|(_, b)| {
             let reach = self.design_of(b).map_or_else(|| if b.kind.loud() { HEARD } else { 0 }, |d| d.noise());
-            b.on && reach > 0 && apart(h, b) <= reach
+            b.on && reach > 0 && apart(h, b) <= reach && !self.hidden(h, b)
         }).map(|(n, _)| n)
     }
     /// Whether anybody can go there now.
@@ -183,7 +183,7 @@ impl World {
     pub(super) fn ask(&mut self, house: u16) -> bool {
         let quarter = self.quarter_of(house);
         let feast = if self.feasts(house) { FEAST } else { 0 };
-        let decoration = u32::from(self.decoration_bonus(house));
+        let decoration = u32::from(self.decoration_bonus(house) + self.building(house).map_or(0, |b| self.view(b)));
         let Some(b) = self.building_mut(house) else { return false };
         let (goods, places) = (needs(b.level).len() as u32, comforts(b.level).len() as u32);
         let got = (b.content & ((1 << goods) - 1)).count_ones();

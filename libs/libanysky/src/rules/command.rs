@@ -1,9 +1,12 @@
 //! Everything the player can do to the world, and why it may be refused.
 
+use alloc::vec::Vec;
+
 use super::cards::Card;
 use super::goods::Good;
 use super::island::{index, inside, place, Ground, Top, CABLE, PIECE, PIPE};
 use super::kinds::Kind;
+use super::land::{Lie, BASE, TOP};
 use super::lotse::{Mode, Rule, RULES};
 use super::memory::Order;
 use super::research::Topic;
@@ -78,6 +81,7 @@ pub enum Refused {
     NoCrane, Fixed, TooFar, NoTower, Unseen, Gloomy,
     NoBench, Parts, PlanName, PlanFull, PlanTaken, PlanUsed,
     NoPuncher, NoReader, DeckFull, Jumbled,
+    Steep, Slope, Level,
 }
 
 impl Refused {
@@ -127,6 +131,9 @@ impl Refused {
             Refused::DeckFull => "In diesen Stapel passt keine Karte mehr",
             Refused::Jumbled => "Der Leser stockt: Die Reihenfolge stimmt noch nicht",
             Refused::Unseen => "Niemand kennt diesen Ort",
+            Refused::Steep => "Der Boden ist hier zu uneben",
+            Refused::Slope => "Das geht nur auf ebenem Boden und auf geraden Rampen",
+            Refused::Level => "Gleise brauchen vor und nach jeder Rampe ein ebenes Feld",
         }
     }
 }
@@ -256,6 +263,7 @@ impl World {
                 return Err(Refused::Taken);
             }
         }
+        self.floor_for(kind, b.fields())?;
         if kind.spec().edge && !self.anywhere && !b.around().any(|([x, y], _)| self.field(x, y).ground == Ground::Sky) {
             return Err(Refused::Edge);
         }
@@ -280,6 +288,12 @@ impl World {
         let crosses = matches!((old, top), (Top::Road, Top::Rail) | (Top::Rail, Top::Road));
         if !turns && !crosses {
             self.free(x, y)?;
+        }
+        if matches!(self.lie(x, y), Lie::Rough | Lie::Cliff) {
+            return Err(Refused::Slope);
+        }
+        if top == Top::Rail && !self.gentle(x, y) {
+            return Err(Refused::Level);
         }
         if top == Top::Rail && self.joins_trains(x, y) {
             return Err(Refused::Trains);
@@ -329,6 +343,41 @@ impl World {
         [x.div_euclid(PIECE) * PIECE, y.div_euclid(PIECE) * PIECE]
     }
 
+    /// The height a platform would get: that of most ground around it. Where
+    /// there is no sky it stands on posts, as high as the highest rock below.
+    pub fn deck_level(&self, x: i32, y: i32) -> u8 {
+        let [px, py] = World::piece(x, y);
+        let mut votes = [0u8; TOP as usize + 1];
+        let mut most = 0;
+        for [x, y] in (0..PIECE * PIECE).map(|i| [px + i % PIECE, py + i / PIECE]) {
+            if self.field(x, y).ground != Ground::Sky {
+                most = most.max(self.corners(x, y).into_iter().max().unwrap_or(0));
+                continue;
+            }
+            for side in 0..4 {
+                let [a, b] = World::neighbour(x, y, side);
+                if self.field(a, b).ground != Ground::Sky {
+                    let [p, q] = self.rim(a, b, side + 2);
+                    votes[p.min(TOP) as usize] += 1 + u8::from(p == q) * 2;
+                    votes[q.min(TOP) as usize] += 1;
+                }
+            }
+        }
+        if self.over_rock(px, py) {
+            return most;
+        }
+        (0..=TOP).rev().max_by_key(|l| votes[*l as usize]).unwrap_or(BASE)
+    }
+    /// Whether a platform on this piece would only cover slopes.
+    fn over_rock(&self, px: i32, py: i32) -> bool {
+        let all = || (0..PIECE * PIECE).map(|i| [px + i % PIECE, py + i / PIECE]);
+        all().all(|[x, y]| self.field(x, y).ground != Ground::Sky) && all().any(|[x, y]| self.slopes(x, y))
+    }
+    /// Free rock that is not level.
+    fn slopes(&self, x: i32, y: i32) -> bool {
+        self.field(x, y).ground == Ground::Rock && self.free(x, y).is_ok() && self.field(x, y).above == 0 && self.lie(x, y) != Lie::Flat
+    }
+
     pub fn can_lay_platform(&self, x: i32, y: i32) -> Result<(), Refused> {
         let [px, py] = World::piece(x, y);
         // One field stays free around the map, so everything has an edge.
@@ -336,7 +385,7 @@ impl World {
             return Err(Refused::Apart);
         }
         let all = (0..PIECE * PIECE).map(|i| [px + i % PIECE, py + i / PIECE]);
-        if !all.clone().any(|[x, y]| self.field(x, y).ground == Ground::Sky) {
+        if !all.clone().any(|[x, y]| self.field(x, y).ground == Ground::Sky) && !self.over_rock(px, py) {
             return Err(Refused::Taken);
         }
         let near = all.clone().any(|[x, y]| {
@@ -354,10 +403,17 @@ impl World {
         self.can_lay_platform(x, y)?;
         self.pay(20, &[(Good::Steel, DECK_STEEL)])?;
         let [px, py] = World::piece(x, y);
+        let (level, posts) = (self.deck_level(x, y), self.over_rock(px, py));
+        // Look at all of them before the first one changes.
+        let slopes: Vec<usize> = (0..PIECE * PIECE).map(|i| [px + i % PIECE, py + i / PIECE]).filter(|[x, y]| posts && self.slopes(*x, *y)).map(|[x, y]| index(x, y)).collect();
+        for i in slopes {
+            let f = &mut self.fields[i];
+            (f.ground, f.level, f.posts) = (Ground::Deck, level, true);
+        }
         for i in 0..PIECE * PIECE {
             let f = &mut self.fields[index(px + i % PIECE, py + i / PIECE)];
             if f.ground == Ground::Sky {
-                f.ground = Ground::Deck;
+                (f.ground, f.level) = (Ground::Deck, level);
             }
         }
         self.lay_out();

@@ -65,6 +65,10 @@ pub struct Field {
     pub top: Top,
     /// Pipes and cables run above roads and belts.
     pub above: u8,
+    /// Height of what is level by itself, see `land`.
+    pub level: u8,
+    /// A platform on posts above rock, not above the sky.
+    pub posts: bool,
     /// Number of the building plus one.
     pub building: u16,
     /// Flat and hard after the steam roller was here.
