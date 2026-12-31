@@ -10,6 +10,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- Code::Blocks IDE now lists the Debian and Microsoft Store editions together when both are available (#3051).
 - The Store recognizes Windows installers delivered by Microsoft under a matching checksum instead of a file name ending in `.exe` or `.msi` (#3050).
 
 ### Windows programs
