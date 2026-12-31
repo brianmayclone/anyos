@@ -256,6 +256,8 @@ extern "win64" fn bug_check_ex(code: u32, a: u64, b: u64, c: u64, d: u64) -> ! {
     context::abandon("driver reported a fatal error")
 }
 pub(super) extern "win64" fn stall(us: u32) {
+    // Also a driver that holds a spin lock must not go on once it is stopped.
+    context::end_if_dead();
     // Give others a chance during a long wait. The driver holds no lock below
     // DISPATCH_LEVEL.
     if context::stalled(us) {

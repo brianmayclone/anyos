@@ -10,7 +10,7 @@ use super::{
     pcilist,
     port::{self, Table},
     present::{self, Picture, Screen},
-    rendering,
+    rendering, trial,
 };
 use super::super::{
     context::{self, Context},
@@ -167,6 +167,13 @@ impl Adapter {
     pub(super) fn at(&self) -> (u8, u8, u8) {
         (self.host.device.bus, self.host.device.device, self.host.device.function)
     }
+    /// Before each way into the driver on the control thread: once the driver is
+    /// stopped, another one may have the card.
+    fn check(&self) {
+        if self.host.domain.dead() {
+            context::end_if_dead();
+        }
+    }
     fn device(&self) -> u64 {
         self.context.load(Ordering::Acquire)
     }
@@ -243,6 +250,7 @@ impl Adapter {
         let started = call!(
             self.table.at(ddi::START), device, information as u64, interface as u64, sources as u64, children as u64
         );
+        self.check();
         if let Err(why) = failed("starting the device", started) {
             self.remove();
             return Err(why);
@@ -264,8 +272,8 @@ impl Adapter {
                     *self.screen.lock() = Some(screen);
                     Ok(())
                 }
-                // Another card shows the desktop. This one is there for programs.
-                _ if desktop::live() => Ok(()),
+                // Only a test shows a picture on a second monitor.
+                _ if !trial::tested(self.at()) => Ok(()),
                 // A driver with 3D shows memory of its card, which is to come.
                 Some(output) if !self.table.full() => self.test_picture(output),
                 _ => Ok(()),
@@ -330,6 +338,7 @@ impl Adapter {
     }
 
     unsafe fn remove(&self) {
+        self.check();
         let device = self.context.swap(0, Ordering::AcqRel);
         if device != 0 {
             call!(self.table.at(ddi::REMOVE), device);
@@ -342,6 +351,7 @@ impl Adapter {
         self.bars.iter().any(|b| !b.io && physical >= b.base && end <= b.base + b.bytes as u64)
     }
     unsafe fn stop(&self) {
+        self.check();
         let screen = self.screen.lock().take();
         if let Some(screen) = &screen {
             let _ = screen.hide(self);
@@ -378,6 +388,7 @@ impl Adapter {
 
 impl present::Driver for Adapter {
     unsafe fn call(&self, function: usize, argument: *mut u64) -> Option<u32> {
+        self.check();
         let run = self.table.at(function);
         (run != 0).then(|| call!(run, self.device(), argument as u64) as u32)
     }
@@ -407,7 +418,14 @@ extern "C" fn service() {
 pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
     let started = port::registered()
         .ok_or_else(|| String::from("driver registered no display functions"))
-        .and_then(|table| unsafe { Adapter::new(host, table) })
+        .and_then(|table| {
+            let p = &host.device;
+            let tested = trial::tested((p.bus, p.device, p.function));
+            if table.full() && !tested && !super::super::FULL_STARTS {
+                return Err(super::super::ONLY_STORED.into());
+            }
+            unsafe { Adapter::new(host, table) }
+        })
         .and_then(|a| {
             ALL.lock().push(a);
             unsafe { a.start() }.map(|_| a)

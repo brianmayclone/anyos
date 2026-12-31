@@ -416,8 +416,12 @@ system, without a restart.
   offers it, and its windows in any case.
 - If no picture comes within six seconds, or the driver stops or hangs later,
   the driver of anyOS gets the card back and the desktop moves again. A message
-  says so. Only if that driver shows nothing either does the computer restart.
-  The driver is noted as failed on the disk before that.
+  says so. If that driver shows nothing either, the screen stays dark and
+  anyOS goes on: the power button shuts it down as usual. The computer never
+  restarts by itself. The driver is noted as failed on the disk.
+- Each change leaves the picture memory and the buffers of the virtio driver
+  behind until the next start.
+- The computer does not sleep while such a driver runs.
 - A driver that hangs with interrupts switched off cannot be ended: the timer
   does not reach its thread. Then only switching the computer off helps, and
   the driver gets one more try.

@@ -147,12 +147,12 @@ pub fn announce() {
         process::waitpid(tid);
     }
 }
-/// The kernel had to restart the computer because of the driver that worked
-/// last. There is one card with the desktop, but the note does not name it, so
+/// The kernel could not bring back a picture after the driver that worked last.
+/// There is one card with the desktop, but the note does not name it, so
 /// no driver that is installed now starts again.
-const RESTARTED: &str = "/System/Drivers/nt.failed";
+const DARK: &str = "/System/Drivers/nt.failed";
 pub fn settle(cards: &[Hardware]) {
-    if !exists(RESTARTED) {
+    if !exists(DARK) {
         return;
     }
     let mut all = fs::read_to_string(ATTEMPTS).unwrap_or_default();
@@ -162,7 +162,7 @@ pub fn settle(cards: &[Hardware]) {
         }
     }
     if remember(&all) {
-        fs::unlink(RESTARTED);
+        fs::unlink(DARK);
         fs::sync();
     }
 }
@@ -176,7 +176,7 @@ pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
     let before = fs::read_to_string(ATTEMPTS).unwrap_or_default();
     let Some(trying) = attempts::begin(&before, id, &sum) else { return Live::Failed };
     // Without the note a crash could repeat itself for ever.
-    if exists(RESTARTED) || !remember(&trying) || request(at, device).is_err() {
+    if exists(DARK) || !remember(&trying) || request(at, device).is_err() {
         return Live::Failed;
     }
     let mut end = match sys::start_windows_driver(at) {
@@ -196,9 +196,11 @@ pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
             }
             process::sleep(100);
         }
-        if state(at) != "running" {
-            end = Live::Failed;
-        }
+        end = match state(at) {
+            now if now == "running" => Live::Active,
+            now if now.starts_with("stored") => Live::Kept,
+            _ => Live::Failed,
+        };
     }
     match end {
         Live::Failed => remember(&attempts::end(&trying, id, &sum, false)),
@@ -239,8 +241,11 @@ pub fn watch(at: [u8; 3], device: &Hardware) -> bool {
             return failed();
         }
     }
-    note(true);
     let mut seen = sys::windows_driver_revision();
+    note(true);
+    if state(at) != "running" {
+        return failed();
+    }
     loop {
         process::sleep(2000);
         let now = sys::windows_driver_revision();

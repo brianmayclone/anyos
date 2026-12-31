@@ -239,6 +239,7 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     let idle = units.as_ref().is_some_and(|u| u.idle());
     let units = units.map(Remappers::into_owned);
     wddm::take();
+    wddm::testing();
     let devices = hardware_list();
     let wanted: Vec<_> = devices
         .iter()
@@ -399,7 +400,8 @@ static DISPLAYS: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(
 /// Whether drivers with 3D start by themselves on a card without the desktop.
 /// Off until one of them has started and stayed on a real card. The order for
 /// one test at the next start works all the same.
-const FULL_STARTS: bool = false;
+pub(super) const FULL_STARTS: bool = false;
+const ONLY_STORED: &str = "stored, anyOS does not start drivers with 3D by itself yet";
 /// Start the ordered driver of a graphics card now. If the card shows the
 /// desktop, that moves to it, and back if no picture comes.
 fn start_display(p: &PciDevice) -> u32 {
@@ -415,7 +417,7 @@ fn start_display(p: &PciDevice) -> u32 {
     let full = notes.split(|b| *b == b'\n').any(|line| line.starts_with(b"user="));
     if full && !FULL_STARTS {
         wddm::forget();
-        report(p, "stored, anyOS does not start drivers with 3D by itself yet".into());
+        report(p, ONLY_STORED.into());
         return KEPT;
     }
     if !wddm::desktop::on(p) {
@@ -488,6 +490,8 @@ static RESTING: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
 pub(crate) fn needs_power() -> bool {
     memory::scarce()
         || RUNNING.lock().iter().any(|r| r.domain.is_none() && !usb::is(&r.device))
+        // A display driver starts only on an order, and the desktop needs it.
+        || RUNNING.lock().iter().any(|r| r.device.class_code == 3 && !usb::is(&r.device))
         || !JOBS.lock().is_empty()
 }
 pub(crate) fn rest() {

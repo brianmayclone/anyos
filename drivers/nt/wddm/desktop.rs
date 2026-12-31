@@ -31,7 +31,7 @@ type Place = (u8, u8, u8);
 const PATIENCE_MS: u32 = 6_000;
 /// Refused pictures in a row before the driver counts as stopped
 const REFUSALS: u32 = 5;
-/// There after a restart because of a driver
+/// There when no picture came back after a driver
 const FAILED: &str = "/System/Drivers/nt.failed";
 /// The mapping window of the compositor
 const MOST: usize = 64 << 20;
@@ -152,34 +152,37 @@ fn place(p: &PciDevice) -> Place {
 pub(super) fn wanted(at: Place) -> Option<(u32, u32)> {
     CANVAS.lock().as_ref().filter(|c| c.place == at).map(|c| (c.width, c.height))
 }
-/// A start while anyOS runs, not one that a test ordered
-pub(super) fn live() -> bool {
-    !is(Phase::Own)
-}
-
-/// Let the desktop draw into `canvas`. Gives back what it used before. If the
-/// compositor does not answer, that stays allocated: it may still draw there.
-fn move_to(canvas: Arc<Canvas>) -> Option<Box<dyn GpuDriver>> {
+/// Let the desktop draw into `canvas`. Gives back what it used before. False if
+/// the compositor does not follow: then everything is as before.
+fn move_to(canvas: Arc<Canvas>) -> Result<Option<Box<dyn GpuDriver>>, String> {
     let (width, height, at) = (canvas.width, canvas.height, canvas.memory.ptr as u64);
-    let owner = canvas.place;
+    let place = canvas.place;
+    let before = framebuffer::info().map(|f| (f.gop_owner, f.addr, f.pitch, f.width, f.height, f.bpp));
     let old = adapters::exchange(Some(Box::new(Desktop(canvas.clone()))));
     let last = CANVAS.lock().replace(canvas.clone());
-    keep(last);
-    framebuffer::update_of(Some(owner), at, width * 4, width, height, 32);
-    crate::syscall::handlers::display::notify_new_card(width, height);
-    // Without a compositor nobody has the old memory.
-    for _ in 0..200 {
+    framebuffer::update_of(Some(place), at, width * 4, width, height, 32);
+    for round in 0..300 {
         if canvas.mapped.load(Ordering::Acquire) || !crate::syscall::handlers::has_compositor() {
-            break;
+            keep(last);
+            return Ok(old);
+        }
+        // It may just be starting and not listen yet.
+        if round % 30 == 0 {
+            crate::syscall::handlers::display::notify_new_card(width, height);
         }
         super::super::context::pause(10);
     }
-    if !canvas.mapped.load(Ordering::Acquire) && crate::syscall::handlers::has_compositor() {
-        crate::serial_println!("NT display: the compositor does not answer");
-        core::mem::forget(old);
-        return None;
+    crate::serial_println!("NT display: the compositor does not follow");
+    let unused = adapters::exchange(old);
+    *CANVAS.lock() = last;
+    if let Some((owner, addr, pitch, width, height, bpp)) = before {
+        framebuffer::update_of(owner, addr, pitch, width, height, bpp);
+        crate::syscall::handlers::display::notify_new_card(width, height);
     }
-    old
+    // It may have mapped the memory after all.
+    core::mem::forget(canvas);
+    drop(unused);
+    Err("the desktop did not follow".into())
 }
 
 /// The driver has started and has a monitor: set a mode, move the desktop if
@@ -189,7 +192,10 @@ pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<S
     if (screen.width, screen.height) != size {
         let at = adapter.at();
         let canvas = Canvas::new(at, (screen.width, screen.height)).ok_or("not enough memory for the picture")?;
-        drop(move_to(canvas));
+        if !is(Phase::Starting) {
+            return Err("the picture came too late".into());
+        }
+        drop(move_to(canvas)?);
     }
     let Some(canvas) = CANVAS.lock().clone() else { return Err("the desktop has another card".into()) };
     canvas.change(0, 0, canvas.width, canvas.height);
@@ -257,7 +263,10 @@ pub(in crate::drivers::nt) fn begin(p: &PciDevice) -> bool {
     let Some(canvas) = Canvas::new(place(p), size) else { return false };
     TURN.fetch_add(1, Ordering::AcqRel);
     enter(Phase::Starting);
-    let old = move_to(canvas);
+    let Ok(old) = move_to(canvas) else {
+        enter(Phase::Own);
+        return false;
+    };
     drop(hal::take_pci_driver(p));
     // The old driver no longer reaches the memory that it may free.
     pci::bus_master(p, false);
@@ -286,27 +295,35 @@ pub(in crate::drivers::nt) fn leave() -> bool {
     PHASE.fetch_update(Ordering::AcqRel, Ordering::Acquire, next).is_ok()
 }
 /// The driver of anyOS takes the card again. The Windows driver is stopped and
-/// the device was reset. Without a picture only a restart helps, and also if
-/// the card is not `free`, because a thread of that driver may still write to it.
+/// the device was reset. Nobody gets it if it is not `free`, because a
+/// thread of that driver may still write to it. The computer never restarts by
+/// itself: that would cost unsaved work.
 pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
     // Keeps the memory until the compositor has the new one.
     let ours = adapters::exchange(None);
     let driver = free.then(|| pci_drivers::probe_exact(p)).flatten();
     let mode = crate::drivers::gpu::with_gpu(|g| g.get_mode());
     let (Some(driver), Some((width, height, ..))) = (driver, mode) else {
-        crate::serial_println!("NT display: no driver can show a picture, restart");
+        // The screen stays dark, but programs and the power button work. The
+        // desktop goes on drawing into its memory.
+        crate::serial_println!("NT display: no driver can show a picture");
+        drop(adapters::exchange(ours));
+        enter(Phase::Failed);
         // `libdevices` finds this at the next start and leaves the driver off.
         if let Ok(fd) = crate::fs::vfs::open(FAILED, crate::fs::file::FileFlags::CREATE_WRITE) {
             let _ = crate::fs::vfs::write(fd, b"x");
             let _ = crate::fs::vfs::close(fd);
         }
         crate::fs::vfs::sync_all();
-        crate::syscall::handlers::reboot_now();
+        return;
     };
     crate::serial_println!("NT display: the desktop is back on {}", driver.name());
     hal::register_pci_binding(driver, p.clone());
     crate::syscall::handlers::display::notify_new_card(width, height);
     super::super::context::pause(500);
+    // A compositor that was just starting did not listen the first time.
+    crate::syscall::handlers::display::notify_new_card(width, height);
+    super::super::context::pause(200);
     let last = CANVAS.lock().take();
     keep(last);
     drop(ours);
