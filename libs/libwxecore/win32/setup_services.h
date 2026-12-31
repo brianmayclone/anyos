@@ -97,6 +97,25 @@ static u32 inf_service_delete(uintptr_t manager, const u16 *name, int stop) {
     return error == MISSING ? 0 : error;
 }
 
+// The name in an AddService row, or 0.
+static int inf_service_name(SetupInf *h, unsigned row, char out[INF_PATH]) {
+    char *key, *rest = inf_line(&h->inf, row, &key), *field;
+    if (!key || !inf_equal(key, "AddService") || !(field = inf_field(&rest)) || !inf_expand(&h->inf, field, h->value) ||
+        !*h->value || inf_length(h->value) >= INF_PATH)
+        return 0;
+    __builtin_memcpy(out, h->value, inf_length(h->value) + 1);
+    return 1;
+}
+// Whether an earlier row describes the same service. The second one could
+// contradict the first after that has been installed.
+static int inf_service_twice(SetupInf *h, const InfSection *s, unsigned row) {
+    char name[INF_PATH], earlier[INF_PATH];
+    if (!inf_service_name(h, row, name)) return 0;
+    for (unsigned i = s->start; i < row; ++i)
+        if (inf_service_name(h, i, earlier) && inf_equal(name, earlier)) return 1;
+    return 0;
+}
+
 // All rows of a section. Without `apply` nothing changes, but the rows and the
 // rights of the caller are checked as far as possible.
 u32 wxe_inf_services(SetupInf *h, const char *section, int apply) {
@@ -129,6 +148,7 @@ u32 wxe_inf_services(SetupInf *h, const char *section, int apply) {
         // An empty name stands for a device without a service.
         if (error || (add && !*name)) continue;
         if (!*name) error = 13;
+        else if (add && inf_service_twice(h, s, i)) error = 50;
         InfService service;
         if (!error && add) error = inf_service_read(h, from, &service);
         if (!error && !manager && !(manager = OpenSCManagerW(NULL, NULL, CONNECT_AND_CREATE))) error = GetLastError();

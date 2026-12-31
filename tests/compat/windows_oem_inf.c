@@ -63,6 +63,8 @@ void start(void) {
         REFUSED("Bad9", "AddService=wxehinf,,Bad9.S", "StartType=3\r\nErrorControl=1\r\nLoadOrderGroup=%Long%")
         "[BadA.NT]\r\nCopyFiles=Files\r\nAddReg=Mark\r\n[BadA.NT.Services]\r\nAddService=wxehinf,,BadA.S\r\n"
         "[BadA.S]\r\nServiceType=16\r\nStartType=1\r\nErrorControl=1\r\nServiceBinary=%12%\\wxehinf.sys\r\n"
+        "[BadB.NT]\r\nCopyFiles=Files\r\nAddReg=Mark\r\n[BadB.NT.Services]\r\nAddService=wxehinf,,Fine.S\r\n"
+        "AddService=WxeHinf,,Kind.S\r\n"
         "[Kind.NT]\r\nAddReg=Mark\r\n[Kind.NT.Services]\r\nAddService=wxehinf,,Kind.S\r\n"
         "[Kind.S]\r\nServiceType=16\r\nStartType=3\r\nErrorControl=1\r\nServiceBinary=%12%\\wxehinf.sys\r\n"
         REFUSED("Fine", "AddService=wxehinf,2,Fine.S", "StartType=3\r\nErrorControl=1")
@@ -109,7 +111,7 @@ void start(void) {
     CHECK(GetFileAttributesW(INSTALLED) == ~0u && !OpenServiceW(manager, L"wxehinf", 5) && GetLastError() == 1060);
     static const W *const bad[] = {L"Bad1 128 " SOURCE, L"Bad2 128 " SOURCE, L"Bad3 128 " SOURCE,
                                    L"Bad4 128 " SOURCE, L"Bad5 128 " SOURCE, L"Bad6 128 " SOURCE, L"Bad7 128 " SOURCE,
-                                   L"Bad8 128 " SOURCE, L"Bad9 128 " SOURCE, L"BadA 128 " SOURCE};
+                                   L"Bad8 128 " SOURCE, L"Bad9 128 " SOURCE, L"BadA 128 " SOURCE, L"BadB 128 " SOURCE};
     for (U i = 0; i < sizeof bad / sizeof *bad; ++i) {
         InstallHinfSectionW(0, 0, bad[i], 0);
         if (!GetLastError() || GetFileAttributesW(INSTALLED) != ~0u || marked()) ExitProcess(1000 + i);
