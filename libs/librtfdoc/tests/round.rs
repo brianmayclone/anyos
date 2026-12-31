@@ -76,6 +76,17 @@ fn letters() {
     assert_eq!(&*looks[9].language, "de-DE");
 }
 
+/// As LibreOffice writes it.
+#[test]
+fn raised_and_lowered_letters() {
+    let document = again(&file(r"\pard\plain H{{\*\updnprop8000}\dn2 2}O x{{\*\updnprop8000}\up8 2}{\up0  end}\par"));
+    let p = paragraph(&document, 0);
+    assert_eq!(p.text(), "H2O x2 end");
+    let shifts: Vec<Shift> = (0..p.spans().len()).map(|n| look(&document, p, n).shift).collect();
+    assert_eq!(shifts, [Shift::None, Shift::Sub, Shift::None, Shift::Super, Shift::None]);
+    assert!(document.losses.is_empty(), "{:?}", document.losses);
+}
+
 #[test]
 fn paragraphs() {
     let d = again(&file(
