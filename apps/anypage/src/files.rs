@@ -198,7 +198,7 @@ fn checked(path: String, format: &'static Format, then: impl FnOnce() + 'static)
     });
 }
 
-fn named(losses: &[Loss]) -> String {
+pub fn named(losses: &[Loss]) -> String {
     let names: Vec<String> = losses.iter().map(|loss| {
         let name = match loss {
             Loss::DeepTables => "Tables inside of tables",

@@ -41,7 +41,10 @@ from the network.
 - Footnotes inside of table cells do not appear at the bottom of the page
 - Columns are not balanced before a section that goes on on the same page
 - Fonts that are not installed are replaced, so lines can break in other places
-- Copied text goes to other programs without formatting
+- Copied text goes to other programs with its formatting. Of texts over 64 KB, programs that
+  only take plain text get the beginning, and anyPage says so
+- Pasted text keeps its formatting, lists, tables and pictures. Pictures that are only named
+  by an address are left out and named. **Paste without Formatting** takes the letters alone
 - PDF files with a password cannot be opened
 
 ## Structure

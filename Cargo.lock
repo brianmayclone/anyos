@@ -308,6 +308,7 @@ dependencies = [
  "libanyui_client",
  "libdocument",
  "libdocx",
+ "libhtmldoc",
  "libimage_client",
  "libmsdoc",
  "libodt",

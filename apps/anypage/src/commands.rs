@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! The menu, and what each command does.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::i18n::t;
@@ -279,6 +280,13 @@ pub fn text_width() -> Length {
 
 // ── Clipboard ────────────────────────────────────────────────────────
 
+/// The clipboard takes no more HTML than this.
+const LONGEST_HTML: usize = 16 << 20;
+/// The clipboard refuses longer plain text.
+const LONGEST_TEXT: usize = 1 << 16;
+/// Whether it was said that other programs get only the beginning of a long text.
+static mut TOLD_LENGTH: bool = false;
+
 /// What was copied here, with the number that the clipboard had then.
 static mut COPIED: Option<(u32, Vec<Block>)> = None;
 
@@ -297,8 +305,19 @@ fn copy() {
         None if a.text.editor.selection().is_empty() => return,
         None => (a.text.editor.copy(), a.text.editor.text()),
     };
-    ui::clipboard_set(if text.is_empty() { " " } else { &text });
+    let mut end = text.len().min(LONGEST_TEXT);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    ui::clipboard_set(if text.is_empty() { " " } else { &text[..end] });
+    let html = libhtmldoc::write(&blocks, a.text.editor.document());
+    if html.len() <= LONGEST_HTML {
+        ui::clipboard_set_html(&html);
+    }
     unsafe { COPIED = ui::clipboard_sequence().map(|number| (number, blocks)) };
+    if end < text.len() && !unsafe { core::mem::replace(&mut *core::ptr::addr_of_mut!(TOLD_LENGTH), true) } {
+        dialogs::complain(t("This text is very long. Some other programs can paste only its beginning."));
+    }
 }
 
 #[allow(static_mut_refs)]
@@ -311,7 +330,31 @@ fn paste() {
                 too_deep();
             }
         }
-        None => paste_plain(),
+        None => match ui::clipboard_get_html() {
+            Some(html) => paste_html(&html),
+            None => paste_plain(),
+        },
+    }
+}
+
+/// What another program copied, with its look.
+fn paste_html(html: &str) {
+    let (mut losses, mut empty) = (Vec::new(), false);
+    let done = app().text.editor.paste_from(|document| {
+        let pasted = libhtmldoc::read(html, document);
+        (losses, empty) = (pasted.losses, pasted.blocks.is_empty());
+        pasted.blocks
+    });
+    if empty {
+        // HTML without anything to show, the text beside it may have more.
+        return paste_plain();
+    }
+    if !done {
+        return too_deep();
+    }
+    if !losses.is_empty() {
+        changed();
+        dialogs::complain(&format!("{}\n{}", t("Not everything could be pasted:"), crate::files::named(&losses)));
     }
 }
 

@@ -17,6 +17,7 @@ libopc = { path = "../../libs/libopc" }
 libpages = { path = "../../libs/libpages" }
 libpdfdesk = { path = "../../libs/libpdfdesk" }
 libprint = { path = "../../libs/libprint" }
+libhtmldoc = { path = "../../libs/libhtmldoc" }
 librtfdoc = { path = "../../libs/librtfdoc" }
 libtypeset = { path = "../../libs/libtypeset" }
 
