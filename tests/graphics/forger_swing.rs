@@ -1,13 +1,17 @@
 //! Hands, axe and pickaxe while a block is dug.
 #![allow(dead_code)]
+extern crate alloc;
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
 #[path = "../../libs/libforger/src/math.rs"]
 mod math;
 #[path = "../../apps/forger/src/render/swing.rs"]
 mod swing;
+#[path = "../../apps/forger/src/render/limb.rs"]
+mod limb;
 
 use block::ToolKind::{Hand, Pick};
+use limb::{Limb, Reach};
 use math::*;
 use swing::*;
 
@@ -181,4 +185,102 @@ fn nothing_reaches_into_a_wall() {
     }
     // As near as one can get, still before the nearest drawn plane.
     assert!(nearness(&points, |_| false) >= 0.2);
+}
+
+/// Both arms at a height of the tool.
+fn arms(held: Held, lift: f32) -> ([Reach; 2], Pose) {
+    let pose = tool(held, lift);
+    (limb::holding(pose.at, pose.turn.0[0], LONG, [0.0; 3]), pose)
+}
+
+#[test]
+fn fists_close_around_the_handle_with_the_thumb_to_its_head() {
+    let fist = Limb::new(true);
+    for held in [Held::Axe, Held::Pick] {
+        for i in 0..=10 {
+            let (arms, pose) = arms(held, i as f32 * 0.1);
+            let head = pose.turn.0[0];
+            for arm in &arms {
+                // Distances of the skin to the middle of the handle, by the
+                // place around it.
+                let mut around = [1.0f32; 8];
+                for &(p, out, _) in fist.skin.iter().filter(|c| c.0[2] < -0.05) {
+                    let p = sub(arm.place(p, out).0, pose.at);
+                    let across = sub(p, scale(head, dot(p, head)));
+                    let (y, z) = (dot(across, pose.turn.0[1]), dot(across, pose.turn.0[2]));
+                    let part = ((atan2(y, z) / core::f32::consts::TAU + 1.0) * 8.0) as usize % 8;
+                    around[part] = around[part].min(length(across));
+                }
+                let near = around.iter().filter(|d| **d < 0.03).count();
+                assert!(near >= 6, "{held:?} {i}: the fist is open, {around:?}");
+                assert!(around.iter().all(|d| *d > 0.008), "{held:?} {i}: the handle goes through the hand, {around:?}");
+                let thumb = arm.place([-0.045, -0.02, -0.05], [0.0, 1.0, 0.0]).0;
+                let little = arm.place([0.033, 0.0, -0.08], [0.0, 1.0, 0.0]).0;
+                assert!(dot(sub(thumb, little), head) > 0.05, "{held:?} {i}: the thumb is at the wrong end");
+            }
+        }
+    }
+}
+
+#[test]
+fn wrists_bend_as_far_as_wrists_do() {
+    for i in 0..=20 {
+        let lift = i as f32 * 0.05;
+        let open = [1.0f32, -1.0].map(|side| hand(side, lift));
+        for all in [arms(Held::Axe, lift).0, arms(Held::Pick, lift).0, limb::scooping(open.map(|p| (p.at, p.turn)), [0.0; 3])] {
+            for arm in all {
+                assert!(arm.straight() > 0.8, "{lift}: {}", arm.straight());
+                // Right-handed frames, or the skin would be inside out.
+                let [x, y, z] = arm.turn.0;
+                assert!(length(sub(cross(x, y), z)) < 0.001);
+            }
+        }
+    }
+}
+
+#[test]
+fn arms_come_from_below_and_leave_the_picture_free() {
+    let on = |p: V3| [p[0] / -p[2] / 0.7002, p[1] / -p[2] / 0.7002];
+    for held in [Held::Axe, Held::Pick] {
+        for i in 0..=10 {
+            let (arms, _) = arms(held, i as f32 * 0.1);
+            for arm in &arms {
+                assert!(on(arm.wrist)[1] < -0.45, "{held:?} {i}: {:?}", on(arm.wrist));
+                // The end of the sleeve is never seen.
+                let end = arm.place([0.0, 0.03, 0.4], [0.0, 1.0, 0.0]).0;
+                assert!(end[2] > -0.1 || on(end)[1] < -1.0, "{held:?} {i}: {:?}", on(end));
+            }
+        }
+    }
+}
+
+#[test]
+fn hands_do_not_roll_around_the_handle() {
+    for held in [Held::Axe, Held::Pick] {
+        for i in 0..40 {
+            let [a, b] = [i, i + 1].map(|i| arms(held, i as f32 * 0.025).0.map(|arm| arm.turn.0[1]));
+            for side in 0..2 {
+                assert!(dot(a[side], b[side]) > 0.98, "{held:?} {i} {side}");
+            }
+            // The right arm stays at the right of the left one, and each palm
+            // on its own side.
+            assert!(a[0][0] > 0.2 && a[1][0] < 0.2, "{held:?} {i}: {a:?}");
+        }
+    }
+}
+
+#[test]
+fn skin_and_sleeve_are_closed_and_look_outwards() {
+    for closed in [false, true] {
+        let limb = Limb::new(closed);
+        for (what, mesh, most) in [("skin", &limb.skin, 9000), ("sleeve", &limb.sleeve, 6000)] {
+            let count = mesh.len() / 3;
+            assert!((1000..most).contains(&count), "{what}: {count}");
+            let wrong = mesh.chunks_exact(3).filter(|t| {
+                let n = cross(sub(t[1].0, t[0].0), sub(t[2].0, t[0].0));
+                dot(n, t[0].1) + dot(n, t[1].1) + dot(n, t[2].1) < 0.0
+            });
+            assert!(wrong.count() * 200 < count, "{what}");
+        }
+    }
 }

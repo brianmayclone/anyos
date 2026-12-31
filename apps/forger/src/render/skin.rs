@@ -40,7 +40,7 @@ pub struct Skin {
 }
 
 /// The way through a tile and back, so that no seam shows.
-fn there_and_back(t: f32) -> f32 {
+pub(super) fn there_and_back(t: f32) -> f32 {
     let t = t - 2.0 * floor(t * 0.5) as f32;
     if t > 1.0 { 2.0 - t } else { t }
 }

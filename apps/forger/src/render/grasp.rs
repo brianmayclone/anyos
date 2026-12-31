@@ -4,12 +4,14 @@
 use alloc::vec::Vec;
 
 use super::flesh::Stand;
+use super::limb::{self, Corner, Limb, Reach};
 use super::movers::Movers;
+use super::skin::there_and_back;
 use super::swing::{self, Held, Pose, Swing, LONG};
 use crate::block;
 use crate::math::*;
 use crate::survival::Outfit;
-use crate::textures::{DARK, METAL, SHIRT, SKIN};
+use crate::textures::{self, DARK, METAL, SHIRT, SKIN};
 use crate::world::World;
 
 struct Chip {
@@ -32,6 +34,8 @@ pub struct Grasp {
     pub id: block::Id,
     pub cell: [i32; 3],
     pub broke: bool,
+    /// An open hand and a fist, made for the first picture.
+    limbs: Vec<Limb>,
     chips: Vec<Chip>,
     met: u32,
     then: u32,
@@ -84,9 +88,6 @@ fn stand(eye: V3, view: &Turn, near: f32, pose: &Pose) -> Stand {
     Stand { pos: add(eye, view.apply(scale(pose.at, near))), turn: Turn(pose.turn.0.map(|axis| view.apply(axis))), size: near, hurt: false, sides: 12 }
 }
 
-/// Right and left elbow with a pickaxe and with an axe, below the picture.
-const ELBOWS: [[V3; 2]; 2] = [[[0.5, -0.9, -0.34], [-0.12, -0.95, -0.34]], [[0.85, -0.7, -0.45], [0.1, -0.95, -0.34]]];
-
 impl Movers {
     /// Everything that is in the own hands.
     pub(super) fn grasp(&mut self, world: &World, now: u32) {
@@ -94,6 +95,9 @@ impl Movers {
         let dt = now.wrapping_sub(core::mem::replace(&mut own.then, now)).min(100) as f32 * 0.001;
         own.swing.step(dt);
         own.fly(dt);
+        if own.limbs.is_empty() && own.look.is_some() {
+            own.limbs.extend([false, true].map(Limb::new));
+        }
         let struck = own.swing.met != core::mem::replace(&mut own.met, own.swing.met);
         if let Some(look) = own.look.filter(|_| own.swing.shown()) {
             self.mark(super::motion::Whose::Group(7));
@@ -129,15 +133,8 @@ impl Movers {
         let near = self.reach(view, world, &[met, pose.point(other), pose.point([LONG + 0.03, 0.0, 0.0]), pose.point([LONG * 0.5, 0.0, 0.0])]);
         let on = stand(self.eye, view, near, &pose);
         if axe { self.axe(&on) } else { self.pickaxe(&on) }
-        let cloth = own.cloth();
-        for (i, along) in [LONG * 0.55, LONG * 0.16].into_iter().enumerate() {
-            let side = 1.0 - 2.0 * i as f32;
-            let [x, y, z] = pose.turn.0;
-            let fist = Pose { at: pose.point([along, 0.0, 0.0]), turn: Turn([x, scale(y, -side), scale(z, -side)]) };
-            self.fist(&stand(self.eye, view, near, &fist), side, cloth[1]);
-            let wrist = fist.point([-0.012, 0.034, -0.062 * side]);
-            self.forearm(view, near, fist.point([-0.004, 0.03, -0.03 * side]), wrist, add(ELBOWS[axe as usize][i], away), cloth);
-        }
+        let arms = limb::holding(pose.at, pose.turn.0[0], LONG, away);
+        self.arms(own, view, near, &arms, true);
         (met, near)
     }
 
@@ -149,69 +146,34 @@ impl Movers {
         });
         let tips = poses.map(|p| p.point(swing::FINGERS));
         let near = self.reach(view, world, &[tips[0], tips[1], poses[0].at, poses[1].at]);
-        let cloth = own.cloth();
-        for (i, pose) in poses.iter().enumerate() {
-            let side = 1.0 - 2.0 * i as f32;
-            self.open_hand(&stand(self.eye, view, near, pose), side, 0.55 + 0.5 * own.swing.lifts[i], cloth[1]);
-            let elbow = add([0.42 * side, -0.9, -0.3], away);
-            self.forearm(view, near, pose.point([0.0, 0.0, -0.01]), pose.point([0.0, 0.0, 0.035]), elbow, cloth);
-        }
+        let arms = limb::scooping(poses.map(|p| (p.at, p.turn)), away);
+        self.arms(own, view, near, &arms, false);
         (tips[(own.swing.lifts[1] < own.swing.lifts[0]) as usize], near)
     }
 
-    /// From a hand over the wrist to an elbow out of sight.
-    fn forearm(&mut self, view: &Turn, near: f32, hand: V3, wrist: V3, elbow: V3, [sleeve, skin]: [block::Id; 2]) {
-        let on = stand(self.eye, view, near, &Pose { at: [0.0; 3], turn: Turn::NONE });
-        let along = |k: f32| add(scale(wrist, 1.0 - k), scale(elbow, k));
-        self.tube(&on, &[(hand, 0.026, 0.024), (wrist, 0.027, 0.025), (along(0.12), 0.03, 0.028), (along(0.4), 0.038, 0.037)], skin, 0.0);
-        self.tube(&on, &[(along(0.2), 0.04, 0.038), (along(0.215), 0.045, 0.043), (along(0.25), 0.045, 0.043), (along(0.6), 0.052, 0.052), (along(1.0), 0.056, 0.056)], sleeve, 0.0);
-    }
-
-    /// Closed around a handle along x, y is the back of the hand.
-    fn fist(&mut self, on: &Stand, side: f32, skin: block::Id) {
-        self.tube(on, &[
-            ([-0.05, 0.026, -0.012 * side], 0.018, 0.01),
-            ([-0.036, 0.03, -0.008 * side], 0.034, 0.018),
-            ([0.0, 0.032, -0.004 * side], 0.038, 0.02),
-            ([0.034, 0.031, 0.0], 0.034, 0.018),
-            ([0.05, 0.027, 0.002 * side], 0.018, 0.01),
-        ], skin, 0.0);
-        let on = Stand { sides: 8, ..*on };
-        for (i, r) in [0.0098f32, 0.0112, 0.0118, 0.0112].into_iter().enumerate() {
-            let x = i as f32 * 0.0225 - 0.034;
-            let joint = |y: f32, z: f32, k: f32| ([x, y, z * side], r * k, r * k);
-            self.tube(&on, &[joint(0.034, 0.018, 0.9), joint(0.025, 0.036, 1.12), joint(0.002, 0.041, 1.0), joint(-0.021, 0.031, 1.04), joint(-0.03, 0.01, 0.95), joint(-0.024, -0.004, 0.6)], skin, 0.0);
+    /// Both arms with their sleeves.
+    fn arms(&mut self, own: &Grasp, view: &Turn, near: f32, arms: &[Reach; 2], closed: bool) {
+        let [sleeve, skin] = own.cloth();
+        let limb = &own.limbs[closed as usize];
+        for arm in arms {
+            self.limb(view, near, arm, &limb.skin, skin);
+            self.limb(view, near, arm, &limb.sleeve, sleeve);
         }
-        // The thumb goes around the other side and lies on the fingers.
-        let joint = |x: f32, y: f32, z: f32, r: f32| ([x, y, z * side], r, r);
-        self.tube(&on, &[joint(0.012, 0.03, -0.026, 0.014), joint(0.032, 0.006, -0.032, 0.0135), joint(0.044, -0.018, -0.022, 0.012), joint(0.046, -0.032, -0.002, 0.011), joint(0.045, -0.034, 0.012, 0.006)], skin, 0.0);
     }
 
-    /// Fingers together and bent by `curl`, as if to scoop.
-    fn open_hand(&mut self, on: &Stand, side: f32, curl: f32, skin: block::Id) {
-        self.tube(on, &[
-            ([0.0, 0.0, 0.03], 0.026, 0.024),
-            ([0.0, 0.0, -0.005], 0.032, 0.022),
-            ([0.0, 0.002, -0.045], 0.043, 0.019),
-            ([0.0, 0.001, -0.08], 0.043, 0.016),
-            ([0.0, -0.001, -0.094], 0.038, 0.01),
-        ], skin, 0.0);
-        let on = Stand { sides: 8, ..*on };
-        // From the first finger, beside the thumb, to the little one.
-        for (i, (long, r)) in [(0.074f32, 0.0108f32), (0.083, 0.0112), (0.077, 0.0106), (0.06, 0.0094)].into_iter().enumerate() {
-            let x = (i as f32 - 1.5) * 0.0215 * side;
-            let mut at = [x, 0.0, -0.084];
-            let mut rings = [(at, r * 1.05, r * 1.05); 5];
-            for (n, (part, bend)) in [(0.42f32, 0.35f32), (0.32, 0.85), (0.2, 1.3), (0.08, 1.45)].into_iter().enumerate() {
-                let (s, c) = sin_cos(bend * curl);
-                at = add(at, [0.0, -s * long * part, -c * long * part]);
-                let r = r * [1.0, 0.96, 0.86, 0.5][n];
-                rings[n + 1] = (at, r, r);
+    fn limb(&mut self, view: &Turn, near: f32, arm: &Reach, mesh: &[Corner], id: block::Id) {
+        let (u0, v0, u1, v1) = textures::block_uv(id);
+        let eye = self.eye;
+        self.vertices.reserve(mesh.len() * crate::mesh::FLOATS_PER_VERTEX);
+        for t in mesh.chunks_exact(3) {
+            // The mirror picture goes around the other way.
+            for i in if arm.side > 0.0 { [0, 1, 2] } else { [0, 2, 1] } {
+                let (p, out, light) = t[i];
+                let (at, n) = arm.place(p, out);
+                let uv = [-(u0 + (u1 - u0) * there_and_back(p[2] * 1.6)), v0 + (v1 - v0) * there_and_back((p[0] + p[1]) * 5.0 + 0.5)];
+                self.vertex(add(eye, view.apply(scale(at, near))), uv, light, view.apply(n), 0.0);
             }
-            self.tube(&on, &rings, skin, 0.0);
         }
-        let joint = |x: f32, y: f32, z: f32, r: f32| ([x * -side, y, z], r, r);
-        self.tube(&on, &[joint(0.02, -0.006, -0.012, 0.016), joint(0.043, -0.012, -0.036, 0.0145), joint(0.053, -0.02, -0.064, 0.012), joint(0.051, -0.028, -0.086, 0.0105), joint(0.049, -0.031, -0.094, 0.005)], skin, 0.0);
     }
 
     fn handle(&mut self, on: &Stand) {

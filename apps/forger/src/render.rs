@@ -82,6 +82,7 @@ pub mod figures;
 mod swing;
 #[path = "render/grasp.rs"]
 pub mod grasp;
+mod limb;
 #[path = "render/detail.rs"]
 pub mod detail;
 #[path = "render/skin.rs"]
