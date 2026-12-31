@@ -45,6 +45,7 @@ fn main() {
             "--" => files.extend(words.by_ref()),
             "--help" => return help(),
             other if other.len() > 2 && other.starts_with("-d") => dest_dir = String::from(&other[2..]),
+            other if other.starts_with("--") => {}
             // Options of other systems such as -o and -q change nothing here.
             other if other.len() > 1 && other.starts_with('-') => list_only |= other.contains('l'),
             _ => files.push(word),

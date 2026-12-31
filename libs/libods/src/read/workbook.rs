@@ -249,7 +249,7 @@ fn validate(book: &mut Workbook, sheet: SheetId, waiting: &Waiting, areas: Vec<A
     }
     let Some(first) = areas.first().map(|area| area.first) else { return true };
     let base = condition::address(book, sheet, &waiting.base).map_or(first, |(_, area)| area.first);
-    let home = Home { book, sheet, down: i64::from(first.row) - i64::from(base.row), right: i64::from(first.column) - i64::from(base.column) };
+    let home = Home { book, sheet, down: i64::from(first.row) - i64::from(base.row), right: i64::from(first.column) - i64::from(base.column), base };
     let Some(allow) = condition::allow(&waiting.condition, &home) else { return false };
     let rule = Validation { areas, allow, ..waiting.rule.clone() };
     if let Some(sheet) = book.sheet_mut(sheet) {

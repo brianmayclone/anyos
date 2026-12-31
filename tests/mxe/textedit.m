@@ -131,6 +131,25 @@ static NSColor *shown(NSTextView *v, NSPoint p) {
   [NSGraphicsContext restoreGraphicsState];
   return [b colorAtX:(NSInteger)p.x y:(NSInteger)p.y];
 }
+// The brightest and the darkest place of text on a clear background, in units of 1/255.
+static void range_of(NSTextView *v, int *low, int *high) {
+  NSBitmapImageRep *b = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:400 pixelsHigh:200 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  NSGraphicsContext *g = [NSGraphicsContext graphicsContextWithBitmapImageRep:b];
+  [NSGraphicsContext saveGraphicsState]; [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:g.CGContext flipped:YES]];
+  [v drawRect:v.bounds]; [NSGraphicsContext restoreGraphicsState]; *low = 255; *high = -1;
+  for (NSInteger i = 0; i < 400 * 200; i++) { const uint8_t *q = b.bitmapData + i * 4; if (q[3] < 200) continue; if (q[1] < *low) *low = q[1]; if (q[1] > *high) *high = q[1]; }
+}
+// A color that the program sets before or after the text, and one that follows the appearance.
+static void colors(void) {
+  NSTextView *v = [[Console alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)]; v.richText = NO; v.drawsBackground = NO; v.font = [NSFont systemFontOfSize:40]; int low, high;
+  v.textColor = [NSColor colorWithDeviceRed:0 green:1 blue:0 alpha:1]; v.string = @"HHH"; range_of(v, &low, &high); CHECK(low >= 200 && high == 255);
+  CHECK([[v.textStorage attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] pointSize] == 40);
+  v.textColor = [NSColor colorWithDeviceRed:1 green:0 blue:0 alpha:1]; range_of(v, &low, &high); CHECK(low == 0 && high == 0);
+  NSAppearance *before = NSApp.appearance; v.textColor = NSColor.textColor;
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]; range_of(v, &low, &high); CHECK(high > 150 && low > 150);
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua]; range_of(v, &low, &high); CHECK(high >= 0 && high < 60); NSApp.appearance = before;
+  v = [[Console alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)]; v.string = @"ab"; [v setTextColor:NSColor.redColor range:NSMakeRange(0, 2)]; v.string = @"cd"; CHECK([[v.textStorage attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] isEqual:NSColor.redColor]);
+}
 static void looks(void) {
   NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
   Owner *o = [Owner new];
@@ -416,7 +435,7 @@ static void documents(void) {
 
 int main(void) { @autoreleasepool {
   [NSApplication sharedApplication];
-  ends(); keys(); pointer(); looks(); size(); back(); saved(); told(); files(); documents();
+  ends(); keys(); pointer(); colors(); looks(); size(); back(); saved(); told(); files(); documents();
   printf("textedit: %d checks, %d failures\n", checks, failures);
   return failures != 0;
 } }
