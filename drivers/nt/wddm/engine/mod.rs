@@ -280,18 +280,40 @@ impl<G: Ground> Engine<G> {
         self.books.pager = Some(pager);
         // From here on the driver may ask for memory of its own.
         self.device = self.create_device(driver::SYSTEM, self.books.process, DEVICE_SYSTEM)?;
-        self.write_system()?;
+        self.write_system(true)?;
         self.books.context = self.create_context(driver::SYSTEM, self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?.handle;
         self.line.context = self.books.context;
+        // Some drivers write nothing without this context and still report success.
+        self.write_system(true)?;
         self.set_root(self.books.context, root);
-        self.fill_own()
+        if !self.system_written() {
+            // The driver may have entries of its own in the root now.
+            self.write_system(false)?;
+        }
+        // With empty tables the card would only run into faults.
+        if self.system_written() { self.fill_own() } else { Err(INVALID) }
+    }
+
+    /// Does the memory of the card hold something in each table that points further?
+    /// The top one does not count, as the driver writes there too.
+    fn system_written(&self) -> bool {
+        let Some(pager) = self.books.pager.as_ref() else { return false };
+        let read = |at: u64| unsafe { ((self.books.window + at) as *const u64).read_volatile() };
+        pager.tables().again().iter().filter(|u| u.level + 1 < self.books.card.levels.len()).all(|update| {
+            let start = update.table.offset - self.books.base.offset;
+            (0..u64::from(self.books.card.levels[update.level].bytes) / 8).any(|i| read(start + i * 8) != 0)
+        })
     }
 
     /// Writes all page tables of the system, for a card that has none of them.
-    fn write_system(&mut self) -> Result<()> {
+    /// `clean`: also empties the top one.
+    fn write_system(&mut self, clean: bool) -> Result<()> {
         let books = &self.books;
         let pager = books.pager.as_ref().ok_or(INVALID)?;
-        let mut list = vec![paging::empty(pager.tables(), None, books)?];
+        let mut list = Vec::new();
+        if clean {
+            list.push(paging::empty(pager.tables(), None, books)?);
+        }
         list.extend(paging::pointers(pager.tables(), &pager.tables().again(), None, books)?);
         let memory = Physical::computer(self.line.pages.physical());
         let bytes = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;

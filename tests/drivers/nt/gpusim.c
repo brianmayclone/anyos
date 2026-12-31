@@ -419,6 +419,8 @@ static API u32 build(void *adapter, u8 *p) {
 	if (gpusim_large && (kind == 5 || kind == 6)) return INVALID;  // nothing here is used without page tables
 	if (kind == 11 && !AT(void *, p, 0)) {                 // at once, by the processor
 		if (AT(u32, w, 80)) return INVALID;
+		// The large one says nothing about it, and writes nothing.
+		if (gpusim_large && !AT(void *, p, 296)) return OK;
 		for (u32 i = 0; i < AT(u32, w, 44); i++)
 			AT(u64 *, w, 16)[AT(u32, w, 40) + i] = own(entries[repeat ? 0 : i * 2], entries[repeat ? 1 : i * 2 + 1]);
 		return OK;
