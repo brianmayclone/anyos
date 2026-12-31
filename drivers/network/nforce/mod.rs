@@ -86,9 +86,16 @@ fn attach(p: &PciDevice) -> Result<()> {
     let chip = chip::take_over(&mut regs, kind)?;
     let place = (p.bus, p.device, p.function);
     let known = ADDRESS.lock().filter(|(at, _)| *at == place).map(|(_, mac)| mac);
-    let mac = known.or_else(|| chip::address(&regs, &kind)).ok_or("no valid address")?;
+    let ready = known.or_else(|| chip::address(&regs, &kind)).ok_or("no valid address");
+    let ready = ready.and_then(|mac| Ok((mac, Rings::new(kind.limit).ok_or("out of memory")?)));
+    let (mac, rings) = match ready {
+        Ok(ready) => ready,
+        Err(why) => {
+            chip::let_go(&mut regs, &kind);
+            return Err(why);
+        }
+    };
     *ADDRESS.lock() = Some((place, mac));
-    let rings = Rings::new(kind.limit).ok_or("out of memory")?;
     if let Err(why) = chip::start(&mut regs, &chip, &rings.places(), mac) {
         // The rings go back to the system, so the chip must let go of them.
         chip::stop(&mut regs, &chip);

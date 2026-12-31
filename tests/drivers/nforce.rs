@@ -444,6 +444,11 @@ fn the_management_keeps_its_way_through() {
         chip::hand_back(&mut m, &chip, MAC);
         assert_eq!(m.get(SENDER) & 0xf000, 0);
     }
+    // Without a port the driver gives up, and the management goes on.
+    let mut m = Model::new([0xffff; 2]);
+    m.set(SENDER, ACTIVE | 1);
+    assert!(chip::take_over(&mut m, chip::kind(0x760, 0xa1).unwrap()).is_err());
+    assert_eq!(m.get(SENDER) & 0xf000, 0);
     // One that holds on to the adapter or does not answer
     for change in [(|m| m.set(SENDER, ACTIVE | 0x100)) as fn(&mut Model), |m| m.answers = false] {
         let mut m = Model::new(GENERIC);
@@ -451,7 +456,7 @@ fn the_management_keeps_its_way_through() {
         change(&mut m);
         let (chip, _rings) = try_start(&mut m, 0x760, 0xa1).unwrap();
         assert!(!chip.shared && chip::works(&m));
-        assert!(m.now.get() < 7_000_000);
+        assert!(m.now.get() < 3_000_000);
     }
 }
 

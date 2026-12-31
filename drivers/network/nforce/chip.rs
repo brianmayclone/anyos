@@ -80,7 +80,13 @@ pub fn take_over<B: Bus>(bus: &mut B, kind: Kind) -> Result<Chip> {
     let mut chip = Chip { kind, shared, port_ready, port: Default::default() };
     stop(bus, &chip);
     bus.change32(ADAPTER, RUNNING, 0);
-    chip.port = port::find(bus).ok_or("no port found")?;
+    match port::find(bus) {
+        Some(port) => chip.port = port,
+        None => {
+            let_go(bus, &kind);
+            return Err("no port found");
+        }
+    }
     Ok(chip)
 }
 
@@ -91,10 +97,12 @@ fn management<B: Bus>(bus: &mut B) -> (bool, bool) {
     const OURS: u32 = 0xf000;
     const READY: u32 = 1 << 16;
     const FAILED: u32 = 1 << 17;
+    /// A second for each question, or starting the computer takes too long
+    const PATIENCE: u32 = 100;
     if bus.read32(SENDER) & ACTIVE != ACTIVE {
         return (false, false);
     }
-    if !bus.until(500, 10_000, |b| b.read32(SENDER) & THEIRS == 0) {
+    if !bus.until(PATIENCE, 10_000, |b| b.read32(SENDER) & THEIRS == 0) {
         return (false, false);
     }
     let ours = (0..2).any(|_| {
@@ -110,7 +118,7 @@ fn management<B: Bus>(bus: &mut B) -> (bool, bool) {
     let before = bus.read32(SENDER);
     bus.write32(ASK_VERSION, 1);
     bus.write32(SENDER, before ^ 1 << 20);
-    let answered = bus.until(500, 10_000, |b| (b.read32(SENDER) ^ before) & READY != 0);
+    let answered = bus.until(PATIENCE, 10_000, |b| (b.read32(SENDER) ^ before) & READY != 0);
     if !answered || bus.read32(SENDER) & FAILED != 0 {
         return (false, false);
     }
@@ -174,6 +182,13 @@ fn set_address<B: Bus>(bus: &mut B, mac: [u8; 6]) {
     bus.write32(ADDRESS + 4, u32::from_le_bytes([mac[4], mac[5], 0, 0]));
 }
 
+/// The management may use the adapter alone again.
+pub fn let_go<B: Bus>(bus: &mut B, kind: &Kind) {
+    if kind.managed {
+        bus.change32(SENDER, 0xf000, 0);
+    }
+}
+
 /// Leaves the address as the next driver expects it.
 pub fn hand_back<B: Bus>(bus: &mut B, chip: &Chip, mut mac: [u8; 6]) {
     if chip.kind.reversed {
@@ -181,9 +196,7 @@ pub fn hand_back<B: Bus>(bus: &mut B, chip: &Chip, mut mac: [u8; 6]) {
         set_address(bus, mac);
         bus.change32(SEND_POLL, IN_ORDER, 0);
     }
-    if chip.kind.managed {
-        bus.change32(SENDER, 0xf000, 0);
-    }
+    let_go(bus, &chip.kind);
 }
 
 fn everyone<B: Bus>(bus: &mut B, filter: u32) {
