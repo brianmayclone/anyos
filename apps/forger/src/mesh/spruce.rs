@@ -78,10 +78,7 @@ pub fn build(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, cx:
         let from = out.len();
         for y in 1..=chunk.max_y {
             if matches!(chunk.get(x, y, z), block::WOOD_LOG | block::NEEDLES) && stem(world, wx, y as i32, wz) {
-                layer(out, cards, world, [wx, y as i32, wz], far);
-                if bare {
-                    layer(out, cards, world, [wx, y as i32, wz], true);
-                }
+                layer(out, cards, world, [wx, y as i32, wz], far, bare);
             }
         }
         if far {
@@ -133,7 +130,7 @@ fn cones(out: &mut Vec<f32>, world: &World, [x, low, z]: [i32; 3], top: i32) {
     }
 }
 
-fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i32; 3], far: bool) {
+fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i32; 3], far: bool, bare: bool) {
     let [x, y, z] = at;
     let seed = hash(x, y, z);
     let tree = hash(x, 11, z);
@@ -166,7 +163,7 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
             let (s, c) = sin_cos(i as f32 * (2. * PI / 3.) + unit(tree, 0));
             let side = [-s, 0., c];
             foliage::fold(out, foot, axis, scale(side, 0.115), block::NEEDLES, light * 0.68);
-            if !far {
+            if !far && !bare {
                 foliage::spray(&mut cards.main, foot, axis, scale(side, 0.24), [c, 0.5, s], seed.wrapping_add(i), tone, light);
             }
         }
@@ -205,8 +202,10 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
         // The narrow folded centre catches the light between the hanging
         // shoots, and still casts a shadow when cutout textures are absent.
         foliage::fold(out, add(root, scale(axis, 0.12)), scale(axis, 0.86), scale(side, width * 0.65), block::NEEDLES, light * 0.54);
-        if far {
+        if far || bare {
             foliage::fold(out, root, axis, scale(side, -width * 1.95), block::NEEDLES, light);
+        }
+        if far {
             continue;
         }
         // A pair of forked shoulders fills the wedge between spokes.
@@ -244,6 +243,9 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
                 }
                 (start, along, across)
             };
+            if bare {
+                continue;
+            }
             foliage::spray(
                 if j < 4 { &mut cards.main } else { &mut cards.close },
                 start,
@@ -298,7 +300,7 @@ fn a_single_leader_rises_above_the_last_whorl() {
     world.chunks.insert((0, 0), chunk);
     for far in [false, true] {
         let (mut out, mut cards) = (Vec::new(), foliage::Sprays::default());
-        layer(&mut out, &mut cards, &world, [8, 89, 8], far);
+        layer(&mut out, &mut cards, &world, [8, 89, 8], far, false);
         let mut high = 0.0f32;
         for v in [&out, &cards.main, &cards.close].into_iter().flat_map(|m| m.chunks_exact(super::FLOATS_PER_VERTEX)) {
             high = high.max(v[1]);
@@ -308,4 +310,41 @@ fn a_single_leader_rises_above_the_last_whorl() {
         }
         assert!(high > 90.25, "leader ends at {high}");
     }
+}
+
+/// Boughs without shoots are built in one go: the wood of the near ones, the
+/// broad needles of the distance, and no face twice.
+#[test]
+fn bare_boughs_have_no_face_twice() {
+    use crate::world::Chunk;
+    let mut world = World::new(1);
+    let mut chunk = Chunk::new();
+    chunk.set(8, 79, 8, block::GRASS);
+    for y in 80..88 {
+        chunk.set(8, y, 8, block::WOOD_LOG);
+    }
+    for (x, y, z) in (6..=10).flat_map(|x| (83..88).flat_map(move |y| (6..=10).map(move |z| (x, y, z)))) {
+        if (x, z) != (8, 8) {
+            chunk.set(x, y, z, block::NEEDLES);
+        }
+    }
+    chunk.set(8, 88, 8, block::NEEDLES);
+    world.chunks.insert((0, 0), chunk);
+    let faces = |bare| {
+        let (mut out, mut cards) = (Vec::new(), foliage::Sprays::default());
+        build(&mut out, &mut cards, &world, 0, 0, false, bare);
+        assert_eq!(cards.main.is_empty() && cards.close.is_empty(), bare);
+        let mut all: Vec<Vec<[u32; 3]>> = Vec::new();
+        for t in out.chunks_exact(3 * super::FLOATS_PER_VERTEX) {
+            let mut t: Vec<_> = t.chunks_exact(super::FLOATS_PER_VERTEX).map(|v| [v[0], v[1], v[2]].map(f32::to_bits)).collect();
+            t.sort();
+            all.push(t);
+        }
+        all.sort();
+        let count = all.len();
+        all.dedup();
+        assert_eq!(all.len(), count, "faces twice");
+        count
+    };
+    assert!(faces(true) > faces(false));
 }

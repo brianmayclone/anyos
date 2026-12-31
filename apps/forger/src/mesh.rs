@@ -471,9 +471,6 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
         }
     }
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
-    if bare {
-        sprays = Default::default();
-    }
     let mut vertices = Vec::with_capacity(
         vertex_count as usize * FLOATS_PER_VERTEX
             + plants.trees.len() + crowns.len() + hulls.len()
