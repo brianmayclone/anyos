@@ -9646,7 +9646,8 @@
   "The fonts of the system have no “{}”. A question mark takes its place.": "Las fuentes del sistema no tienen «{}». En su lugar aparece un signo de interrogación.",
   "The pages of this file cannot be added.": "No se pueden añadir las páginas de este archivo.",
   "The signature does not cover your changes and may become invalid.": "La firma no cubre tus cambios y puede dejar de ser válida.",
-  "The content stays in the file until you save the other pages as a new file.": "El contenido permanece en el archivo hasta que guardes las demás páginas como archivo nuevo.",
+  "The page disappears. Its content stays in the file until you save the other pages as a new file.": "La página desaparece. Su contenido permanece en el archivo hasta que guardes las demás páginas como archivo nuevo.",
+  "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Las páginas desaparecen. Su contenido permanece en el archivo hasta que guardes las demás páginas como archivo nuevo.",
   "This PDF file is damaged and has no pages.": "Este archivo PDF está dañado y no tiene páginas.",
   "This PDF file is protected with a password. It cannot be opened yet.": "Este archivo PDF está protegido con contraseña. Todavía no se puede abrir.",
   "This is not a PDF file.": "Esto no es un archivo PDF.",
@@ -9657,5 +9658,8 @@
   "Use another font?": "¿Usar otra fuente?",
   "Use another font": "Usar otra fuente",
   "This line could not be changed.": "No se pudo cambiar esta línea.",
-  "Page {} / {}": "Página {} / {}"
+  "Page {} / {}": "Página {} / {}",
+  "Save as…": "Guardar como…",
+  "Select all": "Seleccionar todo",
+  "Actual size": "Tamaño real"
 }

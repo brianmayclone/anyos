@@ -84,7 +84,7 @@ pub fn menu() -> ui::MenuBarBuilder {
         .menu(t("File"))
         .item_with_keys(OPEN, t("Open..."), "Ctrl+O", 0)
         .item_with_keys(SAVE, t("Save"), "Ctrl+S", 0)
-        .item_with_keys(SAVE_AS, t("Save As..."), "Ctrl+Shift+S", 0)
+        .item_with_keys(SAVE_AS, t("Save as…"), "Ctrl+Shift+S", 0)
         .separator()
         .item(ADD_FILE, t("Add pages from a file…"), 0)
         .item(EXTRACT, t("Save pages as a new file…"), 0)
@@ -98,7 +98,7 @@ pub fn menu() -> ui::MenuBarBuilder {
         .item_with_keys(REDO, t("Redo"), "Ctrl+Shift+Z", 0)
         .separator()
         .item_with_keys(COPY, t("Copy"), "Ctrl+C", 0)
-        .item_with_keys(SELECT_ALL, t("Select All"), "Ctrl+A", 0)
+        .item_with_keys(SELECT_ALL, t("Select all"), "Ctrl+A", 0)
         .separator()
         .item_with_keys(FIND, t("Find"), "Ctrl+F", 0)
         .item_with_keys(FIND_NEXT, t("Find next"), "F3", 0)
@@ -139,7 +139,7 @@ pub fn menu() -> ui::MenuBarBuilder {
         .menu(t("View"))
         .item_with_keys(ZOOM_IN, t("Zoom in"), "Ctrl++", 0)
         .item_with_keys(ZOOM_OUT, t("Zoom out"), "Ctrl+-", 0)
-        .item_with_keys(FULL_SIZE, t("Actual Size"), "Ctrl+0", 0)
+        .item_with_keys(FULL_SIZE, t("Actual size"), "Ctrl+0", 0)
         .item(FIT_WIDTH, t("Fit to width"), 0)
         .item(FIT_PAGE, t("Fit to window"), 0)
         .separator()
@@ -405,8 +405,8 @@ pub fn show_state() {
             Kind::Arrow if *id == SHAPE => "arrow-up-right",
             _ => glyph,
         };
-        button.set_color(if on { tc.accent } else { tc.toolbar_bg });
-        button.set_system_icon(glyph, ui::IconType::Outline, if on { 0xffff_ffff } else { tc.text }, 19);
+        button.set_color(if on { tc.control_bg } else { tc.toolbar_bg });
+        button.set_system_icon(glyph, ui::IconType::Outline, if on { tc.accent } else { tc.text }, 19);
         button.set_enabled(can);
     }
     let style = chosen_note().filter(|n| can_style(n.kind)).map_or(a.styles[style_of(a.tool)].clone(), |n| n.style);
@@ -570,7 +570,7 @@ pub fn run(id: u32) {
         REMOVE_PAGES => {
             let pages = a.thumbs.chosen(a.page);
             let question = if pages.len() == 1 { anyos_std::i18n::tf("Delete page {}?", &[&(pages[0] + 1)]) } else { anyos_std::i18n::tf("Delete {} pages?", &[&pages.len()]) };
-            let detail = t("The content stays in the file until you save the other pages as a new file.");
+            let detail = t(if pages.len() == 1 { "The page disappears. Its content stays in the file until you save the other pages as a new file." } else { "The pages disappear. Their content stays in the file until you save the other pages as a new file." });
             ui::MessageBox::question(&a.win, t("Delete pages…").trim_end_matches(['…', ' ']), &question, detail, t("Delete"), true, move |yes| {
                 if !yes {
                     return;

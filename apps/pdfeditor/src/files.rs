@@ -96,7 +96,7 @@ pub fn save() {
 }
 
 fn ask_place(name: &str) -> Option<String> {
-    ui::FilePanel { owner: app().win.id(), save: true, folder: folder(), name, title: t("Save As..."), types: &[("PDF", "pdf")], first_type: 1, complete: true, ..Default::default() }.run().into_iter().next()
+    ui::FilePanel { owner: app().win.id(), save: true, folder: folder(), name, title: t("Save as…"), types: &[("PDF", "pdf")], first_type: 1, complete: true, ..Default::default() }.run().into_iter().next()
 }
 /// Says whether the file is safe.
 pub fn save_as() -> bool {
@@ -216,7 +216,7 @@ fn read_picture(path: &str) -> Option<libpdf::Picture> {
     let data = fs::read_to_vec(path).ok()?;
     let info = libimage_client::probe(&data)?;
     let (width, height) = (info.width as usize, info.height as usize);
-    let count = width.checked_mul(height).filter(|n| *n > 0 && *n < 100_000_000)?;
+    let count = width.checked_mul(height).filter(|n| *n > 0 && *n < 100_000_000 && width.max(height) < 100_000)?;
     let mut points = anyos_std::vec![0u32; count];
     let mut scratch = anyos_std::vec![0u8; info.scratch_needed as usize];
     libimage_client::decode(&data, &mut points, &mut scratch).ok()?;
