@@ -44,8 +44,8 @@ def machine(command, args, memory):
     command += ["-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=131072"]
     place = f"addr={SLOT}"
     if args.machine == "q35":
-        command += ["-machine", "q35", "-device", f"pcie-root-port,id=port,chassis=1,slot=1,addr={SLOT}"]
-        place = "bus=port,addr=0"
+        command += ["-machine", "q35", "-device", f"pcie-root-port,id=slot8,chassis=1,slot=1,addr={SLOT}"]
+        place = "bus=slot8,addr=0"
     if args.rehearse:
         return command + ["-device", f"virtio-gpu-pci,{place}"]
     return command + ["-device", f"vfio-pci,host={args.card},{place},rombar=0"]

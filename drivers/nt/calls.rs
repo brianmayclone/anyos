@@ -124,8 +124,10 @@ pub(super) fn follow(name: &str, target: u64) -> u64 {
     ON.store(true, Ordering::Relaxed);
     let end = &raw const __text_end as u64;
     let mut list = IMPORTS.lock();
-    // These come between all others and say nothing.
-    const QUIET: [&str; 8] = [
+    // The first gets its argument in a register that a call may change. The
+    // others come between all calls and say nothing.
+    const QUIET: [&str; 9] = [
+        "__chkstk",
         "KeGetCurrentIrql", "KfRaiseIrql", "KeLowerIrql", "KeGetCurrentProcessorNumberEx", "PsGetCurrentProcessId",
         "KeEnterCriticalRegion", "KeLeaveCriticalRegion", "KeQueryPerformanceCounter",
     ];
