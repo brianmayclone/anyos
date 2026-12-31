@@ -296,7 +296,13 @@ pub fn handle_scancode(scancode: u8) {
     let is_e0 = *e0_lock;
     *e0_lock = false;
     drop(e0_lock);
+    handle_key(scancode, is_e0);
+}
 
+/// A whole key: its scancode, with bit 7 for the release, and whether E0 came
+/// before it. For sources that know both at once. They must not share the
+/// prefix with a keyboard whose bytes may arrive in between.
+pub fn handle_key(scancode: u8, is_e0: bool) {
     let pressed = scancode & 0x80 == 0;
     let code = scancode & 0x7F;
     if is_e0 && matches!(code, 0x2A | 0x36) {

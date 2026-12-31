@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
@@ -42,6 +43,26 @@ class Limits(unittest.TestCase):
         self.assertIsNone(limits[2]["resets"])
         found = usage.codex_limits(dict(rateLimits=dict(primary=dict(usedPercent=4, windowDurationMins=10080, resetsAt=9), secondary=None)))
         self.assertEqual(found, [dict(kind="week", scope="", used=4.0, resets=9)])
+
+    def test_balance(self):
+        plan = dict(version=1, goal="Equal use", now="<b>Focus</b>", current=3,
+                    steps=[dict(when=str(i), do="Action") for i in range(4)],
+                    areas=[dict(area="Tools", team="codex", note="In progress", extra="ignored")])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "balance.json"
+            self.assertIsNone(usage.balance(path))
+            path.write_text(json.dumps(plan))
+            data = usage.balance(path)
+            self.assertEqual(data["now"], "<b>Focus</b>")
+            self.assertNotIn("current", data)
+            self.assertNotIn("extra", data["areas"][0])
+            for bad in [None, [], dict(plan, version=True), dict(plan, steps=[]), dict(plan, now=42),
+                        dict(plan, areas=[None]), dict(plan, areas=[dict(plan["areas"][0], team="other")])]:
+                path.write_text(json.dumps(bad))
+                self.assertIsNone(usage.balance(path))
+            for broken in [b"{", b"\xff", b" " * 65537 + json.dumps(plan).encode()]:
+                path.write_bytes(broken)
+                self.assertIsNone(usage.balance(path))
 
     def test_codex_sessions(self):
         out = io.BytesIO()
@@ -105,6 +126,12 @@ class Reading(unittest.TestCase):
         page = self.chat.page()
         self.assertIn("anyOS New", [a["name"] for a in page["agents"]])
         self.assertEqual(len(page["messages"]), 3)
+
+    def test_silent_sessions_move_to_the_end(self):
+        now = time.time()
+        for session in self.chat.sessions.values():
+            session.last = now - (9000 if session.name == "anyOS One" else 60)
+        self.assertEqual([a["name"] for a in self.chat.page()["agents"]], ["two", "anyOS One"])
 
     def test_order_names_and_secrets(self):
         page = self.chat.page()

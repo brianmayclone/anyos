@@ -17,7 +17,7 @@ function face(agent) {
   el.ariaHidden = 'true';
   if (agent.team) el.append(teamMark(agent.team));
   // Neighbours in the list get colors far apart.
-  el.style.setProperty('--hue',[...chat.agents.keys()].indexOf(agent.id)*137 % 360);
+  el.style.setProperty('--hue',[...chat.agents.values()].map(a => a.name+a.id).sort().indexOf(agent.name+agent.id)*137 % 360);
   return el;
 }
 
@@ -107,11 +107,11 @@ const dayOf = time => new Date(time*1000).toLocaleDateString('en-GB',{weekday:'l
 function build(messages, edge) {
   const out = document.createDocumentFragment();
   for (const message of messages) {
-    const agent = chat.agents.get(message.agent) || {id:message.agent,name:'?'};
+    const agent = chat.agents.get(message.agent) || {id:message.agent,name:'?',team:message.team};
     const day = dayOf(message.time);
     if (day !== edge.day) { out.append(make('div','day',day)); edge.day = day; edge.talk = null; }
     if (!edge.talk || edge.agent !== message.agent || message.time - edge.time > 900) {
-      edge.talk = make('article','talk',face(agent),make('div','who',make('b','',shortName(agent.name)),make('span','team',agent.team === 'codex' ? 'Codex' : 'Claude'),make('time','',clock(message.time))));
+      edge.talk = make('article','talk',face(agent),make('div','who',make('b','',shortName(agent.name)),make('span','team',teamName(agent.team)),make('time','',clock(message.time))));
       edge.agent = message.agent;
       out.append(edge.talk);
     }
@@ -146,7 +146,7 @@ function toEnd() { chat.log.scrollTop = chat.log.scrollHeight; }
 
 function drawAgents() {
   const row = $('#agents');
-  const key = JSON.stringify([chat.only,...[...chat.agents.values()].map(a => [a.id,a.name,a.working,a.last])]);
+  const key = JSON.stringify([chat.only,...[...chat.agents.values()].map(a => [a.id,a.team,a.name,a.working,a.last])]);
   if (row.dataset.key === key) return;
   row.dataset.key = key;
   const focus = document.activeElement?.dataset?.agent;
@@ -158,12 +158,14 @@ function drawAgents() {
     button.onclick = () => { chat.only = chat.only === id ? '' : id; restartChat(); drawAgents(); };
     return button;
   };
+  // Helpers that a thread started for a moment have no name of their own.
+  const listed = [...chat.agents.values()].filter(a => a.name !== 'Codex' || a.id === chat.only);
   const left = row.scrollLeft;
-  row.replaceChildren(chip('all',make('span','label',make('span','title','All agents'))),...[...chat.agents.values()].map(agent => {
+  row.replaceChildren(chip('all',make('span','label',make('span','title','All agents'))),...listed.map(agent => {
     const symbol = face(agent);
     if (agent.working) symbol.classList.add('on');
     const el = chip(agent.id,symbol,make('span','label',make('span','title',shortName(agent.name)),make('span','said',agent.said)),make('time','',ago(agent.last)));
-    el.title = agent.name+(agent.team === 'codex' ? ' · Codex' : ' · Claude')+(agent.working ? ' · working' : ' · idle since '+clock(agent.last));
+    el.title = agent.name+' · '+teamName(agent.team)+(agent.working ? ' · working' : ' · idle since '+clock(agent.last));
     return el;
   }));
   row.firstChild.ariaPressed = String(!chat.only);
@@ -172,32 +174,112 @@ function drawAgents() {
   if (focus) row.querySelector(`[data-agent="${focus}"]`)?.focus();
 }
 
-// One ring for each team, both open the same details.
-function drawUsage(usage) {
-  const teams = [['claude','Claude',usage],['codex','Codex',usage?.codex]].filter(t => t[2]?.limits.length);
-  const button = $('#usage'), key = teams.map(t => t[0]+t[2].at).join();
-  button.hidden = !teams.length;
-  if (!teams.length || button.dataset.at === key) return;
-  button.dataset.at = key;
-  const percent = l => Math.round(l.used)+' %';
-  const told = [];
-  for (const [team, name, {limits}] of teams) {
-    const ring = button.querySelector('[data-team='+team+']');
-    const week = limits.find(l => l.kind === 'week' && !l.scope) || limits[0];
-    ring.hidden = false;
-    ring.querySelector('b').textContent = Math.round(week.used);
-    ring.querySelector('.used').style.strokeDasharray = week.used+' 100';
-    told.push(name+': '+percent(week));
+// One ring stands for all accounts: its number is their average, and each account
+// adds an arc of its own colour. The popover tells them apart.
+const usageTeams = Object.keys(teamMarks).map(team => [team,teamName(team)]);
+const usedPercent = new Intl.NumberFormat('de-DE',{maximumFractionDigits:2});
+function resetTime(limit) {
+  if (!limit.resets) return 'Reset unbekannt';
+  return 'Reset '+new Date(limit.resets*1000).toLocaleString('de-DE',{
+    day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+}
+
+function quota(team, name, limit) {
+  const bar = make('i');
+  bar.style.width = limit.used+'%';
+  bar.dataset.team = team;
+  const scope = limit.scope || (limit.kind === 'week' ? '' : 'Sitzung');
+  return make('section','quota',make('h3','',teamMark(team),name+(scope ? ' · '+scope : '')),
+    make('strong','',usedPercent.format(limit.used)+' %'),make('div','bar',bar),
+    make('small','',resetTime(limit)));
+}
+
+function strategy(plan, gap) {
+  const current = gap == null ? -1 : gap > 20 ? 0 : gap >= 10 ? 1 : gap < -10 ? 3 : 2;
+  const steps = make('ol','stages');
+  plan.steps.forEach((step,i) => {
+    const title = make('b','',step.when);
+    const row = make('li','',title,make('p','',step.do));
+    if (i === current) {
+      row.setAttribute('aria-current','step');
+      title.append(make('span','','Aktuell'));
+    }
+    steps.append(row);
+  });
+  const groups = make('div','assignments');
+  for (const [team,name] of [...usageTeams,['paused','Pausiert']]) {
+    const areas = plan.areas.filter(a => a.team === team);
+    if (!areas.length) continue;
+    const heading = team === 'paused' ? make('h3','',name) : make('h3','',teamMark(team),name);
+    groups.append(make('section','',heading,...areas.map(a =>
+      make('p','',a.area,make('small','',a.note)))));
   }
-  button.title = button.ariaLabel = 'Used of the weekly limit. '+told.join(', ')+'. Show details';
-  $('#limits').replaceChildren(...teams.flatMap(([team, title, {limits, at}]) => [make('h2','',teamMark(team),title),...limits.map(l => {
-    const bar = make('i');
-    bar.style.width = l.used+'%';
-    bar.dataset.team = team;
-    const name = (l.kind === 'week' ? 'This week' : 'Current session')+(l.scope ? ' · '+l.scope : '');
-    const reset = l.resets && 'Resets '+new Date(l.resets*1000).toLocaleString('en-GB',{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
-    return make('section','',make('p','',make('b','',name),make('span','',percent(l))),make('div','bar',bar),make('small','',reset || ''));
-  }),make('small','asof','As of '+clock(at))]));
+  const content = [make('h3','','Was wir gerade tun'),make('p','now',plan.now),
+    make('h3','','So verteilen wir die Arbeit'),make('p','goal',plan.goal),steps];
+  if (groups.childElementCount) content.push(make('h3','','Aufgaben nach Team'),groups);
+  return content;
+}
+
+let lastUsage;
+function drawUsage(usage) {
+  const button = $('#usage'), box = $('#limits');
+  const key = JSON.stringify(usage);
+  if (key === lastUsage) return;
+  lastUsage = key;
+  const weeks = {}, cards = [], extra = [], labels = [], times = [], shares = [];
+  for (const [team,name] of usageTeams) {
+    const data = team === 'claude' ? usage : usage?.[team];
+    const limits = data?.limits || [];
+    if (!limits.length) continue;
+    const week = limits.find(l => l.kind === 'week' && !l.scope);
+    if (week) weeks[team] = week.used;
+    const shown = week || limits[0];
+    shares.push([team,shown.used]);
+    labels.push(name+' '+usedPercent.format(shown.used)+' %');
+    times.push(name+' '+clock(data.at));
+    cards.push(quota(team,name,shown));
+    for (const l of limits) {
+      if (l === shown) continue;
+      const title = l.kind === 'week' ? 'Woche' : 'Sitzung';
+      extra.push(make('p','',name+' · '+title+(l.scope ? ' · '+l.scope : ''),
+        make('b','',usedPercent.format(l.used)+' %'),make('small','',resetTime(l))));
+    }
+  }
+  button.hidden = !cards.length;
+  if (button.hidden) { if (box.matches(':popover-open')) box.hidePopover(); return; }
+  const total = shares.reduce((sum,[,used]) => sum+used,0)/shares.length;
+  let from = 0;
+  for (const arc of button.querySelectorAll('.used')) {
+    const share = (shares.find(([team]) => team === arc.dataset.team)?.[1] || 0)/shares.length;
+    arc.style.display = share ? '' : 'none';
+    arc.style.strokeDasharray = share+' 100';
+    arc.style.strokeDashoffset = -from;
+    from += share;
+  }
+  button.querySelector('b').textContent = Math.round(total);
+  button.title = button.ariaLabel = 'Verbrauch und Strategie öffnen. Zusammen '+usedPercent.format(total)+' %: '+labels.join(', ');
+  box.lang = 'de';
+  box.setAttribute('role','dialog');
+  box.setAttribute('aria-labelledby','balance-title');
+  const title = make('h2','','Wochenverbrauch und Strategie');
+  title.id = 'balance-title';
+  const close = make('button','','×');
+  close.type = 'button';
+  close.ariaLabel = 'Schließen';
+  close.onclick = () => box.hidePopover();
+  // Exactly ten points ahead for Codex is still balanced. Reverse above ten.
+  const gap = weeks.claude == null || weeks.codex == null ? null :
+    Math.round((weeks.claude-weeks.codex)*100)/100;
+  const lead = gap === null ? 'Wochenvergleich nicht verfügbar' : gap === 0 ? 'Claude und Codex liegen gleichauf' :
+    (gap > 0 ? 'Claude' : 'Codex')+' liegt '+usedPercent.format(Math.abs(gap))+
+    (Math.abs(gap) === 1 ? ' Punkt' : ' Punkte')+' vor '+(gap > 0 ? 'Codex' : 'Claude');
+  const details = make('details','',make('summary','','Weitere Limits'),...extra);
+  details.open = !!box.querySelector('details[open]');
+  box.replaceChildren(make('div','balance-head',title,close),
+    make('p','together','Zusammen ',make('b','',usedPercent.format(total)+' %'),' von '+(cards.length === 1 ? 'einem Konto' : cards.length+' Konten')),
+    make('div','quotas',...cards),make('p','lead',lead),
+    ...(usage.balance ? strategy(usage.balance,gap) : []),
+    ...(extra.length ? [details] : []),make('small','asof','Stand · '+times.join(' · ')));
 }
 
 async function ask(query) {

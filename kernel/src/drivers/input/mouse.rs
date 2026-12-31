@@ -3,7 +3,7 @@
 //! Processes IRQ12 byte streams into [`MouseEvent`]s with button state tracking.
 //! Supports 3-byte standard packets and 4-byte IntelliMouse packets (scroll wheel).
 
-use super::ps2::synaptics::{Fingers, Pad, Stream};
+use super::ps2::pads::{Decoder, Pad};
 use crate::sync::spinlock::Spinlock;
 #[path = "mouse_queue.rs"]
 mod queue;
@@ -84,7 +84,7 @@ struct MouseState {
     /// cursor even though the physical button is still held.
     pending_release: Option<MouseButtons>,
     /// A touchpad that tells where the fingers are, instead of packets of a mouse
-    pad: Option<(Stream, Fingers)>,
+    pad: Option<Decoder>,
     pad_buttons: u8,
 }
 
@@ -105,9 +105,9 @@ pub(crate) fn set_device_id(id: u8) {
 
 /// What the port has found, also after sleep.
 pub(crate) fn set_pad(pad: Option<Pad>) {
-    MOUSE_STATE.lock().pad = pad.map(|p| (Stream::default(), Fingers::new(p)));
+    MOUSE_STATE.lock().pad = pad.map(Decoder::new);
     if let Some(p) = pad {
-        crate::serial_println!("[OK] Synaptics touchpad {}.{}: {:?}", p.version.0, p.version.1, p);
+        crate::serial_println!("[OK] PS/2 touchpad: {:x?}", p);
     }
 }
 
@@ -116,20 +116,19 @@ pub(crate) fn set_pad(pad: Option<Pad>) {
 pub(crate) fn drop_partial_packet() {
     let mut state = MOUSE_STATE.lock();
     state.cycle = 0;
-    if let Some((stream, _)) = &mut state.pad {
-        stream.drop_partial();
+    if let Some(pad) = &mut state.pad {
+        pad.drop_partial();
     }
 }
 
 fn pad_byte(state: &mut MouseState, byte: u8) {
-    let Some((stream, fingers)) = &mut state.pad else { return };
-    if let Some(packet) = stream.push(byte) {
+    let Some(pad) = &mut state.pad else { return };
+    let (now, screen) = (crate::arch::x86::pit::get_ticks(), super::vmmouse::get_screen_size_pub());
+    let buttons = &mut state.pad_buttons;
+    if pad.push(byte, now, screen, |(dx, dy, wheel, b)| inject_relative(dx, dy, wheel, b, buttons)) {
         PS2_USED.store(true, core::sync::atomic::Ordering::Relaxed);
-        let (now, screen) = (crate::arch::x86::pit::get_ticks(), super::vmmouse::get_screen_size_pub());
-        let buttons = &mut state.pad_buttons;
-        fingers.packet(packet, now, screen, |(dx, dy, wheel, b)| inject_relative(dx, dy, wheel, b, buttons));
-    } else if stream.lost() {
-        crate::serial_println!("Synaptics touchpad: left its mode, goes on as a mouse");
+    } else if pad.lost() {
+        crate::serial_println!("PS/2 touchpad: left its mode, goes on as a mouse");
         inject_relative(0, 0, 0, 0, &mut state.pad_buttons);
         state.pad = None;
         state.cycle = 0;

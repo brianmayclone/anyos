@@ -55,6 +55,18 @@ class Orders(unittest.TestCase):
         with self.assertRaises(answers.Refused):
             self.orders.withdraw("stable", self.sent.append)
 
+    def test_move(self):
+        self.place()
+        later = time.time() + 30000
+        self.orders.move("stable", later, self.sent.append)
+        self.assertRegex(self.sent[1], r"verschoben: Das Stable-Release soll nicht bis .* Uhr, sondern bis .* Uhr erscheinen")
+        order = self.orders.orders()["stable"]
+        self.assertEqual((order["until"], order["focus"], order["note"]), (later, "Stabilize", "erst WLAN"))
+        for kind, until in (("testing", later), ("stable", later), ("stable", time.time()), ("stable", None)):
+            with self.assertRaises(answers.Refused):
+                self.orders.move(kind, until, self.sent.append)
+        self.assertEqual(len(self.sent), 2)
+
     def test_refused(self):
         for change in (dict(kind="other"), dict(until=time.time()), dict(until="now"), dict(until=float("nan")),
                        dict(until=time.time() + 1e9), dict(focus="x"), dict(note="x" * 501)):
@@ -111,6 +123,10 @@ class Page(Requests):
             cookie = self.post("sign-in", dict(pin="246810"))[1]
             self.assertEqual(self.post("release", body, cookie)[0], 200)
             self.assertEqual(deliver.call_args[0][0], "claude-main")
+            move = dict(kind="testing", until=time.time() + 9000)
+            self.assertEqual(self.post("release/move", move)[0], 409)
+            self.assertEqual(self.post("release/move", move, cookie)[0], 200)
+            self.assertEqual(self.http.releases.orders()["testing"]["until"], move["until"])
             self.assertEqual(self.post("release/withdraw", dict(kind="testing"), cookie)[0], 200)
         self.assertEqual(self.http.releases.orders(), {})
 

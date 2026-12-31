@@ -14,6 +14,27 @@ fn flash_status(raw: u32) -> Option<u32> {
     (raw != u32::MAX && raw & 0x4000 != 0).then_some(raw & 0xc020)
 }
 
+/// Main ME functions of mobile and desktop chipsets since Haswell. All have the
+/// first status word at 0x40 of their configuration space. The second function
+/// and the one for touch screens (iTouch) are left out, and so are servers.
+/// The list of IDs follows hw-me-regs.h of Linux 6.18.
+const ME: [u16; 31] = [
+    0x8c3a, 0x8cba, 0x9c3a, 0x9cba, // Lynx Point, Wildcat Point
+    0x9d3a, 0xa13a, 0xa2ba, // Sunrise Point, Kaby Point
+    0x9de0, 0xa360, // Cannon Point
+    0x02e0, 0x06e0, 0xa3ba, // Comet Point
+    0x34e0, 0x38e0, 0x4de0, // Ice Lake, Jasper Lake
+    0xa0e0, 0x43e0, // Tiger Lake
+    0x51e0, 0x54e0, 0x7a60, 0x7ae8, 0x7a68, // Alder Lake, Raptor Lake
+    0x7e70, 0x7f68, 0x7770, // Meteor Lake, Arrow Lake
+    0xa870, 0xe370, 0xe470, 0x4d70, // Lunar Lake, Panther Lake, Wildcat Lake
+    0x5a9a, 0x319a, // Apollo Lake, Gemini Lake
+];
+/// Device number of the ME on bus 0, or None if the ID is not one.
+fn me_slot(id: u16) -> Option<u8> {
+    ME.contains(&id).then_some(if matches!(id, 0x5a9a | 0x319a) { 0x0f } else { 0x16 })
+}
+
 fn firmware_status(raw: u32) -> Option<u32> {
     // HFSTS1 working state, operation state, error code and mode.
     (!matches!(raw, 0 | u32::MAX)).then_some(raw & 0x000f_ff0f)
@@ -101,7 +122,7 @@ mod native {
         fn sample(&self) -> Option<u32> {
             self.validate_identity()?;
             match self.pci.device_id {
-                0x02e0 | 0x51e0 => return firmware_status(self.config(0x40)),
+                id if me_slot(id).is_some() => return firmware_status(self.config(0x40)),
                 0x1903 => return thermal::read_package_dts().map(|v| v as u32),
                 _ => {}
             }
@@ -189,14 +210,14 @@ mod native {
             && p.bus == 0
             && p.prog_if == 0
             && p.header_type & 0x7f == 0
-            && matches!(
+            && (matches!(
                 (p.device_id, p.device, p.function, p.class_code, p.subclass),
                 (0x02f9, 0x12, 0, 0x11, 0x80)
                     | (0x1903, 4, 0, 0x11, 0x80)
                     | (0xa71d, 4, 0, 0x11, 0x80)
                     | (0x02a4 | 0x51a4, 0x1f, 5, 0x0c, 0x80)
-                    | (0x02e0 | 0x51e0, 0x16, 0, 7, 0x80)
-            )
+            ) || (me_slot(p.device_id) == Some(p.device)
+                && (p.function, p.class_code, p.subclass) == (0, 7, 0x80)))
     }
 
     pub fn probe(p: &PciDevice) -> Option<Box<dyn Driver>> {

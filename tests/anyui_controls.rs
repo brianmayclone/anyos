@@ -139,6 +139,14 @@ mod label;
 mod field_progress;
 #[path = "../libs/libanyui/src/controls/textfield.rs"]
 pub mod textfield;
+#[path = "../libs/libanyui/src/controls/searchfield.rs"]
+mod searchfield;
+#[path = "../libs/libanyui/src/controls/combobox.rs"]
+mod combobox;
+#[path = "../libs/libanyui/src/controls/autocomplete_textfield.rs"]
+mod autocomplete_textfield;
+#[path = "anyui/field_letters.rs"]
+mod field_letters;
 #[path = "../libs/libanyui/src/text_hit.rs"]
 mod text_hit;
 use libpixel::color;
@@ -694,10 +702,12 @@ fn slider_reaches_both_ends_under_the_thumb() {
     assert_eq!(s.value_from_x(215), 100);
 }
 
+fn text_base(text: &str) -> control::TextControlBase {
+    TextControlBase::new(ControlBase::new(1, 0, 0, 0, 240, 28)).with_text(text.as_bytes())
+}
+
 fn field(text: &str) -> textfield::TextField {
-    textfield::TextField::new(
-        TextControlBase::new(ControlBase::new(1, 0, 0, 0, 240, 28)).with_text(text.as_bytes()),
-    )
+    textfield::TextField::new(text_base(text))
 }
 
 #[test]

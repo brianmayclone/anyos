@@ -55,6 +55,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The app overview opens over a translucent, blurred background (#3072).
 - In Software Update, the arrows turn while anyOS checks for or installs updates. When a restart is needed, Restart now replaces Check for Updates, even if other updates are still available (#3071).
 - Sentences in the permission dialog and in the mail setup are no longer cut off, and the installer uses one name for the rescue account (#2813).
+- Search fields, combo boxes and fields with suggestions take umlauts, accents and other letters outside of plain ASCII, typed and pasted. They were dropped before (#3075).
 - The installer and Settings offer Spanish and Polish when their translations are installed. Spanish keyboards are available alongside the existing layouts (#3064).
 - On first start, a pencil writes the welcome greeting once in the language chosen during installation. With reduced motion, the complete greeting appears immediately (#3061).
 - You can use anyOS in Polish. File, folder and message counts use Polish plural forms (#3063).
@@ -112,9 +113,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - An Intel I217, I218, I219 or 82579 network adapter no longer keeps the computer from sleeping. The list of devices that can sleep did not know the names of these adapters. One that does not wake at once is started again until it works (#2713).
 - Wired network with NVIDIA nForce chipsets from the MCP51 to the MCP89, as in many computers from 2005 to 2010. Checked with a model of the chips, not yet on a real one (#2713).
 - Wired network with Intel 82577 and 82578, as in many business notebooks and office computers from 2010. Checked with a model of the chips, not yet on a real one (#2713).
+- Device Manager shows the state of the Intel Management Engine on chipsets from the fourth Core generation on. Until now it did so on two chipsets only. Checked with models, not yet on a real one (#3074).
 
 ### Keyboard, touchpads and audio
 
+- Special keys for brightness, volume and the radio switch work on notebooks that report them through Intel's button interfaces, as many of Dell and HP do. Checked with a model of the firmware, not yet on a real notebook (#3074).
+- Special keys that notebooks of Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo report through WMI work, such as muting the microphone. Checked with a model of the firmware, not yet on real notebooks (#3074).
 - After a short touchpad report with the same report ID, the next complete report sets a new starting position so the pointer does not jump.
 - HD Audio checks whether each speaker switched when headphones were plugged in or removed. It skips late codec replies before sending another command. If a reply never arrives, new commands to that codec remain blocked until the audio link resets.
 - HD Audio drops overwritten microphone samples when it detects that recording has overtaken the reader. A full turn of the recording buffer between position checks can still go undetected.

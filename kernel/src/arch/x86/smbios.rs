@@ -1,6 +1,8 @@
 //! The firmware's SMBIOS structure table, copied once at boot.
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+#[path = "smbios/system.rs"]
+mod system;
 
 /// `RawSMBIOSData`: calling method, major, minor and DMI revision, a 32-bit
 /// length and then the unchanged structures.
@@ -30,6 +32,11 @@ pub fn raw() -> Option<&'static [u8]> {
     let data = DATA.load(Ordering::Acquire);
     // SAFETY: published once with its size, never changed or freed.
     (!data.is_null()).then(|| unsafe { core::slice::from_raw_parts(data, SIZE.load(Ordering::Relaxed)) })
+}
+
+/// Maker and model of the computer
+pub(crate) fn computer() -> Option<(&'static [u8], &'static [u8])> {
+    system::names(raw()?.get(HEADER..)?)
 }
 
 /// The size of the raw data, copied when `room` suffices. 0 without a table,

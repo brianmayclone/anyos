@@ -295,7 +295,7 @@ impl ps2::Io for Controller {
                 0xf4 if self.touchpad.is_some() => self.touchpad.as_mut().unwrap().reporting = true,
                 0xf3 => self.next_sample_rate = true,
                 0xf2 => self.output.push_back((true, if self.basic_only { 0 } else { self.mouse_id })),
-                0xf6 | 0xf4 => (),
+                0xf6 | 0xf5 | 0xf4 => (),
                 _ => panic!("unexpected AUX command {byte:#x}"),
             }
             return;
@@ -920,7 +920,8 @@ fn touchpad_leaves_the_simple_mode_only_if_all_is_understood() {
     io.touchpad = Some(touchpad());
     let found = io.probe().unwrap();
     assert!(found.keyboard && found.mouse == Some(0));
-    assert_eq!(found.pad.map(|p| (p.version, p.stick)), Some(((8, 1), true)));
+    let told = fingers::synaptics(found.pad);
+    assert_eq!((told.version, told.stick), ((8, 1), true));
     let pad = io.touchpad.as_ref().unwrap();
     assert_eq!((pad.mode, pad.stick, pad.reporting), (0xc1, true, true));
 
@@ -947,7 +948,7 @@ fn touchpad_leaves_the_simple_mode_only_if_all_is_understood() {
 #[cfg(feature = "ps2-synaptics")]
 mod fingers {
     use super::*;
-    use ps2::synaptics::{Event, Fingers, Stream};
+    use ps2::pads::{synaptics::{Fingers, Stream}, touch::Event, Pad};
 
     const SCREEN: (u32, u32) = (1920, 1080);
     struct Bench {
@@ -959,7 +960,7 @@ mod fingers {
         fn new() -> Self {
             let mut io = Controller::new();
             io.touchpad = Some(touchpad());
-            Self { fingers: Fingers::new(io.probe().unwrap().pad.unwrap()), now: 0, events: Vec::new() }
+            Self { fingers: Fingers::new(synaptics(io.probe().unwrap().pad)), now: 0, events: Vec::new() }
         }
         fn send(&mut self, packet: [u8; 6]) {
             self.now += 12;
@@ -979,6 +980,10 @@ mod fingers {
             buttons.dedup();
             (all.iter().map(|e| e.0).sum(), all.iter().map(|e| e.1).sum(), all.iter().map(|e| e.2).sum(), buttons)
         }
+    }
+    pub fn synaptics(pad: Option<Pad>) -> ps2::pads::synaptics::Pad {
+        let Some(Pad::Synaptics(pad)) = pad else { panic!("{pad:?}") };
+        pad
     }
     fn packet(x: i32, y: i32, z: u8, w: u8, press: bool) -> [u8; 6] {
         [
