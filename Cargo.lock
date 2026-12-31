@@ -2377,6 +2377,16 @@ name = "libiso"
 version = "0.1.0"
 
 [[package]]
+name = "libiwork"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libdocx",
+ "libopc",
+ "libzip",
+]
+
+[[package]]
 name = "libjs"
 version = "0.1.0"
 dependencies = [

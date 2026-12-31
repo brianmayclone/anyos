@@ -235,6 +235,31 @@ fn what_is_lost_has_a_name() {
     assert_eq!(doc.losses, [Loss::TrackedChanges, Loss::Other("Text effects".into()), Loss::Forms]);
 }
 
+/// A footnote may have comments, a comment and a header no notes at all.
+#[test]
+fn comments_in_notes_stay_and_others_are_named() {
+    let sign = |kind, story| {
+        let mut one = Paragraph::new("x");
+        one.push_object(Object::Note { kind, story }, Span::default());
+        vec![Block::Paragraph(one.into())]
+    };
+    let mut doc = Document { body: sign(NoteKind::Foot, 0), ..Document::new() };
+    doc.stories = vec![
+        Story { blocks: sign(NoteKind::Comment, 1), ..Default::default() },
+        Story { blocks: vec![Block::text("Bemerkung")], ..Default::default() },
+    ];
+    assert_eq!(libdocx::losses(&doc), []);
+    let (again, _) = read(&write(&doc, None).unwrap()).unwrap();
+    let comments = again.stories.iter().filter(|story| paragraphs(&story.blocks)[0].text() == "Bemerkung").count();
+    let signs = again.stories.iter().flat_map(|story| paragraphs(&story.blocks)).flat_map(|p| p.objects().to_vec());
+    assert_eq!((comments, signs.filter(|o| matches!(o, Object::Note { kind: NoteKind::Comment, .. })).count()), (1, 1));
+    doc.stories.push(Story::default());
+    doc.stories[1].blocks = sign(NoteKind::End, 2);
+    assert_eq!(libdocx::losses(&doc), [Loss::Notes]);
+    doc.body = sign(NoteKind::Comment, 0);
+    assert_eq!(libdocx::losses(&doc), [Loss::Comments, Loss::Notes]);
+}
+
 /// The texts of the paragraphs after the file was read and written once.
 fn after_saving(body: &str) -> (Vec<String>, Vec<Loss>) {
     let (doc, origin) = read(&sample::file(&format!("<w:body>{body}</w:body>"), false)).unwrap();

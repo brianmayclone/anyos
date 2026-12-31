@@ -14,6 +14,7 @@ members = [
   "libs/libdocx",
   "libs/librtfdoc",
   "libs/libodt",
+    "libs/libiwork",
     "libs/libmsdoc",
   "system/init",
   "system/svc",
