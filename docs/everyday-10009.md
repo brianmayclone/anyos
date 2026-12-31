@@ -104,7 +104,7 @@ zeigte keine weiteren Einträge (#2985).
 | M19 | Thunderbird | Thunderbird 162.0 Universal | ja | – | Surf behält „macOS“ bei und liefert die DMG (#2978). Finder → Systemfreigabe → „Installed“, Status 0. Zwei Einträge „Thunderbird“ und zusätzlich „Thunderbird (Mac)“ im Appmenü (#2952). Die beiden gleichnamigen Einträge nennen keine Plattform (#3028). |
 | M20 | Zotero | Zotero 11.0 Universal | – | ja | „File → New Item → Book“ speichert „Buch M20 Datei“. Nach Kaltstart genau dieser eine Eintrag, Typ Book. „Quit Zotero“ endet mit Status 0 (#2977). Über die Werkzeugleiste erzeugten „Book“ und „Journal Article“ keinen sichtbaren Eintrag (#2985). |
 | R002 | Chrome | Chrome | ? | – | Surf, kein Download nach Klick. „Andere Plattformen“ zeigt zweimal „Default label“, die erste Liste enthält nur eine Leerzeile (#2867). |
-| R003 | Firefox | Firefox 162.0.2 Windows x64, Deutsch | ja | – | Surf, SHA-256 unverändert. Finder → Standardinstallation abgeschlossen, automatischen Start abgewählt. Beide Setup-Prozesse Status 0, Schreibtischsymbol sichtbar (#2866). regsvr32 endet mit 3, default-browser-agent mit 2147549183. Start offen (#2889). |
+| R003 | Firefox | Firefox 162.0.2 Windows x64, Deutsch | ja | – | Surf, SHA-256 unverändert. Finder → Standardinstallation abgeschlossen, automatischen Start abgewählt. Beide Setup-Prozesse Status 0, Schreibtischsymbol sichtbar (#2866). regsvr32 endet mit 3, default-browser-agent mit 2147549183. Start separat unter [Alltagsaufgaben](#nachtests-der-alltagsaufgaben) (#2889). |
 | R005 | Zoom Workplace | Zoom Workplace | ? | – | Surf zeigt nach „Client“ in der Fußzeile weiterhin keine Paketauswahl (#2869). Kein Download. |
 | R008 | Python (IDLE) | Python Install Manager 26.5 MSIX | nein | – | Surf, SHA-256 wie bei Python. Nach Finder-Doppelklick meldet anyOS eine nicht lesbare Paketsignatur. appxdeploy endet erneut mit 0x8009200D (#2875). |
 | R009 | Notepad++ | Notepad++ 8.9.9.1 x64 | ? | – | Offen. |
@@ -153,6 +153,13 @@ Im ersten Lauf speicherte ich das SSH-Profil `Probe27` für
 Beim zweiten Start war der Hostname leer und der Port stand auf 22.
 „Load“ stellte Hostname und Port 2227 wieder her. Eine Verbindung wurde
 nicht aufgebaut. Der Nachweis gilt für den Neustart der Anwendung.
+
+**R003 · Firefox 162.0.2 für Windows x64, Deutsch**
+Auf 0.6.10009 startete ich Firefox zweimal über die Verknüpfung auf dem
+Schreibtisch, ohne Internetzugriff. WXE lud beide Male `xul.dll`.
+Beide Prozesse endeten mit Status 1, bevor ein Browserfenster erschien.
+Die frühere Meldung „Couldn't load XPCOM“ war nicht zu sehen (#2889).
+Die Ursache bleibt offen. Eine lokale Seite konnte ich nicht prüfen.
 
 ## Auswertung
 
