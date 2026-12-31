@@ -18,7 +18,12 @@ fn for_derivation(passphrase: &[u8], ssid: &[u8]) -> Result<Pmk, ConfigError> {
     //
     //   ... sequence of between 8 and 63 ASCII-encoded characters ... Each character in the
     //   pass-phrase has an encoding in the range 32 to 126 (decimal).
-    if !(8..=63).contains(&passphrase.len()) || !passphrase.iter().all(|b| (32..=126).contains(b)) {
+    // anyOS also takes other characters as UTF-8, as other stations do. APs
+    // accept such passphrases and hash the same bytes.
+    if !(8..=63).contains(&passphrase.len())
+        || passphrase.iter().any(u8::is_ascii_control)
+        || core::str::from_utf8(passphrase).is_err()
+    {
         return Err(ConfigError::InvalidPassphrase);
     }
     Ok(Pmk { ssid: Some(Ssid::new(ssid)?), ..Pmk::from_pmk(Zeroizing::new([0; 32])) })
@@ -133,7 +138,12 @@ mod tests {
 
     #[test]
     fn test_psk_non_ascii_password() {
-        assert!(compute("パスワード".as_bytes(), b"Some SSID").is_err());
+        // Computed with Python's hashlib.pbkdf2_hmac over the UTF-8 bytes.
+        assert_psk(
+            "パスワード",
+            "Some SSID",
+            "8e2c50f5b139babca03c88e93e42e1faf123322d9884c6a33c7c9fc8c565da71",
+        );
     }
 
     #[test]

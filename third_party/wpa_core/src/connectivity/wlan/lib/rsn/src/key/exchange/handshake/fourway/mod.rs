@@ -137,7 +137,7 @@ impl Config {
         let own = self.mode.station_ies();
         // The suites of the profile stand first and must match byte by byte.
         let suites = own.len().checked_sub(2).ok_or(ConfigError::UnsupportedMode)?;
-        if !matches!(self.mode, Mode::Wpa2(_)) || own[0] != rsne::ID {
+        if !matches!(self.mode, Mode::Wpa2(_) | Mode::Wpa2TkipGroup) || own[0] != rsne::ID {
             return Err(ConfigError::UnsupportedMode);
         }
         if ie.len() < suites || ie[0] != rsne::ID || usize::from(ie[1]) != ie.len() - 2 {

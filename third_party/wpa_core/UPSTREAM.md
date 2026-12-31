@@ -47,6 +47,11 @@ with [tools/vectors.py](tools/vectors.py).
 
 - **Driver RSNE (anyOS only).** `Association::adopt_station_rsne` makes
   message 2 repeat an RSNE that a driver built itself for the same suites.
+- **Mixed WPA and WPA2 networks (anyOS only).** `Mode::Wpa2TkipGroup` accepts
+  TKIP for group frames beside CCMP. Message 3 may repeat the WPA element of
+  the AP next to its RSNE.
+- **Passphrases (anyOS only).** WPA2 passphrases may be UTF-8, 8–63 bytes
+  without control characters. IEEE 802.11 names ASCII only.
 
 ## Backports
 
