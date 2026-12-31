@@ -138,11 +138,15 @@ fn dialog_schema() -> ServiceSchema<'static> {
 ///
 /// The library has its own translation table. It is only loaded once the
 /// first dialog opens, so that other programs do not pay for it.
-pub(crate) fn tr(key: &'static str) -> &'static [u8] {
+fn ensure_translations() {
     static LOADED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
     if !LOADED.swap(true, core::sync::atomic::Ordering::Relaxed) {
         anyos_std::i18n::init();
     }
+}
+
+pub(crate) fn tr(key: &'static str) -> &'static [u8] {
+    ensure_translations();
     anyos_std::i18n::t(key).as_bytes()
 }
 
@@ -498,16 +502,13 @@ fn sync_dialog_labels() {
         sync_place_buttons();
         return;
     }
+    ensure_translations();
     let dirs = unsafe { DIALOG_DIR_COUNT };
-    let files = unsafe { DIALOG_FILE_COUNT };
-    let count = |n: usize, one: &'static str, many: &'static str| {
-        let template = core::str::from_utf8(tr(if n == 1 { one } else { many })).unwrap_or("{}");
-        template.replace("{}", &format!("{}", n))
-    };
-    let mut status = count(dirs, "{} folder", "{} folders");
+    let mut status = anyos_std::i18n::count(dirs as u64, "{} folder", "{} folders [few]", "{} folders");
     if unsafe { DIALOG_SHOW_FILES } {
+        let files = unsafe { DIALOG_FILE_COUNT };
         status.push_str(", ");
-        status.push_str(&count(files, "{} file", "{} files"));
+        status.push_str(&anyos_std::i18n::count(files as u64, "{} file", "{} files [few]", "{} files"));
     }
     set_control_text(status_label_id, status.as_bytes(), Some(tc.text_secondary));
     sync_place_buttons();

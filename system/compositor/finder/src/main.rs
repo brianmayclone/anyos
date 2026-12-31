@@ -2116,11 +2116,7 @@ fn show_properties(idx: usize) {
         let size_str = fmt_size(dir_bytes);
         prop_row!("Size:", &size_str);
 
-        let contains_str = if dir_files == 1 {
-            String::from(i18n::t("1 file"))
-        } else {
-            i18n::tf("{} files", &[&(dir_files)])
-        };
+        let contains_str = i18n::count(dir_files as u64, "1 file", "{} files [few]", "{} files");
         prop_row!("Contains:", &contains_str);
     } else {
         let size_str = if file_size >= 1024 {
