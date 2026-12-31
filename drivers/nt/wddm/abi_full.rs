@@ -137,6 +137,10 @@ impl Table {
         Ok(table)
     }
 
+    /// By number, for the first ones, which every display driver has
+    pub fn first(&self, i: usize) -> u64 {
+        self.functions[i]
+    }
     pub fn get(&self, place: Place) -> Option<u64> {
         Some(self.functions[place as usize]).filter(|f| *f != 0)
     }

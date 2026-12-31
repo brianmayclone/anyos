@@ -32,6 +32,7 @@ pub mod ddi {
     pub const ADAPTER_INFO: usize = 16;
     pub const VIDPN_SUPPORTED: usize = 22;
     pub const VIDPN_MODALITY: usize = 24;
+    pub const VIDPN_VISIBILITY: usize = 25;
     pub const VIDPN_COMMIT: usize = 26;
     pub const PRESENT: usize = 31;
     /// Without these a display-only driver cannot show a picture.
