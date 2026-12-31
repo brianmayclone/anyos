@@ -53,7 +53,7 @@ pub const STEPS: [(&str, &str); 6] = [
     ("Welcome", "sparkles"),
     ("License", "file-text"),
     ("Destination", "device-desktop"),
-    ("Administrator", "user"),
+    ("Rescue account", "user"),
     ("Review", "list-check"),
     ("Install", "download"),
 ];

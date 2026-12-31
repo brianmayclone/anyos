@@ -2238,7 +2238,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     page_provider.add(&provider_intro);
 
     let provider_help = anyui::Label::new(
-        t("Pick the provider you want to connect. You can still fine-tune server settings before saving."),
+        t("Pick your provider. You can adjust the servers before saving."),
     );
     provider_help.set_position(4, 28);
     provider_help.set_size(560, 22);

@@ -3464,7 +3464,7 @@
   "Connect an additional mailbox. All accounts appear side by side in the folder list.": "Alli Konte chömed näbenand i dr Ordnerlischte.",
   "Adjust provider defaults, credentials and transport settings in one guided flow.": "Pass Aabüter, Zuegangsdate und Server Schritt für Schritt aa.",
   "Mail provider": "Aabüter",
-  "Pick the provider you want to connect. You can still fine-tune server settings before saving.": "Wähl din Aabüter. D Server chasch vor em Sichere no aapasse.",
+  "Pick your provider. You can adjust the servers before saving.": "Wähl din Aabüter. D Server chasch vor em Sichere no aapasse.",
   "You can review the server settings before saving.": "Du chasch d Server vor em Sichere prüefe.",
   "Review server settings": "Server prüefe",
   "Provider defaults are ready below. Fine-tune anything you need before saving the account.": "D Vorgabe vom Aabüter sind iitreit. Ändere sie bi Bedarf.",
