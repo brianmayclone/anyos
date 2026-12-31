@@ -68,8 +68,21 @@ pub fn read(book: &mut Workbook, id: SheetId, part: &str, common: &mut Common) -
     for link in links.iter().filter(|link| link.kind == PIVOT && !link.external) {
         sheet_mut(book, id)?.kept.push(keep(PIVOT, &link.id));
     }
+    charts(book, id, &links, common)?;
     extras::comments(book, id, &links, common)?;
     extras::hidden_by_filter(sheet_mut(book, id)?);
+    Ok(())
+}
+
+/// Charts are shown, everything else in the drawing is only kept.
+fn charts(book: &mut Workbook, id: SheetId, links: &[Relationship], common: &mut Common) -> Result<(), Error> {
+    let Some(link) = links.iter().find(|link| link.kind == "drawing" && !link.external && common.package.has(&link.target)) else { return Ok(()) };
+    let anchors = super::anchors(common.package, &link.target, book, id)?;
+    let sheet = sheet_mut(book, id)?;
+    if anchors.iter().all(|anchor| anchor.chart.is_some()) {
+        sheet.kept.iter_mut().filter(|kept| kept.format == FORMAT && kept.name == "drawing").for_each(|kept| kept.name = own::CHARTS.into());
+    }
+    sheet.charts = anchors.into_iter().filter_map(|anchor| anchor.chart).map(|(chart, _)| chart).collect();
     Ok(())
 }
 

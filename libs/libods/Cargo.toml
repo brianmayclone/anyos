@@ -5,3 +5,6 @@ edition = "2021"
 description = "OpenDocument spreadsheets, read and written"
 
 [dependencies]
+libnumfmt = { path = "../libnumfmt" }
+libopc = { path = "../libopc" }
+libsheet = { path = "../libsheet" }

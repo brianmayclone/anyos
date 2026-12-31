@@ -112,6 +112,11 @@ impl Builder {
         Ok(())
     }
 
+    /// Names the kind of a folder such as "Object 1/", which is a document of its own in OpenDocument.
+    pub fn folder(&mut self, folder: &str, kind: &str) {
+        self.folders.insert(folder.into(), kind.into());
+    }
+
     fn keep_one(&mut self, from: &Package, name: &str) -> Result<(), Error> {
         let index = from.index(name).ok_or(Error::Missing)?;
         let mut one = ZipWriter::new();

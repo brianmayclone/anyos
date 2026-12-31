@@ -2147,6 +2147,10 @@ dependencies = [
 [[package]]
 name = "libcsv"
 version = "0.1.0"
+dependencies = [
+ "libnumfmt",
+ "libsheet",
+]
 
 [[package]]
 name = "libdb_client"
@@ -2449,6 +2453,11 @@ dependencies = [
 [[package]]
 name = "libods"
 version = "0.1.0"
+dependencies = [
+ "libnumfmt",
+ "libopc",
+ "libsheet",
+]
 
 [[package]]
 name = "libole"

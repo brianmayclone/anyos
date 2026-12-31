@@ -33,6 +33,8 @@ pub(crate) mod own {
     pub const PART: &str = ".part";
     /// Attributes of the protection of a sheet or workbook, with the hash of the password
     pub const PROTECTION: &str = ".protection";
+    /// `drawing`, if there is nothing in it but charts that the workbook knows
+    pub const CHARTS: &str = ".drawing";
     /// `legacyDrawing`: the boxes that show comments
     pub const BOXES: &str = ".legacyDrawing";
     /// The names by which macros know the workbook and its sheets

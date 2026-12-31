@@ -78,6 +78,31 @@ impl Palette {
         Some(Colour::rgb(tinted(rgb, tint)))
     }
 
+    /// `a:srgbClr` or `a:schemeClr` with what makes it lighter or darker inside.
+    pub fn drawn(&self, tag: &Tag, reader: &mut Reader) -> Result<Option<Colour>, Error> {
+        const NAMES: [&str; 12] = ["bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
+        const OTHERS: [&str; 4] = ["lt1", "dk1", "lt2", "dk2"];
+        let value = tag.attr("", "val").unwrap_or("");
+        let base = if tag.key().1 == "srgbClr" {
+            argb(value)
+        } else {
+            NAMES.iter().position(|name| *name == value).or_else(|| OTHERS.iter().position(|name| *name == value)).map(|place| self.theme[place])
+        };
+        let (mut part, mut more) = (1.0, 0.0);
+        let inside = reader.depth();
+        while reader.depth() >= inside {
+            let Event::Start(tag) = reader.next()? else { continue };
+            let value = tag::finite(&tag, "val").unwrap_or(0.0) / 100_000.0;
+            match tag.key().1 {
+                "lumMod" | "shade" => part = value.clamp(0.0, 1.0),
+                "lumOff" => more = value.clamp(0.0, 1.0),
+                "tint" => more = (1.0 - value).clamp(0.0, 1.0),
+                _ => {}
+            }
+        }
+        Ok(base.map(|base| Colour::rgb(tinted(base, if more > 0.0 { more } else { part - 1.0 }))))
+    }
+
     fn numbered(&self, number: usize) -> Option<u32> {
         if let Some(&own) = self.indexed.get(number) {
             return Some(own);

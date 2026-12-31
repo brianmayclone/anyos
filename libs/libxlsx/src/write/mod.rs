@@ -1,11 +1,14 @@
 //! Writing a workbook.
+mod chart;
 mod condition;
 mod comments;
+mod drawing;
 mod extras;
 mod kept;
 mod sheet;
 mod strings;
 mod styles;
+mod theme;
 mod workbook;
 
 pub use workbook::{losses, write, Kind};
