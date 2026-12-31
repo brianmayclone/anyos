@@ -174,6 +174,25 @@ FOUNDATION_EXPORT NSString *const NSNetServicesErrorCode, *const NSNetServicesEr
 - (void)resolveWithTimeout:(NSTimeInterval)t;
 - (void)stop;
 @end
+@class NSNetServiceBrowser;
+@protocol NSNetServiceBrowserDelegate <NSObject>
+@optional
+- (void)netServiceBrowserWillSearch:(NSNetServiceBrowser *)b;
+- (void)netServiceBrowserDidStopSearch:(NSNetServiceBrowser *)b;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)b didNotSearch:(NSDictionary *)e;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)b didFindDomain:(NSString *)d moreComing:(BOOL)more;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)b didFindService:(NSNetService *)s moreComing:(BOOL)more;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)b didRemoveDomain:(NSString *)d moreComing:(BOOL)more;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)b didRemoveService:(NSNetService *)s moreComing:(BOOL)more;
+@end
+@interface NSNetServiceBrowser : NSObject { id _delegate; BOOL _peer; }
+@property (assign) id<NSNetServiceBrowserDelegate> delegate;
+@property BOOL includesPeerToPeer;
+- (void)searchForBrowsableDomains;
+- (void)searchForRegistrationDomains;
+- (void)searchForServicesOfType:(NSString *)t inDomain:(NSString *)d;
+- (void)stop;
+@end
 
 @interface NSDataDetector : NSRegularExpression { uint64_t _kinds; }
 + (NSDataDetector *)dataDetectorWithTypes:(uint64_t)t error:(NSError **)e;

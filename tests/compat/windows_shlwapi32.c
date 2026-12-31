@@ -48,6 +48,10 @@ void mainCRTStartup(void) {
     cut(path);
     if (path[15] || path[14] != '2') ExitProcess(20);
     if (!root(path) || path[3] || path[2] != '\\' || !root(share) || share[14] || share[13] != 'e' || root(loose)) ExitProcess(21);
+    // Setup programs only write to the folders of 64-bit programs if 30 is true.
+    int (__stdcall *is_os)(U) = GetProcAddress(sh, "IsOS");
+    if (!is_os || (void *)is_os != GetProcAddress(sh, (const char *)437)) ExitProcess(22);
+    if (!is_os(1) || !is_os(3) || !is_os(7) || !is_os(30) || is_os(0) || is_os(23) || is_os(28)) ExitProcess(23);
     W name[] = {'A', 'b', 0};
     if (CharLowerWrapW(name) != name || name[0] != 'a') ExitProcess(14);
     if (CompareStringWrapW(0x409, 0, name, -1, L"ab", -1) != 2) ExitProcess(15);

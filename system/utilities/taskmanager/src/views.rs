@@ -74,7 +74,7 @@ pub fn sidebar(a: &AppState) {
                 100,
             ),
             Processes => (tf("{} tasks", &[&a.tasks.len()]), &hist.process_count, 1),
-            Cpu => (format!("{}%", a.cpu.overall_pct), &hist.cpu, 100),
+            Cpu => (format!("{} %", a.cpu.overall_pct), &hist.cpu, 100),
             Memory => (
                 pages(a.mem.total_frames.saturating_sub(a.mem.free_frames)),
                 &hist.memory,
@@ -140,7 +140,7 @@ pub fn details(a: &AppState) {
     if b.w < 300 || b.h < 210 || (a.selected != Overview && b.h < 240) {
         if a.selected == Overview {
             let entries = [
-                ("Processor", format!("{}%", a.cpu.overall_pct)),
+                ("Processor", format!("{} %", a.cpu.overall_pct)),
                 (
                     "Memory",
                     pages(a.mem.total_frames.saturating_sub(a.mem.free_frames)),
@@ -193,7 +193,7 @@ fn activity(s: &Surface, a: &AppState, b: Rect, view: ResourceView) {
     let (label, value, note, line, other, min) = match view {
         Cpu => (
             "Processor",
-            format!("{}%", a.cpu.overall_pct),
+            format!("{} %", a.cpu.overall_pct),
             tf("{} cores   ·   {}", &[&a.cpu.num_cpus, &mhz(a.cpu.avg_freq_mhz)]),
             &h.cpu,
             None,
@@ -334,7 +334,7 @@ fn chart(
         } else if view == System {
             tf("Up to {}", &[&mhz(max as u32)])
         } else {
-            format!("0–{}%", max)
+            format!("0–{} %", max)
         };
         let caption = match line.count {
             0 => tr("Collecting data").into(),
@@ -375,7 +375,7 @@ fn cores(s: &Surface, a: &AppState, b: Rect) {
                     w - 5,
                     10,
                     tc.text,
-                    &format!("{} · {}%", i, v),
+                    &format!("{} · {} %", i, v),
                 );
             }
             continue;
@@ -383,7 +383,7 @@ fn cores(s: &Surface, a: &AppState, b: Rect) {
         s.card(r);
         let r = r.inset(10, 6);
         s.text(r.x, r.y, r.w - 34, 12, tc.text, &format!("CPU {}", i));
-        s.right(r.x + r.w - 36, r.y, 36, 12, c, &format!("{}%", v));
+        s.right(r.x + r.w - 42, r.y, 42, 12, c, &format!("{} %", v));
         let y = if r.h >= 70 {
             s.text(
                 r.x,
@@ -619,7 +619,7 @@ fn system(s: &Surface, a: &AppState, b: Rect) {
         ("RAM", bytes(hw.total_mem_mib as u64 * 1024 * 1024)),
         ("Available", bytes(hw.free_mem_mib as u64 * 1024 * 1024)),
         ("Profile", power_profile_name(hw.power_profile).into()),
-        ("Scale", format!("{}%", ui::theme::get_scale_factor())),
+        ("Scale", format!("{} %", ui::theme::get_scale_factor())),
     ];
     let step = ((r.h - 35) / 8).min(32);
     let width = r.w / 2;

@@ -70,7 +70,7 @@ fn paint(win: &Popup, p: PowerSources, light: bool) {
     let mut s = win.panel(light);
     let text = p
         .percent
-        .map(|n| format!("{}%", n))
+        .map(|n| format!("{} %", n))
         .unwrap_or_else(|| "—".into());
     s.text(16, 13, ink, 1, 16, t("Battery"));
     s.text(
@@ -201,7 +201,7 @@ impl Monitor {
             });
             let text = p
                 .percent
-                .map(|n| format!("{}% · {}", n, hint))
+                .map(|n| format!("{} % · {}", n, hint))
                 .unwrap_or_else(|| hint.into());
             client.show_notification(t(title), &text, Some(&small_icon(&pixels)), 8000);
         }

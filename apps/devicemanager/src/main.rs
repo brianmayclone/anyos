@@ -65,7 +65,8 @@ struct Manager {
     copy: ui::IconButton,
     online: ui::IconButton,
     job: Option<online::Job>,
-    searching: bool,
+    /// What the thread of `install` is at
+    searching: Option<&'static str>,
     driver: ui::IconButton,
     eject: ui::IconButton,
     retry: ui::IconButton,
@@ -165,7 +166,7 @@ impl Manager {
             copy,
             online,
             job: None,
-            searching: false,
+            searching: None,
             driver,
             eject,
             retry,
@@ -254,7 +255,7 @@ impl Manager {
         self.eject.set_visible(false);
         self.retry.set_system_icon("rotate-clockwise", ui::IconType::Outline, tc.text, 19);
         self.driver.set_visible(false);
-        self.driver.set_enabled(self.job.is_none() && !self.searching);
+        self.driver.set_enabled(self.job.is_none() && self.searching.is_none());
         let (mut show_online, mut show_retry) = (false, false);
         self.online
             .set_system_icon("world", ui::IconType::Outline, tc.text, 19);
@@ -394,8 +395,8 @@ impl Manager {
         self.caption.set_size(width, 24);
         if let Some(job) = &self.job {
             self.summary.set_text(job.status());
-        } else if self.searching {
-            self.summary.set_text(t("Searching folder…", "Ordner wird durchsucht…"));
+        } else if let Some(text) = self.searching {
+            self.summary.set_text(text);
         }
         self.picture.set_visible(class.is_some());
         if let Some(kind) = class {

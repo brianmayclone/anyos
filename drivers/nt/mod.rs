@@ -14,6 +14,8 @@ mod interrupt;
 mod kernel;
 mod library;
 mod memory;
+#[cfg(feature = "kunit")]
+pub(crate) use memory::test_blocks;
 mod ndis;
 mod objects;
 mod rtl;

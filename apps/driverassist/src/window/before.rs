@@ -5,7 +5,7 @@ use libanyui_client as ui;
 use libassist::{power::Power, ticket::Ticket};
 use ui::{steps, theme};
 
-use super::{go, heading, mark, Shared, BELOW_MARK, CENTRE, EDGE, NAME, WIDE};
+use super::{go, heading, mark, name, Shared, BELOW_MARK, CENTRE, EDGE, WIDE};
 use crate::{facts, state::Step, t, visit};
 
 pub fn consent(view: &ui::View) {
@@ -21,7 +21,7 @@ pub fn consent(view: &ui::View) {
             t("The computer signs out and may restart. Save your work.", "Er meldet sich ab und kann neu starten. Sichere deine Arbeit."),
         )
     };
-    heading(view, NAME, what, 18);
+    heading(view, name(), what, 18);
     let mut y = 94;
     let mut points = alloc::vec![
         ("cpu", t("Devices and system messages are read and sent encrypted.", "Geräte und Systemmeldungen werden verschlüsselt gesendet.")),

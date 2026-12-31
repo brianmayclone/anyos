@@ -63,7 +63,7 @@ mod backend {
     #[cfg(target_arch = "x86_64")]
     pub(in crate::memory) use sections::{configure_numa, cow_slot};
     #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
-    pub(crate) use sections::{test_numa_locality, test_sections};
+    pub(crate) use sections::{test_below_4g, test_numa_locality, test_sections};
 
     const KERNEL_VIRT_BASE: u64 = 0xFFFF_FFFF_8000_0000;
     const KERNEL_LINK_PHYS_BASE: u64 = 0x0010_0000;
@@ -708,6 +708,18 @@ mod backend {
         alloc_contiguous_with(count, FrameAllocPolicy::LowIdentity)
     }
 
+    /// Below 4 GiB, and in the scarce identity range only if nothing else is left.
+    #[cfg(target_arch = "x86_64")]
+    pub fn alloc_contiguous_below_4g(count: usize) -> Option<PhysAddr> {
+        if count == 0 || count > (1usize << MAX_ORDER) || !BUDDY_LIVE.load(Ordering::Acquire) {
+            return None;
+        }
+        reclaim_if_low(count);
+        sections::allocate_below_4g(count)
+            .map(frame_to_phys)
+            .or_else(|| alloc_contiguous_with(count, FrameAllocPolicy::LowIdentity))
+    }
+
     pub fn free_frame(addr: PhysAddr) {
         if !addr.is_frame_aligned() {
             crate::serial_verbose_println!(
@@ -1050,6 +1062,13 @@ pub fn alloc_contiguous_with(count: usize, policy: FrameAllocPolicy) -> Option<P
     backend::alloc_contiguous_with(count, policy)
 }
 
+/// For devices that cannot address more, whatever the size of the memory.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub fn alloc_contiguous_below_4g(count: usize) -> Option<PhysAddr> {
+    backend::alloc_contiguous_below_4g(count)
+}
+
 #[inline]
 pub fn free_frame(addr: PhysAddr) {
     backend::free_frame(addr)
@@ -1091,4 +1110,4 @@ pub unsafe fn force_unlock_allocator() {
 }
 
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
-pub(crate) use backend::{test_numa_locality, test_sections};
+pub(crate) use backend::{test_below_4g, test_numa_locality, test_sections};

@@ -1,0 +1,11 @@
+[package]
+name = "libmsdoc"
+version = "0.1.0"
+edition = "2021"
+description = "Reads DOC files of Word 97 to 2003 as text documents"
+
+[dependencies]
+libdocument = { path = "../libdocument" }
+libdocx = { path = "../libdocx" }
+libole = { path = "../libole" }
+libzip = { path = "../libzip" }

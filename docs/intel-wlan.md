@@ -43,9 +43,11 @@ Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
    works as before and repeat `wifi status`.
 
 For each stage, report the anyOS version and only the lines beginning with
-`Intel AX201`, `Radio startup`, `Initial beacons`, `State:` or `wifi:` if
-present. Leave out SSID and BSSID. A completed first scan does not establish
-a connection. If the test boot stops, report the last visible error without
+`Intel WLAN:`, `Intel AX201`, `Radio startup`, `Initial beacons`, `State:` or `wifi:` if
+present. Leave out SSID and BSSID. A package marked “not verified” may
+mean the device failed its hardware checks before the file was read.
+Use the specific reason on the `Intel WLAN:` line when present.
+A completed first scan does not establish a connection. If the test boot stops, report the last visible error without
 personal details and whether the next normal boot restored Wi-Fi.
 
 The kernel checks the PCI location, revision, device and subsystem again.
@@ -203,6 +205,10 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
   The link ends after 48 consecutive losses.
 - An associated MAC does not forward beacons. The driver uses the
   missed-beacon notification and disconnects after more than 16 in a row.
+- The firmware of the computer may have used the card before anyOS starts. The
+  driver ends that use, asks the management engine for the card for about two
+  seconds, and clears a request to keep state over a reset unless it is locked.
+  A radio switched off by hardware is still refused.
 - After a cleanly stopped fault the worker reloads the firmware, at most
   three times in quick succession. It never repeats a join on its own.
   Lost ownership, thermal shutdown and unconfirmed DMA stops stay final.

@@ -1,0 +1,27 @@
+[package]
+name = "libpages"
+version = "0.1.0"
+edition = "2021"
+description = "Pages in a window: places, zoom, pictures and thumbnails for every kind of document"
+
+[features]
+default = ["window"]
+# The parts that need the user interface. Without it the rest runs in tests.
+window = ["dep:libanyui_client"]
+# Tests and tools on the development machine.
+host = ["libpdf/host", "libpdfraster/host"]
+
+[dependencies]
+libanyui_client = { path = "../libanyui_client", optional = true }
+libpdf = { path = "../libpdf" }
+libpdfraster = { path = "../libpdfraster" }
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

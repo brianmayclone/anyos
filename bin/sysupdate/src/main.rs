@@ -14,6 +14,7 @@ use release::{verify, KEY_BYTES};
 
 anyos_std::entry!(main);
 
+mod driver_folder;
 mod driver_index;
 mod driver_update;
 mod package_file;
@@ -113,6 +114,9 @@ fn run() -> Result<()> {
             "windows-install" => windows_update::install(address),
             _ => windows_update::run(address),
         };
+    }
+    if matches!(action, "driver-add" | "driver-remove") {
+        return driver_folder::run(raw);
     }
     if action.starts_with("driver-") {
         return driver_update::run(action, args);

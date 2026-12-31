@@ -45,6 +45,8 @@ mod treeview;
 // ── Container controls (can have children) ──
 mod alert;
 mod antialiasfiltercontainer;
+mod questionbox;
+mod richpages;
 mod richtexteditor;
 mod card;
 mod contextmenu;
@@ -76,7 +78,7 @@ pub use button::Button;
 pub use canvas::Canvas;
 pub use checkbox::Checkbox;
 pub use colorpickerdialog::ColorPickerDialog;
-pub use colorwell::ColorWell;
+pub use colorwell::{ColorWell, Palette};
 pub use datagrid::{
     ColumnDef, DataGrid, ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, SELECTION_MULTI, SELECTION_SINGLE,
     SORT_ASCENDING, SORT_DESCENDING, SORT_NONE, SORT_NUMERIC, SORT_STRING,
@@ -101,11 +103,13 @@ pub use spinner::Spinner;
 pub use statusindicator::StatusIndicator;
 pub use stepper::Stepper;
 pub use tag::Tag;
-pub use richtexteditor::{RichTextEditor, RichProp};
+pub use questionbox::QuestionBox;
+pub use richpages::{PageItem, RichPages};
+pub use richtexteditor::{RichTextEditor, RichProp, RtfError};
 pub use textarea::{
     TextArea, TEXT_CENTER, TEXT_DIGITS, TEXT_LOWER, TEXT_PASSWORD, TEXT_RIGHT, TEXT_SINGLE, TEXT_UPPER,
 };
-pub use findbar::FindBar;
+pub use findbar::{FindBar, Finds};
 pub use texteditor::{TextEditor, CaretCommand, FindStep, LineCommand, FIND_CASE, FIND_PATTERN, FIND_WORD, MARK_CALLER, MARK_CONDITION, MARK_HERE, MARK_IDLE, MARK_NOTED, MARK_SET};
 pub use textfield::TextField;
 pub use toggle::Toggle;

@@ -627,7 +627,7 @@ impl Control for DateTimePicker {
     }
 
     fn handle_focus(&mut self) {
-        self.select_segment(0);
+        self.select_segment(if crate::control::focus_from_end() { u8::MAX } else { 0 });
         self.text_base.base.focused = true;
         self.text_base.base.mark_dirty();
     }

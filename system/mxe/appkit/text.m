@@ -208,7 +208,12 @@ static void tell(NSTextView *v, NSString *n, SEL s) { NSNotification *o = [NSNot
 - (void)_finishEditing { if (_editing) { _editing = NO; tell(self, NSTextDidEndEditingNotification, @selector(textDidEndEditing:)); } }
 
 // ---- For the program
-- (NSString *)string { return _text ? [_text string] : @""; } - (void)setString:(NSString *)s { _selected = NSMakeRange(0, 0); [_text replaceCharactersInRange:NSMakeRange(0, [_text length]) withString:s ? s : @""]; _selected = NSMakeRange(0, 0); }
+- (NSString *)string { return _text ? [_text string] : @""; } - (void)setString:(NSString *)s { _selected = NSMakeRange(0, 0); [_text replaceCharactersInRange:NSMakeRange(0, [_text length]) withString:s ? s : @""]; [self _dress]; _selected = NSMakeRange(0, 0); }
+// Text in a view that draws itself has no look of its own at first. New characters otherwise take that of the text before.
+- (void)_dress {
+  NSRange all = NSMakeRange(0, [_text length]); if (!all.length || ![self _draws]) return; NSDictionary *has = [_text attributesAtIndex:0 effectiveRange:NULL], *look = [self typingAttributes];
+  for (NSString *k in [NSArray arrayWithObjects:NSFontAttributeName, NSForegroundColorAttributeName, nil]) if (![has objectForKey:k] && [look objectForKey:k]) [_text addAttribute:k value:[look objectForKey:k] range:all];
+}
 - (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s { [_text replaceCharactersInRange:r withString:s]; }
 - (NSRange)selectedRange { return _selected; } - (void)setSelectedRange:(NSRange)r { NSUInteger n = [_text length]; r.location = MIN(r.location, n); r.length = MIN(r.length, n - r.location); [self _choose:r]; if (_number && !_stale) [self _select]; }
 - (void)insertText:(id)s replacementRange:(NSRange)r {
@@ -231,7 +236,10 @@ static void tell(NSTextView *v, NSString *n, SEL s) { NSNotification *o = [NSNot
 
 VALUE(id, delegate, setDelegate, _delegate) - (BOOL)isEditable { return !_fixed; } - (void)setEditable:(BOOL)y { _fixed = !y; if (y) _unselectable = NO; [self _look]; } - (BOOL)isSelectable { return !_unselectable; } - (void)setSelectable:(BOOL)y { _unselectable = !y; if (!y) { _fixed = YES; [self _look]; } }
 VALUE(BOOL, isRichText, setRichText, _rich) VALUE(BOOL, isFieldEditor, setFieldEditor, _field) VALUE(BOOL, importsGraphics, setImportsGraphics, _pictures) VALUE(BOOL, usesFontPanel, setUsesFontPanel, _panel) VALUE(BOOL, isVerticallyResizable, setVerticallyResizable, _tall) VALUE(BOOL, isHorizontallyResizable, setHorizontallyResizable, _broad) VALUE(NSSize, minSize, setMinSize, _least) VALUE(NSSize, maxSize, setMaxSize, _most) VALUE(NSSize, textContainerInset, setTextContainerInset, _inset)
-- (BOOL)drawsBackground { return !_clear; } - (void)setDrawsBackground:(BOOL)y { _clear = !y; [self _look]; } - (NSColor *)backgroundColor { return _back ? _back : [NSColor textBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_back autorelease]; _back = [c copy]; [self _look]; } - (NSColor *)textColor { return _colour ? _colour : [NSColor textColor]; } - (void)setTextColor:(NSColor *)c { [_colour autorelease]; _colour = [c copy]; [self _look]; }
+- (BOOL)drawsBackground { return !_clear; } - (void)setDrawsBackground:(BOOL)y { _clear = !y; [self _look]; } - (NSColor *)backgroundColor { return _back ? _back : [NSColor textBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_back autorelease]; _back = [c copy]; [self _look]; } - (NSColor *)textColor { return _colour ? _colour : [NSColor textColor]; } - (void)setTextColor:(NSColor *)c { [_colour autorelease]; _colour = [c copy];
+  if (_typing) { NSMutableDictionary *t = [[_typing mutableCopy] autorelease]; [t setObject:[self textColor] forKey:NSForegroundColorAttributeName]; [self setTypingAttributes:t]; }
+  if ([self _draws]) [_text setForegroundColor:[self textColor]]; [self _look];
+}
 - (NSFont *)font { NSFont *f = _font ? _font : [_text font]; return f ? f : [NSFont userFontOfSize:0]; } - (void)setFont:(NSFont *)f { [_font autorelease]; _font = [f retain]; [_text setFont:f]; [self _look]; } - (NSTextAlignment)alignment { return _alignment; } - (void)setAlignment:(NSTextAlignment)a { _alignment = a; [self _look]; }
 - (NSDictionary *)typingAttributes { return _typing ? _typing : [NSDictionary dictionaryWithObjectsAndKeys:[self font], NSFontAttributeName, [self textColor], NSForegroundColorAttributeName, nil]; } - (void)setTypingAttributes:(NSDictionary *)d { [_typing autorelease]; _typing = [d copy]; }
 - (NSDictionary *)linkTextAttributes { return _links ? _links : [NSDictionary dictionaryWithObjectsAndKeys:[NSColor linkColor], NSForegroundColorAttributeName, [NSNumber numberWithInt:NSUnderlineStyleSingle], NSUnderlineStyleAttributeName, [NSCursor pointingHandCursor], NSCursorAttributeName, nil]; } - (void)setLinkTextAttributes:(NSDictionary *)d { [_links autorelease]; _links = [d copy]; } - (NSDictionary *)selectedTextAttributes { return _marks ? _marks : [NSDictionary dictionary]; } - (void)setSelectedTextAttributes:(NSDictionary *)d { [_marks autorelease]; _marks = [d copy]; } OBJECT(NSColor *, insertionPointColor, setInsertionPointColor, _caret, copy)

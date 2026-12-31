@@ -31,6 +31,7 @@ for name, targets in catalog.items():
     if not (ROOT / f"assets/icons/{name}.svg").is_file():
         errors.append(f"{name}: source missing")
     for target in targets:
+        target = target.partition(" ")[0]  # a width may follow
         path = ROOT / target
         if not path.is_file():
             errors.append(f"{target}: not generated")

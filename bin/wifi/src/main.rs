@@ -3,6 +3,8 @@
 
 anyos_std::entry!(main);
 
+mod status;
+
 use anyos_std::format;
 use anyos_std::{net, process};
 
@@ -43,17 +45,7 @@ fn main() -> u32 {
                 if checked { "package verified" } else { "not verified" },
                 match blocked { Some(true) => "blocked", Some(false) => "unblocked", None => "unknown" });
             if model != 9260 {
-                let reason = match phase {
-                    0 if !checked => "firmware unavailable or validation failed",
-                    0 => "off (UEFI menu: Intel Wi-Fi client test)",
-                    1 => "hardware preflight blocked",
-                    2 => "firmware ALIVE failed",
-                    3 => "initialization or NVM failed",
-                    4 => "NVM read, scan pending",
-                    5 => "passive scan failed",
-                    6 => "firmware running, first scan complete",
-                    _ => "unknown phase",
-                };
+                let reason = status::intel_startup(phase, checked);
                 anyos_std::println!("Radio startup {}: {}", phase, reason);
                 if phase == 6 {
                     anyos_std::println!("Initial beacons: {}{}", beacons, if beacons == 511 { "+" } else { "" });

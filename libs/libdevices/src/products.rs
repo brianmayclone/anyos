@@ -114,6 +114,8 @@ pub enum Gap {
     NotNeeded,
     /// It would bring nothing.
     NotUsed,
+    /// Only read-only identification and optional firmware checks are available.
+    InventoryOnly,
     /// The driver is there, but switched off.
     SwitchedOff,
     Thunderbolt,
@@ -129,6 +131,7 @@ pub fn gap(p: &PciDeviceInfo) -> Option<Gap> {
         Binding::Detected if p.class[0] == 6 || !p.driver.is_empty() => return None,
         Binding::Detected => Gap::NotNeeded,
         Binding::Failed => Gap::Failed,
+        Binding::Missing if (p.vendor, p.product, p.class[0]) == (0x10de, 0x1d34, 3) => Gap::InventoryOnly,
         Binding::Missing if (p.vendor, p.class[0]) == (0x10de, 3) && nvidia::name(p.product).is_some() => Gap::SwitchedOff,
         Binding::Missing if (p.vendor, p.product) == (0x8086, 0x15bf) || p.class == [0x0c, 3, 0x40] => Gap::Thunderbolt,
         Binding::Missing => Gap::Unsupported,

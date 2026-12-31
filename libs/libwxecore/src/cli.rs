@@ -752,7 +752,11 @@ pub fn show_error(message: &str) {
 
 /// `file` is what the program opens, a path of anyOS.
 fn open_link(config: &WxeConfig, path: &str, file: Option<&str>) -> Result<(), &'static str> {
-    let link = crate::start_menu::read(path).ok_or("This shortcut could not be read.")?;
+    let Some(link) = crate::start_menu::read(path) else {
+        // Its icon stayed behind when the shortcut went.
+        crate::start_menu::sync(config, false);
+        return Err("This shortcut could not be read.");
+    };
     let program = crate::start_menu::program(config, &link).ok_or("The program of this shortcut is missing.")?;
     let mut arguments = link.arguments.clone();
     if let Some(file) = file {

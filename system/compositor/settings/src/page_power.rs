@@ -268,7 +268,7 @@ fn build_scheduler_card(panel: &ui::View) {
 
     let bias_row = layout::build_setting_row(&card, i18n::t("Efficiency Bias"), false);
     let bias = read_efficiency_bias();
-    let val = ui::Label::new(&format!("{}%", bias));
+    let val = ui::Label::new(&format!("{} %", bias));
     val.set_dock(ui::DOCK_RIGHT);
     val.set_margin(12, 12, 0, 12);
     val.set_size(60, 20);
@@ -284,7 +284,7 @@ fn build_scheduler_card(panel: &ui::View) {
     slider.on_value_changed(move |e| {
         let value = e.value.min(100);
         let _ = POWER_SCHEMA.write_i64("scheduler/efficiency_bias", value as i64);
-        ui::Control::from_id(val_id).set_text(&format!("{}%", value));
+        ui::Control::from_id(val_id).set_text(&format!("{} %", value));
     });
     bias_row.add(&slider);
 }

@@ -110,7 +110,11 @@ loader can load a package itself.
   several devices, for example one that anyOS Install Preparation added. It
   stays then, and a line `skip=VVVV:DDDD` in its `install.conf` keeps the
   package away from the device whose driver was removed.
-  Installation needs an administrator.
+  The question for an administrator comes when the button is pressed, and says so if
+  the package has no valid signature. `sysupdate driver-add` gets the digest of
+  the chosen files, copies them to a folder that only administrators can change, and
+  checks and installs that copy. Files exchanged after the answer are refused.
+  `sysupdate driver-remove` takes the package out again.
 - **At the first sign-in** of an administrator, a card appears before the
   desktop when devices have no driver; after an installation it is a page of the
   introduction. It does not come back at later starts, however it ended. It searches, installs and starts drivers by itself and shows the state
@@ -460,8 +464,8 @@ A driver that replaces a running Windows driver starts with the next start.
   board first and reads there which boards a package serves, so nothing is
   loaded that does not fit. Archives up to 2 GiB are unpacked piece by piece.
 
-`driverctl` does the work in a process of its own, since copying takes minutes.
-It asks for an administrator:
+`driverctl` does the same for a command line. It asks for an administrator and
+takes only packages with a valid signature:
 
 ```
 driverctl package-install 01:00.0 /path/driver.inf
@@ -470,8 +474,10 @@ driverctl package-cancel 01:00.0
 driverctl package-remove 01:00.0
 ```
 
-Device Manager runs these commands. It also opens `.inf` files and selects the
-device that fits. `package-try` writes `/System/Drivers/nt.display`, which asks
+Device Manager gives the chosen package to `sysupdate driver-add`, like every
+other driver. The digest covers all files that are stored. They are copied once,
+to a folder that only administrators can change, and compared before they take
+their place. It also opens `.inf` files and selects the device that fits. `package-try` writes `/System/Drivers/nt.display`, which asks
 for one test at the next start. The line names the place, the device, the board
 as `device:vendor`, the revision and the SHA-256 of the driver:
 
@@ -486,7 +492,8 @@ start is not repeated.
 refuses changed, unsigned and incomplete ones, plans and calls off the test, and
 removes the package. `tests/drivers/nt/live.py` moves the desktop of a VM to
 viogpudo and back, also from a driver that hangs. A virtual card proves nothing
-about a real one.
+about a real one. `driver_add.py` takes the way of Device Manager,
+and also gives a network card to `netkvm.sys` and back.
 
 `wxe --prepare-system` runs at every start, and `wxe --refresh-graphics` when a
 driver starts or stops later. While the kernel reports `running`

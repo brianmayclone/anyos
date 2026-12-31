@@ -5,7 +5,7 @@
 //! that failed. An administrator can also ask for one test at the next start.
 use super::{
     t,
-    windows::{administrator, changed, choice, exists, failed, folder, locate, Result},
+    windows::{administrator, changed, choice, exists, failed, folder, load, locate, Result},
 };
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process, sys};
@@ -28,10 +28,10 @@ const REQUEST: &str = "/System/Drivers/nt.display";
 /// file.
 pub(crate) fn contents(files: &[String], name: &str) -> Option<Vec<u8>> {
     if let Some(path) = locate(files, name) {
-        return fs::read_to_vec(path).ok();
+        return load(path, FILE_LIMIT);
     }
     let short = format!("{}_", name.get(..name.len().checked_sub(1)?)?);
-    let cabinet = libcab::Cabinet::open(&fs::read_to_vec(locate(files, &short)?).ok()?)?;
+    let cabinet = libcab::Cabinet::open(&load(locate(files, &short)?, FILE_LIMIT)?)?;
     let [file] = &cabinet.files[..] else { return None };
     Some(cabinet.data(file).to_vec())
 }
@@ -253,6 +253,17 @@ pub fn watch(at: [u8; 3], device: &Hardware) -> bool {
             return failed();
         }
         seen = now;
+    }
+}
+impl Live {
+    /// The answer of the updater, see `windows::message`
+    pub fn answer(self) -> &'static str {
+        match self {
+            Self::Active => "GRAPHICS STARTED",
+            Self::Kept => "GRAPHICS STORED",
+            Self::Restart => "GRAPHICS WAITS",
+            Self::Failed => "GRAPHICS FAILED",
+        }
     }
 }
 pub fn outcome(live: Live) -> &'static str {

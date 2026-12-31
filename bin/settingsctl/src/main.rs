@@ -7,12 +7,14 @@
 mod services;
 
 use alloc::vec::Vec;
-use anyos_std::{args, ipc, net, printing, process, println};
+use anyos_std::{args, ipc, net, printing, process, println, sys};
+use libconf_schema::computer;
 
 anyos_std::entry!(main);
 
 const USAGE: &str = "settingsctl - Change one setting of the computer\n\n\
 Usage: settingsctl printer ADDRESS|none\n       \
+settingsctl computer-name NAME\n       \
 settingsctl remote-desktop on|off PORT standard|h264 [USER...]\n       \
 settingsctl network ADAPTER dhcp\n       \
 settingsctl network ADAPTER static ADDRESS NETMASK GATEWAY DNS\n       \
@@ -27,6 +29,7 @@ fn main() -> u32 {
     let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let result = match words[..] {
         ["printer", address] => printing::configure(if address == "none" { "" } else { address }),
+        ["computer-name", name] => computer_name(name),
         ["remote-desktop", state, port, codec, ref users @ ..] => remote_desktop(state, port, codec, users),
         ["service", name, ref values @ ..] if !values.is_empty() => services::service(name, values),
         ["website", name, ref values @ ..] if !values.is_empty() => services::website(name, values),
@@ -47,6 +50,17 @@ fn main() -> u32 {
             1
         }
     }
+}
+
+fn computer_name(name: &str) -> Result<(), &'static str> {
+    const FAILED: &str = "The change could not be saved.";
+    if !computer::valid(name) {
+        return Err(FAILED);
+    }
+    let saved = computer::schema("settingsctl");
+    let _ = saved.register();
+    saved.write_string(computer::NAME, name).map_err(|_| FAILED)?;
+    (sys::set_hostname(name) == 0).then_some(()).ok_or(FAILED)
 }
 
 fn remote_desktop(state: &str, port: &str, codec: &str, users: &[&str]) -> Result<(), &'static str> {
