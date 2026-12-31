@@ -279,3 +279,15 @@ fn finds_and_replaces() {
     doc.undo();
     assert_eq!(all(&doc), before);
 }
+
+#[test]
+fn lengths_of_time_stay_as_typed() {
+    let (mut doc, s) = document();
+    for (text, shown) in [("25:00", "25:00"), ("100:30:15", "100:30:15"), ("12:30", "12:30")] {
+        set(&mut doc, s, &[("A1", text)]);
+        assert_eq!(typed(&doc, s, "A1"), shown);
+        let value = doc.book().sheet(s).unwrap().value(at("A1")).clone();
+        set(&mut doc, s, &[("A1", shown)]);
+        assert_eq!(*doc.book().sheet(s).unwrap().value(at("A1")), value);
+    }
+}

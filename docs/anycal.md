@@ -68,7 +68,7 @@ stays as a value, and anyCal says so. Undo brings the formula back.
 - Pivot tables and pictures are not shown. In an XLSX file they stay when you save it
 - Conditional formats of a file are shown and saved, but cannot be created or changed
 - Texts that are turned in a file are shown straight. The file keeps the angle
-- XLS is only read, and its charts are left out. XLSB and Numbers files cannot be opened
+- XLS is only read. XLSB and Numbers files cannot be opened
 - Functions of your own and macros
 
 ## Source

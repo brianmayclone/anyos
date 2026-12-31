@@ -108,6 +108,8 @@ pub fn typed(book: &Workbook, sheet: &Sheet, at: At, grammar: Grammar) -> String
                 let (day, part) = (libm::floor(*n), *n - libm::floor(*n));
                 let clock = if libm::fabs(part * 1440.0 - libm::round(part * 1440.0)) < 1e-6 { "hh:mm" } else { "hh:mm:ss" };
                 let code = match (day, part) {
+                    // A length of time such as 25:00 is no date
+                    _ if *n >= 0.0 && ["[h", "[m", "[s"].iter().any(|f| format.to_ascii_lowercase().contains(f)) => alloc::format!("[h]{}", &clock[2..]),
                     (_, 0.0) if day > 0.0 => book.locale.date_format().into(),
                     (0.0, _) => String::from(clock),
                     _ => alloc::format!("{} {clock}", book.locale.date_format()),
