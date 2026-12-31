@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import time
 
-from package import REPO, STORE
+from package import REPO
 from setup_handover import programs
 from run import Guest
 from live import start_program
@@ -29,6 +29,7 @@ import linux_gui
 from common_base import DISK, overlay
 from overlay_files import inject_esp_kernel
 
+STORE = "/System/Drivers/nt"
 RECORDS = "/System/Drivers/nt.cards"
 LOADED = b": loaded at"
 ON = b"NT display: the desktop is on this card"
@@ -189,9 +190,7 @@ def beside(machine, letter):
 def only_card(machine):
     """A card of a maker that shows the desktop keeps the driver of anyOS."""
     with machine.start(fresh=True) as guest:
-        guest.command(f"mkdir {STORE}", 20)
-        guest.command(f"cp /System/gfx/gpusim.sys {STORE}/gpusim.sys", 20, expected_status=0)
-        guest.command(f"cp /System/gfx/g.conf {STORE}/driver.conf", 20, expected_status=0)
+        install(guest, "g")
         out = guest.command("live_start yes /System/gfx/order", 60)
         linux_gui.check(b"usable: false" in out and b"attempt: Kept" in out, f"the desktop card: {out!r}")
         # Also without the rule and the record in between
