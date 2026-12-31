@@ -6974,7 +6974,6 @@
   "Save as plain text?": "Aus reine Täxt spychere?",
   "Save the changes in {}?": "Änderige i {} spychere?",
   "Sections with their own columns, margins or headers": "Abschnitte mit eigete Spalte, Ränder oder Chopfzyle",
-  "Selection: words {}, characters {}": "Uswahl: Wörter {}, Zeiche {}",
   "Space after (pt)": "Abstand dernah (pt)",
   "Space before (pt)": "Abstand dervor (pt)",
   "Spacing...": "Abständ …",
@@ -6990,6 +6989,9 @@
   "{} is damaged and cannot be opened.": "{} isch beschädigt und cha nid ufta wärde.",
   "{} is no text.": "{} isch ke Täxt.",
   "{} is too large for this program.": "{} isch z gross für das Programm.",
-  "Words {}, characters {}": "Wörter {}, Zeiche {}",
-  "Write letters and other formatted texts": "Briefe und angeri formatierti Täxt schrybe"
+  "Write letters and other formatted texts": "Briefe und angeri formatierti Täxt schrybe",
+  "{} word": "{} Wort",
+  "{} words": "{} Wörter",
+  "{} character": "{} Zeiche",
+  "{} characters": "{} Zeiche"
 }
