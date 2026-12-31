@@ -195,8 +195,18 @@ Strg+S öffnete den Speicherdialog. Ich speicherte zwei Zeilen unter
 `Documents/MousepadL13.txt` und schloss den Editor. Nach erneutem Start
 zeigte Strg+O die Datei unter „Recent“. Beide Zeilen waren beim Öffnen
 wieder sichtbar. Beide Prozesse endeten mit Status 0. Nach dem Herunterfahren
-stimmten alle 24 Bytes mit der Eingabe überein. Der fehlende Starter im
-Store (#2996) bleibt separat.
+stimmten alle 24 Bytes mit der Eingabe überein. Der damalige Store-Fehler
+(#2996) wurde getrennt geprüft.
+
+**L09 · Audacity 3.2.4 für Linux**
+Nach dem Absturz beim Speichern auf 0.6.9436 ließ sich das Projekt auf
+0.6.10009 wiederherstellen und speichern (#2959). Nach einem Kaltstart
+öffnete ich `Ton36.aup3` über „File“ → „Recent Files“. Die Monospur war
+sichtbar. Strg+A markierte 0 bis 30,000 Sekunden bei 44 100 Hz. Strg+Q
+beendete Audacity mit Status 0. Nach dem Herunterfahren bestand eine
+Kopie der Projektdatei (5 701 632 Bytes) die SQLite-Prüfung `quick_check`.
+Sechs Blöcke enthielten insgesamt 5 292 000 Bytes Audiodaten. Die
+Wiedergabe wurde in diesem Lauf nicht geprüft.
 
 ## Auswertung
 
