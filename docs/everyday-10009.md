@@ -245,6 +245,17 @@ ohne „Weiter“ zu bestätigen. Beim zweiten Doppelklick öffnete ich dieselbe
 Datei mit MuPDF viewer 1.28.5a für Android. Seite 1 von 1 zeigte
 „Dummy PDF file“. Die frühere Erstwertung bleibt unverändert.
 
+**M17 · OBS Studio 33.0.3 für Apple Silicon**
+Auf 0.6.10009 legte ich „Szene M17“ mit der Quelle „Color“ an.
+„Select color“ öffnete in den Eigenschaften ein Fenster mit nur
+220 × 60 Pixeln Inhalt. Über „Cancel“ und „OK“ blieb nur ein schmaler
+Streifen sichtbar, keine benutzbare Farbauswahl (#3049). Nach „Quit OBS“
+und erneutem Start war die Szene mit der grauen Fläche wieder sichtbar.
+Die Farbauswahl über die Werkzeugleiste zeigte denselben Fehler.
+Beide Hauptprozesse endeten mit Status 0. Nach dem Herunterfahren
+bestätigte die Szenendatei „Color“ als Quelle von „Szene M17“.
+Keine Aufnahme und kein Streaming.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
