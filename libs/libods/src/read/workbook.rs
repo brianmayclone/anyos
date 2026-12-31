@@ -2,7 +2,7 @@
 use super::{cells::Table, condition::{self, Home}, extras::{self, Papers}, settings, styles::Styles};
 use crate::names::NAMES;
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
-use libopc::{xml::{self, Event, Reader}, Error, Limits, Package};
+use libopc::{xml::{self, Event, Reader}, Copies, Error, Limits, Package};
 use libsheet::{sheet::{Kept, Validation}, Area, Loss, SheetId, Workbook};
 
 /// A workbook from a file.
@@ -137,7 +137,7 @@ struct Waiting {
 fn body(package: &Package, xml: &str, book: &mut Workbook, sheets: &[SheetId], styles: &mut Styles, papers: &Papers, losses: &mut Losses) -> Result<bool, Error> {
     let mut reader = Reader::new(xml, NAMES);
     let (mut waiting, mut validated) = (BTreeMap::new(), BTreeMap::new());
-    let (mut cells, mut no_results) = (0, false);
+    let (mut cells, mut copies, mut no_results) = (0, Copies::default(), false);
     let mut next = sheets.iter();
     let mut frames = Vec::new();
     while let Some(event) = reader.more()? {
@@ -153,7 +153,7 @@ fn body(package: &Package, xml: &str, book: &mut Workbook, sheets: &[SheetId], s
                     sheet.usual_width = USUAL_WIDTH;
                     sheet.paper = own.page.and_then(|page| papers.pages.get(&page)).cloned().unwrap_or_default();
                 }
-                let mut table = Table { book, id, styles, losses, validated: &mut validated, cells: &mut cells, no_results: &mut no_results, row: 0, column: 0, level: 0, hidden_group: false, frames: Vec::new() };
+                let mut table = Table { book, id, styles, losses, validated: &mut validated, cells: &mut cells, copies: &mut copies, no_results: &mut no_results, row: 0, column: 0, level: 0, hidden_group: false, frames: Vec::new() };
                 table.attributes(&tag)?;
                 table.read(&mut reader)?;
                 table.tidy()?;

@@ -2,7 +2,7 @@
 use super::{comments, sheet::{keep, sheet_mut, sqref, Common}, tag::{finite, flag, number}, NAMES};
 use crate::own;
 use alloc::{format, string::String, sync::Arc, vec::Vec};
-use libopc::{xml::{Event, Reader, Tag}, Error, Relationship};
+use libopc::{xml::{Event, Reader, Tag}, Copies, Error, Relationship};
 use libsheet::{sheet::{Compare, Filter, Paper, Test}, Area, At, Sheet, SheetId, Value, Workbook};
 
 pub fn properties(tag: &Tag, reader: &mut Reader, sheet: &mut Sheet, common: &Common) -> Result<(), Error> {
@@ -180,7 +180,7 @@ pub fn hidden_by_filter(sheet: &mut Sheet) {
     }
 }
 
-pub fn hyperlinks(reader: &mut Reader, sheet: &mut Sheet, links: &[Relationship]) -> Result<(), Error> {
+pub fn hyperlinks(reader: &mut Reader, sheet: &mut Sheet, links: &[Relationship], copies: &mut Copies) -> Result<(), Error> {
     let outside = reader.depth() - 1;
     while reader.depth() > outside {
         let Event::Start(tag) = reader.next()? else { continue };
@@ -191,6 +191,7 @@ pub fn hyperlinks(reader: &mut Reader, sheet: &mut Sheet, links: &[Relationship]
         }
         if !address.is_empty() {
             // One link over many cells is rare, over a whole column it is no use.
+            copies.take(area.count().min(1000) as usize * (2 + address.len() / 50))?;
             sheet.links.extend(area.cells().take(1000).map(|at| (at, address.clone())));
         }
     }

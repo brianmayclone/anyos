@@ -2836,6 +2836,15 @@ name = "libwxeui"
 version = "0.1.0"
 
 [[package]]
+name = "libxls"
+version = "0.1.0"
+dependencies = [
+ "libole",
+ "libsheet",
+ "libxlsx",
+]
+
+[[package]]
 name = "libxlsx"
 version = "0.1.0"
 dependencies = [

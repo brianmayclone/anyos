@@ -41,6 +41,25 @@ pub struct Limits {
     pub parts: usize,
 }
 
+/// What a reader may still copy. Files say once what holds for many cells, so a small file can ask
+/// for more than there is memory.
+#[derive(Clone, Copy, Debug)]
+pub struct Copies(usize);
+
+impl Copies {
+    /// Counts parts of about 50 bytes.
+    pub fn take(&mut self, parts: usize) -> Result<(), Error> {
+        self.0 = self.0.checked_sub(parts).ok_or(Error::TooLarge)?;
+        Ok(())
+    }
+}
+
+impl Default for Copies {
+    fn default() -> Self {
+        Copies(20_000_000)
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Limits { part: 256 << 20, total: 1 << 30, parts: 20_000 }

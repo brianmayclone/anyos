@@ -2,8 +2,8 @@
 use super::{condition, extras, strings::{self, Shared}, styles::Styles, tag::{areas, finite, flag, number}, text, NAMES};
 use crate::{own, FORMAT, FOREIGN, PIVOT};
 use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
-use libopc::{xml::{Event, Reader, Tag}, Error, Package, Relationship};
-use libsheet::{formula, sheet::{Column, Kept}, style::Font, At, Error as Wrong, Formula, Grammar, Loss, SheetId, StyleId, Value, Workbook};
+use libopc::{xml::{Event, Reader, Tag}, Copies, Error, Package, Relationship};
+use libsheet::{formula::{self, Expr}, sheet::{Column, Kept}, style::Font, At, Error as Wrong, Formula, Grammar, Loss, SheetId, StyleId, Value, Workbook};
 
 /// More cells than this do not fit into the memory of a usual computer.
 const MOST_CELLS: usize = 8_000_000;
@@ -24,6 +24,8 @@ pub struct Common<'a> {
     pub styles: Styles,
     pub losses: Vec<Loss>,
     pub cells: usize,
+    /// Fonts in texts and shared formulas
+    pub copies: Copies,
     /// A formula came without a result, so everything has to be calculated.
     pub no_results: bool,
 }
@@ -140,7 +142,7 @@ fn child(tag: &Tag, reader: &mut Reader, book: &mut Workbook, id: SheetId, commo
             }
             Ok(())
         }
-        "hyperlinks" => extras::hyperlinks(reader, sheet_mut(book, id)?, links),
+        "hyperlinks" => extras::hyperlinks(reader, sheet_mut(book, id)?, links, &mut common.copies),
         "printOptions" | "pageMargins" | "pageSetup" => {
             extras::paper(tag, &mut sheet_mut(book, id)?.paper);
             reader.skip()
@@ -158,6 +160,7 @@ fn child(tag: &Tag, reader: &mut Reader, book: &mut Workbook, id: SheetId, commo
 }
 
 /// Widths count letters of the usual font, which is 7 pixels wide per digit.
+/// The width of a column in EMU from its width in digits.
 pub fn column_width(letters: f64) -> u32 {
     let letters = letters.clamp(0.0, 255.0);
     let pixels = ((256.0 * letters + 18.0) as u32 as f64 / 256.0 * 7.0) as u32;
@@ -290,6 +293,7 @@ impl Cells<'_, '_> {
                 _ => reader.skip()?,
             }
         }
+        self.common.copies.take(runs.len())?;
         if !runs.is_empty() && formula.is_none() {
             // Parts without their own look have that of the cell.
             let own = self.book.styles.get(style).font.clone();
@@ -348,6 +352,7 @@ impl Cells<'_, '_> {
             });
             match copy {
                 Some(copy) => {
+                    self.common.copies.take(copy.tree().map_or(0, parts))?;
                     self.common.no_results |= !has_result;
                     self.book.load_tree(self.id, at, copy, value, style);
                 }
@@ -376,6 +381,13 @@ impl Cells<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// How large a formula is.
+pub fn parts(tree: &Expr) -> usize {
+    let mut count = 0;
+    tree.each(&mut |_| count += 1);
+    count
 }
 
 /// `2026-12-31T18:30:00` as days of the sheet.

@@ -16,6 +16,13 @@ pub use libopc::Error;
 pub use read::{read, Read};
 pub use write::{losses, write, Kind};
 
+/// What XLSX files have in common with the older XLS files.
+pub mod common {
+    pub use crate::formats::{built_in, paper};
+    pub use crate::read::{column_width, parts, INDEXED};
+    pub use libopc::Copies;
+}
+
 /// `Kept::format` of everything from these files.
 pub const FORMAT: &str = "xlsx";
 
