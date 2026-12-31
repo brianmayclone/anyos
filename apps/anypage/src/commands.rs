@@ -117,6 +117,9 @@ pub fn run(id: u32) {
             return;
         }
     }
+    if a.pdf.is_none() {
+        a.inspector.finish();
+    }
     a.text.editor.pause();
     match id {
         NEW => return files::new(),
@@ -164,7 +167,9 @@ pub fn run(id: u32) {
         PASTE_PLAIN => paste_plain(),
         TABLE => {
             let width = text_width();
-            a.text.editor.insert_table(3, 3, width);
+            if !a.text.editor.insert_table(3, 3, width) {
+                return too_deep();
+            }
         }
         PAGE_BREAK => a.text.editor.insert_object(Object::PageBreak),
         FOOTNOTE => {
@@ -301,15 +306,33 @@ fn paste() {
     let a = app();
     let own = unsafe { COPIED.as_ref() }.filter(|c| ui::clipboard_sequence() == Some(c.0));
     match own {
-        Some((_, blocks)) => a.text.editor.paste(blocks.clone()),
+        Some((_, blocks)) => {
+            if !a.text.editor.paste(blocks.clone()) {
+                too_deep();
+            }
+        }
         None => paste_plain(),
     }
 }
 
+fn too_deep() {
+    dialogs::complain(t("There are too many tables inside of each other here."));
+}
+
 fn paste_plain() {
-    let mut buffer = alloc::vec![0u8; 1 << 20];
-    let length = ui::clipboard_get(&mut buffer) as usize;
-    let text = String::from_utf8_lossy(&buffer[..length.min(buffer.len())]);
+    // A full buffer means that there may be more.
+    let mut size = 1 << 20;
+    let mut buffer = alloc::vec![0u8; size];
+    let mut length = ui::clipboard_get(&mut buffer) as usize;
+    while length >= size && size < 64 << 20 {
+        size *= 4;
+        buffer = alloc::vec![0u8; size];
+        length = ui::clipboard_get(&mut buffer) as usize;
+    }
+    if length >= size {
+        return dialogs::complain(t("The clipboard holds too much text."));
+    }
+    let text = String::from_utf8_lossy(&buffer[..length]);
     if !text.is_empty() {
         app().text.editor.insert(&text);
     }

@@ -202,10 +202,16 @@ extern "C" fn left(_: u32, _: u32, slot: u64) {
     take(slot as usize);
 }
 
+/// A command does not wait until a field is left.
+pub fn take_all() {
+    let count = SLOTS.0.borrow().len();
+    (0..count).for_each(take);
+}
+
 /// Hands on what was typed, if it is another number.
 fn take(slot: usize) {
-    let slots = SLOTS.0.borrow();
-    let Some(own) = slots.get(slot) else { return };
+    let mut slots = SLOTS.0.borrow_mut();
+    let Some(own) = slots.get_mut(slot) else { return };
     let mut buffer = [0u8; 32];
     let length = ui::Control::from_id(own.id).get_text(&mut buffer) as usize;
     let text = core::str::from_utf8(&buffer[..length.min(32)]).unwrap_or("").trim();
@@ -214,7 +220,10 @@ fn take(slot: usize) {
     }
     let number: String = text.chars().take_while(|c| c.is_ascii_digit() || matches!(c, '-' | ',' | '.')).collect();
     match number.replace(',', ".").parse::<f64>() {
-        Ok(value) if value.is_finite() => (own.accept)(value),
+        Ok(value) if value.is_finite() => {
+            own.shown = text.into();
+            (own.accept)(value);
+        }
         _ => ui::Control::from_id(own.id).set_text(&own.shown),
     }
 }

@@ -119,8 +119,8 @@ pub fn open(path: String) {
         return crate::pdf::open(path, data);
     }
     match formats::read(&data) {
-        Ok((document, origin, format)) => {
-            let missing = document.losses.clone();
+        Ok((mut document, origin, format)) => {
+            let missing = core::mem::take(&mut document.losses);
             show(document, File { path, format: Some(format), origin, missing, saved: 0 });
         }
         Err(Refused::Foreign) => complain(&tf("{} is no document that {} can open.", &[&name, &NAME])),
@@ -158,9 +158,11 @@ fn checked(path: String, format: &'static Format, then: impl FnOnce() + 'static)
     let a = app();
     let document = a.text.editor.document();
     if format.plain {
-        if librtfdoc::plain::is_plain(document) {
+        if librtfdoc::plain::is_plain(document) && a.file.missing.is_empty() {
             return write(path, format, then);
         }
+    }
+    if format.plain && !librtfdoc::plain::is_plain(document) {
         let question = t("Save as plain text?");
         let detail = t("Formatting, pictures and tables are lost. Only the text stays.");
         return ask(t("Save"), question, detail, &[t("Save as Plain Text"), t("Cancel")], move |answer| {
@@ -169,10 +171,10 @@ fn checked(path: String, format: &'static Format, then: impl FnOnce() + 'static)
             }
         });
     }
-    let mut losses = (format.losses)(document);
-    losses.retain(|loss| !document.losses.contains(loss));
+    let mut losses = format.losses(document, &a.file.origin);
     // What was not read is missing in a copy too.
-    losses.extend(a.file.missing.iter().cloned());
+    let missing = a.file.missing.iter().filter(|loss| !losses.contains(loss)).cloned().collect::<Vec<_>>();
+    losses.extend(missing);
     let losses = named(&losses);
     if losses.is_empty() {
         return write(path, format, then);
@@ -261,12 +263,16 @@ fn write(path: String, format: &'static Format, then: impl FnOnce()) {
     let Some(data) = (format.write)(a.text.editor.document(), &a.file.origin) else {
         return complain(t("The document is too large for this format."));
     };
+    // What the new file has besides the document is needed when it is saved again. A file
+    // that cannot be read must not take the place of a good one.
+    let Ok((_, origin)) = (format.read)(&data) else {
+        return complain(t("The changes could not be written. The file was not changed."));
+    };
     // The old file stays until the new one is complete.
     if let Err(error) = anyos_std::fs::write_bytes(&path, &data) {
         return complain(t(error.save_message()));
     }
-    // What the new file has besides the document is needed when it is saved again.
-    a.file.origin = formats::read(&data).map_or(Origin::New, |(_, origin, _)| origin);
+    a.file.origin = origin;
     a.file.missing.clear();
     a.file.format = Some(format);
     a.file.path = path;

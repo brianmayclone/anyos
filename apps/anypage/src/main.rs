@@ -61,6 +61,8 @@ pub struct App {
     rests: (u64, u32),
     /// The words of the whole text at some version.
     words: Option<(u64, usize)>,
+    /// The selection whose words are shown.
+    marked: Option<libdocument::edit::Selection>,
 }
 
 impl App {
@@ -147,6 +149,7 @@ fn main() {
             counted: None,
             rests: (0, 0),
             words: None,
+            marked: None,
         });
     }
     let a = app();
@@ -275,8 +278,9 @@ fn status() {
         a.counted = None;
     }
     let now = (version, a.view.page(), a.text.layout.pages.len(), selected);
-    if a.counted != Some(now) || selected {
+    if a.counted != Some(now) || selected && a.marked.as_ref() != Some(editor.selection()) {
         a.counted = Some(now);
+        a.marked = Some(editor.selection().clone());
         let page = tf("Page {} / {}", &[&(now.1 + 1), &now.2]);
         let words = match a.words {
             Some((_, all)) if !selected => tf("Words {}", &[&all]),

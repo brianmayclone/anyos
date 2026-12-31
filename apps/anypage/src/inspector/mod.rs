@@ -84,6 +84,11 @@ impl Inspector {
         parts::repaint();
     }
 
+    /// Before a command: takes over a number that is still being typed.
+    pub fn finish(&self) {
+        parts::take_all();
+    }
+
     /// PDF files have none.
     pub fn for_text(&mut self, on: bool) {
         self.set(on && self.wanted);

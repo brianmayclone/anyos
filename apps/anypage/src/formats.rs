@@ -42,6 +42,8 @@ pub struct Format {
     pub losses: fn(&Document) -> Vec<Loss>,
     /// Holds nothing but text.
     pub plain: bool,
+    /// Its name in `libdocument::Kept`.
+    pub key: &'static str,
 }
 
 /// The first one is offered for new documents. Text comes last, as it takes nearly every file.
@@ -61,6 +63,7 @@ pub static FORMATS: &[Format] = &[
         },
         losses: libdocx::losses,
         plain: false,
+        key: libdocx::FORMAT,
     },
     Format {
         endings: &["odt"],
@@ -81,6 +84,7 @@ pub static FORMATS: &[Format] = &[
         },
         losses: libodt::losses,
         plain: false,
+        key: libodt::FORMAT,
     },
     Format {
         endings: &["doc", "dot"],
@@ -98,6 +102,7 @@ pub static FORMATS: &[Format] = &[
         write: |_, _| None,
         losses: |_| Vec::new(),
         plain: false,
+        key: "doc",
     },
     Format {
         endings: &["rtf"],
@@ -118,6 +123,7 @@ pub static FORMATS: &[Format] = &[
         },
         losses: librtfdoc::losses,
         plain: false,
+        key: librtfdoc::FORMAT,
     },
     Format {
         endings: &["txt"],
@@ -125,7 +131,11 @@ pub static FORMATS: &[Format] = &[
         name: "Plain text",
         looks_like: |data| !data[..data.len().min(4096)].contains(&0) || data.starts_with(b"\xff\xfe") || data.starts_with(b"\xfe\xff"),
         read: |data| {
-            let (document, origin) = librtfdoc::plain::read(data).ok_or(Refused::Foreign)?;
+            let (mut document, origin) = librtfdoc::plain::read(data).ok_or(Refused::Foreign)?;
+            // The document has no place for control characters.
+            if librtfdoc::plain::write(&document, Some(&origin)) != data {
+                document.losses.push(Loss::Other("Control characters or mixed line endings".into()));
+            }
             Ok((document, Origin::Text(origin)))
         },
         write: |document, origin| {
@@ -137,10 +147,44 @@ pub static FORMATS: &[Format] = &[
         },
         losses: |_| Vec::new(),
         plain: true,
+        key: "txt",
     },
 ];
 
+impl Origin {
+    fn key(&self) -> &'static str {
+        match self {
+            Origin::New => "",
+            Origin::Docx(_) => libdocx::FORMAT,
+            Origin::Odt(_) => libodt::FORMAT,
+            Origin::Rtf(_) => librtfdoc::FORMAT,
+            Origin::Text(_) => "txt",
+        }
+    }
+
+    fn has_macros(&self) -> bool {
+        match self {
+            Origin::Docx(own) => own.has_macros(),
+            Origin::Odt(own) => own.has_macros(),
+            _ => false,
+        }
+    }
+}
+
 impl Format {
+    /// Everything of the document and its file that a file of this format would lack.
+    pub fn losses(&self, document: &Document, origin: &Origin) -> Vec<Loss> {
+        let mut all = (self.losses)(document);
+        if origin.key() != self.key {
+            // Parts for this format need the file that they came from.
+            all.extend(document.kept_of(self.key).into_iter().map(Loss::Other));
+            if origin.has_macros() {
+                all.push(Loss::Macros);
+            }
+        }
+        all
+    }
+
     /// The ending that a file from `origin` gets. Macros need one of their own.
     pub fn ending(&self, origin: &Origin) -> Option<&'static str> {
         match origin {
