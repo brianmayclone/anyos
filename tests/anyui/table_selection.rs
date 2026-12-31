@@ -320,3 +320,16 @@ fn clicking_a_selected_sorted_row_keeps_the_viewport() {
     assert_eq!(selected(&grid), [39]);
     assert_eq!(grid.scroll_y, 0);
 }
+
+#[test]
+fn a_click_below_the_last_row_removes_the_selection() {
+    let mut table = table(3);
+    click(&mut table, 1, 0);
+    click(&mut table, 5, MOD_CTRL);
+    assert_eq!(selected(&table), [1]);
+    click(&mut table, 5, 0);
+    assert!(selected(&table).is_empty());
+    click(&mut table, 1, 0);
+    right_click(&mut table, 5);
+    assert!(selected(&table).is_empty());
+}

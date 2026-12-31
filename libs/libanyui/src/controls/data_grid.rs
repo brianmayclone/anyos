@@ -3,6 +3,9 @@
 #[path = "data_grid_remap.rs"]
 mod remap;
 
+#[path = "data_grid_below.rs"]
+mod below_rows;
+
 use crate::sort_key::sort_key;
 use super::text_columns::{next_char, previous_char};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
@@ -934,24 +937,6 @@ impl DataGrid {
     pub(crate) fn clear_selection(&mut self) {
         self.collapse_on_click = false;
         self.selected_rows.fill(0);
-    }
-
-    /// The program selects one row, or none with `u32::MAX`. A range that the
-    /// user extends afterwards starts there, not at a row clicked before.
-    pub(crate) fn select_from_program(&mut self, row: u32) {
-        self.clear_selection();
-        let index = row as usize;
-        if row == u32::MAX || index >= self.row_count {
-            self.anchor_row = None;
-            self.base.state = u32::MAX;
-            self.clamp_scroll();
-        } else {
-            self.anchor_row = Some(index);
-            self.set_row_selected(index, true);
-            self.base.state = row;
-            self.scroll_to_row(index);
-        }
-        self.base.mark_dirty();
     }
 
     fn selected_count(&self) -> usize {
@@ -1984,14 +1969,7 @@ impl Control for DataGrid {
             }
         }
 
-        // Below the rows: nothing is chosen, neither for keys nor for the menu.
-        let extends = button & 0x02 == 0 && crate::state().last_modifiers != 0;
-        if self.selection_mode == SelectionMode::Multi && !extends
-            && ly >= self.header_height as i32 && self.row_at_y(ly).is_none()
-            && self.selected_rows.iter().any(|bits| *bits != 0)
-        {
-            self.select_from_program(u32::MAX);
-            self.base.mark_dirty();
+        if self.deselect_below(ly, button) {
             return EventResponse::CHANGED;
         }
 
