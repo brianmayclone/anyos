@@ -3,7 +3,7 @@
 //! Values of cells, and how they are shown.
 
 use crate::proto::Message;
-use alloc::{format, string::{String, ToString}};
+use alloc::{format, string::{String, ToString}, sync::Arc};
 
 /// A decimal number of up to 34 digits: `digits * 10^exponent`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +80,8 @@ pub enum Value {
     Empty,
     Number(Decimal),
     Currency(Decimal),
-    Text(String),
+    /// Cells with the same text share it.
+    Text(Arc<str>),
     /// The number of a text with formatting
     Rich(u64),
     /// Seconds since the beginning of 2001
@@ -112,6 +113,11 @@ pub struct Format<'a>(pub Message<'a>);
 impl Format<'_> {
     fn kind(self) -> u64 {
         self.0.number(1).unwrap_or(0)
+    }
+
+    /// The number of the list of choices, if the cell is a menu
+    pub(crate) fn menu(self) -> Option<u32> {
+        self.0.number(39).filter(|_| self.kind() == 266).map(|list| list as u32)
     }
 
     fn number(self, number: Decimal, signs: Signs) -> Option<String> {
@@ -147,7 +153,7 @@ pub fn show(value: &Value, format: Option<Format>, signs: Signs) -> (String, boo
     let format = format.unwrap_or(plain);
     match value {
         Value::Empty | Value::Rich(_) => (String::new(), true),
-        Value::Text(text) => (text.clone(), true),
+        Value::Text(text) => (text.to_string(), true),
         Value::Error => (String::from("⚠"), true),
         Value::Bool(yes) => (String::from(if *yes { "TRUE" } else { "FALSE" }), true),
         Value::Date(seconds) => match format.0.text(14).filter(|_| format.kind() == 261) {
