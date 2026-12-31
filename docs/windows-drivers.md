@@ -444,6 +444,13 @@ no effect so far.
 refuses changed, unsigned and incomplete ones, plans and calls off the test, and
 removes the package. No driver starts in it.
 
+`wxe --prepare-system` runs at every start. While the kernel reports `running`
+for the card, it writes what Windows programs look for: `Enum\PCI` with the
+place of the card, the class key with the libraries that the INF names, such as
+`VulkanDriverName`, and a link to the package in `DriverStore\FileRepository`.
+Otherwise it removes these entries, so programs use the parts of anyOS. This has
+not run with a card yet.
+
 A setup program for Windows calls `newdev.dll`, for example `DiInstallDriver`.
 WXE opens the INF with Device Manager, where the user sees the checked package
 and decides. The setup gets no rights in the kernel. The call returns before the
