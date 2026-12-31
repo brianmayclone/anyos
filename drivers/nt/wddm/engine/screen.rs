@@ -30,8 +30,12 @@ const FULL: u32 = 0xc01e_0001;
 /// For drivers that name no size for their commands, and the most they get
 const COMMANDS: u32 = 64 << 10;
 const MOST_COMMANDS: u32 = 1 << 20;
-/// D3DDDI_PATCHLOCATIONLIST, and how many of them a driver gets at most
-type Patch = [u32; 5];
+/// D3DDDI_PATCHLOCATIONLIST: allocation, slot, driver, offset there, offset in the
+/// commands, offset of the split
+type Patch = [u32; 6];
+// With DXGKARG_PRESENT and its list, as the documentation has them for x64
+const _: () = assert!(size_of::<Patch>() == 24 && size_of::<Present>() == 168 && size_of::<Listed>() == 24);
+/// How many of them a driver gets at most
 const MOST_PATCHES: u32 = 4096;
 /// More than any driver should need for one picture
 const MOST_PARTS: usize = 4096;
