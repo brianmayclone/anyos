@@ -84,6 +84,7 @@ pub trait Ground {
     fn pages(&self, bytes: u64) -> Option<Self::Pages>;
     /// Where the processor sees this memory of the card
     fn map(&self, physical: u64, bytes: u64) -> Option<u64>;
+    fn unmap(&self, address: u64, bytes: u64);
     /// The oldest report of the driver that was not taken yet
     fn notice(&self) -> Option<Notice>;
     /// Lets others run for about a millisecond.
@@ -154,7 +155,7 @@ impl<G: Ground> Engine<G> {
         if !about.seen_by_processor() {
             return Err(INVALID);
         }
-        let window = ground.map(about.cpu + base.offset, bytes).ok_or(NO_SPACE)?;
+        let window = about.cpu.checked_add(base.offset).ok_or(INVALID)?;
 
         // Only paging buffers in memory of the computer are known here.
         if card.paging.paging_segment.index().is_some() || u64::from(card.paging.paging_bytes) > 1 << 20 {
@@ -177,6 +178,8 @@ impl<G: Ground> Engine<G> {
         };
         let dummy = ground.pages(PAGE).ok_or(NO_SPACE)?;
         let nodes = card.nodes.into();
+        // Last, because from here on the engine gives it back.
+        let window = ground.map(window, bytes).ok_or(NO_SPACE)?;
         let mut engine = Self {
             ground,
             adapter,
@@ -432,6 +435,7 @@ impl<G: Ground> Engine<G> {
         if self.books.process != 0 {
             self.ground.call(Function::DestroyProcess, self.adapter, self.books.process);
         }
+        self.ground.unmap(self.books.window, self.room.borrow().size());
     }
 }
 

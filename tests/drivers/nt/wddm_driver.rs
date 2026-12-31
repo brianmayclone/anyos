@@ -39,6 +39,7 @@ extern "C" {
 thread_local! {
     static NOTICES: RefCell<VecDeque<Notice>> = const { RefCell::new(VecDeque::new()) };
     static CLOCK: Cell<u64> = const { Cell::new(0) };
+    static MAPPED: Cell<u32> = const { Cell::new(0) };
 }
 extern "win64" fn notify(_: u64, data: *const [u8; Notice::BYTES]) {
     NOTICES.with_borrow_mut(|n| n.push_back(Notice::read(unsafe { &*data }).unwrap()));
@@ -80,7 +81,11 @@ impl Ground for Computer {
         Some(Run((0..bytes.div_ceil(PAGE)).map(|_| Page([0; 4096])).collect()))
     }
     fn map(&self, physical: u64, _: u64) -> Option<u64> {
+        MAPPED.set(MAPPED.get() + 1);
         Some(physical)
+    }
+    fn unmap(&self, _: u64, _: u64) {
+        MAPPED.set(MAPPED.get() - 1);
     }
     fn notice(&self) -> Option<Notice> {
         NOTICES.with_borrow_mut(|n| n.pop_front())
@@ -364,6 +369,7 @@ fn a_dead_card_keeps_its_memory(mut test: Test) {
     }
     test.engine.stop();
     assert_eq!(FREED.load(Ordering::Relaxed), freed, "the card may still write there");
+    assert_eq!(MAPPED.get(), 0);
 }
 
 fn fences_and_foreign_numbers(test: &mut Test) {

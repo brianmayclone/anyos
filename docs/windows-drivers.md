@@ -570,6 +570,8 @@ These cards are refused for now: page tables or paging buffers outside the
 memory that the interface names for them here (page tables on the card and seen
 by the processor, paging buffers in memory of the computer), page tables changed
 through addresses of the card, and segments with holes or protected parts.
+So are cards whose memory is neither behind a BAR nor given to the driver by
+anyOS, such as memory that the firmware keeps for integrated graphics.
 Hardware scheduling is not offered. Whether cards of NVIDIA, AMD or Intel fall
 under this is not known.
 

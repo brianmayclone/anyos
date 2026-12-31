@@ -360,6 +360,14 @@ pub(super) unsafe extern "win64" fn contiguous(
     RUNS.lock().push(run);
     address
 }
+/// Where memory that drivers got from `contiguous` is seen. None if any part of
+/// it is something else.
+pub(super) fn given(physical: u64, bytes: u64) -> Option<u64> {
+    let end = physical.checked_add(bytes).filter(|_| bytes != 0)?;
+    let all = RUNS.lock();
+    let run = all.iter().find(|r| physical >= r.physical() && end <= r.physical() + r.bytes as u64)?;
+    Some(run.ptr as u64 + (physical - run.physical()))
+}
 pub(super) unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
     RUNS.lock().retain(|r| r.ptr as u64 != address);
 }
