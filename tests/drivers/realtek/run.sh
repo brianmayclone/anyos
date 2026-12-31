@@ -12,9 +12,9 @@ flags=(-std=gnu11 -O2 -ffreestanding -fms-extensions -fno-strict-aliasing -fwrap
        -fno-stack-protector -mno-red-zone -mgeneral-regs-only -Wframe-larger-than=8192
        -Werror=frame-larger-than -Idrivers/compat/include)
 # Both drivers have files of the same name, so the folder is part of it.
-printf '%s\0' drivers/compat/linux/{runtime,wlan,drivers}.c drivers/compat/rtw89_platform.c third_party/rtw89/*.c |
+printf '%s\0' drivers/compat/linux/{runtime,wlan,drivers}.c drivers/compat/rtw89_platform.c third_party/rtw8[89]/*.c |
     xargs -0 -P 4 -I{} sh -c 'src=$1; shift; exec clang "$@" -w -Werror=frame-larger-than -c "$src" -o "$work/$(echo "$src" | tr / _).o"' sh {} "${flags[@]}"
-for test in no_bar; do
+for test in no_bar dead_card; do
     clang -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Idrivers/compat/linux "tests/drivers/realtek/$test.c" "$work"/*.o -o "$work/$test"
     timeout 20 "$work/$test"
 done

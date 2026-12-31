@@ -109,11 +109,35 @@ The older RTL8922AE PCI passthrough test on anyOS 0.4.3417 exercised a
 physical card. WPA2 on 5 GHz worked. Loss at -81 dBm on 2.4 GHz remains
 open (#2012). This result does not cover the new adapters.
 
-## rtw88 assessment (#1898)
+## RTL8821CE, RTL8822BE and RTL8822CE (#1898)
+
+These adapters use the Linux `rtw88` driver under its BSD license, in
+`third_party/rtw88`, on the same station layer. No card has been tried yet.
+They start only after an explicit choice for one start in Device Manager.
+
+What differs from `rtw89`:
+
+- The firmware may leave the scan to the system. The layer then visits every
+  permitted channel for 120 ms and only listens. A usual beacon interval is
+  102.4 ms.
+- The driver learns of the access point when it is associated, not before.
+- It calibrates the radio for a channel before the first frame there.
+- The adapters form 32-bit DMA addresses. The kernel looks for memory below
+  4 GiB, and the layer refuses any other address. This also covers `rtw89`.
+
+The firmware files `rtw8821c_fw.bin`, `rtw8822b_fw.bin` and `rtw8822c_fw.bin`
+come from linux-firmware 20250917, with the checksums in
+`drivers/network/wlan/rtw88.sha256` and under the same Realtek terms as above.
+Without its file an adapter does not start.
+
+`bash tests/drivers/realtek/run.sh` runs the driver against absent and silent
+registers and the station layer against a synthetic driver. It needs neither
+firmware nor network. It cannot show that a radio works.
+
+## rtw88 checks (#1898)
 
 The separate Linux v6.12 PCI sources cover 10EC:B821/C821 (RTL8821CE),
-10EC:B822 (RTL8822BE) and 10EC:C822/C82F (RTL8822CE). No rtw88 driver
-is registered here. The selected PCI sources and headers offer BSD-3-Clause.
+10EC:B822 (RTL8822BE) and 10EC:C822/C82F (RTL8822CE). The selected PCI sources and headers offer BSD-3-Clause.
 
 Run the host check with a local copy of the
 [Linux v6.12 rtw88 directory](https://github.com/torvalds/linux/tree/adc218676eef25575469234709c2d87185ca223a/drivers/net/wireless/realtek/rtw88).

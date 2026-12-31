@@ -68,6 +68,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Drivers
 
+- Realtek RTL8821CE, RTL8822BE and RTL8822CE Wi-Fi cards have a built-in driver that you can try for one start in Device Manager. It has only been tested on models, never with a card (#1898).
+- The built-in driver for Realtek Wi-Fi cards takes memory that the card can reach on computers with more than 4 GB (#1898).
 - FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).
 - USB keyboards and mice reconnect through nested hubs. A keyboard on a second controller remains usable after the first PCIe USB controller is removed and reinserted (#1927, #2800).
 - PCI hotplug checks assigned addresses before starting a driver and defers setup if the device still has bus mastering enabled (#2838).

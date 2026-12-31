@@ -25,8 +25,8 @@ void *host_bar(int index) { if (index == 2) bars++; return NULL; }
 const uint8_t *host_firmware(const char *name, size_t *size)
 {
     char expected[64];
-    snprintf(expected, sizeof expected, "rtw89/%s_fw%s.bin", firmware,
-             requests == 0 ? "-1" : "");
+    snprintf(expected, sizeof expected, "%s_fw%s.bin", firmware,
+             requests == 0 && firmware[4] == '9' ? "-1" : "");
     if (strcmp(name, expected)) abort();
     requests++;
     *size = 0;
@@ -45,8 +45,11 @@ int main(void)
     static _Alignas(64) uint8_t pool[4096];
     wlan_memory(pool, 0x100000, sizeof pool);
     static const struct { uint16_t id; const char *name, *firmware; } cases[] = {
-        { 0xb852, "RTL8852BE", "rtw8852b" }, { 0xb85b, "RTL8852BE", "rtw8852b" },
-        { 0xc852, "RTL8852CE", "rtw8852c" }, { 0x8922, "RTL8922AE", "rtw8922a" },
+        { 0xb852, "RTL8852BE", "rtw89/rtw8852b" }, { 0xb85b, "RTL8852BE", "rtw89/rtw8852b" },
+        { 0xc852, "RTL8852CE", "rtw89/rtw8852c" }, { 0x8922, "RTL8922AE", "rtw89/rtw8922a" },
+        { 0xb821, "RTL8821CE", "rtw88/rtw8821c" }, { 0xc821, "RTL8821CE", "rtw88/rtw8821c" },
+        { 0xb822, "RTL8822BE", "rtw88/rtw8822b" }, { 0xc822, "RTL8822CE", "rtw88/rtw8822c" },
+        { 0xc82f, "RTL8822CE", "rtw88/rtw8822c" },
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         struct wlan_device dev = { .vendor = 0x10ec, .device = cases[i].id };
@@ -62,7 +65,8 @@ int main(void)
             bars = requests = 0;
             int rc = wlan_open(&dev, NULL, mac);
             printf("%04x rc=%d BAR2=%d allocations=%d\n", dev.device, rc, bars, allocations);
-            CHECK(rc == -5 && bars == 1 && requests == 2 && !allocations);
+            bool newer = firmware[4] == '9';
+            CHECK(rc == (newer ? -5 : -12) && bars == 1 && requests == (newer ? 2 : 1) && !allocations);
         }
         dev.vendor = 0x8086;
         CHECK(!wlan_supported(&dev));

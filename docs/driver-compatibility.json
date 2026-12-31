@@ -6635,8 +6635,8 @@
     "firmware": "Realtek redistributable binary license"
   },
   {
-    "id": "free.rtw88",
-    "name": "Realtek RTL8723D, RTL8821C, RTL8822B, RTL8822C",
+    "id": "net.rtw88",
+    "name": "Realtek RTL8821CE, RTL8822BE and RTL8822CE",
     "category": "network",
     "bus": "pci",
     "devices": [
@@ -6644,7 +6644,46 @@
       "10EC:B822",
       "10EC:C821",
       "10EC:C822",
-      "10EC:C82F",
+      "10EC:C82F"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8821CE",
+      "RTL8822BE",
+      "RTL8822CE"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Linux v6.12 driver on the shared station layer. Only for one explicitly selected start, never on its own. No radio operation, VM or card tested. The image build adds the three firmware files from linux-firmware 20250917. Host tests run the real driver for all five IDs up to the missing BAR, and for the three chips up to the failed power-on with registers that read as zero or as all ones: it gives up within five seconds and leaves no memory behind. A synthetic driver covers the scan without help from firmware (order, time per channel, no radar channels, cancel, refused channel, close), the calibration before the first frame, the peer from association to leave and the 32-bit limit of DMA addresses. 802.11a/b/g rates in 20 MHz, open and WPA2-Personal, as for the other cards of this layer. A synthetic station exercised allocation, channel registration and assignment failures, balanced teardown and a retry from 2437 to 2412 MHz on the host and as an LXE process in a 0.6.8685 VM. All 19 join allocation failures preceded channel callbacks. A separate rejected configuration restored 2437 MHz without join cleanup. Rejection of each of four transmit configurations and of the initial station transition restored the prior channel and BSS settings without a link notification in both synthetic runs. The synthetic station cleared the association ID on AUTH or ASSOC rejection and on leave after rejected authorization or a successful association. On simulated AUTHORIZED to ASSOC refusal, two leave calls cleared local association state and issued one disconnect notification. Device cleanup remains unverified. A simulated scan without completion left allocations on close before the fix. Host and LXE tests now cover cleanup after removal, reopening, both allocation failures and rejection of a foreign completion during a scan and a duplicate after completion. The callback has no request ID.",
+    "source": "third_party/rtw88/pci.c",
+    "evidence": [
+      "docs/realtek-wlan.md",
+      "tests/drivers/realtek/run.sh",
+      "tests/drivers/realtek/dead_card.c",
+      "tests/drivers/realtek/software_scan.c",
+      "tests/drivers/realtek/no_bar.c",
+      "tests/drivers/realtek/sources.py",
+      "tests/drivers/wifi_trial.rs",
+      "tests/drivers/realtek/rtw88.sh",
+      "tests/drivers/realtek/rtw88.c",
+      "tests/drivers/realtek/firmware_request.c",
+      "tests/drivers/realtek/reports.c",
+      "tests/drivers/realtek/rtw88.sha256"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "BSD-3-Clause",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw88",
+    "firmware": "Realtek redistributable binary license"
+  },
+  {
+    "id": "free.rtw88",
+    "name": "Realtek RTL8723D",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
       "10EC:D723"
     ],
     "classes": [],
@@ -6652,15 +6691,9 @@
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "Isolated build check with Linux v6.12 sources. Three chip modules, their register tables, PCI drivers, firmware commands, TX and RX compile and partially link. Synthetic transmit reports exercise both formats and the 500 ms purge timer. The host checks packet ownership, peer lookup and channel elements. The host checks deferred reads of synthetic files, callback ownership, allocation failures and binary SSID comparisons. A synthetic driver timed out twice during start. Each shutdown returned two null results before removal. Without shutdown a later poll delivered the file. The common MAC and PCI transport are still external. RTL8821CE (B821, C821), RTL8822BE (B822) and RTL8822CE (C822, C82F) match vendor 10EC without subsystem restrictions in a test registry. D723 is outside this check. No rtw88 driver is registered in anyOS. No probe, firmware upload or radio operation tested. A synthetic station exercised allocation, channel registration and assignment failures, balanced teardown and a retry from 2437 to 2412 MHz on the host and as an LXE process in a 0.6.8685 VM. All 19 join allocation failures preceded channel callbacks. A separate rejected configuration restored 2437 MHz without join cleanup. Rejection of each of four transmit configurations and of the initial station transition restored the prior channel and BSS settings without a link notification in both synthetic runs. The synthetic station cleared the association ID on AUTH or ASSOC rejection and on leave after rejected authorization or a successful association. On simulated AUTHORIZED to ASSOC refusal, two leave calls cleared local association state and issued one disconnect notification. Device cleanup remains unverified. A simulated scan without completion left allocations on close before the fix. Host and LXE tests now cover cleanup after removal, reopening, both allocation failures and rejection of a foreign completion during a scan and a duplicate after completion. The callback has no request ID.",
+    "scope": "Not part of the included rtw88 sources. Free source that may be ported. Not part of anyOS yet.",
     "source": "",
-    "evidence": [
-      "tests/drivers/realtek/rtw88.sh",
-      "tests/drivers/realtek/rtw88.c",
-      "tests/drivers/realtek/firmware_request.c",
-      "tests/drivers/realtek/reports.c",
-      "tests/drivers/realtek/rtw88.sha256"
-    ],
+    "evidence": [],
     "basis": "anyos",
     "shipped": false,
     "license": "BSD-3-Clause",
