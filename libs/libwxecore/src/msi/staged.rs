@@ -152,7 +152,7 @@ pub(crate) fn apply_phased<T: Source>(
     mode: Mode,
     hook: impl FnMut(Phase) -> bool,
 ) -> Result<(), &'static str> {
-    let dir = format!("Program Files (x86)/{}", package.directory);
+    let dir = format!("{}/{}", super::store::current(), package.directory);
     let root = format!("{drive}/{dir}");
     let cache = package.multi_root.then_some(dir.as_str());
     let in_cache = |name: &str| match cache {

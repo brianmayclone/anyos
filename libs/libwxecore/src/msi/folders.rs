@@ -113,12 +113,19 @@ pub(super) fn canonical(id: &str) -> Option<&'static str> {
 pub(super) fn resolve(s: &str) -> Option<&'static str> {
     // SAFETY: `use_profile` stores a table that is never released or changed.
     let own = unsafe { OWN.load(Ordering::Acquire).as_ref() }.map_or(&[][..], |table| &table[..]);
-    let own = if FORMER.load(Ordering::Acquire) { SHARED_PROFILE } else { own };
-    own.iter().chain(STANDARD).find(|(key, _)| *key == s).map(|p| p.1)
+    let former = FORMER.load(Ordering::Acquire);
+    let menu = if former || !super::store::personal() { None } else {
+        // SAFETY: as above.
+        unsafe { MENU.load(Ordering::Acquire).as_ref() }
+    };
+    let own = if former { SHARED_PROFILE } else { own };
+    menu.into_iter().flatten().chain(own).chain(STANDARD).find(|(key, _)| *key == s).map(|p| p.1)
 }
 
 type Table = Vec<(&'static str, &'static str)>;
 static OWN: AtomicPtr<Table> = AtomicPtr::new(core::ptr::null_mut());
+/// The menu and the desktop of this account, for products that only it has.
+static MENU: AtomicPtr<Table> = AtomicPtr::new(core::ptr::null_mut());
 static FORMER: AtomicBool = AtomicBool::new(false);
 
 /// In the receipt of a product: installed with the folders of `STANDARD`.
@@ -142,6 +149,15 @@ const SHARED_PROFILE: &[(&str, &str)] = &[
     ("AppDataFolder", r"C:\Users\Default\AppData\Roaming\"),
     ("TempFolder", r"C:\Users\Default\AppData\Local\Temp\"),
 ];
+
+fn own_menu(folder: &str) -> Table {
+    let own = |path: &str| path.strip_prefix(r"C:\Users\Default").map(|rest| format!(r"C:\{folder}{rest}"));
+    let menu = SHARED_PROFILE.iter().filter(|(key, _)| key.ends_with("MenuFolder") || *key == "AdminToolsFolder");
+    // Desktop shortcuts wait here for anyOS, see DESKTOP in profile.rs.
+    let desktop = format!(r"C:\{folder}\AppData\Roaming\Microsoft\Windows\Desktop\");
+    menu.filter_map(|&(key, path)| Some((key, own(path)?))).chain([("DesktopFolder", desktop)])
+        .map(|(key, path)| (key, &*Box::leak(path.into_boxed_str()))).collect()
+}
 
 /// Chooses the folders for the product with this receipt, None for a new one.
 pub(super) fn choose(receipt: Option<&str>) {
@@ -179,7 +195,10 @@ fn in_profile(folder: &str) -> Table {
 
 /// The worker serves one user. `folder` is the profile below C:, `Users/NAME`.
 pub fn use_profile(folder: &str) {
-    OWN.store(Box::leak(Box::new(in_profile(&folder.replace('/', r"\")))), Ordering::Release);
+    super::store::use_profile(folder);
+    let folder = folder.replace('/', r"\");
+    MENU.store(Box::leak(Box::new(own_menu(&folder))), Ordering::Release);
+    OWN.store(Box::leak(Box::new(in_profile(&folder))), Ordering::Release);
 }
 
 // Same virtual shell folders as WXE folder_path and msi_session.h. Every account
@@ -196,6 +215,7 @@ const STANDARD: &[(&str, &str)] = &[
     ("CommonFilesFolder", r"C:\Program Files (x86)\Common Files\"),
     ("CommonFiles64Folder", r"C:\Program Files\Common Files\"),
     ("AppDataFolder", r"C:\Users\Default\AppData\Roaming\"),
+    ("LocalAppDataFolder", r"C:\Users\Default\AppData\Local\"),
     ("CommonAppDataFolder", r"C:\ProgramData\"),
     (
         "StartMenuFolder",
@@ -226,6 +246,10 @@ mod tests {
             assert_eq!(get(shared), None);
             assert!(!resolve(shared).unwrap().contains("Default"));
         }
+        let menu = own_menu(r"Users\anna");
+        let get = |key: &str| menu.iter().find(|p| p.0 == key).map(|p| p.1);
+        assert_eq!(get("ProgramMenuFolder"), Some(r"C:\Users\anna\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\"));
+        assert_eq!(get("DesktopFolder"), Some(r"C:\Users\anna\AppData\Roaming\Microsoft\Windows\Desktop\"));
         assert!(is_former("") && is_former("Main;;SourceDir=C:\\x") && !is_former("Main;;Places=2;SourceDir=C:\\x"));
         assert!(!is_former("Main;;Places=3") && is_former("Main;;Places=4"));
         // Without a profile and for everybody they are in the common folder.

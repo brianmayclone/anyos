@@ -539,24 +539,30 @@ int API MsiLocateComponentW(const Unit *component, Unit *out, unsigned *size) {
 
 #ifdef _M_X64
 // The transaction worker looks for a per-product receipt in each immediate
-// child of Program Files (x86). Only skip it after a complete negative scan.
+// child of Program Files (x86), and of a folder in the profile for the products
+// that only this account has. Only skip it after a complete negative scan.
 // A candidate still requires the worker's package and receipt validation.
-static int missing_local_package(const Unit *product) {
-    static const Unit root[] = L"C:\\Program Files (x86)\\";
+static int missing_below(const Unit *product, const Unit *root) {
     struct {
         unsigned attributes, created[2], accessed[2], written[2], high, low, reserved[2];
         Unit name[260], alternate[14];
     } item;
-    uintptr_t search = FindFirstFileW(L"C:\\Program Files (x86)\\*", &item);
-    if (search == UINTPTR_MAX) return 0;
-    int missing = 0;
     Unit path[350];
-    appv_copy(path, root, sizeof root);
+    unsigned length = unit_count(root);
+    if (length > 200) return 0;
+    appv_copy(path, root, length * sizeof(Unit));
+    appv_copy(path + length, L"*", sizeof L"*");
+    uintptr_t search = FindFirstFileW(path, &item);
+    if (search == UINTPTR_MAX) {
+        unsigned error = GetLastError();
+        return error == 2 || error == 3; // nothing was ever installed there
+    }
+    int missing = 0;
     for (unsigned entries = 0; entries < 256; ++entries) {
         int dot = item.name[0] == '.' && (!item.name[1] ||
                   (item.name[1] == '.' && !item.name[2]));
         if ((item.attributes & 16) && !dot) {
-            unsigned i = 0, pos = sizeof(root) / 2 - 1;
+            unsigned i = 0, pos = length;
             for (; i < 260 && item.name[i]; ++i) {
                 if (item.name[i] == '\\' || item.name[i] == '/') goto done;
                 path[pos++] = item.name[i];
@@ -579,6 +585,12 @@ static int missing_local_package(const Unit *product) {
 done:
     FindClose(search);
     return missing;
+}
+static int missing_local_package(const Unit *product) {
+    static const Unit own[] = L"C:\\Users\\Default\\AppData\\Local\\Microsoft\\Installer\\";
+    Unit path[260];
+    const Unit *root = own_path(own, path);
+    return missing_below(product, L"C:\\Program Files (x86)\\") && root && missing_below(product, root);
 }
 #endif
 

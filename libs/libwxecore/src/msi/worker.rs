@@ -6,6 +6,7 @@ mod snapshot;
 #[cfg(test)]
 pub(crate) use snapshot::compare_order;
 use snapshot::decode_changes;
+use super::store;
 use super::{scratch::{Scratch, View, PULL}, staged::cache_name, transaction::{check, read, Input, Mode, RECEIPT}};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
@@ -102,8 +103,16 @@ impl PackageSource {
 
 /// The installed product `code`: its directory, package and receipt. A removal
 /// deletes the package and needs a `snapshot` of it, all others read in place.
+/// Only products of the same place count, see `store`.
 fn cached(drive: &str, code: &str, snapshot: bool) -> Result<Option<(String, PackageSource, String)>, u32> {
-    let base = format!("{drive}/Program Files (x86)");
+    cached_in(store::current(), drive, code, snapshot)
+}
+
+fn cached_in(place: &str, drive: &str, code: &str, snapshot: bool) -> Result<Option<(String, PackageSource, String)>, u32> {
+    let base = format!("{drive}/{place}");
+    if check(&base, 1).is_none() {
+        return Ok(None);
+    }
     let cache = cache_name(code);
     let mut found = None;
     for entry in fs::read_dir(&base).map_err(|_| FAILED)? {
@@ -713,8 +722,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
             );
         }
     })?;
-    let base = format!("{drive}/Program Files (x86)");
-    if check(&drive, 1).is_none() || check(&base, 1).is_none() {
+    if check(&drive, 1).is_none() || check(&format!("{drive}/Program Files (x86)"), 1).is_none() {
         return Err(FAILED);
     }
     let mut previous = None;
@@ -723,7 +731,16 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         if !super::product_code(code) {
             return Err(INVALID);
         }
-        let (dir, data, selected) = cached(&drive, code, op == 2)?.ok_or(UNKNOWN)?;
+        // The own product counts before one with the same code for everybody.
+        let mut found = None;
+        for place in store::all() {
+            found = cached_in(place, &drive, code, op == 2)?;
+            if found.is_some() {
+                store::choose(place);
+                break;
+            }
+        }
+        let (dir, data, selected) = found.ok_or(UNKNOWN)?;
         super::folders::choose(Some(&selected));
         if op != 2 {
             let db = data.with_input(|source| super::query::tables(source, code))?;
@@ -743,7 +760,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
             PackageSource::Large(data) => large = Some(data),
             PackageSource::Place(_) => {
                 // The receipt leaves the answer to the complete plan.
-                let path = format!("{base}/{}/{}", existing.0, cache_name(code));
+                let path = format!("{drive}/{}/{}/{}", store::current(), existing.0, cache_name(code));
                 large = Some(Scratch::reopen(&drive, &path).ok_or(FAILED)?);
             }
         }
@@ -824,12 +841,16 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     })
 }
 
-/// Visits the tables of every product with a cached package.
+/// Visits the tables of every product with a cached package in one place.
 fn each_product(
     drive: &str,
+    place: &str,
     mut visit: impl FnMut(&super::Streams, &[&str]) -> Result<(), u32>,
 ) -> Result<(), u32> {
-    let base = format!("{drive}/Program Files (x86)");
+    let base = format!("{drive}/{place}");
+    if check(&base, 1).is_none() {
+        return Ok(());
+    }
     for entry in fs::read_dir(&base).map_err(|_| FAILED)? {
         if entry.file_type != 1 || entry.is_symlink || !super::safe(&entry.name) {
             continue;
@@ -859,10 +880,11 @@ fn each_product(
     Ok(())
 }
 
-// Every product with a cached package.
+// Every product with a cached package. One of this user replaces no product for
+// everybody, and the other way round.
 fn products(drive: &str) -> Result<Vec<super::related::Product>, u32> {
     let mut result = Vec::new();
-    each_product(drive, |db, pool| {
+    each_product(drive, store::current(), |db, pool| {
         result.push(
             ["ProductCode", "UpgradeCode", "ProductVersion"]
                 .map(|key| property(db, pool, key).unwrap_or("").into()),
@@ -887,8 +909,18 @@ fn related(db: &super::Streams, drive: &str) -> Result<Related, u32> {
 /// The key path of a component of another product than `own`, or its folder.
 /// Without its receipt and tables the path stays empty.
 fn component_path(drive: &str, own: &str, id: &str, folder: bool) -> Result<Option<String>, u32> {
+    for place in store::all() {
+        let found = component_path_in(place, drive, own, id, folder)?;
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    Ok(None)
+}
+
+fn component_path_in(place: &str, drive: &str, own: &str, id: &str, folder: bool) -> Result<Option<String>, u32> {
     let mut product = None;
-    each_product(drive, |db, pool| {
+    each_product(drive, place, |db, pool| {
         let table = db.get("!Component").map_or(&[][..], |t| &t[..]);
         let rows = table.len() / 12;
         let known = |code: &&str| {
@@ -905,7 +937,7 @@ fn component_path(drive: &str, own: &str, id: &str, folder: bool) -> Result<Opti
         Ok(())
     })?;
     let Some(code) = product else { return Ok(None) };
-    let Some((_, data, selected)) = cached(drive, &code, false)? else { return Ok(None) };
+    let Some((_, data, selected)) = cached_in(place, drive, &code, false)? else { return Ok(None) };
     let db = data.with_input(|source| super::query::tables(source, &code))?;
     let mut options = super::options::Options::default();
     restore_options(&mut options, &selected)?;
@@ -985,6 +1017,11 @@ fn taken(
     previous: Option<&upgrade::Previous>,
 ) -> Result<super::options::Taken, u32> {
     use super::options::Taken;
+    // The files of a personal product are wherever the package puts them, and
+    // only the records have a folder of their own.
+    if store::personal() {
+        return Ok(Taken::Every);
+    }
     let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
     let known = installed_code(db, &pool).map(|code| cached(drive, code, false)).transpose()?.flatten();
     Ok(match known {
@@ -1000,6 +1037,11 @@ fn taken(
     })
 }
 
+fn choose_scope(db: &super::Streams, pool: &[&str], options: &super::options::Options) {
+    let scope = options.get("ALLUSERS").or(property(db, pool, "ALLUSERS"));
+    store::choose_scope(scope);
+}
+
 fn prepare(
     terminal: &mut Terminal,
     db: &super::Streams,
@@ -1010,6 +1052,7 @@ fn prepare(
 ) -> Result<super::options::Options, u32> {
     if op == 1 {
         let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+        choose_scope(db, &pool, &options);
         let known = installed_code(db, &pool).map(|code| cached(drive, code, false)).transpose()?.flatten();
         super::folders::choose(known.as_ref().map(|(_, _, stored)| stored.as_str()));
     }
@@ -1074,6 +1117,19 @@ fn prepare(
     }
     if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
         run_early(terminal, db, &mut options, op == 1, drive)?;
+        // An action may have decided for whom the product is.
+        if op == 1 {
+            choose_scope(db, &super::strings(db).ok_or(BAD_PACKAGE)?, &options);
+        }
+    }
+    if op == 1 && store::personal() {
+        // Shared by all products of the user, so none of them owns it.
+        let parts = store::current().split('/');
+        parts.fold(String::from(drive), |mut path, part| {
+            path = format!("{path}/{part}");
+            fs::mkdir(&path);
+            path
+        });
     }
     options.taken = taken(db, drive, previous.as_ref())?;
     // A callback after publication can still fail outside both file journals.
@@ -1249,7 +1305,7 @@ fn external(
 ) -> Result<super::external::Payload<Media>, u32> {
     let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
     if let Some(directory) = directory {
-        let path = format!("{drive}/Program Files (x86)/{directory}/{}", super::staged::MANIFEST);
+        let path = format!("{drive}/{}/{directory}/{}", store::current(), super::staged::MANIFEST);
         let manifest = read(&path, 4 * 1024 * 1024).ok_or(FAILED)?;
         return super::external::Payload::installed(db, &pool, &manifest, drive).ok_or(FAILED);
     }
@@ -1359,7 +1415,7 @@ impl Drop for Attributes<'_> {
 
 /// Answers with the Windows path of the cached package.
 fn package_path(directory: &str, code: &str, response: &mut Vec<u8>) -> Result<(), u32> {
-    let path = format!("C:\\Program Files (x86)\\{directory}\\{}", cache_name(code));
+    let path = format!("C:\\{}\\{directory}\\{}", store::current().replace('/', "\\"), cache_name(code));
     if path.len() >= 256 {
         return Err(FAILED);
     }

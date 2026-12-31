@@ -39,6 +39,7 @@ mod sequence;
 mod session;
 mod shortcut;
 mod signature;
+mod store;
 mod tables;
 mod type_libraries;
 pub(crate) mod versioning;
