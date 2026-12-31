@@ -14,7 +14,7 @@ use anyos_std::i18n;
 use core::cell::RefCell;
 use inventory::Device;
 use libanyui_client as ui;
-use libdevices::{drivers, icons, model, windows};
+use libdevices::{display, drivers, icons, model, windows};
 use model::{Binding, Class};
 use ui::Widget;
 
