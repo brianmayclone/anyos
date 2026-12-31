@@ -408,6 +408,9 @@ impl File {
     fn trailer(&mut self, dictionary: &Value) {
         if let Value::Dictionary(pairs, _) = dictionary {
             for (key, value) in pairs {
+                if !matches!(key.as_slice(), b"Root" | b"Info" | b"ID" | b"Size" | b"Encrypt") {
+                    continue;
+                }
                 self.trailer.retain(|t| t.0 != *key);
                 self.trailer.push((key.clone(), value.clone()));
                 match key.as_slice() {

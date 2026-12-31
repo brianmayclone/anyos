@@ -10,6 +10,8 @@ use libpdfwrite::{Mask, BLEND};
 
 const STEPS: usize = 4_000_000;
 /// Pixels of all pictures of a page together.
+/// Letters and tiles repeat a path without more bytes in the file.
+const PARTS: usize = 2_000_000;
 const PIXELS: usize = 64 << 20;
 
 pub const SAME: [f64; 6] = [1., 0., 0., 1., 0., 0.];
@@ -55,6 +57,8 @@ pub struct Artist<'a> {
     pub out: Vec<Command>,
     pub steps: usize,
     pub pixels: usize,
+    /// Parts of paths that repeated drawings may still add.
+    pub parts: usize,
     pub drawing: Drawing,
     /// From the current form to the page.
     pub base: [f64; 6],
@@ -93,7 +97,7 @@ pub fn code(file: &File, page: &Page) -> Vec<u8> {
 impl<'a> Artist<'a> {
     pub fn new(file: &'a File, fonts: &'a Fonts, other: &'a Substitutes) -> Self {
         file.start_drawing();
-        Artist { file, fonts, other, out: Vec::new(), steps: STEPS, pixels: PIXELS, drawing: Drawing::default(), base: SAME, reading: false }
+        Artist { file, fonts, other, out: Vec::new(), steps: STEPS, pixels: PIXELS, parts: PARTS, drawing: Drawing::default(), base: SAME, reading: false }
     }
 }
 
@@ -592,7 +596,7 @@ impl<'a> Artist<'a> {
                 }
             }
         }
-        Some(Picture { width, height, pixels, stencil })
+        Some(Picture { width, height, pixels: pixels.into(), stencil })
     }
 }
 

@@ -61,7 +61,7 @@ fn pages_and_ranges() {
 #[test]
 fn a_picture_fits_and_is_not_enlarged() {
     let place = |w, h| {
-        let picture = Picture { width: 2, height: 1, pixels: vec![255; 8], stencil: false };
+        let picture = Picture { width: 2, height: 1, pixels: vec![255; 8].into(), stencil: false };
         let d = Document::open(picture_page("", picture, (w, h), &SHEET).unwrap()).unwrap();
         d.draw(0).into_iter().find_map(|c| if let Command::Transform(m) = c { Some(m) } else { None }).unwrap()
     };

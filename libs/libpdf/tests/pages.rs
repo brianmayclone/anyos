@@ -73,7 +73,7 @@ fn pictures() {
         "<< /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 4 /ColorSpace [/Indexed /DeviceRGB 1 <0000ff102030>] /Filter /ASCIIHexDecode /Length 3 >>\nstream\n10>\nendstream",
         "<< /Subtype /Image /Width 2 /Height 1 /ImageMask true /Filter /ASCIIHexDecode /Length 3 >>\nstream\n40>\nendstream",
     ]);
-    let pixels: Vec<_> = all.iter().map(|c| if let Command::Picture(p) = c { (p.pixels.clone(), p.stencil) } else { panic!("{c:?}") }).collect();
+    let pixels: Vec<_> = all.iter().map(|c| if let Command::Picture(p) = c { (p.pixels.to_vec(), p.stencil) } else { panic!("{c:?}") }).collect();
     assert_eq!(pixels[0], (vec![255, 0, 0, 255, 0, 255, 0, 255], false));
     assert_eq!(pixels[1], (vec![16, 32, 48, 255, 0, 0, 255, 255], false));
     assert_eq!(pixels[2], (vec![0, 0, 0, 255, 0, 0, 0, 0], true));

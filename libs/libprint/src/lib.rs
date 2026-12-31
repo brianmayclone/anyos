@@ -140,6 +140,6 @@ pub fn picture(title: &str, pixels: &[u32], width: usize, height: usize, options
         }
         target[3] = 255;
     }
-    let picture = libpdfwrite::Picture { width: w, height: h, pixels: out, stencil: false };
+    let picture = libpdfwrite::Picture { width: w, height: h, pixels: out.into(), stencil: false };
     layout::picture_page(title, picture, (width, height), &sheet(options))
 }

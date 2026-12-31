@@ -65,7 +65,7 @@ fn drawn_letters_patterns_and_pictures_between_commands() {
           "<< /PatternType 1 /PaintType 1 /BBox [0 0 5 5] /XStep 10 /YStep 10 /Length 14 >>\nstream\n0 0 5 5 re f  \nendstream"]).show(0);
     assert_eq!((shown.letters.len(), shown.letters[0].along[0]), (1, 8.));
     assert!(shown.commands.contains(&Command::Transform([1., 0., 0., 1., 10., 0.])));
-    let picture = shown.commands.iter().find_map(|c| if let Command::Picture(p) = c { Some(p.pixels.clone()) } else { None });
+    let picture = shown.commands.iter().find_map(|c| if let Command::Picture(p) = c { Some(p.pixels.to_vec()) } else { None });
     assert_eq!(picture.unwrap(), [1, 1, 1, 255, 2, 2, 2, 255]);
     assert!(matches!(&shown.commands[shown.commands.len() - 2], Command::Fill { path, .. } if path.len() == 5));
 }
@@ -154,4 +154,39 @@ fn damaged_fonts_do_no_harm() {
         }
     }
     let _ = Value::Null;
+}
+
+#[test]
+fn small_files_do_not_grow_without_limit() {
+    // One letter of 40000 points takes 400 bytes, and it is shown many times.
+    let mut glyph = vec![0u8, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    glyph.extend(39_999u16.to_be_bytes());
+    glyph.extend([0, 0]);
+    (0..157).for_each(|_| glyph.extend([57, 255]));
+    let mut head = vec![0u8; 54];
+    head[18..20].copy_from_slice(&[3, 232]);
+    let mut loca = vec![0u8, 0];
+    loca.extend((glyph.len() as u16 / 2).to_be_bytes());
+    let mut data = vec![0u8, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0];
+    let mut at = 12 + 48;
+    for (tag, table) in [(b"glyf", &glyph), (b"head", &head), (b"loca", &loca)] {
+        data.extend(tag);
+        data.extend([0; 4]);
+        data.extend((at as u32).to_be_bytes());
+        data.extend((table.len() as u32).to_be_bytes());
+        at += table.len();
+    }
+    [&glyph, &head, &loca].into_iter().for_each(|t| data.extend(t));
+    let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
+    let font = format!("<< /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}>\nendstream", hex.len() + 1);
+    let resources = "/Font << /F << /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /DescendantFonts [<< /DW 500 /FontDescriptor << /FontFile2 5 0 R >> >>] >> >>";
+    let shown = page(&format!("BT /F 10 Tf <{}> Tj ET", "0000".repeat(500)), resources, &[&font]).show(0);
+    let parts: usize = shown.commands.iter().map(|c| if let Command::Fill { path, .. } = c { path.len() } else { 0 }).sum();
+    assert!(parts > 100_000 && parts <= 2_000_000, "{parts}");
+    assert!(shown.lacks.contains(&Lack::Limit) && shown.letters.len() == 500);
+    // The tiles of a pattern share their picture.
+    let shown = page("/Pattern cs /P scn 0 0 100 100 re f", "/Pattern << /P 5 0 R >>", &[
+        "<< /PatternType 1 /PaintType 1 /BBox [0 0 9 9] /XStep 10 /YStep 10 /Length 33 >>\nstream\nBI /W 1 /H 1 /BPC 8 /CS /G ID a EI\nendstream"]).show(0);
+    let pictures: Vec<_> = shown.commands.iter().filter_map(|c| if let Command::Picture(p) = c { Some(p.pixels.as_ptr()) } else { None }).collect();
+    assert!(pictures.len() > 50 && pictures.iter().all(|p| *p == pictures[0]));
 }
