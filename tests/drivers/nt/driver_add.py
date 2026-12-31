@@ -25,7 +25,9 @@ from package import AT, STORE, Second
 from setup_handover import programs
 
 CARD = f"{AT} 1af4:1050"
-NIC = "00:09.0 1af4:1000"
+# Behind a port of PCI Express, where a card can be reset. Without a reset the
+# driver of anyOS only returns at the next start.
+NIC = "01:00.0 1af4:1041"
 
 
 # Answers one request on its standard input.
@@ -68,8 +70,10 @@ def run(args, work):
     page = work / "page.py"
     page.write_text(PAGE)
     boot = argparse.Namespace(guestfwd=f"tcp:10.0.2.100:80-cmd:{sys.executable} {page}", output=args.output, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
-                              adjust_qemu=lambda c: [w + ",addr=9" if w == nic else w for w in c]
-                              + ["-device", "virtio-gpu-pci,id=second,addr=8"])
+                              adjust_qemu=lambda c: [*c[:c.index(nic) - 1], "-machine", "q35",
+                                                     "-device", "pcie-root-port,id=port,addr=9",
+                                                     "-device", nic + ",bus=port", *c[c.index(nic) + 1:],
+                                                     "-device", "virtio-gpu-pci,id=second,addr=8"])
     linux_gui.Guest = Second
     whole = digest(args.graphics, ".inf", ".cat", ".sys")
     bare = digest(args.graphics, ".inf", ".sys")
