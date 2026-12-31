@@ -4,8 +4,9 @@
 
     python3 tests/drivers/nt/package.py --package viogpudo/w11/amd64 --base BASE --output DIR
 
-The folder comes unchanged from virtio-win. No driver starts here: the test
-looks at what driverctl accepts, what it stores and what it asks the kernel for.
+The folder comes unchanged from virtio-win. The card is a second one, so the
+desktop stays where it is: the test looks at what driverctl accepts, what it
+stores and what it asks the kernel for. `live.py` moves the desktop.
 """
 import argparse
 import hashlib
@@ -37,7 +38,7 @@ class Second(Guest):
 def run(args, work):
     base = args.base.resolve(strict=True)
     tool = build_probe(work, base / "buildsystem/anyelf", REPO / "bin/driverctl/src/main.rs", "driverctl",
-                       libraries=("libdevices", "libinf"))
+                       libraries=("libdevices", "libinf", "libwindrivers"))
     package = sorted(p for p in args.package.iterdir() if p.is_file() and p.suffix != ".pdb")
     driver = next(p for p in package if p.suffix == ".sys")
     broken = bytearray(driver.read_bytes())
@@ -70,7 +71,7 @@ def run(args, work):
         refused(f"driverctl package-install {AT} /System/gfx/short/{inf}", b"no driver for this device")
         refused(f"driverctl package-try {AT}", b"error:")
         refused(f"driverctl package-remove {AT}", b"No package is installed")
-        accepted(f"driverctl package-install {AT} /System/gfx/good/{inf}", b"not in use")
+        accepted(f"driverctl package-install {AT} /System/gfx/good/{inf}", b"Installed and in use.")
         stored = guest.command(f"ls {STORE}", 20)
         for name in (inf, driver.name, "install.conf"):
             linux_gui.check(name.lower().encode() in stored.lower(), f"{name} is not stored: {stored!r}")
@@ -87,8 +88,6 @@ def run(args, work):
         guest.command(f"cat {REQUEST}", 20, expected_status=1)
         guest.command(f"ls {STORE}", 20, expected_status=2)
         print("PASS removal takes the package and the request", flush=True)
-    log = (args.output / "verify.log").read_bytes()
-    linux_gui.check(b"VioGpuDod: loaded" not in log, "the driver started")
 
 
 if __name__ == "__main__":

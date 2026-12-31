@@ -6,8 +6,7 @@
 
 Needs the network: after the first login the VM itself asks the Microsoft Update
 Catalog and loads the package of the virtio graphics card, without a key or a
-click. It must be stored and must not start. After an order for one test it must
-run at the next start.
+click. It must be stored and run at once, and again after a restart.
 """
 import argparse
 import os
@@ -22,14 +21,12 @@ from common_base import DISK, overlay
 from overlay_files import inject_esp_kernel
 from setup_handover import programs
 
-PLACE = "00:08.0"
-
 
 class Alone(Guest):
     """Only waits while Settings sets up the devices before the desktop appears."""
     def open_terminal(self):
         self.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=560x451\b", 60)
-        self.wait(b"DRIVER STORED ", 400)
+        self.wait(b"DRIVER DONE ", 400)
         time.sleep(3)
         self.screenshot("settings")
         self.key("ret")  # Done
@@ -38,7 +35,7 @@ class Alone(Guest):
 
 def run(args, work):
     base = args.base.resolve(strict=True)
-    built = programs(work, base / "buildsystem/anyelf", ("sysupdate", "driverctl", "wxe", "settings"))
+    built = programs(work, base / "buildsystem/anyelf", ("sysupdate", "driverctl", "wxe", "settings", "svc"))
     flat = work / "kernel.bin"
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     disk = args.output / "vm.qcow2"
@@ -54,17 +51,18 @@ def run(args, work):
     with linux_gui.boot(boot, disk, fresh=True, online=True, cpus=2) as guest:
         guest.screenshot("stored")
         guest.command(f"ls {STORE}/viogpudo.sys", 20, expected_status=0)
+        linux_gui.check(b"NT display: started, 1 pictures, 1 outputs" in (args.output / "verify.log").read_bytes(),
+                        "the driver does not run")
         guest.command("ls /System/Drivers/nt.display", 20, expected_status=2)
         guest.command("ls /System/Drivers/download", 20, expected_status=2)
-        print("PASS loaded from Microsoft, stored and not started", flush=True)
-        guest.command(f"driverctl package-try {PLACE}", 60, expected_status=0)
+        print("PASS loaded from Microsoft, stored and started", flush=True)
         guest.command("sync", 20)
     linux_gui.Guest = Guest
     with linux_gui.boot(boot, disk, cpus=2) as guest:
         guest.offset = 0
         guest.wait(b"NT display: started, 1 pictures, 1 outputs", 60)
         guest.screenshot("running")
-        print("PASS the driver runs after the next start", flush=True)
+        print("PASS the driver runs again after a restart", flush=True)
     disk.unlink(missing_ok=True)
 
 

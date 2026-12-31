@@ -20,3 +20,6 @@ printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nIoGetDeviceObjectPointer\nIoBuildDeviceIo
 llvm-dlltool -m i386:x86-64 -d "$out/gpu.def" -l "$out/gpu.lib"
 clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-builtin -fno-strict-aliasing -fno-stack-protector -mno-stack-arg-probe -w -c "$here/gpusim.c" -o "$out/gpusim.obj"
 lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/gpusim.sys" "$out/gpusim.obj" "$out/gpu.lib"
+# A display driver that hangs while it starts its card
+clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe -w -c "$here/hang.c" -o "$out/hang.obj"
+lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/hang.sys" "$out/hang.obj" "$out/gpu.lib"

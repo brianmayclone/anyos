@@ -408,7 +408,34 @@ from Microsoft or vendors without such a license stay out.
 
 ## Graphics packages
 
-Device Manager stores a package of the class Display, but nothing starts it.
+A package of the class Display is stored and then started in the running
+system, without a restart.
+
+- The kernel gives the compositor a picture in memory, stops its own driver of
+  the card and starts the new one. The desktop keeps its size if the driver
+  offers it, and its windows in any case.
+- If no picture comes within six seconds, or the driver stops or hangs later,
+  the driver of anyOS gets the card back and the desktop moves again. A message
+  says so. Only if that driver shows nothing either does the computer restart.
+- `/System/Drivers/nt.attempts` remembers what became of each driver by its
+  checksum. One that failed does not start again. If the computer stopped during
+  a start, there is one more try. A new version starts afresh.
+- At every start of anyOS `driverctl graphics-start` does the same once the
+  desktop is there.
+- Removing the package brings the desktop back at once.
+
+A driver with 3D stays stored without a start, on every card, until one of them
+has started and stayed on a real card (`FULL_STARTS` in `drivers/nt/mod.rs`). To
+show the desktop it also needs a picture in the memory of the card. `package-try`
+still tests such a driver once.
+
+Any other driver stays stored if the card shows the desktop and
+
+- anyOS draws with the card itself (VirGL), or
+- anyOS has no driver of its own for the card, because the picture of the
+  firmware could not come back.
+
+A driver that replaces a running Windows driver starts with the next start.
 
 - The INF must fit the card, and a list signed by Microsoft must cover the INF
   and the driver. Packages without a valid signature are refused.
@@ -421,7 +448,6 @@ Device Manager stores a package of the class Display, but nothing starts it.
   the first login and without a question. It asks the catalog for the exact
   board first and reads there which boards a package serves, so nothing is
   loaded that does not fit. Archives up to 2 GiB are unpacked piece by piece.
-  Settings shows such a driver as stored, not in use.
 
 `driverctl` does the work in a process of its own, since copying takes minutes.
 It asks for an administrator:
@@ -447,7 +473,9 @@ start is not repeated.
 
 `tests/drivers/nt/package.py` stores the unmodified package of viogpudo in a VM,
 refuses changed, unsigned and incomplete ones, plans and calls off the test, and
-removes the package. No driver starts in it.
+removes the package. `tests/drivers/nt/live.py` moves the desktop of a VM to
+viogpudo and back, also from a driver that hangs. A virtual card proves nothing
+about a real one.
 
 `wxe --prepare-system` runs at every start. While the kernel reports `running`
 for the card, it writes what Windows programs look for: `Enum\PCI` with the
@@ -603,14 +631,14 @@ A display driver does not import `dxgkrnl.sys`. It opens the device
 missing. anyOS offers the interface of WDDM 2.7, which belongs to the Windows
 build it reports.
 
-Such a driver never starts by itself. `/System/Drivers/nt.display` orders one
-start with one line: place, device, subsystem, revision, and the SHA-256 of the
+Such a driver needs an order for each start. `/System/Drivers/nt.display` has
+it in one line: place, device, subsystem, revision, and the SHA-256 of the
 driver file.
 
     01:00.0 1af4:1050 1100:1af4 01 <64 hexadecimal digits>
 
-The order is deleted before the driver is loaded. A card whose built-in driver
-is active keeps it. Other threads reach the driver only through
+The order is deleted before the driver is loaded. An order that lies there when
+anyOS starts leaves a card with an active built-in driver alone. Other threads reach the driver only through
 `Adapter::request`, which runs their work on the thread of the card.
 
 ### Memory and work of drivers with 3D

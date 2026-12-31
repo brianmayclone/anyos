@@ -75,7 +75,7 @@ def run(args, work):
             guest.command(f"wxe run {PUBLIC}{name} 1", 120, expected_status=0)
             guest.command(f"ls {STORE}/viogpudo.sys", 20, expected_status=0)
             guest.command("ls /System/Drivers/nt.display", 20, expected_status=2)
-            print("PASS stored and not started:", name, flush=True)
+            print("PASS stored, no order left:", name, flush=True)
             if name != "ds32.exe":
                 guest.command("driverctl package-remove 00:08.0", 60, expected_status=0)
         guest.command("driverctl package-try 00:08.0", 60, expected_status=0)
