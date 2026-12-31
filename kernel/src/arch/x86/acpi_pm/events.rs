@@ -9,11 +9,11 @@ use crate::{
     task::scheduler,
 };
 use alloc::collections::VecDeque;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Numbers of `acpi_events.h`. The desktop gets them unchanged.
-const POWER_BUTTON: u32 = 1;
-const SLEEP_BUTTON: u32 = 2;
+pub(crate) const POWER_BUTTON: u32 = 1;
+pub(crate) const SLEEP_BUTTON: u32 = 2;
 pub(crate) const LID: u32 = 3;
 const ADAPTER: u32 = 4;
 const BATTERY: u32 = 5;
@@ -42,6 +42,14 @@ static LID_STATE: AtomicU32 = AtomicU32::new(0);
 /// Direction and time of the last brightness key. Some computers report one
 /// press in two ways.
 static LAST_KEY: Spinlock<(u32, u64)> = Spinlock::new((0, 0));
+/// The same for the power button. Without this, the second report would count
+/// as a press of its own after the first one has woken the computer.
+static LAST_POWER: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn repeated(last: &AtomicU64, now: u64) -> bool {
+    let now = now.max(1);
+    let before = last.swap(now, Ordering::AcqRel);
+    before != 0 && now.saturating_sub(before) < 100
+}
 
 pub(crate) fn wake() {
     anyos_power_wake();
@@ -85,7 +93,16 @@ extern "C" fn anyos_ec_query() -> u32 {
     }
 }
 #[no_mangle]
-extern "C" fn anyos_power_event(kind: u32, value: u32) {
+extern "C" fn anyos_firmware_key(scancode: u32) {
+    for release in [0, 0x80] {
+        crate::drivers::input::keyboard::handle_key(scancode as u8 | release, scancode & 0x100 != 0);
+    }
+}
+#[no_mangle]
+pub(crate) extern "C" fn anyos_power_event(kind: u32, value: u32) {
+    if kind == POWER_BUTTON && repeated(&LAST_POWER, pit::elapsed_100ns() / 10_000) {
+        return;
+    }
     let wakes = match kind {
         POWER_BUTTON | SLEEP_BUTTON => true,
         LID => value != 0,
@@ -93,6 +110,10 @@ extern "C" fn anyos_power_event(kind: u32, value: u32) {
         _ => true,
     };
     if wakes && super::sleep::wake() && kind != LID {
+        return;
+    }
+    // Firmware may report the button that woke the computer only afterwards.
+    if matches!(kind, POWER_BUTTON | SLEEP_BUTTON) && super::sleep::just_ended() {
         return;
     }
     match kind {
@@ -211,10 +232,12 @@ pub(super) fn start() -> bool {
         crate::boot::repeat_legacy_input();
     }
     crate::serial_println!(
-        "[ACPI] events {}: lid={} keys={} controller={} brightness levels={}",
+        "[ACPI] events {}: lid={} keys={} Intel={} WMI={} controller={} brightness levels={}",
         if started { "on" } else { "unavailable" },
         ["none", "closed", "open"][lid.min(2) as usize],
         ["none", "ThinkPad", "IdeaPad", "both"][(found >> 1 & 3) as usize],
+        ["none", "event filter", "buttons", "both"][(found >> 5 & 3) as usize],
+        found >> 7 & 1,
         found >> 4 & 1,
         found >> 8,
     );

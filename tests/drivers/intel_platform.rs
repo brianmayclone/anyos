@@ -122,9 +122,9 @@ struct Model {
 fn setup(id: u16) -> PciDevice {
     let (device, function, class_code, subclass) = match id {
         0x51a4 | 0x02a4 => (0x1f, 5, 0x0c, 0x80),
-        0x51e0 | 0x02e0 => (0x16, 0, 7, 0x80),
+        0x5a9a | 0x319a => (0x0f, 0, 7, 0x80),
         0xa71d => (4, 0, 0x11, 0x80),
-        _ => unreachable!(),
+        _ => (0x16, 0, 7, 0x80),
     };
     let pci = PciDevice {
         bus: 0,
@@ -195,7 +195,12 @@ fn spi_reports_masked_status_and_validates_live_bar() {
 #[test]
 fn me_status_never_maps_mmio() {
     let _serial = SERIAL.lock().unwrap();
-    for id in [0x02e0, 0x51e0] {
+    let ids = [
+        0x02e0, 0x51e0, 0x8c3a, 0x8cba, 0x9c3a, 0x9cba, 0x9d3a, 0xa13a, 0xa2ba, 0x9de0, 0xa360, 0x06e0,
+        0xa3ba, 0x34e0, 0x38e0, 0x4de0, 0xa0e0, 0x43e0, 0x54e0, 0x7a60, 0x7ae8, 0x7a68, 0x7e70, 0x7f68,
+        0x7770, 0xa870, 0xe370, 0xe470, 0x4d70, 0x5a9a, 0x319a,
+    ];
+    for id in ids {
         let pci = setup(id);
         model(|m| {
             m.config[1] = 0;
@@ -221,6 +226,18 @@ fn me_status_never_maps_mmio() {
         assert_eq!(read_word(&*driver), Err(DriverError::IoError));
         assert!(comet::probe(&pci).is_none());
     }
+}
+
+#[test]
+fn other_me_functions_are_left_alone() {
+    let _serial = SERIAL.lock().unwrap();
+    // Second function, touch screen, server and an ID in the wrong slot
+    for id in [0x9d3b, 0x9d3e, 0x02e4, 0xa1ba] {
+        assert!(comet::probe(&setup(id)).is_none(), "{id:#x}");
+    }
+    let mut moved = setup(0x5a9a);
+    moved.device = 0x16;
+    assert!(!comet::matches(&moved));
 }
 
 #[test]
@@ -264,7 +281,7 @@ fn processor_probe_refuses_invalid_registers_and_mapping() {
 #[test]
 fn pci_identity_and_function_must_match() {
     let _serial = SERIAL.lock().unwrap();
-    for id in [0x51a4, 0x51e0, 0xa71d] {
+    for id in [0x51a4, 0x51e0, 0x9d3a, 0x5a9a, 0xa71d] {
         let pci = setup(id);
         assert!(comet::matches(&pci));
         for changed in [

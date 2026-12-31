@@ -428,6 +428,10 @@ impl drivers::input::ps2::Io for Ps2Io {
         arch::x86::pit::elapsed_100ns() / 10_000
     }
 
+    fn computer(&self) -> Option<(&'static [u8], &'static [u8])> {
+        arch::x86::smbios::computer()
+    }
+
     fn config_read_delay(&mut self) {
         // A stalled PIT before IRQ setup cannot time a per-sample wait.
         if arch::x86::pit::tsc_hz() == 0 { return; }

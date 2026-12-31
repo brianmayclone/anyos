@@ -96,7 +96,8 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
         }
         return;
     }
-    if !matches!(p.product, 0x02a4 | 0x51a4 | 0x02e0 | 0x51e0 | 0x02f9 | 0x1903 | 0xa71d) || !p.path.starts_with("/dev/char") {
+    let me = p.driver == "Intel ME firmware status";
+    if !(me || matches!(p.product, 0x02a4 | 0x51a4 | 0x02f9 | 0x1903 | 0xa71d)) || !p.path.starts_with("/dev/char") {
         return;
     }
     let fd = fs::open(&p.path, 0);
@@ -119,7 +120,7 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
                 t("Unlocked", "Entsperrt")
             },
         ),
-        0x02e0 | 0x51e0 => {
+        _ if me => {
             d.add(
                 t("ME firmware state", "ME-Firmwarezustand"),
                 format!("0x{:X}", v & 15),

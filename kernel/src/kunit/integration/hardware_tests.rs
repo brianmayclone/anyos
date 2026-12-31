@@ -115,8 +115,37 @@ fn test_power_button_without_a_desktop(ctx: &mut TestContext) {
         ctx.expect_true(!alone(7, 0, 900_000), "a desktop decides itself");
         ctx.expect_true(!alone(0, 900_000, 930_000), "the desktop may come back");
         ctx.expect_true(alone(0, 900_000, 960_000), "it did not come back");
+        // One press that the firmware reports in two ways
+        use crate::arch::x86::acpi_pm::events::repeated;
+        let last = core::sync::atomic::AtomicU64::new(0);
+        ctx.expect_true(!repeated(&last, 0), "the first press");
+        ctx.expect_true(repeated(&last, 60), "its second report");
+        ctx.expect_true(!repeated(&last, 160), "another press");
+        late_wake_button(ctx);
     }
     let _ = ctx;
+}
+
+/// The report of the button that woke the computer may come after the rest.
+#[cfg(target_arch = "x86_64")]
+fn late_wake_button(ctx: &mut TestContext) {
+    use crate::arch::x86::{acpi_pm::{events::*, sleep::{lately, ENDED}}, pit};
+    use core::sync::atomic::Ordering::Relaxed;
+    ctx.expect_true(!lately(0, 500), "never slept");
+    ctx.expect_true(lately(5000, 5999), "within the second");
+    ctx.expect_true(!lately(5000, 6000), "after the second");
+    let buttons = || core::iter::from_fn(take).filter(|e| matches!(e.0, POWER_BUTTON | SLEEP_BUTTON)).count();
+    let before = ENDED.load(Relaxed);
+    buttons();
+    ENDED.store(pit::real_ms_since_boot().max(1), Relaxed);
+    anyos_power_event(POWER_BUTTON, 0);
+    anyos_power_event(SLEEP_BUTTON, 0);
+    ctx.expect_eq(buttons(), 0, "the button that woke it does nothing more");
+    // Not the power button: without a desktop it may turn the computer off.
+    ENDED.store(0, Relaxed);
+    anyos_power_event(SLEEP_BUTTON, 0);
+    ctx.expect_eq(buttons(), 1, "a later press counts");
+    ENDED.store(before, Relaxed);
 }
 
 /// The times of keys and threads are not for every program.
