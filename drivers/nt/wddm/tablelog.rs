@@ -16,6 +16,11 @@ const LINES: u32 = 160;
 /// The first page of a table that was to get a valid entry, looked at again later
 static LAST: AtomicU64 = AtomicU64::new(0);
 
+/// Where the driver writes its next commands
+static START: AtomicU64 = AtomicU64::new(0);
+/// Enough for the first program of a driver
+const STEPS: u32 = 40;
+
 /// A page of a table before a call
 pub(super) struct Before {
     table: u64,
@@ -58,6 +63,10 @@ pub(super) unsafe fn before(function: &Place, argument: u64) -> Option<Before> {
         }
         Place::BuildPagingBuffer => {
             let paging = &*(argument as *const Paging);
+            if paging.buffer != 0 {
+                START.store(paging.buffer, Ordering::Relaxed);
+                return None;
+            }
             if paging.operation != operation::UPDATE_TABLE {
                 return None;
             }
@@ -84,7 +93,32 @@ pub(super) unsafe fn before(function: &Place, argument: u64) -> Option<Before> {
     }
 }
 
-pub(super) unsafe fn after(function: &Place, before: Option<Before>) {
+/// What the driver wants the card to do for one step: the step, then its commands.
+/// Of long ones the start and the end.
+unsafe fn commands(paging: &Paging) {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    let start = START.swap(0, Ordering::Relaxed);
+    if start == 0 || TOLD.fetch_add(1, Ordering::Relaxed) >= STEPS {
+        return;
+    }
+    let step = paging.work.reserved;
+    let count = (paging.buffer.saturating_sub(start) / 4).min(1 << 15) as usize;
+    let read = |from: usize, to: usize| -> Vec<u32> {
+        (from..to).map(|i| (start as *const u32).add(i).read_volatile()).collect()
+    };
+    crate::serial_println!(
+        "NT display: step {} at {:#x} with {:x?} wrote {:#x} bytes: {:x?}",
+        paging.operation, paging.written, &step[..28], count * 4, read(0, count.min(64))
+    );
+    if count > 64 {
+        crate::serial_println!("NT display: step {} ends with {:x?}", paging.operation, read(count.saturating_sub(16).max(64), count));
+    }
+}
+
+pub(super) unsafe fn after(function: &Place, argument: u64, before: Option<Before>) {
+    if matches!(function, Place::BuildPagingBuffer) {
+        commands(&*(argument as *const Paging));
+    }
     static AGAIN: AtomicU32 = AtomicU32::new(0);
     if let Some(Before { table, words }) = before {
         let now = read(table);
