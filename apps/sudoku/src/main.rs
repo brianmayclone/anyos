@@ -105,10 +105,8 @@ fn main() {
     side.set_color(ui::theme::colors().window_bg);
     win.add(&side);
     let mut keys = Vec::new();
-    for digit in 1..=9i32 {
+    for digit in 1..=9 {
         let key = ui::Button::new(&format!("{digit}"));
-        key.set_position((digit - 1) % 3 * (KEY_W as i32 + 8), 18 + (digit - 1) / 3 * 56);
-        key.set_size(KEY_W, 48);
         key.set_font_size(20);
         key.on_click(move |_| enter(digit as u8, app().notes));
         side.add(&key);
@@ -116,16 +114,10 @@ fn main() {
     }
     let wide = 3 * KEY_W + 16;
     let notes_key = ui::Button::new(t("Notes"));
-    notes_key.set_position(0, 190);
-    notes_key.set_size((wide - 8) / 2, 34);
     side.add(&notes_key);
     let clear = ui::Button::new(t("Erase"));
-    clear.set_position((wide as i32 + 8) / 2, 190);
-    clear.set_size((wide - 8) / 2, 34);
     side.add(&clear);
     let hint_card = ui::Card::new();
-    hint_card.set_position(0, 240);
-    hint_card.set_size(wide, 230);
     let hint_title = ui::Label::new("");
     hint_title.set_font(1);
     hint_title.set_font_size(14);
@@ -214,6 +206,7 @@ fn main() {
         save();
         ui::quit();
     });
+    arrange();
     options_changed();
     refresh();
     resume();
@@ -222,6 +215,27 @@ fn main() {
     ui::run();
     app().store.finish();
     ui::shutdown();
+}
+
+/// Places the keys beside the board. In a low window they move together, and a
+/// hint covers them.
+fn arrange() {
+    let a = app();
+    let low = a.view.board.canvas.get_size().1 < 420;
+    let (top, high, gap) = if low { (8, 34, 6) } else { (18, 48, 8) };
+    for (n, key) in a.keys.iter().enumerate() {
+        let (column, row) = (n as i32 % 3, n as i32 / 3);
+        key.set_position(column * (KEY_W as i32 + 8), top + row * (high + gap));
+        key.set_size(KEY_W, high as u32);
+    }
+    let below = top + 3 * (high + gap) + 4;
+    let half = (3 * KEY_W + 8) / 2;
+    a.notes_key.set_position(0, below);
+    a.clear_key.set_position(half as i32 + 8, below);
+    for key in [&a.notes_key, &a.clear_key] {
+        key.set_size(half, high.min(34) as u32);
+    }
+    a.hint_card.set_position(0, if low { 4 } else { below + 50 });
 }
 
 /// Stands in until the first own puzzle is ready.
@@ -611,6 +625,7 @@ fn tick() {
     };
     if a.view.fit() {
         a.panel.fit(&a.view.board);
+        arrange();
         animate();
     }
     if a.waits_for_puzzle {

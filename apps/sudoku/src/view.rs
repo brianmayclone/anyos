@@ -50,7 +50,8 @@ impl View {
         if !self.board.fit() {
             return false;
         }
-        let side = self.board.width.min(self.board.height) - 2 * self.board.px(18);
+        let room = self.board.width.min(self.board.height);
+        let side = room - 2 * self.board.px(18).min(room / 24);
         self.cell = (side / 9).max(8);
         self.left = (self.board.width - 9 * self.cell) / 2;
         self.top = (self.board.height - 9 * self.cell) / 2;

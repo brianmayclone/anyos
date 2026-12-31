@@ -27,13 +27,18 @@ impl Board {
 
     /// Take over the size of the window. True if it is a new one.
     pub fn fit(&mut self) -> bool {
-        let size = (self.canvas.get_stride() as i32, self.canvas.get_height() as i32);
         let scale = ui::theme::get_scale_factor().clamp(100, 300);
+        let (w, h) = self.canvas.get_size();
+        let size = (ui::dpi::edge(w as i32, scale), ui::dpi::edge(h as i32, scale));
         if size == (self.width, self.height) && scale == self.scale {
             return false;
         }
+        // Without this the canvas has one pixel per unit and is stretched.
+        if size.0 <= 0 || size.1 <= 0 || !self.canvas.set_pixel_size(size.0 as u32, size.1 as u32) {
+            return false;
+        }
         (self.width, self.height, self.scale) = (size.0, size.1, scale);
-        self.pixels = vec![0; (size.0.max(0) * size.1.max(0)) as usize];
+        self.pixels = vec![0; size.0 as usize * size.1 as usize];
         true
     }
 
