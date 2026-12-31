@@ -24,6 +24,8 @@ pub(super) struct Allocation<P> {
     pub(super) opened: u64,
     /// The driver asked for it itself, and ends it as well.
     pub(super) inner: bool,
+    /// The driver allows programs to look at it.
+    pub(super) visible: bool,
     /// How often the driver holds on to its name
     pub(super) kept: u32,
     pub(super) pages: Vec<P>,
@@ -39,6 +41,13 @@ pub(super) struct Program {
     /// Our number, and the driver's name
     pub(super) contexts: BTreeMap<u32, u64>,
     pub(super) lost: bool,
+}
+
+/// A fence whose value lies in memory that the program and the card see
+pub(super) struct Fence<P> {
+    pub(super) owner: u32,
+    pub(super) page: P,
+    pub(super) at: u64,
 }
 
 pub(super) struct Job {

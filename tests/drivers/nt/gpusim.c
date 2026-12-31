@@ -292,6 +292,7 @@ static API u32 create_allocation(void *adapter, void *c) {
 		AT(u64, info, 16) = AT(u64, wish, 0);
 		AT(u32, info, 40) = AT(u32, info, 44) = AT(u32, wish, 8);
 		AT(void *, info, 56) = allocations + slot;
+		AT(u32, info, 64) = 1;                // programs may look at it
 	}
 	return OK;
 }

@@ -13,10 +13,12 @@ use super::{
         },
     },
     books::Allocation,
-    Engine, Ground, Pages, Result, Wish, INVALID, MOST, MOST_PRIVATE, NO_SPACE,
+    Engine, Ground, Pages, Result, Wish, CONFLICT, INVALID, MOST, MOST_PRIVATE, NO_SPACE,
 };
 use alloc::vec::Vec;
 
+/// CpuVisible in DXGK_ALLOCATIONINFOFLAGS_WDDM2_0
+const VISIBLE: u32 = 1;
 /// MDL_PAGES_LOCKED
 const LOCKED: u16 = 2;
 const LIST_HEAD: usize = 48;
@@ -65,7 +67,7 @@ impl<G: Ground> Engine<G> {
         let id = self.memory.create(bytes, u64::from(info.align).max(PAGE), &allowed)?;
         match self.pages_for(bytes) {
             Some((pages, list)) => {
-                let a = Allocation { owner, bytes, handle: info.handle, opened: 0, inner: false, kept: 0, pages, list };
+                let a = Allocation { owner, bytes, handle: info.handle, opened: 0, inner: false, visible: info.flags & VISIBLE != 0, kept: 0, pages, list };
                 self.books.allocations.insert(id, a);
                 Ok(id)
             }
@@ -101,6 +103,9 @@ impl<G: Ground> Engine<G> {
 
     pub fn remove_allocation(&mut self, program: u32, id: u32) -> Result<()> {
         self.books.allocations.get(&id).filter(|a| a.owner == program && !a.inner).ok_or(INVALID)?;
+        if self.memory.held(id) {
+            return Err(CONFLICT);
+        }
         self.drop_allocation(id);
         Ok(())
     }
@@ -114,6 +119,8 @@ impl<G: Ground> Engine<G> {
             // After a reset in between there is nothing left to take back.
             let _ = self.take_back(owner, range.start, range.size);
         }
+        // Its program is gone, so nobody looks at it any more.
+        while self.memory.held(id) && self.memory.unhold(id).is_ok() {}
         if let Ok(steps) = self.memory.end(id) {
             let _ = self.steps(&steps);
         }
@@ -165,6 +172,14 @@ impl<G: Ground> Engine<G> {
             p.space.free(at, bytes)?;
             return Err(why.into());
         }
+        self.show_range(program, Range { start: at, size: bytes, what })?;
+        Ok(at)
+    }
+
+    /// Makes the tables for a range that is in the books already, and shows it.
+    pub(super) fn show_range(&mut self, program: u32, range: Range) -> Result<()> {
+        let Range { start: at, size: bytes, what } = range;
+        let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
         let (room, base) = (&self.room, self.books.base);
         let made = p.tables.cover(
             at,
@@ -185,17 +200,19 @@ impl<G: Ground> Engine<G> {
                 return Err(why.into());
             }
         };
-        let range = Range { start: at, size: bytes, what };
+        let place = match what {
+            What::Memory { allocation, .. } => self.memory.place(allocation),
+            _ => None,
+        };
         let books = &self.books;
         let list = paging::pointers(&books.programs[&program].tables, &made, Some(program), books).and_then(|mut list| {
-            paging::view(&mut list, books, program, &range, self.memory.place(id))?;
+            paging::view(&mut list, books, program, &range, place)?;
             Ok(list)
         });
         match list {
-            Ok(list) => self.run(&list, &[])?,
-            Err(_) => return Err(self.reset(&[])),
+            Ok(list) => self.run(&list, &[]),
+            Err(_) => Err(self.reset(&[])),
         }
-        Ok(at)
     }
 
     pub fn unmap(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {
@@ -204,6 +221,10 @@ impl<G: Ground> Engine<G> {
         let end = at.checked_add(bytes).ok_or(INVALID)?;
         let inner = |id: &u32| self.books.allocations[id].inner;
         let theirs = self.books.allocations.keys().filter(|id| inner(id)).flat_map(|id| self.books.uses(*id));
+        let fences = self.fences.values().filter(|f| f.owner == program);
+        if fences.into_iter().any(|f| f.at < end && at < f.at + PAGE) {
+            return Err(INVALID);
+        }
         if theirs.into_iter().any(|(p, r)| p == program && r.start < end && at < r.start + r.size) {
             return Err(INVALID);
         }
@@ -211,7 +232,7 @@ impl<G: Ground> Engine<G> {
         self.take_back(program, at, bytes)
     }
 
-    fn take_back(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {
+    pub(super) fn take_back(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {
         self.program(program)?;
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
         let old = p.space.free(at, bytes)?;
@@ -219,7 +240,7 @@ impl<G: Ground> Engine<G> {
         let mut list = Vec::new();
         let mut result = Ok(());
         for range in &old {
-            if matches!(range.what, What::Memory { .. } | What::Zero) {
+            if matches!(range.what, What::Memory { .. } | What::Computer { .. } | What::Zero) {
                 let gone = Range { what: What::Reserved, ..*range };
                 result = result.and_then(|_| paging::view(&mut list, &self.books, program, &gone, None));
             }

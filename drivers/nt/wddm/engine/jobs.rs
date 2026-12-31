@@ -44,13 +44,16 @@ impl<G: Ground> Engine<G> {
         Ok(id)
     }
     pub fn remove_fence(&mut self, id: u32) {
+        self.drop_seen(id);
         self.scheduler.remove_fence(id);
     }
     pub fn fence(&self, id: u32) -> Option<u64> {
         self.scheduler.fence(id)
     }
     pub fn signal(&mut self, id: u32, value: u64) -> Result<()> {
-        Ok(self.scheduler.signal(id, value)?)
+        self.scheduler.signal(id, value)?;
+        self.compare();
+        Ok(())
     }
     /// The context waits for a fence, or raises it, once it gets there.
     pub fn push(&mut self, program: u32, context: u32, item: Item) -> Result<()> {
@@ -116,10 +119,14 @@ impl<G: Ground> Engine<G> {
     /// Starts what can run now.
     fn turn(&mut self) {
         self.listen();
+        self.compare();
         if self.off || !self.stopping.is_empty() {
             return;
         }
-        for start in self.scheduler.next(self.ground.now()) {
+        let next = self.scheduler.next(self.ground.now());
+        // It has raised fences on the way.
+        self.compare();
+        for start in next {
             let number = self.line.number();
             self.running.push((number, start.engine, start.number, start.job));
             let Some(job) = self.jobs.get(&start.job) else { continue };

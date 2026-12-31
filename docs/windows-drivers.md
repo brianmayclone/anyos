@@ -571,6 +571,11 @@ its own, map it into the program's addresses, fill it, and keep addresses for
 itself. Only calls on the thread of the card get an answer. One such allocation can
 have 8 MiB at most if the driver has to fill it, and none can belong to the system.
 
+A program can look at the values of its fences and at locked memory without asking.
+Locked memory stays where it is, and after a reset its room is given to nobody else
+until it is unlocked. The part for programs has to take its pages out of the program
+before it unlocks. Fences need a card that writes 64 bits at once.
+
 These cards are refused for now: page tables or paging buffers outside the
 memory that the interface names for them here (page tables on the card and seen
 by the processor, paging buffers in memory of the computer), page tables changed

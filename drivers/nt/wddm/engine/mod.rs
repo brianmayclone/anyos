@@ -11,16 +11,18 @@
 //! | `books.rs` | What the card and its programs have |
 //! | `line.rs` | The queue for paging |
 //! | `memory.rs` | Allocations and addresses |
+//! | `fences.rs` | What programs see directly: fences and locked memory |
 //! | `driver.rs` | What the driver asks for while it is called |
 //! | `jobs.rs` | Work of programs, and resets |
 mod books;
 mod driver;
+mod fences;
 mod jobs;
 mod line;
 mod memory;
 
 use self::{
-    books::{Books, Job, Program},
+    books::{Books, Fence, Job, Program},
     jobs::Wait,
     line::{Line, Paper},
 };
@@ -72,6 +74,7 @@ impl From<schedule::Error> for Error {
 pub type Result<T> = core::result::Result<T, Error>;
 const INVALID: Error = Error::Memory(MemoryError::Invalid);
 const NO_SPACE: Error = Error::Memory(MemoryError::NoSpace);
+const CONFLICT: Error = Error::Memory(MemoryError::Conflict);
 
 /// Memory of the computer: cleared, in one piece, and it never moves.
 pub trait Pages {
@@ -116,6 +119,8 @@ pub struct Wish {
     pub common: Vec<u8>,
 }
 
+pub use fences::Seen;
+
 pub struct Engine<G: Ground> {
     ground: G,
     /// What the driver calls its card
@@ -133,6 +138,8 @@ pub struct Engine<G: Ground> {
     running: Vec<(u32, usize, u32, u64)>,
     /// Nodes that were asked to stop, and since when
     stopping: BTreeMap<u32, u64>,
+    /// Those with a value in memory. The scheduler has all of them.
+    fences: BTreeMap<u32, Fence<G::Pages>>,
     /// Memory of the driver that it has not filled yet
     fresh: Vec<u32>,
     /// Addresses of the system that its driver keeps for itself
@@ -210,6 +217,7 @@ impl<G: Ground> Engine<G> {
             jobs: BTreeMap::new(),
             running: Vec::new(),
             stopping: BTreeMap::new(),
+            fences: BTreeMap::new(),
             fresh: Vec::new(),
             system_space,
             kept: BTreeMap::new(),
@@ -375,6 +383,8 @@ impl<G: Ground> Engine<G> {
         let Some(program) = self.books.programs.get(&id) else { return };
         let contexts: Vec<u32> = program.contexts.keys().copied().collect();
         contexts.into_iter().for_each(|c| self.remove_context(id, c));
+        let fences: Vec<u32> = self.fences.iter().filter(|(_, f)| f.owner == id).map(|(&f, _)| f).collect();
+        fences.into_iter().for_each(|f| self.remove_fence(f));
         let own = self.books.allocations.iter().filter(|(_, a)| a.owner == id && !a.inner);
         let own: Vec<u32> = own.map(|(&a, _)| a).collect();
         own.into_iter().for_each(|a| self.drop_allocation(a));
@@ -464,13 +474,13 @@ impl<G: Ground> Engine<G> {
     }
     fn leave_system(&mut self) {
         if self.books.context != 0 {
-            self.ground.call(Function::DestroyContext, self.books.context, 0);
+            let _ = self.open_call(Function::DestroyContext, self.books.context, 0);
         }
         if self.device != 0 {
-            self.ground.call(Function::DestroyDevice, self.device, 0);
+            let _ = self.open_call(Function::DestroyDevice, self.device, 0);
         }
         if self.books.process != 0 {
-            self.ground.call(Function::DestroyProcess, self.adapter, self.books.process);
+            let _ = self.open_call(Function::DestroyProcess, self.adapter, self.books.process);
         }
         self.ground.unmap(self.books.window, self.room.borrow().size());
     }
