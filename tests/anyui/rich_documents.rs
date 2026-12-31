@@ -208,3 +208,59 @@ fn a_copy_of_the_own_text_is_complete() {
     e.move_cursor(5, false);
     assert_eq!((e.get_prop(PROP_HALF_POINTS), e.get_prop(PROP_SUPER), e.font_name()), (27, 1, "Georgia"));
 }
+
+#[test]
+fn whole_rows_are_copied_as_a_table() {
+    let length = editor(TABLE).lines().chars().count();
+    for at in 0..=length {
+        let mut e = editor(TABLE);
+        select(&mut e, 0, length);
+        let part = e.doc.slice(0, length);
+        e.move_cursor(at, false);
+        let in_cell = e.get_prop(PROP_IN_TABLE) != 0;
+        let count = |e: &RichTextEditor| e.doc.paras.iter().filter(|p| p.cell.is_some()).count();
+        e.doc.splice_doc(at, &part);
+        let newlines = e.doc.chars.iter().filter(|c| **c == '\n').count();
+        assert_eq!(e.doc.paras.len(), newlines + 1, "at {at}");
+        if !in_cell {
+            assert_eq!(count(&e), 10, "both tables at {at}");
+        }
+        again(&e);
+    }
+    // One row alone, pasted behind the text, and a part of a row.
+    let mut e = editor(TABLE);
+    let start = "before\n".len();
+    let row = e.doc.slice(start, start + 4);
+    assert!(row.paras[..2].iter().all(|p| p.cell.is_some()));
+    e.doc.splice_doc(length, &row);
+    assert_eq!(e.doc.paras.last().unwrap().cell, None);
+    again(&e);
+    assert!(e.doc.slice(start, start + 3).paras.iter().all(|p| p.cell.is_none()));
+    assert!(e.doc.slice(start + 1, start + 4).paras.iter().all(|p| p.cell.is_none()));
+}
+
+/// Rectangles on the printed pages of a text without pictures, in hundredths of a pixel.
+fn printed_rectangles(e: &mut RichTextEditor) -> Vec<(i32, i32)> {
+    let data = e.pages(600, 800);
+    let number = |at: usize| i32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+    let (mut at, mut found) = (4, Vec::new());
+    while at < data.len() {
+        let rectangle = number(at) == 2;
+        at += 16;
+        if rectangle {
+            found.push((number(at), number(at + 4)));
+        }
+        at += if rectangle { 12 } else { 20 };
+    }
+    found
+}
+
+#[test]
+fn cells_without_a_colour_are_printed_white() {
+    assert_eq!(printed_rectangles(&mut editor(TABLE)), []);
+    let mut e = editor("");
+    assert!(e.insert_table(2, 2));
+    let lines = printed_rectangles(&mut e);
+    assert_eq!(lines.len(), 16);
+    assert!(lines.iter().all(|(w, h)| *w < 500 || *h < 500), "{lines:?}");
+}

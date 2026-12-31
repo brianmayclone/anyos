@@ -316,10 +316,20 @@ impl Doc {
         if d.paras.is_empty() {
             d.paras.push(Para::DEFAULT);
         }
-        // A part of a table is text.
-        for p in &mut d.paras {
-            p.cell = None;
+        // Whole rows stay a table, a part of a row is text.
+        let row = |n: usize| self.paras.get(n).and_then(|p| p.cell).map(|c| c.row);
+        let mut n = pa;
+        while n < end {
+            let same = (n..self.paras.len()).take_while(|k| row(*k) == row(n)).count();
+            let begins = if n == pa { a == self.para_range(pa).0 && (n == 0 || row(n - 1) != row(n)) } else { true };
+            if !begins || n + same > pa + nl {
+                for p in &mut d.paras[n - pa..(n + same).min(end) - pa] {
+                    p.cell = None;
+                }
+            }
+            n += same;
         }
+        d.rows = self.rows.clone();
         d.links = self.links.clone();
         d.images = self.images.clone();
         d.fonts = self.fonts.clone();
@@ -336,6 +346,15 @@ impl Doc {
         }
         let pi = self.para_index(pos);
         let (ps, pe) = self.para_range(pi);
+        let table = self.paras[pi].cell.is_none() && frag.paras.iter().any(|p| p.cell.is_some());
+        if table && pos != ps && frag.paras[0].cell.is_some() {
+            // A table begins on a line of its own.
+            self.chars.insert(pos, '\n');
+            self.styles.insert(pos, self.styles[pos - 1]);
+            self.styles[pos] = Style { link: 0, image: 0, object: 0, ..self.styles[pos] };
+            self.paras.insert(pi + 1, self.paras[pi]);
+            return 1 + self.splice_doc(pos + 1, frag);
+        }
         let cur_blank = ps == pe && self.paras[pi].is_plain();
         // Lists and kept formatting mean nothing in another document.
         let same_source = Rc::ptr_eq(&self.source, &frag.source);
@@ -347,6 +366,17 @@ impl Doc {
             p
         };
         let cell = self.paras[pi].cell;
+        // The rows are new ones, also beside those they were copied from.
+        let mut rows: Vec<(usize, usize)> = Vec::new();
+        let mut place = |p: &Para, all: &mut Rc<Vec<Rc<librtf::Row>>>| {
+            let old = p.cell.filter(|_| table)?;
+            if rows.last().map(|r| r.0) != Some(old.row) {
+                rows.push((old.row, all.len()));
+                Rc::make_mut(all).push(frag.rows.get(old.row).cloned().unwrap_or_default());
+            }
+            Some(CellPlace { row: all.len() - 1, column: old.column })
+        };
+        let before = self.paras[pi];
         let mut styles: Vec<Style> = Vec::with_capacity(frag.styles.len());
         for st in &frag.styles {
             let mut s = *st;
@@ -383,12 +413,18 @@ impl Doc {
         self.styles.splice(pos..pos, styles);
         let nl = frag.chars.iter().filter(|&&c| c == '\n').count();
         let sig = self.paras[pi].sig;
-        if cur_blank && !frag.paras[0].is_plain() {
-            self.paras[pi] = Para { sig, cell, ..own(frag.paras[0]) };
+        let first = place(&frag.paras[0], &mut self.rows).or(cell);
+        if cur_blank && !frag.paras[0].is_plain() || first != cell {
+            self.paras[pi] = Para { sig, cell: first, ..own(frag.paras[0]) };
         }
         for k in 1..=nl {
             let p = frag.paras[k.min(frag.paras.len() - 1)];
+            let cell = place(&p, &mut self.rows).or(cell);
             self.paras.insert(pi + k, Para { sig, cell, ..own(p) });
+        }
+        if table && frag.chars.last() == Some(&'\n') {
+            // What stood behind the caret goes on as it was.
+            self.paras[pi + nl] = before;
         }
         n
     }

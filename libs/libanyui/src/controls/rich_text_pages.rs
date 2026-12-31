@@ -167,7 +167,9 @@ impl RichTextEditor {
         let thin = s(1);
         for (cell, (page, down)) in layout.boxes.iter().zip(&places.boxes).filter(|(_, p)| p.0 != u32::MAX) {
             let (x, y) = (cell.x - edge, cell.y + down);
-            out.rectangle(*page, x, y, cell.w, cell.h, cell.fill * (cell.fill != 0) as u32);
+            if cell.fill != 0 {
+                out.rectangle(*page, x, y, cell.w, cell.h, cell.fill);
+            }
             if cell.lines {
                 out.rectangle(*page, x, y, cell.w + thin, thin, BLACK);
                 out.rectangle(*page, x, y + cell.h, cell.w + thin, thin, BLACK);
