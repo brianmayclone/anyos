@@ -153,11 +153,17 @@ pub(crate) fn tr(key: &'static str) -> &'static [u8] {
 // ── Path helpers ─────────────────────────────────────────────────────
 
 fn status_error(message: &[u8]) {
-    set_control_text(
-        unsafe { DIALOG_STATUS_LABEL_ID },
-        message,
-        Some(crate::theme::colors().destructive),
-    );
+    set_status(message, crate::controls::mark::ERROR, crate::theme::colors().text);
+}
+
+/// Line at the bottom. The mark says what a failure is, not the colour.
+fn set_status(message: &[u8], mark: u32, color: u32) {
+    let id = unsafe { DIALOG_STATUS_LABEL_ID };
+    set_control_text(id, message, Some(color));
+    if let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == id) {
+        ctrl.base_mut().style.mark = mark;
+        ctrl.base_mut().mark_dirty();
+    }
 }
 
 fn child_path(name: &[u8], out: &mut [u8; 257]) -> Option<usize> {
@@ -490,11 +496,10 @@ fn selected_entry() -> Option<&'static anyos_std::fs::DirEntry> {
 fn sync_dialog_labels() {
     let tc = crate::theme::colors();
     let path_label_id = unsafe { DIALOG_PATH_LABEL_ID };
-    let status_label_id = unsafe { DIALOG_STATUS_LABEL_ID };
     let current_dir = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
     if unsafe { DIALOG_MODE } == 3 {
         set_control_text(path_label_id, current_dir, Some(tc.text));
-        set_control_text(status_label_id, b"", None);
+        set_status(b"", 0, tc.text_secondary);
         return;
     }
     if unsafe { DIALOG_READ_FAILED } {
@@ -510,7 +515,7 @@ fn sync_dialog_labels() {
         status.push_str(", ");
         status.push_str(&anyos_std::i18n::count(files as u64, "{} file", "{} files [few]", "{} files"));
     }
-    set_control_text(status_label_id, status.as_bytes(), Some(tc.text_secondary));
+    set_status(status.as_bytes(), 0, tc.text_secondary);
     sync_place_buttons();
 }
 

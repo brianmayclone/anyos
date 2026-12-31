@@ -29,6 +29,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- The dialogs for opening and saving mark an error with a symbol and readable text instead of red letters (#2813).
 - Settings lists your programs and their categories in your language, and the button that resets the permissions of a program is visible again. German messages now address you the same way everywhere (#2813).
 - Settings no longer claims to delete a Windows program when it only removes its entry from your apps. The program itself stays installed (#3065).
 - The app overview no longer lets the text of windows behind it shine through. Sentences in the permission dialog and in the mail setup are no longer cut off, and the installer uses one name for the rescue account (#2813).

@@ -73,7 +73,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     others::build(&panel, uid);
     let card = layout::build_auto_card(&panel);
     let row = layout::build_setting_row(&card, i18n::either("Internet Accounts", "Internetaccounts"), true);
-    let manage = ui::Button::new(i18n::either("Manage…", "Verwalten…"));
+    let manage = ui::Button::new(i18n::either("Manage…", "Verwalten …"));
     manage.set_dock(ui::DOCK_RIGHT);
     manage.set_margin(8, 8, 0, 8);
     manage.set_size(130, 28);
@@ -81,7 +81,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     row.add(&manage);
     layout::build_separator(&card);
     let row = layout::build_setting_row(&card, i18n::either("Directory accounts", "Domänenkonten"), false);
-    let open = ui::Button::new("AD / LDAP…");
+    let open = ui::Button::new(i18n::either("AD / LDAP…", "AD / LDAP …"));
     open.set_dock(ui::DOCK_RIGHT);
     open.set_margin(8, 8, 0, 8);
     open.set_size(130, 28);
@@ -322,7 +322,7 @@ fn open_password_dialog(other: Option<others::Account>) {
     root.add(&f_confirm);
 
     let cancel = ui::Button::new(i18n::t("Cancel"));
-    cancel.set_position(pad, 200 - shift);
+    cancel.set_position(380 - pad - 210, 200 - shift);
     cancel.set_size(90, 28);
     cancel.on_click(move |_| win.destroy());
     root.add(&cancel);
@@ -330,6 +330,7 @@ fn open_password_dialog(other: Option<others::Account>) {
     let ok = ui::Button::new(i18n::t("Change"));
     ok.set_position(380 - pad - 110, 200 - shift);
     ok.set_size(110, 28);
+    ok.set_color(layout::accent());
     let old_id = f_old.id();
     let new_id = f_new.id();
     let first = if other.is_some() { f_new } else { f_old };
