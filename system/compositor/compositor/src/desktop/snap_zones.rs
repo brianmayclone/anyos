@@ -1,5 +1,6 @@
-//! Where a window goes that is dropped at the edge of a screen, and the frame
-//! that shows this place beforehand. Only arithmetic and pixels.
+//! Where a window goes that is dropped at the edge of a screen, the frame that
+//! shows this place beforehand, and the picture of a window on its way to the
+//! Dock. Only arithmetic and pixels.
 use crate::compositor::{corners::arc, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,6 +101,30 @@ pub(crate) fn paint(pixels: &mut [u32], (w, h): (u32, u32), radius: u32, edge: u
         row[side.min(count - side)..].fill(if near < edge { line } else { fill });
         for x in (0..side).chain(count - side..count) {
             row[x] = at(x);
+        }
+    }
+}
+
+/// A smaller copy. Four samples per pixel keep text from flickering.
+pub(crate) fn shrink(from: &[u32], (w, h): (u32, u32), to: &mut [u32], (tw, th): (u32, u32)) {
+    if w == 0 || h == 0 || tw == 0 || th == 0 || from.len() < w as usize * h as usize {
+        return;
+    }
+    let at = |n: u32, quarter: u64, size: u32, target: u32| {
+        ((n as u64 * 4 + quarter) * size as u64 / (target as u64 * 4)).min(size as u64 - 1) as usize
+    };
+    for (y, row) in to.chunks_exact_mut(tw as usize).take(th as usize).enumerate() {
+        let rows = [1, 3].map(|q| &from[at(y as u32, q, h, th) * w as usize..][..w as usize]);
+        for (x, out) in row.iter_mut().enumerate() {
+            let columns = [1, 3].map(|q| at(x as u32, q, w, tw));
+            let (mut even, mut odd) = (0x0002_0002, 0x0002_0002);
+            for row in rows {
+                for x in columns {
+                    even += row[x] & 0x00FF_00FF;
+                    odd += row[x] >> 8 & 0x00FF_00FF;
+                }
+            }
+            *out = even >> 2 & 0x00FF_00FF | (odd >> 2 & 0x00FF_00FF) << 8;
         }
     }
 }

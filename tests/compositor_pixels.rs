@@ -1110,3 +1110,24 @@ fn preview_pane_is_symmetric_and_reaches_its_place() {
         }
     }
 }
+
+#[test]
+fn window_pictures_shrink_without_losing_colour_or_leaving_the_source() {
+    use snap_zones::shrink;
+    let plain = vec![0xFF3C78B4u32; 90 * 61];
+    let ramp: Vec<u32> = (0..90 * 61).map(|i| 0xFF000000 | (i % 90) * 2).collect();
+    for to in [(90, 61), (89, 60), (45, 30), (7, 5), (1, 1), (200, 3)] {
+        let mut out = vec![SENTINEL; (to.0 * to.1) as usize];
+        shrink(&plain, (90, 61), &mut out, to);
+        assert!(out.iter().all(|&p| p == 0xFF3C78B4), "{to:?}");
+        shrink(&ramp, (90, 61), &mut out, to);
+        assert!(out[..to.0 as usize].windows(2).all(|p| p[0] <= p[1]), "{to:?}");
+    }
+    let mut same = vec![0; 90 * 61];
+    shrink(&ramp, (90, 61), &mut same, (90, 61));
+    assert!(same == ramp);
+    // A picture that does not fit its size is left alone.
+    let mut out = [SENTINEL; 4];
+    shrink(&plain[1..], (90, 61), &mut out, (2, 2));
+    assert_eq!(out, [SENTINEL; 4]);
+}

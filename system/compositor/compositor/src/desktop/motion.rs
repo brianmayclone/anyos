@@ -81,7 +81,8 @@ pub const CLOSE_MS: u32 = 130;
 /// Menus and lists. Nobody should have to wait for them.
 pub const MENU_MS: u32 = 110;
 
-fn ease(t: f32) -> f32 {
+/// Gentle at both ends
+pub fn ease(t: f32) -> f32 {
     let v = t.clamp(0.0, 1.0);
     v * v * (3.0 - 2.0 * v)
 }

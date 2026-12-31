@@ -45,6 +45,7 @@ impl Desktop {
     /// Bring every layer to the place where its animation would end.
     pub(super) fn finish_motion(&mut self) {
         self.finish_transition();
+        self.finish_flights();
         self.drop_preview();
         while let Some(f) = self.fades.pop() {
             self.end_fade(f);
@@ -200,13 +201,7 @@ impl Desktop {
         {
             return false;
         }
-        let cx = self.screen_width as i32 / 2;
-        let cy = self.screen_height as i32 / 2;
-        let (tx, ty) = match self.dock_area.map(|(_, edge, _)| edge) {
-            Some(1) => (3, cy),
-            Some(2) => (self.screen_width as i32 - 3, cy),
-            _ => (cx, self.screen_height as i32 - 3),
-        };
+        let (tx, ty) = self.dock_point(self.windows[idx].owner_tid);
         let damage = layer
             .damage_bounds()
             .union(&Rect::new(tx - 2, ty, 4, 1))
@@ -229,7 +224,7 @@ impl Desktop {
         if let Some(menu) = self.menu_bar.opened.take() {
             self.fade_layer(menu, Action::Open, MENU_SHIFT, MENU_MS);
         }
-        self.step_preview() | self.step_fades() | self.step_transition()
+        self.step_preview() | self.step_flights() | self.step_fades() | self.step_transition()
     }
 
     fn step_transition(&mut self) -> bool {
@@ -276,6 +271,7 @@ impl Desktop {
         if self.transition.is_some_and(|t| t.layer == id) {
             self.finish_transition();
         }
+        self.finish_flight_of(id);
         if !self.start_fade(idx, Action::Close, 6) {
             self.compositor.remove_layer(self.windows[idx].layer_id);
         }
@@ -286,7 +282,10 @@ impl Desktop {
             return;
         }
         self.finish_fade_of(self.windows[idx].layer_id);
-        if !self.start_transition(idx, Action::Hide) && !self.start_fade(idx, Action::Hide, 28) {
+        // The picture takes over at once, the window itself is gone.
+        if !self.start_transition(idx, Action::Hide)
+            && (self.start_flight(idx, true) || !self.start_fade(idx, Action::Hide, 28))
+        {
             self.compositor
                 .move_layer(self.windows[idx].layer_id, -10000, -10000);
         }
@@ -303,10 +302,11 @@ impl Desktop {
                 self.finish_transition();
             }
             self.finish_fade_of(layer);
+            self.finish_flight_of(layer);
             self.windows[idx].x = x;
             self.windows[idx].y = y;
             self.compositor.move_layer(layer, x, y);
-            if !self.start_transition(idx, Action::Open) {
+            if !self.start_transition(idx, Action::Open) && !self.start_flight(idx, false) {
                 self.start_fade(idx, Action::Open, 28);
             }
         }

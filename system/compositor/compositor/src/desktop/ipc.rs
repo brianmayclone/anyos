@@ -390,6 +390,13 @@ impl Desktop {
                 }
                 None
             }
+            proto::CMD_SET_DOCK_SLOT => {
+                let dock_id = self.find_dock_window()?;
+                if self.owns_window(cmd[1], dock_id) {
+                    self.set_dock_slot(cmd[2], cmd[3]);
+                }
+                None
+            }
             window_previews::CMD_WINDOW_PREVIEWS => {
                 // Pictures of other programs are for the Dock only.
                 let dock_id = self.find_dock_window()?;

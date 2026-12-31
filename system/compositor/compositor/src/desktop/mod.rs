@@ -10,6 +10,7 @@ pub mod drag;
 pub(crate) mod farewell;
 pub mod drawing;
 pub mod input;
+mod flight;
 mod handed_over;
 mod hidden_apps;
 mod hiding;
@@ -168,6 +169,9 @@ pub struct Desktop {
     transition: Option<transitions::Transition>,
     fades: alloc::vec::Vec<transitions::Fade>,
     snap_preview: Option<snapping::Preview>,
+    flights: alloc::vec::Vec<flight::Flight>,
+    /// Programs and the places of their icons along the Dock
+    dock_slots: alloc::vec::Vec<(u32, i32)>,
 
     // Button hover/press animation
     // (window, command). Replacing a bar cancels its pending press.
@@ -354,6 +358,8 @@ impl Desktop {
             transition: None,
             fades: alloc::vec::Vec::new(),
             snap_preview: None,
+            flights: alloc::vec::Vec::new(),
+            dock_slots: alloc::vec::Vec::new(),
             btn_anims: anyos_std::anim::AnimSet::new(),
             has_gpu_accel: anyos_std::ui::window::gpu_has_accel(),
             has_hw_cursor: anyos_std::ui::window::gpu_has_hw_cursor(),
