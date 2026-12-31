@@ -117,7 +117,8 @@ impl Session {
             return;
         }
         self.heard_for = now;
-        self.heard_at = EVERY;
+        // A flight is short and changes all the time.
+        self.heard_at = if self.sails() { 0.05 } else { EVERY };
         let w = &self.world;
         let runs = self.title || (self.speed > 0 && !self.window.is_some_and(|w| w.halts()));
         let at = self.cam.at;
@@ -175,8 +176,10 @@ impl Session {
             s.wind = (0.10 + 0.25 * (1.0 - high)) * (0.6 + w.wind() as f32 / 90.0);
             s.storm = [0.0, 0.45, 0.75, 1.0][usize::from(w.storm & 3)];
         }
-        if self.sails() {
-            s.wind = s.wind.max(0.8);
+        if let Some(v) = &self.voyage {
+            [s.ship, s.drive] = v.engine();
+            // The engine is close, the wind only rushes past.
+            s.wind = s.wind.max(if s.ship > 0.0 { 0.45 } else { 0.8 });
         }
         if !runs {
             (s.wind, s.storm) = (s.wind * 0.5, s.storm * 0.4);

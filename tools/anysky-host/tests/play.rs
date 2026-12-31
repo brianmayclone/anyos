@@ -812,3 +812,26 @@ fn games_go_out_and_come_back_in() {
     there.1.set(false);
     assert_eq!(there.0.borrow().files, before, "a full disk");
 }
+
+#[test]
+fn the_way_is_heard_and_ends_on_arrival() {
+    use libanysky::rules::sites::{Isle, Site};
+    let flight = |site: Site| {
+        let mut t = Table::new([1280.0, 800.0]);
+        let mut isle = Isle::default();
+        (isle.site, isle.fields) = (site, site.ground(1));
+        t.s.world.isles.push(isle);
+        t.s.settings = Settings::read("music=0\nsound=10\n");
+        let before = heard(&mut t, 4.0);
+        t.s.act(Act::Visit(1));
+        heard(&mut t, 0.8);
+        let away = heard(&mut t, 1.4);
+        assert!(t.s.sails());
+        heard(&mut t, 7.0);
+        assert!(!t.s.sails());
+        (before, away, heard(&mut t, 4.0))
+    };
+    let (before, away, after) = flight(Site::Glass);
+    assert!(away > before * 2.0 && away > after * 2.0, "{before}, {away}, {after}");
+    flight(Site::Orbit);
+}

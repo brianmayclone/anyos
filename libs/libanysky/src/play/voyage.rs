@@ -109,6 +109,17 @@ impl Voyage {
         let (a, b) = self.parts();
         if b <= 0.0 { smooth(0.70, 0.97, a) } else { 1.0 - smooth(0.03, 0.34, b) }
     }
+    /// How near the engine of the airship is and how hard it works. A rocket
+    /// has its own noise.
+    pub(super) fn engine(&self) -> [f32; 2] {
+        if self.craft == Craft::Rocket {
+            return [0.0; 2];
+        }
+        let (a, b) = self.parts();
+        // The camera comes up to it, stays close in the clouds and lets it go.
+        let near = (0.45 + 0.55 * smooth(0.0, 0.6, a)) * (1.0 - smooth(0.25, 1.0, b));
+        [near, smooth(0.0, 0.7, a) * (1.0 - 0.6 * smooth(0.05, 0.5, b))]
+    }
     /// How much there is of the plates around the picture.
     pub(super) fn plates(&self) -> f32 {
         let (a, b) = self.parts();

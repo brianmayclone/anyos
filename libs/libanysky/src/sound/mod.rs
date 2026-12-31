@@ -3,6 +3,7 @@
 //! finished samples with `fill`, 48000 a second for each ear.
 
 mod deeds;
+mod engine;
 mod music;
 mod sheets;
 mod spots;
@@ -47,6 +48,9 @@ pub struct Scene {
     /// Inside which building the player listens, and whether it works.
     pub spot: Option<Spot>,
     pub busy: bool,
+    /// The airship ahead on a flight: how near it is and how hard it works.
+    pub ship: f32,
+    pub drive: f32,
 }
 
 impl Scene {
@@ -70,6 +74,7 @@ pub struct Sound {
     random: u32,
     music: Music,
     place: spots::Place,
+    engine: engine::Engine,
     effects: Vec<Voice>,
     room: Room,
     last: [f32; 2],
@@ -79,7 +84,7 @@ impl Default for Sound {
     fn default() -> Self {
         Sound {
             scene: Scene::default(), level: [0.0; 7], want: [0.0; 2], loud: [0.0; 2], noise: Noise(1), filters: Default::default(), beats: [0.0; 5],
-            slow: 0.0, random: 5, music: Music::default(), place: spots::Place::default(), effects: Vec::new(), room: Room::new(), last: [0.0; 2],
+            slow: 0.0, random: 5, music: Music::default(), place: spots::Place::default(), engine: engine::Engine::default(), effects: Vec::new(), room: Room::new(), last: [0.0; 2],
         }
     }
 }
@@ -185,6 +190,7 @@ impl Sound {
         self.effects.retain(|v| !v.over());
         if self.loud[0] > 0.0005 || self.want[0] > 0.0 {
             self.place.step(dt, self.scene.spot, self.scene.busy);
+            self.engine.step(dt, self.scene.ship, self.scene.drive);
         }
         if self.loud[1] > 0.0005 || self.want[1] > 0.0 {
             self.music.step(dt, self.scene.tune, self.scene.signal);
@@ -205,6 +211,11 @@ impl Sound {
             let s = self.place.sample(&mut self.noise);
             works = [works[0] + s[0], works[1] + s[1]];
             echo += (s[0] + s[1]) * 0.35;
+        }
+        if self.loud[0] > 0.0005 {
+            let s = self.engine.sample(&mut self.noise);
+            works = [works[0] + s[0], works[1] + s[1]];
+            echo += (s[0] + s[1]) * 0.2;
         }
         let tune = if self.loud[1] > 0.0005 { self.music.sample(&mut self.noise).map(|v| v * left) } else { [0.0; 2] };
         let far = self.room.pass(echo * 0.35 * self.loud[0] + (tune[0] + tune[1]) * 0.30 * self.loud[1]);

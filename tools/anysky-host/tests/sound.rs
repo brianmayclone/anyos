@@ -159,3 +159,23 @@ fn the_tavern_has_its_own_musician() {
     let (a, b) = (mean(&both), mean(&alone));
     assert!(a < b * 1.6 && b < a * 1.6, "{a} and {b}");
 }
+
+#[test]
+fn the_airship_comes_up_to_speed_and_goes() {
+    let mut s = Sound::default();
+    s.volume(1.0, 0.0);
+    seconds(&mut s, 1.0);
+    let ship = |ship, drive| Scene { ship, drive, ..Scene::default() };
+    s.place(ship(1.0, 1.0));
+    seconds(&mut s, 1.5);
+    let fast = seconds(&mut s, 4.0);
+    let most = fast.iter().map(|v| v.unsigned_abs()).max().unwrap();
+    println!("airship: mean {:.0}, most {most}", mean(&fast));
+    assert!((1500.0..6000.0).contains(&mean(&fast)) && most < 28_000);
+    s.place(ship(1.0, 0.2));
+    seconds(&mut s, 3.0);
+    assert!(mean(&seconds(&mut s, 4.0)) < mean(&fast) * 0.9);
+    s.place(Scene::default());
+    seconds(&mut s, 3.0);
+    assert!(mean(&seconds(&mut s, 1.0)) < 3.0);
+}
