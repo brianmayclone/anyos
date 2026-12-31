@@ -145,6 +145,15 @@ ist offen. Unter Linux öffnete sich die vorhandene Datei `Rechteck.svg`
 aus der Liste der letzten Dateien. Das rote Rechteck war sichtbar.
 Nach Strg+Q endete Inkscape mit Status 0.
 
+**R027 · PuTTY 0.85 x64**
+Nach der erfolgreichen MSI-Installation auf 0.6.10009 (#2964) startete
+PuTTY zweimal aus dem Appmenü. Internet und Audio waren ausgeschaltet.
+Im ersten Lauf speicherte ich das SSH-Profil `Probe27` für
+`example.invalid` mit Port 2227 und schloss das Fenster über „Cancel“.
+Beim zweiten Start war der Hostname leer und der Port stand auf 22.
+„Load“ stellte Hostname und Port 2227 wieder her. Eine Verbindung wurde
+nicht aufgebaut. Der Nachweis gilt für den Neustart der Anwendung.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
