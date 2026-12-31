@@ -894,8 +894,12 @@ fn component_path_in(place: &str, drive: &str, own: &str, id: &str, folder: bool
         Ok(())
     })?;
     let Some(code) = product else { return Ok(None) };
-    let Some((_, data, selected)) = cached_in(place, drive, &code, false)? else { return Ok(None) };
-    let db = data.with_input(|source| super::query::tables(source, &code))?;
+    product_component(place, drive, &code, id, folder)
+}
+
+fn product_component(place: &str, drive: &str, code: &str, id: &str, folder: bool) -> Result<Option<String>, u32> {
+    let Some((_, data, selected)) = cached_in(place, drive, code, false)? else { return Ok(None) };
+    let db = data.with_input(|source| super::query::tables(source, code))?;
     let mut options = super::options::Options::default();
     restore_options(&mut options, &selected)?;
     // Its shortcuts and settings are where that product has them.

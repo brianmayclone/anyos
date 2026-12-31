@@ -7,7 +7,7 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, println, process};
 
 mod matching;
-use matching::Uninstaller;
+use matching::{Answer, Uninstaller};
 
 /// Uninstallers of NSIS go on as a copy of themselves and end at once.
 const PATIENCE: u32 = 10 * 60_000;
@@ -46,22 +46,24 @@ fn find(config: &WxeConfig, path: &str) -> Option<(String, Uninstaller)> {
     let program = start_menu::program(config, &link)?;
     let there = |file: &str| start_menu::native(config, file).is_some_and(|file| size(&file).is_some());
     let user = format!("80000001-{:08X}", process::getuid());
-    let found = matching::find(&Store(&config.drive_c), &user, &link.target, &there)
-        .or_else(|| package(config, &program))
-        .or_else(|| {
-            let name = path.rsplit('/').next()?.rsplit_once('.')?.0;
-            matching::beside(&link.target, &there).map(|program| Uninstaller { name: name.into(), program, arguments: String::new() })
-        })?;
+    let name = path.rsplit('/').next()?.rsplit_once('.')?.0;
+    let found = matching::choose(&Store(&config.drive_c), &user, &link.target, name, &there, || package(config, &program))?;
     Some((program, found))
 }
 
 /// Packages of Windows Installer have no entry. The package that WXE keeps
 /// for the removal knows its files.
-fn package(config: &WxeConfig, program: &str) -> Option<Uninstaller> {
+fn package(config: &WxeConfig, program: &str) -> Answer {
     // Packages of this account alone are in its profile.
     crate::msi::use_profile(&crate::profile::folder());
-    let (name, code, engine) = crate::msi::worker::owner_of_file(&config.drive_c, program.rsplit('/').next()?, size(program)?)?;
-    Some(Uninstaller { name, program: format!("C:\\{}", engine.replace('/', "\\")), arguments: format!("/x {code}") })
+    let Some(size) = size(program) else { return Answer::Unclear };
+    match crate::msi::worker::owner_of_file(&config.drive_c, program, size) {
+        Ok(Some((name, code, engine))) => {
+            Answer::Found(Uninstaller { name, program: format!("C:\\{}", engine.replace('/', "\\")), arguments: format!("/x {code}") })
+        }
+        Ok(None) => Answer::Nobody,
+        Err(_) => Answer::Unclear,
+    }
 }
 
 /// Starts the uninstaller and waits until the program is gone. Returns none if

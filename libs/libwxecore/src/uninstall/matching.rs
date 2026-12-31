@@ -21,6 +21,23 @@ pub struct Uninstaller {
     pub arguments: String,
 }
 
+/// What is known about the uninstaller of a program
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Found(Uninstaller),
+    /// Nobody claims the program, so another source may know it.
+    Nobody,
+    /// Something claims it that must not be removed, or several do. Then no
+    /// other source counts, since it could name the uninstaller of a neighbor.
+    Unclear,
+}
+
+impl Answer {
+    fn or_ask(self, next: impl FnOnce() -> Self) -> Self {
+        if self == Self::Nobody { next() } else { self }
+    }
+}
+
 /// For all users in both views of the registry
 const MACHINE: [&str; 2] = ["800000026", "800000023"];
 const LIST: &str = "KSOFTWARE/KMICROSOFT/KWINDOWS/KCURRENTVERSION/KUNINSTALL";
@@ -124,43 +141,67 @@ fn fits(target: &str, location: Option<String>, icon: Option<String>, uninstalle
     (own(&place) && inside(target, &place)).then_some(place.len())
 }
 
-/// The uninstaller of the program with this Windows path. `user` is the hive
-/// of the account (`80000001-…`). If two entries fit equally well, there is no
-/// answer.
-pub fn find(registry: &dyn Registry, user: &str, target: &str, there: &dyn Fn(&str) -> bool) -> Option<Uninstaller> {
-    let target = small(target)?;
+/// The entry for the program with this Windows path. `user` is the hive of the
+/// account (`80000001-…`). Two entries that fit equally well are unclear.
+pub fn find(registry: &dyn Registry, user: &str, target: &str, there: &dyn Fn(&str) -> bool) -> Answer {
+    let Some(target) = small(target) else { return Answer::Unclear };
+    // The best entry, none in place of one that cannot be used
     let mut best: Option<(usize, Option<Uninstaller>)> = None;
+    let mut claimed = false;
     for hive in [user, MACHINE[0], MACHINE[1]] {
         let list = format!("{hive}/{LIST}");
         for key in registry.keys(&list) {
             let text = |name: &str| registry.text(&format!("{list}/{key}/V{name}")).filter(|text| !text.trim().is_empty());
             let set = |name: &str| registry.number(&format!("{list}/{key}/V{name}")).is_some_and(|value| value != 0);
-            if set("SYSTEMCOMPONENT") || set("NOREMOVE") || text("PARENTKEYNAME").is_some() {
+            let line = text("UNINSTALLSTRING");
+            let started = line.as_deref().and_then(|line| command(line, there));
+            let program = started.as_ref().map_or("", |(program, _)| program);
+            let icon = text("DISPLAYICON").and_then(|icon| small(icon.rsplit_once(',').filter(|(_, n)| n.trim().parse::<i32>().is_ok()).map_or(&icon, |(file, _)| file)));
+            let score = fits(&target, text("INSTALLLOCATION").and_then(|place| small(&place)), icon, program);
+            claimed |= score.is_some() || folder(&target) == folder(&program.to_lowercase());
+            // Hidden parts of a program that has an entry of its own
+            if set("SYSTEMCOMPONENT") || text("PARENTKEYNAME").is_some() {
                 continue;
             }
-            let (Some(name), Some(line)) = (text("DISPLAYNAME"), text("UNINSTALLSTRING")) else { continue };
-            let Some((program, arguments)) = command(&line, there) else { continue };
-            let icon = text("DISPLAYICON").and_then(|icon| small(icon.rsplit_once(',').filter(|(_, n)| n.trim().parse::<i32>().is_ok()).map_or(&icon, |(file, _)| file)));
-            let Some(score) = fits(&target, text("INSTALLLOCATION").and_then(|place| small(&place)), icon, &program) else { continue };
-            let found = Uninstaller { name: name.trim().into(), program, arguments };
+            let Some(score) = score else { continue };
+            let found = match (text("DISPLAYNAME"), started) {
+                (Some(name), Some((program, arguments))) if !set("NOREMOVE") => Some(Uninstaller { name: name.trim().into(), program, arguments }),
+                _ => None,
+            };
             match &mut best {
                 Some((known, _)) if *known > score => {}
                 Some((known, other)) if *known == score => {
                     // The same entry shows up in both views of the registry.
-                    if other.as_ref().is_some_and(|other| (&other.program, &other.arguments) != (&found.program, &found.arguments)) {
+                    let same = matches!((&*other, &found), (Some(a), Some(b)) if (&a.program, &a.arguments) == (&b.program, &b.arguments));
+                    if !same {
                         *other = None;
                     }
                 }
-                _ => best = Some((score, Some(found))),
+                _ => best = Some((score, found)),
             }
         }
     }
-    best?.1
+    match best {
+        Some((_, Some(found))) => Answer::Found(found),
+        Some(_) => Answer::Unclear,
+        None if claimed => Answer::Unclear,
+        None => Answer::Nobody,
+    }
+}
+
+/// Asks the entries, then `package` for the product of Windows Installer, then
+/// looks into the folder of the program. `name` is that of its shortcut.
+pub fn choose(registry: &dyn Registry, user: &str, target: &str, name: &str, there: &dyn Fn(&str) -> bool, package: impl FnOnce() -> Answer) -> Option<Uninstaller> {
+    let beside = || beside(target, there).map_or(Answer::Nobody, |program| Answer::Found(Uninstaller { name: name.into(), program, arguments: String::new() }));
+    match find(registry, user, target, there).or_ask(package).or_ask(beside) {
+        Answer::Found(found) => Some(found),
+        _ => None,
+    }
 }
 
 /// The uninstaller in the folder of the program, for one that made no entry.
 /// The names are those of NSIS and Inno Setup.
-pub fn beside(target: &str, there: &dyn Fn(&str) -> bool) -> Option<String> {
+fn beside(target: &str, there: &dyn Fn(&str) -> bool) -> Option<String> {
     let target = path(target)?;
     let place = folder(&target);
     if !own(&place.to_lowercase()) {

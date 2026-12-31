@@ -24,7 +24,15 @@ impl Store {
     }
     fn find(&self, target: &str) -> Option<(String, String, String)> {
         let there = |file: &str| !self.1.iter().any(|gone| gone.eq_ignore_ascii_case(file));
-        find(self, USER, target, &there).map(|found| (found.name, found.program, found.arguments))
+        match find(self, USER, target, &there) {
+            Answer::Found(found) => Some((found.name, found.program, found.arguments)),
+            _ => None,
+        }
+    }
+    /// The whole way with a package that claims the program or does not
+    fn choose(&self, target: &str, package: Answer) -> Option<String> {
+        let there = |file: &str| !self.1.iter().any(|gone| gone.eq_ignore_ascii_case(file));
+        choose(self, USER, target, "Shortcut", &there, || package).map(|found| found.program)
     }
 }
 
@@ -143,13 +151,44 @@ fn windows_installer_gets_only_the_code_of_the_product() {
     assert_eq!(entry("MsiExec.exe /X{"), None);
 }
 
+const HOST: &str = r"C:\Program Files\Host\";
+
+fn neighbor(name: &'static str, program: &'static str) -> [(&'static str, &'static str); 3] {
+    [("DISPLAYNAME", name), ("INSTALLLOCATION", HOST), ("UNINSTALLSTRING", program)]
+}
+
 #[test]
 fn without_an_entry_the_uninstaller_of_the_own_folder_counts() {
-    let only = |file: &'static str| move |asked: &str| asked.eq_ignore_ascii_case(file);
-    let found = beside(r"C:\Program Files (x86)\Notepad++\notepad++.exe", &only(r"C:\Program Files (x86)\Notepad++\uninstall.exe"));
-    assert_eq!(found.as_deref(), Some(r"C:\Program Files (x86)\Notepad++\uninstall.exe"));
-    assert_eq!(beside(r"C:\Program Files\A\a.exe", &only(r"C:\Program Files\uninstall.exe")), None);
+    let store = Store::default();
+    let beside = |target| store.choose(target, Answer::Nobody);
+    assert_eq!(beside(r"C:\Program Files (x86)\Notepad++\notepad++.exe").as_deref(), Some(r"C:\Program Files (x86)\Notepad++\uninstall.exe"));
     for target in [r"C:\Program Files\a.exe", r"C:\a.exe", r"C:\Windows\notepad.exe", r"C:\Users\eva\Downloads\a.exe"] {
-        assert_eq!(beside(target, &|_| true), None, "{target}");
+        assert_eq!(beside(target), None, "{target}");
     }
+    let package = Answer::Found(Uninstaller { name: "P".into(), program: "msiexec".into(), arguments: String::new() });
+    assert_eq!(store.choose(r"C:\Program Files\A\a.exe", package).as_deref(), Some("msiexec"));
+    assert_eq!(store.choose(r"C:\Program Files\A\a.exe", Answer::Unclear), None);
+}
+
+#[test]
+fn an_unclear_entry_never_leads_to_the_uninstaller_of_a_neighbor() {
+    let plugin = r"C:\Program Files\Host\plugin.exe";
+    let package = || Answer::Found(Uninstaller { name: "P".into(), program: "msiexec".into(), arguments: String::new() });
+    let host = neighbor("Host", r"C:\Program Files\Host\uninstall.exe");
+    let other = neighbor("Plugin", r"C:\Program Files\Host\plugin-remove.exe");
+    let two = Store::default().add(WIDE, "HOST", &host).add(WIDE, "PLUGIN", &other);
+    let fixed = Store::default().add(WIDE, "HOST", &host).add(WIDE, "HOST", &[("NOREMOVE", "#1")]);
+    let hidden = Store::default().add(WIDE, "HOST", &host).add(WIDE, "HOST", &[("SYSTEMCOMPONENT", "#1")]);
+    let part = Store::default().add(WIDE, "HOST", &host).add(WIDE, "HOST", &[("PARENTKEYNAME", "Suite")]);
+    let gone = Store::default().add(WIDE, "PLUGIN", &other).missing(r"C:\Program Files\Host\plugin-remove.exe");
+    let elsewhere = Store::default().add(WIDE, "HOST", &host).add(WIDE, "HOST", &[("INSTALLLOCATION", r"D:\Games")]);
+    for (name, store) in [("two", two), ("fixed", fixed), ("hidden", hidden), ("part", part), ("gone", gone)] {
+        assert_eq!(store.choose(plugin, Answer::Nobody), None, "{name}");
+        assert_eq!(store.choose(plugin, package()), None, "{name}");
+    }
+    // Its uninstaller lies beside the program, and no other place is known.
+    assert_eq!(elsewhere.choose(plugin, Answer::Nobody).as_deref(), Some(r"C:\Program Files\Host\uninstall.exe"));
+    // One that must stay counts against its neighbor too.
+    let fixed_plugin = Store::default().add(WIDE, "HOST", &host).add(WIDE, "PLUGIN", &other).add(WIDE, "PLUGIN", &[("NOREMOVE", "#1"), ("DISPLAYICON", plugin)]);
+    assert_eq!(fixed_plugin.choose(plugin, Answer::Nobody), None);
 }
