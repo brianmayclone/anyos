@@ -50,6 +50,8 @@ pub(super) struct Adapter {
     ready: AtomicBool,
     /// A monitor came or went.
     pub(super) changed: AtomicBool,
+    /// Pictures that the card can show at the same time
+    pictures: AtomicU32,
     /// Interrupts that the driver reported to the system
     pub(super) notices: AtomicU32,
     jobs: Spinlock<VecDeque<Job>>,
@@ -82,7 +84,6 @@ fn failed(what: &str, status: u64) -> Result<(), String> {
 }
 
 /// Cards whose driver runs
-#[allow(dead_code)] // for programs, #3105
 pub(super) fn running() -> Vec<&'static Adapter> {
     ALL.lock().iter().copied().filter(|a| a.ready.load(Ordering::Acquire) && !a.host.domain.dead()).collect()
 }
@@ -91,7 +92,6 @@ impl Adapter {
     /// The only way into the driver for threads that are not its own. The work
     /// runs on the control thread, inside the gate, because a fault there ends
     /// the thread. `None` if the card is gone before the work is done.
-    #[allow(dead_code)] // for programs, #3105
     pub(super) fn request<T: Send + 'static>(
         &self, work: impl FnOnce(&Table, u64) -> T + Send + 'static,
     ) -> Option<T> {
@@ -110,6 +110,15 @@ impl Adapter {
             }
             context::pause(1);
         }
+    }
+    /// The number of the adapter for the driver and for programs, unique since
+    /// the start, low part first
+    pub(super) fn luid(&self) -> [u32; 2] {
+        let p = &self.host.device;
+        [0x1_0000 + (u32::from(p.bus) << 8 | u32::from(p.device) << 3 | u32::from(p.function)), 0]
+    }
+    pub(super) fn sources(&self) -> u32 {
+        self.pictures.load(Ordering::Acquire)
     }
     fn device(&self) -> u64 {
         self.context.load(Ordering::Acquire)
@@ -157,6 +166,7 @@ impl Adapter {
             dpc: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             changed: AtomicBool::new(false),
+            pictures: AtomicU32::new(0),
             notices: AtomicU32::new(0),
             jobs: Spinlock::new(VecDeque::new()),
             screen: Spinlock::new(None),
@@ -182,10 +192,8 @@ impl Adapter {
         let page = Run::new(4096).ok_or("not enough memory")?;
         let (information, interface) = (page.ptr, page.ptr.add(0x100));
         let (sources, children) = (page.ptr.add(0x400).cast::<u32>(), page.ptr.add(0x404).cast::<u32>());
-        // DXGK_START_INFO: the number of the adapter is unique since the start.
-        let place = &self.host.device;
-        let number = u32::from(place.bus) << 8 | u32::from(place.device) << 3 | u32::from(place.function);
-        set(information, 0x14, 0x1_0000 + number);
+        // DXGK_START_INFO
+        set(information, 0x14, self.luid());
         callbacks::fill(interface, self as *const Self as u64);
         let started = call!(
             self.table[ddi::START], device, information as u64, interface as u64, sources as u64, children as u64
@@ -195,6 +203,7 @@ impl Adapter {
             return Err(why);
         }
         let (sources, children) = (sources.read(), children.read());
+        self.pictures.store(sources, Ordering::Release);
         crate::serial_println!("NT display: started, {} pictures, {} outputs", sources, children);
         let result = if children > MOST_CHILDREN {
             Err("driver reported too many outputs".into())

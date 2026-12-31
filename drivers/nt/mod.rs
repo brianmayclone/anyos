@@ -24,6 +24,7 @@ mod calls;
 mod trace;
 pub(crate) mod usb;
 mod wddm;
+pub(crate) use wddm::display;
 mod wdf;
 mod wdfio;
 mod wdfusb;

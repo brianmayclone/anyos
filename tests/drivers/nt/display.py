@@ -81,7 +81,19 @@ class Guest(linux_gui.Guest):
         """Not needed, the serial log has the results."""
 
 
-linux_gui.Guest = Guest
+def package(work, driver, digest):
+    """Files of the driver for the second card, and the order to start it"""
+    (work / "viogpudo.inf").write_text(INF)
+    folder = "/System/Drivers/nt/1af4-1050/"
+    files = [(work / "viogpudo.inf", folder + "viogpudo.inf"), (driver, folder + "viogpudo.sys")]
+    if digest:
+        order = work / "nt.display"
+        order.write_text(f"00:08.0 1af4:1050 1100:1af4 01 {digest}\n")
+        files.append((order, "/System/Drivers/nt.display"))
+    return files
+
+
+CARD = ["-device", "virtio-gpu-pci,id=second,addr=8"]
 
 
 def run(case, args, base, kernel):
@@ -89,19 +101,12 @@ def run(case, args, base, kernel):
     work.mkdir(parents=True, exist_ok=True)
     disk = work / "vm.qcow2"
     disk.unlink(missing_ok=True)
-    (work / "viogpudo.inf").write_text(INF)
-    folder = "/System/Drivers/nt/1af4-1050/"
-    files = [(work / "viogpudo.inf", folder + "viogpudo.inf"), (args.driver, folder + "viogpudo.sys"),
-             (kernel, "/System/kernel.bin")]
-    digest = hashlib.sha256(args.driver.read_bytes()).hexdigest()
-    if case != "none":
-        order = work / "nt.display"
-        order.write_text(f"00:08.0 1af4:1050 1100:1af4 01 {digest if case == 'order' else '0' * 64}\n")
-        files.append((order, "/System/Drivers/nt.display"))
+    digest = {"order": hashlib.sha256(args.driver.read_bytes()).hexdigest(), "none": None, "other": "0" * 64}[case]
+    files = package(work, args.driver, digest) + [(kernel, "/System/kernel.bin")]
     overlay(base, disk, files)
     inject_esp_kernel(base / DISK, disk, kernel)
     boot = argparse.Namespace(output=work, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
-                              adjust_qemu=lambda c: c + ["-device", "virtio-gpu-pci,id=second,addr=8"])
+                              adjust_qemu=lambda c: c + CARD)
     os.environ["ANYOS_VM_PREVIEW_LABEL"] = f"WDDM/{case}"
     wanted, unwanted = CASES[case]
     try:
@@ -133,6 +138,7 @@ def main():
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("cases", nargs="*", default=list(CASES), metavar="CASE", help=", ".join(CASES))
     args = cli.parse_args()
+    linux_gui.Guest = Guest
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     flat = args.output / "kernel.bin"

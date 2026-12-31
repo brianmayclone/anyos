@@ -337,13 +337,3 @@ fn with_private(user: &impl User, at: u64, bytes: u32, work: impl FnOnce(&mut [u
         status => status,
     }
 }
-
-/// While no Windows driver runs, there is no card here.
-pub struct Nobody;
-impl Adapters for Nobody {
-    fn list(&self) -> Vec<Adapter> { Vec::new() }
-    fn open(&self, _: Luid) -> Result<u32, Status> { Err(NOT_SUPPORTED) }
-    fn close(&self, _: u32) -> Status { INVALID_PARAMETER }
-    fn query(&self, _: u32, _: u32, _: &mut [u8]) -> Status { INVALID_PARAMETER }
-    fn escape(&self, _: Escape, _: &mut [u8]) -> Status { NOT_SUPPORTED }
-}

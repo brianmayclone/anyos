@@ -5,6 +5,10 @@ extern crate alloc;
 #[path = "../../../drivers/nt/wddm/user.rs"]
 #[allow(dead_code)]
 mod user;
+#[path = "../../../drivers/nt/wddm/client.rs"]
+#[allow(dead_code)]
+mod client;
+use client::{Card, Handles};
 use user::*;
 use std::cell::RefCell;
 
@@ -219,4 +223,48 @@ fn without_a_driver_there_is_no_card() {
     let (status, memory) = call(Op::EnumAdapters, Made(vec![], false).word(5), &Nobody);
     assert_eq!((status, memory.word(BASE)), (SUCCESS, 0));
     assert_eq!(call(Op::OpenAdapterFromLuid, Made(vec![], false).word(1).word(0).word(0), &Nobody).0, NOT_SUPPORTED);
+}
+
+/// A computer without a Windows driver
+struct Nobody;
+impl Adapters for Nobody {
+    fn list(&self) -> Vec<Adapter> { Vec::new() }
+    fn open(&self, _: Luid) -> Result<u32, Status> { Err(NOT_SUPPORTED) }
+    fn close(&self, _: u32) -> Status { INVALID_PARAMETER }
+    fn query(&self, _: u32, _: u32, _: &mut [u8]) -> Status { INVALID_PARAMETER }
+    fn escape(&self, _: Escape, _: &mut [u8]) -> Status { NOT_SUPPORTED }
+}
+
+#[test]
+fn handles_belong_to_one_program() {
+    let mut all = Handles::new();
+    let (a, b) = (all.open(1, FIRST).unwrap(), all.open(2, SECOND).unwrap());
+    assert!(a != 0 && b != 0 && a != b);
+    assert_eq!((all.card(1, a), all.card(2, a), all.card(1, b), all.card(1, 0)), (Some(FIRST), None, None, None));
+    assert_eq!((all.close(2, a), all.close(1, a), all.close(1, a)), (INVALID_PARAMETER, SUCCESS, INVALID_PARAMETER));
+    let more: Vec<_> = (0..1024).map(|_| all.open(1, FIRST).unwrap()).collect();
+    assert_eq!(all.open(1, FIRST), Err(0xc000_0017));
+    assert_eq!(all.card(2, b), Some(SECOND), "another program keeps its handle");
+    assert!(all.open(2, FIRST).is_ok(), "and may open more");
+    all.forget(1);
+    assert!(more.iter().all(|h| all.card(1, *h).is_none()) && all.card(2, b) == Some(SECOND));
+}
+
+#[test]
+fn answers_from_the_bus() {
+    let card = Card { place: [3, 4, 1], vendor: 0x10de, device: 0x2b85, board: [0x1458, 0x4199], revision: 0xa1 };
+    let ask = |kind, words: usize| {
+        let mut data = vec![0u8; words * 4];
+        let status = card.answer(kind, &mut data);
+        let words: Vec<u32> = data.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect();
+        (status, words)
+    };
+    assert_eq!(ask(6, 3), (SUCCESS, vec![3, 4, 1]));
+    assert_eq!(ask(15, 1), (SUCCESS, vec![2]));
+    assert_eq!(ask(30, 1), (SUCCESS, vec![1]));
+    assert_eq!(ask(31, 7), (SUCCESS, vec![0, 0x10de, 0x2b85, 0x1458, 0x4199, 0xa1, 5]));
+    assert_eq!(ask(6, 2), (INVALID_PARAMETER, vec![0, 0]));
+    assert_eq!(ask(48, 4).0, NOT_SUPPORTED);
+    assert_eq!(card.answer(31, &mut [1, 0, 0, 0].repeat(7)), INVALID_PARAMETER, "there is no second card behind it");
+    assert_eq!(card.answer(31, &mut []), INVALID_PARAMETER);
 }

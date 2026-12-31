@@ -10,19 +10,29 @@
 //! | `adapter.rs` | Life of one card, and the only way into its driver |
 //! | `trial.rs` | The order for a single start |
 //! | `vidpn.rs`, `present.rs` | Modes and pictures |
+//! | `user.rs`, `client.rs`, `programs.rs` | Calls of programs: checks, handles, way to the card |
 //! | `memory`, `schedule` | Bookkeeping for drivers with 3D, not connected yet |
 mod abi;
 mod adapter;
 mod callbacks;
+mod client;
 #[allow(dead_code)] // until drivers with 3D start
 mod memory;
 mod port;
 mod present;
+mod programs;
 #[allow(dead_code)] // until drivers with 3D start
 mod schedule;
 mod trial;
+mod user;
 mod vidpn;
 
 pub(super) use adapter::control;
 pub(super) use port::find;
 pub(super) use trial::{allows, take, verified};
+
+/// For the call of programs, see kernel/src/syscall/windows/display_driver.rs
+pub(crate) mod display {
+    pub(crate) use super::programs::{ended, serve};
+    pub(crate) use super::user::{User, PRIVATE_LIMIT};
+}

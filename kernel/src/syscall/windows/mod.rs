@@ -574,6 +574,7 @@ fn detach_process(pd: u64) -> Remains {
     #[cfg(target_arch = "x86_64")]
     {
         services::cleanup(pd);
+        display_driver::cleanup(pd);
         console::cleanup(pd);
         console_events::cleanup(pd);
         pseudo_console::cleanup(pd);

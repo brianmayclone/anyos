@@ -222,8 +222,8 @@ outside this test.
 
 ### The driver of a card maker
 
-Status: the way in exists, no Windows graphics driver runs yet, and nothing here has been
-tested on a card (#3105).
+Status: the way to a running driver exists. No driver with 3D runs yet, and nothing here has
+been tested on a card (#3105).
 
 The official Windows driver of a card brings its own Vulkan driver, which runs in the program.
 It reaches its half in the kernel through the `D3DKMT` functions of `gdi32.dll`. Direct3D
@@ -234,19 +234,24 @@ is meant to use the same Vulkan driver, through the translations described below
 | Functions of gdi32, both widths | `libs/libwxecore/win32/display_driver.c` |
 | Service 0x0343, memory of the program | `kernel/src/syscall/windows/display_driver.rs` |
 | Structures and checks, knows no card | `drivers/nt/wddm/user.rs` |
+| Handles of each program, answers from the bus | `drivers/nt/wddm/client.rs` |
+| Way to the running card | `drivers/nt/wddm/programs.rs` |
 
 A driver only ever sees copies of what the program passes. Private data may have 1 MiB. The
 table has the 105 functions with a structure of their own that the Vulkan drivers of NVIDIA
 621.47 and Intel 31.0.101.2146 name. Seven are connected: open by LUID, close, three lists,
-query and escape. The others refuse, with or without a driver. Without a driver the lists are
-empty and nothing else works. The Vulkan loader asks these functions first (`D3DKMTEnumAdapters2`,
+query and escape. The others refuse, with or without a driver. Escape is off, it only checks
+the handle. A query is answered for the place on the bus, the kind of card, the number of cards
+and their PCI numbers. The kind for private data goes to the driver. The program needs the
+capability `display`. Without a driver the lists are empty and nothing else works. The Vulkan loader asks these functions first (`D3DKMTEnumAdapters2`,
 then `D3DKMTQueryAdapterInfo` for the registry value `VulkanDriverName` of each card). If the list is
 empty it asks `cfgmgr32.dll`, then the registry key named above.
 
 ```sh
 rustc --edition 2021 --test tests/drivers/nt/wddm_user.rs -o build/wddm_user && build/wddm_user
 tests/drivers/nt/wddm_sizes.sh LIBDXG       # sizes against Microsoft's headers
-tests/compat/build-pe-display-driver.sh dd64.exe dd32.exe   # for the guest, expect exit 0
+python3 tests/compat/windows_display_driver.py --disk build/anyos-uefi.img --output build/run
+# the same with --driver viogpudo.sys: a second, virtual card with its Windows driver
 ```
 
 ## Direct3D 11 for PE32+
