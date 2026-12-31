@@ -10,6 +10,8 @@
 pub mod ath_wifi;
 #[path = "../../../../drivers/network/atheros/mod.rs"]
 pub mod atheros;
+#[path = "../../../../drivers/network/broadcom/mod.rs"]
+pub mod broadcom;
 #[path = "../../../../drivers/network/bus.rs"]
 mod bus;
 mod dma;
