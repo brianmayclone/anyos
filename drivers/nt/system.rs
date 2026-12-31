@@ -341,7 +341,7 @@ unsafe extern "win64" fn work_run(p: *mut u8, _: u64) {
 
 // ---- memory for devices -------------------------------------------------------------------------------
 static RUNS: Spinlock<Vec<Run>> = Spinlock::new(Vec::new());
-unsafe extern "win64" fn contiguous(
+pub(super) unsafe extern "win64" fn contiguous(
     bytes: usize,
     _lowest: u64,
     highest: u64,
@@ -360,7 +360,7 @@ unsafe extern "win64" fn contiguous(
     RUNS.lock().push(run);
     address
 }
-unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
+pub(super) unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
     RUNS.lock().retain(|r| r.ptr as u64 != address);
 }
 pub(super) unsafe extern "win64" fn mdl_allocate(address: u64, bytes: u32, _: u8, _: u8, _irp: u64) -> *mut u8 {

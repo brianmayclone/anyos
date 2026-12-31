@@ -32,6 +32,7 @@ pub mod ddi {
     pub const ADAPTER_INFO: usize = 16;
     pub const VIDPN_SUPPORTED: usize = 22;
     pub const VIDPN_MODALITY: usize = 24;
+    pub const VIDPN_VISIBILITY: usize = 25;
     pub const VIDPN_COMMIT: usize = 26;
     pub const PRESENT: usize = 31;
     /// Without these a display-only driver cannot show a picture.
@@ -83,6 +84,7 @@ pub mod interface {
     pub const WRITE_DEVICE_SPACE: usize = 9;
     pub const NOTIFY_INTERRUPT: usize = 14;
     pub const NOTIFY_DPC: usize = 15;
+    pub const QUERY_VIDPN: usize = 16;
     pub const ACQUIRE_POST_DISPLAY: usize = 25;
 }
 
@@ -92,6 +94,11 @@ pub const CHILD: usize = 28;
 pub const VIDEO_OUTPUT: u32 = 1;
 /// `DXGK_CHILD_STATUS` for a connection
 pub const STATUS_CONNECTION: u32 = 1;
+
+/// Colour of the test picture at a place: blue, green, red
+pub fn test_point(x: u32, y: u32) -> u32 {
+    x & 255 | (y & 255) << 8 | ((x ^ y) & 255) << 16
+}
 
 /// Order for one start: place, device, subsystem, revision, SHA-256 of the
 /// driver file. Written as `bb:dd.f vvvv:dddd ssss:vvvv rr hash`.

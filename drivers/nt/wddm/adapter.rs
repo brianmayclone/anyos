@@ -6,6 +6,7 @@ use super::{
     abi::{self, ddi},
     callbacks,
     port::{self, Table},
+    present::{self, Picture, Screen},
 };
 use super::super::{
     context::{self, Context},
@@ -52,6 +53,7 @@ pub(super) struct Adapter {
     /// Interrupts that the driver reported to the system
     pub(super) notices: AtomicU32,
     jobs: Spinlock<VecDeque<Job>>,
+    screen: Spinlock<Option<Screen>>,
     _messages: Vec<Message>,
     _map: Option<DeviceMapping>,
 }
@@ -157,6 +159,7 @@ impl Adapter {
             changed: AtomicBool::new(false),
             notices: AtomicU32::new(0),
             jobs: Spinlock::new(VecDeque::new()),
+            screen: Spinlock::new(None),
             _messages: messages,
             _map: map,
         })))
@@ -164,7 +167,7 @@ impl Adapter {
 
     unsafe fn start(&'static self) -> Result<(), String> {
         let mut device = 0u64;
-        failed("adding the device", call!(self.table[ddi::ADD], self.object, &raw mut device))?;
+        failed("adding the device", call!(self.table.at(ddi::ADD), self.object, &raw mut device))?;
         if device == 0 {
             return Err("driver created no device".into());
         }
@@ -185,7 +188,7 @@ impl Adapter {
         set(information, 0x14, 0x1_0000 + number);
         callbacks::fill(interface, self as *const Self as u64);
         let started = call!(
-            self.table[ddi::START], device, information as u64, interface as u64, sources as u64, children as u64
+            self.table.at(ddi::START), device, information as u64, interface as u64, sources as u64, children as u64
         );
         if let Err(why) = failed("starting the device", started) {
             self.remove();
@@ -196,21 +199,27 @@ impl Adapter {
         let result = if children > MOST_CHILDREN {
             Err("driver reported too many outputs".into())
         } else {
-            self.outputs(children)
+            self.outputs(children).and_then(|output| match output {
+                // A driver with 3D shows memory of its card, which is to come.
+                Some(output) if !self.table.full() => self.test_picture(output),
+                _ => Ok(()),
+            })
         };
         if result.is_err() {
             self.stop();
         }
         result
     }
-    unsafe fn outputs(&self, count: u32) -> Result<(), String> {
+    /// The first output with a monitor
+    unsafe fn outputs(&self, count: u32) -> Result<Option<u32>, String> {
         // One empty entry more, as the documentation asks for
         let bytes = (count as usize + 1) * abi::CHILD;
         let list = Run::new(bytes).ok_or("not enough memory")?;
         failed(
             "listing the outputs",
-            call!(self.table[ddi::CHILD_RELATIONS], self.device(), list.ptr as u64, bytes as u32),
+            call!(self.table.at(ddi::CHILD_RELATIONS), self.device(), list.ptr as u64, bytes as u32),
         )?;
+        let mut first = None;
         let status = Run::new(4096).ok_or("not enough memory")?;
         for i in 0..count as usize {
             let child = list.ptr.add(i * abi::CHILD);
@@ -221,25 +230,48 @@ impl Adapter {
             set(status.ptr, 0, abi::STATUS_CONNECTION);
             set(status.ptr, 4, number);
             set(status.ptr, 8, 0u32);
-            let answer = call!(self.table[ddi::CHILD_STATUS], self.device(), status.ptr as u64, 1u8) as u32;
+            let answer = call!(self.table.at(ddi::CHILD_STATUS), self.device(), status.ptr as u64, 1u8) as u32;
             let connected = (answer as i32) >= 0 && field::<u8>(status.ptr, 8) != 0;
+            if connected && first.is_none() {
+                first = Some(number);
+            }
             crate::serial_println!(
                 "NT display: output {} connector {:#x} {} ({:#x})",
                 number, field::<u32>(child, 4), if connected { "connected" } else { "free" }, answer
             );
         }
+        Ok(first)
+    }
+    /// A start on an order shows a picture whose every point is known, so that
+    /// a test can compare what arrives at the monitor.
+    fn test_picture(&self, output: u32) -> Result<(), String> {
+        let screen = Screen::start(self, 0, output, (1280, 800))?;
+        let (width, height) = (screen.width, screen.height);
+        let mut points = Vec::new();
+        points.try_reserve_exact(width as usize * height as usize).map_err(|_| "not enough memory")?;
+        points.extend((0..height).flat_map(|y| (0..width).map(move |x| abi::test_point(x, y))));
+        let picture = Picture { points: &points, width, height };
+        let shown = screen.show(self, &picture, &[[0, 0, width as i32, height as i32]]);
+        // Kept in any case: the driver may still use the mode.
+        *self.screen.lock() = Some(screen);
+        shown?;
+        crate::serial_println!("NT display: test picture {}x{} handed over", width, height);
         Ok(())
     }
 
     unsafe fn remove(&self) {
         let device = self.context.swap(0, Ordering::AcqRel);
         if device != 0 {
-            call!(self.table[ddi::REMOVE], device);
+            call!(self.table.at(ddi::REMOVE), device);
         }
-        call!(self.table[ddi::UNLOAD]);
+        call!(self.table.at(ddi::UNLOAD));
     }
     unsafe fn stop(&self) {
-        let status = call!(self.table[ddi::STOP], self.device()) as u32;
+        let screen = self.screen.lock().take();
+        if let Some(screen) = &screen {
+            let _ = screen.hide(self);
+        }
+        let status = call!(self.table.at(ddi::STOP), self.device()) as u32;
         crate::serial_println!("NT display: stopped with {:#x}", status);
         self.remove();
     }
@@ -252,11 +284,11 @@ impl Adapter {
         let pending = domain.line.pending.swap(0, Ordering::AcqRel);
         if device != 0 {
             for i in (0..32u32).filter(|i| pending & 1 << i != 0) {
-                context.at(DEVICE, || call!(self.table[ddi::INTERRUPT], device, i));
+                context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i));
                 busy = true;
             }
             if self.dpc.swap(false, Ordering::AcqRel) {
-                context.at(DISPATCH, || call!(self.table[ddi::DPC], device));
+                context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device));
                 busy = true;
             }
         }
@@ -265,6 +297,13 @@ impl Adapter {
             busy = true;
         }
         busy | system::run_timers(domain, context)
+    }
+}
+
+impl present::Driver for Adapter {
+    unsafe fn call(&self, function: usize, argument: *mut u64) -> Option<u32> {
+        let run = self.table.at(function);
+        (run != 0).then(|| call!(run, self.device(), argument as u64) as u32)
     }
 }
 

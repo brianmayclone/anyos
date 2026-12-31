@@ -46,6 +46,10 @@ rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-che
 build/ci-tests/wddm_paging
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_schedule.rs -o build/ci-tests/wddm_schedule
 build/ci-tests/wddm_schedule
+for name in wddm vidpn rtl; do
+    rustc --edition 2021 -Awarnings --test -O "tests/drivers/nt/$name.rs" -o "build/ci-tests/nt_$name"
+    "build/ci-tests/nt_$name"
+done
 rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_full.rs -o build/ci-tests/wddm_full
 build/ci-tests/wddm_full
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_work.rs -o build/ci-tests/wddm_work

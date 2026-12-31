@@ -2,15 +2,18 @@
 //! How a display driver registers. It does not import `dxgkrnl.sys`: a small
 //! part of the driver kit inside it opens the device `\Device\DxgKrnl` and
 //! asks for the registration function with a device control request.
-use super::abi::{self, DISPLAY_ONLY_ENTRIES};
+use super::{
+    abi::{self, DISPLAY_ONLY_ENTRIES},
+    abi_full::{self, Place},
+};
 use super::super::{
-    context, kernel, memory,
+    context, executive, kernel, memory,
     objects::unicode,
     storport::{field, set},
     wdf, wdm,
 };
 use crate::sync::spinlock::Spinlock;
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 const OK: u32 = 0;
 const INVALID: u32 = 0xc000_000d;
@@ -24,7 +27,37 @@ const REVISION: u32 = 0xc000_0059; // STATUS_REVISION_MISMATCH
 const HEAD: usize = 0xd0;
 const STACK: usize = 0x48;
 
-pub(super) type Table = [u64; DISPLAY_ONLY_ENTRIES];
+/// Functions of a driver that shows pictures only, or of one with 3D
+pub(super) enum Table {
+    Display([u64; DISPLAY_ONLY_ENTRIES]),
+    Full(Box<abi_full::Table>),
+}
+impl Table {
+    /// One of the first 17 functions, which have the same place in both, or a
+    /// function for modes, by its place in the table for pictures only. 0 if
+    /// the driver has none.
+    pub(super) fn at(&self, i: usize) -> u64 {
+        let place = match self {
+            Self::Display(all) => return all[i],
+            Self::Full(all) if i <= abi::ddi::ADAPTER_INFO => return all.first(i),
+            Self::Full(_) => match i {
+                abi::ddi::VIDPN_SUPPORTED => Place::IsSupportedVidPn,
+                abi::ddi::VIDPN_MODALITY => Place::EnumVidPnCofuncModality,
+                abi::ddi::VIDPN_VISIBILITY => Place::SetVidPnSourceVisibility,
+                abi::ddi::VIDPN_COMMIT => Place::CommitVidPn,
+                // Its pictures come from memory of the card.
+                _ => return 0,
+            },
+        };
+        match self {
+            Self::Full(all) => all.get(place).unwrap_or(0),
+            Self::Display(_) => 0,
+        }
+    }
+    pub(super) fn full(&self) -> bool {
+        matches!(self, Self::Full(_))
+    }
+}
 /// Tables of drivers whose device has not started yet, by their domain
 static TABLES: Spinlock<Vec<(usize, Table)>> = Spinlock::new(Vec::new());
 /// Device object of the display kernel, one for all drivers
@@ -108,9 +141,12 @@ unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
             output.write(register as *const () as u64);
             OK
         }
+        abi::REGISTER_FULL if fits => {
+            output.write(register_full as *const () as u64);
+            OK
+        }
         _ => {
-            let what = if code == abi::REGISTER_FULL { "a driver with 3D" } else { "the driver" };
-            crate::serial_println!("NT display: request {:#x} of {} is not supported yet", code, what);
+            crate::serial_println!("NT display: request {:#x} of the driver is not supported", code);
             UNSUPPORTED
         }
     };
@@ -140,6 +176,24 @@ unsafe extern "win64" fn register(driver: u64, path: u64, data: *const u8) -> u3
         crate::serial_println!("NT display: registration with version {:#x} refused, {}", version, why);
         return REVISION;
     }
+    keep(version, Table::Display(table))
+}
+/// The same for a driver with 3D
+unsafe extern "win64" fn register_full(driver: u64, path: u64, data: *const u8) -> u32 {
+    if driver == 0 || path == 0 || data.is_null() {
+        return INVALID;
+    }
+    let version: u32 = field(data, 0);
+    match abi_full::Table::new(version, |i| field(data, 8 + i * 8), memory::in_image) {
+        Ok(table) => keep(version, Table::Full(Box::new(table))),
+        Err(why) => {
+            crate::serial_println!("NT display: 3D registration with version {:#x} refused, {}", version, why);
+            REVISION
+        }
+    }
+}
+fn keep(version: u32, table: Table) -> u32 {
+    let full = table.full();
     let own = domain();
     let mut all = TABLES.lock();
     if own == 0 || all.iter().any(|(d, _)| *d == own) {
@@ -147,7 +201,8 @@ unsafe extern "win64" fn register(driver: u64, path: u64, data: *const u8) -> u3
     }
     all.push((own, table));
     drop(all);
-    crate::serial_println!("NT display: driver registered with version {:#x}", version);
+    let kind = if full { "3D driver" } else { "driver" };
+    crate::serial_println!("NT display: {} registered with version {:#x}", kind, version);
     OK
 }
 
@@ -191,7 +246,7 @@ pub fn find(name: &str) -> Option<u64> {
         "ZwSetValueKey" => set_value as *const () as usize,
         "IoOpenDeviceRegistryKey" | "ZwOpenKey" | "ZwQueryValueKey" | "RtlQueryRegistryValues"
         | "IoCreateNotificationEvent" => return wdm::find(name),
-        _ => return kernel::find(name),
+        _ => return kernel::find(name).or_else(|| executive::find(name)),
     };
     Some(f as u64)
 }
