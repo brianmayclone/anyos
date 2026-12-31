@@ -2836,7 +2836,7 @@ fn main() {
     // ── Right: content area (holds both DataGrid and Canvas) ─────────────
     let content_panel = ui::View::new();
     content_panel.set_dock(ui::DOCK_FILL);
-    content_panel.set_color(tc.window_bg);
+    content_panel.set_color(tc.card_bg);
 
     // DataGrid (list view — visible by default)
     let grid = ui::DataGrid::new(0, 0);
@@ -2883,12 +2883,12 @@ fn main() {
     let icon_scroll = ui::ScrollView::new();
     icon_scroll.set_dock(ui::DOCK_FILL);
     icon_scroll.set_visible(false);
-    icon_scroll.set_color(tc.window_bg);
+    icon_scroll.set_color(tc.card_bg);
 
     let icon_flow = ui::FlowPanel::new();
     icon_flow.set_dock(ui::DOCK_TOP);
     icon_flow.set_margin(0, 0, 14, 0); // Keep the vertical scrollbar clear of the last column.
-    icon_flow.set_color(tc.window_bg);
+    icon_flow.set_color(tc.card_bg);
     icon_flow.set_padding(8, 8, 8, 8);
     icon_scroll.add(&icon_flow);
 
