@@ -69,6 +69,19 @@ pub fn clip(start: i32, length: u32, limit: u32, percent: u32) -> (i32, u32) {
     (left, right.saturating_sub(left as u32))
 }
 
+/// The part of a view that is empty after its picture moved by `delta`: start
+/// and length. A view can end below the last pixel of an odd sized window, so
+/// this counts from what the window shows, not from the end of the view.
+pub fn exposed(start: i32, length: u32, limit: u32, delta: i32, percent: u32) -> (i32, u32) {
+    if delta <= 0 {
+        return (start, delta.unsigned_abs().min(length));
+    }
+    let (first, shown) = clip(start, length, limit, percent);
+    let moved = (delta as i64 * percent as i64 / 100) as i32;
+    let from = pixel(first + shown as i32 - moved, percent).max(start);
+    (from, (start as i64 + length as i64 - from as i64).max(0) as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +132,35 @@ mod tests {
         assert_eq!(edge(i32::MIN, 300), i32::MIN);
         assert_eq!(scale_size(u32::MAX, 300), u32::MAX);
         assert_eq!(pixel(-1, 300), -1);
+    }
+
+    #[test]
+    fn scrolling_leaves_no_old_rows_behind() {
+        for percent in [100, 125, 150, 175, 200, 250, 300] {
+            for limit in 90..=97u32 {
+                let start = 7;
+                let length = logical_size(limit, percent) - start as u32;
+                let row = |p: i32, at: i32| pixel(p, percent) + at;
+                let (top, shown) = clip(start, length, limit, percent);
+                let rows = top..top + shown as i32;
+                let mut at = 0;
+                let mut seen: Vec<i32> = (0..limit as i32).map(|p| row(p, at)).collect();
+                for delta in [4, 8, 4, -8, 4, -4, 12] {
+                    if delta * percent as i32 % 100 != 0 { continue; }
+                    let moved = delta * percent as i32 / 100;
+                    let old = seen.clone();
+                    for p in rows.clone().filter(|p| rows.contains(&(p + moved))) {
+                        seen[p as usize] = old[(p + moved) as usize];
+                    }
+                    at += delta;
+                    let (y, h) = exposed(start, length, limit, delta, percent);
+                    let (y, h) = clip(y, h, limit, percent);
+                    for p in y..y + h as i32 { seen[p as usize] = row(p, at); }
+                    for p in rows.clone() {
+                        assert_eq!(seen[p as usize], row(p, at), "{percent} % of {limit}, row {p}");
+                    }
+                }
+            }
+        }
     }
 }

@@ -207,7 +207,7 @@ fn paint_window(st: &mut AnyuiState, wi: usize, win_id: ControlId, sw: u32, sh: 
         );
         blit_back_buffer_scroll(back_buf, sw, sh, scroll_damage);
 
-        for rect in scroll_exposed_rects(scroll_damage).iter().flatten() {
+        for rect in scroll_exposed_rects(scroll_damage, sw, sh).iter().flatten() {
             if let Some((dx, dy, dw, dh)) = scale_and_clamp_rect(*rect, sw, sh) {
                 clear_back_buffer_rect(back_buf, sw, sh, dx, dy, dw, dh);
                 let surf = full_surf.with_clip(dx, dy, dw, dh);

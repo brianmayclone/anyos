@@ -37,6 +37,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
+- A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
+- The button for another display shows the same number as the settings. (#2183)
+- Scrolling at a scaling above 100 % leaves no torn lines behind. (#2183)
+- Menus and lists fade in. Windows also fade with two displays. (#2179)
+- A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
+- In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
 - The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
 
 ### App Store
