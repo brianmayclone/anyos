@@ -114,6 +114,27 @@ pub fn model(s: &mut Shape, kind: Kind) {
             pipe(s, [0.78, 1.62, 0.0], [0.78, 0.15, 0.0], 0.05);
             gauge(s, 0, [0.0, 0.88, 0.55], 0.22);
         }
+        Kind::ElectricBoiler => {
+            // An upright kettle, its heating coil behind glass and no chimney.
+            s.paint(BRICK).block([0.0, 0.1, 0.0], [1.5, 0.2, 1.4]);
+            s.paint(COPPER).post([-0.2, 0.3, 0.0], 1.15, 0.5, 18).dome([-0.2, 1.45, 0.0], [0.5, 0.3, 0.5], 18);
+            s.paint(BRASS);
+            for y in [0.34, 0.92, 1.45] {
+                s.ring([-0.2, y, 0.0], 0.505, 0.035, 18).rivets([-0.2, y + 0.07, 0.0], 0.505, 0.03, 14);
+            }
+            s.paint(COAL).block([-0.2, 0.44, 0.46], [0.46, 0.4, 0.1]);
+            gauge(s, 0, [-0.2, 1.18, 0.51], 0.14);
+            // Where the cable ends: three insulators on a cupboard.
+            s.paint(IRON).block([0.58, 0.3, 0.0], [0.3, 0.75, 0.95]);
+            for z in [-0.3, 0.0, 0.3] {
+                s.paint(PLASTER).post([0.58, 1.05, z], 0.2, 0.05, 8).ball([0.58, 1.15, z], [0.08, 0.03, 0.08], 8);
+                s.paint(BRASS).ball([0.58, 1.28, z], [0.05; 3], 6);
+                s.paint(COAL).tube([0.58, 1.28, z], [0.18, 1.1, z * 0.8], 0.02, 0.02, 5);
+            }
+            pipe(s, [-0.2, 1.7, 0.0], [-0.2, 1.9, 0.0], 0.06);
+            pipe(s, [-0.2, 1.9, 0.0], [-0.2, 1.9, -0.66], 0.06);
+            pipe(s, [-0.2, 1.9, -0.66], [-0.2, 0.2, -0.66], 0.06);
+        }
         Kind::Battery => {
             s.paint(DARK_WOOD).block([0.0, 0.1, 0.0], [1.6, 0.22, 1.4]);
             s.paint(BRASS).block([0.0, 0.3, 0.0], [1.66, 0.04, 1.46]);
@@ -575,6 +596,14 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
                 gear(s, [x, 0.55, 0.0], PI / 2.0, a, 0.26, 10, BRASS);
             }
         }
+        Kind::ElectricBoiler => {
+            let k = light * (0.9 + 0.1 * sin(t * 9.0));
+            s.paint([1.0, 0.30 + 0.25 * k, 0.10, 0.3 + 1.6 * k]);
+            for i in 0..4 {
+                let y = 0.50 + i as f32 * 0.09;
+                s.tube([-0.38, y, 0.53], [-0.02, y + 0.04, 0.53], 0.02, 0.02, 6);
+            }
+        }
         Kind::RadioShop => {
             let k = fract(t * 0.8);
             s.paint([0.4, 1.0, 0.6, 1.0 + 0.9 * light * (1.0 - k)]).ring([0.55, 2.5, 0.0], 0.05 + 0.4 * k, 0.012, 12);
@@ -638,6 +667,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
 pub fn vents(kind: Kind) -> &'static [(V3, bool)] {
     match kind {
         Kind::SteamTank => &[([0.0, 1.75, 0.0], false)],
+        Kind::ElectricBoiler => &[([-0.2, 1.98, 0.0], false)],
         Kind::TractorYard => &[([0.05, 2.0, -0.5], true)],
         _ if kind.leisure() => super::leisure::vents(kind),
         Kind::BusYard => &[([-1.05, 2.0, -0.45], true)],

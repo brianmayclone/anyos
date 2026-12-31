@@ -1,7 +1,7 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 483] = [
+pub static WORDS: [(&str, &str); 485] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
     ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
     ("1000 kW Strom. Braucht 10 Einheiten Rechenleistung zur Steuerung.", "1000 kW of power. Needs 10 units of computing power to control it."),
@@ -164,6 +164,7 @@ pub static WORDS: [(&str, &str); 483] = [
     ("Eine Garküche macht aus Algen und Wasser Nahrung.", "A cookhouse turns algae and water into food."),
     ("Eine neue Baufläche über dem Wetter, für Synths und Kristallöfen.", "New ground to build on above the weather, for synths and crystal furnaces."),
     ("Eisenbahn", "Railway"),
+    ("Elektrokessel", "Electric boiler"),
     ("Er blüht. Ich sage ihr, dass ich es war.", "It blooms. I tell her that it was me."),
     ("Er keimt. Ich drehe eine Lampe um drei Grad.", "It sprouts. I turn a lamp by three degrees."),
     ("Erforsche Windkraft oder Turbinen und baue ein Röhrenwerk. Halte Dampf für Stürme bereit.", "Research wind power or turbines and build a tube works. Keep steam ready for storms."),
@@ -297,6 +298,7 @@ pub static WORDS: [(&str, &str); 483] = [
     ("Luftschifferdenkmal", "Airship pilot monument"),
     ("Luftschiffwerft", "Airship yard"),
     ("Macht aus 100 kW Dampf 60 kW Strom.", "Makes 60 kW of power from 100 kW of steam."),
+    ("Macht aus 100 kW Strom 80 kW Dampf, leise und ohne Briketts. Für Turbinen allein bleibt er kalt.", "Makes 80 kW of steam from 100 kW of power, quietly and without briquettes. For turbines alone it stays cold."),
     ("Magnetsieb", "Magnetic sieve"),
     ("Mechaniker", "Mechanics"),
     ("Mechaniker ausbilden", "Train mechanics"),

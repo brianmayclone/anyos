@@ -75,7 +75,7 @@ impl Kind {
     /// Whether a card may switch it. Never what the readers live on: one
     /// that stopped itself would not come back.
     pub fn carded(self) -> bool {
-        self.switched() && !self.reads() && !matches!(self, Kind::Puncher | Kind::Boiler)
+        self.switched() && !self.reads() && !matches!(self, Kind::Puncher | Kind::Boiler | Kind::ElectricBoiler)
     }
 }
 

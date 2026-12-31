@@ -214,6 +214,7 @@ Fast jede Maschine braucht Energie, vom ersten Hammerwerk bis zum Fernschiff. Di
 | Quelle | Leistung | Eigenheit |
 | --- | --- | --- |
 | Dampfkessel | 100 kW Dampf | 7,5 Briketts und 7,5 Wasser pro Minute |
+| Elektrokessel | macht aus 100 kW Strom 80 kW Dampf | 7,5 Wasser pro Minute, keine Briketts, leise. Heizt nicht für Turbinen allein, fällt im starken Sturm aus |
 | Dampfturbine | macht aus 100 kW Dampf 60 kW Strom | überbrückt Flauten |
 | Solarfeld | 40 kW am Tag, im Mittel 20 kW | über den Wolken immer klar, braucht viel Fläche |
 | Windrad | 10 bis 60 kW, im Mittel 30 kW | am besten am Inselrand und auf der Sturmkante |
@@ -268,7 +269,7 @@ Sturm hält sie auf. LOTSE bleibt bequemer: Sie prüft alle Regeln alle 15 Sekun
 - **Bedingungen:** Bestand einer Ware, Sturm (ab mittlerer Stärke, 90 Sekunden vorher) und Nacht, jeweils auch umgekehrt.
 - **Reihenfolge:** Für jede Gebäudeart gilt die letzte Karte, die zutrifft. Trifft keine zu, gilt das Gegenteil der ersten.
 - **Vorrang:** Kleine Karten gehen vor großen, beide vor LOTSE. Das gilt nur, solange der Stapel gelesen wird.
-- **Keine Sackgasse:** Kartenlocher, Leser und Dampfkessel lassen sich nicht per Karte abschalten.
+- **Keine Sackgasse:** Kartenlocher, Leser, Dampfkessel und Elektrokessel lassen sich nicht per Karte abschalten.
 - **Mehrere Leser** einer Größe teilen sich den Stapel und sind zusammen schneller.
 - Die Löcher sind der echte Code (`view/punch.rs`), die Regel lässt sich also von der Karte ablesen.
 
@@ -423,9 +424,9 @@ Gemessen am 2026-12-29:
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
 
-**Gebaut** (2026-12-30), 25 Waren, 57 Gebäude, 5 Dekorationen, 30 Forschungen, 8 Inseln:
+**Gebaut** (2026-12-30), 25 Waren, 58 Gebäude, 5 Dekorationen, 30 Forschungen, 8 Inseln:
 
-- Energie: Dampf, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
+- Energie: Dampf, Elektrokessel, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
 - Fahrzeuge: Karren, zwei Loks, Schlepper auf Äckern, Walze für schnelle Straßen, Drohnen, Omnibus, eigene Luftschiffe
   mit Farben und Wappen, Kran- und Forschungsschiff und Raketenfähre.
 - Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).

@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 62;
+pub const COUNT: usize = 63;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -18,6 +18,7 @@ pub enum Kind {
     BrassLamp, SteamFountain, ClockColumn,
     AviatorStatue, AutomatonStatue,
     Puncher, Reader, SmallReader,
+    ElectricBoiler,
 }
 
 /// What a machine does over and over again.
@@ -126,6 +127,7 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { steam: 5, workers: 2, crew: 1, upkeep: 2, needs: Some(Topic::Cards), ..spec("Kartenlocher", "Hier werden Regeln in Karten gestanzt.", [2, 2], 14, 250, &[(Steel, 6), (Gear, 4)]) },
     Spec { steam: 20, workers: 2, crew: 1, upkeep: 3, needs: Some(Topic::Cards), ..spec("Kartenleser", "Liest Karten mit 80 Spalten, 5 Sekunden je Karte. Kein Sturm hält ihn auf.", [3, 2], 24, 400, &[(Steel, 10), (Brass, 6), (Gear, 8)]) },
     Spec { steam: 15, workers: 1, crew: 2, upkeep: 4, needs: Some(Topic::SmallCards), ..spec("Kompaktleser", "Liest kleine Karten mit 96 Spalten, doppelt so schnell.", [2, 2], 16, 900, &[(Brass, 12), (Gear, 10), (Tube, 4)]) },
+    Spec { recipe: makes(8000, &[(Water, 1)], &[]), power: 100, workers: 1, crew: 1, upkeep: 3, needs: Some(Topic::Turbines), ..spec("Elektrokessel", "Macht aus 100 kW Strom 80 kW Dampf, leise und ohne Briketts. Für Turbinen allein bleibt er kalt.", [2, 2], 26, 450, &[(Brass, 12), (Gear, 4)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -139,6 +141,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::BrassLamp, Kind::SteamFountain, Kind::ClockColumn,
     Kind::AviatorStatue, Kind::AutomatonStatue,
     Kind::Puncher, Kind::Reader, Kind::SmallReader,
+    Kind::ElectricBoiler,
 ];
 
 impl Kind {
@@ -150,7 +153,7 @@ impl Kind {
     }
     /// Works only while somebody needs it, and others wait for its fire.
     pub fn fired(self) -> bool {
-        matches!(self, Kind::Boiler | Kind::Fusion | Kind::TractorYard)
+        matches!(self, Kind::Boiler | Kind::ElectricBoiler | Kind::Fusion | Kind::TractorYard)
     }
     /// Gives current without a recipe.
     pub fn dynamo(self) -> bool {
@@ -159,7 +162,7 @@ impl Kind {
     /// Whether pipes or cables connect to it.
     pub fn joins(self, power: bool) -> bool {
         let s = self.spec();
-        if power { s.power > 0 || self.dynamo() || matches!(self, Kind::Battery | Kind::Fusion) } else { s.steam > 0 || matches!(self, Kind::Boiler | Kind::SteamTank | Kind::Computer) }
+        if power { s.power > 0 || self.dynamo() || matches!(self, Kind::Battery | Kind::Fusion) } else { s.steam > 0 || matches!(self, Kind::Boiler | Kind::ElectricBoiler | Kind::SteamTank | Kind::Computer) }
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {

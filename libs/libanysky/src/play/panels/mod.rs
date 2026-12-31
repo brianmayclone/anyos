@@ -9,7 +9,7 @@ use super::act::{Act, Closed, Leave, Sure, Tool, Window, GROUPS};
 use super::session::Session;
 use super::settings::{self, Setting};
 use super::shelf;
-use crate::rules::energy::{self, BOILER};
+use crate::rules::energy;
 use crate::rules::goods::{self, Good};
 use crate::rules::kinds::{self, holds, wants, Kind};
 use crate::rules::people::{beds, needs, upgrade, LEVELS};
@@ -247,8 +247,8 @@ impl Draw<'_> {
             }
             at += self.good(at, y, *good, *n, INK, true);
         }
-        if kind == Kind::Boiler {
-            at += self.text(Font::Text, at, y, INK, "100 kW Dampf");
+        if let Some(most) = kind.boils() {
+            at += self.text(Font::Text, at, y, INK, &say!("{} kW Dampf", most));
         }
         // The cycle on the plate assumes a full supply.
         let tenths = (r.ms + speed as u32 / 2) / speed as u32;

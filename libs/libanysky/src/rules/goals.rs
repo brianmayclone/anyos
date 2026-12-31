@@ -105,6 +105,14 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
         let list = super::people::needs(b.level);
         return list.iter().enumerate().find(|(i, _)| b.content & (1 << i) == 0).map(|(_, t)| ("Es fehlt", Some(t.0)));
     }
+    if b.kind == Kind::ElectricBoiler {
+        if world.net_of(n, false).is_none() {
+            return Some(("Kein Rohr angeschlossen", None));
+        }
+        if world.net_of(n, true).is_some() && !world.wanted(n) {
+            return Some(("Niemand braucht Dampf", None));
+        }
+    }
     for (need, power, none, less) in [(s.steam, false, "Kein Rohr angeschlossen", "Zu wenig Dampf"), (s.power, true, "Kein Kabel angeschlossen", "Zu wenig Strom")] {
         if need > 0 {
             match world.net_of(n, power) {

@@ -2,7 +2,7 @@
 //! makes and uses a minute, and what it draws from its net or gives to it.
 
 use super::carts::Trip;
-use super::energy::{store, BOILER, FUSION};
+use super::energy::{store, BOILER, ELECTRIC, FUSION};
 use super::goods::Good;
 use super::kinds::Kind;
 use super::world::{Building, World};
@@ -18,6 +18,14 @@ pub struct Draft {
 }
 
 impl Kind {
+    /// The most steam a boiler of this kind gives, in kilowatts.
+    pub fn boils(self) -> Option<i32> {
+        match self {
+            Kind::Boiler => Some(BOILER),
+            Kind::ElectricBoiler => Some(ELECTRIC),
+            _ => None,
+        }
+    }
     /// Whether the player can stop it.
     pub fn switched(self) -> bool {
         self.spec().workers > 0 || self == Kind::SynthHall
@@ -42,11 +50,11 @@ impl World {
     /// Kilowatts this boiler gives at the moment. All burning boilers of a net
     /// carry the same part of the load, with what the pipes lose.
     pub fn boiler_load(&self, n: u16) -> i32 {
-        let burns = self.building(n).is_some_and(|b| b.work.is_some());
-        self.net_of(n, false).filter(|_| burns).map_or(0, |t| {
+        let heat = self.building(n).map_or(0, |b| self.heat(b));
+        self.net_of(n, false).map_or(0, |t| {
             // What comes out of the stores is part of the supply, what goes into them of the load.
             let made = t.supply + t.flow.min(0);
-            if made > 0 { BOILER * (t.demand + t.flow).clamp(0, made) / made } else { 0 }
+            if made > 0 { heat * (t.demand + t.flow).clamp(0, made) / made } else { 0 }
         })
     }
 
@@ -63,8 +71,10 @@ impl World {
         if let Some((most, _)) = store(b.kind) {
             return Some((b.charge * 1000 / most) as u16);
         }
+        if let Some(most) = b.kind.boils() {
+            return Some((self.boiler_load(n) * 1000 / most) as u16);
+        }
         Some(match b.kind {
-            Kind::Boiler => (self.boiler_load(n) * 1000 / BOILER) as u16,
             Kind::House => (u32::from(b.people) * 1000 / u32::from(super::people::beds(b.level))) as u16,
             Kind::Depot => (b.driving() * 1000 / b.carts.len().max(1)) as u16,
             _ if b.runs() => b.rate.min(1000),
@@ -81,13 +91,13 @@ impl World {
             let need = self.demand(b, power);
             if need > 0 {
                 let share = net.map_or(0, |t| t.share);
-                // Turbines rest while nobody wants their current.
-                let rests = b.kind == Kind::Turbine && b.rate == 0;
+                // Turbines and electric boilers rest while nobody wants what they make.
+                let rests = matches!(b.kind, Kind::Turbine | Kind::ElectricBoiler) && b.rate == 0;
                 let kw = if b.on && !rests { need * i32::from(share) / 1000 } else { 0 };
                 return Some(Draft { power, kw: -kw, share });
             }
             let kw = match b.kind {
-                Kind::Boiler if !power => self.boiler_load(n),
+                Kind::Boiler | Kind::ElectricBoiler if !power => self.boiler_load(n),
                 // Their speed counts in parts of 60 kW.
                 _ if power && b.kind.dynamo() => (i32::from(b.rate) * 60 + 500) / 1000,
                 Kind::Fusion if power => if b.on && b.work.is_some() { FUSION * i32::from(self.hands[usize::from(s.crew)]) / 1000 } else { 0 },

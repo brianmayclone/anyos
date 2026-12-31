@@ -1,10 +1,9 @@
 //! Texts of windows, tools and messages, in the order of the German ones.
 
-pub static WORDS: [(&str, &str); 469] = [
+pub static WORDS: [(&str, &str); 468] = [
     ("1 Krone", "1 crown"),
     ("1 Stelle", "1 job"),
     ("1 bis 7", "1 to 7"),
-    ("100 kW Dampf", "100 kW of steam"),
     ("60 Waren pro Minute. In Laufrichtung ziehen. 2 Kronen je Feld.", "60 goods a minute. Draw it in the direction it runs. 2 crowns per field."),
     ("80 Spalten", "80 columns"),
     ("96 Spalten", "96 columns"),
