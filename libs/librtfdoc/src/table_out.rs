@@ -21,9 +21,8 @@ impl Writer<'_> {
             for (column, cell) in table.rows[number].cells.iter().enumerate() {
                 let before = self.out.paragraphs.len();
                 let place = Some(CellPlace { row: at, column });
-                if cell.merge != Merge::Above {
-                    self.blocks(&cell.blocks, place);
-                }
+                // Also in a cell that belongs to the one above: hidden text is not lost.
+                self.blocks(&cell.blocks, place);
                 if self.out.paragraphs.len() == before {
                     self.blocks(&[empty_paragraph()], place);
                 }

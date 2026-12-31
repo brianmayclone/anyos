@@ -217,6 +217,9 @@ impl Reader<'_> {
                 Token::Word("par" | "cell" | "row", _) => out.push(' '),
                 Token::Word(word, _) => out.extend(words::character(word)),
                 Token::Symbol(sign @ (b'\\' | b'{' | b'}')) => out.push(sign as char),
+                Token::Symbol(b'~') => out.push('\u{a0}'),
+                Token::Symbol(b'-') => out.push('\u{ad}'),
+                Token::Symbol(b'_') => out.push('\u{2011}'),
                 _ => {}
             }
             count += out[before..].chars().count();

@@ -258,6 +258,35 @@ fn what_is_lost_has_a_name() {
     }
 }
 
+/// Text in a cell that belongs to the one above is not seen, but it is not lost.
+#[test]
+fn hidden_text_in_joined_cells_stays() {
+    let source = file(concat!(
+        r"\trowd\clvmgf\cellx2000\cellx4000\pard\intbl oben\cell r1\cell\row",
+        r"\trowd\clvmrg\cellx2000\cellx4000\pard\intbl versteckt\cell r2\cell\row\pard ende\par"
+    ));
+    let text = |d: &Document| String::from_utf8(plain::write(d, None)).unwrap();
+    assert!(text(&again(&source)).contains("versteckt"));
+    // Another format may leave the text in a joined cell.
+    let mut document = open(&source);
+    let Block::Table(table) = &mut document.body[0] else { panic!() };
+    let rows = &mut Rc::make_mut(table).rows;
+    rows[0].cells[0].merge = Merge::Below;
+    rows[1].cells[0].merge = Merge::Above;
+    assert!(text(&fresh(&document)).contains("versteckt"));
+}
+
+/// Each header is read with the colours of the file, up to a limit for all of them.
+#[test]
+fn headers_beyond_the_limit_are_named() {
+    let mut source = format!(r"{{\rtf1{{\colortbl;{}}}", r"\red1\green2\blue3;".repeat(60_000));
+    source += &r"{\header Kopf}\pard a\par\sect\sectd ".repeat(1500);
+    source += r"{\header Letzter}\pard z\par}";
+    let document = open(&source);
+    assert!(document.stories.len() < 1501);
+    assert!(losses(&document).contains(&Loss::Other("Headers and footers".into())));
+}
+
 #[test]
 fn unknown_shapes_come_back_unchanged() {
     let shape = r"{\shp{\*\shpinst\shpleft0{\sp{\sn shapeType}{\sv 3}}{\shptxt\pard Text im Kreis\par}}}";

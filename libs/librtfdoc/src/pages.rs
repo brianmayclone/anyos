@@ -146,6 +146,8 @@ impl Reader<'_> {
             if let Some(blocks) = self.part(group) {
                 self.out.stories.push(Story { blocks, ..Default::default() });
                 *place = Some(self.out.stories.len() - 1);
+            } else {
+                self.out.lose(Loss::Other("Headers and footers".into()));
             }
         }
         section

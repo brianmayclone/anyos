@@ -9,6 +9,8 @@
 use anyos_std::i18n;
 use libanyui_client as ui;
 
+mod inspector;
+
 anyos_std::entry!(main);
 
 fn main() {
@@ -24,7 +26,7 @@ fn main() {
     let win = ui::Window::new(i18n::t("anyui Component Showcase"), -1, -1, 520, height);
     win.set_min_size(520, 400);
 
-    let tabs = ui::TabBar::new(&i18n::t_items("Basics|Desktop|Advanced|DnD"));
+    let tabs = ui::TabBar::new(&i18n::t_items("Basics|Desktop|Advanced|DnD|Inspector"));
     tabs.set_position(0, 0);
     tabs.set_size(520, 34);
     win.add(&tabs);
@@ -100,7 +102,13 @@ fn main() {
 
     build_dnd_tab(&dnd_content);
 
-    tabs.connect_panels(&[&controls_panel, &desktop_panel, &misc_panel, &dnd_panel]);
+    let inspector_panel = ui::View::new();
+    inspector_panel.set_position(0, 36);
+    inspector_panel.set_size(520, content_h);
+    win.add(&inspector_panel);
+    inspector::build(&inspector_panel);
+
+    tabs.connect_panels(&[&controls_panel, &desktop_panel, &misc_panel, &dnd_panel, &inspector_panel]);
 
     // ════════════════════════════════════════════════════════════════
     //  Header
