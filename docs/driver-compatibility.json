@@ -3671,6 +3671,39 @@
     "firmware": "Intel redistributable binary license"
   },
   {
+    "id": "net.ax201-so",
+    "name": "Intel Wi-Fi 6 AX201 and AX203 on Alder and Raptor Lake",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:51F0",
+      "8086:51F1",
+      "8086:54F0",
+      "8086:7A70",
+      "8086:7AF0"
+    ],
+    "classes": [],
+    "models": [
+      "AX201",
+      "AX203"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Opt-in client test like the AX211, for boards with SO MAC 0x37 and HR2 radio 0x10A. The radio is read before the firmware is chosen. Start without platform NVM and the station sequence ran on host models with the packaged firmware and simulated responses. No adapter was tried. AX101 and JF radios are declined.",
+    "source": "drivers/network/iwl_wifi/preflight.rs",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs",
+      "tests/drivers/ax201.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": "Intel redistributable binary license"
+  },
+  {
     "id": "net.ax211-7f70",
     "name": "Intel SO-GF on 7F70",
     "category": "network",

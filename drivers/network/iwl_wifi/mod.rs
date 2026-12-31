@@ -108,7 +108,7 @@ pub(crate) fn diagnostic(index: usize) -> u32 {
     let model = match radio.family {
         Family::Ac9260 => 9260,
         Family::Ax200 => 200,
-        Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC => 201,
+        Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC | Family::Ax201So => 201,
         Family::Ax210 => 210,
         Family::Ax211 => 211,
     };
@@ -176,8 +176,12 @@ fn load_image(family: Family) -> preflight::Result<Vec<u8>> {
 /// Platform NVM of the Gen3 adapters, checked against its digest and SKU by
 /// the loader before the firmware may see it.
 fn platform_data(family: Family) -> preflight::Result<Option<Vec<u8>>> {
-    if !matches!(family, Family::Ax210 | Family::Ax211) {
+    if !family.gen3() {
         return Ok(None);
+    }
+    // The HR radio has no platform data. Its firmware reports an empty SKU.
+    if family == Family::Ax201So {
+        return Ok(Some(Vec::new()));
     }
     let path = alloc::format!("/System/Drivers/wifi/{}", gen3::filename(family)?);
     File::open(&path)
@@ -202,7 +206,7 @@ fn check_image(
     // Resource pressure must not change the result of firmware validation.
     let ax200 = family == Family::Ax200 && option_env!("ANYOS_AX200_DIAGNOSTIC") == Some("1");
 
-    let newer = matches!(family, Family::Ax210 | Family::Ax211)
+    let newer = family.gen3()
         && option_env!("ANYOS_IWL_GEN3_DIAGNOSTIC") == Some("1");
     if ax200 || station || newer {
         let sections = plan

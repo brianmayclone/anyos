@@ -886,20 +886,30 @@ fn gen3_continues_from_platform_data_to_nvm() {
         (0x51f0, 0x00908086, 0x370),
         (0x7f70, 0x16718086, 0x370),
         (0x7f70, 0x16728086, 0x370),
+        (0x51f0, 0x00748086, 0x370),
     ] {
+        let hr = subsystem == 0x00748086;
         let mut pci = crate::config(device);
         pci[11] = subsystem;
         let card = crate::preflight::loader_candidate(device, |a| pci[a as usize / 4]).unwrap();
         let family =
-            crate::preflight::identify(card, |at| if at == 0x28 { revision } else { 0x10d000 })
+            crate::preflight::identify(card, |at| match at {
+                0x28 => revision,
+                _ => if hr { 0x10a100 } else { 0x10d000 },
+            })
                 .unwrap();
         let image = std::fs::read(dir.join(family.file().0)).unwrap();
-        let pnvm = std::fs::read(dir.join(crate::gen3::filename(family).unwrap())).unwrap();
+        // Without platform data only an empty SKU is acceptable.
+        let pnvm = match crate::gen3::filename(family) {
+            Ok(name) => std::fs::read(dir.join(name)).unwrap(),
+            Err(_) => vec![],
+        };
+        assert_eq!(pnvm.is_empty(), hr);
         let parts = verify(family, &image).unwrap().sections.unwrap();
         let extra = Some((crate::gen3::loader(&image).unwrap(), &pnvm[..]));
         // 0 regular, 1 unprogrammed SKU needs no platform data,
         // 2 unknown SKU, 3 repeated PNVM reply, 4 missing NVM reply
-        for case in 0..5 {
+        for case in if hr { 1..3 } else { 0..5 } {
             let live = Cell::new(0);
             let mut c = Context::stage_mode(revision, &parts, extra, Mode::Scan, |n| {
                 let base = 0x140000000 + live.get() as u64 * 65536;
@@ -931,7 +941,8 @@ fn gen3_continues_from_platform_data_to_nvm() {
                 c.pins[DATA + i].data[..12].copy_from_slice(header);
             }
             if case != 1 {
-                c.pins[DATA].data[124..136].copy_from_slice(&pnvm[8..20]);
+                let sku = pnvm.get(8..20).unwrap_or(&[7; 12]);
+                c.pins[DATA].data[124..136].copy_from_slice(sku);
             }
             if case == 2 {
                 c.pins[DATA].data[125] ^= 1;
@@ -983,9 +994,14 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
 #[ignore = "requires Intel images and PNVM staged by the image build"]
 fn gen3_station_uses_newer_descriptors_and_commands() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
-    for (family, revision) in [(Family::Ax210, 0x420), (Family::Ax211, 0x370)] {
+    for (family, revision) in
+        [(Family::Ax210, 0x420), (Family::Ax211, 0x370), (Family::Ax201So, 0x370)]
+    {
         let image = std::fs::read(dir.join(family.file().0)).unwrap();
-        let pnvm = std::fs::read(dir.join(crate::gen3::filename(family).unwrap())).unwrap();
+        let pnvm = match crate::gen3::filename(family) {
+            Ok(name) => std::fs::read(dir.join(name)).unwrap(),
+            Err(_) => vec![],
+        };
         let extra = Some((crate::gen3::loader(&image).unwrap(), &pnvm[..]));
         run_station_on(revision, extra, 6, &[130], &[], 0, 0..24);
         run_station_on(revision, extra, 36, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1);
@@ -1002,6 +1018,8 @@ fn run_station_on(
     cases: core::ops::Range<usize>,
 ) {
     let gen3 = extra.is_some();
+    // The power tables of HR radios keep the format of the AX201.
+    let six = extra.is_some_and(|(_, pnvm)| !pnvm.is_empty());
     let five = channel > 14;
     use libwifi::WifiSecurity;
     for case in cases {
@@ -1106,8 +1124,8 @@ fn run_station_on(
         result.unwrap();
         for (i, (cmd, n, group, version)) in [
             (0x98, 4, 1, 0),
-            (0x9f, if gen3 { 112 } else { 44 }, 1, 0),
-            (5, if gen3 { 104 } else { 72 }, 4, 0),
+            (0x9f, if six { 112 } else { 44 }, 1, 0),
+            (5, if six { 104 } else { 72 }, 4, 0),
             (8, 32, 1, 0),
             (8, 32, 5, 2),
             (0x28, 148, 1, 0),
@@ -1132,13 +1150,13 @@ fn run_station_on(
                 0 => assert_eq!(bytes, [1, 0, 0, 0]),
                 1 => {
                     assert_eq!(bytes[0], 2);
-                    let bands = if gen3 { 22 } else { 10 };
+                    let bands = if six { 22 } else { 10 };
                     assert_eq!(&bytes[16..16 + 2 * bands], &[42, 0].repeat(bands));
                     assert!(bytes[16 + 2 * bands..].iter().all(|&b| b == 0));
                 }
                 2 => {
                     assert_eq!(&bytes[..12], &[0, 0, 0, 0, 0, 0, 1, 2, 3, 0, 4, 5]);
-                    if gen3 {
+                    if six {
                         assert_eq!(&bytes[12..16], &[6, 0, 7, 8]);
                         assert_eq!(&bytes[96..], &[69, 0, 70, 71, 1, 0, 0, 0]);
                     } else {

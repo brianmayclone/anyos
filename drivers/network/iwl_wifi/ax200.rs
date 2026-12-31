@@ -250,6 +250,7 @@ impl<B: Block> Context<B> {
         };
         Ok(Receiver {
             gen3: self.gen3.is_some(),
+            six_ghz: self.gen3.as_ref().is_some_and(|boot| boot.six_ghz()),
             tx,
             free,
             commands,
@@ -266,6 +267,8 @@ impl<B: Block> Context<B> {
 struct Receiver {
     /// 32-byte completions, 16-byte free entries, one packet per buffer.
     gen3: bool,
+    /// Power tables with the sub-bands of 6 GHz
+    six_ghz: bool,
     tx: Option<traffic::Buffers>,
     free: *mut u64,
     commands: *mut u8,

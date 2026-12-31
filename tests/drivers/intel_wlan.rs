@@ -168,6 +168,9 @@ fn shared_cnvi_ids_reject_other_radios() {
         let id = candidate(device, |at| c[at as usize / 4]).unwrap();
         let radio = |rf| identify(id, |at| if at == 0x28 { 0x370 } else { rf });
         assert_eq!(radio(0x10d000), Ok(Family::Ax211));
+        // The AX201 and AX203 of these chipsets, not the AX101 with one chain
+        assert_eq!(radio(0x10a100), Ok(Family::Ax201So));
+        assert!(radio(0x1010a100).is_err() && radio(0x10c100).is_err() && radio(0x105100).is_err());
         // SO with GF and concurrent dual-band is AX411, even when the
         // subsystem is not one of the known Killer IDs.
         assert!(radio(0x1010d000).is_err(), "CDB accepted on {device:04x}");
@@ -444,7 +447,7 @@ fn qu_step_selects_image_and_chipset_selects_timing() {
 #[ignore = "requires the staged Intel Qu-HR API 77 files in ANYOS_WIFI_DIR"]
 fn qu_images_match_pins_and_never_stand_in_for_each_other() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
-    let all = [Family::Ax201, Family::Ax201QuB, Family::Ax201QuC];
+    let all = [Family::Ax201, Family::Ax201QuB, Family::Ax201QuC, Family::Ax201So];
     for family in all {
         let bytes = std::fs::read(dir.join(family.file().0)).unwrap();
         for other in all {
