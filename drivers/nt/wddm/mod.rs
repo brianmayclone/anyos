@@ -29,6 +29,7 @@ mod client;
 #[allow(dead_code)] // for programs, #3105
 mod engine;
 mod ground;
+mod keys;
 #[allow(dead_code)] // for programs, #3105
 mod memory;
 mod pcilist;

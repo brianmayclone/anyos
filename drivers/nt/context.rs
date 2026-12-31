@@ -308,6 +308,11 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
         crate::serial_println!("NT driver: jump to {:#x} from {:#x}", *rip, caller);
     }
     crate::serial_println!("NT driver: exception {} (error {:#x}) at {:#x}", vector, error, *rip);
+    if vector == 14 {
+        let address: u64;
+        unsafe { core::arch::asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags)) };
+        crate::serial_println!("NT driver:   address {:#x}", address);
+    }
     if !wild {
         // Which instruction failed tells an empty pointer from a missing feature.
         let code: [u8; 8] = unsafe { (*rip as *const [u8; 8]).read_unaligned() };
