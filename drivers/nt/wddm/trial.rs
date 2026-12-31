@@ -28,6 +28,11 @@ pub fn take(live: bool) {
         crate::serial_println!("NT display: order for a start ignored");
         return;
     }
+    let real = cfg!(feature = "display-real-card-test");
+    if !order.as_ref().is_some_and(|o| abi::may_start(o.device.0, real)) {
+        crate::serial_println!("NT display: drivers of real cards are only stored, order ignored");
+        return;
+    }
     // The user chose a start without such drivers. The test does not wait.
     if crate::boot::NO_DISPLAY_DRIVERS.load(Ordering::Relaxed) {
         crate::serial_println!("NT display: this start is without drivers of graphics cards");

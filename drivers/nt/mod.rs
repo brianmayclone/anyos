@@ -287,8 +287,8 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     READY.store(true, core::sync::atomic::Ordering::Release);
     for (p, package) in wanted {
         let card = package.class == "display";
-        if launch(package, p) && card {
-            cards::watch(p);
+        if launch(package, p) && card && !cards::watch(p) {
+            report(p, "stopped, nobody could watch the driver".into());
         }
     }
 }

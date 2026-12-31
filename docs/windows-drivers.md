@@ -441,8 +441,9 @@ drivers with 3D for `FULL_STARTS`.
   those of virtual machines and the GeForce RTX 5090. Other cards of NVIDIA,
   AMD and Intel need a yes once, all others only store a driver. At present
   `REAL_CARDS` switches this off: drivers of real cards are only stored,
-  and nobody is asked. Only the test `driverctl package-try`, which an
-  administrator starts by hand, does not look at the rule. `driverctl
+  and nobody is asked. `driverctl package-try` refuses them,
+  and the kernel ignores every order for them (`abi::may_start`) unless it was
+  built with the feature `display-real-card-test`. `driverctl
   graphics-use on|off|later BB:DD.F` gives the answer.
 - A driver has passed once it has drawn and answered for 30 seconds. If the
   computer stops before that, this version does not start by itself again. If it
@@ -516,8 +517,8 @@ start is not repeated.
 
 Device Manager offers this test only for the cards of virtual machines
 (`libdevices::display::testable`), and says on a real card that the driver is
-stored. A vendor's driver that fails can still stop the whole system. That stays
-until one has run on a real card. `driverctl package-try` works for every card.
+stored. A vendor's driver that fails can still stop the whole system. So
+`driverctl package-try` refuses real cards as well.
 
 `tests/drivers/nt/package.py` stores the unmodified package of viogpudo in a VM,
 refuses changed, unsigned and incomplete ones, plans and calls off the test, and

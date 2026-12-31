@@ -110,6 +110,10 @@ fn line(at: [u8; 3], device: &Hardware, sum: &[u8; 32]) -> String {
 /// Ask for one test of the installed driver at the next start.
 pub fn request(at: [u8; 3], device: &Hardware) -> Result<()> {
     administrator()?;
+    // The kernel ignores such an order.
+    if !attempts::virtual_card(device.vendor) {
+        return Err(only_stored().into());
+    }
     let sum = stored_sum(device).ok_or_else(changed)?;
     order(at, device, &sum, "")
 }
@@ -363,8 +367,7 @@ pub fn requested(id: [u16; 2]) -> bool {
     let device = format!("{:04x}:{:04x}", id[0], id[1]);
     fs::read_to_string(REQUEST).is_ok_and(|text| text.split(' ').nth(1) == Some(&device))
 }
-/// Whether programs may offer the test. On a real card a driver that fails can
-/// stop the whole system, so there only `driverctl package-try` asks for it. A
+/// Whether programs may offer the test. Drivers of real cards are only stored. A
 /// test that is planned can always be called off.
 pub fn testable(id: [u16; 2]) -> bool {
     attempts::virtual_card(id[0]) || requested(id)
@@ -381,6 +384,12 @@ pub fn cancel(id: [u16; 2]) -> Result<()> {
     Ok(())
 }
 
+fn only_stored() -> &'static str {
+    t(
+        "anyOS only stores drivers of real graphics cards for now. The test is not possible.",
+        "anyOS legt Treiber echter Grafikkarten vorerst nur ab. Der Test ist nicht möglich.",
+    )
+}
 pub fn stored() -> &'static str {
     t(
         "Stored, but not in use. Your screen works without it.",

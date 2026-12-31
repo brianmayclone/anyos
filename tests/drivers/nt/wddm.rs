@@ -26,6 +26,16 @@ fn order_names_one_card_and_one_file() {
 }
 
 #[test]
+fn drivers_of_real_cards_start_only_in_test_kernels() {
+    for vendor in [0x1af4, 0x1b36, 0x1234, 0x1414, 0x15ad, 0x80ee] {
+        assert!(abi::may_start(vendor, false));
+    }
+    for vendor in [0x10de, 0x1002, 0x8086, 0x102b, 0, 0xffff] {
+        assert!(!abi::may_start(vendor, false) && abi::may_start(vendor, true));
+    }
+}
+
+#[test]
 fn damaged_orders_start_nothing() {
     let good = format!("01:00.0 1af4:1050 1100:1af4 01 {HASH}");
     assert!(abi::order(&good).is_some_and(|o| !o.look));
