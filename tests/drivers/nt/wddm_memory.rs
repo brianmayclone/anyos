@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: MIT
+//! Graphics memory of Windows display drivers, against simple models.
+//!     rustc --edition 2021 --test tests/drivers/nt/wddm_memory.rs -o build/wddm-memory && build/wddm-memory
+extern crate alloc;
+#[path = "../../../drivers/nt/wddm/memory/mod.rs"]
+mod memory;
+
+use memory::{heap::Heap, space::*, tables::*, Error, PAGE};
+use std::collections::{HashMap, HashSet};
+
+struct Random(u64);
+impl Random {
+    fn below(&mut self, limit: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % limit
+    }
+}
+
+#[test]
+fn heap_against_a_page_map() {
+    const PAGES: u64 = 256;
+    let mut random = Random(0x1234_5678_9abc);
+    let mut heap = Heap::new(PAGES * PAGE + 7);
+    let mut taken = vec![false; PAGES as usize];
+    let mut held: Vec<(u64, u64)> = Vec::new();
+    for _ in 0..40_000 {
+        if random.below(2) == 0 {
+            let (pages, align) = (1 + random.below(24), 1u64 << random.below(5));
+            let fits = (0..PAGES)
+                .step_by(align as usize)
+                .any(|p| p + pages <= PAGES && (p..p + pages).all(|q| !taken[q as usize]));
+            match heap.take(pages * PAGE - random.below(PAGE), align * PAGE) {
+                Ok(at) => {
+                    assert_eq!(at % (align * PAGE), 0);
+                    for p in at / PAGE..at / PAGE + pages {
+                        assert!(!std::mem::replace(&mut taken[p as usize], true));
+                    }
+                    held.push((at, pages));
+                }
+                Err(e) => assert!(e == Error::NoSpace && !fits),
+            }
+        } else if !held.is_empty() {
+            let (at, pages) = held.swap_remove(random.below(held.len() as u64) as usize);
+            heap.give(at, pages * PAGE).unwrap();
+            assert_eq!(heap.give(at, PAGE), Err(Error::Conflict), "given back twice");
+            taken[(at / PAGE) as usize..(at / PAGE + pages) as usize].fill(false);
+        }
+        assert_eq!(heap.available(), taken.iter().filter(|t| !**t).count() as u64 * PAGE);
+    }
+    for (at, pages) in held {
+        heap.give(at, pages * PAGE).unwrap();
+    }
+    assert_eq!(heap.take(heap.size(), PAGE), Ok(0), "the gaps have joined");
+}
+
+#[test]
+fn heap_refuses_nonsense() {
+    let mut heap = Heap::new(16 * PAGE);
+    assert_eq!(heap.take(0, PAGE), Err(Error::Invalid));
+    assert_eq!(heap.take(PAGE, 3), Err(Error::Invalid));
+    assert_eq!(heap.take(u64::MAX, PAGE), Err(Error::Invalid));
+    assert_eq!(heap.take(PAGE, 1 << 63), Ok(0));
+    assert_eq!(heap.claim(15 * PAGE, 2 * PAGE), Err(Error::Invalid));
+    assert_eq!(heap.claim(1, PAGE), Err(Error::Invalid));
+    heap.claim(4 * PAGE, 2 * PAGE).unwrap();
+    assert_eq!(heap.claim(3 * PAGE, 2 * PAGE), Err(Error::Conflict));
+    assert_eq!(heap.give(3 * PAGE, 2 * PAGE), Err(Error::Conflict));
+    assert_eq!(heap.give(u64::MAX - PAGE + 1, PAGE), Err(Error::Invalid));
+    assert_eq!(Heap::new(0).take(1, 1), Err(Error::NoSpace));
+}
+
+#[test]
+fn space_against_a_page_map() {
+    const PAGES: u64 = 512; // 2 MiB
+    let mut random = Random(0xfeed_beef);
+    let mut space = Space::new(21).unwrap();
+    let mut model: Vec<Option<What>> = vec![None; PAGES as usize];
+    let page = |what: What, by: u64| match what {
+        What::Memory { allocation, offset, write, execute } => {
+            What::Memory { allocation, offset: offset + by * PAGE, write, execute }
+        }
+        other => other,
+    };
+    for _ in 0..40_000 {
+        let first = 16 + random.below(PAGES - 16);
+        let count = (1 + random.below(40)).min(PAGES - first);
+        let (at, size) = (first * PAGE, count * PAGE);
+        let old: Vec<_> = model[first as usize..(first + count) as usize].to_vec();
+        let given = match random.below(4) {
+            0 => {
+                let done = space.reserve(at, size);
+                assert_eq!(done.is_ok(), old.iter().all(Option::is_none));
+                if done.is_ok() {
+                    model[first as usize..(first + count) as usize].fill(Some(What::Reserved));
+                }
+                continue;
+            }
+            1 => {
+                let done = space.free(at, size);
+                assert_eq!(done.is_ok(), old.iter().any(Option::is_some));
+                model[first as usize..(first + count) as usize].fill(None);
+                done.unwrap_or_default()
+            }
+            kind => {
+                let offset = random.below(100) * PAGE;
+                let what = match kind {
+                    2 => What::Zero,
+                    _ => What::Memory { allocation: 5, offset, write: true, execute: false },
+                };
+                let done = space.set(at, size, what);
+                assert_eq!(done.is_ok(), old.iter().all(Option::is_some));
+                let Ok(given) = done else { continue };
+                for i in 0..count {
+                    model[(first + i) as usize] = Some(page(what, i));
+                }
+                given
+            }
+        };
+        // What came back is exactly what was there.
+        let mut seen = vec![None; count as usize];
+        for range in given {
+            for i in 0..range.size / PAGE {
+                let slot = &mut seen[((range.start - at) / PAGE + i) as usize];
+                assert!(slot.replace(page(range.what, i)).is_none());
+            }
+        }
+        assert_eq!(seen, old);
+        for (i, wanted) in model.iter().enumerate() {
+            let address = i as u64 * PAGE;
+            let found = space.at(address + 9).map(|r| page(r.what, (address - r.start) / PAGE));
+            assert_eq!(found, *wanted, "page {i}");
+        }
+        let used: u64 = space.uses(5).map(|r| r.size / PAGE).sum();
+        assert_eq!(used as usize, model.iter().filter(|w| matches!(w, Some(What::Memory { .. }))).count());
+    }
+}
+
+#[test]
+fn space_finds_the_lowest_place() {
+    let mut space = Space::new(40).unwrap();
+    assert_eq!(space.find(PAGE, PAGE, 0, 0), Ok(STEP));
+    space.reserve(STEP, STEP).unwrap();
+    space.reserve(3 * STEP, PAGE).unwrap();
+    assert_eq!(space.find(STEP, 1, 0, 0), Ok(2 * STEP));
+    assert_eq!(space.find(2 * STEP, 1, 0, 0), Ok(4 * STEP));
+    assert_eq!(space.find(STEP, 1 << 21, 0, 0), Ok(1 << 21));
+    assert_eq!(space.find(STEP, 1, 3 * STEP + 1, 0), Ok(4 * STEP));
+    assert_eq!(space.find(STEP, 1, 0, 2 * STEP), Err(Error::NoSpace));
+    assert_eq!(space.find(1 << 40, 1, 0, 0), Err(Error::NoSpace));
+    assert_eq!(space.find(PAGE, PAGE, 0, 1 << 41), Err(Error::Invalid));
+    assert_eq!(space.find(u64::MAX, PAGE, 0, 0), Err(Error::Invalid));
+    assert_eq!(space.reserve(0, PAGE), Err(Error::Invalid), "an address of zero");
+    assert_eq!(space.reserve((1 << 40) - PAGE, 2 * PAGE), Err(Error::Invalid));
+    let beyond = What::Memory { allocation: 1, offset: u64::MAX - PAGE + 1, write: false, execute: false };
+    assert_eq!(space.set(STEP, STEP, beyond), Err(Error::Invalid));
+}
+
+/// A card that only knows what the updates have told it.
+#[derive(Default)]
+struct Card {
+    entries: HashMap<(u64, u32), Place>,
+    leaves: HashSet<(u64, u32)>,
+}
+
+impl Card {
+    fn apply(&mut self, updates: &[Update], valid: bool) {
+        for u in updates {
+            for i in u.first..u.first + u.count {
+                match (u.level, u.below) {
+                    (0, _) if valid => assert!(self.leaves.insert((u.table.offset, i))),
+                    (0, _) => assert!(self.leaves.remove(&(u.table.offset, i))),
+                    (_, Some(below)) => assert!(self.entries.insert((u.table.offset, i), below).is_none()),
+                    (_, None) => assert!(self.entries.remove(&(u.table.offset, i)).is_some()),
+                }
+            }
+        }
+    }
+
+    fn sees(&self, root: Place, levels: &[Level], address: u64) -> bool {
+        let mut table = root;
+        for level in (0..levels.len()).rev() {
+            let shift = 12 + levels[..level].iter().map(|l| l.index_bits).sum::<u32>();
+            let index = (address >> shift) as u32 & ((1 << levels[level].index_bits) - 1);
+            if level == 0 {
+                return self.leaves.contains(&(table.offset, index));
+            }
+            let Some(next) = self.entries.get(&(table.offset, index)) else { return false };
+            table = *next;
+        }
+        false
+    }
+}
+
+#[test]
+fn tables_lead_the_card_to_every_page() {
+    let levels = [3, 2, 2, 3].map(|index_bits| Level { index_bits, bytes: PAGE });
+    let pages = 1u64 << 10;
+    let root = Place { segment: 1, offset: 0 };
+    let mut tables = Tables::new(&levels, 22, root).unwrap();
+    let mut heap = Heap::new(4096 * PAGE);
+    heap.claim(0, PAGE).unwrap();
+    let mut card = Card::default();
+    let mut mapped = vec![false; pages as usize];
+    let mut random = Random(77);
+    for _ in 0..4_000 {
+        let first = random.below(pages);
+        let count = (1 + random.below(200)).min(pages - first);
+        let (at, end) = (first * PAGE, (first + count) * PAGE);
+        let range = first as usize..(first + count) as usize;
+        if random.below(2) == 0 {
+            if mapped[range.clone()].iter().any(|m| *m) {
+                continue;
+            }
+            // Sometimes the memory runs out in the middle.
+            let (before, mut left) = (heap.available(), random.below(60));
+            let shared = std::cell::RefCell::new(&mut heap);
+            let made = tables.cover(at, end, |bytes| {
+                left = left.checked_sub(1).ok_or(Error::NoSpace)?;
+                Ok(Place { segment: 1, offset: shared.borrow_mut().take(bytes, PAGE)? })
+            }, |place, bytes| shared.borrow_mut().give(place.offset, bytes).unwrap());
+            match made {
+                Ok(updates) => {
+                    card.apply(&updates, true);
+                    card.apply(&tables.leaves(at, end).unwrap(), true);
+                    mapped[range].fill(true);
+                }
+                Err(_) => assert_eq!(heap.available(), before),
+            }
+        } else if mapped[range.clone()].iter().all(|m| *m) {
+            card.apply(&tables.leaves(at, end).unwrap(), false);
+            mapped[range].fill(false);
+            // Only what is empty on both sides may lose its tables.
+            let low = mapped[..first as usize].iter().rposition(|m| *m).map_or(0, |p| p as u64 + 1);
+            let high = mapped[first as usize..].iter().position(|m| *m).map_or(pages, |p| first + p as u64);
+            let (updates, gone) = tables.drop_empty(low * PAGE, high * PAGE).unwrap();
+            card.apply(&updates, false);
+            for (place, bytes) in gone {
+                card.entries.retain(|(table, _), _| *table != place.offset);
+                heap.give(place.offset, bytes).unwrap();
+            }
+        }
+        for (i, wanted) in mapped.iter().enumerate() {
+            assert_eq!(card.sees(tables.root(), &levels, i as u64 * PAGE), *wanted, "page {i}");
+        }
+        let used: u64 = tables.all().map(|(_, bytes)| bytes).sum();
+        assert_eq!(heap.available() + used + PAGE, heap.size(), "no table is lost");
+    }
+}
+
+#[test]
+fn tables_refuse_what_a_driver_must_not_say() {
+    let root = Place { segment: 0, offset: 0 };
+    let level = |index_bits, bytes| Level { index_bits, bytes };
+    assert!(Tables::new(&[level(9, PAGE); 4], 48, root).is_ok());
+    assert!(Tables::new(&[level(9, PAGE); 4], 49, root).is_err(), "bits do not add up");
+    assert!(Tables::new(&[level(36, PAGE)], 48, root).is_err());
+    assert!(Tables::new(&[level(13, PAGE); 4], 64, root).is_err(), "too wide for an address");
+    assert!(Tables::new(&[level(9, PAGE), level(0, PAGE)], 21, root).is_err());
+    assert!(Tables::new(&[level(9, 100), level(9, PAGE)], 30, root).is_err());
+    assert!(Tables::new(&[level(9, PAGE), level(9, 0)], 30, root).is_err());
+    let tables = Tables::new(&[level(9, PAGE); 2], 30, root).unwrap();
+    assert_eq!(tables.leaves(0, PAGE), Err(Error::Conflict), "no table yet");
+    assert_eq!(tables.leaves(0, 1 << 31), Err(Error::Invalid));
+    assert_eq!(tables.leaves(PAGE, PAGE), Err(Error::Invalid));
+}
