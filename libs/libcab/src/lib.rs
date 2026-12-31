@@ -4,11 +4,8 @@
 #![no_std]
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
+use libzip::inflate;
 
-// The file needs nothing but memory. The library around it needs anyOS.
-#[allow(dead_code)]
-#[path = "../../libzip/src/inflate.rs"]
-mod inflate;
 mod lzx;
 #[cfg(test)]
 extern crate std;
