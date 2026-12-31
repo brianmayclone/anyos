@@ -50,5 +50,3 @@ CryptFormatObject=forward:wxegdi.dll!CryptFormatObject
 CryptHashPublicKeyInfo=forward:wxegdi.dll!CryptHashPublicKeyInfo
 CertVerifyCertificateChainPolicy=forward:wxegdi.dll!CertVerifyCertificateChainPolicy
 CertStrToNameA=forward:wxegdi.dll!CertStrToNameA
-CertGetNameStringA=forward:wxegdi.dll!CertGetNameStringA
-CertGetIssuerCertificateFromStore=forward:wxegdi.dll!CertGetIssuerCertificateFromStore
