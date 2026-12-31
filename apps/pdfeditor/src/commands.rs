@@ -353,7 +353,8 @@ pub fn enabled(id: u32) -> bool {
     let count = doc.editor.document().pages().len();
     let can = doc.editor.can_change();
     match id {
-        SAVE => doc.editor.is_changed() || doc.path.is_empty(),
+        // What is still being written counts too.
+        SAVE => a.field.is_some() || doc.editor.is_changed() || doc.path.is_empty(),
         UNDO => doc.editor.can_undo(),
         REDO => doc.editor.can_redo(),
         COPY => a.chosen.is_some(),
