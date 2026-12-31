@@ -161,6 +161,39 @@ fn cinders_are_partly_black() {
     }
 }
 
+/// Cinders run into other gravel, with grass beside both. Wherever two columns
+/// share an edge they have the same share of basalt or of grass at its ends.
+#[test]
+fn cinders_run_into_gravel_without_a_seam() {
+    let scene = meadow(|w| {
+        let chunk = w.chunks.get_mut(&(0, 0)).unwrap();
+        for (x, z) in (2..14).flat_map(|x| (4..16).map(move |z| (x, z))) {
+            chunk.set(x, 19, z, if x < 8 { block::STONE } else { block::BASALT });
+            chunk.set(x, 20, z, block::GRAVEL);
+        }
+    });
+    let out = mesh::build_chunk_mesh(&scene, 0, 0);
+    let all: Vec<&[f32]> = out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).collect();
+    // Both ends of every edge at x = 8, seen from the left and from the right.
+    let mut edges: std::collections::BTreeMap<i32, [Option<[f32; 2]>; 2]> = Default::default();
+    for t in all.chunks_exact(3).filter(|t| t.iter().all(|v| v[1] == 21.0 && v[7] > 0.9)) {
+        let mut on: Vec<_> = t.iter().filter(|v| v[0] == 8.0).collect();
+        if on.len() == 2 {
+            on.sort_by(|a, b| a[2].total_cmp(&b[2]));
+            let right = t.iter().any(|v| v[0] > 8.0);
+            edges.entry(on[0][2] as i32).or_default()[right as usize] = Some([on[0][9], on[1][9]]);
+        }
+    }
+    let mark = |id, share: f32| 0.01 + (textures::slot(id) as f32 + share * 0.9) / 1428.5714;
+    for z in 4..15 {
+        let [Some(left), Some(right)] = edges[&z] else { panic!("no edge at {z}") };
+        assert!((0..2).all(|k| (left[k] - right[k]).abs() < 2e-5), "{z}: {left:?} {right:?}");
+        if z > 4 {
+            assert!(left.iter().all(|m| (m - mark(block::BASALT, 0.275)).abs() < 2e-5), "{z}: {left:?}");
+        }
+    }
+}
+
 /// The wall goes on up to the shingles, without a step of roof blocks in it,
 /// and is seen from outside. Under a roof that stands out it ends below it.
 #[test]

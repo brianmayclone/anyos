@@ -114,6 +114,12 @@ pub(super) fn volcanic(a: block::Id, b: block::Id) -> bool {
     matches!((a, b), (block::BASALT, block::GRAVEL) | (block::GRAVEL, block::BASALT))
 }
 
+/// Whether a column of gravel meets cinders, or is some itself. Basalt takes
+/// part in its borders then, even if none lies open there.
+fn cinders(tiles: &[block::Id], ashes: &[bool], x: usize, z: usize) -> bool {
+    tiles[(z + 1) * WIDE + x + 1] == block::GRAVEL && (0..9).any(|i| ashes[(z + i / 3) * WIDE + x + i % 3])
+}
+
 /// The other material that a column of the chunk touches most.
 fn beside(tiles: &[block::Id], x: usize, z: usize) -> Option<block::Id> {
     let own = tiles[(z + 1) * WIDE + x + 1];
@@ -124,9 +130,10 @@ fn beside(tiles: &[block::Id], x: usize, z: usize) -> Option<block::Id> {
 
 /// Whether more than one other material lies around a column, so that no
 /// single one can take part in all of its borders.
-fn crowded(tiles: &[block::Id], x: usize, z: usize) -> bool {
+fn crowded(tiles: &[block::Id], ashes: &[bool], x: usize, z: usize) -> bool {
     let own = tiles[(z + 1) * WIDE + x + 1];
-    let mut others = (0..9).map(|i| tiles[(z + i / 3) * WIDE + x + i % 3]).filter(|&t| t != 0 && t != own);
+    let around = (0..9).map(|i| tiles[(z + i / 3) * WIDE + x + i % 3]);
+    let mut others = around.chain(cinders(tiles, ashes, x, z).then_some(block::BASALT)).filter(|&t| t != 0 && t != own);
     others.next().is_some_and(|first| others.any(|t| t != first))
 }
 
@@ -166,7 +173,8 @@ fn border(tiles: &[block::Id], ashes: &[bool], x: usize, z: usize, [a, b]: [usiz
         near
     } else {
         let six = || four(a).into_iter().chain(four(b)).filter(|&t| t != 0 && t != own);
-        six().max_by_key(|&t| (six().filter(|&o| o == t).count(), t)).unwrap_or(own)
+        let rest = if cinders(tiles, ashes, x, z) { block::BASALT } else { own };
+        six().max_by_key(|&t| (six().filter(|&o| o == t).count(), t)).unwrap_or(rest)
     };
     (other, [a, b].map(|k| share(tiles, ashes, x, z, k, other)))
 }
@@ -288,7 +296,7 @@ impl Ground {
                 let own = columns[(z + 1) * WIDE + x + 1].cell()?;
                 let ends = [0, 1, 17, 18].map(|k| corners[z * 17 + x + k].0);
                 let level = || Slope { cell: own, corners: [own as f32 + 1.0; 4], shared: ends.map(|c| c.is_some_and(|c| c.joins(own))) };
-                Slope::new(own, ends).or_else(|| (ashes[(z + 1) * WIDE + x + 1] || beside(&tiles, x, z).is_some()).then(level))
+                Slope::new(own, ends).or_else(|| (cinders(&tiles, &ashes, x, z) || beside(&tiles, x, z).is_some()).then(level))
             })
             .collect();
         Self { from, columns, corners, slopes, tiles, ashes, paved }
@@ -440,10 +448,10 @@ impl Ground {
         let first = ((z - self.from[1]) * 17 + x - self.from[0]) as usize;
         let light = FACE_LIGHT[0] * cell.sky();
         let (column, row) = ((x - self.from[0]) as usize, (z - self.from[1]) as usize);
-        if crowded(&self.tiles, column, row) {
+        if crowded(&self.tiles, &self.ashes, column, row) {
             return self.fan(out, [x, z], slope, cell);
         }
-        let other = beside(&self.tiles, column, row).unwrap_or(if self.ashes(column, row) { block::BASALT } else { cell.tex_id });
+        let other = beside(&self.tiles, column, row).unwrap_or(if cinders(&self.tiles, &self.ashes, column, row) { block::BASALT } else { cell.tex_id });
         let shares = [0, 1, 2, 3].map(|k| if other == cell.tex_id { 0.0 } else { share(&self.tiles, &self.ashes, column, row, k, other) });
         let order = if slope.split() { [0, 3, 1, 0, 2, 3] } else { [0, 2, 1, 1, 2, 3] };
         let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
@@ -472,11 +480,7 @@ impl Ground {
         for [a, b] in [[3, 1], [1, 0], [0, 2], [2, 3]] {
             let (other, shares) = border(&self.tiles, &self.ashes, column, row, [a, b]);
             let face = [middle, place(a), place(b)];
-            let inner = match other {
-                block::BASALT if self.ashes(column, row) => black(cell.tex_id, true),
-                _ => 0.0,
-            };
-            push_vertex(out, middle, (-(u0 + u1) * 0.5, (v0 + v1) * 0.5), light, leaning(face, up), mark(other, inner));
+            push_vertex(out, middle, (-(u0 + u1) * 0.5, (v0 + v1) * 0.5), light, leaning(face, up), mark(other, 0.0));
             for (k, share) in [(a, shares[0]), (b, shares[1])] {
                 push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), light, leaning(face, normal(k)), mark(other, share));
             }

@@ -238,7 +238,8 @@ struct Point {
 /// first other one.
 fn triangle(out: &mut Vec<f32>, points: [Point; 3]) {
     let own = points[0].tile;
-    let other = points.iter().map(|p| p.tile).find(|t| *t != own).unwrap_or(if points[0].ashes { block::BASALT } else { own });
+    let rest = if points.iter().any(|p| p.ashes) { block::BASALT } else { own };
+    let other = points.iter().map(|p| p.tile).find(|t| *t != own).unwrap_or(rest);
     let own_slot = slot(own);
     let corners = points.each_ref().map(|p| p.at);
     for p in points {
@@ -250,9 +251,12 @@ fn triangle(out: &mut Vec<f32>, points: [Point; 3]) {
         out.extend([u, v, 1.0]);
         out.extend(leaning(corners, p.normal));
         let share = match p.tile {
-            _ if other == own => 0.0,
-            _ if volcanic(own, other) && other == block::BASALT => black(p.tile, p.ashes),
-            _ if volcanic(own, other) => 1.0 - black(p.tile, p.ashes),
+            // A third material counts as the first.
+            tile if other == own || tile != own && tile != other => 0.0,
+            tile if volcanic(own, other) => {
+                let dark = black(tile, p.ashes);
+                if other == block::BASALT { dark } else { 1.0 - dark }
+            }
             tile => (tile == other) as u32 as f32,
         };
         out.push(mark(other, share));
@@ -349,4 +353,33 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
     let heights = vertices.chunks_exact(FLOATS_PER_VERTEX).map(|v| v[1]);
     let height = heights.fold([f32::MAX, f32::MIN], |[low, high], y| [low.min(y), high.max(y)]);
     Region { vertices, index: Index { spans, height, fine } }
+}
+
+/// Cinders give the same shares whichever corner a triangle begins with, and a
+/// third material takes no part in them.
+#[test]
+fn cinders_do_not_depend_on_the_first_corner() {
+    let shares = |corners: [(block::Id, bool); 3]| {
+        let mut out = Vec::new();
+        triangle(&mut out, [0, 1, 2].map(|k| Point {
+            at: [(k == 1) as u32 as f32, 0.0, (k == 2) as u32 as f32],
+            normal: [0.0, 1.0, 0.0],
+            fall: 0.0,
+            tile: corners[k].0,
+            ashes: corners[k].1,
+        }));
+        let marks: Vec<f32> = out.chunks_exact(FLOATS_PER_VERTEX).map(|v| v[9]).collect();
+        [0, 1, 2].map(|k| marks[k])
+    };
+    let (plain, burnt, rock, stone) = ((block::GRAVEL, false), (block::GRAVEL, true), (block::BASALT, false), (block::STONE, false));
+    let near = |a: [f32; 3], b: [f32; 3]| assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-6), "{a:?} {b:?}");
+    let [none, half, all] = [0.0, 0.55, 1.0].map(|share| mark(block::BASALT, share));
+    near(shares([burnt, plain, plain]), [half, none, none]);
+    near(shares([plain, burnt, plain]), [none, half, none]);
+    near(shares([plain, plain, burnt]), [none, none, half]);
+    near(shares([burnt, rock, plain]), [half, all, none]);
+    near(shares([plain; 3]), [mark(block::GRAVEL, 0.0); 3]);
+    // Seen from the rock the rest is gravel, and stone is none.
+    near(shares([rock, burnt, stone]), [0.0, 0.45, 0.0].map(|share| mark(block::GRAVEL, share)));
+    near(shares([rock, stone, burnt]), [0.0, 1.0, 0.0].map(|share| mark(block::STONE, share)));
 }
