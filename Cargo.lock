@@ -2119,6 +2119,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libcsv"
+version = "0.1.0"
+
+[[package]]
 name = "libdb_client"
 version = "0.1.0"
 dependencies = [
@@ -2410,6 +2414,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "libnumfmt"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "libods"
+version = "0.1.0"
+dependencies = [
+ "libnumfmt",
+ "libopc",
+ "libsheet",
+]
+
+[[package]]
 name = "libole"
 version = "0.1.0"
 
@@ -2502,6 +2522,14 @@ version = "0.1.0"
 [[package]]
 name = "libsearch"
 version = "0.1.0"
+
+[[package]]
+name = "libsheet"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "libnumfmt",
+]
 
 [[package]]
 name = "libshellcommon"
@@ -2768,6 +2796,14 @@ dependencies = [
 [[package]]
 name = "libwxeui"
 version = "0.1.0"
+
+[[package]]
+name = "libxlsx"
+version = "0.1.0"
+dependencies = [
+ "libopc",
+ "libsheet",
+]
 
 [[package]]
 name = "libzip"
