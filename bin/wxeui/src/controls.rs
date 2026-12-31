@@ -48,7 +48,7 @@ struct Child {
     progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
     appearance: u32,
-    shade: Option<u32>, // middle of the last frame a program-drawn window presented
+    shade: Option<u32>, // background of the last frame a program-drawn window presented
     button_type: u32,
     mark: Rc<Cell<u32>>, // BST_ value of buttons that the program checks itself
     caption_style: mnemonic::CaptionStyle,
@@ -270,7 +270,7 @@ impl Controls {
             if alpha { child.layer = Some((4, 0, 0)); }
             child.present(pixels, width, height);
             if alpha { return; }
-            child.shade = pixels.get((height / 2 * width + width / 2) as usize).copied();
+            child.shade = crate::shade::background(pixels, width as usize, height as usize);
             self.match_contrast(hwnd, |x, y| {
                 (x < width).then(|| pixels.get(y as usize * width as usize + x as usize).copied()).flatten()
             });
@@ -785,8 +785,9 @@ impl Controls {
                 let parent = self
                     .children
                     .iter_mut()
-                    .find(|ch| ch.hwnd == target && ch.kind == CUSTOM_CHILD)?;
-                parent.backing_view();
+                    .find(|ch| ch.hwnd == target && matches!(ch.kind, CUSTOM_CHILD | STATIC))?;
+                // A label without pictures has nothing to paint below them.
+                if parent.kind == CUSTOM_CHILD || parent.owner_drawn() { parent.backing_view(); }
                 Some(ui::View::from_id(parent.ctrl.id()))
             };
             let mut combo = None;
@@ -1177,7 +1178,11 @@ impl Controls {
                 pixels.extend(bytes.chunks_exact(4).map(|p| {
                     u32::from_le_bytes([p[0], p[1], p[2], if alpha { p[3] } else { 255 }])
                 }));
-                if pixels.len() == count {
+                if pixels.len() == count && child.kind == CUSTOM_CHILD && !alpha {
+                    let whole = core::mem::take(pixels);
+                    self.present_child(target, &whole, a, b, false);
+                    self.control_pixels = whole;
+                } else if pixels.len() == count {
                     child.present(pixels, a, b);
                     pixels.clear();
                 }
