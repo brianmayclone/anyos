@@ -578,6 +578,34 @@ impl Render for Program<'_> {
         on(luid, move |e| e.unlock(program, id))
     }
 }
+#[cfg(feature = "display-escape-test")]
+impl Program<'_> {
+    /// Private data only for the driver of the card that the program has opened,
+    /// with its own device and context on just this card.
+    pub(super) fn hand_over(&self, escape: &super::user::Escape, data: &mut [u8]) -> Result<()> {
+        let luid = self.luid(escape.adapter)?;
+        let on_card = |other: Luid| if other == luid { Ok(()) } else { Err(INVALID_PARAMETER) };
+        let has_device = escape.device != 0;
+        if has_device {
+            on_card(self.device(escape.device)?.0)?;
+        }
+        let context = match escape.context {
+            0 => None,
+            number => {
+                let (other, _, id) = self.context(number)?;
+                on_card(other)?;
+                Some(id)
+            }
+        };
+        let program = STATE.lock().space(self.owner, luid).ok();
+        let (flags, mut copy) = (escape.flags, data.to_vec());
+        let result = on(luid, move |e| e.escape(program, has_device, context, flags, &mut copy).map(|_| copy));
+        // The contents stay private to the driver.
+        crate::serial_println!("NT display: escape with {} bytes, flags {:#x}: {:#x}", data.len(), flags, result.as_ref().err().unwrap_or(&0));
+        data.copy_from_slice(&result?);
+        Ok(())
+    }
+}
 impl Program<'_> {
     /// One device less on this card
     fn leave(&self, luid: Luid) {

@@ -18,6 +18,8 @@
 mod books;
 mod create;
 mod driver;
+#[cfg(any(test, feature = "display-escape-test"))]
+mod escape;
 mod fences;
 mod jobs;
 mod line;

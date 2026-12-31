@@ -372,6 +372,7 @@ fn programs_draw_through_a_driver() {
     reserved_addresses(&mut test);
     groups(&mut test);
     locked_memory(&mut test);
+    private_data(&mut test);
     long_work_makes_room(&mut test);
     a_dead_card_keeps_its_memory(test);
 }
@@ -569,6 +570,31 @@ fn locked_memory(test: &mut Test) {
 }
 
 /// Memory of one program changes while another one, or itself, works for long.
+/// Private data gets to the driver with its own names, and only with those of
+/// the program that sends it.
+fn private_data(test: &mut Test) {
+    let [one, two] = [0, 1].map(|i| (test.programs[i].id, test.programs[i].context));
+    let sent: Vec<u8> = (0..37).collect();
+    let mut escape = |program, device, context, flags| {
+        let mut data = sent.clone();
+        let result = test.engine.escape(program, device, context, flags, &mut data);
+        let changed = data[0];
+        assert!(data.iter().zip(&sent).all(|(a, b)| a ^ b == changed));
+        result.map(|_| changed)
+    };
+    assert_eq!(escape(Some(one.0), true, Some(one.1), 1), Ok(0xff));
+    assert_eq!(escape(Some(one.0), true, None, 0), Ok(0x0f));
+    assert_eq!(escape(Some(one.0), false, None, 8), Ok(0xf0));
+    assert_eq!(escape(None, false, None, 0), Ok(0xf0));
+    let refused = Err(Error::Memory(memory::Error::Invalid));
+    assert_eq!(escape(Some(one.0), true, Some(two.1), 0), refused);
+    assert_eq!(escape(None, true, None, 0), refused);
+    assert_eq!(escape(None, false, Some(one.1), 0), refused);
+    for flags in [2, 4, 0x20, 1 << 31] {
+        assert_eq!(escape(Some(one.0), true, None, flags), refused);
+    }
+}
+
 fn long_work_makes_room(test: &mut Test) {
     for other in [1, 0] {
         let job = test.begin(0, SLOW);

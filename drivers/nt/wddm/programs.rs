@@ -72,11 +72,16 @@ impl Adapters for Program<'_> {
         .answer(kind, data)
     }
     // Off until a driver with 3D has run. It reaches deep into the driver.
+    #[cfg(not(feature = "display-escape-test"))]
     fn escape(&self, escape: Escape, _: &mut [u8]) -> Status {
         match self.card(escape.adapter) {
             Ok(_) => NOT_SUPPORTED,
             Err(status) => status,
         }
+    }
+    #[cfg(feature = "display-escape-test")]
+    fn escape(&self, escape: Escape, data: &mut [u8]) -> Status {
+        self.hand_over(&escape, data).map_or_else(|status| status, |_| SUCCESS)
     }
 }
 
