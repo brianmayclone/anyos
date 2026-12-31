@@ -1129,10 +1129,10 @@ fn orderly_end() {
 /// Full shutdown sequence with proper device teardown:
 ///   Phase 0: Ask Linux programs to end and wait for them, at most 10 seconds
 ///   Phase 1: Sync filesystems (while all processes still have valid handles)
-///   Phase 2: Halt all other CPUs (prevents cascade-kills / scheduler interference)
+///   Phase 2: Stop all remaining user threads
 ///   Phase 3: Show shutdown/reboot screen (direct framebuffer write)
-///   Phase 4: Kill all remaining user threads
-///   Phase 5: Final filesystem sync (flush kernel-side caches)
+///   Phase 4: Final filesystem sync, still with all CPUs: they do the writing
+///   Phase 5: Halt all other CPUs
 ///   Phase 6: Power off or reboot (with robust fallback chain)
 ///
 /// This function does not return.
@@ -1159,6 +1159,7 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     // ── Phase 1: First filesystem sync ──
     // Sync while processes are still alive so their pending writes are flushed.
     crate::serial_println!("kernel: syncing filesystems...");
+    super::last_sync::limit(is_reboot);
     crate::fs::vfs::end_writeback();
     crate::fs::vfs::sync_all();
     crate::serial_println!("kernel: filesystems synced");
@@ -1173,37 +1174,19 @@ pub fn sys_shutdown(mode: u32) -> u32 {
         }
     }
 
-    // ── Phase 2: Halt all other CPUs ──
-    // Do this BEFORE killing threads so no other CPU can schedule, cascade-kill,
-    // or interfere with our shutdown sequence. After this we are single-threaded.
-    crate::serial_println!("kernel: halting other CPUs...");
-    let calm = crate::fs::vfs::calm();
-    crate::arch::hal::halt_other_cpus();
-    // Their threads wait for the locks of `calm` and would take them along.
-    #[cfg(target_arch = "x86_64")]
-    crate::arch::x86::smp::wait_for_halted_cpus();
-    crate::arch::hal::disable_interrupts();
-    drop(calm);
-
-    // ── Phase 3: Show shutdown/reboot screen ──
-    // Write directly to framebuffer. Other CPUs are halted, compositor is frozen,
-    // so this is safe and the screen will be visible immediately.
-    if !drawn {
-        crate::serial_println!("kernel: displaying {} screen...", action);
-        crate::drivers::shutdown_screen::show();
-    }
-
-    // ── Phase 4: Stop all remaining user threads ──
-    // Threads of the kernel go on, they may hold what the last sync needs.
-    let stopped = crate::task::scheduler::stop_user_threads();
-    crate::serial_println!("kernel: stopped {} threads", stopped);
-
-    // ── Phase 5: Final filesystem sync ──
-    // Flush any remaining kernel-side block cache and storage write caches.
-    crate::serial_println!("kernel: final filesystem sync...");
-    crate::fs::vfs::sync_all();
+    // ── Phases 2 to 5 ──
+    super::last_sync::finish(|| {
+        if !drawn {
+            crate::serial_println!("kernel: displaying {} screen...", action);
+            crate::drivers::shutdown_screen::show();
+        }
+    });
     crate::serial_println!("kernel: done");
+    leave(is_reboot)
+}
 
+/// Power off or restart. Only this processor still runs.
+pub(super) fn leave(is_reboot: bool) -> ! {
     // ── Phase 6: Power off or reboot ──
     #[cfg(target_arch = "x86_64")]
     {

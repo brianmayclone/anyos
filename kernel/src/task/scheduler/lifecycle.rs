@@ -1243,9 +1243,9 @@ pub fn kill_thread(tid: u32) -> u32 {
     end_thread(tid, KILLED, None, || SCHEDULER.lock())
 }
 
-/// No user thread but the caller runs any more. For the way to power off,
-/// with the other processors halted: nothing that the threads own is released,
-/// because a halted processor may hold the lock of a connection or a pipe.
+/// No user thread but the caller goes on. For the way to power off: nothing
+/// that the threads own is released, because one of them may hold the lock of
+/// a connection or a pipe. Some still run until `ended_ones_run` says no.
 pub(crate) fn stop_user_threads() -> usize {
     let own = super::current_tid();
     let mut guard = SCHEDULER.lock();
@@ -1262,7 +1262,21 @@ pub(crate) fn stop_user_threads() -> usize {
         sched.remove_from_all_queues(tid);
         stopped += 1;
     }
+    drop(guard);
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::x86::smp::resched_others();
     stopped
+}
+
+/// Whether an ended user thread has not left its processor yet
+pub(crate) fn ended_ones_run() -> bool {
+    let own = super::current_tid();
+    SCHEDULER.lock().as_ref().is_some_and(|sched| {
+        (0..sched.num_cpus()).filter_map(|cpu| sched.current_idx(cpu)).any(|i| {
+            let thread = &sched.threads[i];
+            thread.is_user && thread.tid != own && thread.state == ThreadState::Terminated
+        })
+    })
 }
 
 /// The same for a task that may be writing to a disk. Not for callers that

@@ -19,6 +19,7 @@ mod filesystem;
 pub(crate) mod helpers;
 pub(crate) mod io;
 mod ipc;
+mod last_sync;
 #[cfg(target_arch = "x86_64")]
 mod monitor;
 pub(crate) mod net;

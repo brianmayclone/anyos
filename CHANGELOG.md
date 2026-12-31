@@ -45,6 +45,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Power
 
+- Restarting or switching off no longer hangs on the last picture while programs still write a lot to a SATA disk. If no disk answers for two minutes, the computer goes off or restarts without the last writes.
 - Programs that draw 3D with the processor wake it less often. In a VM with 8 processors each drawing thread of GL Demo woke up at most 122 instead of up to 723 times per second, at the same frame rate (#2709).
 - Closing 3D output drawn by the processor waits for its drawing threads before their memory is released (#3033).
 

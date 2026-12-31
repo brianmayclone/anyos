@@ -245,6 +245,20 @@ pub(crate) fn requests() -> u32 {
     IO_OPS_TOTAL.load(Ordering::Relaxed)
 }
 
+/// What the drives have finished. Nothing that came from a cache, and no
+/// flush that had nothing to do: neither shows that a drive still answers.
+static ANSWERS: AtomicU32 = AtomicU32::new(0);
+/// Passes on whether a command to a drive has succeeded, and counts it if so
+pub(crate) fn answered(ok: bool) -> bool {
+    if ok {
+        ANSWERS.fetch_add(1, Ordering::Relaxed);
+    }
+    ok
+}
+pub(crate) fn answers() -> u32 {
+    ANSWERS.load(Ordering::Relaxed)
+}
+
 /// Keep the prediction per physical disk. The low 32 bits hold the
 /// exclusive end of the last fetch, the high bits the window in sectors.
 static READ_AHEAD: [AtomicU64; MAX_DISKS] = [const { AtomicU64::new(0) }; MAX_DISKS];
@@ -776,6 +790,7 @@ fn read_sectors_raw_chunked(
             return false;
         }
         done += batch;
+        answered(true);
         if done < count {
             schedule_between_io_chunks();
         }
@@ -809,6 +824,7 @@ fn write_sectors_raw_chunked(attachment: Attachment, lba: u32, count: u32, buf: 
             return false;
         }
         done += batch;
+        answered(true);
         if done < count {
             schedule_between_io_chunks();
         }
@@ -1429,8 +1445,8 @@ fn flush_disk_now(attachment: Attachment) -> bool {
     let ok = match (nvme, scsi) {
         (true, _) => nvme::flush(disk_id),
         #[cfg(target_arch = "x86_64")]
-        (_, true) => scsi::flush(disk_id),
-        _ => ahci::flush_disk(disk_id),
+        (_, true) => answered(scsi::flush(disk_id)),
+        _ => answered(ahci::flush_disk(disk_id)),
     };
     if use_legacy_lock {
         io_lock_release();
