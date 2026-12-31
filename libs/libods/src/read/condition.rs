@@ -11,6 +11,8 @@ pub struct Home<'a> {
     pub sheet: SheetId,
     pub down: i64,
     pub right: i64,
+    /// The cell that formulas are written for
+    pub base: At,
 }
 
 impl Home<'_> {
@@ -139,6 +141,11 @@ fn when(text: &str, home: &Home) -> Option<When> {
             return Some(When::Top { count: parts.first()?.parse().ok()?, largest, percent });
         }
     }
+    for (name, function) in [("is-error", "ISERROR([.@])"), ("is-no-error", "NOT(ISERROR([.@]))")] {
+        if text == name {
+            return Some(When::Formula(home.formula(&function.replace('@', &format!("{}", home.base)))));
+        }
+    }
     Some(match text {
         "duplicate" => When::Twice,
         "unique" => When::Once,
@@ -172,7 +179,7 @@ pub fn rules(tag: &Tag, reader: &mut Reader, book: &Workbook, sheet: SheetId, st
     while reader.depth() > outside {
         let Event::Start(tag) = reader.next()? else { continue };
         let base = tag.attr("calcext", "base-cell-address").and_then(|text| address(book, sheet, text)).map_or(first, |(_, area)| area.first);
-        let home = Home { book, sheet, down: i64::from(first.row) - i64::from(base.row), right: i64::from(first.column) - i64::from(base.column) };
+        let home = Home { book, sheet, down: i64::from(first.row) - i64::from(base.row), right: i64::from(first.column) - i64::from(base.column), base };
         let (when, look) = match tag.key() {
             ("calcext", "condition") => {
                 let look = tag.attr("calcext", "apply-style-name").map(|name| styles.look(name)).unwrap_or_default();
@@ -224,4 +231,22 @@ pub fn split(text: &str) -> Vec<&str> {
         c == ' ' && !quoted
     });
     parts.filter(|part| !part.is_empty()).take(65_536).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_are_a_condition() {
+        let mut book = Workbook::new();
+        let sheet = book.add_sheet("A").unwrap();
+        // Written for B2, used from B4
+        let home = Home { book: &book, sheet, down: 2, right: 0, base: At::new(1, 1) };
+        for (text, expected) in [("is-error", "ISERROR(B4)"), ("is-no-error", "NOT(ISERROR(B4))")] {
+            let Some(When::Formula(formula)) = when(text, &home) else { panic!("{text}") };
+            let wanted = formula::read_or_keep(&book, sheet, expected, Grammar::ENGLISH);
+            assert_eq!(format!("{:?}", formula.body), format!("{:?}", wanted.body));
+        }
+    }
 }
