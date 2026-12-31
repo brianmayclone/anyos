@@ -83,6 +83,23 @@ fn driver(device: &Hardware) -> Option<Vec<u8>> {
 /// Line of `install.conf` for a graphics package. The INF has megabytes, too
 /// many to read whenever a list is shown.
 pub(crate) const MARK: &str = "class=display\n";
+/// What WXE tells Windows programs about the card, see `graphics_package.rs`
+/// there. Each line is a name and its value.
+pub(crate) fn notes(package: &super::windows::Package) -> String {
+    let plain = |s: &str| s.replace(['\r', '\n', '|'], " ");
+    let inf = package.inf().rsplit('/').next().unwrap_or("");
+    let fields = [("inf", inf), ("name", &package.fit.name), ("provider", &package.provider),
+                  ("version", &package.version), ("date", &package.date)];
+    let mut text = String::new();
+    for (key, value) in fields {
+        text.push_str(&format!("{key}={}\n", plain(value)));
+    }
+    for (name, paths) in &package.setup.user {
+        let paths: Vec<String> = paths.iter().map(|p| plain(p)).collect();
+        text.push_str(&format!("user={}|{}\n", plain(name), paths.join("|")));
+    }
+    text
+}
 /// The package installed for this device is one for graphics.
 pub fn installed(id: [u16; 2]) -> bool {
     choice(&folder(id)).split(|b| *b == b'\n').any(|l| l == MARK.trim_end().as_bytes())

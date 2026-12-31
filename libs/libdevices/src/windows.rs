@@ -33,15 +33,15 @@ pub enum Trust {
 
 pub struct Package {
     pub trust: Trust,
-    fit: Match,
-    setup: Setup,
+    pub(crate) fit: Match,
+    pub(crate) setup: Setup,
     inf: String,
     catalog: String,
     /// Folder of the INF file with everything below it
     files: Vec<String>,
-    provider: String,
-    date: String,
-    version: String,
+    pub(crate) provider: String,
+    pub(crate) date: String,
+    pub(crate) version: String,
 }
 pub enum Candidate {
     Native(Bundle),
@@ -408,6 +408,7 @@ impl Package {
         let mut choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
         if self.display() {
             choice.push_str(display::MARK);
+            choice.push_str(&display::notes(self));
         }
         put("install.conf", choice.as_bytes())?;
         let folder = folder(id);
