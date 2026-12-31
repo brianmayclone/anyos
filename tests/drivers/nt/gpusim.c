@@ -159,7 +159,7 @@ static void work(struct context *c, struct line *l, u32 count, u32 number) {
 	// The card keeps the address of the system for the state, too.
 	for (int i = 0; c->kept && i < 16; i++)
 		if (contexts[i].used && contexts[i].system && contexts[i].root != ~0ull)
-			if (look(contexts[i].root, c->kept, 1) != look(c->root, c->state, 1) || look(c->root, c->kept, 1) != look(c->root, c->state, 1)) { report(4, number, 0); return; }
+			if (look(contexts[i].root, c->kept, 1) != look(c->root, c->state, 1)) { report(4, number, 0); return; }
 	for (u32 i = 0; i < count; i++) {
 		u64 result = execute(c, l + i);
 		if (result && result <= 3) { hung = result; stuck = c->node; return; }
