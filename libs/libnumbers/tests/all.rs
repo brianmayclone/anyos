@@ -342,3 +342,16 @@ fn broken_files_end() {
     }
     assert!(fine > 100 && refused > 100, "{fine} {refused}");
 }
+
+/// Reading stops because of the size, and says so.
+#[test]
+fn the_limit_is_not_damage() {
+    let mut objects = sample();
+    let text = "a".repeat(4_000_000);
+    objects.iter_mut().find(|o| o.0 == 75).unwrap().2 = new().number(1, 5).text(3, &text);
+    let cells: Vec<_> = (0..200).map(|_| cell(9, 0x10, &[&1u32.to_le_bytes()])).collect();
+    objects.iter_mut().find(|o| o.0 == 64).unwrap().2 = new().sub(5, row(0, &cells));
+    let model = objects.iter_mut().find(|o| o.0 == 61).unwrap();
+    model.2 = model.2.clone().number(7, 200);
+    assert_eq!(read(&file(&objects)).unwrap_err(), Error::TooLarge);
+}

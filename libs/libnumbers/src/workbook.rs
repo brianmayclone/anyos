@@ -42,6 +42,12 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     if store.app() != Some(App::Numbers) {
         return Err(Error::NotAWorkbook);
     }
+    let result = fill(&store);
+    // At the limit nothing is found any more, which looks like damage.
+    if store.is_exhausted() { Err(Error::TooLarge) } else { result }
+}
+
+fn fill(store: &Store) -> Result<Read, Error> {
     let root = store.object(1).ok_or(Error::Damaged)?.message;
     let mut book = Workbook::new();
     let mut common = Common { losses: Vec::new(), looks: MOST_LOOKS };
@@ -50,7 +56,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     for id in root.references(1) {
         let sheet = store.object(id).ok_or(Error::Damaged)?.message;
         let mut things = Things { seen: core::mem::take(&mut seen), ..Things::default() };
-        collect(&store, sheet.references(2), 0, &mut things, &mut left)?;
+        collect(store, sheet.references(2), 0, &mut things, &mut left)?;
         seen = core::mem::take(&mut things.seen);
         let name = sheet.text(1).unwrap_or_default();
         let mut first = None;
@@ -59,7 +65,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
             let full = if things.tables.len() > 1 { format!("{name} - {}", title()) } else { name.clone() };
             let new = add(&mut book, &full, &mut common)?;
             page(&mut book, new, root, sheet);
-            table::read(&mut book, new, &store, *table, &mut common)?;
+            table::read(&mut book, new, store, *table, &mut common)?;
             first = first.or(Some(new));
         }
         // Without a table there is still a sheet, so that nobody misses it.
@@ -70,9 +76,6 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
         for (_, key) in [(things.chart, "chart"), (things.drawing, "drawing")].into_iter().filter(|(yes, _)| *yes) {
             lose(&mut book, &mut common.losses, key, first);
         }
-    }
-    if store.is_exhausted() {
-        return Err(Error::TooLarge);
     }
     // Something that could not be read may have been a number.
     if store.is_damaged() || book.sheets().is_empty() {
