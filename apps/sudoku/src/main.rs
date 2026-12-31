@@ -15,7 +15,7 @@ mod words;
 use anyos_std::{format, i18n, i18n::t, String, Vec};
 use game::{Act, Game, Hint};
 use libanyui_client as ui;
-use libgamekit::{board::Board, clock, clock::Clock, commands, commands::Commands, panel::Panel, statistics, statistics::Record, store::Store};
+use libgamekit::{board::Board, clock, clock::Clock, commands, commands::Commands, panel, panel::Panel, statistics, statistics::Record, store::Store};
 use ui::Widget;
 use view::{Look, Shown, View};
 
@@ -502,7 +502,7 @@ fn hint() {
     a.hint_title.set_text(title);
     // The label breaks no lines on its own.
     let width = 3 * KEY_W + 16 - 28;
-    let lines = wrapped(&text, width);
+    let lines = panel::wrapped(&text, width);
     let height = lines.lines().count() as u32 * 18;
     a.hint_text.set_text(&lines);
     a.hint_text.set_size(width, height);
@@ -514,21 +514,6 @@ fn hint() {
     a.hint_open = true;
     arrange();
     animate();
-}
-
-fn wrapped(text: &str, width: u32) -> String {
-    let (mut all, mut line) = (String::new(), String::new());
-    for word in text.split(' ') {
-        let longer = if line.is_empty() { String::from(word) } else { format!("{line} {word}") };
-        if !line.is_empty() && ui::measure_text(&longer, 0, 13).0 > width {
-            all.push_str(&line);
-            all.push('\n');
-            line = String::from(word);
-        } else {
-            line = longer;
-        }
-    }
-    all + &line
 }
 
 fn follow_hint() {
