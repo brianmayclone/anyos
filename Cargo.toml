@@ -10,6 +10,7 @@ members = [
   # Has tests of its own
   "libs/librtf",
   "libs/libdocument",
+  "libs/libdocx",
   "system/init",
   "system/svc",
   "system/webview",
