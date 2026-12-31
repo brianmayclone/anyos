@@ -7,6 +7,8 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use librtf::{CellPlace, Item, Marker};
+
 use super::rich_text_img::{b64_decode, b64_encode, decode_image, ImageData};
 
 /// Placeholder character of an inline image.
@@ -16,24 +18,39 @@ pub const F_BOLD: u8 = 1;
 pub const F_ITALIC: u8 = 2;
 pub const F_UNDER: u8 = 4;
 pub const F_STRIKE: u8 = 8;
+/// Raised and lowered letters. Only one of them is set.
+pub const F_SUPER: u8 = 16;
+pub const F_SUB: u8 = 32;
 
-/// Font family indices.
-pub const FONT_SANS: u8 = 0;
-pub const FONT_MONO: u8 = 1;
+/// A line break inside of a paragraph.
+pub const LINE_BREAK: char = librtf::model::LINE_BREAK;
+
+/// Font family indices. Those from `FONT_NAMED` on are in `Doc::fonts`.
+pub const FONT_SANS: u16 = 0;
+pub const FONT_MONO: u16 = 1;
+pub const FONT_NAMED: u16 = 2;
 
 /// Per-character formatting. `size == 0` and `color == 0` mean "default".
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Style {
     pub flags: u8,
-    pub font: u8,
+    pub font: u16,
     /// Logical pixel size, 0 = editor default.
     pub size: u8,
+    /// The size in half points, for documents that give it. 0 = `size` counts.
+    pub half_points: u16,
     /// 1-based index into `Doc::links`, 0 = no link.
     pub link: u16,
     /// 1-based index into `Doc::images` (only on `OBJ_CHAR`), 0 = none.
     pub image: u16,
+    /// 1-based index into `Doc::objects` (only on `OBJ_CHAR`), 0 = none.
+    pub object: u16,
     /// 0xAARRGGBB, 0 = default text color.
     pub color: u32,
+    /// The same for the background, 0 = none.
+    pub back: u32,
+    /// Formatting of the file without a meaning here, see `Doc::source`.
+    pub extra: u32,
 }
 
 impl Style {
@@ -41,18 +58,32 @@ impl Style {
         flags: 0,
         font: 0,
         size: 0,
+        half_points: 0,
         link: 0,
         image: 0,
+        object: 0,
         color: 0,
+        back: 0,
+        extra: 0,
     };
 }
+
+/// The kinds of lists in the order of `Para::list`, from 1.
+pub const MARKERS: [Marker; 6] = [
+    Marker::Bullet,
+    Marker::Decimal,
+    Marker::LowerLetter,
+    Marker::UpperLetter,
+    Marker::LowerRoman,
+    Marker::UpperRoman,
+];
 
 /// Per-paragraph formatting.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Para {
-    /// 0 left, 1 center, 2 right.
+    /// 0 left, 1 center, 2 right, 3 both edges.
     pub align: u8,
-    /// 0 none, 1 bullet, 2 numbered.
+    /// 0 none, 1 bullet, 2 numbered, 3 a, 4 A, 5 i, 6 I.
     pub list: u8,
     /// Quote nesting level.
     pub quote: u8,
@@ -60,6 +91,20 @@ pub struct Para {
     pub indent: u8,
     /// Paragraph belongs to the signature block.
     pub sig: bool,
+    /// A list of the file in `Doc::source`, 0 = the neighbouring items.
+    pub list_id: i32,
+    /// Measures of documents in twips, in addition to `indent`.
+    pub left: i32,
+    pub right: i32,
+    pub first: i32,
+    pub before: i32,
+    pub after: i32,
+    /// See `librtf::ParaFormat::line`.
+    pub line: i32,
+    pub line_factor: bool,
+    pub extra: u32,
+    /// The cell of a table, with the row as index into `Doc::rows`.
+    pub cell: Option<CellPlace>,
 }
 
 impl Para {
@@ -69,11 +114,35 @@ impl Para {
         quote: 0,
         indent: 0,
         sig: false,
+        list_id: 0,
+        left: 0,
+        right: 0,
+        first: 0,
+        before: 0,
+        after: 0,
+        line: 0,
+        line_factor: false,
+        extra: 0,
+        cell: None,
     };
 
     /// No alignment/list/quote/indent set (the signature flag is ignored).
     pub fn is_plain(&self) -> bool {
-        self.align == 0 && self.list == 0 && self.quote == 0 && self.indent == 0
+        self.align == 0 && self.list == 0 && self.quote == 0 && self.indent == 0 && self.left == 0
+    }
+
+    /// Takes the paragraph out of its list, with the indent of the item.
+    pub fn leave_list(&mut self) {
+        self.list = 0;
+        self.list_id = 0;
+        self.indent = 0;
+        self.left = 0;
+        self.first = 0;
+    }
+
+    pub fn item(&self) -> Option<Item> {
+        let marker = MARKERS.get((self.list as usize).checked_sub(1)?)?;
+        Some(Item { marker: *marker, level: self.indent, list: self.list_id })
     }
 }
 
@@ -88,6 +157,14 @@ pub struct Doc {
     pub images: Vec<Rc<ImageData>>,
     /// Images available to `cid:` references on HTML import.
     pub resources: Vec<Rc<ImageData>>,
+    /// Names of fonts, from `FONT_NAMED` on.
+    pub fonts: Vec<String>,
+    /// Things of a document that are shown as a box.
+    pub objects: Vec<Rc<librtf::Object>>,
+    /// Rows of tables. Their numbers have no order.
+    pub rows: Rc<Vec<Rc<librtf::Row>>>,
+    /// The document that the text came from, without its paragraphs.
+    pub source: Rc<librtf::Document>,
 }
 
 impl Doc {
@@ -99,6 +176,10 @@ impl Doc {
             links: Vec::new(),
             images: Vec::new(),
             resources: Vec::new(),
+            fonts: Vec::new(),
+            objects: Vec::new(),
+            rows: Rc::new(Vec::new()),
+            source: Rc::new(librtf::Document::default()),
         }
     }
 
@@ -109,6 +190,41 @@ impl Doc {
         self.paras.push(Para::DEFAULT);
         self.links.clear();
         self.images.clear();
+        self.fonts.clear();
+        self.objects.clear();
+        self.rows = Rc::new(Vec::new());
+        self.source = Rc::new(librtf::Document::default());
+    }
+
+    /// Number of the font with this name.
+    pub fn font_id(&mut self, name: &str) -> u16 {
+        if name.is_empty() {
+            return FONT_SANS;
+        }
+        let at = self.fonts.iter().position(|f| f == name).or_else(|| {
+            (self.fonts.len() < 60000).then(|| {
+                self.fonts.push(String::from(name));
+                self.fonts.len() - 1
+            })
+        });
+        at.map_or(FONT_SANS, |at| at as u16 + FONT_NAMED)
+    }
+
+    /// The name of a font of the text. The one of the document for `FONT_SANS`,
+    /// which is empty if the document names none.
+    pub fn font_name(&self, id: u16) -> &str {
+        match id {
+            FONT_SANS => {
+                let fonts = &self.source.fonts;
+                fonts.iter().find(|f| f.number == self.source.default_font).map_or("", |f| f.name.as_str())
+            }
+            FONT_MONO => "JetBrains Mono",
+            _ => self.fonts.get((id - FONT_NAMED) as usize).map_or("", String::as_str),
+        }
+    }
+
+    pub fn object(&self, id: u16) -> Option<&Rc<librtf::Object>> {
+        self.objects.get((id as usize).checked_sub(1)?)
     }
 
     /// Index of the paragraph containing char position `pos`.
@@ -200,8 +316,15 @@ impl Doc {
         if d.paras.is_empty() {
             d.paras.push(Para::DEFAULT);
         }
+        // A part of a table is text.
+        for p in &mut d.paras {
+            p.cell = None;
+        }
         d.links = self.links.clone();
         d.images = self.images.clone();
+        d.fonts = self.fonts.clone();
+        d.objects = self.objects.clone();
+        d.source = self.source.clone();
         d
     }
 
@@ -214,6 +337,16 @@ impl Doc {
         let pi = self.para_index(pos);
         let (ps, pe) = self.para_range(pi);
         let cur_blank = ps == pe && self.paras[pi].is_plain();
+        // Lists and kept formatting mean nothing in another document.
+        let same_source = Rc::ptr_eq(&self.source, &frag.source);
+        let own = |mut p: Para| {
+            if !same_source {
+                p.list_id = 0;
+                p.extra = 0;
+            }
+            p
+        };
+        let cell = self.paras[pi].cell;
         let mut styles: Vec<Style> = Vec::with_capacity(frag.styles.len());
         for st in &frag.styles {
             let mut s = *st;
@@ -230,6 +363,19 @@ impl Doc {
                     None => 0,
                 };
             }
+            if s.object != 0 {
+                let object = frag.object(s.object).filter(|_| self.objects.len() < 60000).cloned();
+                s.object = object.map_or(0, |object| {
+                    self.objects.push(object);
+                    self.objects.len() as u16
+                });
+            }
+            if s.font >= FONT_NAMED || s.font == FONT_SANS && !same_source {
+                s.font = self.font_id(frag.font_name(s.font));
+            }
+            if !same_source {
+                s.extra = 0;
+            }
             styles.push(s);
         }
         let n = frag.chars.len();
@@ -238,11 +384,11 @@ impl Doc {
         let nl = frag.chars.iter().filter(|&&c| c == '\n').count();
         let sig = self.paras[pi].sig;
         if cur_blank && !frag.paras[0].is_plain() {
-            self.paras[pi] = Para { sig, ..frag.paras[0] };
+            self.paras[pi] = Para { sig, cell, ..own(frag.paras[0]) };
         }
         for k in 1..=nl {
             let p = frag.paras[k.min(frag.paras.len() - 1)];
-            self.paras.insert(pi + k, Para { sig, ..p });
+            self.paras.insert(pi + k, Para { sig, cell, ..own(p) });
         }
         n
     }
@@ -317,20 +463,20 @@ impl Doc {
     // ── Builders (used by the importers) ────────────────────────────
 
     /// Append `ch` to the last paragraph.
-    fn push(&mut self, ch: char, st: Style) {
+    pub(super) fn push(&mut self, ch: char, st: Style) {
         self.chars.push(ch);
         self.styles.push(st);
     }
 
     /// Finish the last paragraph (adds a newline) and open a new one.
-    fn end_para(&mut self, st: Style) {
+    pub(super) fn end_para(&mut self, st: Style) {
         self.chars.push('\n');
         self.styles.push(st);
         let last = *self.paras.last().unwrap_or(&Para::DEFAULT);
         self.paras.push(last);
     }
 
-    fn set_last_para(&mut self, p: Para) {
+    pub(super) fn set_last_para(&mut self, p: Para) {
         if let Some(l) = self.paras.last_mut() {
             *l = p;
         }
@@ -375,6 +521,20 @@ impl Doc {
         }
     }
 
+    /// Replaces the text with exactly these lines.
+    pub fn set_lines(&mut self, text: &str) {
+        self.clear();
+        self.chars = text.chars().filter(|c| *c != '\r' && *c != OBJ_CHAR).collect();
+        self.styles = alloc::vec![Style::DEFAULT; self.chars.len()];
+        let lines = self.chars.iter().filter(|c| **c == '\n').count();
+        self.paras = alloc::vec![Para::DEFAULT; lines + 1];
+    }
+
+    /// The text with nothing added, for text files.
+    pub fn lines(&self) -> String {
+        self.chars.iter().filter(|c| **c != OBJ_CHAR).map(|c| if *c == LINE_BREAK { '\n' } else { *c }).collect()
+    }
+
     /// Plain-text rendering. `wrap` > 0 wraps lines at that many columns.
     pub fn to_plain(&self, wrap: usize) -> String {
         let mut out = String::new();
@@ -397,9 +557,9 @@ impl Doc {
             if p.list == 1 {
                 prefix.push_str("* ");
                 cont.push_str("  ");
-            } else if p.list == 2 {
-                counter = if prev_list == 2 { counter + 1 } else { 1 };
-                let m = format!("{}. ", counter);
+            } else if p.list != 0 {
+                counter = if prev_list == p.list { counter + 1 } else { 1 };
+                let m = format!("{}. ", librtf::list::number_text(MARKERS[p.list as usize - 1], counter as i32));
                 for _ in 0..m.len() {
                     cont.push(' ');
                 }
@@ -486,9 +646,12 @@ impl Doc {
                 css.push_str("text-align:center;");
             } else if p.align == 2 {
                 css.push_str("text-align:right;");
+            } else if p.align == 3 {
+                css.push_str("text-align:justify;");
             }
-            if p.indent > 0 {
-                css.push_str(&format!("margin-left:{}px;", p.indent as u32 * 24));
+            let left = p.indent as i32 * 24 + if p.list == 0 { p.left / 15 } else { 0 };
+            if left > 0 {
+                css.push_str(&format!("margin-left:{}px;", left));
             }
             let style_attr = if css.is_empty() {
                 String::new()
@@ -497,7 +660,7 @@ impl Doc {
             };
             if p.list != 0 {
                 if open_list == 0 {
-                    out.push_str(if p.list == 1 { "<ul>" } else { "<ol>" });
+                    out.push_str(["<ul>", "<ol>", "<ol type=\"a\">", "<ol type=\"A\">", "<ol type=\"i\">", "<ol type=\"I\">"][p.list as usize - 1]);
                     open_list = p.list;
                 }
                 out.push_str(&format!("<li{}>", style_attr));
@@ -538,11 +701,20 @@ impl Doc {
             if st.color != 0 {
                 css.push_str(&format!("color:#{:06x};", st.color & 0xFF_FFFF));
             }
-            if st.size != 0 && st.size as u16 != base_size {
+            if st.back != 0 {
+                css.push_str(&format!("background-color:#{:06x};", st.back & 0xFF_FFFF));
+            }
+            if st.half_points != 0 {
+                css.push_str(&format!("font-size:{}.{}pt;", st.half_points / 2, st.half_points % 2 * 5));
+            } else if st.size != 0 && st.size as u16 != base_size {
                 css.push_str(&format!("font-size:{}px;", st.size));
             }
             if st.font == FONT_MONO {
                 css.push_str("font-family:'Courier New',monospace;");
+            } else if st.font >= FONT_NAMED {
+                let mut name = String::new();
+                html_escape(self.font_name(st.font), &mut name, true);
+                css.push_str(&format!("font-family:'{}';", name.replace(['\'', ';'], "")));
             }
             let mut closers: Vec<&str> = Vec::new();
             if st.link != 0 {
@@ -571,6 +743,13 @@ impl Doc {
                 out.push_str("<s>");
                 closers.push("</s>");
             }
+            if st.flags & F_SUPER != 0 {
+                out.push_str("<sup>");
+                closers.push("</sup>");
+            } else if st.flags & F_SUB != 0 {
+                out.push_str("<sub>");
+                closers.push("</sub>");
+            }
             for k in i..j {
                 let c = self.chars[k];
                 if c == OBJ_CHAR {
@@ -589,7 +768,13 @@ impl Doc {
                             "\" width=\"{}\" height=\"{}\" alt=\"\">",
                             img.dw, img.dh
                         ));
+                    } else if let Some(object) = self.object(st.object) {
+                        html_escape(&object.label, out, false);
                     }
+                } else if c == LINE_BREAK {
+                    out.push_str("<br>");
+                } else if c == '\t' {
+                    out.push_str("&nbsp;&nbsp;&nbsp; ");
                 } else if c == ' ' {
                     let prev_space = k > s && self.chars[k - 1] == ' ';
                     let next_none = k + 1 >= e;
@@ -689,6 +874,7 @@ impl Importer {
                 0
             },
             sig: self.in_sig,
+            ..Para::DEFAULT
         }
     }
 
@@ -812,6 +998,8 @@ impl Importer {
             "i" | "em" | "cite" | "dfn" | "var" => self.style.flags |= F_ITALIC,
             "u" | "ins" => self.style.flags |= F_UNDER,
             "s" | "strike" | "del" => self.style.flags |= F_STRIKE,
+            "sup" => self.style.flags = self.style.flags & !F_SUB | F_SUPER,
+            "sub" => self.style.flags = self.style.flags & !F_SUPER | F_SUB,
             "code" | "tt" | "kbd" | "samp" => self.style.font = FONT_MONO,
             "pre" => {
                 self.block_break(doc);
@@ -880,7 +1068,14 @@ impl Importer {
             }
             "ul" | "ol" => {
                 self.block_break(doc);
-                self.list_stack.push(if name == "ul" { 1 } else { 2 });
+                self.list_stack.push(match attr_value(attrs, "type").as_deref() {
+                    _ if name == "ul" => 1,
+                    Some("a") => 3,
+                    Some("A") => 4,
+                    Some("i") => 5,
+                    Some("I") => 6,
+                    _ => 2,
+                });
             }
             "li" => {
                 self.block_break(doc);
@@ -920,6 +1115,11 @@ impl Importer {
                         self.style.color = c;
                     }
                 }
+                "background-color" | "background" => {
+                    if let Some(c) = parse_color(&low) {
+                        self.style.back = c;
+                    }
+                }
                 "font-weight" => {
                     let bold = low == "bold"
                         || low == "bolder"
@@ -953,6 +1153,7 @@ impl Importer {
                 "font-size" => {
                     if let Some(px) = parse_size_px(&low) {
                         self.style.size = px;
+                        self.style.half_points = 0;
                     }
                 }
                 "text-align" => {

@@ -22,6 +22,7 @@ dependencies = [
  "libimage_client",
  "libpixel",
  "libregex",
+ "librtf",
  "libsyscall",
 ]
 
@@ -72,6 +73,10 @@ version = "0.1.0"
 
 [[package]]
 name = "libregex"
+version = "0.1.0"
+
+[[package]]
+name = "librtf"
 version = "0.1.0"
 
 [[package]]

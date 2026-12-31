@@ -91,6 +91,16 @@ mod rich_text_doc;
 mod rich_text_editor;
 #[path = "../libs/libanyui/src/controls/rich_text_layout.rs"]
 mod rich_text_layout;
+#[path = "../libs/libanyui/src/controls/rich_text_draw.rs"]
+mod rich_text_draw;
+#[path = "../libs/libanyui/src/controls/rich_text_format.rs"]
+mod rich_text_format;
+#[path = "../libs/libanyui/src/controls/rich_text_rtf.rs"]
+mod rich_text_rtf;
+#[path = "../libs/libanyui/src/controls/rich_text_pages.rs"]
+mod rich_text_pages;
+#[path = "../libs/libanyui/src/controls/rich_text_table.rs"]
+mod rich_text_table;
 #[path = "anyui/carets.rs"]
 mod caret_tests;
 #[path = "anyui/long_text.rs"]
@@ -119,6 +129,8 @@ mod suggestion_list;
 mod suggestion_tests;
 #[path = "anyui/rich_reading.rs"]
 mod rich_reading_tests;
+#[path = "anyui/rich_documents.rs"]
+mod rich_document_tests;
 #[path = "anyui/headings.rs"]
 mod heading_tests;
 #[path = "anyui/follow.rs"]
@@ -234,9 +246,14 @@ mod draw {
     }
     thread_local! {
         pub static CAPTION: std::cell::Cell<(i32,i32,u16,u16)> = const {std::cell::Cell::new((0,0,0,0))};
+        /// Every letter of every font is 8 pixels wide.
+        pub static FIXED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
         pub static CLIP: std::cell::Cell<(i32,i32,u32,u32)> = const {std::cell::Cell::new((0,0,0,0))};
     }
     impl Surface {
+        pub fn new(pixels: *mut u32, w: u32, h: u32) -> Self {
+            Self(pixels, w, h)
+        }
         pub fn with_clip(&self, x: i32, y: i32, w: u32, h: u32) -> Self {
             CLIP.set((x, y, w, h));
             Self(self.0, self.1, self.2)
@@ -305,6 +322,9 @@ mod draw {
         // Font 8 has fixed letters for tests of wrapped text.
         if font_id == 8 {
             return (text.len() as u32 * 8, size as u32 + 3);
+        }
+        if FIXED.get() {
+            return (theme::scale(core::str::from_utf8(text).unwrap().chars().count() as u32 * 8), size as u32 + 3);
         }
         // Font 0 is the system font, controls without their own font use it.
         assert!(matches!(font_id, 0 | 4 | 7));

@@ -1,5 +1,6 @@
 use alloc::string::String;
 use alloc::vec;
+use alloc::vec::Vec;
 use crate::events::{SubmitEvent, TextChangedEvent};
 use crate::{events, lib, Control, Widget, KIND_RICH_TEXT_EDITOR};
 
@@ -19,15 +20,36 @@ pub enum RichProp {
     Size = 6,
     /// 0 = sans-serif, 1 = monospace.
     Font = 7,
-    /// 0 left, 1 center, 2 right.
+    /// 0 left, 1 center, 2 right, 3 both edges.
     Align = 8,
-    /// 0 none, 1 bullet, 2 numbered.
+    /// 0 none, 1 bullet, 2 numbered, 3 a, 4 A, 5 i, 6 I.
     List = 9,
     /// Quote nesting level.
     Quote = 10,
     Indent = 11,
     /// Height of the whole text in logical pixels. Read only.
     Height = 12,
+    /// 0 a message, 1 a formatted document, 2 a text file. A document has tabs
+    /// and tables, and `Indent` counts half inches.
+    Document = 13,
+    /// Colour behind the letters, 0 = none.
+    Background = 14,
+    /// The exact size of the letters.
+    HalfPoints = 15,
+    Super = 16,
+    Sub = 17,
+    /// Height of the lines in 240ths, 0 = usual.
+    Line = 18,
+    /// Space around paragraphs in twips, 1440 to the inch.
+    Before = 19,
+    After = 20,
+    /// 1 with the caret in a table. This and the rest are read only.
+    InTable = 21,
+    /// Words of the selection, or of the whole text without one.
+    Words = 22,
+    Letters = 23,
+    /// Another number after each change.
+    Version = 24,
 }
 
 const OP_UNDO: u32 = 1;
@@ -40,6 +62,17 @@ const OP_SELECT_ALL: u32 = 7;
 const OP_CAN_UNDO: u32 = 8;
 const OP_CAN_REDO: u32 = 9;
 const OP_HAS_SELECTION: u32 = 10;
+const OP_ADD_ROW: u32 = 11;
+const OP_DELETE_ROW: u32 = 12;
+const OP_DELETE_TABLE: u32 = 13;
+const OP_PASTE_PLAIN: u32 = 14;
+const OP_PAGE_BREAK: u32 = 15;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RtfError {
+    NotRtf,
+    TooLarge,
+}
 
 impl RichTextEditor {
     pub fn new() -> Self {
@@ -108,6 +141,80 @@ impl RichTextEditor {
     pub fn link(&self) -> String {
         let id = self.ctrl.id;
         self.read(|p, n| (lib().richtext_get_link)(id, p, n))
+    }
+
+    fn bytes(&self, f: impl Fn(*mut u8, u32) -> u32) -> Vec<u8> {
+        let mut data = vec![0u8; f(core::ptr::null_mut(), 0) as usize];
+        let length = f(data.as_mut_ptr(), data.len() as u32) as usize;
+        data.truncate(length);
+        data
+    }
+
+    /// Shows an RTF file and tells what `rtf` would not contain, as flags of
+    /// `librtf::Losses`. An error leaves the text as it was.
+    pub fn set_rtf(&self, data: &[u8]) -> Result<u32, RtfError> {
+        match (lib().richtext_set_rtf)(self.ctrl.id, data.as_ptr(), data.len() as u32) {
+            -2 => Err(RtfError::TooLarge),
+            losses if losses < 0 => Err(RtfError::NotRtf),
+            losses => Ok(losses as u32),
+        }
+    }
+
+    pub fn rtf(&self) -> Vec<u8> {
+        let id = self.ctrl.id;
+        self.bytes(|p, n| (lib().richtext_get_rtf)(id, p, n))
+    }
+
+    /// Shows exactly this text. False if it is too long.
+    pub fn set_lines(&self, text: &str) -> bool {
+        (lib().richtext_set_lines)(self.ctrl.id, text.as_ptr(), text.len() as u32) != 0
+    }
+
+    /// The text without additions such as the numbers of lists.
+    pub fn lines(&self) -> String {
+        let id = self.ctrl.id;
+        self.read(|p, n| (lib().richtext_get_lines)(id, p, n))
+    }
+
+    pub fn selected_text(&self) -> String {
+        let id = self.ctrl.id;
+        self.read(|p, n| (lib().richtext_get_selected)(id, p, n))
+    }
+
+    pub fn set_font_name(&self, name: &str) {
+        (lib().richtext_set_font_name)(self.ctrl.id, name.as_ptr(), name.len() as u32);
+    }
+
+    pub fn font_name(&self) -> String {
+        let id = self.ctrl.id;
+        self.read(|p, n| (lib().richtext_get_font_name)(id, p, n))
+    }
+
+    /// False in a table, which cannot hold another one.
+    pub fn insert_table(&self, rows: u32, columns: u32) -> bool {
+        (lib().richtext_insert_table)(self.ctrl.id, rows, columns) != 0
+    }
+    pub fn add_row(&self) -> bool {
+        (lib().richtext_edit)(self.ctrl.id, OP_ADD_ROW) != 0
+    }
+    pub fn delete_row(&self) -> bool {
+        (lib().richtext_edit)(self.ctrl.id, OP_DELETE_ROW) != 0
+    }
+    pub fn delete_table(&self) -> bool {
+        (lib().richtext_edit)(self.ctrl.id, OP_DELETE_TABLE) != 0
+    }
+    pub fn insert_page_break(&self) -> bool {
+        (lib().richtext_edit)(self.ctrl.id, OP_PAGE_BREAK) != 0
+    }
+    /// Pastes the text of the clipboard without its formatting.
+    pub fn paste_plain(&self) -> bool {
+        (lib().richtext_edit)(self.ctrl.id, OP_PASTE_PLAIN) != 0
+    }
+
+    /// The text on pages of this size in logical pixels.
+    pub fn pages(&self, width: u32, height: u32) -> super::RichPages {
+        let id = self.ctrl.id;
+        super::RichPages { data: self.bytes(|p, n| (lib().richtext_pages)(id, width, height, p, n)) }
     }
 
     pub fn undo(&self) -> bool {
@@ -213,6 +320,11 @@ impl RichTextEditor {
     pub fn find(&self, text: &str, match_case: bool, backwards: bool) -> bool {
         let flags = match_case as u32 | (backwards as u32) << 1;
         (lib().richtext_find)(self.ctrl.id, text.as_ptr(), text.len() as u32, flags) != 0
+    }
+
+    /// Selects the next occurrence, which can be the selected text itself.
+    pub fn find_here(&self, text: &str, match_case: bool) -> bool {
+        (lib().richtext_find)(self.ctrl.id, text.as_ptr(), text.len() as u32, match_case as u32 | 4) != 0
     }
 
     pub fn count_matches(&self, text: &str, match_case: bool) -> u32 {
