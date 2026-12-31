@@ -115,6 +115,8 @@ pub(super) fn fixed<'a>(
     }
     let text = |table: &[u8], at: usize| pool.get(word(table, at)?).copied();
     let mut changing = BTreeSet::new();
+    let mut searched = BTreeSet::new();
+    let mut missing = BTreeSet::new();
     if let Some(table) = db.get("!CustomAction").filter(|t| !t.is_empty()) {
         // Action, Type, Source and Target. Type 51 sets the property "Source".
         let n = table.len() / action_width(db, pool)?;
@@ -124,18 +126,33 @@ pub(super) fn fixed<'a>(
             }
         }
     }
+    let mut result = BTreeMap::new();
     if let Some(table) = db.get("!AppSearch") {
         for r in 0..table.len() / 4 {
-            changing.insert(text(table, 2 * r)?);
+            let name = text(table, 2 * r)?;
+            // The search is over. Without a result the package's value stays.
+            match options.search.as_ref().and_then(|s| s.values.get(name)) {
+                Some(None) => _ = missing.insert(name),
+                Some(Some(value)) if !changing.contains(name) => {
+                    result.insert(name, value.clone());
+                    searched.insert(name);
+                }
+                _ => _ = searched.insert(name),
+            }
         }
     }
     let table = db.get("!Property")?;
     let n = table.len() / 4;
-    let mut result = BTreeMap::new();
     for r in 0..n {
         let (name, value) = (text(table, 2 * r)?, text(table, 2 * (n + r))?);
-        if !changing.contains(name) && options.get(name).is_none_or(|v| v == value) {
+        if !changing.contains(name) && !searched.contains(name) && options.get(name).is_none_or(|v| v == value) {
             result.insert(name, value.into());
+        }
+        missing.remove(name);
+    }
+    for name in missing {
+        if !changing.contains(name) && options.get(name).is_none() {
+            result.insert(name, String::new());
         }
     }
     Some(result)
@@ -165,5 +182,20 @@ mod tests {
         assert_eq!(found, BTreeMap::from([("Constant", String::from("1.0"))]));
         options.values.insert("Given".into(), "1.0".into());
         assert_eq!(fixed(&db, &pool, &options).unwrap().len(), 2);
+        let place = String::from("C:\\Found");
+        options.search = Some(super::super::appsearch::Search {
+            values: BTreeMap::from([("Found".into(), Some(place.clone()))]),
+            ..Default::default()
+        });
+        let found = fixed(&db, &pool, &options).unwrap();
+        assert_eq!((found.len(), found.get("Found")), (3, Some(&place)));
+        options.search.as_mut().unwrap().values.insert("Found".into(), None);
+        assert_eq!(fixed(&db, &pool, &options).unwrap().get("Found"), Some(&"1.0".into()));
+        let mut db = db;
+        db.insert("!Property".into(), table(&[2, 3]));
+        assert_eq!(fixed(&db, &pool, &options).unwrap().get("Found"), Some(&String::new()));
+        // An action may still change it.
+        db.insert("!CustomAction".into(), table(&[1, 0x8000 + 51, 5, 3]));
+        assert!(!fixed(&db, &pool, &options).unwrap().contains_key("Found"));
     }
 }
