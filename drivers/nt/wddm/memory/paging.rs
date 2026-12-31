@@ -102,9 +102,13 @@ impl Pager {
     pub fn room(window: u64, buffers: u64) -> u64 {
         2 * window + buffers
     }
+    pub fn windows(&self) -> (u64, u64) {
+        (self.start, self.start + Self::room(self.window, self.buffers))
+    }
     /// They belong to the windows, and to nothing of the driver.
     pub fn touches(&self, at: u64, end: u64) -> bool {
-        at < self.start + Self::room(self.window, self.buffers) && self.start < end
+        let (start, stop) = self.windows();
+        at < stop && start < end
     }
 
     /// Lets the system see a whole allocation, which both windows have to hold.
