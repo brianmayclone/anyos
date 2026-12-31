@@ -5,7 +5,7 @@ use anyos_std::{authorization, format, println, process, sys, String};
 use libdevices::{
     display,
     model::Hardware,
-    windows::{self, Candidate},
+    windows::{self, Candidate, Trust},
 };
 
 struct Device {
@@ -91,6 +91,49 @@ pub fn install(line: &str, place: &str, path: &str) -> bool {
     let shown = package.display();
     let stored = package.install(d.id);
     done(stored.map(|_| if shown { display::stored() } else { windows::activate(d.at) }))
+}
+
+/// For setup programs that an administrator approved, see `driver_setup.rs` in
+/// the kernel: store the graphics package of an INF for the card it fits. The
+/// driver does not start by that. The answer is the status of this process,
+/// which `driver_install.c` of WXE reads.
+pub fn setup(path: &str) -> ! {
+    const FAILED: u32 = 1;
+    const NO_DEVICE: u32 = 3;
+    const UNSIGNED: u32 = 4;
+    const OTHER_KIND: u32 = 5;
+    // Only the kernel starts this as root. Nobody is asked here.
+    if process::getuid() != 0 {
+        process::exit(FAILED);
+    }
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    if folder.is_empty() {
+        process::exit(FAILED);
+    }
+    let mut end = NO_DEVICE;
+    for t in sys::driver_targets().into_iter().filter(|t| !t.usb) {
+        let [bus, slot, function] = t.place;
+        let Some(d) = device(&format!("{bus:02x}:{slot:02x}.{function}")) else { continue };
+        let found = windows::search(folder, d.hw, &d.board).into_iter().find_map(|c| match c {
+            Candidate::Windows(p) if p.inf().eq_ignore_ascii_case(path) => Some(p),
+            _ => None,
+        });
+        let Some(package) = found else { continue };
+        if !package.display() {
+            process::exit(OTHER_KIND);
+        }
+        if package.trust != Trust::Signed {
+            println!("error: The package has no valid signature.");
+            process::exit(UNSIGNED);
+        }
+        // The order for a test names the old driver.
+        let stored = display::cancel(d.id).and_then(|_| package.replace(d.id));
+        end = if done(stored.map(|_| display::stored())) { 0 } else { FAILED };
+        if end != 0 {
+            break;
+        }
+    }
+    process::exit(end)
 }
 
 pub fn remove(line: &str, place: &str) -> bool {

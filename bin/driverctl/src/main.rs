@@ -54,6 +54,7 @@ fn main() {
             let path = file.trim_start_matches('"')[place.len()..].trim();
             packages::install(line, place, path.trim_matches('"'))
         }
+        ["package-setup", ..] => packages::setup(file),
         ["package-remove", place] => packages::remove(line, place),
         ["package-try", place] => packages::test(line, place, true),
         ["package-cancel", place] => packages::test(line, place, false),

@@ -9,6 +9,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "callers", run: callers },
         TestCase { name: "kinds", run: kinds },
         TestCase { name: "names", run: names },
+        TestCase { name: "driver packages", run: crate::syscall::windows::driver_setup::test },
         TestCase { name: "console events", run: console_events },
     ],
 };
