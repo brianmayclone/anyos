@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-anyos_std = { path = "../../libs/stdlib" }
+anyos_std = { path = "../../libs/stdlib", features = ["mmap_heap"] }
 dynlink = { path = "../../libs/dynlink" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libdocument = { path = "../../libs/libdocument" }
