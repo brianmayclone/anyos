@@ -758,6 +758,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let object = if package.class == "wdm" { page.ptr } else { core::ptr::null_mut() };
     core::mem::forget(page);
     if status < 0 {
+        wddm::forget();
         if let Some(domain) = domain {
             domain.stop();
             domain.exit();

@@ -18,6 +18,7 @@ pub static SUITE: TestSuite = TestSuite {
     name: "memory",
     cases: &[
         TestCase { name: "shortage_waits_for_ended_programs", run: shortage_waits_for_ended_programs },
+        TestCase { name: "size_of_a_device_range", run: size_of_a_device_range },
         TestCase {
             name: "bootmem_runs",
             run: crate::memory::physical::test_bootmem_runs,
@@ -488,4 +489,13 @@ fn shortage_waits_for_ended_programs(ctx: &mut TestContext) {
     ctx.expect_true(after_wait(true, 300) == Next::TryAgain, "enough memory came back");
     ctx.expect_true(after_wait(false, 1) == Next::LastTry, "one frame is worth a last try");
     ctx.expect_true(after_wait(false, 0) == Next::GiveUp, "no frame at all");
+}
+
+fn size_of_a_device_range(ctx: &mut TestContext) {
+    use crate::drivers::pci::window;
+    ctx.expect_true(window(0xffff_ffff_fc00_0000) == 64 << 20, "64 MiB, a register of 32 bits");
+    ctx.expect_true(window(0xffff_fff8_0000_0000) == 32 << 30, "32 GiB, only the upper half counts");
+    ctx.expect_true(window(0xffff_f000) == 4096, "the upper half may read as zero");
+    ctx.expect_true(window(0xffe0) == 32, "ports without their high bits");
+    ctx.expect_true(window(0) == 0, "no range");
 }
