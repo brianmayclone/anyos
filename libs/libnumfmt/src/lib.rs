@@ -1,23 +1,19 @@
 //! Number formats of spreadsheets, dates, and numbers as people type them.
+//!
+//! [`show`] turns a number and a format such as `#,##0.00` into text, [`input`] reads
+//! what somebody typed. Formats always have the English form of XLSX files, a [`Locale`]
+//! gives the separators and names. The code knows no cells and no window.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 extern crate alloc;
 
-use alloc::string::{String, ToString};
+pub mod code;
+pub mod date;
+pub mod digits;
+pub mod input;
+pub mod locale;
+mod show;
 
-/// The shortest text that is exactly this number again, for files and formulas.
-/// Very large and small ones get an exponent such as `1E+300`.
-pub fn exact(number: f64) -> String {
-    let size = number.abs();
-    if number == 0.0 {
-        return String::from("0");
-    }
-    if (1e-9..1e21).contains(&size) {
-        return number.to_string();
-    }
-    let text = alloc::format!("{number:E}");
-    match text.split_once('E') {
-        Some((digits, power)) if !power.starts_with('-') => alloc::format!("{digits}E+{power}"),
-        _ => text,
-    }
-}
+pub use digits::{exact, general};
+pub use locale::Locale;
+pub use show::{show, show_text, Shown};
