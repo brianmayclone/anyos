@@ -2,6 +2,8 @@
 
 #[path = "../../../../drivers/input/synaptics.rs"]
 pub(crate) mod synaptics;
+#[path = "../../../../drivers/input/touch.rs"]
+pub(crate) mod touch;
 
 const POLL_LIMIT: usize = 100_000;
 const RESET_TIMEOUT_MS: u64 = 1000;

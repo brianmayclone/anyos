@@ -56,6 +56,8 @@ mod legacy {
 fn note_use() {}
 #[path = "../../drivers/input/synaptics.rs"]
 pub mod synaptics;
+#[path = "../../drivers/input/touch.rs"]
+pub mod touch;
 mod ps2 {
     pub use crate::synaptics;
 }

@@ -4,6 +4,8 @@
 #![no_main]
 #[path = "../../drivers/input/synaptics.rs"]
 mod synaptics;
+#[path = "../../drivers/input/touch.rs"]
+mod touch;
 anyos_std::entry!(main);
 
 struct Port(usize);

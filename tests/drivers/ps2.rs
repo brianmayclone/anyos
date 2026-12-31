@@ -947,7 +947,7 @@ fn touchpad_leaves_the_simple_mode_only_if_all_is_understood() {
 #[cfg(feature = "ps2-synaptics")]
 mod fingers {
     use super::*;
-    use ps2::synaptics::{Event, Fingers, Stream};
+    use ps2::{synaptics::{Fingers, Stream}, touch::Event};
 
     const SCREEN: (u32, u32) = (1920, 1080);
     struct Bench {
