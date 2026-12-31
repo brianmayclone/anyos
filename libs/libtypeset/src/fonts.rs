@@ -62,6 +62,8 @@ pub struct Fonts {
     widths: BTreeMap<(Face, char), i32>,
     pairs: BTreeMap<(Face, char, char), i32>,
     heights: BTreeMap<Face, (i32, i32)>,
+    /// Translates the names of things that are only shown as a frame.
+    pub translate: fn(&str) -> &str,
 }
 
 impl Fonts {
@@ -71,7 +73,7 @@ impl Fonts {
     }
 
     pub fn with(system: System) -> Self {
-        Self { system, widths: BTreeMap::new(), pairs: BTreeMap::new(), heights: BTreeMap::new() }
+        Self { system, widths: BTreeMap::new(), pairs: BTreeMap::new(), heights: BTreeMap::new(), translate: |name| name }
     }
 
     pub(crate) fn font(face: Face) -> u32 {
@@ -86,6 +88,10 @@ impl Fonts {
 }
 
 impl Measure for Fonts {
+    fn name(&self, label: &str) -> alloc::string::String {
+        (self.translate)(label).into()
+    }
+
     fn face(&mut self, font: &str, bold: bool, italic: bool) -> Face {
         let system = &self.system;
         match Family::of(font) {

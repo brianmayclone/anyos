@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 //! What the layout asks about fonts, and where it draws. Both are given by the program.
 
+use alloc::string::String;
+
 use crate::format::{Border, Look};
 use crate::length::Length;
 
@@ -19,6 +21,10 @@ pub trait Measure {
     /// Added between two letters, mostly negative.
     fn kern(&mut self, _face: Face, _left: char, _right: char) -> i32 {
         0
+    }
+    /// The name of something that is only shown as a frame, in the language of the user.
+    fn name(&self, label: &str) -> String {
+        label.into()
     }
 }
 

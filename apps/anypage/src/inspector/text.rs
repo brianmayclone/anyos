@@ -120,7 +120,10 @@ impl Panel {
         let space_group = group(page, "Spacing");
         let own = row(&space_group);
         caption(&own, "Line spacing");
-        let line = choice(&own, &LINES.map(|l| l.0), CONTROL, CONTROL_W, |n| {
+        let comma = anyos_std::i18n::decimal(5).contains(',');
+        let names = LINES.map(|l| if comma { l.0.replace('.', ",") } else { l.0.into() });
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let line = choice(&own, &names, CONTROL, CONTROL_W, |n| {
             if let Some((_, factor)) = LINES.get(n) {
                 arrange(Para { line: Some(LineHeight::Factor(*factor)), ..Default::default() });
             }

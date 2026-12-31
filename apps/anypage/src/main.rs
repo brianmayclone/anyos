@@ -100,10 +100,11 @@ fn main() {
         return;
     }
     i18n::init();
-    let Some(fonts) = libtypeset::Fonts::new() else {
+    let Some(mut fonts) = libtypeset::Fonts::new() else {
         ui::MessageBox::show(ui::MessageBoxType::Alert, t("The fonts of the system are missing."), None);
         return;
     };
+    fonts.translate = t;
 
     // A page of A4 fits beside the thumbnails and the inspector.
     let (_, _, area_w, area_h) = ui::work_area();

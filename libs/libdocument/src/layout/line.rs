@@ -288,7 +288,7 @@ impl<'a> Prepared<'a> {
                 self.stands_for(measure, at, &number, raised);
             }
             Object::Kept(kept) if !kept.label.is_empty() => {
-                let label = kept.label.clone();
+                let label = measure.name(&kept.label);
                 let (face, em) = (self.styles[style].face, self.styles[style].em);
                 let letters: i64 = label.chars().map(|c| measure.advance(face, c) as i64).sum();
                 let width = (part(em, letters, EM as i64) + em).min(most);
