@@ -9177,7 +9177,7 @@
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "Network adapter for USB. Free source that may be ported. Not part of anyOS yet.",
+    "scope": "Network adapter for USB. anyOS has no driver of its own for them. On xHCI controllers it picks their standard mode (CDC ECM or NCM) where they offer one, which needs no firmware file. This was read in the source and has not been tried on a device. Behind older USB controllers they stay in the mode of the vendor and do not work.",
     "source": "",
     "evidence": [],
     "basis": "anyos",

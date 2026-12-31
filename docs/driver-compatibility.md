@@ -2258,7 +2258,7 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet. an
 <a id="driver-free-ure"></a>
 ### Realtek RTL8152, RTL8153, RTL8156 USB
 
-Network adapter for USB. Free source that may be ported. Not part of anyOS yet.
+Network adapter for USB. anyOS has no driver of its own for them. On xHCI controllers it picks their standard mode (CDC ECM or NCM) where they offer one, which needs no firmware file. This was read in the source and has not been tried on a device. Behind older USB controllers they stay in the mode of the vendor and do not work.
 
 - **Device IDs** `043E:9819`, `043E:9820`, `045E:07AB`, `045E:07C6`, `045E:0927`, `045E:0C5E`, `04E8:A101`, `050D:047A`, `050D:048A`, `056E:4013`, `056E:4017`, `0930:0416`, `0955:09FF`, `0B05:18D1`, `0BDA:8050`, `0BDA:8152`, `0BDA:8153`, `0BDA:8156`, `0BDA:8157`, `0BDA:815A`, `0F21:8153`, `1025:104E`, `13B1:0041`, `14FF:1400`, `17EF:304F`, `17EF:3052`, `17EF:3054`, `17EF:3057`, `17EF:3062`, `17EF:3065`, `17EF:3069`, `17EF:3082`, `17EF:3098`, `17EF:309B`, `17EF:309C`, `17EF:309D`, `17EF:7205`, `17EF:720A`, `17EF:720B`, `17EF:720C`, `17EF:7214`, `17EF:721E`, `17EF:8153`, `17EF:A359`, `17EF:A387`, `17EF:A3C1`, `2001:7E34`, `2001:A710`, `208E:D003`, `20F4:E02B`, `2357:0601`, `2357:0602`, `2357:0603`, `2717:0011`, `2B73:0007`, `2B73:0031`, `2D1C:8153`, `30DA:5101`, `30F3:0419`, `30F3:0425`
 - **License** BSD-2-Clause
