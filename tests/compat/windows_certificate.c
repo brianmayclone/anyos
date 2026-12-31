@@ -23,9 +23,13 @@ API int CertFreeCertificateContext(const Context *);
 API int CryptQueryObject(U, const void *, U, U, U, U *, U *, U *, H *, H *, const void **);
 API int CertGetCertificateContextProperty(const Context *, U, void *, U *);
 API U CertGetNameStringW(const Context *, U, U, const void *, W *, U);
+API U CertGetNameStringA(const Context *, U, U, const void *, char *, U);
 API int CertVerifyTimeValidity(const U *, const void *);
 API const Oid *CryptFindOIDInfo(U, const void *, U);
 API int CryptDecodeObject(U, const char *, const B *, U, U, void *, U *);
+API int CryptDecodeObjectEx(U, const char *, const B *, U, U, const void *, void *, U *);
+API const Context *CertGetIssuerCertificateFromStore(H, const Context *, const Context *, U *);
+API void *LocalFree(void *);
 API const Context *CertFindCertificateInStore(H, U, U, U, const void *, const Context *);
 API int CertStrToNameA(U, const char *, U, void *, B *, U *, const char **);
 API int CertStrToNameW(U, const W *, U, void *, B *, U *, const W **);
@@ -159,6 +163,12 @@ void mainCRTStartup(void) {
     CHECK(CertGetNameStringW(copy, 4, 1, NULL, text + 128, 128) == n && same(text, text + 128, n * 2));
     CHECK(CertGetNameStringW(copy, 4, 0, NULL, text, 4) == 4 && !text[3]);
     CHECK(CertGetNameStringW(copy, 3, 0, "2.5.4.99", text, 256) == 1 && !text[0]);
+    char ansi[256];
+    U wide = CertGetNameStringW(copy, 4, 0, NULL, text, 256);
+    n = CertGetNameStringA(copy, 4, 0, NULL, NULL, 0);
+    CHECK(n >= wide && n < 256 && CertGetNameStringA(copy, 4, 0, NULL, ansi, 256) == n && !ansi[n - 1] && (W)ansi[0] == text[0]);
+    CHECK(CertGetNameStringA(copy, 4, 0, NULL, ansi, 4) == 4 && !ansi[3] && ansi[2]);
+    CHECK(CertGetNameStringA(copy, 3, 0, "2.5.4.99", ansi, 256) == 1 && !ansi[0]);
     // Identifiers.
     const Oid *o = CryptFindOIDInfo(1, "1.3.14.3.2.26", 0);
     CHECK(o && o->size == sizeof *o && o->value == 0x8004 && o->group == 1 && o->name[0] == 's');
@@ -189,6 +199,20 @@ void mainCRTStartup(void) {
     CHECK(CryptDecodeObject(1, (const char *)19, rsa, sizeof rsa, 0, buffer, &n) && n == 22 && v[2] == 0x31415352 && v[3] == 16 &&
           v[4] == 0x10001 && buffer[20] == 2 && buffer[21] == 0x81);
     CHECK(!CryptDecodeObject(1, (const char *)15, usage, sizeof usage, 0, NULL, &n) && GetLastError() == 0x80093103);
+    // The same into memory that the call allocates.
+    U *made = NULL;
+    CHECK(CryptDecodeObjectEx(0x10001, (const char *)15, ca, sizeof ca, 0x8000, NULL, &made, &n) && made && n == 12 && made[0] == 1 && made[2] == 3);
+    CHECK(!LocalFree(made));
+    CHECK(!CryptDecodeObjectEx(1, (const char *)15, usage, sizeof usage, 0x8000, NULL, &made, &n) && !made && GetLastError() == 0x80093103);
+    n = sizeof buffer;
+    CHECK(CryptDecodeObjectEx(1, "2.5.29.19", leaf, sizeof leaf, 0, NULL, buffer, &n) && !v[0] && !v[1]);
+    // A root has no issuer but itself. Without a revocation list that check stays open.
+    U wanted = 4;
+    CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && GetLastError() == 0x80092007 && !wanted);
+    wanted = 2;
+    CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && wanted == 0x10002);
+    wanted = 8;
+    CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && GetLastError() == 87 && wanted == 8);
     // Stores that exist but are empty, and unknown ones.
     H my = CertOpenStore(10, 0x10001, 0, 0x1c204, L"My");
     CHECK(my && !CertEnumCertificatesInStore(my, NULL) && GetLastError() == 0x80092004 && CertCloseStore(my, 0));

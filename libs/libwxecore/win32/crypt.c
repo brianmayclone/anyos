@@ -1017,3 +1017,5 @@ int WIN(CryptDecodeObject, 28)
     *size = probe.used;
     return 1;
 }
+
+#include "cert_issuer.h"
