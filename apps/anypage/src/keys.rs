@@ -9,17 +9,15 @@ use crate::commands::{of_key, run};
 use crate::{app, pdf, HOST};
 
 pub fn connect() {
-    app().view.main.canvas.on_key_down(|e| {
-        if app().pdf.is_none() && !app().find.handle_key(e) && !HOST.key(e) {
-            of_key(e, true).into_iter().for_each(run);
-        }
-    });
-    // Keys that a field beside the pages does not use.
+    // Only the window listens, as every key comes here once. A second place would
+    // run a command again when its dialog has taken the focus from the pages.
     app().win.on_key_down(|e| {
         if app().pdf.is_some() {
-            pdf::key(e);
-        } else if !app().view.main.canvas.has_focus() && !app().find.handle_key(e) {
-            of_key(e, false).into_iter().for_each(run);
+            return pdf::key(e);
+        }
+        let pages = app().view.main.canvas.has_focus();
+        if !app().find.handle_key(e) && !(pages && HOST.key(e)) {
+            of_key(e, pages).into_iter().for_each(run);
         }
     });
 }
