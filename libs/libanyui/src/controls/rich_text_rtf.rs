@@ -160,7 +160,7 @@ impl Doc {
                 at = to;
             }
             let mark = self.styles.get(end).map(|s| librtf::Style { link: 0, ..of(s) }).unwrap_or_default();
-            out.paragraphs.push(Paragraph { format: format(para), runs, mark, cell: para.cell });
+            out.paragraphs.push(Paragraph { format: format(para), runs, mark, cell: para.cell, ends_section: false });
             start = end + 1;
         }
         self.number_rows(&mut out);

@@ -9634,7 +9634,6 @@
   "Save as plain text?": "Salvare come testo semplice?",
   "Save the changes in {}?": "Salvare le modifiche in {}?",
   "Sections with their own columns, margins or headers": "Sezioni con colonne, margini o intestazioni proprie",
-  "Selection: words {}, characters {}": "Selezione: parole {}, caratteri {}",
   "Space after (pt)": "Spazio dopo (pt)",
   "Space before (pt)": "Spazio prima (pt)",
   "Spacing...": "Spaziatura…",
@@ -9770,5 +9769,9 @@
   "Zoom": "Zoom",
   "{} is no document that {} can open.": "{} non è un documento che {} può aprire.",
   "{} is no picture that can be inserted.": "{} non è un’immagine che si può inserire.",
-  "{} is protected by a password and cannot be opened.": "{} è protetto da password e non può essere aperto."
+  "{} is protected by a password and cannot be opened.": "{} è protetto da password e non può essere aperto.",
+  "{} word": "{} parola",
+  "{} words": "{} parole",
+  "{} character": "{} carattere",
+  "{} characters": "{} caratteri"
 }

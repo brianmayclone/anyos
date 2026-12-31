@@ -18,17 +18,35 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 const PIXEL: u32 = 15;
 
 pub fn write(document: &Document) -> Vec<u8> {
-    let mut out = Out { document, data: Vec::new(), colors: BTreeMap::new(), lists: OwnLists::new(document) };
+    let mut out = Out::new(document);
     out.head();
     out.body();
     out.data.extend_from_slice(b"}\n");
     out.data
 }
 
+/// Only the paragraphs, as the content of a header or a note. All colours have
+/// to be in `Document::colors`. The last paragraph of a note stays open.
+pub fn write_part(document: &Document, open: bool) -> Vec<u8> {
+    let mut out = Out::new(document);
+    out.know_colors(&document.colors);
+    out.open_end = open;
+    out.body();
+    out.data
+}
+
+/// A text as it stands in a file.
+pub fn escaped(text: &str) -> Vec<u8> {
+    let document = Document::default();
+    let mut out = Out::new(&document);
+    out.text(text);
+    out.data
+}
+
 /// The group of one picture, for programs that keep it without showing it.
 pub fn raw_picture(picture: &Picture) -> Vec<u8> {
     let document = Document::default();
-    let mut out = Out { document: &document, data: Vec::new(), colors: BTreeMap::new(), lists: OwnLists::new(&document) };
+    let mut out = Out::new(&document);
     out.picture(picture);
     out.data
 }
@@ -38,9 +56,15 @@ struct Out<'a> {
     data: Vec<u8>,
     colors: BTreeMap<u32, usize>,
     lists: OwnLists,
+    /// The last paragraph has no end.
+    open_end: bool,
 }
 
-impl Out<'_> {
+impl<'a> Out<'a> {
+    fn new(document: &'a Document) -> Self {
+        Self { document, data: Vec::new(), colors: BTreeMap::new(), lists: OwnLists::new(document), open_end: false }
+    }
+
     fn put(&mut self, text: &str) {
         self.data.extend_from_slice(text.as_bytes());
     }
@@ -86,6 +110,7 @@ impl Out<'_> {
         }
         self.put("}\n");
         self.color_table();
+        self.sheet();
         for group in &document.groups {
             self.data.extend_from_slice(group);
             self.put("\n");
@@ -95,17 +120,46 @@ impl Out<'_> {
         self.put("\n");
     }
 
+    fn know_colors(&mut self, table: &[u32]) {
+        // Number 0 means no colour for the background.
+        for (at, color) in table.iter().enumerate().skip(1).filter(|c| *c.1 != 0) {
+            self.colors.entry(*color).or_insert(at);
+        }
+    }
+
+    fn sheet(&mut self) {
+        let document = self.document;
+        if document.sheet.is_empty() {
+            return;
+        }
+        self.put("{\\stylesheet");
+        for style in &document.sheet {
+            if style.kind == SheetKind::Paragraph {
+                self.put(&format!("{{\\s{}", style.number));
+                self.format(&style.format, None);
+            } else {
+                self.put(&format!("{{\\*\\cs{}\\additive", style.number));
+            }
+            let look = self.style(&style.style);
+            self.put(&look);
+            for (word, value) in [("sbasedon", style.based), ("snext", style.next)] {
+                if let Some(value) = value {
+                    self.number(word, value);
+                }
+            }
+            self.put(" ");
+            self.text(&style.name.replace(';', ","));
+            self.put(";}\n");
+        }
+        self.put("}\n");
+    }
+
     fn color_table(&mut self) {
         let mut table = self.document.colors.clone();
         if table.is_empty() {
             table.push(0);
         }
-        // Number 0 means no colour for the background.
-        for (at, color) in table.iter().enumerate().skip(1) {
-            if *color != 0 {
-                self.colors.entry(*color).or_insert(at);
-            }
-        }
+        self.know_colors(&table);
         let paragraphs = self.document.paragraphs.iter();
         for style in paragraphs.flat_map(|p| p.runs.iter().map(|r| r.style).chain([p.mark])) {
             for color in [style.color, style.background] {
@@ -171,10 +225,23 @@ impl Out<'_> {
         let document = self.document;
         let mut counter = Counter::default();
         let mut at = 0;
+        let ends = document.paragraphs.iter().filter(|p| p.ends_section).count();
+        let mut sections = document.sections.iter().filter(|_| ends == document.sections.len());
         while let Some(paragraph) = document.paragraphs.get(at) {
             let row = paragraph.cell.and_then(|c| Some((c.row, document.rows.get(c.row)?)));
             let Some((number, row)) = row else {
-                self.paragraph(at, &mut counter, false, "\\par\n");
+                let next = if paragraph.ends_section { sections.next() } else { None };
+                let last = self.open_end && at + 1 == document.paragraphs.len();
+                // Readers do not count an empty paragraph that only the section ends.
+                let empty = paragraph.runs.is_empty();
+                let end = if next.is_some() { if empty { "\\par\\sect\n" } else { "\\sect\n" } } else if last { "" } else { "\\par\n" };
+                self.paragraph(at, &mut counter, false, end);
+                if let Some(section) = next {
+                    self.put("\\sectd");
+                    self.controls(&section.controls);
+                    self.put("\n");
+                    section.groups.iter().for_each(|g| self.data.extend_from_slice(g));
+                }
                 at += 1;
                 continue;
             };
@@ -215,6 +282,28 @@ impl Out<'_> {
         if in_table {
             self.put("\\intbl");
         }
+        self.format(format, self.lists.numbers.get(&at).copied());
+        self.put(" ");
+        let marker = counter.next(format.item, &self.document.lists);
+        if !marker.is_empty() {
+            self.put("{\\listtext ");
+            self.text(&marker);
+            self.put("\\tab}");
+        }
+        self.runs(&paragraph.runs);
+        let mark = self.style(&paragraph.mark);
+        if end.is_empty() {
+            // Nothing follows that it could apply to by mistake.
+            self.put(&mark);
+        } else if mark.is_empty() || in_table {
+            self.put(end);
+        } else {
+            self.put(&format!("{{{mark}{}}}\n", end.trim_end()));
+        }
+    }
+
+    /// `own` is the number of a list that the file does not have yet.
+    fn format(&mut self, format: &ParaFormat, own: Option<i32>) {
         self.controls(self.document.extra(format.extra));
         match format.align {
             Align::Left => {}
@@ -224,7 +313,6 @@ impl Out<'_> {
         }
         let (mut left, mut first) = (format.left, format.first);
         if let Some(item) = format.item {
-            let own = self.lists.numbers.get(&at).copied();
             if own.is_some() && left == 0 {
                 (left, first) = (item_indent(item.level), -360);
             }
@@ -240,20 +328,6 @@ impl Out<'_> {
         }
         if format.line != 0 {
             self.number("slmult", format.line_factor as i32);
-        }
-        self.put(" ");
-        let marker = counter.next(format.item, &self.document.lists);
-        if !marker.is_empty() {
-            self.put("{\\listtext ");
-            self.text(&marker);
-            self.put("\\tab}");
-        }
-        self.runs(&paragraph.runs);
-        let mark = self.style(&paragraph.mark);
-        if mark.is_empty() || in_table {
-            self.put(end);
-        } else {
-            self.put(&format!("{{{mark}{}}}\n", end.trim_end()));
         }
     }
 

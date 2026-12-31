@@ -44,6 +44,36 @@ them by number.
 
 The hint and the target window of a link are dropped without a flag.
 
+## Documents with pages
+
+`libs/librtfdoc` turns an RTF file into a `libdocument::Document` and back, for programs
+with pages such as anyPage. It uses `librtf::read_whole`, which also takes apart what the
+editor of libanyui only keeps: styles, sections and bookmarks.
+
+```rust
+let (document, origin) = librtfdoc::read(&bytes)?;
+let lost = librtfdoc::losses(&document);          // tell before saving
+let file = librtfdoc::write(&document, Some(&origin));   // None if it was no RTF file
+let (text, how) = librtfdoc::plain::read(&bytes)?;       // text files
+```
+
+| Part | In the document |
+| --- | --- |
+| Styles of paragraphs and letters | styles; paragraphs only have what differs from them |
+| Sections, paper, margins, columns, headers and footers | `Section`, headers as stories |
+| Footnotes, endnotes, comments | stories |
+| PAGE, NUMPAGES, DATE, PAGEREF, REF | fields; other fields keep their code and text |
+| Pictures in the line, and shapes that are only a picture | `Picture`, with crop and place |
+| Other shapes, embedded objects, WMF and EMF | `Kept`, written back unchanged |
+
+These are named as a loss: tables inside of cells, tracked changes (deleted text is left
+out), text frames, letters with outline or shadow, double and dotted lines (they become
+simple ones), columns of different widths, lines around pages, descriptions of pictures.
+A table of contents stays as text and no longer updates itself.
+
+LibreOffice only writes how a paragraph differs from its style, Word repeats everything.
+The reader tells them apart by the name of the program in the file.
+
 ## Limits
 
 Files may have 64 MiB, 200,000 paragraphs, a million differently formatted pieces, and
@@ -58,7 +88,7 @@ back in its encoding and with its kind of line ends.
 ## Tests
 
 ```bash
-cargo test --target x86_64-unknown-linux-gnu -p librtf --release
+cargo test --target x86_64-unknown-linux-gnu -p librtf -p librtfdoc --release
 RTF_ROUNDS=10000000 cargo test --target x86_64-unknown-linux-gnu -p librtf --release --test damage
 cargo run --target x86_64-unknown-linux-gnu -p librtf --example round -- IN.rtf OUT.rtf
 ```

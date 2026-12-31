@@ -570,12 +570,14 @@ impl RichTextEditor {
                 None => return,
             }
         };
+        // With the edge of a cell around the line.
+        let room = crate::theme::scale_i32(8);
         let view = crate::theme::scale_i32(self.text_base.base.h as i32);
         let mut sc = self.scroll_y.get();
         if y < sc {
-            sc = y - crate::theme::scale_i32(4);
+            sc = y - room;
         } else if y + h > sc + view {
-            sc = y + h - view + crate::theme::scale_i32(4);
+            sc = y + h - view + room;
         }
         self.scroll_y.set(sc.clamp(0, self.max_scroll()));
     }

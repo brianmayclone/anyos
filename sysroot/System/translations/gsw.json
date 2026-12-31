@@ -6974,7 +6974,6 @@
   "Save as plain text?": "Aus reine Täxt spychere?",
   "Save the changes in {}?": "Änderige i {} spychere?",
   "Sections with their own columns, margins or headers": "Abschnitte mit eigete Spalte, Ränder oder Chopfzyle",
-  "Selection: words {}, characters {}": "Uswahl: Wörter {}, Zeiche {}",
   "Space after (pt)": "Abstand dernah (pt)",
   "Space before (pt)": "Abstand dervor (pt)",
   "Spacing...": "Abständ …",
@@ -7113,5 +7112,9 @@
   "Zoom": "Zoom",
   "{} is no document that {} can open.": "{} isch keis Dokumänt, wo {} chan ufmache.",
   "{} is no picture that can be inserted.": "{} isch keis Bild, wo sich iifüege laht.",
-  "{} is protected by a password and cannot be opened.": "{} isch mit eme Passwort gschützt und laht sich nöd ufmache."
+  "{} is protected by a password and cannot be opened.": "{} isch mit eme Passwort gschützt und laht sich nöd ufmache.",
+  "{} word": "{} Wort",
+  "{} words": "{} Wörter",
+  "{} character": "{} Zeiche",
+  "{} characters": "{} Zeiche"
 }

@@ -241,3 +241,10 @@ fn text_files_keep_their_form() {
     let mixed = Plain { text: "ł".into(), encoding: Western, windows_lines: false };
     assert_eq!(write(&mixed), "ł".as_bytes());
 }
+
+#[test]
+fn a_level_without_text_shows_nothing() {
+    let source = br"{\rtf1{\*\listtable{\list{\listlevel\levelnfc255\levelstartat1{\leveltext \'00;}{\levelnumbers;}}\listid1}}{\*\listoverridetable{\listoverride\listid1\listoverridecount0\ls1}}\pard\ls1\ilvl0 Heading\par}";
+    let document = read(source).unwrap();
+    assert_eq!(librtf::list::Counter::default().next(document.paragraphs[0].format.item, &document.lists), "");
+}
