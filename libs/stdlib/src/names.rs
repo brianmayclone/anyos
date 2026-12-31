@@ -13,6 +13,8 @@ pub fn key<'a>(dir: &str, name: &'a str) -> Option<&'a str> {
                 // Their bundles have older names.
                 "anysonar" => "anySonar",
                 "anyzilla" => "anyZilla",
+                "LXE Manager" if dir == "/Applications/Management" => "Linux Manager",
+                "LXE Shell" if dir == "/Applications/Management" => "Linux Shell",
                 _ => program,
             });
         }

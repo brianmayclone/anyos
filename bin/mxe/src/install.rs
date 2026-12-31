@@ -226,7 +226,7 @@ fn contents(file: Image, progress: &Progress) -> Result<Contents> {
     match libmxecore::packages(&volume)[..] {
         [] => Err("the image contains no application".into()),
         [node] if volume.nodes[node].kind == Kind::File => package(Box::new(Inside { volume, node }), progress),
-        [_] => Err("the image contains an installer package of an old kind, which anyOS does not support".into()),
+        [_] => Err("the image contains an installer package of an old kind, which MXE does not support".into()),
         _ => Err("the image contains several installer packages".into()),
     }
 }
