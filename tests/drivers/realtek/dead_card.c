@@ -28,11 +28,12 @@ void host_link_lost(bool restart) { abort(); }
 
 int main(void)
 {
-    static const uint16_t ids[] = { 0xc821, 0xb822, 0xc822 };
+    static const uint16_t ids[] = { 0xc821, 0xb822, 0xc822, 0xd723, 0x8852, 0xb851 };
+    enum { COUNT = sizeof ids / sizeof ids[0] };
     uint8_t *area = aligned_alloc(4096, AREA);
     registers = aligned_alloc(4096, 1 << 16);
-    for (int run = 0; run < 12; run++) {
-        struct wlan_device dev = { .vendor = 0x10ec, .device = ids[run % 3] };
+    for (int run = 0; run < 2 * COUNT; run++) {
+        struct wlan_device dev = { .vendor = 0x10ec, .device = ids[run / 2] };
         uint8_t mac[6];
         uint64_t start = now;
         memset(registers, run % 2 ? 0xff : 0, 1 << 16);

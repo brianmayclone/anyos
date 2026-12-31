@@ -7003,26 +7003,94 @@
     "firmware": "Realtek redistributable binary license"
   },
   {
-    "id": "free.rtw88",
-    "name": "Realtek RTL8723D",
+    "id": "net.rtw88-8723de",
+    "name": "Realtek RTL8723DE",
     "category": "network",
     "bus": "pci",
     "devices": [
       "10EC:D723"
     ],
     "classes": [],
-    "models": [],
-    "present": false,
-    "tested": "unknown",
+    "models": [
+      "RTL8723DE"
+    ],
+    "present": true,
+    "tested": "host",
     "stable": null,
-    "scope": "Not part of the included rtw88 sources. Free source that may be ported. Not part of anyOS yet.",
-    "source": "",
-    "evidence": [],
+    "scope": "Linux v6.12 driver on the shared station layer. Only for one explicitly selected start, never on its own. No radio operation, VM or card tested. The image build adds the firmware from linux-firmware 20250917. Host tests run the real driver up to the missing BAR and, with registers that read as zero or as all ones, up to the failed power-on. With its firmware file it reads the version and gives up within two seconds, and leaves no memory behind. 802.11a/b/g rates in 20 MHz.",
+    "source": "third_party/rtw88/rtw8723de.c",
+    "evidence": [
+      "tests/drivers/realtek/no_bar.c",
+      "tests/drivers/realtek/dead_card.c",
+      "tests/drivers/wifi_trial.rs",
+      "docs/realtek-wlan.md"
+    ],
     "basis": "anyos",
     "shipped": false,
     "license": "BSD-3-Clause",
     "redistributable": true,
     "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw88",
+    "firmware": "Realtek redistributable binary license"
+  },
+  {
+    "id": "net.rtw89-8852ae",
+    "name": "Realtek RTL8852AE",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:8852",
+      "10EC:A85A"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8852AE"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Linux v6.12 driver on the shared station layer. Only for one explicitly selected start, never on its own. No radio operation, VM or card tested. The image build adds the firmware from linux-firmware 20250917. Host tests run the real driver up to the missing BAR and, with registers that read as zero or as all ones, up to the failed power-on. With its firmware file it reads the version and gives up after about six seconds, and leaves no memory behind. 802.11a/b/g rates in 20 MHz.",
+    "source": "third_party/rtw89/rtw8852ae.c",
+    "evidence": [
+      "tests/drivers/realtek/no_bar.c",
+      "tests/drivers/realtek/dead_card.c",
+      "tests/drivers/wifi_trial.rs",
+      "docs/realtek-wlan.md"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "BSD-3-Clause",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89",
+    "firmware": "Realtek redistributable binary license"
+  },
+  {
+    "id": "net.rtw89-8851be",
+    "name": "Realtek RTL8851BE",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:B851"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8851BE"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Linux v6.12 driver on the shared station layer. Only for one explicitly selected start, never on its own. No radio operation, VM or card tested. The image build adds the firmware from linux-firmware 20250917. Host tests run the real driver up to the missing BAR and, with registers that read as zero or as all ones, up to the failed power-on. With its firmware file it reads the version and gives up within one second, and leaves no memory behind. 802.11a/b/g rates in 20 MHz.",
+    "source": "third_party/rtw89/rtw8851be.c",
+    "evidence": [
+      "tests/drivers/realtek/no_bar.c",
+      "tests/drivers/realtek/dead_card.c",
+      "tests/drivers/wifi_trial.rs",
+      "docs/realtek-wlan.md"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "BSD-3-Clause",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89",
     "firmware": "Realtek redistributable binary license"
   },
   {
@@ -7176,14 +7244,11 @@
   },
   {
     "id": "free.rtw89",
-    "name": "Realtek RTL8851B, RTL8852A",
+    "name": "Realtek RTL8852BT",
     "category": "network",
     "bus": "pci",
     "devices": [
-      "10EC:8852",
-      "10EC:A85A",
-      "10EC:B520",
-      "10EC:B851"
+      "10EC:B520"
     ],
     "classes": [],
     "models": [],

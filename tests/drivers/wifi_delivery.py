@@ -27,8 +27,8 @@ def check(directory):
     older = realtek.with_name("rtw88.sha256")
     for manifest_file in (realtek, older):
         downloads.update(entry.split()[::-1] for entry in manifest_file.read_text().splitlines())
-    # Approved for the image: these three and no other rtw88 file.
-    assert len(older.read_text().splitlines()) == 3
+    # Exactly these rtw88 files belong to the image.
+    assert len(older.read_text().splitlines()) == 4
     assert "iwlwifi-QuZ-a0-hr-b0-77.ucode" in downloads
     files.update(downloads)
     for name, digest in files.items():

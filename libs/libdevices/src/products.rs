@@ -39,6 +39,12 @@ pub fn product(p: &PciDeviceInfo) -> Option<&'static str> {
         // The sound of graphics cards from the GTX 900 series on. Lower numbers are boards.
         (0x10de, 0x0fb0..) if p.class[0] == 4 => "NVIDIA HDMI/DisplayPort Audio",
         (0x8086, 0x51ca) => "Intel Smart Sound Audio",
+        (0x10ec, 0xd723) => "Realtek Wi-Fi 4 RTL8723DE",
+        (0x10ec, 0xb821 | 0xc821) => "Realtek Wi-Fi 5 RTL8821CE",
+        (0x10ec, 0xb822) => "Realtek Wi-Fi 5 RTL8822BE",
+        (0x10ec, 0xc822 | 0xc82f) => "Realtek Wi-Fi 5 RTL8822CE",
+        (0x10ec, 0xb851) => "Realtek Wi-Fi 6 RTL8851BE",
+        (0x10ec, 0x8852 | 0xa85a) => "Realtek Wi-Fi 6 RTL8852AE",
         (0x10ec, 0xb852) => "Realtek Wi-Fi 6 RTL8852BE",
         (0x10ec, 0x522a) => "Realtek RTS522A SD",
         (0x8086, 0x15bf) => "Intel JHL6240 Thunderbolt 3",

@@ -126,8 +126,9 @@ Every file carries `GPL-2.0 OR BSD-3-Clause`. anyOS uses them under the
 "anyOS:" in the source: the card address falls back to the card memory, and
 beacons report their signal level. `acpi.c` is left out.
 
-The image build downloads `rtw8922a_fw-1.bin` from the linux-firmware release
-above and verifies its [checksum](../drivers/network/wlan/firmware.sha256).
+The image build downloads `rtw8922a_fw-1.bin`, `rtw8852c_fw-1.bin`,
+`rtw8852a_fw.bin` and `rtw8851b_fw.bin` from the linux-firmware release
+above and verifies their [checksums](../drivers/network/wlan/firmware.sha256).
 
 ## rtw88
 
@@ -140,8 +141,8 @@ an unknown PCI bridge counts as one that needs care, and the receive rings have
 256 entries. `debug.c` and `wow.c` are left out, as are the USB and SDIO transport
 implementations and other chips. The shared code includes USB and SDIO headers.
 
-The image build downloads `rtw8821c_fw.bin`, `rtw8822b_fw.bin` and
-`rtw8822c_fw.bin` from the linux-firmware release above and verifies their
+The image build downloads `rtw8723d_fw.bin`, `rtw8821c_fw.bin`,
+`rtw8822b_fw.bin` and `rtw8822c_fw.bin` from the linux-firmware release above and verifies their
 [checksums](../drivers/network/wlan/rtw88.sha256). The terms are in
 `sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt`.
 

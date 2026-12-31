@@ -39,6 +39,12 @@ use zeroize::Zeroizing;
 
 const DMA_BYTES: usize = 8 << 20;
 const QUEUE: usize = 256;
+
+/// There is a built-in driver for this adapter, even if it waits for a choice.
+pub fn recognized(p: &pci::PciDevice) -> bool {
+    policy(p.vendor_id, p.device_id) != Startup::Disabled
+}
+
 /// Frames handed to the radio and not yet reported back.
 const IN_FLIGHT: u32 = 64;
 /// Consecutive unacknowledged frames, each already retried by the radio.

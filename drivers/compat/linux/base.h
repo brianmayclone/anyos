@@ -282,6 +282,7 @@ struct device { void *driver_data; struct pci_dev *pdev; };
 #define WARN_ON(c) WARN(c, "warning at %s:%d\n", __func__, __LINE__)
 #define WARN_ON_ONCE(c) WARN_ONCE(c, "warning at %s:%d\n", __func__, __LINE__)
 #define print_hex_dump_bytes(p, t, b, n) ((void)(b), (void)(n))
+#define print_hex_dump(l, p, t, w, g, b, n, a) ((void)(b), (void)(n))
 static inline void *dev_get_drvdata(const struct device *d) { return d->driver_data; }
 static inline void dev_set_drvdata(struct device *d, void *p) { d->driver_data = p; }
 #define dev_name(d) "wlan"
