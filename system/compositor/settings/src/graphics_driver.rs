@@ -19,6 +19,8 @@ const LATER: &str = "graphics_later";
 
 /// Another driver has the card until then, see `driverctl graphics-use`.
 const RESTART: u32 = 3;
+/// The driver had its try and is given up.
+const FAILED: u32 = 4;
 
 struct Card {
     place: String,
@@ -54,18 +56,14 @@ fn dialog() -> Option<&'static mut Dialog> {
     unsafe { (*core::ptr::addr_of_mut!(DIALOG)).as_mut() }
 }
 
-/// The card at a place, or the first one that waits for an answer.
-fn card(place: Option<&str>) -> Option<Card> {
+/// The card at a place. With `open` only if it waits for an answer.
+fn card(place: &str, open: bool) -> Option<Card> {
     let later = libconf_schema::profile("desktop").read_string(LATER).unwrap_or_default();
     sys::driver_targets().into_iter().filter(|d| !d.usb && d.class[0] == 3).find_map(|d| {
         let [bus, slot, function] = d.place;
         let own = format!("{bus:02x}:{slot:02x}.{function}");
         let mut card = Card { about: about::about(d.id)?, place: own, id: d.id, asks: false, given_up: false };
-        let wanted = match place {
-            Some(place) => card.place == place,
-            None => !later.split(';').any(|n| n == card.note()),
-        };
-        if !wanted {
+        if card.place != place || open && later.split(';').any(|n| n == card.note()) {
             return None;
         }
         // Reads the whole driver, before there is a window that could hang.
@@ -78,12 +76,12 @@ fn card(place: Option<&str>) -> Option<Card> {
         };
         let state = display::card(d.place, &board)?;
         (card.asks, card.given_up) = (state.asks(), state.given_up);
-        (state.usable && (card.asks || place.is_some())).then_some(card)
+        (state.usable && (card.asks || !open)).then_some(card)
     })
 }
 
-pub fn run(place: Option<&str>) {
-    let Some(card) = card(place) else { return };
+pub fn run(place: &str, waiting: bool) {
+    let Some(card) = card(place, waiting) else { return };
     open(card);
     ui::run();
 }
@@ -230,7 +228,8 @@ fn ask() {
 /// Does not ask again for this version. Device Manager still has it.
 fn put_off() {
     let Some(d) = dialog().filter(|d| d.tool.is_none()) else { return };
-    if d.card.asks {
+    // Closing a result is no answer.
+    if d.card.asks && !d.words[1].is_empty() {
         let profile = libconf_schema::profile("desktop");
         let note = d.card.note();
         // Only the present version of a card counts.
@@ -262,18 +261,16 @@ fn poll() {
     }
     d.tool = None;
     match code {
-        0 => {
-            d.card.asks = false;
-            show("The graphics driver is in use", &["From now on it starts by itself."], "Done", None)
-        }
+        0 => show("The graphics driver is in use", &["From now on it starts by itself."], "Done", None),
         // Nobody agreed, so the question is still open.
         authorization::NOT_ALLOWED => ask(),
         RESTART => show("Restart required", &["The graphics driver starts after the next restart."], "Close", None),
-        _ => show(
+        FAILED => show(
             "The graphics driver did not work",
             &["anyOS uses the previous display and does not try this version again."],
             "Close",
             None,
         ),
+        _ => show("Driver could not be started", &["Nothing was changed."], "Close", None),
     }
 }

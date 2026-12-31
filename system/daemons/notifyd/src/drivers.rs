@@ -28,7 +28,11 @@ fn gave_up() -> (&'static str, String) {
         "anyOS uses the previous display and does not try this version again.",
         "anyOS nutzt die bisherige Anzeige und versucht diese Fassung nicht noch einmal.",
     );
-    (t("The graphics driver did not work", "Der Grafiktreiber hat nicht funktioniert"), text.into())
+    (t("Graphics driver does not work", "Grafiktreiber funktioniert nicht"), text.into())
+}
+/// Picture of the device that a message is about
+pub fn picture(title: &str) -> &'static str {
+    if title == gave_up().0 { "graphics" } else { "other" }
 }
 impl Monitor {
     pub fn new(known: &str) -> Self {

@@ -5328,6 +5328,7 @@
   "Testing the graphics driver": "Prova del driver grafico",
   "If the screen stays dark, turn the computer off and on again.": "Se lo schermo resta nero, spegni e riaccendi il computer.",
   "The graphics driver did not work": "Il driver grafico non ha funzionato",
+  "Graphics driver does not work": "Il driver grafico non funziona",
   "anyOS uses the previous display and does not try this version again.": "anyOS usa la visualizzazione precedente e non riprova questa versione.",
   "Installed and in use.": "Installato e in uso.",
   "Installed. Restart the computer to use it.": "Installato. Riavvia il computer per usarlo.",

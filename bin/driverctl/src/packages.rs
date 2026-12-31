@@ -3,7 +3,7 @@
 //! through the question for an administrator.
 use anyos_std::{authorization, format, println, process, sys, String, Vec};
 use libdevices::{
-    cards,
+    about, cards,
     display::{self, Answer},
     model::Hardware,
     windows::{self, Candidate, Trust},
@@ -101,7 +101,8 @@ pub fn install(line: &str, place: &str, path: &str) -> bool {
 
 /// Switch the stored graphics driver of a card on, off, or decide later. Asks for
 /// an administrator. The end is 0 once the driver runs or is off, 3 if it waits for
-/// a restart, 126 if nobody agreed.
+/// a restart, 4 if the driver did not work, 126 if nobody agreed. Otherwise nothing
+/// was tried.
 pub fn choose(line: &str, word: &str, place: &str) -> bool {
     let answer = match word {
         "on" => Answer::Yes,
@@ -122,6 +123,10 @@ pub fn choose(line: &str, word: &str, place: &str) -> bool {
         println!("{}", display::outcome(live));
         if live == display::Live::Restart {
             process::exit(3);
+        }
+        let id = [d.board.vendor, d.board.device];
+        if live == display::Live::Failed && about::shown(d.at, id) == about::Shown::Failed {
+            process::exit(4);
         }
         return live == display::Live::Active;
     }
