@@ -497,6 +497,10 @@ unsafe extern "win64" fn init_bitmap(out: *mut u8, bits: u64, count: u32) {
 }
 /// Address of a kernel function by name, or zero when anyOS lacks it.
 unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
+    routine(name, find)
+}
+/// The same for a kind of driver with functions of its own
+pub(super) unsafe fn routine(name: *const u8, find: fn(&str) -> Option<u64>) -> u64 {
     let n = usize::from(name.cast::<u16>().read()) / 2;
     let text = name.add(8).cast::<*const u16>().read();
     let mut ascii = [0u8; 64];
@@ -573,6 +577,9 @@ variable!(sprintf, (out: *mut u8, format: *const u8), |args| {
 });
 variable!(swprintf, (out: *mut u16, format: *const u16), |args| {
     vsnwprintf(out, 4096, format, args)
+});
+variable!(snwprintf, (out: *mut u16, size: usize, format: *const u16), |args| {
+    vsnwprintf(out, size, format, args)
 });
 variable!(snwprintf_s, (out: *mut u16, size: usize, count: usize, format: *const u16), |args| {
     let n = vsnwprintf(out, size, format, args);
@@ -828,6 +835,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "sprintf" => sprintf as *const () as usize,
         "swprintf" => swprintf as *const () as usize,
         "swprintf_s" => swprintf_s as *const () as usize,
+        "_snwprintf" => snwprintf as *const () as usize,
         "_snwprintf_s" => snwprintf_s as *const () as usize,
         "sprintf_s" => sprintf_s as *const () as usize,
         "vsprintf_s" => vsprintf_s as *const () as usize,

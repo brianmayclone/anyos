@@ -10,9 +10,14 @@ pub const INTERFACE: u32 = 0xc004;
 /// Request for the registration function of a display-only driver
 pub const REGISTER_DISPLAY_ONLY: u32 = 0x23_0043;
 
-/// The same for a driver with 3D. The number is in the drivers of NVIDIA and
-/// Intel, none of them has used it here.
-pub const REGISTER_FULL: u32 = 0x23_003f;
+/// The same for a driver with 3D: the first number up to Windows 7, the
+/// second one since. Open source rebuilds of the driver kit's part agree on it.
+pub const REGISTER_FULL: [u32; 2] = [0x23_003f, 0x23_0047];
+
+/// NVIDIA's driver asks for this first. What it means is not proven. It may be
+/// the query for features before the registration, which came after the
+/// Windows version that drivers see, so it gets a no.
+pub const FEATURES: u32 = 0x23_004f;
 
 /// `KMDDOD_INITIALIZATION_DATA`: a version, then 41 functions
 pub const DISPLAY_ONLY_ENTRIES: usize = 41;

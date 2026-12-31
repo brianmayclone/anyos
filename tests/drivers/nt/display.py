@@ -8,6 +8,10 @@ The desktop stays on QEMU's own card. The driver, viogpudo.sys of virtio-win,
 gets a VirtIO GPU beside it. It must start on an order for this start, and must
 not start without one or with an order for another file. A virtual card proves
 nothing about a real one.
+
+The case "register" loads the driver of a card maker, given with --driver, on the
+same card. It only shows whether the driver starts and registers. The driver
+file stays unchanged and must not get into the repository or an image.
 """
 import argparse
 import hashlib
@@ -55,6 +59,7 @@ STARTED = b"NT display: started, 1 pictures, 1 outputs"
 CASES = {
     "order": ([STARTED, b"NT display: output 0 ", b"NT display: test picture "], [b"NT driver: exception", b"abandon"]),
     "none": ([], [b"NT driver VioGpuDod: loaded"]),
+    "register": ([b"NT display: 3D driver registered"], []),
     "other": ([b"driver file is not the one that was ordered"], [b"NT driver VioGpuDod: loaded"]),
 }
 
@@ -89,14 +94,19 @@ def run(case, args, base, kernel):
     work.mkdir(parents=True, exist_ok=True)
     disk = work / "vm.qcow2"
     disk.unlink(missing_ok=True)
-    (work / "viogpudo.inf").write_text(INF)
+    name = args.driver.name
+    (work / "viogpudo.inf").write_text(INF.replace("viogpudo.sys", name))
     folder = "/System/Drivers/nt/1af4-1050/"
-    files = [(work / "viogpudo.inf", folder + "viogpudo.inf"), (args.driver, folder + "viogpudo.sys"),
+    package = work / "viogpudo.inf"
+    if args.trace:
+        package = work / "driver.conf"
+        package.write_text(f"service=VioGpuDod\nimage={name}\nclass=display\nmatch=1AF4:1050\ntrace=6\n")
+    files = [(package, folder + package.name), (args.driver, folder + name),
              (kernel, "/System/kernel.bin")]
     digest = hashlib.sha256(args.driver.read_bytes()).hexdigest()
     if case != "none":
         order = work / "nt.display"
-        order.write_text(f"00:08.0 1af4:1050 1100:1af4 01 {digest if case == 'order' else '0' * 64}\n")
+        order.write_text(f"00:08.0 1af4:1050 1100:1af4 01 {digest if case != 'other' else '0' * 64}\n")
         files.append((order, "/System/Drivers/nt.display"))
     overlay(base, disk, files)
     inject_esp_kernel(base / DISK, disk, kernel)
@@ -117,7 +127,7 @@ def run(case, args, base, kernel):
         disk.unlink(missing_ok=True)
         log = (work / "verify.log").read_bytes()
         for line in log.splitlines():
-            if b"NT d" in line:
+            if b"NT d" in line or b"NT call" in line:
                 print("  ", line.decode(errors="replace"))
     for text in unwanted:
         linux_gui.check(text not in log, f"{case}: unexpected {text.decode()}")
@@ -131,7 +141,8 @@ def main():
     cli.add_argument("--base", type=Path, default=REPO / "build/common-base/clean")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--output", type=Path, required=True)
-    cli.add_argument("cases", nargs="*", default=list(CASES), metavar="CASE", help=", ".join(CASES))
+    cli.add_argument("--trace", action="store_true", help="name every kernel function that the driver calls")
+    cli.add_argument("cases", nargs="*", default=["order", "none", "other"], metavar="CASE", help=", ".join(CASES))
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)

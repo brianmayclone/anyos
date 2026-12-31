@@ -141,12 +141,13 @@ unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
             output.write(register as *const () as u64);
             OK
         }
-        abi::REGISTER_FULL if fits => {
+        code if fits && abi::REGISTER_FULL.contains(&code) => {
             output.write(register_full as *const () as u64);
             OK
         }
         _ => {
-            crate::serial_println!("NT display: request {:#x} of the driver is not supported", code);
+            let known = if code == abi::FEATURES { ", as expected" } else { "" };
+            crate::serial_println!("NT display: request {:#x} of the driver is not supported{}", code, known);
             UNSUPPORTED
         }
     };
@@ -232,6 +233,9 @@ unsafe extern "win64" fn set_value(
     }
     OK
 }
+unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
+    kernel::routine(name, find)
+}
 extern "win64" fn done() -> u32 {
     OK
 }
@@ -243,10 +247,13 @@ pub fn find(name: &str) -> Option<u64> {
         "IoGetDeviceObjectPointer" => open as *const () as usize,
         "IoBuildDeviceIoControlRequest" => build as *const () as usize,
         "IofCallDriver" => send as *const () as usize,
+        "MmGetSystemRoutineAddress" => routine_address as *const () as usize,
         "ZwSetValueKey" => set_value as *const () as usize,
         "IoOpenDeviceRegistryKey" | "ZwOpenKey" | "ZwQueryValueKey" | "RtlQueryRegistryValues"
         | "IoCreateNotificationEvent" => return wdm::find(name),
-        _ => return kernel::find(name).or_else(|| executive::find(name)),
+        _ => return {
+            return kernel::find(name).or_else(|| executive::find(name)).or_else(|| wdm::find(name))
+        }
     };
     Some(f as u64)
 }

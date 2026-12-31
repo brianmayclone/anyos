@@ -18,6 +18,7 @@ use super::super::{
     storport::{field, set},
     system,
     wdf::{call, Host},
+    wdm,
 };
 use crate::{
     arch::x86::pad_host::DeviceMapping,
@@ -307,7 +308,7 @@ impl Adapter {
             context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
             busy = true;
         }
-        busy | system::run_timers(domain, context)
+        busy | wdm::run_timers(self.host) | system::run_timers(domain, context)
     }
 }
 

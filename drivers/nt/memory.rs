@@ -24,7 +24,8 @@ pub(super) fn in_image(address: u64) -> bool {
 }
 
 fn map(at: u64, flags: u64) -> Option<*mut u8> {
-    let frame = physical::alloc_frame()?;
+    // Not from the small area for old devices: one image can take 100 MiB.
+    let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
     let Some(p) = physmap::phys_to_virt(frame) else {
         physical::free_frame(frame);
         return None;
@@ -107,7 +108,17 @@ pub(super) fn install(image: &Image, base: u64) -> Result<(), String> {
             None => nx,
             Some(s) => (if s.execute { 0 } else { nx }) | (u64::from(s.write) << 1),
         };
-        let target = map(base + at as u64, flags).ok_or("no memory for the driver image")?;
+        let Some(target) = map(base + at as u64, flags) else {
+            for page in 0..i {
+                let page = VirtAddr::new(base + (page * FRAME_SIZE) as u64);
+                let frame = virtual_mem::virt_to_phys(page);
+                virtual_mem::unmap_page(page);
+                if let Some(frame) = frame {
+                    physical::free_frame(PhysAddr::new(frame));
+                }
+            }
+            return Err("no memory for the driver image".into());
+        };
         unsafe { target.copy_from_nonoverlapping(page.as_ptr(), FRAME_SIZE) };
     }
     Ok(())
