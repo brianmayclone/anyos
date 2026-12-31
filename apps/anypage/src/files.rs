@@ -127,6 +127,7 @@ pub fn open(path: String) {
         Err(refused) => complain(&tf(match refused {
             Refused::Foreign | Refused::Damaged => "{} is damaged and cannot be opened.",
             Refused::TooOld => "{} comes from Word 95 or older and cannot be opened.",
+            Refused::OldPages => "{} comes from Pages '09 or older and cannot be opened.",
             Refused::TooLarge => "{} is too large for this program.",
             Refused::Locked => "{} is protected by a password and cannot be opened.",
         }, &[&name])),

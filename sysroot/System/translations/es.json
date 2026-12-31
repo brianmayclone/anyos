@@ -10130,5 +10130,11 @@
   "Text that flows through several boxes": "Texto que fluye por varios cuadros",
   "Turned pictures": "Imágenes giradas",
   "Unknown objects": "Objetos desconocidos",
-  "{}×": "{} veces"
+  "{}×": "{} veces",
+  "{} comes from Pages '09 or older and cannot be opened.": "{} procede de Pages ’09 o una versión anterior y no se puede abrir.",
+  "Pages document": "Documento de Pages",
+  "Numbers of lists in other scripts": "Números de listas en otras escrituras",
+  "Outlines and shadows of letters": "Contornos y sombras de letras",
+  "Text from right to left": "Texto de derecha a izquierda",
+  "Pictures as signs of lists": "Imágenes como viñetas"
 }

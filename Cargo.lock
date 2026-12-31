@@ -310,6 +310,7 @@ dependencies = [
  "libdocx",
  "libhtmldoc",
  "libimage_client",
+ "libiwork",
  "libmsdoc",
  "libodt",
  "libole",

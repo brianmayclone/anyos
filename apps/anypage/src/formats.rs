@@ -15,6 +15,7 @@ pub enum Refused {
     Locked,
     /// Written by a program from before Word 97.
     TooOld,
+    OldPages,
 }
 
 /// What a file has besides the document. Saved in the same format, it stays.
@@ -103,6 +104,24 @@ pub static FORMATS: &[Format] = &[
         losses: |_| Vec::new(),
         plain: false,
         key: "doc",
+    },
+    Format {
+        endings: &["pages"],
+        saved: None,
+        name: "Pages document",
+        looks_like: |data| data.starts_with(b"PK\x03\x04"),
+        read: |data| match libiwork::read(data.to_vec()) {
+            Ok(document) => Ok((document, Origin::New)),
+            Err(libiwork::Error::NotADocument) => Err(Refused::Foreign),
+            Err(libiwork::Error::TooOld) => Err(Refused::OldPages),
+            Err(libiwork::Error::Encrypted) => Err(Refused::Locked),
+            Err(libiwork::Error::TooLarge) => Err(Refused::TooLarge),
+            Err(libiwork::Error::Damaged) => Err(Refused::Damaged),
+        },
+        write: |_, _| None,
+        losses: |_| Vec::new(),
+        plain: false,
+        key: "pages",
     },
     Format {
         endings: &["rtf"],

@@ -10134,5 +10134,11 @@
   "Text in shapes of headers": "Tekst w kształtach nagłówków",
   "Text that flows through several boxes": "Tekst przepływający przez kilka pól",
   "Turned pictures": "Obrócone obrazy",
-  "Unknown objects": "Nieznane obiekty"
+  "Unknown objects": "Nieznane obiekty",
+  "{} comes from Pages '09 or older and cannot be opened.": "{} pochodzi z Pages ’09 lub starszej wersji i nie można go otworzyć.",
+  "Pages document": "Dokument Pages",
+  "Numbers of lists in other scripts": "Numery list w innych pismach",
+  "Outlines and shadows of letters": "Kontury i cienie liter",
+  "Text from right to left": "Tekst od prawej do lewej",
+  "Pictures as signs of lists": "Obrazy jako znaki wypunktowania"
 }

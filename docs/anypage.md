@@ -9,6 +9,7 @@ the spreadsheet anyCal. The plan is in [roadmaps/anypage.md](roadmaps/anypage.md
 | --- | --- | --- | --- |
 | DOCX, DOCM, DOTX, DOTM | yes | DOCX; DOCM if the file has macros | Macros stay in the file and never run |
 | DOC | yes | – | Word 97 to 2003. Saved as DOCX or another format |
+| Pages | yes | – | Files of Pages since 2013. Saved as DOCX or another format. Charts, shapes and films are left out and named |
 | ODT | yes | yes | Macros stay in the file and never run |
 | RTF | yes | yes | |
 | Plain text | yes | yes | Asks before formatting is lost |
@@ -55,7 +56,7 @@ from the network.
 | `libs/libtypeset` | Measures letters, draws the pages for the screen and as PDF |
 | `libs/libpages` | Scrolled view with pages and thumbnails, shared with the PDF Editor |
 | `libs/libpdfpages`, `libs/libpdfdesk` | PDF files in that view, their bar and menus |
-| `libs/libdocx`, `libs/libmsdoc`, `libs/libodt`, `libs/librtfdoc` | Files from and to the model |
+| `libs/libdocx`, `libs/libmsdoc`, `libs/libiwork`, `libs/libodt`, `libs/librtfdoc` | Files from and to the model |
 | `libs/libhtmldoc` | HTML of the clipboard from and to blocks of the model |
 | `apps/anypage` | Window, menus, inspector, dialogs |
 
