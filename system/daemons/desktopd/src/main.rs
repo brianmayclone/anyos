@@ -479,7 +479,7 @@ fn main() {
     user_dirs::ensure();
     let mut programs_read = false;
     let mut old_files_read = false;
-    let mut asked = String::new();
+    let mut asked = graphics::Asked::default();
     let mut old_files: Option<old_files::Notice> = None;
     // The notification service starts together with the desktop.
     let mut wait = 10;

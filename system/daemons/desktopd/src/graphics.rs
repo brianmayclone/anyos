@@ -34,9 +34,22 @@ pub fn check() {
 /// The drivers that this user put off, with `;` between them, see `graphics_driver` in Settings.
 const LATER: &str = "graphics_later";
 
+/// What was asked in this session
+#[derive(Default)]
+pub struct Asked {
+    /// Cards with their place and version, with `;` between them
+    cards: String,
+    /// The question that may still be on the screen, 0 for none
+    window: u32,
+}
 /// Settings decides whether there is something to ask. Here only what is cheap
-/// is looked at, once in a while and for each package once in a session.
-pub fn ask(asked: &mut String) {
+/// is looked at, once in a while and for each card once in a session. Two cards
+/// are asked about one after the other.
+pub fn ask(asked: &mut Asked) {
+    if asked.window != 0 && process::try_waitpid(asked.window) == process::STILL_RUNNING {
+        return;
+    }
+    asked.window = 0;
     for card in sys::pci_devices().unwrap_or_default().iter().filter(|c| c.class[0] == 3) {
         let file = format!("/System/Drivers/nt/{:04x}-{:04x}/install.conf", card.vendor, card.product);
         let Ok(text) = fs::read_to_string(&file) else { continue };
@@ -46,14 +59,18 @@ pub fn ask(asked: &mut String) {
         let version = text.lines().find_map(|line| line.strip_prefix("version=")).unwrap_or("");
         let note = format!("{:04X}:{:04X} {version}", card.vendor, card.product);
         let later = libconf_schema::profile("desktop").read_string(LATER);
-        if [asked.as_str(), later.as_deref().unwrap_or("")].iter().any(|all| all.split(';').any(|n| n == note)) {
+        let place = format!("{:02x}:{:02x}.{}", card.bus, card.device, card.function);
+        let own = format!("{place} {note}");
+        let has = |all: &str, what: &str| all.split(';').any(|n| n == what);
+        if has(&asked.cards, &own) || has(later.as_deref().unwrap_or(""), &note) {
             continue;
         }
-        asked.push_str(&note);
-        asked.push(';');
-        let window = process::spawn("/Applications/Settings.app/Settings", "Settings --graphics-driver");
-        if window != 0 && window != u32::MAX {
-            process::detach(window);
+        asked.cards.push_str(&own);
+        asked.cards.push(';');
+        let window =
+            process::spawn("/Applications/Settings.app/Settings", &format!("Settings --graphics-question {place}"));
+        if window != u32::MAX {
+            asked.window = window;
         }
         return;
     }
