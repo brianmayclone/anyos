@@ -6840,6 +6840,7 @@
   "Work without a driver": "Aucun pilote nécessaire",
   "No driver needed": "Aucun pilote nécessaire",
   "Not used by anyOS": "Non utilisé par anyOS",
+  "Detection only. No 3D acceleration.": "Détection seule. Pas d’accélération 3D.",
   "The NVIDIA driver is still switched off in this version.": "Le pilote NVIDIA est encore désactivé dans cette version.",
   "Thunderbolt devices are not supported yet.": "Les appareils Thunderbolt ne sont pas encore pris en charge.",
   "The driver could not start this device.": "Le pilote n’a pas pu démarrer cet appareil.",

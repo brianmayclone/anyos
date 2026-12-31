@@ -314,6 +314,7 @@
   "Work without a driver": "Pracuj bez sterownika",
   "No driver needed": "Sterownik nie jest potrzebny",
   "Not used by anyOS": "Nieużywane przez anyOS",
+  "Detection only. No 3D acceleration.": "Tylko wykrywanie. Brak akceleracji 3D.",
   "The NVIDIA driver is still switched off in this version.": "Sterownik NVIDIA jest nadal wyłączony w tej wersji.",
   "Thunderbolt devices are not supported yet.": "Urządzenia Thunderbolt nie są jeszcze obsługiwane.",
   "The driver could not start this device.": "Sterownik nie mógł uruchomić tego urządzenia.",

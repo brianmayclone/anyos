@@ -189,6 +189,7 @@ fn without_driver(panel: &ui::View, pci: &[sys::PciDeviceInfo], details: &mut Ve
             let hint = i18n::t(match gap {
                 Gap::NotNeeded => "No driver needed",
                 Gap::NotUsed => "Not used by anyOS",
+                Gap::InventoryOnly => "Detection only. No 3D acceleration.",
                 Gap::SwitchedOff => "The NVIDIA driver is still switched off in this version.",
                 Gap::Thunderbolt => "Thunderbolt devices are not supported yet.",
                 Gap::Failed => "The driver could not start this device.",

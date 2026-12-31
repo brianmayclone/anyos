@@ -609,6 +609,7 @@
   "Work without a driver": "Kän Triiber nötig",
   "No driver needed": "Kän Triiber nötig",
   "Not used by anyOS": "Wird vo anyOS nöd bruucht",
+  "Detection only. No 3D acceleration.": "Nur Erkennig. Kei 3D-Beschlüünigung.",
   "The NVIDIA driver is still switched off in this version.": "Dr NVIDIA-Triiber isch i dere Version no usgschaltet.",
   "Thunderbolt devices are not supported yet.": "Thunderbolt-Grät werded nonig unterstützt.",
   "The driver could not start this device.": "Dr Triiber het das Grät nöd chönne starte.",

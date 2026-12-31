@@ -6840,6 +6840,7 @@
   "Work without a driver": "Nessun driver necessario",
   "No driver needed": "Nessun driver necessario",
   "Not used by anyOS": "Non utilizzato da anyOS",
+  "Detection only. No 3D acceleration.": "Solo rilevamento. Nessuna accelerazione 3D.",
   "The NVIDIA driver is still switched off in this version.": "Il driver NVIDIA è ancora disattivato in questa versione.",
   "Thunderbolt devices are not supported yet.": "I dispositivi Thunderbolt non sono ancora supportati.",
   "The driver could not start this device.": "Il driver non ha potuto avviare il dispositivo.",
