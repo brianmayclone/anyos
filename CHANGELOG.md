@@ -4,8 +4,17 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Linux, Mac and Android programs
+
+- `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
+
+### Desktop
+
+- The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
+
 ### App Store
 
+- Code::Blocks IDE now lists the Debian and Microsoft Store editions together when both are available (#3051).
 - The Store recognizes Windows installers delivered by Microsoft under a matching checksum instead of a file name ending in `.exe` or `.msi` (#3050).
 
 ### Windows programs

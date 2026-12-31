@@ -158,7 +158,8 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 
 Graphics cards use the drivers of their makers as well
 ([#3105](https://github.com/brianmayclone/anyos/issues/3105)). No graphics
-driver runs yet. See [Graphics packages](#graphics-packages).
+driver runs yet. See [Graphics packages](#graphics-packages) and
+[Display drivers](#display-drivers).
 
 ## Disk drivers (step 1)
 
@@ -564,3 +565,47 @@ so this is no proof for a physical notebook. Not done yet: Windows drivers for
 devices that exist only in ACPI, such as AMD controllers and special keys of
 notebooks, for GPIO controllers (GpioClx), and touchpads on SMBus, which work as
 a PS/2 mouse meanwhile.
+
+## Display drivers
+
+Work in progress ([#3105](https://github.com/brianmayclone/anyos/issues/3105)).
+The code in `drivers/nt/wddm` starts a display-only driver. It has shown no
+picture yet, and no driver of NVIDIA, AMD or Intel has run.
+
+A display driver does not import `dxgkrnl.sys`. It opens the device
+`\Device\DxgKrnl` and asks for the registration function with request 0x230043
+(measured in viogpudo.sys). Drivers with 3D register in another way, which is
+missing. anyOS offers the interface of WDDM 2.7, which belongs to the Windows
+build it reports.
+
+Such a driver never starts by itself. `/System/Drivers/nt.display` orders one
+start with one line: place, device, subsystem, revision, and the SHA-256 of the
+driver file.
+
+    01:00.0 1af4:1050 1100:1af4 01 <64 hexadecimal digits>
+
+The order is deleted before the driver is loaded. A card whose built-in driver
+is active keeps it. Other threads reach the driver only through
+`Adapter::request`, which runs their work on the thread of the card.
+
+### Memory and work of drivers with 3D
+
+`engine` holds the programs, addresses, allocations and queues of one card. It
+runs on the thread of the card only. After a hang the card is reset and every
+program has to start anew. No program can reach it yet.
+
+These cards are refused for now: page tables or paging buffers outside the
+memory that the interface names for them here (page tables on the card and seen
+by the processor, paging buffers in memory of the computer), page tables changed
+through addresses of the card, and segments with holes or protected parts.
+Hardware scheduling is not offered. Whether cards of NVIDIA, AMD or Intel fall
+under this is not known.
+
+| Test | What it covers |
+| --- | --- |
+| `tests/drivers/nt/wddm.rs` | Order, registration table and layouts, on the host |
+| `tests/drivers/nt/rtl.rs` | Runtime routines that the drivers of NVIDIA and Intel import, on the host |
+| `tests/drivers/nt/display.py` | An unmodified viogpudo.sys on a second card in a VM |
+| `tests/drivers/nt/wddm_memory.rs`, `wddm_paging.rs`, `wddm_schedule.rs`, `wddm_work.rs`, `wddm_full.rs` | The parts of the engine, on the host |
+| `tests/drivers/nt/wddm_driver.rs` | The engine with the test driver `gpusim.c`, whose card exists only in memory, on the host |
+| `tests/drivers/nt/engine.py` | The same driver as a `.sys` file in a VM, with a kernel built for this test |

@@ -19,6 +19,8 @@ ps2-synaptics = []
 acpi-pad-guest-test = []
 # Take the first MiB of an emulated Intel card as the firmware's picture.
 intel-boot-guest-test = []
+# Try memory and work of display drivers with tests/drivers/nt/gpusim.c.
+display-engine-guest-test = []
 # Enable in-kernel KUnit self-tests.  Tests run during boot after heap init
 # and report results via serial output.  Never enable in production builds.
 kunit = []

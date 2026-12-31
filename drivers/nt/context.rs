@@ -142,6 +142,14 @@ pub(super) fn defer(dpc: usize, a: u64, b: u64) -> bool {
     true
 }
 
+/// Take a KDPC out of the queue. False if it was not in it.
+pub(super) fn withdraw(dpc: usize) -> bool {
+    let Some(domain) = domain() else { return false };
+    let mut calls = domain.calls.lock();
+    let before = calls.len();
+    calls.retain(|(d, _, _)| *d != dpc);
+    calls.len() != before
+}
 /// Take a KDPC out of the queue before its memory goes away.
 pub(super) fn forget(dpc: usize, then: impl FnOnce()) {
     if let Some(domain) = domain() {
