@@ -74,16 +74,20 @@ impl Reports {
 }
 
 /// Writes down what the driver reports. Finished work and shown pictures come all the
-/// time, so they do it only in a trace, and once a second.
+/// time, so they do it only in a trace, the first of them all and later once a second.
 unsafe fn tell(data: *const u8) {
     static FAULTS: AtomicU32 = AtomicU32::new(0);
     static SECOND: AtomicU32 = AtomicU32::new(0);
+    static FIRST: AtomicU32 = AtomicU32::new(0);
     let kind = data.cast::<u32>().read_unaligned();
     let second = (pit::elapsed_100ns() / 10_000_000) as u32 + 1;
     // 2 is an answer to the engine, 4, 9, 12 and 16 are faults.
     let told = match kind {
         4 | 9 | 12 | 16 => FAULTS.fetch_add(1, Ordering::Relaxed) < TOLD,
-        _ => trace::on() && SECOND.swap(second, Ordering::Relaxed) != second,
+        _ => {
+            let new = SECOND.swap(second, Ordering::Relaxed) != second;
+            trace::on() && (new || FIRST.fetch_add(1, Ordering::Relaxed) < 60)
+        }
     };
     if told {
         // Up to the process of a page fault, the longest part that says something here
@@ -135,7 +139,7 @@ impl Ground for Kernel {
         let table = if trace::on() { unsafe { tablelog::before(&function, argument) } } else { None };
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
         if trace::on() {
-            unsafe { tablelog::after(&function, table) };
+            unsafe { tablelog::after(&function, argument, table) };
         }
         if shown {
             trace::left(&function, status);
@@ -262,10 +266,10 @@ impl Own {
                     start, end, buffer, root, tables, window
                 );
                 if trace::on() {
-                    // Neighbours that count up page by page need one line only.
+                    // Neighbours that are equal or count up page by page need one line only.
                     let (mut last, mut lines) = ((0, 0), 0);
                     for (at, value) in engine.tables_seen(256 << 10) {
-                        let follows = at == last.0 + 8 && value.wrapping_sub(last.1) == 0x1000;
+                        let follows = at == last.0 + 8 && matches!(value.wrapping_sub(last.1), 0 | 0x1000);
                         last = (at, value);
                         if !follows && lines < 150 {
                             lines += 1;

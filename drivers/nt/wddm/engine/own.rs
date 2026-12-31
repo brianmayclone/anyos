@@ -20,6 +20,9 @@ use super::{
 };
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 
+/// Distance of the addresses, so that the card may use large pages one day
+const APART: u64 = 1 << 16;
+
 /// Data of the driver for each allocation, and its length in bytes. It is needed once
 /// more after a reset.
 pub(super) type Own = BTreeMap<u32, Option<(Vec<u64>, u32)>>;
@@ -79,6 +82,15 @@ impl<G: Ground> Engine<G> {
         }
         self.system_space.set(at, bytes, what, limit)?;
         // After an error the driver gives up, and the card is not started.
+        let place = self.memory.place(id).ok_or(INVALID)?;
+        let list = self.system_view(at, bytes, what, place)?;
+        self.at_once(list)?;
+        Ok(at)
+    }
+
+    /// Makes the tables for a range of the system, and says what goes into them.
+    fn system_view(&mut self, at: u64, bytes: u64, what: What, place: Place) -> Result<Vec<Operation>> {
+        let end = at.checked_add(bytes).ok_or(INVALID)?;
         let (room, base) = (&self.room, self.books.base);
         let pager = self.books.pager.as_mut().ok_or(INVALID)?;
         let made = pager.tables_mut().cover(
@@ -95,9 +107,47 @@ impl<G: Ground> Engine<G> {
         )?;
         let pager = self.books.pager.as_ref().ok_or(INVALID)?;
         let mut list = paging::pointers(pager.tables(), &made, None, &self.books)?;
-        paging::view(&mut list, &self.books, None, &Range { start: at, size: bytes, what }, self.memory.place(id))?;
-        self.at_once(list)?;
-        Ok(at)
+        paging::view(&mut list, &self.books, None, &Range { start: at, size: bytes, what }, Some(place))?;
+        Ok(list)
+    }
+
+    /// Where the system sees all of the driver's memory, until its end: the driver may
+    /// keep the address. Also returns what the card has to do before it is used.
+    pub(super) fn lasting(&mut self, id: u32, place: Place) -> Result<(u64, Vec<Operation>)> {
+        let size = self.memory.size(id).ok_or(INVALID)?;
+        let bytes = memory::up(size, PAGE).ok_or(INVALID)?;
+        let whole = |r: &&Range| r.size >= bytes && matches!(r.what, What::Memory { offset: 0, write: true, .. });
+        if let Some(range) = self.system_space.uses(id).find(whole) {
+            return Ok((range.start, Vec::new()));
+        }
+        let at = self.system_space.find(bytes, APART, 1 << 30, 0)?;
+        let what = What::Memory { allocation: id, offset: 0, write: true, execute: false, protection: 0 };
+        self.system_space.reserve(at, bytes)?;
+        self.system_space.set(at, bytes, what, size)?;
+        match self.system_view(at, bytes, what, place) {
+            Ok(list) => Ok((at, list)),
+            Err(why) => {
+                self.system_space.free(at, bytes)?;
+                Err(why)
+            }
+        }
+    }
+
+    /// Nobody uses it any more, so its addresses may serve something else.
+    pub(super) fn end_lasting(&mut self, id: u32) -> Result<()> {
+        let ranges: Vec<Range> = self.system_space.uses(id).copied().collect();
+        if ranges.is_empty() {
+            return Ok(());
+        }
+        let mut list = Vec::new();
+        for range in &ranges {
+            paging::view(&mut list, &self.books, None, range, None)?;
+        }
+        let done = self.run(&list, &[]);
+        if self.unseen(&done) {
+            ranges.iter().try_for_each(|r| self.system_space.free(r.start, r.size).map(|_| ()))?;
+        }
+        done
     }
 
     /// The driver writes it as soon as the card can work.
