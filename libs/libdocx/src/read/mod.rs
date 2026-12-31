@@ -3,8 +3,8 @@
 //! Reading: from the parts of the package to one document.
 
 mod body;
-mod drawing;
-mod fields;
+pub(crate) mod drawing;
+pub(crate) mod fields;
 pub(crate) mod letters;
 mod numbering;
 mod section;
