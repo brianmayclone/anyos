@@ -69,6 +69,11 @@ pub fn allows(p: &PciDevice) -> bool {
     })
 }
 
+/// The driver has not read its order yet.
+pub fn pending() -> bool {
+    ORDER.lock().is_some()
+}
+
 /// The file is the one that the order names. The order ends here.
 pub fn verified(file: &[u8]) -> bool {
     let order = ORDER.lock().take();

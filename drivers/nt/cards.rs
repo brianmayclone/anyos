@@ -5,7 +5,7 @@
 //! decided by `libdevices`, see `attempts.rs` in libwindrivers.
 use super::{
     choose, context, hardware_list, launch, packages, place, report, serves, unplugged, wddm, bound, Package, Place,
-    READY, REPORTS, REVISION, RUNNING,
+    PACKAGES, READY, REPORTS, REVISION, RUNNING,
 };
 use crate::{
     drivers::pci::{self, PciDevice},
@@ -22,6 +22,9 @@ const START_MS: u32 = 120_000;
 /// A driver whose thread stands still for this long hangs.
 const STILL_MS: u32 = 10_000;
 
+/// Maker of the one card that has changed its driver under the desktop so far
+const VIRTIO: u16 = 0x1af4;
+
 /// The driver brings libraries for programs, so it is one with 3D.
 fn is_full(package: &Package) -> bool {
     let folder = package.path.rsplit_once('/').map_or("", |(f, _)| f);
@@ -34,12 +37,15 @@ fn unusable(p: &PciDevice, full: bool) -> Option<&'static str> {
         return Some("stored, this start is without drivers of graphics cards");
     }
     if wddm::desktop::on(p) {
-        // To show the desktop such a driver needs the picture in the memory of
-        // the card, which does not exist yet.
-        return full.then_some("stored, anyOS cannot show the desktop with this driver yet");
+        // To show the desktop a driver with 3D needs the picture in the memory of
+        // the card, which does not exist yet. Taking the desktop from a real card
+        // was never proven, so only the card of virtual machines may do it.
+        return (full || p.vendor_id != VIRTIO).then_some("stored, anyOS cannot show the desktop with this driver yet");
     }
     // The firmware's picture cannot come back once a driver had the card.
-    let firmware = crate::drivers::framebuffer::info().is_some_and(|f| f.gop_owner == Some(place(p)));
+    // If nobody knows whose it is, only a desktop on another card proves that.
+    let elsewhere = hardware_list().iter().any(|q| q.class_code == 3 && place(q) != place(p) && wddm::desktop::on(q));
+    let firmware = crate::drivers::framebuffer::carries(place(p), elsewhere);
     (firmware || bound(p)).then_some("stored, this card shows the picture in another way")
 }
 pub(crate) fn usable(at: Place) -> u32 {
@@ -52,6 +58,8 @@ pub(crate) fn usable(at: Place) -> u32 {
     if serves(&p) {
         return 0;
     }
+    // The package may be new.
+    *PACKAGES.lock() = None;
     let package = packages().into_iter().find(|k| k.class == "display" && k.ids.contains(&(p.vendor_id, p.device_id)));
     match package {
         None => NONE,
@@ -101,6 +109,11 @@ pub(super) fn start(p: &PciDevice) -> u32 {
             halt(p);
             return FAILED;
         }
+        // The order of another card must not come before this driver has read its own.
+        while wddm::pending() && serves(p) {
+            context::pause(10);
+        }
+        wddm::forget();
         return 0;
     }
     if !wddm::desktop::begin(p) {
@@ -122,7 +135,7 @@ extern "C" fn watch_card() {
     const STEP: u32 = 250;
     let job = WATCHED.lock().pop();
     if let Some(p) = job {
-        let (mut last, mut still, mut waited) = (None, 0, 0);
+        let (mut last, mut still, mut waited, mut longest) = (None, 0, 0, 0);
         let why = loop {
             if !serves(&p) {
                 break None;
@@ -131,10 +144,13 @@ extern "C" fn watch_card() {
             match wddm::beat(place(&p)) {
                 // Not started yet
                 None if last.is_none() => waited += STEP,
-                now => {
-                    still = if now == last { still + STEP } else { 0 };
-                    last = now.or(last);
-                }
+                now if now.is_some() && now != last => (last, still) = (now, 0),
+                // None: it has stopped, but a thread is still in the driver.
+                _ => still += STEP,
+            }
+            if still > longest && still >= 1000 {
+                longest = still;
+                crate::serial_println!("NT display: the driver was busy for {} ms", still);
             }
             if waited >= START_MS {
                 break Some("stopped, the driver did not start in time");

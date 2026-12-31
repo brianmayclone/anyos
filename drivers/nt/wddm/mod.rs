@@ -69,7 +69,7 @@ mod work;
 
 pub(super) use adapter::{beat, control};
 pub(super) use port::{find, forget as unregister};
-pub(super) use trial::{allows, forget, looks, take, testing, traces, verified};
+pub(super) use trial::{allows, forget, looks, pending, take, testing, traces, verified};
 
 /// For the call of programs, see kernel/src/syscall/windows/display_driver.rs
 pub(crate) mod display {

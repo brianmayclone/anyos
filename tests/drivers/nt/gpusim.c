@@ -18,6 +18,9 @@ enum { PAGE = 4096, MOST = 4 << 20, WINDOW = 96, CACHE = 4096 };
 enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a };
 
 #ifdef _WIN32
+// Last letter of the name of its service: what goes wrong with the first picture.
+// h = the card hangs for ever, c = the driver crashes, w = nothing is drawn
+static u8 fault;
 static u8 *vram;
 static u64 direct;                         // from an address of the computer's memory to where it is seen
 #else
@@ -516,6 +519,12 @@ static API u32 submit_virtual(void *adapter, void *s) {
 	if (!l || (at & 4095) + AT(u32, s, 16) > PAGE) { report(9, number, at); return OK; }
 	l = (struct line *)((u8 *)l + (at & 4095));
 	if (l->kind == PART && (AT(u64, AT(u8 *, s, 24), 0) != PRESENT || AT(u32, s, 36))) { report(4, number, 0); return OK; }
+#ifdef _WIN32
+	// The first picture of a program, so the proof of the card
+	if (l->kind == PART && fault == 'h') { hung = 3; stuck = c->node; return OK; }
+	if (l->kind == PART && fault == 'c') *(volatile u32 *)8 = 1;
+	if (l->kind == PART && fault == 'w') { finished[c->node & 31] = number; report(1, number, 0); return OK; }
+#endif
 	work(c, l, AT(u32, s, 16) / sizeof *l, number);
 	return OK;
 }
@@ -623,6 +632,7 @@ u32 DriverEntry(void *driver, void *path) {
 	void *file, *device;
 	u64 block[2] = {0};
 	u32 (*enter)(void *, void *, void *) = 0;
+	fault = (u8)AT(u16 *, path, 8)[AT(u16, path, 0) / 2 - 1];
 	vram = MmAllocateContiguousMemory(VRAM, ~0ull);
 	if (!vram) return NO_MEMORY;
 	direct = (u64)vram - MmGetPhysicalAddress(vram);

@@ -24,8 +24,13 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
-            name: "crash_of_a_windows_driver_without_context",
-            run: crate::drivers::nt::test_lost_context,
+            name: "crashes_in_windows_drivers",
+            run: crate::drivers::nt::test_crashes,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "work_items_of_windows_drivers",
+            run: crate::drivers::nt::test_work_items,
         },
         TestCase {
             name: "power_button_without_a_desktop",

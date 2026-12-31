@@ -27,6 +27,17 @@ pub fn holder(addr: u64, cards: impl Iterator<Item = (Place, [u32; 6], bool)>) -
     best.filter(|&(start, _, display)| display && addr - start < NEAR).map(|b| b.1)
 }
 
+/// Whether a driver that takes this card would end the picture of the firmware.
+/// `picture`: whose it is, if there is one. An unknown card is any card, unless
+/// `elsewhere`, when a driver of anyOS shows the desktop on another one.
+pub fn carries(card: Place, picture: Option<Option<Place>>, elsewhere: bool) -> bool {
+    match picture {
+        None => false,
+        Some(Some(owner)) => owner == card,
+        Some(None) => !elsewhere,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,6 +65,19 @@ mod tests {
         assert_eq!(find(0xED10_4000), None); // behind the disk controller
         assert_eq!(find(0x40_0000_0000), None);
         assert_eq!(holder(0x8000_0000, core::iter::empty()), None);
+    }
+
+    #[test]
+    fn only_a_card_without_the_picture_may_change_its_driver() {
+        let (this, other) = (NVIDIA.0, INTEL.0);
+        assert!(!carries(this, None, false));
+        for elsewhere in [false, true] {
+            assert!(carries(this, Some(Some(this)), elsewhere));
+            assert!(!carries(this, Some(Some(other)), elsewhere));
+        }
+        // Nobody knows: perhaps it is the only card.
+        assert!(carries(this, Some(None), false));
+        assert!(!carries(this, Some(None), true));
     }
 
     #[test]

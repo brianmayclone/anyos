@@ -348,9 +348,12 @@ unsafe extern "win64" fn work_allocate(device: u64) -> *mut u8 {
 unsafe extern "win64" fn work_queue(p: *mut u8, run: u64, _queue: u32, argument: u64) {
     set(p, 0x08, run);
     set(p, 0x10, argument);
-    kernel::spawn(work_run as *const () as u64, p as u64, 0);
+    match context::domain() {
+        Some(domain) => super::workers::push(domain, p as u64),
+        None => crate::serial_println!("NT driver: work item without a device"),
+    }
 }
-unsafe extern "win64" fn work_run(p: *mut u8, _: u64) {
+pub(super) unsafe fn work_run(p: *mut u8) {
     // The driver frees the item in its routine.
     let argument: u64 = field(p, 0x10);
     super::trace::work("begins", argument);

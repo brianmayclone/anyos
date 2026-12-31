@@ -184,6 +184,16 @@ impl Kept {
     }
 }
 
+/// What to keep once the user has answered. A yes gives a driver that did not
+/// work one more try, because somebody wants that. Everything else that is known
+/// about the version stays, above all that it is being tried.
+pub fn answered(kept: &Kept, card: [u16; 2], sum: [u8; 32], answer: Answer) -> Record {
+    match kept.about(card) {
+        Kept::Known(r) if r.sum == sum && !(answer == Answer::Yes && r.state == State::Failed) => Record { answer, ..r },
+        _ => Record::new(card, sum, answer),
+    }
+}
+
 /// Whether the stored driver of a card may start now
 pub fn next(rule: Rule, kept: &Kept, card: [u16; 2], sum: &[u8; 32]) -> Step {
     if rule == Rule::Never {
@@ -299,6 +309,23 @@ mod tests {
         assert_eq!(started(&good, RTX, &ONE).state, State::Trying);
         // A long run counts like that, whatever happens later.
         assert_eq!(started(&after(again.with(State::Good), false), RTX, &ONE).state, State::Trying);
+    }
+    #[test]
+    fn an_answer_keeps_what_is_known() {
+        let trying = started(&yes(INTEL), INTEL, &ONE);
+        for state in [State::Trying, State::TryingAgain, State::Works, State::Good, State::Unsure] {
+            for answer in [Answer::Yes, Answer::No, Answer::Later] {
+                let r = answered(&Kept::Known(trying.with(state)), INTEL, ONE, answer);
+                assert_eq!((r.state, r.answer), (state, answer));
+            }
+        }
+        // A yes during the try does not allow another one after a power cut.
+        let cut = after(answered(&Kept::Known(trying.clone()), INTEL, ONE, Answer::Yes), false);
+        assert_eq!(step(&cut, INTEL, &ONE), Step::GivenUp);
+        let failed = Kept::Known(trying.with(State::Failed));
+        assert_eq!(answered(&failed, INTEL, ONE, Answer::No).state, State::Failed);
+        assert_eq!(started(&Kept::Known(answered(&failed, INTEL, ONE, Answer::Yes)), INTEL, &ONE).state, State::Trying);
+        assert_eq!(answered(&failed, INTEL, TWO, Answer::Yes).state, State::New);
     }
     #[test]
     fn switching_off_during_the_try_asks_again() {

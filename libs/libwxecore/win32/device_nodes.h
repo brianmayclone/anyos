@@ -179,13 +179,6 @@ u32 WIN(CM_Get_DevNode_Registry_PropertyW, 24)
     u32 error = node_read(node, property - 1, type, out, size);
     return !error ? CR_OK : error == 234 ? CR_SMALL : CR_NO_VALUE;
 }
-u32 WIN(CM_Get_DevNode_PropertyW, 24)
-    CM_Get_DevNode_PropertyW(u32 node, const void *key, u32 *type, void *out, u32 *size, u32 flags) {
-    u16 id[NODE_ID];
-    (void)key; (void)type; (void)out; (void)flags;
-    if (size) *size = 0;
-    return node_id(node, id) ? CR_NO_VALUE : CR_NODE;
-}
 u32 WIN(CM_Open_DevNode_Key, 24)
     CM_Open_DevNode_Key(u32 node, u32 access, u32 profile, u32 mode, uintptr_t *key, u32 flags) {
     (void)profile; (void)mode;

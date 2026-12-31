@@ -6,7 +6,7 @@
 mod cng;
 mod context;
 #[cfg(feature = "kunit")]
-pub(crate) use context::test_lost_context;
+pub(crate) use context::{test_crashes, test_work_items};
 mod cx;
 pub(crate) mod cards;
 mod dma;
@@ -36,6 +36,7 @@ mod wdfio;
 mod wdfusb;
 mod wdi;
 mod wdm;
+mod workers;
 mod wdinic;
 mod wdisae;
 
@@ -677,17 +678,22 @@ fn release(own: Option<&'static context::Domain>) {
 }
 
 extern "C" fn worker() {
-    let job = JOBS.lock().pop();
-    scheduler::affinity::avoid_first_cpu();
-    if let Some((package, device)) = job {
+    // One lock for both, so that `serves` never misses the device in between.
+    let mut jobs = JOBS.lock();
+    let job = jobs.pop();
+    if let Some((package, device)) = &job {
         RUNNING.lock().push(Running {
             folder: package.path.rsplit_once('/').map_or("", |(f, _)| f).into(),
             thread: scheduler::current_tid(),
             domain: None,
             device: device.clone(),
-            replaced: package.replace && package.class != "display" && crate::drivers::pci_drivers::has_exact_driver(&device),
+            replaced: package.replace && package.class != "display" && crate::drivers::pci_drivers::has_exact_driver(device),
             leaving: false,
         });
+    }
+    drop(jobs);
+    scheduler::affinity::avoid_first_cpu();
+    if let Some((package, device)) = job {
         let why = match run(&package, &device) {
             Ok(why) => why,
             Err(why) => why,

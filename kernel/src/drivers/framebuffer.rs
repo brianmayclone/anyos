@@ -71,9 +71,23 @@ pub fn init(boot_info: &BootInfo) {
     );
 }
 
+/// The card with the picture of the firmware, noted once. `FB_INFO` forgets it
+/// when the picture changes its size.
+static mut FIRMWARE: Option<Option<owner::Place>> = None;
+
+/// Whether this card shows the picture of the firmware, or may show it
+pub fn carries(card: (u8, u8, u8), elsewhere: bool) -> bool {
+    owner::carries(card, unsafe { *core::ptr::addr_of!(FIRMWARE) }, elsewhere)
+}
+/// Once, before any driver of a graphics card
+pub fn note_owner(devices: &[super::pci::PciDevice]) {
+    find_owner(devices);
+    unsafe { *core::ptr::addr_of_mut!(FIRMWARE) = info().map(|fb| fb.gop_owner) };
+}
+
 /// Some firmware does not tell which card shows the picture. With a second
 /// card in the computer no driver would take it then. Needs the list of devices.
-pub fn find_owner(devices: &[super::pci::PciDevice]) {
+fn find_owner(devices: &[super::pci::PciDevice]) {
     let Some(fb) = info().filter(|fb| fb.gop_owner.is_none()) else { return };
     let cards = devices.iter().map(|d| ((d.bus, d.device, d.function), d.bars, d.class_code == 3));
     let Some(owner) = owner::holder(fb.addr, cards) else { return };

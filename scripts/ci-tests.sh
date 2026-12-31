@@ -104,6 +104,8 @@ cc -O2 -Wall -Wextra -fshort-wchar tests/compat/msi_shared_value_host.c -o build
 build/ci-tests/msi_shared_value
 cc -O2 -Wall -Wextra tests/compat/pending_moves_host.c -o build/ci-tests/pending_moves
 build/ci-tests/pending_moves
+cc -O2 -Wall -Wextra -Wno-sign-compare -Wno-unused-function -fshort-wchar tests/compat/device_interfaces_host.c -o build/ci-tests/device_interfaces
+build/ci-tests/device_interfaces
 # With the PulseAudio library, if the computer has it.
 python3 tests/audio/lxe_sound.py
 if command -v pkg-config >/dev/null && pkg-config --exists xcb; then
