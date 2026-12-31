@@ -31,6 +31,15 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field does not place the cursor there yet, Ctrl+F does (#3022).
 - Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
 
+### PDF Editor
+
+- New app: PDF Editor shows PDF files with a page overview, zoom and search, and you can select and copy text. (#3093)
+- Add text, highlights, underlines, drawings, shapes, pictures, notes and a signature. Everything can be moved, changed and deleted later, with undo. (#3093)
+- Move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. (#3093)
+- Fill in forms: text, tick boxes and choices. (#3093)
+- Correct a line of the page itself: choose a word and press Enter. If the font lacks a letter, the app offers another font. (#3093)
+- Saving appends your changes, so the rest of the file stays as it was. The app warns before you change a signed file. (#3093)
+
 ### Forger
 
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)

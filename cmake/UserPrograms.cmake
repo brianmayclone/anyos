@@ -1424,6 +1424,7 @@ add_app(anybout    ${CMAKE_SOURCE_DIR}/system/compositor/anybout     "About anyO
 add_app(anytrace    ${CMAKE_SOURCE_DIR}/system/utilities/anytrace     "anyTrace")
 add_app(notepad     ${CMAKE_SOURCE_DIR}/apps/notepad        "Notepad")
 add_app(imgview     ${CMAKE_SOURCE_DIR}/apps/imgview        "Image Viewer")
+add_app(pdfeditor   ${CMAKE_SOURCE_DIR}/apps/pdfeditor      "PDF Editor")
 add_app(videoplayer ${CMAKE_SOURCE_DIR}/apps/videoplayer    "Video Player")
 add_app_in_folder(diagnostics ${CMAKE_SOURCE_DIR}/apps/diagnostics    "Diagnostics" "Management")
 add_app(devicemanager        ${CMAKE_SOURCE_DIR}/apps/devicemanager  "Device Manager")
