@@ -91,7 +91,8 @@ void main() {
     vTexCoord = aTexCoord;
     vWorld = aPosition;
     vNormal = normal;
-    vSurface = vec4(light, aTranslucency, gl_Position.w, ridge > 0.0 ? sunny : 1.0);
+    // Beyond the shadow map trees and houses still make the land dark.
+    vSurface = vec4(light, aTranslucency, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less));
     vec4 shadow = uLightMVP * world;
     // In the thaw snow goes first where the sun comes, for less time below
     // trees and between mountains, and lasts in the shade.

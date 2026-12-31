@@ -7,7 +7,8 @@
 
 use alloc::vec::Vec;
 
-use super::ground::{black, leaning, mark, marked, volcanic, Ground};
+use super::ground::{black, leaning, mark, marked, volcanic, Ground, SHORT};
+use super::foliage::bare;
 use super::{build, Kind, FLOATS_PER_VERTEX};
 use crate::block;
 use crate::math::{floor, normalize, scale};
@@ -127,6 +128,22 @@ struct Land {
     grounds: Vec<Ground>,
 }
 
+/// Shade of trees and houses around a point of a chunk, for squares of `step`
+/// blocks. Points at the rim only look along it, there the chunk beside has
+/// the same. Only the shader for graphics cards reads it.
+fn shady(shade: &[f32], [x, z]: [i32; 2], step: i32) -> f32 {
+    if shade.is_empty() {
+        return 0.0;
+    }
+    let around = |v: i32| if v % 16 == 0 { v..=v } else { (v - step / 2).max(0)..=(v + step / 2).min(16) };
+    let (mut lost, mut count) = (0.0, 0.0);
+    for (x, z) in around(z).flat_map(|z| around(x).map(move |x| (x, z))) {
+        lost += shade[(z * 17 + x) as usize];
+        count += 1.0;
+    }
+    lost / count
+}
+
 impl Land {
     fn new(world: &World, [rx, rz]: [i32; 2]) -> Self {
         let from = [rx * SIDE - 1, rz * SIDE - 1];
@@ -229,6 +246,8 @@ struct Point {
     at: [f32; 3],
     normal: [f32; 3],
     fall: f32,
+    /// Share of the sun that trees and houses take away.
+    shade: f32,
     tile: block::Id,
     /// Cinders of a volcano, see `ground::black`.
     ashes: bool,
@@ -249,7 +268,7 @@ fn triangle(out: &mut Vec<f32>, points: [Point; 3]) {
         let v = ((own_slot / ATLAS_COLS) as f32 + 0.5 + p.fall / 64.0) / ATLAS_ROWS as f32;
         out.extend(p.at);
         out.extend([u, v, 1.0]);
-        out.extend(leaning(corners, p.normal));
+        out.extend(scale(leaning(corners, p.normal), 1.0 - SHORT * p.shade));
         let share = match p.tile {
             // A third material counts as the first.
             tile if other == own || tile != own && tile != other => 0.0,
@@ -264,14 +283,14 @@ fn triangle(out: &mut Vec<f32>, points: [Point; 3]) {
 }
 
 /// The ground of a chunk with a point every `step` blocks.
-fn ground(out: &mut Vec<f32>, land: &Land, cx: i32, cz: i32, step: i32) {
+fn ground(out: &mut Vec<f32>, land: &Land, shade: &[f32], cx: i32, cz: i32, step: i32) {
     let (x0, z0) = (cx * 16, cz * 16);
     let own = land.chunk(cx, cz);
     let material = |x: i32, z: i32| (own.tile(x as usize, z as usize), own.ashes(x as usize, z as usize));
     let mut quad = |x: i32, z: i32, side: i32, heights: [f32; 4], tiles: [(block::Id, bool); 4], moves: bool| {
         let points: [Point; 4] = core::array::from_fn(|k| {
             let (x, z) = (x + k as i32 % 2 * side, z + k as i32 / 2 * side);
-            Point { at: [x as f32, heights[k], z as f32], normal: land.normal(x, z, step), fall: if moves { land.fall(x, z, step) } else { 0.0 }, tile: tiles[k].0, ashes: tiles[k].1 }
+            Point { at: [x as f32, heights[k], z as f32], normal: land.normal(x, z, step), fall: if moves { land.fall(x, z, step) } else { 0.0 }, shade: shady(shade, [x - x0, z - z0], step), tile: tiles[k].0, ashes: tiles[k].1 }
         });
         for [a, b, c] in [[0, 3, 1], [0, 2, 3]] {
             triangle(out, [points[a], points[b], points[c]]);
@@ -318,12 +337,13 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
             let (first, count) = mesh.ranges.all(kind);
             &mesh.vertices[first as usize * FLOATS_PER_VERTEX..(first + count) as usize * FLOATS_PER_VERTEX]
         };
+        let shade = if bare() { Vec::new() } else { super::sunny::shade(world, cx, cz) };
         let begins = parts.each_ref().map(Vec::len);
         for ((part, out), spans) in PARTS.into_iter().zip(&mut parts).zip(&mut spans) {
             let first = (out.len() / FLOATS_PER_VERTEX) as u32;
             match part {
                 Part::Ground(0) if !fine => {}
-                Part::Ground(k) => ground(out, &land, cx, cz, STEPS[k]),
+                Part::Ground(k) => ground(out, &land, &shade, cx, cz, STEPS[k]),
                 Part::Things | Part::Crowns | Part::Hulls => {
                     let from = out.len();
                     out.extend_from_slice(of(match part {
@@ -365,6 +385,7 @@ fn cinders_do_not_depend_on_the_first_corner() {
             at: [(k == 1) as u32 as f32, 0.0, (k == 2) as u32 as f32],
             normal: [0.0, 1.0, 0.0],
             fall: 0.0,
+            shade: 0.0,
             tile: corners[k].0,
             ashes: corners[k].1,
         }));
