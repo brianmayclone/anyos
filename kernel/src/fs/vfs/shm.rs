@@ -524,6 +524,13 @@ impl Anonymous {
         })
     }
 
+    /// Memory for a caller that needs no descriptor.
+    pub(crate) fn unnamed(name: &str, size: u64) -> Result<Arc<Self>, FsError> {
+        let file = Self::new(Object::empty(), Label::Memfd(String::from(name)), false);
+        file.data.lock().object.extend(size)?;
+        Ok(file)
+    }
+
     pub(super) fn truncate(&self, size: u64) -> Result<(), FsError> {
         self.data.lock().resize(self, size)
     }

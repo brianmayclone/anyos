@@ -48,7 +48,9 @@ fn note(op: u32, status: u32) {
 
 /// Returns an NTSTATUS.
 pub(super) fn call(op: u32, at: u64) -> u32 {
-    if scheduler::current_thread_capabilities() & CAP_DISPLAY == 0 {
+    // The graphics service gives up all rights and still needs the card.
+    let service = crate::drivers::gpu::service::is_worker;
+    if scheduler::current_thread_capabilities() & CAP_DISPLAY == 0 && !service() {
         return ACCESS_DENIED;
     }
     let Some(program) = scheduler::current_thread_page_directory() else { return ACCESS_DENIED };

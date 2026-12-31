@@ -103,6 +103,35 @@ Linux programs in LXE find it [without any setting](lxe/vulkan.md#what-runs-wher
 The driver of their distribution, which computes in the program itself, stays
 behind it as a replacement.
 
+### With a driver that is made for Windows
+
+A graphics driver for Windows brings a Vulkan driver of its own. If it runs, a
+second build of the service uses that one for all programs:
+`/System/bin/graphics-service.exe`, a Windows program in WXE. It is not proven on
+a real card yet.
+
+| Part | Place |
+| --- | --- |
+| Service and workers | `drivers/gpu/service-windows/main.c` |
+| The calls of Linux that Venus needs | `drivers/gpu/service-windows/posix.c` |
+| Way into the kernel, service 0x0344 | `kernel/src/syscall/windows/graphics_worker.rs` |
+| Choice between both | `kernel/src/drivers/gpu/service_start.rs` |
+| Build, with MinGW or clang in `MINGW_CC` | `scripts/build_windows_graphics_service.py` |
+| Test in a virtual machine | `tests/compat/windows_graphics_service.py` |
+
+The line `vulkan=` in `/System/Drivers/nt.running` names the JSON file of the
+Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
+may write to it. The driver manager writes it at every start, once the driver in
+the kernel works.
+
+Only the process that the kernel has started can become the service, and only its
+own workers can join. Before the first job the kernel takes all rights from a
+worker: files, network, other programs and new processes. It still reaches the
+graphics driver, so the checks of the `D3DKMT` functions protect the kernel.
+
+If the driver does not load or has no card, the service for the processor starts,
+and stays until the next start of the computer.
+
 ## Kernel calls
 
 All personalities share these operations. Each has its own way in, with its own

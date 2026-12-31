@@ -11,9 +11,16 @@ use crate::{
     memory::{heap, physical, FRAME_SIZE},
     task::{loader, scheduler},
 };
+use alloc::string::String;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const FILE: &str = "/System/bin/graphics-service";
+/// The same for Vulkan drivers that are made for Windows.
+const FOR_WINDOWS: &str = "/System/bin/graphics-service.exe";
+/// What the running Windows graphics driver brings along, written by the
+/// driver manager at every start. The line `vulkan=` names the description of
+/// its Vulkan driver.
+const RUNNING: &str = "/System/Drivers/nt.running";
 /// How long a program waits for the start.
 const PATIENCE_MS: u32 = 15_000;
 /// After a failure programs get their answer at once for this long.
@@ -25,6 +32,16 @@ const STILL_RUNS: [u32; 2] = [u32::MAX - 1, u32::MAX - 2];
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Time of the last failure, zero for none.
 static FAILED: AtomicU32 = AtomicU32::new(0);
+/// The one for Windows did not work. Then the processor draws until the next start.
+static WITHOUT_WINDOWS: AtomicBool = AtomicBool::new(false);
+/// First thread of the service that runs now.
+static STARTED: AtomicU32 = AtomicU32::new(0);
+
+/// Whether this thread is the first one of the service that was started here.
+#[cfg(target_arch = "x86_64")]
+pub fn is_ours(tid: u32) -> bool {
+    tid != 0 && STARTED.load(Ordering::Acquire) == tid
+}
 
 fn ticks(ms: u32) -> u32 {
     (ms as u64 * hal::timer_frequency_hz() / 1000) as u32
@@ -72,8 +89,52 @@ fn fail() {
     ACTIVE.store(false, Ordering::Release);
 }
 
+/// Description of the Vulkan driver of a card with a Windows driver.
+fn windows_driver() -> Option<String> {
+    use crate::fs::{permissions::PERM_MODIFY, vfs};
+    if WITHOUT_WINDOWS.load(Ordering::Acquire) || !native_path(FOR_WINDOWS) || !native_path(RUNNING) {
+        return None;
+    }
+    // Only the system may say which file runs with its rights.
+    let (owner, _, mode) = vfs::get_permissions(RUNNING).ok()?;
+    let others = PERM_MODIFY | PERM_MODIFY << 4;
+    if owner != 0 || mode & others != 0 {
+        return None;
+    }
+    let text = String::from_utf8(vfs::read_file_to_vec(RUNNING).ok()?).ok()?;
+    let path = text.lines().find_map(|l| l.strip_prefix("vulkan="))?.trim();
+    (!path.is_empty() && !path.contains('"')).then(|| String::from(path))
+}
+
+/// Start the service for the card, or else the one for the processor.
+fn launch() -> Result<u32, &'static str> {
+    if let Some(driver) = windows_driver() {
+        crate::serial_println!("[OK] Graphics service: starts with the Windows driver {}", driver);
+        // Nobody asks before it has loaded its driver, which takes longer than this.
+        match loader::load_and_run_windows_with_args(FOR_WINDOWS, "graphics-service", &driver) {
+            Ok(tid) => {
+                STARTED.store(tid, Ordering::Release);
+                let worked = follow(tid);
+                STARTED.store(0, Ordering::Release);
+                if worked {
+                    return Ok(0);
+                }
+            }
+            Err(why) => crate::serial_println!("[WARN] Graphics service: cannot be started, {}", why),
+        }
+        WITHOUT_WINDOWS.store(true, Ordering::Release);
+        crate::serial_println!("[WARN] Graphics service: the Windows driver does not work, the processor draws");
+    }
+    loader::load_and_run_linux_with_args(FILE, "graphics-service", "")
+}
+
 extern "C" fn watch() {
-    match loader::load_and_run_linux_with_args(FILE, "graphics-service", "") {
+    match launch() {
+        // It has worked and ended.
+        Ok(0) => {
+            FAILED.store(0, Ordering::Release);
+            ACTIVE.store(false, Ordering::Release);
+        }
         Ok(tid) if follow(tid) => {
             FAILED.store(0, Ordering::Release);
             ACTIVE.store(false, Ordering::Release);

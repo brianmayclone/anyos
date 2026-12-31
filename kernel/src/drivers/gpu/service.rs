@@ -142,7 +142,17 @@ struct Worker {
     instance: u32,
     /// The thread that waits for a job.
     idle: Option<u32>,
+    /// Memory to share that a Windows program has asked for, by its address
+    /// there. A Linux program has descriptors for it.
+    shared: Vec<(u64, Arc<Anonymous>)>,
 }
+impl Worker {
+    fn process(&self) -> Process {
+        (self.tid, self.owner)
+    }
+}
+/// First thread and address space
+type Process = (u32, u64);
 struct Service {
     owner: u64,
     caps: [u8; CAPS_BYTES],
@@ -195,7 +205,7 @@ impl Service {
     /// From now on the worker of this instance gets and answers nothing. The
     /// caller calls `finish` once it has let go of the lock.
     fn dismiss(&mut self, instance: u32) -> Dismissed {
-        let worker = self.workers.iter().position(|w| w.instance == instance).map(|i| self.workers.swap_remove(i).tid);
+        let worker = self.workers.iter().position(|w| w.instance == instance).map(|i| self.workers.swap_remove(i));
         Dismissed { worker, waiting: self.abandon(instance) }
     }
     /// Nobody will do the jobs of this instance any more. Returns the threads
@@ -254,13 +264,14 @@ impl Service {
 }
 #[must_use]
 struct Dismissed {
-    worker: Option<u32>,
+    worker: Option<Worker>,
     waiting: Vec<u32>,
 }
 impl Dismissed {
     fn finish(self) {
         wake(self.waiting);
-        end(self.worker);
+        // Its memory goes with it, outside the lock.
+        end(self.worker.iter().map(Worker::process));
     }
 }
 fn wake(threads: impl IntoIterator<Item = u32>) {
@@ -269,9 +280,12 @@ fn wake(threads: impl IntoIterator<Item = u32>) {
     }
 }
 
-fn end(workers: impl IntoIterator<Item = u32>) {
-    for tid in workers {
-        scheduler::kill_linux_process(tid);
+fn end(workers: impl IntoIterator<Item = Process>) {
+    for (tid, space) in workers {
+        if !scheduler::kill_linux_process(tid) {
+            #[cfg(target_arch = "x86_64")]
+            scheduler::terminate_windows_process(tid, space, 1);
+        }
     }
 }
 
@@ -574,7 +588,7 @@ pub fn retire() -> bool {
         guard.take()
     };
     if let Some(service) = unused {
-        end(service.workers.iter().map(|w| w.tid));
+        end(service.workers.iter().map(Worker::process));
     }
     true
 }
@@ -588,7 +602,7 @@ pub fn join() -> bool {
     if spare >= SPARE || service.workers.len() >= WORKERS || service.workers.iter().any(|w| w.owner == owner) {
         return false;
     }
-    service.workers.push(Worker { owner, tid: scheduler::current_tid(), instance: 0, idle: None });
+    service.workers.push(Worker { owner, tid: scheduler::current_tid(), instance: 0, idle: None, shared: Vec::new() });
     drop(guard);
     super::register_3d_owner(owner);
     true
@@ -597,6 +611,29 @@ pub fn join() -> bool {
 pub fn is_worker() -> bool {
     let Some(owner) = space() else { return false };
     SERVICE.lock().as_ref().is_some_and(|s| s.workers.iter().any(|w| w.owner == owner))
+}
+
+/// Remember memory that this worker has mapped at `at` and may hand out.
+pub fn share(at: u64, file: Arc<Anonymous>) -> bool {
+    /// More than the memory of all resources of one program
+    const MOST: usize = 2 * RESOURCES;
+    let Some(owner) = space() else { return false };
+    let mut guard = SERVICE.lock();
+    let Some(worker) = guard.as_mut().and_then(|s| s.workers.iter_mut().find(|w| w.owner == owner)) else { return false };
+    if worker.shared.len() >= MOST {
+        return false;
+    }
+    worker.shared.push((at, file));
+    true
+}
+
+/// The memory at this address. `forget`: the worker does not need it any more.
+pub fn shared(at: u64, forget: bool) -> Option<Arc<Anonymous>> {
+    let owner = space()?;
+    let mut guard = SERVICE.lock();
+    let worker = guard.as_mut()?.workers.iter_mut().find(|w| w.owner == owner)?;
+    let i = worker.shared.iter().position(|s| s.0 == at)?;
+    Some(if forget { worker.shared.swap_remove(i).1 } else { worker.shared[i].1.clone() })
 }
 
 /// The next job for this worker, or none if a signal needs handling or the
@@ -666,16 +703,18 @@ pub(super) fn release(owner: u64) {
         if let Some(mut service) = ended {
             fences::send(service.watches.iter_mut().filter_map(Watch::lose).collect());
             wake(service.waiting.iter().map(|w| w.tid));
-            end(service.workers.iter().map(|w| w.tid));
+            end(service.workers.iter().map(Worker::process));
         }
         return;
     }
     if let Some(i) = service.workers.iter().position(|w| w.owner == owner) {
-        let instance = service.workers.swap_remove(i).instance;
+        let worker = service.workers.swap_remove(i);
+        let instance = worker.instance;
         // Without an instance nobody waits for this one.
         let waiting = if instance == 0 { Vec::new() } else { service.abandon(instance) };
         let event = service.watch(instance).and_then(Watch::lose);
         drop(guard);
+        drop(worker);
         wake(waiting);
         event.map(Event::send);
         return;
