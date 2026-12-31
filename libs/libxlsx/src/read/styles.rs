@@ -1,7 +1,7 @@
 //! `styles.xml`: how cells look.
 use super::{colour::Palette, tag::{finite, flag, hundredths, number}, text, NAMES};
 use crate::formats;
-use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{Event, Reader, Tag}, Error, Package};
 use libsheet::{sheet::Look, style::{Across, Border, Borders, Colour, Down, Font, Stroke, Style, StyleId, Underline}, Workbook};
 
@@ -63,7 +63,7 @@ pub fn read(package: &Package, part: Option<&str>, palette: Palette, book: &mut 
     let mut list = "";
     while let Some(event) = reader.more()? {
         let Event::Start(tag) = event else { continue };
-        if reader.depth() == 2 {
+        if reader.depth() <= 2 {
             list = tag.key().1;
             continue;
         }
@@ -317,4 +317,23 @@ fn look(reader: &mut Reader, styles: &mut Styles) -> Result<Look, Error> {
         }
     }
     Ok(look)
+}
+
+/// The looks of conditional formats in a file, their XML, and that of its own table styles.
+pub fn looks(package: &Package, part: &str, palette: Palette) -> Result<(Vec<Look>, Vec<String>, Option<String>), Error> {
+    // Only for the looks: the styles go into a workbook that nobody sees.
+    let looks = read(package, Some(part), palette, &mut Workbook::new())?.looks;
+    let text = text(package, part)?;
+    let mut reader = Reader::new(&text, NAMES);
+    let (mut xml, mut tables) = (Vec::new(), None);
+    while let Some(event) = reader.more()? {
+        let Event::Start(tag) = event else { continue };
+        match tag.key() {
+            ("x", "dxf") => xml.push(reader.capture()?),
+            ("x", "tableStyles") => tables = Some(reader.capture()?),
+            ("x", "dxfs" | "styleSheet") => {}
+            _ => reader.skip()?,
+        }
+    }
+    Ok((looks, xml, tables))
 }

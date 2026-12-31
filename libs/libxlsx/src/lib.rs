@@ -10,12 +10,19 @@ extern crate alloc;
 
 mod formats;
 mod read;
+mod write;
 
 pub use libopc::Error;
 pub use read::{read, Read};
+pub use write::{losses, write, Kind};
 
 /// `Kept::format` of everything from these files.
 pub const FORMAT: &str = "xlsx";
+
+/// Kept name of a sheet that is no table but a chart or a dialog, with its part
+pub(crate) const FOREIGN: &str = "foreign-sheet";
+/// Kept name of a pivot table, with the id of its relationship
+pub(crate) const PIVOT: &str = "pivotTable";
 
 /// Names of kept things that only this library needs. All others stand for something the user
 /// would miss, so other formats name them as a loss.
@@ -26,6 +33,8 @@ pub(crate) mod own {
     pub const PART: &str = ".part";
     /// Attributes of the protection of a sheet or workbook, with the hash of the password
     pub const PROTECTION: &str = ".protection";
+    /// `legacyDrawing`: the boxes that show comments
+    pub const BOXES: &str = ".legacyDrawing";
     /// The names by which macros know the workbook and its sheets
     pub const CODE_NAME: &str = ".codeName";
 }

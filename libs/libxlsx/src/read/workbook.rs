@@ -3,7 +3,7 @@ use super::{colour::Palette, sheet::{self, keep, Common}, strings, styles, tag::
 use crate::{own, FORMAT};
 use alloc::{borrow::ToOwned, collections::BTreeSet, format, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{Event, Reader}, Error, Limits, Package};
-use libsheet::{formula::{self, Expr}, sheet::Kept, workbook::Name, Grammar, Loss, SheetId, Workbook};
+use libsheet::{formula, sheet::Kept, workbook::Name, Area, Grammar, Loss, SheetId, Workbook};
 
 /// A workbook from a file.
 #[derive(Debug)]
@@ -124,6 +124,10 @@ fn outline(xml: &str, book: &mut Workbook) -> Result<(Vec<Entry>, Vec<Defined>),
                 hidden: flag(&tag, "hidden", false),
                 text: reader.text()?,
             }),
+            ("x", name @ ("externalReferences" | "pivotCaches" | "extLst")) => {
+                let xml = reader.capture()?;
+                book.kept.push(keep(name, &xml));
+            }
             _ => {}
         }
     }
@@ -136,34 +140,41 @@ fn define(book: &mut Workbook, names: Vec<Defined>, sheets: &[(SheetId, Option<S
         let sheet = defined.sheet.and_then(|place| sheets.get(place)).map(|(id, _)| *id);
         // Names are written for the first cell of a sheet.
         let home = sheet.unwrap_or(sheets[0].0);
-        let formula = formula::read_or_keep(book, home, defined.text.trim(), Grammar::XLSX);
         if let Some(own) = defined.name.strip_prefix("_xlnm.") {
-            if let (Some(tree), Some(sheet)) = (formula.tree(), sheet) {
-                paper(book, sheet, own, tree);
+            if let Some(sheet) = sheet {
+                paper(book, sheet, own, &defined.text);
             }
             continue;
         }
+        let formula = formula::read_or_keep(book, home, defined.text.trim(), Grammar::XLSX);
         if !defined.name.is_empty() && taken.insert((sheet, defined.name.to_lowercase())) {
             book.names.push(Name { name: defined.name, sheet, formula, hidden: defined.hidden });
         }
     }
 }
 
-/// Names that Excel keeps for itself: what is printed.
-fn paper(book: &mut Workbook, id: SheetId, name: &str, tree: &Expr) {
-    let Some(sheet) = book.sheet_mut(id) else { return };
+/// Names that Excel keeps for itself: what is printed. Several areas stand next to each other
+/// with commas, which is no formula.
+fn paper(book: &mut Workbook, id: SheetId, name: &str, text: &str) {
+    let mut quoted = false;
+    let parts = text.split(|c| {
+        quoted ^= c == '\'';
+        c == ',' && !quoted
+    });
+    let areas: Vec<Area> = parts.filter_map(|part| formula::read_area(book, id, part.trim(), Grammar::XLSX)).map(|(_, area)| area).collect();
+    let Some(paper) = book.sheet_mut(id).map(|sheet| &mut sheet.paper) else { return };
     match name {
         // Several areas are several pages; the model has one.
-        "Print_Area" => {
-            let mut area = None;
-            tree.each(&mut |e| area = area.or(e.area().map(|(_, area)| area)));
-            sheet.paper.area = area;
+        "Print_Area" => paper.area = areas.first().copied(),
+        "Print_Titles" => {
+            for area in areas {
+                if area.whole_rows() {
+                    paper.repeat_rows = Some((area.first.row, area.last.row));
+                } else if area.whole_columns() {
+                    paper.repeat_columns = Some((area.first.column, area.last.column));
+                }
+            }
         }
-        "Print_Titles" => tree.each(&mut |e| match e {
-            Expr::Rows(_, one, other) => sheet.paper.repeat_rows = Some((one.at.row.min(other.at.row), one.at.row.max(other.at.row))),
-            Expr::Columns(_, one, other) => sheet.paper.repeat_columns = Some((one.at.column.min(other.at.column), one.at.column.max(other.at.column))),
-            _ => {}
-        }),
         _ => {}
     }
 }

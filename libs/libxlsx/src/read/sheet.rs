@@ -1,6 +1,6 @@
 //! One sheet with its cells.
 use super::{condition, extras, strings::{self, Shared}, styles::Styles, tag::{areas, finite, flag, number}, text, NAMES};
-use crate::{own, FORMAT};
+use crate::{own, FORMAT, FOREIGN, PIVOT};
 use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 use libopc::{xml::{Event, Reader, Tag}, Error, Package, Relationship};
 use libsheet::{formula, sheet::{Column, Kept}, style::Font, At, Error as Wrong, Formula, Grammar, Loss, SheetId, StyleId, Value, Workbook};
@@ -50,8 +50,9 @@ pub fn read(book: &mut Workbook, id: SheetId, part: &str, common: &mut Common) -
     let mut reader = Reader::new(&xml, NAMES);
     let Event::Start(root) = reader.next()? else { return Err(Error::Damaged) };
     if root.key() != ("x", "worksheet") {
-        // Sheets that are only a chart, a dialog or old macros keep their place as an empty one.
-        common.lose("sheet", id);
+        // Sheets that are only a chart, a dialog or old macros keep their place as an empty one,
+        // and go back into the file as they are.
+        sheet_mut(book, id)?.kept.push(keep(FOREIGN, part));
         return Ok(());
     }
     sheet_mut(book, id)?.kept.push(keep(own::PART, part));
@@ -62,6 +63,10 @@ pub fn read(book: &mut Workbook, id: SheetId, part: &str, common: &mut Common) -
         } else {
             child(&tag, &mut reader, book, id, common, &links)?;
         }
+    }
+    // Nothing in the sheet itself names its pivot tables.
+    for link in links.iter().filter(|link| link.kind == PIVOT && !link.external) {
+        sheet_mut(book, id)?.kept.push(keep(PIVOT, &link.id));
     }
     extras::comments(book, id, &links, common)?;
     extras::hidden_by_filter(sheet_mut(book, id)?);
@@ -128,10 +133,11 @@ fn child(tag: &Tag, reader: &mut Reader, book: &mut Workbook, id: SheetId, commo
             reader.skip()
         }
         "headerFooter" => extras::header_footer(reader, &mut sheet_mut(book, id)?.paper),
-        // Pictures of comments, written anew with them
-        "legacyDrawing" | "phoneticPr" => reader.skip(),
+        "phoneticPr" => reader.skip(),
         _ => {
             let xml = reader.capture()?;
+            // The boxes of comments are written anew when the comments change.
+            let name = if name == "legacyDrawing" { own::BOXES } else { name };
             sheet_mut(book, id)?.kept.push(keep(name, &xml));
             Ok(())
         }
@@ -244,6 +250,10 @@ impl Cells<'_, '_> {
 
     fn cell(&mut self, tag: &Tag, reader: &mut Reader, at: At) -> Result<(), Error> {
         let style = self.common.style(tag, "s");
+        if tag.attr("", "vm").is_some() {
+            // Shares, countries and pictures inside of cells
+            self.common.lose("rich-value", self.id);
+        }
         let kind = tag.attr("", "t").unwrap_or("n");
         let outside = reader.depth() - 1;
         let (mut value, mut formula, mut runs) = (None, None, Vec::new());
