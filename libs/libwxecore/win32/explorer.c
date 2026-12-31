@@ -32,7 +32,7 @@ void mainCRTStartup(void) {
     while (*p == ' ' || *p == '\t') ++p;
     // The whole rest is one name, with or without quotes.
     if (*p && ShellExecuteW(0, 0, p, 0, 0, 1) <= 32) {
-        add(L"WXE cannot open this yet: "), add(p);
+        add(L"This cannot be opened yet: "), add(p);
         MessageBoxW(0, text, L"Explorer", 0x30);
     }
     ExitProcess(1);

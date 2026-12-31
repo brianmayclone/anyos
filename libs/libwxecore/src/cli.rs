@@ -771,26 +771,26 @@ pub fn show_error(message: &str) {
 
 /// `file` is what the program opens, a path of anyOS.
 fn open_link(config: &WxeConfig, path: &str, file: Option<&str>) -> Result<(), &'static str> {
-    let link = crate::start_menu::read(path).ok_or("WXE could not read this shortcut.")?;
+    let link = crate::start_menu::read(path).ok_or("This shortcut could not be read.")?;
     let program = crate::start_menu::program(config, &link).ok_or("The program of this shortcut is missing.")?;
     let mut arguments = link.arguments.clone();
     if let Some(file) = file {
         let file = crate::profile::shown(config, file);
         arguments = crate::file_types::arguments(&crate::start_menu::file_types(config), &link.target, &file);
     }
-    launch(&program, &[&arguments]).map(|_| ()).ok_or("WXE could not start this Windows program.")
+    launch(&program, &[&arguments]).map(|_| ()).ok_or("This Windows program could not be started.")
 }
 
 /// Desktop opens are always literal native paths, never CLI subcommands.
 pub fn open_document(path: &str) -> Result<(), &'static str> {
     if !path.starts_with('/') || path.len() > 255 || path.contains(['"', '\0', '\r', '\n']) {
-        return Err("WXE cannot open this file name.");
+        return Err("Windows programs with this file name cannot be opened.");
     }
     let ext = path.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
     let msi = ext.eq_ignore_ascii_case("msi");
     let link = ext.eq_ignore_ascii_case("lnk");
     if !msi && !link && !ext.eq_ignore_ascii_case("exe") {
-        return Err("WXE opens Windows programs and Windows Installer packages.");
+        return Err("Only Windows programs and Windows Installer packages can be opened here.");
     }
     wait_for_registry();
     if let Some(message) = crate::registry_store::trouble() {
@@ -798,7 +798,7 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     }
     let config = WxeConfig::load();
     if !ensure_runtime(&config) {
-        return Err("WXE setup failed. Check free space and run wxe repair.");
+        return Err("Windows support could not be set up. Check free space and run wxe repair.");
     }
     if link {
         return open_link(&config, path, None);
@@ -807,7 +807,7 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
         if let Some(problem) = program_problem(path) {
             return Err(problem);
         }
-        return launch(path, &[]).map(|_| ()).ok_or("WXE could not start this Windows program.");
+        return launch(path, &[]).map(|_| ()).ok_or("This Windows program could not be started.");
     }
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
