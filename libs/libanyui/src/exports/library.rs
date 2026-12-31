@@ -75,6 +75,7 @@ pub extern "C" fn anyui_init() -> u32 {
             tooltip_pending_id: None,
             tooltip_hover_start: 0,
             popup: None,
+            asked_menu: None,
             popup_seen: 0,
             drag: None,
             drag_release_pending: false,

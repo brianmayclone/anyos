@@ -404,6 +404,13 @@ fn secondary_click(
         control::EVENT_CONTEXT_MENU,
         pending_cbs,
     );
+    // The program may fill the menu for this place first.
+    if control::find_idx(&st.controls, target_id).is_some_and(|i| {
+        st.controls[i].get_event_callback(control::EVENT_CONTEXT_MENU).is_some()
+    }) {
+        st.asked_menu = Some((st.windows[wi], target_id, mx, my));
+        return;
+    }
 
     // Auto-attach a built-in Cut/Copy/Paste/Select All
     // context menu for text-input controls that don't
@@ -465,7 +472,50 @@ fn secondary_click(
         }
     }
 
-    // If control has a context menu, show it as a popup window
+    open_menu(st, wi, target_id, (mx, my), dyn_text_target);
+
+    // If we synthesized a built-in text-edit menu but the
+    // popup never opened (e.g. compositor::create_window
+    // failed), tear down the orphan ContextMenu and clear
+    // the temporary context_menu pointer.
+    if let Some(te_id) = dyn_text_target {
+        let popup_owns_menu = st
+            .popup
+            .as_ref()
+            .map(|p| p.owner_text_edit == Some(te_id))
+            .unwrap_or(false);
+        if !popup_owns_menu {
+            if let Some(te_idx) =
+                control::find_idx(&st.controls, te_id)
+            {
+                if let Some(orphan) =
+                    st.controls[te_idx].base().context_menu
+                {
+                    st.controls[te_idx].base_mut().context_menu =
+                        None;
+                    st.controls.retain(|c| c.id() != orphan);
+                }
+            }
+        }
+    }
+}
+
+/// Opens the menu whose program has just been told about the click.
+pub(crate) fn open_asked_menu(st: &mut AnyuiState) {
+    let Some((window, target, x, y)) = st.asked_menu.take() else { return };
+    if let Some(wi) = st.windows.iter().position(|w| *w == window) {
+        open_menu(st, wi, target, (x, y), None);
+    }
+}
+
+/// If the control has a context menu, show it as a popup window.
+fn open_menu(
+    st: &mut AnyuiState,
+    wi: usize,
+    target_id: ControlId,
+    (mx, my): (i32, i32),
+    text_target: Option<ControlId>,
+) {
     if let Some(idx2) = control::find_idx(&st.controls, target_id) {
         let row_menu = control::cast_ref::<
             crate::controls::tree_view::TreeView,
@@ -492,33 +542,8 @@ fn secondary_click(
             if let Some(menu) = control::find_idx(&st.controls, menu_id) {
                 st.controls[menu].base_mut().state = 0;
             }
-            let owner = dyn_text_target.map_or(popup::Owner::Menu, popup::Owner::TextEdit);
+            let owner = text_target.map_or(popup::Owner::Menu, popup::Owner::TextEdit);
             popup::open(st, wi, menu_id, (mx, my, 0, 0), popup_layout::Kind::Pointer, owner);
-        }
-    }
-
-    // If we synthesized a built-in text-edit menu but the
-    // popup never opened (e.g. compositor::create_window
-    // failed), tear down the orphan ContextMenu and clear
-    // the temporary context_menu pointer.
-    if let Some(te_id) = dyn_text_target {
-        let popup_owns_menu = st
-            .popup
-            .as_ref()
-            .map(|p| p.owner_text_edit == Some(te_id))
-            .unwrap_or(false);
-        if !popup_owns_menu {
-            if let Some(te_idx) =
-                control::find_idx(&st.controls, te_id)
-            {
-                if let Some(orphan) =
-                    st.controls[te_idx].base().context_menu
-                {
-                    st.controls[te_idx].base_mut().context_menu =
-                        None;
-                    st.controls.retain(|c| c.id() != orphan);
-                }
-            }
         }
     }
 }

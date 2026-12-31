@@ -238,6 +238,8 @@ pub(crate) struct DragSession {
 pub(crate) struct AnyuiState {
     pub controls: Vec<Box<dyn Control>>,
     pub next_id: ControlId,
+    /// A context menu that opens after the callbacks: window, control, place
+    pub asked_menu: Option<(ControlId, ControlId, i32, i32)>,
     /// Top-level window ControlIds.
     pub windows: Vec<ControlId>,
     /// Compositor window handles, parallel to `windows`.
