@@ -73,4 +73,17 @@ pub enum Command {
     /// What follows until `EndGroup` is drawn on its own and then as one.
     BeginGroup,
     EndGroup,
+    /// What follows is seen as much as this drawing is bright, or as much as it
+    /// covers. Without one everything is seen again. It ends with `Restore`.
+    Mask(Option<Mask>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mask {
+    /// In the coordinates of the command.
+    pub commands: Vec<Command>,
+    /// Brightness counts, otherwise alpha.
+    pub bright: bool,
+    /// Brightness where nothing is drawn.
+    pub below: f64,
 }

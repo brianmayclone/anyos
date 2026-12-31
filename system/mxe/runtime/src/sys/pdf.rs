@@ -77,6 +77,8 @@ pub unsafe extern "C" fn mxe_pdf_draw(document: *const Document, page: usize, wo
             }
             Command::BeginGroup => (20, vec![]),
             Command::EndGroup => (21, vec![]),
+            // The other side has no soft masks: everything is seen.
+            Command::Mask(_) => continue,
         };
         d.words.extend([code as f64, values.len() as f64]);
         d.words.extend(values);
