@@ -20,6 +20,9 @@ pub use origin::Origin;
 pub use read::read;
 pub use write::{losses, write};
 
+/// Places in all tables of a document. More than this is no text.
+const MOST_CELLS: usize = 1 << 22;
+
 /// The name in `Kept::format`.
 pub const FORMAT: &str = "odt";
 

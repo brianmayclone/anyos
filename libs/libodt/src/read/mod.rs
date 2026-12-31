@@ -9,7 +9,7 @@ mod lists;
 mod page;
 mod props;
 mod styles;
-mod table;
+pub(crate) mod table;
 
 pub(crate) use frame::signature;
 
@@ -60,6 +60,8 @@ pub(crate) struct State<'p> {
     comments: BTreeMap<String, usize>,
     tabs_from_indent: bool,
     repeated: usize,
+    /// Places in all tables, which the writer fills
+    cells: usize,
     tables: usize,
     /// Width of the text around the place that is being read
     room: i64,
@@ -102,6 +104,7 @@ impl<'p> State<'p> {
             comments: BTreeMap::new(),
             tabs_from_indent: true,
             repeated: 0,
+            cells: 0,
             tables: 0,
             room: 0,
             known_defaults: None,
@@ -126,10 +129,15 @@ impl<'p> State<'p> {
         }
     }
 
-    /// How many of `count` equal things may still be made.
+    /// How many of `count` equal things may still be made. The first one stands in the file.
     fn repeat(&mut self, count: usize) -> Result<usize, Error> {
-        self.repeated = self.repeated.saturating_add(count);
+        self.repeated = self.repeated.saturating_add(count.saturating_sub(1));
         if self.repeated > MOST_REPEATED { Err(libopc::Error::TooLarge.into()) } else { Ok(count) }
+    }
+
+    fn more_cells(&mut self, count: usize) -> Result<(), Error> {
+        self.cells = self.cells.saturating_add(count);
+        if self.cells > crate::MOST_CELLS { Err(libopc::Error::TooLarge.into()) } else { Ok(()) }
     }
 
     fn story(&mut self, blocks: Vec<Block>, author: &str, date: &str) -> usize {

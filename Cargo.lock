@@ -2406,6 +2406,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libmsdoc"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libdocx",
+ "libole",
+ "libzip",
+]
+
+[[package]]
 name = "libmsstore"
 version = "0.1.0"
 dependencies = [

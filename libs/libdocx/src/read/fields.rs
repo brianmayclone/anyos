@@ -44,6 +44,23 @@ impl Fields {
         self.open.iter().rev().find_map(|open| if let State::Link(link) = &open.state { link.clone() } else { None })
     }
 
+    /// The instruction that is being read
+    pub fn instruction(&self) -> Option<&str> {
+        self.open.last().filter(|open| matches!(open.state, State::Instruction)).map(|open| &*open.instruction)
+    }
+
+    /// Lets only the value of the innermost field stay, as ordinary text.
+    pub fn show_only(&mut self) {
+        if let Some(open) = self.open.last_mut() {
+            open.state = State::Done;
+        }
+    }
+
+    /// Whether text belongs to the instruction. DOC files do not tell it apart.
+    pub fn wants_instruction(&self) -> bool {
+        matches!(self.open.last(), Some(Open { state: State::Instruction, .. }))
+    }
+
     pub fn takes_text(&self) -> bool {
         match self.open.last() {
             Some(Open { state: State::Value(..), .. }) => true,

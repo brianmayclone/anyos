@@ -19,6 +19,13 @@ pub use origin::Origin;
 pub use read::read;
 pub use write::{losses, write};
 
+/// What DOC files have in common with this format
+pub mod office {
+    pub use crate::read::drawing::kind as picture_kind;
+    pub use crate::read::fields::{Fields, Step};
+    pub use crate::value::symbol;
+}
+
 /// The name in `Kept::format`.
 pub const FORMAT: &str = "docx";
 

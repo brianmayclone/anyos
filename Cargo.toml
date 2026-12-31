@@ -13,6 +13,7 @@ members = [
   "libs/libdocx",
   "libs/librtfdoc",
   "libs/libodt",
+    "libs/libmsdoc",
   "system/init",
   "system/svc",
   "system/webview",

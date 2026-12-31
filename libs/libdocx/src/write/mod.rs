@@ -358,7 +358,10 @@ fn each_kept(blocks: &[Block], each: &mut impl FnMut(&Kept)) {
                 }
                 _ => {}
             }),
-            Block::Table(table) => table.rows.iter().flat_map(|row| &row.cells).for_each(|cell| each_kept(&cell.blocks, each)),
+            Block::Table(table) => table.rows.iter().flat_map(|row| &row.cells).for_each(|cell| {
+                cell.kept.iter().for_each(|kept| each(kept));
+                each_kept(&cell.blocks, each);
+            }),
         }
     }
 }

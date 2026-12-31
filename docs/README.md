@@ -88,6 +88,7 @@ command-line tools and [libs](../libs/) for shared libraries.
 - [libcompositor API](libcompositor-api.md) · [libgl API](libgl-api.md) · [libm API](libm-api.md)
 - [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libopc](libopc.md) · [libole](libole.md) · [libdocx](libdocx.md) · [libpdf API](libpdf-api.md) · [librtf](librtf.md) · [anyPage and its libraries](anypage.md#structure) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md)
 - [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libopc](libopc.md) · [libole](libole.md) · [libdocx](libdocx.md) · [libodt](libodt.md) · [libpdf API](libpdf-api.md) · [librtf](librtf.md) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md)
+- [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libopc](libopc.md) · [libole](libole.md) · [libdocx](libdocx.md) · [libodt](libodt.md) · [libmsdoc](libmsdoc.md) · [libpdf API](libpdf-api.md) · [librtf](librtf.md) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md)
 - [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md) · [Recording](capture.md)
 - [CPU scheduling and power profiles](scheduler-power-management.md)
 - [Folders and documents](project-structure.md) · [Program templates and common patterns](app-templates.md) · [Terminal features](terminal-features.md) · [Rendering tests on the host](surf-host.md)
