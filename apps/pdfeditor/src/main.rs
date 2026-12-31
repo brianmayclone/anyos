@@ -5,7 +5,7 @@
 //!
 //! Layout: Toolbar (DOCK_TOP) | thumbnails (DOCK_LEFT) | pages (DOCK_FILL) |
 //! StatusBar (DOCK_BOTTOM). `libpages` shows the pages, `libpdfpages` knows
-//! what mouse and keys do with them.
+//! what mouse and keys do with them, and toolbar and menus are in `libpdfdesk`.
 
 #![no_std]
 #![no_main]
@@ -14,12 +14,12 @@ mod commands;
 mod dialogs;
 mod files;
 
-use anyos_std::i18n::{t, tf};
-use anyos_std::{format, String, Vec};
+use anyos_std::i18n::t;
+use anyos_std::{format, String};
 use commands::*;
 use libanyui_client as ui;
-use libpages::{Host, PageView, Paged, Reaction};
-use libpdfpages::{Kind, PdfPages};
+use libpages::{Host, PageView, Reaction};
+use libpdfdesk::{Bar, Desk, PdfPages};
 use ui::Widget;
 
 anyos_std::entry!(main);
@@ -38,19 +38,13 @@ pub struct Doc {
 pub struct App {
     pub win: ui::Window,
     pub menu: ui::MenuBar,
-    pub tools: Vec<(u32, &'static str, ui::IconButton)>,
-    pub colour: ui::ColorWell,
-    pub find: ui::SearchField,
+    pub bar: Bar,
     pub status: ui::View,
     pub facts: ui::Label,
     pub percent: ui::Label,
     pub empty: ui::View,
     pub view: PageView,
     pub doc: Option<Doc>,
-    /// The shape that the button of the toolbar draws.
-    pub shape: Kind,
-    /// A command that waits for the answer to a question.
-    pub again: Option<u32>,
 }
 
 /// The view finds its document here.
@@ -62,6 +56,17 @@ pub const HOST: Host = Host {
     after,
     window: || &app().win,
     clock: anyos_std::sys::uptime_ms,
+};
+
+pub const DESK: Desk = Desk {
+    host: HOST,
+    bar: || &mut app().bar,
+    pdf: || {
+        let a = app();
+        Some((&mut a.view, &mut a.doc.as_mut()?.pdf))
+    },
+    path: || app().doc.as_ref().map_or(String::new(), |d| if d.path.is_empty() { d.name.clone() } else { d.path.clone() }),
+    run: commands::run,
 };
 
 static mut APP: Option<App> = None;
@@ -94,26 +99,8 @@ fn main() {
 
 fn build(win: ui::Window) {
     let tc = ui::theme::colors();
-    let bar = ui::bars::toolbar(&win);
-    let mut tools = Vec::new();
-    for (id, glyph, tip) in commands::TOOLBAR {
-        if *id == 0 {
-            bar.add_separator();
-            continue;
-        }
-        let button = bar.add_tool(glyph, t(tip));
-        button.on_click(move |_| commands::run(*id));
-        tools.push((*id, *glyph, button));
-    }
-    let colour = ui::ColorWell::new();
-    colour.set_size(34, ui::bars::FIELD_H);
-    colour.set_tooltip(t("Color"));
-    bar.add(&colour);
-    let find = ui::SearchField::new();
-    find.set_dock(ui::DOCK_RIGHT);
-    find.set_size(170, ui::bars::FIELD_H);
-    find.set_placeholder(t("Search"));
-    bar.add(&find);
+    let bar = Bar::new(&win, DESK, commands::BUTTONS);
+    bar.show(true);
 
     let status = ui::bars::status_bar(&win);
     let percent = ui::bars::status_text(&status, ui::DOCK_RIGHT, 60, ui::TEXT_ALIGN_RIGHT);
@@ -150,7 +137,7 @@ fn build(win: ui::Window) {
 
     let menu = ui::MenuBar::set(win.id(), commands::menu().build());
     unsafe {
-        APP = Some(App { win, menu, tools, colour, find, status, facts, percent, empty, view, doc: None, shape: Kind::Square, again: None });
+        APP = Some(App { win, menu, bar, status, facts, percent, empty, view, doc: None });
     }
 }
 
@@ -166,17 +153,10 @@ fn tick() {
 
 /// After mouse and keys have changed something.
 fn after(what: &Reaction) {
-    let a = app();
     if what.subject || what.pages {
         changed();
     }
-    if !a.view.is_asking() {
-        // After a no the file is still signed, or the field is open again.
-        let agreed = !a.view.has_field() && a.doc.as_ref().is_some_and(|d| !d.pdf.has_to_ask());
-        if let Some(id) = a.again.take().filter(|_| agreed) {
-            commands::run(id);
-        }
-    }
+    DESK.after(what);
 }
 
 /// After a change of the file or of what is chosen: names, buttons and menus.
@@ -198,22 +178,7 @@ pub fn changed() {
 }
 
 pub fn status() {
-    let a = app();
-    let mut facts = String::new();
-    let mut percent = String::new();
-    if let Some(doc) = &a.doc {
-        facts = tf("Page {} / {}", &[&(a.view.page() + 1), &doc.pdf.pages()]);
-        let more = match doc.pdf.found() {
-            _ if !doc.pdf.is_looking() => doc.pdf.hint(a.view.page()).map(String::from),
-            (count, Some(now)) => Some(tf("Match {} of {}", &[&(now + 1), &count])),
-            _ => Some(t(if a.view.is_searching() { "Searching…" } else { "Nothing found" }).into()),
-        };
-        if let Some(more) = more {
-            facts.push_str("  ·  ");
-            facts.push_str(&more);
-        }
-        percent = format!("{} %", a.view.percent());
-    }
+    let (a, (facts, percent)) = (app(), DESK.facts());
     a.facts.set_text(&facts);
     a.percent.set_text(&percent);
 }
