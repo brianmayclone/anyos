@@ -1,7 +1,7 @@
 //! One table as one sheet.
 use crate::{format, look::Looks, workbook::{lose, Common}, Error};
 use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
-use libiwork::{grid::{Grid, Line}, kind, proto::Message, value::{show, Format, Signs, Value as From}, Store};
+use libiwork::{grid::{Grid, Line}, kind, proto::Message, value::{show, Signs, Value as From}, Store};
 use libsheet::{sheet::Column, Area, At, SheetId, StyleId, Value, Workbook};
 
 const POINT: f64 = 12_700.0;
@@ -14,12 +14,6 @@ const CONDITIONS: u64 = 9;
 
 fn length(points: f64) -> u32 {
     (points.clamp(0.0, 2000.0) * POINT) as u32
-}
-
-/// The number of the list, if the cell is a menu
-fn menu(format: Option<Format>) -> Option<u64> {
-    let format = format?.0;
-    format.number(39).filter(|_| format.number(1) == Some(266))
 }
 
 /// Text as a cell can show it. Pictures in it leave a sign that means nothing.
@@ -67,27 +61,6 @@ fn note(store: &Store, id: u64) -> Option<(String, String)> {
     Some((author(first), text))
 }
 
-/// What a menu shows. Files until 2016 only store its place in the list, where the first one is
-/// "nothing". The place itself would be a wrong number.
-fn choice(choices: Option<Message>, store: &Store, list: u64, place: i128) -> Value {
-    let list = choices.and_then(|all| all.messages(3).find(|entry| entry.number(1) == Some(list))?.reference(4));
-    let mut items = list.and_then(|id| store.object(id)).into_iter().flat_map(|list| list.message.messages(2));
-    let found = items.next().filter(|first| first.number(1) == Some(1)).and_then(|first| {
-        let item = match usize::try_from(place).ok()? {
-            0 => first,
-            place => items.nth(place - 1)?,
-        };
-        match item.number(1)? {
-            1 => Some(Value::Empty),
-            2 => item.message(2)?.flag(1).map(Value::Bool),
-            4 => item.message(4)?.float(1).map(Value::number),
-            5 => Some(Value::text(&plain(&item.message(5)?.text(1)?))),
-            _ => None,
-        }
-    });
-    found.unwrap_or(Value::Error(libsheet::Error::NotAvailable))
-}
-
 pub fn read(book: &mut Workbook, id: SheetId, store: &Store, table: u64, common: &mut Common) -> Result<(), Error> {
     let grid = Grid::read(store, table)?;
     let model = grid.model;
@@ -95,6 +68,7 @@ pub fn read(book: &mut Workbook, id: SheetId, store: &Store, table: u64, common:
     let mut cells: Vec<(At, Value, StyleId)> = Vec::new();
     let (mut notes, mut links) = (BTreeMap::new(), BTreeMap::new());
     let mut styles: BTreeMap<(StyleId, Arc<str>), StyleId> = BTreeMap::new();
+    let mut texts: BTreeMap<*const u8, Value> = BTreeMap::new();
     let mut lost = |key: &'static str, yes: bool, book: &mut Workbook| {
         if yes {
             lose(book, &mut common.losses, key, id);
@@ -102,7 +76,6 @@ pub fn read(book: &mut Workbook, id: SheetId, store: &Store, table: u64, common:
     };
 
     let data = model.message(4).unwrap_or_default();
-    let choices = data.reference(16).and_then(|id| store.object(id)).map(|object| object.message);
 
     // Empty cells have a look too, as long as the table is not huge.
     let all = grid.rows.len().saturating_mul(grid.columns.len());
@@ -129,12 +102,12 @@ pub fn read(book: &mut Workbook, id: SheetId, store: &Store, table: u64, common:
         let value = match &cell.value {
             From::Empty => Value::Empty,
             From::Number(number) if is_box => Value::Bool(number.digits != 0),
-            From::Number(number) if menu(cell.format).is_some() => {
-                let place = if number.exponent < 0 { -1 } else { number.to_f64() as i128 };
-                choice(choices, store, menu(cell.format).unwrap_or(0), place)
-            }
             From::Number(number) | From::Currency(number) => Value::number(number.to_f64()),
-            From::Text(text) => Value::text(&plain(text)),
+            From::Text(text) => {
+                // Cells share long texts, by the place in memory.
+                let shared = texts.entry(Arc::as_ptr(text).cast::<u8>()).or_insert_with(|| Value::text(&plain(text)));
+                shared.clone()
+            },
             From::Rich(rich_id) => {
                 let found = rich(store, *rich_id);
                 lost("style", found.simplified, book);

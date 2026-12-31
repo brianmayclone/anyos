@@ -61,7 +61,7 @@ is not published, so everything that is not understood is named as a loss.
 - Taken over: values, number formats, fonts, fills, lines, sizes, joined cells, fixed titles, comments, links
 - Formulas show the result that the file holds and do not calculate again. Named as `formula`
 - Menus show the chosen text. Older files only store its place in the list; if the list is missing the
-  cell shows `#N/A`, not the place
+  cell shows `#VALUE!`, not the place
 - Days before March of 1900 become texts, sheets cannot count them
 - Not taken over, but named: charts, pictures, text boxes, filters, conditional formats, lengths of time as `1h 5m`
 - Files with a password and files of Numbers '09 are refused with their own error

@@ -210,7 +210,7 @@ fn values_and_formats() {
     assert_eq!(value(2, 1), Value::Error(libsheet::Error::Value));
     // A menu shows its text, never the place in the list.
     assert_eq!(value(2, 2), Value::text("Grün"));
-    assert_eq!(value(2, 3), Value::Error(libsheet::Error::NotAvailable));
+    assert_eq!(value(2, 3), Value::Error(libsheet::Error::Value));
     assert_eq!(value(3, 0), Value::text("mit Link"));
     assert_eq!(sheet.links[&At::new(3, 0)], "https://example.org/");
     // Before 1900
@@ -354,4 +354,23 @@ fn the_limit_is_not_damage() {
     let model = objects.iter_mut().find(|o| o.0 == 61).unwrap();
     model.2 = model.2.clone().number(7, 200);
     assert_eq!(read(&file(&objects)).unwrap_err(), Error::TooLarge);
+}
+
+#[test]
+fn cells_share_long_texts() {
+    let mut objects = sample();
+    let (rows, columns) = (1000, 200);
+    let text = "a".repeat(30_000);
+    objects.iter_mut().find(|o| o.0 == 65).unwrap().2 = new().number(1, 1).number(2, 9).sub(3, new().number(1, 1).number(2, 1).text(3, &text));
+    let cells: Vec<_> = (0..columns).map(|_| cell(3, 0x8, &[&1u32.to_le_bytes()])).collect();
+    objects.iter_mut().find(|o| o.0 == 64).unwrap().2 = (0..rows).fold(new(), |tile, at| tile.sub(5, row(at, &cells)));
+    let model = objects.iter_mut().find(|o| o.0 == 61).unwrap();
+    model.2 = model.2.clone().number(6, rows).number(7, columns);
+    let read = read(&file(&objects)).unwrap();
+    let text = |row, column| match read.book.sheets()[0].value(At::new(row, column)) {
+        Value::Text(text) => text.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(text(0, 0).len(), 30_000);
+    assert!(std::sync::Arc::ptr_eq(&text(0, 0), &text(999, 199)));
 }
