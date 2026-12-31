@@ -9675,8 +9675,8 @@
   "{} word": "{} Wort",
   "{} character": "{} Zeichen",
   "{} characters": "{} Zeichen",
-  "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Die Seiten verschwinden. Ihr Inhalt bleibt in der Datei, bis du die übrigen Seiten als neue Datei sicherst.",
-  "The page disappears. Its content stays in the file until you save the other pages as a new file.": "Die Seite verschwindet. Ihr Inhalt bleibt in der Datei, bis du die übrigen Seiten als neue Datei sicherst.",
+  "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Die Seiten verschwinden. Ihr Inhalt bleibt in der Datei, bis du die übrigen Seiten als neue Datei speicherst.",
+  "The page disappears. Its content stays in the file until you save the other pages as a new file.": "Die Seite verschwindet. Ihr Inhalt bleibt in der Datei, bis du die übrigen Seiten als neue Datei speicherst.",
   "Select all": "Alles auswählen",
   "Save as…": "Speichern unter …",
   "Actual size": "Originalgröße"
