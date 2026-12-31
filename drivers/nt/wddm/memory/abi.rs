@@ -403,6 +403,19 @@ pub struct InitContext {
     pub address: u64,
 }
 
+/// ExplicitResidencyNotification in DXGK_ALLOCATIONINFOFLAGS: the driver has to hear
+/// where such memory is, or that it is gone.
+pub const TELL_PLACE: u32 = 0x1_0000;
+
+/// DXGK_BUILDPAGINGBUFFER_NOTIFYRESIDENCY. `place` is all zero when it goes away.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Residency {
+    pub allocation: u64,
+    pub place: Physical,
+    pub there: u32,
+}
+
 /// DXGK_BUILDPAGINGBUFFER_UPDATECONTEXTALLOCATION
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -526,6 +539,7 @@ pub union Work {
     pub unmap: UnmapAperture,
     pub init: InitContext,
     pub context: UpdateContext,
+    pub residency: Residency,
     pub reserved: [u32; 64],
 }
 

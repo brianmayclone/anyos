@@ -37,6 +37,7 @@ impl<G: Ground> Engine<G> {
         let id = self.hold_pages(SYSTEM as u32, info, &mut None)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
+            a.visible = false;
         }
         if let Err(why) = self.bring_own(id) {
             self.books.allocations.remove(&id);
@@ -163,6 +164,9 @@ impl<G: Ground> Engine<G> {
             return Ok(());
         }
         let mut list = Vec::new();
+        if self.books.allocations.get(&id).is_some_and(|a| a.told) {
+            list.push(Operation::Residency { allocation: id, at: None });
+        }
         for range in &ranges {
             paging::view(&mut list, &self.books, None, range, None)?;
         }

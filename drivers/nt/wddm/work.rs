@@ -7,7 +7,7 @@
 //! code runs in host tests.
 use super::memory::{
     abi::{
-        can, mode, operation, Entry, Fill, Flush, InitContext, UpdateContext, MapAperture, Paging, Physical, SegmentId, Transfer, UnmapAperture,
+        can, mode, operation, Entry, Fill, Flush, InitContext, UpdateContext, MapAperture, Paging, Physical, Residency, SegmentId, Transfer, UnmapAperture,
         UpdateTable, Work, REPEAT,
     },
     paging::{Entries, Operation},
@@ -277,6 +277,14 @@ fn fill(
             let segment = SegmentId::card(at.segment).ok_or(Unknown)?;
             work.init = InitContext { allocation: name(allocation)?, segment, offset: at.offset, seen: 0, address };
             operation::INIT_CONTEXT
+        }
+        Operation::Residency { allocation, at } => {
+            let place = match at {
+                Some(at) => Physical::card(at).ok_or(Unknown)?,
+                None => Physical::default(),
+            };
+            work.residency = Residency { allocation: name(allocation)?, place, there: at.is_some().into() };
+            operation::NOTIFY_RESIDENCY
         }
         Operation::Context { address, bytes, private, private_bytes } => {
             work.context = UpdateContext { address, bytes, private, private_bytes };
