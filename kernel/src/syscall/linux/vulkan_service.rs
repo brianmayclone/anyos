@@ -43,9 +43,9 @@ pub(super) fn dispatch([a, b, c, op, d, e]: [u64; 6]) -> u64 {
             let Some(data) = helpers::copy_user_bytes(a, CAPS_BYTES, CAPS_BYTES) else { return linux_err(EFAULT) };
             let mut caps = [0; CAPS_BYTES];
             caps.copy_from_slice(&data);
-            if service::register(caps) { 0 } else { linux_err(EBUSY) }
+            if service::register(caps, None) { 0 } else { linux_err(EBUSY) }
         }
-        (JOIN, 0) if [a, c] == [0; 2] => if service::join() { 0 } else { linux_err(EBUSY) },
+        (JOIN, 0) if [a, c] == [0; 2] => if service::join(None) { 0 } else { linux_err(EBUSY) },
         (NEXT, n) if n == (JOB_BYTES + COMMANDS) as u64 && c == 0 => {
             if !helpers::is_user_range_writable(a, JOB_BYTES as u64) {
                 return linux_err(EFAULT);

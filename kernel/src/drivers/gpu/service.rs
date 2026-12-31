@@ -155,6 +155,8 @@ impl Worker {
 type Process = (u32, u64);
 struct Service {
     owner: u64,
+    /// The Windows program that it is, by its first thread. None for the one of Linux.
+    program: Option<u32>,
     caps: [u8; CAPS_BYTES],
     queue: VecDeque<Order>,
     waiting: Vec<Waiting>,
@@ -556,8 +558,9 @@ pub fn fence(instance: u32, timeline: u32, number: u64) -> bool {
 
 // ── For the service ─────────────────────────────────────────────────────
 
-/// The calling process is the graphics service from now on.
-pub fn register(caps: [u8; CAPS_BYTES]) -> bool {
+/// The calling process is the graphics service from now on. `program`: its first
+/// thread if it is a Windows program.
+pub fn register(caps: [u8; CAPS_BYTES], program: Option<u32>) -> bool {
     let Some(owner) = space() else { return false };
     {
         let mut guard = SERVICE.lock();
@@ -565,7 +568,7 @@ pub fn register(caps: [u8; CAPS_BYTES]) -> bool {
             return false;
         }
         *guard = Some(Service {
-            owner, caps, queue: VecDeque::new(), waiting: Vec::new(), workers: Vec::new(), clients: Vec::new(),
+            owner, program, caps, queue: VecDeque::new(), waiting: Vec::new(), workers: Vec::new(), clients: Vec::new(),
             watches: Vec::new(),
         });
     }
@@ -593,11 +596,13 @@ pub fn retire() -> bool {
     true
 }
 
-/// The calling process is one more worker from now on.
-pub fn join() -> bool {
+/// The calling process is one more worker from now on. `creator`: the Windows
+/// program that has started it. It has to be the service that runs now, and a
+/// worker of the one kind never joins a service of the other.
+pub fn join(creator: Option<u32>) -> bool {
     let Some(owner) = space() else { return false };
     let mut guard = SERVICE.lock();
-    let Some(service) = guard.as_mut().filter(|s| s.owner != owner) else { return false };
+    let Some(service) = guard.as_mut().filter(|s| s.owner != owner && s.program == creator) else { return false };
     let spare = service.workers.iter().filter(|w| w.instance == 0).count();
     if spare >= SPARE || service.workers.len() >= WORKERS || service.workers.iter().any(|w| w.owner == owner) {
         return false;

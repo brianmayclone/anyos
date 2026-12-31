@@ -87,10 +87,14 @@ def main():
                 time.sleep(1)
             if args.windows and not args.broken:
                 guest.command("wxe run /system/bin/probe64.exe c:/anyos-test/driver.dll 20", expected_status=0)
+            if not args.broken:
+                # The service runs, but it has not started this program.
+                guest.command("wxe run /system/bin/graphics-service.exe /work 0 c:/anyos-test/driver.json", expected_status=1)
             drawn = [(p.stem, guest.command(f"wxe run /system/bin/d3d{i}.exe", expected_status=0)) for i, p in enumerate(args.direct3d)]
     log = (args.output / "verify.log").read_bytes()
     check(b"Graphics service: starts with the Windows driver" in log, "the service for Windows was not started")
     check((b"the Windows driver does not work" in log) == args.broken, "wrong service in use")
+    check(args.broken or b"graphics service: no worker" in log, "a program of somebody else became a worker")
     for name, output in results:
         (args.output / f"{name.replace(' ', '-')}.log").write_bytes(output)
         check(b"PROBE PASS" in output, f"{name}: no correct picture")

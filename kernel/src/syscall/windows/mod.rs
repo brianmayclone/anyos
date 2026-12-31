@@ -322,6 +322,8 @@ struct WxeProcessState {
     throttling: [u32; 2],
     pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
+    /// First thread of the Windows program that has started this one
+    creator: Option<u32>,
     session: u32,
     /// Without a desktop, see `background`
     background: bool,
@@ -376,14 +378,25 @@ struct WxeProcessState {
 static WXE_PROCESSES: Spinlock<Vec<WxeProcessState>> = Spinlock::new(Vec::new());
 
 pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16, console: bool, boost: i8) {
-    if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+    let own = current_process_pd();
+    let mut table = WXE_PROCESSES.lock();
+    let creator = table.iter().find(|p| Some(p.pd) == own).and_then(|p| p.identity).map(|i| i.0);
+    if let Some(process) = table.iter_mut().find(|p| p.pd == pd) {
         process.boost = boost;
         process.ui.input_idle |= console;
         process.identity = Some((pid, uid));
+        process.creator = creator;
         process.handles.status.uid.store(u32::from(uid), core::sync::atomic::Ordering::Relaxed);
         process.handles.status.wow64
             .store(process.pe32_imports.is_some(), core::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// First thread of the Windows program that has started the calling one. It may
+/// have ended, but no other program gets its number.
+fn creator() -> Option<u32> {
+    let own = current_process_pd()?;
+    WXE_PROCESSES.lock().iter().find(|p| p.pd == own)?.creator
 }
 
 pub fn register_process(init: WxeProcessInit) {
@@ -424,6 +437,7 @@ pub fn register_process(init: WxeProcessInit) {
         throttling: [0; 2],
         pe32_imports: init.pe32_imports,
         identity: None,
+        creator: None,
         session: init.place.session,
         background: init.place.background,
         rules: 0,

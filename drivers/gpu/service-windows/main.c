@@ -212,10 +212,10 @@ static DWORD WINAPI watch(void *unused)
    }
 }
 
-static int worker(uint64_t number, HANDLE taken, const char *description)
+static int worker(HANDLE taken, const char *description)
 {
    static const struct vkr_renderer_callbacks callbacks = { message, retired };
-   if (!door(JOIN, number, 0, 0)) {
+   if (!door(JOIN, 0, 0, 0)) {
       say("no worker");
       return 1;
    }
@@ -301,26 +301,26 @@ static int service(const char *description)
    /* After the standard ones: rings wake whoever sleeps, see the patch. */
    _Static_assert(sizeof caps.venus == 160, "words[40] is free");
    caps.words[40] = 1;
-   const uint64_t number = door(REGISTER, (uint64_t)&caps, sizeof caps, 0);
-   if (!number) {
+   if (!door(REGISTER, (uint64_t)&caps, sizeof caps, 0)) {
       say("not accepted by the kernel");
       return 1;
    }
    /* For each spare worker its process and the event that it has work. */
    HANDLE wait[2 * SPARE] = { 0 };
-   SECURITY_ATTRIBUTES inherit = { sizeof inherit, NULL, TRUE };
    for (int i = 0; i < SPARE; i++)
-      if (!(wait[SPARE + i] = CreateEventA(&inherit, FALSE, FALSE, NULL)))
+      if (!(wait[SPARE + i] = CreateEventA(NULL, FALSE, FALSE, NULL)))
          return 1;
    for (;;) {
       bool all = true;
       for (int i = 0; i < SPARE; i++) {
          if (wait[i])
             continue;
-         char arguments[96];
-         snprintf(arguments, sizeof arguments, "/work %llu %llu", (unsigned long long)number,
-                  (unsigned long long)(uintptr_t)wait[SPARE + i]);
+         char arguments[64];
+         snprintf(arguments, sizeof arguments, "/work %llu", (unsigned long long)(uintptr_t)wait[SPARE + i]);
+         /* A worker only gets its own event, or it could make the service start others all the time. */
+         SetHandleInformation(wait[SPARE + i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
          wait[i] = again(arguments, description);
+         SetHandleInformation(wait[SPARE + i], HANDLE_FLAG_INHERIT, 0);
          all = all && wait[i];
       }
       if (!all) {
@@ -355,9 +355,8 @@ int main(void)
       return capabilities((HANDLE)(uintptr_t)section, end + strspn(end, " "));
    }
    if (!strncmp(line, "/work ", 6)) {
-      const uint64_t number = strtoull(line + 6, &end, 10);
-      const uint64_t taken = strtoull(end, &end, 10);
-      return worker(number, (HANDLE)(uintptr_t)taken, end + strspn(end, " "));
+      const uint64_t taken = strtoull(line + 6, &end, 10);
+      return worker((HANDLE)(uintptr_t)taken, end + strspn(end, " "));
    }
    return *line ? service(line) : 1;
 }

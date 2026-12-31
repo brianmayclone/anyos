@@ -124,8 +124,10 @@ Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
 may write to it. The driver manager writes it at every start, once the driver in
 the kernel works.
 
-Only the process that the kernel has started can become the service, and only its
-own workers can join. Before the first job the kernel takes all rights from a
+Only the process that the kernel has started can become the service, and only
+programs that it has started itself can join as workers. Until its first job a
+worker, and with it the Vulkan driver, has the rights of the system, because the
+driver still reads its files. Before that job the kernel takes all rights from a
 worker: files, network, other programs and new processes. It still reaches the
 graphics driver, so the checks of the `D3DKMT` functions protect the kernel.
 

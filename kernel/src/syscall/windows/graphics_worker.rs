@@ -3,26 +3,25 @@
 //! for Windows: service 0x0344 of `drivers/gpu/service-windows`. The same jobs
 //! as in linux/vulkan_service.rs, see docs/graphics-api.md.
 //!
-//! Only the program that the kernel has started for this may be the service. It
-//! gets a number that its own workers show to join. From its first job on a
+//! Only the program that the kernel has started for this may be the service, and
+//! only programs that it has started itself join as workers. From its first job on a
 //! worker has no rights left: no files, no network, no other program, no child.
 use crate::{
     drivers::gpu::{service::{self, Memory, CAPS_BYTES, COMMANDS, JOB_BYTES}, service_start},
     fs::vfs::shm::Anonymous,
     syscall::{handlers::helpers, linux::{futex_wait_word, futex_wake_addr, vulkan_service}},
-    task::{restriction::{Restriction, JOB_CHILDLESS}, scheduler},
+    task::{capabilities::CAP_SYSTEM, restriction::{Restriction, JOB_CHILDLESS}, scheduler},
 };
-use core::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) const CALL: u32 = 0x0344;
 
-/// a: capabilities, b: their size. Returns the number for the workers.
+/// a: capabilities, b: their size
 const REGISTER: u32 = 0;
 /// a: where the job goes, b: room. The first one locks the worker in.
 const NEXT: u32 = 1;
 /// a: job, b: success, c: address of the memory or 0
 const ANSWER: u32 = 2;
-/// a: the number from REGISTER
+/// Become a worker of the service that has started this program.
 const JOIN: u32 = 3;
 /// a: timeline, b: number up to which it is done
 const REACHED: u32 = 4;
@@ -38,13 +37,11 @@ const WAKE: u32 = 8;
 /// As much as one mapping of a program may have, see syscall/vulkan.rs.
 const MOST: u64 = 256 << 20;
 
-static NUMBER: AtomicU64 = AtomicU64::new(0);
-
 /// Zero means refused, for NEXT also that there is no job now.
 pub(super) fn call(op: u32, a: u64, b: u64, c: u64) -> u64 {
     match op {
-        REGISTER => register(a, b).unwrap_or(0),
-        JOIN => (a != 0 && a == NUMBER.load(Ordering::Acquire) && service::join()) as u64,
+        REGISTER => (register(a, b) == Some(true)) as u64,
+        JOIN => (is_system() && super::creator().is_some_and(|by| service::join(Some(by)))) as u64,
         _ if !service::is_worker() => 0,
         NEXT => next(a, b) as u64,
         ANSWER => answer(a, b, c) as u64,
@@ -65,17 +62,17 @@ pub(super) fn call(op: u32, a: u64, b: u64, c: u64) -> u64 {
     }
 }
 
-fn register(at: u64, bytes: u64) -> Option<u64> {
-    if !service_start::is_ours(scheduler::current_tid()) || bytes != CAPS_BYTES as u64 {
+fn is_system() -> bool {
+    scheduler::current_thread_capabilities() & CAP_SYSTEM != 0 && scheduler::current_thread_uid() == 0
+}
+
+fn register(at: u64, bytes: u64) -> Option<bool> {
+    let own = scheduler::current_tid();
+    if !service_start::is_ours(own) || bytes != CAPS_BYTES as u64 {
         return None;
     }
     let caps = helpers::copy_user_bytes(at, CAPS_BYTES, CAPS_BYTES)?.try_into().ok()?;
-    let mut number = [0; 8];
-    crate::random::fill_random(&mut number);
-    let number = u64::from_le_bytes(number) | 1;
-    // Before the workers of an earlier service could join this one.
-    NUMBER.store(number, Ordering::Release);
-    service::register(caps).then_some(number)
+    Some(service::register(caps, Some(own)))
 }
 
 fn next(at: u64, room: u64) -> bool {
@@ -116,9 +113,9 @@ fn answer(id: u64, good: u64, at: u64) -> bool {
 }
 
 fn unshare(at: u64, bytes: u64) -> bool {
-    let Some(file) = service::shared(at, true) else { return false };
+    let Some(file) = service::shared(at, false) else { return false };
     let size = file.data.lock().object.size;
-    size == bytes && vulkan_service::hide(at, bytes)
+    size == bytes && service::shared(at, true).is_some() && vulkan_service::hide(at, bytes)
 }
 
 fn share(bytes: u64) -> Option<u64> {
