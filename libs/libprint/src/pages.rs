@@ -124,10 +124,10 @@ impl Page {
             return None;
         }
         self.charge(pixels.len())?;
-        let pixels = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        let pixels: Vec<u8> = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
         self.writer.draw(&Command::Save);
         self.writer.draw(&Command::Transform([w, 0., 0., -h, x, y + h]));
-        self.writer.draw(&Command::Picture(Picture { width, height, pixels, stencil: false }));
+        self.writer.draw(&Command::Picture(Picture { width, height, pixels: pixels.into(), stencil: false }));
         self.writer.draw(&Command::Restore);
         Some(())
     }
