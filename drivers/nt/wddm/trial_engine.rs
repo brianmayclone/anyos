@@ -3,7 +3,7 @@
 //! fill memory of its card, look at that of others, and let the card hang. The
 //! commands are those of this driver, so no other card may get them.
 use super::{
-    engine::{Engine, Error, Outcome, Wish},
+    engine::{Engine, Error, Mode, Outcome, Wish},
     ground::Kernel,
     memory::PAGE,
 };
@@ -77,8 +77,39 @@ pub(super) fn run(engine: &mut Engine<Kernel>) {
     }
 }
 
+/// Draws a picture in two steps, and compares every point with memory of the card.
+fn screen(engine: &mut Engine<Kernel>, width: u32, height: u32) -> Result<(), &'static str> {
+    let mode = Mode { width, height, refresh: (60, 1), source: 0, node: 0 };
+    let mut screen = engine.add_screen(mode).map_err(|_| "a screen")?;
+    let (w, h) = (width as i32, height as i32);
+    let points: Vec<u32> = (0..width * height).map(|i| i * 77 + 1).collect();
+    for part in [[0, 0, w, h / 2], [0, h / 2, w, h]] {
+        check(engine.draw_screen(&mut screen, &points, &[part]) == Ok(true), "drawing the screen")?;
+        let mut left = 8_000;
+        while engine.poll().is_empty() {
+            left -= 1;
+            check(left != 0, "the end of a picture")?;
+            engine.rest();
+        }
+    }
+    let at = engine.card().segments[0].cpu + engine.scanout(&screen).map_err(|_| "its place")?.address;
+    let shown = physmap::phys_to_virt(PhysAddr::new(at)).ok_or("its address")?.cast::<u32>();
+    // The test driver puts this between two rows.
+    let row = (width as usize * 4).next_multiple_of(256) / 4 + 64;
+    let right = |i: usize| {
+        let (x, y) = (i % width as usize, i / width as usize);
+        unsafe { shown.add(y * row + x).read_volatile() == points[i] }
+    };
+    check((0..points.len()).all(right), "the points of the screen")?;
+    engine.remove_screen(screen);
+    Ok(())
+}
+
 fn all(engine: &mut Engine<Kernel>) -> Result<(), &'static str> {
     for round in 0..2 {
+        // Through an aperture, and written on the card. Later again after a reset.
+        screen(engine, 301, 40)?;
+        screen(engine, 77, 33)?;
         let one = program(engine).map_err(|_| "the first program")?;
         let two = program(engine).map_err(|_| "the second program")?;
         // More than fits into one copy window of the test driver's buffer
