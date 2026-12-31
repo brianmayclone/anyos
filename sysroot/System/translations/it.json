@@ -9634,7 +9634,6 @@
   "Save as plain text?": "Salvare come testo semplice?",
   "Save the changes in {}?": "Salvare le modifiche in {}?",
   "Sections with their own columns, margins or headers": "Sezioni con colonne, margini o intestazioni proprie",
-  "Selection: words {}, characters {}": "Selezione: parole {}, caratteri {}",
   "Space after (pt)": "Spazio dopo (pt)",
   "Space before (pt)": "Spazio prima (pt)",
   "Spacing...": "Spaziatura…",
@@ -9650,6 +9649,9 @@
   "{} is damaged and cannot be opened.": "{} è danneggiato e non può essere aperto.",
   "{} is no text.": "{} non è un testo.",
   "{} is too large for this program.": "{} è troppo grande per questo programma.",
-  "Words {}, characters {}": "Parole {}, caratteri {}",
-  "Write letters and other formatted texts": "Scrivere lettere e altri testi formattati"
+  "Write letters and other formatted texts": "Scrivere lettere e altri testi formattati",
+  "{} word": "{} parola",
+  "{} words": "{} parole",
+  "{} character": "{} carattere",
+  "{} characters": "{} caratteri"
 }

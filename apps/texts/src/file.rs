@@ -97,7 +97,7 @@ pub fn unless_unsaved(then: impl FnOnce() + 'static) {
     }
     let question = tf("Save the changes in {}?", &[&app().file.borrow().name()]);
     let answers = [t("Save"), t("Don't Save"), t("Cancel")];
-    ask(t("Save changes"), &question, t("Your changes are lost if you do not save them."), &answers, |answer| {
+    ask(t("Save"), &question, t("Your changes are lost if you do not save them."), &answers, |answer| {
         match answer {
             0 => save_then(then),
             1 => then(),

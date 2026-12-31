@@ -9471,7 +9471,6 @@
   "Save as plain text?": "Als reinen Text speichern?",
   "Save the changes in {}?": "Änderungen in {} speichern?",
   "Sections with their own columns, margins or headers": "Abschnitte mit eigenen Spalten, Rändern oder Kopfzeilen",
-  "Selection: words {}, characters {}": "Auswahl: Wörter {}, Zeichen {}",
   "Space after (pt)": "Abstand danach (pt)",
   "Space before (pt)": "Abstand davor (pt)",
   "Spacing...": "Abstände …",
@@ -9487,6 +9486,9 @@
   "{} is damaged and cannot be opened.": "{} ist beschädigt und kann nicht geöffnet werden.",
   "{} is no text.": "{} ist kein Text.",
   "{} is too large for this program.": "{} ist zu groß für dieses Programm.",
-  "Words {}, characters {}": "Wörter {}, Zeichen {}",
-  "Write letters and other formatted texts": "Briefe und andere formatierte Texte schreiben"
+  "Write letters and other formatted texts": "Briefe und andere formatierte Texte schreiben",
+  "{} word": "{} Wort",
+  "{} words": "{} Wörter",
+  "{} character": "{} Zeichen",
+  "{} characters": "{} Zeichen"
 }

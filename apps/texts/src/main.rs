@@ -116,7 +116,9 @@ fn update() {
     let (words, letters) = (s.editor.prop(RichProp::Words), s.editor.prop(RichProp::Letters));
     let now = if selected { (version, words, letters) } else { (version, 0, 0) };
     if s.shown.replace(now) != now || !selected {
-        let text = if selected { "Selection: words {}, characters {}" } else { "Words {}, characters {}" };
-        s.count.set_text(&tf(text, &[&words, &letters]));
+        let words_text = tf(if words == 1 { "{} word" } else { "{} words" }, &[&words]);
+        let letters_text = tf(if letters == 1 { "{} character" } else { "{} characters" }, &[&letters]);
+        let text = alloc::format!("{words_text}, {letters_text}");
+        s.count.set_text(&if selected { tf("Selected: {}", &[&text]) } else { text });
     }
 }
