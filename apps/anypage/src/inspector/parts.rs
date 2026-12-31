@@ -13,15 +13,57 @@ use ui::{IconType, Widget};
 
 pub const MARGIN: i32 = 14;
 /// Width of what stands in a row.
-pub const ROOM: u32 = 232;
+pub const ROOM: u32 = 246;
 const ROW: u32 = 36;
+
+/// What the colour of a control stands for.
+#[derive(Clone, Copy)]
+pub enum Role {
+    Ground,
+    Text,
+    Quiet,
+    /// A symbol, marked or not.
+    Icon(&'static str, bool),
+    /// The cross that takes a colour away.
+    Cross,
+}
+
+struct Painted(RefCell<Vec<(u32, Role)>>);
+// There is one thread.
+unsafe impl Sync for Painted {}
+static PAINTED: Painted = Painted(RefCell::new(Vec::new()));
+
+/// Gives a control its colour, now and whenever the user changes between light and dark.
+pub fn paint(control: &impl Widget, role: Role) {
+    let mut all = PAINTED.0.borrow_mut();
+    match all.iter_mut().find(|p| p.0 == control.id()) {
+        Some(known) => known.1 = role,
+        None => all.push((control.id(), role)),
+    }
+    colour(control.id(), role);
+}
+
+pub fn repaint() {
+    PAINTED.0.borrow().iter().for_each(|(id, role)| colour(*id, *role));
+}
+
+fn colour(id: u32, role: Role) {
+    let tc = ui::theme::colors();
+    let control = ui::Control::from_id(id);
+    match role {
+        Role::Ground => control.set_color(tc.sidebar_bg),
+        Role::Text => control.set_text_color(tc.text),
+        Role::Quiet => control.set_text_color(tc.text_secondary),
+        Role::Icon(glyph, on) => ui::IconButton::from_id(id).set_system_icon(glyph, IconType::Outline, if on { tc.accent } else { tc.text }, 18),
+        Role::Cross => ui::IconButton::from_id(id).set_system_icon("x", IconType::Outline, tc.text_secondary, 16),
+    }
+}
 
 /// A page of the inspector that scrolls in a low window.
 pub fn page(panel: &ui::View) -> (ui::ScrollView, ui::View) {
     let (scroll, body) = ui::form::scroll_page(panel);
-    let ground = ui::theme::colors().sidebar_bg;
-    scroll.set_color(ground);
-    body.set_color(ground);
+    paint(&scroll, Role::Ground);
+    paint(&body, Role::Ground);
     (scroll, body)
 }
 
@@ -30,13 +72,13 @@ pub fn group(page: &ui::View, title: &str) -> ui::View {
     let group = ui::View::new();
     group.set_dock(ui::DOCK_TOP);
     group.set_auto_size(true);
-    group.set_color(ui::theme::colors().sidebar_bg);
+    paint(&group, Role::Ground);
     let head = ui::Label::new(t(title));
     head.set_dock(ui::DOCK_TOP);
     head.set_size(ROOM, 20);
     head.set_margin(MARGIN, 10, MARGIN, 4);
     head.set_font_size(12);
-    head.set_text_color(ui::theme::colors().text_secondary);
+    paint(&head, Role::Quiet);
     group.add(&head);
     page.add(&group);
     group
@@ -46,7 +88,7 @@ pub fn row(group: &ui::View) -> ui::View {
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(ROOM + 2 * MARGIN as u32, ROW);
-    row.set_color(ui::theme::colors().sidebar_bg);
+    paint(&row, Role::Ground);
     group.add(&row);
     row
 }
@@ -64,7 +106,7 @@ pub fn caption(row: &ui::View, text: &str) {
     label.set_position(MARGIN, 9);
     label.set_size(CONTROL as u32 - 6, 18);
     label.set_font_size(13);
-    label.set_text_color(ui::theme::colors().text);
+    paint(&label, Role::Text);
     label.set_tooltip(t(text));
     row.add(&label);
 }
@@ -110,18 +152,17 @@ pub struct Mark {
 pub fn mark(row: &ui::View, x: i32, glyph: &'static str, tip: &str, id: u32) -> Mark {
     let button = ui::IconButton::new("");
     button.set_flat_style(true);
-    button.set_system_icon(glyph, IconType::Outline, ui::theme::colors().text, 18);
     button.set_tooltip(t(tip));
     place(row, &button, x, 32);
     button.on_click(move |_| crate::commands::run(id));
+    paint(&button, Role::Icon(glyph, false));
     Mark { button, glyph, on: Cell::new(false) }
 }
 
 impl Mark {
     pub fn show(&self, on: bool) {
         if self.on.replace(on) != on {
-            let tc = ui::theme::colors();
-            self.button.set_system_icon(self.glyph, IconType::Outline, if on { tc.accent } else { tc.text }, 18);
+            paint(&self.button, Role::Icon(self.glyph, on));
         }
     }
 }
@@ -230,7 +271,7 @@ pub fn switch(group: &ui::View, title: &str, set: impl Fn(bool) + 'static) -> Sw
     label.set_position(MARGIN, 9);
     label.set_size(ROOM - 50, 18);
     label.set_font_size(13);
-    label.set_text_color(ui::theme::colors().text);
+    paint(&label, Role::Text);
     row.add(&label);
     let toggle = ui::Toggle::new(false);
     toggle.set_position(MARGIN + ROOM as i32 - 40, 6);

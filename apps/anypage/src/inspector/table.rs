@@ -63,7 +63,7 @@ impl Panel {
         let ground = well(&line, |rgb| set_ground(Colour::Rgb(rgb)));
         let none = ui::IconButton::new("");
         none.set_flat_style(true);
-        none.set_system_icon("x", ui::IconType::Outline, ui::theme::colors().text_secondary, 16);
+        paint(&none, Role::Cross);
         none.set_tooltip(t("No Color"));
         place(&line, &none, CONTROL + 54, 28);
         none.on_click(|_| set_ground(Colour::Auto));

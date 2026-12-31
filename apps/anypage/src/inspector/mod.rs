@@ -14,7 +14,7 @@ use ui::Widget;
 
 use crate::app;
 
-const WIDTH: u32 = 272;
+const WIDTH: u32 = 286;
 /// Windows that are narrower begin without it.
 const LEAST: u32 = 760;
 
@@ -34,15 +34,14 @@ pub struct Inspector {
 
 impl Inspector {
     pub fn new(win: &ui::Window) -> Self {
-        let tc = ui::theme::colors();
         let panel = ui::View::new();
         panel.set_dock(ui::DOCK_RIGHT);
         panel.set_size(WIDTH, 400);
-        panel.set_color(tc.sidebar_bg);
+        parts::paint(&panel, parts::Role::Ground);
         let head = ui::View::new();
         head.set_dock(ui::DOCK_TOP);
         head.set_size(WIDTH, 48);
-        head.set_color(tc.sidebar_bg);
+        parts::paint(&head, parts::Role::Ground);
         let tabs = ui::SegmentedControl::new(&alloc::format!("{}|{}", t("Format"), t("Document")));
         tabs.set_position(parts::MARGIN, 10);
         tabs.set_size(parts::ROOM, 28);
@@ -78,6 +77,11 @@ impl Inspector {
         self.shown = on;
         self.panel.set_visible(on);
         self.stale = true;
+    }
+
+    /// The user has changed between light and dark.
+    pub fn theme_changed(&self) {
+        parts::repaint();
     }
 
     /// PDF files have none.

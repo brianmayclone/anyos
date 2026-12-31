@@ -101,7 +101,7 @@ impl Panel {
         let ground = well(&line, |rgb| format(Letters { ground: Some(Colour::Rgb(rgb)), ..Default::default() }));
         let none = ui::IconButton::new("");
         none.set_flat_style(true);
-        none.set_system_icon("x", ui::IconType::Outline, ui::theme::colors().text_secondary, 16);
+        paint(&none, Role::Cross);
         none.set_tooltip(t("No Color"));
         place(&line, &none, CONTROL + 54, 28);
         none.on_click(|_| format(Letters { ground: Some(Colour::Auto), ..Default::default() }));
@@ -207,7 +207,7 @@ impl Panel {
         self.before.show(value(now.para.before), "pt");
         self.after.show(value(now.para.after), "pt");
         let none = now.para.item == Some(None);
-        self.list.show(if none { Some(0) } else { LISTS.iter().skip(1).position(|l| l.1 == now.list).map(|n| n + 1) });
+        self.list.show(if none || now.list == Some(NumberKind::None) { Some(0) } else { LISTS.iter().skip(1).position(|l| l.1 == now.list).map(|n| n + 1) });
     }
 }
 

@@ -155,6 +155,10 @@ fn main() {
     }
 
     a.win.on_resize(|_| fit());
+    a.win.on_theme_changed(|_| {
+        app().view.theme_changed();
+        app().inspector.theme_changed();
+    });
     a.win.on_close_request(|_| files::unless_unsaved(ui::quit));
     fit();
     ui::set_timer(15, tick);
