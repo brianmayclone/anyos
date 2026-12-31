@@ -49,6 +49,7 @@ impl Reports {
     }
     /// Takes no memory, because it runs at the level of interrupts.
     pub(super) unsafe fn add(&self, data: *const u8) {
+        tell(data);
         if !self.wanted.load(Ordering::Acquire) {
             return;
         }
@@ -69,6 +70,26 @@ impl Reports {
             crate::serial_println!("NT display: {} reports of the driver were lost", lost);
         }
         self.all.lock().pop_front()
+    }
+}
+
+/// Writes down what the driver reports. Finished work and shown pictures come all the
+/// time, so they do it only in a trace, and once a second.
+unsafe fn tell(data: *const u8) {
+    static FAULTS: AtomicU32 = AtomicU32::new(0);
+    static SECOND: AtomicU32 = AtomicU32::new(0);
+    let kind = data.cast::<u32>().read_unaligned();
+    let second = (pit::elapsed_100ns() / 10_000_000) as u32 + 1;
+    // 2 is an answer to the engine, 4, 9, 12 and 16 are faults.
+    let told = match kind {
+        4 | 9 | 12 | 16 => FAULTS.fetch_add(1, Ordering::Relaxed) < TOLD,
+        _ => trace::on() && SECOND.swap(second, Ordering::Relaxed) != second,
+    };
+    if told {
+        // Up to the process of a page fault, the longest part that says something here
+        let word = |i: usize| data.cast::<u32>().add(i).read_unaligned();
+        let words: [u32; 16] = core::array::from_fn(|i| word(i + 2));
+        crate::serial_println!("NT display: card reports {}, {:x?}", kind, words);
     }
 }
 
@@ -213,6 +234,12 @@ impl Own {
                 crate::serial_println!(
                     "NT display: engine started, {} segments, {} nodes, {} bits",
                     card.segments.len(), card.nodes, card.mmu.address_bits
+                );
+                // With these a fault of the card can be placed.
+                let (start, end, buffer, root, tables, window) = engine.layout();
+                crate::serial_println!(
+                    "NT display: system windows {:#x} to {:#x}, buffer {:#x}, root {:#x}, tables {:#x}, seen at {:#x}",
+                    start, end, buffer, root, tables, window
                 );
                 if let Some(mut own) = self.enter() {
                     *own = Some(engine);
