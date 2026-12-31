@@ -306,7 +306,7 @@ mod tests {
         assert!(sequence::steps(
             &db,
             &super::super::strings(&db).unwrap(),
-            &strict.assignments
+            &strict.assignments,
         )
         .is_some());
         let opts = planned;

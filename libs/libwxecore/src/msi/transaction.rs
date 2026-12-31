@@ -122,6 +122,11 @@ pub(crate) fn verify_at(
     )
 }
 
+/// `name` is a path on drive C:.
+fn common_icon(name: &str) -> bool {
+    name.get(..18).is_some_and(|start| start.eq_ignore_ascii_case("Windows/Installer/"))
+}
+
 // Replace only an exact checked image. If the second write fails, put
 // the previous contents back before rolling back earlier transaction steps.
 fn replace(path: &str, old: &[u8], new: &[u8]) -> Result<(), &'static str> {
@@ -171,6 +176,8 @@ pub(crate) enum Input<'a> {
     },
     /// The digests of all external payloads.
     Manifest(&'a dyn super::external::Files),
+    /// A file that the package itself changes later. It has to be there.
+    Edited,
 }
 
 impl Input<'_> {
@@ -216,6 +223,7 @@ impl Input<'_> {
     pub(super) fn matches(self, path: &str) -> bool {
         match self {
             Self::External { id, files, .. } => files.matches(id, path),
+            Self::Edited => check(path, 0).is_some(),
             Self::Manifest(files) => {
                 let bytes = files.manifest();
                 read(path, bytes.len()).as_deref() == Some(&bytes)
@@ -241,7 +249,7 @@ impl Input<'_> {
         matches!(self, Self::External { .. })
     }
 
-    fn create(self, path: &str) -> Result<(), &'static str> {
+    pub(super) fn create(self, path: &str) -> Result<(), &'static str> {
         match self {
             Self::External { id, files, .. } => return files.create(id, path),
             Self::Manifest(files) => return Input::Memory(&files.manifest()).create(path),
@@ -411,6 +419,13 @@ pub(super) fn apply_inputs_phased(
                 if shared.contains(&name.to_ascii_lowercase()) {
                     present[index] = Some(Present::Keep);
                 }
+            }
+        }
+        // Older versions put the icons of a package for one user there, too.
+        // Only administrators change that folder now, so they stay.
+        if matches!(mode, Mode::Remove) && !super::sequence::privileged() {
+            for (index, _) in files.iter().enumerate().filter(|(_, (name, _))| common_icon(name)) {
+                present[index] = Some(Present::Keep);
             }
         }
         // A file that takes the place of a generated DLL is handled in memory,
@@ -600,7 +615,9 @@ pub(super) fn apply_inputs_phased(
         }
         if remove {
             for (path, &owned) in folders.keys().zip(&ownership).rev() {
+                let icons = path.strip_prefix(dir).is_some_and(|name| common_icon(name.trim_start_matches('/')));
                 if owned == 0
+                    || icons && !super::sequence::privileged()
                     || (cache.is_some() && fs::lstat(path, &mut [0; 7]) != 0)
                     || (cache.is_some() && fs::read_dir(path).map_err(|_| IO)?.next().is_some())
                 {

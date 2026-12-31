@@ -8,7 +8,7 @@ import tempfile
 from decimal import Context, Decimal, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_EVEN
 from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parents[2] / "libs/libwxecore/win32/decimal64.c"
+SOURCE = Path(__file__).resolve().parents[2] / "libs/libwxecore/win32/decimal.c"
 WIDE = Context(prec=200, rounding=ROUND_HALF_EVEN)
 OVERFLOW, BY_ZERO = 0x8002000A, 0x80020012
 

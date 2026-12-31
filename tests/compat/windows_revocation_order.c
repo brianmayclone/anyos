@@ -89,6 +89,7 @@ int InternetReadFile(uintptr_t r, void *out, u32 size, u32 *got) {
 }
 int InternetCloseHandle(uintptr_t h) { return (void)h, 1; }
 int WinHttpSetTimeouts(uintptr_t s, int a, int b, int c, int d) { return (void)s, (void)a, (void)b, (void)c, (void)d, 1; }
+int wxe_http_limit(uintptr_t session, uint32_t ms) { return session && ms; }
 int WinHttpQueryHeaders(uintptr_t r, u32 l, const u16 *n, void *out, u32 *size, u32 *i) {
     (void)r, (void)l, (void)n, (void)size, (void)i;
     *(u32 *)out = 200;

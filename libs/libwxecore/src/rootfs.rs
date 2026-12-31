@@ -102,6 +102,7 @@ kbdfr.dll
 kbdpl1.dll
 kbdsp.dll
 sensapi.dll
+winscard.dll
 winmm.dll
 msi.dll
 normaliz.dll
@@ -324,6 +325,7 @@ const BASE_DLLS: &[&str] = &[
     "kbdpl1.dll",
     "kbdsp.dll",
     "sensapi.dll",
+    "winscard.dll",
     "winmm.dll",
     "msi.dll",
     "normaliz.dll",
@@ -519,6 +521,7 @@ fn rest_ready(config: &WxeConfig) -> bool {
         || !crate::typelib_registry::present(&config.drive_c)
         || !crate::time_zones::present(&config.drive_c)
         || !crate::keyboard_layouts::present(&config.drive_c)
+        || !crate::network_order::present(&config.drive_c)
     {
         return false;
     }
@@ -906,6 +909,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
         && crate::typelib_registry::seed(&config.drive_c)
         && crate::time_zones::seed(&config.drive_c)
         && crate::keyboard_layouts::seed(&config.drive_c)
+        && crate::network_order::seed(&config.drive_c)
 }
 
 /// Copy `contrib/cmd.exe` into System32 so `wxe shell` (COMSPEC) can launch it.

@@ -690,7 +690,6 @@ static u32 __stdcall remove_changed(Object *o, int64_t token) {
 // DeviceFamilyVersion packs major, minor, build and revision into a
 // decimal string. WXE has no separate update revision.
 extern int __stdcall GetVersionExW(u32 *);
-#ifdef _WIN64
 // Keep the native profile consistent with AnalyticsInfo. The three
 // outputs are optional and the WXE desktop has no separate UAP revision.
 void WIN(RtlGetDeviceFamilyInfoEnum, 12)
@@ -706,7 +705,6 @@ RtlGetDeviceFamilyInfoEnum(uint64_t *version, u32 *family, u32 *form) {
             : 0;
     }
 }
-#endif
 static u32 __stdcall version_info(Object *o, void **out) {
     (void)o;
     if (!out) return POINTER;

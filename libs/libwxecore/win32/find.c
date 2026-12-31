@@ -35,10 +35,6 @@ int WIN(GetFileInformationByHandle, 8) GetFileInformationByHandle(u32 handle, vo
     return wxe_call(0x291, handle, U(data), 0, 0);
 }
 
-// The kernel refuses the classes whose records contain a handle.
-int WIN(GetFileInformationByHandleEx, 16) GetFileInformationByHandleEx(u32 handle, u32 class, void *data, u32 bytes) {
-    return wxe_call(0x2d2, handle, class, U(data), bytes);
-}
 int WIN(SetFileInformationByHandle, 16) SetFileInformationByHandle(u32 handle, u32 class, const void *data, u32 bytes) {
     return wxe_call(0x313, handle, class, U(data), bytes);
 }
@@ -652,10 +648,9 @@ u32 WIN(GetShortPathNameW, 12) GetShortPathNameW(const u16 *src, u16 *out, u32 c
     return short_path(src, out, cap, 1);
 }
 
-#ifndef _M_IX86
 #include "path_cch.h"
 
-long PathCchSkipRoot(const u16 *, const u16 **); // path_spec.c
+long __stdcall PathCchSkipRoot(const u16 *, const u16 **); // path_spec.c
 
 // Lexical only. Do not query the filesystem, expand relative paths against
 // the current directory or treat forward slashes as Win32 separators.
@@ -764,7 +759,6 @@ long WIN(PathCchCombineEx, 20) PathCchCombineEx(u16 *out, size_t cap, const u16 
     HeapFree(heap, 0, buf);
     return result;
 }
-#endif
 
 #ifndef _M_IX86
 DISPATCH_IMPORT int *_errno(void);

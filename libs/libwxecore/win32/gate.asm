@@ -7,6 +7,9 @@ section .text
 global _wxe_call
 _wxe_call:
     jmp 0x2b:long_mode
+global _wxe_call_wide
+_wxe_call_wide:
+    jmp 0x2b:long_mode_wide
 global _wxe_call8
 _wxe_call8:
     jmp 0x2b:long_mode8
@@ -22,6 +25,19 @@ long_mode:
     mov r8d, [rsp + 16]
     mov r9d, [rsp + 20]
     syscall
+    jmp back
+; wxe_call_wide(service, 32-bit a, 64-bit b, 64-bit c, 32-bit d) with the
+; upper half of the result in EDX
+long_mode_wide:
+    mov esp, esp
+    mov eax, [rsp + 4]
+    mov r10d, [rsp + 8]
+    mov rdx, [rsp + 12]
+    mov r8, [rsp + 20]
+    mov r9d, [rsp + 28]
+    syscall
+    mov rdx, rax
+    shr rdx, 32
     jmp back
 
 ; Place DWORD arguments 5 and up above the return slot and shadow space at

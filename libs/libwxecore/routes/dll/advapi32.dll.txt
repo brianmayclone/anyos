@@ -116,6 +116,7 @@ SetFileSecurityW=forward:wxegdi.dll!SetFileSecurityW
 GetFileSecurityA=forward:wxegdi.dll!GetFileSecurityA
 SetFileSecurityA=forward:wxegdi.dll!SetFileSecurityA
 CreateProcessAsUserW=forward:wxegdi.dll!CreateProcessAsUserW
+CreateProcessWithTokenW=forward:wxegdi.dll!CreateProcessWithTokenW
 SetSecurityDescriptorSacl=forward:wxegdi.dll!SetSecurityDescriptorSacl
 LookupPrivilegeValueW=forward:wxegdi.dll!LookupPrivilegeValueW
 LookupPrivilegeNameW=forward:wxegdi.dll!LookupPrivilegeNameW

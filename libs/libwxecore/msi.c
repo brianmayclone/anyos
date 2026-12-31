@@ -65,6 +65,11 @@ IMPORT int FlsFree(unsigned);
 IMPORT void *FlsGetValue(unsigned);
 IMPORT int FlsSetValue(unsigned, void *);
 static unsigned action_slot = UINT32_MAX;
+// Whether this thread runs a DLL action of the session, which pins it.
+static int inside_action(unsigned session) {
+    unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
+    return slot != UINT32_MAX && (uintptr_t)FlsGetValue(slot) == session;
+}
 static unsigned call_custom_action(unsigned (API *action)(unsigned), unsigned session, int ignore_result) {
     unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
     if (slot == UINT32_MAX) {

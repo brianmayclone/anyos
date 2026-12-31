@@ -25,6 +25,11 @@ pub(crate) fn same_native_path(original: &str, mapped: &str) -> bool {
         (Some(a), Some(b)) if a == b)
 }
 
+/// Whether this is on drive C:, but not in the profile of an account.
+pub(super) fn programs(folder: &str) -> bool {
+    on_drive(folder).is_some_and(|rest| rest.split('/').find(|name| !name.is_empty()).is_some_and(|top| !top.eq_ignore_ascii_case("Users")))
+}
+
 fn account_of(uid: u16) -> Option<Account> {
     if uid == 0 {
         return Account::new(0, "");

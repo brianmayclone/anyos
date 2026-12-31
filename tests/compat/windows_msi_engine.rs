@@ -6,6 +6,27 @@ extern crate self as anyos_std;
 pub mod crypto;
 #[path = "../../libs/stdlib/src/host/fs.rs"]
 mod host;
+// The answers of the system for texts of a live session.
+mod timezone {
+    pub struct Now { pub year: u16, pub month: u8, pub day: u8, pub hour: u8, pub minute: u8, pub second: u8 }
+    pub fn now() -> Now {
+        Now { year: 2026, month: 12, day: 31, hour: 1, minute: 2, second: 3 }
+    }
+}
+mod sys {
+    pub fn get_hostname(out: &mut [u8]) -> u32 {
+        out[..4].copy_from_slice(b"host");
+        4
+    }
+}
+mod process {
+    pub fn getuid() -> u16 {
+        0
+    }
+    pub fn getusername(_: u16, out: &mut [u8]) -> u32 {
+        super::sys::get_hostname(out)
+    }
+}
 mod config {
     pub struct WxeConfig {
         pub drive_c: String,

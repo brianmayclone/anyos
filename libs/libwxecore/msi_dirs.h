@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // CostFinalize computes virtual Windows paths only. Never create a directory
 // or authorize file publication from the client-side Directory table.
-enum { DIR_MAX = 4096, DIR_NAME = 72, DIR_PATH = 260 };
+enum { DIR_MAX = 4096, DIR_NAME = 127, DIR_PATH = 260 };
 struct CostDirectory {
     Unit key[DIR_NAME + 1];
     unsigned key_len, parent, leaf, preset, state;
@@ -414,10 +414,22 @@ done:
     return result;
 }
 
+static unsigned move_directory(unsigned handle, struct Database *db, const Unit *name, const Unit *value) {
+    unsigned n;
+    if (!value || !dir_absolute(value, &n)) return 267;
+    // Check the existing destination without creating missing folders.
+    // A trailing separator can hide a file from GetFileAttributesW.
+    Unit path[DIR_PATH];
+    if (n > 3 && value[n - 1] == '\\') --n;
+    for (unsigned i = 0; i < n; ++i) path[i] = value[i];
+    path[n] = 0;
+    unsigned attr = GetFileAttributesW(path);
+    return attr == UINT32_MAX || (attr & (16 | 1)) == 16 ? resolve_cost_directories(handle, 0, db, name, path) : 267;
+}
+
 unsigned API MsiSetTargetPathW(unsigned handle, const Unit *name, const Unit *value) {
     if (!name || !*name || !value) return INVALID;
-    unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
-    int immediate = slot != UINT32_MAX && (uintptr_t)FlsGetValue(slot) == handle;
+    int immediate = inside_action(handle);
     lock_slots();
     struct Slot *s = lookup(handle, SESSION);
     if (!s) return finish(BAD_HANDLE);
@@ -427,18 +439,7 @@ unsigned API MsiSetTargetPathW(unsigned handle, const Unit *name, const Unit *va
     if (nested && !immediate) return finish(170);
     if (!nested) s->action_running = 1;
     finish(0);
-    unsigned n, status = 267;
-    if (dir_absolute(value, &n)) {
-        // Check the existing destination without creating missing folders.
-        // A trailing separator can hide a file from GetFileAttributesW.
-        Unit path[DIR_PATH];
-        if (n > 3 && value[n - 1] == '\\') --n;
-        for (unsigned i = 0; i < n; ++i) path[i] = value[i];
-        path[n] = 0;
-        unsigned attr = GetFileAttributesW(path);
-        if (attr == UINT32_MAX || (attr & (16 | 1)) == 16)
-            status = resolve_cost_directories(handle, 0, s->db, name, path);
-    }
+    unsigned status = move_directory(handle, s->db, name, value);
     if (nested) return status;
     lock_slots();
     s->action_running = 0;

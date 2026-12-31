@@ -21,6 +21,7 @@ wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
 wxe shell [--builtin]
 wxe install-powershell
 wxe apps
+wxe uninstall [--name] <shortcut below drive C>
 wxe package info|add <native-package-path>
 wxe package remove <full-name>
 wxe inspect <windows-pe>

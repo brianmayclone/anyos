@@ -36,7 +36,8 @@ class Store(c.Structure):
                 ("root_crl", Bytes), ("signing_crl", Bytes), ("timestamp_crl", Bytes),
                 ("record", c.c_void_p), ("context", c.c_void_p),
                 ("root2011", Bytes), ("root2011_crl", Bytes), ("signing2011_crl", Bytes),
-                ("legacy", c.c_int), ("signing2024_crl", Bytes * 2), ("anchor", c.c_void_p), ("purposes", c.POINTER(Bytes)), ("choice", c.c_void_p)]
+                ("legacy", c.c_int), ("signing2024_crl", Bytes * 2), ("anchor", c.c_void_p), ("purposes", c.POINTER(Bytes)), ("choice", c.c_void_p),
+                ("timestamp2010_crl", Bytes)]
 
 
 class Choice(c.Structure):

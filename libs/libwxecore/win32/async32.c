@@ -113,16 +113,20 @@ int WIN(GetOverlappedResult, 16) GetOverlappedResult(u32 h, Overlapped *ov, u32 
 int wxe_cancel_reads(u32, u32 *, int);
 static int overlapped_pipe(u32 h) { return wxe_call(0x30d, 8, h, 0, 0) != 0; }
 int WxeCancelSocket(u32, const u32 *);
+int wxe_end_watches(u32, u32 *, int);
 static int is_socket(u32 h) { return h >> 24 == 0x4e; }
 int WIN(CancelIo, 4) CancelIo(u32 h) {
     if (is_socket(h)) return WxeCancelSocket(h, NULL), 1;
     if (overlapped_pipe(h)) return wxe_cancel_reads(h, NULL, 1);
-    return !h || h == UINT32_MAX ? fail(6) : 1;
+    if (!h || h == UINT32_MAX) return fail(6);
+    wxe_end_watches(h, NULL, 1);
+    return 1;
 }
 int WIN(CancelIoEx, 8) CancelIoEx(u32 h, void *ov) {
     if (is_socket(h)) return WxeCancelSocket(h, ov) ? 1 : fail(1168);
     if (overlapped_pipe(h)) return wxe_cancel_reads(h, ov, 0);
-    return !h || h == UINT32_MAX ? fail(6) : fail(1168); // ERROR_NOT_FOUND
+    if (!h || h == UINT32_MAX) return fail(6);
+    return wxe_end_watches(h, ov, 0) ? 1 : fail(1168); // ERROR_NOT_FOUND
 }
 
 // ---- Dispatcher

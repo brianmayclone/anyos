@@ -22,12 +22,13 @@ API int CloseServiceHandle(U);
 API int RegDeleteKeyExW(U, const W *, U, U);
 API U GetModuleFileNameW(U, W *, U);
 API U GetCurrentThreadId(void);
+API U GetACP(void);
 API U GetLastError(void);
 API void Sleep(U);
 API __declspec(noreturn) void ExitProcess(U);
 
 static const char name[] = "WXE.Dispatch.A";
-static U handle, dispatcher, stopped;
+static U handle, dispatcher;
 static U status[7] = {16, 4, 1};
 static void __stdcall ignored(U control) { (void)control; }
 static U __stdcall control(U code, U event, void *data, void *ctx) {
@@ -38,7 +39,6 @@ static U __stdcall control(U code, U event, void *data, void *ctx) {
     if (!SetServiceStatus(handle, status)) return 13;
     status[1] = 1;
     if (!SetServiceStatus(handle, status)) return 13;
-    __atomic_store_n(&stopped, 1, __ATOMIC_RELEASE);
     return 0;
 }
 static int same(const char *a, const char *b) {
@@ -46,18 +46,20 @@ static int same(const char *a, const char *b) {
     return *a == *b;
 }
 static void __stdcall service(U count, char **args) {
-    // The PE32 ACP is UTF-8. Exercise expansion, empty arguments and the
-    // service name from SCM, which is not the empty own-process table name.
+    // Exercise characters of the code page, empty arguments and the service
+    // name from SCM, which is not the empty own-process table name.
+    const char *euro = GetACP() == 65001 ? "\xe2\x82\xac" : "\x80";
+    const char *text = GetACP() == 65001 ? "\xe2\x82\xac X" : "\x80 X";
     if (GetCurrentThreadId() == dispatcher || count != 4 || !args || !args[0] ||
         !args[1] || !args[2] || !args[3] || args[4] || !same(args[0], name) ||
-        !same(args[1], "\xce\xa9 X") || *args[2] || !same(args[3], "\xe2\x82\xac")) return;
+        !same(args[1], text) || *args[2] || !same(args[3], euro)) return;
     handle = RegisterServiceCtrlHandlerExA(args[0], control, status);
     if (!handle || !SetServiceStatus(handle, status)) return;
-    for (U i = 0; i < 1000 && !__atomic_load_n(&stopped, __ATOMIC_ACQUIRE); ++i) Sleep(10);
+    // Services of .NET return here too. They run on until they report their end.
 }
 
 static U run(U h) {
-    const W *args[] = {L"\u03a9 X", L"", L"\u20ac"};
+    const W *args[] = {L"\u20ac X", L"", L"\u20ac"};
     if (!StartServiceW(h, 3, args)) return 20;
     U state[7];
     for (U i = 0; i < 500; ++i) {
@@ -66,6 +68,8 @@ static U run(U h) {
         Sleep(10);
     }
     if (state[1] != 4 || state[2] != 1) return 22;
+    Sleep(300);
+    if (!QueryServiceStatus(h, state) || state[1] != 4) return 25;
     if (!ControlService(h, 1, state) || state[1] != 1) return 23;
     return 0;
 }

@@ -5,51 +5,52 @@
 #define I __declspec(dllimport)
 typedef unsigned short W;
 typedef unsigned char u8;
-typedef unsigned long long P;
+typedef __UINTPTR_TYPE__ P;
+typedef unsigned long long u64;
 typedef unsigned u32;
-I void ExitProcess(u32);
-I W *GetCommandLineW(void);
-I int CloseHandle(P);
-I P LoadLibraryExW(const W *, P, u32);
-I P GetProcAddress(P, const char *);
-I u32 GetModuleFileNameW(void *, W *, u32);
-I int CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
-I u32 WaitForSingleObject(P, u32);
-I int GetExitCodeProcess(P, u32 *);
-I u32 ResumeThread(P);
-I u32 GetLastError(void);
-I P OpenProcess(u32, int, u32);
-I u32 GetCurrentProcessId(void);
-I int GlobalMemoryStatusEx(void *);
-I u32 NtQueryInformationProcess(P, u32, void *, u32, u32 *);
-I u32 NtOpenFile(P *, u32, const void *, void *, u32, u32);
-I u32 NtCreateFile(P *, u32, const void *, void *, void *, u32, u32, u32, u32, void *, u32);
-I P CreateFileW(const W *, u32, u32, void *, u32, u32, P);
-I int DeleteFileW(const W *);
-__declspec(dllimport) P CreateNamedPipeW(const W *, u32, u32, u32, u32, u32, u32, const void *);
-I P CreateEventW(void *, int, int, const W *);
-I P OpenEventW(u32, int, const W *);
-I int SetEvent(P);
-I P CreateThread(void *, P, u32 (*)(void *), void *, u32, u32 *);
-I int OpenProcessToken(P, u32, P *);
-I int DuplicateTokenEx(P, u32, void *, u32, u32, P *);
-I int CreateRestrictedToken(P, u32, u32, const void *, u32, const void *, u32, const void *, P *);
-I int GetTokenInformation(P, u32, void *, u32, u32 *);
-I int InitializeAcl(void *, u32, u32);
-I int IsValidAcl(void *);
-I int AddMandatoryAce(void *, u32, u32, u32, const void *);
-I void BuildTrusteeWithSidW(void *, const void *);
-I int DuplicateHandle(P, P, P, P *, u32, int, u32);
-I int GetHandleInformation(P, u32 *);
-I int SetHandleInformation(P, u32, u32);
-I int SetTokenInformation(P, u32, const void *, u32);
-I int AdjustTokenPrivileges(P, int, const void *, u32, void *, u32 *);
-I int IsTokenRestricted(P);
-I int SetThreadToken(const P *, P);
-I int OpenThreadToken(P, u32, int, P *);
-I int RevertToSelf(void);
-I int CheckTokenMembership(P, const void *, int *);
-I int CreateProcessAsUserW(P, const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
+I void __stdcall ExitProcess(u32);
+I W *__stdcall GetCommandLineW(void);
+I int __stdcall CloseHandle(P);
+I P __stdcall LoadLibraryExW(const W *, P, u32);
+I P __stdcall GetProcAddress(P, const char *);
+I u32 __stdcall GetModuleFileNameW(void *, W *, u32);
+I int __stdcall CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
+I u32 __stdcall WaitForSingleObject(P, u32);
+I int __stdcall GetExitCodeProcess(P, u32 *);
+I u32 __stdcall ResumeThread(P);
+I u32 __stdcall GetLastError(void);
+I P __stdcall OpenProcess(u32, int, u32);
+I u32 __stdcall GetCurrentProcessId(void);
+I int __stdcall GlobalMemoryStatusEx(void *);
+I u32 __stdcall NtQueryInformationProcess(P, u32, void *, u32, u32 *);
+I u32 __stdcall NtOpenFile(P *, u32, const void *, void *, u32, u32);
+I u32 __stdcall NtCreateFile(P *, u32, const void *, void *, void *, u32, u32, u32, u32, void *, u32);
+I P __stdcall CreateFileW(const W *, u32, u32, void *, u32, u32, P);
+I int __stdcall DeleteFileW(const W *);
+I P __stdcall CreateNamedPipeW(const W *, u32, u32, u32, u32, u32, u32, const void *);
+I P __stdcall CreateEventW(void *, int, int, const W *);
+I P __stdcall OpenEventW(u32, int, const W *);
+I int __stdcall SetEvent(P);
+I P __stdcall CreateThread(void *, P, u32 (__stdcall *)(void *), void *, u32, u32 *);
+I int __stdcall OpenProcessToken(P, u32, P *);
+I int __stdcall DuplicateTokenEx(P, u32, void *, u32, u32, P *);
+I int __stdcall CreateRestrictedToken(P, u32, u32, const void *, u32, const void *, u32, const void *, P *);
+I int __stdcall GetTokenInformation(P, u32, void *, u32, u32 *);
+I int __stdcall InitializeAcl(void *, u32, u32);
+I int __stdcall IsValidAcl(void *);
+I int __stdcall AddMandatoryAce(void *, u32, u32, u32, const void *);
+I void __stdcall BuildTrusteeWithSidW(void *, const void *);
+I int __stdcall DuplicateHandle(P, P, P, P *, u32, int, u32);
+I int __stdcall GetHandleInformation(P, u32 *);
+I int __stdcall SetHandleInformation(P, u32, u32);
+I int __stdcall SetTokenInformation(P, u32, const void *, u32);
+I int __stdcall AdjustTokenPrivileges(P, int, const void *, u32, void *, u32 *);
+I int __stdcall IsTokenRestricted(P);
+I int __stdcall SetThreadToken(const P *, P);
+I int __stdcall OpenThreadToken(P, u32, int, P *);
+I int __stdcall RevertToSelf(void);
+I int __stdcall CheckTokenMembership(P, const void *, int *);
+I int __stdcall CreateProcessAsUserW(P, const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
 #define CHECK(x) do { ++step; if (!(x)) ExitProcess(step); } while (0)
 typedef struct { const void *sid; u32 attributes; } Entry;
 typedef struct { P process, thread; u32 pid, tid; } Child;
@@ -59,13 +60,16 @@ static const struct { u8 head[8]; u32 sub[2]; } nobody = {{1, 1, 0, 0, 0, 0, 0, 
 static const W existing[] = L"C:\\Windows\\System32\\ntdll.dll", fresh[] = L"C:\\wxe-restricted.tmp",
     name[] = L"wxe-restricted-event";
 static W path[300], line[300];
-static P startup[13];
+enum { A = sizeof(P) / 4 }; // words of a pointer
+static P startup[A == 2 ? 13 : 17];
 static u32 path_length;
 
 // The service itself, without the library in between
+#ifdef _WIN64
 __attribute__((naked)) static P service(u32 op, P handle, P bits) {
     __asm__("movq %rcx, %r10\n movl $0x31d, %eax\n syscall\n ret");
 }
+#endif
 static P reading(void) { return CreateFileW(existing, 0x80000000u, 1, 0, 3, 0, 0); }
 static P writing(void) { return CreateFileW(fresh, 0x40000000u, 0, 0, 2, 0, 0); }
 // The status of opening `path` as a folder, or of creating it
@@ -80,14 +84,14 @@ static u32 nt_open(const W *path, int create) {
     if (!status) CloseHandle(handle);
     return status;
 }
-static int refused(P handle) { return handle == ~0ull && GetLastError() == 5; }
-static u32 in_thread(void *arg) { (void)arg; return refused(reading()) ? 7 : 8; }
+static int refused(P handle) { return handle == (P)-1 && GetLastError() == 5; }
+static u32 __stdcall in_thread(void *arg) { (void)arg; return refused(reading()) ? 7 : 8; }
 static int start(P token, u32 flags, W role, P event, P parent, Child *out) {
     u32 n = path_length;
     for (u32 i = 0; i < n; ++i) line[i] = path[i];
     line[n++] = ' ';
     line[n++] = role;
-    for (P v = event << 32 | (u32)parent, i = 0; i < 16; ++i, v <<= 4) line[n++] = 'a' + (v >> 60);
+    for (u64 v = (u64)event << 32 | (u32)parent, i = 0; i < 16; ++i, v <<= 4) line[n++] = 'a' + (v >> 60);
     line[n] = 0;
     return token ? CreateProcessAsUserW(token, path, line, 0, 0, 1, flags, 0, 0, startup, out)
                  : CreateProcessW(path, line, 0, 0, 1, flags, 0, 0, startup, out);
@@ -147,7 +151,7 @@ static void locked(P event, u32 parent) {
     u8 data[256];
     // The first thread still has the rights its creator gave it.
     P file = reading();
-    CHECK(file != ~0ull && CloseHandle(file));
+    CHECK(file != (P)-1 && CloseHandle(file));
     CHECK(nt_open(L"\\??\\C:\\Windows\\System32\\ntdll.dll", 0) == 0xc0000103);
     CHECK(RevertToSelf());
     CHECK(refused(reading()));
@@ -164,10 +168,12 @@ static void locked(P event, u32 parent) {
     thread = CreateThread(0, 0, in_thread, 0, 0, 0);
     CHECK(thread && !WaitForSingleObject(thread, 10000));
     // Asking the kernel directly changes nothing.
+#ifdef _WIN64
     CHECK(service(2, 0, 0x4000ull << 32) && refused(reading()));
     CHECK(service(4, 0, 0x4000ull << 32) && refused(reading()));
     CHECK(service(3, 0, 0) && refused(reading()));
     CHECK(!service(5, parent, 0x4000ull << 32));
+#endif
     CHECK(OpenProcessToken((P)-1, 0x88, &token) && IsTokenRestricted(token) && level(token) == 0);
     CHECK(GetTokenInformation(token, 1, data, sizeof data, &n) && ((Entry *)data)->attributes == 0x10);
     CHECK(GetTokenInformation(token, 11, data, sizeof data, &n) && !*(u32 *)data);
@@ -176,9 +182,10 @@ static void locked(P event, u32 parent) {
     CHECK(knows_itself(event));
     // An API set contract names a system library, not a file to be read.
     P contract = LoadLibraryExW(L"api-ms-win-core-realtime-l1-1-1.dll", 0, 0x800);
-    P now = 0, clock = contract ? GetProcAddress(contract, "QueryInterruptTimePrecise") : 0;
+    u64 now = 0;
+    P clock = contract ? GetProcAddress(contract, "QueryInterruptTimePrecise") : 0;
     CHECK(clock);
-    ((void (*)(P *))clock)(&now);
+    ((void (__stdcall *)(u64 *))clock)(&now);
     CHECK(now);
     CHECK(GetExitCodeProcess((P)-1, &code));
     CHECK(SetEvent(event));
@@ -189,7 +196,7 @@ static void locked(P event, u32 parent) {
 static void lowered(u32 parent) {
     u32 step = 200, single = 0;
     P token, file = reading();
-    CHECK(file != ~0ull && CloseHandle(file));
+    CHECK(file != (P)-1 && CloseHandle(file));
     CHECK(refused(writing()));
     // MAXIMUM_ALLOWED never opens what no single right does, for the parent
     // as for the process itself.
@@ -212,9 +219,9 @@ static void lowered(u32 parent) {
     // What it creates has its own level: it can open that again.
     static const W pipe[] = L"\\\\.\\pipe\\wxe-low-level", low_event[] = L"wxe-low-level-event";
     P server = CreateNamedPipeW(pipe, 0x40080003, 0, 1, 4096, 4096, 5000, 0);
-    CHECK(server != ~0ull);
+    CHECK(server != (P)-1);
     P client = CreateFileW(pipe, 0x12019b, 0, 0, 3, 0x40100000, 0);
-    CHECK(client != ~0ull && CloseHandle(client) && CloseHandle(server));
+    CHECK(client != (P)-1 && CloseHandle(client) && CloseHandle(server));
     P made = CreateEventW(0, 1, 0, low_event), again = OpenEventW(2, 0, low_event);
     CHECK(made && again && CloseHandle(again));
     // It can lower itself further, but not go back.
@@ -233,29 +240,29 @@ void mainCRTStartup(void) {
     path_length = GetModuleFileNameW(0, path, 300);
     *(u32 *)startup = sizeof startup;
     if (n > 18 && args[n - 18] == ' ') {
-        P v = 0;
+        u64 v = 0;
         for (u32 i = n - 16; i < n; ++i) v = v << 4 | (args[i] - 'a');
         if (args[n - 17] == 'L') locked(v >> 32, (u32)v);
         if (args[n - 17] == 'l') lowered((u32)v);
         ExitProcess(99);
     }
-    struct { u32 length; void *descriptor; int inherit; } share = {24, 0, 1};
+    struct { u32 length; void *descriptor; int inherit; } share = {sizeof share, 0, 1};
     CHECK((inherited = CreateEventW(&share, 1, 0, 0)) && (named = CreateEventW(0, 1, 0, name)));
     CHECK(OpenProcessToken((P)-1, 0xf01ff, &own) && !IsTokenRestricted(own));
 
     // The parts of the token a sandbox reads
     u32 part[64], size;
     CHECK(GetTokenInformation(own, 10, part, sizeof part, &size) && size == 56 && part[6] == 1);
-    CHECK(GetTokenInformation(own, 6, part, sizeof part, &size) && size == 64 && *(u32 **)part == part + 2);
-    CHECK(part[5] == 0x10000000);
-    part[5] = 0x80000000u; // read only for the user
-    CHECK(SetTokenInformation(own, 6, part, 8));
-    CHECK(GetTokenInformation(own, 6, part, sizeof part, &size) && part[5] == 0x80000000u);
+    CHECK(GetTokenInformation(own, 6, part, sizeof part, &size) && size == sizeof(P) + 56 && *(u32 **)part == part + A);
+    CHECK(part[A + 3] == 0x10000000);
+    part[A + 3] = 0x80000000u; // read only for the user
+    CHECK(SetTokenInformation(own, 6, part, sizeof(P)));
+    CHECK(GetTokenInformation(own, 6, part, sizeof part, &size) && part[A + 3] == 0x80000000u);
     CHECK(GetTokenInformation(own, 30, part, sizeof part, &size) && !part[0]);
     CHECK(GetTokenInformation(own, 31, part, sizeof part, &size) && !*(P *)part);
     if (GetTokenInformation(own, 28, part, sizeof part, &size)) {
         int member = 0;
-        CHECK(part[0] == 1 && size == 44 && part[4] == 0xc0000007u && CheckTokenMembership(0, *(void **)(part + 2), &member) && member);
+        CHECK(part[0] == 1 && size == sizeof(P) + sizeof(Entry) + 20 && part[2 * A] == 0xc0000007u && CheckTokenMembership(0, *(void **)(part + A), &member) && member);
     } else {
         CHECK(GetLastError() == 1168);
     }
@@ -267,9 +274,9 @@ void mainCRTStartup(void) {
     CHECK(!AddMandatoryAce(part, 2, 0, 1, &nobody) && GetLastError() == 87);
     part[2] = 0x11u | 12u << 16; // too short for its SID
     CHECK(!IsValidAcl(part) && GetLastError() == 1336);
-    P trustee[4] = {1, 1, 1, 1};
-    BuildTrusteeWithSidW(trustee, &low);
-    CHECK(!trustee[0] && !trustee[1] && !(u32)trustee[2] && trustee[3] == (P)&low);
+    struct { P multiple; u32 operation, form, type; const void *sid; } trustee = {1, 1, 1, 1, 0};
+    BuildTrusteeWithSidW(&trustee, &low);
+    CHECK(!trustee.multiple && !trustee.operation && !trustee.form && !trustee.type && trustee.sid == &low);
 
     // A second handle stands for the same token and never gains a right
     P query, same;
@@ -291,7 +298,7 @@ void mainCRTStartup(void) {
     u32 storage[128], user[32], length;
     CHECK(GetTokenInformation(own, 2, storage, sizeof storage, &length));
     CHECK(GetTokenInformation(own, 1, user, sizeof user, &length));
-    Entry all[8], *groups = (Entry *)(storage + 2);
+    Entry all[8], *groups = (Entry *)(storage + A);
     u32 count = storage[0];
     CHECK(count < 8);
     for (u32 i = 0; i < count; ++i) all[i] = groups[i];
@@ -318,7 +325,7 @@ void mainCRTStartup(void) {
 
     // This process keeps its rights.
     file = writing();
-    CHECK(file != ~0ull && CloseHandle(file) && DeleteFileW(fresh));
+    CHECK(file != (P)-1 && CloseHandle(file) && DeleteFileW(fresh));
     CHECK(CloseHandle(token) && CloseHandle(own) && CloseHandle(initial) && CloseHandle(named));
     ExitProcess(0);
 }

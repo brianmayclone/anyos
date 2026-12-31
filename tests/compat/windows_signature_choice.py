@@ -53,7 +53,7 @@ class Checker:
         get = lambda name: self.held(name, foreign)
         choice = Choice(*setting, 77, 77) if setting else None
         store = Store(root=get("msroot2010.crt"), date=date, clock=120000, root_crl=get("root.crl"),
-                      signing_crl=get("codesign.crl"), timestamp_crl=get("timestamp.crl"),
+                      signing_crl=get("codesign.crl"), timestamp_crl=get("timestamp.crl"), timestamp2010_crl=get("timestamp2010.crl"),
                       root2011=get("msroot2011.crt"), root2011_crl=get("root2011.crl"),
                       signing2011_crl=get("codesign2011.crl"), legacy=legacy,
                       signing2024_crl=(Bytes * 2)(get("codesign2024.crl"), get("wincodesign2024.crl")),

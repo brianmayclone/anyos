@@ -108,10 +108,10 @@ pub fn is_current() -> bool {
 }
 
 /// Whether a folder passes on its owner to what an administrator adds. Only so
-/// can a later approved update change it. An open folder does not: whoever
-/// creates something there owns it.
+/// can a later approved update change it. That includes the folders that all
+/// accounts share. An open folder does not: whoever creates something there owns it.
 pub fn keeps(owner: u16, mode: u16) -> bool {
-    owner == UID && matches!(mode, 0xf00 | 0xf11)
+    owner == UID && (matches!(mode, 0xf00 | 0xf11) || crate::fs::permissions::posix::sticky(mode))
 }
 
 /// Somebody entered the numbers by hand in an older system.

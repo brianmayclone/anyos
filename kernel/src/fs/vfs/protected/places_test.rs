@@ -26,12 +26,18 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
             .iter().all(|path| change(path).is_ok() == (group == 0));
         let applications = ["/Applications/Paint.app/Info.conf", "/Applications/A.app", "/Library/Fonts/a"]
             .iter().all(|path| change(path).is_ok() == root && replace(path).is_ok() == root);
+        let drive = |path: &str| change(&alloc::format!("/System/var/wxe/drive_c/{path}")).is_ok();
+        let shared = ["Windows/explorer.exe", "Windows/Fonts/a", "Windows/new", "ProgramData", "Users/Default"].iter().all(|path| drive(path) == (group == 0))
+            && change("/System/var/new").is_ok() == root && change("/System/var/wxe/new").is_ok() == (group == 0);
+        let open_drive = ["Tools", "Windows/Temp/a", "ProgramData/Maker/a", "Program Files/Game/a", "Users/Public/Documents/a"].iter().all(|path| drive(path));
         let own = change("/Users/a/x").is_ok() && change("/tmp/x").is_ok() && change("/System/shared/x").is_ok();
         scheduler::set_thread_identity(tid, uid, gid);
         ctx.expect_true(system, who);
         ctx.expect_true(inside, "the kernel for its own work");
         ctx.expect_true(manages, "what an administrator changes without a question");
         ctx.expect_true(applications, "applications of all accounts");
+        ctx.expect_true(shared, "folders of Windows that all accounts share");
+        ctx.expect_true(open_drive, "what every account may add to drive C:");
         ctx.expect_true(own, "places of the users");
     }
 }

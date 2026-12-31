@@ -17,6 +17,8 @@ pub(super) struct Options {
     pub source: Option<String>,
     pub search: Option<super::appsearch::Search>,
     pub registry: bool,
+    /// The folders of programs that a new product cannot have for itself.
+    pub taken: Taken,
     pub immediate: bool,
     /// The live session passed LaunchConditions before the first DLL.
     pub launch_checked: bool,
@@ -26,6 +28,12 @@ pub(super) struct Options {
     /// These are neither property assignments nor receipt replay inputs.
     pub inactive_pairs: Vec<String>,
     pub cost_action: Option<String>,
+    /// The live session made all decisions, see `session`.
+    pub session: bool,
+    /// Values from it that a removal cannot work out again.
+    pub kept: BTreeMap<String, String>,
+    /// Actions that belong to the script, with their data.
+    pub running: Vec<(String, String)>,
     /// A step immediately following CostFinalize in the late live session.
     /// This does not imply execution of early discovery or lifecycle hooks.
     pub late_location: Option<LateLocation>,
@@ -39,8 +47,28 @@ pub(super) struct Options {
     pub empty_native_schedule: bool,
     /// Rows that these actions added to the Registry table.
     pub rows: Vec<super::registry::Row>,
-    /// The worker has resolved the Upgrade table before planning.
+    /// Products that the Upgrade table names are known, `values` has them.
     pub unrelated: bool,
+}
+
+/// A product with one folder of its own keeps its records there. All others,
+/// also those that come into a folder of another program, have a place apart.
+#[derive(Default)]
+pub(super) enum Taken {
+    #[default]
+    Nothing,
+    Folders(Vec<String>),
+    Every,
+}
+
+impl Taken {
+    pub fn holds(&self, folder: &str) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Folders(names) => names.iter().any(|name| name.eq_ignore_ascii_case(folder)),
+            Self::Every => true,
+        }
+    }
 }
 
 impl Options {

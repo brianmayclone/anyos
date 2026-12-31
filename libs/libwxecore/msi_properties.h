@@ -39,9 +39,11 @@ static int prepare_properties(struct View *v, const Unit *q) {
         return 0;
     if (*q) {
         unsigned column;
-        if (!keyword(&q, "WHERE") || !property_query_field(&q, &column) || !predicate_tail(v, q))
+        if (!keyword(&q, "WHERE") || !property_query_field(&q, &column) || !predicate(&q, &v->terms[0], 1) || *q ||
+            v->terms[0].compare != EQUAL)
             return 0;
-        v->filter = column + 1;
+        v->terms[0].column = column;
+        v->conditions = 1;
     }
     v->live = 1;
     v->fields = count;
@@ -121,7 +123,7 @@ static unsigned package_text(const struct Database *db, unsigned id, Unit **out)
 static unsigned execute_properties(struct Slot *s, const Unit *filter) {
     struct View *v = s->view;
     struct PropertyMap *props = s->session->props;
-    struct PropertyRows rows = {NULL, NULL, filter, v->filter == 2, 0};
+    struct PropertyRows rows = {NULL, NULL, filter, v->conditions && v->terms[0].column == 1, 0};
     rows.tail = &rows.head;
     unsigned status = 0;
     if (session_admin()) {
