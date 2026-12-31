@@ -10,8 +10,6 @@ use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use libdocument::length::{bounded, part as share, twips, LARGEST, TWIP};
 use libdocument::{Colour, Float, From, Length, Picture, Spot, Wrap};
 
-/// Pictures larger than this are not unpacked.
-const MOST_BYTES: usize = 256 << 20;
 const MOST_DEPTH: usize = 16;
 
 struct Record<'a> {
@@ -102,10 +100,35 @@ pub struct Drawings<'a> {
     pub ground: Colour,
 }
 
-pub struct Found {
+pub struct Found<'a> {
     pub picture: Picture,
-    /// Kind and bytes of the file with the picture. `None` if it is not in here.
-    pub media: Option<(String, Vec<u8>)>,
+    pub media: Packed<'a>,
+}
+
+/// The file with a picture, which is unpacked only if it is needed
+#[derive(Clone, Copy)]
+pub enum Packed<'a> {
+    /// It is not in here.
+    Missing,
+    /// A metafile as it is
+    Plain(&'a [u8]),
+    /// The record at the start
+    Record(&'a [u8]),
+}
+
+impl Packed<'_> {
+    /// Kind and bytes of the file. What it costs is taken from `budget`, also if the
+    /// picture turns out to be broken.
+    pub fn unpack(self, budget: &mut usize) -> Option<(String, Vec<u8>)> {
+        match self {
+            Packed::Missing => None,
+            Packed::Plain(bytes) => {
+                *budget = budget.checked_sub(bytes.len())?;
+                Some(("wmf".into(), bytes.to_vec()))
+            }
+            Packed::Record(bytes) => unpack(bytes, budget),
+        }
+    }
 }
 
 impl<'a> Drawings<'a> {
@@ -146,7 +169,7 @@ impl<'a> Drawings<'a> {
     }
 
     /// The picture that stands at an anchor (an FSPA). `None` for another shape.
-    pub fn at(&self, anchor: &[u8]) -> Option<Found> {
+    pub fn at(&self, anchor: &[u8]) -> Option<Found<'a>> {
         let shape = self.shapes.get(&u32_at(anchor, 0)?)?;
         let number = shape.picture? as usize;
         let edge = |n: usize| u32_at(anchor, 4 + 4 * n).map(|at| bounded(i64::from(at as i32), TWIP));
@@ -184,7 +207,7 @@ impl<'a> Drawings<'a> {
             about: shape.about.clone(),
             ..Default::default()
         };
-        let media = number.checked_sub(1).and_then(|n| self.pictures.get(n)).and_then(|bytes| unpack(bytes));
+        let media = number.checked_sub(1).and_then(|n| self.pictures.get(n)).map_or(Packed::Missing, |bytes| Packed::Record(bytes));
         Some(Found { picture, media })
     }
 }
@@ -205,16 +228,22 @@ fn entry_picture<'a>(entry: &Record<'a>, main: &'a [u8]) -> &'a [u8] {
 }
 
 /// Kind and bytes of the picture in the record at the start of `bytes`
-fn unpack(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+fn unpack(bytes: &[u8], budget: &mut usize) -> Option<(String, Vec<u8>)> {
     let record = records(bytes).next()?;
+    *budget = budget.checked_sub(record.body.len())?;
     // An odd number has a second sum of the picture before it.
     let sums = if record.instance & 1 != 0 { 32 } else { 16 };
     let rest = record.body.get(sums..)?;
     let (kind, data) = match record.kind {
         0xF01A..=0xF01C => {
-            let size = (u32_at(rest, 0)? as usize).min(MOST_BYTES);
             let packed = rest.get(34..)?;
-            let data = if rest[32] == 0 { libzip::zlib::zlib_decompress_with_limit(packed, size)? } else { packed.to_vec() };
+            let data = if rest[32] == 0 {
+                let size = u32_at(rest, 0)? as usize;
+                *budget = budget.checked_sub(size)?;
+                libzip::zlib::zlib_decompress_with_limit(packed, size)?
+            } else {
+                packed.to_vec()
+            };
             (["emf", "wmf", "pict"][usize::from(record.kind - 0xF01A)], data)
         }
         0xF01D | 0xF02A => ("jpeg", rest.get(1..)?.to_vec()),
@@ -249,9 +278,11 @@ fn bitmap(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The picture at a place of the data stream (a PICF). `None` for another shape.
-pub fn in_line(data: &[u8], at: u32) -> Option<Found> {
+pub fn in_line<'a>(data: &'a [u8], at: u32, budget: &mut usize) -> Option<Found<'a>> {
     let all = data.get(at as usize..)?;
     let all = all.get(..u32_at(all, 0)? as usize)?;
+    // Many places may lie in the same records.
+    *budget = budget.checked_sub(all.len())?;
     let mut start = usize::from(u16_at(all, 4)?);
     let kind = i16_at(all, 6)?;
     let size = |goal: usize, scale: usize| {
@@ -260,8 +291,7 @@ pub fn in_line(data: &[u8], at: u32) -> Option<Found> {
     };
     let mut picture = Picture { width: size(28, 32)?, height: size(30, 34)?, ..Default::default() };
     if kind != 0x64 && kind != 0x66 {
-        // A metafile as it is
-        let media = all.get(start..).filter(|rest| !rest.is_empty()).map(|rest| ("wmf".into(), rest.to_vec()));
+        let media = all.get(start..).filter(|rest| !rest.is_empty()).map_or(Packed::Missing, Packed::Plain);
         return Some(Found { picture, media });
     }
     if kind == 0x66 {
@@ -279,5 +309,5 @@ pub fn in_line(data: &[u8], at: u32) -> Option<Found> {
     let number = shape.picture? as usize;
     let bytes = number.checked_sub(1).and_then(|n| stored.get(n)).or(stored.first());
     (picture.crop, picture.about) = (shape.crop, shape.about);
-    Some(Found { picture, media: bytes.and_then(|bytes| unpack(bytes)) })
+    Some(Found { picture, media: bytes.map_or(Packed::Missing, |bytes| Packed::Record(bytes)) })
 }

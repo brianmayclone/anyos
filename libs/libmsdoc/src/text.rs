@@ -15,7 +15,7 @@ use alloc::{collections::BTreeMap, format, rc::Rc, string::String, vec, vec::Vec
 use core::ops::Range;
 use libdocument::length::twips;
 use libdocument::text::LINE_BREAK;
-use libdocument::{Block, Document, Letters, Loss, NoteKind, Object, Para, Paragraph, Section, Span, Story, StyleId, StyleKind};
+use libdocument::{Block, Document, Letters, Loss, NoteKind, Object, Para, Paragraph, Picture, Section, Span, Story, StyleId, StyleKind};
 use libdocx::office::{Fields, Step};
 use libole::Container;
 
@@ -70,11 +70,17 @@ struct Reader<'a> {
     anchors: BTreeMap<u32, &'a [u8]>,
     /// Text boxes by the number of their shape
     boxes: BTreeMap<u32, Range<u32>>,
-    pictures: BTreeMap<u32, Option<usize>>,
+    /// Pictures by their place, `None` for those that are not shown
+    pictures: BTreeMap<u32, Option<Rc<Picture>>>,
+    /// Notes and boxes that are open
+    depth: usize,
     /// Bytes that long formats and pictures may still take, against files that name
     /// the same place again and again
     budget: usize,
 }
+
+/// A note in a text box in a note is as deep as a real text gets.
+const MOST_DEPTH: usize = 4;
 
 pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let container = Container::open(bytes.to_vec())?;
@@ -101,7 +107,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         file: &file, fonts, sheet, lists, doc, sections, budget,
         drawings: Drawings::read(&file),
         events: Vec::new(), waiting: Vec::new(), fields: Fields::default(), runs: BTreeMap::new(), shapes: BTreeMap::new(),
-        ends: BTreeMap::new(), anchors: BTreeMap::new(), boxes: BTreeMap::new(), pictures: BTreeMap::new(),
+        ends: BTreeMap::new(), anchors: BTreeMap::new(), boxes: BTreeMap::new(), pictures: BTreeMap::new(), depth: 0,
     };
     reader.doc.ground = reader.drawings.ground;
     reader.all();
@@ -309,6 +315,11 @@ impl<'a> Reader<'a> {
     }
 
     fn story(&mut self, range: Range<u32>) -> Vec<Block> {
+        if self.depth == MOST_DEPTH {
+            self.doc.lose(Loss::Other("Notes and text boxes deep inside of others".into()));
+            return vec![Block::Paragraph(Rc::default())];
+        }
+        self.depth += 1;
         let outside = core::mem::take(&mut self.fields);
         let mut tables = Builder::default();
         let end = range.end.min(self.file.text.len() as u32);
@@ -338,6 +349,7 @@ impl<'a> Reader<'a> {
             at = next;
         }
         self.fields = outside;
+        self.depth -= 1;
         tables.finish()
     }
 
@@ -517,10 +529,14 @@ impl<'a> Reader<'a> {
         if self.file.data.is_empty() || self.fields.wants_instruction() {
             return;
         }
-        match drawing::in_line(&self.file.data, at) {
-            Some(found) => self.picture(line, found, at),
-            None => self.doc.lose(Loss::Shapes),
+        if !self.pictures.contains_key(&at) {
+            let Some(found) = drawing::in_line(&self.file.data, at, &mut self.budget) else {
+                self.doc.lose(Loss::Shapes);
+                return;
+            };
+            self.add_picture(found, at);
         }
+        self.picture(line, at);
     }
 
     fn drawing(&mut self, line: &mut Line, at: u32) {
@@ -529,9 +545,16 @@ impl<'a> Reader<'a> {
             return;
         };
         let id = u32_at(anchor, 0).unwrap_or(0);
+        // The number tells apart these pictures and those of the data stream.
+        let key = id | 1 << 31;
+        if self.pictures.contains_key(&key) {
+            return self.picture(line, key);
+        }
         match self.drawings.at(anchor) {
-            // The number tells apart these pictures and those of the data stream.
-            Some(found) => self.picture(line, found, id | 1 << 31),
+            Some(found) => {
+                self.add_picture(found, key);
+                self.picture(line, key);
+            }
             None => {
                 self.doc.lose(Loss::Shapes);
                 if let Some(range) = self.boxes.remove(&id) {
@@ -542,25 +565,19 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn picture(&mut self, line: &mut Line, found: Found, key: u32) {
+    fn add_picture(&mut self, found: Found, key: u32) {
         let Found { mut picture, media } = found;
-        let known = match self.pictures.get(&key) {
-            Some(known) => *known,
-            None => {
-                let media = media.filter(|(_, data)| data.len() <= self.budget);
-                let number = media.map(|(kind, data)| {
-                    self.budget -= data.len();
-                    self.doc.add_media(&kind, data)
-                });
-                self.pictures.insert(key, number);
-                number
-            }
-        };
-        match known {
-            Some(media) => {
-                picture.media = media;
-                self.put(line, Object::Picture(Rc::new(picture)));
-            }
+        let media = media.unpack(&mut self.budget);
+        let picture = media.map(|(kind, data)| {
+            picture.media = self.doc.add_media(&kind, data);
+            Rc::new(picture)
+        });
+        self.pictures.insert(key, picture);
+    }
+
+    fn picture(&mut self, line: &mut Line, key: u32) {
+        match self.pictures.get(&key).cloned().flatten() {
+            Some(picture) => self.put(line, Object::Picture(picture)),
             None => self.doc.lose(Loss::Other("Pictures that are not in the file".into())),
         }
     }
