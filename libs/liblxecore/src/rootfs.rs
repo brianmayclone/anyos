@@ -40,6 +40,9 @@ pub(crate) fn ensure_rootfs_layout(config: &LxeConfig) {
     // implementation currently backs these with the rootfs filesystem.
     ensure_dir(&alloc::format!("{}/dev", rootfs));
     ensure_dir(&alloc::format!("{}/dev/shm", rootfs));
+    // The kernel answers for the terminals in it. Without the directory
+    // realpath does not find them.
+    ensure_dir(&alloc::format!("{}/dev/pts", rootfs));
     // The LXE kernel mounts its per-launch tmpfs and v1 devices controller
     // here. Ensure both parent directories exist before the first launch.
     ensure_dir_recursive(&alloc::format!("{}/sys/fs/cgroup", rootfs));
