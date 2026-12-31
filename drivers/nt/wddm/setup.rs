@@ -2,7 +2,7 @@
 //! Asks a driver how the memory of its card is made. Nothing it says is used
 //! before it is checked.
 use super::memory::{
-    abi::{mode, query, Level, MmuCaps, Query, Segment, Segments},
+    abi::{mode, query, Level, MmuCaps, PhysicalAdapter, Query, Segment, Segments},
     heap::Heap,
     residency, tables, Error, Result,
 };
@@ -11,9 +11,12 @@ use core::mem::size_of;
 
 /// DXGK_SEGMENTFLAGS
 const APERTURE: u32 = 1 << 0;
+const PROCESSOR: u32 = 1 << 2;
 /// An entry of a page table has five bits for a segment, and 0 is the computer.
 const MOST_SEGMENTS: u32 = 31;
 const MOST_LEVELS: u32 = 6;
+/// DXGK_MAX_ASYMETRICAL_PROCESSING_NODES
+const MOST_NODES: u16 = 64;
 
 pub struct Card {
     pub segments: Vec<Segment>,
@@ -22,6 +25,9 @@ pub struct Card {
     pub mmu: MmuCaps,
     /// About paging buffers. The list in it is gone.
     pub paging: Segments,
+    /// Parts of the card that work on their own, and the one that moves memory
+    pub nodes: u16,
+    pub paging_node: u16,
 }
 
 /// `ask` is DxgkDdiQueryAdapterInfo and returns its status.
@@ -74,10 +80,22 @@ pub fn discover(mut ask: impl FnMut(&Query) -> u32) -> Result<Card> {
         // The tables would have to be seen by the process of the system.
         return Err(Error::Invalid);
     }
-    let card = Card { segments, levels, mmu, paging };
+    let mut adapter = PhysicalAdapter::default();
+    put(&mut ask, query::PHYSICAL_ADAPTER, &0u32, &mut adapter)?;
+    let PhysicalAdapter { nodes, paging_node, .. } = adapter;
+    if !(1..=MOST_NODES).contains(&nodes) || paging_node >= nodes {
+        return Err(Error::Invalid);
+    }
+    let card = Card { segments, levels, mmu, paging, nodes, paging_node };
     // The widths have to fit together. The place does not matter for that.
     tables::Tables::new(&card.tables(), mmu.address_bits, tables::Place { segment: 0, offset: 0 })?;
     Ok(card)
+}
+
+impl Segment {
+    pub fn seen_by_processor(&self) -> bool {
+        self.flags & PROCESSOR != 0 && self.cpu != 0
+    }
 }
 
 impl Card {

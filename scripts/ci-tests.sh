@@ -54,7 +54,7 @@ rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_full.rs -o build/ci
 build/ci-tests/wddm_full
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_work.rs -o build/ci-tests/wddm_work
 build/ci-tests/wddm_work
-cc -O2 -w -c tests/drivers/nt/gpusim.c -o build/ci-tests/gpusim.o
+cc -O2 -fno-strict-aliasing -w -c tests/drivers/nt/gpusim.c -o build/ci-tests/gpusim.o
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on -C link-arg=build/ci-tests/gpusim.o tests/drivers/nt/wddm_driver.rs -o build/ci-tests/wddm_driver
 build/ci-tests/wddm_driver
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid

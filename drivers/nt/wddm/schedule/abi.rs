@@ -16,6 +16,10 @@ pub struct CreateProcess {
     pub name: u64,
 }
 
+/// DXGK_CREATEPROCESSFLAGS and DXGK_CREATEDEVICEFLAGS: the one that moves memory
+pub const PROCESS_SYSTEM: u32 = 1 << 0;
+pub const DEVICE_SYSTEM: u64 = 1 << 0;
+
 /// DXGKARG_CREATEDEVICE
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

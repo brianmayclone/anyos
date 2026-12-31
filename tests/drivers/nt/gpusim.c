@@ -14,7 +14,7 @@ typedef unsigned long long u64;
 #define API __attribute__((ms_abi))
 #endif
 #define AT(t, p, o) (*(t *)((u8 *)(p) + (o)))
-enum { PAGE = 4096, VRAM = 2 << 20, WINDOW = 24, CACHE = 64 };
+enum { PAGE = 4096, VRAM = 2 << 20, WINDOW = 24, CACHE = 4096 };
 enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a };
 
 static u8 vram[VRAM] __attribute__((aligned(4096)));
@@ -32,7 +32,7 @@ typedef API u8 (*queue_t)(void *);
 // Entry: 1 valid, 2 zero, 4 read only, 8 memory of the computer, 16 aperture
 static u8 *look(u64 root, u64 address, int write) {
 	u64 page = address >> 12, entry;
-	u32 slot = (page ^ root >> 12) % CACHE;
+	u32 slot = (page ^ page >> 6 ^ root >> 6) % CACHE;
 	if (address >> 39) return 0;
 	if (cache[slot].entry && cache[slot].root == root && cache[slot].page == page) entry = cache[slot].entry;
 	else {
@@ -129,6 +129,7 @@ static API u32 query(void *device, void *q) {
 		AT(u32, out, 16) = 0;                          // paging buffers in memory of the computer
 		AT(u32, out, 20) = 8192;
 		AT(u32, out, 24) = 256;
+		AT(u32, list, 0) = 4;                          // seen by the processor
 		AT(u64, list, 16) = VRAM;
 		AT(u64, list, 40) = (u64)vram;
 		list += AT(u64, out, 32);
@@ -148,6 +149,10 @@ static API u32 query(void *device, void *q) {
 		AT(u32, out, 0) = 9;
 		AT(u32, out, 4) = AT(u32, out, 8) = 1;
 		AT(u32, out, 12) = AT(u32, out, 16) = PAGE;
+		return OK;
+	case 15:
+		if (room < 32) return INVALID;
+		AT(u16, out, 0) = 1;                           // one node, for everything
 		return OK;
 	}
 	return 0xc00000bb;
@@ -213,6 +218,10 @@ static API u32 build(void *adapter, u8 *p) {
 	else if (kind == 8 || kind == 9 || kind == 12) count = 1;
 	else if (kind == 5 || kind == 6) count = AT(u64, w, 32);
 	else return INVALID;
+	// The card has to see the buffer where the system says it is.
+	struct context *c = AT(struct context *, p, 296);
+	u8 *there = look(c->root, AT(u64, p, 304), 0);
+	if (AT(u64, p, 304) & 4095 || there + AT(u32, p, 312) != AT(u8 *, p, 0)) return INVALID;
 	for (; AT(u32, p, 32) < count; AT(u32, p, 32)++) {
 		u32 i = AT(u32, p, 32);
 		struct line l = {0};
@@ -272,5 +281,5 @@ void gpusim_table(u64 *f) {
 	f[16] = (u64)query; f[17] = (u64)create_device; f[18] = (u64)create_allocation; f[19] = (u64)destroy_allocation;
 	f[25] = (u64)submit; f[26] = (u64)preempt; f[27] = (u64)build; f[31] = (u64)reset; f[32] = (u64)fine;
 	f[49] = (u64)fine; f[50] = f[51] = (u64)preempt; f[57] = (u64)create_context; f[58] = (u64)destroy_context;
-	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process;
+	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)preempt;
 }

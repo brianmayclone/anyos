@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: MIT
+//! What the card and its programs have, and how the driver calls it.
+use super::{
+    super::{
+        memory::{
+            self,
+            abi::{mode, Physical},
+            paging::{Book, Pager},
+            space::{Range, Space},
+            tables::{Place, Tables, Update},
+        },
+        setup::Card,
+        work,
+    },
+    Pages,
+};
+use alloc::{collections::BTreeMap, vec::Vec};
+
+pub(super) struct Allocation<P> {
+    pub(super) owner: u32,
+    pub(super) bytes: u64,
+    /// The driver's names, for the card and for the device of the program
+    pub(super) handle: u64,
+    pub(super) opened: u64,
+    pub(super) pages: Vec<P>,
+    /// The pages as an MDL
+    pub(super) list: Vec<u64>,
+}
+
+pub(super) struct Program {
+    pub(super) space: Space,
+    pub(super) tables: Tables,
+    pub(super) process: u64,
+    pub(super) device: u64,
+    /// Our number, and the driver's name
+    pub(super) contexts: BTreeMap<u32, u64>,
+    pub(super) lost: bool,
+}
+
+pub(super) struct Job {
+    pub(super) program: u32,
+    pub(super) context: u64,
+    pub(super) address: u64,
+    pub(super) bytes: u32,
+    pub(super) private: Vec<u8>,
+}
+
+/// What the parts below look things up in
+pub(super) struct Books<P> {
+    pub(super) card: Card,
+    pub(super) allocations: BTreeMap<u32, Allocation<P>>,
+    pub(super) programs: BTreeMap<u32, Program>,
+    /// None only while it is made
+    pub(super) pager: Option<Pager>,
+    pub(super) process: u64,
+    pub(super) context: u64,
+    /// Where the processor sees the memory for page tables, and its place
+    pub(super) window: u64,
+    pub(super) base: Place,
+    pub(super) dummy: P,
+}
+
+impl<P: Pages> Book for Books<P> {
+    fn bytes(&self, allocation: u32) -> Option<u64> {
+        Some(self.allocations.get(&allocation)?.bytes)
+    }
+    fn page(&self, allocation: u32, index: u64) -> Option<u64> {
+        Some(self.allocations.get(&allocation)?.pages.get(index as usize)?.physical())
+    }
+    fn uses(&self, allocation: u32) -> Vec<(u32, Range)> {
+        // Nobody else sees it: sharing is not there yet.
+        let Some(a) = self.allocations.get(&allocation) else { return Vec::new() };
+        let Some(program) = self.programs.get(&a.owner).filter(|p| !p.lost) else { return Vec::new() };
+        program.space.uses(allocation).map(|r| (a.owner, *r)).collect()
+    }
+    fn leaves(&self, space: u32, at: u64, end: u64) -> memory::Result<Vec<Update>> {
+        self.programs.get(&space).ok_or(memory::Error::Invalid)?.tables.leaves(at, end)
+    }
+    fn table(&self, place: Place) -> Option<Physical> {
+        Physical::card(place)
+    }
+}
+
+impl<P: Pages> work::Names for Books<P> {
+    fn allocation(&self, id: u32) -> Option<u64> {
+        Some(self.allocations.get(&id)?.handle)
+    }
+    fn process(&self, space: Option<u32>) -> Option<u64> {
+        match space {
+            Some(space) => Some(self.programs.get(&space)?.process),
+            None => Some(self.process),
+        }
+    }
+    fn root(&self, space: Option<u32>) -> Option<Physical> {
+        let tables = match space {
+            Some(space) => &self.programs.get(&space)?.tables,
+            None => self.pager.as_ref()?.tables(),
+        };
+        Physical::card(tables.root())
+    }
+    fn mode(&self) -> u32 {
+        self.card.mmu.update_mode
+    }
+    fn table(&self, table: Physical, wanted: u32) -> Option<Physical> {
+        if wanted != mode::PROCESSOR {
+            return Some(table);
+        }
+        Some(Physical::address(self.window + table.offset().checked_sub(self.base.offset)?))
+    }
+    fn list(&self, allocation: u32) -> Option<u64> {
+        Some(self.allocations.get(&allocation)?.list.as_ptr() as u64)
+    }
+    fn dummy(&self) -> u64 {
+        self.dummy.physical()
+    }
+    fn context(&self) -> u64 {
+        self.context
+    }
+}

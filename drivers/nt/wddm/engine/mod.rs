@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: MIT
+//! One card with 3D: joins the books for memory and work with its driver.
+//!
+//! All of it runs on the control thread of the card, one call after the other.
+//! `Ground` is what the system gives, so host tests run the same code. Programs
+//! never reach this directly: numbers of allocations and programs are checked
+//! here, but whether a program may use them is for the caller to know.
+//!
+//! | File | Task |
+//! | --- | --- |
+//! | `books.rs` | What the card and its programs have |
+//! | `line.rs` | The queue for paging |
+//! | `memory.rs` | Allocations and addresses |
+//! | `jobs.rs` | Work of programs, and resets |
+mod books;
+mod jobs;
+mod line;
+mod memory;
+
+use self::{
+    books::{Books, Job, Program},
+    line::{Line, Paper},
+};
+use super::{
+    abi_full::Place as Function,
+    memory::{
+        abi::{Physical, Query, SetRoot},
+        heap::Heap,
+        paging::{self, Operation, Pager},
+        residency::{Memory, Step},
+        space::Space,
+        tables::{Level, Place, Tables},
+        up, Error as MemoryError, Result as MemoryResult, PAGE,
+    },
+    schedule::{self, abi::*, Scheduler},
+    setup::{self, Card},
+    work,
+};
+use alloc::{collections::BTreeMap, vec, vec::Vec};
+use core::cell::RefCell;
+
+/// The most memory for page tables
+const TABLES: u64 = 64 << 20;
+/// The largest allocation, and the longest private data of a program
+const MOST: u64 = 4 << 30;
+const MOST_PRIVATE: usize = 64 << 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Memory(MemoryError),
+    Schedule(schedule::Error),
+    /// The driver refused with this status.
+    Driver(u32),
+    /// The card was reset, and this program has to start anew.
+    Lost,
+    /// The card stays off.
+    Off,
+}
+impl From<MemoryError> for Error {
+    fn from(e: MemoryError) -> Self {
+        Self::Memory(e)
+    }
+}
+impl From<schedule::Error> for Error {
+    fn from(e: schedule::Error) -> Self {
+        Self::Schedule(e)
+    }
+}
+pub type Result<T> = core::result::Result<T, Error>;
+const INVALID: Error = Error::Memory(MemoryError::Invalid);
+const NO_SPACE: Error = Error::Memory(MemoryError::NoSpace);
+
+/// Memory of the computer: cleared, in one piece, and it never moves.
+pub trait Pages {
+    fn address(&self) -> u64;
+    fn physical(&self) -> u64;
+}
+
+pub trait Ground {
+    type Pages: Pages;
+    /// Functions without a result give anything back.
+    fn call(&self, function: Function, handle: u64, argument: u64) -> u32;
+    fn pages(&self, bytes: u64) -> Option<Self::Pages>;
+    /// Where the processor sees this memory of the card
+    fn map(&self, physical: u64, bytes: u64) -> Option<u64>;
+    /// The oldest report of the driver that was not taken yet
+    fn notice(&self) -> Option<Notice>;
+    /// Lets others run for about a millisecond.
+    fn rest(&self);
+    /// In milliseconds
+    fn now(&self) -> u64;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// It used this address without having memory there.
+    Fault(u64),
+    Failed(u32),
+    /// It never ends, because the card was reset or its program is gone.
+    Lost,
+}
+
+/// What a program wants to be made
+pub struct Wish {
+    /// For the driver, from the vendor's own library. It may change it.
+    pub private: Vec<u8>,
+    /// For all allocations of one call. Only read.
+    pub common: Vec<u8>,
+}
+
+pub struct Engine<G: Ground> {
+    ground: G,
+    /// What the driver calls its card
+    adapter: u64,
+    device: u64,
+    books: Books<G::Pages>,
+    memory: Memory,
+    scheduler: Scheduler,
+    line: Line<G::Pages>,
+    /// Memory for page tables, one allocation that never moves
+    room: RefCell<Heap>,
+    tables: u32,
+    jobs: BTreeMap<u64, Job>,
+    /// Number for the driver, engine, number of the scheduler, and the job
+    running: Vec<(u32, usize, u32, u64)>,
+    ended: Vec<(u64, Outcome)>,
+    next: u32,
+    next_job: u64,
+    off: bool,
+}
+
+impl<G: Ground> Engine<G> {
+    /// `copy`: how much of the memory moves in one piece.
+    pub fn start(ground: G, adapter: u64, copy: u64) -> Result<Self> {
+        let card = setup::discover(|q: &Query| ground.call(Function::QueryAdapterInfo, adapter, q as *const Query as u64))?;
+        let levels = card.tables();
+        let mut memory = card.memory();
+        // One piece for all page tables, in the segment that the driver names
+        let segment = card.levels[0].segment.index().ok_or(INVALID)?;
+        if card.levels.iter().any(|l| l.segment.index() != Some(segment)) {
+            return Err(INVALID);
+        }
+        let about = &card.segments[segment as usize];
+        let bytes = (about.size / 4).min(TABLES) & !(PAGE - 1);
+        let align = card.levels.iter().map(|l| u64::from(l.align)).max().unwrap_or(0).max(PAGE);
+        let tables = memory.create(bytes, align, &[segment])?;
+        memory.want(tables)?;
+        let base = memory.place(tables).ok_or(INVALID)?;
+        // The first tables are written by the processor.
+        if !about.seen_by_processor() {
+            return Err(INVALID);
+        }
+        let window = ground.map(about.cpu + base.offset, bytes).ok_or(NO_SPACE)?;
+
+        // Only paging buffers in memory of the computer are known here.
+        if card.paging.paging_segment.index().is_some() || u64::from(card.paging.paging_bytes) > 1 << 20 {
+            return Err(INVALID);
+        }
+        let (buffer_bytes, private_bytes) = (card.paging.paging_bytes, card.paging.paging_private_bytes);
+        if private_bytes as usize > MOST_PRIVATE {
+            return Err(INVALID);
+        }
+        let line = Line {
+            pages: ground.pages(buffer_bytes.into()).ok_or(NO_SPACE)?,
+            bytes: buffer_bytes,
+            private: vec![0; (private_bytes as usize).div_ceil(8)],
+            private_bytes,
+            address: 0,
+            node: card.paging_node.into(),
+            context: 0,
+            number: 0,
+            late: Vec::new(),
+        };
+        let dummy = ground.pages(PAGE).ok_or(NO_SPACE)?;
+        let nodes = card.nodes.into();
+        let mut engine = Self {
+            ground,
+            adapter,
+            device: 0,
+            books: Books {
+                card, allocations: BTreeMap::new(), programs: BTreeMap::new(), pager: None, process: 0, context: 0,
+                window, base, dummy,
+            },
+            memory,
+            scheduler: Scheduler::new(nodes),
+            line,
+            room: RefCell::new(Heap::new(bytes)),
+            tables,
+            jobs: BTreeMap::new(),
+            running: Vec::new(),
+            ended: Vec::new(),
+            next: 1,
+            next_job: 1,
+            off: false,
+        };
+        let result = engine.system(&levels, copy);
+        if let Err(why) = result {
+            engine.leave_system();
+            return Err(why);
+        }
+        Ok(engine)
+    }
+
+    /// The process that moves memory
+    fn system(&mut self, levels: &[Level], copy: u64) -> Result<()> {
+        self.books.process = self.create_process(PROCESS_SYSTEM)?;
+        self.device = self.create_device(self.books.process, DEVICE_SYSTEM)?;
+        let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
+        let buffers = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;
+        let bits = self.books.card.mmu.address_bits;
+        let (pager, _) = Pager::new(levels, bits, root, copy, buffers, |b| self.table(b), |p, b| self.give(p, b))?;
+        self.books.pager = Some(pager);
+        self.write_system()?;
+        self.books.context = self.create_context(self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?;
+        self.line.context = self.books.context;
+        self.set_root(self.books.context, root);
+        Ok(())
+    }
+
+    /// Writes all page tables of the system, for a card that has none of them.
+    fn write_system(&mut self) -> Result<()> {
+        let books = &self.books;
+        let pager = books.pager.as_ref().ok_or(INVALID)?;
+        let mut list = vec![paging::empty(pager.tables(), None, books)?];
+        list.extend(paging::pointers(pager.tables(), &pager.tables().again(), None, books)?);
+        let memory = Physical::computer(self.line.pages.physical());
+        let bytes = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;
+        let (address, seen) = pager.buffer(memory, bytes, books)?;
+        list.extend(seen);
+        self.line.address = address;
+        let mut paper = Paper { ground: &self.ground, adapter: self.adapter, line: &mut self.line };
+        work::now(&list, books, &mut paper).map_err(driver)
+    }
+
+    fn table(&self, bytes: u64) -> MemoryResult<Place> {
+        let offset = self.room.borrow_mut().take(bytes, PAGE.max(bytes.next_power_of_two()))?;
+        Ok(Place { offset: self.books.base.offset + offset, ..self.books.base })
+    }
+    fn give(&self, place: Place, bytes: u64) {
+        let done = self.room.borrow_mut().give(place.offset - self.books.base.offset, bytes);
+        debug_assert!(done.is_ok());
+    }
+
+    fn call<T>(&self, function: Function, handle: u64, argument: &mut T) -> Result<()> {
+        match self.ground.call(function, handle, argument as *mut T as u64) {
+            0 => Ok(()),
+            status => Err(Error::Driver(status)),
+        }
+    }
+    fn create_process(&self, flags: u32) -> Result<u64> {
+        let mut p = CreateProcess { flags, ..Default::default() };
+        self.call(Function::CreateProcess, self.adapter, &mut p)?;
+        Ok(p.theirs)
+    }
+    fn create_device(&self, process: u64, flags: u64) -> Result<u64> {
+        let mut d = CreateDevice { process, flags_or_info: flags, ..Default::default() };
+        self.call(Function::CreateDevice, self.adapter, &mut d)?;
+        Ok(d.handle)
+    }
+    fn create_context(&self, device: u64, node: u32, flags: u32, private: &[u8]) -> Result<u64> {
+        let (at, private_bytes) = (private.as_ptr() as u64, private.len() as u32);
+        let mut c = CreateContext { node, engines: 1, flags, private: at, private_bytes, ..Default::default() };
+        self.call(Function::CreateContext, device, &mut c)?;
+        Ok(c.handle)
+    }
+    fn set_root(&self, context: u64, root: Place) {
+        let levels = &self.books.card.levels;
+        let entries = levels.last().map_or(0, |l| 1 << l.index_bits);
+        let Some(table) = Physical::card(root) else { return };
+        let _ = self.call(Function::SetRootPageTable, self.adapter, &mut SetRoot { context, table, entries });
+    }
+
+    /// Lets the card do this, and waits for it. If that fails, nobody knows what
+    /// the card has done, so it is reset.
+    fn run(&mut self, list: &[Operation], steps: &[Step]) -> Result<()> {
+        if self.off {
+            return Err(Error::Off);
+        }
+        let mut paper = Paper { ground: &self.ground, adapter: self.adapter, line: &mut self.line };
+        let result = work::run(list, &self.books, &mut paper);
+        result.map_err(|_| self.reset(steps))
+    }
+    fn steps(&mut self, steps: &[Step]) -> Result<()> {
+        let pager = self.books.pager.as_ref().ok_or(INVALID)?;
+        match pager.operations(steps, &self.books) {
+            Ok(list) => self.run(&list, steps),
+            Err(_) => Err(self.reset(steps)),
+        }
+    }
+
+    fn program(&self, id: u32) -> Result<&Program> {
+        if self.off {
+            return Err(Error::Off);
+        }
+        let program = self.books.programs.get(&id).ok_or(INVALID)?;
+        if program.lost { Err(Error::Lost) } else { Ok(program) }
+    }
+    fn owned(&self, program: u32, allocation: u32) -> Result<()> {
+        self.program(program)?;
+        let found = self.books.allocations.get(&allocation).filter(|a| a.owner == program);
+        found.map(|_| ()).ok_or(INVALID)
+    }
+
+    pub fn add_program(&mut self) -> Result<u32> {
+        if self.off {
+            return Err(Error::Off);
+        }
+        let id = self.next;
+        self.next = id.checked_add(1).ok_or(NO_SPACE)?;
+        let (levels, bits) = (self.books.card.tables(), self.books.card.mmu.address_bits);
+        let space = Space::new(bits)?;
+        let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
+        let made = Tables::new(&levels, bits, root).map_err(Error::from).and_then(|tables| {
+            let process = self.create_process(0)?;
+            let device = self.create_device(process, 0).inspect_err(|_| {
+                self.ground.call(Function::DestroyProcess, self.adapter, process);
+            })?;
+            Ok(Program { space, tables, process, device, contexts: BTreeMap::new(), lost: false })
+        });
+        let program = made.inspect_err(|_| self.give(root, levels[levels.len() - 1].bytes))?;
+        self.books.programs.insert(id, program);
+        // The card must not follow what is left in this memory.
+        let result = paging::empty(&self.books.programs[&id].tables, Some(id), &self.books)
+            .map_err(Error::from)
+            .and_then(|first| self.run(&[first], &[]));
+        if let Err(why) = result {
+            self.remove_program(id);
+            return Err(why);
+        }
+        Ok(id)
+    }
+
+    /// Ends all it has. Safe for a program that was lost.
+    pub fn remove_program(&mut self, id: u32) {
+        let Some(program) = self.books.programs.get(&id) else { return };
+        let contexts: Vec<u32> = program.contexts.keys().copied().collect();
+        contexts.into_iter().for_each(|c| self.remove_context(id, c));
+        let own = self.books.allocations.iter().filter(|(_, a)| a.owner == id);
+        let own: Vec<u32> = own.map(|(&a, _)| a).collect();
+        own.into_iter().for_each(|a| self.drop_allocation(a));
+        let Some(program) = self.books.programs.remove(&id) else { return };
+        let root = self.books.card.levels.last().map_or(0, |l| l.bytes.into());
+        program.tables.all().for_each(|(place, bytes)| self.give(place, bytes));
+        self.give(program.tables.root(), root);
+        self.ground.call(Function::DestroyDevice, program.device, 0);
+        self.ground.call(Function::DestroyProcess, self.adapter, program.process);
+    }
+
+    /// `private`: from the vendor's library
+    pub fn add_context(&mut self, program: u32, node: u32, private: &[u8]) -> Result<u32> {
+        let p = self.program(program)?;
+        if node >= self.books.card.nodes.into() || private.len() > MOST_PRIVATE {
+            return Err(INVALID);
+        }
+        let (device, root) = (p.device, p.tables.root());
+        let id = self.next;
+        self.next = id.checked_add(1).ok_or(NO_SPACE)?;
+        let context = self.create_context(device, node, CONTEXT_VIRTUAL, private)?;
+        self.set_root(context, root);
+        if let Err(why) = self.scheduler.add_context(id, node as usize, 0) {
+            self.ground.call(Function::DestroyContext, context, 0);
+            return Err(why.into());
+        }
+        if let Some(p) = self.books.programs.get_mut(&program) {
+            p.contexts.insert(id, context);
+        }
+        Ok(id)
+    }
+
+    pub fn remove_context(&mut self, program: u32, id: u32) {
+        let Some(&context) = self.books.programs.get(&program).and_then(|p| p.contexts.get(&id)) else { return };
+        for job in self.scheduler.remove_context(id) {
+            self.finish(job, Outcome::Lost);
+        }
+        self.quiet(program);
+        if let Some(p) = self.books.programs.get_mut(&program) {
+            p.contexts.remove(&id);
+        }
+        self.ground.call(Function::DestroyContext, context, 0);
+    }
+
+    pub fn off(&self) -> bool {
+        self.off
+    }
+    /// Where an allocation is on the card now, for tests and pictures
+    pub fn place(&self, id: u32) -> Option<Place> {
+        self.memory.place(id)
+    }
+    /// Its pages in the memory of the computer
+    pub fn pages(&self, id: u32) -> Option<&[G::Pages]> {
+        Some(&self.books.allocations.get(&id)?.pages)
+    }
+    pub fn card(&self) -> &Card {
+        &self.books.card
+    }
+
+    pub fn stop(mut self) {
+        let programs: Vec<u32> = self.books.programs.keys().copied().collect();
+        programs.into_iter().for_each(|p| self.remove_program(p));
+        if let Some(pager) = self.books.pager.take() {
+            let root = self.books.card.levels.last().map_or(0, |l| l.bytes.into());
+            pager.tables().all().for_each(|(place, bytes)| self.give(place, bytes));
+            self.give(pager.tables().root(), root);
+        }
+        debug_assert_eq!(self.room.borrow().available(), self.room.borrow().size(), "lost memory for page tables");
+        self.leave_system();
+    }
+    fn leave_system(&mut self) {
+        if self.books.context != 0 {
+            self.ground.call(Function::DestroyContext, self.books.context, 0);
+        }
+        if self.device != 0 {
+            self.ground.call(Function::DestroyDevice, self.device, 0);
+        }
+        if self.books.process != 0 {
+            self.ground.call(Function::DestroyProcess, self.adapter, self.books.process);
+        }
+    }
+}
+
+fn driver(e: work::Error) -> Error {
+    match e {
+        work::Error::Failed(status) => Error::Driver(status),
+        _ => INVALID,
+    }
+}

@@ -72,16 +72,31 @@ pub struct Pager {
 impl Pager {
     /// `window`: how much goes in one copy. Before anything else, the root has to be
     /// emptied with `empty`, and what comes back here goes through `pointers`.
+    /// `buffers`: room behind the windows for the paging buffers, see `buffer`.
     pub fn new(
-        levels: &[Level], bits: u32, root: Place, window: u64,
+        levels: &[Level], bits: u32, root: Place, window: u64, buffers: u64,
         make: impl FnMut(u64) -> Result<Place>, undo: impl FnMut(Place, u64),
     ) -> Result<(Self, Vec<Update>)> {
-        if window == 0 || window % PAGE != 0 || window > WINDOWS {
+        if window == 0 || window % PAGE != 0 || window > WINDOWS || buffers % PAGE != 0 || buffers > WINDOWS {
             return Err(Error::Invalid);
         }
         let mut tables = Tables::new(levels, bits, root)?;
-        let made = tables.cover(WINDOWS, WINDOWS + 2 * window, make, undo)?;
+        let made = tables.cover(WINDOWS, WINDOWS + 2 * window + buffers, make, undo)?;
         Ok((Self { tables, window }, made))
+    }
+
+    /// The driver writes addresses of the paging buffer into it, so the card has to
+    /// see it. Returns where, and the changes. `memory` is in one piece.
+    pub fn buffer(&self, memory: Physical, bytes: u64, book: &impl Book) -> Result<(u64, Vec<Operation>)> {
+        let at = WINDOWS + 2 * self.window;
+        let first = Entry::page(memory, true, false).ok_or(Error::Invalid)?;
+        let mut list = Vec::new();
+        for update in self.tables.leaves(at, at + bytes)? {
+            let index = (update.base + u64::from(update.first) * PAGE - at) / PAGE;
+            let entries = Entries::Rising(ahead(first, index));
+            list.push(change(book, None, &update, at + index * PAGE, entries, None, 0)?);
+        }
+        Ok((at, list))
     }
 
     /// Memory for the tables, to give back when the card stops

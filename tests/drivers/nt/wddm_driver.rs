@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
-//! All parts for memory and work together with a real display driver interface:
-//! gpusim.c is called as Windows calls a driver, and its card exists in memory.
-//!     cc -O2 -w -c tests/drivers/nt/gpusim.c -o build/gpusim.o
+//! The engine for memory and work with a real display driver interface: gpusim.c
+//! is called as Windows calls a driver, and its card exists in memory.
+//!     cc -O2 -fno-strict-aliasing -w -c tests/drivers/nt/gpusim.c -o build/gpusim.o
 //!     rustc --edition 2021 --test -C link-arg=build/gpusim.o tests/drivers/nt/wddm_driver.rs -o build/wddm-driver
 extern crate alloc;
 #[path = "../../../drivers/nt/wddm/abi_full.rs"]
 #[allow(dead_code)]
 mod abi_full;
+#[path = "../../../drivers/nt/wddm/engine/mod.rs"]
+#[allow(dead_code)]
+mod engine;
 #[path = "../../../drivers/nt/wddm/memory/mod.rs"]
 #[allow(dead_code)]
 mod memory;
@@ -20,32 +23,68 @@ mod setup;
 mod work;
 
 use abi_full::{Place as Function, Table};
-use memory::{abi::*, paging, paging::*, residency::*, space::*, tables::*, Error, PAGE};
-use schedule::{abi::*, Action, Item, Scheduler};
-use std::{cell::RefCell, collections::HashMap};
+use engine::{Engine, Error, Ground, Outcome, Pages, Wish};
+use memory::{abi::*, PAGE};
+use schedule::{abi::Notice, Item};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, VecDeque},
+};
 
 extern "C" {
     fn gpusim_table(table: *mut u64);
 }
-macro_rules! call {
-    ($table:expr, $place:ident, $($argument:expr),*) => {{
-        let f: extern "win64" fn($(call!(@ $argument)),*) -> u32 =
-            unsafe { core::mem::transmute($table.get(Function::$place).unwrap()) };
-        f($($argument as u64),*)
-    }};
-    (@ $argument:expr) => { u64 };
-}
 
-thread_local!(static NOTICES: RefCell<Vec<Notice>> = const { RefCell::new(Vec::new()) });
+thread_local! {
+    static NOTICES: RefCell<VecDeque<Notice>> = const { RefCell::new(VecDeque::new()) };
+    static CLOCK: Cell<u64> = const { Cell::new(0) };
+}
 extern "win64" fn notify(_: u64, data: *const [u8; Notice::BYTES]) {
-    NOTICES.with_borrow_mut(|n| n.push(Notice::read(unsafe { &*data }).unwrap()));
+    NOTICES.with_borrow_mut(|n| n.push_back(Notice::read(unsafe { &*data }).unwrap()));
 }
 extern "win64" fn later(_: u64) -> u8 {
     1
 }
 
 #[repr(C, align(4096))]
-struct Page([u32; 1024]);
+struct Page([u8; 4096]);
+struct Run(Vec<Page>);
+impl Pages for Run {
+    fn address(&self) -> u64 {
+        self.0.as_ptr() as u64
+    }
+    fn physical(&self) -> u64 {
+        self.address()
+    }
+}
+
+/// The driver and the clock, which only runs while somebody waits
+struct Computer {
+    driver: Table,
+}
+impl Ground for Computer {
+    type Pages = Run;
+    fn call(&self, function: Function, handle: u64, argument: u64) -> u32 {
+        let f = self.driver.get(function).unwrap();
+        let f: extern "win64" fn(u64, u64) -> u32 = unsafe { core::mem::transmute(f) };
+        f(handle, argument)
+    }
+    fn pages(&self, bytes: u64) -> Option<Run> {
+        Some(Run((0..bytes.div_ceil(PAGE)).map(|_| Page([0; 4096])).collect()))
+    }
+    fn map(&self, physical: u64, _: u64) -> Option<u64> {
+        Some(physical)
+    }
+    fn notice(&self) -> Option<Notice> {
+        NOTICES.with_borrow_mut(|n| n.pop_front())
+    }
+    fn rest(&self) {
+        CLOCK.set(CLOCK.get() + 1);
+    }
+    fn now(&self) -> u64 {
+        CLOCK.get()
+    }
+}
 
 /// One line of the card, as in gpusim.c
 #[repr(C)]
@@ -61,127 +100,28 @@ const COPY: u32 = 4;
 const FILL: u32 = 5;
 const HANG: u32 = 7;
 
-struct Allocation {
-    handle: u64,
-    pages: Vec<Box<Page>>,
-    /// Header of an MDL, then the numbers of the pages
-    list: Vec<u64>,
-}
 struct Program {
-    space: Space,
-    tables: Tables,
-    process: u64,
-    context: u64,
+    id: u32,
+    context: u32,
     /// Where its commands are
     commands: (u32, u64),
 }
 
-struct Kernel {
-    driver: Table,
-    card: setup::Card,
-    memory: Memory,
-    /// Memory for page tables, one allocation that never moves
-    room: RefCell<memory::heap::Heap>,
-    base: u64,
-    allocations: HashMap<u32, Allocation>,
+struct Test {
+    engine: Engine<Computer>,
     programs: Vec<Program>,
-    pager: Option<Pager>,
-    system: (u64, u64),
-    device: u64,
-    number: u32,
-    buffers: Vec<Vec<u64>>,
-    scheduler: Scheduler,
+    /// Of each allocation: its program, where it is seen and from which page on,
+    /// what each page has to show, and how often it was wanted
+    all: HashMap<u32, Known>,
+}
+struct Known {
+    program: usize,
+    views: Vec<(u64, u64, u64)>,
+    letters: Vec<u32>,
+    wanted: u32,
 }
 
-impl Book for Kernel {
-    fn bytes(&self, allocation: u32) -> Option<u64> {
-        Some(self.allocations.get(&allocation)?.pages.len() as u64 * PAGE)
-    }
-    fn page(&self, allocation: u32, index: u64) -> Option<u64> {
-        Some(&**self.allocations.get(&allocation)?.pages.get(index as usize)? as *const Page as u64)
-    }
-    fn uses(&self, allocation: u32) -> Vec<(u32, Range)> {
-        let all = self.programs.iter().enumerate();
-        all.flat_map(|(i, p)| p.space.uses(allocation).map(move |r| (i as u32, *r))).collect()
-    }
-    fn leaves(&self, space: u32, at: u64, end: u64) -> memory::Result<Vec<Update>> {
-        self.programs[space as usize].tables.leaves(at, end)
-    }
-    fn table(&self, place: Place) -> Option<Physical> {
-        Physical::card(place)
-    }
-}
-
-impl work::Names for Kernel {
-    fn allocation(&self, id: u32) -> Option<u64> {
-        Some(self.allocations.get(&id)?.handle)
-    }
-    fn process(&self, space: Option<u32>) -> Option<u64> {
-        Some(space.map_or(self.system.0, |s| self.programs[s as usize].process))
-    }
-    fn root(&self, space: Option<u32>) -> Option<Physical> {
-        let tables = space.map_or(self.pager.as_ref()?.tables(), |s| &self.programs[s as usize].tables);
-        Physical::card(tables.root())
-    }
-    fn mode(&self) -> u32 {
-        self.card.mmu.update_mode
-    }
-    fn table(&self, table: Physical, mode: u32) -> Option<Physical> {
-        let processor = || Physical::address(self.card.segments[0].cpu + table.offset());
-        Some(if mode == mode::PROCESSOR { processor() } else { table })
-    }
-    fn list(&self, allocation: u32) -> Option<u64> {
-        Some(self.allocations.get(&allocation)?.list.as_ptr() as u64)
-    }
-    fn dummy(&self) -> u64 {
-        0
-    }
-    fn context(&self) -> u64 {
-        self.system.1
-    }
-}
-
-struct Paper<'a> {
-    driver: &'a Table,
-    context: u64,
-    number: &'a mut u32,
-    buffers: &'a mut Vec<Vec<u64>>,
-}
-impl work::Queue for Paper<'_> {
-    fn build(&mut self, paging: &mut Paging) -> u32 {
-        call!(self.driver, BuildPagingBuffer, 1, paging as *mut Paging)
-    }
-    fn buffer(&mut self) -> Option<work::Buffer> {
-        // Small ones, so that most work needs several
-        let memory = self.buffers.pop().unwrap_or_else(|| vec![0u64; 40]);
-        let at = Box::leak(memory.into_boxed_slice()).as_mut_ptr() as u64;
-        Some(work::Buffer { memory: at, bytes: 320, address: 0, private: 0x7000, private_bytes: 256 })
-    }
-    fn submit(&mut self, buffer: work::Buffer, bytes: u32, _: u32) -> Result<(), work::Error> {
-        *self.number += 1;
-        let submit = Submit {
-            context: self.context, physical: buffer.memory, bytes: buffer.bytes, end: bytes, number: *self.number,
-            flags: SUBMIT_PAGING, ..Default::default()
-        };
-        let status = call!(self.driver, SubmitCommand, 1, &submit as *const Submit);
-        self.give_back(buffer);
-        if status != 0 {
-            return Err(work::Error::Failed(status));
-        }
-        let done = Notice::Done { number: *self.number, node: 0, engine: 0 };
-        NOTICES.with_borrow_mut(|n| assert_eq!(std::mem::take(n), [done], "paging must never fault"));
-        Ok(())
-    }
-    fn give_back(&mut self, buffer: work::Buffer) {
-        let slice = std::ptr::slice_from_raw_parts_mut(buffer.memory as *mut u64, 40);
-        self.buffers.push(unsafe { Box::from_raw(slice) }.into_vec());
-    }
-    fn idle(&mut self) -> Result<(), work::Error> {
-        Ok(())
-    }
-}
-
-impl Kernel {
+impl Test {
     fn start() -> Self {
         let mut raw = [0u64; 192];
         unsafe { gpusim_table(raw.as_mut_ptr()) };
@@ -191,211 +131,62 @@ impl Kernel {
         interface[2 + 4] = later as *const () as u64;
         interface[2 + 15] = later as *const () as u64;
         let (mut sources, mut children) = (9u32, 9u32);
-        assert_eq!(call!(driver, StartDevice, 1, 0, &interface as *const _, &mut sources as *mut u32, &mut children as *mut u32), 0);
-        let card = setup::discover(|q| call!(driver, QueryAdapterInfo, 1, q as *const Query)).unwrap();
+        let start: extern "win64" fn(u64, u64, *const u64, *mut u32, *mut u32) -> u32 =
+            unsafe { core::mem::transmute(driver.get(Function::StartDevice).unwrap()) };
+        assert_eq!(start(1, 0, interface.as_ptr(), &mut sources, &mut children), 0);
+        // Small windows, so that most work needs several rounds
+        let engine = Engine::start(Computer { driver }, 1, 7 * PAGE).unwrap();
+        let card = engine.card();
         assert_eq!((card.segments.len(), card.levels.len(), card.mmu.address_bits), (2, 3, 39));
-
-        let mut memory = card.memory();
-        // Page tables: one piece of the card that nobody moves
-        let bytes = 256 * PAGE;
-        let room = memory.create(bytes, PAGE, &[0]).unwrap();
-        memory.want(room).unwrap();
-        let base = memory.place(room).unwrap().offset;
-        let mut kernel = Self {
-            driver, card, memory, base,
-            room: RefCell::new(memory::heap::Heap::new(bytes)),
-            allocations: HashMap::new(),
-            programs: Vec::new(),
-            pager: None,
-            system: (0, 0),
-            device: 0,
-            number: 0,
-            buffers: Vec::new(),
-            scheduler: Scheduler::new(1),
-        };
-        let mut device = CreateDevice::default();
-        assert_eq!(call!(kernel.driver, CreateDevice, 1, &mut device as *mut _), 0);
-        kernel.device = device.handle;
-        kernel.system.0 = kernel.process();
-        let root = kernel.table(PAGE).unwrap();
-        let (pager, made) = Pager::new(
-            &kernel.card.tables(), 39, root, 7 * PAGE, |b| kernel.table(b), |p, b| kernel.give(p, b),
-        ).unwrap();
-        let mut list = vec![paging::empty(pager.tables(), None, &kernel).unwrap()];
-        list.extend(pointers(pager.tables(), &made, None, &kernel).unwrap());
-        kernel.pager = Some(pager);
-        kernel.now(&list);
-        kernel.system.1 = kernel.context(CONTEXT_SYSTEM | CONTEXT_VIRTUAL, root);
-        for _ in 0..2 {
-            kernel.program();
-        }
-        kernel
+        let mut test = Self { engine, programs: Vec::new(), all: HashMap::new() };
+        (0..2).for_each(|_| test.add_program());
+        test
     }
 
-    fn table(&self, bytes: u64) -> memory::Result<Place> {
-        Ok(Place { segment: 0, offset: self.base + self.room.borrow_mut().take(bytes, PAGE)? })
-    }
-    fn give(&self, place: Place, bytes: u64) {
-        self.room.borrow_mut().give(place.offset - self.base, bytes).unwrap();
-    }
-    fn process(&self) -> u64 {
-        let mut p = CreateProcess::default();
-        assert_eq!(call!(self.driver, CreateProcess, 1, &mut p as *mut _), 0);
-        p.theirs
-    }
-    fn context(&self, flags: u32, root: Place) -> u64 {
-        let mut c = CreateContext { flags, ..Default::default() };
-        assert_eq!(call!(self.driver, CreateContext, self.device, &mut c as *mut _), 0);
-        let set = SetRoot { context: c.handle, table: Physical::card(root).unwrap(), entries: 512 };
-        call!(self.driver, SetRootPageTable, 1, &set as *const _);
-        c.handle
-    }
-    fn now(&mut self, list: &[Operation]) {
-        self.with(|kernel, paper| work::now(list, kernel, paper));
-    }
-    fn run(&mut self, list: &[Operation]) {
-        self.with(|kernel, paper| work::run(list, kernel, paper));
-    }
-    fn with(&mut self, f: impl FnOnce(&Self, &mut Paper) -> Result<(), work::Error>) {
-        let (mut number, mut buffers) = (self.number, std::mem::take(&mut self.buffers));
-        let mut paper = Paper { driver: &self.driver, context: self.system.1, number: &mut number, buffers: &mut buffers };
-        f(self, &mut paper).unwrap();
-        (self.number, self.buffers) = (number, buffers);
-    }
-    fn steps(&mut self, steps: &[Step]) {
-        let list = self.pager.as_ref().unwrap().operations(steps, self).unwrap();
-        self.run(&list);
-    }
-
-    fn program(&mut self) {
-        let root = self.table(PAGE).unwrap();
-        let tables = Tables::new(&self.card.tables(), 39, root).unwrap();
-        let number = self.programs.len() as u32;
-        let first = paging::empty(&tables, Some(number), self).unwrap();
-        let (process, context) = (self.process(), 0);
-        self.programs.push(Program { space: Space::new(39).unwrap(), tables, process, context, commands: (0, 0) });
-        self.run(&[first]);
-        self.programs[number as usize].context = self.context(CONTEXT_VIRTUAL, root);
-        self.scheduler.add_context(number, 0, 0).unwrap();
+    fn add_program(&mut self) {
+        let id = self.engine.add_program().unwrap();
+        let context = self.engine.add_context(id, 0, &[]).unwrap();
         // Its commands stay on the card.
-        let id = self.create(1, 1);
-        let steps = self.memory.want(id).unwrap();
-        self.steps(&steps);
-        self.programs[number as usize].commands = (id, self.map(number, id, 0, PAGE, 0));
+        let commands = self.create(id, 1, 1).unwrap();
+        self.engine.want(id, commands).unwrap();
+        let at = self.engine.map(id, commands, 0, PAGE, 0, false).unwrap();
+        self.programs.push(Program { id, context, commands: (commands, at) });
     }
 
-    fn create(&mut self, pages: u64, segments: u32) -> u32 {
-        let wish = [pages * PAGE, segments.into()];
-        let mut info = AllocationInfo { private: wish.as_ptr() as u64, private_bytes: 16, ..Default::default() };
-        let mut create = CreateAllocation { count: 1, list: &mut info as *mut _ as u64, ..Default::default() };
-        assert_eq!(call!(self.driver, CreateAllocation, 1, &mut create as *mut _), 0);
-        let allowed: Vec<u32> = (0..32).filter(|i| info.segments & 1 << i != 0).collect();
-        let id = self.memory.create(info.size, info.align.into(), &allowed).unwrap();
-        let pages: Vec<Box<Page>> = (0..pages).map(|_| Box::new(Page([0; 1024]))).collect();
-        let mut list = vec![0; 6];
-        list.extend(pages.iter().map(|p| &**p as *const Page as u64 / PAGE));
-        self.allocations.insert(id, Allocation { handle: info.handle, pages, list });
-        id
-    }
-
-    fn destroy(&mut self, id: u32) {
-        let steps = self.memory.end(id).unwrap();
-        assert_eq!(steps.last(), Some(&Step::Gone { allocation: id }));
-        self.steps(&steps);
-        for (space, range) in self.uses(id) {
-            let program = &mut self.programs[space as usize];
-            program.space.free(range.start, range.size).unwrap();
-            let (low, high) = program.space.gap(range.start).unwrap();
-            let (updates, gone) = program.tables.drop_empty(low, high).unwrap();
-            let list = pointers(&self.programs[space as usize].tables, &updates, Some(space), self).unwrap();
-            self.run(&list);
-            gone.into_iter().for_each(|(place, bytes)| self.give(place, bytes));
-        }
-        let handles = [self.allocations[&id].handle];
-        let destroy = [1u64, handles.as_ptr() as u64, 0, 0];
-        assert_eq!(call!(self.driver, DestroyAllocation, 1, destroy.as_ptr()), 0);
-        self.allocations.remove(&id);
-    }
-
-    fn map(&mut self, number: u32, id: u32, offset: u64, size: u64, shift: u64) -> u64 {
-        let limit = self.memory.size(id).unwrap();
-        let program = &mut self.programs[number as usize];
-        let at = program.space.find(size + 512 * PAGE, PAGE, 0, 0).unwrap() + shift * PAGE;
-        program.space.reserve(at, size).unwrap();
-        let what = What::Memory { allocation: id, offset, write: true, execute: false, protection: 0 };
-        program.space.set(at, size, what, limit).unwrap();
-        let mut tables = Tables::new(&self.card.tables(), 39, program.tables.root()).unwrap();
-        std::mem::swap(&mut tables, &mut self.programs[number as usize].tables);
-        let made = tables.cover(at, at + size, |b| self.table(b), |p, b| self.give(p, b)).unwrap();
-        self.programs[number as usize].tables = tables;
-        let mut list = pointers(&self.programs[number as usize].tables, &made, Some(number), self).unwrap();
-        view(&mut list, self, number, &Range { start: at, size, what }, self.memory.place(id)).unwrap();
-        self.run(&list);
-        at
+    fn create(&mut self, program: u32, pages: u64, segments: u32) -> Result<u32, Error> {
+        let private = [pages * PAGE, segments.into()].iter().flat_map(|w| w.to_le_bytes()).collect();
+        self.engine.add_allocation(program, Wish { private, common: Vec::new() }).map(|(id, _)| id)
     }
 
     /// Where the processor sees a page of an allocation now
     fn seen(&self, id: u32, page: u64) -> *mut u32 {
-        match self.memory.place(id) {
-            Some(at) if at.segment == 0 => (self.card.segments[0].cpu + at.offset + page * PAGE) as *mut u32,
-            _ => Book::page(self, id, page).unwrap() as *mut u32,
+        match self.engine.place(id) {
+            Some(at) if at.segment == 0 => (self.engine.card().segments[0].cpu + at.offset + page * PAGE) as *mut u32,
+            _ => self.engine.pages(id).unwrap()[page as usize].address() as *mut u32,
         }
     }
 
-    /// A program lets the card do something. Returns what the driver reports.
-    fn draw(&mut self, number: u32, line: Line, now: u64) -> Option<Notice> {
-        let (id, address) = self.programs[number as usize].commands;
-        unsafe { (self.seen(id, 0) as *mut Line).write(line) };
-        self.scheduler.push(number, Item::Run { job: 7 }).unwrap();
-        let start = self.scheduler.next(now)[0];
-        let submit = SubmitVirtual {
-            context: self.programs[number as usize].context, address, bytes: size_of::<Line>() as u32,
-            number: 0x8000_0000 + start.number, ..Default::default()
-        };
-        assert_eq!(call!(self.driver, SubmitCommandVirtual, 1, &submit as *const _), 0);
-        let notice = NOTICES.with_borrow_mut(|n| n.pop())?;
-        self.scheduler.done(0, start.number).unwrap();
-        Some(notice)
-    }
-
-    /// After a hang: the card has forgotten everything, and starts anew.
-    fn reset(&mut self, now: u64) -> Vec<u32> {
-        assert_eq!(call!(self.driver, ResetFromTimeout, 1), 0);
-        let lost = self.memory.forget(&[]);
-        assert!(self.scheduler.reset(now).1);
-        assert_eq!(call!(self.driver, RestartFromTimeout, 1), 0);
-        for id in &lost {
-            if let Some(a) = self.allocations.get_mut(id) {
-                a.pages.iter_mut().for_each(|p| p.0.fill(0));
+    /// A program lets the card do something. Returns what became of it.
+    fn draw(&mut self, program: usize, line: Line) -> Outcome {
+        let Program { id, context, commands: (allocation, address) } = self.programs[program];
+        unsafe { (self.seen(allocation, 0) as *mut Line).write(line) };
+        let job = self.engine.submit(id, context, address, size_of::<Line>() as u32, Vec::new()).unwrap();
+        for _ in 0..10_000 {
+            let ended = self.engine.poll();
+            if let Some(&(name, outcome)) = ended.first() {
+                assert_eq!((name, ended.len()), (job, 1));
+                return outcome;
             }
+            CLOCK.set(CLOCK.get() + 10);
         }
-        // The page tables come first, at the same place as before.
-        let room = *lost.iter().find(|id| !self.allocations.contains_key(id)).unwrap();
-        self.memory.want(room).unwrap();
-        assert_eq!(self.memory.place(room).unwrap().offset, self.base);
-        let tables = self.pager.as_ref().unwrap().tables();
-        let mut list = vec![paging::empty(tables, None, self).unwrap()];
-        list.extend(pointers(tables, &tables.again(), None, self).unwrap());
-        self.now(&list);
-        for i in 0..self.programs.len() as u32 {
-            let tables = &self.programs[i as usize].tables;
-            let mut list = vec![paging::empty(tables, Some(i), self).unwrap()];
-            list.extend(pointers(tables, &tables.again(), Some(i), self).unwrap());
-            self.run(&list);
-            // Its queue is lost. The driver keeps the context itself.
-            self.scheduler.remove_context(i);
-            self.scheduler.add_context(i, 0, 0).unwrap();
-            let steps = self.memory.want(self.programs[i as usize].commands.0).unwrap();
-            self.steps(&steps);
-        }
-        lost
+        panic!("work never ends");
     }
 }
 
 /// The driver has only one card, so all of this runs in one test.
 #[test]
 fn programs_draw_through_a_driver() {
-    let mut kernel = Kernel::start();
+    let mut test = Test::start();
     let mut state = 0x1357_9bdfu64;
     let mut random = move |limit: u64| {
         state ^= state << 13;
@@ -403,105 +194,142 @@ fn programs_draw_through_a_driver() {
         state ^= state << 17;
         state % limit
     };
-    let mut letters: HashMap<u32, Vec<u32>> = HashMap::new();
-    let mut wanted: HashMap<u32, u32> = HashMap::new();
-    let (mut letter, mut faults, mut resets, mut moves, mut full) = (1, 0, 0, 0, 0);
-    let mut clock = 0;
+    let (mut letter, mut faults, mut resets, mut full, mut kept) = (1, 0, 0, 0, 0);
     for _ in 0..12_000 {
-        clock += 10;
-        let mut ids: Vec<u32> = letters.keys().copied().collect();
+        let mut ids: Vec<u32> = test.all.keys().copied().collect();
         ids.sort();
         let id = if ids.is_empty() { 0 } else { ids[random(ids.len() as u64) as usize] };
-        let spot = |kernel: &Kernel, random: &mut dyn FnMut(u64) -> u64, id| {
-            let uses = kernel.uses(id);
-            let (space, range) = *uses.get(random(uses.len().max(1) as u64) as usize)?;
-            let i = random(range.size / PAGE);
-            let What::Memory { offset, .. } = range.what else { panic!() };
-            Some((space, range.start + i * PAGE, (offset / PAGE + i) as usize))
+        let spot = |test: &Test, random: &mut dyn FnMut(u64) -> u64, id: u32| {
+            let known = test.all.get(&id)?;
+            let &(at, first, count) = known.views.get(random(known.views.len().max(1) as u64) as usize)?;
+            let i = random(count);
+            Some((known.program, at + i * PAGE, (first + i) as usize))
         };
         match random(12) {
             0 if ids.len() < 14 => {
                 let count = 1 + random(60);
                 let count = if random(4) == 0 { 1 + count % 20 } else { count };
                 let allowed = if count <= 20 { 1 + random(3) as u32 } else { 1 };
-                let id = kernel.create(count, allowed);
-                letters.insert(id, vec![0; count as usize]);
-                wanted.insert(id, 0);
+                let program = random(2) as usize;
+                let id = test.create(test.programs[program].id, count, allowed).unwrap();
+                test.all.insert(id, Known { program, views: vec![], letters: vec![0; count as usize], wanted: 0 });
             }
-            1 | 2 if id != 0 && kernel.uses(id).len() < 4 => {
-                let count = letters[&id].len() as u64;
+            1 | 2 if id != 0 && test.all[&id].views.len() < 4 => {
+                let program = test.programs[test.all[&id].program].id;
+                let count = test.all[&id].letters.len() as u64;
                 let first = random(count);
-                kernel.map(random(2) as u32, id, first * PAGE, (1 + random(count - first)) * PAGE, random(512));
-            }
-            3..=5 if id != 0 => match kernel.memory.want(id) {
-                Ok(steps) => {
-                    moves += steps.iter().filter(|s| matches!(s, Step::Save { .. })).count();
-                    kernel.steps(&steps);
-                    *wanted.get_mut(&id).unwrap() += 1;
+                let pages = 1 + random(count - first);
+                let at = (1 << 32) + random(1 << 14) * 64 * PAGE;
+                match test.engine.map(program, id, first * PAGE, pages * PAGE, at, true) {
+                    Ok(_) => test.all.get_mut(&id).unwrap().views.push((at, first, pages)),
+                    Err(e) => assert!(matches!(e, Error::Memory(memory::Error::Conflict | memory::Error::NoSpace)), "{e:?}"),
                 }
+            }
+            3..=5 if id != 0 => match test.engine.want(test.programs[test.all[&id].program].id, id) {
+                Ok(()) => test.all.get_mut(&id).unwrap().wanted += 1,
                 Err(e) => {
-                    assert_eq!(e, Error::NoSpace);
+                    assert_eq!(e, Error::Memory(memory::Error::NoSpace));
                     full += 1;
                 }
             },
-            6 | 7 if id != 0 && wanted[&id] > 0 => {
-                kernel.memory.release(id).unwrap();
-                *wanted.get_mut(&id).unwrap() -= 1;
+            6 | 7 if id != 0 && test.all[&id].wanted > 0 => {
+                test.engine.release(test.programs[test.all[&id].program].id, id).unwrap();
+                test.all.get_mut(&id).unwrap().wanted -= 1;
             }
             8 if id != 0 && random(5) == 0 => {
-                kernel.destroy(id);
-                (letters.remove(&id), wanted.remove(&id));
+                let program = test.programs[test.all[&id].program].id;
+                if random(2) == 0 {
+                    test.engine.remove_allocation(program, id).unwrap();
+                    assert_eq!(test.engine.remove_allocation(program, id), Err(Error::Memory(memory::Error::Invalid)));
+                    test.all.remove(&id);
+                } else if let Some((at, _, pages)) = test.all.get_mut(&id).unwrap().views.pop() {
+                    test.engine.unmap(program, at, pages * PAGE).unwrap();
+                    let line = Line { kind: FILL, count: 1, b: at, ..Default::default() };
+                    assert_eq!(test.draw(test.all[&id].program, line), Outcome::Fault(at), "it still sees this");
+                }
             }
             9 if random(60) == 0 => {
-                assert_eq!(kernel.draw(random(2) as u32, Line { kind: HANG, ..Default::default() }, clock), None);
-                clock += schedule::PATIENCE_MS;
-                assert_eq!(kernel.scheduler.check(clock), [Action::Preempt { engine: 0 }]);
-                clock += schedule::PATIENCE_MS;
-                assert!(matches!(kernel.scheduler.check(clock)[..], [Action::Reset { engine: 0, .. }]));
-                clock += 60_000;
-                let lost = kernel.reset(clock);
+                let by = random(2) as usize;
+                assert_eq!(test.draw(by, Line { kind: HANG, ..Default::default() }), Outcome::Lost);
                 resets += 1;
-                wanted.values_mut().for_each(|w| *w = 0);
-                lost.iter().filter_map(|id| letters.get_mut(id).map(|l| l.fill(0))).count();
+                assert_eq!(test.engine.want(test.programs[by].id, test.programs[by].commands.0), Err(Error::Lost));
+                for program in std::mem::take(&mut test.programs) {
+                    test.engine.remove_program(program.id);
+                }
+                test.all.clear();
+                CLOCK.set(CLOCK.get() + 60_000);
+                (0..2).for_each(|_| test.add_program());
             }
             10 => {
-                // One allocation to another, if the same program sees both
+                // One allocation to another of the same program
                 let other = if ids.is_empty() { 0 } else { ids[random(ids.len() as u64) as usize] };
-                let (Some(from), Some(to)) = (spot(&kernel, &mut random, id), spot(&kernel, &mut random, other)) else {
+                let (Some(from), Some(to)) = (spot(&test, &mut random, id), spot(&test, &mut random, other)) else {
                     continue;
                 };
-                if from.0 != to.0 || kernel.memory.place(id).is_none() || kernel.memory.place(other).is_none() {
+                if from.0 != to.0 || test.engine.place(id).is_none() || test.engine.place(other).is_none() {
                     continue;
                 }
                 let line = Line { kind: COPY, count: 1, a: from.1, b: to.1, c: 0 };
-                assert!(matches!(kernel.draw(from.0, line, clock), Some(Notice::Done { .. })));
-                letters.get_mut(&other).unwrap()[to.2] = letters[&id][from.2];
+                assert_eq!(test.draw(from.0, line), Outcome::Done);
+                let letter = test.all[&id].letters[from.2];
+                test.all.get_mut(&other).unwrap().letters[to.2] = letter;
             }
             _ => {
-                let Some((space, address, page)) = spot(&kernel, &mut random, id) else { continue };
+                let Some((program, address, page)) = spot(&test, &mut random, id) else { continue };
                 letter += 1;
                 let twice = u64::from(letter) << 32 | u64::from(letter);
-                let notice = kernel.draw(space, Line { kind: FILL, count: 1, a: 0, b: address, c: twice }, clock);
-                if kernel.memory.place(id).is_some() {
-                    assert!(matches!(notice, Some(Notice::Done { .. })), "{notice:?}");
-                    letters.get_mut(&id).unwrap()[page] = letter;
+                let line = Line { kind: FILL, count: 1, a: 0, b: address, c: twice };
+                // The other program has nothing there, or something of its own.
+                let theirs = test.all.values().filter(|k| k.program != program);
+                let mut theirs = theirs.flat_map(|k| &k.views);
+                if !theirs.any(|v| (v.0..v.0 + v.2 * PAGE).contains(&address)) {
+                    assert_eq!(test.draw(1 - program, line), Outcome::Fault(address), "foreign memory");
+                    kept += 1;
+                }
+                let outcome = test.draw(program, line);
+                if test.engine.place(id).is_some() {
+                    assert_eq!(outcome, Outcome::Done);
+                    test.all.get_mut(&id).unwrap().letters[page] = letter;
                 } else {
-                    let Some(Notice::PageFault { address: at, .. }) = notice else { panic!("{notice:?}") };
-                    assert_eq!(at, address);
+                    assert_eq!(outcome, Outcome::Fault(address));
                     faults += 1;
                 }
             }
         }
-        for (&id, letters) in &letters {
-            for (i, letter) in letters.iter().enumerate() {
-                let words = unsafe { std::slice::from_raw_parts(kernel.seen(id, i as u64), 1024) };
+        for (&id, known) in &test.all {
+            for (i, letter) in known.letters.iter().enumerate() {
+                let words = unsafe { std::slice::from_raw_parts(test.seen(id, i as u64), 1024) };
                 assert!(words[0] == *letter && words[1023] == *letter, "allocation {id}, page {i}: {} not {letter}", words[0]);
             }
         }
     }
-    assert_eq!(kernel.card.paging.paging_bytes, 8192);
-    println!("{moves} moved out, {full} times full, {faults} faults, {resets} resets, {} paging buffers", kernel.number);
-    assert!(moves > 50 && full > 50 && faults > 50 && resets > 3);
+    println!("{full} times full, {faults} faults, {kept} tries at foreign memory, {resets} resets");
+    assert!(full > 50 && faults > 50 && kept > 50 && resets > 3);
+    fences_and_foreign_numbers(&mut test);
+    test.engine.stop();
+}
+
+fn fences_and_foreign_numbers(test: &mut Test) {
+    let (a, b) = (test.programs[0].id, test.programs[1].id);
+    let theirs = test.programs[1].commands.0;
+    let bad = Err(Error::Memory(memory::Error::Invalid));
+    assert_eq!(test.engine.want(a, theirs), bad);
+    assert_eq!(test.engine.remove_allocation(a, theirs), bad);
+    assert_eq!(test.engine.map(a, theirs, 0, PAGE, 0, true).map(|_| ()), bad);
+    let context = test.programs[1].context;
+    assert_eq!(test.engine.submit(a, context, PAGE, 32, Vec::new()).map(|_| ()), bad);
+    // Work behind a fence starts only when somebody raises it.
+    let fence = test.engine.add_fence(0).unwrap();
+    test.engine.push(b, context, Item::Wait { fence, value: 3 }).unwrap();
+    let (allocation, address) = test.programs[1].commands;
+    unsafe { (test.seen(allocation, 0) as *mut Line).write(Line { kind: FILL, ..Default::default() }) };
+    let job = test.engine.submit(b, context, address, 32, Vec::new()).unwrap();
+    test.engine.push(b, context, Item::Signal { fence, value: 4 }).unwrap();
+    assert_eq!(test.engine.poll(), []);
+    test.engine.signal(fence, 3).unwrap();
+    assert_eq!(test.engine.poll(), []);
+    assert_eq!(test.engine.poll(), [(job, Outcome::Done)]);
+    assert_eq!(test.engine.fence(fence), Some(4));
 }
 
 #[test]
@@ -512,6 +340,7 @@ fn cards_that_make_no_sense_are_refused() {
         match q.kind {
             query::GPU_MMU_CAPS => out[..5].copy_from_slice(&[0, 2, 39, 0, 3]),
             query::PAGE_TABLE_LEVEL => out.copy_from_slice(&[9, 1, 1, 4096, 4096]),
+            query::PHYSICAL_ADAPTER => out[0] = 2,
             query::SEGMENTS => {
                 let s = unsafe { &mut *(q.output as *mut Segments) };
                 (s.count, s.paging_bytes) = (1, 4096);
@@ -537,5 +366,6 @@ fn cards_that_make_no_sense_are_refused() {
     assert!(!set(query::SEGMENTS, 0, 0) && !set(query::SEGMENTS, 0, u32::MAX), "segments");
     assert!(!set(query::SEGMENTS, 4, 9), "paging buffers in a segment that is not there");
     assert!(!set(query::SEGMENTS, 8, 1 << 20), "a stride beyond the list");
+    assert!(!set(query::PHYSICAL_ADAPTER, 0, 0) && !set(query::PHYSICAL_ADAPTER, 0, 2 | 2 << 16), "nodes");
     assert!(setup::discover(|_| 0xc000_00bb).is_err());
 }
