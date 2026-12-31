@@ -76,7 +76,7 @@ zeigte keine weiteren Einträge (#2985).
 
 | ID | Programm | Version | Installation | Start | Befund |
 | --- | --- | --- | --- | --- | --- |
-| L01 | Geany | 1.38-1+b1 | ? | ja | Store „Open“. Vor L04 GTK-Abbruch, danach zwei Zeilen gespeichert und erneut geöffnet (#2904). Offline-Vergleich offen. |
+| L01 | Geany | 1.38-1+b1 | ? | ja | Store „Open“. Vor L04 GTK-Abbruch, danach zwei Zeilen gespeichert und erneut geöffnet (#2904). Offline-Start über das Appmenü gelungen (#2903). |
 | L02 | VLC | 3.0.23-0+deb12u1 | ? | – | Store „Open“. Clip nach Paketpflege sichtbar abgespielt. |
 | L03 | Firefox ESR | 140.12.0esr-1~deb12u1 | ? | – | Store „Open“. Neue VideoLAN-Seite als Lesezeichen gespeichert. Nach Kaltstart dieselbe URL in Lesezeichenleiste und Verlauf, keine Warnung (#2962). |
 | L04 | GIMP | 2.10.34-1+deb12u10 | ja | – | Store „Get“ auf dem Bestand. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0 (#2873). |
@@ -224,6 +224,16 @@ sich keine GdkPixbuf-Meldung. Über Strg+1 öffnete ich `Punkte.xcf`
 (1920 × 1080 Pixel). Der sichtbare Ausschnitt mit allen sieben Punkten
 (582 × 348 Pixel ohne Rand) stimmte im RGB-Vergleich mit dem Bildschirmfoto
 vor dem Update überein. Strg+Q beendete GIMP mit Status 0.
+
+**L01 · Geany 1.38 ohne Internetzugriff**
+Auf der aktualisierten Platte mit 0.6.10009 schaltete ich in den
+App-Einstellungen für Geany „Internet & Network“ aus. Audio war bereits
+ausgeschaltet. Nach erneuter Kontrolle der Schalter startete Geany über
+das Appmenü und öffnete die letzte Datei `Nachtest.txt`. Über Strg+O
+öffnete ich zusätzlich `MousepadL13.txt`. Beide Zeilen aus L13 waren
+sichtbar. Geany endete mit Status 0. Anschließend stellte ich die
+ursprüngliche Netzwerkeinstellung wieder her und prüfte beide Schalter.
+Der Startfehler von 0.6.9436 trat nicht mehr auf (#2903).
 
 ## Auswertung
 
