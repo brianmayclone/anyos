@@ -1380,9 +1380,10 @@ u32 wxe_directory_mode(const void *d, u32 *mode) {
     WxeDescriptor sd;
     if (!descriptor_view(d, &sd)) return 1338;
     // Present, defaulted, inheritance hints and protected
-    if (sd.group || sd.sacl || (sd.control & ~0x150cu) || !(sd.control & 4)) return 50;
-    if (sd.owner && !wxe_root_owner(sd.owner)) return 50;
-    return wxe_list_mode(sd.dacl, 1, UINT32_MAX, mode);
+    if (sd.sacl || (sd.control & ~0x150cu) || !(sd.control & 4)) return 50;
+    // The group decides about no access. NSIS names the administrators twice.
+    if ((sd.owner && !wxe_root_owner(sd.owner)) || (sd.group && !wxe_root_owner(sd.group))) return 50;
+    return wxe_new_folder_mode(sd.dacl, mode);
 }
 
 // Trustees given by SID look the same in both character sets.

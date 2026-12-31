@@ -113,6 +113,25 @@ u32 wxe_list_mode(const void *list, int directory, u32 group, u32 *mode) {
     return 0;
 }
 
+// The list that setup programs made with NSIS give their folder for plug-ins:
+// everything for administrators, listing and reading for the others. No mode
+// says exactly this. Here nobody but the owner may change anything in the
+// folder, while the list lets others delete.
+static int plugin_folder(const u32 *list) {
+    static const u32 LIST[13] = {0x00340002, 2, 0x00180300, 0x10000000, 0x201, 5u << 24, 32, 544,
+                                 0x00140300, 0x001200c1, 0x101, 1u << 24, 0};
+    for (u32 i = 0; i < 13; ++i)
+        if (list[i] != LIST[i]) return 0; // The first number has the length.
+    return 1;
+}
+u32 wxe_new_folder_mode(const void *list, u32 *mode) {
+    if (list && IsValidAcl(list) && plugin_folder(list)) {
+        *mode = 0xf11;
+        return 0;
+    }
+    return wxe_list_mode(list, 1, UINT32_MAX, mode);
+}
+
 // As in Windows, what is in a folder and had its rights gets the new ones too.
 // Anything with an owner or rights of its own keeps them. Each folder comes
 // after its content, so nobody can add to it before. A folder that must not

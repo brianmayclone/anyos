@@ -117,13 +117,19 @@ static U directories(void) {
     if (result) return 200 + result;
     result = mode(L"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", 2);
     if (result) return 300 + result;
+    // The folder for plug-ins of NSIS. A list with one other right is no mode.
+    result = mode(L"O:BAG:BAD:(A;OICI;GA;;;BA)(A;OICI;0x1200c1;;;WD)", 4);
+    if (result) return 500 + result;
+    if (mode(L"D:(A;OICI;GA;;;BA)(A;OICI;0x1200c3;;;WD)", 4) != 22) return 599;
+    if (mode(L"O:BAG:BUD:(A;OICI;GA;;;BA)(A;OICI;0x1200c1;;;WD)", 4) != 22) return 598;
 
+    // Windows does not look at the length.
     Attributes attrs = {sizeof attrs - 1, 0, 0};
-    if (CreateDirectoryW(FOLDER, &attrs) || GetLastError() != 87) return 401;
+    if (!CreateDirectoryW(FOLDER, &attrs) || !RemoveDirectoryW(FOLDER)) return 401;
     attrs.length = sizeof attrs;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:P(A;;FA;;;BA)(A;;FA;;;SY)", 1, &attrs.descriptor, 0)) return 402;
-    // A non-inheriting list cannot be represented by a directory mode.
+            L"D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;WD)", 1, &attrs.descriptor, 0)) return 402;
+    // Others may read the folder but nothing in it. No directory mode says that.
     int created = CreateDirectoryW(FOLDER, &attrs);
     U code = GetLastError();
     LocalFree(attrs.descriptor);
