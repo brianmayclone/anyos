@@ -427,6 +427,14 @@ impl Lines {
         self.wayside.get_or_init(|| Wayside::new(self))
     }
 
+    /// Which way somebody on foot goes to the still lake, one long.
+    pub fn lakeward(&self, at: [i32; 2]) -> Option<[f32; 2]> {
+        let to = self.wayside().next(&self.cove()?, at.map(|v| v as f32));
+        let way = [0, 1].map(|i| to[i] - at[i] as f32);
+        let far = crate::math::sqrt(way[0] * way[0] + way[1] * way[1]);
+        (far > 1.0).then(|| way.map(|v| v / far))
+    }
+
     /// The same land with the lake where a world has it, or without one.
     pub fn with_lake(of: Origin, pos: Option<[i32; 3]>) -> Self {
         let lines = Self::new(of);

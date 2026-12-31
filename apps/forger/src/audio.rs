@@ -39,7 +39,8 @@ pub struct Sound {
     last: V3,
     fell: f32,
     swims: bool,
-    tap: f32,
+    /// Blows heard so far, see `Swing::met`.
+    met: u32,
     /// Doors and lids that move at the moment.
     doors: Vec<([i32; 3], crate::block::Id)>,
     struck: f32,
@@ -100,7 +101,7 @@ impl Sound {
             last: [0.0; 3],
             fell: 0.0,
             swims: false,
-            tap: 0.0,
+            met: 0,
             doors: Vec::new(),
             struck: 0.0,
             flash: 0.0,
@@ -232,7 +233,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
         walk(a, s, foot, dt);
         creatures(a, s, dt);
         crafts(a, s, begins, dt);
-        dig(a, s, dt);
+        dig(a, s);
         doors(a, s);
         for (id, pos, amount) in core::mem::take(&mut s.sim.bodies.heard) {
             a.at(sounds::material(id).smash, pos, (amount as f32 / 14.0).clamp(0.35, 1.0), 9.0);
@@ -501,14 +502,13 @@ fn doors(a: &mut Sound, s: &GameState) {
     a.doors = now;
 }
 
-/// Blows on the block being mined.
-fn dig(a: &mut Sound, s: &GameState, dt: f32) {
-    a.tap -= dt;
-    if let Some(target) = s.mining_target.filter(|_| s.mining_progress > 0.0) {
-        if a.tap <= 0.0 {
-            a.tap = 0.24;
-            a.at(sounds::material(target.block_id).touch, crate::sim::middle([target.x, target.y, target.z]), 0.75, 8.0);
-        }
+/// Blows on the block being mined, the last one breaks it.
+fn dig(a: &mut Sound, s: &GameState) {
+    let grasp = &s.renderer.movers.grasp;
+    if core::mem::replace(&mut a.met, grasp.swing.met) != grasp.swing.met {
+        let sound = sounds::material(grasp.id);
+        let (layers, loud) = if grasp.broke { (sound.smash, 0.55) } else { (sound.touch, 0.75) };
+        a.at(layers, crate::sim::middle(grasp.cell), loud, 8.0);
     }
 }
 

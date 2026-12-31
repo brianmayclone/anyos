@@ -301,6 +301,7 @@ varying float vDist;
 varying vec3 vWave;
 varying vec3 vTilt;
 varying float vBed;
+varying float vRim;
 void main() {
     // The second value of a corner tells how much of high water is lost on
     // its way, 2 is a basin of its own, and more one the sky hardly reaches.
@@ -324,6 +325,8 @@ void main() {
     // Its thin edge is clear.
     float own = aLight < 0.0 ? min(aLight + uRise * (1.0 - lost) * 2.7, 0.06) : aLight;
     vDepth = own - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
+    // Nothing is left of it where it ends, not even what it mirrors.
+    vRim = aTexCoord.y > 1.5 ? 1.0 : 2.2 + own * 2.75;
     vDist = gl_Position.w;
     // How strongly the waves gather the sun on the ground. A low sun hardly
     // gets in.
@@ -354,6 +357,7 @@ varying float vDist;
 varying vec3 vWave;
 varying vec3 vTilt;
 varying float vBed;
+varying float vRim;
 void main() {
     vec3 origin = vSurface;
     float a = sin(vWave.x);
@@ -385,7 +389,7 @@ void main() {
     // Below ground it is as dark as the rock around it.
     vec3 color = (mix(water, sky, fresnel) + sparkle * 0.56) * min(1.0 + vBed, 1.0);
     float haze = clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
-    float alpha = clamp(0.39 + 0.47 * vDepth + fresnel + haze, 0.0, 1.0);
+    float alpha = min(0.39 + 0.47 * vDepth + fresnel + haze, 1.0) * clamp(vRim, 0.0, 1.0);
     gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);
 }
 "
