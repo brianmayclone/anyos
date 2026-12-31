@@ -34,6 +34,8 @@ pub(super) struct Plants<'a> {
     pub sky: Option<Sky>,
     /// Without what is too small to be seen from afar.
     far: bool,
+    /// Without cutout shoots, see `foliage::without_shoots`.
+    bare: bool,
     corners: Corners,
     pub trees: Vec<f32>,
     pub sprays: super::foliage::Sprays,
@@ -62,8 +64,8 @@ impl<'a> Plants<'a> {
         }
     }
 
-    pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool) -> Self {
-        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), detail: Vec::new() }
+    pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool, bare: bool) -> Self {
+        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, bare, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
@@ -102,7 +104,7 @@ impl<'a> Plants<'a> {
                 let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
                 super::cove::shoots(
                     &mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z),
-                    world.in_flower(x, z), self.far,
+                    world.in_flower(x, z), self.far || self.bare,
                 );
                 return None;
             }

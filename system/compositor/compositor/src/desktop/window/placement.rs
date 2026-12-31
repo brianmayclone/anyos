@@ -475,7 +475,14 @@ impl Desktop {
     pub(crate) fn minimize_window(&mut self, win_id: u32) {
         if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
             self.hide_window(idx);
-            self.refocus_if_hidden();
+            // Hiding a background window must preserve the current focus.
+            if self.focused_window != Some(win_id) {
+                return;
+            }
+            // Focus next visible window
+            if let Some(next_id) = self.next_in_focus(win_id) {
+                self.focus_window(next_id);
+            }
         }
     }
 

@@ -158,6 +158,28 @@ fn trees_stand_where_the_exact_ones_do() {
     }
 }
 
+/// Without a card for 3D nobody draws the cutout shoots. The boughs carry
+/// clusters of leaves instead, and no shoots take up memory.
+#[test]
+fn trees_have_leaves_without_a_card() {
+    let at = home(3);
+    let w = shallow(3, at, &[]);
+    let (mut leaves, mut shoots) = ([0.0f32; 2], [0; 2]);
+    for i in 0..SIDE * SIDE {
+        for (k, bare) in [false, true].into_iter().enumerate() {
+            let m = mesh::chunk_mesh(&w, at[0] * SIDE + i % SIDE, at[1] * SIDE + i / SIDE, bare);
+            shoots[k] += m.ranges.all(Kind::Sprays).1 + m.ranges.all(Kind::Tips).1;
+            let (first, count) = m.ranges.all(Kind::Terrain);
+            for t in m.vertices[first as usize * F..(first + count) as usize * F].chunks_exact(3 * F).filter(|t| is_leaf(&t[..F])) {
+                let [a, b, c] = [0, 1, 2].map(|k| [t[k * F], t[k * F + 1], t[k * F + 2]]);
+                leaves[k] += math::length(math::cross(math::sub(b, a), math::sub(c, a))) * 0.5;
+            }
+        }
+    }
+    assert!(shoots[0] > 1000 && shoots[1] == 0, "{shoots:?}");
+    assert!(leaves[1] > leaves[0] * 1.5, "{leaves:?}");
+}
+
 /// Somebody took all boughs, only the shoot at the top is left.
 #[test]
 fn a_bare_spruce_keeps_its_tip() {

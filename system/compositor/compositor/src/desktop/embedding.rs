@@ -97,15 +97,10 @@ impl Desktop {
 
     /// Bring embedded windows to the place their containing window gives them.
     pub(crate) fn follow_embedded(&mut self) {
-        let mut attached = false;
         for idx in 0..self.windows.len() {
             if self.windows[idx].embedded.is_some() {
                 self.follow(idx);
-                attached = true;
             }
-        }
-        if attached {
-            self.refocus_if_hidden();
         }
     }
 
@@ -146,9 +141,7 @@ impl Desktop {
                 if let Some(left) = old.map(|e| e.parent) {
                     self.blur(left, Some(focused));
                 }
-                if self.focus_allowed(focused) {
-                    self.activate_containers(focused);
-                }
+                self.activate_containers(focused);
             }
         }
     }
