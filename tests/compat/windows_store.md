@@ -13,6 +13,33 @@ below. Record the build, account role, package ID, source, version and full
 digest. Keep the system prompt and final Store state in separate screenshots.
 Do not include account details or credentials in reports.
 
+## External removal of a Windows shortcut (#3078)
+
+In a disposable guest with a Windows application installed, open its
+details from **Installed**. Switch to another window and return without
+changing anything. The same details should remain open.
+
+Remove the application in Settings while the Store stays open. Once its
+shortcut is gone, return to the Store without pressing **Refresh**.
+The obsolete detail page should close and the installed list should no
+longer offer that shortcut. Repeat with a different app's details open.
+Those details should remain visible.
+
+For an offline check of the Store alone, add a test bundle to a private
+overlay under `/Applications/Probe.app`. Its `Info.conf` needs a name, an
+ID and a Windows shortcut reference.
+
+```ini
+name=Aaa Probe
+id=test.removed3078
+version=2.3
+wxe_link=Probe.lnk
+```
+
+Rename only this fixture's `Info.conf` in the guest while the Store is in
+the background. Check the same list and detail transitions. This exercises
+shortcut discovery without running an uninstaller or testing permissions.
+
 ## Offline retry and oversized product information (#3045)
 
 Use a fresh image containing the updated Store and an English 1024×768

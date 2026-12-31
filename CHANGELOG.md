@@ -23,6 +23,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- When you return to the Store after removing a Windows shortcut elsewhere, the Store updates the installed list and closes the removed shortcut’s details (#3078).
 - Ctrl+F keeps focus on the current page while search is disabled before acceptance of the Store terms (#3098).
 - Code::Blocks IDE now lists the Debian and Microsoft Store editions together when both are available (#3051).
 - The Store recognizes Windows installers delivered by Microsoft under a matching checksum instead of a file name ending in `.exe` or `.msi` (#3050).
