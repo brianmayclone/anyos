@@ -95,6 +95,8 @@ mod rich_text_layout;
 mod rich_text_draw;
 #[path = "../libs/libanyui/src/controls/rich_text_format.rs"]
 mod rich_text_format;
+#[path = "../libs/libanyui/src/controls/rich_text_html.rs"]
+mod rich_text_html;
 #[path = "../libs/libanyui/src/controls/rich_text_rtf.rs"]
 mod rich_text_rtf;
 #[path = "../libs/libanyui/src/controls/rich_text_pages.rs"]
