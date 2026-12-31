@@ -3,6 +3,8 @@
 #[path = "data_grid_remap.rs"]
 mod remap;
 
+#[path = "data_grid_shown.rs"]
+mod shown;
 #[path = "data_grid_below.rs"]
 mod below_rows;
 
@@ -221,6 +223,8 @@ pub struct DataGrid {
     /// `indent_column`. Empty for grids without a tree.
     disclosure: Vec<u8>,
     toggled: Option<usize>,
+    /// What the program was last told about the visible rows, see `shown`.
+    told: (i32, u32, usize),
 }
 
 /// Width of a triangle, before scaling.
@@ -278,6 +282,7 @@ impl DataGrid {
             manual_sort: false,
             disclosure: Vec::new(),
             toggled: None,
+            told: (0, 0, 0),
         }
     }
 
