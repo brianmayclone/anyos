@@ -43,6 +43,18 @@ mod tests {
     }
 
     #[test]
+    fn dates_have_signs_and_no_numbers_between_their_parts() {
+        for code in ["dd.mm.yyyy", "m/d/yyyy", "dddd, d. mmmm yyyy", "dd.mm.yyyy hh:mm"] {
+            let mut out = Writer::new();
+            out.start("styles");
+            number::write(&mut out, "N1", code);
+            let bytes = out.finish();
+            let text = decode(&bytes).unwrap();
+            assert!(!text.contains("number:number") && !text.contains("number:fraction"), "{code}: {text}");
+        }
+    }
+
+    #[test]
     fn number_formats_survive() {
         for code in [
             "General", "0", "0.00", "#,##0", "#,##0.00", "0%", "0.00%", "0.00E+00", "0.0##", "00000", "# ?/?", "# ??/??", "#,##0.0,,",

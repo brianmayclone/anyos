@@ -98,6 +98,12 @@ fn parts(out: &mut Writer, section: &Section) {
             at = next;
             continue;
         }
+        // Between the parts of a date they are only signs, not a part of a number.
+        if let (true, Some(sign)) = (section.is_date(), match list[at] { Part::Point => Some('.'), Part::Comma => Some(','), Part::Slash => Some('/'), _ => None }) {
+            text.push(sign);
+            at = next;
+            continue;
+        }
         if !text.is_empty() {
             element(out, "number:text", &text);
             text.clear();
