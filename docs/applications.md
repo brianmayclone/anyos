@@ -14,7 +14,7 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 |---|---|
 | **System** | Installer, Keyboard, Runner, Settings, Updater, App Store, FTP Settings, VNC Settings |
 | **Utilities** | Activity Monitor, Calculator, Clipboard Manager, Clock, Font Viewer, Icon Browser, Notifications, Web Manager |
-| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), Notepad, Texts, PDF Editor, Diff, Markdown Viewer |
+| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), Notepad, Texts, [anyPage](anypage.md), PDF Editor, Diff, Markdown Viewer |
 | **Internet** | Surf (Browser), anyMail, anyzilla (FTP) |
 | **Graphics** | Paint, Image Viewer |
 | **Development** | anyOS Studio, anyUI Demo, GL Demo |
@@ -580,6 +580,19 @@ Browse the system icon pack (`ico.pak`):
 - Search by icon name
 - Color/theme filtering
 - Icon name and size info on hover
+
+---
+
+### anyPage
+**Writes documents with pages, tables and pictures**
+
+| | |
+|---|---|
+| ID | `com.anyos.anypage` |
+| Category | Productivity |
+
+Opens and saves DOCX, RTF and text files, opens and changes PDF files. Formats,
+features and limits: [anypage.md](anypage.md).
 
 ---
 

@@ -94,7 +94,7 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libaxe -p libuserdirs -
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libmachine -p libwasm -p libwebwire --features libmachine/host,libwasm/host
 cargo test --locked --target x86_64-unknown-linux-gnu --manifest-path libs/libphysics/Cargo.toml --target-dir build/ci-tests/libphysics --features host --lib
-cargo test --locked --target x86_64-unknown-linux-gnu -p librtf -p librtfdoc --release
+cargo test --locked --target x86_64-unknown-linux-gnu -p libdocument -p librtf -p librtfdoc --release
 cargo test --locked --target x86_64-unknown-linux-gnu -p libterminal --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libshellcommon --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p anyos_std --features host --lib
