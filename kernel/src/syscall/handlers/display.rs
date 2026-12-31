@@ -1722,7 +1722,8 @@ pub fn sys_gpu_venus(operation: u64, index: u64) -> u32 {
 /// 6 = Venus protocol capset, 7 = physical device records (both accept
 /// a 256 byte buffer and return bytes written or zero).
 /// 8 | (index << 16) = PCI adapter inventory, 9 = select a renderer for
-/// this process before creating any contexts (dst = BDF or AUTO, len = 0).
+/// this process before creating any contexts (dst = BDF or AUTO, len = 0),
+/// 12 = the user's card for all programs (dst = packed card or 0, len = 0).
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
     use crate::drivers::gpu::adapters;
@@ -1738,6 +1739,13 @@ pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
     }
     if query_type == SELECT {
         return (len == 0 && adapters::select(dst)) as u32;
+    }
+    if query_type == libgpu_abi::adapter::PREFER {
+        let allowed = len == 0 && is_compositor();
+        if allowed {
+            adapters::prefer(dst);
+        }
+        return allowed as u32;
     }
     if query_type & 0xffff == STATS {
         let size = core::mem::size_of::<Stats>();

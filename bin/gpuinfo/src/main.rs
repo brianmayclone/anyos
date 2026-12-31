@@ -153,12 +153,15 @@ fn adapters() {
         let Some(gpu) = get(index) else { break; };
         let name = core::str::from_utf8(&gpu.driver).unwrap_or("").trim_end_matches('\0');
         println!(
-            "GPU {} {:02x}:{:02x}.{} {:04x}:{:04x} {}{}{}{}",
+            "GPU {} {:02x}:{:02x}.{} {:04x}:{:04x} {}{}{}{}{}{}{}",
             index, gpu.bdf >> 8, (gpu.bdf >> 3) & 31, gpu.bdf & 7,
             gpu.vendor, gpu.device, if name.is_empty() { "unbound" } else { name },
             if gpu.flags & DISPLAY != 0 { " display" } else { "" },
             if gpu.flags & RENDER != 0 { " selected" } else { "" },
             if gpu.flags & HAS_3D != 0 { " 3D" } else { "" },
+            if gpu.flags & INTEGRATED != 0 { " integrated" } else { "" },
+            if gpu.flags & PREFERRED != 0 { " preferred" } else { "" },
+            if gpu.flags & FAILED != 0 { " failed" } else { "" },
         );
     }
 }

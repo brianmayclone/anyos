@@ -451,6 +451,11 @@ pub trait GpuDriver: Send {
         false
     }
 
+    /// The card no longer answers. Programs that start to draw get another one.
+    fn stopped(&self) -> bool {
+        false
+    }
+
     /// Maximum complete VirGL command stream, excluding the transport header.
     /// Zero means no support for extended VirGL submissions.
     fn virgl_submit_words(&self) -> u32 { 0 }
@@ -1031,9 +1036,9 @@ pub fn set_output_rotation(output_id: u32, rotation: u8) {
 /// Clears the poison flag if set from a previous crash.
 pub fn register(driver: Box<dyn GpuDriver>, display_id: Option<u16>) {
     crate::serial_verbose_println!("  GPU: registered '{}'", driver.name());
+    let card = display_id.and_then(adapters::card_at);
     let mut gpu = GPU.lock();
-    gpu.display_id = display_id;
-    gpu.display = Some(driver);
+    gpu.show(driver, display_id, card);
     // Replacing scanout alone cannot recover a poisoned render queue.
     if gpu.offload.is_none() {
         GPU_POISONED.store(false, Ordering::Release);
@@ -1090,7 +1095,10 @@ fn access<R>(fixed: Option<bool>, bind: bool, f: impl FnOnce(&mut dyn GpuDriver)
     if !validate_gpu_vtable(driver) {
         return None;
     }
-    Some(f(driver))
+    adapters::working(secondary);
+    let result = f(driver);
+    adapters::working(false);
+    Some(result)
 }
 
 /// Last observed GPU trait-object raw pointers for crash diagnostics.
@@ -1124,7 +1132,8 @@ pub(crate) fn lock_owner() -> Option<u32> {
 
 /// Force-release the GPU mutex from a crash/fault handler.
 ///
-/// Poisons the GPU: all subsequent `with_gpu()` calls return `None` until
+/// If the second card was at work, only that one is out of use. Otherwise this
+/// poisons the GPU: all subsequent `with_gpu()` calls return `None` until
 /// the GPU driver is re-registered. This prevents use of potentially corrupt
 /// driver state (partially modified DMA buffers, inconsistent virtqueue, etc.)
 /// that caused the original crash.
@@ -1133,7 +1142,11 @@ pub(crate) fn lock_owner() -> Option<u32> {
 /// Only call when the current thread is known to hold the GPU mutex and is
 /// about to be terminated.
 pub unsafe fn force_unlock_gpu() {
-    GPU_POISONED.store(true, Ordering::Release);
+    if adapters::offload_crashed() {
+        crate::serial_println!("  GPU: the second graphics card is out of use, the screen keeps working");
+    } else {
+        GPU_POISONED.store(true, Ordering::Release);
+    }
     GPU.force_unlock();
 }
 
