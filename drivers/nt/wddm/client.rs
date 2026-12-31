@@ -61,18 +61,43 @@ impl Handles {
 
 /// `KMTQUERYADAPTERINFOTYPE`, the kinds that are answered
 pub const PRIVATE: u32 = 0;
+const MEMORY: u32 = 3;
 const ADDRESS: u32 = 6;
+const VIRTUAL_ADDRESSES: u32 = 12;
+const MODEL: u32 = 13;
 const TYPE: u32 = 15;
+const CAPS_1_3: u32 = 22;
+const CAPS_2_0: u32 = 24;
 const COUNT: u32 = 30;
 const NAMES: u32 = 31;
+const TABLES: u32 = 34;
+const CAPS_2_7: u32 = 70;
 
-/// A card without 3D: `DisplaySupported` of `D3DKMT_ADAPTERTYPE`
+/// `RenderSupported` and `DisplaySupported` of `D3DKMT_ADAPTERTYPE`
+const DRAWS: u32 = 1;
 const SHOWS_PICTURES: u32 = 2;
+/// `D3DKMT_DRIVERVERSION`: WDDM 2.7, as the driver is told
+const WDDM_2_7: u32 = 2700;
+/// `GpuMmuSupported` of `D3DKMT_WDDM_2_0_CAPS`
+const OWN_TABLES: u32 = 2;
 /// `D3DKMT_DEVICE_IDS::BusType` is an `INTERFACE_TYPE`.
 const PCI_BUS: u32 = 5;
 
+/// What a card with 3D has. It is only there once the card has drawn right.
+#[derive(Clone, Copy)]
+pub struct Drawing {
+    /// Bytes on the card, and those of the computer that it may use
+    pub memory: u64,
+    pub shared: u64,
+    /// `ReadOnlyMemorySupported`, `NoExecuteMemorySupported` and
+    /// `CacheCoherentMemorySupported` of `D3DKMT_GPUMMU_CAPS`
+    pub tables: u32,
+    pub address_bits: u32,
+}
+
 /// Facts from the bus
 pub struct Card {
+    pub draws: Option<Drawing>,
     pub place: [u8; 3],
     pub vendor: u16,
     pub device: u16,
@@ -85,7 +110,7 @@ impl Card {
     pub fn answer(&self, kind: u32, data: &mut [u8]) -> Status {
         match kind {
             ADDRESS => fill(data, &self.place.map(u32::from)),
-            TYPE => fill(data, &[SHOWS_PICTURES]),
+            TYPE => fill(data, &[SHOWS_PICTURES | if self.draws.is_some() { DRAWS } else { 0 }]),
             COUNT => fill(data, &[1]),
             NAMES => match data.get(..4) {
                 Some([0, 0, 0, 0]) => {
@@ -96,6 +121,24 @@ impl Card {
                 }
                 _ => INVALID_PARAMETER,
             },
+            _ => self.draws.map_or(NOT_SUPPORTED, |d| d.answer(kind, data)),
+        }
+    }
+}
+impl Drawing {
+    fn answer(&self, kind: u32, data: &mut [u8]) -> Status {
+        let halves = |n: u64| [n as u32, (n >> 32) as u32];
+        match kind {
+            MEMORY => {
+                let ([a, b], [c, d]) = (halves(self.memory), halves(self.shared));
+                fill(data, &[a, b, 0, 0, c, d])
+            }
+            VIRTUAL_ADDRESSES => fill(data, &[1]),
+            MODEL => fill(data, &[WDDM_2_7]),
+            CAPS_2_0 => fill(data, &[OWN_TABLES]),
+            // No second card beside it, and no queues that the card plans itself.
+            CAPS_1_3 | CAPS_2_7 => fill(data, &[0]),
+            TABLES => fill(data, &[self.tables, self.address_bits]),
             _ => NOT_SUPPORTED,
         }
     }
