@@ -276,11 +276,18 @@ fn glassy_selection(available: bool) -> u32 {
 fn build_look_card(panel: &ui::View) {
     const WIDE: u32 = 176;
     let card = layout::build_auto_card(panel);
-    let row = ui::View::new();
+    // In a narrow window the second picture continues below the first.
+    let row = ui::FlowPanel::new();
     row.set_dock(ui::DOCK_TOP);
-    row.set_size(552, crate::look::height(WIDE) + 64);
     row.set_margin(20, 5, 20, 4);
-    crate::look::choice(&row, (6, 14), WIDE, 28, layout::card_bg(), |light| ui::set_theme(light));
+    let size = (WIDE + 28, crate::look::height(WIDE) + 64);
+    row.set_size(552, size.1);
+    for light in [true, false] {
+        let place = ui::View::new();
+        place.set_size(size.0, size.1);
+        crate::look::picture(&place, (6, 14), WIDE, layout::card_bg(), light, |light| ui::set_theme(light));
+        row.add(&place);
+    }
     card.add(&row);
     build_accent_row(&card);
 }
