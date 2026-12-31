@@ -22,6 +22,8 @@ pub struct Bar {
     pub formula: ui::TextField,
     /// Keeps the button of the inspector at the right
     space: ui::View,
+    /// Everything else in the bar, in pixels
+    used: u32,
     shown: (String, String),
 }
 
@@ -35,7 +37,10 @@ pub fn mark(button: &ui::IconButton, glyph: &str, on: bool) {
 impl Bar {
     pub fn new(win: &ui::Window) -> Self {
         let bar = ui::bars::toolbar(win);
+        // The margins, two lines, the space and every button with their gaps
+        let used = core::cell::Cell::new(18 + 2 * 5 + 4);
         let tool = |glyph: &str, tip: &str, id: u32| {
+            used.set(used.get() + 36);
             let button = bar.add_tool(glyph, t(tip));
             button.on_click(move |_| commands::run(id));
             button
@@ -79,14 +84,12 @@ impl Bar {
         formula.set_capture_tab(true);
         line.add(&formula);
         win.add(&line);
-        Bar { toggles, undo, redo, name, formula, space, shown: Default::default() }
+        Bar { toggles, undo, redo, name, formula, space, used: used.get(), shown: Default::default() }
     }
 
     /// For a window of this width.
     pub fn fit(&self, width: u32) {
-        // The margins, ten buttons, two lines and the gaps
-        const USED: u32 = 18 + 10 * 36 + 2 * 5 + 4;
-        self.space.set_size(width.saturating_sub(USED).max(1), 10);
+        self.space.set_size(width.saturating_sub(self.used).max(1), 10);
     }
 }
 
