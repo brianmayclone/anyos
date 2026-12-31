@@ -80,6 +80,9 @@ pub mod can {
     pub const COHERENT: u32 = 1 << 4;
     /// Tables of a program change only while nothing of it runs.
     pub const ONLY_IDLE: u32 = 1 << 5;
+    /// An entry one level above the pages names two tables: one for small pages and
+    /// one for those of 64 KiB.
+    pub const TWO_TABLES: u32 = 1 << 7;
 }
 
 /// DXGK_PAGE_TABLE_LEVEL_DESC
@@ -450,6 +453,29 @@ pub struct UpdateTable {
     pub mode: u32,
     pub entries_64k: u64,
     pub first_address: u64,
+}
+
+/// DXGKARG_MAPCPUHOSTAPERTURE. `window` and `memory` are lists of pages, counted in
+/// the size of the segment's pages from the start of the window and of the segment.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MapWindow {
+    pub allocation: u64,
+    pub segment: u16,
+    pub adapter: u16,
+    pub count: u64,
+    pub window: u64,
+    pub memory: u64,
+}
+
+/// DXGKARG_UNMAPCPUHOSTAPERTURE
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct UnmapWindow {
+    pub count: u64,
+    pub window: u64,
+    pub segment: u16,
+    pub adapter: u16,
 }
 
 /// DXGK_BUILDPAGINGBUFFER_FLUSHTLB

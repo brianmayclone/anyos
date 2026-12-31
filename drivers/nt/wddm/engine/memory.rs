@@ -19,6 +19,8 @@ use alloc::vec::Vec;
 
 /// CpuVisible in DXGK_ALLOCATIONINFOFLAGS_WDDM2_0
 const VISIBLE: u32 = 1;
+/// AccessedPhysically there
+const PHYSICAL: u32 = 1 << 15;
 /// MDL_PAGES_LOCKED
 const LOCKED: u16 = 2;
 const LIST_HEAD: usize = 48;
@@ -64,7 +66,7 @@ impl<G: Ground> Engine<G> {
                 let visible = info.flags & VISIBLE != 0;
                 let a = Allocation {
                     owner, bytes, handle: info.handle, opened: 0, inner: false, visible, kept: 0, resource: 0, seen: None, pages,
-                    foreign: foreign.take(), list,
+                    foreign: foreign.take(), list, physical: info.flags & PHYSICAL != 0,
                 };
                 self.books.allocations.insert(id, a);
                 Ok(id)
@@ -240,7 +242,7 @@ impl<G: Ground> Engine<G> {
         };
         let books = &self.books;
         let list = paging::pointers(&books.programs[&program].tables, &made, Some(program), books).and_then(|mut list| {
-            paging::view(&mut list, books, program, &range, place)?;
+            paging::view(&mut list, books, Some(program), &range, place)?;
             Ok(list)
         });
         match list {
@@ -289,7 +291,7 @@ impl<G: Ground> Engine<G> {
         for range in &old {
             if matches!(range.what, What::Memory { .. } | What::Computer { .. } | What::Zero) {
                 let gone = Range { what: What::Reserved, ..*range };
-                result = result.and_then(|_| paging::view(&mut list, &self.books, program, &gone, None));
+                result = result.and_then(|_| paging::view(&mut list, &self.books, Some(program), &gone, None));
             }
         }
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;

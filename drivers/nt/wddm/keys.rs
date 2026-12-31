@@ -46,6 +46,9 @@ unsafe fn path(attributes: *const u8) -> Option<String> {
 }
 
 unsafe extern "win64" fn open(out: *mut u64, _access: u32, attributes: *const u8) -> u32 {
+    if out.is_null() {
+        return INVALID;
+    }
     let made = if attributes.is_null() { None } else { path(attributes) };
     let made = made.and_then(|p| LIST.lock().iter().position(|k| k.path == p));
     out.write(made.map_or(wdm::KEY, handle));
@@ -69,6 +72,8 @@ unsafe extern "win64" fn create(
         }
         None => return NO_MEMORY,
     };
+    // The driver's memory is not touched while the list is taken.
+    drop(list);
     out.write(handle(at));
     if !made.is_null() {
         made.write(if old.is_some() { 2 } else { 1 });

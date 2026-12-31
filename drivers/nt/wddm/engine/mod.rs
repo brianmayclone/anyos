@@ -14,8 +14,11 @@
 //! | `memory.rs` | Allocations and addresses |
 //! | `fences.rs` | What programs see directly: fences and locked memory |
 //! | `driver.rs` | What the driver asks for while it is called |
+//! | `own.rs` | Memory of the driver for the system itself |
 //! | `jobs.rs` | Work of programs, and resets |
 //! | `screen.rs` | The picture that an output shows |
+//! | `readback.rs` | That picture again, read from the card |
+//! | `windows.rs` | Where the processor sees memory of the card |
 mod books;
 mod create;
 mod driver;
@@ -25,12 +28,16 @@ mod fences;
 mod jobs;
 mod line;
 mod memory;
+mod own;
+mod readback;
 mod screen;
+mod windows;
 
 use self::{
     books::{Books, Context, Fence, Job, Kept, Program},
     jobs::Wait,
     line::{Line, Paper},
+    windows::{Shown, Windows},
 };
 use super::{
     abi_full::Place as Function,
@@ -131,6 +138,7 @@ pub struct Wish {
 
 pub use books::{Foreign, Keeper};
 pub use fences::Seen;
+pub use readback::UNTOUCHED;
 #[allow(unused_imports)]
 pub use screen::{Mode, Rect, Scanout, Screen};
 pub use memory::Protect;
@@ -158,6 +166,13 @@ pub struct Engine<G: Ground> {
     fresh: Vec<u32>,
     /// Addresses of the system that its driver keeps for itself
     system_space: Space,
+    windows: RefCell<Windows>,
+    /// Where the processor sees the page tables
+    tables_shown: Shown,
+    /// Memory of the driver for the context of the system
+    own: own::Own,
+    /// The card is just coming back from a reset.
+    again: bool,
     /// Allocations that ended while the driver holds on to their names
     kept: BTreeMap<u32, Kept>,
     ended: Vec<(u64, Outcome)>,
@@ -179,18 +194,14 @@ impl<G: Ground> Engine<G> {
         }
         let about = &card.segments[segment as usize];
         let bytes = (about.size / 4).min(TABLES) & !(PAGE - 1);
-        let align = card.levels.iter().map(|l| u64::from(l.align)).max().unwrap_or(0).max(PAGE);
+        let align = card.levels.iter().map(|l| u64::from(l.align)).max().unwrap_or(0).max(about.step());
         let tables = memory.create(bytes, align, &[segment])?;
         memory.want(tables)?;
         let base = memory.place(tables).ok_or(INVALID)?;
-        // The first tables are written by the processor.
-        if !about.seen_by_processor() {
-            return Err(INVALID);
-        }
-        let window = about.cpu.checked_add(base.offset).ok_or(INVALID)?;
-
-        // Only paging buffers in memory of the computer are known here.
-        if card.paging.paging_segment.index().is_some() || u64::from(card.paging.paging_bytes) > 1 << 20 {
+        // Paging buffers lie in memory of the computer. A driver names the aperture for
+        // that, and the card finds them through page tables, so they need no place in it.
+        let elsewhere = card.paging.paging_segment.index().is_some_and(|i| !card.segments[i as usize].aperture());
+        if elsewhere || u64::from(card.paging.paging_bytes) > 1 << 20 {
             return Err(INVALID);
         }
         let (buffer_bytes, private_bytes) = (card.paging.paging_bytes, card.paging.paging_private_bytes);
@@ -214,7 +225,13 @@ impl<G: Ground> Engine<G> {
         // The windows of the system lie below that.
         system_space.reserve(STEP, (1 << 32) - STEP)?;
         // Last, because from here on the engine gives it back.
-        let window = ground.map(window, bytes).ok_or(NO_SPACE)?;
+        // The first tables are written by the processor.
+        let mut windows = Windows::new(&card);
+        let tables_shown = windows.open(&ground, adapter, &card, 0, (segment, base.offset, bytes))?;
+        let Some(window) = ground.map(tables_shown.physical, bytes) else {
+            windows.close(&ground, adapter, &card, &tables_shown);
+            return Err(NO_SPACE);
+        };
         let mut engine = Self {
             ground,
             adapter,
@@ -235,6 +252,10 @@ impl<G: Ground> Engine<G> {
             fences: BTreeMap::new(),
             fresh: Vec::new(),
             system_space,
+            windows: RefCell::new(windows),
+            tables_shown,
+            own: BTreeMap::new(),
+            again: false,
             kept: BTreeMap::new(),
             ended: Vec::new(),
             next: 1,
@@ -262,7 +283,7 @@ impl<G: Ground> Engine<G> {
         self.books.context = self.create_context(driver::SYSTEM, self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?.handle;
         self.line.context = self.books.context;
         self.set_root(self.books.context, root);
-        Ok(())
+        self.fill_own()
     }
 
     /// Writes all page tables of the system, for a card that has none of them.
@@ -275,9 +296,13 @@ impl<G: Ground> Engine<G> {
         let bytes = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;
         let (address, seen) = pager.buffer(memory, bytes, books)?;
         list.extend(seen);
+        list.extend(self.own_views()?);
         self.line.address = address;
+        self.at_once(list)
+    }
+    fn write_now(&mut self, list: &[Operation]) -> Result<()> {
         let mut paper = Paper { ground: &self.ground, adapter: self.adapter, line: &mut self.line };
-        work::now(&list, books, &mut paper).map_err(driver)
+        work::now(list, &self.books, &mut paper).map_err(driver)
     }
 
     fn table(&self, bytes: u64) -> MemoryResult<Place> {
@@ -512,7 +537,18 @@ impl<G: Ground> Engine<G> {
             let _ = self.open_call(Function::DestroyProcess, self.adapter, self.books.process);
         }
         self.ground.unmap(self.books.window, self.room.borrow().size());
+        self.close_shown(&self.tables_shown);
     }
+    /// The driver of a dead card is not asked any more. The addresses stay taken.
+    fn close_shown(&self, shown: &Shown) {
+        if !self.off {
+            self.windows.borrow_mut().close(&self.ground, self.adapter, &self.books.card, shown);
+        }
+    }
+}
+
+fn driver_status(status: u32) -> Result<()> {
+    if status == 0 { Ok(()) } else { Err(Error::Driver(status)) }
 }
 
 fn driver(e: work::Error) -> Error {

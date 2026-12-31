@@ -22,11 +22,18 @@ use core::{
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
 };
 
-/// How much memory moves in one piece
-const COPY: u64 = 4 << 20;
+/// How much memory moves in one piece. What a driver asks for itself and fills at
+/// once may be twice as long.
+const COPY: u64 = 16 << 20;
 /// More reports than this never wait: every one ends work that was handed over.
 const WAITING: usize = 256;
 const UNSUPPORTED: u32 = 0xc000_00bb;
+/// STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER and STATUS_GRAPHICS_ALLOCATION_BUSY: the
+/// engine goes on after these.
+const USUAL: [u32; 2] = [0xc01e_0001, 0xc01e_0102];
+/// So many refusals of drivers are written down. Programs can cause them, too.
+const TOLD: u32 = 64;
+static REFUSED: AtomicU32 = AtomicU32::new(0);
 
 /// Reports of the driver, from its interrupt to the control thread
 pub(super) struct Reports {
@@ -82,7 +89,13 @@ impl Ground for Kernel {
     fn call(&self, function: Place, handle: u64, argument: u64) -> u32 {
         let Table::Full(all) = &self.0.table else { return UNSUPPORTED };
         // The table was checked when the driver registered.
-        all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 })
+        let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
+        // This one returns nothing, so whatever is there means nothing.
+        let says = !matches!(function, Place::SetRootPageTable);
+        if says && status as i32 != 0 && !USUAL.contains(&status) && REFUSED.fetch_add(1, Ordering::Relaxed) < TOLD {
+            crate::serial_println!("NT display: {:?} was refused with {:#x}", function, status);
+        }
+        status
     }
     fn pages(&self, bytes: u64) -> Option<Run> {
         Run::new(bytes as usize)

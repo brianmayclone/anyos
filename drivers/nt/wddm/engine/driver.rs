@@ -24,16 +24,21 @@ pub(super) const SYSTEM: u64 = u32::MAX as u64;
 /// AllowUserModeMapping in DXGKARGCB_RESERVEGPUVIRTUALADDRESSRANGE
 const FOR_PROGRAMS: u32 = 1;
 
+/// What a mapping shows, and its length
+pub(super) fn what_of(id: u32, wish: &DriverMap) -> Result<(What, u64)> {
+    let what = What::Memory {
+        allocation: id,
+        offset: wish.first_page.checked_mul(PAGE).ok_or(INVALID)?,
+        write: wish.protection & protect::WRITE != 0,
+        execute: wish.protection & protect::EXECUTE != 0,
+        protection: wish.driver_protection,
+    };
+    Ok((what, wish.pages.checked_mul(PAGE).filter(|b| *b != 0).ok_or(INVALID)?))
+}
+
 impl<G: Ground> Engine<G> {
     /// DxgkCbCreateContextAllocation
     pub fn driver_allocation(&mut self, wish: &mut DriverAllocation) -> Result<()> {
-        let program = match (wish.device, wish.context) {
-            (0 | SYSTEM, 0 | SYSTEM) => return Err(INVALID), // not known to be needed
-            (0, context) => self.books.programs.iter().find(|(_, p)| p.contexts.contains_key(&(context as u32))).map(|(&id, _)| id),
-            (device, _) => u32::try_from(device).ok(),
-        };
-        let program = program.ok_or(INVALID)?;
-        self.program(program)?;
         let info = AllocationInfo {
             size: wish.size,
             // Behind it the low half may be a size of pages, which is a power of two as well.
@@ -42,6 +47,16 @@ impl<G: Ground> Engine<G> {
             handle: wish.theirs,
             ..Default::default()
         };
+        let program = match (wish.device, wish.context) {
+            (0 | SYSTEM, 0 | SYSTEM) => {
+                wish.ours = self.own_allocation(&info)?.into();
+                return Ok(());
+            }
+            (0, context) => self.books.programs.iter().find(|(_, p)| p.contexts.contains_key(&(context as u32))).map(|(&id, _)| id),
+            (device, _) => u32::try_from(device).ok(),
+        };
+        let program = program.ok_or(INVALID)?;
+        self.program(program)?;
         let id = self.hold_pages(program, &info, &mut None)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
@@ -64,30 +79,31 @@ impl<G: Ground> Engine<G> {
 
     /// DxgkCbDestroyContextAllocation
     pub fn end_driver_allocation(&mut self, ours: u64) -> Result<()> {
-        let (id, _) = self.inner(ours)?;
-        self.drop_allocation(id);
+        let (id, owner) = self.inner(ours)?;
+        // That of the system goes with the card.
+        if owner != SYSTEM as u32 {
+            self.drop_allocation(id);
+        }
         Ok(())
     }
 
     /// DxgkCbMapContextAllocation. Returns the address for the program's process.
     pub fn driver_map(&mut self, wish: &DriverMap) -> Result<u64> {
         let (id, program) = self.inner(wish.allocation)?;
+        if program == SYSTEM as u32 {
+            return self.own_map(id, wish);
+        }
         self.program(program)?;
-        let offset = wish.first_page.checked_mul(PAGE).ok_or(INVALID)?;
-        let bytes = wish.pages.checked_mul(PAGE).filter(|b| *b != 0).ok_or(INVALID)?;
-        let what = What::Memory {
-            allocation: id,
-            offset,
-            write: wish.protection & protect::WRITE != 0,
-            execute: wish.protection & protect::EXECUTE != 0,
-            protection: wish.driver_protection,
-        };
+        let (what, bytes) = what_of(id, wish)?;
         self.place_at(program, id, what, bytes, (wish.base, wish.low, wish.high))
     }
 
     /// DxgkCbUpdateContextAllocation. It is done when this returns.
     pub fn driver_update(&mut self, wish: &DriverUpdate) -> Result<()> {
         let (id, program) = self.inner(wish.allocation)?;
+        if program == SYSTEM as u32 {
+            return self.own_update(id, wish);
+        }
         self.program(program)?;
         if wish.private_bytes as usize > MOST_PRIVATE {
             return Err(INVALID);
@@ -113,7 +129,7 @@ impl<G: Ground> Engine<G> {
         Ok(())
     }
 
-    fn show_and(&mut self, id: u32, then: impl FnOnce(Place, u64) -> Operation) -> Result<()> {
+    pub(super) fn show_and(&mut self, id: u32, then: impl FnOnce(Place, u64) -> Operation) -> Result<()> {
         let place = self.memory.place(id).ok_or(INVALID)?;
         let pager = self.books.pager.as_ref().ok_or(INVALID)?;
         let (address, mut list) = pager.show(&self.books, id, place)?;

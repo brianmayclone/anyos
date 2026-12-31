@@ -14,19 +14,36 @@ typedef unsigned long long u64;
 #define API __attribute__((ms_abi))
 #endif
 #define AT(t, p, o) (*(t *)((u8 *)(p) + (o)))
-enum { PAGE = 4096, VRAM = 2 << 20, WINDOW = 24, CACHE = 4096 };
+enum { PAGE = 4096, MOST = 4 << 20, WINDOW = 96, CACHE = 4096 };
 enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a };
 
 #ifdef _WIN32
 static u8 *vram;
 static u64 direct;                         // from an address of the computer's memory to where it is seen
 #else
-static u8 vram[VRAM] __attribute__((aligned(4096)));
+u8 *gpusim_vram;
+#define vram gpusim_vram
 enum { direct = 0 };
+int memfd_create(const char *name, u32 flags);
+int ftruncate(int file, long bytes);
+void *mmap(void *at, u64 bytes, int rights, int flags, int file, long offset);
+static int file;
+static u8 *seen;                           // addresses in which the processor sees parts of the card
 #endif
+// 1: a card as some large ones are. The processor sees its memory only through a
+// window with pages of 64 KiB, the end is kept for protected video, the aperture is
+// the first segment, and an entry above the pages names two tables.
+int gpusim_large;
+enum { STEP = 65536, KEPT = 1 << 20 };
+static u8 mapped[MOST / STEP];
+#define VRAM (gpusim_large ? MOST : 2 << 20)
+#define CARD (gpusim_large ? 2 : 1)
+#define APERTURE (gpusim_large ? 1 : 2)
+#define SHOWN (gpusim_large ? WINDOW : 24)
+#define SWAP(s) (gpusim_large ? (s) >> 1 & 1 | (s) << 1 & 2 : (s))    // the test always calls the card 1
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
 static struct { u64 root, page, entry; } cache[CACHE];
-static struct context { u64 root; u32 system, used, slot; u64 state, saved; } contexts[16];
+static struct context { u64 root; u32 system, used, slot, node, works; u64 state, saved; } contexts[16];
 enum { PRIVATE = 24, PRESENT = 0x5c5c5c5c };                    // bytes that go with each work of a program
 enum { SAVED = 3 };                       // pages for the state of a context
 #define STATE(c) (0x5a5a000000000000ull + ((c) - contexts))
@@ -63,7 +80,7 @@ static u8 *look(u64 root, u64 address, int write) {
 	}
 	if (write && entry & 4) return 0;
 	u64 at = entry & ~4095ull;
-	if (entry & 16) { at = at >> 12 < WINDOW ? window[at >> 12] : 0; return at ? (u8 *)(at + direct) : 0; }
+	if (entry & 16) { at = at >> 12 < SHOWN ? window[at >> 12] : 0; return at ? (u8 *)(at + direct) : 0; }
 	if (entry & 8) return (u8 *)(at + direct);
 	return at < VRAM ? vram + at : 0;
 }
@@ -93,7 +110,7 @@ static u64 execute(struct context *c, struct line *l) {
 		}
 		return 0;
 	case SHOW:
-		if (l->count >= WINDOW) return ~0ull;
+		if (l->count >= SHOWN) return ~0ull;
 		window[l->count] = l->a;
 		return 0;
 	case PART:                              // rows of c: bytes, distance at the source, at the target
@@ -112,6 +129,7 @@ static u64 execute(struct context *c, struct line *l) {
 }
 
 // ---- reports -----------------------------------------------------------------
+static u32 node;                           // that works now
 static void report(u32 kind, u32 number, u64 address) {
 	u8 data[128];
 	for (int i = 0; i < 128; i++) ((volatile u8 *)data)[i] = 0;
@@ -119,23 +137,28 @@ static void report(u32 kind, u32 number, u64 address) {
 	AT(u32, data, 8) = number;
 	if (kind == 9) AT(u64, data, 40) = address;
 	if (kind == 2) AT(u32, data, 12) = address;
+	AT(u32, data, kind == 1 ? 12 : kind == 9 ? 48 : 16) = node;
 	void *handle = AT(void *, interface, 8);
 	AT(notify_t, interface, 16 + 14 * 8)(handle, data);
 	AT(queue_t, interface, 16 + 4 * 8)(handle);
 }
-static u32 finished;
+static u32 finished[32], stuck;                 // of each node the last work, and the node that hangs
 static void work(struct context *c, struct line *l, u32 count, u32 number) {
+	node = c->node;
 	// A context cannot work without its state.
-	for (u32 i = 0; !c->system && i < SAVED; i++) {
+	// That of the system on the large card is written by its first work.
+	for (u32 i = 0; (!c->system || gpusim_large) && i < SAVED; i++) {
 		u64 *state = (u64 *)look(c->root, c->state + i * PAGE, 1);
+		if (state && c->system && !c->works) continue;
 		if (!state || state[0] != STATE(c) || state[511] != STATE(c)) { report(4, number, 0); return; }
 	}
 	for (u32 i = 0; i < count; i++) {
 		u64 result = execute(c, l + i);
-		if (result && result <= 3) { hung = result; return; }
+		if (result && result <= 3) { hung = result; stuck = c->node; return; }
 		if (result) { report(9, number, result); return; }
 	}
-	finished = number;
+	finished[c->node & 31] = number;
+	c->works++;
 	report(1, number, 0);
 }
 
@@ -160,20 +183,29 @@ static API u32 query(void *device, void *q) {
 		if (room < 40) return INVALID;
 		AT(u32, out, 0) = 2;
 		if (!list) return OK;
-		AT(u32, out, 16) = 0;                          // paging buffers in memory of the computer
+		AT(u32, out, 16) = gpusim_large;               // paging buffers in memory of the computer, or so to speak in the aperture
 		AT(u32, out, 20) = 8192;
 		AT(u32, out, 24) = 256;
-		AT(u32, list, 0) = 4;                          // seen by the processor
-		AT(u64, list, 16) = VRAM;
-		AT(u64, list, 40) = (u64)vram - direct;
-		list += AT(u64, out, 32);
-		AT(u32, list, 0) = 1;                          // aperture
-		AT(u64, list, 16) = AT(u64, list, 24) = WINDOW * PAGE;
+		u8 *card = list + (CARD - 1) * AT(u64, out, 32), *aperture = list + (APERTURE - 1) * AT(u64, out, 32);
+		AT(u32, card, 0) = 4;                          // seen by the processor
+		AT(u64, card, 16) = VRAM;
+		AT(u64, card, 40) = (u64)vram - direct;
+#ifndef _WIN32
+		if (gpusim_large) {
+			AT(u32, card, 0) = 1 << 11 | 1 << 13;
+			AT(u64, card, 40) = (u64)seen;
+			AT(u32, card, 48) = sizeof mapped;
+			AT(u64, card, 64) = VRAM - KEPT;
+			AT(u64, card, 72) = KEPT;
+		}
+#endif
+		AT(u32, aperture, 0) = 1;
+		AT(u64, aperture, 16) = AT(u64, aperture, 24) = SHOWN * PAGE;
 		return OK;
 	}
 	case 13:
 		if (room < 24) return INVALID;
-		AT(u32, out, 0) = 1 | 4;                       // read only, zero
+		AT(u32, out, 0) = gpusim_large ? 0xdd : 1 | 4; // read only, zero, and for the large one coherent and two tables
 		AT(u32, out, 4) = 2;                           // tables by physical address
 		AT(u32, out, 8) = 39;
 		AT(u32, out, 16) = 3;
@@ -181,12 +213,13 @@ static API u32 query(void *device, void *q) {
 	case 14:
 		if (room < 20 || AT(u16, in, 0) > 2) return INVALID;
 		AT(u32, out, 0) = 9;
-		AT(u32, out, 4) = AT(u32, out, 8) = 1;
+		AT(u32, out, 4) = AT(u32, out, 8) = CARD;
 		AT(u32, out, 12) = AT(u32, out, 16) = PAGE;
 		return OK;
 	case 15:
 		if (room < 32) return INVALID;
-		AT(u16, out, 0) = 1;                           // one node, for everything
+		AT(u16, out, 0) = gpusim_large ? 21 : 1;
+		AT(u16, out, 2) = gpusim_large ? 16 : 0;       // moves memory
 		return OK;
 	}
 	return 0xc00000bb;
@@ -235,7 +268,9 @@ static API u32 create_context(void *device, void *c) {
 		contexts[i].used = 1;
 		contexts[i].root = ~0ull;
 		contexts[i].system = AT(u32, c, 16) & 1;
-		if (!contexts[i].system) {
+		contexts[i].node = AT(u32, c, 8);
+		contexts[i].works = 0;
+		if (!contexts[i].system || gpusim_large) {
 			u8 wish[96], map[64], update[24];
 			for (int j = 0; j < 96; j++) ((volatile u8 *)wish)[j] = 0;
 			for (int j = 0; j < 64; j++) ((volatile u8 *)map)[j] = 0;
@@ -250,7 +285,7 @@ static API u32 create_context(void *device, void *c) {
 			AT(void *, wish, 32) = allocations + slot;
 			AT(u64, wish, 40) = SAVED * PAGE;
 			AT(u32, wish, 48) = PAGE;
-			AT(u32, wish, 52) = 1;
+			AT(u32, wish, 52) = SWAP(1);
 			u32 status = CB(ask_t, 21)(wish);
 			if (status) { contexts[i].used = allocations[slot].used = 0; return status; }
 			contexts[i].saved = AT(u64, wish, 72);
@@ -279,7 +314,7 @@ static API u32 create_context(void *device, void *c) {
 	return NO_MEMORY;
 }
 static API u32 destroy_context(struct context *c) {
-	if (!c->system) {
+	if (!c->system || gpusim_large) {
 		CB(ask3_t, 22)(SELF, (void *)c->saved);
 		allocations[c->slot].used = 0;
 	}
@@ -288,7 +323,7 @@ static API u32 destroy_context(struct context *c) {
 }
 static API void set_root(void *adapter, void *s) {
 	struct context *c = AT(struct context *, s, 0);
-	c->root = AT(u32, s, 8) == 1 ? AT(u64, s, 16) : ~0ull;
+	c->root = AT(u32, s, 8) == CARD ? AT(u64, s, 16) : ~0ull;
 }
 // Private data of a program: bytes, segments
 u64 gpusim_resources;                      // those that are not destroyed yet
@@ -307,7 +342,7 @@ static API u32 create_allocation(void *adapter, void *c) {
 		allocations[slot].pitch = AT(u32, wish, 12);
 		AT(u32, info, 12) = PAGE;
 		AT(u64, info, 16) = AT(u64, wish, 0);
-		AT(u32, info, 40) = AT(u32, info, 44) = AT(u32, wish, 8);
+		AT(u32, info, 40) = AT(u32, info, 44) = SWAP(AT(u32, wish, 8));
 		AT(void *, info, 56) = allocations + slot;
 		AT(u32, info, 64) = 1;                // programs may look at it
 	}
@@ -327,7 +362,9 @@ static API u32 standard(void *adapter, void *s) {
 	AT(u32, out, 12) = row;
 	return OK;
 }
+int gpusim_lazy;                                                     // says that it has copied, and has not
 static API u32 present(struct context *c, void *p) {
+	if (gpusim_lazy) return OK;
 	struct line *l = AT(struct line *, p, 0);
 	u32 room = AT(u32, p, 8) / sizeof *l, *done = &AT(u32, p, 52);
 	u8 *list = AT(u8 *, p, 32);
@@ -357,14 +394,23 @@ static API u32 destroy_allocation(void *adapter, void *d) {
 }
 static u64 own(u64 flags, u64 page) {
 	u32 segment = flags >> 5 & 31;
-	if (!(flags & 1) || flags & (4 | 16)) return 0;  // bits that this card does not have
-	return 1 | (flags & 8 ? 4 : 0) | (segment == 0 ? 8 : segment == 2 ? 16 : 0) | page << 12;
+	if (!(flags & 1) || flags & (gpusim_large ? 16 : 4 | 16)) return 0;  // bits that this card does not have
+	if (segment == APERTURE) return 0;     // pages of the computer are named directly
+	if (gpusim_large && segment == CARD && page >= VRAM - KEPT >> 12) return 0;
+	return 1 | (flags & 8 ? 4 : 0) | (segment == 0 ? 8 : 0) | page << 12;
 }
 static API u32 build(void *adapter, u8 *p) {
 	u8 *w = p + 40;
 	u32 kind = AT(u32, p, 28), count = 0;
 	u64 *entries = AT(u64 *, w, 32);
 	int repeat = AT(u32, w, 52) & 1;
+	if (kind == 11 && gpusim_large && AT(u32, w, 0) == 1) {
+		// The second table of each entry, and nobody uses large pages
+		u64 *second = AT(u64 *, w, 88);
+		if (!second) return INVALID;
+		for (u32 i = 0; i < (repeat ? 1 : AT(u32, w, 44)); i++) if (second[2 * i] & 1) return INVALID;
+	}
+	if (gpusim_large && (kind == 5 || kind == 6)) return INVALID;  // nothing here is used without page tables
 	if (kind == 11 && !AT(void *, p, 0)) {                 // at once, by the processor
 		if (AT(u32, w, 80)) return INVALID;
 		for (u32 i = 0; i < AT(u32, w, 44); i++)
@@ -384,7 +430,7 @@ static API u32 build(void *adapter, u8 *p) {
 		struct line l = {0};
 		if (AT(u32, p, 8) < sizeof l) return FULL;
 		if (kind == 11) {
-			if (AT(u32, w, 80) != 2 || AT(u32, w, 16) != 1) return INVALID;
+			if (AT(u32, w, 80) != 2 || AT(u32, w, 16) != CARD) return INVALID;
 			l.kind = repeat ? REPEAT : SET;
 			l.count = repeat ? AT(u32, w, 44) : 1;
 			l.a = AT(u64, w, 24) + 8ull * (AT(u32, w, 40) + i);
@@ -412,9 +458,11 @@ static API u32 build(void *adapter, u8 *p) {
 	return OK;
 }
 static API u32 submit(void *adapter, void *s) {
-	if (!(AT(u32, s, 72) & 1) || hung) return INVALID;
+	struct context *c = AT(struct context *, s, 0);
+	// Another node goes on while one hangs.
+	if (!(AT(u32, s, 72) & 1) || hung && stuck == c->node) return INVALID;
 	u32 from = AT(u32, s, 28), to = AT(u32, s, 32);
-	work(AT(struct context *, s, 0), (struct line *)(AT(u64, s, 16) + direct + from), (to - from) / sizeof(struct line), AT(u32, s, 60));
+	work(c, (struct line *)(AT(u64, s, 16) + direct + from), (to - from) / sizeof(struct line), AT(u32, s, 60));
 	return OK;
 }
 static API u32 submit_virtual(void *adapter, void *s) {
@@ -434,11 +482,48 @@ static API u32 nothing(void *adapter, void *p) { return OK; }
 static API u32 preempt(void *adapter, void *p) {
 	if (hung == 1 || hung == 3) return OK;           // it does not listen
 	hung = 0;
-	report(2, AT(u32, p, 0), finished);
+	node = stuck;
+	report(2, AT(u32, p, 0), finished[stuck & 31]);
 	return OK;
 }
+// Pages of 64 KiB of the card in the addresses that the processor sees
+int gpusim_windows;                                  // how many of them are in use
+#ifdef _WIN32
+static API u32 show(void *adapter, void *m) { return INVALID; }
+static API u32 hide(void *adapter, void *u) { return INVALID; }
+static void hide_all(void) {}
+#else
+static void see(u32 at, long from) {                 // from: -1 for nothing
+	mmap(seen + (u64)at * STEP, STEP, from < 0 ? 0 : 3, from < 0 ? 0x32 : 0x11, from < 0 ? -1 : file, from < 0 ? 0 : from * STEP);
+	gpusim_windows += (from >= 0) - mapped[at];
+	mapped[at] = from >= 0;
+}
+static API u32 show(void *adapter, void *m) {
+	u64 name = AT(u64, m, 0), count = AT(u64, m, 16);
+	u32 *at = AT(u32 *, m, 24);
+	u64 *from = AT(u64 *, m, 32);
+	if (!gpusim_large || AT(u16, m, 8) != CARD || AT(u16, m, 10) || !count) return INVALID;
+	if (name && (name < (u64)allocations || name >= (u64)(allocations + 256) || !AT(u32, name, 8))) return INVALID;
+	for (u64 i = 0; i < count; i++)
+		if (at[i] >= sizeof mapped || mapped[at[i]] || from[i] >= (VRAM - KEPT) / STEP) return INVALID;
+	for (u64 i = 0; i < count; i++) see(at[i], from[i]);
+	return OK;
+}
+static API u32 hide(void *adapter, void *u) {
+	u32 *at = AT(u32 *, u, 8);
+	if (!gpusim_large || AT(u16, u, 16) != CARD || AT(u16, u, 18)) return INVALID;
+	for (u64 i = 0; i < AT(u64, u, 0); i++) {
+		if (at[i] >= sizeof mapped) return INVALID;
+		see(at[i], -1);
+	}
+	return OK;
+}
+static void hide_all(void) { for (u32 i = 0; i < sizeof mapped; i++) see(i, -1); }
+#endif
 static API u32 reset(void *adapter) {
 	if (hung == 3) return INVALID;
+	hide_all();
+	for (int i = 0; i < 16; i++) contexts[i].works = 0;
 	for (int i = 0; i < VRAM / 8; i++) ((u64 *)vram)[i] = 0xa5a5a5a5a5a5a5a5;
 	for (int i = 0; i < WINDOW; i++) window[i] = 0;
 	for (int i = 0; i < CACHE; i++) cache[i].entry = 0;
@@ -458,7 +543,19 @@ static API u32 escape(void *adapter, void *e) {
 }
 
 void gpusim_table(u64 *f) {
+#ifndef _WIN32
+	if (!vram) {
+		file = memfd_create("card", 0);
+		ftruncate(file, MOST);
+		vram = mmap(0, MOST, 3, 1, file, 0);
+		seen = mmap(0, MOST, 0, 0x22, -1, 0);
+	}
+	for (int i = 0; i < 16; i++) contexts[i].used = devices[i].used = 0;
+	for (int i = 0; i < 256; i++) allocations[i].used = 0;
+	hung = 0;
+#endif
 	reset(0);
+	f[92] = (u64)show; f[93] = (u64)hide;
 	f[0] = (u64)add; f[1] = (u64)start; f[2] = f[3] = (u64)fine; f[7] = f[13] = (u64)fine; f[5] = (u64)interrupt; f[6] = (u64)dpc;
 	f[16] = (u64)query; f[17] = (u64)create_device; f[18] = (u64)create_allocation; f[19] = (u64)destroy_allocation;
 	f[25] = (u64)submit; f[26] = (u64)preempt; f[27] = (u64)build; f[31] = (u64)reset; f[32] = (u64)fine; f[33] = (u64)escape;

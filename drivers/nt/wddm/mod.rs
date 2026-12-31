@@ -19,6 +19,7 @@
 //! | `survey.rs` | What such a driver says about its card, for a start that only looks |
 //! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
 //! | `requests.rs` | What a driver with 3D asks for |
+//! | `proof.rs` | Draws and reads back, to see whether a card works |
 //! | `trial_engine.rs` | For guests with a test driver only |
 mod abi;
 #[allow(dead_code)] // most places wait for programs, #3105
@@ -48,14 +49,15 @@ mod survey;
 mod trial;
 #[cfg(feature = "display-engine-guest-test")]
 mod trial_engine;
+mod proof;
 mod user;
 mod vidpn;
 #[allow(dead_code)] // for programs, #3105
 mod work;
 
 pub(super) use adapter::control;
-pub(super) use port::find;
-pub(super) use trial::{allows, looks, take, verified};
+pub(super) use port::{find, forget};
+pub(super) use trial::{allows, looks, take, traces, verified};
 
 /// For the call of programs, see kernel/src/syscall/windows/display_driver.rs
 pub(crate) mod display {

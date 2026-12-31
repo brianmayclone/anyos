@@ -3,7 +3,7 @@
 """First start of a maker's unmodified display driver on a real card in a VM.
 
     python3 tests/drivers/nt/card.py --driver FILE.sys --kernel KERNEL.elf --output DIR \\
-        --card 0000:01:00.0 [--limit 90] [--machine q35] [--trace 6] [--dry]
+        --card 0000:01:00.0 [--limit 90] [--machine q35] [--look | --trace] [--dry]
 
 The card must already belong to vfio-pci. This script never binds or unbinds a
 card, never loads or unloads a driver of the host and needs no rights of root.
@@ -33,9 +33,14 @@ STEPS = [
     ("loaded", b": loaded at "),
     ("registered", b"registered with version"),
     ("started", b"NT display: started, "),
+    ("engine", b"NT display: engine started, "),
+    ("first work done", b"NT display: the card has finished its first work"),
+    ("picture read back right", b"NT display: the card draws, proven"),
 ]
 ENDS = [b"DriverEntry failed", b"NT display: stopped", b"NT driver: exception", b"abandon", b"starting the device",
-        b"adding the device", b"PANIC", b"FATAL: ", b"panicked", b"is not the one that was ordered", b"order for a start ignored"]
+        b"adding the device", b"PANIC", b"FATAL: ", b"panicked", b"is not the one that was ordered", b"order for a start ignored",
+        b"NT display: no 3D with this card", b"did not finish its first work", b"NT display: no picture from the card",
+        b"NT display: the card draws"]
 SLOT = 8
 VIRTUAL = (0x1af4, 0x1050, 0x1af4, 0x1100, 1)
 
@@ -65,7 +70,9 @@ def draw(guest, args, end):
 
     left = lambda: max(5, end - time.monotonic())
     guest.offset = 0
-    guest.wait(b"NT display: engine started", left())
+    ready = b"NT display: engine started"
+    if ready not in guest.wait(b"|".join([ready, *ENDS]), left()):
+        return ["PROBE not started, the card takes no work"]
     guest.command("wxe setup", left())
     guest.offset = guest.log.stat().st_size
     guest.enter(f"wxe run /system/bin/probe64.exe c:/{VULKAN}/{args.vulkan_driver.name} 5")
@@ -111,6 +118,7 @@ def main():
     cli.add_argument("--machine", choices=["pc", "q35"], default="pc")
     cli.add_argument("--bus", default="00", help="bus of the card in the guest, 01 or later with q35")
     cli.add_argument("--look", action="store_true", help="only ask about the card, give it no work, name all calls")
+    cli.add_argument("--trace", action="store_true", help="name all calls of the driver, and give the card work")
     cli.add_argument("--package", type=Path, help="folder of the driver package with its INF file and its settings")
     cli.add_argument("--with", dest="extra", action="append", default=[], metavar="NAME",
                      help="further file of the package that the driver reads, may be repeated")
@@ -144,7 +152,7 @@ def main():
     order = work / "nt.display"
     order.write_text(f"{place} {ids['vendor']:04x}:{ids['device']:04x} "
                      f"{ids['subsystem_device']:04x}:{ids['subsystem_vendor']:04x} {ids['revision']:02x} "
-                     f"{hashlib.sha256(args.driver.read_bytes()).hexdigest()}{' look' if args.look else ''}\n")
+                     f"{hashlib.sha256(args.driver.read_bytes()).hexdigest()}{' look' if args.look else ' trace' if args.trace else ''}\n")
     folder = f"/System/Drivers/nt/{ids['vendor']:04x}-{ids['device']:04x}/"
     disk = work / "vm.qcow2"
     files = [(order, "/System/Drivers/nt.display"), (flat, "/System/kernel.bin")]

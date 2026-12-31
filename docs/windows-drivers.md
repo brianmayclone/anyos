@@ -607,7 +607,7 @@ driver file.
 
 The word `look` at the end only starts the card and asks about it, without work
 for it. The log then lists the functions that the driver calls and the answers
-that failed. `tests/drivers/nt/card.py` starts a VM for this, `--rehearse` with a
+that failed. The word `trace` does the same with work. `tests/drivers/nt/card.py` starts a VM for this, `--rehearse` with a
 virtual card.
 
 A driver with 3D finds the devices of the PCI bus and may change the configuration
@@ -627,7 +627,9 @@ program has to start anew. No program can reach it yet.
 While such a driver sets up a process, device or context, it can ask for memory of
 its own, map it into the program's addresses, fill it, and keep addresses for
 itself. Only calls on the thread of the card get an answer. One such allocation can
-have 8 MiB at most if the driver has to fill it, and none can belong to the system.
+have 32 MiB at most if the driver has to fill it. For the context of the system, which
+moves all memory, it can ask only while that is made (`engine/own.rs`). The processor
+empties and shows that memory, and the driver fills it as the first work of the card.
 
 A program can also give pages that it already has. They only appear in an aperture
 and are never copied, and they stay taken until the card cannot reach them.
@@ -638,15 +640,25 @@ with known rows, and the driver makes the commands that copy the changed parts. 
 a reset the screen is lost like any program and has to be made again. So far this ran
 with the model card of the tests only, never on a real card.
 
+The card can also copy that picture back into one with known rows (`engine/readback.rs`).
+At each start of the engine `proof.rs` draws a picture that way, compares every point and
+writes the result to the log. It needs no monitor, and does not show that an output works.
+
 A program can look at the values of its fences and at locked memory without asking.
 Locked memory stays where it is, and after a reset its room is given to nobody else
 until it is unlocked. The part for programs has to take its pages out of the program
 before it unlocks. Fences need a card that writes 64 bits at once.
 
 These cards are refused for now: page tables or paging buffers outside the
-memory that the interface names for them here (page tables on the card and seen
-by the processor, paging buffers in memory of the computer), page tables changed
-through addresses of the card, and segments with holes or protected parts.
+memory that the interface names for them here (page tables on the card, paging
+buffers in memory of the computer, which a driver may also name by its aperture),
+page tables changed through addresses of the card, and segments with holes.
+
+Large cards show the processor only the parts of their memory that somebody asks
+for (`engine/windows.rs`, the CPU host aperture). The range for protected video is
+never used. Page tables name pages of the computer directly. Only what parts of the
+card use without page tables, such as a picture for an output, gets a place in the
+aperture as well.
 So are cards whose memory is neither behind a BAR nor given to the driver by
 anyOS, such as memory that the firmware keeps for integrated graphics.
 Hardware scheduling is not offered. The RTX 5090 was refused at first, with two
