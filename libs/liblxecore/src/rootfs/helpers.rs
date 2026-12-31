@@ -61,7 +61,9 @@ fn link_which(rootfs: &str) {
 
 /// Packages such as tmux and zsh add themselves to this list, and `apt-get`
 /// fails without it. The same setup script would create it, with these lines.
-fn list_shells(rootfs: &str) {
+/// Also called after an installation: debianutils comes with the first one,
+/// long after lxed has started.
+pub(super) fn list_shells(rootfs: &str) {
     const SHELLS: &[u8] = b"# /etc/shells: valid login shells\n/bin/sh\n/usr/bin/sh\n/bin/bash\n/usr/bin/bash\n/bin/rbash\n/usr/bin/rbash\n/bin/dash\n/usr/bin/dash\n";
     if path_exists(&linux_path_in_rootfs(rootfs, "/usr/share/debianutils/shells")) {
         ensure_rootfs_file(rootfs, "/etc/shells", SHELLS, 0o644);
