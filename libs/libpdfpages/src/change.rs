@@ -50,7 +50,7 @@ impl PdfPages {
         let t = self.t;
         Some(Reaction {
             ask: Some(Question {
-                title: t("PDF Editor").into(),
+                title: t("Signature…").trim_end_matches(['…', ' ']).into(),
                 question: t("Change a signed file?").into(),
                 detail: t("The signature does not cover your changes and may become invalid.").into(),
                 action: t("Change").into(),
