@@ -24,6 +24,7 @@ Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl i915-always on|off|status     Use it at every start, once a test shows the desktop
        driverctl package-install BB:DD.F FILE.inf   Store the Windows driver package of a device
        driverctl package-remove BB:DD.F   Remove that package
+       driverctl graphics-use on|off|later BB:DD.F   Use the stored graphics driver of a card
        driverctl package-try BB:DD.F      Test a stored graphics package once, at the next start
        driverctl package-cancel BB:DD.F   Call that test off
        driverctl list               Show the installed drivers
@@ -54,7 +55,8 @@ fn main() {
             let path = file.trim_start_matches('"')[place.len()..].trim();
             packages::install(line, place, path.trim_matches('"'))
         }
-        ["graphics-start"] => packages::start_all(),
+        ["graphics-start"] => packages::start(),
+        ["graphics-use", word, place] => packages::choose(line, word, place),
         ["graphics-watch", place] => packages::watch(place),
         ["package-setup", ..] => packages::setup(file),
         ["package-remove", place] => packages::remove(line, place),

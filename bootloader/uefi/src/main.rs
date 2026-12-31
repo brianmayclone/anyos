@@ -261,6 +261,10 @@ const BOOT_ENTRIES: [BootEntry; 21] = [
         params: b"bootlog gpu=off",
     },
     BootEntry {
+        title: "anyOS (Without the manufacturer's graphics driver)",
+        params: b"bootlog nomaker",
+    },
+    BootEntry {
         // Those of a visit and those installed for development.
         title: "anyOS (Without added drivers)",
         params: b"bootlog nodrivers",

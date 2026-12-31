@@ -16,12 +16,14 @@ static TESTED: Spinlock<Option<(u8, u8, u8)>> = Spinlock::new(None);
 static TRACE: AtomicBool = AtomicBool::new(false);
 static ORDER: Spinlock<Option<Order>> = Spinlock::new(None);
 
-/// Read the order and remove it. Without a safe removal nothing starts.
-pub fn take() {
+/// Read the order and remove it. Without a safe removal nothing starts. `live`
+/// in the running system: only an order from now counts there, and none of those
+/// when the computer starts.
+pub fn take(live: bool) {
     let Ok(text) = vfs::read_file_to_vec(FILE) else { return };
     let removed = vfs::delete(FILE).is_ok();
     vfs::sync_all();
-    let order = core::str::from_utf8(&text).ok().and_then(abi::order);
+    let order = core::str::from_utf8(&text).ok().and_then(abi::order).filter(|o| o.live == live);
     if !removed || order.is_none() {
         crate::serial_println!("NT display: order for a start ignored");
         return;

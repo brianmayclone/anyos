@@ -105,7 +105,7 @@ pub(super) fn running() -> Vec<&'static Adapter> {
 }
 
 /// How far the control thread of a card has come
-pub(super) fn beat(at: (u8, u8, u8)) -> Option<u32> {
+pub(in crate::drivers::nt) fn beat(at: (u8, u8, u8)) -> Option<u32> {
     running().into_iter().find(|a| a.at() == at).map(|a| a.beat.load(Ordering::Relaxed))
 }
 
@@ -285,9 +285,10 @@ impl Adapter {
         } else if self.table.full() {
             self.engine.start(self, device);
             // Programs never get a card that does not work or draws wrong points.
-            if self.engine.with(super::proof::run) == Some(false) {
+            if self.engine.with(super::proof::run) != Some(true) && !trial::looks() {
                 crate::serial_println!("NT display: no 3D with this card, it failed the proof");
-                self.engine.stop(self);
+                self.stop();
+                return Err("the card failed the test of its driver".into());
             }
             #[cfg(feature = "display-engine-guest-test")]
             self.engine.with(super::trial_engine::run);
@@ -426,11 +427,6 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
     let started = port::registered()
         .ok_or_else(|| String::from("driver registered no display functions"))
         .and_then(|table| {
-            let p = &host.device;
-            let tested = trial::tested((p.bus, p.device, p.function));
-            if table.full() && !tested && !super::super::FULL_STARTS {
-                return Err(super::super::ONLY_STORED.into());
-            }
             unsafe { Adapter::new(host, table) }
         })
         .and_then(|a| {
