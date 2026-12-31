@@ -3,7 +3,7 @@
 
 use super::{read_user_u16, read_user_u32, read_user_u64};
 use crate::syscall::handlers::helpers::copy_user_bytes;
-use crate::task::restriction::{Restriction, ADMINISTRATORS, AUTHENTICATED, EVERYONE, GROUP, LOGON, MEDIUM, USER};
+use crate::task::restriction::{Restriction, ADMINISTRATORS, AUTHENTICATED, EVERYONE, GROUP, INTERACTIVE, LOGON, MEDIUM, USER};
 use crate::task::users::windows_setup::installer;
 use alloc::vec::Vec;
 
@@ -213,6 +213,7 @@ impl Names {
 
 enum Trustee {
     Authenticated,
+    Interactive,
     Everyone,
     OwnerRights,
     Administrators,
@@ -239,6 +240,7 @@ impl Trustee {
         Ok(match &bytes[2..] {
             [0, 0, 0, 0, 0, 1, 0, 0, 0, 0] => Self::Everyone,
             [0, 0, 0, 0, 0, 5, 11, 0, 0, 0] => Self::Authenticated,
+            [0, 0, 0, 0, 0, 5, 4, 0, 0, 0] => Self::Interactive,
             [0, 0, 0, 0, 0, 3, 4, 0, 0, 0] => Self::OwnerRights,
             [0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0] => Self::Administrators,
             [0, 0, 0, 0, 0, 22, 1, 0, 0, 0, r @ ..] if r.len() == 4 => Self::User(rid(r)),
@@ -267,6 +269,8 @@ impl Trustee {
             // As on Windows, those who manage the machine always belong to it,
             // whoever uses the desktop.
             Self::Authenticated => (logged_in || installer(uid), AUTHENTICATED),
+            // Services run in session 0, away from the desktops.
+            Self::Interactive => (logged_in && crate::syscall::handlers::sys_desktop_session(0) != 0, INTERACTIVE),
             Self::OwnerRights => (owner.is_some(), owner.unwrap_or(0)),
             Self::Administrators => (installer(uid), ADMINISTRATORS),
             Self::User(id) => (*id == u32::from(uid), USER),
