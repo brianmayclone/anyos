@@ -38,7 +38,7 @@ pub fn parse(line: &str) -> Option<Line<'_>> {
     let time = Stamp::parse(time)?;
     let (level, rest) = rest.split_once(' ')?;
     // Levels are filled up to five characters. The spaces after that count.
-    let rest = if level.len() < 5 { rest.strip_prefix(&"    "[..5 - level.len()]).unwrap_or(rest) } else { rest };
+    let rest = if level.len() < 5 { rest.strip_prefix(&"     "[..5 - level.len()]).unwrap_or(rest) } else { rest };
     let level = match level {
         "KERN" => return console(time, rest),
         "ERROR" => Level::Error,
@@ -113,6 +113,24 @@ mod tests {
     fn broken_lines_are_no_messages() {
         for text in ["", "[", "[]", "[2026-12-28 17:49:12]", "[2026-12-28 17:49:12] ", "[2026-12-28 17:49:12] INFO", "[2026-12-28 17:49:12] INFO  ", "[2026-12-28 17:49:12] KERN  [1] ", "ware] KERN x", "\u{fffd}\u{fffd}] INFO  a: b", "[2026-12-28 17:49:12] ÄÖÜ"] {
             assert_eq!(parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_without_a_level_is_harmless() {
+        let _ = parse("[2026-12-28 17:49:12]  x y");
+    }
+
+    #[test]
+    fn any_small_change_of_a_line_is_harmless() {
+        let base = "[2026-12-28 17:49:12] KERN  [812] ntpd: sync failed";
+        for i in 0..=base.len() {
+            for c in [" ", "[", "]", ":", "ä", "\t", ""] {
+                let _ = parse(&alloc::format!("{}{c}{}", &base[..i], &base[i..]));
+                if i < base.len() {
+                    let _ = parse(&alloc::format!("{}{c}{}", &base[..i], &base[i + 1..]));
+                }
+            }
         }
     }
 }
