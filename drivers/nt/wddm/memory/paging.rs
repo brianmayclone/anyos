@@ -74,6 +74,10 @@ pub trait Book {
     /// Parts of the card use it without page tables, so it also has to be in the
     /// aperture itself, such as a picture for an output.
     fn physical(&self, allocation: u32) -> bool;
+    /// The driver wants to hear where it is, and nobody else tells it.
+    fn told(&self, _allocation: u32) -> bool {
+        false
+    }
     /// Where a page table lies, as the driver counts
     fn table(&self, place: Place) -> Option<Physical>;
 }
@@ -163,6 +167,9 @@ impl Pager {
                     for (space, range) in book.uses(allocation) {
                         view(&mut list, book, Some(space), &range, None)?;
                     }
+                    if book.told(allocation) {
+                        list.push(Operation::Residency { allocation, at: None });
+                    }
                 }
                 Step::Show { allocation, at } => {
                     for (space, range) in book.uses(allocation) {
@@ -180,6 +187,12 @@ impl Pager {
                     list.push(Operation::Detach { allocation, at: from, bytes: size(book, allocation)? });
                 }
                 Step::Gone { .. } => {}
+            }
+            // After its content is there
+            if let Step::Load { allocation, to } | Step::Clear { allocation, to } | Step::Attach { allocation, to } = *step {
+                if book.told(allocation) {
+                    list.push(Operation::Residency { allocation, at: Some(to) });
+                }
             }
         }
         Ok(list)

@@ -155,3 +155,26 @@ pub(super) unsafe fn after(function: &Place, argument: u64, before: Option<Befor
         crate::serial_println!("NT display: after {:?} table {:#x} has {} words", function, table, filled(&read(table)));
     }
 }
+
+/// What a driver gets and says about new memory, with its own data for the first one
+pub(super) unsafe fn memory(function: &Place, argument: u64, when: &str) {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    let words = |at: u64, count: usize| -> Vec<u64> {
+        (0..count).map(|i| (at as *const u64).add(i).read_unaligned()).collect()
+    };
+    // Where the pointer to the data and its length are, in the list or in the call itself
+    let (all, private) = match function {
+        Place::GetStandardAllocationDriverData => (words(argument, 7), [2, 3]),
+        Place::CreateAllocation => (words(words(argument, 3)[2], 11), [0, 1]),
+        Place::OpenAllocation => (words(words(argument, 2)[1], 4), [1, 2]),
+        _ => return,
+    };
+    if TOLD.fetch_add(1, Ordering::Relaxed) >= 24 {
+        return;
+    }
+    crate::serial_println!("NT display: {} {:?}: {:x?}", when, function, all);
+    let (at, bytes) = (all[private[0]], (all[private[1]] as u32 as usize).min(4096));
+    if at != 0 {
+        crate::serial_println!("NT display: {} {:?} its data: {:x?}", when, function, words(at, bytes / 8));
+    }
+}

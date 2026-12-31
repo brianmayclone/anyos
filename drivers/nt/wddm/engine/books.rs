@@ -176,6 +176,10 @@ impl<P: Pages> Book for Books<P> {
     fn physical(&self, allocation: u32) -> bool {
         self.allocations.get(&allocation).is_some_and(|a| a.physical)
     }
+    /// The driver hears about its own memory together with its first content.
+    fn told(&self, allocation: u32) -> bool {
+        self.allocations.get(&allocation).is_some_and(|a| a.told && !a.inner)
+    }
     fn table(&self, place: Place) -> Option<Physical> {
         Physical::card(place)
     }
