@@ -61,7 +61,12 @@ impl<G: Ground> Engine<G> {
             resource: 0,
             flags: if resource { RESOURCE } else { 0 },
         };
+        let own: Vec<(u64, u32)> = all.iter().map(|info| (info.private, info.private_bytes)).collect();
         self.open_call(Function::CreateAllocation, self.adapter, &raw mut create as u64)?;
+        // Some drivers clear these fields, and they are needed once more.
+        for (info, (private, private_bytes)) in all.iter_mut().zip(own) {
+            (info.private, info.private_bytes) = (private, private_bytes);
+        }
         let group = if resource { self.next } else { 0 };
         if resource {
             let Some(next) = group.checked_add(1) else { return Err(NO_SPACE) };
@@ -111,35 +116,7 @@ impl<G: Ground> Engine<G> {
             flags: CREATE,
             ..Default::default()
         };
-        let mut result = self.open_call(Function::OpenAllocation, device, &raw mut open as u64);
-        // TRIAL for the first cards: which of these flags does the driver want?
-        for flags in [0, 2] {
-            if result.is_err() {
-                open.flags = flags;
-                result = self.open_call(Function::OpenAllocation, device, &raw mut open as u64);
-            }
-        }
-        // Bit 0: a device of the system, bit 1: one for its drawing.
-        for kind in [2, 1] {
-            if result.is_err() {
-                let process = self.program(program)?.process;
-                if let Ok(other) = self.create_device(program.into(), process, kind) {
-                    open.flags = CREATE;
-                    let answer = self.open_call(Function::OpenAllocation, other, &raw mut open as u64);
-                    if answer.is_ok() {
-                        // Only an answer: the context belongs to the first device.
-                        let mut handles: Vec<u64> = list.iter().map(|i| i.handle).collect();
-                        let mut close = HandleList { count: handles.len() as u32, list: handles.as_mut_ptr() as u64, ..Default::default() };
-                        let _ = self.open_call(Function::CloseAllocation, other, &raw mut close as u64);
-                    }
-                    let _ = self.open_call(Function::DestroyDevice, other, 0);
-                    if answer.is_ok() {
-                        break;
-                    }
-                }
-            }
-        }
-        result?;
+        self.open_call(Function::OpenAllocation, device, &raw mut open as u64)?;
         // Not by the numbers in the list, which the driver could have changed.
         for (id, info) in made.iter().zip(&list) {
             self.books.allocations.get_mut(id).ok_or(INVALID)?.opened = info.handle;

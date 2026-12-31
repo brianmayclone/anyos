@@ -265,6 +265,7 @@ static API u32 open_allocation(void *device, void *o) {
 		u32 ask[3] = {AT(u32, info, 0), 0, 0};
 		u64 name = CB(name_t, 11)(ask);
 		if (name < (u64)allocations || name >= (u64)(allocations + 256) || !AT(u32, name, 8)) return 0xc0000008;
+		if (!AT(u64, info, 8) || AT(u32, info, 16) != 16) return INVALID;
 		AT(u64, info, 24) = name ^ 1;
 	}
 	return OK;
@@ -365,6 +366,8 @@ static API u32 create_allocation(void *adapter, void *c) {
 		// Programs may look at it. Of what is only on the card, the card also uses its place.
 		AT(u32, info, 64) = AT(u32, wish, 8) == 1 ? 1 | 3 << 15 : 1;
 		told[slot] = 0;
+		// NVIDIA's driver clears these, and wants the data again when it opens the memory.
+		AT(u64, info, 0) = 0; AT(u32, info, 8) = 0;
 	}
 	return OK;
 }
