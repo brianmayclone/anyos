@@ -7,6 +7,7 @@
 //! program, but the program can neither move, map nor remove it.
 use super::{
     super::memory::{
+        self,
         abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate},
         paging::Operation,
         space::What,
@@ -101,10 +102,13 @@ impl<G: Ground> Engine<G> {
 
     /// Lets the driver write what its new memory starts with.
     pub(super) fn fill_new(&mut self, program: u32) -> Result<()> {
-        for id in core::mem::take(&mut self.fresh) {
-            if self.books.allocations.get(&id).is_some_and(|a| a.owner == program) {
-                self.show_and(id, |at, address| Operation::Init { allocation: id, at, address })?;
-            }
+        let mut all = core::mem::take(&mut self.fresh);
+        let owner = |id: &u32| self.books.allocations.get(id).map(|a| a.owner);
+        all.retain(|id| owner(id).is_some());
+        let (own, others): (Vec<u32>, Vec<u32>) = all.into_iter().partition(|id| owner(id) == Some(program));
+        self.fresh = others;
+        for id in own {
+            self.show_and(id, |at, address| Operation::Init { allocation: id, at, address })?;
         }
         Ok(())
     }
@@ -127,11 +131,12 @@ impl<G: Ground> Engine<G> {
                 (&mut p.space, Some(&mut p.aside))
             }
         };
+        let bytes = memory::up(wish.bytes, PAGE).ok_or(INVALID)?;
         let align = u64::from(wish.align.max(1));
-        let start = if wish.base != 0 { wish.base } else { space.find(wish.bytes, align, 0, 0)? };
-        space.reserve(start, wish.bytes)?;
+        let start = if wish.base != 0 { wish.base } else { space.find(bytes, align, 0, 0)? };
+        space.reserve(start, bytes)?;
         if let Some(aside) = aside.filter(|_| wish.flags & FOR_PROGRAMS == 0) {
-            aside.push((start, start + wish.bytes));
+            aside.push((start, start + bytes));
         }
         wish.start = start;
         Ok(())

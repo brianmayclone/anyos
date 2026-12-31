@@ -13,7 +13,7 @@ use super::{
         },
     },
     books::{Allocation, Kept},
-    Engine, Ground, Pages, Result, CONFLICT, INVALID, MOST, NO_SPACE,
+    Engine, Error, Ground, Pages, Result, CONFLICT, INVALID, MOST, NO_SPACE,
 };
 use alloc::vec::Vec;
 
@@ -85,11 +85,12 @@ impl<G: Ground> Engine<G> {
         let Some(owner) = self.books.allocations.get(&id).map(|a| a.owner) else { return };
         self.quiet(owner);
         let uses: Vec<Range> = self.books.programs.get(&owner).map_or(Vec::new(), |p| p.space.uses(id).copied().collect());
+        let mut unseen = true;
         for range in uses {
-            // After a reset in between there is nothing left to take back.
-            let _ = self.take_back(owner, range.start, range.size);
+            let gone = self.take_back(owner, range.start, range.size);
+            unseen &= self.unseen(&gone);
             if let Some(p) = self.books.programs.get_mut(&owner) {
-                if p.inside(range.start, range.start + range.size) {
+                if p.keeps(range.start, range.start + range.size) {
                     let _ = p.space.reserve(range.start, range.size);
                 }
             }
@@ -98,7 +99,8 @@ impl<G: Ground> Engine<G> {
         while self.memory.held(id) && self.memory.unhold(id).is_ok() {}
         self.forget_seen(id);
         if let Ok(steps) = self.memory.end(id) {
-            let _ = self.steps(&steps);
+            let gone = self.steps(&steps);
+            unseen &= self.unseen(&gone);
         }
         let Some(a) = self.books.allocations.remove(&id) else { return };
         if !a.inner {
@@ -113,8 +115,8 @@ impl<G: Ground> Engine<G> {
                 self.kept.insert(id, Kept { handle: a.handle, resource: a.resource, count: a.kept });
             }
         }
-        if self.off {
-            // A card that could not be reset may still write there.
+        if self.off || !unseen {
+            // The card may still write there.
             core::mem::forget(a.pages);
         }
     }
@@ -143,7 +145,18 @@ impl<G: Ground> Engine<G> {
         self.program(program)?;
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
         let at = if at == 0 { p.space.find(bytes, PAGE, low, high)? } else { at };
+        let bytes = memory::up(bytes, PAGE).ok_or(INVALID)?;
         p.space.reserve(at, bytes)?;
+        // Neighbours become one, because an allocation may lie across them.
+        let (mut low, mut high) = (at, at + bytes);
+        p.reserved.retain(|&(start, end)| {
+            let beside = end == low || start == high;
+            if beside {
+                (low, high) = (low.min(start), high.max(end));
+            }
+            !beside
+        });
+        p.reserved.push((low, high));
         Ok(at)
     }
 
@@ -157,7 +170,7 @@ impl<G: Ground> Engine<G> {
         let at = if at == 0 { p.space.find(bytes, PAGE, low, high)? } else { at };
         // The driver may have set these addresses aside before.
         let end = at.checked_add(bytes).ok_or(INVALID)?;
-        let aside = p.space.at(at).is_some_and(|r| r.what == What::Reserved && end <= r.start + r.size);
+        let aside = p.space.reserved(at, end);
         let inner = self.books.allocations.get(&id).is_some_and(|a| a.inner);
         if p.touches(at, end) && !(inner && p.inside(at, end)) {
             return Err(CONFLICT);
@@ -237,7 +250,17 @@ impl<G: Ground> Engine<G> {
             return Err(INVALID);
         }
         self.quiet(program);
-        self.take_back(program, at, bytes)
+        self.take_back(program, at, bytes)?;
+        if let Some(p) = self.books.programs.get_mut(&program) {
+            p.give_up(at, end);
+        }
+        Ok(())
+    }
+
+    /// Whether the card cannot reach what was taken from it. A reset card has
+    /// forgotten all addresses, after any other failure nobody knows.
+    pub(super) fn unseen(&self, result: &Result<()>) -> bool {
+        !self.off && matches!(result, Ok(()) | Err(Error::Lost))
     }
 
     pub(super) fn take_back(&mut self, program: u32, at: u64, bytes: u64) -> Result<()> {

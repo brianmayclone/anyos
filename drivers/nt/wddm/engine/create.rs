@@ -70,6 +70,11 @@ impl<G: Ground> Engine<G> {
             all.iter().for_each(|info| self.destroy_handle(info.handle, group));
             return Err(why);
         }
+        // The driver may have asked for memory of its own in between.
+        if let Err(why) = self.fill_new(program) {
+            made.into_iter().for_each(|id| self.drop_allocation(id));
+            return Err(why);
+        }
         Ok(made.into_iter().zip(private).collect())
     }
 

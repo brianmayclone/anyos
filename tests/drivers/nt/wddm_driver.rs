@@ -477,6 +477,25 @@ fn reserved_addresses(test: &mut Test) {
     assert_eq!(test.draw(0, fill(inside)), Outcome::Fault(inside));
     assert_eq!(test.engine.reserve(id, 64 * PAGE, (at, 0, 0)), Ok(at), "all of it is free again");
     test.engine.unmap(id, at, 64 * PAGE).unwrap();
+    // The reservation outlives an allocation in it, and takes the next one in pieces.
+    assert_eq!(test.engine.reserve(id, 8 * PAGE - 5, (at, 0, 0)), Ok(at));
+    let gone = test.create(id, 4, 1).unwrap();
+    test.engine.map_between(id, gone, (0, 4 * PAGE), (at + 2 * PAGE, 0, 0), write).unwrap();
+    test.engine.remove_allocation(id, gone).unwrap();
+    assert_eq!(test.engine.reserve(id, PAGE, (at + 3 * PAGE, 0, 0)), Err(conflict));
+    test.engine.map_between(id, new, (0, 4 * PAGE), (at + PAGE, 0, 0), write).unwrap();
+    test.engine.unmap(id, at, 8 * PAGE).unwrap();
+    assert_eq!(test.engine.reserve(id, 8 * PAGE, (at, 0, 0)), Ok(at));
+    test.engine.unmap(id, at, 8 * PAGE).unwrap();
+    // Across three that lie side by side, the middle one last
+    for i in [0, 2, 1] {
+        test.engine.reserve(id, 2 * PAGE, (at + i * 2 * PAGE, 0, 0)).unwrap();
+    }
+    let gone = test.create(id, 4, 1).unwrap();
+    test.engine.map_between(id, gone, (0, 4 * PAGE), (at + PAGE, 0, 0), write).unwrap();
+    test.engine.remove_allocation(id, gone).unwrap();
+    assert_eq!(test.engine.reserve(id, PAGE, (at + 3 * PAGE, 0, 0)), Err(conflict));
+    test.engine.unmap(id, at, 6 * PAGE).unwrap();
     let low = test.engine.map_between(id, new, (0, PAGE), (0, 5 << 33, 6 << 33), write).unwrap();
     assert_eq!(low, 5 << 33);
     // What the driver keeps for itself stays free of programs, also in its gaps.

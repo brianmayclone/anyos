@@ -36,7 +36,10 @@ impl<G: Ground> Engine<G> {
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
         let at = p.space.find(PAGE, PAGE, 0, 0)?;
         p.space.reserve(at, PAGE)?;
-        p.space.set(at, PAGE, what, 0)?;
+        if let Err(why) = p.space.set(at, PAGE, what, 0) {
+            p.space.free(at, PAGE)?;
+            return Err(why.into());
+        }
         let result = self.show_range(program, Range { start: at, size: PAGE, what });
         let id = result.and_then(|_| self.add_fence(value));
         // The card may see the page even now.
@@ -47,7 +50,10 @@ impl<G: Ground> Engine<G> {
                 Ok((id, at))
             }
             Err(why) => {
-                self.end_fence(fence);
+                // Without tables the address was given back, and the card never saw it.
+                if self.books.programs.get(&program).is_some_and(|p| p.space.at(at).is_some()) {
+                    self.end_fence(fence);
+                }
                 Err(why)
             }
         }
@@ -66,9 +72,8 @@ impl<G: Ground> Engine<G> {
     }
     fn end_fence(&mut self, fence: Fence<G::Pages>) {
         self.quiet(fence.owner);
-        // After a reset there is nothing to take back.
-        let _ = self.take_back(fence.owner, fence.at, PAGE);
-        if self.off {
+        let gone = self.take_back(fence.owner, fence.at, PAGE);
+        if !self.unseen(&gone) {
             core::mem::forget(fence.page);
         }
     }

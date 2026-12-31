@@ -46,6 +46,8 @@ pub(super) struct Program {
     pub(super) contexts: BTreeMap<u32, u64>,
     /// Addresses that the driver keeps for its own memory: start and end
     pub(super) aside: Vec<(u64, u64)>,
+    /// Those that the program has reserved. They stay when an allocation goes.
+    pub(super) reserved: Vec<(u64, u64)>,
     pub(super) lost: bool,
 }
 
@@ -53,6 +55,15 @@ impl Program {
     /// The driver keeps all of this for itself.
     pub(super) fn inside(&self, at: u64, end: u64) -> bool {
         self.aside.iter().any(|&(low, high)| low <= at && end <= high)
+    }
+    /// It stays reserved when nothing is mapped there any more.
+    pub(super) fn keeps(&self, at: u64, end: u64) -> bool {
+        self.inside(at, end) || self.reserved.iter().any(|&(low, high)| low <= at && end <= high)
+    }
+    /// The program does not need its reservation any more, or not this part.
+    pub(super) fn give_up(&mut self, at: u64, end: u64) {
+        let parts = |&(low, high): &(u64, u64)| [(low, high.min(at)), (low.max(end), high)];
+        self.reserved = self.reserved.iter().flat_map(parts).filter(|(low, high)| low < high).collect();
     }
     pub(super) fn touches(&self, at: u64, end: u64) -> bool {
         self.aside.iter().any(|&(low, high)| low < end && at < high)
