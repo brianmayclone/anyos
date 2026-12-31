@@ -5,7 +5,7 @@
 use super::{
     abi::{self, DISPLAY_ONLY_ENTRIES},
     abi_full::{self, Place},
-    keys, pcilist,
+    keys, pcilist, tokens,
 };
 use super::super::{
     context, executive, kernel, memory,
@@ -292,7 +292,11 @@ pub fn find(name: &str) -> Option<u64> {
         "IoOpenDeviceRegistryKey" | "RtlQueryRegistryValues"
         | "IoCreateNotificationEvent" => return wdm::find(name),
         _ => return {
-            return keys::find(name).or_else(|| kernel::find(name)).or_else(|| executive::find(name)).or_else(|| wdm::find(name))
+            return keys::find(name)
+                .or_else(|| tokens::find(name))
+                .or_else(|| kernel::find(name))
+                .or_else(|| executive::find(name))
+                .or_else(|| wdm::find(name))
         }
     };
     Some(f as u64)
