@@ -1363,6 +1363,7 @@ pub(crate) fn try_again() {
 }
 
 fn poll_controller(index: usize, boot: bool) {
+    talk::Host::look(index);
     let (host, op, ports, base, super_speed, waiters) = {
         let mut guard = XHCI_CTRL.lock();
         if index >= guard.hosts.len() {
@@ -1370,7 +1371,8 @@ fn poll_controller(index: usize, boot: bool) {
         }
         let host = talk::Host::of(&guard, index);
         let ctrl = &mut guard.hosts[index];
-        if ctrl.attend().is_err() || ctrl.collect_disabled().is_err() || ctrl.check_abandoned().is_err() {
+        ctrl.tend();
+        if ctrl.halted || ctrl.collect_disabled().is_err() || ctrl.check_abandoned().is_err() {
             return;
         }
         (host, ctrl.op_base, ctrl.n_ports, ctrl.port_base, ctrl.super_speed, ctrl.commands.waiters())

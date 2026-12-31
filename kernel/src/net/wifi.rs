@@ -45,7 +45,7 @@ pub struct BssInfo {
 /// No callbacks below execute with the management lock held.
 pub trait Radio: Sync {
     fn scan(&self, generation: u64) -> bool;
-    /// Transition requires SAE and PMF, without automatic PSK fallback.
+    /// A network in transition also admits stations that only know WPA2.
     fn supports(&self, security: WifiSecurity) -> bool;
     fn join(&self, generation: u64, bss: &BssInfo, credential: &[u8]) -> bool;
     fn cancel(&self, generation: u64);
@@ -260,17 +260,21 @@ pub fn get_scan_results() -> Vec<BssInfo> {
     current().results.clone()
 }
 
-/// The original ABI only specifies an SSID and an optional PSK. It cannot
-/// express SAE, enterprise credentials or an explicit legacy WPA policy.
+/// The original ABI only specifies an SSID and an optional password.
 pub fn connect(ssid: &[u8], credential: &[u8]) -> bool {
     if !(1..=32).contains(&ssid.len()) {
         return false;
     }
-    let security = match credential.len() {
-        0 => WifiSecurity::Open,
-        8..=63 if credential.iter().all(|b| (32..=126).contains(b)) => WifiSecurity::Wpa2Personal,
-        64 if credential.iter().all(u8::is_ascii_hexdigit) => WifiSecurity::Wpa2Personal,
-        _ => return false,
+    let security = if credential.is_empty() {
+        WifiSecurity::Open
+    } else {
+        // The strongest network of that name decides what the password is for.
+        current()
+            .results
+            .iter()
+            .filter(|b| &b.ssid[..b.ssid_len] == ssid && b.security != WifiSecurity::Open)
+            .max_by_key(|b| b.rssi)
+            .map_or(WifiSecurity::Wpa2Personal, |b| b.security)
     };
     join(ssid, security, None, credential)
 }
@@ -308,6 +312,10 @@ pub fn join(ssid: &[u8], security: WifiSecurity, peer: Option<[u8; 6]>, credenti
         (radio, m.generation, bss)
     };
     if !radio.supports(security) {
+        let mut m = current();
+        if m.generation == generation && matches!(m.state, WifiState::Disconnected) {
+            m.refusal = Refusal::Unsupported;
+        }
         return false;
     }
     let id = {

@@ -111,8 +111,8 @@ impl Association {
     /// Use the RSNE that the driver put into the association request itself.
     ///
     /// Message 2 has to repeat exactly these bytes. Only the capabilities
-    /// apart from management frame protection, and an empty PMKID list, may
-    /// differ from the profile. Call this before the exchange starts.
+    /// and an empty PMKID list may differ from the profile. Both agree on
+    /// whether management frames are protected. Call this before the exchange starts.
     ///
     /// # Errors
     ///

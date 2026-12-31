@@ -160,7 +160,8 @@ impl Queues {
             return Err("Intel WLAN invalid TX submission");
         }
         let i = match (frame[0], frame[1]) {
-            (0xb0, 0) | (0, 0) => 0, // open authentication or association
+            (0xb0, 0) | (0, 0) => 0, // authentication or association
+            (0xc0 | 0xd0, 0x40) => 0, // protected in the host
             (8, 1 | 0x41) => 1,      // associated non-QoS ToDS
             _ => return Err("Intel WLAN unsupported station frame"),
         };

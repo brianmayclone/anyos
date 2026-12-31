@@ -280,7 +280,7 @@ of the entries. The counts come from pattern matching and are lower bounds:
 | Intel I225 Ethernet `e2fn.sys` (KMDF 1.31) | 55 | 67 of 124 | |
 | Realtek Bluetooth filter `RtkBtFilter2.sys` (KMDF 1.15) | 107 | | |
 
-Not implemented: WPA3, WPA2 with protected management frames, 6 GHz, roaming,
+Not implemented: WPA3 and protected management frames with WiFiCx, 6 GHz, roaming,
 Wi-Fi Direct, access point, power saving, offloads, more than one transmit
 queue, USB, unload, ECDSA signature checks for optional firmware files.
 
@@ -311,6 +311,14 @@ hardware that offers an open network and returns every frame. It checks call
 order, messages and frame layout, and stops with a bug check on a violation.
 Scan, connect, traffic and a second connection passed. It shows that both sides
 fit together as anyOS understands the interface, not that a real card works.
+Its network `wdisa2` allows only WPA3: the driver asks for the first frame of
+the SAE exchange, checks the answer and reports a wrong password. This passed in
+a VM twice, with a WPA2 attempt in between. A complete
+exchange runs on the host only, in `libs/libwifi/tests/driver_sae.rs` and
+against hostapd in `tests/wifi/hostapd`. anyOS offers WPA3 with a WDI driver
+that announces SAE and protected management frames. In networks that offer WPA2
+and WPA3 it still joins with WPA2, unlike the drivers of anyOS. WiFiCx drivers join with
+WPA2 for now.
 It also checks the context that a timer object passes to its function: a wrong
 offset there stopped Intel's `NETwtw10.sys` on a physical AX201 (8086:02F0)
 shortly after it had started. With that corrected the driver ran on the card up

@@ -41,6 +41,46 @@ impl Drop for Page {
     }
 }
 
+/// Pages in a row, for rings that do not fit into one
+pub(super) struct Area {
+    dma: PhysAddr,
+    cpu: u64,
+    pages: usize,
+}
+
+impl Area {
+    pub fn allocate(pages: usize) -> Option<Self> {
+        let dma = physical::alloc_contiguous_with(pages, FrameAllocPolicy::Any)?;
+        let area = Self {
+            dma,
+            cpu: physmap::phys_to_virt(dma).map_or(0, |p| p as u64),
+            pages,
+        };
+        if area.cpu == 0 {
+            return None;
+        }
+        unsafe { (area.cpu as *mut u8).write_bytes(0, pages * FRAME_SIZE) };
+        Some(area)
+    }
+
+    pub fn dma(&self) -> u64 {
+        self.dma.as_u64()
+    }
+
+    pub fn word(&self, offset: usize) -> *mut u32 {
+        assert!(offset % 4 == 0 && offset < self.pages * FRAME_SIZE);
+        (self.cpu + offset as u64) as *mut u32
+    }
+}
+
+impl Drop for Area {
+    fn drop(&mut self) {
+        for i in 0..self.pages {
+            physical::free_frame(PhysAddr::new(self.dma.as_u64() + (i * FRAME_SIZE) as u64));
+        }
+    }
+}
+
 pub(super) struct Ring<D, const N: usize> {
     descriptors: Page,
     buffers: Vec<Page>,

@@ -108,3 +108,19 @@ fn line_ends_are_completed_once() {
         assert_eq!(out, complete, "{at}");
     }
 }
+
+#[test]
+fn a_part_of_a_variable_can_be_removed() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|failed| failed.into_inner());
+    anyos_std::env::set("cut_path", "/a b/file.tar.gz");
+    anyos_std::env::set("cut_end", ".gz");
+    for (words, result) in [
+        ("\"${cut_path%.*}\"", "/a b/file.tar"), ("\"${cut_path%%.*}\"", "/a b/file"),
+        ("\"${cut_path#*/}\"", "a b/file.tar.gz"), ("\"${cut_path##*/}\"", "file.tar.gz"),
+        ("${cut_path##*/}", "file.tar.gz"), ("\"${cut_path%$cut_end}\"", "/a b/file.tar"),
+        ("\"${cut_path%.zip}\"", "/a b/file.tar.gz"), ("${cut_path##*/}.new", "file.tar.gz.new"),
+        ("${cut_none%x}-", "-"), ("${cut_none:-a%b}", "a%b"), ("${#cut_end}", "3"),
+    ] {
+        assert_eq!(shell::expand_args(words, "/"), [result], "{words}");
+    }
+}

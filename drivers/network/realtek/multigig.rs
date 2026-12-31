@@ -479,8 +479,12 @@ impl Chip {
         self.connect(bus);
         bus.write8(COMMAND, TX_ON | RX_ON);
         bus.write32(STATUS, u32::MAX);
-        bus.write32(MASK, EVENTS);
         Ok(mac)
+    }
+
+    /// Announce events, also one that came up since the start.
+    pub fn listen<B: Bus>(bus: &mut B) {
+        bus.write32(MASK, EVENTS);
     }
 
     pub fn send<B: Bus>(bus: &mut B) {

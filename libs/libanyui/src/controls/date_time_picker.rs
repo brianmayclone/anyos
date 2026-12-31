@@ -23,11 +23,11 @@
 use crate::control::{
     prepare_render, Control, ControlBase, ControlKind, EventResponse, TextControlBase,
 };
-use crate::control::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_TAB, KEY_UP};
+use crate::control::{KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_TAB, KEY_UP, MOD_SHIFT};
 
 /// Segments the user can navigate between.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Segment {
+pub(super) enum Segment {
     Day = 0,
     Month = 1,
     Year = 2,
@@ -38,12 +38,18 @@ enum Segment {
 pub struct DateTimePicker {
     pub(crate) text_base: TextControlBase,
     /// Which segment is currently active for editing.
-    active_segment: u8,
+    pub(super) active_segment: u8,
+    /// Digits typed into it so far.
+    pub(super) typed: u8,
+    /// Their value. An app never sees the 0 in front of a day or month.
+    pub(super) entered: u32,
+    /// Field of a web page: Tab at either end is up to its owner.
+    pub(crate) capture_tab: bool,
 }
 
 // ── Value packing helpers ──────────────────────────────────────────
 
-fn pack(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> u32 {
+pub(super) fn pack(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> u32 {
     (minute & 0x3F)
         | ((hour & 0x1F) << 6)
         | ((day & 0x1F) << 11)
@@ -51,7 +57,7 @@ fn pack(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> u32 {
         | ((year & 0xFFF) << 20)
 }
 
-fn unpack(v: u32) -> (u32, u32, u32, u32, u32) {
+pub(super) fn unpack(v: u32) -> (u32, u32, u32, u32, u32) {
     let minute = v & 0x3F;
     let hour = (v >> 6) & 0x1F;
     let day = (v >> 11) & 0x1F;
@@ -60,7 +66,7 @@ fn unpack(v: u32) -> (u32, u32, u32, u32, u32) {
     (year, month, day, hour, minute)
 }
 
-fn days_in_month(month: u32, year: u32) -> u32 {
+pub(super) fn days_in_month(month: u32, year: u32) -> u32 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
@@ -123,6 +129,9 @@ impl DateTimePicker {
         Self {
             text_base,
             active_segment: 0,
+            typed: 0,
+            entered: 0,
+            capture_tab: false,
         }
     }
 
@@ -138,7 +147,7 @@ impl DateTimePicker {
     }
 
     /// Number of navigable segments for the current mode.
-    fn segment_count(&self) -> u8 {
+    pub(super) fn segment_count(&self) -> u8 {
         match self.mode() {
             Mode::Date => 3,     // day, month, year
             Mode::Time => 2,     // hour, minute
@@ -147,7 +156,7 @@ impl DateTimePicker {
     }
 
     /// Map segment index to the logical Segment, accounting for mode.
-    fn segment_at(&self, idx: u8) -> Segment {
+    pub(super) fn segment_at(&self, idx: u8) -> Segment {
         match self.mode() {
             Mode::Date => match idx {
                 0 => Segment::Day,
@@ -172,28 +181,24 @@ impl DateTimePicker {
     fn adjust(&mut self, delta: i32) {
         let (mut year, mut month, mut day, mut hour, mut minute) =
             unpack(self.text_base.base.state);
-        if month == 0 {
-            month = 1;
-        }
-        if day == 0 {
-            day = 1;
-        }
+        self.whole_date(&mut month, &mut day);
+        self.typed = 0;
 
         let seg = self.segment_at(self.active_segment);
         match seg {
             Segment::Day => {
                 let max = days_in_month(month, year);
-                day = wrap_add(day, delta, 1, max);
+                day = if day == 0 { if delta > 0 { 1 } else { max } } else { wrap_add(day, delta, 1, max) };
             }
             Segment::Month => {
-                month = wrap_add(month, delta, 1, 12);
+                month = if month == 0 { if delta > 0 { 1 } else { 12 } } else { wrap_add(month, delta, 1, 12) };
                 let max = days_in_month(month, year);
                 if day > max {
                     day = max;
                 }
             }
             Segment::Year => {
-                let ny = year as i32 + delta;
+                let ny = if year == 0 { crate::syscall::year() as i32 } else { year as i32 + delta };
                 year = ny.clamp(0, 4095) as u32;
                 let max = days_in_month(month, year);
                 if day > max {
@@ -326,11 +331,15 @@ impl Control for DateTimePicker {
 
         // Background — field style like TextField/DropDown
         let palette =
-            crate::controls::chrome::flat_field_palette(0, ctx.hovered, ctx.focused, ctx.disabled);
-        if ctx.focused && !ctx.disabled {
-            crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+            crate::controls::chrome::flat_field_palette(b.color, ctx.hovered, ctx.focused, ctx.disabled);
+        // An explicitly transparent field is part of what its parent drew.
+        let embedded = b.color_set && b.color >> 24 == 0;
+        if !embedded {
+            if ctx.focused && !ctx.disabled {
+                crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+            }
+            crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
         }
-        crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
 
         let field = &surface.with_clip(x, y, w, h);
         let reserve = if self.has_stepper() {
@@ -350,10 +359,12 @@ impl Control for DateTimePicker {
         let text_color = if ctx.disabled {
             tc.text_disabled
         } else {
-            tc.text
+            self.text_base.effective_text_color()
         };
         let sep_color = if ctx.disabled {
             tc.text_disabled
+        } else if embedded {
+            text_color
         } else {
             tc.text_secondary
         };
@@ -521,7 +532,7 @@ impl Control for DateTimePicker {
             let color = if ctx.focused {
                 tc.accent
             } else {
-                tc.text_secondary
+                sep_color
             };
             draw_symbol(field, cx, cy - offset, Symbol::Up, color);
             draw_symbol(field, cx, cy + offset, Symbol::Down, color);
@@ -545,13 +556,12 @@ impl Control for DateTimePicker {
             13
         };
         let font_size = crate::draw::scale_font(logical_fs);
-        self.active_segment = self.segment_at_x(crate::theme::scale_i32(lx), font_size);
+        self.select_segment(self.segment_at_x(crate::theme::scale_i32(lx), font_size));
         self.text_base.base.mark_dirty();
         EventResponse::CONSUMED
     }
 
     fn handle_key_down(&mut self, keycode: u32, _char_code: u32, modifiers: u32) -> EventResponse {
-        let count = self.segment_count();
         match keycode {
             KEY_UP => {
                 self.adjust(1);
@@ -563,25 +573,37 @@ impl Control for DateTimePicker {
                 self.text_base.base.mark_dirty();
                 EventResponse::CHANGED
             }
-            KEY_LEFT => {
-                if self.active_segment > 0 {
-                    self.active_segment -= 1;
+            KEY_LEFT | KEY_RIGHT => {
+                if keycode == KEY_RIGHT {
+                    self.next_segment();
+                } else {
+                    self.select_segment(self.active_segment.saturating_sub(1));
                 }
                 self.text_base.base.mark_dirty();
                 EventResponse::CONSUMED
             }
-            KEY_RIGHT | KEY_TAB => {
-                if self.active_segment < count - 1 {
-                    self.active_segment += 1;
-                    self.text_base.base.mark_dirty();
-                    EventResponse::CONSUMED
-                } else if keycode == KEY_TAB {
-                    EventResponse::IGNORED // let focus move
-                } else {
-                    EventResponse::CONSUMED
+            KEY_TAB => {
+                let back = modifiers & MOD_SHIFT != 0;
+                if self.tab_leaves(modifiers) {
+                    let fire_change = self.finish();
+                    return EventResponse { consumed: self.captures_tab(), fire_change, ..EventResponse::IGNORED };
                 }
+                if back {
+                    self.select_segment(self.active_segment - 1);
+                } else {
+                    self.next_segment();
+                }
+                self.text_base.base.mark_dirty();
+                EventResponse::CONSUMED
             }
-            KEY_ENTER => EventResponse::SUBMIT,
+            KEY_BACKSPACE | KEY_DELETE if self.clear_segment() => {
+                self.text_base.base.mark_dirty();
+                EventResponse::CHANGED
+            }
+            KEY_ENTER => {
+                let fire_change = self.finish();
+                EventResponse { fire_change, ..EventResponse::SUBMIT }
+            }
             _ => {
                 // Digit input — replace active segment value
                 let ch = _char_code;
@@ -590,6 +612,13 @@ impl Control for DateTimePicker {
                     self.type_digit(digit);
                     self.text_base.base.mark_dirty();
                     EventResponse::CHANGED
+                } else if [b'.', b'/', b'-', b':'].iter().any(|&s| s as u32 == ch) {
+                    // The digits before may already have moved on.
+                    if self.typed > 0 {
+                        self.next_segment();
+                        self.text_base.base.mark_dirty();
+                    }
+                    EventResponse::CONSUMED
                 } else {
                     EventResponse::IGNORED
                 }
@@ -597,61 +626,15 @@ impl Control for DateTimePicker {
         }
     }
 
-    fn handle_blur(&mut self) {
-        self.text_base.base.focused = false;
+    fn handle_focus(&mut self) {
+        self.select_segment(0);
+        self.text_base.base.focused = true;
         self.text_base.base.mark_dirty();
     }
-}
 
-impl DateTimePicker {
-    /// Handle digit typing into the active segment.
-    /// Uses a simple scheme: first digit sets tens, on the next digit it shifts
-    /// and sets the result then advances to the next segment.
-    fn type_digit(&mut self, digit: u32) {
-        let (mut year, mut month, mut day, mut hour, mut minute) =
-            unpack(self.text_base.base.state);
-        if month == 0 {
-            month = 1;
-        }
-        if day == 0 {
-            day = 1;
-        }
-
-        let seg = self.segment_at(self.active_segment);
-        match seg {
-            Segment::Day => {
-                let new = (day % 10) * 10 + digit;
-                let max = days_in_month(month, year);
-                day = if new >= 1 && new <= max {
-                    new
-                } else if digit >= 1 && digit <= 9 {
-                    digit
-                } else {
-                    day
-                };
-            }
-            Segment::Month => {
-                let new = (month % 10) * 10 + digit;
-                month = if new >= 1 && new <= 12 {
-                    new
-                } else if digit >= 1 && digit <= 9 {
-                    digit
-                } else {
-                    month
-                };
-            }
-            Segment::Year => {
-                year = (year % 1000) * 10 + digit;
-            }
-            Segment::Hour => {
-                let new = (hour % 10) * 10 + digit;
-                hour = if new <= 23 { new } else { digit };
-            }
-            Segment::Minute => {
-                let new = (minute % 10) * 10 + digit;
-                minute = if new <= 59 { new } else { digit };
-            }
-        }
-        self.text_base.base.state = pack(year, month, day, hour, minute);
+    fn handle_blur(&mut self) {
+        self.finish();
+        self.text_base.base.focused = false;
+        self.text_base.base.mark_dirty();
     }
 }

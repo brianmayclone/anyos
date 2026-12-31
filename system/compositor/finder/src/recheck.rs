@@ -5,7 +5,7 @@ extern crate alloc;
 use self::alloc::collections::BTreeMap;
 use super::{
     app, icon_focused_index, icon_set_selected, populate_grid, read_entries, refresh_view,
-    selection, show_count, ui, update_grid_selection, update_selection_status_multi, FileEntry,
+    selection, show_count, ui, update_grid_selection, selection_shown, FileEntry,
     Vec, VIEW_ICONS,
 };
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -134,5 +134,5 @@ fn icons(entries: Vec<FileEntry>, rows: &[u32]) {
     s.grid
         .set_selected_row(active.unwrap_or_else(|| current.map_or(u32::MAX, |i| i as u32)));
     s.icon_scroll.set_scroll_offsets(x, y);
-    update_selection_status_multi();
+    selection_shown();
 }

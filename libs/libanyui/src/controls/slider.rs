@@ -78,12 +78,15 @@ impl Control for Slider {
         let fill_w = (thumb_x - x) as u32 + thumb_r;
         crate::draw::fill_rounded_rect(surface, x, track_y, fill_w, track_h, track_r, fade(tc.accent));
 
-        let thumb_palette = crate::controls::chrome::button_palette(
+        let mut thumb_palette = crate::controls::chrome::button_palette(
             tc.toggle_thumb,
             self.motion.hover.value(ctx.hovered || self.dragging),
             self.motion.press.value(self.dragging),
             ctx.disabled,
         );
+        // White on a white card needs a stronger edge than a grey button.
+        thumb_palette.border =
+            crate::controls::chrome::blend(thumb_palette.fill, 0xFF000000, if ctx.disabled { 40 } else { 72 });
 
         if ctx.focused && !ctx.disabled {
             crate::controls::chrome::draw_focus(

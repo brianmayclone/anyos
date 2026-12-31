@@ -78,10 +78,13 @@ impl FilePanel<'_> {
     }
 }
 
+/// Room for the longest path of anyOS and a NUL.
+const PATH_SIZE: usize = 1024;
+
 impl FileDialog {
     /// Show an Open Folder dialog. Returns `Some(path)` or `None` if cancelled.
     pub fn open_folder() -> Option<String> {
-        let mut buf = [0u8; 257];
+        let mut buf = [0u8; PATH_SIZE];
         let len = (lib().open_folder_fn)(buf.as_mut_ptr(), buf.len() as u32);
         if len == 0 {
             return None;
@@ -92,7 +95,7 @@ impl FileDialog {
 
     /// Show an Open File dialog. Returns `Some(path)` or `None` if cancelled.
     pub fn open_file() -> Option<String> {
-        let mut buf = [0u8; 257];
+        let mut buf = [0u8; PATH_SIZE];
         let len = (lib().open_file_fn)(buf.as_mut_ptr(), buf.len() as u32);
         if len == 0 {
             return None;
@@ -103,7 +106,7 @@ impl FileDialog {
 
     /// Show a Save File dialog. Returns `Some(path)` or `None` if cancelled.
     pub fn save_file(default_name: &str) -> Option<String> {
-        let mut buf = [0u8; 257];
+        let mut buf = [0u8; PATH_SIZE];
         let len = (lib().save_file_fn)(
             buf.as_mut_ptr(),
             buf.len() as u32,
@@ -129,7 +132,7 @@ impl FileDialog {
         let (ptr, len) = default_name
             .map(|s| (s.as_ptr(), s.len() as u32))
             .unwrap_or((core::ptr::null(), 0));
-        let mut buf = [0u8; 257];
+        let mut buf = [0u8; PATH_SIZE];
         let n = show(buf.as_mut_ptr(), buf.len() as u32, ptr, len, title.as_ptr(), title.len() as u32);
         if n == 0 { return None; }
         core::str::from_utf8(buf.get(..n as usize)?).ok().map(String::from)
@@ -137,7 +140,7 @@ impl FileDialog {
 
     /// Show a Create Folder dialog. Returns `Some(path)` of created folder or `None` if cancelled.
     pub fn create_folder() -> Option<String> {
-        let mut buf = [0u8; 257];
+        let mut buf = [0u8; PATH_SIZE];
         let len = (lib().create_folder_fn)(buf.as_mut_ptr(), buf.len() as u32);
         if len == 0 {
             return None;

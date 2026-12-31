@@ -260,10 +260,16 @@ pub(super) fn downlink(rx: Layout, data: &mut [u8]) -> Option<&[u8]> {
 pub(super) fn permitted(security: libwifi::WifiSecurity, mpdu: &[u8]) -> bool {
     use libwifi::WifiSecurity::*;
     match (security, mpdu.first(), mpdu.get(1)) {
-        (Open | Wpa2Personal, Some(0xb0 | 0), Some(0)) => true,
+        (Open | Wpa2Personal | Transition | Wpa3Personal, Some(0xb0 | 0), Some(0)) => true,
         (Open, Some(8), Some(1)) => true,
-        (Wpa2Personal, Some(8), Some(0x41)) => (48..=1548).contains(&mpdu.len()),
-        (Wpa2Personal, Some(8), Some(1)) => {
+        // Protected farewell or session query
+        (Wpa2Personal | Transition | Wpa3Personal, Some(0xc0 | 0xd0), Some(0x40)) => {
+            (42..=1548).contains(&mpdu.len())
+        }
+        (Wpa2Personal | Transition | Wpa3Personal, Some(8), Some(0x41)) => {
+            (48..=1548).contains(&mpdu.len())
+        }
+        (Wpa2Personal | Transition | Wpa3Personal, Some(8), Some(1)) => {
             mpdu.len() >= 36 && mpdu[24..32] == [0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e]
         }
         _ => false,
@@ -787,7 +793,10 @@ impl Transport<'_> {
             || self.bound.is_some()
             || !matches!(
                 security,
-                libwifi::WifiSecurity::Open | libwifi::WifiSecurity::Wpa2Personal
+                libwifi::WifiSecurity::Open
+                    | libwifi::WifiSecurity::Wpa2Personal
+                    | libwifi::WifiSecurity::Transition
+                    | libwifi::WifiSecurity::Wpa3Personal
             )
         {
             return Err("Intel WLAN unsupported profile or channel");
@@ -918,7 +927,7 @@ impl Transport<'_> {
             || !self.selected.is_some_and(|peer| {
                 mpdu[4..10] == peer && (self.associated || mpdu[16..22] == peer)
             })
-            || (mpdu[0] == 8) != self.associated
+            || matches!(mpdu[0], 8 | 0xc0 | 0xd0) != self.associated
         {
             return Err("Intel WLAN station frame outside association");
         }

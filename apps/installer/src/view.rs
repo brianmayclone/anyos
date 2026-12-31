@@ -341,7 +341,7 @@ fn show_diagnostics(welcome: &ui::View) {
         let mut reason = [0; 192];
         let error = net::wifi_ax201_reason(&mut reason);
         let localized = anyos_std::i18n::either;
-        let client = phase == 6 && blocked != Some(true) && net::wifi_supports(net::WifiSecurity::Wpa2Personal);
+        let client = phase == 6 && blocked != Some(true) && crate::wireless::client_ready();
         join.set_enabled(client && !crate::wireless::is_open());
         join.set_text(localized("Wi-Fi…", "WLAN…"));
         let complete = format!("{}{} Beacons · {}", beacons, if beacons == 511 { "+" } else { "" },

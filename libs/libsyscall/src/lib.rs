@@ -32,6 +32,9 @@ pub const SYS_SBRK: u32 = 9;
 pub const SYS_MMAP: u32 = 14;
 pub const SYS_MUNMAP: u32 = 15;
 
+// Time
+pub const SYS_TIME: u32 = 30;
+
 // Filesystem
 pub const SYS_READDIR: u32 = 23;
 pub const SYS_STAT: u32 = 24;
@@ -519,6 +522,13 @@ pub fn get_tid() -> u32 {
 /// Get uptime in milliseconds.
 pub fn uptime_ms() -> u32 {
     syscall0(SYS_UPTIME_MS) as u32
+}
+
+/// The current year.
+pub fn year() -> u32 {
+    let mut time = [0u8; 8];
+    syscall1(SYS_TIME, time.as_mut_ptr() as u64);
+    u32::from(u16::from_le_bytes([time[0], time[1]]))
 }
 
 /// Write to stdout (fd=1) for debug logging.

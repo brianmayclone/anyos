@@ -84,9 +84,12 @@ pub extern "C" fn anyui_textfield_insert_char(id: ControlId, code: u32) -> u32 {
 
 #[no_mangle]
 pub extern "C" fn anyui_textfield_set_capture_tab(id: ControlId, enabled: u32) -> u32 {
-    let Some(field) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_textfield) else {
-        return 0;
-    };
+    let Some(control) = state().controls.iter_mut().find(|c| c.id() == id) else { return 0 };
+    if let Some(field) = control::cast_mut::<controls::date_time_picker::DateTimePicker>(control, ControlKind::DateTimePicker) {
+        field.capture_tab = enabled != 0;
+        return 1;
+    }
+    let Some(field) = as_textfield(control) else { return 0 };
     field.capture_tab = enabled != 0;
     1
 }

@@ -11,6 +11,7 @@
 //! - 0x1000 (transitional) / 0x1041 (modern) — virtio-net
 
 mod burst;
+mod link;
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -45,7 +46,7 @@ const VIRTIO_NET_F_MAC: u64 = 1 << 5;
 const VIRTIO_NET_F_STATUS: u64 = 1 << 16;
 /// The host completes checksums and cuts bursts of TCP over IPv4 and IPv6.
 const BURSTS: u64 = 1 << 0 | 1 << 11 | 1 << 12;
-const VIRTIO_NET_S_LINK_UP: u16 = 1;
+static LINK: link::Link = link::Link::new();
 
 // ── Driver State ─────────────────────────────────────────────────────────────
 
@@ -263,19 +264,16 @@ pub fn get_mac() -> Option<[u8; 6]> {
     STATE.lock().as_ref().map(|n| n.mac)
 }
 
-/// Without the optional status feature VirtIO specifies an always-up link.
-/// Otherwise read the live carrier word immediately after the MAC field.
+/// Safe to query under the network locks.
 pub fn is_link_up() -> bool {
-    let state = STATE.lock();
-    let Some(net) = state.as_ref() else { return false };
-    if net.features & VIRTIO_NET_F_STATUS == 0 {
-        return true;
-    }
-    if net.vdev.device_cfg == 0 {
-        return false;
-    }
-    let status = virtio::mmio_read16(net.vdev.device_cfg + 6);
-    status != u16::MAX && status & VIRTIO_NET_S_LINK_UP != 0
+    LINK.up()
+}
+
+pub(crate) fn refresh_link(now: u32, hz: u32) {
+    // Whoever stops the device waits for this read. It must not be interrupted.
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    LINK.refresh(now, hz, virtio::mmio_read16);
+    crate::arch::hal::restore_interrupt_state(saved);
 }
 
 /// Poll for received packets and feed them to the network stack.
@@ -338,8 +336,9 @@ fn virtio_net_irq_handler(_irq: u8) {
     }
     let isr_status = virtio::mmio_read8(isr_addr);
 
+    LINK.interrupt(isr_status);
     if isr_status & 1 == 0 {
-        return; // Not our interrupt (shared IRQ line)
+        return; // No queue interrupt
     }
     if !super::serves("virtio-net") {
         return;
@@ -368,6 +367,8 @@ fn virtio_net_irq_handler(_irq: u8) {
 const FEATURES: u64 = VIRTIO_F_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS | BURSTS;
 
 pub(crate) fn stop() -> bool {
+    let Some(access) = LINK.access() else { return false };
+    access.disable();
     if let Some(net) = STATE.lock().as_mut() {
         net.vdev.reset();
     }
@@ -375,6 +376,8 @@ pub(crate) fn stop() -> bool {
 }
 /// Frames that were under way are lost, as on any network.
 pub(crate) fn start() {
+    // stop disabled deferred reads before resetting the device.
+    let Some(access) = LINK.access() else { return };
     let mut state = STATE.lock();
     let Some(net) = state.as_mut() else { return };
     let Ok(features) = net.vdev.init_device(FEATURES) else {
@@ -393,6 +396,9 @@ pub(crate) fn start() {
     net.tx_in_flight = 0;
     net.rx_posted = 0;
     net.post_rx_buffers();
+    let cfg = net.vdev.device_cfg;
+    drop(state);
+    access.configure(features & VIRTIO_NET_F_STATUS != 0, cfg, virtio::mmio_read16);
 }
 
 // ── NetworkDriver Trait ─────────────────────────────────────────────────────
@@ -428,6 +434,8 @@ impl super::NetworkDriver for VirtioNetDriver {
         STATE.lock().as_ref().map(|net| net.place)
     }
     fn retire(&mut self) -> bool {
+        let Some(access) = LINK.access() else { return false };
+        access.disable();
         // After the reset the device no longer reads or writes memory.
         let old = STATE.lock().take();
         let Some(net) = old else { return false };
@@ -451,14 +459,17 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
         pci.device_id
     );
 
+    let access = LINK.access()?;
+    if STATE.lock().is_some() { return None; }
+
     // 1. Find VirtIO PCI capabilities.
     let caps = virtio::find_capabilities(pci)?;
 
     // 2. Create device handle.
     let vdev = VirtioDevice::new(pci, &caps);
 
-    // 3. Store ISR address for the IRQ handler.
-    ISR_ADDR.store(vdev.isr_addr, core::sync::atomic::Ordering::Relaxed);
+    // 3. Keep the ISR private until the queues are ready.
+    let isr = vdev.isr_addr;
 
     // 4. Negotiate features.
     let negotiated = match vdev.init_device(FEATURES) {
@@ -555,7 +566,9 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     // Post initial RX buffers.
     net.post_rx_buffers();
 
+    access.configure(negotiated & VIRTIO_NET_F_STATUS != 0, net.vdev.device_cfg, virtio::mmio_read16);
     *STATE.lock() = Some(net);
+    ISR_ADDR.store(isr, core::sync::atomic::Ordering::Relaxed);
 
     // 12. Register IRQ handler for interrupt-driven RX.
     let irq = pci.interrupt_line;
@@ -568,6 +581,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
         crate::arch::x86::pic::unmask(irq);
     }
 
+    drop(access);
     // Register with the network subsystem.
     super::register(Box::new(VirtioNetDriver));
 

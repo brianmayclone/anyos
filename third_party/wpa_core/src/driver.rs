@@ -495,7 +495,7 @@ impl<R: NonceSource> Supplicant<R> {
         now: u64,
     ) -> Result<MichaelMicFailureOutcome, Error> {
         let s = self.check_id(id)?;
-        let applicable = s.supplicant.can_report_michael_mic_failure();
+        let applicable = s.supplicant.can_report_michael_mic_failure(kind);
         if applicable {
             // Establish the hold even if this event coincides with a timeout,
             // a second failure, or exhaustion of the report counter.

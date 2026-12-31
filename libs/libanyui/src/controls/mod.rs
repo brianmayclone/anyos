@@ -19,6 +19,7 @@ pub mod colorwell;
 pub mod combobox;
 pub mod context_menu;
 pub mod data_grid;
+mod date_entry;
 pub mod date_time_picker;
 pub mod divider;
 pub mod dropdown;

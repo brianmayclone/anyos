@@ -4,13 +4,11 @@
 //! complete. Links are followed before anything is compared: one file can be
 //! reached by several paths, and the kernel does not follow links for writing.
 
+use crate::fs::PATH_MAX;
 use crate::path::{absolute, basename, join, parent};
 use crate::{format, fs, process, vec, String, Vec};
 
 pub type Result = core::result::Result<(), String>;
-
-/// The kernel cuts longer paths off, they would name something else.
-const PATH_MAX: usize = 255;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -102,7 +100,7 @@ fn resolve(path: &str, last: bool, writing: bool) -> core::result::Result<String
         if writing && owner != 0 && owner != process::getuid() as u32 {
             return Err(format!("'{}' is a link of another user", link));
         }
-        let mut target = [0u8; 256];
+        let mut target = [0u8; PATH_MAX + 1];
         let len = fs::readlink(link, &mut target) as usize;
         let Some(Ok(target)) = target.get(..len).map(core::str::from_utf8) else {
             return Err(format!("cannot read link '{}'", link));
@@ -151,7 +149,7 @@ fn copy_entry(source: &str, target: &str, folders: bool, copied: &mut Vec<(Strin
     match kind_of(&before) {
         Kind::File => copy_file(source, &before, &resolve(target, true, true)?),
         Kind::Link => {
-            let mut link = [0u8; 256];
+            let mut link = [0u8; PATH_MAX + 1];
             let len = fs::readlink(source, &mut link) as usize;
             match link.get(..len).map(core::str::from_utf8) {
                 Some(Ok(link)) if kind(target).is_none() && fs::symlink(link, target) == 0 => Ok(()),

@@ -6,6 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Linux, Mac and Android programs
 
+- A program with several threads no longer ends when one of them writes to memory that another one gives back at that moment, shortly after a fork (#3058).
 - The Store can open Linux programs with colons in their names, such as Code::Blocks IDE (#3056).
 - Linux programs such as Geany that ended at once after an interrupted installation start again. LXE makes up for the missing steps at the next start, without a question (#2951).
 - `lxe init` no longer ends with an error of `passwd` when you set up Linux with your own administrator account (#3001).
@@ -16,6 +17,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The Store recognizes the updated LibreOffice 26.8.4 download for Apple Silicon and verifies its new size and checksum (#3020).
 - On a computer with little memory, a program that starts many short copies of itself no longer ends with an error. It waits until the memory of the ended copies is free again (#2447).
 - LXE reuses file names and a path buffer when Linux programs read directories, reducing temporary allocations (#2802).
+- DBeaver for macOS no longer ends at random while it starts. Its toolkit SWT adds a value to the menu of the program, which had no room for it, so other memory was overwritten. Every Mac program with SWT could be affected (#3043).
 - Mac programs can use the existing single-byte output routine for one-byte writes. In host tests, jq 1.8.1 used less CPU time for JSON output on both Intel and ARM64 (#2224).
 - Android apps show text that they bring themselves in a web view, such as the notes of an episode, and its links work. Pictures in it are still missing. The program that draws it cannot open files or connections. Pages from the network and pages with scripts still show the notice (#2901).
 - The experimental Android WebView reports vertical scroll positions and handles scrollTo, scrollBy and clearing a scrolled page (#2483).
@@ -23,6 +25,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Surf
 
 - Tab moves from field to field in forms on pages without scripts. The first press stayed in the same field, so the next text landed there (#2170).
+- Date and time fields can be typed in one go, such as 31122026, in web pages and in apps such as Calendar. Tab goes through day, month and year and then to the next field, and Shift+Tab goes back (#2170).
+- Date and time fields of a page use its colors instead of those of the system (#2170).
 - A date field that nobody filled in is sent empty and shows dashes instead of zeros, and scripts can read and set dates. A radio button without a value is sent as `on` (#2170).
 - DevTools appear in the language and the light or dark design of the system. They were always in German and mostly dark (#2170).
 - The selected line of a list keeps readable text when the line has a colour of its own (#2170).
@@ -35,18 +39,27 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- Two displays reporting the same monitor ID can keep separate scale and layout settings (#3069).
+- In the installer and in the setup of a new computer, Enter keeps working after a click beside the window (#2813).
 - The dialogs for opening and saving mark an error with a symbol and readable text instead of red letters (#2813).
 - Settings lists your programs and their categories in your language, and the button that resets the permissions of a program is visible again. German messages now address you the same way everywhere (#2813).
+- **Settings > Display** starts with pictures of the light and dark design, followed by the resolution and scaling. Several displays appear as a picture in which you drag them into place, and a display you plug in shows up by itself. With one display, the page can look for others. Rarely used options are under **Advanced** (#3068).
 - Settings no longer claims to delete a Windows program when it only removes its entry from your apps. The program itself stays installed (#3065).
 - The app overview no longer lets the text of windows behind it shine through. Sentences in the permission dialog and in the mail setup are no longer cut off, and the installer uses one name for the rescue account (#2813).
 - The installer and Settings offer Spanish and Polish when their translations are installed. Spanish keyboards are available alongside the existing layouts (#3064).
 - On first start, a pencil writes the welcome greeting once in the language chosen during installation. With reduced motion, the complete greeting appears immediately (#3061).
 - You can use anyOS in Polish. File, folder and message counts use Polish plural forms (#3063).
 - In the App Store, Get keeps keyboard focus and responds to clicks even when screenshots finish loading while the mouse button is down (#3027).
-- When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings its windows back and leaves previously minimized windows minimized (#2941).
+- When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings back its windows, including any dialog that blocks input (#2941).
 
 ### Files and folders
 
+- In the light design, the knob of a slider and the address field of Finder stand out from their background (#2813).
+- The Videos folder and the line about selected files in Finder are translated completely (#2813).
+- Finder creates folders: with the File menu, with Ctrl+Shift+N or with a right click on the free area. A click there also removes the selection (#2813).
+- A context menu that depends on the clicked place opens with its symbols and in the right size (#2813).
+- The name of a selected folder stays readable in the icon view of Finder (#2813).
+- Finder opens with your own folder instead of the whole disk. Your folder is the first entry of the sidebar, and the disk stays under Drives and on the desktop (#2813).
 - On local exFAT drives, replacing a file no longer forces an extra drive flush when both names fit in the same sector (#2888).
 - Finder asks for approval when copying to the shared Applications or Library folder, regardless of capitalization. It reports when the copy was cancelled (#2813).
 - Finder and the desktop keep file permissions when copying between locations on exFAT, subject to stricter destination permissions (#3024).
@@ -70,10 +83,22 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Realtek RTL8821CE, RTL8822BE and RTL8822CE Wi-Fi cards have a built-in driver that you can try for one start in Device Manager. It has only been tested on models, never with a card (#1898).
 - The built-in driver for Realtek Wi-Fi cards takes memory that the card can reach on computers with more than 4 GB (#1898).
+- `wifi connect` uses the security mode found by the scan. Networks with conflicting modes need an explicit choice in the Wi-Fi menu. The installer also offers WPA3 when the adapter supports it. (#1909)
+- The network and USB drivers release their locks before checking the cable and controller state, reducing pauses when a virtual machine gets a slow reply (#2936).
+- Wi-Fi joins networks of routers that are set to "WPA+WPA2". anyOS asked for the password again although it was right (#2555).
+- Wi-Fi joins networks that offer WPA2 and WPA3 together. The built-in drivers for Intel and Realtek adapters use WPA3 there, Windows drivers WPA2 (#2555).
+- The built-in drivers for Intel and Realtek adapters can join networks that allow only WPA3 or demand protected management frames. This was checked against a real access point program, not yet with a radio (#2555).
+- With Windows drivers for Wi-Fi, networks that allow only WPA3 can be joined if the driver offers WPA3 itself. No adapter has tested this yet (#2555).
+- The built-in Wi-Fi drivers take over new group keys, which many routers send once an hour, instead of losing the connection (#2555).
+- Wi-Fi passwords may contain umlauts and other characters outside ASCII (#2555).
 - FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).
 - USB keyboards and mice reconnect through nested hubs. A keyboard on a second controller remains usable after the first PCIe USB controller is removed and reinserted (#1927, #2800).
 - PCI hotplug checks assigned addresses before starting a driver and defers setup if the device still has bus mastering enabled (#2838).
 - `sysinfo` distinguishes a failed fan query from an empty fan list. The AMD driver forwards valid GPU edge temperature readings to the sensor inventory (#2709, #2823).
+- Network chips that stopped sending are started again: Realtek with 2.5 to 10 Gbit/s, Intel I210 to I226 and I217 to I219, Atheros and Killer. So far this worked only for Realtek gigabit chips. The rest of the computer goes on meanwhile. Checked with models of the chips, not yet on real ones (#2713).
+- Wired network with Broadcom chips from the BCM5722 to the BCM57795, as in many notebooks and office computers from 2006 to 2014. Checked with a model of the chips, not yet on a real one. Chips with remote management are still missing (#2713).
+- Wired network with Atheros AR8131, AR8132, AR8151 and AR8152, as in many computers from 2009 to 2012. Checked with a model of the chips, not yet on a real one (#2713).
+- Wired network with Intel 82577, as in many business notebooks from 2010. Checked with a model of the chip, not yet on a real one (#2713).
 
 ### Keyboard, touchpads and audio
 

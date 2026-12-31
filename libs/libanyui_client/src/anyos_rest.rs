@@ -1175,6 +1175,14 @@ impl Control {
         Self { id }
     }
 
+    /// Reserve Tab and Shift+Tab of a text or date field for its key handler. A
+    /// date field moves between its parts first. Off by default.
+    /// Without an on_key_down handler, normal focus traversal still applies.
+    /// Returns false if the library lacks this option or the field is gone.
+    pub fn set_capture_tab(&self, enabled: bool) -> bool {
+        lib().textfield_set_capture_tab.is_some_and(|set| set(self.id, enabled as u32) != 0)
+    }
+
     /// Create a control of a kind that is known only at run time, such as one
     /// that another program describes. It has no parent yet.
     pub fn create(kind: u32, text: &str) -> Self {

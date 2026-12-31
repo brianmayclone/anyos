@@ -1,7 +1,7 @@
-//! Intel 82579, I217, I218 and I219, single-queue polled Ethernet.
+//! Intel 82577, 82579, I217, I218 and I219, single-queue polled Ethernet.
 mod controller;
 mod pch;
-use super::{dma::Ring, NetworkDriver};
+use super::{dma::Ring, watch::{self, Sign}, NetworkDriver};
 use crate::{
     arch::x86::{acpi::AcpiInfo, pad_host::DeviceMapping, pit},
     drivers::{pci::{self, PciDevice}, pci_msi},
@@ -115,6 +115,21 @@ impl NetworkDriver for Controller<Mmio> {
     }
     fn get_stats(&self) -> Stats {
         self.stats
+    }
+    fn tend(&mut self, now: u32) -> bool {
+        let sign = self.sign();
+        let due = self.watch.look(sign, now);
+        if due {
+            let why = if sign == Sign::Off { "had switched itself off" } else { "sent nothing for five seconds" };
+            crate::serial_println!("[WARN] i219: the chip {}", why);
+        }
+        due
+    }
+    fn restart(&mut self) {
+        let result = self.pause().and_then(|()| self.resume());
+        // Without this the next look would take it for switched off on purpose.
+        self.enabled |= result.is_err();
+        crate::serial_println!("[WARN] i219: started anew: {:?}", result);
     }
     fn rest(&mut self) -> bool {
         match self.pause() {

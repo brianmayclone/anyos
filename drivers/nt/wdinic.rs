@@ -13,7 +13,7 @@ use super::{
     ndis::{describe, gather, wire},
     storport::{field, set},
     wdf::{self, call, Host, DISPATCH, NO_MEMORY},
-    wdi,
+    wdi, wdisae,
 };
 use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -151,7 +151,11 @@ pub(super) unsafe fn start(
     let page = connect_path(h)?;
     let answer = cx::command(h, GET_CAPABILITIES, true, &[])
         .map_err(|e| alloc::format!("driver names no capabilities ({:#x})", e))?;
-    let config = capabilities(h, answer.get(16..).unwrap_or(&[]))?;
+    let fields = answer.get(16..).unwrap_or(&[]);
+    let config = capabilities(h, fields)?;
+    let (protects, wpa3) = wdisae::abilities(fields);
+    crate::serial_println!("NT driver: Wi-Fi protects management: {}, WPA3: {}", protects, wpa3);
+    h.radio.describe((protects, wpa3));
     start_path(h, page, &config)?;
 
     // Three ranges of signal quality for the display, no recovery by reset

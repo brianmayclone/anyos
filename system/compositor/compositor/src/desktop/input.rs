@@ -922,7 +922,7 @@ impl Desktop {
                 // If the clicked window has a modal child, block the click and
                 // redirect focus to the modal child instead.
                 if self.blocked_by_dialog(win_id) {
-                    // focus_window will walk the chain to the topmost modal
+                    self.show_with_dialogs(win_id);
                     self.focus_window(win_id);
                     return;
                 }
@@ -1041,8 +1041,9 @@ impl Desktop {
                     }
                     _ => {}
                 }
-            } else {
-                // Clicked on empty desktop — defocus window
+            } else if self.windows.iter().any(|w| w.flags & super::window::WIN_FLAG_DESKTOP != 0) {
+                // Clicked on empty desktop, defocus the window. The setup and
+                // the installer run without a desktop and keep the keyboard.
                 if let Some(old_id) = self.focused_window {
                     self.blur(old_id, None);
                     self.focused_window = None;

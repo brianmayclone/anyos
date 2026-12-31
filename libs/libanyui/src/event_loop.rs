@@ -245,6 +245,7 @@ fn run_frame(resume: &mut bool) -> u32 {
     }
 
     run_callbacks(pending_cbs);
+    mouse::open_asked_menu(crate::state());
 
     // Resolve each semantic action against the live tree. Its callback may
     // rebuild the controls or open a modal before the next request.

@@ -7,7 +7,7 @@ pub use wpa_core;
 
 pub mod iwl_firmware;
 mod security;
-pub use security::{Beacon, WifiSecurity};
+pub use security::{select_station, AmbiguousProfile, Beacon, WifiSecurity};
 
 /// Channels a client may join: 2.4 GHz and the 5 GHz channels without radar
 /// detection. The current regulatory profile decides on top of this.

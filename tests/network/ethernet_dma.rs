@@ -16,6 +16,8 @@ mod bus;
 mod pcie;
 #[path = "../../drivers/network/igc.rs"]
 mod igc;
+#[path = "../../drivers/network/watch.rs"]
+mod watch;
 #[path = "../../kernel/src/net/primary_rx.rs"]
 mod primary_rx;
 #[path = "../../drivers/network/rtl_ring.rs"]
@@ -87,6 +89,10 @@ mod memory {
             let addr = FIRST_FRAME + pages.len() as u64 * 4096;
             pages.push(Some(Box::new([u64::MAX; 512])));
             Some(PhysAddr::new(addr))
+        }
+        /// No driver here takes pages in a row.
+        pub fn alloc_contiguous_with(_: usize, _: FrameAllocPolicy) -> Option<PhysAddr> {
+            None
         }
         pub fn free_frame(frame: PhysAddr) {
             let index = ((frame.as_u64() - FIRST_FRAME) / 4096) as usize;
@@ -207,6 +213,10 @@ trait NetworkDriver: Send {
     fn link_up(&self) -> bool;
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>);
     fn retire(&mut self) -> bool;
+    fn tend(&mut self, _now: u32) -> bool {
+        false
+    }
+    fn restart(&mut self) {}
 }
 fn driver() -> MutexGuard<'static, Option<Box<dyn NetworkDriver>>> {
     DRIVER

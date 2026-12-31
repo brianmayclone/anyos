@@ -108,6 +108,7 @@ pub fn extract_key_data(
     #[cfg(feature = "pmf")]
     let mut igtk = None;
     let mut protection = None;
+    let mut other = false;
     let mut rsnxe = None;
     for element in extract_elements(key_data) {
         match element? {
@@ -140,6 +141,13 @@ pub fn extract_key_data(
                     && matches!(hdr.data_type, kde::IGTK_DATA_TYPE | kde::BIGTK_DATA_TYPE) =>
             {
                 return Err(Error::InvalidKeyDataContent);
+            }
+            // An AP for WPA and WPA2 stations repeats both of its elements to
+            // a WPA2 station. Only the RSNE counts there.
+            Element::LegacyWpa1(_)
+                if negotiated_protection.protection_type == ProtectionType::Rsne =>
+            {
+                rsn_ensure!(!core::mem::replace(&mut other, true), Error::InvalidKeyDataContent);
             }
             Element::Rsne(e) | Element::LegacyWpa1(e) => {
                 rsn_ensure!(protection.replace(e).is_none(), Error::InvalidKeyDataContent);
@@ -309,6 +317,34 @@ mod tests {
     fn test_parse_rsnxe() {
         let buf = [244, 1, 0x20];
         assert_eq!(elements(&buf).unwrap(), [Element::Rsnxe(&buf)]);
+    }
+
+    #[test]
+    fn an_rsne_counts_beside_the_element_for_wpa_stations() {
+        let mode = Mode::Wpa2(Cipher::Ccmp128);
+        let rsne = mode.station_ie();
+        let wpa = Mode::Wpa1(Cipher::Tkip).station_ie();
+        let ap = Association::new(mode, [2; 6], [4; 6], Pmk::new([0; 32]), rsne, None).unwrap();
+        let cfg = ap.ptksa.config();
+        let mut gtk = [0xa5; 24];
+        gtk[..8].copy_from_slice(&[kde::TYPE, 22, 0, 15, 172, 1, 1, 0]);
+        let extract = |parts: &[&[u8]]| {
+            let kind = KeyType::Pairwise;
+            extract_key_data(&parts.concat(), &cfg.protection, &cfg.ap_ies, kind, 0)
+        };
+        for parts in [&[rsne, &gtk[..]][..], &[rsne, wpa, &gtk], &[wpa, rsne, &gtk]] {
+            assert!(extract(parts).unwrap().is_some());
+        }
+        let mut changed = rsne.to_vec();
+        *changed.last_mut().unwrap() ^= 0x80;
+        for parts in [
+            &[wpa, &gtk[..]][..],
+            &[rsne, wpa, wpa, &gtk],
+            &[rsne, rsne, wpa, &gtk],
+            &[&changed, wpa, &gtk],
+        ] {
+            assert!(extract(parts).is_err());
+        }
     }
 
     #[test]

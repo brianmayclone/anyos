@@ -3,7 +3,7 @@
 use crate::shell_line::{split_marked, tokenize, unmark, EMPTY, LITERAL, QUOTED};
 use crate::{env, format, process, String, Vec};
 use super::arithmetic::eval_arithmetic;
-use super::glob::expand_globs_vec;
+use super::glob::{expand_globs_vec, glob_match};
 use super::substitution::capture_command_output;
 
 /// The folder of the signed-in user, where `cd` alone leads. "/" without one.
@@ -113,7 +113,7 @@ fn expand_inserted(token: &str, fields: bool) -> String {
                     end += 1;
                 }
                 if end < len {
-                    result.push_str(&expand_braced_param(&token[start..end]));
+                    result.push_str(&expand_braced_param(&token[start..end], quoted));
                     i = end + 1;
                 } else {
                     result.push('$');
@@ -190,9 +190,16 @@ fn expand_inserted(token: &str, fields: bool) -> String {
     result
 }
 
-fn expand_braced_param(expr: &str) -> String {
+fn expand_braced_param(expr: &str, quoted: bool) -> String {
     if let Some(name) = expr.strip_prefix('#') {
         return format!("{}", env::value(name).unwrap_or_default().len());
+    }
+    let named = expr.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+    let (name, rest) = expr.split_at(named);
+    if named > 0 && rest.starts_with(['%', '#']) {
+        // Wildcards also work here when double quotes surround the whole.
+        let rest = if quoted { unmark(rest) } else { String::from(rest) };
+        return without_part(&env::value(name).unwrap_or_default(), &rest);
     }
 
     for op in [":-", ":=", ":?", ":+", "-", "=", "?", "+"] {
@@ -241,6 +248,23 @@ fn expand_braced_param(expr: &str) -> String {
     }
 
     env::value(expr).unwrap_or_default()
+}
+
+/// `%pattern` removes the shortest fitting end of the text and `%%pattern` the
+/// longest, `#pattern` and `##pattern` do the same at the beginning.
+fn without_part(text: &str, rule: &str) -> String {
+    let (end, longest) = (rule.starts_with('%'), rule[1..].starts_with(&rule[..1]));
+    let pattern = expand_vars(&rule[1 + longest as usize..]);
+    let mut cuts: Vec<usize> = text.char_indices().map(|(at, _)| at).chain([text.len()]).collect();
+    if end != longest {
+        cuts.reverse();
+    }
+    let fits = |at: &usize| glob_match(if end { &text[*at..] } else { &text[..*at] }, &pattern);
+    match cuts.into_iter().find(fits) {
+        Some(at) if end => String::from(&text[..at]),
+        Some(at) => String::from(&text[at..]),
+        None => String::from(text),
+    }
 }
 
 fn expand_vars_vec(tokens: Vec<String>) -> Vec<String> {

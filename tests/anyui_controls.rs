@@ -30,6 +30,8 @@ pub mod expander;
 #[path = "../libs/libanyui/src/controls/groupbox.rs"]
 pub mod groupbox;
 fn mark_needs_layout() {}
+#[path = "../libs/libanyui/src/controls/date_entry.rs"]
+mod date_entry;
 #[path = "../libs/libanyui/src/controls/date_time_picker.rs"]
 mod date_time_picker;
 #[path = "../libs/libanyui/src/controls/split_view.rs"]
@@ -160,6 +162,9 @@ fn mark_needs_repaint() {}
 mod syscall {
     pub fn uptime_ms() -> u32 {
         0
+    }
+    pub fn year() -> u32 {
+        2027
     }
     pub fn open(_: &str, _: u32) -> u32 {
         u32::MAX

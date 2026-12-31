@@ -27,6 +27,7 @@ mod process {
 /// follow links, and folders are not entered through them.
 mod fs {
     use super::*;
+    pub const PATH_MAX: usize = 1023;
     use std::cell::RefCell;
     use std::fs::{self as host, File};
     use std::io::{Read, Write};

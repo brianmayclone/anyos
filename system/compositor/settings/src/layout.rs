@@ -188,6 +188,39 @@ pub fn build_info_row_marked(
     row.add(&val);
 }
 
+// ── Folding section ─────────────────────────────────────────────────────────
+
+/// A heading that shows or hides what follows. Returns the part that folds.
+/// `open` keeps the state while pages are built again.
+pub fn build_fold(parent: &ui::View, title: &str, open: &'static core::sync::atomic::AtomicBool) -> ui::View {
+    use core::sync::atomic::Ordering::Relaxed;
+    let head = ui::View::new();
+    head.set_dock(ui::DOCK_TOP);
+    head.set_size(600, 32);
+    head.set_margin(18, 8, 24, 0);
+    let button = ui::IconButton::new(title);
+    button.set_flat_style(true);
+    button.set_font_size(14);
+    button.set_text_color(text());
+    button.set_size(ui::measure_text(title, 0, 14).0 + 48, 30);
+    head.add(&button);
+    parent.add(&head);
+    let body = ui::View::new();
+    body.set_dock(ui::DOCK_TOP);
+    body.set_size(600, 0);
+    body.set_auto_size(true);
+    body.set_color(bg());
+    parent.add(&body);
+    let show = move |shown: bool| {
+        let icon = if shown { "chevron-down" } else { "chevron-right" };
+        button.set_system_icon(icon, ui::IconType::Outline, text_dim(), 16);
+        body.set_visible(shown);
+    };
+    show(open.load(Relaxed));
+    button.on_click(move |_| show(!open.fetch_xor(true, Relaxed)));
+    body
+}
+
 // ── Toggle control ──────────────────────────────────────────────────────────
 
 /// Add a toggle switch to an existing setting row, positioned at the right edge.

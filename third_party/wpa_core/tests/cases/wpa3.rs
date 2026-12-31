@@ -415,10 +415,10 @@ fn sae_cannot_be_bypassed_by_raw_psk_or_unsupported_advertisement() {
             Association::new(mode, STA, AP, raw_pmk(), &ie, xe),
             Err(ConfigError::UnsupportedMode)
         ));
-        assert_eq!(
-            mode.validate_ap(&ie, if mode == H2E { None } else { Some(XE) }),
-            Err(ConfigError::UnsupportedMode)
-        );
+        // Hash-to-element must be offered. An AP that offers it still takes
+        // stations with the older method.
+        assert_eq!(H2E.validate_ap(&ie, None), Err(ConfigError::UnsupportedMode));
+        assert_eq!(mode.validate_ap(&ie, Some(XE)), Ok(()));
         assert!(mode.validate_ap(&ie, Some(&[244, 1, 0x21])).is_err());
         assert!(CCMP.validate_ap(&ie, xe).is_err());
         ie[20] &= !0x40;

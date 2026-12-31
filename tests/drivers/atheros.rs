@@ -6,6 +6,10 @@ extern crate alloc;
 mod bus;
 #[path = "../../drivers/network/atheros/chip.rs"]
 mod chip;
+#[path = "../../drivers/network/atheros/early.rs"]
+mod early;
+#[path = "../../drivers/network/atheros/kind.rs"]
+mod kind;
 
 /// The rings on ordinary memory instead of pages from the kernel.
 #[path = "."]
@@ -113,6 +117,8 @@ mod network {
 
 use bus::Bus;
 use chip::{Bases, Chip, Link, EVENTS};
+use early::Early;
+use kind::Kind;
 use std::collections::BTreeMap;
 
 const BASES: Bases = Bases { rx: 0x1_2345_6000, done: 0x1_2345_6800, tx: 0x2_3456_7000, count: 128 };
@@ -341,4 +347,90 @@ fn a_dead_chip_or_a_missing_address_is_an_error() {
             assert!(chip.start(&mut m, &BASES).is_err());
         }
     }
+}
+
+fn early() -> impl Iterator<Item = Early> {
+    early::IDS.into_iter().flat_map(|device| {
+        [0xc0, 0xc1].map(|revision| Early { device, revision, read_burst: 2, write_burst: 1 })
+    })
+}
+
+#[test]
+fn the_early_generation_starts_and_follows_the_cable() {
+    for chip in early() {
+        let mut m = Model::new();
+        // A memory with the address, which has to be read again
+        m.put(0x1400, 4, 1 << 31);
+        m.put(0x1108, 4, 1 << 29);
+        let kind = Kind::Early(chip);
+        assert_eq!(kind.start(&mut m, &BASES), Ok(ADDRESS));
+        assert!(m.chip_writes(0x218).iter().any(|v| v & 1 << 11 != 0));
+        assert_eq!(m.get(0x12f0, 4) & 2, 0, "clock of the memory stays on");
+        assert_eq!(m.behind.get(&(Space::Debug, 0x3b)).map_or(0, |v| v & 8), 0);
+        assert_eq!((m.read32(chip::RX_RING), m.read32(chip::RX_HIGH)), (0x2345_6000, 1));
+        assert_eq!((m.read32(chip::DONE_RING), m.read32(chip::RX_FREE)), (0x2345_6800, 127));
+        assert_eq!((m.read32(chip::TX_RING), m.read32(chip::TX_HIGH)), (0x3456_7000, 2));
+        assert_eq!((m.read32(chip::MASK), m.read32(chip::STATUS)), (EVENTS, 0));
+        assert_eq!(m.read32(0x1410), 0, "nothing runs without a partner");
+        assert_eq!(m.read32(0x12f8) & (1 << 12 | 1 << 3), 0, "link may sleep");
+        let fast = matches!(chip.device, 0x1062 | 0x2060 | 0x2062);
+        assert_eq!(m.behind[&(Space::Port, 9)] == 0, fast);
+        assert_eq!(m.behind[&(Space::Port, 0)], 0x9200);
+        assert_eq!(m.behind[&(Space::Debug, 0x29)] & 0x8000, 0, "the port may sleep");
+
+        for (agreed, gigabit, full, speed) in
+            [(0xac00, true, true, 2), (0x6c00, false, true, 1), (0x0c00, false, false, 1)]
+        {
+            m.link(true, agreed);
+            let link = kind.link(&mut m);
+            if gigabit && fast {
+                assert_eq!(link, None);
+                continue;
+            }
+            assert_eq!(link, Some(Link { gigabit, full }));
+            kind.follow(&mut m, link).unwrap();
+            let mac = m.read32(chip::MAC_CONFIG);
+            assert_eq!((mac & 3, mac >> 20 & 3, mac >> 5 & 1 != 0), (3, speed, full));
+            assert_eq!(m.read32(0x1410), 0xf);
+            assert_eq!(m.read32(chip::RX_QUEUE) & 7 << 4, 0, "one queue only");
+        }
+        kind.follow(&mut m, None).unwrap();
+        assert_eq!(m.read32(0x1410), 0);
+
+        // Frames sent are counted in the upper half.
+        kind.send(&mut m, 77);
+        assert_eq!((m.get(0x15f0, 2), m.get(0x15f2, 2)), (0, 77));
+        m.put(0x15f4, 4, 45 << 16);
+        assert_eq!(kind.sent(&m), 45);
+        m.put(chip::STATUS, 4, 1 << 16 | 1 << 9);
+        assert_eq!(Early::events(&mut m), Some(true));
+        assert_eq!((m.read32(chip::STATUS), Early::events(&mut m)), (0, None));
+        kind.stop(&mut m).unwrap();
+        assert_eq!(m.read32(chip::MASK), 0);
+    }
+}
+
+#[test]
+fn the_early_generation_gives_up_cleanly() {
+    for chip in early() {
+        let mut m = Model::new();
+        m.reset_works = false;
+        assert!(chip.start(&mut m, &BASES).is_err());
+        assert_eq!(m.chip_writes(chip::RX_RING), []);
+        assert_eq!(m.read32(chip::MASK), 0);
+        let mut m = Model::new();
+        m.put(0x1488, 4, 0);
+        m.put(0x148c, 4, 0);
+        assert!(chip.start(&mut m, &BASES).is_err());
+    }
+}
+
+#[test]
+fn both_generations_send_through_one_face() {
+    let mut m = Model::new();
+    let kind = Kind::Later(chips().next().unwrap());
+    kind.send(&mut m, 5);
+    m.put(chip::TX_DONE, 2, 3);
+    assert_eq!((m.get(chip::TX_NEXT, 2), kind.sent(&m)), (5, 3));
+    assert_eq!(m.chip_writes(0x15f0), []);
 }

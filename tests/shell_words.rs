@@ -26,6 +26,7 @@ mod shell {
     }
     mod glob {
         pub fn expand_globs_vec(words: Vec<String>, _: &str) -> Vec<String> { words }
+        pub fn glob_match(name: &str, pattern: &str) -> bool { name == pattern }
     }
     mod substitution {
         pub fn capture_command_output(command: &str) -> String { format!("<{command}>") }
