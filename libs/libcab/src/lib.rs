@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 //! Cabinet archives (CAB) as driver packages use them: one volume, stored or
-//! LZX compressed.
+//! compressed with LZX or MSZIP.
 #![no_std]
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
 
+// The file needs nothing but memory. The library around it needs anyOS.
+#[allow(dead_code)]
+#[path = "../../libzip/src/inflate.rs"]
+mod inflate;
 mod lzx;
 #[cfg(test)]
 extern crate std;
@@ -98,8 +102,9 @@ fn unpack(
     b: &[u8], mut at: usize, blocks: usize, kind: usize, extra: usize, limit: usize,
 ) -> Option<Vec<u8>> {
     let mut out = Vec::new();
+    let mszip = kind & 15 == 1;
     let mut decoder = match kind & 15 {
-        0 => None,
+        0 | 1 => None,
         3 => Some(lzx::Decoder::new((kind >> 8 & 31) as u32)?),
         _ => return None,
     };
@@ -116,6 +121,13 @@ fn unpack(
             return None;
         }
         match &mut decoder {
+            None if mszip => {
+                let end = out.len() + bytes;
+                inflate::inflate_onto(data.strip_prefix(b"CK")?, &mut out, end)?;
+                if out.len() != end {
+                    return None;
+                }
+            }
             None if packed == bytes => out.extend_from_slice(data),
             None => return None,
             Some(lzx) => lzx.frame(data, &mut out, bytes)?,
