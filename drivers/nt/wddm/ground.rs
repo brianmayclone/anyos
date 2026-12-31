@@ -93,6 +93,17 @@ unsafe fn tell(data: *const u8) {
     }
 }
 
+/// The first words that the driver has left for itself with a piece of work
+fn told_private(submit: &SubmitVirtual) {
+    const MOST: usize = 24;
+    let count = if submit.private == 0 { 0 } else { submit.private_bytes as usize / 8 };
+    let used = (0..count)
+        .map(|i| (i * 8, unsafe { (submit.private as *const u64).add(i).read_unaligned() }))
+        .filter(|(_, word)| *word != 0);
+    let words: alloc::vec::Vec<_> = used.clone().take(MOST).collect();
+    crate::serial_println!("NT display: private data has {} words: {:x?}", used.count(), words);
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Kernel(&'static Adapter);
 
@@ -116,7 +127,9 @@ impl Ground for Kernel {
         if shown {
             trace::entering(&function, handle, argument);
             if trace::on() && matches!(function, Place::SubmitCommandVirtual) {
-                crate::serial_println!("NT display: {:x?}", unsafe { &*(argument as *const SubmitVirtual) });
+                let submit = unsafe { &*(argument as *const SubmitVirtual) };
+                crate::serial_println!("NT display: {:x?}", submit);
+                told_private(submit);
             }
         }
         let table = if trace::on() { unsafe { tablelog::before(&function, argument) } } else { None };
