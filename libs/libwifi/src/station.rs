@@ -131,7 +131,7 @@ impl Target<'_> {
         let ie = match (self.beacon.security(), mode) {
             (WifiSecurity::WpaPersonal, Mode::Wpa1(_)) => self.beacon.wpa,
             (
-                // The transition is there for stations that know WPA2 only.
+                // For adapters without SAE and for raw keys, see `uses_sae`
                 WifiSecurity::Wpa2Personal | WifiSecurity::Transition,
                 Mode::Wpa2(Cipher::Ccmp128)
                 | Mode::Wpa2TkipGroup
@@ -191,6 +191,19 @@ impl Target<'_> {
         let mut prepared = self.personal(credential, keep_going)?;
         prepared.software = Some(ccmp::Port::new(self.station, self.peer));
         Ok(prepared)
+    }
+
+    /// Which way a network is joined. In transition mode a capable adapter uses
+    /// SAE. A raw key belongs to WPA2, SAE needs the password itself. This is
+    /// decided once, a failed exchange never continues with the other way.
+    pub fn uses_sae(&self, credential: &[u8]) -> bool {
+        match self.beacon.security() {
+            WifiSecurity::Wpa3Personal => true,
+            WifiSecurity::Transition => {
+                self.radio.pmf && self.radio.ccmp && credential.len() < 64
+            }
+            _ => false,
+        }
     }
 
     pub fn sae(

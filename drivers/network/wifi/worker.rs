@@ -6,7 +6,6 @@ use super::{
     mfp::{self, Next, Query, Request, ACTION, DEAUTHENTICATION, DISASSOCIATION},
     Error, Prepared, SaeExchange, Station, Target,
 };
-use crate::WifiSecurity;
 use alloc::{boxed::Box, vec::Vec};
 use wpa_core::{
     Action, AssociationId, AuthFrameRx, NonceSource, SaeRejectReason as RejectReason, SaeStatus, SaeTimeout,
@@ -108,9 +107,8 @@ impl<R: NonceSource> Worker<R> {
     ) -> Result<Self, Error> {
         let ofdm_only = target.radio.ofdm_only;
         target.radio.ccmp = true;
-        // In transition mode WPA2 stays the tried way.
         let mut updates = None;
-        let phase = if target.beacon.security() == WifiSecurity::Wpa3Personal {
+        let phase = if target.uses_sae(credential) {
             let (exchange, first) = target.sae(credential, &mut source)?;
             updates = Some(first);
             Phase::Proving(Box::new(exchange), None)

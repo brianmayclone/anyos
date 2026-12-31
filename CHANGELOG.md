@@ -69,7 +69,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Drivers
 
 - Wi-Fi joins networks of routers that are set to "WPA+WPA2". anyOS asked for the password again although it was right (#2555).
-- Wi-Fi joins networks that offer WPA2 and WPA3 together (#2555).
+- Wi-Fi joins networks that offer WPA2 and WPA3 together. The built-in drivers for Intel and Realtek adapters use WPA3 there, Windows drivers WPA2 (#2555).
 - The built-in drivers for Intel and Realtek adapters can join networks that allow only WPA3 or demand protected management frames. This was checked against a real access point program, not yet with a radio (#2555).
 - With Windows drivers for Wi-Fi, networks that allow only WPA3 can be joined if the driver offers WPA3 itself. No adapter has tested this yet (#2555).
 - The built-in Wi-Fi drivers take over new group keys, which many routers send once an hour, instead of losing the connection (#2555).

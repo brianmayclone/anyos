@@ -379,6 +379,24 @@ mod station {
     }
 
     #[test]
+    fn a_capable_adapter_uses_sae_in_transition() {
+        let uses = |akms: &[u8], caps, radio: fn(&mut Capabilities), key: &[u8]| {
+            let ies = [element(0, b"lab"), rsn(akms, caps)].concat();
+            let beacon = Beacon::parse(PRIVACY, &ies).unwrap();
+            let mut chosen = target(&beacon);
+            radio(&mut chosen.radio);
+            chosen.uses_sae(key)
+        };
+        assert!(uses(&[2, 8], MFPC, |_| (), b"test-only"));
+        assert!(!uses(&[2, 8], MFPC, |r| r.pmf = false, b"test-only"));
+        assert!(!uses(&[2, 8], MFPC, |r| r.ccmp = false, b"test-only"));
+        assert!(!uses(&[2, 8], MFPC, |_| (), &[b'a'; 64]));
+        assert!(!uses(&[2], MFPC, |_| (), b"test-only"));
+        // Nothing leads from a network with WPA3 only to WPA2.
+        assert!(uses(&[8], MFPC | MFPR, |r| r.pmf = false, b"test-only"));
+    }
+
+    #[test]
     fn group_frames_may_use_tkip_beside_ccmp() {
         for pairwise in [&[CCMP][..], &[TKIP, CCMP]] {
             let ies = suites(false, TKIP, pairwise, &[2], 0);

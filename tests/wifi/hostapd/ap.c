@@ -433,7 +433,8 @@ int main(int c, char **v)
 		if (!strcmp(a, "pmf")) conf.ieee80211w = MGMT_FRAME_PROTECTION_OPTIONAL;
 		else if (!strcmp(a, "mfp")) conf.ieee80211w = MGMT_FRAME_PROTECTION_REQUIRED;
 		else if (!strcmp(a, "sha256")) conf.wpa_key_mgmt = WPA_KEY_MGMT_PSK_SHA256;
-		else if (!strcmp(a, "mixed")) {
+		else if (!strncmp(a, "mixed", 5)) {
+			if (a[5]) conf.sae_pwe = SAE_PWE_BOTH; // mixed-both
 			conf.wpa_key_mgmt |= WPA_KEY_MGMT_SAE;
 			conf.ieee80211w = MGMT_FRAME_PROTECTION_OPTIONAL;
 			conf.sae_require_mfp = 1;

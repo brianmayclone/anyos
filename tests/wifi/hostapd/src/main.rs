@@ -53,7 +53,13 @@ const CASES: &[Case] = &[
     case("wpa2-beside-wpa-renewal", "wpa rekey", &["EAPOL sealed", "GROUP KEY 2"]),
     case("wpa2-tkip-group", "tkip", &["akm 2"]),
     case("wpa2-tkip-group-renewal", "tkip rekey", &["EAPOL sealed", "GROUP KEY 1", "GROUP KEY 2"]),
-    case("wpa2-wpa3-mixed", "mixed", &["akm 2"]),
+    // A capable adapter takes WPA3, one without protected management WPA2.
+    case("mixed", "mixed attack", &["h2e 0", "SAE ACCEPTED", "akm 400", "ASKED", "ANSWERED", "LEFT sealed"]),
+    case("mixed-both", "mixed-both attack", &["h2e 1", "SAE ACCEPTED", "akm 400", "ASKED", "ANSWERED", "LEFT sealed"]),
+    case("mixed-renewal", "mixed-both rekey", &["GROUP KEY 1", "GROUP KEY 2", "GROUP KEY 4", "GROUP KEY 5"]),
+    case("mixed-lossy", "mixed-both lose=4", &["SAE ACCEPTED", "akm 400"]),
+    case("mixed-simple-adapter", "mixed", &["akm 2"]),
+    Case { keys: [RAW; 2], ..case("mixed-raw-key", "mixed", &["akm 2"]) },
     case("wpa2-pmf-required", "mfp attack", PROTECTED),
     case("wpa2-pmf-sha256", "mfp sha256 attack", PROTECTED),
     case("wpa2-pmf-renewal", "mfp rekey attack", PROTECTED),
@@ -62,7 +68,8 @@ const CASES: &[Case] = &[
     Case { keys: ["Grüße aus Köln €"; 2], ..case("wpa2-umlauts", "", &[]) },
     Case { keys: ["  !\"§$%&/()=?`´\\ "; 2], ..case("wpa2-signs-and-spaces", "", &[]) },
     Case { keys: [KEY, "bench-1235"], end: WrongPassword, ..case("wpa2-wrong", "", &["WRONG KEY"]) },
-    Case { keys: [KEY, "bench-1235"], end: WrongPassword, ..case("mixed-wrong", "mixed", &["WRONG KEY"]) },
+    Case { keys: [KEY, "bench-1235"], end: WrongPassword, ..case("mixed-wrong", "mixed", &["SAE commit"]) },
+    Case { keys: [KEY, "bench-1235"], end: WrongPassword, ..case("mixed-wrong-simple-adapter", "mixed", &["WRONG KEY"]) },
     case("wpa3-loop", "sae attack", &["h2e 0", "SAE ACCEPTED", "akm 400", "ASKED", "ANSWERED", "LEFT sealed"]),
     case("wpa3-h2e", "sae-h2e attack", &["h2e 1", "SAE ACCEPTED", "akm 400", "ASKED", "ANSWERED", "LEFT sealed"]),
     case("wpa3-both", "sae-both", &["h2e 1", "SAE ACCEPTED"]),
@@ -154,6 +161,12 @@ fn run(ap: &str, case: &Case) -> (String, Option<String>) {
                     .iter()
                     .find(|text| report.contains(*text))
                     .map(|text| format!("access point reports {text:?}"))
+            })
+            .or_else(|| {
+                // Once SAE has begun, the station must not try WPA2.
+                let changed = report.contains("SAE commit")
+                    && ["akm 2\n", "WRONG KEY"].iter().any(|text| report.contains(text));
+                changed.then(|| "station went from SAE to WPA2".into())
             }),
     };
     (report, wrong)
@@ -174,7 +187,7 @@ fn join(case: &Case, air_in: &mpsc::Receiver<Vec<u8>>, air: &mut Air) -> Result<
         // What the drivers with this client declare
         radio: Capabilities {
             ccmp: true,
-            pmf: true,
+            pmf: !case.name.contains("simple"),
             sae_loop_only: case.name.contains("windows"),
             ..Default::default()
         },
