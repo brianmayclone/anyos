@@ -42,4 +42,4 @@ mod work;
 
 pub(super) use adapter::control;
 pub(super) use port::find;
-pub(super) use trial::{allows, take, verified};
+pub(super) use trial::{allows, looks, take, verified};

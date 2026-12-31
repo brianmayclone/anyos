@@ -658,8 +658,9 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     if package.class != "display" && image::display(&file) {
         return Err("a display driver starts on an order only".into());
     }
-    trace::level(package.trace);
-    if package.trace > 0 {
+    let detail = if package.class == "display" && wddm::looks() { 6 } else { package.trace };
+    trace::level(detail);
+    if detail > 0 {
         scheduler::spawn_worker(context::watch, 70, "nt_watch");
     }
     let base = memory::reserve(image::size(&file)?).ok_or("driver address space is full")?;
@@ -689,7 +690,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
             "wpprecorder.sys" => kernel::recorder(name),
             _ => None,
         }?;
-        Some(if package.trace > 5 { calls::follow(name, target) } else { target })
+        Some(if detail > 5 { calls::follow(name, target) } else { target })
     })?;
     drop(file);
     memory::install(&image, base)?;

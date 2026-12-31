@@ -19,9 +19,9 @@ fn adapter(handle: u64) -> &'static Adapter {
     adapter::own(handle).unwrap_or_else(|| context::abandon("display driver used a wrong handle"))
 }
 
-extern "win64" fn unsupported() -> u32 {
-    // Rare calls. The address tells which one it was.
-    crate::serial_println!("NT display: driver asked for a function that is not there yet");
+/// Rare calls. The number is the place in the table.
+extern "win64" fn unsupported<const PLACE: usize>() -> u32 {
+    crate::serial_println!("NT display: driver asked for function {}, which is not there yet", PLACE);
     context::show_callers();
     UNSUPPORTED
 }
@@ -156,8 +156,17 @@ pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
     set(p, 4, abi::INTERFACE);
     set(p, at::HANDLE, handle);
     let place = |i: usize, f: *const ()| set(p, at::FUNCTIONS + i * 8, f as u64);
-    for i in 0..at::ENTRIES {
-        place(i, unsupported as *const ());
+    macro_rules! missing { ($($i:literal,)*) => { [$(unsupported::<$i> as *const ()),*] } }
+    #[rustfmt::skip]
+    let missing: [*const (); at::ENTRIES] = missing![
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+        14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+        28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
+        42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55,
+        56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,
+    ];
+    for (i, f) in missing.into_iter().enumerate() {
+        place(i, f);
     }
     place(at::GET_DEVICE_INFORMATION, device_information as *const ());
     place(at::INDICATE_CHILD_STATUS, child_status as *const ());
