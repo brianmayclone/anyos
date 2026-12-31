@@ -21,16 +21,17 @@ from common_base import DISK, overlay
 from overlay_files import inject_esp_kernel
 
 PUBLIC = "/System/var/wxe/drive_c/Users/Public/"
+PROBES = ("di32.exe", "di64.exe", "ds32.exe", "ds64.exe")
 PROGRAMS = ("wxe", "devicemanager", "driverctl")
 
 
-def programs(work, anyelf):
+def programs(work, anyelf, names=PROGRAMS):
     subprocess.run(["cargo", "build", "--release", "--target", "x86_64-anyos-user.json", "--target-dir",
                     REPO / "build/user-check", "-Zbuild-std=core,alloc,compiler_builtins",
-                    "-Zbuild-std-features=compiler-builtins-mem", *(word for name in PROGRAMS for word in ("-p", name))],
+                    "-Zbuild-std-features=compiler-builtins-mem", *(word for name in names for word in ("-p", name))],
                    check=True, cwd=REPO, env={**os.environ, "RUSTFLAGS": "-Awarnings", "ANYOS_VERSION": "0.7"})
     out = {}
-    for name in PROGRAMS:
+    for name in names:
         out[name] = work / name
         elf = REPO / f"build/user-check/x86_64-anyos-user/release/{name}.elf"
         subprocess.run([anyelf, "bin", elf, out[name]], check=True)
@@ -41,13 +42,13 @@ def run(args, work):
     base = args.base.resolve(strict=True)
     built = programs(work, base / "buildsystem/anyelf")
     app = REPO / "apps/devicemanager/Info.conf"
-    subprocess.run(["bash", REPO / "tests/compat/build-pe-driver-install.sh", work / "di32.exe", work / "di64.exe"],
+    subprocess.run(["bash", REPO / "tests/compat/build-pe-driver-install.sh", *(work / name for name in PROBES)],
                    check=True)
     flat = work / "kernel.bin"
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     files = [(flat, "/System/kernel.bin"), (built["wxe"], "/System/bin/wxe"), (built["driverctl"], "/System/bin/driverctl"), (built["devicemanager"], "/Applications/Device Manager.app/Device Manager"),
              (app, "/Applications/Device Manager.app/Info.conf")]
-    files += [(work / name, PUBLIC + name) for name in ("di32.exe", "di64.exe")]
+    files += [(work / name, PUBLIC + name) for name in PROBES]
     files += [(p, PUBLIC + "gfx/" + p.name) for p in sorted(args.package.iterdir()) if p.suffix != ".pdb"]
     changed = work / "changed"
     changed.mkdir()
@@ -66,7 +67,7 @@ def run(args, work):
                               adjust_qemu=lambda c: c + ["-device", "virtio-gpu-pci,id=second,addr=8"])
     linux_gui.Guest = Second
     with linux_gui.boot(boot, disk, fresh=True, cpus=2) as guest:
-        for name in ("di64.exe", "di32.exe"):
+        for name in ("di64.exe", "ds64.exe", "di32.exe", "ds32.exe"):
             guest.command(f"wxe run {PUBLIC}{name}", 180, expected_status=0)
             guest.command(f"wxe run {PUBLIC}{name} 2", 60, expected_status=0)
             guest.command(f"ls {STORE}", 20, expected_status=2)
@@ -75,7 +76,7 @@ def run(args, work):
             guest.command(f"ls {STORE}/viogpudo.sys", 20, expected_status=0)
             guest.command("ls /System/Drivers/nt.display", 20, expected_status=2)
             print("PASS stored and not started:", name, flush=True)
-            if name == "di64.exe":
+            if name != "ds32.exe":
                 guest.command("driverctl package-remove 00:08.0", 60, expected_status=0)
         guest.command("driverctl package-try 00:08.0", 60, expected_status=0)
         guest.command("sync", 20)

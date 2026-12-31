@@ -25,7 +25,6 @@ enum { ANSWER = 0x100, STORED = 0, NO_DEVICE = 3, UNSIGNED = 4, OTHER_KIND = 5 }
 #define E_UNSIGNED 0x800b0100u
 #define E_INSTALL 0xe0000001u
 
-
 static int no(u32 error) {
     SetLastError(error);
     return 0;
@@ -53,6 +52,9 @@ static int hand_over(const u16 *inf, int *restart) {
 static const u16 *wide(const char *text, u16 *out) {
     return text && MultiByteToWideChar(0, 0, text, -1, out, PATH) ? out : NULL;
 }
+
+// For the older way through the lists of setupapi.dll, see driver_lists.h
+int wxe_install_driver(const u16 *inf) { return hand_over(inf, NULL); }
 
 int WIN(DiInstallDriverW, 16) DiInstallDriverW(Handle owner, const u16 *inf, u32 flags, int *restart) {
     enum { FORCE = 2 };

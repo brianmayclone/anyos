@@ -10,3 +10,7 @@ CM_Get_Device_IDW=forward:wxegdi.dll!CM_Get_Device_IDW
 CM_Get_DevNode_PropertyW=forward:wxegdi.dll!CM_Get_DevNode_PropertyW
 CM_Get_Device_ID_List_SizeW=forward:wxegdi.dll!CM_Get_Device_ID_List_SizeW
 CM_Get_Device_ID_ListW=forward:wxegdi.dll!CM_Get_Device_ID_ListW
+CM_Get_DevNode_Status=forward:wxegdi.dll!CM_Get_DevNode_Status
+CM_Get_DevNode_Registry_PropertyW=forward:wxegdi.dll!CM_Get_DevNode_Registry_PropertyW
+CM_Open_DevNode_Key=forward:wxegdi.dll!CM_Open_DevNode_Key
+CMP_WaitNoPendingInstallEvents=forward:wxegdi.dll!CMP_WaitNoPendingInstallEvents
