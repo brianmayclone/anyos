@@ -102,12 +102,13 @@ static void arrived(void) { if (!display_read()) { CFRunLoopStop(CFRunLoopGetMai
 @interface NSView (MXEKeys) - (BOOL)_wantsKeyDownForEvent:(NSEvent *)e; @end
 // A shortcut that no menu takes becomes one with Control, as terminals expect
 // it. Browsers look at the Command key themselves and say so, programs with Qt
-// have shortcuts that are in no menu. Going through tabs is a shortcut with
-// Control in all of them.
+// have shortcuts that are in no menu. SWT tells a menu its shortcuts only while
+// it is open and otherwise looks for them in the keys of its views. Going
+// through tabs is a shortcut with Control in all of them.
 // Views of web pages take every key that they are asked about. On a Mac nobody asks them about
 // plain ones, and those that a page leaves over would go round in circles.
 static BOOL may_be_shortcut(NSWindow *w, NSEvent *e) { return [e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagFunction) || ![[w firstResponder] respondsToSelector:@selector(_wantsKeyDownForEvent:)]; }
-static BOOL takes_command(NSWindow *w, NSEvent *e) { id r = [w firstResponder]; if ([e keyCode] == 48) return NO; if ([NSStringFromClass([r class]) hasPrefix:@"QNSView"]) return YES; return [r respondsToSelector:@selector(_wantsKeyDownForEvent:)] && [r _wantsKeyDownForEvent:e]; }
+static BOOL takes_command(NSWindow *w, NSEvent *e) { id r = [w firstResponder]; if ([e keyCode] == 48) return NO; NSString *kind = NSStringFromClass([r class]); if ([kind hasPrefix:@"QNSView"] || [kind hasPrefix:@"SWT"]) return YES; return [r respondsToSelector:@selector(_wantsKeyDownForEvent:)] && [r _wantsKeyDownForEvent:e]; }
 @implementation NSApplication
 static NSApplicationActivationPolicy first_policy; // from before there was an application
 void _MXESetActivationPolicy(NSApplicationActivationPolicy p) {

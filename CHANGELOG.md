@@ -18,6 +18,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - On a computer with little memory, a program that starts many short copies of itself no longer ends with an error. It waits until the memory of the ended copies is free again (#2447).
 - LXE reuses file names and a path buffer when Linux programs read directories, reducing temporary allocations (#2802).
 - DBeaver for macOS no longer ends at random while it starts. Its toolkit SWT adds a value to the menu of the program, which had no room for it, so other memory was overwritten. Every Mac program with SWT could be affected (#3043).
+- Shortcuts such as Ctrl+S, Ctrl+A and Ctrl+C reach Mac programs that use SWT, for example DBeaver. Until now such a program did not get them unless the menu with them was open (#2987).
 - Mac programs can use the existing single-byte output routine for one-byte writes. In host tests, jq 1.8.1 used less CPU time for JSON output on both Intel and ARM64 (#2224).
 - Android apps show text that they bring themselves in a web view, such as the notes of an episode, and its links work. Pictures from the network are still missing in it. The program that draws it cannot open files or connections. Pages from the network and pages with scripts still show the notice (#2901).
 - The experimental Android WebView reports vertical scroll positions and handles scrollTo, scrollBy and clearing a scrolled page (#2483).

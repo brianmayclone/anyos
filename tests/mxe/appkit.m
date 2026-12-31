@@ -133,6 +133,24 @@ static void commands(void) {
   CHECK(means(0x7f, 0, @"deleteBackward:") && means(0x7f, S, @"deleteBackward:") && means(0x7f, O, @"deleteWordBackward:") && means(0x7f, M, @"deleteToBeginningOfLine:") && means('\t', S, @"insertBacktab:") && means('\r', 0, @"insertNewline:"));
   CHECK(means('a', C, @"moveToBeginningOfParagraph:") && means('k', C, @"deleteToEndOfParagraph:") && means('q', C, @"noop:") && means('A', S, @"'A'") && means('a', 0, @"'a'") && means('a', M, @""));
 }
+// The views of SWT look for shortcuts themselves: its menus know them only while they are open.
+@interface KeyProbe : NSView @property NSEventModifierFlags seen; @end
+@implementation KeyProbe
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)e { self.seen = e.modifierFlags; }
+@end
+@interface SWTKeyProbe : KeyProbe @end
+@implementation SWTKeyProbe @end
+static NSEventModifierFlags pressed(KeyProbe *v, NSString *k, unsigned short code) {
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 60) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+  w.releasedWhenClosed = NO; w.contentView = v; CHECK([w makeFirstResponder:v]);
+  [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:w.windowNumber context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:code]];
+  [w close]; return v.seen;
+}
+static void shortcuts_of_a_toolkit(void) {
+  CHECK(pressed([KeyProbe new], @"s", 1) == NSEventModifierFlagControl);
+  CHECK(pressed([SWTKeyProbe new], @"s", 1) == NSEventModifierFlagCommand);
+}
 static void keyboard(void) {
   void *c = dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_NOW); CHECK(c != NULL); if (!c) return;
   CFTypeRef (*current)(void) = dlsym(c, "TISCopyCurrentKeyboardLayoutInputSource"); void *(*get)(CFTypeRef, CFStringRef) = dlsym(c, "TISGetInputSourceProperty"); CFStringRef *data = dlsym(c, "kTISPropertyUnicodeKeyLayoutData"), *name = dlsym(c, "kTISPropertyLocalizedName");
@@ -152,5 +170,5 @@ static void protocols(void) {
 }
 int main(int argc, const char **argv) { @autoreleasepool {
   if (argc > 1 && !strcmp(argv[1], "window")) { static Demo *d; d = [Demo new]; [NSApplication sharedApplication].delegate = d; [NSApp run]; return 0; }
-  [NSApplication sharedApplication]; geometry(); drawing(); rest(); menu_of_a_toolkit(); keyboard(); commands(); protocols(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+  [NSApplication sharedApplication]; geometry(); drawing(); rest(); menu_of_a_toolkit(); shortcuts_of_a_toolkit(); keyboard(); commands(); protocols(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
 } }
