@@ -115,10 +115,11 @@ impl Io for Model {
         }
     }
     fn write(&mut self, register: u16, value: u8) {
+        assert!(self.foreign == 0, "a transfer of somebody else");
+        assert!(self.claimed, "after the release");
         match register {
             0 => {
                 assert_eq!(value & 0x20, 0, "an alert belongs to somebody else");
-                assert!(self.foreign == 0, "the status of somebody else");
                 self.status &= !value;
                 self.claimed &= value & 0x40 == 0;
             }
@@ -225,6 +226,10 @@ fn somebody_else_is_waited_for_and_left_alone() {
     assert_eq!(m.host().read_byte(DEVICE, 5), Some(9));
     (m.foreign, m.patience) = (u32::MAX, 100);
     assert_eq!(m.host().read_byte(DEVICE, 5), None);
+    m.patience = 100;
+    assert_eq!(m.host().read_block(DEVICE, 5, &mut [0; 4]), None);
+    m.patience = 100;
+    assert!(m.host().write_block(DEVICE, 5, &[1]).is_none());
     assert!(!m.killed);
 }
 

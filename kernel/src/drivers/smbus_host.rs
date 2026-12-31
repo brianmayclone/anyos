@@ -80,9 +80,7 @@ impl<T: Io> Host<'_, T> {
             bytes[..count].fill_with(|| io.read(BLOCK));
             Some(count)
         };
-        let result = self.run(address << 1 | 1, Some(command), KIND_BLOCK, |io| buffer(io, intel), take);
-        self.unbuffer();
-        result
+        self.run(address << 1 | 1, Some(command), KIND_BLOCK, |io| buffer(io, intel), take)
     }
     pub fn write_block(&mut self, address: u8, command: u8, bytes: &[u8]) -> Option<()> {
         if !(1..=LONGEST).contains(&bytes.len()) {
@@ -96,9 +94,7 @@ impl<T: Io> Host<'_, T> {
             bytes.iter().for_each(|byte| io.write(BLOCK, *byte));
             Some(())
         };
-        let result = self.run(address << 1, Some(command), KIND_BLOCK, fill, |_| Some(()));
-        self.unbuffer();
-        result
+        self.run(address << 1, Some(command), KIND_BLOCK, fill, |_| Some(()))
     }
 
     /// Takes a device's notice that it has something to say. Until then the
@@ -107,14 +103,6 @@ impl<T: Io> Host<'_, T> {
     pub fn take_notice(&mut self) {
         if self.intel && self.io.read(NOTICE) & 1 != 0 {
             self.io.write(NOTICE, 1);
-        }
-    }
-
-    /// Firmware does not expect the buffer.
-    fn unbuffer(&mut self) {
-        if self.intel {
-            let old = self.io.read(EXTRA);
-            self.io.write(EXTRA, old & !(BUFFER | CHECKSUM));
         }
     }
 
@@ -144,6 +132,11 @@ impl<T: Io> Host<'_, T> {
             if finish(io) {
                 result = take(io);
             }
+        }
+        if self.intel && kind == KIND_BLOCK {
+            // Firmware does not expect the buffer.
+            let old = io.read(EXTRA);
+            io.write(EXTRA, old & !(BUFFER | CHECKSUM));
         }
         io.write(STATUS, ALL | CLAIMED);
         result
