@@ -139,7 +139,7 @@ zwölf Startnachtests.
 Nach dem Kaltstart mit 0.6.10009 öffnete „Inkscape (Mac)“ die Mac-Ausgabe
 1.4.4 für Apple Silicon und „Inkscape“ die Linux-Ausgabe 1.2.2-2+b1 (#2952).
 Auf dem Mac-Pfad führte „Time to Draw“ → „Browse for other files…“ →
-„Open“ zweimal zum Absturz, noch vor der Dateiauswahl. Beide Prozesse
+„Open“ zweimal zum Absturz, bevor eine Datei ausgewählt wurde. Beide Prozesse
 meldeten einen Seitenfehler an derselben Stelle (#3047). Die Ursache
 ist offen. Unter Linux öffnete sich die vorhandene Datei `Rechteck.svg`
 aus der Liste der letzten Dateien. Das rote Rechteck war sichtbar.
