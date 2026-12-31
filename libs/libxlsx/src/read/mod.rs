@@ -1,4 +1,5 @@
 //! Reading a workbook.
+mod chart;
 mod colour;
 mod comments;
 mod condition;
@@ -10,6 +11,7 @@ mod tag;
 mod workbook;
 
 pub(crate) use strings::unescape;
+pub(crate) use chart::Anchor;
 pub use workbook::{read, Read};
 
 use alloc::{string::String, vec::Vec};
@@ -23,7 +25,18 @@ pub(crate) const NAMES: &[(&str, &str)] = &[
     ("r", "http://purl.oclc.org/ooxml/officeDocument/relationships"),
     ("a", "http://schemas.openxmlformats.org/drawingml/2006/main"),
     ("a", "http://purl.oclc.org/ooxml/drawingml/main"),
+    ("c", "http://schemas.openxmlformats.org/drawingml/2006/chart"),
+    ("c", "http://purl.oclc.org/ooxml/drawingml/chart"),
+    ("xdr", "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"),
+    ("xdr", "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing"),
 ];
+
+/// The drawing of a sheet as it was in the file.
+pub(crate) fn anchors(package: &Package, part: &str, book: &libsheet::Workbook, sheet: libsheet::SheetId) -> Result<Vec<chart::Anchor>, Error> {
+    let main = package.related("", "officeDocument")?.ok_or(Error::Missing)?;
+    let palette = colour::Palette::read(package, package.related(&main, "theme")?.as_deref())?;
+    chart::anchors(package, part, book, sheet, &palette)
+}
 
 /// The looks of conditional formats, see [`styles::looks`].
 pub(crate) fn looks(package: &Package) -> Result<(Vec<libsheet::sheet::Look>, Vec<String>, Option<String>), Error> {

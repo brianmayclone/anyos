@@ -1,5 +1,5 @@
 //! One sheet.
-use super::{bit, comments, condition, extras, kept::{self, Links, Used}, number, strings::{escape, flag, Strings}, styles::Looks, LINKS, MAIN};
+use super::{bit, comments, condition, drawing, extras, kept::{self, Links, Used}, number, strings::{escape, flag, Strings}, styles::Looks, LINKS, MAIN};
 use crate::{own, read, PIVOT};
 use alloc::{collections::BTreeMap, format, string::{String, ToString}, vec::Vec};
 use libopc::{xml::{Event, Reader, Writer}, Builder, Error, Package};
@@ -18,6 +18,14 @@ pub struct Common<'a> {
     pub losses: &'a mut Vec<Loss>,
 }
 
+impl Common<'_> {
+    /// A name such as `xl/anycal/chart3.xml` that no part has, neither an old nor a new one.
+    pub fn fresh(&self, kind: &str, ending: &str) -> String {
+        let taken = |name: &str| self.to.has(name) || self.package.is_some_and(|package| package.has(name));
+        (1..=u32::MAX).map(|number| format!("xl/anycal/{kind}{number}.{ending}")).find(|name| !taken(name)).unwrap_or_default()
+    }
+}
+
 /// The order that the standard asks for. Excel calls a file damaged that has another one.
 const AFTER_CELLS: &[&str] = &[
     "sheetCalcPr", "sheetProtection", "protectedRanges", "scenarios", "autoFilter", "sortState", "dataConsolidate",
@@ -33,6 +41,9 @@ pub fn write(sheet: &Sheet, name: &str, active: bool, common: &mut Common) -> Re
     let mut parts = carried(sheet, &mut links, common)?;
     let tables_fit = parts.contains_key("tableParts") || kept::find(&sheet.kept, "tableParts").is_none();
     notes(sheet, name, &mut links, &mut parts, common)?;
+    if let Some(xml) = drawing::write(sheet, name, &mut links, common)? {
+        parts.insert("drawing".into(), Vec::from([xml]));
+    }
 
     let mut out = Writer::new();
     out.start("worksheet");
@@ -87,7 +98,7 @@ type Parts = BTreeMap<String, Vec<String>>;
 /// What the sheet only carried along, by the name of its element.
 fn carried(sheet: &Sheet, links: &mut Links, common: &mut Common) -> Result<Parts, Error> {
     let mut parts = Parts::new();
-    for (name, xml) in kept::all(&sheet.kept).filter(|(name, _)| !name.starts_with('.')) {
+    for (name, xml) in kept::all(&sheet.kept).filter(|(name, _)| !name.starts_with('.') && *name != "drawing") {
         let lost = if name == PIVOT {
             links.take(xml, common.to, common.used)?.is_none()
         } else if name == "tableParts" && !tables_fit(sheet, links, common.package)? {
@@ -175,9 +186,7 @@ fn notes(sheet: &Sheet, name: &str, links: &mut Links, parts: &mut Parts, common
     if sheet.notes.is_empty() {
         return Ok(());
     }
-    // Names that no part of the old file has
-    let number = name.trim_start_matches("xl/worksheets/sheet").trim_end_matches(".xml");
-    let (texts, drawn) = (format!("xl/anycal/comments{number}.xml"), format!("xl/anycal/comments{number}.vml"));
+    let (texts, drawn) = (common.fresh("comments", "xml"), common.fresh("comments", "vml"));
     common.to.add(&texts, "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml", comments::comments(&sheet.notes));
     common.to.add(&drawn, "application/vnd.openxmlformats-officedocument.vmlDrawing", comments::boxes(&sheet.notes));
     common.to.relate(name, "comments", &texts);

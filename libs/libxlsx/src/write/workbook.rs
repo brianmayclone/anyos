@@ -1,5 +1,5 @@
 //! `workbook.xml` and the package around it.
-use super::{condition, extras, kept::{self, Links, Used}, sheet::{self, Common}, strings::{flag, Strings}, styles::{self, Looks}, LINKS, MAIN};
+use super::{condition, extras, kept::{self, Links, Used}, sheet::{self, Common}, strings::{flag, Strings}, styles::{self, Looks}, theme, LINKS, MAIN};
 use crate::{own, FOREIGN, FORMAT};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use libopc::{xml::Writer, Builder, Error, Limits, Package};
@@ -98,6 +98,10 @@ pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error>
     let ids: Vec<String> = links.old().iter().filter(|l| TAKEN.contains(&l.kind.as_str()) || macros && MACROS.contains(&l.kind.as_str())).map(|l| l.id.clone()).collect();
     for id in ids {
         links.take(&id, &mut to, &mut used)?;
+    }
+    if !links.old().iter().any(|link| link.kind == "theme") {
+        to.add("xl/theme/theme1.xml", "application/vnd.openxmlformats-officedocument.theme+xml", theme::write());
+        to.relate(PART, "theme", "xl/theme/theme1.xml");
     }
     to.add("xl/styles.xml", &format!("{SPREADSHEET}.styles+xml"), styles::write(book, &looks));
     to.relate(PART, "styles", "xl/styles.xml");
