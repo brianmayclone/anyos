@@ -159,6 +159,23 @@ static int compare_test(Dom *d, W *key) {
     match = NULL;
     if (lookup(d, 37, L"//p:E|", &match) != 0x80070057 || match || lookup(d, 37, L"|//p:E", &match) != 0x80070057 || match)
         return 506;
+    // One step per branch. Only branches 17 and 32 select the three E nodes.
+    W branches[33 * 6];
+    for (U i = 0; i < 33; ++i) {
+        W *step = branches + 6 * i;
+        if (i) step[-1] = '|';
+        step[0] = '/'; step[1] = '/'; step[2] = 'p'; step[3] = ':';
+        step[4] = i == 16 || i == 31 ? 'E' : 'A';
+        step[5] = 0;
+        if (i == 16 && !finds(d, branches, L"1")) return 507;
+        if (i == 31) {
+            if (lookup(d, 36, branches, &match) || !match ||
+                SLOT(match, 8, U *)(match, &total) || total != 3) return 508;
+            release(match);
+            match = NULL;
+        }
+    }
+    if (lookup(d, 36, branches, &match) != 0x80070057 || match) return 509;
     if (lookup(d, 37, L"//p:E[ms:string-compare(@Long)=0]", &match) != 0x80070057 || match ||
         lookup(d, 37, L"//p:E[string-compare(@Long,'a')=0]", &match) != 0x80070057 || match ||
         lookup(d, 37, L"//p:E[ms:string-compare(@Long,'a')]", &match) != 0x80070057 || match)
