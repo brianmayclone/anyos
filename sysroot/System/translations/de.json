@@ -2284,6 +2284,8 @@
   "You can use them right away.": "Du kannst sie sofort benutzen.",
   "Stored, not in use": "Abgelegt, nicht in Benutzung",
   "The graphics driver is stored": "Der Grafiktreiber ist abgelegt",
+  "Testing the graphics driver": "Grafiktreiber wird getestet",
+  "If the screen stays dark, turn the computer off and on again.": "Bleibt der Bildschirm dunkel, schalte den Computer aus und wieder ein.",
   "anyOS does not use it yet. Your screen works without it.": "anyOS nutzt ihn noch nicht. Dein Bildschirm geht auch ohne.",
   "The driver did not start": "Der Treiber ist nicht gestartet",
   "Graphics acceleration did not start": "Grafikbeschleunigung nicht gestartet",
