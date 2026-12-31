@@ -1254,7 +1254,7 @@
   "The program is deleted. Your documents stay.": "Se eliminará el programa. Sus documentos se conservarán.",
   "Remove from menu": "Quitar del menú",
   "Remove \"{}\" from the menu?": "¿Quitar «{}» del menú?",
-  "A package owns this entry. Open Apps again.": "Esta entrada pertenece a un paquete. Vuelve a abrir Apps.",
+  "A package owns this entry. Open Apps again.": "Esta entrada pertenece a un paquete. Vuelva a abrir Apps.",
   "The Windows program stays installed.": "El programa de Windows seguirá instalado.",
   "The program was not removed. Another package may need it.": "No se ha eliminado el programa. Es posible que otro paquete lo necesite.",
   "The program could not be removed completely.": "No se ha podido eliminar el programa por completo.",
