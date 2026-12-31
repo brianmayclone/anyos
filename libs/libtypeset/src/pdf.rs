@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
-//! Pages as a PDF file. Letters are drawn as outlines.
+//! Pages as a PDF file. Letters are drawn as outlines, with the
+//! text over them unseen, so that it can be searched and copied.
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
@@ -90,6 +91,8 @@ impl Paper for Pdf<'_> {
         let size = points(run.em);
         let lean = if run.face & SLOPED != 0 { LEAN * size } else { 0. };
         let y = self.height - points(run.baseline);
+        let letters: Vec<(char, f64)> = run.text.chars().zip(run.places).map(|(c, place)| (c, points(run.x + place))).collect();
+        self.writer.words(Fonts::font(run.face), &letters, points(run.x + run.width), y, size);
         for (letter, place) in run.text.chars().zip(run.places).filter(|(c, _)| !c.is_whitespace()) {
             let Some(shape) = self.shape(Fonts::font(run.face), letter) else { continue };
             self.colour(colour);

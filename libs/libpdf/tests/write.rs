@@ -91,3 +91,18 @@ fn stencil() {
     let all = inner(&Document::open(w.finish("")).unwrap(), 0);
     assert!(all.iter().any(|c| matches!(c, Command::Picture(p) if *p.pixels == [0, 255, 0, 100])), "{all:?}");
 }
+
+/// Text over the outlines is found and copied, but not drawn.
+#[test]
+fn unseen_words() {
+    let mut w = Writer::new();
+    w.words(7, &[('x', 0.)], 5., 0., 10.); // no page yet
+    w.begin_page([0., 0., 200., 100.]);
+    w.words(7, &[('G', 10.), ('r', 17.), ('ü', 21.), ('ß', 27.), (' ', 33.), ('e', 36.)], 41., 50., 10.);
+    w.words(8, &[('Ω', 10.), ('😀', 18.)], 28., 30., 10.);
+    let document = Document::open(w.finish("")).unwrap();
+    let drawing = document.show(0);
+    let text: String = drawing.letters.iter().map(|l| l.text.as_str()).collect();
+    assert!(text.contains("Grüß") && text.contains('Ω'), "{text:?}");
+    assert!(!drawing.commands.iter().any(|c| matches!(c, Command::Fill { .. })));
+}
