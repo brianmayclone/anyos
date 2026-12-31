@@ -74,6 +74,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field does not place the cursor there yet, Ctrl+F does (#3022).
 - Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
 - After a Windows program is removed in Settings, its icon on the desktop goes too, even when the uninstaller deletes the shortcut last. An icon left behind by an older version disappears when it is opened (#3086).
+- Windows programs can open web addresses of up to 2083 characters in the browser, 235 before (#2531).
 
 ### PDF Editor
 
@@ -93,10 +94,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
 - With a 3D card, the shadows of trees move with their boughs in the wind. (#2303)
 - With a 3D card, distant woods and houses darken the land around them, and snow lasts longer in their shade. (#2303)
-
-### Windows programs
-
-- Windows programs can open web addresses of up to 2083 characters in the browser, 235 before (#2531).
 
 ## 0.7.10701 (2026-12-31)
 
