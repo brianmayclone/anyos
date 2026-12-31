@@ -18,6 +18,8 @@ pub(crate) struct Find {
     next: usize,
     hits: Vec<(usize, Range<usize>)>,
     now: Option<usize>,
+    /// It goes on after a change and does not move the window.
+    quiet: bool,
 }
 
 impl Find {
@@ -62,7 +64,7 @@ impl PdfPages {
     /// After the text or the pages changed.
     pub(crate) fn search_again(&mut self) {
         let what = core::mem::take(&mut self.find.what);
-        self.find = Find { what, ..Default::default() };
+        self.find = Find { what, quiet: true, ..Default::default() };
     }
 
     pub(crate) fn search_on(&mut self) -> Progress {
@@ -87,7 +89,7 @@ impl PdfPages {
             self.find.now = Some(0);
             reveal = self.place_of_hit();
         }
-        Progress { done, found: self.find.hits.len(), now: self.find.now, reveal }
+        Progress { done, found: self.find.hits.len(), now: self.find.now, reveal: reveal.filter(|_| !self.find.quiet) }
     }
 
     pub(crate) fn next_place(&mut self, back: bool) -> Reaction {
@@ -101,6 +103,10 @@ impl PdfPages {
             (Some(n), true) => (n + count - 1) % count,
         });
         Reaction { reveal: self.place_of_hit(), ..Reaction::redraw() }
+    }
+    /// Says whether there is something to look for.
+    pub fn is_looking(&self) -> bool {
+        !self.find.is_empty()
     }
     /// How many places were found, and which of them is the current one.
     pub fn found(&self) -> (usize, Option<usize>) {

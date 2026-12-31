@@ -1,9 +1,8 @@
 //! Commands of the menus, the toolbar and the keyboard.
-use crate::layout::Zoom;
-use crate::{app, arrange, changed, dialogs, files, go_to, paint, search, thumbs, ui, writing, Doc, Tool};
+use crate::{app, changed, dialogs, files, status, ui, HOST};
 use anyos_std::i18n::t;
-use anyos_std::{vec, Vec};
-use libpdfedit::{words, Kind, Shape};
+use libpages::{Arrange, Paged, Search, Zoom};
+use libpdfpages::{Kind, PdfPages, Style, Tool};
 
 pub const OPEN: u32 = 1;
 const SAVE: u32 = 2;
@@ -160,18 +159,30 @@ pub fn connect() {
     a.menu.on_item(|e| run(e.item_id));
     a.win.on_close_request(|_| run(QUIT));
     a.win.on_theme_changed(|_| {
-        let (a, tc) = (app(), ui::theme::colors());
-        a.main.scroll.set_color(tc.editor_bg);
-        a.side.scroll.set_color(tc.sidebar_bg);
+        app().view.theme_changed();
         changed();
     });
     a.win.on_key_down(key);
     a.colour.on_color_selected(|e| {
-        let colour = paint::rgb(e.color);
+        let colour = libpages::pixels::rgb(e.color);
         restyle(|style| style.colour = colour);
     });
-    a.find.on_text_changed(|e| search::start(&e.text()));
-    a.find.on_submit(|_| search::next(if ui::get_modifiers() & ui::MOD_SHIFT != 0 { -1 } else { 1 }));
+    a.find.on_text_changed(|e| {
+        let a = app();
+        let Some(doc) = &mut a.doc else { return };
+        doc.pdf.find(&Search { text: e.text(), from: a.view.page(), ..Default::default() });
+        a.view.searches();
+        show_state();
+        status();
+    });
+    a.find.on_submit(|_| find_next(ui::get_modifiers() & ui::MOD_SHIFT != 0));
+}
+
+fn find_next(back: bool) {
+    if let Some(doc) = &mut app().doc {
+        HOST.react(doc.pdf.find_next(back));
+        status();
+    }
 }
 
 fn key(key: &ui::KeyEvent) {
@@ -194,19 +205,20 @@ fn key(key: &ui::KeyEvent) {
             _ => return,
         }
     } else {
+        // Chosen things come first, then the keys move the pages.
+        if HOST.key(key) || app().view.has_field() {
+            return;
+        }
         match key.keycode {
-            ui::KEY_ESCAPE => return escape(),
-            ui::KEY_DELETE | ui::KEY_BACKSPACE => DELETE,
-            ui::KEY_ENTER => EDIT_TEXT,
-            ui::KEY_F3 => FIND_NEXT,
+            ui::KEY_F3 => return find_next(key.shift()),
             ui::KEY_PAGE_UP => PREVIOUS,
             ui::KEY_PAGE_DOWN => NEXT,
             ui::KEY_HOME => return go_to(0),
-            ui::KEY_END => return go_to(app().layout.pages.len().saturating_sub(1)),
-            ui::KEY_UP => return arrow(0, -1),
-            ui::KEY_DOWN => return arrow(0, 1),
-            ui::KEY_LEFT => return arrow(-1, 0),
-            ui::KEY_RIGHT => return arrow(1, 0),
+            ui::KEY_END => return go_to(usize::MAX),
+            ui::KEY_UP => return scroll(0, -1),
+            ui::KEY_DOWN => return scroll(0, 1),
+            ui::KEY_LEFT => return scroll(-1, 0),
+            ui::KEY_RIGHT => return scroll(1, 0),
             _ => return,
         }
     };
@@ -215,181 +227,70 @@ fn key(key: &ui::KeyEvent) {
     }
 }
 
-fn escape() {
+fn scroll(x: i32, y: i32) {
+    let view = &mut app().view;
+    let (sx, sy) = view.main.offset();
+    view.main.scroll_to(sx + x * 48, sy + y * 48);
+    view.redraw();
+}
+fn go_to(page: usize) {
     let a = app();
-    if !writing::finish() {
-        a.chosen = None;
-        a.note = None;
-    }
-    a.drag = crate::pointer::Drag::None;
-    a.tool = Tool::Select;
+    let Some(doc) = &a.doc else { return };
+    a.view.go_to(page.min(doc.pdf.pages() - 1));
     changed();
 }
 
-/// Moves the chosen note, or the pages.
-fn arrow(x: i32, y: i32) {
-    let a = app();
-    let Some((page, object)) = a.note else {
-        let (sx, sy) = a.main.offset();
-        a.main.scroll_to(sx + x * 48, sy + y * 48);
-        a.dirty = true;
-        return;
-    };
-    let turned = a.doc.as_ref().map_or(0, |d| d.editor.document().pages()[page].rotation);
-    // On the page as it lies in the file.
-    let (dx, dy) = match turned {
-        90 => (y, x),
-        180 => (-x, y),
-        270 => (-y, -x),
-        _ => (x, -y),
-    };
-    let step = if ui::get_modifiers() & ui::MOD_SHIFT != 0 { 10. } else { 1. };
-    if !may_change(|| {}) {
-        return;
+fn restyle(change: impl Fn(&mut Style)) {
+    if let Some(doc) = &mut app().doc {
+        HOST.react(doc.pdf.restyle(change));
     }
-    let Some(doc) = &mut a.doc else { return };
-    let Some(note) = doc.editor.note(object).filter(|n| !n.locked) else { return };
-    if matches!(note.kind, Kind::Highlight | Kind::Underline | Kind::Strike) {
-        return;
-    }
-    let (dx, dy) = (dx as f64 * step, dy as f64 * step);
-    doc.editor.place_note(object, [note.area[0] + dx, note.area[1] + dy, note.area[2] + dx, note.area[3] + dy]);
-    notes_changed(page);
-    changed();
-}
-
-/// Which style the tool has, or what is chosen.
-pub fn style_of(tool: Tool) -> usize {
-    let of_kind = |kind| match kind {
-        Kind::Text => 0,
-        Kind::Highlight => 1,
-        Kind::Underline => 2,
-        Kind::Strike => 3,
-        Kind::Ink => 4,
-        Kind::Note => 6,
-        _ => 5,
-    };
-    match tool {
-        Tool::Text => 0,
-        Tool::Mark(kind) => of_kind(kind),
-        Tool::Pen => 4,
-        Tool::Shape(_) => 5,
-        Tool::Note => 6,
-        Tool::Select => chosen_note().map_or(0, |n| of_kind(n.kind)),
-    }
-}
-fn chosen_note() -> Option<libpdfedit::Note> {
-    let a = app();
-    a.doc.as_ref()?.editor.note(a.note?.1)
-}
-fn can_style(kind: Kind) -> bool {
-    !matches!(kind, Kind::Picture | Kind::Other | Kind::Field | Kind::Link)
-}
-
-/// Changes the look of what is chosen, and of what comes next.
-fn restyle(change: impl Fn(&mut libpdfedit::Style)) {
-    let a = app();
-    change(&mut a.styles[style_of(a.tool)]);
-    let note = chosen_note().filter(|n| can_style(n.kind) && !n.locked);
-    if let (Some(note), Some((page, object)), true) = (note, a.note, may_change(|| {})) {
-        let mut style = note.style;
-        change(&mut style);
-        if let Some(doc) = &mut a.doc {
-            doc.editor.change_style(object, style);
-        }
-        notes_changed(page);
-    }
-    changed();
-}
-
-/// Asks once before a signature is lost. `then` runs if the user agrees later.
-pub fn may_change(then: impl Fn() + 'static) -> bool {
-    let Some(doc) = &app().doc else { return false };
-    if doc.agreed || !doc.editor.document().is_signed() {
-        return doc.editor.can_change();
-    }
-    ui::MessageBox::question(&app().win, t("PDF Editor"), t("Change a signed file?"), t("The signature does not cover your changes and may become invalid."), t("Change"), false, move |yes| {
-        if let Some(doc) = app().doc.as_mut().filter(|_| yes) {
-            doc.agreed = true;
-            then();
-        }
-    });
-    false
-}
-
-pub fn notes_changed(page: usize) {
-    let a = app();
-    a.paint.forget(false);
-    if let Some(p) = a.doc.as_ref().and_then(|d| d.editor.document().pages().get(page)) {
-        a.thumbs.forget(p.object);
-    }
-}
-/// After the text of a page changed.
-pub fn page_changed(page: usize) {
-    notes_changed(page);
-    app().paint.forget(true);
-    search::again();
-}
-/// After pages came, went or moved.
-pub fn pages_changed() {
-    let a = app();
-    a.paint.forget(true);
-    a.thumbs.pages_changed();
-    a.thumbs.drag = None;
-    a.drag = crate::pointer::Drag::None;
-    a.chosen = None;
-    if a.doc.as_ref().is_some_and(|d| a.note.is_some_and(|n| !d.editor.document().annotations(n.0).contains(&n.1))) {
-        a.note = None;
-    }
-    arrange(None);
-    search::again();
-    changed();
 }
 
 pub fn enabled(id: u32) -> bool {
     let a = app();
     let Some(doc) = &a.doc else { return matches!(id, OPEN | QUIT | SIDEBAR) };
-    let note = chosen_note();
-    let count = doc.editor.document().pages().len();
-    let can = doc.editor.can_change();
+    let (note, tool, chosen, count) = (doc.pdf.note(), doc.pdf.tool(), a.view.chosen(), doc.pdf.pages());
+    let can = doc.pdf.can_arrange();
     match id {
-        SAVE => doc.editor.is_changed() || doc.path.is_empty(),
-        UNDO => doc.editor.can_undo(),
-        REDO => doc.editor.can_redo(),
-        COPY => a.chosen.is_some(),
-        FIND_NEXT => a.search.found() > 0,
-        EDIT_TEXT => note.map_or_else(|| can && writing::chosen_line().is_some(), |n| matches!(n.kind, Kind::Text | Kind::Note) && !n.locked),
+        SAVE => doc.pdf.is_changed() || doc.path.is_empty(),
+        UNDO => doc.pdf.editor().can_undo(),
+        REDO => doc.pdf.editor().can_redo(),
+        COPY => doc.pdf.has_text(),
+        FIND_NEXT => doc.pdf.found().0 > 0,
+        EDIT_TEXT => doc.pdf.can_edit(),
         DELETE => note.is_some_and(|n| !n.locked),
-        LARGER | SMALLER => a.tool != Tool::Select || note.is_some_and(|n| matches!(n.kind, Kind::Text | Kind::Ink | Kind::Square | Kind::Circle | Kind::Line | Kind::Arrow)),
-        FILL => matches!(a.tool, Tool::Text | Tool::Shape(Kind::Square | Kind::Circle)) || note.is_some_and(|n| matches!(n.kind, Kind::Text | Kind::Square | Kind::Circle)),
+        LARGER | SMALLER => tool != Tool::Select || note.is_some_and(|n| matches!(n.kind, Kind::Text | Kind::Ink | Kind::Square | Kind::Circle | Kind::Line | Kind::Arrow)),
+        FILL => matches!(tool, Tool::Text | Tool::Shape(Kind::Square | Kind::Circle)) || note.is_some_and(|n| matches!(n.kind, Kind::Text | Kind::Square | Kind::Circle)),
         ADD_FILE | TEXT..=SHAPE | TURN_LEFT | TURN_RIGHT | EMPTY_PAGE => can,
-        REMOVE_PAGES => can && a.thumbs.chosen(a.page).len() < count,
-        PAGE_UP => can && a.thumbs.chosen(a.page)[0] > 0,
-        PAGE_DOWN => can && a.thumbs.chosen(a.page).last().is_some_and(|p| p + 1 < count),
-        PREVIOUS => a.page > 0,
-        NEXT => a.page + 1 < count,
+        REMOVE_PAGES => can && chosen.len() < count,
+        PAGE_UP => can && chosen[0] > 0,
+        PAGE_DOWN => can && chosen.last().is_some_and(|p| p + 1 < count),
+        PREVIOUS => a.view.page() > 0,
+        NEXT => a.view.page() + 1 < count,
         _ => true,
     }
 }
 fn checked(id: u32) -> bool {
     let a = app();
+    let Some(doc) = &a.doc else { return id == SIDEBAR && a.view.thumbs.is_visible() };
+    let tool = doc.pdf.tool();
     match id {
-        SELECT => a.tool == Tool::Select,
-        TEXT => a.tool == Tool::Text,
-        NOTE => a.tool == Tool::Note,
-        PEN => a.tool == Tool::Pen,
-        HIGHLIGHT => a.tool == Tool::Mark(Kind::Highlight),
-        UNDERLINE => a.tool == Tool::Mark(Kind::Underline),
-        STRIKE => a.tool == Tool::Mark(Kind::Strike),
-        SHAPE => matches!(a.tool, Tool::Shape(_)),
-        SQUARE => a.tool == Tool::Shape(Kind::Square),
-        CIRCLE => a.tool == Tool::Shape(Kind::Circle),
-        LINE => a.tool == Tool::Shape(Kind::Line),
-        ARROW => a.tool == Tool::Shape(Kind::Arrow),
-        FILL => chosen_note().map_or(a.styles[style_of(a.tool)].fill.is_some(), |n| n.style.fill.is_some()),
-        FIT_WIDTH => a.zoom == Zoom::Width,
-        FIT_PAGE => a.zoom == Zoom::Page,
-        SIDEBAR => a.thumbs.visible,
+        SELECT => tool == Tool::Select,
+        TEXT => tool == Tool::Text,
+        NOTE => tool == Tool::Note,
+        PEN => tool == Tool::Pen,
+        HIGHLIGHT => tool == Tool::Mark(Kind::Highlight),
+        UNDERLINE => tool == Tool::Mark(Kind::Underline),
+        STRIKE => tool == Tool::Mark(Kind::Strike),
+        SHAPE => matches!(tool, Tool::Shape(_)),
+        SQUARE => tool == Tool::Shape(Kind::Square),
+        CIRCLE => tool == Tool::Shape(Kind::Circle),
+        LINE => tool == Tool::Shape(Kind::Line),
+        ARROW => tool == Tool::Shape(Kind::Arrow),
+        FILL => doc.pdf.style().fill.is_some(),
+        FIT_WIDTH => a.view.zoom() == Zoom::Width,
+        FIT_PAGE => a.view.zoom() == Zoom::Page,
+        SIDEBAR => a.view.thumbs.is_visible(),
         _ => false,
     }
 }
@@ -414,131 +315,81 @@ pub fn show_state() {
         button.set_system_icon(glyph, ui::IconType::Outline, if on { tc.accent } else { tc.text }, 19);
         button.set_enabled(can);
     }
-    let style = chosen_note().filter(|n| can_style(n.kind)).map_or(a.styles[style_of(a.tool)].clone(), |n| n.style);
     let part = |v: f64| (v.clamp(0., 1.) * 255. + 0.5) as u32;
-    a.colour.set_selected_color(0xff00_0000 | part(style.colour[0]) << 16 | part(style.colour[1]) << 8 | part(style.colour[2]));
+    let colour = a.doc.as_ref().map_or([0.; 3], |d| d.pdf.style().colour);
+    a.colour.set_selected_color(0xff00_0000 | part(colour[0]) << 16 | part(colour[1]) << 8 | part(colour[2]));
     a.colour.set_enabled(a.doc.is_some());
     a.find.set_enabled(a.doc.is_some());
 }
 
-fn with_doc(change: impl FnOnce(&mut Doc)) {
-    if let Some(doc) = &mut app().doc {
-        change(doc);
-    }
-}
-/// The chosen pages, for a change of them.
-fn with_pages(change: impl FnOnce(&mut Doc, &[usize])) {
-    let a = app();
-    let pages = a.thumbs.chosen(a.page);
-    with_doc(|doc| change(doc, &pages));
-    pages_changed();
-}
-
-/// Marks the chosen text.
-pub fn mark(kind: Kind) {
-    let a = app();
-    let (Some((page, range)), Some(doc)) = (a.chosen.take(), &mut a.doc) else { return };
-    let drawing = a.paint.drawing(doc, page);
-    let lines = words::quads(&drawing.letters, range.clone());
-    let text = words::text(&drawing.letters, range);
-    let style = a.styles[style_of(Tool::Mark(kind))].clone();
-    a.note = doc.editor.add_note(page, Shape::Mark { kind, lines, text: &text }, &style).map(|n| (page, n));
-    if a.tool != Tool::Select {
-        a.note = None;
-    }
-    notes_changed(page);
-}
-
 pub fn run(id: u32) {
     let a = app();
-    a.drag = crate::pointer::Drag::None;
-    let field = if matches!(id, COPY | SELECT_ALL) { false } else { writing::finish() };
-    if a.asking {
+    let written = a.view.has_field();
+    if !matches!(id, COPY | SELECT_ALL) && !HOST.finish() {
         return;
     }
-    if a.doc.is_none() && !matches!(id, OPEN | QUIT | SIDEBAR) {
-        return;
-    }
-    let changes = matches!(id, ADD_FILE | DELETE | TEXT..=SHAPE | EDIT_TEXT | TURN_LEFT..=REMOVE_PAGES);
-    if changes && !may_change(move || run(id)) {
-        return;
-    }
-    let take = |tool: Tool| {
-        let a = app();
-        // The same command again puts the tool down.
-        a.tool = if a.tool == tool { Tool::Select } else { tool };
-        a.note = None;
-        if let (Tool::Mark(kind), true) = (tool, a.chosen.is_some()) {
-            a.tool = Tool::Select;
-            mark(kind);
-        } else if !matches!(tool, Tool::Mark(_)) {
-            a.chosen = None;
+    let Some(doc) = &mut a.doc else {
+        match id {
+            OPEN => files::open_dialog(),
+            QUIT => ui::quit(),
+            SIDEBAR => sidebar(),
+            _ => {}
         }
+        return;
     };
-    let shape = |kind| {
+    let pdf = &mut doc.pdf;
+    let changes = matches!(id, ADD_FILE | DELETE | TEXT..=SHAPE | EDIT_TEXT | TURN_LEFT..=REMOVE_PAGES);
+    if changes && pdf.has_to_ask() {
+        a.again = Some(id);
+        return HOST.react(pdf.ask());
+    }
+    // The same command again puts the tool down.
+    let take = |pdf: &mut PdfPages, tool: Tool| HOST.react(if pdf.tool() == tool { pdf.set_tool(Tool::Select) } else { pdf.set_tool(tool) });
+    let shape = |pdf: &mut PdfPages, kind| {
         app().shape = kind;
-        take(Tool::Shape(kind));
+        take(pdf, Tool::Shape(kind));
     };
+    let pages = a.view.chosen();
     match id {
-        OPEN => return files::leave(files::open_dialog),
-        SAVE => return files::save(),
+        OPEN => files::leave(files::open_dialog),
+        SAVE => files::save(),
         SAVE_AS => {
             files::save_as();
         }
-        ADD_FILE => return files::add_pages(),
-        EXTRACT => return files::extract(),
-        PRINT => return files::print(),
-        QUIT => return files::leave(ui::quit),
-        UNDO | REDO if !(field && id == REDO) => {
-            with_doc(|d| {
-                if id == UNDO { d.editor.undo() } else { d.editor.redo() };
-            });
-            return pages_changed();
-        }
+        ADD_FILE => files::add_pages(),
+        EXTRACT => files::extract(),
+        PRINT => files::print(),
+        QUIT => files::leave(ui::quit),
+        UNDO => HOST.react(pdf.undo()),
+        // What was just written stays.
+        REDO if !written => HOST.react(pdf.redo()),
         COPY => {
-            if let (Some((page, range)), Some(doc)) = (&a.chosen, &a.doc) {
-                ui::clipboard_set(&words::text(&a.paint.drawing(doc, *page).letters, range.clone()));
-            }
-            return;
-        }
-        SELECT_ALL => {
-            if let Some(doc) = &a.doc {
-                let count = a.paint.drawing(doc, a.page).letters.len();
-                a.note = None;
-                a.chosen = (count > 0).then(|| (a.page, 0..count));
+            if let Some(text) = pdf.copy() {
+                ui::clipboard_set(&text);
             }
         }
-        FIND => {
-            a.find.focus();
-            return;
-        }
-        FIND_NEXT => return search::next(1),
-        EDIT_TEXT => writing::edit(),
-        DELETE => {
-            if let Some((page, note)) = a.note.take() {
-                with_doc(|d| d.editor.remove_note(page, note));
-                notes_changed(page);
-            }
-        }
-        SELECT => {
-            a.tool = Tool::Select;
-        }
-        TEXT => take(Tool::Text),
-        NOTE => take(Tool::Note),
-        PEN => take(Tool::Pen),
-        HIGHLIGHT => take(Tool::Mark(Kind::Highlight)),
-        UNDERLINE => take(Tool::Mark(Kind::Underline)),
-        STRIKE => take(Tool::Mark(Kind::Strike)),
-        SHAPE => take(Tool::Shape(a.shape)),
-        SQUARE => shape(Kind::Square),
-        CIRCLE => shape(Kind::Circle),
-        LINE => shape(Kind::Line),
-        ARROW => shape(Kind::Arrow),
-        PICTURE => return files::insert_picture(),
-        SIGNATURE => return dialogs::signature(),
+        SELECT_ALL => HOST.react(pdf.select_all(a.view.page())),
+        FIND => a.find.focus(),
+        FIND_NEXT => find_next(false),
+        EDIT_TEXT => HOST.react(pdf.edit()),
+        DELETE => HOST.react(pdf.delete()),
+        SELECT => HOST.react(pdf.set_tool(Tool::Select)),
+        TEXT => take(pdf, Tool::Text),
+        NOTE => take(pdf, Tool::Note),
+        PEN => take(pdf, Tool::Pen),
+        HIGHLIGHT => take(pdf, Tool::Mark(Kind::Highlight)),
+        UNDERLINE => take(pdf, Tool::Mark(Kind::Underline)),
+        STRIKE => take(pdf, Tool::Mark(Kind::Strike)),
+        SHAPE => take(pdf, Tool::Shape(a.shape)),
+        SQUARE => shape(pdf, Kind::Square),
+        CIRCLE => shape(pdf, Kind::Circle),
+        LINE => shape(pdf, Kind::Line),
+        ARROW => shape(pdf, Kind::Arrow),
+        PICTURE => files::insert_picture(),
+        SIGNATURE => dialogs::signature(),
         LARGER | SMALLER => {
-            let text = style_of(a.tool) == 0;
-            return restyle(|style| {
+            let text = pdf.tool() == Tool::Text || pdf.tool() == Tool::Select && pdf.note().is_none_or(|n| n.kind == Kind::Text);
+            restyle(|style| {
                 let (value, steps): (&mut f64, &[f64]) = if text {
                     (&mut style.size, &[8., 9., 10., 11., 12., 14., 16., 18., 20., 24., 28., 32., 36., 48., 60., 72., 96.])
                 } else {
@@ -551,79 +402,35 @@ pub fn run(id: u32) {
         }
         FILL => {
             let on = !checked(FILL);
-            return restyle(|style| {
+            restyle(|style| {
                 // A light tone of the colour, that text is still read on.
                 style.fill = on.then(|| style.colour.map(|v| 0.8 + v * 0.2));
             });
         }
-        TURN_LEFT | TURN_RIGHT => return with_pages(|d, pages| d.editor.turn_pages(pages, if id == TURN_LEFT { -90 } else { 90 })),
-        EMPTY_PAGE => {
-            let at = a.thumbs.chosen(a.page).last().map_or(0, |p| p + 1);
-            with_doc(|d| {
-                let (w, h) = d.editor.page_size(at - 1);
-                d.editor.insert_page(at, w, h);
-            });
-            a.thumbs.choose(vec![at]);
-            pages_changed();
-            return go_to(at);
-        }
-        PAGE_UP | PAGE_DOWN => {
-            let pages = a.thumbs.chosen(a.page);
-            let to = if id == PAGE_UP { pages[0].saturating_sub(1) } else { pages[pages.len() - 1] + 2 };
-            return move_pages(to);
-        }
-        REMOVE_PAGES => {
-            let pages = a.thumbs.chosen(a.page);
-            let question = if pages.len() == 1 { anyos_std::i18n::tf("Delete page {}?", &[&(pages[0] + 1)]) } else { anyos_std::i18n::tf("Delete {} pages?", &[&pages.len()]) };
-            let detail = t(if pages.len() == 1 { "The page disappears. Its content stays in the file until you save the other pages as a new file." } else { "The pages disappear. Their content stays in the file until you save the other pages as a new file." });
-            ui::MessageBox::question(&a.win, t("Delete pages…").trim_end_matches(['…', ' ']), &question, detail, t("Delete"), true, move |yes| {
-                if !yes {
-                    return;
-                }
-                with_doc(|d| {
-                    d.editor.remove_pages(&pages);
-                });
-                app().thumbs.choose(Vec::new());
-                pages_changed();
-            });
-            return;
-        }
-        ZOOM_IN | ZOOM_OUT => {
-            let now = a.layout.scale / crate::layout::FULL * 100.;
-            let steps = [25, 33, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400];
-            let next = if id == ZOOM_IN { steps.iter().find(|s| **s as f64 > now + 1.) } else { steps.iter().rev().find(|s| (**s as f64) < now - 1.) };
-            if let Some(percent) = next {
-                a.zoom = Zoom::Percent(*percent);
-                arrange(None);
-            }
-        }
-        FULL_SIZE | FIT_WIDTH | FIT_PAGE => {
-            a.zoom = match id {
-                FULL_SIZE => Zoom::Percent(100),
-                FIT_WIDTH => Zoom::Width,
-                _ => Zoom::Page,
-            };
-            arrange(None);
-        }
-        PREVIOUS => return go_to(a.page.saturating_sub(1)),
-        NEXT => return go_to(a.page + 1),
-        SIDEBAR => {
-            a.thumbs.visible = !a.thumbs.visible;
-            a.side.scroll.set_visible(a.thumbs.visible && a.doc.is_some());
-        }
+        TURN_LEFT => HOST.arrange(Arrange::Rotate { pages, quarter: -1 }),
+        TURN_RIGHT => HOST.arrange(Arrange::Rotate { pages, quarter: 1 }),
+        EMPTY_PAGE => HOST.arrange(Arrange::Insert(pages[pages.len() - 1] + 1)),
+        PAGE_UP => HOST.arrange(Arrange::Move { to: pages[0].saturating_sub(1), pages }),
+        PAGE_DOWN => HOST.arrange(Arrange::Move { to: pages[pages.len() - 1] + 2, pages }),
+        REMOVE_PAGES => HOST.arrange(Arrange::Delete(pages)),
+        ZOOM_IN | ZOOM_OUT => a.view.zoom_by(pdf, id == ZOOM_IN, None),
+        FULL_SIZE => a.view.set_zoom(pdf, Zoom::Percent(100), None),
+        FIT_WIDTH => a.view.set_zoom(pdf, Zoom::Width, None),
+        FIT_PAGE => a.view.set_zoom(pdf, Zoom::Page, None),
+        PREVIOUS => go_to(a.view.page().saturating_sub(1)),
+        NEXT => go_to(a.view.page() + 1),
+        SIDEBAR => sidebar(),
         _ => {}
     }
     changed();
 }
 
-/// Puts the chosen pages in front of another one.
-pub fn move_pages(to: usize) {
+fn sidebar() {
     let a = app();
-    let pages = a.thumbs.chosen(a.page);
-    let first = to - pages.iter().filter(|p| **p < to).count();
-    with_doc(|d| d.editor.move_pages(&pages, to));
-    a.thumbs.choose((first..first + pages.len()).collect());
-    pages_changed();
-    go_to(first);
-    thumbs::reveal(first);
+    let on = !a.view.thumbs.is_visible();
+    a.view.thumbs.show(on);
+    if a.doc.is_none() {
+        a.view.thumbs.pane.scroll.set_visible(false);
+        show_state();
+    }
 }

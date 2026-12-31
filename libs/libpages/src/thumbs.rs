@@ -4,7 +4,7 @@ use crate::layout::Layout;
 use crate::pictures::Pictures;
 use crate::pixels::{blend, copy, fill, frame_box};
 use crate::{Host, PageView, Pane};
-use alloc::{format, vec, vec::Vec};
+use alloc::{collections::BTreeMap, format, vec, vec::Vec};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -23,6 +23,8 @@ pub struct Thumbs {
     visible: bool,
     /// In their order. Empty: the current page.
     chosen: Vec<usize>,
+    /// The pages as they were, so that chosen ones are found again.
+    order: Vec<u64>,
     pictures: Pictures,
     layout: Layout,
     pub(crate) dirty: bool,
@@ -38,7 +40,7 @@ impl Thumbs {
         pane.scroll.set_dock(ui::DOCK_LEFT);
         pane.scroll.set_size(SIDE, 300);
         pane.scroll.set_color(ui::theme::colors().sidebar_bg);
-        Thumbs { pane, visible: true, chosen: Vec::new(), pictures: Pictures::new(PIXELS), layout: Layout::default(), dirty: true, drag: None, single: None }
+        Thumbs { pane, visible: true, chosen: Vec::new(), order: Vec::new(), pictures: Pictures::new(PIXELS), layout: Layout::default(), dirty: true, drag: None, single: None }
     }
     pub fn is_visible(&self) -> bool {
         self.visible
@@ -60,9 +62,13 @@ impl Thumbs {
         self.chosen.clear();
         (self.drag, self.single) = (None, None);
     }
-    /// After the number of pages has changed.
-    pub(crate) fn keep(&mut self, pages: usize) {
-        self.chosen.retain(|p| *p < pages);
+    /// After pages came, went or moved: the same ones stay chosen.
+    pub(crate) fn keep(&mut self, of: &dyn Paged) {
+        let order: Vec<u64> = (0..of.pages()).map(|p| of.page_id(p)).collect();
+        let places: BTreeMap<u64, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        self.chosen = self.chosen.iter().filter_map(|p| places.get(self.order.get(*p)?).copied()).collect();
+        self.chosen.sort_unstable();
+        self.order = order;
         (self.drag, self.single) = (None, None);
     }
     pub(crate) fn arrange(&mut self, sizes: &[(f64, f64)]) {

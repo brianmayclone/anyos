@@ -83,6 +83,7 @@ impl PageView {
         self.close_field();
         self.pictures.clear();
         self.thumbs.clear();
+        self.thumbs.keep(of);
         self.press = Default::default();
         (self.page, self.asking, self.searching) = (0, false, false);
         self.layout = Layout::default();
@@ -166,7 +167,7 @@ impl PageView {
         if what.pages {
             self.press = Default::default();
             self.arrange(of, None);
-            self.thumbs.keep(of.pages());
+            self.thumbs.keep(of);
         }
         if what.close_edit {
             self.close_field();
@@ -178,9 +179,18 @@ impl PageView {
         if let Some(edit) = &what.edit {
             self.open_field(edit);
         }
-        if let Some((page, area)) = what.reveal {
-            self.reveal(page, area);
+        if let (Some(area), Some(field)) = (what.edit_area, &mut self.field) {
+            field.edit.area = area;
+            self.place_field();
         }
+        match what.reveal {
+            // Pages that came or moved are shown from their top.
+            Some((page, _)) if what.pages => self.go_to(page),
+            Some((page, area)) => self.reveal(page, area),
+            None => {}
+        }
+        // A change of the text or of the pages can begin the search again.
+        self.searching |= what.subject;
     }
 
     /// Ends an open input. False: a question is open, and the command that
@@ -202,6 +212,20 @@ impl PageView {
     pub fn searches(&mut self) {
         self.searching = true;
         self.dirty = true;
+    }
+    pub fn is_searching(&self) -> bool {
+        self.searching
+    }
+    /// A question about the document is open.
+    pub fn is_asking(&self) -> bool {
+        self.asking
+    }
+    /// The colours of the system are others now.
+    pub fn theme_changed(&mut self) {
+        let tc = ui::theme::colors();
+        self.main.scroll.set_color(tc.editor_bg);
+        self.thumbs.pane.scroll.set_color(tc.sidebar_bg);
+        self.redraw();
     }
 
     fn show_caret(&mut self) {
@@ -246,7 +270,7 @@ impl PageView {
             if let Some((page, area)) = progress.reveal {
                 self.reveal(page, area);
             }
-            self.dirty = true;
+            self.dirty |= progress.found > 0;
             news.found = true;
         } else if !self.thumbs.step(of) {
             self.ahead(of);

@@ -84,7 +84,8 @@ fn text_is_written_changed_and_kept() {
     p.set_tool(Tool::Text);
     let r = p.pointer(mouse(PointerKind::Down, 0, [40., 150.]));
     assert_eq!(r.edit.unwrap().kind, EditKind::Lines);
-    p.edited("Grüße\nzwei");
+    let grown = p.edited("Grüße\nzwei").edit_area.unwrap();
+    assert!(grown[3] - grown[1] > 28.);
     assert!(matches!(p.finish(), Finish::Done));
     assert_eq!((p.note().unwrap().text, p.tool()), ("Grüße\nzwei".into(), Tool::Select));
     let again = PdfPages::new(load(p.save().unwrap()), same);
@@ -251,6 +252,9 @@ fn found_places() {
     assert_eq!(p.found(), (3, Some(2)));
     p.find_next(false);
     assert_eq!(p.found(), (3, Some(0)));
+    // A change begins the search again, but nothing scrolls because of it.
+    p.undo();
+    p.redo();
     let found = p.marks(0).into_iter().filter(|m| matches!(m, Mark::Areas { colour: MarkColour::Found | MarkColour::FoundNow, .. })).count();
     assert_eq!(found, 3);
 }

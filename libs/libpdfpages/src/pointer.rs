@@ -3,7 +3,7 @@ use crate::{PdfPages, Tool};
 use alloc::{vec, vec::Vec};
 use libpages::layout::{around, from_page};
 use libpages::pixels::{between, handles};
-use libpages::{Command, Cursor, Key, Pointer, PointerKind, Reaction, Rect};
+use libpages::{Command, Key, Pointer, PointerKind, Reaction, Rect};
 use libpdf::{Path, Segment};
 use libpdfedit::{words, Kind, Shape};
 
@@ -78,7 +78,6 @@ impl PdfPages {
 
     pub(crate) fn on_pointer(&mut self, e: Pointer) -> Reaction {
         match e.kind {
-            PointerKind::Move if self.drag == Drag::None => Reaction { cursor: Some(self.cursor(&e)), ..Default::default() },
             PointerKind::Move => self.pull(&e),
             PointerKind::Up => self.release(),
             _ if e.button == 1 => self.press(&e),
@@ -90,23 +89,6 @@ impl PdfPages {
                 }
                 Reaction::subject()
             }
-        }
-    }
-
-    fn cursor(&self, e: &Pointer) -> Cursor {
-        match self.tool {
-            Tool::Text => return Cursor::Text,
-            Tool::Mark(_) => return Cursor::Text,
-            Tool::Pen | Tool::Shape(_) | Tool::Note => return Cursor::Cross,
-            Tool::Select => {}
-        }
-        match self.hit(e.over, e.over_at) {
-            Some(Hit { corner: Some(c), .. }) => if c % 2 == 0 { Cursor::ResizeDown } else { Cursor::ResizeUp },
-            Some(Hit { fixed: false, .. }) => Cursor::Move,
-            Some(_) => Cursor::Arrow,
-            None if self.field_at(e.over, e.over_at).is_some() => Cursor::Hand,
-            None if words::on_text(&self.drawing(e.over).letters, self.to_file(e.over, e.over_at)) => Cursor::Text,
-            None => Cursor::Arrow,
         }
     }
 
@@ -170,8 +152,10 @@ impl PdfPages {
         let inside = [p[0].clamp(c[0], c[2]), p[1].clamp(c[1], c[3])];
         if let Drag::Text { from, .. } = self.drag {
             let to = words::nearest(&self.drawing(page).letters, p);
+            let before = self.chosen.is_some();
             self.chosen = (to != from).then(|| (page, to.min(from)..to.max(from)));
-            return Reaction::subject();
+            // Menus only have to know whether there is something.
+            return if before == self.chosen.is_some() { Reaction::redraw() } else { Reaction::subject() };
         }
         let mut drag = core::mem::replace(&mut self.drag, Drag::None);
         let mut lifted = false;

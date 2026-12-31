@@ -1,9 +1,10 @@
 //! Opening, saving and printing.
-use crate::{app, changed, commands, dialogs, search, ui, Doc, Tool};
+use crate::{app, changed, dialogs, ui, Doc, HOST};
 use anyos_std::i18n::{t, tf};
 use anyos_std::{fs, String, Vec};
 use libpdf::{font, Document, Substitutes};
-use libpdfedit::{Editor, Shape};
+use libpages::Paged;
+use libpdfpages::PdfPages;
 use ui::Widget;
 
 fn name_of(path: &str) -> &str {
@@ -49,24 +50,18 @@ pub fn open(path: &str) {
     }
     document.substitutes = substitutes();
     document.file_mut().jpeg = Some(jpeg);
-    let mut editor = Editor::new(document);
-    editor.show_values();
     let a = app();
-    a.doc = Some(Doc { editor, path: path.into(), name: name_of(path).into(), agreed: false });
-    a.paint.forget(true);
-    a.thumbs.choose(Vec::new());
-    a.thumbs.pages_changed();
-    (a.page, a.chosen, a.note, a.tool) = (0, None, None, Tool::Select);
-    a.layout.pages.clear();
-    a.side.scroll.set_visible(a.thumbs.visible);
-    search::again();
+    let doc = a.doc.insert(Doc { pdf: PdfPages::new(document, t), path: path.into(), name: name_of(path).into() });
+    a.find.set_text("");
+    a.again = None;
+    a.view.opened(&doc.pdf);
+    a.view.thumbs.show(a.view.thumbs.is_visible());
     changed();
-    a.main.scroll_to(0, 0);
 }
 
 /// The new bytes of the file. Says so if they cannot be made.
 fn bytes() -> Option<Vec<u8>> {
-    let made = app().doc.as_ref()?.editor.save();
+    let made = app().doc.as_ref()?.pdf.save();
     if made.is_err() {
         warn(t("The changes could not be written. The file was not changed."));
     }
@@ -89,9 +84,9 @@ pub fn save() {
         return;
     }
     let path = doc.path.clone();
-    if doc.editor.is_changed() && bytes().is_some_and(|data| write(&path, &data)) {
+    if doc.pdf.is_changed() && bytes().is_some_and(|data| write(&path, &data)) {
         if let Some(doc) = &mut a.doc {
-            doc.editor.mark_saved();
+            doc.pdf.mark_saved();
         }
     }
     changed();
@@ -107,7 +102,7 @@ pub fn save_as() -> bool {
     let Some(path) = ask_place(&name) else { return false };
     let done = bytes().is_some_and(|data| write(&path, &data));
     if let Some(doc) = a.doc.as_mut().filter(|_| done) {
-        doc.editor.mark_saved();
+        doc.pdf.mark_saved();
         doc.name = name_of(&path).into();
         doc.path = path;
     }
@@ -118,7 +113,7 @@ pub fn save_as() -> bool {
 /// Runs `then` when no change can be lost any more.
 pub fn leave(then: fn()) {
     match &app().doc {
-        Some(doc) if doc.editor.is_changed() => dialogs::unsaved(&doc.name, then),
+        Some(doc) if doc.pdf.is_changed() => dialogs::unsaved(&doc.name, then),
         _ => then(),
     }
 }
@@ -127,13 +122,13 @@ pub fn add_pages() {
     let Some(path) = choose(t("Add pages from a file…"), "pdf") else { return };
     let Ok(data) = fs::read_to_vec(&path) else { return warn(t("This file could not be read.")) };
     let a = app();
-    let at = a.thumbs.chosen(a.page).last().map_or(0, |p| p + 1);
+    let at = a.view.chosen().last().map_or(0, |p| p + 1);
     let Some(doc) = &mut a.doc else { return };
-    match doc.editor.insert_file(at, data) {
-        Some(count) => {
-            a.thumbs.choose((at..at + count).collect());
-            commands::pages_changed();
-            crate::go_to(at);
+    match doc.pdf.insert_file(at, data) {
+        Some((count, done)) => {
+            HOST.react(done);
+            a.view.thumbs.choose((at..at + count).collect());
+            changed();
         }
         None => warn(t("The pages of this file cannot be added.")),
     }
@@ -142,14 +137,14 @@ pub fn add_pages() {
 pub fn extract() {
     let a = app();
     let Some(doc) = &a.doc else { return };
-    let pages = a.thumbs.chosen(a.page);
+    let pages = a.view.chosen();
     let stem = doc.name.rsplit_once('.').map_or(doc.name.as_str(), |n| n.0);
     let name = tf("{} – page {}.pdf", &[&stem, &(pages[0] + 1)]);
     let Some(path) = ask_place(&name) else { return };
     if path == doc.path {
         return warn(t("Choose another name, or the open file would be replaced."));
     }
-    match doc.editor.extract(&pages) {
+    match doc.pdf.extract(&pages) {
         Some(data) => {
             write(&path, &data);
         }
@@ -161,13 +156,13 @@ pub fn print() {
     let a = app();
     let Some(doc) = &a.doc else { return };
     libprint::print(Some(&a.win), &doc.name, |options| {
-        let editor = &app().doc.as_ref()?.editor;
+        let pdf = &app().doc.as_ref()?.pdf;
         match options.range {
-            None => editor.save().ok(),
+            None => pdf.save().ok(),
             Some((first, last)) => {
-                let count = editor.document().pages().len();
+                let count = pdf.pages();
                 let pages: Vec<usize> = (first.max(1) as usize - 1..(last as usize).min(count)).collect();
-                editor.extract(&pages)
+                pdf.extract(&pages)
             }
         }
     });
@@ -177,35 +172,9 @@ pub fn insert_picture() {
     let Some(path) = choose(t("Insert picture"), "png,jpg,jpeg,gif,bmp,webp,tif,tiff") else { return };
     let Some(picture) = read_picture(&path) else { return warn(t("This file is not a supported picture.")) };
     let a = app();
-    let page = a.page;
+    let page = a.view.page();
     let Some(doc) = &mut a.doc else { return };
-    let area = middle(doc, page, picture.width as f64 * 0.75, picture.height as f64 * 0.75, 0.6);
-    let made = doc.editor.add_note(page, Shape::Picture { area, picture: &picture }, &Default::default());
-    placed(page, made);
-}
-/// A new note is chosen, so that it can be moved at once.
-pub fn placed(page: usize, note: Option<usize>) {
-    let a = app();
-    a.note = note.map(|n| (page, n));
-    a.chosen = None;
-    a.tool = Tool::Select;
-    commands::notes_changed(page);
-    changed();
-}
-/// A box in the middle of what is seen of the page, not larger than a part of it.
-/// `w` and `h` count as the page is shown.
-pub fn middle(doc: &Doc, page: usize, w: f64, h: f64, most: f64) -> libpdf::Rect {
-    let a = app();
-    let p = a.layout.pages[page];
-    let (pw, ph) = (p.w / a.layout.scale, p.h / a.layout.scale);
-    let part = (pw * most / w).min(ph * most / h).min(1.);
-    let (w, h) = (w * part * a.layout.scale, h * part * a.layout.scale);
-    let (_, y) = a.main.offset();
-    let (top, bottom) = (p.y.max(y as f64), (p.y + p.h).min(y as f64 + a.main.seen.1 as f64));
-    let cx = p.x + p.w / 2.;
-    let cy = ((top + bottom) / 2.).clamp(p.y + h / 2., (p.y + p.h - h / 2.).max(p.y + h / 2.));
-    let m = crate::layout::view(doc.editor.document(), page, p.x, p.y, p.w, p.h);
-    crate::layout::to_page(m, [cx - w / 2., cy - h / 2., cx + w / 2., cy + h / 2.])
+    HOST.react(doc.pdf.add_picture(page, a.view.seen_part(page), &picture));
 }
 
 fn jpeg(data: &[u8], width: usize, height: usize) -> Option<Vec<u32>> {

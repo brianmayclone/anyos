@@ -237,10 +237,7 @@ impl Paged for PdfPages {
         self.on_key(event)
     }
     fn edited(&mut self, text: &str) -> Reaction {
-        if let Some(open) = &mut self.open {
-            open.text = text.into();
-        }
-        Reaction::default()
+        self.write(text)
     }
     fn finish(&mut self) -> Finish {
         self.end_input()

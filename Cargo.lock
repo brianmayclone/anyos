@@ -3306,7 +3306,6 @@ dependencies = [
  "libimage_client",
  "libpages",
  "libpdf",
- "libpdfedit",
  "libpdfpages",
  "libpdfraster",
  "libprint",

@@ -55,6 +55,15 @@ impl PdfPages {
         })
     }
 
+    /// A change would end a signature, and the user was not asked yet.
+    pub fn has_to_ask(&self) -> bool {
+        self.signed && !self.agreed && self.editor.can_change()
+    }
+    /// Asks before a command that the program does itself.
+    pub fn ask(&mut self) -> Reaction {
+        self.ask_first(None).unwrap_or_default()
+    }
+
     pub(crate) fn on_answer(&mut self, yes: bool) -> Reaction {
         let Some(later) = self.later.take().filter(|_| yes) else { return Reaction::redraw() };
         // Only the question about the signature comes before the first change.
@@ -194,7 +203,14 @@ impl PdfPages {
         self.editor.note(self.note?.1)
     }
     pub(crate) fn style_index(&self) -> usize {
-        match self.tool {
+        self.index_of(self.tool)
+    }
+    /// The look that a tool gives to what it makes.
+    pub fn style_of(&self, tool: Tool) -> &Style {
+        &self.styles[self.index_of(tool)]
+    }
+    fn index_of(&self, tool: Tool) -> usize {
+        match tool {
             Tool::Text => 0,
             Tool::Mark(kind) => of_kind(kind),
             Tool::Pen => 4,
@@ -254,6 +270,10 @@ impl PdfPages {
         Reaction::subject()
     }
 
+    /// Says whether there is something to copy.
+    pub fn has_text(&self) -> bool {
+        self.chosen.is_some()
+    }
     /// The chosen text, for the clipboard.
     pub fn copy(&self) -> Option<String> {
         let (page, range) = self.chosen.clone()?;

@@ -156,6 +156,8 @@ pub struct Reaction {
     pub reveal: Option<(usize, Rect)>,
     pub cursor: Option<Cursor>,
     pub edit: Option<Edit>,
+    /// The open field needs this place now, because its text has grown.
+    pub edit_area: Option<Rect>,
     /// The open field is no longer needed.
     pub close_edit: bool,
     pub ask: Option<Question>,
@@ -185,6 +187,7 @@ impl Reaction {
             reveal: next.reveal.or(self.reveal),
             cursor: next.cursor.or(self.cursor),
             edit: next.edit.or(self.edit),
+            edit_area: next.edit_area.or(self.edit_area),
             ask: next.ask.or(self.ask),
             link: next.link.or(self.link),
         }

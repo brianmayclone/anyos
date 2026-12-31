@@ -20,8 +20,8 @@ enum What {
     Field(usize, Vec<(String, String)>),
     /// Text on the page, a new one without an object.
     Text(Option<usize>),
-    /// The text behind the sign of a note.
-    Note(Option<usize>),
+    /// The text behind the sign of a note. A new one has a place for its sign.
+    Note(Option<usize>, [f64; 2]),
 }
 
 impl Open {
@@ -60,7 +60,19 @@ impl PdfPages {
     }
     pub(crate) fn begin_note(&mut self, page: usize, p: [f64; 2]) -> Reaction {
         let area = self.beside([p[0], p[1], p[0] + 20., p[1] + 20.]);
-        self.begin(Open { page, what: What::Note(None), area, text: String::new() }, 0., EditKind::Lines)
+        self.begin(Open { page, what: What::Note(None, p), area, text: String::new() }, 0., EditKind::Lines)
+    }
+
+    pub(crate) fn write(&mut self, text: &str) -> Reaction {
+        let size = self.note().map_or(self.styles[0].size, |n| n.style.size);
+        let Some(open) = &mut self.open else { return Reaction::default() };
+        open.text = text.into();
+        if !matches!(open.what, What::Text(_)) {
+            return Reaction::default();
+        }
+        let mut area = open.area;
+        area[3] = area[3].max(area[1] + self.editor.text_height(text, area[2] - area[0], size));
+        Reaction { edit_area: Some(area), ..Default::default() }
     }
 
     /// The line of the page with the chosen text, if it can be changed.
@@ -86,7 +98,7 @@ impl PdfPages {
                 self.begin(Open { page, what: What::Text(Some(object)), area: shown, text: note.text }, note.style.size, EditKind::Lines)
             } else {
                 let area = self.beside(shown);
-                self.begin(Open { page, what: What::Note(Some(object)), area, text: note.text }, 0., EditKind::Lines)
+                self.begin(Open { page, what: What::Note(Some(object), [0.; 2]), area, text: note.text }, 0., EditKind::Lines)
             };
         }
         let Some((page, line)) = self.chosen_line() else { return Reaction::default() };
@@ -156,7 +168,7 @@ impl PdfPages {
                     self.touch_notes();
                 }
             }
-            What::Text(None) | What::Note(None) if text.trim().is_empty() => self.tool = Tool::Select,
+            What::Text(None) | What::Note(None, _) if text.trim().is_empty() => self.tool = Tool::Select,
             What::Text(None) => {
                 self.warn_letters(&text);
                 let (style, b) = (self.styles[0].clone(), open.area);
@@ -167,8 +179,8 @@ impl PdfPages {
                 let made = self.editor.add_note(page, Shape::Text { area, text: &text }, &style);
                 self.placed(page, made);
             }
-            What::Note(None) => {
-                let at = self.to_file(page, [open.area[0] - 6. * self.reach - 20., open.area[1]]);
+            What::Note(None, sign) => {
+                let at = self.to_file(page, *sign);
                 let made = self.editor.add_note(page, Shape::Note { at, text: &text }, &self.styles[6].clone());
                 self.placed(page, made);
             }
@@ -176,7 +188,7 @@ impl PdfPages {
                 self.editor.remove_note(page, *object);
                 self.note = None;
             }
-            What::Text(Some(object)) | What::Note(Some(object)) => {
+            What::Text(Some(object)) | What::Note(Some(object), _) => {
                 if self.editor.note(*object).is_some_and(|n| n.text != text) {
                     if matches!(open.what, What::Text(_)) {
                         self.warn_letters(&text);

@@ -49,11 +49,6 @@ impl PageView {
                 self.main.extent.add(&text);
                 if let Some(host) = self.host {
                     text.on_text_changed(move |e| host.written(e.text()));
-                    text.on_key_down(move |e| {
-                        if e.keycode == ui::KEY_ESCAPE {
-                            host.finish();
-                        }
-                    });
                 }
                 text.set_cursor(edit.text.len() as u32);
                 ui::Control::from_id(text.id())
