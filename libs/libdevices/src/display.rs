@@ -160,8 +160,10 @@ pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
     };
     let _ = cancel(id);
     if end == Live::Active {
-        // A card without the desktop is still starting.
-        for _ in 0..100 {
+        // A card without the desktop is still starting. Drivers with 3D, which
+        // bring libraries for programs, may take much longer.
+        let full = choice(&folder(id)).split(|b| *b == b'\n').any(|l| l.starts_with(b"user="));
+        for _ in 0..if full { 1200 } else { 60 } {
             if state(at) != "starting" {
                 break;
             }
