@@ -1312,12 +1312,12 @@ Apollo Lake and Gemini Lake: numbers and timing only checked on the host, no suc
 <a id="driver-input-notebook-keys"></a>
 ### Notebook special keys
 
-ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functions. Run against models only. Keys of other vendors are not supported.
+ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functions. Keys of the Intel HID event filter (INT33D5 and successors) and the Intel virtual buttons (INT33D6), which many notebooks of Dell, HP and others use. Run against models only. The tablet position of convertibles is not evaluated. Keys that arrive only through WMI are not supported.
 
-- **Models** `IBM0068`, `LEN0068`, `LEN0268`, `VPC2004`
+- **Models** `IBM0068`, `LEN0068`, `LEN0268`, `VPC2004`, `INT33D5`, `INTC1051`, `INTC1054`, `INTC1070`, `INTC1076`, `INTC1077`, `INTC1078`, `INTC107B`, `INTC10CB`, `INTC10CC`, `INTC10F1`, `INTC10F2`, `INT33D6`
 - **License** MIT
 - **Source** [drivers/platform/acpi_events.h](../drivers/platform/acpi_events.h)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/events.c](../tests/power/events.c)
+- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/events.asl](../tests/power/events.asl), [tests/power/events.c](../tests/power/events.c)
 
 <a id="driver-input-ps2"></a>
 ### PS/2 controller

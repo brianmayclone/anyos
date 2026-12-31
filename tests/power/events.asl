@@ -41,6 +41,43 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "EVENTS", 1) {
             Name (_HID, "VPC2004")
             Name (_STA, Zero)
         }
+        // Intel's event filter: the functions in FUNS go through _DSM, the
+        // others are methods. ON, ARR and LODS show what the host switched on.
+        Device (HIDD) {
+            Name (_HID, "INTC1070")
+            Name (FUNS, Buffer (2) { 0x59, 0x02 })
+            Name (MODE, Zero)
+            Name (ON, Zero)
+            Name (ARR, Zero)
+            Name (LODS, Zero)
+            Name (CAPS, 0x60000)
+            Name (KEY, Zero)
+            Method (_DSM, 4, Serialized) {
+                If (LNotEqual (Arg0, ToUUID ("eeec56b3-4442-408f-a792-4edd4d758054"))) { Return (Buffer (1) { 0 }) }
+                If (LNotEqual (Arg1, One)) { Return (Buffer (1) { 0 }) }
+                If (LEqual (Arg2, Zero)) { Return (FUNS) }
+                If (LEqual (Arg2, 3)) { Store (DerefOf (Index (Arg3, 0)), ON) Return (Zero) }
+                If (LEqual (Arg2, 4)) { Return (KEY) }
+                If (LEqual (Arg2, 6)) { Store (DerefOf (Index (Arg3, 0)), ARR) Return (Zero) }
+                If (LEqual (Arg2, 9)) { Return (CAPS) }
+                Return (Buffer (1) { 0 })
+            }
+            Method (SETO, 1) { Store (Arg0, ON) }
+            Method (SETC, 1) { Store (Arg0, CAPS) }
+            Method (SETM, 1) { Store (Arg0, MODE) }
+            Method (HDMM, 0) { Return (MODE) }
+            Method (HDSM, 1) { Store (Add (Arg0, 0x10), ON) }
+            Method (HDEM, 0) { Return (KEY) }
+            Method (BTNC, 0) { Return (0x1F) }
+            Method (BTNE, 1) { Store (Add (Arg0, 0x100), ARR) }
+            Method (HEBC, 0) { Return (Zero) }
+            Method (BTNL, 0) { Increment (LODS) }
+        }
+        Device (VBTN) {
+            Name (_HID, "INT33D6")
+            Name (LODS, Zero)
+            Method (VBDL, 0) { Increment (LODS) }
+        }
         Device (GFX0) {
             Name (_HID, "ACPI0099")
             Device (LCD0) {
@@ -62,7 +99,7 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "EVENTS", 1) {
             Method (_REG, 2) { If (LEqual (Arg0, 3)) { Store (Arg1, REGS) } }
             OperationRegion (ERAM, EmbeddedControl, 0, 0x100)
             Field (ERAM, ByteAcc, NoLock, Preserve) {
-                Offset (0x20), ACIN, 8, LIDO, 8
+                Offset (0x20), ACIN, 8, LIDO, 8, NOTE, 8
             }
             Device (AC) {
                 Name (_HID, "ACPI0003")
@@ -81,6 +118,10 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "EVENTS", 1) {
                 Notify (\_SB.CPU0, 0x80)
             }
             Method (_Q26, 0) { Notify (AC, 0x80) }
+            // The number of the notification or key is in the controller.
+            Method (_Q40, 0) { Notify (\_SB.HIDD, NOTE) }
+            Method (_Q41, 0) { \_SB.HIDD.KEY = NOTE Notify (\_SB.HIDD, 0xC0) }
+            Method (_Q42, 0) { Notify (\_SB.VBTN, NOTE) }
             Method (_Q2A, 0) { If (REGS) { Notify (LID, 0x80) } }
             Method (_Q6A, 0) { \_SB.EC0.HKEY.MHKQ (0x101B) }
             Device (HKEY) {

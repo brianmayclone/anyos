@@ -115,6 +115,12 @@ fn test_power_button_without_a_desktop(ctx: &mut TestContext) {
         ctx.expect_true(!alone(7, 0, 900_000), "a desktop decides itself");
         ctx.expect_true(!alone(0, 900_000, 930_000), "the desktop may come back");
         ctx.expect_true(alone(0, 900_000, 960_000), "it did not come back");
+        // One press that the firmware reports in two ways
+        use crate::arch::x86::acpi_pm::events::repeated;
+        let last = core::sync::atomic::AtomicU64::new(0);
+        ctx.expect_true(!repeated(&last, 0), "the first press");
+        ctx.expect_true(repeated(&last, 60), "its second report");
+        ctx.expect_true(!repeated(&last, 160), "another press");
     }
     let _ = ctx;
 }

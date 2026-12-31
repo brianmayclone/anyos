@@ -96,10 +96,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Network chips that stopped sending are started again: Realtek with 2.5 to 10 Gbit/s, Intel I210 to I226 and I217 to I219, Atheros and Killer. So far this worked only for Realtek gigabit chips. The rest of the computer goes on meanwhile. Checked with models of the chips, not yet on real ones (#2713).
 - Wired network with Broadcom chips from the BCM5722 to the BCM57795, as in many notebooks and office computers from 2006 to 2014. Checked with a model of the chips, not yet on a real one. Chips with remote management are still missing (#2713).
 - Wired network with Atheros AR8131, AR8132, AR8151 and AR8152, as in many computers from 2009 to 2012. Checked with a model of the chips, not yet on a real one (#2713).
+- Device Manager shows the state of the Intel Management Engine on chipsets from the fourth Core generation on. Until now it did so on two chipsets only. Checked with models, not yet on a real one (#3074).
 - Wired network with Intel 82577, as in many business notebooks from 2010. Checked with a model of the chip, not yet on a real one (#2713).
 
 ### Keyboard, touchpads and audio
 
+- Special keys for brightness, volume and the radio switch work on notebooks that report them through Intel's button interfaces, as many of Dell and HP do. Checked with a model of the firmware, not yet on a real notebook (#3074).
 - After a short touchpad report with the same report ID, the next complete report sets a new starting position so the pointer does not jump.
 - HD Audio checks whether each speaker switched when headphones were plugged in or removed. It skips late codec replies before sending another command. If a reply never arrives, new commands to that codec remain blocked until the audio link resets.
 - HD Audio drops overwritten microphone samples when it detects that recording has overtaken the reader. A full turn of the recording buffer between position checks can still go undetected.
