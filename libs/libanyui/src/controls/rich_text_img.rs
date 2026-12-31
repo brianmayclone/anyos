@@ -40,6 +40,11 @@ impl ImageData {
         if w == self.pw && h == self.ph {
             return f(&self.pixels);
         }
+        // A tiny picture can be shown very large. Many of those must not stay
+        // in memory, so what is kept is in proportion to the picture itself.
+        if w as u64 * h as u64 > 4 * self.pw as u64 * self.ph as u64 {
+            return f(&resize(&self.pixels, self.pw, self.ph, w, h));
+        }
         let mut cache = self.cache.borrow_mut();
         let fresh = match &*cache {
             Some((cw, ch, _)) => *cw == w && *ch == h,
