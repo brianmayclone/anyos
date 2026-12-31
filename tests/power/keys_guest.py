@@ -7,7 +7,8 @@ computer from sleep, in a virtual machine.
 
 --kernel needs FATtools, see tests/compat/overlay_files.py.
 
-An own ACPI table brings INT33D6 and a WMI device. The battery is asked every
+An own ACPI table brings INT33D6, a WMI device and the ones of Panasonic and
+Fujitsu. The battery is asked every
 few seconds and then reports the key that the test has chosen. The pictures are
 for looking at them. This is a model of the firmware, not a notebook.
 """
@@ -25,7 +26,7 @@ from sleep_soak import SOURCE, put, until
 # push rax; the call for the power settings (726, 7) with "power button: turn off"
 # and "lid: sleep"; exit
 TURN_OFF = bytes.fromhex("5048c7c0d602000048c7c30700000049c7c2060000400f0548c7c0010000004831db0f05")
-LOUDER, MICROPHONE, POWER, ARM, LOUDER_WMI = 1, 2, 3, 4, 5
+LOUDER, MICROPHONE, POWER, ARM, LOUDER_WMI, DISPLAY, MICROPHONE_FLAG = 1, 2, 3, 4, 5, 6, 7
 
 
 def main():
@@ -59,7 +60,7 @@ def main():
                     time.sleep(1)
                     guest.screenshot(f"{name}-{shot}")
 
-            check(b"Intel=buttons WMI=1" in log(), "the keys were not found")
+            check(b"Intel=buttons WMI=1 own=1" in log(), "the keys were not found")
             guest.open_terminal()
             put(guest, "s", SOURCE)
             put(guest, "o", TURN_OFF)
@@ -67,6 +68,10 @@ def main():
             press(LOUDER, "louder")
             press(LOUDER_WMI, "louder-wmi")
             press(MICROPHONE, "microphone")
+            press(MICROPHONE_FLAG, "microphone-flag")
+            press(DISPLAY, "display")
+            guest.key("alt-f4")  # the settings, so that the terminal gets the keys again
+            time.sleep(2)
             press(POWER, "power")
             guest.key("esc")
             time.sleep(1)

@@ -42,7 +42,13 @@ works as a simple mouse today.
 | `dell-wmi`, `hp-wmi`, `asus-nb-wmi`, `acer-wmi`, `msi-wmi`, `huawei-wmi` | PNP0C14 | `drivers/platform/acpi_wmi_keys.h` | Model. The key table of older Dell in SMBIOS is missing |
 | `video` | Brightness keys of the display device | `drivers/platform/acpi_events.h` | Model |
 | `hid-asus`, `hid-lenovo`, `hid-ite` and similar | Special keys inside the HID keyboard | None | Missing beyond the standard usages |
-| `lg-laptop`, `samsung-galaxybook`, `samsung-laptop`, `sony-laptop`, `toshiba_acpi`, `fujitsu-laptop`, `panasonic-laptop`, `xiaomi-wmi`, `redmi-wmi`, `asus-laptop`, `eeepc-*`, `wireless-hotkey`, `asus-wireless`, `acer-wireless`, `dell-rbtn` | Interfaces of their own | None | Missing |
+| `lg-laptop`, `xiaomi-wmi`, `redmi-wmi` | PNP0C14 | `drivers/platform/acpi_wmi_keys.h` | Model. Keys for the reading mode, cut and screen capture have no function |
+| `toshiba_acpi` | TOS6200, TOS6207, TOS6208, TOS1900 | `drivers/platform/acpi_vendor_keys.h` | Model. Those with the WMI event 59142400 are left out, as in Linux. Models that need the Fn key to announce a key are missing |
+| `fujitsu-laptop` | FUJ02E3 | The same | Model. FUJ02B1 (brightness of old models) and the key names of four old models are missing |
+| `panasonic-laptop` | MAT0012, MAT0013, MAT0018, MAT0019 | The same | Model. Volume and mute only as far as the keyboard sends them |
+| `wireless-hotkey`, `acer-wireless`, `asus-wireless` | HPQ6001, WSTADEF, AMDI0051, LGEX0815, 10251229, ATK4001, ATK4002 | The same | Model |
+| `samsung-galaxybook` | SAM0426 to SAM0430 | None | Missing. Its keys come through the keyboard and need the control of the keyboard light and camera |
+| `samsung-laptop`, `sony-laptop`, `asus-laptop`, `eeepc-*`, `dell-rbtn` | Interfaces of their own | None | Missing |
 | `cros_ec_keyb` | Chromebooks | None | Missing |
 | `gpio_keys`, `soc_button_array` | Buttons of tablets and 2-in-1 | None | Missing |
 

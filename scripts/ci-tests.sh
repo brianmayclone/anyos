@@ -67,6 +67,9 @@ build/ci-tests/events build/ci-tests/events.aml
 iasl -p build/ci-tests/wmi tests/power/wmi.asl
 cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/wmi.c third_party/uacpi/source/*.c -o build/ci-tests/wmi
 build/ci-tests/wmi build/ci-tests/wmi.aml
+iasl -p build/ci-tests/vendor tests/power/vendor.asl
+cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/vendor.c third_party/uacpi/source/*.c -o build/ci-tests/vendor
+build/ci-tests/vendor build/ci-tests/vendor.aml
 rustc --edition 2021 -Awarnings --test -O drivers/gpu/intel/backlight.rs -o build/ci-tests/backlight
 build/ci-tests/backlight
 cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features host --lib

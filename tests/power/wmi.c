@@ -123,6 +123,25 @@ static void others(void)
     expect(EVENT_MIC_MUTE, 0x3e);
     number(0xe0, 3);
     nothing();
+
+    number(0xb0, 0x70);
+    expect(EVENT_SETTINGS, 0x70);
+    number(0xb1, 0x10000000);
+    expect(EVENT_KEYBOARD_LIGHT, 0x10000000);
+    number(0xb0, 0xf020000); /* reading mode */
+    nothing();
+    number(0xb2, 0);
+    expect(EVENT_FAVORITE, 0);
+    uint32_t redmi[8] = {0x1b01};
+    bytes(0xb3, redmi, sizeof redmi);
+    expect(EVENT_SETTINGS, 0x1b01);
+    redmi[0] = 0x11801;
+    bytes(0xb3, redmi, sizeof redmi);
+    expect(EVENT_FAVORITE, 0x11801);
+    bytes(0xb3, redmi, 31);
+    redmi[0] = 0x11901; /* released */
+    bytes(0xb3, redmi, sizeof redmi);
+    nothing();
 }
 
 int main(int argc, char **argv)
@@ -135,7 +154,7 @@ int main(int argc, char **argv)
     assert(anyos_power_init(read_ec, write_ec) && anyos_events_start() == 1);
     assert((anyos_events_summary() & 0xff) == 128);
     assert(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.WMI0", &wmi) == UACPI_STATUS_OK);
-    assert(wmi_keys.events == 7 && of("LIVE") == 0x11 && of("INIT") == 1);
+    assert(wmi_keys.events == 11 && of("LIVE") == 0x11 && of("INIT") == 1);
 
     dell();
     hp();
@@ -159,6 +178,6 @@ int main(int argc, char **argv)
     number(0xff, 0x7c);
     expect(EVENT_MIC_MUTE, 0x7c);
     uacpi_state_reset();
-    puts("PASS keys through WMI of Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo");
+    puts("PASS keys through WMI of Dell, HP, ASUS, Acer, MSI, Huawei, Lenovo, LG and Xiaomi");
     return 0;
 }

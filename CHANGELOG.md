@@ -115,6 +115,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Special keys for brightness, volume and the radio switch work on notebooks that report them through Intel's button interfaces, as many of Dell and HP do. Checked with a model of the firmware, not yet on a real notebook (#3074).
 - Special keys that notebooks of Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo report through WMI work, such as muting the microphone. Checked with a model of the firmware, not yet on real notebooks (#3074).
+- Special keys of LG, Panasonic, Toshiba, Dynabook, Fujitsu and Xiaomi notebooks work, such as display, brightness and muting the microphone, as do separate buttons for the radio. Checked with models of the firmware, not yet on a real notebook (#3074).
 - Touchpads of ELAN that use the protocol of their maker on I2C instead of HID move the pointer, scroll and tap. Firmware names them ELAN0600 and similar. Checked with an emulated touchpad, not yet on a real notebook (#3074).
 - After a short touchpad report with the same report ID, the next complete report sets a new starting position so the pointer does not jump.
 - HD Audio checks whether each speaker switched when headphones were plugged in or removed. It skips late codec replies before sending another command. If a reply never arrives, new commands to that codec remain blocked until the audio link resets.

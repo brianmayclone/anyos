@@ -11,6 +11,7 @@ fn build_aml() {
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_events.h");
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_intel_buttons.h");
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_wmi_keys.h");
+    println!("cargo:rerun-if-changed=../drivers/platform/acpi_vendor_keys.h");
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_sleep.h");
     println!("cargo:rerun-if-changed=../drivers/network/iwl_wifi/board.h");
     println!("cargo:rerun-if-changed=../drivers/usb4/osc.h");
