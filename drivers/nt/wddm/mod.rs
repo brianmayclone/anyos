@@ -16,6 +16,7 @@
 //! | `memory`, `schedule` | Bookkeeping for drivers with 3D |
 //! | `services.rs` | Time limits, reports, power, memory in one piece |
 //! | `setup.rs`, `work.rs` | Questions to such a driver, and work for its paging buffers |
+//! | `survey.rs` | What such a driver says about its card, for a start that only looks |
 //! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
 //! | `requests.rs` | What a driver with 3D asks for |
 //! | `trial_engine.rs` | For guests with a test driver only |
@@ -41,6 +42,7 @@ mod requests;
 mod schedule;
 mod services;
 mod setup;
+mod survey;
 mod trial;
 #[cfg(feature = "display-engine-guest-test")]
 mod trial_engine;
