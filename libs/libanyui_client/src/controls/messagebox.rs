@@ -70,9 +70,12 @@ impl MessageBox {
         Self::choice(anyos_std::i18n::t("Permission"), question, detail, action, theme::colors().accent, refuse, on_answer);
     }
 
-    /// Like [`MessageBox::ask`], with a title of its own.
-    pub fn question(title: &str, question: &str, detail: &str, action: &str, refuse: &str, on_answer: impl FnMut(bool) + 'static) {
-        Self::choice(title, question, detail, action, theme::colors().accent, refuse, on_answer);
+    /// Like [`MessageBox::ask`], with a title of its own. `owner` takes no
+    /// input until there is an answer. `lost` says that something goes away.
+    pub fn question(owner: &Window, title: &str, question: &str, detail: &str, action: &str, lost: bool, on_answer: impl FnMut(bool) + 'static) {
+        let tc = theme::colors();
+        let color = if lost { tc.destructive } else { tc.accent };
+        Self::choice(title, question, detail, action, color, anyos_std::i18n::t("Cancel"), on_answer).set_modal(owner);
     }
 
     fn choice(
@@ -83,7 +86,7 @@ impl MessageBox {
         color: u32,
         refuse: &str,
         on_answer: impl FnMut(bool) + 'static,
-    ) {
+    ) -> Window {
         const W: u32 = 420;
         const LINE_H: u32 = 18;
         let details = wrapped(detail, W - 86);
@@ -154,6 +157,7 @@ impl MessageBox {
                 answer(false);
             }
         });
+        win
     }
 }
 

@@ -282,6 +282,9 @@
   "apps/vnc-settings": [
     "apps/vnc-settings/Icon.ico"
   ],
+  "apps/pdfeditor": [
+    "apps/pdfeditor/Icon.ico"
+  ],
   "apps/screenshot": [
     "apps/screenshot/Icon.ico",
     "sysroot/System/media/icons/apps/screenshot.ico"
