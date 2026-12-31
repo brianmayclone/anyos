@@ -32,6 +32,16 @@ pub(super) struct Context {
 }
 static THREADS: Spinlock<Vec<(u32, &'static Context)>> = Spinlock::new(Vec::new());
 
+/// Those that ever had a thread. They stay for good.
+static DOMAINS: Spinlock<Vec<&'static Domain>> = Spinlock::new(Vec::new());
+
+/// The one whose driver code this thread runs, without its context: that thread
+/// holds the gate.
+fn entered() -> Option<&'static Domain> {
+    let tid = scheduler::current_tid();
+    DOMAINS.lock().iter().copied().find(|d| d.gate.is_owned_by_thread(tid))
+}
+
 /// Later routines of this thread run with this context.
 pub(super) fn replace(context: &'static Context) {
     let tid = scheduler::current_tid();
@@ -57,6 +67,11 @@ impl Context {
         let context: &'static Context =
             Box::leak(Box::new(Self { domain: Some(domain), ..Self::new() }));
         replace(context);
+        let mut all = DOMAINS.lock();
+        if !all.iter().any(|d| core::ptr::eq(*d, domain)) {
+            all.push(domain);
+        }
+        drop(all);
         domain.enter();
         context
     }
@@ -293,13 +308,18 @@ pub(super) fn finish() -> ! {
 /// requests to the device fail.
 pub(super) fn abandon(why: &str) -> ! {
     crate::serial_println!("NT driver: {}, device stopped", why);
-    if let Some(domain) = domain().or_else(super::own_domain) {
+    let domain = domain().or_else(entered);
+    if let Some(domain) = domain {
         domain.stop();
         super::ndis::quarantine(domain);
         super::wdf::quarantine(domain);
     }
     super::storport::quarantine();
-    super::release();
+    super::release(domain);
+    // `finish` finds the domain through the context, which may be missing.
+    if let Some(domain) = domain {
+        domain.exit();
+    }
     finish()
 }
 
@@ -385,9 +405,15 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
         return false;
     }
     if !known {
-        // Only this thread and its device end, not the whole system.
-        let known: Vec<u32> = THREADS.lock().iter().map(|(t, _)| *t).collect();
-        crate::serial_println!("NT driver: thread {} is not among those of drivers {:?}", scheduler::current_tid(), known);
+        // With the gate it is certain which device has to end instead of the system.
+        let threads: Vec<u32> = THREADS.lock().iter().map(|(t, _)| *t).collect();
+        crate::serial_println!(
+            "NT driver: thread {} on processor {} is not among those of drivers {:?}",
+            scheduler::current_tid(), crate::arch::hal::cpu_id(), threads
+        );
+        if entered().is_none() {
+            return false;
+        }
     }
     if wild {
         let caller = unsafe { (*rsp as *const u64).read_volatile() };
@@ -399,7 +425,7 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
         unsafe { core::arch::asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags)) };
         crate::serial_println!("NT driver:   address {:#x}", address);
     }
-    if !wild {
+    if !wild && super::memory::physical(*rip).is_some() {
         // Which instruction failed tells an empty pointer from a missing feature.
         let code: [u8; 8] = unsafe { (*rip as *const [u8; 8]).read_unaligned() };
         crate::serial_println!("NT driver:   instruction {:02x?}", code);
@@ -413,4 +439,42 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
 /// Driver code may use SSE registers. The rest of the kernel never does.
 pub(crate) fn uses_fpu(rip: u64) -> bool {
     super::memory::in_image(rip)
+}
+
+/// A driver crashes on a thread whose context is gone. The gate has to open for the
+/// other threads of its device.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_lost_context(ctx: &mut crate::kunit::TestContext) {
+    static DOMAIN: Spinlock<Option<&'static Domain>> = Spinlock::new(None);
+    static CAUGHT: AtomicBool = AtomicBool::new(false);
+    extern "C" fn crash() {
+        let domain = *DOMAIN.lock();
+        if let Some(domain) = domain {
+            Context::join(domain);
+            leave();
+            let mut stack = [0u64; 64];
+            let (mut rip, mut rsp) = (0xffff_f800_0000_1000, &raw mut stack[40] as u64);
+            CAUGHT.store(caught(&mut rip, &mut rsp), Ordering::Release);
+            crashed();
+        }
+        scheduler::exit_current(0);
+    }
+    fn caught(rip: &mut u64, rsp: &mut u64) -> bool {
+        entered().is_some() && domain().is_none() && intercept(rip, rsp, 13, 0)
+    }
+    let domain: &'static Domain = Box::leak(Box::new(Domain::new()));
+    *DOMAIN.lock() = Some(domain);
+    scheduler::spawn_worker(crash, 50, "nt_crash_test");
+    let end = pit::get_ticks().wrapping_add(2000);
+    while !domain.dead() && (end.wrapping_sub(pit::get_ticks()) as i32) > 0 {
+        pause(1);
+    }
+    let mut free = false;
+    while !free && (end.wrapping_sub(pit::get_ticks()) as i32) > 0 {
+        pause(1);
+        free = domain.gate.try_lock().is_some();
+    }
+    ctx.expect_true(CAUGHT.load(Ordering::Acquire), "the crash is caught");
+    ctx.expect_true(domain.dead(), "the device is stopped");
+    ctx.expect_true(free, "another thread gets the gate");
 }

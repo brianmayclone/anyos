@@ -206,8 +206,7 @@ unsafe extern "win64" fn pages_free(_: u64, wish: *const u8) -> u32 {
     let list = if wish.is_null() { 0 } else { field::<u64>(wish, 0) };
     let Some(run) = executive::find("MmFreePagesFromMdl").filter(|_| list != 0) else { return INVALID };
     call!(run, list);
-    // The list itself belongs to the caller of the kernel function, here to us.
-    super::super::memory::free(list as *mut u8);
+    // As with the function of the kernel, the driver frees the list itself.
     OK
 }
 

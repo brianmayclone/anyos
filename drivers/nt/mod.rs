@@ -5,6 +5,8 @@
 //! `driver.conf`. A driver only gets a device that nothing else claims.
 mod cng;
 mod context;
+#[cfg(feature = "kunit")]
+pub(crate) use context::test_lost_context;
 mod cx;
 mod dma;
 mod executive;
@@ -705,17 +707,11 @@ fn folder() -> Option<String> {
     let found = running.iter().find(|r| r.domain.is_some_and(|d| core::ptr::eq(d, own)));
     found.map(|r| r.folder.clone())
 }
-/// The domain of the device that this thread started, without its context
-fn own_domain() -> Option<&'static context::Domain> {
-    let tid = scheduler::current_tid();
-    RUNNING.lock().iter().find(|r| r.thread == tid).and_then(|r| r.domain)
-}
 /// Take the device of this driver thread out of service.
-fn release() {
+fn release(own: Option<&'static context::Domain>) {
     let tid = scheduler::current_tid();
     let device = {
         let mut running = RUNNING.lock();
-        let own = context::domain();
         let found = running.iter_mut().find(|r| {
             !r.leaving && (r.thread == tid
                 || matches!((r.domain, own), (Some(a), Some(b)) if core::ptr::eq(a, b)))
@@ -774,7 +770,7 @@ extern "C" fn worker() {
         if RUNNING.lock().iter().any(|r| r.thread == tid) {
             report(&device, why);
         }
-        release();
+        release(context::domain());
     }
     scheduler::exit_current(1);
 }
