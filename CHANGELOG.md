@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Desktop
+
+- The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
+
 ### Forger
 
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
