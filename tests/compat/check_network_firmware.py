@@ -45,7 +45,11 @@ def check(dist, pins):
         for index, name in enumerate(pins):
             targets[name] = Path(work) / str(index)
             command.extend(["-extract", name.upper(), targets[name]])
-        subprocess.run(command, check=True)
+        command.extend(["-find", WIFI.upper().rstrip("/"), "-type", "f"])
+        listing = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True)
+        expected = sorted(f"'{name.upper()}'" for name in pins if name.startswith(WIFI))
+        if sorted(listing.stdout.splitlines()) != expected:
+            raise ValueError("Unexpected WLAN file list in ISO")
         offset = 0
         seen = set()
         for row in entries[1:]:
