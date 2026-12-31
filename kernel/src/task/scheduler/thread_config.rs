@@ -50,9 +50,9 @@ pub fn set_thread_user_info(tid: u32, pd: PhysAddr, brk: u64) {
 /// half is shared. The page directory must stay valid while the thread runs.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn set_kernel_thread_page_table(pd: PhysAddr) {
-    let cpu_id = get_cpu_id();
-    // The guard also keeps this thread on the CPU until CR3 matches.
+    // Only with the guard does this thread stay on its CPU, until CR3 matches.
     let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
     let Some(sched) = guard.as_mut() else { return };
     let Some(idx) = sched.current_idx(cpu_id) else { return };
     let thread = &mut sched.threads[idx];
