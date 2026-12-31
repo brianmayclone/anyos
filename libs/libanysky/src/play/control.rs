@@ -150,6 +150,8 @@ impl Session {
                     self.toast(say!("Kopie angelegt: {}", name), GREEN);
                 }
             }
+            Act::Export => self.export(),
+            Act::Import => self.import(),
             Act::Leave(l) => self.leave(l),
             Act::Sure(Sure::Delete(id)) => {
                 self.shelf.remove(id);

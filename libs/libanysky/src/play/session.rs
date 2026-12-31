@@ -84,6 +84,10 @@ pub struct Session {
     pub quit: bool,
     /// Without a graphics card.
     pub weak: bool,
+    /// A saved game that goes out or comes in, for the program around the game to
+    /// take. It says how it went with `arrived`.
+    pub parcel: Option<super::parcel::Parcel>,
+    pub(super) waits: bool,
     /// The language of the computer.
     pub tongue: Tongue,
 
@@ -156,7 +160,7 @@ impl Session {
             bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, filter: 0, row_at: 0, chosen: None, sought: None,
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
-            title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, tongue: Tongue::German,
+            title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, tongue: Tongue::German,
             page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, rolled: true,
         }

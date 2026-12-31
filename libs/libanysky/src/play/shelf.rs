@@ -33,6 +33,8 @@ pub trait Folder {
 const MAGIC: &[u8; 8] = b"ANYSKY\x00\x01";
 const SETTINGS: &str = "settings.txt";
 pub const LONGEST: usize = 28;
+/// So many games are seen at once.
+pub const PAGE: usize = 6;
 
 /// What the list shows about a game.
 #[derive(Clone, PartialEq, Debug)]
@@ -90,6 +92,13 @@ pub fn clean(name: &str) -> String {
 }
 pub fn fits(c: char) -> bool {
     (' '..='~').contains(&c) || "äöüÄÖÜß".contains(c)
+}
+
+/// What a file outside of our folder is called: no signs that lead elsewhere.
+pub fn file_name(name: &str) -> String {
+    let plain: String = name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '-' }).collect();
+    let plain = plain.trim_matches([' ', '-']);
+    format!("{}.anysky", if plain.is_empty() { "anySky" } else { plain })
 }
 
 impl Shelf {
@@ -190,6 +199,48 @@ impl Shelf {
             self.folder.remove(&format!("{id}{end}"));
         }
         self.look();
+    }
+
+    /// The file of a game that can be read, and its name.
+    pub fn export(&mut self, id: u32) -> Option<(String, Vec<u8>)> {
+        [".anysky", ".old"].into_iter().filter_map(|end| self.folder.read(&format!("{id}{end}"))).find_map(|d| {
+            let (card, at) = unpack(id, &d)?;
+            save::read(&d[at..])?;
+            Some((card.name, d))
+        })
+    }
+
+    /// Take in a file from elsewhere as a game of its own. Nothing that is here
+    /// already makes room for it.
+    pub fn import(&mut self, data: &[u8]) -> Result<(u32, String), &'static str> {
+        // Somebody may have put files here in the meantime.
+        self.look();
+        let id = self.free();
+        let Some((card, mut world)) = unpack(id, data).and_then(|(c, at)| Some((c, save::read(&data[at..])?))) else {
+            return Err("Kein Spielstand, beschädigt oder aus einer neueren Version");
+        };
+        // The clock of the other computer may be ahead.
+        let stamp = card.stamp.min(self.now());
+        let name = self.unused(&card.name);
+        if self.store(id, &name, stamp, &mut world).is_none() {
+            self.folder.remove(&format!("{id}.new"));
+            return Err("Der Spielstand kann nicht gesichert werden");
+        }
+        self.look();
+        Ok((id, name))
+    }
+
+    /// This name, with a number behind it if another game has it.
+    fn unused(&self, name: &str) -> String {
+        let used = |n: &str| self.cards.iter().any(|c| c.name == n);
+        let mut out = String::from(name);
+        let mut n = 2;
+        while used(&out) {
+            let end = format!(" {n}");
+            out = name.chars().take(LONGEST - end.len()).collect::<String>() + &end;
+            n += 1;
+        }
+        out
     }
 
     /// A name nobody has yet.

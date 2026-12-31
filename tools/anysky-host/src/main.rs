@@ -32,6 +32,7 @@
 //!   map | tell         the island as text
 //!   shot name          writes name.png             time
 
+mod courier;
 mod demo;
 mod gl;
 mod pen;

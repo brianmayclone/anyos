@@ -705,3 +705,57 @@ fn a_flight_to_another_isle() {
     t.s.act(Act::Visit(1));
     assert!(!t.s.sails());
 }
+
+#[test]
+fn games_go_out_and_come_back_in() {
+    use libanysky::play::parcel::{Parcel, Reply};
+    let (here, there) = (Drawer::default(), Drawer::default());
+    here.0.borrow_mut().time = 5000;
+    there.0.borrow_mut().time = 1000;
+    let mut t = open(&here);
+    t.s.act(Act::Open(Window::New));
+    t.s.act(Act::Begin);
+    (t.s.name, t.s.world.crowns) = ("Dampf/..: Öl".into(), 4711);
+    t.s.act(Act::Open(Window::Saves));
+    t.s.act(Act::Row(t.s.game.unwrap()));
+    t.frame();
+    t.press(Act::Export);
+    let Some(Parcel::Send { name, data }) = t.s.parcel.take() else { panic!("nothing to send") };
+    assert_eq!(name, "Dampf---- Öl.anysky");
+    // One file after the other.
+    t.press(Act::Import);
+    assert!(t.s.parcel.is_none());
+    t.s.arrived(Reply::Sent(name));
+
+    // Into an empty folder, from the start screen, twice, on a clock that is behind.
+    let mut t = open(&there);
+    t.press(Act::Open(Window::Saves));
+    for name in ["Dampf/..: Öl", "Dampf/..: Öl 2"] {
+        t.press(Act::Import);
+        assert_eq!(t.s.parcel.take(), Some(Parcel::Fetch));
+        // Files put there by hand meanwhile are not overwritten.
+        there.0.borrow_mut().files.insert("7.anysky".into(), b"mine".to_vec());
+        t.s.arrived(Reply::Fetched(data.clone()));
+        t.frame();
+        let card = t.s.shelf.cards.iter().find(|c| Some(c.id) == t.s.row).unwrap();
+        assert_eq!((card.name.as_str(), card.stamp, card.crowns), (name, 1000, 4711));
+        assert_eq!(there.0.borrow_mut().read("7.anysky").unwrap(), b"mine");
+    }
+    t.press(Act::Load);
+    assert_eq!(t.s.world.crowns, 4711);
+
+    // Whatever is no whole game changes nothing.
+    let before = there.0.borrow().files.clone();
+    let mut bent = data.clone();
+    *bent.last_mut().unwrap() ^= 1;
+    for bad in [&data[..0], &data[..20], &data[..data.len() - 1], &bent[..], b"rubbish"] {
+        t.s.act(Act::Import);
+        t.s.parcel = None;
+        t.s.arrived(Reply::Fetched(bad.to_vec()));
+    }
+    assert_eq!(there.0.borrow().files, before);
+    there.1.set(true);
+    t.s.arrived(Reply::Fetched(data));
+    there.1.set(false);
+    assert_eq!(there.0.borrow().files, before, "a full disk");
+}
