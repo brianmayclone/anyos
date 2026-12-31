@@ -85,7 +85,7 @@ def run(args, work):
         accepted(f"driverctl package-try {AT}", b"tested once")
         accepted(f"driverctl package-remove {AT}", b"Removed")
         guest.command(f"cat {REQUEST}", 20, expected_status=1)
-        guest.command(f"ls {STORE}", 20, expected_status=1)
+        guest.command(f"ls {STORE}", 20, expected_status=2)
         print("PASS removal takes the package and the request", flush=True)
     log = (args.output / "verify.log").read_bytes()
     linux_gui.check(b"VioGpuDod: loaded" not in log, "the driver started")
