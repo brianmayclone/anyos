@@ -502,7 +502,7 @@ impl Controls {
             .store(incomplete as u32, Ordering::Release);
         if incomplete {
             win.set_title(&alloc::format!(
-                "WXE: document not loaded, Ctrl+S disabled - {}",
+                "Windows: document not loaded, Ctrl+S disabled - {}",
                 self.title
             ));
         } else {

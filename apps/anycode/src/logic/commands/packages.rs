@@ -88,7 +88,7 @@ fn spawn_node_package_task(args: &str, category: tasks::TaskCategory, label: &st
             if let Some(args) = crate::logic::workspace::node_command(&project.root, &args) {
                 let mut task =
                     tasks::Task::new(label, category, "/System/bin/lxe", &args, &project.root);
-                task.display_label = format!("LXE · npm {verb}");
+                task.display_label = format!("Linux · npm {verb}");
                 execute_task_direct(&task);
                 return;
             }

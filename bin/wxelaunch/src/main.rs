@@ -36,7 +36,7 @@ fn main() {
                 } else {
                     i18n::t("Could not open the app.")
                 };
-                anyos_std::ui::window::show_notification("WXE", reason, 8000);
+                anyos_std::ui::window::show_notification("Windows", reason, 8000);
             }
         }
         process::exit(1);

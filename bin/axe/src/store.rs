@@ -272,7 +272,7 @@ fn lock() -> Result<fs::File> {
         }
         // Somebody else only replaces files or reads the catalog.
         if sys::uptime_ms().wrapping_sub(start) > 20_000 {
-            return Err("Another AXE transaction is running");
+            return Err("Another Android app is being installed");
         }
         anyos_std::process::sleep(100);
     }

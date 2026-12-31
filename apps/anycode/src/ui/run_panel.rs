@@ -92,7 +92,7 @@ fn note(label: &ui::Label, text: &str) {
 
 /// The command of a task without how it reaches the Linux environment.
 fn plain(command: &str) -> &str {
-    let command = command.strip_prefix("LXE · ").unwrap_or(command);
+    let command = command.strip_prefix("Linux · ").unwrap_or(command);
     command.strip_prefix("env ").unwrap_or(command)
 }
 

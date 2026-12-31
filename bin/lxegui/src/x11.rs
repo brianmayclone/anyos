@@ -1520,7 +1520,7 @@ impl Display {
                                         .title(xid)
                                         .and_then(|b| core::str::from_utf8(b).ok())
                                         .filter(|s| !s.is_empty())
-                                        .unwrap_or("LXE");
+                                        .unwrap_or("Linux");
                                     ui::show_notification(
                                         title,
                                         msg,

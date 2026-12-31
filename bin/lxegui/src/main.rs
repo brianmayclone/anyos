@@ -91,7 +91,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
             use anyos_std::i18n::{self, t};
             i18n::init();
             let win = ui::Window::new(t("Linux application"), -1, -1, 396, 120);
-            let label = ui::Label::new(if preparing { t("LXE prepares your Linux folder once.") } else { t("LXE is updating the Linux environment.") });
+            let label = ui::Label::new(if preparing { t("Your Linux folder is being prepared once.") } else { t("The Linux environment is being updated.") });
             label.set_position(16, 12);
             label.set_size(364, 22);
             win.add(&label);
@@ -195,7 +195,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
     let mut client = Client { tid, exit: None };
     let name = liblxecore::application_name(&config, program);
     let application = name.as_deref().unwrap_or_else(|| {
-        program.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("LXE")
+        program.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("Linux")
     });
     let screen = alloc::format!("{}:{}", if transport::is_local(listener.0) { "" } else { "127.0.0.1" }, display);
     liblxecore::running::announce(&config, program, &screen);

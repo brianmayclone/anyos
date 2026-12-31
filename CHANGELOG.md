@@ -39,6 +39,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- Windows, Linux, macOS and Android programs are called by these names. LXE Manager and LXE Shell are now Linux Manager and Linux Shell (#3070).
 - Two displays reporting the same monitor ID can keep separate scale and layout settings (#3069).
 - In the installer and in the setup of a new computer, Enter keeps working after a click beside the window (#2813).
 - The dialogs for opening and saving mark an error with a symbol and readable text instead of red letters (#2813).

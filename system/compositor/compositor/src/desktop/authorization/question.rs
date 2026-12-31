@@ -148,11 +148,11 @@ impl Question {
     fn maintenance(prompt: &Prompt, scale: u32) -> Self {
         let visit = prompt.system_image == 30;
         let app = match prompt.system_image {
-            1 => "LXE Manager",
+            1 => tr("Linux Manager", "Linux-Verwaltung"),
             2 => "App Store",
             3 => "Terminal",
-            4 => "LXE",
-            5 => "WXE",
+            4 => "Linux",
+            5 => "Windows",
             13 => tr("Own Drivers", "Eigene Treiber"),
             14 => tr("Settings", "Einstellungen"),
             15 => tr("macOS Apps", "macOS-Programme"),

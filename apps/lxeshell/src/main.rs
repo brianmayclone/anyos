@@ -27,7 +27,7 @@ fn main() {
         return;
     }
     anyos_std::i18n::init();
-    let win = anyui::Window::new("LXE Shell", -1, -1, 900, 640);
+    let win = anyui::Window::new(anyos_std::i18n::t("Linux Shell"), -1, -1, 900, 640);
     win.set_min_size(320, 200);
     setup::offer(&win, &availability);
     anyui::run();

@@ -168,7 +168,7 @@ fn launch(dir: &str, files: &str) -> ! {
         const CAP_PROCESS: u32 = 1 << 5;
         let name = dir.rsplit('/').next().unwrap_or(dir).trim_end_matches(".app");
         let reason = if process::get_capabilities() & CAP_PROCESS == 0 {
-            "This app needs System access to start MXE. Check its permissions in Settings under Apps."
+            "This app needs System access to start macOS programs. Check its permissions in Settings under Apps."
         } else {
             "The background process could not start."
         };

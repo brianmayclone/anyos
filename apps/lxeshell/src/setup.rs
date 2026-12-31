@@ -15,12 +15,12 @@ pub fn offer(win: &ui::Window, availability: &LxeShellAvailability) -> bool {
         LxeShellAvailability::Ready { .. } => return false,
         LxeShellAvailability::MissingRootfs { .. } => (
             "Run Linux apps on anyOS?",
-            "LXE adds a Debian environment for Linux programs.",
+            "This adds a Debian environment for Linux programs.",
             "Installation downloads packages from the internet.",
-            "Install LXE",
+            "Install",
         ),
         LxeShellAvailability::MissingBash { .. } => (
-            "Finish installing LXE",
+            "Finish setting up Linux",
             "The installation is not complete.",
             "Resume to download and install missing packages.",
             "Resume",
@@ -62,7 +62,7 @@ pub fn offer(win: &ui::Window, availability: &LxeShellAvailability) -> bool {
     panel.add(&install);
     install.on_click(move |_| {
         if process::launch_app(MANAGER, "lxemanager --install") == u32::MAX {
-            status.set_text(t("Couldn’t open LXE Manager."));
+            status.set_text(t("Couldn’t open Linux Manager."));
         } else {
             ui::quit();
         }

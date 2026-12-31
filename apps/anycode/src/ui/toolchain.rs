@@ -65,9 +65,9 @@ fn fill(list: &ui::ScrollView) {
                 .map(|tool| (tool.name, tool.description, tool.available))
                 .collect::<alloc::vec::Vec<_>>()
         ),
-        ("Linux  ·  LXE", alloc::vec![]),
+        ("Linux", alloc::vec![]),
         (
-            "Windows  ·  WXE",
+            "Windows",
             alloc::vec![(
                 "C#  ·  .NET SDK",
                 sdk_hint.unwrap_or("Windows .NET SDK"),
