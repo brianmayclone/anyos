@@ -3,7 +3,7 @@
 """First start of a maker's unmodified display driver on a real card in a VM.
 
     python3 tests/drivers/nt/card.py --driver FILE.sys --kernel KERNEL.elf --output DIR \\
-        --card 0000:01:00.0 [--limit 90] [--machine q35] [--trace 6] [--dry]
+        --card 0000:01:00.0 [--limit 90] [--machine q35] [--look | --trace] [--dry]
 
 The card must already belong to vfio-pci. This script never binds or unbinds a
 card, never loads or unloads a driver of the host and needs no rights of root.
@@ -26,9 +26,14 @@ STEPS = [
     ("loaded", b": loaded at "),
     ("registered", b"registered with version"),
     ("started", b"NT display: started, "),
+    ("engine", b"NT display: engine started, "),
+    ("first work done", b"NT display: the card has finished its first work"),
+    ("picture read back right", b"NT display: the card draws, proven"),
 ]
 ENDS = [b"DriverEntry failed", b"NT display: stopped", b"NT driver: exception", b"abandon", b"starting the device",
-        b"adding the device", b"PANIC", b"FATAL: ", b"panicked", b"is not the one that was ordered", b"order for a start ignored"]
+        b"adding the device", b"PANIC", b"FATAL: ", b"panicked", b"is not the one that was ordered", b"order for a start ignored",
+        b"NT display: no 3D with this card", b"did not finish its first work", b"NT display: no picture from the card",
+        b"NT display: the card draws"]
 SLOT = 8
 VIRTUAL = (0x1af4, 0x1050, 0x1af4, 0x1100, 1)
 
@@ -72,6 +77,7 @@ def main():
     cli.add_argument("--machine", choices=["pc", "q35"], default="pc")
     cli.add_argument("--bus", default="00", help="bus of the card in the guest, 01 or later with q35")
     cli.add_argument("--look", action="store_true", help="only ask about the card, give it no work, name all calls")
+    cli.add_argument("--trace", action="store_true", help="name all calls of the driver, and give the card work")
     cli.add_argument("--package", type=Path, help="folder of the driver package with its INF file and its settings")
     cli.add_argument("--with", dest="extra", action="append", default=[], metavar="NAME",
                      help="further file of the package that the driver reads, may be repeated")
@@ -92,7 +98,8 @@ def main():
     ids = dict(zip(names, VIRTUAL)) if args.rehearse else {n: read(args.card, n) for n in names}
     package = work / "driver.conf"
     package.write_text(f"service=nvlddmkm\nimage={args.driver.name}\nclass=display\n"
-                       f"match={ids['vendor']:04X}:{ids['device']:04X}\n")
+                       f"match={ids['vendor']:04X}:{ids['device']:04X}\n"
+                       + ("trace=6\n" if args.trace else ""))
     place = f"{args.bus}:{0 if args.machine == 'q35' else SLOT:02x}.0"
     order = work / "nt.display"
     order.write_text(f"{place} {ids['vendor']:04x}:{ids['device']:04x} "
