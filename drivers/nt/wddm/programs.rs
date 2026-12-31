@@ -10,7 +10,7 @@ use super::{
     user::{self, Adapter, Adapters, Escape, Luid, Status, INVALID_PARAMETER, NOT_SUPPORTED, SUCCESS},
 };
 use super::super::{storport::set, wdf::call};
-use crate::{fs::vfs::shm::Object, sync::spinlock::Spinlock};
+use crate::sync::spinlock::Spinlock;
 use alloc::{vec, vec::Vec};
 
 /// STATUS_DEVICE_REMOVED
@@ -20,10 +20,13 @@ const QUESTION: usize = 48;
 
 static HANDLES: Spinlock<Handles> = Spinlock::new(Handles::new());
 
-/// Memory of the kernel in the calling program, which it can only read
+/// Memory of a card in the calling program, as pieces of (address, bytes)
 pub(crate) trait Memory {
-    fn show(&self, pages: &Object) -> Option<u64>;
-    fn hide(&self, at: u64);
+    /// `combine`: write combining, for memory on the card
+    fn show(&self, pieces: &[(u64, u64)], write: bool, combine: bool) -> Option<u64>;
+    /// False if a part was not where `show` had put it. Then the memory has to
+    /// stay the program's until it ends.
+    fn hide(&self, at: u64, pieces: &[(u64, u64)]) -> bool;
 }
 
 /// The cards for the program with this address space

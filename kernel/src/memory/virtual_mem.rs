@@ -108,7 +108,7 @@ pub(crate) const PAGE_WRITABLE: u64 = 1 << 1;
 pub(crate) const PAGE_USER: u64 = 1 << 2;
 /// Page table entry flag: Page-level Write-Through.
 /// With PAT1 reprogrammed to WC, PWT=1 selects Write-Combining.
-const PAGE_PWT: u64 = 1 << 3;
+pub(crate) const PAGE_PWT: u64 = 1 << 3;
 /// Page directory/table flag: leaf entry maps a huge page.
 const PAGE_HUGE: u64 = 1 << 7;
 

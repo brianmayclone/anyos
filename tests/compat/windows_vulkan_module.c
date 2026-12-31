@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Loads the Vulkan driver of a card maker as the loader does, without a card
-// (#3105). Exit 77: loaded, and it says that there is no card. 78: it made an
+// (#3105). Exit 77: loaded, and it makes no instance without a card. 78: it made an
 // instance. Any other code is the step that failed, 100 + n for a VkResult -n.
 typedef unsigned U;
 typedef void *P;
@@ -42,7 +42,8 @@ void mainCRTStartup(void) {
     P instance = 0;
     result = create(&info, 0, &instance);
     say("instance ", (U)result);
-    if (result) ExitProcess(result == -9 ? 77 : 100 - result); // VK_ERROR_INCOMPATIBLE_DRIVER
+    // VK_ERROR_INCOMPATIBLE_DRIVER, or as NVIDIA 621.47 says it: VK_ERROR_INITIALIZATION_FAILED
+    if (result) ExitProcess(result == -9 || result == -3 ? 77 : 100 - result);
     Count devices = (Count)get(instance, "vkEnumeratePhysicalDevices");
     U count = 0;
     if (devices) say("devices result ", (U)devices(instance, &count, 0)), say("devices ", count);

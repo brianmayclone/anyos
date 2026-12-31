@@ -401,14 +401,10 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
         // The lock ends before the driver is called.
         let job = a.jobs.lock().pop_front();
         match job {
-            Some(job) => {
-                job(a);
-                rendering::publish(a);
-            }
+            Some(job) => job(a),
             None => {
                 // Programs see the end of their work in their fences.
                 a.engine.poll();
-                rendering::publish(a);
                 context::outside(|| context::pause(1));
             }
         }

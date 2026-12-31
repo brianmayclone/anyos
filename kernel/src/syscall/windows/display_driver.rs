@@ -1,9 +1,7 @@
 //! Calls of a Windows graphics driver in a program to its half in the kernel:
 //! service 0x0343 of `win32/display_driver.c`. What they mean and how they are
 //! checked is in drivers/nt/wddm/user.rs.
-use crate::drivers::gpu::service_fences::BOARD_BYTES;
 use crate::drivers::nt::display::{self, Memory, User, CALLS, PRIVATE_LIMIT};
-use crate::fs::vfs::shm::Object;
 use crate::syscall::{handlers::helpers, linux::vulkan_service};
 use crate::task::{abi::AbiPersonality, capabilities::CAP_DISPLAY, scheduler};
 use alloc::vec::Vec;
@@ -24,11 +22,16 @@ impl User for Caller {
 }
 
 impl Memory for Caller {
-    fn show(&self, pages: &Object) -> Option<u64> {
-        vulkan_service::show_page(pages)
+    fn show(&self, pieces: &[(u64, u64)], write: bool, combine: bool) -> Option<u64> {
+        vulkan_service::show_window(pieces, write, combine)
     }
-    fn hide(&self, at: u64) {
-        vulkan_service::hide(at, BOARD_BYTES);
+    fn hide(&self, mut at: u64, pieces: &[(u64, u64)]) -> bool {
+        let mut all = true;
+        for &(from, bytes) in pieces {
+            all &= vulkan_service::hide_window(at, from, bytes);
+            at += bytes;
+        }
+        all
     }
 }
 

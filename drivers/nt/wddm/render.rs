@@ -38,6 +38,7 @@ pub struct View {
     /// 0 is no limit.
     pub high: u64,
     pub write: bool,
+    pub execute: bool,
     pub protection: u64,
 }
 
@@ -48,12 +49,14 @@ pub trait Render {
     fn destroy_device(&self, device: u32) -> Result<()>;
     fn create_context(&self, device: u32, node: u32, private: &mut Vec<u8>) -> Result<u32>;
     fn destroy_context(&self, context: u32) -> Result<()>;
-    /// All or none. `common` belongs to all of them.
-    fn create_allocations(&self, device: u32, common: &[u8], list: &mut [Made]) -> Result<()>;
+    /// All or none. `common` belongs to all of them. As a `resource` they get a
+    /// name for all of them, otherwise it is 0.
+    fn create_allocations(&self, device: u32, common: Vec<u8>, list: &mut [Made], resource: bool) -> Result<u32>;
     fn destroy_allocations(&self, device: u32, list: &[u32]) -> Result<()>;
+    fn destroy_resource(&self, device: u32, resource: u32) -> Result<()>;
     fn create_paging_queue(&self, device: u32) -> Result<(u32, Fence)>;
     fn destroy_paging_queue(&self, queue: u32) -> Result<()>;
-    /// The value of the queue's fence that tells the end of its work so far
+    /// Raises the queue's fence, and returns its value.
     fn paged(&self, queue: u32) -> Result<u64>;
     fn resident(&self, queue: u32, list: &[u32]) -> Result<()>;
     fn evict(&self, device: u32, list: &[u32]) -> Result<()>;
@@ -158,7 +161,10 @@ fn run<U: User>(op: Op, c: &Call<U>, cards: &impl Render) -> Result<()> {
         Op::DestroyContext => cards.destroy_context(first),
         Op::CreateAllocation => create_allocations(c, first, cards),
         Op::DestroyAllocation | Op::DestroyAllocation2 => {
-            // Resources are only a name for several allocations, not kept here.
+            let (resource, count) = (c.word([4; 2]), c.word([16, 12]));
+            if resource != 0 {
+                return if count == 0 { cards.destroy_resource(first, resource) } else { Err(INVALID_PARAMETER) };
+            }
             cards.destroy_allocations(first, &c.handles([8; 2], [16, 12])?)
         }
         Op::CreatePagingQueue => {
@@ -253,7 +259,10 @@ fn create_allocations<U: User>(c: &Call<U>, device: u32, cards: &impl Render) ->
     // CreateResource, NonSecure and the hints for caches and clearing. Memory
     // that is shared, protected or already there needs more.
     const KNOWN: u32 = 1 | 1 << 2 | 1 << 8 | 1 << 9 | 1 << 14 | 1 << 18;
-    if c.word([56, 36]) & !KNOWN != 0 || c.word([8; 2]) != 0 {
+    let flags = c.word([56, 36]);
+    let resource = flags & 1 != 0;
+    // Without the first flag a resource would get more allocations later.
+    if flags & !KNOWN != 0 || c.word([8; 2]) != 0 || (!resource && c.word([4; 2]) != 0) {
         return Err(NOT_SUPPORTED);
     }
     let common = c.private([32, 20], [40, 24])?;
@@ -274,13 +283,14 @@ fn create_allocations<U: User>(c: &Call<U>, device: u32, cards: &impl Render) ->
         places.push((entry.at, entry.pointer([16, 8])));
         made.push(Made { handle: 0, private: entry.private([16, 8], [24, 12])? });
     }
-    cards.create_allocations(device, &common, &mut made)?;
+    let group = cards.create_allocations(device, common, &mut made, resource)?;
     let told = made.iter().zip(places).try_for_each(|(m, (at, data))| {
         if !m.private.is_empty() {
             write(c.user, data, &m.private)?;
         }
         write(c.user, at, &m.handle.to_le_bytes())
     });
+    let told = told.and_then(|_| if resource { c.give([4; 2], &group.to_le_bytes()) } else { Ok(()) });
     told.inspect_err(|_| {
         let all: Vec<u32> = made.iter().map(|m| m.handle).collect();
         _ = cards.destroy_allocations(device, &all);
@@ -293,7 +303,7 @@ fn place<U: User>(c: &Call<U>) -> Result<View> {
     if [at, low].iter().any(|a| a % PAGE != 0) || (high != 0 && high < low) {
         return Err(INVALID_PARAMETER);
     }
-    Ok(View { allocation: 0, offset: 0, bytes: 0, at, low, high, write: false, protection: 0 })
+    Ok(View { allocation: 0, offset: 0, bytes: 0, at, low, high, write: false, execute: false, protection: 0 })
 }
 
 fn map<U: User>(c: &Call<U>, queue: u32, cards: &impl Render) -> Result<()> {
@@ -311,6 +321,7 @@ fn map<U: User>(c: &Call<U>, queue: u32, cards: &impl Render) -> Result<()> {
         offset: bytes(offset)?,
         bytes: bytes(pages)?,
         write: flags & 1 != 0,
+        execute: flags & 2 != 0,
         protection: c.long([64; 2]),
         ..place(c)?
     };
