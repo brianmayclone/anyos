@@ -64,7 +64,7 @@ pub trait Book {
     fn page(&self, allocation: u32, index: u64) -> Option<u64>;
     /// Every range where a program sees it, with the number of its space
     fn uses(&self, allocation: u32) -> Vec<(u32, Range)>;
-    fn leaves(&self, space: u32, at: u64, end: u64) -> Result<Vec<Update>>;
+    fn leaves(&self, space: Option<u32>, at: u64, end: u64) -> Result<Vec<Update>>;
     /// A segment that only shows memory of the computer. Page tables then name these
     /// pages directly and not their place in the segment.
     fn aperture(&self, segment: u32) -> bool;
@@ -128,6 +128,10 @@ impl Pager {
     pub fn tables(&self) -> &Tables {
         &self.tables
     }
+    /// For more addresses of the system. The windows stay.
+    pub fn tables_mut(&mut self) -> &mut Tables {
+        &mut self.tables
+    }
 
     /// All operations for these steps. `Gone` needs none. After an error nothing
     /// may run, but `Memory` has moved the allocation already: the caller gives
@@ -139,12 +143,12 @@ impl Pager {
             match *step {
                 Step::Hide { allocation } => {
                     for (space, range) in book.uses(allocation) {
-                        view(&mut list, book, space, &range, None)?;
+                        view(&mut list, book, Some(space), &range, None)?;
                     }
                 }
                 Step::Show { allocation, at } => {
                     for (space, range) in book.uses(allocation) {
-                        view(&mut list, book, space, &range, Some(at))?;
+                        view(&mut list, book, Some(space), &range, Some(at))?;
                     }
                 }
                 Step::Save { allocation, from } => self.copy(&mut list, book, allocation, from, Some(false))?,
@@ -250,7 +254,7 @@ pub fn pointers(
 /// Makes one range of a program show memory at `place`, or nothing. Also for a
 /// new mapping of an allocation, with the place where it is at that time.
 pub fn view(
-    list: &mut Vec<Operation>, book: &impl Book, space: u32, range: &Range, place: Option<Place>,
+    list: &mut Vec<Operation>, book: &impl Book, space: Option<u32>, range: &Range, place: Option<Place>,
 ) -> Result<()> {
     let end = range.start + range.size;
     let mut mapped = None;
@@ -278,9 +282,9 @@ pub fn view(
             What::Memory { allocation, offset, protection, .. } => (Some((allocation, offset + index * PAGE)), protection),
             _ => (None, 0),
         };
-        list.push(change(book, Some(space), &update, range.start + index * PAGE, entries, of, protection)?);
+        list.push(change(book, space, &update, range.start + index * PAGE, entries, of, protection)?);
     }
-    list.push(Operation::Flush { space: Some(space), start: range.start, end });
+    list.push(Operation::Flush { space, start: range.start, end });
     Ok(())
 }
 

@@ -43,7 +43,7 @@ static u8 mapped[MOST / STEP];
 #define SWAP(s) (gpusim_large ? (s) >> 1 & 1 | (s) << 1 & 2 : (s))    // the test always calls the card 1
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
 static struct { u64 root, page, entry; } cache[CACHE];
-static struct context { u64 root; u32 system, used, slot, node; u64 state, saved; } contexts[16];
+static struct context { u64 root; u32 system, used, slot, node, works; u64 state, saved; } contexts[16];
 enum { PRIVATE = 24, PRESENT = 0x5c5c5c5c };                    // bytes that go with each work of a program
 enum { SAVED = 3 };                       // pages for the state of a context
 #define STATE(c) (0x5a5a000000000000ull + ((c) - contexts))
@@ -146,8 +146,10 @@ static u32 finished[32], stuck;                 // of each node the last work, a
 static void work(struct context *c, struct line *l, u32 count, u32 number) {
 	node = c->node;
 	// A context cannot work without its state.
-	for (u32 i = 0; !c->system && i < SAVED; i++) {
+	// That of the system on the large card is written by its first work.
+	for (u32 i = 0; (!c->system || gpusim_large) && i < SAVED; i++) {
 		u64 *state = (u64 *)look(c->root, c->state + i * PAGE, 1);
+		if (state && c->system && !c->works) continue;
 		if (!state || state[0] != STATE(c) || state[511] != STATE(c)) { report(4, number, 0); return; }
 	}
 	for (u32 i = 0; i < count; i++) {
@@ -156,6 +158,7 @@ static void work(struct context *c, struct line *l, u32 count, u32 number) {
 		if (result) { report(9, number, result); return; }
 	}
 	finished[c->node & 31] = number;
+	c->works++;
 	report(1, number, 0);
 }
 
@@ -266,7 +269,8 @@ static API u32 create_context(void *device, void *c) {
 		contexts[i].root = ~0ull;
 		contexts[i].system = AT(u32, c, 16) & 1;
 		contexts[i].node = AT(u32, c, 8);
-		if (!contexts[i].system) {
+		contexts[i].works = 0;
+		if (!contexts[i].system || gpusim_large) {
 			u8 wish[96], map[64], update[24];
 			for (int j = 0; j < 96; j++) ((volatile u8 *)wish)[j] = 0;
 			for (int j = 0; j < 64; j++) ((volatile u8 *)map)[j] = 0;
@@ -310,7 +314,7 @@ static API u32 create_context(void *device, void *c) {
 	return NO_MEMORY;
 }
 static API u32 destroy_context(struct context *c) {
-	if (!c->system) {
+	if (!c->system || gpusim_large) {
 		CB(ask3_t, 22)(SELF, (void *)c->saved);
 		allocations[c->slot].used = 0;
 	}
@@ -519,6 +523,7 @@ static void hide_all(void) { for (u32 i = 0; i < sizeof mapped; i++) see(i, -1);
 static API u32 reset(void *adapter) {
 	if (hung == 3) return INVALID;
 	hide_all();
+	for (int i = 0; i < 16; i++) contexts[i].works = 0;
 	for (int i = 0; i < VRAM / 8; i++) ((u64 *)vram)[i] = 0xa5a5a5a5a5a5a5a5;
 	for (int i = 0; i < WINDOW; i++) window[i] = 0;
 	for (int i = 0; i < CACHE; i++) cache[i].entry = 0;

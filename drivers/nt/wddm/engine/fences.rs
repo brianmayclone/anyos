@@ -137,7 +137,7 @@ impl<G: Ground> Engine<G> {
         if let Some(a) = self.books.allocations.get_mut(&id) {
             if let Some(shown) = a.seen.take() {
                 self.ground.let_go(shown.physical, a.bytes);
-                self.windows.borrow_mut().close(&self.ground, self.adapter, &self.books.card, &shown);
+                self.close_shown(&shown);
             }
         }
     }

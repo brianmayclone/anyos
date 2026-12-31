@@ -237,7 +237,7 @@ impl<G: Ground> Engine<G> {
         };
         let books = &self.books;
         let list = paging::pointers(&books.programs[&program].tables, &made, Some(program), books).and_then(|mut list| {
-            paging::view(&mut list, books, program, &range, place)?;
+            paging::view(&mut list, books, Some(program), &range, place)?;
             Ok(list)
         });
         match list {
@@ -286,7 +286,7 @@ impl<G: Ground> Engine<G> {
         for range in &old {
             if matches!(range.what, What::Memory { .. } | What::Computer { .. } | What::Zero) {
                 let gone = Range { what: What::Reserved, ..*range };
-                result = result.and_then(|_| paging::view(&mut list, &self.books, program, &gone, None));
+                result = result.and_then(|_| paging::view(&mut list, &self.books, Some(program), &gone, None));
             }
         }
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
