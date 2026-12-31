@@ -24,7 +24,7 @@ macro_rules! notes {
 notes! {
     None = "",
     Crash = "{} quit unexpectedly.",
-    LogStarted = "The computer started and began to write this log.",
+    LogStarted = "The computer started.",
     FileSaved = "{} was saved.",
     ProgramStarted = "{} was started.",
     ServiceStarted = "The service {} is running.",
@@ -42,6 +42,7 @@ notes! {
     WindowsNoService = "A Windows service could not start.",
     Statistics = "The system measured its own speed.",
     DriverDetail = "A driver reported details about a device.",
+    TaskStarted = "A scheduled task was started.",
 }
 
 /// After the first word that `name: ` or `[name] ` left over.
@@ -60,6 +61,7 @@ pub fn note(console: bool, program: &str, text: &str) -> Note {
     if !program.is_empty() {
         return match program {
             "ntpd" if text.starts_with("sync failed") || text.contains(" failed") || text.starts_with("failed to resolve") => Note::ClockNotSet,
+            "crond" if text.starts_with("executing ") => Note::TaskStarted,
             _ if text == "ready" || text.starts_with("ready ") || text.starts_with("started (TID ") => Note::ServiceStarted,
             _ => Note::None,
         };
@@ -136,7 +138,7 @@ pub(crate) fn console_level(program: &str, text: &str) -> Level {
     }
     match note(true, program, text) {
         Note::ClockNotSet | Note::PartFailed | Note::WindowsNoService | Note::LinuxFailed => return Level::Warning,
-        Note::KeyboardLayout | Note::ServiceStarted | Note::LogStarted | Note::FreeSpaceCorrected => return Level::Info,
+        Note::KeyboardLayout | Note::ServiceStarted | Note::LogStarted | Note::FreeSpaceCorrected | Note::TaskStarted => return Level::Info,
         Note::DiskSlow | Note::FileSaved | Note::DataReordered | Note::PartReady | Note::ProgramStarted | Note::LinuxEnded
         | Note::Statistics | Note::DeviceFound | Note::DriverDetail | Note::WindowsSettings => return Level::Technical,
         Note::None | Note::Crash => {}
@@ -145,8 +147,8 @@ pub(crate) fn console_level(program: &str, text: &str) -> Level {
     if warns || text.contains(" failed") || text.contains("could not ") || text.contains(" cannot ") {
         return Level::Warning;
     }
-    // Services say in a few words what they do. The kernel prints addresses.
-    if program.is_empty() || matches!(program, "compositor" | "sessionhost" | "svc" | "init") { Level::Technical } else { Level::Info }
+    // Without an explanation it is something for developers.
+    Level::Technical
 }
 
 #[cfg(test)]
@@ -189,7 +191,8 @@ mod tests {
         assert_eq!(console_level("", "[OK] GDT initialized"), Level::Technical);
         assert_eq!(console_level("ntpd", "failed to resolve pool.ntp.org"), Level::Warning);
         assert_eq!(console_level("", "FATAL: unrecoverable"), Level::Error);
-        assert_eq!(console_level("certd", "loaded 3 lists"), Level::Info);
+        assert_eq!(console_level("certd", "loaded 3 lists"), Level::Technical);
+        assert_eq!(console_level("crond", "executing [12:41] /System/bin/sh"), Level::Info);
         assert_eq!(console_level("", "Keyboard layout changed to DE"), Level::Info);
     }
 }
