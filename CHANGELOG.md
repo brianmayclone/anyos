@@ -105,7 +105,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows drivers in a setup are stored and listed as stopped. anyOS never starts them and tells the setup so (#2815).
 - 32-bit Windows programs download files from addresses with encoded characters such as %20 (#2815).
 - Older signatures of Microsoft are accepted again when their time stamp comes from the authority that Microsoft closed in 2025. Its list of withdrawn certificates is still checked (#2815).
-- A Windows program that reads the output of another one gets the exit code right after the output ends (#2815).
+- A Windows program that reads the output of another one gets its exit code as soon as the program has announced its end (#2815).
 - 32-bit Windows programs can show web pages through WebView2 and hold windows of other programs inside their own (#2815).
 - Windows Installer packages can let you choose folders, search the disk and INI files, change INI files, start services and programs, register file types and keep values that belong to other products (#2815).
 - Large 32-bit setup programs, such as the offline installer of WebView2, no longer fail at random for lack of address space (#2815).
