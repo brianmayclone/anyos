@@ -46,6 +46,12 @@ fn text_state_belongs_to_the_saved_state() {
 }
 
 #[test]
+fn text_that_is_not_seen_lacks_no_font() {
+    let shown = page("BT 3 Tr /F 10 Tf 20 50 Td (ab) Tj ET", FONT, &[]).show(0);
+    assert_eq!((shown.letters.len(), shown.lacks.len()), (2, 0));
+}
+
+#[test]
 fn names_tables_and_joined_letters() {
     let shown = page("BT /F 10 Tf (AB) Tj /G 10 Tf <00010002> Tj ET",
         "/Font << /F << /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [65 /fi /Zcaron] >> >>

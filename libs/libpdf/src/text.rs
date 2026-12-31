@@ -101,9 +101,6 @@ impl<'a> Artist<'a> {
             self.fonts.borrow_mut().insert(key, found.clone());
             found
         });
-        if !found.embedded {
-            self.drawing.lacks.insert(Lack::Font(shown_name(&found)));
-        }
         if found.unknown_codes {
             self.drawing.lacks.insert(Lack::Characters);
         }
@@ -249,6 +246,10 @@ impl<'a> Artist<'a> {
         }
         let mode = look.text.mode;
         if mode != 3 && mode != 7 {
+            // Text that only lies there to be found needs no font.
+            if !font.embedded {
+                self.drawing.lacks.insert(Lack::Font(shown_name(&font)));
+            }
             let (fill, stroke) = (matches!(mode & 3, 0 | 2), matches!(mode & 3, 1 | 2));
             self.paint(look, &path, fill, stroke, false);
         }
