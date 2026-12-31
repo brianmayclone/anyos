@@ -384,7 +384,19 @@ fn test_large_device_ranges(ctx: &mut TestContext) {
     let flags = 0x13 | virtual_mem::page_nx_flag();
     // The registers of a graphics card, then ranges with parts of large pages
     let ranges = [(0xc000_0000, 0x400_0000), (0x40_0010_1000, 0x50_1000), (0x40_001f_f000, 0x2000), (0x40_0000_0000, 0x3000)];
-    let mut last = 0;
+    // 32 GiB, as the memory of a large card. Its addresses are used again.
+    let card = (0x60_0000_0000, 32u64 << 30);
+    let mut places = [0; 20];
+    for at in &mut places {
+        *at = physmap::map_device(card.0, card.1, flags).unwrap_or(0);
+        let end = virtual_mem::virt_to_phys(VirtAddr::new(*at + card.1 - PAGE));
+        ctx.expect_true(*at != 0 && end == Some(card.0 + card.1 - PAGE), "memory of a large card");
+        physmap::unmap_device(*at, card.1);
+    }
+    ctx.expect_true(places.iter().all(|p| *p == places[0]), "addresses used again");
+    let both = [(); 2].map(|_| physmap::map_device(0xc000_0000, 0x20_0000, flags));
+    ctx.expect_true(matches!(both, [Some(a), Some(b)] if a.abs_diff(b) >= 0x40_0000), "a gap behind each");
+    both.into_iter().flatten().for_each(|at| physmap::unmap_device(at, 0x20_0000));
     for (from, bytes) in ranges {
         let Some(at) = physmap::map_device(from, bytes, flags) else {
             ctx.expect_true(false, "range mapped");
@@ -394,8 +406,6 @@ fn test_large_device_ranges(ctx: &mut TestContext) {
         ctx.expect_true((0..bytes / PAGE).all(|i| place(i * PAGE + 8) == Some(from + i * PAGE + 8)), "every page in order");
         ctx.expect_true(place(bytes).is_none(), "nothing behind it");
         ctx.expect_true(from % (2 << 20) == 0 || virtual_mem::virt_to_phys(VirtAddr::new(at - PAGE)).is_none(), "nothing before it");
-        ctx.expect_true(at > last, "addresses of its own");
-        last = at;
         physmap::unmap_device(at, bytes);
         ctx.expect_true((0..bytes / PAGE).all(|i| place(i * PAGE).is_none()), "all of it taken back");
     }
