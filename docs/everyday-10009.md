@@ -123,6 +123,18 @@ zeigte keine weiteren Einträge (#2985).
 | R046 | Everything | Everything 1.4.1.1032 x64 | ? | – | Offen. |
 
 
+## Nachtests der Alltagsaufgaben
+
+**M13 · DBeaver Community 26.3.1 für Apple Silicon**
+Auf 0.6.9436 öffnete sich der Editor, das Skript blieb leer (#2987).
+Nach dem Update auf 0.6.10009 scheiterten beide Starts aus dem Appmenü
+bereits vor dem Hauptfenster. Beide Male meldete Temurin 25.0.5.1+2
+einen Speicherzugriffsfehler in `libjvm.dylib`, zuerst in
+`SymbolTable::do_lookup`, danach in `NativeMovConstReg::set_data` (#3043).
+Die Ursache ist offen. Eingabe, Speichern und Wiederöffnen blieben
+ungeprüft. M13 gehörte wegen des erfolgreichen Erststarts nicht zu den
+zwölf Startnachtests.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
