@@ -91,6 +91,7 @@ pub(crate) fn key_pressed(
     st.last_keycode = keycode;
     st.last_char_code = char_code;
     st.last_modifiers = modifiers;
+    control::set_focus_from_end(keycode == control::KEY_TAB && modifiers & control::MOD_SHIFT != 0);
 
     let mut handled = false;
 

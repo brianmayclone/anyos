@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Surf
+
+- Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
+
 ### Android
 
 - Text that an Android app brings itself also shows a picture that it only uses as a background (#2901).
