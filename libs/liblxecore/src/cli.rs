@@ -115,7 +115,8 @@ pub fn run_cli(raw: &str) {
         None | Some("help") | Some("--help") | Some("-h") => usage(),
         Some("status") => status(&config),
         Some("init" | "setup") => {
-            if !init(&mut config, argv[0] == "init", verbose) {
+            // Only root can set the password of root.
+            if !init(&mut config, argv[0] == "init" && process::getuid() == 0, verbose) {
                 process::exit(1);
             }
         }
@@ -250,7 +251,7 @@ fn usage() {
     println!("Usage:");
     println!("  lxe [--verbose] status");
     println!("  lxe [--verbose] setup    (unattended Debian installation)");
-    println!("  lxe [--verbose] init    (also configure the Linux root password)");
+    println!("  lxe [--verbose] init    (also configure the Linux root password when run as root)");
     println!("  lxe [--verbose] repair");
     println!("  lxe desktop-install <claude-desktop | claude-code | chatgpt | code | slack-desktop | teams-web> [verified.deb]");
     println!("  lxe desktop-remove <claude-desktop | claude-code | chatgpt | code | slack-desktop>");

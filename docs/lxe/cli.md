@@ -277,7 +277,8 @@ the waiting window cancels just that launch.
 ## Quick start
 
 `lxe setup` installs the configured base packages without asking for a root
-password. Use `lxe init` in Terminal for interactive password configuration.
+password. When root runs `lxe init` in Terminal, it also asks for one. For
+other accounts both commands do the same, they cannot set it.
 If the base installs but the password prompt cannot run or `passwd` fails,
 `lxe init` exits with status 1. The installed base remains available.
 Retry password configuration with `lxe run /usr/bin/passwd root`.
@@ -592,8 +593,8 @@ list. The same publication rules apply to GPU runs.
 ## `lxe init`
 
 Creates the configured Linux base, writes minimal apt configuration,
-bootstraps the configured seed packages and then tries to start `passwd root`
-when the caller has an interactive terminal.
+bootstraps the configured seed packages. If root runs it in an interactive
+terminal, it then starts `passwd root`.
 
 ```sh
 lxe init
