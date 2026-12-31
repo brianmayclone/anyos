@@ -130,7 +130,7 @@ impl Adapter {
         let answer = Arc::new(Spinlock::new(None));
         let place = answer.clone();
         self.jobs.lock().push_back(Box::new(move |a: &Adapter| {
-            let result = work(a);
+            let result = super::tokens::for_others(|| work(a));
             *place.lock() = Some(result);
         }));
         loop {

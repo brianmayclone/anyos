@@ -30,6 +30,7 @@ mod client;
 #[allow(dead_code)] // for programs, #3105
 mod engine;
 mod ground;
+mod identity;
 mod keys;
 #[allow(dead_code)] // for programs, #3105
 mod memory;
@@ -46,6 +47,7 @@ mod services;
 mod setup;
 mod shares;
 mod survey;
+mod tokens;
 mod trial;
 #[cfg(feature = "display-engine-guest-test")]
 mod trial_engine;
