@@ -107,6 +107,18 @@ fn ranges_beyond_four_gigabytes() {
     assert_eq!(rtl::range((1 << 40) + 1), None);
 }
 
+#[test]
+fn wishes_beyond_four_gigabytes() {
+    for (bytes, align, kind) in [(0x1000u64, 0x1000u64, 3u8), (32 << 30, 32 << 30, 7), (1 << 32, 1 << 20, 7)] {
+        let mut entry = [0u8; 32];
+        let status = run!("RtlIoEncodeMemIoResource", (M, u8, u64, u64, u64, u64) -> u32, entry.as_mut_ptr(), 3, bytes, align, 5, 9);
+        let mut out = [0u64; 3];
+        let [a, low, high] = out.each_mut().map(|p| p as *mut u64);
+        let found = run!("RtlIoDecodeMemIoResource", (P, *mut u64, *mut u64, *mut u64) -> u64, entry.as_ptr(), a, low, high);
+        assert_eq!((status, entry[1], found, out), (0, kind, bytes, [align, 5, 9]));
+    }
+}
+
 unsafe extern "win64" fn order(_: M, a: P, b: P) -> u32 {
     let (a, b) = (a.cast::<u32>().read_unaligned(), b.cast::<u32>().read_unaligned());
     if a < b { 0 } else if a > b { 1 } else { 2 }

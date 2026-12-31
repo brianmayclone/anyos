@@ -425,6 +425,42 @@ unsafe extern "win64" fn range_write(entry: *mut u8, kind: u8, bytes: u64, start
     OK
 }
 
+/// `IO_RESOURCE_DESCRIPTOR`: length at 8, alignment at 12, lowest and highest
+/// address behind. Length and alignment count in the same units.
+unsafe extern "win64" fn wish_read(entry: *const u8, align: *mut u64, low: *mut u64, high: *mut u64) -> u64 {
+    let (kind, flags): (u8, u16) = (get(entry, 1), get(entry, 4));
+    let shift = match flags & 0xe00 {
+        0x200 if kind == 7 => 8,
+        0x400 if kind == 7 => 16,
+        0x800 if kind == 7 => 32,
+        _ => 0,
+    };
+    let values = [u64::from(get::<u32>(entry, 12)) << shift, get(entry, 16), get(entry, 24)];
+    for (out, value) in [align, low, high].into_iter().zip(values) {
+        if !out.is_null() {
+            out.write(value);
+        }
+    }
+    u64::from(get::<u32>(entry, 8)) << shift
+}
+unsafe extern "win64" fn wish_write(entry: *mut u8, kind: u8, bytes: u64, align: u64, low: u64, high: u64) -> u32 {
+    let small = |n: u64| u32::try_from(n).ok();
+    let coded = match (small(bytes), small(align)) {
+        (Some(bytes), Some(align)) if matches!(kind, 1 | 3 | 7) => Some((if kind == 7 { 3 } else { kind }, 0, bytes, align)),
+        _ if matches!(kind, 3 | 7) => [(8, 0x200u16), (16, 0x400), (32, 0x800)].into_iter().find_map(|(shift, flag)| {
+            let exact = |n: u64| small(n >> shift).filter(|u| u64::from(*u) << shift == n);
+            Some((7, flag, exact(bytes)?, exact(align)?))
+        }),
+        _ => None,
+    };
+    let Some((kind, flag, bytes, align)) = coded else { return INVALID };
+    entry.add(1).write(kind);
+    put(entry, 4, get::<u16>(entry, 4) & !0xe00 | flag);
+    put(entry, 8, [bytes, align]);
+    put(entry, 16, [low, high]);
+    OK
+}
+
 // ---- RTL_GENERIC_TABLE ----------------------------------------------------------------------------------
 // The driver supplies comparison and memory. Elements form one sorted chain in
 // the list of the table, so a search walks it from the start.
@@ -546,6 +582,8 @@ pub fn find(name: &str) -> Option<u64> {
         "RtlAbsoluteToSelfRelativeSD" => to_relative as *const (),
         "RtlCmDecodeMemIoResource" => range_read as *const (),
         "RtlCmEncodeMemIoResource" => range_write as *const (),
+        "RtlIoDecodeMemIoResource" => wish_read as *const (),
+        "RtlIoEncodeMemIoResource" => wish_write as *const (),
         "RtlInitializeGenericTable" => table_start as *const (),
         "RtlLookupElementGenericTable" => table_find as *const (),
         "RtlInsertElementGenericTable" => table_insert as *const (),

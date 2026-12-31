@@ -5,21 +5,28 @@
 //! A driver sees one process, the system. What would reach into programs or
 //! change security answers with an error, never with a success it has not had.
 use super::{
-    context, kernel,
+    context, identities, kernel, library,
     memory::{self, Run},
     ndis::describe,
     storport::{field, set},
     system,
-    wdf::call,
+    wdf::{call, host},
+    wdm,
 };
-use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
-use alloc::{format, vec::Vec};
+use crate::{
+    arch::x86::{pad_host, pit},
+    drivers::pci,
+    sync::spinlock::Spinlock,
+    task::scheduler,
+};
+use alloc::{boxed::Box, format, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const OK: u32 = 0;
 const UNSUPPORTED: u32 = 0xc000_00bb;
 const NO_MEMORY: u32 = 0xc000_009a;
 const NOT_FOUND: u32 = 0xc000_0034;
+const BAD_HANDLE: u32 = 0xc000_0008;
 const NO_PROCESS: u32 = 0xc000_000b; // STATUS_INVALID_CID
 
 extern "win64" fn zero() -> u64 {
@@ -193,6 +200,80 @@ unsafe extern "win64" fn dpc_new(p: *mut u8, run: u64, argument: u64) {
 extern "win64" fn dpc_remove(p: u64) -> u8 {
     context::withdraw(p as usize).into()
 }
+/// A pulse sets the event for those who wait now. Waiting threads look for
+/// themselves, so it stays set until the first one saw it.
+unsafe extern "win64" fn event_pulse(p: *mut u8) -> i32 {
+    let old = field(p, 4);
+    kernel::set_event(p);
+    context::outside(|| context::pause(2));
+    kernel::reset_event(p);
+    old
+}
+unsafe extern "win64" fn event_new(handle: *mut u64, _access: u32, _names: u64, kind: u32, set: u8) -> u32 {
+    let p = memory::allocate(0x18);
+    if p.is_null() {
+        return NO_MEMORY;
+    }
+    kernel::object(p, (kind & 1) as u8, 0x18, set.into());
+    EVENTS.lock().push(p as u64);
+    handle.write(p as u64);
+    OK
+}
+/// Events whose handle is the address of the object
+static EVENTS: Spinlock<Vec<u64>> = Spinlock::new(Vec::new());
+fn event(handle: u64) -> Option<*mut u8> {
+    EVENTS.lock().contains(&handle).then_some(handle as *mut u8)
+}
+unsafe extern "win64" fn event_reset(handle: u64, old: *mut i32) -> u32 {
+    let Some(p) = event(handle) else { return BAD_HANDLE };
+    if !old.is_null() {
+        old.write(field(p, 4));
+    }
+    kernel::reset_event(p);
+    OK
+}
+unsafe extern "win64" fn event_wait(handle: u64, _alert: u8, limit: *const i64) -> u32 {
+    let Some(p) = event(handle) else { return BAD_HANDLE };
+    if context::wait(kernel::limit(limit), || kernel::take(p)) { OK } else { 0x102 }
+}
+unsafe extern "win64" fn timer_late(p: u64, due: i64, period: u32, _late: u32, dpc: u64) -> u8 {
+    wdm::find("KeSetTimerEx").map_or(0, |set| call!(set, p, due, period, dpc) as u8)
+}
+
+/// Configuration space. A driver may read that of every device, as bridges
+/// above its card matter to it, and change that of its own only.
+unsafe fn config(kind: u32, bus: u32, slot: u32, data: *mut u8, offset: u32, bytes: u32, write: bool) -> u32 {
+    let (Ok(bus), Some(end)) = (u8::try_from(bus), offset.checked_add(bytes)) else { return 0 };
+    let (device, function) = ((slot & 31) as u8, (slot >> 5 & 7) as u8);
+    let own = &host().device;
+    let mine = (own.bus, own.device, own.function) == (bus, device, function);
+    if kind != 4 || end > 256 || data.is_null() || (write && !mine) {
+        return 0;
+    }
+    let mut at = offset;
+    while at < end {
+        let width = [4u32, 2, 1].into_iter().find(|w| at % w == 0 && at + w <= end).unwrap_or(1);
+        let (place, mut raw) = (data.add((at - offset) as usize), [0u8; 4]);
+        if write {
+            raw[..width as usize].copy_from_slice(core::slice::from_raw_parts(place, width as usize));
+        }
+        let value = write.then(|| u32::from_le_bytes(raw));
+        let Some(read) = pci::config_access(bus, device, function, at as u8, width as u8, value) else {
+            return at - offset;
+        };
+        if !write {
+            place.copy_from_nonoverlapping(read.to_le_bytes().as_ptr(), width as usize);
+        }
+        at += width;
+    }
+    bytes
+}
+unsafe extern "win64" fn config_read(kind: u32, bus: u32, slot: u32, data: *mut u8, offset: u32, bytes: u32) -> u32 {
+    config(kind, bus, slot, data, offset, bytes, false)
+}
+unsafe extern "win64" fn config_write(kind: u32, bus: u32, slot: u32, data: *mut u8, offset: u32, bytes: u32) -> u32 {
+    config(kind, bus, slot, data, offset, bytes, true)
+}
 /// Drivers get no asynchronous calls. They must handle a refused one.
 unsafe extern "win64" fn apc_new(p: *mut u8) {
     p.write_bytes(0, 0x58);
@@ -265,6 +346,31 @@ unsafe extern "win64" fn plain_new(bytes: usize) -> u64 {
 }
 unsafe extern "win64" fn plain_free(address: u64, _bytes: usize) {
     system::contiguous_free(address, 0, 0);
+}
+/// A list for a part of what another one names
+unsafe extern "win64" fn pages_part(from: *const u8, to: *mut u8, address: u64, bytes: u32) {
+    let start = field::<u64>(from, 0x20) + u64::from(field::<u32>(from, 0x2c));
+    let offset = address.wrapping_sub(start);
+    let whole = u64::from(field::<u32>(from, 0x28));
+    let bytes = if bytes == 0 { whole.saturating_sub(offset) as u32 } else { bytes };
+    if offset > whole || u64::from(bytes) > whole - offset {
+        context::abandon("driver asked for a part outside a page list");
+    }
+    let next: u64 = field(to, 0);
+    describe(to, field::<u64>(from, 0x18) + offset, bytes);
+    set(to, 0, next);
+}
+/// Start and length of all memory. An empty entry ends the list, which the
+/// driver frees.
+unsafe extern "win64" fn all_memory() -> *mut u8 {
+    let ranges = pad_host::usable();
+    let p = memory::allocate((ranges.len() + 1) * 16);
+    if !p.is_null() {
+        for (i, (start, bytes)) in ranges.iter().enumerate() {
+            set(p, i * 16, [*start, *bytes]);
+        }
+    }
+    p
 }
 /// Lists are always mapped, so a reserved range only has to be a name.
 extern "win64" fn range_new(_bytes: usize, _tag: u32) -> u64 {
@@ -360,11 +466,43 @@ unsafe extern "win64" fn sid_text(out: *mut u8, sid: *const u8, allocate: u8) ->
     OK
 }
 
+/// The exported variable holds the address of the table.
+fn identities() -> usize {
+    static TABLE: Spinlock<Option<&'static u64>> = Spinlock::new(None);
+    let mut table = TABLE.lock();
+    let place = table.get_or_insert_with(|| Box::leak(Box::new(identities::table().as_ptr() as u64)));
+    *place as *const u64 as usize
+}
+static KIND: u64 = 0;
+unsafe extern "win64" fn list_first(head: *const u64) -> u64 {
+    head.add(1).read() & !15
+}
+// The kernel is built without floating point, so the argument stays in the
+// register where the driver put it.
+core::arch::global_asm!("anyos_nt_sqrt:", "sqrtsd xmm0, xmm0", "ret");
+unsafe extern "C" {
+    fn anyos_nt_sqrt();
+}
+
 pub(super) fn find(name: &str) -> Option<u64> {
     let f = match name {
         "MmHighestUserAddress" => &raw const HIGHEST_USER as usize,
         "MmUserProbeAddress" => &raw const USER_PROBE as usize,
         "KiBugCheckData" => BUGCHECK.as_ptr() as usize,
+        "SeExports" => identities(),
+        "ExSemaphoreObjectType" | "IoDeviceObjectType" | "PsProcessType" => &raw const KIND as usize,
+        "ExpInterlockedFlushSList" => library::list_flush as *const () as usize,
+        "FirstEntrySList" => list_first as *const () as usize,
+        "sqrt" => anyos_nt_sqrt as *const () as usize,
+        "HalGetBusDataByOffset" => config_read as *const () as usize,
+        "HalSetBusDataByOffset" => config_write as *const () as usize,
+        "IoBuildPartialMdl" => pages_part as *const () as usize,
+        "MmGetPhysicalMemoryRanges" => all_memory as *const () as usize,
+        "KePulseEvent" => event_pulse as *const () as usize,
+        "KeSetCoalescableTimer" => timer_late as *const () as usize,
+        "ZwCreateEvent" => event_new as *const () as usize,
+        "ZwResetEvent" => event_reset as *const () as usize,
+        "ZwWaitForSingleObject" => event_wait as *const () as usize,
         "ExInitializeResourceLite" => resource_new as *const () as usize,
         "ExDeleteResourceLite" => resource_delete as *const () as usize,
         "ExAcquireResourceExclusiveLite" => resource_exclusive as *const () as usize,
@@ -423,6 +561,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         // Nothing to do, nothing found, or refused: no asynchronous calls, no
         // administrator, no caches emptied, no callers recorded
         "KeInsertQueueApc"
+        | "EtwProviderEnabled"
+        | "ExGetPreviousMode"
         | "KeInvalidateAllCaches"
         | "KeSetImportanceDpc"
         | "KeStackAttachProcess"
@@ -444,7 +584,10 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "PsRemoveLoadImageNotifyRoutine"
         | "RtlCaptureStackBackTrace"
         | "SeTokenIsAdmin" => zero as *const () as usize,
-        "ZwOpenSection" => not_found as *const () as usize,
+        "ZwOpenSection"
+        | "IoOpenDeviceInterfaceRegistryKey"
+        | "RtlCheckRegistryKey"
+        | "RtlDeleteRegistryValue" => not_found as *const () as usize,
         "FsRtlRegisterFileSystemFilterCallbacks"
         | "IoEnumerateDeviceObjectList"
         | "ObOpenObjectByPointer"
