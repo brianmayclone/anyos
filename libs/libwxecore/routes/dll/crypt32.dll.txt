@@ -49,3 +49,4 @@ CertVerifyCertificateChainPolicy=forward:wxegdi.dll!CertVerifyCertificateChainPo
 CertStrToNameA=forward:wxegdi.dll!CertStrToNameA
 CertGetNameStringA=forward:wxegdi.dll!CertGetNameStringA
 CryptDecodeObjectEx=forward:wxegdi.dll!CryptDecodeObjectEx
+CertGetIssuerCertificateFromStore=forward:wxegdi.dll!CertGetIssuerCertificateFromStore

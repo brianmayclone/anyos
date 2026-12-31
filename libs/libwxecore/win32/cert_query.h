@@ -429,6 +429,35 @@ CertFindCertificateInStore(uintptr_t store, u32 encoding, u32 flags, u32 type, c
     return NULL; // CRYPT_E_NOT_FOUND from the enumeration
 }
 
+static int same_name(Bytes a, Bytes b) { return a.n == b.n && !__builtin_memcmp(a.p, b.p, a.n); }
+extern int wxe_code_issued(const AuthCertificate *, const AuthCertificate *);
+// The issuer of a certificate in a store. The caller names what to check, and
+// the flags that stay are the checks that failed.
+ContextPointer WIN(CertGetIssuerCertificateFromStore, 16)
+CertGetIssuerCertificateFromStore(uintptr_t store, ContextPointer subject, ContextPointer previous, u32 *flags) {
+    enum { SIGNATURE = 1, TIME = 2, REVOCATION = 4, NO_LIST = 0x10000 };
+    AuthCertificate own, other;
+    int known = subject && flags && !(*flags & ~(SIGNATURE | TIME | REVOCATION));
+    if (!known || !wxe_certificate_metadata((Bytes){subject->encoded, subject->size}, &own)) {
+        if (previous) CertFreeCertificateContext(previous);
+        error(87);
+        return NULL;
+    }
+    int self = same_name(own.issuer, own.subject);
+    ContextPointer c = self ? NULL : previous;
+    if (self && previous) CertFreeCertificateContext(previous);
+    while (!self && (c = CertEnumCertificatesInStore(store, c)))
+        if (wxe_certificate_metadata((Bytes){c->encoded, c->size}, &other) && same_name(other.subject, own.issuer)) break;
+    if (!self && !c) return NULL; // CRYPT_E_NOT_FOUND from the enumeration
+    if (self) other = own;
+    if ((*flags & SIGNATURE) && wxe_code_issued(&own, &other)) *flags &= ~SIGNATURE;
+    if ((*flags & TIME) && !CertVerifyTimeValidity(NULL, subject->info)) *flags &= ~TIME;
+    // Stores hold no revocation lists here.
+    if (*flags & REVOCATION) *flags = (*flags & ~REVOCATION) | NO_LIST;
+    if (self) error(0x80092007u); // CRYPT_E_SELF_SIGNED
+    return c;
+}
+
 // ---- Decoders
 static u32 decoder(const char *type) {
     static const struct { const char *id; u32 kind; } known[] = {
