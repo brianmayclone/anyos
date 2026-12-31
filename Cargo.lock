@@ -2166,6 +2166,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libdocument"
+version = "0.1.0"
+
+[[package]]
 name = "libentra"
 version = "0.1.0"
 dependencies = [
@@ -2497,6 +2501,10 @@ version = "0.1.0"
 
 [[package]]
 name = "librender_client"
+version = "0.1.0"
+
+[[package]]
+name = "librtf"
 version = "0.1.0"
 
 [[package]]
@@ -4168,6 +4176,17 @@ dependencies = [
  "anyos_std",
  "libconf_schema",
  "libshellcommon",
+]
+
+[[package]]
+name = "texts"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libprint",
+ "librtf",
 ]
 
 [[package]]

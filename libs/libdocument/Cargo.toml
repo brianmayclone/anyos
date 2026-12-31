@@ -1,0 +1,8 @@
+[package]
+name = "libdocument"
+version = "0.1.0"
+edition = "2021"
+description = "Text documents with styles, and their layout into pages"
+
+[lib]
+name = "libdocument"
