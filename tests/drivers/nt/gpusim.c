@@ -27,10 +27,10 @@ enum { direct = 0 };
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
 static struct { u64 root, page, entry; } cache[CACHE];
 static struct context { u64 root; u32 system, used, slot; u64 state, saved; } contexts[16];
-enum { PRIVATE = 24 };                     // bytes that go with each work of a program
+enum { PRIVATE = 24, PRESENT = 0x5c5c5c5c };                    // bytes that go with each work of a program
 enum { SAVED = 3 };                       // pages for the state of a context
 #define STATE(c) (0x5a5a000000000000ull + ((c) - contexts))
-static struct { u64 bytes; u32 used; } allocations[256];
+static struct { u64 bytes; u32 used, pitch; } allocations[256];
 static u32 hung, processes;               // hung: 1 for ever, 2 until it is stopped, 3 even after a reset
 static void *interface;                    // DXGKRNL_INTERFACE
 typedef API void (*notify_t)(void *, void *);
@@ -67,7 +67,7 @@ static u8 *look(u64 root, u64 address, int write) {
 	if (entry & 8) return (u8 *)(at + direct);
 	return at < VRAM ? vram + at : 0;
 }
-enum { SET = 1, REPEAT, FLUSH, COPY, FILL, SHOW, HANG, SLOW, BROKEN };
+enum { SET = 1, REPEAT, FLUSH, COPY, FILL, SHOW, HANG, SLOW, BROKEN, PART };
 static u32 again;                          // the work is one that was stopped before
 struct line { u32 kind, count; u64 a, b, c; };
 // 0 done, 1 hangs, otherwise the address that failed
@@ -95,6 +95,14 @@ static u64 execute(struct context *c, struct line *l) {
 	case SHOW:
 		if (l->count >= WINDOW) return ~0ull;
 		window[l->count] = l->a;
+		return 0;
+	case PART:                              // rows of c: bytes, distance at the source, at the target
+		for (u64 y = 0; y < l->count; y++) for (u64 x = 0; x < (l->c & 0xfffff); x += 4) {
+			u64 a = l->a + y * (l->c >> 20 & 0xfffff) + x, b = l->b + y * (l->c >> 40) + x;
+			u8 *from = look(c->root, a, 0), *to = look(c->root, b, 1);
+			if (!from || !to) return from ? b : a;
+			AT(u32, to, b & 4095) = AT(u32, from, a & 4095);
+		}
 		return 0;
 	case HANG: return 1;
 	case SLOW: return again ? 0 : 2;
@@ -296,12 +304,42 @@ static API u32 create_allocation(void *adapter, void *c) {
 		if (AT(u32, info, 8) != 16) return INVALID;
 		allocations[slot].used = 1;
 		allocations[slot].bytes = AT(u64, wish, 0);
+		allocations[slot].pitch = AT(u32, wish, 12);
 		AT(u32, info, 12) = PAGE;
 		AT(u64, info, 16) = AT(u64, wish, 0);
 		AT(u32, info, 40) = AT(u32, info, 44) = AT(u32, wish, 8);
 		AT(void *, info, 56) = allocations + slot;
 		AT(u32, info, 64) = 1;                // programs may look at it
 	}
+	return OK;
+}
+// The picture of an output has other rows than the one that the system writes to.
+static API u32 standard(void *adapter, void *s) {
+	u32 *what = AT(u32 *, s, 8), kind = AT(u32, s, 0), row = (what[0] * 4 + 255) & ~255u;
+	u8 *out = AT(u8 *, s, 16);
+	if (kind != 1 && kind != 2 || what[2] != 22) return INVALID;
+	AT(u32, s, 24) = 16;
+	AT(u32, s, 40) = 0;
+	if (!out) return OK;
+	if (kind == 1) row += 256; else what[3] = row;
+	AT(u64, out, 0) = (u64)row * what[1];
+	AT(u32, out, 8) = kind == 1 || what[1] & 1 ? 1 : 2;  // some are written on the card, some in an aperture
+	AT(u32, out, 12) = row;
+	return OK;
+}
+static API u32 present(struct context *c, void *p) {
+	struct line *l = AT(struct line *, p, 0);
+	u32 room = AT(u32, p, 8) / sizeof *l, *done = &AT(u32, p, 52);
+	u8 *list = AT(u8 *, p, 32);
+	if (AT(u32, p, 24) != PRIVATE || AT(u32, p, 108) != 1 || AT(u64, list, 0) || AT(u32, list, 32) & 1 || !(AT(u32, list, 56) & 1)) return INVALID;
+	AT(u64, AT(u8 *, p, 16), 0) = PRESENT;
+	u64 from = allocations[((AT(u64, list, 24) ^ 1) - (u64)allocations) / 16].pitch, to = allocations[((AT(u64, list, 48) ^ 1) - (u64)allocations) / 16].pitch;
+	for (; *done < AT(u32, p, 92); ++*done) {
+		int *r = AT(int *, p, 96) + 4 * *done;
+		if (!room--) { AT(void *, p, 0) = l; return 0xc01e0001; }
+		*l++ = (struct line){PART, r[3] - r[1], AT(u64, list, 40) + r[1] * from + r[0] * 4, AT(u64, list, 64) + r[1] * to + r[0] * 4, (u64)(r[2] - r[0]) * 4 | from << 20 | to << 40};
+	}
+	AT(void *, p, 0) = l;
 	return OK;
 }
 // NumAllocations, pAllocationList
@@ -383,7 +421,9 @@ static API u32 submit_virtual(void *adapter, void *s) {
 	again = AT(u32, s, 52) >> 7 & 1;
 	struct line *l = (struct line *)look(c->root, at, 0);
 	if (!l || (at & 4095) + AT(u32, s, 16) > PAGE) { report(9, number, at); return OK; }
-	work(c, (struct line *)((u8 *)l + (at & 4095)), AT(u32, s, 16) / sizeof *l, number);
+	l = (struct line *)((u8 *)l + (at & 4095));
+	if (l->kind == PART && (AT(u64, AT(u8 *, s, 24), 0) != PRESENT || AT(u32, s, 36))) { report(4, number, 0); return OK; }
+	work(c, l, AT(u32, s, 16) / sizeof *l, number);
 	return OK;
 }
 static API u32 nothing(void *adapter, void *p) { return OK; }
@@ -408,6 +448,7 @@ void gpusim_table(u64 *f) {
 	f[16] = (u64)query; f[17] = (u64)create_device; f[18] = (u64)create_allocation; f[19] = (u64)destroy_allocation;
 	f[25] = (u64)submit; f[26] = (u64)preempt; f[27] = (u64)build; f[31] = (u64)reset; f[32] = (u64)fine;
 	f[49] = (u64)destroy_device; f[50] = (u64)open_allocation; f[51] = (u64)close_allocation; f[57] = (u64)create_context; f[58] = (u64)destroy_context;
+	f[21] = (u64)standard; f[53] = (u64)present;
 	f[89] = (u64)submit_virtual; f[90] = (u64)set_root; f[95] = (u64)create_process; f[96] = (u64)nothing;
 }
 

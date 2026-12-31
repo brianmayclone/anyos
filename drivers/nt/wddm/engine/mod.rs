@@ -15,6 +15,7 @@
 //! | `fences.rs` | What programs see directly: fences and locked memory |
 //! | `driver.rs` | What the driver asks for while it is called |
 //! | `jobs.rs` | Work of programs, and resets |
+//! | `screen.rs` | The picture that an output shows |
 mod books;
 mod create;
 mod driver;
@@ -22,6 +23,7 @@ mod fences;
 mod jobs;
 mod line;
 mod memory;
+mod screen;
 
 use self::{
     books::{Books, Context, Fence, Job, Kept, Program},
@@ -127,6 +129,8 @@ pub struct Wish {
 
 pub use books::Foreign;
 pub use fences::Seen;
+#[allow(unused_imports)]
+pub use screen::{Mode, Rect, Scanout, Screen};
 pub use memory::Protect;
 
 pub struct Engine<G: Ground> {
