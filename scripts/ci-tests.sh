@@ -175,7 +175,7 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libpages --no-default-f
 cargo test --locked --target x86_64-unknown-linux-gnu -p libpdfpages --features host
 cargo test --locked --target x86_64-unknown-linux-gnu -p libsyslog --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libdocx -p libodt -p libmsdoc -p libiwork
-cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libcsv -p libxlsx -p libods -p libxls
+cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libcsv -p libxlsx -p libods -p libxls -p libnumbers
 cargo test --locked --target x86_64-unknown-linux-gnu -p libsheet -p libnumfmt -p libchart -p libsheetview
 tests/studio.sh
 python3 tests/anycode_git_sign_in.py

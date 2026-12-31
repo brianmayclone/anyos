@@ -1,0 +1,15 @@
+[package]
+name = "libnumbers"
+version = "0.1.0"
+edition = "2021"
+description = "Files of Numbers since 2013, read"
+
+[dependencies]
+libdocument = { path = "../libdocument" }
+libiwork = { path = "../libiwork" }
+libopc = { path = "../libopc" }
+libsheet = { path = "../libsheet" }
+
+[dev-dependencies]
+libxlsx = { path = "../libxlsx" }
+libzip = { path = "../libzip" }

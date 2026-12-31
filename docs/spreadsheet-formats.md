@@ -9,6 +9,7 @@ knows a program, all of them build and are tested on the host: `cargo +stable te
 | `libods` | ODS, OTS | yes | yes |
 | `libcsv` | CSV, TSV | yes | yes |
 | `libxls` | XLS, XLT of Excel 97 to 2003 | yes | no, saving makes an XLSX or ODS file |
+| `libnumbers` | Numbers since 2013 | yes | no, saving makes an XLSX or ODS file |
 
 ## Use
 
@@ -50,4 +51,21 @@ XLS files of Excel 95 and older and files with a password are refused with their
 stores 0 or an empty text in XLS files for results that it has not calculated, so its files are
 calculated again when they are opened.
 
-Not supported: XLSB, writing XLS, Numbers.
+## Numbers
+
+`libiwork` opens the package and reads the tables, `libnumbers` makes a workbook of them. The format
+is not published, so everything that is not understood is named as a loss.
+
+- A sheet of Numbers holds any number of tables. Each becomes a sheet of its own, `Sheet - Table` if
+  there are several
+- Taken over: values, number formats, fonts, fills, lines, sizes, joined cells, fixed titles, comments, links
+- Formulas show the result that the file holds and do not calculate again. Named as `formula`
+- Menus show the chosen text. Older files only store its place in the list; if the list is missing the
+  cell shows `#N/A`, not the place
+- Days before March of 1900 become texts, sheets cannot count them
+- Not taken over, but named: charts, pictures, text boxes, filters, conditional formats, lengths of time as `1h 5m`
+- Files with a password and files of Numbers '09 are refused with their own error
+
+Checked with real files of 2015, 2024 and 2026 against the previews in them.
+
+Not supported: XLSB, writing XLS, writing Numbers.

@@ -2552,6 +2552,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "libnumbers"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libiwork",
+ "libopc",
+ "libsheet",
+ "libxlsx",
+ "libzip",
+]
+
+[[package]]
 name = "libnumfmt"
 version = "0.1.0"
 dependencies = [
