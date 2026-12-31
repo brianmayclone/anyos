@@ -1,0 +1,8 @@
+[package]
+name = "libopc"
+version = "0.1.0"
+edition = "2021"
+description = "Packages of Office Open XML and OpenDocument files, and their XML"
+
+[dependencies]
+libzip = { path = "../libzip", features = ["embedded"] }

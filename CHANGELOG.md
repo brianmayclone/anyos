@@ -4,6 +4,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### anyCal
+
+- anyCal is new: a program for tables, with formulas, several sheets, number formats, sorting, filters, frozen rows and columns, charts and printing. (#3109)
+- It opens XLSX, ODS, CSV and XLS files and saves XLSX, ODS and CSV. What a kind of file cannot hold is named before saving. Macros are kept in XLSM files, but never run. (#3109)
+- A formula that anyCal does not know keeps the result of the file and is marked, instead of showing a wrong number. (#3109)
+
 ### Texts
 
 - Texts is a new, simple program for letters and notes. It opens and saves RTF files and plain text, with fonts, colours, lists, tables, pictures and links, finds and replaces text, and prints or saves as PDF. Parts of a file that it cannot keep are named before it saves, and it offers to save a copy. (#3094)

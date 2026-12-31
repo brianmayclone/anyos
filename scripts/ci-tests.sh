@@ -100,6 +100,8 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libshellcommon --featur
 cargo test --locked --target x86_64-unknown-linux-gnu -p anyos_std --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libwxeui --lib
+cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libcsv -p libxlsx -p libods -p libxls
+cargo test --locked --target x86_64-unknown-linux-gnu -p libsheet -p libnumfmt -p libchart -p libsheetview
 cargo test --locked --target x86_64-unknown-linux-gnu -p libsyslog --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libpdf -p libpdfedit --features libpdf/host,libpdfedit/host
 tests/studio.sh

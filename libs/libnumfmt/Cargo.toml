@@ -1,0 +1,8 @@
+[package]
+name = "libnumfmt"
+version = "0.1.0"
+edition = "2021"
+description = "Number formats of spreadsheets, dates, and numbers as people type them"
+
+[dependencies]
+libm = "=0.2.16"

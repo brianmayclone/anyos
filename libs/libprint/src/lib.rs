@@ -39,6 +39,13 @@ pub fn print(owner: Option<&Window>, title: &str, make: impl FnOnce(&PrintOption
     print_with_completion(owner, title, make, || {});
 }
 
+/// Like [`print`], but the dialog begins with other paper than the usual one.
+#[cfg(not(feature = "host"))]
+pub fn print_on(owner: Option<&Window>, title: &str, first: PrintOptions, make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static) {
+    let name = String::from(title);
+    PrintDialog::show(owner, title, first, move |choice| handle_choice(&name, choice, make));
+}
+
 /// Like [`print`], with one notification when the dialog and local work are
 /// over. Cancellation, owner loss and errors also finish the request. The
 /// callback can run synchronously. A queued job may still be printing.

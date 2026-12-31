@@ -1,0 +1,27 @@
+[package]
+name = "anycal"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib" }
+libanyui_client = { path = "../../libs/libanyui_client" }
+libfont_client = { path = "../../libs/libfont_client" }
+libcsv = { path = "../../libs/libcsv" }
+libole = { path = "../../libs/libole" }
+libods = { path = "../../libs/libods" }
+libpdfwrite = { path = "../../libs/libpdfwrite" }
+libprint = { path = "../../libs/libprint" }
+libnumfmt = { path = "../../libs/libnumfmt" }
+libsheet = { path = "../../libs/libsheet" }
+libsheetview = { path = "../../libs/libsheetview" }
+libzip = { path = "../../libs/libzip", features = ["embedded"] }
+libxls = { path = "../../libs/libxls" }
+libxlsx = { path = "../../libs/libxlsx" }
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
