@@ -174,6 +174,22 @@ impl Paper for Screen<'_> {
         }
         let from = part(&bitmap, crop);
         let (w, h) = ((from[2] - from[0]) as i64, (from[3] - from[1]) as i64);
+        if w < right - left && h < bottom - top {
+            let line = |y: i64| &bitmap.pixels[(from[1] + y as usize) * bitmap.width + from[0]..];
+            for y in top.max(0)..bottom.min(self.height as i64) {
+                let (row, down) = between(y - top, bottom - top, h);
+                let rows = [line(row), line((row + 1).min(h - 1))];
+                for x in left.max(0)..right.min(self.width as i64) {
+                    let (column, across) = between(x - left, right - left, w);
+                    let columns = [column as usize, (column + 1).min(w - 1) as usize];
+                    let four = [rows[0][columns[0]], rows[0][columns[1]], rows[1][columns[0]], rows[1][columns[1]]];
+                    let (colour, alpha) = mixed(four, across, down);
+                    let pixel = &mut self.pixels[y as usize * self.width + x as usize];
+                    *pixel = blend(*pixel, colour, alpha);
+                }
+            }
+            return;
+        }
         for y in top.max(0)..bottom.min(self.height as i64) {
             // The mean of all pixels that fall into one.
             let rows = span(y - top, bottom - top, h);
@@ -214,6 +230,30 @@ impl Paper for Screen<'_> {
             libfont_client::draw_string_buf(self.pixels.as_mut_ptr(), self.width as u32, self.height as u32, left as i32 + 4, y as i32, 0xFF4B_5563, 0, size, label);
         }
     }
+}
+
+/// Where a pixel of an enlarged picture lies: the source pixel before it, and how far
+/// it is on the way to the next one, in 256 parts.
+fn between(at: i64, of: i64, size: i64) -> (i64, u32) {
+    let place = (((2 * at + 1) * size * 128 / of) - 128).clamp(0, (size - 1) * 256);
+    (place / 256, (place % 256) as u32)
+}
+
+/// The colour and the alpha between four pixels: left, right, and the two below.
+fn mixed(four: [u32; 4], across: u32, down: u32) -> (u32, u32) {
+    let parts = [(256 - across) * (256 - down), across * (256 - down), (256 - across) * down, across * down];
+    let mut sum = [0u64; 4];
+    for (pixel, part) in four.into_iter().zip(parts) {
+        let alpha = (pixel >> 24) as u64 * part as u64;
+        sum[3] += alpha;
+        for (n, shift) in [16, 8, 0].into_iter().enumerate() {
+            sum[n] += (pixel >> shift & 255) as u64 * alpha;
+        }
+    }
+    if sum[3] == 0 {
+        return (0, 0);
+    }
+    (sum[..3].iter().fold(0u32, |c, s| c << 8 | (s / sum[3]) as u32), (sum[3] >> 16) as u32)
 }
 
 /// The source pixels of a target pixel, never more than 8.
