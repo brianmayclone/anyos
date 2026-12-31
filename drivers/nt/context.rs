@@ -165,6 +165,7 @@ pub(super) fn idle() -> bool {
 
 /// Reports on threads of a domain that stand still, while tracing.
 pub(super) extern "C" fn watch() {
+    let (mut stuck, mut others) = (false, 0);
     loop {
         pause(4000);
         let threads: Vec<_> = THREADS.lock().iter().map(|(t, c)| (*t, *c)).collect();
@@ -176,11 +177,28 @@ pub(super) extern "C" fn watch() {
                 tid, state, c.irql.load(Ordering::Relaxed),
                 domain.gate.is_owned_by_thread(tid), rip
             );
-            if domain.gate.is_owned_by_thread(tid) {
+            // A driver waits for itself when one thread keeps the others out.
+            let held = c.irql.load(Ordering::Relaxed) >= 2;
+            stuck |= held;
+            if domain.gate.is_owned_by_thread(tid) || (stuck && others < 60) {
+                others += 1;
                 show_calls(rsp);
             }
         }
+        crate::serial_println!("NT driver: most calls{}", super::calls::busiest());
     }
+}
+
+/// Runs a routine that others have to wait for, and names it if it takes long.
+pub(super) fn timed<T>(what: &str, routine: u64, run: impl FnOnce() -> T) -> T {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    let start = pit::elapsed_100ns();
+    let result = run();
+    let ms = (pit::elapsed_100ns() - start) / 10_000;
+    if ms >= 20 && super::trace::on() && TOLD.fetch_add(1, Ordering::Relaxed) < 300 {
+        crate::serial_println!("NT driver: {} {:#x} took {} ms", what, routine, ms);
+    }
+    result
 }
 
 /// Every five seconds: which threads wait, and where. Service threads of a

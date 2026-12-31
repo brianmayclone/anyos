@@ -31,6 +31,13 @@ pub(super) fn left(name: &dyn core::fmt::Debug, status: u32) {
         crate::serial_println!("NT left {:?}: {:#x}", name, status);
     }
 }
+/// Work items run on threads of their own. Which of them never ends?
+pub(super) fn work(what: &str, argument: u64) {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    if on() && TOLD.fetch_add(1, Ordering::Relaxed) < 600 {
+        crate::serial_println!("NT work {:#x} {} on thread {}", argument, what, crate::task::scheduler::current_tid());
+    }
+}
 /// The provider hands over its control block: next block at 0x10, session at
 /// 0x18, level at 0x29, flags at 0x2c.
 unsafe extern "win64" fn register(

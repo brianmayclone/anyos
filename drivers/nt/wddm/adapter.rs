@@ -342,19 +342,19 @@ impl Adapter {
         let pending = domain.line.pending.swap(0, Ordering::AcqRel);
         if device != 0 {
             for i in (0..32u32).filter(|i| pending & 1 << i != 0) {
-                context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i));
+                context::timed("interrupt", i.into(), || context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i)));
                 busy = true;
             }
             if self.dpc.swap(false, Ordering::AcqRel) {
-                context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device));
+                context::timed("DPC of the card", 0, || context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device)));
                 busy = true;
             }
         }
         while let Some((dpc, a, b)) = domain.call() {
-            context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
+            context::timed("DPC", dpc as u64, || context.at(DISPATCH, || kernel::run_dpc(dpc, a, b)));
             busy = true;
         }
-        busy | wdm::run_timers(self.host) | system::run_timers(domain, context)
+        busy | context::timed("timers", 0, || wdm::run_timers(self.host) | system::run_timers(domain, context))
     }
 }
 
