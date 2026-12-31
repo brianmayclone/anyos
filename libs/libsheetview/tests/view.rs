@@ -1,0 +1,255 @@
+//! Places, the pointer, the keys and the picture of a sheet.
+use libsheet::{place::{COLUMNS, ROWS}, sheet::Column, Area, At, SheetId, StyleId, Value, Workbook};
+use libsheetview::{paint, paint::Shown, view::Hit, Colours, Extras, Face, Frame, Letters, Selection, Source, View, Way};
+
+/// Every letter is a filled box, half as wide as the font is high.
+struct Boxes;
+impl Letters for Boxes {
+    fn width(&self, face: Face, text: &str) -> i32 {
+        text.chars().count() as i32 * face.size as i32 / 200
+    }
+    fn height(&self, face: Face) -> i32 {
+        face.size as i32 * 12 / 1000
+    }
+    fn ascent(&self, face: Face) -> i32 {
+        face.size as i32 / 100
+    }
+    fn draw(&self, pixels: &mut [u32], size: (u32, u32), at: (i32, i32), colour: u32, face: Face, text: &str) {
+        for y in at.1.max(0)..(at.1 + self.height(face)).min(size.1 as i32) {
+            for x in at.0.max(0)..(at.0 + self.width(face, text)).min(size.0 as i32) {
+                pixels[y as usize * size.0 as usize + x as usize] = colour;
+            }
+        }
+    }
+}
+
+struct Words<'a>(&'a libsheet::Sheet);
+impl Source for Words<'_> {
+    fn shown(&self, at: At) -> Shown {
+        match self.0.value(at) {
+            Value::Text(text) => Shown { text: text.to_string(), ..Shown::default() },
+            Value::Number(n) => Shown { text: n.to_string(), number: true, ..Shown::default() },
+            _ => Shown::default(),
+        }
+    }
+}
+
+fn book() -> (Workbook, SheetId) {
+    let mut book = Workbook::new();
+    let id = book.add_sheet("One").unwrap();
+    (book, id)
+}
+fn put(book: &mut Workbook, id: SheetId, at: &str, value: Value) {
+    book.load_value(id, At::parse(at).unwrap(), value, StyleId(0));
+}
+fn at(text: &str) -> At {
+    At::parse(text).unwrap()
+}
+fn view(book: &Workbook, percent: u32) -> View {
+    let mut view = View::new(&book.sheets()[0], &book.styles, percent, true, &Boxes);
+    view.size = (800, 600);
+    view.fit_head(&Boxes);
+    view
+}
+
+#[test]
+fn every_place_leads_back_to_its_cell() {
+    let (mut book, id) = book();
+    let sheet = book.sheet_mut(id).unwrap();
+    sheet.columns.insert(1, Column { width: Some(1_200_000), ..Column::default() });
+    sheet.columns.insert(3, Column { hidden: true, ..Column::default() });
+    sheet.row_mut(4).height = Some(400_000);
+    sheet.row_mut(6).hidden = true;
+    for frozen in [(0, 0), (2, 1), (0, 3), (5, 0)] {
+        book.sheet_mut(id).unwrap().frozen = frozen;
+        for percent in [100, 150, 200, 75] {
+            let mut view = view(&book, percent);
+            for scroll in [(0, 0), (37, 0), (500, 12_345), view.furthest()] {
+                view.scroll = scroll;
+                let mut seen = 0;
+                for part in view.parts() {
+                    for at in part.area.cells() {
+                        let b = view.place(Area::cell(at)).common(&part.clip);
+                        if b.is_empty() {
+                            continue;
+                        }
+                        seen += 1;
+                        for (x, y) in [(b.left, b.top), (b.right - 1, b.bottom - 1)] {
+                            assert_eq!(view.cell_at(x, y), at, "{frozen:?} {percent} {scroll:?} {at}");
+                        }
+                    }
+                }
+                assert!(seen > 20);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_last_cell_can_be_reached() {
+    let (book, _) = book();
+    let mut view = view(&book, 200);
+    let last = At::new(ROWS - 1, COLUMNS - 1);
+    view.scroll = view.reveal(last);
+    assert_eq!(view.scroll, view.furthest());
+    view.fit_head(&Boxes);
+    assert_eq!(view.cell_at(799, 599), last);
+    view.scroll = view.reveal(at("A1"));
+    assert_eq!(view.scroll, (0, 0));
+}
+
+#[test]
+fn edges_and_handle() {
+    let (mut book, id) = book();
+    book.sheet_mut(id).unwrap().columns.insert(2, Column { hidden: true, ..Column::default() });
+    let view = view(&book, 100);
+    let b = view.place(Area::cell(at("B1")));
+    assert_eq!(view.hit(3, 3, None), Hit::All);
+    assert_eq!(view.hit((b.left + b.right) / 2, 3, None), Hit::Column(1));
+    assert_eq!(view.hit(b.right - 1, 3, None), Hit::ColumnEdge(1));
+    // Behind it the hidden column C can be pulled open
+    assert_eq!(view.hit(b.right + 1, 3, None), Hit::ColumnEdge(2));
+    assert_eq!(view.hit(b.left + 1, 3, None), Hit::ColumnEdge(0));
+    let row = view.place(Area::cell(at("A5")));
+    assert_eq!(view.hit(3, row.bottom - 1, None), Hit::RowEdge(4));
+    assert_eq!(view.hit(3, (row.top + row.bottom) / 2, None), Hit::Row(4));
+    let selected = Area::parse("B2:D4").unwrap();
+    let h = view.handle(selected);
+    assert_eq!(view.hit(h.left + 1, h.top + 1, Some(selected)), Hit::Handle);
+    assert_eq!(view.hit(h.left - 12, h.top - 8, Some(selected)), Hit::Cell(at("D4")));
+}
+
+#[test]
+fn keys_move_the_selection() {
+    let (mut book, id) = book();
+    for cell in ["A1", "A2", "A3", "A6", "C1"] {
+        put(&mut book, id, cell, Value::Number(1.0));
+    }
+    book.sheet_mut(id).unwrap().merged.push(Area::parse("B8:C9").unwrap());
+    book.sheet_mut(id).unwrap().row_mut(3).hidden = true;
+    let view = view(&book, 100);
+    let sheet = &book.sheets()[0];
+    let step = |s: &mut Selection, way, far, stretch| s.step(sheet, &view.across, &view.down, way, far, stretch);
+    let mut s = Selection::cell(at("A1"));
+    step(&mut s, Way::Down, true, false);
+    assert_eq!(s.active, at("A3"));
+    step(&mut s, Way::Down, false, false);
+    assert_eq!(s.active, at("A5"), "over the hidden row");
+    step(&mut s, Way::Down, true, false);
+    assert_eq!(s.active, at("A6"));
+    step(&mut s, Way::Down, true, false);
+    assert_eq!(s.active.row, ROWS - 1);
+    step(&mut s, Way::Up, true, false);
+    assert_eq!(s.active, at("A6"));
+    s = Selection::cell(at("A1"));
+    step(&mut s, Way::Up, false, false);
+    step(&mut s, Way::Right, true, true);
+    assert_eq!((s.active, s.last()), (at("A1"), Area::parse("A1:C1").unwrap()));
+    step(&mut s, Way::Down, false, true);
+    step(&mut s, Way::Left, false, true);
+    assert_eq!(s.last(), Area::parse("A1:B2").unwrap());
+    // Merged cells are one
+    s = Selection::cell(at("B7"));
+    step(&mut s, Way::Down, false, false);
+    assert_eq!(s.last(), Area::parse("B8:C9").unwrap());
+    assert!(s.is_single(sheet));
+    step(&mut s, Way::Down, false, false);
+    assert_eq!(s.active, at("B10"));
+    s = Selection::cell(at("A7"));
+    s.stretch(sheet, at("B8"));
+    assert_eq!(s.last(), Area::parse("A7:C9").unwrap());
+    let mut round = Vec::new();
+    for _ in 0..6 {
+        round.push(s.next_inside(sheet, true, false).unwrap().to_string());
+    }
+    assert_eq!(round, ["B7", "C7", "A8", "B8", "A9", "A7"]);
+    assert_eq!(s.next_inside(sheet, true, true), Some(at("A9")));
+}
+
+const COLOURS: Colours = Colours { paper: 0xffffff, ink: 0x000000, quiet: 0x777777, grid: 0xdddddd, head: 0xeeeeee, head_chosen: 0xcccccc, accent: 0x0060ff };
+
+fn picture(book: &Workbook, view: &View, extras: &Extras) -> Vec<u32> {
+    let mut pixels = vec![0; 800 * 600];
+    let sheet = &book.sheets()[0];
+    paint(&mut Frame::new(&mut pixels, 800, 600, &Boxes), view, sheet, &book.styles, &Words(sheet), &COLOURS, extras);
+    pixels
+}
+fn ink(pixels: &[u32], b: libsheetview::Box2) -> usize {
+    let mut found = 0;
+    for y in b.top.max(0)..b.bottom.min(600) {
+        for x in b.left.max(0)..b.right.min(800) {
+            found += (pixels[(y * 800 + x) as usize] == 0xff00_0000) as usize;
+        }
+    }
+    found
+}
+
+#[test]
+fn long_texts_reach_over_empty_cells_only() {
+    let (mut book, id) = book();
+    let long = Value::text("a text that is much longer than its cell");
+    put(&mut book, id, "A1", long.clone());
+    put(&mut book, id, "A2", long.clone());
+    put(&mut book, id, "B2", Value::text("x"));
+    put(&mut book, id, "A3", Value::Number(123_456_789_012.0));
+    let mut view = view(&book, 100);
+    let pixels = picture(&book, &view, &Extras::default());
+    let cell = |view: &View, name| view.place(Area::cell(at(name)));
+    assert!(ink(&pixels, cell(&view, "C1")) > 100);
+    assert_eq!(ink(&pixels, cell(&view, "C2")), 0);
+    assert_eq!(ink(&pixels, cell(&view, "B3")), 0);
+    assert!(ink(&pixels, cell(&view, "A3")) > 50);
+    // The grid does not go through the text, but through the row below it
+    let line = |name| {
+        let b = cell(&view, name);
+        pixels[(b.top * 800 + b.right - 1) as usize]
+    };
+    assert_eq!((line("A1"), line("A3")), (0xffff_ffff, 0xffdd_dddd));
+    // Column A is out of the window, its text still reaches into it
+    view.scroll.0 = view.across.size(0) as i64;
+    let pixels = picture(&book, &view, &Extras::default());
+    assert!(ink(&pixels, cell(&view, "B1")) > 100);
+    // Nothing of a cell is painted over the headings
+    assert!(ink(&pixels, libsheetview::Box2::new(0, view.head.1, view.head.0, view.head.1 + 20)) <= 200);
+}
+
+#[test]
+fn painting_everything_does_no_harm() {
+    let (mut book, id) = book();
+    for n in 0..40 {
+        book.load_value(id, At::new(n, n % 7), Value::text("some words\nin lines"), StyleId(0));
+    }
+    let wrapped = book.styles.changed(StyleId(0), |s| s.align.wrap = true);
+    book.sheet_mut(id).unwrap().cell_mut(at("A1")).style = wrapped;
+    let sheet = book.sheet_mut(id).unwrap();
+    sheet.merged = vec![Area::parse("B2:D5").unwrap(), Area::parse("A9:A300").unwrap()];
+    sheet.filter = Some(libsheet::sheet::Filter { area: Area::parse("A1:F9").unwrap(), tests: Default::default() });
+    let mut selection = Selection::area(Area::parse("A:B").unwrap());
+    selection.areas.insert(0, Area::parse("3:9").unwrap());
+    let extras = Extras { selection: Some(selection), copied: Some(Area::all()), named: vec![(Area::parse("C:C").unwrap(), 0xff0000)], filling: Some(Area::parse("A1:Z99").unwrap()), written: Some(at("A1")), guide: Some((true, 90)) };
+    for frozen in [(0, 0), (3, 2), (2000, 2000)] {
+        book.sheet_mut(id).unwrap().frozen = frozen;
+        for percent in [10, 100, 400] {
+            let mut view = view(&book, percent);
+            for scroll in [(0, 0), (90, 777), view.furthest()] {
+                view.scroll = scroll;
+                picture(&book, &view, &extras);
+            }
+            for size in [(1, 1), (30, 700), (0, 0)] {
+                view.size = size;
+                view.parts();
+                view.hit(5, 5, Some(Area::all()));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wrapped_text_makes_its_row_higher() {
+    let (mut book, id) = book();
+    put(&mut book, id, "A2", Value::text("one two three four five six seven eight"));
+    let usual = view(&book, 100).down.size(1);
+    let wrapped = book.styles.changed(StyleId(0), |s| s.align.wrap = true);
+    book.sheet_mut(id).unwrap().cell_mut(at("A2")).style = wrapped;
+    assert!(view(&book, 100).down.size(1) > 2 * usual);
+}
