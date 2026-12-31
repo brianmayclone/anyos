@@ -1,12 +1,19 @@
 #![no_std]
 #![no_main]
 
+use anyos_std::{String, Vec};
+
 anyos_std::entry!(main);
 
 fn usage() {
     anyos_std::println!("Usage: unzip [-l] [-d dir] archive.zip");
     anyos_std::println!("  -l       List contents only");
     anyos_std::println!("  -d dir   Extract to directory");
+}
+
+fn help() {
+    anyos_std::println!("unzip - Extract ZIP archives\n");
+    usage();
 }
 
 fn method_name(method: u32) -> &'static str {
@@ -20,32 +27,36 @@ fn method_name(method: u32) -> &'static str {
 fn main() {
     if !libzip_client::init() {
         anyos_std::println!("unzip: failed to load libzip.so");
-        return;
+        anyos_std::process::exit(1);
     }
 
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
-    let args = anyos_std::args::parse(raw, b"d");
-
-    if raw.contains("--help") {
-        anyos_std::println!("unzip - Extract ZIP archives\n\nUsage: unzip ARCHIVE\n\nOptions:\n  -l             List archive contents\n  -d DIR         Extract to directory");
-        return;
+    // Names of files can hold quotes, only `tokenize` resolves those.
+    let (mut list_only, mut dest_dir, mut files) = (false, String::from("."), Vec::new());
+    let mut words = anyos_std::args::tokenize(raw).into_iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "-l" => list_only = true,
+            "-d" => match words.next() {
+                Some(folder) => dest_dir = folder,
+                None => return usage(),
+            },
+            "--" => files.extend(words.by_ref()),
+            "--help" => return help(),
+            other if other.len() > 2 && other.starts_with("-d") => dest_dir = String::from(&other[2..]),
+            // Options of other systems such as -o and -q change nothing here.
+            other if other.len() > 1 && other.starts_with('-') => list_only |= other.contains('l'),
+            _ => files.push(word),
+        }
     }
-
-    if args.pos_count < 1 {
-        usage();
-        return;
-    }
-
-    let list_only = args.has(b'l');
-    let dest_dir = args.opt(b'd').unwrap_or(".");
-    let archive_path = args.positional[0];
+    let Some(archive_path) = files.first() else { return usage() };
 
     let reader = match libzip_client::ZipReader::open(archive_path) {
         Some(r) => r,
         None => {
             anyos_std::println!("unzip: cannot open '{}'", archive_path);
-            return;
+            anyos_std::process::exit(1);
         }
     };
 
@@ -87,7 +98,7 @@ fn main() {
     // Extract
     anyos_std::println!("Archive: {}", archive_path);
 
-    let unpacker = libzip_client::unpack::Unpacker::new(dest_dir);
+    let unpacker = libzip_client::unpack::Unpacker::new(&dest_dir);
     let mut extracted = 0u32;
     let mut errors = 0u32;
 

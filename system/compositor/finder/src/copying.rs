@@ -135,7 +135,10 @@ pub fn leave() {
             operation.leaving = true;
             STOP.store(true, Ordering::Relaxed);
         }
-        None => ui::quit(),
+        None => {
+            super::unpacking::leave();
+            ui::quit();
+        }
     }
 }
 
@@ -231,6 +234,7 @@ fn finish() {
         shown.window.destroy();
     }
     if operation.leaving {
+        super::unpacking::leave();
         ui::quit();
         return;
     }

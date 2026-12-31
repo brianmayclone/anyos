@@ -61,6 +61,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- The Finder unpacks ZIP files: double-click one, or choose “Unpack” in its menu. The files appear in a new folder beside it, nothing that is there is overwritten (#3112).
 - In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
 - The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).
 - A new name for the computer is saved and stays after a restart. Settings asks an administrator first and says so when a name is not possible. `hostname` prints the real name (#3110).

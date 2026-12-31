@@ -109,6 +109,8 @@ mod selection;
 mod symbols;
 mod recheck;
 mod copying;
+mod unpacking;
+mod archive_name;
 mod clipboard;
 use libdesktop::label;
 use libfiles::{transfers, volumes};
@@ -386,6 +388,7 @@ struct AppState {
     clipboard: clipboard::Files,
     // Copy/move operation state
     copying: Option<copying::Operation>,
+    unpacking: Option<unpacking::Operation>,
 }
 
 anyos_std::global_app_state!(AppState);
@@ -790,6 +793,8 @@ fn open_entry(idx: usize) {
     } else {
         match libopen::ui::open(&build_full_path(&s.cwd, &name)) {
             Opened::Folder(folder) => navigate(&folder),
+            // A program that was chosen for archives comes first.
+            Opened::Choose if unpacking::is_archive(&name) => unpacking::start(&s.cwd, &name),
             Opened::Choose => show_open_with(idx, ""),
             _ => {}
         }
@@ -2951,6 +2956,7 @@ fn main() {
             rename_from: String::new(),
             clipboard: clipboard::Files::default(),
             copying: None,
+            unpacking: None,
         });
     }
 
