@@ -304,6 +304,20 @@ from the Finder.
 Shortcuts on the Windows desktop appear the same way on the desktop of the
 signed-in user. One that the user deletes there stays away until `wxe apps`.
 
+Settings > Apps > Uninstall runs `wxe uninstall` for such an application. WXE looks
+for the uninstaller of the program behind the shortcut, in this order:
+
+1. The entry below `CurrentVersion\Uninstall` whose `DisplayIcon` is the program,
+   whose `InstallLocation` contains it, or whose uninstaller lies in its folder.
+2. The Windows Installer package that brought the program.
+3. `uninstall.exe`, `uninst.exe` or `unins000.exe` beside the program.
+
+A folder that programs share, such as `Program Files` itself, is no proof, and two
+different answers count as none. WXE deletes no files itself: the uninstaller does,
+after the usual question for an administrator. Without an uninstaller Settings offers
+only to remove the entry from the menu. `wxe uninstall --name` prints what would be
+removed and starts nothing.
+
 The setup program of the [Crysis demo](https://github.com/brianmayclone/anyos/issues/2222)
 installs this way in a virtual machine and can be removed again. With the
 full interface, `msiexec.exe` also runs the actions that a package puts between
