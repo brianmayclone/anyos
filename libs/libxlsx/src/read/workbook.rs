@@ -126,12 +126,20 @@ fn outline(xml: &str, book: &mut Workbook) -> Result<(Vec<Entry>, Vec<Defined>),
             }),
             ("x", name @ ("externalReferences" | "pivotCaches" | "extLst")) => {
                 let xml = reader.capture()?;
-                book.kept.push(keep(name, &xml));
+                book.kept.push(keep(if name == "extLst" && only_settings(&xml) { own::SETTINGS } else { name }, &xml));
             }
             _ => {}
         }
     }
     Ok((sheets, names))
+}
+
+/// How other programs calculate or show pictures. Nobody would miss it.
+fn only_settings(xml: &str) -> bool {
+    const KNOWN: [&str; 4] = [
+        "{7626C862-2A13-11E5-B345-FEFF819CDC9F}", "{140A7094-0E35-4892-8432-C4D2E57EDEB5}", "{B58B0392-4F1F-4190-BB64-5DF3571DCE5F}", "{79F54976-1DA5-4618-B147-4CDE4B953A38}",
+    ];
+    xml.split("uri=\"").skip(1).all(|part| KNOWN.iter().any(|known| part.get(..known.len()).is_some_and(|uri| uri.eq_ignore_ascii_case(known))))
 }
 
 fn define(book: &mut Workbook, names: Vec<Defined>, sheets: &[(SheetId, Option<String>)]) {

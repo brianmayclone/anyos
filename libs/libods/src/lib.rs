@@ -65,6 +65,9 @@ mod tests {
         }
         // Other words for the same
         assert_eq!(again("#,##0.00\\ \"€\";[Red]\\-#,##0.00 €"), "#,##0.00\" €\";[Red]-#,##0.00\" €\"");
-        assert_eq!(again("[$€-407]\\ 0"), "\"€ \"0");
+        assert_eq!(again("[$€-407]\\ 0"), "[$€-407] 0");
+        assert_eq!(again("#,##0.00\\ [$€-407];[Red]\\-#,##0.00\\ [$€-407]"), "#,##0.00 [$€-407];[Red]-#,##0.00 [$€-407]");
+        assert_eq!(again("[$CHF-807] 0;-[$$]0"), "[$CHF-807] 0;-[$$]0");
+        assert_eq!(again("[$-407]dddd, d. mmmm yyyy"), "[$-407]dddd\", \"d\". \"mmmm yyyy");
     }
 }

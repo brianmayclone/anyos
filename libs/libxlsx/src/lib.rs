@@ -46,4 +46,6 @@ pub(crate) mod own {
     pub const BOXES: &str = ".legacyDrawing";
     /// The names by which macros know the workbook and its sheets
     pub const CODE_NAME: &str = ".codeName";
+    /// `extLst` of the workbook with settings of other programs only
+    pub const SETTINGS: &str = ".extLst";
 }

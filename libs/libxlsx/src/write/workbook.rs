@@ -165,7 +165,7 @@ fn outline(book: &Workbook, sheets: &[String], macros: bool, links: &mut Links, 
     }
     names(&mut out, book);
     out.empty("calcPr", &[("calcId", "191029")]);
-    for name in ["pivotCaches", "extLst"] {
+    for name in ["pivotCaches", "extLst", own::SETTINGS] {
         if let Some(xml) = carried(name, to)? {
             out.raw(&xml);
         }

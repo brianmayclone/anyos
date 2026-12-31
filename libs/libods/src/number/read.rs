@@ -1,4 +1,4 @@
-use super::SHORT_DATE;
+use super::{country, SHORT_DATE};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use libopc::{xml::{Event, Reader, Tag}, Error};
 
@@ -99,8 +99,13 @@ fn style(tag: &Tag, kind: &str, reader: &mut Reader) -> Result<One, Error> {
                 letters(&text, kind == "percentage-style", code);
             }
             ("number", "currency-symbol") => {
+                let own = country::number(part.attr("number", "language").unwrap_or(""), part.attr("number", "country").unwrap_or(""));
                 let symbol = reader.text()?;
-                code.push_str(&if symbol.contains([']', '-']) { format!("\"{symbol}\"") } else { format!("[${symbol}]") });
+                match own {
+                    _ if symbol.contains([']', '-']) => letters(&symbol, false, code),
+                    Some(number) => code.push_str(&format!("[${symbol}-{number:X}]")),
+                    None => code.push_str(&format!("[${symbol}]")),
+                }
             }
             ("number", "fill-character") => {
                 let fill = reader.text()?;
@@ -129,6 +134,11 @@ fn style(tag: &Tag, kind: &str, reader: &mut Reader) -> Result<One, Error> {
             _ => {}
         }
     }
+    // The language only matters for the names of months and days.
+    let own = country::number(tag.attr("number", "language").unwrap_or(""), tag.attr("number", "country").unwrap_or(""));
+    if let Some(number) = own.filter(|_| one.code.contains("mmm") || one.code.contains("ddd")) {
+        one.code = format!("[$-{number:X}]{}", one.code);
+    }
     if kind == "date-style" && tag.attr("number", "automatic-order") == Some("true") && !one.code.contains(['h', 's']) {
         one.code = SHORT_DATE.into();
     } else if one.code.is_empty() && one.maps.is_empty() {
@@ -155,6 +165,11 @@ fn number(part: &Tag, code: &mut String) {
                 code.push(',');
             }
         }
+    } else if let Some(blank) = part.attr("loext", "max-blank-integer-digits").and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0) {
+        // `"-"??`: empty places instead of zeros
+        let blank = blank.min(whole);
+        code.push_str(&"?".repeat(blank));
+        code.push_str(&"0".repeat(whole - blank));
     } else if whole == 0 {
         code.push('#');
     } else {

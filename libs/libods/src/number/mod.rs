@@ -1,4 +1,5 @@
 //! Number formats: a style with parts in ODF, a code such as `#,##0.00` everywhere else.
+mod country;
 mod read;
 mod write;
 

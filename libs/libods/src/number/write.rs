@@ -1,4 +1,4 @@
-use super::SHORT_DATE;
+use super::{country::{self, Signs, MARK}, SHORT_DATE};
 use alloc::{format, string::{String, ToString}};
 use libnumfmt::code::{parse, Part, Section, Test};
 use libopc::xml::Writer;
@@ -10,10 +10,13 @@ pub fn write(out: &mut Writer, name: &str, code: &str) {
         out.start("number:date-style");
         out.attr("style:name", name);
         out.attr("number:automatic-order", "true");
-        parts(out, &parse("dd.mm.yyyy")[0]);
+        parts(out, &parse("dd.mm.yyyy")[0], &Signs::default(), &mut 0);
         return out.end();
     }
-    let sections = parse(code);
+    // A mark that was there before would be taken for one of ours.
+    let (code, signs) = if code.contains(MARK) { (code.into(), Signs::default()) } else { country::take(code) };
+    let mut used = 0;
+    let sections = parse(&code);
     // A fourth part is for texts; ODF would need a style of another kind for it.
     let numbers = &sections[..sections.len().min(3)];
     let (last, first) = match numbers.split_last() {
@@ -29,17 +32,17 @@ pub fn write(out: &mut Writer, name: &str, code: &str) {
             (None, _, 0) => ">0".into(),
             _ => "<0".into(),
         };
-        style(out, &format!("{name}P{place}"), section, &[]);
+        style(out, &format!("{name}P{place}"), section, &[], &signs, &mut used);
     }
     let mut last = last.clone();
     // `[<5]0.0` alone: Excel shows other numbers in the general format.
     if let (Some(test), true) = (&last.test, first.is_empty()) {
         tests[0] = condition(test);
         maps = 1;
-        style(out, &format!("{name}P0"), &last, &[]);
+        style(out, &format!("{name}P0"), &last, &[], &signs, &mut used);
         last = parse("General").remove(0);
     }
-    style(out, name, &last, &tests[..maps.min(2)]);
+    style(out, name, &last, &tests[..maps.min(2)], &signs, &mut used);
 }
 
 fn condition(test: &Test) -> String {
@@ -54,7 +57,7 @@ fn condition(test: &Test) -> String {
     format!("{sign}{number}")
 }
 
-fn style(out: &mut Writer, name: &str, section: &Section, tests: &[String]) {
+fn style(out: &mut Writer, name: &str, section: &Section, tests: &[String], signs: &Signs, used: &mut usize) {
     let has = |part: fn(&Part) -> bool| section.parts.iter().any(part);
     let element = if has(|p| matches!(p, Part::Year(_) | Part::Month(_) | Part::Day(_))) {
         "number:date-style"
@@ -64,30 +67,57 @@ fn style(out: &mut Writer, name: &str, section: &Section, tests: &[String]) {
         "number:percentage-style"
     } else if has(|p| *p == Part::Text) && !has(|p| matches!(p, Part::Digit(_) | Part::General)) {
         "number:text-style"
+    } else if !signs.signs.is_empty() && has(|p| *p == Part::Letter(MARK)) {
+        "number:currency-style"
     } else {
         "number:number-style"
     };
     out.start(element);
     out.attr("style:name", name);
+    if let Some((language, country)) = signs.language.filter(|_| section.is_date()) {
+        out.attr("number:language", language);
+        out.attr("number:country", country);
+    }
     if has(|p| matches!(p, Part::AllHours(_) | Part::AllMinutes(_) | Part::AllSeconds(_))) {
         out.attr("number:truncate-on-overflow", "false");
     }
     if let Some(colour) = section.colour {
         out.empty("style:text-properties", &[("fo:color", &format!("#{colour:06x}"))]);
     }
-    parts(out, section);
+    parts(out, section, signs, used);
     for (place, test) in tests.iter().enumerate() {
         out.empty("style:map", &[("style:condition", &format!("value(){test}")), ("style:apply-style-name", &format!("{name}P{place}"))]);
     }
     out.end();
 }
 
-fn parts(out: &mut Writer, section: &Section) {
+fn parts(out: &mut Writer, section: &Section, signs: &Signs, used: &mut usize) {
     let list = &section.parts;
     let mut text = String::new();
     let mut at = 0;
     while at < list.len() {
         let mut next = at + 1;
+        if let (Part::Letter(MARK), Some((sign, country))) = (&list[at], signs.signs.get(*used)) {
+            *used += 1;
+            at = next;
+            // Only a style for currencies may have it as an element.
+            if section.is_date() || list.contains(&Part::Percent) {
+                text.push_str(sign);
+                continue;
+            }
+            if !text.is_empty() {
+                element(out, "number:text", &text);
+                text.clear();
+            }
+            out.start("number:currency-symbol");
+            if let Some((language, country)) = country {
+                out.attr("number:language", language);
+                out.attr("number:country", country);
+            }
+            out.text(sign);
+            out.end();
+            continue;
+        }
         if let Part::Letter(letter) = list[at] {
             text.push(letter);
             at = next;

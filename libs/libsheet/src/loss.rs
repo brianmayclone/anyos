@@ -16,5 +16,14 @@ pub struct Loss {
 pub fn key(name: &str) -> &'static str {
     const KEYS: [&str; 13] =
         ["changes", "chart", "condition", "data-table", "drawing", "filter", "formula", "link", "macros", "pivotTable", "sheet", "style", "validation"];
+    // Names of XLSX files
+    let name = match name {
+        "conditionalFormatting" => "condition",
+        "dataValidations" => "validation",
+        "externalReferences" => "link",
+        "foreign-sheet" => "sheet",
+        "pivotCaches" => "pivotTable",
+        name => name,
+    };
     KEYS.into_iter().find(|key| *key == name).unwrap_or("part")
 }
