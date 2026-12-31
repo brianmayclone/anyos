@@ -31,6 +31,7 @@ from overlay_files import inject_esp_kernel
 
 RECORDS = "/System/Drivers/nt.cards"
 LOADED = b": loaded at"
+LOCKED = b"NT display: drivers of real cards are only stored, order ignored"
 ON = b"NT display: the desktop is on this card"
 FIRST_WORK = b"NT display: the card has finished its first work"
 DRAWS = b"NT display: the card draws, proven"
@@ -210,7 +211,9 @@ def real(machine):
         for word in ("card", "yes"):
             out = guest.command(f"live_start {word} {order}", 60)
             linux_gui.check(b"attempt: Kept" in out, f"{word}: {out!r}")
-        guest.command(f"live_start {order}", 60, expected_status=1)
+        linux_gui.check(not machine.count(LOCKED), "the lock spoke before there was an order")
+        guest.command(f"live_start {order}-live", 60, expected_status=1)
+        machine.until(LOCKED, 10)
         linux_gui.check(not machine.count(LOADED), "the kernel started it in the running system")
         print("PASS real: nothing starts in the running system", flush=True)
         guest.command(f"cp {order} /System/Drivers/nt.display", 20, expected_status=0)
@@ -220,6 +223,7 @@ def real(machine):
             time.sleep(20)
             guest.command("cat /System/Drivers/nt.display", 20, expected_status=1)
             linux_gui.check(not machine.count(LOADED), f"start {turn}: the order started it")
+            linux_gui.check(machine.count(LOCKED) == (turn == 1), f"start {turn}: not refused by the lock")
             guest.screenshot(f"next-{turn}")
             guest.command("sync", 20)
     print("PASS real: nothing starts from an order for the next start", flush=True)
@@ -277,6 +281,8 @@ def run(args, work):
     order.write_text(f"00:08.0 {VIOGPU} {hashlib.sha256(model.read_bytes()).hexdigest()}\n")
     amd = work / "order-amd"
     amd.write_text(order.read_text().replace(VIOGPU, AMD))
+    live = work / "order-amd-live"
+    live.write_text(amd.read_text().rstrip() + " live\n")
     other = work / "order9"
     other.write_text(order.read_text().replace("00:08.0", "00:09.0"))
     files = [(flat, "/System/kernel.bin"), (built["driverctl"], "/System/bin/driverctl"),
@@ -285,7 +291,7 @@ def run(args, work):
              (built["compositor"], args.compositor),
              (built["devicemanager"], "/Applications/Device Manager.app/Device Manager"),
              (order, "/System/gfx/order"), (other, "/System/gfx/order9"),
-             (amd, "/System/gfx/order-amd"), (model, "/System/gfx/gpusim.sys")]
+             (amd, "/System/gfx/order-amd"), (live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys")]
     # The self test is cut while the card hangs, so that it surely runs.
     for letter, name in {"k": "Simh", "h": "Simh", "c": "Simc", "w": "Simw", "g": "Simg"}.items():
         about = work / f"{letter}.conf"
