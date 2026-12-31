@@ -78,6 +78,10 @@ pub mod sleepers;
 pub mod footing;
 #[path = "render/figures.rs"]
 pub mod figures;
+#[path = "render/swing.rs"]
+mod swing;
+#[path = "render/grasp.rs"]
+pub mod grasp;
 #[path = "render/detail.rs"]
 pub mod detail;
 #[path = "render/skin.rs"]

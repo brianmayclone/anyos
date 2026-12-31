@@ -75,6 +75,8 @@ pub mod glasshouse;
 #[cfg(feature = "scenes")]
 pub mod guests;
 #[cfg(feature = "scenes")]
+pub mod hands;
+#[cfg(feature = "scenes")]
 pub mod home;
 #[cfg(feature = "scenes")]
 pub mod hull;

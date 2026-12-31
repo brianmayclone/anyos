@@ -39,7 +39,8 @@ pub struct Sound {
     last: V3,
     fell: f32,
     swims: bool,
-    tap: f32,
+    /// Blows heard so far, see `Swing::met`.
+    met: u32,
     /// Doors and lids that move at the moment.
     doors: Vec<([i32; 3], crate::block::Id)>,
     struck: f32,
@@ -100,7 +101,7 @@ impl Sound {
             last: [0.0; 3],
             fell: 0.0,
             swims: false,
-            tap: 0.0,
+            met: 0,
             doors: Vec::new(),
             struck: 0.0,
             flash: 0.0,
@@ -502,11 +503,10 @@ fn doors(a: &mut Sound, s: &GameState) {
 }
 
 /// Blows on the block being mined.
-fn dig(a: &mut Sound, s: &GameState, dt: f32) {
-    a.tap -= dt;
-    if let Some(target) = s.mining_target.filter(|_| s.mining_progress > 0.0) {
-        if a.tap <= 0.0 {
-            a.tap = 0.24;
+fn dig(a: &mut Sound, s: &GameState) {
+    let met = s.renderer.movers.grasp.swing.met;
+    if core::mem::replace(&mut a.met, met) != met {
+        if let Some(target) = s.mining_target {
             a.at(sounds::material(target.block_id).touch, crate::sim::middle([target.x, target.y, target.z]), 0.75, 8.0);
         }
     }

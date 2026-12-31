@@ -46,6 +46,8 @@ pub struct Movers {
     pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
+    /// The own hands at work.
+    pub grasp: super::grasp::Grasp,
     pub insects: super::insects::Insects,
     tracks: crate::prints::Tracks,
     then: u32,
@@ -191,6 +193,7 @@ impl Movers {
         self.tracks = tracks;
         self.mark(Whose::Group(4));
         self.archers(archery, life, bowmen);
+        self.grasp(world, now);
         self.mark(Whose::Group(5));
         self.machines(world, lifts, now);
         for car in cars {

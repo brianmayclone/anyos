@@ -34,6 +34,7 @@ pub fn sync_selected_block(inventory: &Inventory, player: &mut player::Player) {
 pub fn reset_mining(s: &mut crate::state::GameState) {
     s.mining_target = None;
     s.mining_progress = 0.0;
+    s.renderer.movers.grasp.swing.rest();
 }
 
 pub fn update_canvas_size(s: &mut crate::state::GameState) {
@@ -398,7 +399,9 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let me = (crate::session::own(s), [x, y, z], crate::net::server::turned(s.player.yaw));
     // Rods of everybody who fishes, and the own one as soon as it is in the hand.
     let mut rods: alloc::vec::Vec<_> = others.iter().filter(|o| s.sim.angling.line(o.id).is_some()).map(|o| (o.id, o.pos, crate::net::server::turned(o.yaw))).collect();
-    if s.inventory.selected_block() == Some(block::ROD) && s.player.seat.is_none() && !crate::angling::dives(&s.sim.world, me.1) {
+    // Digging takes both hands.
+    let digs = s.renderer.movers.grasp.swing.shown() && !s.outside;
+    if s.inventory.selected_block() == Some(block::ROD) && (!digs || s.sim.angling.line(me.0).is_some()) && s.player.seat.is_none() && !crate::angling::dives(&s.sim.world, me.1) {
         rods.push(me);
     }
     // Those at the lake: in the hands of who sits there, or in their forks.
@@ -422,9 +425,12 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
         [sy * cp, -sp, -cy * cp]
     };
     let mut bowmen: alloc::vec::Vec<_> = others.iter().filter(|o| s.sim.archery.pull(o.id) > 0.0).map(|o| ([o.pos[0], o.pos[1] + player::EYE_HEIGHT, o.pos[2]], look(o.yaw, o.pitch), s.sim.archery.pull(o.id))).collect();
-    if s.inventory.selected_block() == Some(block::BOW) && s.player.seat.is_none() {
+    if s.inventory.selected_block() == Some(block::BOW) && !digs && s.player.seat.is_none() {
         bowmen.push(([x, y + player::EYE_HEIGHT, z], look(s.player.yaw, s.player.pitch), s.sim.archery.pull(me.0)));
     }
+    let grasp = &mut s.renderer.movers.grasp;
+    grasp.look = (!s.outside && s.player.seat.is_none()).then(|| look(s.player.yaw, s.player.pitch));
+    (grasp.gear, grasp.own) = (s.vitals.outfit(), me.0);
     let mood = crate::plants::swarm::Mood { hour: crate::clock::hour(now), ..s.sim.mood() };
     let mood = if s.settings.weather { mood } else { crate::plants::swarm::Mood { season: 1.4, cold: 0.0, fall: 0.0, wind: 0.0, ..mood } };
     let angry: alloc::vec::Vec<_> = s.sim.plants.bees.angry.iter().map(|a| crate::sim::middle(a.0)).collect();
@@ -890,6 +896,7 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
     };
 
     s.mining_progress = (s.mining_progress + dt / break_time).min(1.0);
+    s.renderer.movers.grasp.dig([target.x, target.y, target.z], target.block_id, tool, break_time, s.mining_progress);
     if s.mining_progress >= 1.0 {
         crate::session::dig(s, [target.x, target.y, target.z]);
         learn(s, crate::lessons::Deed::Dig);

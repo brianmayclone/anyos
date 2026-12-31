@@ -884,6 +884,18 @@ confirmed yet are saved. By hand: a saved world with `survival` and `y` 170 begi
 with a fall; the text, the line in the chat and the number have to appear, and
 Enter or a click leads back to the first place.
 
+## The own hands at work
+
+`--showcase --hands --hour=11` (requires `scenes`) digs one block again and again
+from the same place, six seconds each, resting for the first of them: dirt with
+bare hands, a log with the axe, stone with the pickaxe, stone broken off after a
+moment, log and stone in turns, stone in a tunnel with the nose to the wall, and a
+log with bare hands. Then it begins anew. Each part is announced in the output.
+
+`forger_swing.rs` checks which tool belongs to which material, that the last blow
+breaks the block at every frame rate, that breaking off strikes nothing, that one
+tool goes down before the next comes up, and that nothing reaches into a wall.
+
 ## Volcanoes and lava
 
 `--showcase --volcano --hour=16` (requires `scenes`) flies to the nearest volcano
