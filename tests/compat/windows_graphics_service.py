@@ -20,7 +20,7 @@ import time
 
 import axe_guest
 from linux_gui import boot
-from overlay_files import inject
+from overlay_files import inject, inject_esp_kernel
 from run import check
 
 MACOS = "/Users/Shared/anyos-test"
@@ -92,7 +92,13 @@ def main():
         if args.android:
             files.append((args.android, f"{MACOS}/probe.apk"))
         files += [(program, f"/System/bin/d3d{i}.exe") for i, program in enumerate(args.direct3d)]
+        if args.kernel:
+            flat = work / "kernel.bin"
+            subprocess.run(["objcopy", "-O", "binary", args.kernel.resolve(strict=True), flat], check=True)
+            files.append((flat, "/System/kernel.bin"))
         inject(disk, guest_disk, files)
+        if args.kernel:
+            inject_esp_kernel(disk, guest_disk, flat)
         socket = str(work / "q")
         with boot(args, guest_disk, fresh=True, qmp=socket) as guest:
             guest.command("wxe setup", expected_status=0)
