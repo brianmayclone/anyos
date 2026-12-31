@@ -132,6 +132,7 @@ pub const SYS_TCP_SHUTDOWN_WR: u32 = 131;
 pub const SYS_TCP_LISTEN: u32 = 132;
 pub const SYS_TCP_ACCEPT: u32 = 133;
 pub const SYS_TCP_LIST: u32 = 134;
+pub const SYS_TCP_LIST_EXT: u32 = 751;
 pub const SYS_GPU_HAS_ACCEL: u32 = 135;
 pub const SYS_TCP_ACCEPT_NOWAIT: u32 = 136;
 pub const SYS_BOOT_READY: u32 = 137;

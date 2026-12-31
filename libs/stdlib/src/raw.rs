@@ -154,6 +154,7 @@ pub(crate) const SYS_TCP_STATUS: u32 = 104;
 pub(crate) const SYS_TCP_LISTEN: u32 = 132;
 pub(crate) const SYS_TCP_ACCEPT: u32 = 133;
 pub(crate) const SYS_TCP_LIST: u32 = 134;
+pub(crate) const SYS_TCP_LIST_EXT: u32 = 751;
 pub(crate) const SYS_TCP_ACCEPT_NOWAIT: u32 = 136;
 pub(crate) const SYS_TCP_RECV_AVAILABLE: u32 = 130;
 

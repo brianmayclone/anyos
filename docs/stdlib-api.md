@@ -569,6 +569,7 @@ pub struct StatFs {
 | `tcp_accept` | `fn tcp_accept(listener_id: u32) -> (u32, [u8; 4], u16)` | Accept a connection (blocking, 30s timeout). Returns (socket_id, remote_ip, remote_port). |
 | `tcp_accept_nowait` | `fn tcp_accept_nowait(listener_id: u32) -> (u32, [u8; 4], u16)` | Non-blocking accept. Returns `(u32::MAX, [0;4], 0)` if none pending. |
 | `tcp_list` | `fn tcp_list() -> Vec<TcpConnInfo>` | List all active TCP connections/listeners. |
+| `program_listens` | `fn program_listens(name: &str, port: u16) -> bool` | Match a listener to a running thread by its full ID and name. On older kernels, the owner is unknown and this returns false even for active services. |
 
 ### UDP
 
@@ -601,7 +602,7 @@ pub struct NetStats {
 pub struct TcpConnInfo {
     pub local_ip: [u8; 4], pub local_port: u16,
     pub remote_ip: [u8; 4], pub remote_port: u16,
-    pub state: u8, pub owner_tid: u8, pub recv_buf_len: u16,
+    pub state: u8, pub owner_tid: u32, pub recv_buf_len: u16,
 }
 
 pub struct UdpBindInfo {

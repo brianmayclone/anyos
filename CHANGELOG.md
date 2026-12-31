@@ -37,6 +37,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Services and web server
 
+- `netstat -tlp` and the service settings now use the full thread number to identify a TCP listener (#3036).
 - `netstat -ulp` now shows the correct UDP owner even when the thread number exceeds 65535 (#2851).
 - The service manager and the web manager ask for the password of an administrator. Changes no longer need the rescue account (#2813).
 - The web server gives up administrator rights before it answers visitors. It publishes only folders that everybody may read (#2813).

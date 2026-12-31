@@ -302,7 +302,11 @@ pub(crate) fn dispatch_inner(
         SYS_TCP_LISTEN => handlers::sys_tcp_listen(arg1 as u32, arg2 as u32),
         SYS_TCP_ACCEPT => handlers::sys_tcp_accept(arg1 as u32, arg2),
         SYS_TCP_ACCEPT_NOWAIT => handlers::sys_tcp_accept_nowait(arg1 as u32, arg2),
-        SYS_TCP_LIST => handlers::sys_tcp_list(arg1, arg2 as u32),
+        SYS_TCP_LIST => handlers::sys_tcp_list(arg1, arg2 as u32, false),
+        SYS_TCP_LIST_EXT => match arg3 {
+            20 => handlers::sys_tcp_list(arg1, arg2 as u32, true),
+            _ => u32::MAX,
+        },
 
         // Network polling
         SYS_NET_POLL => handlers::sys_net_poll(),
