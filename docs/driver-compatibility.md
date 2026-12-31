@@ -1392,12 +1392,12 @@ Source for a Windows driver under a free license. There is no signed binary to t
 <a id="driver-input-smbus-synaptics"></a>
 ### Synaptics touchpad on SMBus (optional)
 
-Testing builds with ANYOS_PS2_SYNAPTICS and ANYOS_SMBUS_TOUCHPAD only, both disabled by default. Takes a Synaptics touchpad that says it can do so from the PS/2 port to the SMBus. Up to five fingers, clickpads, separate buttons and the pointing stick. If it does not start there or fails three times, a reset takes it back to PS/2. Asked every 8 ms, without interrupt. No palm rejection beyond what the touchpad reports, no firmware update. Host models of the SMBus controller, the touchpad and the change between both ports. The kernel part has only been compiled. No such touchpad in a VM and none tested on a notebook (#3074).
+Testing builds with ANYOS_PS2_SYNAPTICS and ANYOS_SMBUS_TOUCHPAD only, both disabled by default. Takes a Synaptics touchpad that says it can do so from the PS/2 port to the SMBus. Up to five fingers, clickpads, separate buttons and the pointing stick. If it does not start there or fails three times, a reset takes it back to PS/2. Asked every 8 ms, without interrupt. No palm rejection beyond what the touchpad reports, no firmware update. Host models of the SMBus controller, the touchpad and the change between both ports, also after sleep and failures. The kernel part has not run in anyOS. No such touchpad in a VM and none tested on a notebook (#3074).
 
 - **Models** `Synaptics RMI4 function 11`, `Synaptics RMI4 function 12`
 - **License** MIT
 - **Source** [drivers/input/rmi4.rs](../drivers/input/rmi4.rs)
-- **Evidence** [tests/drivers/rmi4.rs](../tests/drivers/rmi4.rs), [tests/drivers/smbus.rs](../tests/drivers/smbus.rs), [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [cmake/KernelBoot.cmake](../cmake/KernelBoot.cmake)
+- **Evidence** [tests/drivers/rmi4.rs](../tests/drivers/rmi4.rs), [tests/drivers/smbus_pad.rs](../tests/drivers/smbus_pad.rs), [tests/drivers/smbus.rs](../tests/drivers/smbus.rs), [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [cmake/KernelBoot.cmake](../cmake/KernelBoot.cmake)
 
 <a id="driver-free-thinkpad"></a>
 ### ThinkPad special keys

@@ -62,7 +62,6 @@ const FAILURES: u8 = 3;
 
 /// Started, and not yet taken by the thread
 static NEXT: Spinlock<Option<Pad>> = Spinlock::new(None);
-static STARTED: AtomicBool = AtomicBool::new(false);
 /// It is on the SMBus now, and not on the PS/2 port.
 static HERE: AtomicBool = AtomicBool::new(false);
 /// It belongs to the PS/2 port until the next boot.
@@ -110,11 +109,17 @@ pub(crate) fn start(clickpad: bool, stick_buttons: bool) -> bool {
     super::mouse::note_smbus(false);
     *NEXT.lock() = Some(pad);
     HERE.store(true, Ordering::Release);
-    STARTED.store(true, Ordering::Release);
     true
 }
-pub(crate) fn started() -> bool {
-    STARTED.load(Ordering::Acquire)
+/// Always starts the thread, because the touchpad may come here later: after
+/// sleep, or when the firmware names the PS/2 port after the start.
+pub(crate) fn attend() {
+    if scheduler::spawn(worker, 50, "smbus_touchpad") == 0 {
+        REFUSED.store(true, Ordering::Release);
+        if HERE.load(Ordering::Acquire) {
+            crate::boot::x86::platform::wake_legacy_input();
+        }
+    }
 }
 
 pub(crate) fn rest() {
@@ -133,7 +138,7 @@ pub(crate) fn wake() {
     HOLD.store(false, Ordering::Release);
 }
 
-pub(crate) extern "C" fn worker() {
+extern "C" fn worker() {
     let mut link = Link::new(Wires { thread: true });
     let mut decoder: Option<Decoder> = None;
     let mut buttons = 0;

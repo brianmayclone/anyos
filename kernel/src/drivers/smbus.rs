@@ -13,6 +13,7 @@ use crate::sync::spinlock::Spinlock;
 
 #[path = "smbus_host.rs"]
 pub(crate) mod host;
+#[cfg(feature = "smbus-touchpad")]
 use core::sync::atomic::{AtomicBool, Ordering};
 use host::{Host, Io};
 
@@ -141,38 +142,54 @@ impl Io for Ports {
     }
 }
 
-/// One transfer at a time, with interrupts on: a block takes milliseconds.
+/// A thread of the kernel has a transfer under way and sleeps in between.
+#[cfg(feature = "smbus-touchpad")]
 static TAKEN: AtomicBool = AtomicBool::new(false);
-struct Turn;
-impl Drop for Turn {
-    fn drop(&mut self) {
-        TAKEN.store(false, Ordering::Release);
-    }
-}
-fn turn(rest: fn(), tries: u32) -> Option<Turn> {
-    for _ in 0..tries {
-        if !TAKEN.swap(true, Ordering::Acquire) {
-            return Some(Turn);
-        }
-        rest();
-    }
-    // Its owner may wait for the very processor that asks here.
-    None
+
+fn run<R>(
+    bus: &SmBusController,
+    left: u32,
+    rest: fn(),
+    transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>,
+) -> Option<R> {
+    transfer(&mut Host { io: &mut Ports { base: bus.base_port, left, rest }, intel: bus.vendor == SmBusVendor::Intel })
 }
 
-fn on<R>(rest: fn(), looks: u32, tries: u32, transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>) -> Option<R> {
-    let (base, intel) = SMBUS.lock().as_ref().map(|bus| (bus.base_port, bus.vendor == SmBusVendor::Intel))?;
-    let _turn = turn(rest, tries)?;
-    transfer(&mut Host { io: &mut Ports { base, left: looks, rest }, intel })
-}
-/// None if there is no controller, too.
+/// One transfer at a time. None if there is no controller, too. The lock keeps
+/// interrupts off: the caller may be a program that is ended at any moment, and
+/// it must not leave the bus in the middle of a transfer.
 pub(crate) fn with<R>(transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>) -> Option<R> {
-    on(core::hint::spin_loop, PATIENCE, 200_000, transfer)
+    #[cfg(feature = "smbus-touchpad")]
+    for _ in 0..200_000 {
+        let guard = SMBUS.lock();
+        if !TAKEN.load(Ordering::Acquire) {
+            return run(guard.as_ref()?, PATIENCE, core::hint::spin_loop, transfer);
+        }
+        // Its owner may wait for the very processor that asks here.
+        drop(guard);
+        core::hint::spin_loop();
+    }
+    #[cfg(feature = "smbus-touchpad")]
+    return None;
+    #[cfg(not(feature = "smbus-touchpad"))]
+    run(SMBUS.lock().as_ref()?, PATIENCE, core::hint::spin_loop, transfer)
 }
-/// For threads. `rest` sleeps for a millisecond.
+
+/// Only for threads of the kernel, which nobody ends. `rest` sleeps for a
+/// millisecond, because a block takes several.
 #[cfg(feature = "smbus-touchpad")]
 pub(crate) fn with_rest<R>(rest: fn(), transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>) -> Option<R> {
-    on(rest, PATIENCE_ASLEEP, PATIENCE_ASLEEP, transfer)
+    let bus = {
+        let guard = SMBUS.lock();
+        let bus = guard.as_ref()?;
+        if TAKEN.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        SmBusController { ..*bus }
+    };
+    let result = run(&bus, PATIENCE_ASLEEP, rest, transfer);
+    TAKEN.store(false, Ordering::Release);
+    result
 }
 
 /// Sends `cmd` to the device at `addr` and reads one byte back.

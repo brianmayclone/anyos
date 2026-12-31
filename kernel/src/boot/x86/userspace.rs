@@ -71,8 +71,8 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
         task::scheduler::spawn(drivers::storage::ahci::hotplug::worker, 50, "ahci_hotplug");
     }
     #[cfg(feature = "smbus-touchpad")]
-    if drivers::input::smbus_pad::started() {
-        task::scheduler::spawn(drivers::input::smbus_pad::worker, 50, "smbus_touchpad");
+    if !crate::boot::NO_PS2.load(Ordering::Relaxed) {
+        drivers::input::smbus_pad::attend();
     }
     let skip_pad = crate::boot::NO_I2C_PAD.load(Ordering::Relaxed);
     if skip_pad {
