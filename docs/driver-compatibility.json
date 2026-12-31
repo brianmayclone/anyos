@@ -5368,16 +5368,17 @@
       "PNP0C14"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "vm",
     "stable": null,
-    "scope": "ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functions. Keys of the Intel HID event filter (INT33D5 and successors) and the Intel virtual buttons (INT33D6), which many notebooks of Dell, HP and others use. WMI events (PNP0C14) of Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo. Run against models only. The tablet position of convertibles is not evaluated. Not supported: the key table that older Dell notebooks keep in SMBIOS, and the interfaces of LG, Samsung, Toshiba, Fujitsu and Panasonic. Keys for the touchpad, camera, keyboard light and favourites are recognized, but the desktop does nothing with them yet.",
+    "scope": "ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functions. Keys of the Intel HID event filter (INT33D5 and successors) and the Intel virtual buttons (INT33D6), which many notebooks of Dell, HP and others use. WMI events (PNP0C14) of Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo. Run against models only. The tablet position of convertibles is not evaluated. Not supported: the key table that older Dell notebooks keep in SMBIOS, and the interfaces of LG, Samsung, Toshiba, Fujitsu and Panasonic. Keys for the touchpad, camera, keyboard light and favourites are recognized, but the desktop does nothing with them yet. In QEMU with an own ACPI table on 2026-12-31, volume and power button through INT33D6 and volume and microphone through a WMI event in the ASUS format reached the desktop. After sleep (S3), a late report of the button that woke the computer did not turn it off, a later press did. Without the check for this it turned off.",
     "source": "drivers/platform/acpi_events.h",
     "evidence": [
       "tests/power/README.md",
       "tests/power/events.asl",
       "tests/power/events.c",
       "tests/power/wmi.asl",
-      "tests/power/wmi.c"
+      "tests/power/wmi.c",
+      "tests/power/keys_guest.py"
     ],
     "basis": "anyos",
     "shipped": true,

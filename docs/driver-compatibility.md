@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 11 · VM 55 · Host 84 · Unknown 165
+Hardware 11 · VM 56 · Host 83 · Unknown 165
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -1070,7 +1070,7 @@ DISPI display modes and HGSMI cursor and update notifications. Suspend to RAM: n
 | [Intel Serial IO I2C drivers](#driver-win-intel-i2c) | Windows | PCI | Yes | No | Unknown | host | Unknown |
 | [Intel Serial IO I2C drivers for further controllers](#driver-win-intel-i2c-more) | Windows | PCI | No | No | Unknown | unknown | Unknown |
 | [Intel Serial IO I2C touchpads](#driver-input-intel-lpss) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
-| [Notebook special keys](#driver-input-notebook-keys) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
+| [Notebook special keys](#driver-input-notebook-keys) | anyOS | ACPI | Yes | Yes | Yes | vm | Unknown |
 | [PS/2 controller](#driver-input-ps2) | anyOS | PS2 | Yes | Yes | Yes | hardware | Unknown |
 | [PS/2 mouse](#driver-input-mouse) | anyOS | PS2 | Yes | Yes | Yes | vm | Unknown |
 | [PS/2 touchpads: older ALPS](#driver-free-pms) | anyOS | PS2 | No | No | Yes | unknown | Unknown |
@@ -1323,12 +1323,12 @@ Apollo Lake and Gemini Lake: numbers and timing only checked on the host, no suc
 <a id="driver-input-notebook-keys"></a>
 ### Notebook special keys
 
-ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functions. Keys of the Intel HID event filter (INT33D5 and successors) and the Intel virtual buttons (INT33D6), which many notebooks of Dell, HP and others use. WMI events (PNP0C14) of Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo. Run against models only. The tablet position of convertibles is not evaluated. Not supported: the key table that older Dell notebooks keep in SMBIOS, and the interfaces of LG, Samsung, Toshiba, Fujitsu and Panasonic. Keys for the touchpad, camera, keyboard light and favourites are recognized, but the desktop does nothing with them yet.
+ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functions. Keys of the Intel HID event filter (INT33D5 and successors) and the Intel virtual buttons (INT33D6), which many notebooks of Dell, HP and others use. WMI events (PNP0C14) of Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo. Run against models only. The tablet position of convertibles is not evaluated. Not supported: the key table that older Dell notebooks keep in SMBIOS, and the interfaces of LG, Samsung, Toshiba, Fujitsu and Panasonic. Keys for the touchpad, camera, keyboard light and favourites are recognized, but the desktop does nothing with them yet. In QEMU with an own ACPI table on 2026-12-31, volume and power button through INT33D6 and volume and microphone through a WMI event in the ASUS format reached the desktop. After sleep (S3), a late report of the button that woke the computer did not turn it off, a later press did. Without the check for this it turned off.
 
 - **Models** `IBM0068`, `LEN0068`, `LEN0268`, `VPC2004`, `INT33D5`, `INTC1051`, `INTC1054`, `INTC1070`, `INTC1076`, `INTC1077`, `INTC1078`, `INTC107B`, `INTC10CB`, `INTC10CC`, `INTC10F1`, `INTC10F2`, `INT33D6`, `PNP0C14`
 - **License** MIT
 - **Source** [drivers/platform/acpi_events.h](../drivers/platform/acpi_events.h)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/events.asl](../tests/power/events.asl), [tests/power/events.c](../tests/power/events.c), [tests/power/wmi.asl](../tests/power/wmi.asl), [tests/power/wmi.c](../tests/power/wmi.c)
+- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/events.asl](../tests/power/events.asl), [tests/power/events.c](../tests/power/events.c), [tests/power/wmi.asl](../tests/power/wmi.asl), [tests/power/wmi.c](../tests/power/wmi.c), [tests/power/keys_guest.py](../tests/power/keys_guest.py)
 
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
