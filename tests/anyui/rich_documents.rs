@@ -264,3 +264,21 @@ fn cells_without_a_colour_are_printed_white() {
     assert_eq!(lines.len(), 16);
     assert!(lines.iter().all(|(w, h)| *w < 500 || *h < 500), "{lines:?}");
 }
+
+#[test]
+fn a_word_as_long_as_a_file_is_broken_quickly() {
+    let word = "a1".repeat(250_000);
+    let mut e = editor("");
+    let start = std::time::Instant::now();
+    assert!(e.set_lines(&format!("short {word} end")));
+    e.ensure_layout();
+    let time = start.elapsed();
+    assert!(time.as_millis() < 1000, "{time:?}");
+    let layout = e.layout.borrow();
+    assert!(layout.lines.len() > 1000);
+    // Nothing is lost, and all lines of the word are equally full.
+    assert!(layout.lines.windows(2).all(|l| l[0].end == l[1].start));
+    let full = layout.lines[2].end - layout.lines[2].start;
+    assert!(layout.lines[1..layout.lines.len() - 1].iter().all(|l| l.end - l.start == full));
+    println!("{time:?}");
+}

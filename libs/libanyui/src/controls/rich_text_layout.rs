@@ -442,16 +442,25 @@ impl RichTextEditor {
                 return pe;
             }
             let mut t = j;
+            // A part that is too wide is enough. A word can be as long as a file.
+            let (mut next, mut too_wide) = (j + 64, false);
             while t < pe && !matches!(chars[t], ' ' | '\t' | LINE_BREAK) {
+                if t == next {
+                    too_wide = w + self.measure(para, w, j, t) > avail;
+                    if too_wide {
+                        break;
+                    }
+                    next = t + (t - j);
+                }
                 t += 1;
             }
             let word = t;
-            while t < pe && chars[t] == ' ' {
+            while !too_wide && t < pe && chars[t] == ' ' {
                 t += 1;
             }
             // Spaces at the end of a line may stand beyond the edge.
-            let mut tw = self.measure(para, w, j, word);
-            let fits = w + tw <= avail;
+            let mut tw = if too_wide { 0 } else { self.measure(para, w, j, word) };
+            let fits = !too_wide && w + tw <= avail;
             if fits && word < pe && chars[word] == LINE_BREAK {
                 return word + 1;
             }
