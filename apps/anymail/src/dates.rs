@@ -31,6 +31,8 @@ pub(crate) fn short(stored: &str, today: i64) -> String {
         alloc::format!("{:02}:{:02}", time.hour, time.minute)
     } else if let Some(key) = crate::date_label::label(day, today) {
         i18n::t(key).into()
+    } else if time.year == timezone::DateTime::from_seconds(today * 86400).year {
+        i18n::day_and_month(&time)
     } else {
         i18n::date(&time)
     }

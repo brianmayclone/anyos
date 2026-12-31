@@ -45,6 +45,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The dialogs for opening and saving mark an error with a symbol and readable text instead of red letters (#2813).
 - Settings lists your programs and their categories in your language, and the button that resets the permissions of a program is visible again. German messages now address you the same way everywhere (#2813).
 - **Settings > Display** starts with pictures of the light and dark design, followed by the resolution and scaling. Several displays appear as a picture in which you drag them into place, and a display you plug in shows up by itself. With one display, the page can look for others. Rarely used options are under **Advanced** (#3068).
+- anyMail shows short dates in your language, says when a folder has no messages, and only offers to mark messages as read or unread when that changes something (#2813).
 - Settings no longer claims to delete a Windows program when it only removes its entry from your apps. The program itself stays installed (#3065).
 - The app overview opens over a translucent, blurred background (#3072).
 - In Software Update, the arrows turn while anyOS checks for or installs updates. When a restart is needed, Restart now replaces Check for Updates, even if other updates are still available (#3071).

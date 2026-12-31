@@ -929,7 +929,6 @@
   "lost": "perdidos",
   "Lowercase": "Minúsculas",
   "MAC Address": "Dirección MAC",
-  "Mail check complete": "Comprobación de correo finalizada",
   "Manage installed applications and permissions": "Gestionar aplicaciones instaladas y permisos",
   "Mark as Junk": "Marcar como correo no deseado",
   "Mark as Read": "Marcar como leído",
@@ -1245,7 +1244,6 @@
   "TID": "TID",
   "Time": "Hora",
   "To": "Para",
-  "Toggle Star": "Alternar destacado",
   "Total": "Total",
   "total": "total",
   "Total:": "Total:",
@@ -9593,5 +9591,9 @@
   "The Linux environment is unavailable. Reopen this app to set it up.": "El entorno de Linux no está disponible. Vuelva a abrir esta aplicación para configurarlo.",
   "The installed files could not be verified.": "No se han podido verificar los archivos instalados.",
   "Could not start the macOS environment.": "No se ha podido iniciar el entorno de macOS.",
-  "The macOS environment could not complete the request. See Details.": "El entorno de macOS no ha podido completar la solicitud. Consulte Detalles."
+  "The macOS environment could not complete the request. See Details.": "El entorno de macOS no ha podido completar la solicitud. Consulte Detalles.",
+  "Add Star": "Destacar",
+  "No messages": "No hay mensajes",
+  "Remove Star": "Quitar de destacados",
+  "Updated at {}": "Actualizado a las {}"
 }

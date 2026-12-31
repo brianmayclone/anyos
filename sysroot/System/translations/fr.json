@@ -3809,7 +3809,6 @@
   "lost": "perdus",
   "Lowercase": "Minuscules",
   "MAC Address": "Adresse MAC",
-  "Mail check complete": "Vérification du courrier terminée",
   "Manage installed applications and permissions": "Gérer les applications installées et les autorisations",
   "Mark as Junk": "Marquer comme indésirable",
   "Mark as Read": "Marquer comme lu",
@@ -4074,7 +4073,6 @@
   "TID": "TID",
   "Time": "Heure",
   "To": "À",
-  "Toggle Star": "Basculer l'étoile",
   "Total": "Total",
   "total": "total",
   "Total:": "Total :",
@@ -9581,5 +9579,9 @@
   "Could not start the macOS environment.": "Impossible de démarrer l’environnement macOS.",
   "The macOS environment could not complete the request. See Details.": "L’environnement macOS n’a pas pu terminer l’opération. Voir « Détails ».",
   "Another AXE transaction is running": "Une autre installation Android est en cours.",
-  "Another Android installation is running.": "Une autre installation Android est en cours."
+  "Another Android installation is running.": "Une autre installation Android est en cours.",
+  "Add Star": "Ajouter une étoile",
+  "No messages": "Aucun message",
+  "Remove Star": "Retirer l’étoile",
+  "Updated at {}": "Mis à jour à {}"
 }

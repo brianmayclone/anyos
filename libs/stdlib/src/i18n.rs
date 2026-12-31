@@ -239,6 +239,26 @@ pub fn date(time: &crate::timezone::DateTime) -> String {
     crate::quantity::date(time.year, time.month, time.day, lang())
 }
 
+/// The day of a date without its year, "24. Dez" or "24 Dec".
+pub fn day_and_month(time: &crate::timezone::DateTime) -> String {
+    let dot = if matches!(lang(), "de" | "gsw") { "." } else { "" };
+    alloc::format!("{}{} {}", time.day, dot, month_short(time.month))
+}
+
+/// The first letters of a month. In French, some months need four.
+pub fn month_short(month: u32) -> String {
+    const MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December",
+    ];
+    let name = t(MONTHS[(month as usize).saturating_sub(1).min(11)]);
+    match lang() {
+        "fr" => name.to_lowercase().chars().take(if matches!(month, 1 | 2 | 6 | 7) { 4 } else { 3 }).collect(),
+        "it" | "es" | "pl" => name.to_lowercase().chars().take(3).collect(),
+        _ => name.chars().take(3).collect(),
+    }
+}
+
 /// A stored time, "2026-12-24 08:15:30", for people to read.
 pub fn stored_time(text: &str) -> String {
     crate::quantity::stored_time(text, lang())

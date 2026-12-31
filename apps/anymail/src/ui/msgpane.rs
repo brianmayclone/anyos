@@ -578,7 +578,7 @@ fn build_header(
     let mut action_button = None;
     if with_actions {
         let mut actions = format!("{}|{}|{}|-|{}|{}|@mail-forward\x1f{}|{}", t("Text view"), t("Copy text"),
-            t("Export..."), t("Reply"), t("Reply All"), t("Forward"), t("Edit as New"));
+            t("Export..."), t("Reply"), t("Reply All"), t("Forward message"), t("Edit as New"));
         if p.unsub.any() {
             actions.push('|');
             actions.push_str(t("Unsubscribe"));

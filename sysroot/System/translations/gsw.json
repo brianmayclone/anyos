@@ -3869,7 +3869,6 @@
   "lost": "verlore",
   "Lowercase": "Chliibuechstabe",
   "MAC Address": "MAC-Adrässe",
-  "Mail check complete": "Mail-Prüefig fertig",
   "Manage installed applications and permissions": "Installierti Apps und Berechtigunge verwalte",
   "Mark as Junk": "Als Spam markiere",
   "Mark as Read": "Als gläse markiere",
@@ -4134,7 +4133,6 @@
   "TID": "TID",
   "Time": "Ziit",
   "To": "A",
-  "Toggle Star": "Markierig umschalte",
   "Total": "Total",
   "total": "total",
   "Total:": "Total:",
@@ -6920,5 +6918,9 @@
   "Could not start the macOS environment.": "D macOS-Umgäbig het nöd chönne gstartet werde.",
   "The macOS environment could not complete the request. See Details.": "D macOS-Umgäbig het dr Vorgang nöd chönne abschlüsse. Meh under „Details“.",
   "The Linux environment is unavailable. Reopen this app to set it up.": "D Linux-Umgäbig fählt. Öffne d App nomal zum si iirichte.",
-  "The installed files could not be verified.": "D installierte Dateie händ nöd chönne prüeft werde."
+  "The installed files could not be verified.": "D installierte Dateie händ nöd chönne prüeft werde.",
+  "Add Star": "Markiere",
+  "No messages": "Kei Nachrichte",
+  "Remove Star": "Markierig entferne",
+  "Updated at {}": "Aktualisiert am {}"
 }

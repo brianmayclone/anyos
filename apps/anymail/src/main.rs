@@ -899,8 +899,7 @@ fn main() {
     // Message grid (top of right)
     columns::load(&base_dir);
     let msg_grid = columns::build_grid(colors.editor_bg, colors.text);
-    msg_grid.set_style(anyui::STYLE_ACTIVE_BG, ui::style::selection());
-    msg_grid.set_style(anyui::STYLE_ACTIVE_TEXT, colors.text);
+    ui::list::color_selection(&msg_grid);
     let list_panel = anyui::View::new();
     let filters = ui::filters::Filters::new(&list_panel, &base_dir);
     msg_grid.set_dock(anyui::DOCK_FILL);
@@ -1780,11 +1779,8 @@ fn poll_sync_state() {
         // Reload current folder from disk (final authoritative state)
         load_folder_messages();
         let (warns, errors) = applog::run_counts();
-        let mut text = format!(
-            "{} ({})",
-            anyos_std::i18n::t("Mail check complete"),
-            anyos_std::i18n::date_time(&anyos_std::timezone::now())
-        );
+        let now = anyos_std::timezone::now();
+        let mut text = anyos_std::i18n::tf("Updated at {}", &[&format!("{:02}:{:02}", now.hour, now.minute)]);
         if errors > 0 || warns > 0 {
             text.push_str(" - ");
             if errors > 0 {

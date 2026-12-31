@@ -187,12 +187,19 @@ fn init_layout_x() {
     }
 }
 
+/// Whether the display is switched on, as chosen on the page.
+fn is_on(idx: usize) -> bool {
+    st().output_uis.iter().find(|output| output.idx == idx)
+        .map_or(true, |o| o.enabled_id == 0 || ui::Control::from_id(o.enabled_id).get_state() != 0)
+}
+
 /// Put the displays side by side in their present order, without gaps, and the
-/// main one at the origin.
+/// main one at the origin. One that is switched off comes last, so that the
+/// pointer can cross between the others.
 fn arrange() {
     let state = st();
     let mut order: Vec<usize> = (0..state.infos.len()).filter(|&i| state.infos[i].is_connected()).collect();
-    order.sort_by_key(|&i| state.layout_x[i].saturating_add(planned_size(i).0 as i32 / 2));
+    order.sort_by_key(|&i| (!is_on(i), state.layout_x[i].saturating_add(planned_size(i).0 as i32 / 2)));
     let mut x = 0;
     for &i in &order {
         state.layout_x[i] = x;
@@ -658,7 +665,13 @@ fn render_canvas(canvas: &ui::Canvas) {
             let bar = if chosen { 0xFFFFFFFF } else { tc.text_secondary };
             canvas.fill_rect(x + px(10), y + px(7), (w - px(20)).max(1) as u32, px(3) as u32, bar);
         }
-        let ink = if chosen { 0xFFFFFFFF } else { tc.text };
+        let ink = if chosen {
+            0xFFFFFFFF
+        } else if is_on(i) {
+            tc.text
+        } else {
+            tc.text_disabled
+        };
         let size = planned_size(i);
         for (text, font, height, dy) in [
             (format!("{}", i + 1), 1, 20, -11),
@@ -750,10 +763,8 @@ fn detect() {
 /// driver reports, there is nothing to choose.
 pub(crate) fn build(panel: &ui::View) {
     let infos = display::list(16);
-    if infos.is_empty() {
-        return;
-    }
-
+    let none = infos.is_empty();
+    // Also without any display: the controls of the page before are gone.
     unsafe {
         STATE = Some(State {
             infos,
@@ -773,6 +784,9 @@ pub(crate) fn build(panel: &ui::View) {
             hint_id: 0,
             ticks: 0,
         });
+    }
+    if none {
+        return;
     }
     init_layout_x();
     arrange();
@@ -990,7 +1004,7 @@ fn build_output_card(panel: &ui::View, idx: usize) {
     // The main display cannot be switched off.
     let enabled_id = if multiple && !info.is_primary() {
         let toggle = layout::add_toggle_to_row(&hdr, enabled_default);
-        toggle.on_checked_changed(|_| set_changed(true));
+        toggle.on_checked_changed(|_| edited());
         toggle.id()
     } else {
         0

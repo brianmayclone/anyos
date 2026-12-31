@@ -125,19 +125,35 @@ pub(crate) fn bind_grid(
     });
 }
 
+/// What the marking commands can do with the chosen messages.
+pub(super) fn marks(a: &crate::state::AppState) -> (bool, bool, bool) {
+    let mut chosen = selected_indices().into_iter().filter_map(|i| a.messages.get(i)).peekable();
+    let flagged = chosen.peek().is_some_and(|m| m.is_flagged());
+    let (mut read, mut unread) = (false, false);
+    for message in chosen {
+        read |= !message.is_seen();
+        unread |= message.is_seen();
+    }
+    (read, unread, flagged)
+}
+
 /// Positions include separators. Copy has no handler. Both deletion commands
 /// share on_delete, whose behavior depends on the active mailbox.
-pub(super) fn row_items(single: bool, trash: bool) -> String {
+///
+/// `marks` says what the chosen messages allow: read, unread, and whether the
+/// first one is marked already.
+pub(super) fn row_items(single: bool, trash: bool, (read, unread, flagged): (bool, bool, bool)) -> String {
     let t = anyos_std::i18n::t;
     let enabled = |yes| if yes { "" } else { "\x1d" };
     format!(
         concat!(
-            "{}|{}|@mail-forward\x1f{}|{}|-|{}|{}|{}|",
+            "{}|{}|@mail-forward\x1f{}|{}|-|{}{}|{}{}|{}|",
             "{}{}|{}{}|\x1d{}|{}|-|",
             "{}|{}|{}|{}|{}|{}|-|{}{}|{}{}"
         ),
-        t("Reply"), t("Reply All"), t("Forward"), t("Edit as New"),
-        t("Mark as Read"), t("Mark as Unread"), t("Toggle Star"),
+        t("Reply"), t("Reply All"), t("Forward message"), t("Edit as New"),
+        enabled(read), t("Mark as Read"), enabled(unread), t("Mark as Unread"),
+        t(if flagged { "Remove Star" } else { "Add Star" }),
         enabled(single), t("Mark as Junk"), enabled(single), t("Move to Archive"),
         t("Copy to Folder..."), t("Create Filter from Message..."),
         t("Open in New Tab"), t("Open in New Window"), t("View Source"),
@@ -358,6 +374,12 @@ pub(crate) fn regroup_body_hits(previous: usize) {
     }
 }
 
+/// The chosen row keeps the colors it was given when the list was made.
+pub(crate) fn color_selection(grid: &anyui::DataGrid) {
+    grid.set_style(anyui::STYLE_ACTIVE_BG, super::style::selection());
+    grid.set_style(anyui::STYLE_ACTIVE_TEXT, tc().text);
+}
+
 /// Body matches arrive after the initial header search and change the visible count.
 pub(crate) fn update_filter_summary() {
     update_category_summary();
@@ -384,6 +406,7 @@ pub(crate) fn refresh_grid() {
     }
 
     if count == 0 {
+        a.msg_grid.set_empty_text(anyos_std::i18n::t("No messages"));
         return;
     }
 

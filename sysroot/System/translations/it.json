@@ -3810,7 +3810,6 @@
   "lost": "persi",
   "Lowercase": "Minuscole",
   "MAC Address": "Indirizzo MAC",
-  "Mail check complete": "Controllo posta completato",
   "Manage installed applications and permissions": "Gestisci le applicazioni installate e i permessi",
   "Mark as Junk": "Segna come spam",
   "Mark as Read": "Segna come letto",
@@ -4075,7 +4074,6 @@
   "TID": "TID",
   "Time": "Ora",
   "To": "A",
-  "Toggle Star": "Commuta stella",
   "Total": "Totale",
   "total": "totale",
   "Total:": "Totale:",
@@ -9582,5 +9580,9 @@
   "Could not start the macOS environment.": "Impossibile avviare l’ambiente macOS.",
   "The macOS environment could not complete the request. See Details.": "L’ambiente macOS non ha potuto completare l’operazione. Vedi «Dettagli».",
   "Another AXE transaction is running": "È in corso un’altra installazione Android.",
-  "Another Android installation is running.": "È in corso un’altra installazione Android."
+  "Another Android installation is running.": "È in corso un’altra installazione Android.",
+  "Add Star": "Aggiungi stella",
+  "No messages": "Nessun messaggio",
+  "Remove Star": "Rimuovi stella",
+  "Updated at {}": "Aggiornato alle {}"
 }
