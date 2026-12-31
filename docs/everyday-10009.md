@@ -135,6 +135,16 @@ Die Ursache ist offen. Eingabe, Speichern und Wiederöffnen blieben
 ungeprüft. M13 gehörte wegen des erfolgreichen Erststarts nicht zu den
 zwölf Startnachtests.
 
+**M08 und L06 · Inkscape für Mac und Linux**
+Nach dem Kaltstart mit 0.6.10009 öffnete „Inkscape (Mac)“ die Mac-Ausgabe
+1.4.4 für Apple Silicon und „Inkscape“ die Linux-Ausgabe 1.2.2-2+b1 (#2952).
+Auf dem Mac-Pfad führte „Time to Draw“ → „Browse for other files…“ →
+„Open“ zweimal zum Absturz, noch vor der Dateiauswahl. Beide Prozesse
+meldeten einen Seitenfehler an derselben Stelle (#3047). Die Ursache
+ist offen. Unter Linux öffnete sich die vorhandene Datei `Rechteck.svg`
+aus der Liste der letzten Dateien. Das rote Rechteck war sichtbar.
+Nach Strg+Q endete Inkscape mit Status 0.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
