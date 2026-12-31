@@ -1,21 +1,11 @@
-//! Pages of small documents with a font whose letters are all half as wide as high.
+//! Pages of small documents.
 use libdocument::layout::*;
 use libdocument::length::{points, CENTIMETRE, POINT};
 use libdocument::{Item, *};
 use std::rc::Rc;
 
-struct Even;
-impl Measure for Even {
-    fn face(&mut self, _: &str, _: bool, _: bool) -> Face {
-        0
-    }
-    fn height(&mut self, _: Face) -> (i32, i32) {
-        (8000, 2000)
-    }
-    fn advance(&mut self, _: Face, _: char) -> i32 {
-        5000
-    }
-}
+mod common;
+use common::Even;
 
 /// 10 points per line and 5 per letter, `lines` lines and `letters` letters on a page.
 fn document(letters: i32, lines: i32, paragraphs: &[&str]) -> Document {

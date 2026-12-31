@@ -76,6 +76,64 @@ impl Layout {
         best.map(|(_, address, at)| (address.clone(), at))
     }
 
+    /// First and last place of the line that has this letter.
+    pub fn line_ends(&self, address: &Address, at: usize, near: usize) -> Option<(usize, usize)> {
+        let order = (near < self.pages.len()).then_some(near).into_iter().chain(0..self.pages.len());
+        let mut end = None;
+        for page in order {
+            for (_, line, ..) in self.pages[page].lines().filter(|(own, ..)| *own == address) {
+                if at < line.start || at > line.end {
+                    continue;
+                }
+                let ends = (line.stops.first()?.0, line.stops.last()?.0);
+                if at < line.end || line.start == line.end {
+                    return Some(ends);
+                }
+                end = Some(ends);
+            }
+        }
+        end
+    }
+
+    /// The place above or below. `far` goes by about a page.
+    pub fn vertical(&self, address: &Address, now: Caret, x: Length, down: bool, far: bool) -> Option<(Address, usize)> {
+        let story = address.story;
+        let height = self.pages.get(now.page)?.text.h;
+        let (mut page, mut wanted) = (now.page, if down { now.y + now.height } else { now.y });
+        if far {
+            wanted = if down { now.y + height * 9 / 10 } else { now.y - height * 9 / 10 };
+        }
+        loop {
+            let own = self.pages.get(page)?;
+            // The nearest row of lines in this direction, then the line of it at x.
+            let mut best: Option<((Length, Length), &Address, usize)> = None;
+            for (address, line, left, top) in own.lines().filter(|l| l.0.story == story) {
+                let far_down = if down { top - wanted } else { wanted - top - line.height };
+                if far_down < -(line.height / 4) {
+                    continue;
+                }
+                let (first, last) = (left + line.stops.first()?.1, left + line.stops.last()?.1);
+                let across = if x < first { first - x } else { (x - last).max(0) };
+                // Lines beside each other differ a little in height.
+                let row = far_down.max(0) / (line.height / 2).max(1);
+                if best.as_ref().is_some_and(|b| b.0 <= (row, across)) {
+                    continue;
+                }
+                let stop = line.stops.iter().min_by_key(|s| (left + s.1 - x).abs())?;
+                best = Some(((row, across), address, stop.0));
+            }
+            if let Some((_, address, at)) = best {
+                return Some((address.clone(), at));
+            }
+            if story != 0 {
+                return None;
+            }
+            page = if down { page + 1 } else { page.checked_sub(1)? };
+            let next = self.pages.get(page)?;
+            wanted = if down { next.text.y + (wanted - own.text.bottom()).max(0) } else { next.text.bottom() + (wanted - own.text.y).min(0) };
+        }
+    }
+
     /// The picture at a place, with its area. The one in front counts.
     pub fn picture(&self, page: usize, x: Length, y: Length) -> Option<(Address, usize, Rect)> {
         let own = self.pages.get(page)?;

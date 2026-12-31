@@ -68,20 +68,37 @@ Text documents and PDF files fulfil the same contract, so there is one window fo
 /// In libpages. Lengths are points, y grows downwards, pages count from 0.
 pub trait Paged {
     fn pages(&self) -> usize;
+    /// Stays with the page when pages are moved. Kept pictures belong to it.
+    fn page_id(&self, page: usize) -> u64;
+    /// As it is shown, after turning.
     fn size(&self, page: usize) -> (f64, f64);
     /// Another number means that the picture of the page is out of date.
     fn version(&self, page: usize) -> u64;
-    /// Draws a part of the page. `view` leads from the page to pixels.
-    fn paint(&mut self, page: usize, view: [f64; 6], area: Area, on: &mut Surface);
+    /// Draws a part of the page in real pixels. `view` leads from the page to them.
+    fn paint(&self, page: usize, view: [f64; 6], area: Area, on: &mut Surface);
     /// Selection, caret and handles, drawn over the picture on every change.
     fn marks(&self, page: usize) -> Vec<Mark>;
+    /// What the page does not show as it should.
+    fn hint(&self, page: usize) -> Option<&'static str>;
+    /// A place keeps its page while the pointer is dragged beyond it.
     fn pointer(&mut self, event: Pointer) -> Reaction;
     fn key(&mut self, event: Key) -> Reaction;
-    fn find(&mut self, what: &Search) -> Found;
+    /// The text of the field that `Reaction::edit` asked for.
+    fn edited(&mut self, text: &str) -> Reaction;
+    /// Ends an open input. Every command calls it first and stops at `Ask`.
+    fn finish(&mut self) -> Finish;
+    fn find(&mut self, what: &Search);
+    /// Searches on for a moment, so that the window stays alive.
+    fn find_step(&mut self) -> Progress;
     /// Headings with their pages, for the list on the left.
     fn outline(&self) -> Vec<Heading>;
     fn subject(&self) -> Subject;
+    /// Text documents say no, their pages come from the text.
+    fn can_arrange(&self) -> bool;
+    fn arrange(&mut self, change: Arrange) -> Reaction;
 }
+
+pub enum Arrange { Move { pages: Vec<usize>, to: usize }, Rotate { pages: Vec<usize>, quarter: i32 }, Delete(Vec<usize>), Insert(usize) }
 
 /// What is selected. The inspector shows the panels for it.
 pub enum Subject { Nothing, Text, Table, Picture, Shape, Note, Field, Pages }

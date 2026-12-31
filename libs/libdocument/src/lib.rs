@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+pub mod edit;
 pub mod format;
 pub mod layout;
 pub mod length;
@@ -22,6 +23,7 @@ pub mod table;
 pub mod text;
 pub mod usual;
 
+pub use edit::{Editor, Place, Search, Selection, Step};
 pub use format::{Align, Border, Borders, Colour, Item, Letters, LineHeight, Look, Para, Shape, Shift, Tab, TabKind, Underline};
 pub use length::Length;
 pub use list::{Level, List, ListShape, Lists, NumberKind, Numbers};

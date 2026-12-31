@@ -12,7 +12,7 @@ mod measure;
 mod page;
 mod table;
 
-pub use builder::shape;
+pub use builder::{each_paragraph, shape};
 pub use find::Caret;
 pub use flow::MOST_PAGES;
 pub use line::{Break, Broken, Content, Line, Piece};
