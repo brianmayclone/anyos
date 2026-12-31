@@ -74,6 +74,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With Windows drivers for Wi-Fi, networks that allow only WPA3 can be joined if the driver offers WPA3 itself. No adapter has tested this yet (#2555).
 - The built-in Wi-Fi drivers take over new group keys, which many routers send once an hour, instead of losing the connection (#2555).
 - Wi-Fi passwords may contain umlauts and other characters outside ASCII (#2555).
+- `wifi connect` uses the security mode found by the scan. Networks with conflicting modes need an explicit choice in the Wi-Fi menu. The installer also offers WPA3 when the adapter supports it. (#1909)
 - FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).
 - USB keyboards and mice reconnect through nested hubs. A keyboard on a second controller remains usable after the first PCIe USB controller is removed and reinserted (#1927, #2800).
 - PCI hotplug checks assigned addresses before starting a driver and defers setup if the device still has bus mastering enabled (#2838).

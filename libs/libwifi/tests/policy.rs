@@ -424,3 +424,23 @@ mod station {
         }
     }
 }
+
+#[test]
+fn station_selection_preserves_the_advertised_mode() {
+    use libwifi::{select_station, AmbiguousProfile};
+    use Security::*;
+    assert_eq!(select_station([].into_iter()), Ok(None));
+    for mode in [Open, Wpa2Personal, Wpa3Personal, Transition] {
+        assert!(mode.station_profile());
+        let cells = [(mode, -72), (mode, -35), (mode, -58)];
+        assert_eq!(select_station(cells.into_iter()), Ok(Some(1)));
+    }
+    for mode in [WpaPersonal, WpaEnterprise, Wpa2Enterprise, Wpa3Enterprise, Owe, Protected] {
+        assert!(!mode.station_profile());
+    }
+    for other in [Open, Transition, Wpa3Personal, Wpa2Enterprise, Protected] {
+        let cells = [(Wpa2Personal, -30), (other, -80)];
+        assert_eq!(select_station(cells.into_iter()), Err(AmbiguousProfile));
+        assert_eq!(select_station(cells.into_iter().rev()), Err(AmbiguousProfile));
+    }
+}
