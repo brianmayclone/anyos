@@ -2200,7 +2200,7 @@ Response contents and the retry total after receiver termination have only been 
 <a id="driver-net-rtl8168"></a>
 ### Realtek Gigabit Ethernet
 
-Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.
+Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only. The 8168G and 8168H do not save power on the cable, checked against the model only.
 
 - **Models** `RTL8168`, `RTL8111`, `RTL810x`, `RTL8161`, `RTL8162`, `RTL8167`, `RTL8169`, `Killer E2500 V2`, `Killer E2600`
 - **Device IDs** `10EC:8168`, `10EC:8136`, `10EC:8161`, `10EC:8162`, `10EC:8167`, `10EC:8169`, `10EC:2502`, `10EC:2600`

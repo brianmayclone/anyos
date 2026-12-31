@@ -214,8 +214,8 @@ impl Model {
         let data = (value >> 31 == 1).then_some(value & 0xffff);
         match (at, size, self.multigig) {
             (0xb0, 4, _) => return self.window(Space::MacCpu, at, (value >> 16 & 0x7fff) * 2, data, false),
-            (0xb8, 4, true) => return self.window(Space::Port, at, (value >> 16 & 0x7fff) * 2, data, true),
-            (0x80, 4, true) => return self.window(Space::Lanes, at, value >> 16 & 0x7f, data, true),
+            (0xb8, 4, _) => return self.window(Space::Port, at, (value >> 16 & 0x7fff) * 2, data, true),
+            (0x80, 4, _) => return self.window(Space::Lanes, at, value >> 16 & 0x7f, data, true),
             (0x60, 4, false) => return self.window(Space::Port, at, value >> 16 & 0x1f, data, true),
             (0x68, 4, true) => {
                 let key = value & 0xffc;
@@ -458,6 +458,41 @@ fn a_working_link_is_left_alone() {
     m.behind.insert((Space::Port, 0), 0x1140);
     gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
     assert!(!m.writes.iter().any(|w| (w.0, w.1) == (Space::Port, 0)));
+}
+
+#[test]
+fn newer_gigabit_chips_save_no_power_while_they_work() {
+    for (version, h, managed) in [(0x5410_0000, true, false), (0x4c00_0000, false, false), (0x5010_0000, false, true)] {
+        let mut m = Model::new(version, false);
+        // A link that works, and all kinds of saving left on
+        m.behind.insert((Space::Port, 0), 0x1140);
+        for (reg, value) in [(0xa430, 0x9007), (0xa432, 0x0811), (0xa442, 0x0888), (0xa5d0, 0x0006), (0xc426, 0x4000 | 8000)] {
+            m.behind.insert((Space::Port, reg), value);
+        }
+        m.behind.insert((Space::MacCpu, 0xe092), 0x1204);
+        m.behind.insert((Space::MacCpu, 0xd412), 0x7123);
+        (m.regs[0xd0], m.regs[0xf2], m.regs[0x54]) = (0xc1, 0x41, 0x23);
+        gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+        let port = |reg| m.behind[&(Space::Port, reg)];
+        assert_eq!((port(0xa432), port(0xa5d0)), (0x0801, 0));
+        assert_eq!((port(0xa430), port(0xa442)), if h { (0x9002, 0x0808) } else { (0x9003, 0x0888) }, "{version:x}");
+        // The partner learns about it.
+        assert_eq!(port(0), 0x1200);
+        let mac = |reg| m.behind[&(Space::MacCpu, reg)];
+        assert_eq!((mac(0xe092), mac(0xd412)), if h { (0x1200, 0x7000 | 2000) } else { (0x1204, 0x7123) });
+        assert_eq!((m.regs[0xd0], m.regs[0xf2]), if h || managed { (1, 1) } else { (0xc1, 0x41) });
+        assert_eq!(m.regs[0x54], 0x20);
+        assert_eq!(m.behind.get(&(Space::Lanes, 5)).copied(), h.then_some(0x2089));
+        // The next start finds nothing to change, so the link stays.
+        m.behind.insert((Space::Port, 0), 0x1140);
+        m.writes.clear();
+        gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+        assert!(!m.writes.iter().any(|w| (w.0, w.1) == (Space::Port, 0)));
+    }
+    let mut m = Model::new(0x2c80_0000, false);
+    m.behind.insert((Space::Port, 0xa5d0), 6);
+    gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+    assert_eq!(m.behind[&(Space::Port, 0xa5d0)], 6, "older chips have no such window");
 }
 
 #[test]

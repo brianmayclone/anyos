@@ -102,6 +102,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Network chips that stopped sending are started again: Realtek with 2.5 to 10 Gbit/s, Intel I210 to I226 and I217 to I219, Atheros and Killer. So far this worked only for Realtek gigabit chips. The rest of the computer goes on meanwhile. Checked with models of the chips, not yet on real ones (#2713).
 - Wired network with Broadcom chips from the BCM5722 to the BCM57795, as in many notebooks and office computers from 2006 to 2014. Checked with a model of the chips, not yet on a real one. Chips with remote management are still missing (#2713).
 - Wired network with Marvell Yukon 2 chips from the 88E8035 to the 88E8075, as on many boards and in many notebooks from 2005 to 2011. Checked with a model of the chips, not yet on a real one (#2713).
+- Realtek RTL8168G, RTL8168H and RTL8111H no longer save power on the cable, when idle or on the link to the computer, as these chips do on Linux. Checked with a model of the chips, not yet on a real one (#2713).
 - Wired network with Atheros AR8131, AR8132, AR8151 and AR8152, as in many computers from 2009 to 2012. Checked with a model of the chips, not yet on a real one (#2713).
 - Wired network with Intel 82577, as in many business notebooks from 2010. Checked with a model of the chip, not yet on a real one (#2713).
 

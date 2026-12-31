@@ -3325,7 +3325,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.",
+    "scope": "Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only. The 8168G and 8168H do not save power on the cable, checked against the model only.",
     "source": "drivers/network/realtek/mod.rs",
     "evidence": [
       "tests/drivers/realtek.rs"
