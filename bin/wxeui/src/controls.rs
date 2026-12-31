@@ -1182,8 +1182,9 @@ impl Controls {
                     u32::from_le_bytes([p[0], p[1], p[2], if alpha { p[3] } else { 255 }])
                 }));
                 if pixels.len() == count && child.kind == CUSTOM_CHILD && !alpha {
-                    let whole = core::mem::take(pixels);
+                    let mut whole = core::mem::take(pixels);
                     self.present_child(target, &whole, a, b, false);
+                    whole.clear();
                     self.control_pixels = whole;
                 } else if pixels.len() == count {
                     child.present(pixels, a, b);
