@@ -596,14 +596,14 @@ fn show_sockets(flags: &Flags) {
             );
 
             if flags.progs {
-                let tid = b.owner_tid as u32;
+                let tid = b.owner_tid;
                 let name = tcache.name_of(tid);
                 let prog = alloc::format!("{}/{}", tid, name);
                 line.push_str(&alloc::format!(" {:<20}", prog));
             }
 
             if flags.extend {
-                let uid = tcache.uid_of(b.owner_tid as u32);
+                let uid = tcache.uid_of(b.owner_tid);
                 let user = ucache.resolve(uid);
                 line.push_str(&alloc::format!(" {:<11}", user));
             }

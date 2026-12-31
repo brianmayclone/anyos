@@ -1274,7 +1274,7 @@ pub fn sys_udp_set_opt(port: u32, opt: u32, val: u32) -> u32 {
 
 /// sys_udp_list - List all bound UDP ports.
 /// arg1=buf_ptr, arg2=max_entries. Each entry is 8 bytes:
-///   [port:u16, owner_tid:u16, recv_queue_len:u16, pad:u16]
+///   [port:u16, owner_tid_low:u16, recv_queue_len:u16, owner_tid_high:u16]
 /// Returns number of entries written.
 pub fn sys_udp_list(buf_ptr: u64, max_entries: u32) -> u32 {
     if buf_ptr == 0 || max_entries == 0 {
@@ -1292,14 +1292,15 @@ pub fn sys_udp_list(buf_ptr: u64, max_entries: u32) -> u32 {
         let port_bytes = info.port.to_le_bytes();
         buf[off] = port_bytes[0];
         buf[off + 1] = port_bytes[1];
-        let tid_bytes = (info.owner_tid as u16).to_le_bytes();
+        let tid_bytes = info.owner_tid.to_le_bytes();
         buf[off + 2] = tid_bytes[0];
         buf[off + 3] = tid_bytes[1];
         let qlen_bytes = info.recv_queue_len.to_le_bytes();
         buf[off + 4] = qlen_bytes[0];
         buf[off + 5] = qlen_bytes[1];
-        buf[off + 6] = 0;
-        buf[off + 7] = 0;
+        // Older readers ignore these two former padding bytes.
+        buf[off + 6] = tid_bytes[2];
+        buf[off + 7] = tid_bytes[3];
     }
 
     if !copy_to_user_bytes(buf_ptr, &buf, count * 8) {

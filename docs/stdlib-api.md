@@ -605,7 +605,7 @@ pub struct TcpConnInfo {
 }
 
 pub struct UdpBindInfo {
-    pub port: u16, pub owner_tid: u16, pub recv_queue_len: u16,
+    pub port: u16, pub owner_tid: u32, pub recv_queue_len: u16,
 }
 ```
 

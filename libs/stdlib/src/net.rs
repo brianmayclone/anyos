@@ -797,7 +797,7 @@ pub fn udp_set_opt(port: u16, opt: u32, val: u32) -> u32 {
 /// UDP binding info returned by `udp_list()`.
 pub struct UdpBindInfo {
     pub port: u16,
-    pub owner_tid: u16,
+    pub owner_tid: u32,
     pub recv_queue_len: u16,
 }
 
@@ -810,7 +810,10 @@ pub fn udp_list() -> alloc::vec::Vec<UdpBindInfo> {
         let off = i * 8;
         result.push(UdpBindInfo {
             port: u16::from_le_bytes([buf[off], buf[off + 1]]),
-            owner_tid: u16::from_le_bytes([buf[off + 2], buf[off + 3]]),
+            // Older kernels zeroed the high half as padding.
+            owner_tid: u32::from_le_bytes([
+                buf[off + 2], buf[off + 3], buf[off + 6], buf[off + 7],
+            ]),
             recv_queue_len: u16::from_le_bytes([buf[off + 4], buf[off + 5]]),
         });
     }

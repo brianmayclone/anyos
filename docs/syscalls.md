@@ -268,7 +268,7 @@ a device. Bit 0 of flags identifies a symlink.
 | 152 | `udp_sendto` | params_ptr | bytes_sent or error | Send datagram. Params: 20 bytes [dst_ip:4, dst_port:u16, src_port:u16, data_ptr:u32, data_len:u32, flags:u32]; flags bit 0 = force broadcast, bit 31 (`UDP_SEND_PTR64`) = 24-byte block with the upper 32 bits of data_ptr at offset 20 |
 | 153 | `udp_recvfrom` | port, buf_ptr, buf_len | total_bytes | Receive datagram. Header: [src_ip:4, src_port:u16, payload_len:u16] + payload |
 | 154 | `udp_set_opt` | port, opt, val | 0 or error | Set socket option. opt: 1=SO_BROADCAST, 2=SO_RCVTIMEO (ms, 0=non-blocking) |
-| 155 | `udp_list` | buf_ptr, max_entries | entry_count | List all bound UDP ports. Each entry: 8 bytes [port:u16, owner_tid:u16, recv_queue_len:u16, pad:u16] |
+| 155 | `udp_list` | buf_ptr, max_entries | entry_count | List all bound UDP ports. Each entry: 8 bytes [port:u16, owner_tid_low:u16, recv_queue_len:u16, owner_tid_high:u16] |
 | 162 | `udp_sendto_v6` | params_ptr | bytes_sent or error | Send a datagram over IPv6. Params: 28 bytes [dst_ip6:16, dst_port:u16, src_port:u16, data_ptr:u32, data_len:u32] |
 | 164 | `udp_recvfrom_v6` | port, buf_ptr, buf_len | total_bytes | Receive a datagram over IPv6. Header: [src_ip6:16, src_port:u16, payload_len:u16] + payload |
 | 156 | `net_stats` | buf_ptr, buf_size | 0 or error | Get network protocol statistics. Output: 104 bytes [rx/tx packets, bytes, errors (each u64), TCP counters] |

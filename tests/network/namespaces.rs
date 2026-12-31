@@ -140,6 +140,9 @@ fn main() {
     initial.enter();
     assert_eq!(process::waitpid(child), 0);
     b.enter();
+    let binding = net::udp_list().into_iter().find(|b| b.port == PORT).unwrap();
+    assert_eq!(binding.owner_tid, process::getpid());
+    assert_eq!(binding.recv_queue_len, 1);
     let mut packet = [0; 32];
     assert_eq!(net::udp_recvfrom(PORT, &mut packet), 9);
     assert_eq!(packet[8], b'C');

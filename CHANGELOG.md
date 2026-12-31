@@ -36,6 +36,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Services and web server
 
+- `netstat -ulp` now shows the correct UDP owner even when the thread number exceeds 65535 (#2851).
 - The service manager and the web manager ask for the password of an administrator. Changes no longer need the rescue account (#2813).
 - The web server gives up administrator rights before it answers visitors. It publishes only folders that everybody may read (#2813).
 - A new website is no longer hidden behind the default one, so its rewrite rules work. The SSL switch is gone, the web server has no encryption yet (#2813).
