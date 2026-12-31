@@ -2,7 +2,7 @@
 use super::{colour::Palette, sheet::{self, keep, Common}, strings, styles, tag::{flag, number}, text, NAMES};
 use crate::{own, FORMAT};
 use alloc::{borrow::ToOwned, collections::BTreeSet, format, string::String, sync::Arc, vec::Vec};
-use libopc::{xml::{Event, Reader}, Error, Limits, Package};
+use libopc::{xml::{Event, Reader}, Copies, Error, Limits, Package};
 use libsheet::{formula, sheet::Kept, workbook::Name, Area, Grammar, Loss, SheetId, Workbook};
 
 /// A workbook from a file.
@@ -51,7 +51,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     if styles.simplified {
         losses.push(Loss { key: "style", sheet: None });
     }
-    let mut common = Common { package: &package, strings, styles, losses, cells: 0, no_results: false };
+    let mut common = Common { package: &package, strings, styles, losses, cells: 0, copies: Copies::default(), no_results: false };
 
     // All sheets first: formulas can only name those that exist.
     let mut sheets = Vec::new();

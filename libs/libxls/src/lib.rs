@@ -33,6 +33,12 @@ pub enum Error {
     Damaged,
 }
 
+impl From<libxlsx::Error> for Error {
+    fn from(_: libxlsx::Error) -> Error {
+        Error::TooLarge
+    }
+}
+
 impl From<libole::Error> for Error {
     fn from(error: libole::Error) -> Error {
         match error {

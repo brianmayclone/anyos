@@ -1,7 +1,7 @@
 //! One table with its columns, rows and cells.
 use super::{chart::Frame, condition::{self, read_formula, split}, extras, styles::Styles, text::Text, units::{date, duration}, workbook::Losses};
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
-use libopc::{xml::{Event, Reader, Tag}, Error};
+use libopc::{xml::{Event, Reader, Tag}, Copies, Error};
 use libsheet::{formula::{Body, Expr}, place::{COLUMNS, ROWS}, sheet::Column, Area, At, Error as Wrong, Sheet, SheetId, StyleId, Value, Workbook};
 
 const MOST_CELLS: usize = 8_000_000;
@@ -19,6 +19,7 @@ pub struct Table<'a> {
     /// Areas by the name of what may be typed there
     pub validated: &'a mut BTreeMap<(String, SheetId), Vec<Area>>,
     pub cells: &'a mut usize,
+    pub copies: &'a mut Copies,
     pub no_results: &'a mut bool,
     pub row: u32,
     pub column: u32,
@@ -335,6 +336,9 @@ impl Table<'_> {
             }
             // Errors are only written as people see them, in their language.
             *self.no_results |= matches!(found.value, Value::Error(_)) || (found.value.is_empty() && found.text.all.is_empty());
+            let mut parts = 0;
+            tree.tree().into_iter().for_each(|tree| tree.each(&mut |_| parts += 1));
+            self.copies.take((area.count() as usize - 1).saturating_mul(parts))?;
             for cell in area.cells() {
                 // A repeated formula is written once and means the same relative cells.
                 let mut tree = if cell == at { tree.clone() } else { tree.copied(i64::from(cell.row - at.row), i64::from(cell.column - at.column)) };
@@ -348,6 +352,7 @@ impl Table<'_> {
         }
         let font = &self.book.styles.get(style).font;
         let runs = if matches!(found.value, Value::Text(_)) { found.text.fonts(self.styles, font) } else { Vec::new() };
+        self.copies.take((area.count() as usize).saturating_mul(runs.len()))?;
         for cell in area.cells() {
             self.book.load_value(self.id, cell, found.value.clone(), style);
             if !runs.is_empty() {

@@ -273,3 +273,23 @@ fn damaged_files() {
         }
     });
 }
+
+/// One text with thousands of fonts in thousands of cells would fill the memory from a small file.
+#[test]
+fn a_small_file_cannot_fill_the_memory() {
+    let mut file = File::default();
+    file.add(0x809, &[&words(&[0x600, 5, 0, 0, 0, 0, 0, 0])]);
+    file.add(0x85, &[&[0; 4], &[0, 0], &short("One")]);
+    let runs: Vec<u8> = (0..1900).flat_map(|n| words(&[n, 0])).collect();
+    file.add(0xFC, &[&1u32.to_le_bytes(), &1u32.to_le_bytes(), &words(&[1900]), &[8], &words(&[1900]), &[b'x'; 1900], &runs[..4000]]);
+    file.add(0x3C, &[&runs[4000..]]);
+    file.add(0x0A, &[]);
+    let start = file.0.len() as u32;
+    file.0[24..28].copy_from_slice(&start.to_le_bytes());
+    file.add(0x809, &[&words(&[0x600, 0x10, 0, 0, 0, 0, 0, 0])]);
+    for row in 0..20_000 {
+        file.add(0xFD, &[&words(&[row, 0, 15, 0, 0])]);
+    }
+    file.add(0x0A, &[]);
+    assert_eq!(read(&container("Workbook", file.0)).unwrap_err(), Error::TooLarge);
+}

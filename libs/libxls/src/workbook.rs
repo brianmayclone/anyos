@@ -1,6 +1,7 @@
 //! What belongs to the whole file: sheets, names, texts and looks.
 use crate::{formula::{self, Book, Kind, Names}, functions, record::{Data, Records}, sheet, styles::Styles, text::{self, Rich}, Error, FORMAT};
 use alloc::{format, string::String, sync::Arc, vec::Vec};
+use libxlsx::common::Copies;
 use libsheet::{formula::read_or_keep, sheet::Kept, workbook::Name, Area, At, Grammar, Loss, SheetId, Workbook};
 
 /// A workbook from a file.
@@ -21,8 +22,8 @@ pub struct Common {
     pub texts: Vec<Rich>,
     pub names: Names,
     pub losses: Vec<Loss>,
-    /// Bytes of all texts of formulas. A shared formula has one in each cell.
-    pub size: usize,
+    /// Fonts in texts, links and shared formulas
+    pub copies: Copies,
     /// LibreOffice writes this file. It puts 0 or an empty text where it has not calculated yet.
     pub unsure: bool,
 }
@@ -60,7 +61,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Error> {
     };
     let mut book = Workbook::new();
     let (mut entries, mut defined) = (Vec::new(), Vec::new());
-    let mut common = Common { styles: Styles::default(), texts: Vec::new(), names: Names::default(), losses: Vec::new(), size: 0, unsure: false };
+    let mut common = Common { styles: Styles::default(), texts: Vec::new(), names: Names::default(), losses: Vec::new(), copies: Copies::default(), unsure: false };
     let (mut template, mut macros, mut active) = (false, false, 0);
     let mut records = Records::new(&stream, 0);
     let mut begun = false;

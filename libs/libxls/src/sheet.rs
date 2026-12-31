@@ -2,7 +2,7 @@
 use crate::{condition::{self, Place}, formula, link, record::{Data, Records}, text, workbook::{lose, Common}, Error};
 use alloc::{collections::BTreeMap, string::{String, ToString}, vec::Vec};
 use libsheet::{formula::{read_or_keep, Body}, place::{COLUMNS, ROWS}, sheet::{Column, Sheet}, style::Font, Area, At, Error as Wrong, Grammar, SheetId, StyleId, Value, Workbook};
-use libxlsx::common::{column_width, paper};
+use libxlsx::common::{column_width, paper, parts};
 
 /// 1/20 points in EMU
 const TWIP: u32 = 635;
@@ -170,6 +170,7 @@ fn cells(kind: u16, data: &mut Data, book: &mut Workbook, id: SheetId, common: &
             let style = styles.id(look);
             book.load_value(id, at, Value::Text(text.text.clone()), style);
             if !text.runs.is_empty() {
+                common.copies.take(text.runs.len() + 1)?;
                 let mut runs: Vec<(u32, Font)> = Vec::new();
                 if text.runs[0].0 > 0 {
                     runs.push((0, book.styles.get(style).font.clone()));
@@ -312,6 +313,7 @@ fn settings(kind: u16, data: &mut Data, sheet: &mut Sheet, common: &mut Common, 
             let area = condition::areas(data, 1)?;
             match (optional(link::read(data))?, area.first()) {
                 (Some(link), Some(area)) if area.count() <= 10_000 => {
+                    common.copies.take(area.count() as usize * (2 + link.len() / 50))?;
                     for row in area.first.row..=area.last.row {
                         sheet.links.extend((area.first.column..=area.last.column).map(|column| (At::new(row, column), link.clone())));
                     }
@@ -393,10 +395,6 @@ fn finish(book: &mut Workbook, id: SheetId, common: &mut Common, later: Later) -
             book.load_value(id, cell.at, cell.value, cell.style);
             continue;
         };
-        common.size += text.len();
-        if common.size > 128 << 20 {
-            return Err(Error::TooLarge);
-        }
         match area {
             Some(area) => book.load_array(id, area, &text, Grammar::XLSX, cell.value, cell.style),
             None => {
@@ -404,6 +402,7 @@ fn finish(book: &mut Workbook, id: SheetId, common: &mut Common, later: Later) -
                 if matches!(formula.body, Body::Raw(..)) {
                     lost.push("formula");
                 }
+                common.copies.take(formula.tree().map_or(text.len() / 50, parts))?;
                 if unsure && formula.frozen {
                     cell.value = Value::Error(Wrong::Name);
                 }
