@@ -545,6 +545,20 @@ pub fn disable_bus_master((bus, device, function): (u8, u8, u8)) {
         config_access(bus, device, function, 4, 2, Some(command & !4));
     }
 }
+/// The same without waiting, for the crash handler. False: another access was
+/// under way, which may belong to the thread that crashed.
+#[cfg(target_arch = "x86_64")]
+pub fn try_disable_bus_master((bus, device, function): (u8, u8, u8)) -> bool {
+    let Some(_guard) = CONFIG_ACCESS.try_lock() else { return false };
+    // SAFETY: the lock covers both ports. The upper half of the register is
+    // the status, where zeros change nothing.
+    unsafe {
+        outl(PCI_CONFIG_ADDRESS, pci_config_address(bus, device, function, 4));
+        let command = inw(PCI_CONFIG_DATA);
+        outw(PCI_CONFIG_DATA, command & !4);
+    }
+    true
+}
 /// Enable bus mastering for a PCI device (needed for DMA)
 pub fn enable_bus_master(dev: &PciDevice) {
     let cmd = pci_config_read16(dev.bus, dev.device, dev.function, 0x04);

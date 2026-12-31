@@ -92,11 +92,9 @@ pub(super) fn unused_directory(db: &Streams, pool: &[&str], key: &str) -> Option
     Some(true)
 }
 
-// Only the execute sequence runs here. FirstSequence therefore sets the
-// property once at its scheduled position. Preserve all other flag combinations.
+// Only the execute sequence runs here, so some options have nothing to say.
 pub(super) fn execute_kind(table: &[u8], offset: usize) -> Option<usize> {
-    let kind = word(table, offset)? ^ 0x8000;
-    Some(if kind == (51 | 0x100) { 51 } else { kind })
+    Some(super::sequence::plain(word(table, offset)? ^ 0x8000))
 }
 
 // A plain Continue action alone does not extend the required prefix.
@@ -112,7 +110,7 @@ pub(super) mod scope;
 mod continue_group;
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
 
-fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>> {
+pub(super) fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>> {
     let width = super::action_width(db, pool)?;
     let count = table.len() / width;
     if count > 4096 || table.len() != count * width {
@@ -217,7 +215,7 @@ fn order_rows<'s, 'a>(
     Some(rows)
 }
 
-fn validate_dll(db: &Streams, pool: &[&str], table: &[u8], count: usize, row: usize) -> Option<()> {
+pub(super) fn validate_dll(db: &Streams, pool: &[&str], table: &[u8], count: usize, row: usize) -> Option<()> {
     let source = *pool.get(word(table, 2 * (2 * count + row))?)?;
     let target = *pool.get(word(table, 2 * (3 * count + row))?)?;
     let binary = db.get("!Binary")?;
@@ -441,7 +439,7 @@ pub(super) struct Live<'a> {
 
 /// Standard actions that only add operations to the script. Nothing of it
 /// happens before the script runs. The planner checks their conditions.
-fn writes_script(name: &str) -> bool {
+pub(super) fn writes_script(name: &str) -> bool {
     matches!(
         name,
         "ProcessComponents" | "UnpublishComponents" | "MsiUnpublishAssemblies" | "UnpublishFeatures"
@@ -827,34 +825,7 @@ pub(super) fn early_plan<'a>(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    // Tables are given as columns of texts, numbers follow a "#".
-    pub(in super::super) fn sample(tables: &[(&str, &[&[&str]])]) -> Streams {
-        let mut db = Streams::new();
-        let (mut pool, mut data, mut ids) = (vec![0; 4], Vec::new(), Vec::new());
-        for (name, columns) in tables {
-            let mut out = Vec::new();
-            for text in columns.iter().flat_map(|c| c.iter()) {
-                let word = if let Some(n) = text.strip_prefix('#') {
-                    n.parse::<u16>().unwrap() ^ 0x8000
-                } else if text.is_empty() {
-                    0
-                } else {
-                    if !ids.contains(text) {
-                        pool.extend_from_slice(&(text.len() as u16).to_le_bytes());
-                        pool.extend_from_slice(&1u16.to_le_bytes());
-                        data.extend_from_slice(text.as_bytes());
-                        ids.push(*text);
-                    }
-                    ids.iter().position(|t| t == text).unwrap() as u16 + 1
-                };
-                out.extend_from_slice(&word.to_le_bytes());
-            }
-            db.insert(String::from("!") + name, out);
-        }
-        db.insert("!_StringPool".into(), pool);
-        db.insert("!_StringData".into(), data);
-        db
-    }
+    pub(in super::super) use super::super::sample::database as sample;
 
     #[test]
     fn module_inputs_are_not_replayed_by_a_later_live_call() {
@@ -1067,6 +1038,10 @@ pub(super) mod tests {
         assert_eq!(early(&package("#321", "Lib", "1")).unwrap(), ["Set", "Run"]);
         assert!(early(&package("#321", "Lib", "0")).unwrap().is_empty());
         assert!(early(&package("#321", "Missing", "1")).is_none());
+        for kind in [8193, 65 + 2048 + 8192] {
+            let plain = super::super::sequence::plain(kind);
+            assert!(plain == kind & 65 && super::super::sequence::immediate_dll(plain));
+        }
         assert!(!super::super::sequence::immediate_dll(449)); // Async + FirstSequence + Continue
     }
 
@@ -1082,7 +1057,8 @@ pub(super) mod tests {
             ]),
         ]);
         let options = Default::default();
-        for kind in ["#51", "#307"] {
+        // An execute sequence alone also is the only one of its process.
+        for kind in ["#51", "#307", "#563"] {
             let db = package(kind, "#797", "VersionNT>=602", "");
             assert_eq!(preview(&db).unwrap().components, [("Test", Some(false))]);
             assert_eq!(cost(&db, &options, true).unwrap().components, [("Test", Some(false))]);
@@ -1091,8 +1067,8 @@ pub(super) mod tests {
             let late = package(kind, "#1001", "VersionNT>=602", "");
             assert_eq!(preview(&late).unwrap().components, [("Test", None)]);
         }
-        // OncePerProcess, combined flags and non-null ExtendedType remain unsupported.
-        for (kind, extra) in [("#563", ""), ("#371", ""), ("#307", "#1")] {
+        // Other flags and non-null ExtendedType remain unsupported.
+        for (kind, extra) in [("#371", ""), ("#307", "#1")] {
             assert!(cost(&package(kind, "#797", "1", extra), &options, true).is_none());
         }
     }
@@ -1254,7 +1230,7 @@ pub(super) mod tests {
             ("!InstallExecuteSequence", 10, 0x8000), // zero
             ("!InstallExecuteSequence", 5, 1),       // condition
             ("!CustomAction", 4, 0x80c1),            // asynchronous
-            ("!CustomAction", 4, 0x8101),            // FirstSequence
+            ("!CustomAction", 4, 0x8002),            // program
             ("!CustomAction", 4, 0x8033),            // property
             ("!CustomAction", 16, 1),                // extended type
             ("!CustomAction", 12, 0),                // missing export

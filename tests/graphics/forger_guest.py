@@ -113,13 +113,22 @@ def check_trench(log):
           f"{levels.index(48) * 3}s. Covered trench dry in all {len(samples)} samples.", flush=True)
 
 
+def window():
+    """Where QEMU's window lies. Without a window manager it stays where it first
+    opened, in the middle of the screen by its size at that time."""
+    tree = subprocess.run(["xwininfo", "-display", DISPLAY, "-root", "-tree"], capture_output=True, text=True, check=True).stdout
+    found = re.search(r"qemu-system.* 1024x768\+\d+\+\d+ +\+(\d+)\+(\d+)", tree)
+    check(found, f"QEMU shows no picture of 1024x768:\n{tree}")
+    return f"{DISPLAY}+{found[1]},{found[2]}"
+
+
 def software_gl():
     """Let QEMU draw on a private X server with Mesa's software renderer."""
     os.environ.pop("WAYLAND_DISPLAY", None)
     os.environ.update(DISPLAY=DISPLAY, SDL_VIDEODRIVER="x11", LIBGL_ALWAYS_SOFTWARE="1",
                       GALLIUM_DRIVER="llvmpipe", __GLX_VENDOR_LIBRARY_NAME="mesa",
                       __EGL_VENDOR_LIBRARY_FILENAMES="/usr/share/glvnd/egl_vendor.d/50_mesa.json")
-    server = subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", "1024x768x24", "-nolisten", "tcp"],
+    server = subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", "2048x1536x24", "-nolisten", "tcp"],
                               stderr=subprocess.DEVNULL)
     time.sleep(1)
     check(server.poll() is None, f"Xvfb {DISPLAY} did not start")
@@ -225,7 +234,7 @@ def main():
                 if not server:
                     return guest.screenshot(name)
                 subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab",
-                                "-video_size", "1024x768", "-i", DISPLAY, "-frames:v", "1",
+                                "-video_size", "1024x768", "-i", window(), "-frames:v", "1",
                                 args.output / f"verify-{name}.png"], check=True)
             def press():
                 for name, keys in args.keys:

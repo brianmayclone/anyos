@@ -1,5 +1,6 @@
 //! Input device drivers for keyboard and mouse.
 
+pub mod accent;
 #[cfg(target_arch = "x86_64")]
 pub mod i2c_hid;
 pub mod keyboard;

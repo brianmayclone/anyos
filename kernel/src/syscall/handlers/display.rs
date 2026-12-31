@@ -1722,7 +1722,8 @@ pub fn sys_gpu_venus(operation: u64, index: u64) -> u32 {
 /// 6 = Venus protocol capset, 7 = physical device records (both accept
 /// a 256 byte buffer and return bytes written or zero).
 /// 8 | (index << 16) = PCI adapter inventory, 9 = select a renderer for
-/// this process before creating any contexts (dst = BDF or AUTO, len = 0).
+/// this process before creating any contexts (dst = BDF or AUTO, len = 0),
+/// 12 = the user's card for all programs (dst = packed card or 0, len = 0).
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
     use crate::drivers::gpu::adapters;
@@ -1738,6 +1739,13 @@ pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
     }
     if query_type == SELECT {
         return (len == 0 && adapters::select(dst)) as u32;
+    }
+    if query_type == libgpu_abi::adapter::PREFER {
+        let allowed = len == 0 && is_compositor();
+        if allowed {
+            adapters::prefer(dst);
+        }
+        return allowed as u32;
     }
     if query_type & 0xffff == STATS {
         let size = core::mem::size_of::<Stats>();
@@ -2561,12 +2569,18 @@ pub fn sys_display_map_fb(output_id: u32, out_info_ptr: u64) -> u32 {
     // hasn't been initialized yet or this scanout was disabled in the cold-boot
     // layout — either way map_fb must fail rather than try to allocate phys
     // pages now under user CR3 (which only identity-maps the first 64 MiB).
-    let mode = crate::drivers::gpu::with_gpu(|g| g.mode_for_output(output_id)).flatten();
+    // A mirror shows the image of its source, which is mapped already.
+    let mode = crate::drivers::gpu::with_gpu(|g| {
+        if g.output_info(output_id)?.mirror_of.is_some() {
+            return None;
+        }
+        g.mode_for_output(output_id)
+    }).flatten();
     let (width, height, pitch, fb_phys) = match mode {
         Some(m) => m,
         None => {
             crate::serial_println!(
-                "[!] sys_display_map_fb: output {} has no active mode (set at boot only)",
+                "[!] sys_display_map_fb: output {} has no image of its own",
                 output_id
             );
             return u32::MAX;
@@ -2585,8 +2599,12 @@ pub fn sys_display_map_fb(output_id: u32, out_info_ptr: u64) -> u32 {
             fb_user_base + (i * crate::memory::FRAME_SIZE) as u64,
         );
         let flags = 0x0F | crate::memory::virtual_mem::PTE_VRAM;
-        crate::memory::virtual_mem::map_page(virt_addr, phys_addr, flags);
+        if !crate::memory::virtual_mem::map_page(virt_addr, phys_addr, flags) {
+            return u32::MAX;
+        }
     }
+    // Other compositor threads may retain translations of an earlier image.
+    crate::memory::virtual_mem::flush_user_translations();
     if out_info_ptr != 0 {
         let mut out = [0u8; 16];
         out[0..4].copy_from_slice(&(fb_user_base as u32).to_le_bytes());

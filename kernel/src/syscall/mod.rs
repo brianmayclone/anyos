@@ -229,7 +229,7 @@ pub(crate) fn dispatch_inner(
         SYS_LXE_UNIX => linux::native_unix(arg1, arg2 as u32, arg3, arg4),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2, arg3 as u32),
-        SYS_WXE_ADOPT => handlers::sys_wxe_adopt(arg1),
+        SYS_WXE_ADOPT => handlers::sys_wxe_adopt(arg1, arg2 as u32),
         SYS_WXE_REGISTRY => windows::hives::native(arg1),
         SYS_MXE_SPAWN => handlers::sys_mxe_spawn(arg1, arg2, arg3, arg4),
         SYS_DETACH => handlers::sys_detach(arg1 as u32),

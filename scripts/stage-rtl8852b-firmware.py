@@ -50,6 +50,7 @@ def stage(output: Path, root: Path = Path(__file__).resolve().parents[1]) -> Non
         ("iwl_wifi/pnvm.sha256", "intel/iwlwifi"),
         ("iwl_wifi/ucode.sha256", "intel/iwlwifi"),
         ("wlan/firmware.sha256", "rtw89"),
+        ("wlan/rtw88.sha256", "rtw88"),
     ):
         manifest = root / "drivers/network" / filename
         for entry in manifest.read_text().splitlines():

@@ -126,10 +126,7 @@ fn prepare(
     let (b, d, f) = radio.location;
     let config = |off| pci::pci_config_read32(b, d, f, off);
     if preflight::loader_candidate(radio.device, config)? != radio.candidate
-        || matches!(
-            radio.family,
-            preflight::Family::Ax210 | preflight::Family::Ax211
-        ) != extra.is_some()
+        || radio.family.gen3() != extra.is_some()
     {
         return Err("Intel WLAN PCI identity or loader changed");
     }
@@ -156,6 +153,7 @@ fn prepare(
     let mut context =
         ax200::Context::stage_mode(revision, sections, extra, mode, Pages::allocate)?;
     context.soc = preflight::soc(radio.device);
+    context.regions = radio.family.regions();
     crate::serial_verbose_println!("Intel WLAN: {} pinned DMA blocks", context.blocks());
     if preflight::loader_candidate(radio.device, config)? != radio.candidate
         || config(4) as u16 != command

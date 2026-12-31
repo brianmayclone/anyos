@@ -5,6 +5,8 @@ impl ResolvedEntry {
     /// The rights of something new in this folder. Native programs name none,
     /// and it is open to all. In a folder that everybody shares, like `/tmp`,
     /// only its owner may change it, as the sticky bit already keeps its name.
+    /// What it puts into a folder of its own there is closed in the same way,
+    /// also for approved Windows installations, whose packages we unpack.
     /// Where others pass through without seeing the names, like the folder of
     /// the administrator, it is for its owner alone.
     pub(crate) fn mode_of_new(&self, mode: Option<u16>) -> u16 {
@@ -12,6 +14,7 @@ impl ResolvedEntry {
         let passage = posix::decode(self.mode).is_some_and(|bits| bits & 0o5 == 0o1);
         mode.unwrap_or(match () {
             _ if posix::sticky(self.mode) => 0xF11,
+            _ if self.mode == 0xF11 && (self.uid >= 1000 || self.uid == crate::task::users::windows_setup::UID) => 0xF11,
             _ if passage => 0xF00,
             _ => DEFAULT_MODE,
         })

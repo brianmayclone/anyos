@@ -46,6 +46,8 @@ pub(super) struct Context<B> {
     revision: u32,
     /// SOC_CONFIGURATION flags and crystal latency of this platform
     pub(super) soc: [u32; 2],
+    /// Profiles in the regional power table
+    pub(super) regions: usize,
     next: usize,
     seen: [bool; POSTED],
 }
@@ -193,6 +195,7 @@ impl<B: Block> Context<B> {
             quz,
             revision,
             soc: [0; 2],
+            regions: 8,
             pins,
             image,
             gen3,
@@ -208,7 +211,7 @@ impl<B: Block> Context<B> {
         self.pins[CTX].address()
     }
     pub(super) fn blocks(&self) -> usize {
-        self.pins.len() + self.image.blocks.len() + if self.gen3.is_some() { 7 } else { 0 }
+        self.pins.len() + self.image.blocks.len() + self.gen3.as_ref().map_or(0, |boot| boot.blocks())
     }
 
     /// Obtain the register-facing view before handing ownership to the NIC.
@@ -250,6 +253,7 @@ impl<B: Block> Context<B> {
         };
         Ok(Receiver {
             gen3: self.gen3.is_some(),
+            six_ghz: self.gen3.as_ref().is_some_and(|boot| boot.six_ghz()),
             tx,
             free,
             commands,
@@ -266,6 +270,8 @@ impl<B: Block> Context<B> {
 struct Receiver {
     /// 32-byte completions, 16-byte free entries, one packet per buffer.
     gen3: bool,
+    /// Power tables with the sub-bands of 6 GHz
+    six_ghz: bool,
     tx: Option<traffic::Buffers>,
     free: *mut u64,
     commands: *mut u8,

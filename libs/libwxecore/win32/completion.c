@@ -433,8 +433,17 @@ void wxe_end_reads(uintptr_t file) {
     SetLastError(before);
 }
 
+// Lets a consumer that sleeps without a watch look for this one.
+static void wake_port(DispatchHandle h) {
+    enter();
+    Port *p = &ports[h % COUNT];
+    if (p->handle == h && p->waiters) SetEvent(p->ready);
+    leave();
+}
 #ifndef _M_IX86
 #define cancel_reads wxe_cancel_reads
+#define U(p) ((uintptr_t)(p))
+#endif
 #include "directory_watch.h"
 int valid_job_port(DispatchHandle h) {
     enter();
@@ -442,7 +451,6 @@ int valid_job_port(DispatchHandle h) {
     leave();
     return valid;
 }
-#endif
 
 // The event is held until the last waiter has observed closure, even
 // when another thread reuses the same slot immediately afterwards.
@@ -478,11 +486,11 @@ int close_port(DispatchHandle h) {
 // buffers are processed after unlocking, independently of port lifetime.
 static int dequeue(DispatchHandle h, u32 ms, u32 limit, Packet **batch) {
     u32 start = GetTickCount();
+    int watched = poll_watches(h);
 #ifndef _M_IX86
     int afd = poll_afd(h);
-    poll_watches(h);
-    poll_jobs(h);
 #endif
+    poll_jobs(h);
     Port *p = &ports[h % COUNT];
     enter();
     if (!h || p->handle != h) {
@@ -500,22 +508,22 @@ static int dequeue(DispatchHandle h, u32 ms, u32 limit, Packet **batch) {
         leave();
         u32 interval = ms == UINT32_MAX ? ms : ms - elapsed;
 #ifndef _M_IX86
-        // A watch may be registered after the consumer has gone to sleep.
         if (afd && interval > 10) interval = 10;
-        if (interval > 100)
-            interval = 100;
 #endif
+        watched = 1; // jobs are looked at too
+        if (watched && interval > 100) interval = 100;
         u32 result = dispatch_wait(event, interval);
+        if (result == 258 || !result) {
+            watched = poll_watches(h);
 #ifndef _M_IX86
-        if (result == 258) {
             afd = poll_afd(h);
-            poll_watches(h);
+#endif
             poll_jobs(h);
             result = 0;
         }
-#endif
         enter();
         p->waiters--;
+        if (p->handle && !p->head) ResetEvent(p->ready); // it was only to wake
         if (!p->handle) {
             if (!p->waiters) {
                 dispatch_close(event);

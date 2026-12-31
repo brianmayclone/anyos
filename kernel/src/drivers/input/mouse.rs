@@ -50,6 +50,17 @@ pub struct MouseButtons {
 
 /// Shared by PS/2, injected pointers, VMMouse and virtio-input.
 pub(crate) static MOUSE_BUFFER: Spinlock<queue::Queue<MouseEvent>> = Spinlock::new(queue::Queue::new());
+
+impl queue::Queue<MouseEvent> {
+    /// Every pointer driver ends here. A click may go to another window or
+    /// field, which must not get an accent typed before.
+    pub(crate) fn push_back(&mut self, event: MouseEvent) {
+        if event.event_type == MouseEventType::ButtonDown {
+            super::accent::forget();
+        }
+        self.push(event);
+    }
+}
 static MOUSE_STATE: Spinlock<MouseState> = Spinlock::new(MouseState {
     cycle: 0,
     bytes: [0; 4],

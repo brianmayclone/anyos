@@ -48,7 +48,7 @@ impl<T: Copy> Queue<T> {
         self.len == 0
     }
 
-    pub(crate) fn push_back(&mut self, event: T) {
+    pub(crate) fn push(&mut self, event: T) {
         if self.len == CAPACITY {
             return;
         }

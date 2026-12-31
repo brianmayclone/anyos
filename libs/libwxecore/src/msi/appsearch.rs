@@ -7,8 +7,10 @@ use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 pub(super) const DIRECTORY: u32 = 0x20;
 const FILE_PARENT: u32 = 0x21;
 const FILE: u32 = 0x22;
-/// A component of an installed product, looked up in the packages.
+/// The key path of a component of an installed product.
 pub(super) const COMPONENT: u32 = 0x23;
+/// A file below a directory. The name is "depth|file|oldest|newest version".
+pub(super) const TREE: u32 = 0x24;
 
 #[derive(Default, Clone)]
 pub(super) struct Search {
@@ -104,6 +106,13 @@ pub(super) fn query(
     for (k, v) in &options.values {
         props.insert(k.as_str(), v.as_str());
     }
+    for id in ["ProgramFilesFolder", "ProgramFiles64Folder", "CommonFilesFolder", "CommonFiles64Folder",
+        "CommonAppDataFolder", "SystemFolder"]
+    {
+        if let Some(path) = super::folders::resolve(id) {
+            props.insert(id, path);
+        }
+    }
     props.insert("WindowsFolder", r"C:\Windows\");
     props.insert("System64Folder", r"C:\Windows\System32\");
     props.insert("AppDataFolder", r"%APPDATA%\");
@@ -119,11 +128,13 @@ pub(super) fn query(
         for r in 0..n {
             let id = text(data, 2 * r)?;
             let filename = text(data, 2 * (n + r))?;
-            let plain = (2..4).all(|c| word(data, 2 * (c * n + r)) == Some(0))
-                && (0..4).all(|c| super::long(data, 8 * n + 4 * (c * n + r)) == Some(0))
-                && word(data, 24 * n + 2 * r) == Some(0);
-            let name = plain.then(|| super::target_name(filename, false)).flatten();
-            if !identifier(id) || signatures.insert(id, name).is_some() {
+            let versions = [text(data, 2 * (2 * n + r))?, text(data, 2 * (3 * n + r))?];
+            let known = (0..4).all(|c| super::long(data, 8 * n + 4 * (c * n + r)) == Some(0))
+                && versions.iter().all(|v| v.is_empty() || super::versioning::parse(v).is_some());
+            let name = known.then(|| super::target_name(filename, false)).flatten();
+            // A file with a wanted language can only be ruled out by its name.
+            let any = word(data, 24 * n + 2 * r) == Some(0);
+            if !identifier(id) || signatures.insert(id, name.map(|name| (name, versions, any))).is_some() {
                 return Err(1620);
             }
         }
@@ -169,7 +180,22 @@ pub(super) fn query(
     for i in 0..n {
         let id = text(located, 2 * i)?;
         let component = text(located, 2 * (n + i))?;
-        if !identifier(id) || !super::product_code(component) || components.insert(id, component).is_some() {
+        // The path of the key file or, with type 0, its directory
+        let kind = super::word(located, 2 * (2 * n + i)).ok_or(1620u32)?;
+        if !identifier(id) || !super::product_code(component) || components.insert(id, (component, kind)).is_some() {
+            return Err(1620);
+        }
+    }
+    // Signature, file in the Windows directory, section, key, field and type.
+    let ini = db.get("!IniLocator").map(Vec::as_slice).unwrap_or_default();
+    let n = ini.len() / 12;
+    if n > 1024 || ini.len() != 12 * n {
+        return Err(1620);
+    }
+    let mut settings = BTreeMap::new();
+    for i in 0..n {
+        let file = super::target_name(text(ini, 2 * (n + i))?, false);
+        if settings.insert(text(ini, 2 * i)?, file).is_some() {
             return Err(1620);
         }
     }
@@ -203,18 +229,31 @@ pub(super) fn query(
             result.unsupported += 1;
             continue;
         }
-        let found = if let Some(component) = components.get(id) {
-            // Nothing tells the path of a component that is there.
-            if read(COMPONENT, component, "")?.is_some() {
+        let found = if let Some(&(component, kind)) = components.get(id) {
+            let found = read(COMPONENT, component, if kind == 0x8000 { "folder" } else { "" })?;
+            // An installed component whose place is not known
+            if found.as_ref().is_some_and(|(_, path)| path.is_empty()) || !matches!(kind, 0 | 0x8000 | 0x8001) {
                 result.unsupported += 1;
                 continue;
             }
-            None
+            found
         } else if let Some(name) = signatures.get(id) {
-            // Support only a plain file below a concrete parent directory.
-            // Never ignore bounds such as version, size or language.
+            // A file below a directory, with bounds of its version. Never
+            // ignore other bounds such as size or language.
+            let tree = (|| {
+                let (name, [oldest, newest], _) = (*name)?;
+                let &(parent, path, depth) = directories.get(id)?;
+                let depth = depth & 0x7fff;
+                if !parent.is_empty() || path.is_empty() || depth > 16 || locators.contains_key(id) {
+                    return None;
+                }
+                let base = expand(path, &props)?;
+                let rel = base.trim_end_matches('\\').strip_prefix(r"C:\")?;
+                (super::safe_leaf(name) && rel.split('\\').all(super::safe_leaf))
+                    .then(|| (format!(r"C:\{rel}\"), format!("{depth}|{name}|{oldest}|{newest}")))
+            })();
             let file = (|| {
-                let name = (*name)?;
+                let (name, ["", ""], true) = (*name)? else { return None };
                 let &(parent, path, depth) = directories.get(id)?;
                 let &(ancestor, dir, levels) = directories.get(parent)?;
                 if !path.is_empty()
@@ -240,11 +279,32 @@ pub(super) fn query(
                 let rel = path.strip_prefix(r"C:\")?;
                 (path.len() < 480 && rel.split('\\').all(super::safe_leaf)).then_some(path)
             })();
-            let Some(file) = file else {
+            match (tree, file) {
+                (Some((base, wanted)), _) => {
+                    let found = read(TREE, &base, &wanted)?;
+                    if found.is_some() && !matches!(name, Some((_, _, true))) {
+                        result.unsupported += 1;
+                        continue;
+                    }
+                    found
+                }
+                (_, Some(file)) => read(FILE, &file, "")?,
+                _ => {
+                    result.unsupported += 1;
+                    continue;
+                }
+            }
+        } else if let Some(file) = settings.get(id) {
+            // Such files are rare today. Without one there is no value.
+            let there = match file {
+                Some(file) => read(FILE, &format!(r"C:\Windows\{file}"), "")?.is_some(),
+                None => true,
+            };
+            if there {
                 result.unsupported += 1;
                 continue;
-            };
-            read(FILE, &file, "")?
+            }
+            None
         } else if let Some(&(parent, path, depth)) = directories.get(id) {
             if !parent.is_empty() || !matches!(depth, 0 | 0x8000) || locators.contains_key(id) {
                 result.unsupported += 1;

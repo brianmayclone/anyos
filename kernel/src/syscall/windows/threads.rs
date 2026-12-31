@@ -579,7 +579,7 @@ pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
             Err(code) => return fail(code, 0),
         }
     };
-    let handle = handles::open_slot(handles::Object::Thread { tid, access, worker }, native.then_some(inherit));
+    let handle = handles::open_slot(handles::Object::Thread { tid, access, worker }, Some(inherit));
     if handle == 0 { fail(8, 0) } else { handle }
 }
 

@@ -130,6 +130,13 @@ signature yet, and what a program claims about itself proves nothing.
 `anyos_std::authorization::run_windows_as_admin`. Windows programs reach the same code through
 `libs/libwxecore/win32/elevate.h`.
 
+Before a setup asks, it often looks at its own token. For an account that manages the
+computer, `TokenElevationType` is `Limited`, Administrators counts for denials only, and
+`TokenLinkedToken` gives a second token for queries. That one starts nothing and acts for
+nobody: the kernel does not know it, and the rights still come from the question alone. An
+account without administrator rights gets `Default` and no second token
+([test](../tests/compat/windows_split_token.c)).
+
 Checked on 30 December 2026 in a virtual machine with an account without
 administrator rights: PuTTY 0.85 (MSI, also its removal), 7-Zip 26.06, Inno Setup
 6.4.3 and the Visual C++ 2015-2022 runtime 14.44 for x64 and x86.

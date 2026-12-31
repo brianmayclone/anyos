@@ -228,7 +228,7 @@ impl Shell {
             self.pending_chain.clear();
             // Feed the full chain into pending_chain and fall through to
             // resume_pending_chain() which will execute the first command.
-            self.pending_chain = chain;
+            self.pending_chain = libshellcommon::keep_blocks_whole(chain);
             return self.resume_pending_chain(buf);
         }
 
@@ -559,7 +559,7 @@ impl Shell {
                     // Only output for a file needs pipes, `poll_session` empties them.
                     let (mut pipe_id, mut stdin_pipe, mut output) = (0, 0, None);
                     let tid = if anyos_std::shell::is_app(&path) {
-                        process::launch_app(&path, full_args)
+                        process::launch_app_in(&self.cwd, &path, full_args)
                     } else if redirect.is_some() {
                         pipe_id = anyos_std::shell::create_job_pipe();
                         stdin_pipe = anyos_std::shell::create_job_pipe();
@@ -603,7 +603,7 @@ impl Shell {
                     }
                 } else if anyos_std::shell::is_app(&path) {
                     // GUI app: launch via sessionhost, return prompt immediately (fire-and-forget)
-                    let tid = process::launch_app(&path, full_args);
+                    let tid = process::launch_app_in(&self.cwd, &path, full_args);
                     if tid == u32::MAX {
                         buf.current_fg = COLOR_FG;
                         buf.write_str(anyos_std::i18n::t("Unknown command: "));

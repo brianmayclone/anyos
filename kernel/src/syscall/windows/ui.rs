@@ -1129,12 +1129,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         let tooltip = regs.rdx > 0xffff && read_wxe_string(regs.rdx, nr == CREATE_W)
             .is_some_and(|name| name.eq_ignore_ascii_case("tooltips_class32"));
         // A child of a window of another process or thread needs a native
-        // host of its own, because only one thread can use a host.
+        // host of its own, because only one thread can use a host. 32-bit
+        // programs have that for other processes only.
+        let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
         let foreign = regs.r9 & 0x4000_0000 != 0
-            && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386
             && stack_arg(regs, 9).is_some_and(|parent| {
                 let owner = window_owner(pd, parent);
-                (parent < HELPER_BASE && owner != 0 && owner != scheduler::current_tid()) || peers::is_foreign(pd, parent)
+                (!narrow && parent < HELPER_BASE && owner != 0 && owner != scheduler::current_tid())
+                    || peers::is_foreign(pd, parent)
             });
         if (regs.r9 & 0x40000000 == 0 && !tooltip) || foreign {
             let previous = read_user_u32(last_error_address()).unwrap_or(0);

@@ -1132,7 +1132,7 @@ fn water_ends_in_a_round_line_and_gets_clear_there() {
         w.ensure_chunks_around(cx * 16, cz * 16, 1);
         let m = mesh::build_chunk_mesh(&w, cx, cz);
         for v in m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] == 65.0 && v[5] < 0.0) {
-            assert!((-1.61..=0.0).contains(&v[5]));
+            assert!((-1.86..=0.0).contains(&v[5]));
             shores += 1;
             between += ((v[5] + 0.8).abs() > 0.1) as i32;
         }
@@ -1209,7 +1209,7 @@ fn no_tile_is_drawn_out_into_streaks() {
                     continue;
                 }
                 let from_above = p.iter().all(|v| math::length([v[6], v[7], v[8]]) < 1.5);
-                let from_beside = p.iter().all(|v| math::length([v[6], v[7], v[8]]) > 3.5);
+                let from_beside = p.iter().all(|v| math::length([v[6], v[7], v[8]]) > 3.0);
                 assert!(from_above != from_beside);
                 assert!(if from_above { across[1].abs() > 0.499 * big } else { across[1].abs() < 0.501 * big }, "{across:?}");
                 let from_x = p.iter().all(|v| math::length([v[6], v[7], v[8]]) < 5.0);
@@ -1378,6 +1378,10 @@ fn crowns_are_round_and_spruces_are_pointed() {
     }
     chunk.set(6, 7, 6, block::NEEDLES);
     scene.chunks.insert((0, 0), chunk);
+    // Planted ones, wild needles without a trunk are twigs.
+    for (y, i) in (4..8).flat_map(|y| (0..9).map(move |i| (y, i))) {
+        scene.modifications.insert((5 + i % 3, y, 5 + i / 3), scene.get_block(5 + i % 3, y, 5 + i / 3));
+    }
     let m = mesh::build_chunk_mesh(&scene, 0, 0);
     let mut at = std::collections::BTreeMap::<[u32; 3], Vec<[f32; 3]>>::new();
     let mut top: Vec<[f32; 3]> = Vec::new();

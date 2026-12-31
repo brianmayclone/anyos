@@ -78,6 +78,11 @@ pub mod sleepers;
 pub mod footing;
 #[path = "render/figures.rs"]
 pub mod figures;
+#[path = "render/swing.rs"]
+mod swing;
+#[path = "render/grasp.rs"]
+pub mod grasp;
+mod limb;
 #[path = "render/detail.rs"]
 pub mod detail;
 #[path = "render/skin.rs"]
@@ -88,6 +93,8 @@ mod flesh;
 mod beasts;
 #[path = "render/dents.rs"]
 mod dents;
+#[path = "render/beckon.rs"]
+mod beckon;
 #[path = "render/field.rs"]
 mod field;
 #[path = "render/foliage.rs"]
@@ -170,7 +177,7 @@ pub struct Renderer {
     post: Option<post::Post>,
     /// Whether the programs below were built for a graphics driver.
     for_driver: bool,
-    u_rich: [i32; 10],
+    u_rich: [i32; 11],
     pub weather: Weather,
     fall: fall::Fall,
     pub smoke: smoke::Smoke,
@@ -471,8 +478,8 @@ impl Renderer {
     }
 
     /// Let the light of the torches spread around the camera.
-    pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
-        self.field.turn(world, &self.chunk_vbos, &self.traced, eye, crate::clock::hour(now), now);
+    pub fn spread_light(&mut self, world: &World, eye: [f32; 3], feet: [f32; 3], now: u32) {
+        self.field.turn(world, &self.chunk_vbos, &self.traced, [eye, feet], crate::clock::hour(now), now);
         if self.post.is_some() && self.leaves && !self.bare {
             let wide = self.fog_distance >= 190.0;
             self.foliage.grow(world, eye, wide);

@@ -46,7 +46,9 @@ pub mod ipc {
     }
 }
 pub mod display {
+    #[derive(Clone, Copy, Default)]
     pub struct Info {
+        pub mirror: bool,
         pub id: u32,
         pub current_w: u32,
         pub current_h: u32,
@@ -61,12 +63,17 @@ pub mod display {
         pub fn is_connected(&self) -> bool {
             true
         }
+        pub fn is_mirror(&self) -> bool {
+            self.mirror
+        }
     }
+    // What the kernel reports about the second screen.
+    thread_local!(pub static SECOND: std::cell::Cell<Option<Info>> = const {std::cell::Cell::new(None)});
     pub fn list(_: u32) -> Vec<Info> {
-        Vec::new()
+        SECOND.get().map_or(Vec::new(), |second| vec![Info::default(), second])
     }
     pub fn map_fb(_: u32) -> Option<Info> {
-        None
+        SECOND.get().filter(|second| !second.mirror)
     }
     pub fn get_rotation(_: u32) -> u32 {
         0
@@ -296,6 +303,12 @@ fn windows_keep_a_usable_size() {
 
 #[test]
 fn dock_margins_and_automatic_placement() {
+    // A window of 1400 x 900 points opens at every scaling, also on a small screen.
+    for scale in [100, 125, 150, 200, 300] {
+        assert!(work_area::largest(1280, scale) >= 1400 * scale / 100);
+        assert!(work_area::largest(800, scale) >= 900 * scale / 100);
+    }
+    assert_eq!(work_area::largest(1280, 100), 2560);
     let bottom = work_area::primary(1024, 768, 25, 0, 74);
     let placed = work_area::place(bottom, (62, 32), 900, 728, true);
     assert_eq!(
@@ -642,6 +655,39 @@ fn secondary_scanout_follows_changes_the_primary_does_not_show() {
     c.compose();
     c.render_secondary_outputs();
     assert_eq!(display::FLUSHED.get(), sent);
+}
+
+#[test]
+fn secondary_scanout_moves_to_its_new_image_after_mirroring() {
+    let (_fb, mut c) = scene();
+    let mut old = vec![SENTINEL; (PITCH * HEIGHT) as usize];
+    c.outputs.push(beside(&mut old, 0));
+    c.damage_all();
+    c.compose();
+    c.render_secondary_outputs();
+    assert_ne!(old[0], SENTINEL);
+
+    // A mirror keeps what it had.
+    let mut second = display::Info { id: 1, mirror: true, ..Default::default() };
+    display::SECOND.set(Some(second));
+    assert!(c.refresh_outputs().is_empty());
+    assert_eq!(c.outputs[1].fb_ptr, old.as_mut_ptr());
+
+    // Then it extends the desktop with another image of another size.
+    let (width, height, pitch) = (WIDTH - 30, HEIGHT - 20, PITCH - 30);
+    let mut new = vec![SENTINEL; (pitch * height) as usize];
+    second = display::Info { id: 1, width, height, pitch: pitch * 4,
+        fb_addr: new.as_mut_ptr() as usize, ..Default::default() };
+    display::SECOND.set(Some(second));
+    old.fill(SENTINEL);
+    assert!(c.refresh_outputs().is_empty());
+    c.render_secondary_outputs();
+    assert!(old.iter().all(|&p| p == SENTINEL), "painted into the old image");
+    for row in new.chunks_exact(pitch as usize) {
+        assert!(row[..width as usize].iter().all(|&p| p != SENTINEL));
+        assert!(row[width as usize..].iter().all(|&p| p == SENTINEL));
+    }
+    display::SECOND.set(None);
 }
 
 #[test]

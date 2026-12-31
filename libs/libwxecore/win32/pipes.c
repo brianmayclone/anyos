@@ -9,6 +9,7 @@ typedef struct {
     int inherit;
 } SecurityAttributes;
 int __stdcall PostQueuedCompletionStatus(DispatchHandle, u32, uintptr_t, uintptr_t);
+int __stdcall IsValidSecurityDescriptor(const void *);
 int submit_pipe_transfer(uintptr_t, uintptr_t, const uint64_t *, void *, u32, uintptr_t *, u32 *, int write);
 int submit_pipe_connection(uintptr_t, uintptr_t, uintptr_t, const uint64_t *, uintptr_t *);
 // The hEvent member of OVERLAPPED in pointer-sized steps
@@ -91,8 +92,10 @@ int WIN(CreatePipe, 16) CreatePipe(uintptr_t *read, uintptr_t *write, const Secu
         SetLastError(87);
         return 0;
     }
-    if (attrs && attrs->descriptor) {
-        SetLastError(50);
+    // Nobody can open this pipe by a name, only its handles lead to it. So any
+    // list is in force. The nsExec helper of NSIS setups passes an open one.
+    if (attrs && attrs->descriptor && !IsValidSecurityDescriptor(attrs->descriptor)) {
+        SetLastError(1338);
         return 0;
     }
     u32 fds[2];

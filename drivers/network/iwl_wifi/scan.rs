@@ -319,6 +319,7 @@ pub(crate) struct Transport<'a> {
     queues: super::traffic::Queues,
     chain: u32,
     soc: [u32; 2],
+    regions: usize,
     associated: bool,
     scanning: bool,
     done: bool,
@@ -355,6 +356,7 @@ impl<'a> Transport<'a> {
             queues: Default::default(),
             chain: 0,
             soc: ctx.soc,
+            regions: ctx.regions,
             associated: false,
             scanning: false,
             done: false,
@@ -808,7 +810,8 @@ impl Transport<'_> {
             .ok_or("Intel WLAN selected AP no longer matches")?;
         let local = self.station.ok_or("Intel WLAN missing station address")?;
         self.chain = info.tx & info.tx.wrapping_neg();
-        self.setup = Some((Config::new(info, board, self.receiver.gen3, local, target)?, 0));
+        let tables = (self.receiver.six_ghz, self.regions);
+        self.setup = Some((Config::new(info, board, tables, local, target)?, 0));
         self.advance_station(bus)
     }
 

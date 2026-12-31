@@ -18,11 +18,13 @@ mod script;
 pub mod test_command;
 #[cfg(all(test, feature = "host"))]
 mod tests;
+mod typed;
 
 #[cfg(not(feature = "host"))]
 pub use interactive::*;
 pub use line_ends::complete_line_ends;
 pub use script::*;
+pub use typed::keep_blocks_whole;
 // ─── Constants ──────────────────────────────────────────────────────────────
 
 /// Standard POSIX-like builtin command names for completion.

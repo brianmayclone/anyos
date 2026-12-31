@@ -900,6 +900,13 @@ pub fn wifi_intel_status(index: u32) -> Option<(u16, bool, Option<bool>, u8, u16
     }, ((flags >> 19) & 7) as u8, ((flags >> 22) & 511) as u16))
 }
 
+/// Bus, device and function of the radio that [`wifi_intel_status`] describes
+pub fn wifi_intel_location(index: u32) -> Option<[u8; 3]> {
+    let at = syscall2(SYS_WIFI, 15, index as u64);
+    (at != u32::MAX && at & 1 << 16 != 0)
+        .then_some([(at >> 8) as u8, (at >> 3) as u8 & 31, at as u8 & 7])
+}
+
 /// True only if this boot explicitly requested the passive hardware test.
 pub fn wifi_ax201_test_requested() -> bool {
     syscall1(SYS_WIFI, 13) == 1

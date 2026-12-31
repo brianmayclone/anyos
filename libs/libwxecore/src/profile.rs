@@ -57,6 +57,10 @@ pub fn ensure(config: &WxeConfig) -> bool {
     user_dirs::ensure();
     let home = format!("{}/{}", config.drive_c, folder());
     let made = fs::mkdir(&home) == 0 && fs::chmod(&home, MINE) == 0;
+    // What root adds to a shared folder belongs to installations at first.
+    if made && process::getuid() == 0 {
+        fs::chown(&home, 0, 0);
+    }
     let mut stat = [0u32; 7];
     if fs::lstat(&home, &mut stat) != 0 {
         return false;

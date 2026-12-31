@@ -14,17 +14,6 @@ static int WxeExpandProfileEnvironment(const u16 *text, u16 *out, u32 count, u32
 extern u32 __stdcall CreateMutexW(const void *, int, const u16 *);
 u32 WIN(EnterCriticalPolicySection, 4) EnterCriticalPolicySection(int machine) { return (void)machine, CreateMutexW(NULL, 0, NULL); }
 int WIN(LeaveCriticalPolicySection, 4) LeaveCriticalPolicySection(u32 section) { return dispatch_close(section); }
-// Tokens of 32-bit programs carry no limits of their own.
-int wxe_own_primary_token(uintptr_t handle, uint64_t *limits) {
-    Token token;
-    u32 current;
-    if (!lookup(handle, &token)) return error(6);
-    if ((token.rights & 9) != 9) return error(5);
-    if (token.type != 1) return error(1309); // ERROR_BAD_TOKEN_TYPE
-    if (!WxeCurrentPrincipal(&current) || current != token.principal) return error(1314);
-    *limits = 0;
-    return 1;
-}
 #else
 DISPATCH_IMPORT u32 WxeEnvironmentBlock(const void *, void *, u32);
 #define ENV_ALLOC sid_alloc

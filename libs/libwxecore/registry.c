@@ -1996,8 +1996,8 @@ long API(RegEnumValueA, 32)
 #include "win32/nt_registry.h"
 #ifndef _M_IX86
 #include "registry_transaction.h"
-#include "win32/nt_object.h"
 #endif
+#include "win32/nt_object.h"
 #ifdef _WIN64
 #undef NtOpenKeyEx
 #undef NtCreateKey

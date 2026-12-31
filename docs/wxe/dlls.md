@@ -2197,7 +2197,11 @@ needs a privilege and fails with `ERROR_PRIVILEGE_NOT_HELD`. Tests: `build-pe-fi
 setup programs can copy the rights of one directory to another (`win32/file_rights.c`).
 Three lists have an exact counterpart: only administrators, all others read, and everybody
 changes everything. Every account belongs to the group Users, so rights for Users are
-rights for everybody, and `Modify` counts as changing everything. In a directory the grants must also apply to its children. Every other
+rights for everybody, and `Modify` counts as changing everything. Administrators need no
+entry of their own where Users may do everything. In a directory the grants must also apply
+to its children. What is in it already gets the new rights too, unless its owner or its
+rights differ. Nobody opens a folder that all programs share, such as Windows, Program
+Files itself or Common Files. Every other
 list fails with `ERROR_NOT_SUPPORTED` and changes nothing. `SetFileSecurity` always fails
 that way. Test: `build-pe-file-lists.sh`.
 

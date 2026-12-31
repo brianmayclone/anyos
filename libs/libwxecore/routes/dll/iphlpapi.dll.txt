@@ -6,6 +6,7 @@ NotifyAddrChange=forward:wxegdi.dll!NotifyAddrChange
 CancelIPChangeNotify=forward:wxegdi.dll!CancelIPChangeNotify
 GetAdaptersAddresses=forward:wxegdi.dll!GetAdaptersAddresses
 GetNetworkParams=forward:wxegdi.dll!GetNetworkParams
+GetPerAdapterInfo=forward:wxegdi.dll!GetPerAdapterInfo
 GetAdaptersInfo=forward:wxegdi.dll!GetAdaptersInfo
 ConvertInterfaceGuidToLuid=forward:wxegdi.dll!ConvertInterfaceGuidToLuid
 ConvertInterfaceLuidToGuid=forward:wxegdi.dll!ConvertInterfaceLuidToGuid

@@ -21,6 +21,7 @@ use crate::layout;
 mod commands;
 mod ownership;
 mod removal;
+mod windows;
 
 // ── Capability bit definitions (must match kernel) ──────────────────────────
 
@@ -509,23 +510,60 @@ fn removal_question(question: &str, name: &str, entry_only: bool) -> String {
     title
 }
 
+/// The program goes with its own uninstaller, which asks what else it wants to know.
+fn confirm_uninstaller(name: &str, id: &str, bundle: &str, card: ui::Card) {
+    let (id, bundle) = (String::from(id), String::from(bundle));
+    ui::MessageBox::confirm(
+        &removal_question("Uninstall \"{}\"?", name, true),
+        i18n::t("The uninstaller of this Windows program opens."),
+        i18n::t("Uninstall"),
+        move || {
+            let id = id.clone();
+            windows::uninstall(&bundle, move || {
+                permissions::perm_delete(&id);
+                card.remove();
+            });
+        },
+    );
+}
+
+/// Deletes the bundle. That of a Windows program without a known uninstaller
+/// only starts it, and nothing here may promise more.
+fn confirm_removal(name: &str, id: &str, bundle: &str, entry_only: bool, card: ui::Card) {
+    let (action, question, effect) = if entry_only {
+        ("Remove from menu", "Remove \"{}\" from the menu?", "The Windows program itself stays installed.")
+    } else {
+        ("Uninstall", "Uninstall \"{}\"?", "The program is deleted. Your documents stay.")
+    };
+    let (id, bundle) = (String::from(id), String::from(bundle));
+    ui::MessageBox::confirm(
+        &removal_question(question, name, entry_only),
+        i18n::t(effect),
+        i18n::t(action),
+        move || {
+            let id = id.clone();
+            removal::start(&bundle, entry_only, move |result| match result {
+                Ok(()) => {
+                    permissions::perm_delete(&id);
+                    card.remove();
+                }
+                Err(reason) => {
+                    ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(reason), None);
+                }
+            });
+        },
+    );
+}
+
 /// Programs of anyOS itself have no button: the next update would bring them
 /// back, and without some of them the desktop does not work.
 fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     if app.id.starts_with("com.anyos.") {
         return None;
     }
-    let entry_only = app.entry_only;
-    let (action, question, effect) = if entry_only {
-        ("Remove from menu", "Remove \"{}\" from the menu?", "The Windows program stays installed.")
-    } else {
-        ("Uninstall", "Uninstall \"{}\"?", "The program is deleted. Your documents stay.")
-    };
-    let action = i18n::t(action);
-    let button = ui::IconButton::new(action);
+    let button = ui::IconButton::new(i18n::t("Uninstall"));
     button.set_dock(ui::DOCK_RIGHT);
-    let width = if app.entry_only { ui::measure_text(action, 0, 13).0 + 28 } else { 110 };
-    button.set_size(width.max(110), 28);
+    button.set_size(110, 28);
     button.set_margin(4, 10, 0, 10);
 
     // The bundle of a Linux or Android app only starts it. The store removes
@@ -540,25 +578,16 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     let name = app.name.clone();
     let id = app.rights.clone();
     let bundle = app.bundle_path.clone();
+    let entry_only = app.entry_only;
     button.on_click(move |_| {
-        let (id, bundle) = (id.clone(), bundle.clone());
-        ui::MessageBox::confirm(
-            &removal_question(question, &name, entry_only),
-            i18n::t(effect),
-            action,
-            move || {
-                let id = id.clone();
-                removal::start(&bundle, entry_only, move |result| match result {
-                    Ok(()) => {
-                        permissions::perm_delete(&id);
-                        card.remove();
-                    }
-                    Err(reason) => {
-                        ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(reason), None);
-                    }
-                });
-            },
-        );
+        if !entry_only {
+            return confirm_removal(&name, &id, &bundle, false, card);
+        }
+        let (name, id, path) = (name.clone(), id.clone(), bundle.clone());
+        windows::uninstaller(&bundle, move |program| match program {
+            Some(program) => confirm_uninstaller(&program, &id, &path, card),
+            None => confirm_removal(&name, &id, &path, true, card),
+        });
     });
     Some(button)
 }

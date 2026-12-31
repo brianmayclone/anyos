@@ -282,6 +282,8 @@ struct device { void *driver_data; struct pci_dev *pdev; };
 #define WARN_ON(c) WARN(c, "warning at %s:%d\n", __func__, __LINE__)
 #define WARN_ON_ONCE(c) WARN_ONCE(c, "warning at %s:%d\n", __func__, __LINE__)
 #define print_hex_dump_bytes(p, t, b, n) ((void)(b), (void)(n))
+#define print_hex_dump(l, p, t, w, g, b, n, a) ((void)(b), (void)(n))
+#define str_enable_disable(v) ((v) ? "enable" : "disable")
 static inline void *dev_get_drvdata(const struct device *d) { return d->driver_data; }
 static inline void dev_set_drvdata(struct device *d, void *p) { d->driver_data = p; }
 #define dev_name(d) "wlan"
@@ -431,6 +433,7 @@ typedef struct { s64 v; } atomic64_t;
 #define atomic_inc(a) ((a)->v++)
 #define atomic_dec(a) ((a)->v--)
 #define atomic_inc_return(a) (++(a)->v)
+#define atomic_dec_if_positive(a) ({ int _n = (a)->v - 1; if (_n >= 0) (a)->v = _n; _n; })
 #define atomic64_inc_return(a) (++(a)->v)
 #define atomic64_set(a, x) ((a)->v = (x))
 #define atomic64_read(a) ((a)->v)

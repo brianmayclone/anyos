@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
-// DECIMAL arithmetic of OLE Automation on PE32+: 96 bits, a sign and up to 28
+// DECIMAL arithmetic of OLE Automation: 96 bits, a sign and up to 28
 // decimal places. Results that do not fit are rounded half to even.
 #include <stddef.h>
 #include <stdint.h>
 #ifdef WXE_HOST_TEST
-#define DEC
+#define DEC(name, bytes)
+#elif defined(_M_IX86)
+#define DEC(name, bytes) __pragma(comment(linker, "/export:" #name "=_" #name "@" #bytes)) __stdcall
 #else
-#define DEC __declspec(dllexport)
+#define DEC(name, bytes) __declspec(dllexport)
 #endif
 typedef uint32_t u32;
 typedef uint64_t u64;
@@ -119,10 +121,10 @@ static u32 sum(const Decimal *a, const Decimal *b, int flip, Decimal *out) {
     }
     return settle(&x, scale, scale, 0, size(&x) ? sign : 0, out);
 }
-DEC u32 VarDecAdd(const Decimal *a, const Decimal *b, Decimal *out) { return sum(a, b, 0, out); }
-DEC u32 VarDecSub(const Decimal *a, const Decimal *b, Decimal *out) { return sum(a, b, NEGATIVE, out); }
+u32 DEC(VarDecAdd, 12) VarDecAdd(const Decimal *a, const Decimal *b, Decimal *out) { return sum(a, b, 0, out); }
+u32 DEC(VarDecSub, 12) VarDecSub(const Decimal *a, const Decimal *b, Decimal *out) { return sum(a, b, NEGATIVE, out); }
 
-DEC u32 VarDecMul(const Decimal *a, const Decimal *b, Decimal *out) {
+u32 DEC(VarDecMul, 12) VarDecMul(const Decimal *a, const Decimal *b, Decimal *out) {
     if (!valid(a) || !valid(b)) return BAD_ARGUMENT;
     Wide x = widen(a), y = widen(b), product = {{0}};
     for (int i = 0; i < 3; ++i) {
@@ -153,7 +155,7 @@ static int quotient(Wide *a, const Wide *b) {
     *a = result;
     return !!size(&rest);
 }
-DEC u32 VarDecDiv(const Decimal *a, const Decimal *b, Decimal *out) {
+u32 DEC(VarDecDiv, 12) VarDecDiv(const Decimal *a, const Decimal *b, Decimal *out) {
     if (!valid(a) || !valid(b)) return BAD_ARGUMENT;
     Wide divisor = widen(b), x = widen(a);
     if (!size(&divisor)) return BY_ZERO;
@@ -191,19 +193,19 @@ static int order(const Decimal *a, const Decimal *b) {
     return compare(&x, &y) * sx;
 }
 // VARCMP_LT, VARCMP_EQ and VARCMP_GT
-DEC u32 VarDecCmp(const Decimal *a, const Decimal *b) { return (u32)(order(a, b) + 1); }
+u32 DEC(VarDecCmp, 8) VarDecCmp(const Decimal *a, const Decimal *b) { return (u32)(order(a, b) + 1); }
 
-DEC u32 VarDecAbs(const Decimal *in, Decimal *out) {
+u32 DEC(VarDecAbs, 8) VarDecAbs(const Decimal *in, Decimal *out) {
     *out = *in;
     out->sign = 0;
     return 0;
 }
-DEC u32 VarDecNeg(const Decimal *in, Decimal *out) {
+u32 DEC(VarDecNeg, 8) VarDecNeg(const Decimal *in, Decimal *out) {
     *out = *in;
     out->sign ^= NEGATIVE;
     return 0;
 }
-DEC u32 VarDecRound(const Decimal *in, int places, Decimal *out) {
+u32 DEC(VarDecRound, 12) VarDecRound(const Decimal *in, int places, Decimal *out) {
     if (places < 0 || !valid(in)) return BAD_ARGUMENT;
     Wide w = widen(in);
     return settle(&w, in->scale, in->scale < places ? in->scale : places, 0, in->sign, out);
@@ -216,8 +218,8 @@ static u32 whole(const Decimal *in, int down, Decimal *out) {
     if (rest && down && in->sign) increment(&w);
     return settle(&w, 0, 0, 0, size(&w) ? in->sign : 0, out);
 }
-DEC u32 VarDecFix(const Decimal *in, Decimal *out) { return whole(in, 0, out); }
-DEC u32 VarDecInt(const Decimal *in, Decimal *out) { return whole(in, 1, out); }
+u32 DEC(VarDecFix, 8) VarDecFix(const Decimal *in, Decimal *out) { return whole(in, 0, out); }
+u32 DEC(VarDecInt, 8) VarDecInt(const Decimal *in, Decimal *out) { return whole(in, 1, out); }
 
 // ---- From other types
 static u32 from_integer(u64 magnitude, int negative, int scale, Decimal *out) {
@@ -230,16 +232,16 @@ static u32 from_integer(u64 magnitude, int negative, int scale, Decimal *out) {
 static u32 from_signed(int64_t v, int scale, Decimal *out) {
     return from_integer(v < 0 ? 0 - (u64)v : (u64)v, v < 0, scale, out);
 }
-DEC u32 VarDecFromI1(int8_t v, Decimal *out) { return from_signed(v, 0, out); }
-DEC u32 VarDecFromI2(int16_t v, Decimal *out) { return from_signed(v, 0, out); }
-DEC u32 VarDecFromI4(int32_t v, Decimal *out) { return from_signed(v, 0, out); }
-DEC u32 VarDecFromI8(int64_t v, Decimal *out) { return from_signed(v, 0, out); }
-DEC u32 VarDecFromUI1(uint8_t v, Decimal *out) { return from_integer(v, 0, 0, out); }
-DEC u32 VarDecFromUI2(uint16_t v, Decimal *out) { return from_integer(v, 0, 0, out); }
-DEC u32 VarDecFromUI4(u32 v, Decimal *out) { return from_integer(v, 0, 0, out); }
-DEC u32 VarDecFromUI8(u64 v, Decimal *out) { return from_integer(v, 0, 0, out); }
-DEC u32 VarDecFromCy(int64_t v, Decimal *out) { return from_signed(v, 4, out); }
-DEC u32 VarDecFromBool(int16_t v, Decimal *out) { return from_signed(v ? -1 : 0, 0, out); }
+u32 DEC(VarDecFromI1, 8) VarDecFromI1(int8_t v, Decimal *out) { return from_signed(v, 0, out); }
+u32 DEC(VarDecFromI2, 8) VarDecFromI2(int16_t v, Decimal *out) { return from_signed(v, 0, out); }
+u32 DEC(VarDecFromI4, 8) VarDecFromI4(int32_t v, Decimal *out) { return from_signed(v, 0, out); }
+u32 DEC(VarDecFromI8, 12) VarDecFromI8(int64_t v, Decimal *out) { return from_signed(v, 0, out); }
+u32 DEC(VarDecFromUI1, 8) VarDecFromUI1(uint8_t v, Decimal *out) { return from_integer(v, 0, 0, out); }
+u32 DEC(VarDecFromUI2, 8) VarDecFromUI2(uint16_t v, Decimal *out) { return from_integer(v, 0, 0, out); }
+u32 DEC(VarDecFromUI4, 8) VarDecFromUI4(u32 v, Decimal *out) { return from_integer(v, 0, 0, out); }
+u32 DEC(VarDecFromUI8, 12) VarDecFromUI8(u64 v, Decimal *out) { return from_integer(v, 0, 0, out); }
+u32 DEC(VarDecFromCy, 12) VarDecFromCy(int64_t v, Decimal *out) { return from_signed(v, 4, out); }
+u32 DEC(VarDecFromBool, 8) VarDecFromBool(int16_t v, Decimal *out) { return from_signed(v ? -1 : 0, 0, out); }
 
 static double power(int n) {
     static const double tens[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14,
@@ -276,10 +278,10 @@ static u32 from_real(double v, int digits, Decimal *out) {
     while (places && !(mantissa % 10)) mantissa /= 10, --places;
     return from_integer(mantissa, negative, places, out);
 }
-DEC u32 VarDecFromR4(float v, Decimal *out) { return from_real(v, 7, out); }
-DEC u32 VarDecFromR8(double v, Decimal *out) { return from_real(v, 15, out); }
-DEC u32 VarDecFromDate(double v, Decimal *out) { return from_real(v, 15, out); }
-DEC u32 VarDecCmpR8(const Decimal *a, double v) {
+u32 DEC(VarDecFromR4, 8) VarDecFromR4(float v, Decimal *out) { return from_real(v, 7, out); }
+u32 DEC(VarDecFromR8, 12) VarDecFromR8(double v, Decimal *out) { return from_real(v, 15, out); }
+u32 DEC(VarDecFromDate, 12) VarDecFromDate(double v, Decimal *out) { return from_real(v, 15, out); }
+u32 DEC(VarDecCmpR8, 12) VarDecCmpR8(const Decimal *a, double v) {
     Decimal b = {0};
     if (from_real(v, 15, &b)) return v < 0 ? 2 : 0;
     return VarDecCmp(a, &b);
@@ -291,12 +293,12 @@ static double real(const Decimal *d) {
     v /= power(d->scale <= MOST_PLACES ? d->scale : 0);
     return d->sign ? -v : v;
 }
-DEC u32 VarR8FromDec(const Decimal *in, double *out) {
+u32 DEC(VarR8FromDec, 8) VarR8FromDec(const Decimal *in, double *out) {
     *out = real(in);
     return 0;
 }
-DEC u32 VarDateFromDec(const Decimal *in, double *out) { return VarR8FromDec(in, out); }
-DEC u32 VarR4FromDec(const Decimal *in, float *out) {
+u32 DEC(VarDateFromDec, 8) VarDateFromDec(const Decimal *in, double *out) { return VarR8FromDec(in, out); }
+u32 DEC(VarR4FromDec, 8) VarR4FromDec(const Decimal *in, float *out) {
     *out = (float)real(in);
     return 0;
 }
@@ -309,7 +311,7 @@ static u32 integer(const Decimal *in, u64 most_negative, u64 most, u64 *out) {
     return 0;
 }
 #define TO(name, type, least, most) \
-DEC u32 Var##name##FromDec(const Decimal *in, type *out) { \
+u32 DEC(Var##name##FromDec, 8) Var##name##FromDec(const Decimal *in, type *out) { \
     u64 v; \
     u32 status = integer(in, least, most, &v); \
     if (!status) *out = (type)v; \
@@ -323,14 +325,14 @@ TO(UI1, uint8_t, 0, 0xff)
 TO(UI2, uint16_t, 0, 0xffff)
 TO(UI4, u32, 0, 0xffffffffu)
 TO(UI8, u64, 0, UINT64_MAX)
-DEC u32 VarCyFromDec(const Decimal *in, int64_t *out) {
+u32 DEC(VarCyFromDec, 8) VarCyFromDec(const Decimal *in, int64_t *out) {
     static const Decimal unit = {0, 0, 0, 0, 10000};
     Decimal d;
     u32 status = VarDecRound(in, 4, &d);
     if (!status) status = VarDecMul(&d, &unit, &d);
     return status ? status : VarI8FromDec(&d, out);
 }
-DEC u32 VarBoolFromDec(const Decimal *in, int16_t *out) {
+u32 DEC(VarBoolFromDec, 8) VarBoolFromDec(const Decimal *in, int16_t *out) {
     *out = in->high || in->low ? -1 : 0;
     return 0;
 }

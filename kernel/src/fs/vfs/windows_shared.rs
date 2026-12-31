@@ -120,6 +120,98 @@ fn adopt_folder(folder: &str) -> Result<Option<crate::fs::exfat::adopt::Adopted>
     }
 }
 
+/// Close the programs that older versions left open to everybody. What the
+/// system installed belongs to approved installations then. What an account
+/// installed for itself stays its own. A program with files of several stays
+/// open, as they could not go on writing there, and so does Steam, which updates
+/// itself. Doing it again changes only what is left. Returns the number of
+/// changed entries, of files with several names, and of programs that stay open.
+pub(crate) fn close_programs() -> Result<[u32; 3], FsError> {
+    let mut counts = [0; 3];
+    let result = close_each(&mut counts);
+    if counts[0] != 0 {
+        mounts::rights_changed(DRIVE);
+    }
+    result.map(|_| counts)
+}
+
+fn close_each(counts: &mut [u32; 3]) -> Result<(), FsError> {
+    for parent in ["Program Files", "Program Files (x86)"].map(|name| alloc::format!("{DRIVE}/{name}")) {
+        let programs = match change_programs(&parent, &|_| true, &|_, _| None) {
+            Ok(found) => found.folders,
+            Err(FsError::NotFound | FsError::NotADirectory) => continue,
+            Err(e) => return Err(e),
+        };
+        for name in programs.iter().filter(|name| !name.eq_ignore_ascii_case("Common Files")) {
+            let owner = if name.eq_ignore_ascii_case("Steam") { None } else { only_owner(&parent, name) };
+            let Some(owner) = owner else {
+                counts[2] += 1;
+                continue;
+            };
+            each_folder(&parent, name, &|uid, mode| closed(owner, uid, mode), |found| {
+                counts[0] += found.changed;
+                counts[1] += found.linked;
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Rights that somebody has chosen stay.
+pub(crate) fn closed(owner: u16, uid: u16, mode: u16) -> Option<crate::fs::exfat::adopt::Rights> {
+    (owner_of(uid) == owner && mode == 0xFFF).then_some(((owner == UID).then_some((UID, GID)), 0xF11))
+}
+
+/// Older installations ran as root.
+fn owner_of(uid: u16) -> u16 {
+    if uid == 0 { UID } else { uid }
+}
+
+/// Whom all of this program belongs to. `None` if that is not one alone, or
+/// not certain.
+fn only_owner(parent: &str, name: &str) -> Option<u16> {
+    let (owner, several) = (core::cell::Cell::new(None), core::cell::Cell::new(false));
+    let look = |uid, _| {
+        let uid = owner_of(uid);
+        several.set(several.get() || owner.get().is_some_and(|known| known != uid));
+        owner.set(Some(uid));
+        None
+    };
+    each_folder(parent, name, &look, |_| ()).ok()?;
+    owner.get().filter(|_| !several.get())
+}
+
+/// The folder of the program comes first, and each other one before its content.
+/// Nobody can put something else in its place or add to it while that follows.
+fn each_folder(
+    parent: &str, name: &str, change: crate::fs::exfat::adopt::Change, mut seen: impl FnMut(&crate::fs::exfat::adopt::Adopted),
+) -> Result<(), FsError> {
+    seen(&change_programs(parent, &|other| other == name, change)?);
+    let mut waiting = alloc::vec![alloc::format!("{parent}/{name}")];
+    while let Some(folder) = waiting.pop() {
+        match change_programs(&folder, &|_| true, change) {
+            Ok(found) => {
+                seen(&found);
+                waiting.extend(found.folders.iter().map(|name| alloc::format!("{folder}/{name}")));
+            }
+            // Somebody removed it since.
+            Err(FsError::NotFound | FsError::NotADirectory) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn change_programs(folder: &str, wanted: &dyn Fn(&str) -> bool, change: crate::fs::exfat::adopt::Change) -> Result<crate::fs::exfat::adopt::Adopted, FsError> {
+    protected::change(folder)?;
+    match prepare_detached_stat(folder, false) {
+        Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path, .. }) if path == folder => {
+            driver.lock_inner().change_folder(folder, wanted, change)
+        }
+        _ => Err(FsError::NotSupported),
+    }
+}
+
 pub(crate) enum SetupFolder {
     Create(Option<u16>),
     Remove,

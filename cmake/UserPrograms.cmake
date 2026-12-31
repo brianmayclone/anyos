@@ -1808,7 +1808,8 @@ endforeach()
 set(_wifi_downloads
   "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/pnvm.sha256"
   "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/ucode.sha256"
-  "${CMAKE_SOURCE_DIR}/drivers/network/wlan/firmware.sha256")
+  "${CMAKE_SOURCE_DIR}/drivers/network/wlan/firmware.sha256"
+  "${CMAKE_SOURCE_DIR}/drivers/network/wlan/rtw88.sha256")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_wifi_downloads})
 foreach(_manifest IN LISTS _wifi_downloads)
   file(STRINGS "${_manifest}" _entries)

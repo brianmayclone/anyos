@@ -5,13 +5,18 @@ OS int DuplicateHandle(Handle, Handle, Handle, Handle *, unsigned, int, unsigned
 OS unsigned GetFileType(Handle);
 OS unsigned GetFinalPathNameByHandleW(Handle, Unit *, unsigned, unsigned);
 OS int SetEvent(Handle);
-extern unsigned QueryDosDeviceW(const Unit *, Unit *, unsigned);
+extern unsigned __stdcall QueryDosDeviceW(const Unit *, Unit *, unsigned);
 
 #ifdef _WIN64
 OS unsigned WxeObjectInfo(Handle, unsigned);
-unsigned GetProcessIdOfThread(Handle);
 unsigned WxeProcessId(Handle);
+#else
+extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
+#define WxeObjectInfo(h, kind) wxe_call(0x311, h, kind, 0, 0)
+#define WxeProcessId GetProcessId
+OS unsigned GetProcessId(Handle);
 #endif
+OS unsigned GetProcessIdOfThread(Handle);
 
 static int is_key(Handle h) { return h >= BASE && h < BASE + 0x1000000; }
 
@@ -67,7 +72,7 @@ static unsigned text_result(void *out, unsigned capacity, unsigned *needed, unsi
 }
 
 unsigned NT_API(NtQueryObject, 20) NtQueryObject(Handle h, unsigned kind, void *out, unsigned capacity, unsigned *needed) {
-    enum { OBJECT_BASIC, OBJECT_NAME, OBJECT_TYPE, TYPE_BYTES = 104 };
+    enum { OBJECT_BASIC, OBJECT_NAME, OBJECT_TYPE, TYPE_BYTES = sizeof(void *) == 8 ? 104 : 96 };
     if (kind > OBJECT_TYPE) return NT_BAD_CLASS;
     if (capacity && !out) return NT_BAD_ARG;
     Unit text[MAX_PATH_UNITS + 64];
@@ -84,19 +89,19 @@ unsigned NT_API(NtQueryObject, 20) NtQueryObject(Handle h, unsigned kind, void *
         copy(out, info, sizeof info);
         return 0;
     }
-#ifdef _WIN64
+    const Handle child = sizeof(void *) == 8 ? (Handle)0x5100000000 >> 24 : 0x51;
     static const Unit *const names[] = {
         L"Process", L"Thread", L"Section", L"Mutant", L"Semaphore", L"Event", L"File",
     };
     // Handles from CreateProcess belong to this module, odd ones are threads.
     unsigned type = 0;
-    if (h >> 24 == 0x5100000000 >> 24) type = GetProcessIdOfThread(h) ? 2 : WxeProcessId(h) ? 1 : 0;
+    if (h >> 24 == child) type = GetProcessIdOfThread(h) ? 2 : WxeProcessId(h) ? 1 : 0;
     else type = WxeObjectInfo(h, 4);
     if (type && type <= sizeof names / sizeof *names) {
         if (kind == OBJECT_TYPE) return text_result(out, capacity, needed, TYPE_BYTES, names[type - 1]);
-        unsigned access = h >> 24 == 0x5100000000 >> 24 ? 0x1fffff : WxeObjectInfo(h, 5);
+        unsigned access = h >> 24 == child ? 0x1fffff : WxeObjectInfo(h, 5);
         if (kind == OBJECT_BASIC && access) {
-            unsigned handles = h >> 24 == 0x5100000000 >> 24 ? 1 : WxeObjectInfo(h, 6);
+            unsigned handles = h >> 24 == child ? 1 : WxeObjectInfo(h, 6);
             unsigned info[14] = {[1] = access, [2] = handles, [3] = handles, [10] = TYPE_BYTES + 8};
             if (needed) *needed = sizeof info;
             if (capacity != sizeof info) return 0xc0000004;
@@ -105,7 +110,6 @@ unsigned NT_API(NtQueryObject, 20) NtQueryObject(Handle h, unsigned kind, void *
         }
         if (type != 7) return NT_UNSUPPORTED;
     }
-#endif
     enum { DISK = 1 };
     if (GetFileType(h) != DISK) {
         unsigned err = GetLastError();
@@ -139,6 +143,7 @@ unsigned NT_API(NtSetSecurityObject, 12) NtSetSecurityObject(Handle h, unsigned 
     return is_key(h) && lookup(h, &(Key){0}) ? NT_BAD_HANDLE : NT_UNSUPPORTED;
 }
 
+#ifndef _M_IX86
 static unsigned transacted_status(long err) {
     return err == KTM_INACTIVE ? 0xc0190003 : err == KTM_CONFLICT ? 0xc0190001 : key_status(err);
 }
@@ -188,4 +193,12 @@ unsigned NT_API(NtCreateKeyTransacted, 32) NtCreateKeyTransacted(Handle *out, un
         unsigned *disposition) {
     if (title || (cls && cls->length) || options) return NT_UNSUPPORTED;
     return open_transacted(out, access, a, transaction, 1, disposition);
+}
+#endif
+
+// The last failure of this thread as a status. Win32 numbers keep their value
+// in the form that RtlNtStatusToDosError turns back.
+unsigned NT_API(RtlGetLastNtStatus, 0) RtlGetLastNtStatus(void) {
+    unsigned code = GetLastError();
+    return !code || (code & 0xe0000000u) ? code : 0xc0070000u | (code & 0xffff);
 }

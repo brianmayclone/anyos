@@ -844,6 +844,7 @@ pub fn sys_kbd_set_layout(layout_id: u32) -> u32 {
     match crate::drivers::layout::layout_id_from_u32(layout_id) {
         Some(id) => {
             crate::drivers::layout::set_layout(id);
+            crate::drivers::input::accent::forget();
             crate::serial_println!("Keyboard layout changed to {:?}", id);
             0
         }

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
-// Win64 directory watches for completion-port clients. Native anyOS has
+// Directory watches for completion-port clients. Native anyOS has
 // no recursive change queue. Take bounded snapshots only while a request
 // is pending, and compare them on demand in GetQueuedCompletionStatus.
-DISPATCH_IMPORT uintptr_t FindFirstFileW(const u16 *, void *);
-DISPATCH_IMPORT int FindNextFileW(uintptr_t, void *);
-DISPATCH_IMPORT int FindClose(uintptr_t);
-DISPATCH_IMPORT int GetFileAttributesExW(const u16 *, u32, void *);
+DISPATCH_IMPORT uintptr_t __stdcall FindFirstFileW(const u16 *, void *);
+DISPATCH_IMPORT int __stdcall FindNextFileW(uintptr_t, void *);
+DISPATCH_IMPORT int __stdcall FindClose(uintptr_t);
+DISPATCH_IMPORT int __stdcall GetFileAttributesExW(const u16 *, u32, void *);
+#ifndef _M_IX86
 DISPATCH_IMPORT u32 GetLastError(void);
 DISPATCH_IMPORT u32 GetCurrentThreadId(void);
 DISPATCH_IMPORT u32 GetFileType(uintptr_t);
+#endif
 
 typedef struct {
     u32 attrs[9], reserved[2];
@@ -32,7 +34,7 @@ typedef struct {
     Snapshot *before;
 } Watch;
 static Watch watches[32];
-static u32 watch_lock;
+static u32 watch_lock, watch_count;
 static void lock_watches(void) {
     while (__atomic_exchange_n(&watch_lock, 1, __ATOMIC_ACQUIRE))
         Sleep(1);
@@ -117,13 +119,14 @@ static u32 scan(Watch *w, Snapshot *snap, u16 *path, u32 root, u32 pos, u32 dept
 
 static u32 snapshot(Watch *w, Snapshot **out) {
     u16 path[512];
-    u32 error = WxeDescriptor(w->file, 5, (uintptr_t)path);
+    u32 error = WxeDescriptor(w->file, 5, U(path));
     if (error) return error;
     unsigned n = 0;
     while (path[n]) n++;
-    Snapshot *snap = HeapAlloc(GetProcessHeap(), 8, sizeof *snap);
+    Snapshot *snap = packet_alloc(sizeof *snap);
     if (!snap)
         return 8;
+    __builtin_memset(snap, 0, sizeof *snap);
     error = scan(w, snap, path, n + 1, n, 0);
     if (error)
         discard(snap);
@@ -182,8 +185,8 @@ static u32 compare_snapshot(Watch *w, Snapshot *now) {
     return bytes;
 }
 
-__declspec(dllexport) int ReadDirectoryChangesW(uintptr_t file, u32 *buf, u32 bytes, int subtree,
-                                              u32 mask, u32 *count, uintptr_t *op, void *callback) {
+int WIN(ReadDirectoryChangesW, 32) ReadDirectoryChangesW(uintptr_t file, u32 *buf, u32 bytes, int subtree,
+                                                         u32 mask, u32 *count, uintptr_t *op, void *callback) {
     (void)count; // Asynchronous calls return the length with the completion.
     if (!buf || ((uintptr_t)buf & 3) || bytes < 12 || !mask)
         return fail(87);
@@ -191,9 +194,9 @@ __declspec(dllexport) int ReadDirectoryChangesW(uintptr_t file, u32 *buf, u32 by
     // well. They are not reported, but everything else is.
     if (!op || callback || (mask & ~0x17fu) || !(mask & 0x5f))
         return fail(50);
-    uintptr_t binding[2];
+    uint64_t binding[2];
     lock_watches();
-    if (WxeDescriptor(file, 4, (uintptr_t)binding)) {
+    if (WxeDescriptor(file, 4, U(binding))) {
         unlock_watches();
         return fail(50);
     }
@@ -210,9 +213,9 @@ __declspec(dllexport) int ReadDirectoryChangesW(uintptr_t file, u32 *buf, u32 by
         unlock_watches();
         return fail(8);
     }
-    Watch w = {file, binding[0], binding[1], op, buf, bytes, mask, GetTickCount(), GetCurrentThreadId(), subtree, NULL};
+    Watch w = {file, (uintptr_t)binding[0], (uintptr_t)binding[1], op, buf, bytes, mask, GetTickCount(), GetCurrentThreadId(), subtree, NULL};
     u32 error = snapshot(&w, &w.before);
-    if (!error && op[3] && !ResetEvent(op[3])) {
+    if (!error && op[OV_EVENT] && !ResetEvent(op[OV_EVENT])) {
         discard(w.before);
         unlock_watches();
         return 0;
@@ -221,31 +224,26 @@ __declspec(dllexport) int ReadDirectoryChangesW(uintptr_t file, u32 *buf, u32 by
         op[1] = 0;
         op[0] = 0x103;
         *slot = w;
+        ++watch_count;
     }
     unlock_watches();
+    if (!error) wake_port(w.port);
     return error ? fail(error) : 1;
 }
 
 static void finish_watch(Watch *w, u32 bytes, u32 error) {
     w->op[1] = bytes;
     w->op[0] = error ? 0xc0000120 : 0;
-    if (w->op[3])
-        SetEvent(w->op[3]);
+    if (w->op[OV_EVENT])
+        SetEvent(w->op[OV_EVENT]);
     post_packet(w->port, bytes, w->key, (uintptr_t)w->op, error);
     discard(w->before);
     w->op = NULL;
+    --watch_count;
 }
 
-static int cancel_requests(uintptr_t file, uintptr_t *op, int current_thread_only) {
-    if ((file >> 24) == 0x4e) { // a socket
-        typedef int (*Cancel)(uintptr_t, const uintptr_t *);
-        Cancel cancel = (Cancel)socket_provider("WxeCancelSocket");
-        return (cancel && cancel(file, op)) || current_thread_only ? 1 : fail(1168);
-    }
-    u32 kind = GetFileType(file);
-    if (kind == 3) return cancel_reads(file, op, current_thread_only);
-    if (kind != 1)
-        return fail(6);
+// Ends the requests of a directory. Returns whether there were any.
+int wxe_end_watches(uintptr_t file, uintptr_t *op, int current_thread_only) {
     u32 tid = GetCurrentThreadId();
     int found = 0;
     lock_watches();
@@ -258,6 +256,21 @@ static int cancel_requests(uintptr_t file, uintptr_t *op, int current_thread_onl
         found = 1;
     }
     unlock_watches();
+    return found;
+}
+
+#ifndef _M_IX86
+static int cancel_requests(uintptr_t file, uintptr_t *op, int current_thread_only) {
+    if ((file >> 24) == 0x4e) { // a socket
+        typedef int (*Cancel)(uintptr_t, const uintptr_t *);
+        Cancel cancel = (Cancel)socket_provider("WxeCancelSocket");
+        return (cancel && cancel(file, op)) || current_thread_only ? 1 : fail(1168);
+    }
+    u32 kind = GetFileType(file);
+    if (kind == 3) return cancel_reads(file, op, current_thread_only);
+    if (kind != 1)
+        return fail(6);
+    int found = wxe_end_watches(file, op, current_thread_only);
     // CancelIo also succeeds when the issuing thread has no pending I/O.
     return (found || current_thread_only) ? 1 : fail(1168);
 }
@@ -287,7 +300,10 @@ __declspec(dllexport) u32 NtCancelIoFileEx(uintptr_t file, uintptr_t *request,
     return status;
 }
 
+#endif
+
 void cancel_watches(uintptr_t handle) {
+    if (!__atomic_load_n(&watch_count, __ATOMIC_ACQUIRE)) return;
     lock_watches();
     for (unsigned i = 0; i < 32; ++i) {
         Watch *w = &watches[i];
@@ -297,10 +313,11 @@ void cancel_watches(uintptr_t handle) {
         else if (w->port == handle) {
             w->op[1] = 0;
             w->op[0] = 0xc0000120;
-            if (w->op[3])
-                SetEvent(w->op[3]);
+            if (w->op[OV_EVENT])
+                SetEvent(w->op[OV_EVENT]);
             discard(w->before);
             w->op = NULL;
+            --watch_count;
         }
     }
     unlock_watches();
@@ -308,6 +325,7 @@ void cancel_watches(uintptr_t handle) {
 
 static int poll_watches(uintptr_t port) {
     int active = 0;
+    if (!__atomic_load_n(&watch_count, __ATOMIC_ACQUIRE)) return 0;
     lock_watches();
     for (unsigned i = 0; i < 32; i++) {
         Watch *w = &watches[i];

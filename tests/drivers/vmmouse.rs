@@ -54,6 +54,9 @@ mod legacy {
     pub fn service() {}
 }
 fn note_use() {}
+mod accent {
+    pub fn forget() {}
+}
 #[path = "../../drivers/input/ps2_pads.rs"]
 pub mod pads;
 mod ps2 {

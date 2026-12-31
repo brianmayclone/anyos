@@ -108,7 +108,8 @@ static u32 parent_of(u32 id) {
     return found;
 }
 u32 WIN(NtQueryInformationProcess, 20) NtQueryInformationProcess(u32 process, u32 class, u32 *out, u32 size, u32 *used) {
-    enum { BASIC = 0, DEBUG_PORT = 7, WOW64 = 26, DEBUG_OBJECT = 30, DEBUG_FLAGS = 31 };
+    enum { BASIC = 0, DEBUG_PORT = 7, WOW64 = 26, DEBUG_OBJECT = 30, DEBUG_FLAGS = 31, HANDLE_TABLE = 58 };
+    if (class == HANDLE_TABLE && process == UINT32_MAX) return wxe_call8(12, process, class, U(out), size, U(used), 0, 0, 0);
     if (class != BASIC && class != DEBUG_PORT && class != WOW64 && class != DEBUG_OBJECT && class != DEBUG_FLAGS)
         return NT_BAD_CLASS;
     const u32 bytes = class == BASIC ? 24 : 4, id = process == UINT32_MAX ? GetCurrentProcessId() : GetProcessId(process);
