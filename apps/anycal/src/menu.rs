@@ -44,6 +44,9 @@ pub const ZOOM_OUT: u32 = 63;
 pub const ZOOM_FULL: u32 = 64;
 
 pub const FILTER: u32 = 52;
+pub const FIND: u32 = 18;
+pub const GRID: u32 = 65;
+pub const FIT_PAGE: u32 = 7;
 pub const PRINT: u32 = 6;
 /// The first of [`charts::KINDS`]
 pub const CHART: u32 = 70;
@@ -62,6 +65,7 @@ pub fn build() -> MenuBarBuilder {
         .item_with_keys(SAVE, t("Save"), &keys("Ctrl+S"), 0)
         .item_with_keys(SAVE_AS, t("Save As..."), &keys("Ctrl+Shift+S"), 0)
         .separator()
+        .item(FIT_PAGE, t("Print All Columns on One Page"), 0)
         .item_with_keys(PRINT, t("Print..."), &keys("Ctrl+P"), 0)
         .separator()
         .item(QUIT, t("Quit"), 0)
@@ -77,6 +81,8 @@ pub fn build() -> MenuBarBuilder {
         .item_with_keys(CLEAR, t("Delete Contents"), t("Del"), 0)
         .separator()
         .item_with_keys(SELECT_ALL, t("Select All"), &keys("Ctrl+A"), 0)
+        .separator()
+        .item_with_keys(FIND, t("Find and Replace..."), &keys("Ctrl+F"), 0)
         .end_menu()
         .menu(t("Cells"))
         .item(ADD_ROWS, t("Insert Rows Above"), 0)
@@ -114,6 +120,7 @@ pub fn build() -> MenuBarBuilder {
         .menu(t("View"))
         .item(INSPECTOR, t("Inspector"), MENU_FLAG_CHECKED)
         .item(FREEZE, t("Freeze Rows and Columns"), 0)
+        .item(GRID, t("Grid lines"), MENU_FLAG_CHECKED)
         .separator()
         .item_with_keys(ZOOM_IN, t("Zoom In"), &(String::from(t("Ctrl")) + "++"), 0)
         .item_with_keys(ZOOM_OUT, t("Zoom Out"), &keys("Ctrl+-"), 0)
@@ -135,6 +142,8 @@ pub fn refresh() {
         (STRIKE, checked(style.font.strike)),
         (WRAP, checked(style.align.wrap)),
         (INSPECTOR, checked(a.inspector.open)),
+        (GRID, checked(a.sheet().grid)),
+        (FIT_PAGE, checked(a.sheet().paper.fit.is_some())),
         (FILTER, checked(a.sheet().filter.is_some())),
         (FREEZE, checked(a.sheet().frozen != (0, 0))),
     ] {

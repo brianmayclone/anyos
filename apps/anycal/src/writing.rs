@@ -129,7 +129,13 @@ pub fn finish() -> bool {
     let a = app();
     let Some(w) = &a.writing else { return true };
     if w.text != w.before {
-        if let Err(wrong) = a.doc.type_in(w.sheet, w.at, &w.text, a.grammar) {
+        // A column that becomes wider belongs to the same step
+        let typed = a.doc.together(|doc| {
+            doc.type_in(w.sheet, w.at, &w.text, a.grammar)?;
+            widen(doc, w.sheet, w.at);
+            Ok::<(), libsheet::formula::Wrong>(())
+        });
+        if let Err(wrong) = typed {
             question::complain(t("This formula is not complete or has a mistake. The caret stands where it could not be read."));
             if let Some(w) = &mut a.writing {
                 // The place counts from behind the equals sign
@@ -142,7 +148,6 @@ pub fn finish() -> bool {
             show(true);
             return false;
         }
-        widen(w.sheet, w.at);
         changed();
     }
     end();
@@ -150,15 +155,15 @@ pub fn finish() -> bool {
 }
 
 /// A number that does not fit makes its column wider, unless the user chose the width.
-fn widen(sheet: SheetId, at: At) {
+fn widen(doc: &mut libsheet::edit::Document, sheet: SheetId, at: At) {
     let a = app();
-    let Some(cells) = a.doc.book().sheet(sheet).filter(|_| sheet == a.sheet) else { return };
+    let Some(cells) = doc.book().sheet(sheet).filter(|_| sheet == a.sheet) else { return };
     let chosen = cells.column(at.column).is_some_and(|c| c.width.is_some());
     if chosen || !matches!(cells.value(at), Value::Number(_)) {
         return;
     }
-    if let Some(width) = crate::board::fitting_cell(at).filter(|w| *w > cells.width(at.column)) {
-        a.doc.set_widths(sheet, at.column, at.column, Some(width));
+    if let Some(width) = crate::board::fitting_cell(doc.book(), cells, at).filter(|w| *w > cells.width(at.column)) {
+        doc.set_widths(sheet, at.column, at.column, Some(width));
     }
 }
 
@@ -299,4 +304,36 @@ fn words(text: &str) -> Vec<&str> {
         }
     }
     out
+}
+
+/// F4: fixes the reference at the caret, first both parts, then the row, then the column.
+pub fn fix() {
+    let a = app();
+    read_cursor();
+    let Some(w) = a.writing.as_mut().filter(|w| w.text.starts_with('=')) else { return };
+    let start = |word: &str| word.as_ptr() as usize - w.text.as_ptr() as usize;
+    let Some(word) = words(&w.text).into_iter().find(|x| (start(x)..=start(x) + x.len()).contains(&w.cursor)) else { return };
+    let from = start(word);
+    let place = word.rfind('!').map_or(0, |at| at + 1);
+    let corners: Option<Vec<(libsheet::place::Point, &str)>> = word[place..].split(':').map(|c| libsheet::place::Point::read(c).filter(|p| p.1.is_empty())).collect();
+    let Some(mut corners) = corners.filter(|c| !c.is_empty()) else { return };
+    let (row, column) = match (corners[0].0.fixed_row, corners[0].0.fixed_column) {
+        (false, false) => (true, true),
+        (true, true) => (true, false),
+        (true, false) => (false, true),
+        (false, true) => (false, false),
+    };
+    let texts: Vec<String> = corners
+        .iter_mut()
+        .map(|(p, _)| {
+            let (d, e) = (if column { "$" } else { "" }, if row { "$" } else { "" });
+            alloc::format!("{d}{}{e}{}", libsheet::place::column_name(p.at.column), p.at.row + 1)
+        })
+        .collect();
+    let new = String::from(&word[..place]) + &texts.join(":");
+    let end = from + word.len();
+    w.text.replace_range(from..end, &new);
+    (w.cursor, w.pick) = (from + new.len(), None);
+    show(true);
+    a.board.dirty = true;
 }

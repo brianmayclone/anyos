@@ -7064,5 +7064,10 @@
   "Area Chart": "Flächene",
   "Pie Chart": "Kreis",
   "Ring Chart": "Ring",
-  "Point Chart": "Pünkt"
+  "Point Chart": "Pünkt",
+  "Find and Replace...": "Sueche und Ersetze …",
+  "Not found": "Nöd gfunde",
+  "{} found": "{} gfunde",
+  "Print All Columns on One Page": "Alli Spalte uf eere Siite drucke",
+  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "{} Formle kännt das Programm nöd und hät si nöd chöne aapasse. Iri Zälle bhalted di letschte Ergäbnis als Wärt. Mit „Rückgängig“ chömed d Formle zrugg."
 }

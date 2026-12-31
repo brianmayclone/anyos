@@ -17,6 +17,7 @@ mod clip;
 mod commands;
 mod files;
 mod filters;
+mod finding;
 mod fonts;
 mod formats;
 mod inspector;
@@ -50,6 +51,7 @@ pub struct App {
     pub grammar: Grammar,
     pub language: &'static str,
     pub bar: bar::Bar,
+    pub find: finding::FindBar,
     pub board: board::Board,
     pub tabs: tabs::Tabs,
     pub inspector: inspector::Inspector,
@@ -133,6 +135,7 @@ fn main() {
     let sheet = doc.book().sheets()[0].id();
     // What fills the window comes last.
     let bar = bar::Bar::new(&win);
+    let find = finding::FindBar::new(&win);
     let status = status::Status::new(&win);
     let tabs = tabs::Tabs::new(&win);
     let inspector = inspector::Inspector::new(&win);
@@ -149,6 +152,7 @@ fn main() {
             grammar: Grammar::of_language(language),
             language,
             bar,
+            find,
             board,
             tabs,
             inspector,
@@ -169,6 +173,7 @@ fn main() {
     win.on_close_request(|_| files::unless_unsaved(ui::quit));
     win.on_theme_changed(|_| {
         app().inspector.colours();
+        app().find.colours();
         moved();
     });
     app().board.canvas.focus();

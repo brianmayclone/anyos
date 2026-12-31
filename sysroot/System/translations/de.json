@@ -9561,5 +9561,10 @@
   "Area Chart": "Flächen",
   "Pie Chart": "Kreis",
   "Ring Chart": "Ring",
-  "Point Chart": "Punkte"
+  "Point Chart": "Punkte",
+  "Find and Replace...": "Suchen und Ersetzen …",
+  "Not found": "Nicht gefunden",
+  "{} found": "{} gefunden",
+  "Print All Columns on One Page": "Alle Spalten auf einer Seite drucken",
+  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "{} Formeln kennt dieses Programm nicht und konnte sie nicht anpassen. Ihre Zellen behalten die letzten Ergebnisse als Werte. Mit „Rückgängig“ kommen die Formeln zurück."
 }

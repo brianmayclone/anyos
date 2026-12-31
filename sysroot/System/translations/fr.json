@@ -9723,5 +9723,10 @@
   "Area Chart": "Aires",
   "Pie Chart": "Secteurs",
   "Ring Chart": "Anneau",
-  "Point Chart": "Nuage de points"
+  "Point Chart": "Nuage de points",
+  "Find and Replace...": "Rechercher et remplacer…",
+  "Not found": "Introuvable",
+  "{} found": "{} trouvés",
+  "Print All Columns on One Page": "Imprimer toutes les colonnes sur une page",
+  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "{} formules sont inconnues de ce programme et n’ont pas pu suivre. Leurs cellules gardent les derniers résultats comme valeurs. Annuler rétablit les formules."
 }

@@ -9735,5 +9735,10 @@
   "Area Chart": "Áreas",
   "Pie Chart": "Circular",
   "Ring Chart": "Anillo",
-  "Point Chart": "Dispersión"
+  "Point Chart": "Dispersión",
+  "Find and Replace...": "Buscar y reemplazar…",
+  "Not found": "No encontrado",
+  "{} found": "{} encontrados",
+  "Print All Columns on One Page": "Imprimir todas las columnas en una página",
+  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "Este programa no conoce {} fórmulas y no pudo ajustarlas. Sus celdas conservan los últimos resultados como valores. Deshacer recupera las fórmulas."
 }

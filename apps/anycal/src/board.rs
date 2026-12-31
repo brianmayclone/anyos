@@ -304,11 +304,11 @@ pub fn paint() {
 pub fn fitting(column: u32) -> Option<u32> {
     // The first rows are enough for very long tables
     let rows = app().sheet().rows().filter(|(_, r)| !r.hidden && r.get(column).is_some_and(|c| !c.is_blank())).take(5000);
-    rows.filter_map(|(row, _)| fitting_cell(At::new(row, column))).max()
+    rows.filter_map(|(row, _)| fitting_cell(app().doc.book(), app().sheet(), At::new(row, column))).max()
 }
-pub fn fitting_cell(at: At) -> Option<u32> {
+pub fn fitting_cell(book: &Workbook, sheet: &Sheet, at: At) -> Option<u32> {
     let a = app();
-    let (book, sheet, view) = (a.doc.book(), a.sheet(), &a.board.view);
+    let view = &a.board.view;
     if sheet.merged_at(at).is_some() {
         return None;
     }

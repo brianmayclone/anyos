@@ -2,7 +2,9 @@
 mod cells;
 mod copy;
 mod filter;
+mod find;
 pub(crate) use filter::fits;
+pub use find::{find, Query};
 mod sort;
 mod structure;
 

@@ -23,7 +23,13 @@ pub fn connect() {
         if had == Some((k.keycode, k.char_code, k.modifiers)) {
             return;
         }
-        if app().writing.is_some() || app().bar.formula.has_focus() {
+        if app().find.has_focus() {
+            if k.keycode == ui::KEY_ESCAPE {
+                crate::finding::close();
+            } else {
+                shortcut(k);
+            }
+        } else if app().writing.is_some() || app().bar.formula.has_focus() {
             field(k);
         } else {
             shortcut(k);
@@ -55,6 +61,7 @@ fn shortcut(k: &KeyEvent) -> bool {
         ('s', false) => menu::SAVE,
         ('s', true) => menu::SAVE_AS,
         ('p', false) => menu::PRINT,
+        ('f', false) | ('h', false) => menu::FIND,
         ('+', _) | ('=', _) => menu::ZOOM_IN,
         ('-', false) => menu::ZOOM_OUT,
         ('0', false) => menu::ZOOM_FULL,
@@ -233,6 +240,7 @@ fn field(k: &KeyEvent) {
             w.typed = false;
             writing::caret_moved();
         }
+        ui::KEY_F4 => writing::fix(),
         ui::KEY_HOME | ui::KEY_END => {
             w.typed = false;
             writing::caret_moved();

@@ -256,3 +256,26 @@ fn random_changes() {
         assert_eq!(all(&doc), last);
     }
 }
+
+#[test]
+fn finds_and_replaces() {
+    let (mut doc, s) = document();
+    set(&mut doc, s, &[("A1", "Äpfel und äpfel"), ("A2", "12"), ("A3", "=A2*2"), ("B1", "Birne"), ("B2", "=SUM(A2:A3)"), ("C1", "112")]);
+    let query = |text: &str| libsheet::edit::Query { text: text.into(), ..Default::default() };
+    let found = |doc: &Document, q: &libsheet::edit::Query| libsheet::edit::find(doc.book(), doc.book().sheet(s).unwrap(), q, Grammar::ENGLISH, "en").iter().map(|a| a.to_string()).collect::<Vec<_>>().join(" ");
+    assert_eq!(found(&doc, &query("ÄPFEL")), "A1");
+    assert_eq!(found(&doc, &query("a2")), "B2 A3");
+    assert_eq!(found(&doc, &query("12")), "C1 A2");
+    assert_eq!(found(&doc, &libsheet::edit::Query { whole: true, ..query("12") }), "A2");
+    assert_eq!(found(&doc, &libsheet::edit::Query { case: true, ..query("Äpfel") }), "A1");
+    assert_eq!(found(&doc, &query("")), "");
+    let before = all(&doc);
+    assert_eq!(doc.replace(s, &[at("A1"), at("B1")], &query("äpfel"), "Birnen", Grammar::ENGLISH), 1);
+    assert_eq!(typed(&doc, s, "A1"), "Birnen und Birnen");
+    // Not a formula any more: it stays
+    assert_eq!(doc.replace(s, &[at("B2"), at("A2")], &query("2"), "(", Grammar::ENGLISH), 1);
+    assert_eq!(typed(&doc, s, "B2"), "=SUM(A2:A3)");
+    doc.undo();
+    doc.undo();
+    assert_eq!(all(&doc), before);
+}

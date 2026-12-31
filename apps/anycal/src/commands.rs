@@ -1,5 +1,5 @@
 //! What the menus, buttons and keys do.
-use crate::{app, board, changed, charts, clip, files, filters, menu::*, moved, printing, question, tabs, ui, writing};
+use crate::{app, board, changed, charts, clip, files, filters, finding, menu::*, moved, printing, question, tabs, ui, writing};
 use anyos_std::i18n::t;
 use libsheet::{edit::Clear, formula::Words, place::{COLUMNS, ROWS}, style::Underline, Area, At, Style, Value};
 use libsheetview::Selection;
@@ -31,13 +31,16 @@ pub fn run(id: u32) {
             a.board.selection = Selection::area(Area::all());
             return moved();
         }
-        ADD_ROWS if !area.whole_columns() => refused(a.doc.insert_rows(sheet, area.first.row, area.rows()).is_err()),
-        ADD_COLUMNS if !area.whole_rows() => refused(a.doc.insert_columns(sheet, area.first.column, area.columns()).is_err()),
-        DELETE_ROWS if !area.whole_columns() => refused(a.doc.delete_rows(sheet, area.first.row, area.rows()).is_err()),
-        DELETE_COLUMNS if !area.whole_rows() => refused(a.doc.delete_columns(sheet, area.first.column, area.columns()).is_err()),
+        ADD_ROWS if !area.whole_columns() => moved_cells(a.doc.insert_rows(sheet, area.first.row, area.rows())),
+        ADD_COLUMNS if !area.whole_rows() => moved_cells(a.doc.insert_columns(sheet, area.first.column, area.columns())),
+        DELETE_ROWS if !area.whole_columns() => moved_cells(a.doc.delete_rows(sheet, area.first.row, area.rows())),
+        DELETE_COLUMNS if !area.whole_rows() => moved_cells(a.doc.delete_columns(sheet, area.first.column, area.columns())),
         _ if (CHART..CHART + charts::KINDS.len() as u32).contains(&id) => return charts::add(charts::KINDS[(id - CHART) as usize].0),
         FILTER => return filters::toggle(),
         PRINT => return printing::print(),
+        FIND => return finding::open(),
+        GRID => a.doc.change_sheet(sheet, area, &mut |s| s.grid = !s.grid),
+        FIT_PAGE => a.doc.change_sheet(sheet, area, &mut |s| s.paper.fit = if s.paper.fit.is_some() { None } else { Some((1, 0)) }),
         ADD_SHEET => return tabs::add(),
         SUM => return sum(),
         BOLD => {
@@ -63,10 +66,8 @@ pub fn run(id: u32) {
         MERGE => return merge(area),
         SPLIT => a.doc.split(sheet, area),
         FIT => {
-            for column in area.first.column..=area.last.column.min(area.first.column + 500) {
-                let width = board::fitting(column);
-                a.doc.set_widths(sheet, column, column, width);
-            }
+            let widths: alloc::vec::Vec<_> = (area.first.column..=area.last.column.min(area.first.column + 500)).map(|c| (c, board::fitting(c))).collect();
+            a.doc.together(|doc| widths.iter().for_each(|(c, width)| doc.set_widths(sheet, *c, *c, *width)));
         }
         HIDE_ROWS if !area.whole_columns() => a.doc.hide_rows(sheet, area.first.row, area.last.row, true),
         HIDE_COLUMNS if !area.whole_rows() => a.doc.hide_columns(sheet, area.first.column, area.last.column, true),
@@ -86,6 +87,16 @@ pub fn run(id: u32) {
         _ => return,
     }
     changed();
+}
+
+/// The number of formulas that only keep their results, because this program cannot read
+/// them and so cannot move what they name.
+fn moved_cells(result: Result<usize, libsheet::edit::Refused>) {
+    match result {
+        Ok(0) => {}
+        Ok(count) => question::complain(&anyos_std::i18n::tf("{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.", &[&count])),
+        Err(_) => refused(true),
+    }
 }
 
 fn refused(refused: bool) {
@@ -210,10 +221,10 @@ fn sum() {
     let area = a.board.selection.last();
     if !a.board.selection.is_single(a.sheet()) && area.rows() > 1 && area.last.row + 1 < ROWS {
         let area = a.sheet().used().and_then(|u| u.common(&area)).unwrap_or(area);
-        for column in area.first.column..=area.last.column {
+        a.doc.together(|doc| for column in area.first.column..=area.last.column {
             let part = Area::new(At::new(area.first.row, column), At::new(area.last.row, column));
-            let _ = a.doc.type_in(a.sheet, At::new(area.last.row + 1, column), &formula(part), a.grammar);
-        }
+            let _ = doc.type_in(a.sheet, At::new(area.last.row + 1, column), &formula(part), a.grammar);
+        });
         a.board.selection = Selection::area(Area::new(At::new(area.last.row + 1, area.first.column), At::new(area.last.row + 1, area.last.column)));
         return changed();
     }

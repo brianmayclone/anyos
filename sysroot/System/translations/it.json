@@ -9724,5 +9724,10 @@
   "Area Chart": "Aree",
   "Pie Chart": "Torta",
   "Ring Chart": "Anello",
-  "Point Chart": "Dispersione"
+  "Point Chart": "Dispersione",
+  "Find and Replace...": "Trova e sostituisci…",
+  "Not found": "Non trovato",
+  "{} found": "{} trovati",
+  "Print All Columns on One Page": "Stampa tutte le colonne su una pagina",
+  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "{} formule sono sconosciute a questo programma e non hanno potuto seguire. Le celle conservano gli ultimi risultati come valori. Annulla ripristina le formule."
 }

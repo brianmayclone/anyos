@@ -254,7 +254,13 @@ fn borders(lines: Lines) {
     let a = app();
     let line = Some(Border { stroke: Stroke::Thin, colour: None });
     let areas = a.board.selection.areas.clone();
-    let mut set = |areas: &[Area], change: &mut dyn FnMut(&mut Borders)| a.doc.restyle(a.sheet, areas, &mut |s| change(&mut s.borders));
+    let sheet = a.sheet;
+    a.doc.together(|doc| draw_borders(doc, sheet, areas, lines, line));
+    crate::changed();
+}
+
+fn draw_borders(doc: &mut libsheet::edit::Document, sheet: libsheet::SheetId, areas: Vec<Area>, lines: Lines, line: Option<Border>) {
+    let mut set = |areas: &[Area], change: &mut dyn FnMut(&mut Borders)| doc.restyle(sheet, areas, &mut |s| change(&mut s.borders));
     match lines {
         Lines::None => set(&areas, &mut |b| *b = Borders::default()),
         Lines::All => set(&areas, &mut |b| *b = Borders { left: line, right: line, top: line, bottom: line }),
@@ -274,7 +280,6 @@ fn borders(lines: Lines) {
             }
         }
     }
-    crate::changed();
 }
 
 pub fn toggle() {
