@@ -174,6 +174,7 @@ fn system(dll: &str) -> bool {
             | "dxgi.dll"
             | "cfgmgr32.dll"
             | "newdev.dll"
+            | "sfc.dll"
             | "propsys.dll"
             | "avifil32.dll"
             | "avicap32.dll"
