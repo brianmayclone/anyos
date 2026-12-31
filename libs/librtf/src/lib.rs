@@ -27,4 +27,5 @@ mod write;
 
 pub use model::*;
 pub use read::{looks_like_rtf, read, read_part, read_whole, Error};
+pub use words::describes_section;
 pub use write::{dimensions, escaped, item_indent, raw_picture, write, write_part};

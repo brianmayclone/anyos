@@ -44,7 +44,8 @@ impl Counter {
         counts[at] = Some(counts[at].map_or(level.start, |n| n.saturating_add(1)));
         counts[at + 1..].fill(None);
         if level.marker == Marker::Bullet {
-            return level.text.chars().next().map_or('\u{2022}', shown_bullet).to_string();
+            // Headings often have a level that shows nothing.
+            return level.text.chars().next().map_or_else(String::new, |sign| shown_bullet(sign).to_string());
         }
         let mut out = String::new();
         for letter in level.text.chars() {
