@@ -12,6 +12,8 @@ use libanyui_client as ui;
 const WXE: &str = "/System/bin/wxe";
 /// As long as WXE itself waits for the uninstaller
 const PATIENCE_MS: u32 = 10 * 60_000;
+/// Seconds in which the other entries of a program disappear
+const AFTER: u32 = 15;
 
 /// The shortcut that the application of a Windows program starts
 fn shortcut(bundle: &str) -> Option<String> {
@@ -68,9 +70,10 @@ pub(super) fn uninstaller(bundle: &str, done: impl FnOnce(Option<String>) + 'sta
     });
 }
 
-/// Opens the uninstaller. `gone` follows once the application has disappeared.
+/// Opens the uninstaller. `gone` follows once the application has disappeared,
+/// and some more times, because others of the program may go after it.
 /// The user may take their time there, or change their mind.
-pub(super) fn uninstall(bundle: &str, gone: impl FnOnce() + 'static) {
+pub(super) fn uninstall(bundle: &str, mut gone: impl FnMut() + 'static) {
     let Some(link) = shortcut(bundle) else { return };
     let tid = process::spawn(WXE, &format!("wxe uninstall {link}"));
     if tid == 0 || tid >= process::STOPPED {
@@ -80,13 +83,12 @@ pub(super) fn uninstall(bundle: &str, gone: impl FnOnce() + 'static) {
     process::detach(tid);
     let bundle = String::from(bundle);
     let started = anyos_std::sys::uptime_ms();
-    let mut gone = Some(gone);
+    let mut left = AFTER;
     repeat(1000, move || {
         if fs::lstat(&bundle, &mut [0; 7]) != 0 {
-            if let Some(gone) = gone.take() {
-                gone();
-            }
-            return true;
+            gone();
+            left -= 1;
+            return left == 0;
         }
         anyos_std::sys::uptime_ms().wrapping_sub(started) > PATIENCE_MS
     });
