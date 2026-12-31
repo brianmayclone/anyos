@@ -91,7 +91,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - More 32-bit programs can reopen standard streams, handle Unicode paths, read environment variables, format numbered arguments and read console keys without echo (#2990, #2991, #2993, #2841).
 - Windows Installer checks property comparisons in launch conditions and accepts validated standard action references from merged modules (#2989, #3012).
 - Windows Installer waits for its worker to close the reply pipe after an installation, removal or error. Windows processes give native helpers already closing files up to 100 ms in total to finish on exit (#2992).
-- The setup of Citrix Workspace 26.3.20 installs its programs, and Workspace opens the page where you enter the address of your company. Signing in to a server is untested (#2815).
+- With a selection on the command line, the setup of Citrix Workspace 26.3.20 installs its programs, and Workspace opens the page where you enter the address of your company. A double click on the setup still ends with an error, because Citrix requires its own Windows driver for USB devices. Signing in to a server is untested (#2815).
+- Setup programs recognise an account that manages the computer. They ask for the password once and then continue with the needed rights (#2815).
+- Windows drivers in a setup are stored and listed as stopped. anyOS never starts them and tells the setup so (#2815).
+- 32-bit Windows programs download files from addresses with encoded characters such as %20 (#2815).
+- Older signatures of Microsoft are accepted again when their time stamp comes from the authority that Microsoft closed in 2025. Its list of withdrawn certificates is still checked (#2815).
+- A Windows program that reads the output of another one gets the exit code right after the output ends (#2815).
 - 32-bit Windows programs can show web pages through WebView2 and hold windows of other programs inside their own (#2815).
 - Windows Installer packages can let you choose folders, search the disk and INI files, change INI files, start services and programs, register file types and keep values that belong to other products (#2815).
 - Large 32-bit setup programs, such as the offline installer of WebView2, no longer fail at random for lack of address space (#2815).

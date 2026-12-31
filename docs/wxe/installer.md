@@ -2042,6 +2042,39 @@ continues. It cannot start Workspace at its end, because it looks for the
 process of a Windows shell (#3035).
 The test ran as root on a prepared disk.
 
+On 31 December 2026 the setup was started with a double click in Downloads.
+
+- An account that manages the computer: after the password the setup installs
+  .NET 8, the Visual C++ runtimes and WebView2. The setup of .NET Framework 4.8
+  ends with status 0 without installing anything, because the reported version
+  of Windows includes it. See `managed.md` for the switch that it needs. The
+  package `GenericUSB.msi` stores its driver, tries to start it and ends with
+  1603 when that is refused. The whole setup then ends.
+- Password refused: the setup ends without a message.
+- An account without these rights: no password, the setup installs for the
+  current user. The first package fails, as WXE cannot keep a product of a
+  single user yet (#3054).
+
+### Drivers in an INF
+
+`InstallHinfSection` copies the files of a section and carries out `DelFiles`,
+`AddService` and `DelService`. The entry of a driver (types 1 and 2) is stored
+like on Windows without the device. `StartService` answers with
+`ERROR_DRIVER_BLOCKED` (1275), its state stays stopped, and nothing loads it
+when the computer starts. Only an administrator can create such an entry. A
+section with something that is not supported, such as `AddReg` below a service,
+changes nothing ([test](../../tests/compat/windows_oem_inf.c)).
+
+### Smaller rules
+
+- `NoImpersonate` (2048) and `HideTarget` (8192) change nothing in an immediate
+  action ([test](../../tests/compat/windows_msi_missing_entry.c)).
+- `[~]text[~]` in the Registry table is a list with one string, `[~][~]` an
+  empty list.
+- `GetExitCodeProcess` tells the exit code as soon as the program has announced
+  it. A caller that waits for the end of the output can ask right away
+  ([test](../../tests/compat/windows_exit_after_output.c)).
+
 `Receiver.exe` starts with its icon in the menu bar. `SelfService.exe` opens the
 Workspace window with its welcome page, which WebView2 shows. The field for the
 store address takes the focus, text and the Tab key. No address was sent.
