@@ -87,6 +87,7 @@ fn main() {
     i18n::init();
     let store = Store::open("sudoku");
     let win = ui::Window::new(t("Sudoku"), -1, -1, 800, 640);
+    win.set_min_size(480, 280);
 
     let bar = ui::bars::toolbar(&win);
     let new = bar.add_tool("plus", t("New Game"));
@@ -598,7 +599,9 @@ fn refresh() {
     a.notes_key.set_text_color(if a.notes { 0xffff_ffff } else { colors.text });
     a.level_text.set_text(if a.waits_for_puzzle { t("Making a new puzzle...") } else { t(LEVEL_NAMES[a.level]) });
     let open = a.game.position().grid.iter().filter(|d| **d == 0).count();
-    a.left_text.set_text(&format!("{}: {open}", t("Free cells")));
+    // A full board that is not solved says so, but not where the mistake is.
+    let left = if open == 0 && !a.game.solved() { String::from(t("Not correct yet")) } else { format!("{}: {open}", t("Free cells")) };
+    a.left_text.set_text(&left);
     show_time();
     animate();
 }

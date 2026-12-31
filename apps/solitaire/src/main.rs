@@ -67,6 +67,7 @@ fn main() {
     i18n::init();
     let store = Store::open("solitaire");
     let win = ui::Window::new(t("Solitaire"), -1, -1, 900, 680);
+    win.set_min_size(480, 280);
 
     let bar = ui::bars::toolbar(&win);
     let new = bar.add_tool("plus", t("New Game"));
