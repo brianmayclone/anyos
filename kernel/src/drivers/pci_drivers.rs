@@ -414,6 +414,15 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: crate::drivers::network::broadcom::probe,
         specificity: 2,
     },
+    // ── NVIDIA nForce, part of the chipset until 2010 ──
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x10DE,
+            devices: crate::drivers::network::nforce::IDS,
+        },
+        factory: crate::drivers::network::nforce::probe,
+        specificity: 2,
+    },
     // ── Marvell Yukon 2, on many boards and in many notebooks until 2011 ──
     PciDriverEntry {
         match_rule: PciMatch::Family {

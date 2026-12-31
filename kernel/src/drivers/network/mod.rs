@@ -45,6 +45,8 @@ mod watch;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 #[path = "../../../../drivers/network/wlan/mod.rs"]
 pub mod wlan;
+#[path = "../../../../drivers/network/nforce/mod.rs"]
+pub mod nforce;
 #[path = "../../../../drivers/network/yukon/mod.rs"]
 pub mod yukon;
 #[cfg(all(target_arch = "x86_64", not(test)))]

@@ -169,6 +169,7 @@ const WIRED_NAMES: &[(&str, &str)] = &[
     (network::atheros::NAME, network::atheros::NAME),
     (network::broadcom::NAME, network::broadcom::NAME),
     (network::yukon::NAME, network::yukon::NAME),
+    (network::nforce::NAME, network::nforce::NAME),
 ];
 static RELEASED: Spinlock<Vec<pci::PciDevice>> = Spinlock::new(Vec::new());
 fn release_wired() {
