@@ -3436,9 +3436,9 @@
     ],
     "basis": "anyos",
     "shipped": true,
-    "license": "MIT",
+    "license": "MIT AND ISC",
     "redistributable": true,
-    "origin": "",
+    "origin": "https://github.com/openbsd/src/blob/78428be2acd1786c21b559b20c911d613d4b9131/sys/dev/pci/if_rge.c",
     "firmware": ""
   },
   {

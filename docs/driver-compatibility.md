@@ -2217,8 +2217,9 @@ Start sequence for eight chip versions, tested against a register model. Works w
 
 - **Models** `RTL8125`, `RTL8125B`, `RTL8125BP`, `RTL8125D`, `RTL8126`, `RTL8127`, `Killer E3000`, `Killer E5000`
 - **Device IDs** `10EC:8125`, `10EC:8126`, `10EC:8127`, `10EC:3000`, `10EC:5000`
-- **License** MIT
+- **License** MIT AND ISC
 - **Source** [drivers/network/realtek/mod.rs](../drivers/network/realtek/mod.rs)
+- **Origin** <https://github.com/openbsd/src/blob/78428be2acd1786c21b559b20c911d613d4b9131/sys/dev/pci/if_rge.c>
 - **Evidence** [tests/drivers/realtek.rs](../tests/drivers/realtek.rs)
 
 <a id="driver-net-rtl8139cp"></a>
