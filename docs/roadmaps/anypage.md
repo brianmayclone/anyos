@@ -55,8 +55,8 @@ as the inspector and the ruler, go to libanyui.
 - **Layout** asks a `Measure` for widths and never sees a font file. It gives each page a
   list of letters, lines and pictures at fixed places. The window, the printer and the
   PDF file all draw this list, so they cannot differ.
-- **After a change** only the paragraph is broken into lines again, and pages from there
-  until one begins as before.
+- **After a change** only the changed paragraphs are broken into lines again. Putting lines
+  on pages is quick enough to do for the whole document.
 - **What we do not know** stays in the document as a `Kept` part with the name of its
   format. The format that made it writes it back, any other names it as a loss.
 

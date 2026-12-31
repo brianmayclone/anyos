@@ -6,6 +6,7 @@ members = [
   "apps/*",
   # Has tests of its own
   "libs/librtf",
+  "libs/libdocument",
   "system/init",
   "system/svc",
   "system/webview",

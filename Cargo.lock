@@ -2166,6 +2166,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libdocument"
+version = "0.1.0"
+
+[[package]]
 name = "libentra"
 version = "0.1.0"
 dependencies = [
