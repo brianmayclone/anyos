@@ -237,7 +237,11 @@ inspect the product, publisher, version, source and terms before updating
 the reference. Check `verify-prompt.png` for the System32 command,
 `verify-cancelled.png` for cancellation and `verify-returned.png` for
 **Get**. The test compares the button with the original **Get** and
-requires status 1602 from both the x64 engine and its parent. It never
+requires status 1602 from both the x64 engine and its parent. It selects
+**Get** again, compares the reopened review with the original and presses
+Escape. It compares the details revealed under the review with the same
+area before retrying. Check `verify-retry.png` and `verify-dismissed.png`.
+No error alert or second Windows process should appear. The test never
 enters an administrator password.
 
 Run the x86 case separately with a matching package. A successful x64 run

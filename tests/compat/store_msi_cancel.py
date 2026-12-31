@@ -35,7 +35,8 @@ def exercise(guest, mouse):
     keys("ctrl-f", "shift-tab", "ret")
     keys("ctrl-f", "shift-tab", "ret")
     keys("ctrl-f", "shift-tab", "shift-tab", "ret")
-    guest.wait(rb"first_present tid=" + tid + rb" win=\d+ size=580x438", 8)
+    review_window = rb"first_present tid=" + tid + rb" win=\d+ size=580x438"
+    guest.wait(review_window, 8)
 
     def capture(name):
         guest.screenshot(name)
@@ -44,7 +45,8 @@ def exercise(guest, mouse):
 
     review = capture("review")
     # Pin the visible English review, including the source and terms.
-    body = review.crop((243, 201, 780, 558))
+    bounds = (243, 201, 780, 558)
+    body = review.crop(bounds)
     check(hashlib.sha256(body.tobytes()).hexdigest() ==
           "655ef0b32fdf33c05dab88538dac42357680b108afd637b51d7dfc55563954a1",
           "unexpected PuTTY 0.85.0.0 review, stopping before download")
@@ -65,9 +67,20 @@ def exercise(guest, mouse):
     returned = capture("returned")
     button = (840, 155, 950, 179)
     check(returned.crop(button) == review.crop(button), "Get did not return")
+    mouse((896, 167), "left-down", "left-up", (970, 655))
+    guest.wait(review_window, 8)
+    time.sleep(.6)
+    check(capture("retry").crop(bounds) == body, "different PuTTY review after cancellation")
+    keys("esc")
+    time.sleep(1)
+    # Clicking Get changes its focus color. Compare the area the review covered.
+    check(capture("dismissed").crop(bounds) == returned.crop(bounds),
+          "PuTTY details did not return after Escape")
     log = guest.log.read_bytes()[offset:]
+    check(not re.search(rb"first_present tid=" + tid + rb" win=\d+ size=500x\d+", log),
+          "unexpected Store alert after cancellation")
     check(log.count(b"wxe spawn:") == 1, "unexpected second Windows process")
-    print("PASS x64 MSI cancelled at authorization with status 1602")
+    print("PASS x64 MSI cancelled at authorization with status 1602, review reopened and dismissed")
 
 
 if __name__ == "__main__":
