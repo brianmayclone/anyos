@@ -121,9 +121,9 @@ Neither installer restarted.
 | --- | --- | --- |
 | Microsoft Store | PuTTY 0.85.0.0 | Opened the configuration window. Installation and removal each used the 64-bit System32 engine before and after authorization. Cancelling either operation returned 1602 without changing the installed state. |
 | Microsoft Store | Audacity 3.7.9 | The Store matched the Audacity Team registration against the specific installer listed by MuseGroup. The installation was recognized after an offline reboot. The app crashed on launch (exit 139). A later WXE test still failed before the main window opened (#2937). |
-| Microsoft Store | Audacity 4.0.2.263060742 | MSI returned 1620. |
-| Microsoft Store | Visual Studio Code 1.113.0 | WXE rejected the setup during PE relocation. |
-| Microsoft Store | Visual Studio Code - Insiders 1.84.0 | WXE rejected the separate Insiders setup during PE relocation. |
+| Microsoft Store | Audacity 4.0.2.263060742 | MSI returned 1620. On 31 December, the WXE metadata reader at `a75a2153de` reproduced the rejection on the host with the catalog-verified MSI. Its directory chain contains two sectors while the header declares three (#3037). |
+| Microsoft Store | Visual Studio Code 1.113.0 | The loader fix (#2950) exposed a missing Winsock function (#2955). A later test of the Microsoft Store setup installed the editor under an ordinary account, but it did not open. See `1950929593` for that result. The direct 1.151.1 user installer was tested separately. |
+| Microsoft Store | Visual Studio Code - Insiders 1.84.0 | After the relocation fix (#2950), the Insiders installer reached the Go runtime and exited with code 2 on missing WSAEnumProtocolsW. A fresh Insiders test after the Winsock changes is pending (#2955). |
 | Microsoft Store | OBS Studio 33.0.1 | The Store matched the Start Menu shortcut to the registered executable. The setup wizard and main window opened. Recording and streaming were not tested. |
 | Microsoft Store | MuseScore 4.0.2.230651553 | The catalog supplied Inno Setup options for an MSI. The Store excluded this combination before download. No installation or launch was attempted. |
 | Microsoft Store | PowerToys 0.103.3622.0 | Download failed. Setup remains untested. |
