@@ -8,6 +8,7 @@ use crate::debugger;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use anyos_std::i18n::{self, tf};
 use libanyui_client as ui_lib;
 use ui_lib::Widget;
 
@@ -190,18 +191,18 @@ pub fn build() -> DevTools {
     let picker = tool(
         &bar,
         "pointer",
-        "Element auf der Seite auswählen",
+        i18n::t("Select an element on the page"),
         ui_lib::DOCK_LEFT,
     );
     picker.on_click(|_| set_picker_active(!crate::state().devtools.picker_active));
-    let refresh = tool(&bar, "refresh", "Ansicht aktualisieren", ui_lib::DOCK_LEFT);
+    let refresh = tool(&bar, "refresh", i18n::t("Refresh the view"), ui_lib::DOCK_LEFT);
     refresh.on_click(|_| refresh_all());
-    let close = tool(&bar, "x", "DevTools schließen (F12)", ui_lib::DOCK_RIGHT);
+    let close = tool(&bar, "x", i18n::t("Close DevTools (F12)"), ui_lib::DOCK_RIGHT);
     close.on_click(|_| toggle());
     let dock_btn = tool(
         &bar,
         "external-link",
-        "In eigenem Fenster öffnen",
+        i18n::t("Open in its own window"),
         ui_lib::DOCK_RIGHT,
     );
     dock_btn.on_click(|_| {
@@ -209,7 +210,7 @@ pub fn build() -> DevTools {
         tools.docked = !tools.docked;
         place();
     });
-    let tab_bar = ui_lib::SegmentedControl::new("Elemente|Konsole|Quellen|Netzwerk");
+    let tab_bar = ui_lib::SegmentedControl::new(i18n::t("Elements|Console|Sources|Network"));
     tab_bar.set_dock(ui_lib::DOCK_FILL);
     tab_bar.set_margin(7, 0, 7, 0);
     bar.add(&tab_bar);
@@ -234,7 +235,7 @@ pub fn build() -> DevTools {
     style_pane.set_color(COLOR_PANE);
     style_pane.set_text_color(COLOR_TEXT);
     style_pane.set_padding(8, 8, 8, 8);
-    style_pane.set_text("(kein Element ausgewählt)");
+    style_pane.set_text(i18n::t("(no element selected)"));
     inspector.add(&style_pane);
 
     // ── Console panel ───────────────────────────────────────────────────────
@@ -246,7 +247,7 @@ pub fn build() -> DevTools {
     console_bar.set_size(0, 32);
     console_bar.set_padding(4, 3, 4, 3);
     console_bar.set_color(COLOR_PANE);
-    let clear = tool(&console_bar, "trash", "Konsole leeren", ui_lib::DOCK_LEFT);
+    let clear = tool(&console_bar, "trash", i18n::t("Clear the console"), ui_lib::DOCK_LEFT);
     clear.on_click(|_| {
         let st = crate::state();
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
@@ -255,7 +256,7 @@ pub fn build() -> DevTools {
         refresh_console();
     });
     let console_filter = ui_lib::TextField::new();
-    console_filter.set_placeholder("Meldungen filtern");
+    console_filter.set_placeholder(i18n::t("Filter messages"));
     console_filter.set_dock(ui_lib::DOCK_FILL);
     console_filter.on_text_changed(|_| refresh_console());
     console_bar.add(&console_filter);
@@ -268,7 +269,7 @@ pub fn build() -> DevTools {
     input_bar.set_padding(4, 4, 4, 4);
     let console_input = ui_lib::TextField::new();
     console_input.set_dock(ui_lib::DOCK_FILL);
-    console_input.set_placeholder(">  JavaScript-Ausdruck — Enter zum Auswerten");
+    console_input.set_placeholder(i18n::t(">  JavaScript, Return runs it"));
     console_input.set_max_length(4095);
     console_input.on_key_down(|e| {
         if e.keycode == ui_lib::KEY_UP || e.keycode == ui_lib::KEY_DOWN {
@@ -278,21 +279,21 @@ pub fn build() -> DevTools {
     let run = tool(
         &input_bar,
         "player-play",
-        "Ausführen (Enter)",
+        i18n::t("Run (Return)"),
         ui_lib::DOCK_RIGHT,
     );
     run.on_click(|_| eval_console_input());
     let next = tool(
         &input_bar,
         "chevron-down",
-        "Nächste Eingabe",
+        i18n::t("Next entry"),
         ui_lib::DOCK_RIGHT,
     );
     next.on_click(|_| recall(false));
     let previous = tool(
         &input_bar,
         "chevron-up",
-        "Vorherige Eingabe",
+        i18n::t("Previous entry"),
         ui_lib::DOCK_RIGHT,
     );
     previous.on_click(|_| recall(true));
@@ -316,25 +317,25 @@ pub fn build() -> DevTools {
     let breakpoint = tool(
         &controls,
         "circle-dot",
-        "Haltepunkt in aktueller Zeile (F9)",
+        i18n::t("Breakpoint in this line (F9)"),
         ui_lib::DOCK_LEFT,
     );
     breakpoint.on_click(|_| toggle_breakpoint());
     let reload = tool(
         &controls,
         "refresh",
-        "Mit Haltepunkten neu laden",
+        i18n::t("Reload with breakpoints"),
         ui_lib::DOCK_LEFT,
     );
     reload.on_click(|_| crate::tab::reload());
     let step_buttons = [
-        ("player-play", "Fortsetzen (F8)", debugger::CONTINUE),
-        ("arrow-forward-up", "Überspringen (F10)", debugger::OVER),
-        ("arrow-down", "Hineinspringen (F11)", debugger::INTO),
-        ("arrow-up", "Herausspringen", debugger::OUT),
+        ("player-play", "Continue (F8)", debugger::CONTINUE),
+        ("arrow-forward-up", "Step over (F10)", debugger::OVER),
+        ("arrow-down", "Step into (F11)", debugger::INTO),
+        ("arrow-up", "Step out", debugger::OUT),
     ]
     .map(|(icon, hint, command)| {
-        let button = tool(&controls, icon, hint, ui_lib::DOCK_LEFT);
+        let button = tool(&controls, icon, i18n::t(hint), ui_lib::DOCK_LEFT);
         button.on_click(move |_| resume(command));
         button.set_enabled(false);
         button
@@ -372,18 +373,18 @@ pub fn build() -> DevTools {
     net_clear_btn.set_dock(ui_lib::DOCK_LEFT);
     net_clear_btn.set_size(28, 24);
     net_clear_btn.set_system_icon("trash", ui_lib::IconType::Outline, COLOR_TEXT, 16);
-    net_clear_btn.set_tooltip("Liste leeren");
+    net_clear_btn.set_tooltip(i18n::t("Clear the list"));
     toolbar.add(&net_clear_btn);
 
     let net_search = ui_lib::TextField::new();
     net_search.set_dock(ui_lib::DOCK_FILL);
-    net_search.set_placeholder("Adressen durchsuchen");
+    net_search.set_placeholder(i18n::t("Search addresses"));
 
     let net_pause_btn = ui_lib::IconButton::new("");
     net_pause_btn.set_dock(ui_lib::DOCK_LEFT);
     net_pause_btn.set_size(28, 24);
     net_pause_btn.set_system_icon("player-pause", ui_lib::IconType::Outline, COLOR_TEXT, 16);
-    net_pause_btn.set_tooltip("Aufzeichnung pausieren");
+    net_pause_btn.set_tooltip(i18n::t("Pause recording"));
     toolbar.add(&net_pause_btn);
 
     toolbar.add(&net_search);
@@ -398,18 +399,19 @@ pub fn build() -> DevTools {
 
     let mut net_filter_btns: Vec<(String, ui_lib::Button)> = Vec::new();
     let kinds: &[(&str, &str)] = &[
-        ("", "Alles"),
+        ("", "All"),
         ("html", "HTML"),
         ("css", "CSS"),
         ("js", "JS"),
         ("xhr", "XHR"),
         ("font", "Font"),
-        ("img", "Bild"),
-        ("media", "Medien"),
+        ("img", "Image"),
+        ("media", "Media"),
         ("ws", "WS"),
-        ("other", "Mehr"),
+        ("other", "Other"),
     ];
     for (id, label) in kinds {
+        let label = i18n::t(label);
         let b = ui_lib::Button::new(label);
         b.set_dock(ui_lib::DOCK_LEFT);
         let w = (label.len() as u32 * 7 + 16).max(38);
@@ -425,7 +427,7 @@ pub fn build() -> DevTools {
     }
     net_panel.add(&filter_row);
 
-    // Status bar at the bottom: "N Anfragen, X übertragen, beendet: Y s".
+    // Status bar at the bottom: requests, transferred, finished.
     let net_status_label = ui_lib::Label::new("");
     net_status_label.set_dock(ui_lib::DOCK_BOTTOM);
     net_status_label.set_size(0, 22);
@@ -440,9 +442,9 @@ pub fn build() -> DevTools {
     net_grid.set_columns(&[
         ui_lib::ColumnDef::new("Name").width(176),
         ui_lib::ColumnDef::new("Status").width(68),
-        ui_lib::ColumnDef::new("Typ").width(58),
-        ui_lib::ColumnDef::new("Größe").width(90),
-        ui_lib::ColumnDef::new("Dauer").width(83),
+        ui_lib::ColumnDef::new(i18n::t("Type")).width(58),
+        ui_lib::ColumnDef::new(i18n::t("Size")).width(90),
+        ui_lib::ColumnDef::new(i18n::t("Duration")).width(83),
     ]);
     net_grid.on_selection_changed(|_| {
         let st = crate::state();
@@ -534,7 +536,7 @@ pub fn reset_for_navigation() {
         st.devtools.source_code.set_text("");
         st.devtools.dom_tree.clear();
         st.devtools.tree_to_dom.clear();
-        st.devtools.style_pane.set_text("(kein Element ausgewählt)");
+        st.devtools.style_pane.set_text(i18n::t("(no element selected)"));
         st.devtools.console_output.set_text("");
         update_net_status_label();
     }
@@ -591,9 +593,9 @@ fn place() {
         17,
     );
     t.dock_btn.set_tooltip(if dock {
-        "In eigenem Fenster öffnen"
+        i18n::t("Open in its own window")
     } else {
-        "Unten andocken"
+        i18n::t("Dock at the bottom")
     });
     crate::schedule_active_webview_resize(45);
 }
@@ -642,7 +644,7 @@ pub fn refresh_inspector() {
     st.devtools.tree_to_dom.clear();
     st.devtools
         .style_pane
-        .set_text("Element auswählen, um Layout und CSS zu prüfen.");
+        .set_text(i18n::t("Select an element to see its layout and CSS."));
 
     if st.active_tab >= st.tabs.len() {
         return;
@@ -883,12 +885,7 @@ fn update_net_status_label() {
         }
     }
     let elapsed = last_end_ms.wrapping_sub(st.tabs[st.active_tab].nav_start_ms);
-    let txt = format!(
-        "{} Anfragen   {} übertragen   Beendet: {} ms",
-        total,
-        humanize_size(total_bytes),
-        elapsed,
-    );
+    let txt = tf("{} requests   {} transferred   Finished: {} ms", &[&total, &humanize_size(total_bytes), &elapsed]);
     st.devtools.net_status_label.set_text(&txt);
 }
 
@@ -1103,7 +1100,7 @@ pub fn show_selected_node_styles() {
     }
     let sel = st.devtools.dom_tree.selected();
     if sel == u32::MAX || (sel as usize) >= st.devtools.tree_to_dom.len() {
-        st.devtools.style_pane.set_text("(kein Element ausgewählt)");
+        st.devtools.style_pane.set_text(i18n::t("(no element selected)"));
         return;
     }
     let dom_id = st.devtools.tree_to_dom[sel as usize];
@@ -1120,7 +1117,7 @@ pub fn show_selected_node_styles() {
     }
     let report = webview
         .devtools_inspector_report(dom_id)
-        .unwrap_or_else(|| String::from("(kein Inspector-Report verfügbar)"));
+        .unwrap_or_else(|| String::from(i18n::t("(nothing known about this element)")));
     st.devtools.style_pane.set_text(&report);
     st.devtools.style_pane.set_cursor(0);
 }
@@ -1292,7 +1289,7 @@ fn refresh_sources() {
     t.sources.clear();
     t.source_code.clear_highlights();
     t.source_code.set_text("");
-    t.debug_status.set_text("Keine Quellen geladen");
+    t.debug_status.set_text(i18n::t("No sources loaded"));
     t.breakpoint.set_enabled(false);
     for button in &t.step_buttons {
         button.set_enabled(false);
@@ -1325,7 +1322,7 @@ fn show_source() {
     t.source_code.set_text(
         file.text
             .as_deref()
-            .unwrap_or("// Quelle noch nicht geladen"),
+            .unwrap_or(i18n::t("// Source not loaded yet")),
     );
     t.source_code.clear_highlights();
     for &line in &file.points {
@@ -1346,9 +1343,9 @@ fn show_source() {
             t.source_code.set_cursor(line - 1, 0);
             t.source_code.ensure_line_visible(line - 1);
         }
-        format!("Pausiert · Zeile {}    {}", line, page.files[slot].name)
+        tf("Paused · Line {}    {}", &[&line, &page.files[slot].name])
     } else if !file.points.is_empty() {
-        format!("Haltepunkte {:?} · Neu laden    {}", file.points, file.name)
+        tf("Breakpoints {} · Reload    {}", &[&format!("{:?}", file.points), &file.name])
     } else {
         file.name.clone()
     };
@@ -1431,7 +1428,7 @@ fn resume(command: u32) {
     if let Some(session) = &page.session {
         page.shown = false;
         session.resume(command);
-        st.devtools.debug_status.set_text("Ausführung läuft");
+        st.devtools.debug_status.set_text(i18n::t("Running"));
         for button in &st.devtools.step_buttons {
             button.set_enabled(false);
         }
@@ -1467,17 +1464,20 @@ fn show_request() {
     let t = &st.devtools;
     let Some(e) = st.tabs[st.active_tab].net_entries.iter().find(|e| Some(e.id) == st.tabs[st.active_tab].net_selection) else {
         t.net_detail
-            .set_text("Anfrage auswählen, um Details und Zeitablauf zu prüfen.");
+            .set_text(i18n::t("Select a request to see its details and timing."));
         t.net_detail.set_cursor(0);
         return;
     };
     let p = &e.phases;
-    t.net_detail.set_text(&format!(
-        "{}  {}{}\n{} · {} · {} übertragen\nInitiator  {}\n\nZeitablauf\nQueue  {}    DNS  {}    TCP  {}\nTLS  {}    Senden  {}    Warten  {}\nBody  {}    Decode  {}    UI  {}\nÜbergabe  {}    Verbindung  {}",
-        e.method, e.host, e.path, e.status.label(), e.kind, humanize_size(e.transferred), e.initiator,
-        phase_label(p.queue_ms), phase_label(p.dns_ms), phase_label(p.connect_ms), phase_label(p.tls_ms),
-        phase_label(p.send_ms), phase_label(p.wait_ms), phase_label(p.body_ms), phase_label(p.decode_ms),
-        phase_label(p.ui_ms), phase_label(p.enqueue_ms), if p.reused_connection { "wiederverwendet" } else { "neu" }
+    t.net_detail.set_text(&tf(
+        "{}  {}{}\n{} · {} · {} transferred\nInitiator  {}\n\nTiming\nQueue  {}    DNS  {}    TCP  {}\nTLS  {}    Send  {}    Wait  {}\nBody  {}    Decode  {}    UI  {}\nHandover  {}    Connection  {}",
+        &[
+            &e.method, &e.host, &e.path, &e.status.label(),
+            &e.kind, &humanize_size(e.transferred), &e.initiator, &phase_label(p.queue_ms),
+            &phase_label(p.dns_ms), &phase_label(p.connect_ms), &phase_label(p.tls_ms), &phase_label(p.send_ms),
+            &phase_label(p.wait_ms), &phase_label(p.body_ms), &phase_label(p.decode_ms), &phase_label(p.ui_ms),
+            &phase_label(p.enqueue_ms), &(if p.reused_connection { i18n::t("reused") } else { i18n::t("new") }),
+        ],
     ));
     t.net_detail.set_cursor(0);
 }
