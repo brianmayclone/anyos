@@ -314,6 +314,7 @@ class Function:
                 self.config[a] = v
         base = struct.unpack_from("<I", self.config, 0x10)[0] & ~(BAR - 1) | (0 if self.plain else 4)
         if self.line:
+            self.config[4] &= ~4  # It never writes to memory, so the bit stays off.
             struct.pack_into("<Q", self.config, 0x10, 0)
         else:
             struct.pack_into("<I", self.config, 0x10, base)
