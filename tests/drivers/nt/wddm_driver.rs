@@ -438,7 +438,7 @@ fn pages_of_a_program(test: &mut Test) {
     let own = Rc::new([Page([3; 4096]), Page([4; 4096]), Page([5; 4096])]);
     let at = |i: usize| own[i].0.as_ptr() as u64;
     let lend = |pages: Vec<u64>| Foreign { pages, keeper: Box::new(own.clone()) };
-    // They cannot be copied to the card, and their number has to fit.
+    // They cannot be copied to the card, and there have to be enough.
     assert!(test.engine.add_foreign(id, wish(2, 1), lend(vec![at(2), at(0)])).is_err());
     assert!(test.engine.add_foreign(id, wish(3, 3), lend(vec![at(2), at(0)])).is_err());
     assert!(test.engine.add_foreign(id, wish(2, 3), lend(vec![at(2), at(0) + 8])).is_err());
@@ -455,6 +455,12 @@ fn pages_of_a_program(test: &mut Test) {
     assert_eq!((first(0), first(1), first(2)), (5, 4, 5));
     test.engine.remove_allocation(id, new).unwrap();
     assert_eq!(Rc::strong_count(&own), 1, "the card is done with it");
+    // The card does not get more of them than the driver wants.
+    let (one, _) = test.engine.add_foreign(id, wish(1, 3), lend(vec![at(1), at(0)])).unwrap();
+    assert_eq!(test.engine.lock(id, one), Ok(Seen::Pages(vec![at(1)])));
+    test.engine.unlock(id, one).unwrap();
+    test.engine.remove_allocation(id, one).unwrap();
+    assert_eq!(Rc::strong_count(&own), 1);
     assert_eq!(test.draw(0, copy), Outcome::Fault(seen + PAGE));
 }
 

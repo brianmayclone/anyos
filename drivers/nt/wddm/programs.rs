@@ -11,7 +11,8 @@ use super::{
 };
 use super::super::{storport::set, wdf::call};
 use crate::sync::spinlock::Spinlock;
-use alloc::{vec, vec::Vec};
+use alloc::{boxed::Box, vec, vec::Vec};
+use core::any::Any;
 
 /// STATUS_DEVICE_REMOVED
 pub(super) const GONE: Status = 0xc000_02b6;
@@ -27,6 +28,9 @@ pub(crate) trait Memory {
     /// False if a part was not where `show` had put it. Then the memory has to
     /// stay the program's until it ends.
     fn hide(&self, at: u64, pieces: &[(u64, u64)]) -> bool;
+    /// The pages of the program from `at` on that it may write to, as many as
+    /// follow each other, up to a limit. They stay until the second value is dropped.
+    fn hold(&self, at: u64) -> Option<(Vec<u64>, Box<dyn Any + Send>)>;
 }
 
 /// The cards for the program with this address space

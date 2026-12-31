@@ -46,10 +46,13 @@ impl<G: Ground> Engine<G> {
         let step = |i: &u32| self.books.card.segments.get(*i as usize).map(|s| s.step());
         let step = allowed.iter().filter_map(step).max().unwrap_or(PAGE);
         let bytes = memory::up(info.size, step).filter(|b| (1..=MOST).contains(b)).ok_or(INVALID)?;
-        if foreign.as_ref().is_some_and(|f| f.pages.len() as u64 != bytes / PAGE || f.pages.iter().any(|p| p % PAGE != 0)) {
+        if foreign.as_ref().is_some_and(|f| (f.pages.len() as u64) < bytes / PAGE || f.pages.iter().any(|p| p % PAGE != 0)) {
             return Err(INVALID);
         }
         let id = self.memory.create(bytes, u64::from(info.align).max(step), &allowed)?;
+        if let Some(foreign) = foreign {
+            foreign.pages.truncate((bytes / PAGE) as usize);
+        }
         let made = match foreign {
             Some(foreign) => list_for(bytes, foreign.pages.iter().copied()).map(|list| (Vec::new(), list)),
             None => self.pages_for(bytes),

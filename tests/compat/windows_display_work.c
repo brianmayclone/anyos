@@ -17,10 +17,15 @@ CALL(ReserveGpuVirtualAddress) CALL(FreeGpuVirtualAddress) CALL(CreateSynchroniz
 CALL(SubmitCommand) CALL(SignalSynchronizationObjectFromGpu) CALL(WaitForSynchronizationObjectFromCpu)
 CALL(SignalSynchronizationObjectFromCpu) CALL(Escape) CALL(Lock2) CALL(Unlock2) CALL(DestroySynchronizationObject)
 __declspec(dllimport) void __stdcall ExitProcess(U);
+__declspec(dllimport) void *__stdcall VirtualAlloc(void *, P, U, U);
+__declspec(dllimport) int __stdcall VirtualFree(void *, P, U);
 
 #define WIDE (sizeof(void *) == 8)
 #define INVALID 0xc000000du
-enum { PAGE = 4096, PAGES = 100, WIDTH = 320, POINTS = PAGES * PAGE / 4, COPY = 4, FILL = 5 };
+enum { PAGE = 4096, PAGES = 100, WIDTH = 320, POINTS = PAGES * PAGE / 4, COPY = 4, FILL = 5,
+       // The model shows 24 pages of the computer at once.
+       FEW = 16 };
+static U span = PAGES;
 static U code;
 #define EXPECT(what) do { code++; if (!(what)) ExitProcess(code); } while (0)
 
@@ -35,12 +40,14 @@ static volatile U64 *paged, *seen;
 static U64 value;
 typedef struct { U handle; U64 at; volatile U *points; } Memory;
 
-static int create(Memory *m, U pages) {
-    // The driver's own: size, and the segment on the card
+// `own`: memory that the program already has, else 0
+static int create(Memory *m, U pages, void *own) {
+    // The driver's own: size, and the segments: 1 on the card, 2 the program's pages
     static U64 private[2];
     static U8 _Alignas(8) info[40];
     for (U i = 0; i < sizeof info; i++) ((volatile U8 *)info)[i] = 0;
-    private[0] = (U64)pages * PAGE, private[1] = 1;
+    private[0] = (U64)pages * PAGE, private[1] = own ? 2 : 1;
+    *(P *)(info + (WIDE ? 8 : 4)) = (P)own;
     *(P *)(info + (WIDE ? 16 : 8)) = (P)private;
     *(U *)(info + (WIDE ? 24 : 12)) = sizeof private;
     clear();
@@ -62,7 +69,7 @@ static int create(Memory *m, U pages) {
 }
 static int work(const Memory *commands, U kind, U64 from, U64 to, U64 with) {
     volatile Line *line = (volatile Line *)commands->points;
-    line->kind = kind, line->count = PAGES, line->a = from, line->b = to, line->c = with;
+    line->kind = kind, line->count = span, line->a = from, line->b = to, line->c = with;
     clear();
     AT(U64, 0, 0) = commands->at, AT(U, 8, 8) = sizeof *line, AT(U, 24, 24) = 1, AT(U, 28, 28) = context;
     if (D3DKMTSubmitCommand(d)) return 0;
@@ -113,9 +120,9 @@ void mainCRTStartup(void) {
     EXPECT(!D3DKMTCreateSynchronizationObject2(d) && (fence = AT(U, 88, 88))); // 6
     seen = (volatile U64 *)AT(P, 24, 24);
     EXPECT(seen && *seen == 7 && AT(U64, 32, 32));                       // 7
-    EXPECT(create(&commands, 1));                                        // 8
-    EXPECT(create(&picture, PAGES));                                     // 9
-    EXPECT(create(&target, PAGES));                                      // 10
+    EXPECT(create(&commands, 1, 0));                                        // 8
+    EXPECT(create(&picture, PAGES, 0));                                     // 9
+    EXPECT(create(&target, PAGES, 0));                                      // 10
 
     // The card fills, the program looks.
     EXPECT(work(&commands, FILL, 0, target.at, 0x1122334455667788ull));  // 11
@@ -150,14 +157,33 @@ void mainCRTStartup(void) {
     clear();
     AT(U, 0, 0) = device, AT(P, 8, 8) = (P)&picture.handle, AT(U, 16, 12) = 1;
     EXPECT(!D3DKMTDestroyAllocation2(d) && D3DKMTDestroyAllocation2(d) == INVALID); // 20
+
+    // The card writes into memory of the program, which only frees it early.
+    static Memory own;
+    volatile U *mine = VirtualAlloc(0, FEW * PAGE, 0x3000, 4);
+    code++;                                                              // 21
+    if (!mine) ExitProcess(code);
+    mine[0] = 5;
+    span = FEW;
+    EXPECT(create(&own, FEW, (void *)mine));                             // 22
+    EXPECT(work(&commands, COPY, target.at, own.at, 0));                 // 23
+    code++;                                                              // 24
+    for (U i = 0; i < FEW * PAGE / 4; i++)
+        if (mine[i] != point(i) || own.points[i] != point(i)) ExitProcess(code);
+    EXPECT(VirtualFree((void *)mine, 0, 0x8000));                        // 25
+    EXPECT(work(&commands, FILL, 0, own.at, 0) && own.points[9] == 0);   // 26
+    clear();
+    AT(U, 0, 0) = device, AT(P, 8, 8) = (P)&own.handle, AT(U, 16, 12) = 1;
+    EXPECT(!D3DKMTDestroyAllocation2(d));                                // 27
+
     for (U i = 0; i < sizeof secret; i++) secret[i] = (U8)i;
     U result = escape(adapter, device, context, 0);
-    EXPECT(result == 0xc00000bbu ? secrets_are(0) : !result && secrets_are(0xff)); // 21
+    EXPECT(result == 0xc00000bbu ? secrets_are(0) : !result && secrets_are(0xff)); // 28
     if (!result) {
-        EXPECT(!escape(adapter, device, 0, 1) && secrets_are(0xf0));     // 22
-        EXPECT(!escape(adapter, 0, 0, 0) && secrets_are(0));             // 23
-        EXPECT(escape(adapter, context, 0, 0) == INVALID && escape(adapter, device, device, 0) == INVALID); // 24
-        EXPECT(escape(device, 0, 0, 0) == INVALID && escape(adapter, 0, 0, 2) == INVALID && secrets_are(0)); // 25
+        EXPECT(!escape(adapter, device, 0, 1) && secrets_are(0xf0));     // 29
+        EXPECT(!escape(adapter, 0, 0, 0) && secrets_are(0));             // 30
+        EXPECT(escape(adapter, context, 0, 0) == INVALID && escape(adapter, device, device, 0) == INVALID); // 31
+        EXPECT(escape(device, 0, 0, 0) == INVALID && escape(adapter, 0, 0, 2) == INVALID && secrets_are(0)); // 32
         ExitProcess(77);
     }
     // The rest stays open, also locked memory: the system has to clean up.

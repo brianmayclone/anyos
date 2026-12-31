@@ -31,7 +31,7 @@ def build(work, bits):
     calls = re.findall(r"CALL\((\w+)\)", SOURCE.read_text().split("__declspec(dllimport) void")[0])
     calls.remove("name")
     target, machine, dlltool, one = {64: ("x86_64", "x64", "i386:x86-64", ""), 32: ("i686", "x86", "i386", "@4")}[bits]
-    names = {"gdi32": [f"D3DKMT{c}{one}" for c in calls], "kernel32": ["ExitProcess" + one]}
+    names = {"gdi32": [f"D3DKMT{c}{one}" for c in calls], "kernel32": ["ExitProcess" + one] + (["VirtualAlloc", "VirtualFree"] if bits == 64 else ["VirtualAlloc@16", "VirtualFree@12"])}
     libraries = []
     for module, exports in names.items():
         about, library = work / f"{module}.def", work / f"{module}{bits}.lib"
@@ -50,7 +50,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--disk", type=Path, required=True)
     parser.add_argument("--driver", type=Path, required=True, help="gpusim.sys")
-    parser.add_argument("--escape-kernel", type=Path, help="the same kernel with the feature display-escape-test")
+    parser.add_argument("--escape-kernel", type=Path, help="ELF file of the same kernel with the feature display-escape-test")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--show", action="store_true", help="open a window for the guest")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
@@ -73,10 +73,12 @@ def main():
         files = [(build(work, bits), f"/System/bin/work{bits}.exe") for bits in (64, 32)]
         files += display.package(work, args.driver, hashlib.sha256(args.driver.read_bytes()).hexdigest())
         if args.escape_kernel:
-            files.append((args.escape_kernel, "/System/kernel.bin"))
+            kernel = work / "kernel.bin"
+            subprocess.run(["objcopy", "-O", "binary", args.escape_kernel, kernel], check=True)
+            files.append((kernel, "/System/kernel.bin"))
         inject(disk, guest_disk, files)
         if args.escape_kernel:
-            inject_esp_kernel(disk, guest_disk, args.escape_kernel)
+            inject_esp_kernel(disk, guest_disk, kernel)
         with boot(args, guest_disk, fresh=True) as guest:
             guest.offset = 0
             guest.wait(b"NT display: engine started", 30)

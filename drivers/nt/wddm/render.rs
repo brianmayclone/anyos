@@ -18,6 +18,8 @@ pub struct Made {
     pub handle: u32,
     /// For the driver, from the vendor's own library. It may change it.
     pub private: Vec<u8>,
+    /// Where the program already has the memory for it, or 0
+    pub memory: u64,
 }
 /// A fence that the program reads itself
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -256,9 +258,10 @@ fn create_context<U: User>(c: &Call<U>, device: u32, cards: &impl Render) -> Res
 }
 
 fn create_allocations<U: User>(c: &Call<U>, device: u32, cards: &impl Render) -> Result<()> {
-    // CreateResource, NonSecure and the hints for caches and clearing. Memory
-    // that is shared, protected or already there needs more.
-    const KNOWN: u32 = 1 | 1 << 2 | 1 << 8 | 1 << 9 | 1 << 14 | 1 << 18;
+    // CreateResource, NonSecure, ExistingSysMem and the hints for caches and
+    // clearing. Memory that is shared or protected needs more.
+    const EXISTING: u32 = 1 << 5;
+    const KNOWN: u32 = 1 | 1 << 2 | EXISTING | 1 << 8 | 1 << 9 | 1 << 14 | 1 << 18;
     let flags = c.word([56, 36]);
     let resource = flags & 1 != 0;
     // Without the first flag a resource would get more allocations later.
@@ -272,7 +275,12 @@ fn create_allocations<U: User>(c: &Call<U>, device: u32, cards: &impl Render) ->
     let (mut made, mut places, mut sum) = (Vec::new(), Vec::new(), 0u64);
     for (i, entry) in list.chunks_exact(stride).enumerate() {
         let entry = Call { data: entry, at: from + (i * stride) as u64, narrow: c.narrow, user: c.user };
-        if entry.pointer([8, 4]) != 0 {
+        let memory = entry.pointer([8, 4]);
+        if memory % PAGE != 0 || (memory == 0 && flags & EXISTING != 0) {
+            return Err(INVALID_PARAMETER);
+        }
+        // One at a time, and not as a part of something
+        if memory != 0 && (resource || list.len() != stride) {
             return Err(NOT_SUPPORTED);
         }
         // The limit is for the call, or many small numbers fill the kernel.
@@ -281,7 +289,7 @@ fn create_allocations<U: User>(c: &Call<U>, device: u32, cards: &impl Render) ->
             return Err(INVALID_PARAMETER);
         }
         places.push((entry.at, entry.pointer([16, 8])));
-        made.push(Made { handle: 0, private: entry.private([16, 8], [24, 12])? });
+        made.push(Made { handle: 0, private: entry.private([16, 8], [24, 12])?, memory });
     }
     let group = cards.create_allocations(device, common, &mut made, resource)?;
     let told = made.iter().zip(places).try_for_each(|(m, (at, data))| {

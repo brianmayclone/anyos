@@ -41,7 +41,7 @@ impl<G: Ground> Engine<G> {
             arguments.process = p.process;
             arguments.device = if device { p.device } else { 0 };
             if let Some(context) = context {
-                arguments.context = *p.contexts.get(&context).ok_or(INVALID)?;
+                arguments.context = p.contexts.get(&context).ok_or(INVALID)?.handle;
             }
         } else if device || context.is_some() {
             return Err(INVALID);

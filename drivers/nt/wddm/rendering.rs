@@ -4,7 +4,7 @@
 //! a card, so it has one program of the engine, however many devices it makes.
 use super::{
     adapter::{find, Adapter as Running},
-    engine::{Engine, Error, Protect, Seen},
+    engine::{Engine, Error, Foreign, Protect, Seen, Wish},
     ground::Kernel,
     memory,
     programs::{Program, GONE},
@@ -19,7 +19,7 @@ use crate::{
     sync::spinlock::Spinlock,
     task::scheduler,
 };
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const NO_MEMORY: u32 = 0xc000_0017;
@@ -356,8 +356,18 @@ impl Render for Program<'_> {
     }
     fn create_allocations(&self, device: u32, common: Vec<u8>, list: &mut [Made], resource: bool) -> Result<u32> {
         let (luid, program) = self.device(device)?;
-        let private = list.iter().map(|m| m.private.clone()).collect();
-        let made = on(luid, move |e| e.add_allocations(program, private, common, resource))?;
+        let made = match list {
+            [m] if m.memory != 0 => {
+                // The program may write there, or the card could for it.
+                let (pages, keeper) = self.user.hold(m.memory).ok_or(INVALID_PARAMETER)?;
+                let wish = Wish { private: m.private.clone(), common };
+                on(luid, move |e| Ok(vec![e.add_foreign(program, wish, Foreign { pages, keeper })?]))?
+            }
+            _ => {
+                let private = list.iter().map(|m| m.private.clone()).collect();
+                on(luid, move |e| e.add_allocations(program, private, common, resource))?
+            }
+        };
         let ids: Vec<u32> = made.iter().map(|m| m.0).collect();
         let mut state = STATE.lock();
         let mut handles = Vec::new();
@@ -367,7 +377,7 @@ impl Render for Program<'_> {
             Ok(handle)
         };
         let result = made.into_iter().zip(list).try_for_each(|((id, private), m)| {
-            *m = Made { handle: add(Kind::Allocation { id, seen: None, locks: 0 })?, private };
+            *m = Made { handle: add(Kind::Allocation { id, seen: None, locks: 0 })?, private, memory: m.memory };
             Ok(())
         });
         let group = result.and_then(|_| {

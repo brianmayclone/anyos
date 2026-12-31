@@ -42,7 +42,8 @@ pub(super) struct Allocation<P> {
 }
 
 /// Pages that belong to a program or somebody else. `keeper` is dropped once the
-/// card cannot reach them any more, and never if that is not certain.
+/// card cannot reach them any more, and never if that is not certain. Only the
+/// driver knows how many it needs, so there may be more than that.
 pub struct Foreign {
     pub pages: Vec<u64>,
     pub keeper: Box<dyn Any>,

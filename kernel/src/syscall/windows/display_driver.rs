@@ -4,10 +4,20 @@
 use crate::drivers::nt::display::{self, Memory, User, CALLS, PRIVATE_LIMIT};
 use crate::syscall::{handlers::helpers, linux::vulkan_service};
 use crate::task::{abi::AbiPersonality, capabilities::CAP_DISPLAY, scheduler};
-use alloc::vec::Vec;
+use crate::memory::{address::PhysAddr, physical, virtual_mem};
+use alloc::{boxed::Box, vec::Vec};
+use core::any::Any;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const ACCESS_DENIED: u32 = 0xc000_0022;
+
+/// Pages of a program that a card may use, also after the program has let go of them.
+struct Held(Vec<u64>);
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.iter().for_each(|&frame| virtual_mem::release_shared_frame(PhysAddr::new(frame)));
+    }
+}
 
 /// The calling program.
 struct Caller;
@@ -32,6 +42,25 @@ impl Memory for Caller {
             at += bytes;
         }
         all
+    }
+    fn hold(&self, at: u64) -> Option<(Vec<u64>, Box<dyn Any + Send>)> {
+        /// 256 MiB. The driver only tells afterwards how much it needs.
+        const MOST: usize = 65536;
+        /// The last memory of the computer stays free.
+        const FREE: usize = 16384;
+        let pd = scheduler::current_thread_page_directory()?;
+        let mut held = Held(Vec::new());
+        while held.0.len() < MOST && (held.0.len() % 256 != 0 || physical::free_frame_count() > FREE) {
+            let Some(page) = at.checked_add(held.0.len() as u64 * 4096) else { break };
+            // Brings in a page that was never used.
+            if !helpers::is_user_range_writable(page, 4096) || held.0.try_reserve(1).is_err() {
+                break;
+            }
+            let Some(frame) = virtual_mem::pin_guest_page(pd, page) else { break };
+            held.0.push(frame.as_u64());
+        }
+        let pages = held.0.clone();
+        (!pages.is_empty()).then(|| (pages, Box::new(held) as Box<dyn Any + Send>))
     }
 }
 

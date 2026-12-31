@@ -58,7 +58,8 @@ impl Render for Card {
     fn destroy_context(&self, context: u32) -> Result<()> { self.note(format!("no context {context:x}")) }
     fn create_allocations(&self, device: u32, common: Vec<u8>, list: &mut [Made], resource: bool) -> Result<u32> {
         for (i, m) in list.iter_mut().enumerate() {
-            self.note(format!("allocation {device} {common:?} {:?}", m.private))?;
+            let place = if m.memory == 0 { String::new() } else { format!(" at {:x}", m.memory) };
+            self.note(format!("allocation {device} {common:?} {:?}{place}", m.private))?;
             m.handle = 0x30 + i as u32;
             m.private.iter_mut().for_each(|b| *b += 1);
         }
@@ -174,6 +175,19 @@ fn allocations() {
         assert_eq!((r.status, &r.heard[2][..]), (ACCESS_VIOLATION, "no allocations 1 [30, 31]"));
         let shared = [fields, &[(56, 36, 4, 2)]].concat();
         assert_eq!(run(Op::CreateAllocation, narrow, &shared, lists, u64::MAX).status, NOT_SUPPORTED);
+        // Memory that the program already has: whole pages, one allocation, no resource
+        let place = if narrow { 4 } else { 8 };
+        for (at, flags, count, want) in [
+            (0x7000, 0, 1, SUCCESS), (0x7000, 32, 1, SUCCESS), (0x7008, 0, 1, INVALID_PARAMETER), (0, 32, 1, INVALID_PARAMETER),
+            (0x7000, 1, 1, NOT_SUPPORTED), (0x7000, 0, 2, NOT_SUPPORTED),
+        ] {
+            let mut list = list.clone();
+            list[place..][..4].copy_from_slice(&(at as u32).to_le_bytes());
+            let own = [fields, &[(44, 28, 4, count), (56, 36, 4, flags)]].concat();
+            let r = run(Op::CreateAllocation, narrow, &own, &[(LIST, &list), lists[1], lists[2], lists[3]], u64::MAX);
+            assert_eq!(r.status, want, "{at:x} {flags} {count}");
+            assert_eq!(r.heard, if want == SUCCESS { vec!["allocation 1 [9] [1, 2] at 7000"] } else { vec![] });
+        }
         for count in [0, 1025, u32::MAX as u64] {
             let many = [fields, &[(44, 28, 4, count)]].concat();
             let r = run(Op::CreateAllocation, narrow, &many, lists, u64::MAX);
