@@ -115,8 +115,8 @@ fn main() {
 
     // A page of A4 fits beside the thumbnails and the inspector.
     let (_, _, area_w, area_h) = ui::work_area();
-    let win = ui::Window::new(NAME, -1, -1, area_w.saturating_sub(60).clamp(560, 1320), area_h.saturating_sub(70).clamp(360, 940));
-    win.set_min_size(560, 360);
+    let win = ui::Window::new(NAME, -1, -1, area_w.saturating_sub(60).clamp(560, 1320), area_h.saturating_sub(70).clamp(320, 940));
+    win.set_min_size(560, 320);
     let bar = bar::Bar::new(&win);
     let pdf_bar = libpdfdesk::Bar::new(&win, pdf::DESK, pdf::BUTTONS);
     let status = ui::bars::status_bar(&win);

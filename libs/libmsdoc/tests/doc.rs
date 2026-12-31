@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
-//! `sample.doc` is the sample of libdocx, saved as DOC by LibreOffice.
+//! `sample.doc` is the sample of libdocx, saved as DOC by LibreOffice. `pictures.doc` comes
+//! from it too: one picture in the line, then one with text around it.
 
 use libdocument::length::{twips, POINT};
 use libdocument::*;
@@ -73,12 +74,23 @@ fn tables_pages_pictures_and_notes_are_read() {
     assert!(doc.section.page.width > doc.section.page.height && doc.even_differs);
 
     let objects: Vec<&Object> = paragraphs(&doc.body).into_iter().flat_map(|p| p.objects()).collect();
-    let picture = objects.iter().find_map(|o| if let Object::Picture(p) = o { p.float.map(|_| p) } else { None }).unwrap();
-    assert_eq!((doc.media[picture.media].kind.as_str(), picture.height), ("png", 75 * POINT));
+    let picture = objects.iter().find_map(|o| if let Object::Picture(p) = o { (p.height == 75 * POINT).then_some(p) } else { None }).unwrap();
+    assert_eq!((doc.media[picture.media].kind.as_str(), picture.float), ("png", None));
     let note = |wanted| objects.iter().find_map(|o| if let Object::Note { kind, story } = o { (*kind == wanted).then_some(&doc.stories[*story]) } else { None });
     assert_eq!(paragraphs(&note(NoteKind::Foot).unwrap().blocks)[0].text().trim(), "Die Note");
     assert_eq!(paragraphs(&note(NoteKind::Comment).unwrap().blocks)[0].text(), "Aha");
-    assert_eq!(doc.losses, [Loss::Shapes, Loss::Other("Embedded objects".into())]);
+    assert_eq!(doc.losses, [Loss::Other("Embedded objects".into())]);
+}
+
+/// In the line it is a `SHAPE` field with an anchor and an empty picture.
+#[test]
+fn pictures_in_the_line_do_not_float() {
+    let doc = read(include_bytes!("pictures.doc")).unwrap();
+    let all = paragraphs(&doc.body);
+    assert_eq!(all.iter().map(|p| p.text()).collect::<Vec<_>>(), ["vor \u{FFFC} nach", "\u{FFFC}daneben", "Ende"]);
+    let floats = all.iter().flat_map(|p| p.objects()).map(|object| if let Object::Picture(p) = object { p.float.is_some() } else { panic!("{object:?}") });
+    assert_eq!(floats.collect::<Vec<_>>(), [false, true]);
+    assert_eq!(doc.losses, []);
 }
 
 #[test]

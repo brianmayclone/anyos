@@ -285,6 +285,12 @@ pub fn requested(id: [u16; 2]) -> bool {
     let device = format!("{:04x}:{:04x}", id[0], id[1]);
     fs::read_to_string(REQUEST).is_ok_and(|text| text.split(' ').nth(1) == Some(&device))
 }
+/// Whether programs may offer the test. On a real card a driver that fails can
+/// stop the whole system, so there only `driverctl package-try` asks for it. A
+/// test that is planned can always be called off.
+pub fn testable(id: [u16; 2]) -> bool {
+    super::names::virtual_card(id[0]) || requested(id)
+}
 /// Call off the test of a device.
 pub fn cancel(id: [u16; 2]) -> Result<()> {
     if requested(id) {
