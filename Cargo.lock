@@ -198,10 +198,12 @@ dependencies = [
  "libfont_client",
  "libnumfmt",
  "libods",
+ "libole",
  "libpdfwrite",
  "libprint",
  "libsheet",
  "libsheetview",
+ "libxls",
  "libxlsx",
 ]
 

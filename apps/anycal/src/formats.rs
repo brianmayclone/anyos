@@ -10,6 +10,8 @@ pub enum Trouble {
     Damaged,
     TooLarge,
     Password,
+    /// From Excel 95 or older
+    TooOld,
 }
 
 pub struct Opened {
@@ -25,31 +27,55 @@ pub struct Opened {
     pub unsure: Option<char>,
 }
 
+type Write = fn(&Workbook, SheetId) -> Result<Vec<u8>, Trouble>;
+
 pub struct Format {
     pub name: &'static str,
     /// With commas between them. The first one is for new files.
     pub endings: &'static str,
     pub read: fn(&[u8]) -> Result<Opened, Trouble>,
     /// The sheet is the one that is shown, for files that hold only one
-    pub write: fn(&Workbook, SheetId) -> Result<Vec<u8>, Trouble>,
+    ///
+    /// `None` for kinds that are only read. Such a file opens as a new workbook
+    pub write: Option<Write>,
     /// What this kind of file cannot hold of a workbook
     pub losses: fn(&Workbook) -> Vec<&'static str>,
 }
 
 /// The first one is suggested for new workbooks.
 pub const ALL: &[Format] = &[
-    Format { name: "XLSX workbook", endings: "xlsx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsx), losses: |book| keys(libxlsx::losses(book, Kind::Xlsx)) },
-    Format { name: "XLSX workbook with macros", endings: "xlsm", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsm), losses: |book| keys(libxlsx::losses(book, Kind::Xlsm)) },
-    Format { name: "XLSX template", endings: "xltx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xltx), losses: |book| keys(libxlsx::losses(book, Kind::Xltx)) },
-    Format { name: "ODS workbook", endings: "ods", read: read_ods, write: |book, _| write_ods(book, libods::Kind::Ods), losses: |book| keys(libods::losses(book)) },
-    Format { name: "ODS template", endings: "ots", read: read_ods, write: |book, _| write_ods(book, libods::Kind::Ots), losses: |book| keys(libods::losses(book)) },
-    Format { name: "CSV text", endings: "csv,txt", read: read_text, write: |book, sheet| write_text(book, sheet, None), losses: plain_losses },
-    Format { name: "Text with tabs", endings: "tsv,tab", read: read_text, write: |book, sheet| write_text(book, sheet, Some('\t')), losses: plain_losses },
+    Format { name: "XLSX workbook", endings: "xlsx", read: read_xlsx, write: Some(|book, _| write_xlsx(book, Kind::Xlsx)), losses: |book| keys(libxlsx::losses(book, Kind::Xlsx)) },
+    Format { name: "XLSX workbook with macros", endings: "xlsm", read: read_xlsx, write: Some(|book, _| write_xlsx(book, Kind::Xlsm)), losses: |book| keys(libxlsx::losses(book, Kind::Xlsm)) },
+    Format { name: "XLSX template", endings: "xltx,xltm", read: read_xlsx, write: Some(|book, _| write_xlsx(book, Kind::Xltx)), losses: |book| keys(libxlsx::losses(book, Kind::Xltx)) },
+    Format { name: "ODS workbook", endings: "ods", read: read_ods, write: Some(|book, _| write_ods(book, libods::Kind::Ods)), losses: |book| keys(libods::losses(book)) },
+    Format { name: "ODS template", endings: "ots", read: read_ods, write: Some(|book, _| write_ods(book, libods::Kind::Ots)), losses: |book| keys(libods::losses(book)) },
+    Format { name: "XLS workbook", endings: "xls,xlt", read: read_xls, write: None, losses: |_| Vec::new() },
+    Format { name: "CSV text", endings: "csv,txt", read: read_text, write: Some(|book, sheet| write_text(book, sheet, None)), losses: plain_losses },
+    Format { name: "Text with tabs", endings: "tsv,tab", read: read_text, write: Some(|book, sheet| write_text(book, sheet, Some('\t'))), losses: plain_losses },
 ];
 
 pub fn of(path: &str) -> Option<&'static Format> {
     let ending = path.rsplit_once('.')?.1.to_ascii_lowercase();
     ALL.iter().find(|f| f.endings.split(',').any(|e| e == ending))
+}
+
+/// How to read a file. Its content counts more than its name.
+pub fn reader(path: &str, bytes: &[u8]) -> fn(&[u8]) -> Result<Opened, Trouble> {
+    if libole::is_container(bytes) {
+        // Also what a password protects, whatever its name says
+        return read_xls;
+    }
+    match of(path) {
+        Some(format) if format.write.is_some() => format.read,
+        _ => read_xlsx,
+    }
+}
+
+/// The name to suggest for a new workbook that was made from this file.
+pub fn suggestion(name: &str) -> alloc::string::String {
+    let (stem, ending) = name.rsplit_once('.').unwrap_or((name, ""));
+    let ods = ending.eq_ignore_ascii_case("ots") || ending.eq_ignore_ascii_case("ods");
+    alloc::format!("{stem}.{}", if ods { "ods" } else { "xlsx" })
 }
 
 /// The text for a loss, in English for the translation.
@@ -68,6 +94,8 @@ pub fn loss(key: &str) -> &'static str {
         "filter" => "Some of the filters",
         "sheet-name" => "Names of sheets that are not possible in the file",
         "data-table" => "Tables with several operations",
+        "link" => "Links to other files, only their last values stay",
+        "sheet" => "Sheets without cells, such as those of a chart or a macro",
         "changes" => "The list of tracked changes",
         "too-large" => "Rows or columns that have no room in the file",
         "cut-off" => "The end of the file, where a quotation mark is missing",
@@ -123,6 +151,18 @@ fn read_xlsx(bytes: &[u8]) -> Result<Opened, Trouble> {
 
 fn write_xlsx(book: &Workbook, kind: Kind) -> Result<Vec<u8>, Trouble> {
     libxlsx::write(book, kind).map(|(bytes, _)| bytes).map_err(xlsx_trouble)
+}
+
+fn read_xls(bytes: &[u8]) -> Result<Opened, Trouble> {
+    let read = libxls::read(bytes).map_err(|error| match error {
+        libxls::Error::NotAWorkbook => Trouble::Other,
+        libxls::Error::TooOld => Trouble::TooOld,
+        libxls::Error::Encrypted => Trouble::Password,
+        libxls::Error::TooLarge => Trouble::TooLarge,
+        libxls::Error::Damaged => Trouble::Damaged,
+    })?;
+    // Macros do not get into the new file, they are one of the losses
+    Ok(Opened { book: read.book, losses: keys(read.losses), copy: true, macros: false, unsure: None })
 }
 
 fn read_text(bytes: &[u8]) -> Result<Opened, Trouble> {

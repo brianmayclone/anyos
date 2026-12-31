@@ -9743,5 +9743,9 @@
   "Not found": "Nie znaleziono",
   "{} found": "Znaleziono: {}",
   "Print All Columns on One Page": "Drukuj wszystkie kolumny na jednej stronie",
-  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "Program nie zna {} formuł i nie mógł ich dostosować. Ich komórki zachowują ostatnie wyniki jako wartości. Cofnij przywraca formuły."
+  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "Program nie zna {} formuł i nie mógł ich dostosować. Ich komórki zachowują ostatnie wyniki jako wartości. Cofnij przywraca formuły.",
+  "XLS workbook": "Skoroszyt XLS",
+  "Links to other files, only their last values stay": "Łącza do innych plików, zostają tylko ich ostatnie wartości",
+  "Sheets without cells, such as those of a chart or a macro": "Arkusze bez komórek, na przykład z wykresem lub makrem",
+  "{} comes from Excel 95 or an older version and cannot be opened.": "{} pochodzi z programu Excel 95 lub starszego i nie można go otworzyć."
 }

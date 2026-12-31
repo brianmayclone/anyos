@@ -166,6 +166,13 @@ impl View {
         Box2::new(self.left(area.first.column), self.top(area.first.row), self.left(area.last.column) + self.across.size(area.last.column), self.top(area.last.row) + self.down.size(area.last.row))
     }
     /// The parts of the window with cells and which cells they show.
+    /// Whether an area shows in a part. Scrolled cells lie under the frozen ones, there
+    /// they must not be painted.
+    pub fn shows(&self, part: &Part, area: Area) -> bool {
+        let apart = |scroll: i64, a: (u32, u32), b: (u32, u32)| scroll != 0 && (a.1 < b.0 || b.1 < a.0);
+        !apart(self.scroll.1, (area.first.row, area.last.row), (part.area.first.row, part.area.last.row)) && !apart(self.scroll.0, (area.first.column, area.last.column), (part.area.first.column, part.area.last.column))
+    }
+
     pub fn parts(&self) -> Vec<Part> {
         let (x, y) = self.frozen_end();
         let columns = [(0, self.head.0, x), (self.across.at(self.across.start(self.frozen.1) + self.scroll.0).max(self.frozen.1), x, self.size.0)];

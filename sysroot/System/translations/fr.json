@@ -9728,5 +9728,9 @@
   "Not found": "Introuvable",
   "{} found": "{} trouvés",
   "Print All Columns on One Page": "Imprimer toutes les colonnes sur une page",
-  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "{} formules sont inconnues de ce programme et n’ont pas pu suivre. Leurs cellules gardent les derniers résultats comme valeurs. Annuler rétablit les formules."
+  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "{} formules sont inconnues de ce programme et n’ont pas pu suivre. Leurs cellules gardent les derniers résultats comme valeurs. Annuler rétablit les formules.",
+  "XLS workbook": "Classeur XLS",
+  "Links to other files, only their last values stay": "Liens vers d’autres fichiers, seules leurs dernières valeurs restent",
+  "Sheets without cells, such as those of a chart or a macro": "Feuilles sans cellules, comme celles d’un graphique ou d’une macro",
+  "{} comes from Excel 95 or an older version and cannot be opened.": "{} vient d’Excel 95 ou d’une version plus ancienne et ne peut pas être ouvert."
 }

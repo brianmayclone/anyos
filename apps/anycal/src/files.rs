@@ -94,6 +94,7 @@ fn trouble(trouble: Trouble, name: &str) {
         Trouble::Other => "{} is no table that this program can read.",
         Trouble::Damaged => "{} is damaged and cannot be opened.",
         Trouble::TooLarge => "{} is too large for this program.",
+        Trouble::TooOld => "{} comes from Excel 95 or an older version and cannot be opened.",
         Trouble::Password => "{} is protected with a password and cannot be opened.",
     }, &[&name]));
 }
@@ -108,8 +109,7 @@ pub fn open(path: String) {
     let Ok(data) = anyos_std::fs::read_to_vec(&path) else {
         return question::complain(&tf("{} cannot be read.", &[&name]));
     };
-    let format = formats::of(&path).unwrap_or(&formats::ALL[0]);
-    let opened = (format.read)(&data);
+    let opened = formats::reader(&path, &data)(&data);
     if let Ok(Opened { unsure: Some(decimal), .. }) = &opened {
         return ask_decimal(*decimal, data, path);
     }
@@ -138,7 +138,7 @@ fn show(opened: Result<Opened, Trouble>, path: String) {
             opened.book.locale = libnumfmt::Locale::of(app().language);
             crate::set_clock(&mut opened.book);
             opened.book.loaded(false);
-            let file = if opened.copy { File { suggestion: name, ..File::default() } } else { File { path, losses: opened.losses, ..File::default() } };
+            let file = if opened.copy { File { suggestion: formats::suggestion(&name), losses: opened.losses, ..File::default() } } else { File { path, losses: opened.losses, ..File::default() } };
             start(opened.book, file);
             if opened.macros {
                 question::complain(t("This workbook has macros. They stay in the file, but they do not run here."));
@@ -156,7 +156,7 @@ pub fn save() {
 /// `then` runs only after the file is safe.
 fn save_then(then: impl FnOnce() + 'static) {
     let a = app();
-    match formats::of(&a.file.path) {
+    match formats::of(&a.file.path).filter(|f| f.write.is_some()) {
         Some(format) => agree(a.file.path.clone(), format, then),
         None => save_as_then(then),
     }
@@ -166,9 +166,8 @@ fn save_then(then: impl FnOnce() + 'static) {
 fn agree(path: String, format: &'static Format, then: impl FnOnce() + 'static) {
     let a = app();
     let mut losses = (format.losses)(a.doc.book());
-    if path == a.file.path {
-        losses.extend(&a.file.losses);
-    }
+    // Also in a file with another name these parts are missing
+    losses.extend(&a.file.losses);
     let mut names: Vec<&'static str> = losses.into_iter().map(formats::loss).collect();
     names.sort_unstable();
     names.dedup();
@@ -196,21 +195,23 @@ fn save_as_then(then: impl FnOnce() + 'static) {
     let ending = |f: &Format| String::from(f.endings.split(',').next().unwrap_or(""));
     let name = a.file.name();
     let name = if formats::of(&name).is_some() { name } else { format!("{name}.{}", ending(&formats::ALL[0])) };
-    let types: Vec<(&str, String)> = formats::ALL.iter().map(|f| (t(f.name), ending(f))).collect();
+    let kinds: Vec<&'static Format> = formats::ALL.iter().filter(|f| f.write.is_some()).collect();
+    let types: Vec<(&str, String)> = kinds.iter().map(|f| (t(f.name), ending(f))).collect();
     let types: Vec<(&str, &str)> = types.iter().map(|(name, ending)| (*name, ending.as_str())).collect();
-    let first = formats::of(&name).and_then(|f| formats::ALL.iter().position(|g| g.name == f.name)).unwrap_or(0) + 1;
+    let first = formats::of(&name).and_then(|f| kinds.iter().position(|g| g.name == f.name)).unwrap_or(0) + 1;
     let panel = ui::FilePanel { owner: a.win.id(), save: true, files: true, name: &name, folder: &folder, types: &types, first_type: first, complete: true, ..Default::default() };
     let (paths, kind) = panel.run_with_type();
     a.board.canvas.focus();
     let Some(path) = paths.into_iter().next() else { return };
     // The ending counts, and only without a known one the chosen kind
-    let format = formats::of(&path).or(formats::ALL.get(kind.wrapping_sub(1))).unwrap_or(&formats::ALL[0]);
+    let format = formats::of(&path).filter(|f| f.write.is_some()).or(kinds.get(kind.wrapping_sub(1)).copied()).unwrap_or(&formats::ALL[0]);
     agree(path, format, then);
 }
 
 fn write(path: String, format: &Format, agreed: Vec<&'static str>, then: impl FnOnce()) {
     let a = app();
-    let data = match (format.write)(a.doc.book(), a.sheet) {
+    let Some(make) = format.write else { return };
+    let data = match make(a.doc.book(), a.sheet) {
         Ok(data) => data,
         Err(_) => return question::complain(t("This workbook cannot be saved as a file of this kind.")),
     };

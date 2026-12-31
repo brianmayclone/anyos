@@ -7069,5 +7069,9 @@
   "Not found": "Nöd gfunde",
   "{} found": "{} gfunde",
   "Print All Columns on One Page": "Alli Spalte uf eere Siite drucke",
-  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "{} Formle kännt das Programm nöd und hät si nöd chöne aapasse. Iri Zälle bhalted di letschte Ergäbnis als Wärt. Mit „Rückgängig“ chömed d Formle zrugg."
+  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "{} Formle kännt das Programm nöd und hät si nöd chöne aapasse. Iri Zälle bhalted di letschte Ergäbnis als Wärt. Mit „Rückgängig“ chömed d Formle zrugg.",
+  "XLS workbook": "XLS-Arbetsmappe",
+  "Links to other files, only their last values stay": "Verchnüpfige mit andere Dateie, nur iri letschte Wärt bliibed",
+  "Sheets without cells, such as those of a chart or a macro": "Blätter ohni Zälle, öppe die vomene Diagramm oder Makro",
+  "{} comes from Excel 95 or an older version and cannot be opened.": "{} chunt us Excel 95 oder ere eltere Version und cha nöd ufgmacht werde."
 }

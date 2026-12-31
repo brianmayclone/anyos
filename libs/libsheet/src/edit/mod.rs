@@ -106,7 +106,8 @@ impl Document {
             if let Some(mut step) = more.next() {
                 for next in more {
                     step.parts.extend(next.parts);
-                    (step.shown, step.number) = (next.shown, next.number);
+                    // The first change is what the user did
+                    step.number = next.number;
                 }
                 self.done.push(step);
             }

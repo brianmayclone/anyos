@@ -9740,5 +9740,9 @@
   "Not found": "No encontrado",
   "{} found": "{} encontrados",
   "Print All Columns on One Page": "Imprimir todas las columnas en una página",
-  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "Este programa no conoce {} fórmulas y no pudo ajustarlas. Sus celdas conservan los últimos resultados como valores. Deshacer recupera las fórmulas."
+  "{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.": "Este programa no conoce {} fórmulas y no pudo ajustarlas. Sus celdas conservan los últimos resultados como valores. Deshacer recupera las fórmulas.",
+  "XLS workbook": "Libro XLS",
+  "Links to other files, only their last values stay": "Enlaces a otros archivos, solo quedan sus últimos valores",
+  "Sheets without cells, such as those of a chart or a macro": "Hojas sin celdas, como las de un gráfico o una macro",
+  "{} comes from Excel 95 or an older version and cannot be opened.": "{} procede de Excel 95 o de una versión anterior y no se puede abrir."
 }

@@ -145,12 +145,14 @@ fn cells(frame: &mut Frame, view: &View, sheet: &Sheet, styles: &Styles, source:
     }
     // Texts that begin beside the window and reach into it
     let mut beside: Vec<Place> = Vec::new();
+    // Not from the frozen cells into scrolled ones, or the other way round
+    let under = |at: At| view.scroll.0 != 0 && (at.column < view.frozen.1) != (part.area.first.column < view.frozen.1);
     for row in part.area.first.row..=part.area.last.row {
         let Some(cells) = sheet.row(row).filter(|_| view.down.size(row) > 0) else { continue };
         let blank = |c: &&(u32, libsheet::Cell)| !c.1.is_blank() && view.across.size(c.0) > 0;
         let before = part.area.first.column.checked_sub(1).and_then(|last| cells.between(0, last).iter().rfind(blank));
         let after = cells.between(part.area.last.column + 1, u32::MAX).iter().find(blank);
-        beside.extend(before.into_iter().chain(after).map(|c| At::new(row, c.0)).filter(|&at| sheet.merged_at(at).is_none()).map(place));
+        beside.extend(before.into_iter().chain(after).map(|c| At::new(row, c.0)).filter(|&at| sheet.merged_at(at).is_none() && !under(at)).map(place));
     }
     for place in places.iter().chain(&beside) {
         if extras.written != Some(place.at) && sheet.cell(place.at).is_some_and(|c| !c.is_blank()) {
@@ -383,7 +385,7 @@ fn marks(frame: &mut Frame, view: &View, sheet: &Sheet, colours: &Colours, extra
             }
         }
     }
-    for (area, colour) in &extras.named {
+    for (area, colour) in extras.named.iter().filter(|n| view.shows(part, n.0)) {
         let b = line_box(view, *area, one);
         frame.tint(b.common(&clip), *colour, 28);
         frame.outline(b, clip, one, *colour);
@@ -392,7 +394,7 @@ fn marks(frame: &mut Frame, view: &View, sheet: &Sheet, colours: &Colours, extra
         let active = sheet.merged_at(selection.active).unwrap_or(Area::cell(selection.active));
         let several = selection.areas.len() > 1 || selection.last() != active;
         if several {
-            for area in &selection.areas {
+            for area in selection.areas.iter().filter(|a| view.shows(part, **a)) {
                 let b = line_box(view, *area, one).common(&clip);
                 // The active cell stays bright
                 let hole = line_box(view, active, one);
@@ -406,7 +408,7 @@ fn marks(frame: &mut Frame, view: &View, sheet: &Sheet, colours: &Colours, extra
                 }
             }
         }
-        for area in &selection.areas {
+        for area in selection.areas.iter().filter(|a| view.shows(part, **a)) {
             let last = *area == selection.last();
             frame.outline(line_box(view, *area, one).grown(if last { one } else { 0 }), clip, if last { 2 * one } else { one }, colours.accent);
         }
@@ -416,10 +418,10 @@ fn marks(frame: &mut Frame, view: &View, sheet: &Sheet, colours: &Colours, extra
             frame.fill(handle.common(&clip), colours.accent);
         }
     }
-    if let Some(area) = extras.filling {
+    if let Some(area) = extras.filling.filter(|a| view.shows(part, *a)) {
         frame.outline(line_box(view, area, one), clip, one, colours.accent);
     }
-    if let Some(area) = extras.copied {
+    if let Some(area) = extras.copied.filter(|a| view.shows(part, *a)) {
         frame.dashes(line_box(view, area, one).grown(one), clip, 2 * one, colours.accent);
     }
 }

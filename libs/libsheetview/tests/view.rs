@@ -304,3 +304,26 @@ fn outlines_have_smooth_edges() {
     let grey = |x: usize, y: usize| pixels[y * 20 + x] & 255;
     assert_eq!((grey(5, 5), grey(2, 5), grey(5, 10), grey(1, 5), grey(10, 5)), (255, 128, 128, 0, 0));
 }
+
+#[test]
+fn scrolled_cells_do_not_show_on_frozen_ones() {
+    let (mut book, id) = book();
+    for (cell, text) in [("B1", "a text that is very long and reaches far to the right"), ("B2", "b"), ("C3", "c")] {
+        put(&mut book, id, cell, Value::Text(text.into()));
+    }
+    let sheet = book.sheet_mut(id).unwrap();
+    sheet.frozen = (0, 1);
+    sheet.grid = false;
+    let mut view = view(&book, 100);
+    let frozen = libsheetview::Box2::new(view.head.0, view.head.1, view.frozen_end().0 - 1, view.size.1);
+    let extras = Extras { selection: Some(Selection::cell(at("B2"))), named: vec![(Area::parse("B3:C3").unwrap(), 0xff0000)], copied: Area::parse("B5:C6"), filling: Area::parse("B7:B8"), ..Extras::default() };
+    // B is half and then wholly under A
+    for scroll in [30, 60, 90] {
+        view.scroll = (scroll, 0);
+        let painted = picture(&book, &view, &extras);
+        assert_eq!(ink(&painted, frozen), 0, "{scroll}");
+        let plain = picture(&book, &view, &Extras::default());
+        let same = |x: i32, y: i32| painted[(y * 800 + x) as usize] == plain[(y * 800 + x) as usize];
+        assert!((frozen.top..600).all(|y| (frozen.left..frozen.right).all(|x| same(x, y))), "{scroll}");
+    }
+}
