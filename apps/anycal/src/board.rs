@@ -236,7 +236,12 @@ impl Board {
             self.left.insert(from, Left { selection: self.selection.clone(), scroll: self.view.scroll, zoom: self.zoom });
         }
         let left = self.left.get(&to.id().0).cloned().unwrap_or_else(|| Left {
-            selection: Selection::area(to.selected),
+            selection: {
+                // A merged cell is selected as a whole
+                let mut chosen = Selection::area(to.selected);
+                chosen.areas[0] = to.merged.iter().filter(|m| m.common(&to.selected).is_some()).fold(to.selected, |a, m| a.with(m));
+                chosen
+            },
             scroll: (0, 0),
             zoom: to.zoom.clamp(ZOOM[0], ZOOM[ZOOM.len() - 1]),
         });

@@ -1,8 +1,8 @@
 //! The kinds of files. A new one is one more line in [`ALL`].
-use alloc::{string::String, vec::Vec};
-use libcsv::{Charset, Dialect, Reader, Writer};
+use alloc::vec::Vec;
+use libcsv::{table::{self, Options}, Charset, Dialect};
 use libxlsx::Kind;
-use libsheet::{At, Loss, SheetId, StyleId, Value, Workbook};
+use libsheet::{Loss, SheetId, StyleId, Workbook};
 
 pub enum Trouble {
     /// Not a file of this kind
@@ -18,6 +18,11 @@ pub struct Opened {
     pub losses: Vec<&'static str>,
     /// Saving must not write over it, such as a template
     pub copy: bool,
+    /// It has macros. They stay in the file, but never run
+    pub macros: bool,
+    /// The decimal sign that was taken for a text file with numbers such as `1.234`, when
+    /// nothing in the file shows what they mean
+    pub unsure: Option<char>,
 }
 
 pub struct Format {
@@ -33,9 +38,11 @@ pub struct Format {
 
 /// The first one is suggested for new workbooks.
 pub const ALL: &[Format] = &[
-    Format { name: "XLSX workbook", endings: "xlsx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsx), losses: |book| xlsx_losses(book, Kind::Xlsx) },
-    Format { name: "XLSX workbook with macros", endings: "xlsm", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsm), losses: |book| xlsx_losses(book, Kind::Xlsm) },
-    Format { name: "XLSX template", endings: "xltx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xltx), losses: |book| xlsx_losses(book, Kind::Xltx) },
+    Format { name: "XLSX workbook", endings: "xlsx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsx), losses: |book| keys(libxlsx::losses(book, Kind::Xlsx)) },
+    Format { name: "XLSX workbook with macros", endings: "xlsm", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsm), losses: |book| keys(libxlsx::losses(book, Kind::Xlsm)) },
+    Format { name: "XLSX template", endings: "xltx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xltx), losses: |book| keys(libxlsx::losses(book, Kind::Xltx)) },
+    Format { name: "ODS workbook", endings: "ods", read: read_ods, write: |book, _| write_ods(book, libods::Kind::Ods), losses: |book| keys(libods::losses(book)) },
+    Format { name: "ODS template", endings: "ots", read: read_ods, write: |book, _| write_ods(book, libods::Kind::Ots), losses: |book| keys(libods::losses(book)) },
     Format { name: "CSV text", endings: "csv,txt", read: read_text, write: |book, sheet| write_text(book, sheet, None), losses: plain_losses },
     Format { name: "Text with tabs", endings: "tsv,tab", read: read_text, write: |book, sheet| write_text(book, sheet, Some('\t')), losses: plain_losses },
 ];
@@ -54,6 +61,16 @@ pub fn loss(key: &str) -> &'static str {
         "chart" => "Charts",
         "comment" => "Comments",
         "macros" => "Macros",
+        "drawing" => "Pictures and drawings",
+        "pivotTable" => "Pivot tables",
+        "condition" => "Some of the formats that follow the values",
+        "validation" => "Rules for what may be typed into cells",
+        "filter" => "Some of the filters",
+        "sheet-name" => "Names of sheets that are not possible in the file",
+        "data-table" => "Tables with several operations",
+        "changes" => "The list of tracked changes",
+        "too-large" => "Rows or columns that have no room in the file",
+        "cut-off" => "The end of the file, where a quotation mark is missing",
         _ => "Special features of other programs",
     }
 }
@@ -86,15 +103,6 @@ fn plain_losses(book: &Workbook) -> Vec<&'static str> {
     out
 }
 
-/// The library does not write charts that were made here.
-fn xlsx_losses(book: &Workbook, kind: Kind) -> Vec<&'static str> {
-    let mut out = keys(libxlsx::losses(book, kind));
-    if book.sheets().iter().any(|s| !s.charts.is_empty()) {
-        out.push("chart");
-    }
-    out
-}
-
 fn keys(losses: Vec<Loss>) -> Vec<&'static str> {
     losses.into_iter().map(|l| l.key).collect()
 }
@@ -110,7 +118,7 @@ fn xlsx_trouble(error: libxlsx::Error) -> Trouble {
 
 fn read_xlsx(bytes: &[u8]) -> Result<Opened, Trouble> {
     let read = libxlsx::read(bytes).map_err(xlsx_trouble)?;
-    Ok(Opened { book: read.book, losses: keys(read.losses), copy: read.template })
+    Ok(Opened { book: read.book, losses: keys(read.losses), copy: read.template, macros: read.macros, unsure: None })
 }
 
 fn write_xlsx(book: &Workbook, kind: Kind) -> Result<Vec<u8>, Trouble> {
@@ -118,55 +126,36 @@ fn write_xlsx(book: &Workbook, kind: Kind) -> Result<Vec<u8>, Trouble> {
 }
 
 fn read_text(bytes: &[u8]) -> Result<Opened, Trouble> {
+    read_text_with(bytes, None)
+}
+
+pub fn read_text_with(bytes: &[u8], decimal: Option<char>) -> Result<Opened, Trouble> {
     // Pictures and programs are no tables
     if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) || bytes.starts_with(b"\x89PNG") || bytes.starts_with(b"%PDF") {
         return Err(Trouble::Other);
     }
-    let decoded = libcsv::decode(bytes, None);
-    let mut book = crate::empty_book();
-    let sheet = book.sheets()[0].id();
-    let locale = book.locale;
-    let today = book.now as i64;
-    let mut reader = Reader::new(&decoded.text, Dialect::detect(&decoded.text));
-    let mut fields = Vec::new();
-    let mut row = 0;
-    while reader.next_row(&mut fields) {
-        if row >= libsheet::place::ROWS || fields.len() > libsheet::place::COLUMNS as usize {
-            return Err(Trouble::TooLarge);
-        }
-        for (column, field) in fields.iter().enumerate().filter(|(_, f)| !f.text.is_empty()) {
-            let text: &str = &field.text;
-            // Telephone and part numbers keep their zeros
-            let zeros = text.len() > 1 && text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit());
-            let number = libnumfmt::input::read(text, locale, today).filter(|_| !zeros);
-            let (value, style) = match number {
-                Some(input) => {
-                    let style = input.format.map_or(StyleId(0), |f| book.styles.changed(StyleId(0), |s| s.format = f.as_str().into()));
-                    (Value::Number(input.number), style)
-                }
-                None => (Value::text(text), StyleId(0)),
-            };
-            book.load_value(sheet, At::new(row, column as u32), value, style);
-        }
-        row += 1;
+    let locale = libnumfmt::Locale::of(crate::app().language);
+    // Points and commas have the meaning of the file, not that of this computer
+    let read = table::load(bytes, &anyos_std::i18n::tf("Sheet {}", &[&1]), &Options { charset: None, dialect: None, decimal, locale, text_only: false });
+    if read.losses.iter().any(|l| l.key == "too-large") {
+        return Err(Trouble::TooLarge);
     }
-    Ok(Opened { book, losses: Vec::new(), copy: false })
+    Ok(Opened { losses: keys(read.losses), unsure: read.unsure.then_some(read.decimal), book: read.book, copy: false, macros: false })
 }
 
-/// What is seen in the cells. Without a separator the one of the language is used.
+/// Every digit of a number is kept. Without a separator the one of the language is used.
 fn write_text(book: &Workbook, sheet: SheetId, separator: Option<char>) -> Result<Vec<u8>, Trouble> {
-    let sheet = book.sheet(sheet).ok_or(Trouble::Other)?;
     let separator = separator.unwrap_or(if book.locale.decimal == ',' { ';' } else { ',' });
-    let mut writer = Writer::new(Dialect { separator, quote: '"' });
-    if let Some(used) = sheet.used() {
-        for row in 0..=used.last.row {
-            for column in 0..=used.last.column {
-                let text: String = libsheet::show::cell(book, sheet, At::new(row, column), book.locale.language).text;
-                writer.field(&text);
-            }
-            writer.end_row();
-        }
-    }
     // The mark tells other programs that it is UTF-8
-    Ok(libcsv::encode(&writer.finish(), Charset::Utf8Mark).bytes)
+    let file = table::save(book, sheet, Charset::Utf8Mark, Dialect { separator, quote: '"' }, book.locale);
+    file.map(|f| f.bytes).ok_or(Trouble::Other)
+}
+
+fn read_ods(bytes: &[u8]) -> Result<Opened, Trouble> {
+    let read = libods::read(bytes).map_err(xlsx_trouble)?;
+    Ok(Opened { book: read.book, losses: keys(read.losses), copy: read.template, macros: read.macros, unsure: None })
+}
+
+fn write_ods(book: &Workbook, kind: libods::Kind) -> Result<Vec<u8>, Trouble> {
+    libods::write(book, kind).map(|(bytes, _)| bytes).map_err(xlsx_trouble)
 }

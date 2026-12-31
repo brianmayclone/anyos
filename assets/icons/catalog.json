@@ -141,6 +141,9 @@
   "apps/anybench": [
     "apps/anybench/Icon.ico"
   ],
+  "apps/anycal": [
+    "apps/anycal/Icon.ico"
+  ],
   "apps/anycode": [
     "apps/anycode/Icon.ico"
   ],

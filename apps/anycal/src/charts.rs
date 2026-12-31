@@ -9,13 +9,13 @@ use libsheetview::{libchart::{self, Data}, Box2, Grip};
 const LEAST: i32 = 60;
 
 pub const KINDS: [(Kind, &str); 7] = [
-    (Kind::Columns, "Columns"),
-    (Kind::Bars, "Bars"),
-    (Kind::Lines, "Lines"),
-    (Kind::Areas, "Areas"),
-    (Kind::Pie, "Pie"),
-    (Kind::Ring, "Ring"),
-    (Kind::Scatter { lines: false }, "Points"),
+    (Kind::Columns, "Column Chart"),
+    (Kind::Bars, "Bar Chart"),
+    (Kind::Lines, "Line Chart"),
+    (Kind::Areas, "Area Chart"),
+    (Kind::Pie, "Pie Chart"),
+    (Kind::Ring, "Ring Chart"),
+    (Kind::Scatter { lines: false }, "Point Chart"),
 ];
 
 /// The values of all charts of the shown sheet.

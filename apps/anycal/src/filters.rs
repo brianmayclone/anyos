@@ -35,6 +35,7 @@ pub fn down(x: i32, y: i32) -> bool {
     // A frozen cell can cover the one with the button
     let hit = at.row == f.row && (f.column..=filter.area.last.column).contains(&at.column) && a.board.view.filter_button(at).contains(x, y);
     if hit {
+        crate::charts::choose(None);
         a.board.selection = libsheetview::Selection::cell(at);
         crate::moved();
         open(at.column - f.column);

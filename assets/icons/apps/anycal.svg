@@ -1,15 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
+<linearGradient id="officecell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5fd08a"/><stop offset="1" stop-color="#17803f"/></linearGradient>
+<linearGradient id="officesheet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef2f8"/></linearGradient>
 <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
-<linearGradient id="tilegreen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4fd09a"/><stop offset="1" stop-color="#1b8a62"/></linearGradient>
 </defs>
 <clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
 <path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
-<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tilegreen)"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#officecell)"/>
 <g clip-path="url(#tile)">
-<path d="M19 15.500H45Q49.500 15.500 49.500 20V24.500H14.500V20Q14.500 15.500 19 15.500z" fill="#ffffff"/>
-<path d="M14.500 27H24.500V35.500H14.500zM14.500 38H24.500V47.500H19Q14.500 47.500 14.500 43zM39.500 27H49.500V35.500H39.500zM27 38H37V47.500H27z" fill="#ffffff" fill-opacity="0.7"/>
-<path d="M27 27H37V35.500H27zM39.500 38H49.500V43Q49.500 47.500 45 47.500H39.500z" fill="#ffffff"/>
+<rect x="24.500" y="11.500" width="26" height="34" rx="3.200" fill="#dfffe9" fill-opacity="0.550"/>
+<rect x="14" y="17.300" width="31" height="36" rx="3.200" fill="#0a1020" fill-opacity="0.180"/>
+<rect x="14" y="16.500" width="31" height="36" rx="3.200" fill="url(#officesheet)"/>
+<path d="M19.500 22H39.500V47H19.500zM19.500 30.300H39.500M19.500 38.700H39.500M29.500 22V47" fill="none" stroke="#b4bdca" stroke-width="2.200" stroke-linejoin="round"/>
+<path d="M29.500 30.300H39.500V38.700H29.500z" fill="#23a35a" stroke="#17803f" stroke-width="2.200" stroke-linejoin="round"/>
 </g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="#0a1020" stroke-opacity="0.140" stroke-width="0.700"/>
 <path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>

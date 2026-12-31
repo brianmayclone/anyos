@@ -1,5 +1,5 @@
 //! Opens and saves the workbook. What a file cannot hold is named before it is written.
-use crate::{app, changed, formats::{self, Format, Trouble}, question, ui};
+use crate::{app, changed, formats::{self, Format, Opened, Trouble}, question, ui};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::i18n::{t, tf};
 use libsheet::{edit::Document, Workbook};
@@ -109,13 +109,40 @@ pub fn open(path: String) {
         return question::complain(&tf("{} cannot be read.", &[&name]));
     };
     let format = formats::of(&path).unwrap_or(&formats::ALL[0]);
-    match (format.read)(&data) {
+    let opened = (format.read)(&data);
+    if let Ok(Opened { unsure: Some(decimal), .. }) = &opened {
+        return ask_decimal(*decimal, data, path);
+    }
+    show(opened, path);
+}
+
+/// `1.234` can be a bit more than one or more than a thousand. Only the user knows.
+fn ask_decimal(first: char, data: Vec<u8>, path: String) {
+    let other = if first == '.' { ',' } else { '.' };
+    let name = |sign: char| if sign == ',' { t("Comma: 0,5") } else { t("Point: 0.5") };
+    let detail = t("The file has numbers such as 1.234 or 1,234. They can mean more than a thousand or a bit more than one.");
+    question::ask(t("Which sign stands before the decimals in this file?"), detail, &[name(first), name(other), t("Cancel")], move |answer| {
+        let decimal = match answer {
+            0 => first,
+            1 => other,
+            _ => return,
+        };
+        show(formats::read_text_with(&data, Some(decimal)), path);
+    });
+}
+
+fn show(opened: Result<Opened, Trouble>, path: String) {
+    let name = String::from(anyos_std::path::basename(&path));
+    match opened {
         Ok(mut opened) if !opened.book.sheets().is_empty() => {
             opened.book.locale = libnumfmt::Locale::of(app().language);
             crate::set_clock(&mut opened.book);
             opened.book.loaded(false);
             let file = if opened.copy { File { suggestion: name, ..File::default() } } else { File { path, losses: opened.losses, ..File::default() } };
             start(opened.book, file);
+            if opened.macros {
+                question::complain(t("This workbook has macros. They stay in the file, but they do not run here."));
+            }
         }
         Ok(_) => trouble(Trouble::Damaged, &name),
         Err(error) => trouble(error, &name),
