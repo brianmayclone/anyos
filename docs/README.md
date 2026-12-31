@@ -87,11 +87,11 @@ command-line tools and [libs](../libs/) for shared libraries.
 - [Kernel Configuration](kernel-config.md) · [LXE](lxe/README.md) ([architecture](lxe/architecture.md)) · [WXE](wxe/README.md) ([architecture](wxe/architecture.md))
 - [libimage API](libimage-api.md) · [libfont API](libfont-api.md) · [librender API](librender-api.md)
 - [libcompositor API](libcompositor-api.md) · [libgl API](libgl-api.md) · [libm API](libm-api.md)
-- [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libopc](libopc.md) · [libole](libole.md) · [Spreadsheet files](spreadsheet-formats.md) · [libpdf API](libpdf-api.md) · [librtf](librtf.md) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md)
+- [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libopc](libopc.md) · [libole](libole.md) · [libdocx](libdocx.md) · [libodt](libodt.md) · [libmsdoc](libmsdoc.md) · [libpdf API](libpdf-api.md) · [librtf](librtf.md) · [anyPage and its libraries](anypage.md#structure) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md) · [Spreadsheet files](spreadsheet-formats.md)
 - [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md) · [Recording](capture.md)
 - [CPU scheduling and power profiles](scheduler-power-management.md)
 - [Folders and documents](project-structure.md) · [Program templates and common patterns](app-templates.md) · [Terminal features](terminal-features.md) · [Rendering tests on the host](surf-host.md)
-- Plans: [Surf performance](roadmaps/surf-performance.md) · [Raspberry Pi](roadmaps/raspberry-pi.md) · [AnyStream](roadmaps/anystream.md) · [anyCal](roadmaps/anycal.md) · [CoreVM archive](roadmaps/corevm-archive.md)
+- Plans: [Surf performance](roadmaps/surf-performance.md) · [Raspberry Pi](roadmaps/raspberry-pi.md) · [AnyStream](roadmaps/anystream.md) · [anyPage](roadmaps/anypage.md) · [CoreVM archive](roadmaps/corevm-archive.md) · [anyCal](roadmaps/anycal.md)
 - [anyui](libanyui/anyui-api.md) · [Surf and WebView](surf.md) · [JavaScript execution](../libs/libjs/EXECUTION.md)
 
 ## Contributing

@@ -62,6 +62,11 @@ pub fn changes_section(word: &str) -> bool {
     )
 }
 
+/// The same for programs that know sections.
+pub fn describes_section(word: &str) -> bool {
+    changes_section(word) || word.starts_with("sbk") || word.starts_with("pgn") || word.starts_with("vertal")
+}
+
 /// The character that a word stands for.
 pub fn character(word: &str) -> Option<char> {
     Some(match word {

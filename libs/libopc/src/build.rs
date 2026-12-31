@@ -27,6 +27,8 @@ pub struct Builder {
     mimetype: Option<String>,
     version: String,
     parts: BTreeMap<String, Part>,
+    /// Names of parts in small letters, for which Office Open XML makes no difference
+    small: BTreeMap<String, String>,
     folders: BTreeMap<String, String>,
     links: BTreeMap<String, Vec<Relationship>>,
 }
@@ -34,7 +36,7 @@ pub struct Builder {
 impl Builder {
     /// An Office Open XML package.
     pub fn opc() -> Builder {
-        Builder { mimetype: None, version: String::new(), parts: BTreeMap::new(), folders: BTreeMap::new(), links: BTreeMap::new() }
+        Builder { mimetype: None, version: String::new(), parts: BTreeMap::new(), small: BTreeMap::new(), folders: BTreeMap::new(), links: BTreeMap::new() }
     }
 
     /// An OpenDocument package. It has no relationships. `version` must be the
@@ -44,16 +46,36 @@ impl Builder {
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.parts.contains_key(name)
+        self.known(name).is_some()
+    }
+
+    /// The name under which a part is there.
+    fn known(&self, name: &str) -> Option<&str> {
+        let same = self.parts.get_key_value(name).map(|(name, _)| name);
+        let small = || self.small.get(&name.to_ascii_lowercase()).filter(|_| self.mimetype.is_none());
+        same.or_else(small).map(String::as_str)
+    }
+
+    fn put(&mut self, name: &str, part: Part) {
+        self.small.insert(name.to_ascii_lowercase(), name.into());
+        self.parts.insert(name.into(), part);
     }
 
     /// Adds a part. It takes the place of one of the same name, also of a kept one
     /// and its relationships.
     pub fn add(&mut self, name: &str, content_type: &str, bytes: Vec<u8>) {
-        if let Some(Part { content: Content::Kept(_), .. }) = self.parts.get(name) {
-            self.links.remove(name);
+        if let Some(known) = self.known(name).map(String::from) {
+            if let Some(Part { content: Content::Kept(_), .. }) = self.parts.remove(&known) {
+                self.links.remove(&known);
+            }
         }
-        self.parts.insert(name.into(), Part { kind: content_type.into(), content: Content::New(bytes) });
+        self.put(name, Part { kind: content_type.into(), content: Content::New(bytes) });
+    }
+
+    /// Changes the content of a kept part. Its type and its relationships stay.
+    /// Returns false if there is no such part.
+    pub fn replace(&mut self, name: &str, bytes: Vec<u8>) -> bool {
+        self.parts.get_mut(name).map(|part| part.content = Content::New(bytes)).is_some()
     }
 
     /// Links `part` ("" for the package) to another part and returns the new id.
@@ -125,7 +147,7 @@ impl Builder {
         }
         let content = Content::Kept(ZipReader::parse(one.finish()).ok_or(Error::Damaged)?);
         let kind = from.content_type(name).unwrap_or("application/octet-stream").into();
-        self.parts.insert(name.into(), Part { kind, content });
+        self.put(name, Part { kind, content });
         Ok(())
     }
 

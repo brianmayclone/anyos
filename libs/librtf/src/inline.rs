@@ -57,7 +57,11 @@ impl Reader<'_> {
                 return Some(true);
             }
             "bkmkstart" | "bkmkend" => {
-                if !self.label(open, end).starts_with("_GoBack") {
+                let idle = self.label(open, end).starts_with("_GoBack");
+                if self.whole && !idle {
+                    let raw = raw?.to_vec();
+                    self.object(Object { kind: ObjectKind::Field, label: String::new(), raw });
+                } else if !idle {
                     self.document.losses.add(Losses::BOOKMARKS);
                 }
                 return Some(true);
@@ -109,10 +113,18 @@ impl Reader<'_> {
             self.pending_link = Some(link);
             return false;
         }
+        if self.whole && result.is_some_and(|g| self.has_paragraphs(g.0, g.1)) {
+            self.document.losses.add(Losses::OTHER);
+            return false;
+        }
         let label = result.map(|g| self.label(g.0, g.1)).unwrap_or_default();
         let Some(raw) = self.raw(open, end) else { return false };
         self.object(Object { kind: ObjectKind::Field, label, raw: raw.to_vec() });
         true
+    }
+
+    fn has_paragraphs(&self, open: usize, end: usize) -> bool {
+        Tokens::new(self.data, open + 1, end).any(|t| matches!(t, Token::Word("par" | "cell" | "pict" | "shp", _)))
     }
 
     /// PNG and JPEG are shown, other formats are kept.
@@ -161,7 +173,7 @@ impl Reader<'_> {
 
     fn label(&self, open: usize, end: usize) -> String {
         let text = self.plain(open, end, LONGEST_LABEL);
-        String::from(text.trim())
+        text.trim().chars().filter(|c| !c.is_control()).collect()
     }
 
     /// The visible text of a group, at most `most` characters.
@@ -205,6 +217,9 @@ impl Reader<'_> {
                 Token::Word("par" | "cell" | "row", _) => out.push(' '),
                 Token::Word(word, _) => out.extend(words::character(word)),
                 Token::Symbol(sign @ (b'\\' | b'{' | b'}')) => out.push(sign as char),
+                Token::Symbol(b'~') => out.push('\u{a0}'),
+                Token::Symbol(b'-') => out.push('\u{ad}'),
+                Token::Symbol(b'_') => out.push('\u{2011}'),
                 _ => {}
             }
             count += out[before..].chars().count();

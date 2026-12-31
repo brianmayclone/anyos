@@ -89,3 +89,26 @@ fn written_text_reads_back() {
     assert_eq!(events(&decode(&bytes).unwrap()).unwrap(),
         format!("<:a :b={clean:?}><:c :d=\"e\"></:c>{clean:?}<:f></:f></:a>"));
 }
+
+#[test]
+fn children_come_one_by_one_however_much_is_read() {
+    let text = "<a><b>1</b> <c><d/><d>2</d></c><e/><b>3</b></a>";
+    let mut reader = Reader::new(text, NAMES);
+    assert_eq!(reader.root().unwrap().raw, "a");
+    let mut seen = Vec::new();
+    reader
+        .children::<Error>(|reader, tag| {
+            seen.push(match tag.raw {
+                "b" => reader.text()?,
+                "c" => {
+                    reader.next()?;
+                    "c".into()
+                }
+                raw => raw.into(),
+            });
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(seen, ["1", "c", "e", "3"]);
+    assert!(matches!(reader.next(), Ok(Event::Eof)));
+}

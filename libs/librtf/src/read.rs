@@ -35,6 +35,35 @@ pub fn looks_like_rtf(data: &[u8]) -> bool {
 }
 
 pub fn read(data: &[u8]) -> Result<Document, Error> {
+    read_as(data, false)
+}
+
+/// Also takes apart what `read` only keeps or has to drop: styles, sections and
+/// bookmarks. Tables of contents and the like become the text that they show.
+pub fn read_whole(data: &[u8]) -> Result<Document, Error> {
+    read_as(data, true)
+}
+
+/// The content of a kept group, such as a header or a note, in the manner of
+/// `read_whole`. Fonts, colours and lists are those of `document`.
+pub fn read_part(document: &Document, group: &[u8]) -> Result<Document, Error> {
+    let groups = Groups::new(group).ok_or(Error::TooLarge)?;
+    let mut reader = Reader::new(group, &groups, true);
+    reader.document.codepage = document.codepage;
+    reader.document.default_font = document.default_font;
+    reader.document.fonts = document.fonts.clone();
+    reader.document.colors = document.colors.clone();
+    reader.document.lists = document.lists.clone();
+    reader.document.sheet = document.sheet.clone();
+    reader.document.extras = document.extras.clone();
+    reader.by_style = document.by_style;
+    reader.know_fonts();
+    reader.prolog = false;
+    reader.run();
+    if reader.too_large { Err(Error::TooLarge) } else { Ok(reader.document) }
+}
+
+fn read_as(data: &[u8], whole: bool) -> Result<Document, Error> {
     if !looks_like_rtf(data) {
         return Err(Error::NotRtf);
     }
@@ -42,7 +71,11 @@ pub fn read(data: &[u8]) -> Result<Document, Error> {
         return Err(Error::TooLarge);
     }
     let groups = Groups::new(data).ok_or(Error::TooLarge)?;
-    let mut reader = Reader::new(data, &groups);
+    let mut reader = Reader::new(data, &groups, whole);
+    // Its name comes only after the styles.
+    let head = &data[..data.len().min(4 << 20)];
+    let name = b"\\generator LibreOffice";
+    reader.by_style = whole && head.windows(name.len()).any(|w| w == name);
     if !groups.sound {
         reader.document.losses.add(Losses::DAMAGED);
     }
@@ -62,16 +95,16 @@ pub(crate) enum Target {
 #[derive(Clone, Copy)]
 pub(crate) struct State {
     pub style: Style,
-    page: u16,
+    pub page: u16,
     pub format: ParaFormat,
     pub in_table: bool,
     pub target: Target,
     /// Number and level of a list, `None` without one.
-    list: Option<i32>,
-    level: u8,
+    pub list: Option<i32>,
+    pub level: u8,
     /// Marker of a list in the notation before Word 97.
     pub old_list: Option<Marker>,
-    has_indent: bool,
+    pub has_indent: bool,
     /// Characters that follow `\u` for old programs.
     fallback: usize,
 }
@@ -80,6 +113,8 @@ pub(crate) struct Reader<'a> {
     pub data: &'a [u8],
     pub groups: &'a Groups,
     pub document: Document,
+    /// See `read_whole`.
+    pub whole: bool,
     pub state: State,
     stack: Vec<State>,
     text: String,
@@ -88,7 +123,7 @@ pub(crate) struct Reader<'a> {
     run_count: usize,
     extras: BTreeMap<Vec<Control>, u32>,
     links: BTreeMap<String, u32>,
-    fonts: BTreeMap<i32, (u16, u16)>,
+    pub fonts: BTreeMap<i32, (u16, u16)>,
     /// The words before the first paragraph describe the document.
     prolog: bool,
     skip: usize,
@@ -99,6 +134,8 @@ pub(crate) struct Reader<'a> {
     pub note: Vec<u8>,
     /// Applies to the group that opens next.
     pub pending_link: Option<u32>,
+    /// The program that wrote the file names styles instead of repeating them.
+    pub by_style: bool,
     sections: usize,
     new_page: bool,
     pub too_large: bool,
@@ -111,7 +148,7 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(data: &'a [u8], groups: &'a Groups) -> Self {
+    fn new(data: &'a [u8], groups: &'a Groups, whole: bool) -> Self {
         let state = State {
             style: Style::default(),
             page: 1252,
@@ -128,6 +165,7 @@ impl<'a> Reader<'a> {
             data,
             groups,
             document: Document::default(),
+            whole,
             state,
             stack: Vec::new(),
             text: String::new(),
@@ -144,6 +182,7 @@ impl<'a> Reader<'a> {
             table: Default::default(),
             note: Vec::new(),
             pending_link: None,
+            by_style: false,
             sections: 0,
             new_page: false,
             too_large: false,
@@ -191,7 +230,10 @@ impl<'a> Reader<'a> {
             }
         }
         self.finish();
-        self.document.lists = prolog::lists(self.data, self.groups, list_tables.0, list_tables.1);
+        self.document.by_style = self.by_style;
+        if list_tables.1.is_some() {
+            self.document.lists = prolog::lists(self.data, self.groups, list_tables.0, list_tables.1);
+        }
         self.resolve_lists();
         let inside = |open: usize| {
             let first = open + 1;
@@ -214,23 +256,22 @@ impl<'a> Reader<'a> {
         match word {
             "fonttbl" => {
                 prolog::fonts(self.data, self.groups, open, &mut self.document);
-                for (at, font) in self.document.fonts.iter().enumerate() {
-                    let page = codepage::of_charset(font.charset).unwrap_or(self.document.codepage);
-                    self.fonts.insert(font.number, (at as u16 + 1, page));
-                }
-                self.reset_style();
+                self.know_fonts();
             }
             "colortbl" => self.document.colors = prolog::colors(self.data, end, open),
             "listtable" => lists.0 = raw.map(|_| open),
             "listoverridetable" => lists.1 = raw.map(|_| open),
             "header" | "headerl" | "headerr" | "headerf" | "footer" | "footerl" | "footerr" | "footerf" => {
-                if self.sections == 0 && self.document.groups.len() < 4096 {
+                if let Some(section) = self.document.sections.last_mut().filter(|s| s.groups.len() < 16) {
+                    section.groups.extend(raw.map(<[u8]>::to_vec));
+                } else if self.sections == 0 && self.document.groups.len() < 4096 {
                     self.document.groups.extend(raw.map(<[u8]>::to_vec));
                 } else {
                     self.document.losses.add(Losses::SECTIONS);
                 }
             }
             "generator" => {}
+            "stylesheet" if self.whole => self.sheet(open),
             "stylesheet" | "info" | "background" => {
                 self.document.groups.extend(raw.map(<[u8]>::to_vec));
             }
@@ -266,7 +307,15 @@ impl<'a> Reader<'a> {
         self.data.get(open..end.checked_add(1)?)
     }
 
-    fn reset_style(&mut self) {
+    fn know_fonts(&mut self) {
+        for (at, font) in self.document.fonts.iter().enumerate() {
+            let page = codepage::of_charset(font.charset).unwrap_or(self.document.codepage);
+            self.fonts.insert(font.number, (at as u16 + 1, page));
+        }
+        self.reset_style();
+    }
+
+    pub fn reset_style(&mut self) {
         self.state.style = Style { link: self.state.style.link, ..Style::default() };
         self.state.page = match self.fonts.get(&self.document.default_font) {
             Some((_, page)) => *page,
@@ -377,6 +426,16 @@ impl<'a> Reader<'a> {
         self.close_paragraph(false);
     }
 
+    /// The format of the paragraph with its place in a list.
+    pub fn listed_format(&self) -> ParaFormat {
+        let item = match (self.state.list, self.state.old_list) {
+            (Some(list), _) if list > 0 => Some(Item { marker: Marker::Bullet, level: self.state.level, list }),
+            (_, Some(marker)) => Some(Item { marker, level: 0, list: 0 }),
+            _ => None,
+        };
+        ParaFormat { item, ..self.state.format }
+    }
+
     /// Finishes the paragraph, in a table if it belongs to one.
     pub fn close_paragraph(&mut self, cell_ends: bool) {
         self.flush();
@@ -385,12 +444,7 @@ impl<'a> Reader<'a> {
         if !in_table {
             self.finish_row();
         }
-        let mut format = state.format;
-        format.item = match (state.list, state.old_list) {
-            (Some(list), _) if list > 0 => Some(Item { marker: Marker::Bullet, level: state.level, list }),
-            (_, Some(marker)) => Some(Item { marker, level: 0, list: 0 }),
-            _ => None,
-        };
+        let mut format = self.listed_format();
         if format.item.is_some() && !state.has_indent {
             // Taken from the list as soon as that is known.
             format.left = i32::MIN;
@@ -401,6 +455,7 @@ impl<'a> Reader<'a> {
             runs: core::mem::take(&mut self.runs),
             mark: Style { link: 0, ..state.style },
             cell,
+            ends_section: false,
         });
         self.too_large |= self.document.paragraphs.len() > MOST_PARAGRAPHS;
         self.spend(self.document.extra(self.state.format.extra).len());
@@ -413,7 +468,7 @@ impl<'a> Reader<'a> {
         }
         self.finish_row();
         // A table needs a paragraph behind it, and so does an empty file.
-        if self.document.paragraphs.last().map_or(true, |p| p.cell.is_some()) {
+        if self.document.paragraphs.last().map_or(true, |p| p.cell.is_some() || p.ends_section) {
             self.document.paragraphs.push(Paragraph::default());
         }
     }
@@ -448,16 +503,18 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn word(&mut self, word: &str, value: Option<i32>) {
+    pub fn word(&mut self, word: &str, value: Option<i32>) {
         let on = value != Some(0);
         let number = value.unwrap_or(0);
         if let Some(letter) = words::character(word) {
             return self.letter(letter);
         }
-        if self.table_word(word, value) || self.style_word(word, value) || self.paragraph_word(word, value) {
+        let named = word == "s" && self.by_style;
+        if !named && (self.table_word(word, value) || self.style_word(word, value) || self.paragraph_word(word, value)) {
             return;
         }
         match word {
+            "s" if self.by_style => self.take_style(number),
             "u" => self.unicode(number),
             "uc" => self.state.fallback = number.clamp(0, 64) as usize,
             "par" => self.end_paragraph(),
@@ -473,7 +530,21 @@ impl<'a> Reader<'a> {
                     self.close_paragraph(false);
                 }
                 self.sections += 1;
-                self.new_page = true;
+                if self.whole {
+                    self.begin_section();
+                } else {
+                    self.new_page = true;
+                }
+            }
+            "sectd" if self.sections > 0 => {
+                if let Some(section) = self.document.sections.last_mut() {
+                    section.controls.clear();
+                }
+            }
+            _ if self.whole && self.sections > 0 && words::describes_section(word) => {
+                if let Some(section) = self.document.sections.last_mut().filter(|s| s.controls.len() < 64) {
+                    section.controls.push(Control::new(word, value));
+                }
             }
             "sbknone" if self.sections > 0 => self.new_page = false,
             "rtf" | "ansi" => {}
@@ -635,7 +706,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn keep_paragraph(&mut self, control: Control) {
+    pub fn keep_paragraph(&mut self, control: Control) {
         let step = (self.state.format.extra, Target::Paragraph, control.clone());
         self.state.format.extra = self.step(step, |list| {
             if !words::repeats(&control.word) {

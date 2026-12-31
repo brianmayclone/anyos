@@ -10,6 +10,11 @@ members = [
   "apps/*",
   # Has tests of its own
   "libs/librtf",
+  "libs/libdocument",
+  "libs/libdocx",
+  "libs/librtfdoc",
+  "libs/libodt",
+    "libs/libmsdoc",
   "system/init",
   "system/svc",
   "system/webview",

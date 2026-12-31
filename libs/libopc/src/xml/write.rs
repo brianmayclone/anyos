@@ -26,7 +26,7 @@ impl Writer {
     }
 
     /// Without the line that begins a file.
-    pub(super) fn fragment() -> Writer {
+    pub fn fragment() -> Writer {
         Writer { out: String::new(), open: Vec::new(), in_tag: false }
     }
 

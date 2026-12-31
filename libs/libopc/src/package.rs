@@ -45,6 +45,10 @@ impl Package {
             return Err(Error::NotAPackage);
         }
         let zip = ZipReader::parse(bytes).ok_or(Error::Damaged)?;
+        // A part that is missing without a word would be gone after the next saving.
+        if !zip.is_whole() {
+            return Err(Error::Damaged);
+        }
         let (mut parts, mut small) = (BTreeMap::new(), BTreeMap::new());
         let mut total = 0u64;
         if zip.entries.len() > limits.parts {

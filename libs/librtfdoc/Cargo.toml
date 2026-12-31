@@ -1,0 +1,12 @@
+[package]
+name = "librtfdoc"
+version = "0.1.0"
+edition = "2021"
+description = "RTF and plain text files as documents with pages"
+
+[lib]
+name = "librtfdoc"
+
+[dependencies]
+libdocument = { path = "../libdocument" }
+librtf = { path = "../librtf" }

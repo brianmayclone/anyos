@@ -124,6 +124,8 @@ pub struct Paragraph {
     /// Style of the paragraph mark, which gives an empty paragraph its height.
     pub mark: Style,
     pub cell: Option<CellPlace>,
+    /// The next section begins after this paragraph. Only from `read_whole`.
+    pub ends_section: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,6 +209,35 @@ pub struct Level {
     pub text: String,
     pub left: i32,
     pub first: i32,
+    /// After the number comes 0 a tab, 1 a space, 2 nothing.
+    pub follow: u8,
+}
+
+/// The pages of a part of the document, as `read_whole` gives them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Section {
+    pub controls: Vec<Control>,
+    /// Its headers and footers.
+    pub groups: Vec<Vec<u8>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetKind {
+    Paragraph,
+    Letters,
+}
+
+/// A style of the file. Paragraphs name it in `extras` with `s`, letters with `cs`.
+/// Its formatting is complete, with what comes from its parents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetStyle {
+    pub number: i32,
+    pub kind: SheetKind,
+    pub name: String,
+    pub based: Option<i32>,
+    pub next: Option<i32>,
+    pub format: ParaFormat,
+    pub style: Style,
 }
 
 /// Parts of a file that a later `write` would not contain.
@@ -255,6 +286,12 @@ pub struct Document {
     pub raw_overrides: Vec<u8>,
     /// Paper, margins and other settings of the whole document.
     pub settings: Vec<Control>,
+    /// The sections after the first one, whose pages are in `settings` and `groups`.
+    pub sections: Vec<Section>,
+    /// Styles from `read_whole`. Otherwise they are one of the `groups`.
+    pub sheet: Vec<SheetStyle>,
+    /// Paragraphs of the file only say how they differ from their style.
+    pub by_style: bool,
     pub losses: Losses,
 }
 
@@ -274,6 +311,9 @@ impl Default for Document {
             raw_lists: Vec::new(),
             raw_overrides: Vec::new(),
             settings: Vec::new(),
+            sections: Vec::new(),
+            sheet: Vec::new(),
+            by_style: false,
             losses: Losses::default(),
         }
     }

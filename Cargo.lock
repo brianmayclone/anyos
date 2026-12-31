@@ -300,6 +300,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "anypage"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libdocument",
+ "libdocx",
+ "libimage_client",
+ "libmsdoc",
+ "libodt",
+ "libole",
+ "libopc",
+ "libpages",
+ "libpdfdesk",
+ "libprint",
+ "librtfdoc",
+ "libtypeset",
+]
+
+[[package]]
 name = "anypkg"
 version = "0.1.0"
 dependencies = [
@@ -2204,6 +2225,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "libdocument"
+version = "0.1.0"
+
+[[package]]
+name = "libdocx"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libopc",
+]
+
+[[package]]
 name = "libentra"
 version = "0.1.0"
 dependencies = [
@@ -2412,6 +2445,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libmsdoc"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libdocx",
+ "libole",
+ "libzip",
+]
+
+[[package]]
 name = "libmsstore"
 version = "0.1.0"
 dependencies = [
@@ -2474,6 +2517,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libodt"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libopc",
+]
+
+[[package]]
 name = "libole"
 version = "0.1.0"
 
@@ -2494,6 +2545,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpages"
+version = "0.1.0"
+dependencies = [
+ "libanyui_client",
+ "libpdf",
+ "libpdfraster",
+]
+
+[[package]]
 name = "libpdf"
 version = "0.1.0"
 dependencies = [
@@ -2502,11 +2562,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpdfdesk"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libimage_client",
+ "libpages",
+ "libpdf",
+ "libpdfpages",
+ "libpdfraster",
+]
+
+[[package]]
 name = "libpdfedit"
 version = "0.1.0"
 dependencies = [
  "libpdf",
  "libzip",
+]
+
+[[package]]
+name = "libpdfpages"
+version = "0.1.0"
+dependencies = [
+ "libpages",
+ "libpdf",
+ "libpdfedit",
+ "libpdfraster",
 ]
 
 [[package]]
@@ -2589,6 +2672,14 @@ version = "0.1.0"
 [[package]]
 name = "librtf"
 version = "0.1.0"
+
+[[package]]
+name = "librtfdoc"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "librtf",
+]
 
 [[package]]
 name = "libsearch"
@@ -2722,6 +2813,15 @@ dependencies = [
  "libfont_client",
  "libpixel",
  "librender_client",
+]
+
+[[package]]
+name = "libtypeset"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libfont_client",
+ "libpdfwrite",
 ]
 
 [[package]]
@@ -3400,10 +3500,8 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
- "libimage_client",
- "libpdf",
- "libpdfedit",
- "libpdfraster",
+ "libpages",
+ "libpdfdesk",
  "libprint",
 ]
 

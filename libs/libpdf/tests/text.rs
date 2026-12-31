@@ -190,3 +190,12 @@ fn small_files_do_not_grow_without_limit() {
     let pictures: Vec<_> = shown.commands.iter().filter_map(|c| if let Command::Picture(p) = c { Some(p.pixels.as_ptr()) } else { None }).collect();
     assert!(pictures.len() > 50 && pictures.iter().all(|p| *p == pictures[0]));
 }
+
+#[test]
+fn a_range_of_letters_can_begin_at_zero() {
+    let shown = page("BT /G 10 Tf <004100E4> Tj ET",
+        "/Font << /G << /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /ToUnicode 5 0 R /DescendantFonts [<< /Subtype /CIDFontType2 /DW 500 >>] >> >>",
+        &["<< /Length 60 >>\nstream\n1 beginbfrange <0000> <00FF> <0000> endbfrange              \nendstream"]).show(0);
+    let text: Vec<&str> = shown.letters.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(text, ["A", "ä"]);
+}

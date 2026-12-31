@@ -1,7 +1,8 @@
 //! Writes PDF files from the commands that reading gives.
 //!
 //! Text is written as outlines: [`Writer::shape`] keeps the outline of a letter
-//! once, [`Writer::place`] shows it as often as needed.
+//! once, [`Writer::place`] shows it as often as needed. [`Writer::words`] lays the
+//! text over them, unseen, so that it can be searched and copied.
 use crate::{Command, Path, Picture, Rect, Segment};
 use alloc::{collections::{BTreeMap, BTreeSet}, format, string::String, vec, vec::Vec};
 
@@ -25,7 +26,7 @@ impl Layer {
     }
     fn resources(&self) -> String {
         let mut all = String::from("<<");
-        for (kind, name) in [('X', "XObject"), ('G', "ExtGState"), ('S', "Shading")] {
+        for (kind, name) in [('X', "XObject"), ('G', "ExtGState"), ('S', "Shading"), ('F', "Font")] {
             let list: String = self.uses.iter().filter(|u| u.0 == kind).map(|u| format!(" /{kind}{0} {0} 0 R", u.1)).collect();
             if !list.is_empty() {
                 all += &format!(" /{name} <<{list} >>");
@@ -49,6 +50,10 @@ pub struct Writer {
     layers: Vec<Layer>,
     states: BTreeMap<String, usize>,
     pictures: BTreeMap<(usize, usize, u64, u64), usize>,
+    /// Fonts of the unseen text by the number of the caller, and how wide their
+    /// letters were first. Viewers see a space where a letter ends long before
+    /// the next one.
+    words: BTreeMap<u32, (usize, BTreeMap<u16, f64>)>,
 }
 impl Default for Writer {
     fn default() -> Self {
@@ -57,7 +62,7 @@ impl Default for Writer {
 }
 impl Writer {
     pub fn new() -> Self {
-        Writer { objects: vec![Vec::new(); 2], pages: Vec::new(), media: [0.; 4], layers: Vec::new(), states: BTreeMap::new(), pictures: BTreeMap::new() }
+        Writer { objects: vec![Vec::new(); 2], pages: Vec::new(), media: [0.; 4], layers: Vec::new(), states: BTreeMap::new(), pictures: BTreeMap::new(), words: BTreeMap::new() }
     }
     /// Starts a page and ends the one before it. The size is in points.
     pub fn begin_page(&mut self, media: Rect) {
@@ -103,6 +108,47 @@ impl Writer {
             layer.uses.insert(('X', shape));
             layer.out += &format!("q {} cm /X{shape} Do Q\n", list(&matrix));
         }
+    }
+    /// Text that is not seen but found and copied: each letter with its place on
+    /// the line at `y`, and the place behind the last one. Each
+    /// number of a font stands for letters of the same widths.
+    pub fn words(&mut self, font: u32, letters: &[(char, f64)], end: f64, y: f64, size: f64) {
+        if self.layers.is_empty() || letters.is_empty() || size.is_nan() || size <= 0. {
+            return;
+        }
+        if !self.words.contains_key(&font) {
+            let object = self.object(Vec::new());
+            self.words.insert(font, (object, BTreeMap::new()));
+        }
+        let (Some(layer), Some((font, widths))) = (self.layers.last_mut(), self.words.get_mut(&font)) else { return };
+        layer.uses.insert(('F', *font));
+        let mut out = format!("BT 3 Tr /F{font} {} Tf {} {} Td [", number(size), number(letters[0].1), number(y));
+        for (n, (letter, x)) in letters.iter().enumerate() {
+            let code = u16::try_from(*letter as u32).unwrap_or(0xFFFD);
+            let next = letters.get(n + 1).map_or(end, |l| l.1);
+            let width = ((next - x) / size * 1000.).clamp(-30000., 30000.);
+            // The number corrects the width in the font.
+            let usual = *widths.entry(code).or_insert((width + 0.5).max(0.) as i32 as f64);
+            out += &format!("<{code:04X}> {} ", number(usual - width));
+        }
+        layer.out += &out;
+        layer.out += "] TJ 0 Tr ET\n";
+    }
+    /// No viewer has to know the font, as its letters are never drawn.
+    fn font(&mut self, font: usize, widths: &BTreeMap<u16, f64>) {
+        let upper: BTreeSet<u8> = widths.keys().map(|code| (code >> 8) as u8).collect();
+        let widths: String = widths.iter().map(|(code, width)| format!("{code} [{width}] ")).collect();
+        let ranges: Vec<String> = upper.iter().map(|b| {
+            // Not from 0, as some readers take that for no text at all.
+            let low = if *b == 0 { 0x20 } else { 0 };
+            format!("<{b:02X}{low:02X}> <{b:02X}FF> <{b:02X}{low:02X}>\n")
+        }).collect();
+        let ranges: String = ranges.chunks(100).map(|part| format!("{} beginbfrange\n{}endbfrange\n", part.len(), part.concat())).collect();
+        let map = format!("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n{ranges}endcmap CMapName currentdict /CMap defineresource pop end end");
+        let map = self.stream("", map.as_bytes());
+        let about = self.object(b"<< /Type /FontDescriptor /FontName /Unseen /Flags 4 /FontBBox [0 -200 500 800] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>".to_vec());
+        let below = self.object(format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Unseen /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {about} 0 R /DW 500 /W [{widths}] /CIDToGIDMap /Identity >>").into_bytes());
+        self.objects[font - 1] = format!("<< /Type /Font /Subtype /Type0 /BaseFont /Unseen /Encoding /Identity-H /DescendantFonts [{below} 0 R] /ToUnicode {map} 0 R >>").into_bytes();
     }
     /// Adds to the page. Without one nothing happens.
     pub fn draw(&mut self, command: &Command) {
@@ -159,6 +205,9 @@ impl Writer {
     /// The whole file. The title is what viewers show.
     pub fn finish(mut self, title: &str) -> Vec<u8> {
         self.end_page();
+        for (font, widths) in core::mem::take(&mut self.words).into_values() {
+            self.font(font, &widths);
+        }
         let kids: String = self.pages.iter().map(|p| format!("{p} 0 R ")).collect();
         self.objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
         self.objects[1] = format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", self.pages.len()).into_bytes();
