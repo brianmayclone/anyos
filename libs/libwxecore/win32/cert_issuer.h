@@ -19,7 +19,7 @@ static int issued(ContextPointer child, ContextPointer parent) {
 // `flags` names what to check. What is proven is taken out of it.
 ContextPointer WIN(CertGetIssuerCertificateFromStore, 16)
 CertGetIssuerCertificateFromStore(uintptr_t store, ContextPointer subject, ContextPointer previous, u32 *flags) {
-    enum { SIGNATURE = 1, REVOCATION = 2, TIME = 4, NO_LIST = 0x10000, SELF_SIGNED = 0x80092007u };
+    enum { SIGNATURE = 1, TIME = 2, REVOCATION = 4, NO_LIST = 0x10000, SELF_SIGNED = 0x80092007u };
     if (!subject || !flags || (*flags & ~7u)) {
         if (previous) CertFreeCertificateContext(previous);
         error(BAD_ARGUMENT);

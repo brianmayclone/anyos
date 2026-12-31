@@ -207,10 +207,10 @@ void mainCRTStartup(void) {
     n = sizeof buffer;
     CHECK(CryptDecodeObjectEx(1, "2.5.29.19", leaf, sizeof leaf, 0, NULL, buffer, &n) && !v[0] && !v[1]);
     // A root has no issuer but itself. Without a revocation list that check stays open.
-    U wanted = 4;
+    U wanted = 2;
     CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && GetLastError() == 0x80092007 && !wanted);
-    wanted = 2;
-    CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && wanted == 0x10002);
+    wanted = 4;
+    CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && wanted == 0x10004);
     wanted = 8;
     CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && GetLastError() == 87 && wanted == 8);
     // Stores that exist but are empty, and unknown ones.
