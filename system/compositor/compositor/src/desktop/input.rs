@@ -922,7 +922,7 @@ impl Desktop {
                 // If the clicked window has a modal child, block the click and
                 // redirect focus to the modal child instead.
                 if self.blocked_by_dialog(win_id) {
-                    self.show_with_dialogs(win_id);
+                    // focus_window will walk the chain to the topmost modal
                     self.focus_window(win_id);
                     return;
                 }

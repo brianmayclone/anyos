@@ -56,7 +56,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - On first start, a pencil writes the welcome greeting once in the language chosen during installation. With reduced motion, the complete greeting appears immediately (#3061).
 - You can use anyOS in Polish. File, folder and message counts use Polish plural forms (#3063).
 - In the App Store, Get keeps keyboard focus and responds to clicks even when screenshots finish loading while the mouse button is down (#3027).
-- When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings back its windows, including any dialog that blocks input (#2941).
+- Windows opened by a hidden app stay hidden. Showing the app leaves previously minimized windows minimized. We rolled back a focus change after some Steam launch dialogs stayed black (#3067).
+- Known limitation when showing a hidden app again — a blocking dialog may stay hidden, and an embedded window may keep keyboard focus in another app (#2941).
 - Shell scripts can restart the computer and switch it off with `reboot` and `shutdown`.
 
 ### Files and folders
