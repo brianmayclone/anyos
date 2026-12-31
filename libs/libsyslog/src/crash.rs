@@ -79,9 +79,14 @@ pub fn from_file_name(file: &str) -> Option<(&str, crate::Stamp)> {
     (!name.is_empty()).then_some((name, time))
 }
 
+/// The sentence for a crash. A damaged report may not name its program.
+pub fn sentence(program: &str) -> &'static str {
+    if program.is_empty() { "A program quit unexpectedly." } else { "{} quit unexpectedly." }
+}
+
 /// The text for the clipboard. `t` translates. The original follows unchanged.
 pub fn readable(program: &str, time: &str, report: &str, t: &dyn Fn(&str) -> String) -> String {
-    let mut out = t("{} quit unexpectedly.").replacen("{}", program, 1);
+    let mut out = t(sentence(program)).replacen("{}", program, 1);
     out.push_str("\n\n");
     let mut rows: Vec<(String, String)> = Vec::new();
     rows.push((t("Time"), time.into()));
@@ -118,6 +123,11 @@ pub(crate) mod tests {
         assert!(text.starts_with("Notepad quit unexpectedly.\n\nTime: today\nWhat happened: The program used memory"));
         assert!(text.find("Technical details").unwrap() < text.find("RIP:").unwrap());
         assert!(text.contains("#0: 0x0000000000401000"));
+    }
+
+    #[test]
+    fn a_report_without_a_name_is_still_a_sentence() {
+        assert!(readable("", "today", "  TID: 1", &|s| s.into()).starts_with("A program quit unexpectedly.\n"));
     }
 
     #[test]
