@@ -11,7 +11,7 @@ use super::swing::{self, Held, Pose, Swing, LONG};
 use crate::block;
 use crate::math::*;
 use crate::survival::Outfit;
-use crate::textures::{self, DARK, METAL, SHIRT, SKIN};
+use crate::textures::{self, DARK, HAND, METAL, SHIRT};
 use crate::world::World;
 
 struct Chip {
@@ -52,10 +52,10 @@ impl Grasp {
     /// Colours of the sleeves and of the hands.
     fn cloth(&self) -> [block::Id; 2] {
         match self.gear {
-            Outfit::None => [SHIRT + (self.own % 5) as block::Id, SKIN],
+            Outfit::None => [SHIRT + (self.own % 5) as block::Id, HAND],
             Outfit::Diving => [DARK, DARK],
             Outfit::Suit => [SHIRT + 2, DARK],
-            Outfit::Chitin => [block::COACH, SKIN],
+            Outfit::Chitin => [block::COACH, HAND],
         }
     }
 

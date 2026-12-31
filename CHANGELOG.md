@@ -130,6 +130,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
 - With a 3D card, the shadows of trees move with their boughs in the wind. (#2303)
 - With a 3D card, distant woods and houses darken the land around them, and snow lasts longer in their shade. (#2303)
+- The skin of your own hands has warm, natural tones instead of looking pale in the sun. (#2303)
 
 ## 0.7.10701 (2026-12-31)
 
