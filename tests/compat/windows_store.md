@@ -102,6 +102,26 @@ Check that no installer starts. Repeat on the second results page.
 Press Alt+Left and verify that the search text, page number and visible
 results match those before opening the detail page.
 
+## Switch between PuTTY installer sources (#2899)
+
+Use a fresh English 1024×768 profile with the bundled WinGet catalog,
+network access and Pillow. This check submits `putty` once to Microsoft.
+
+```sh
+python3 tests/compat/store_sources.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-sources
+```
+
+The test opens the Windows review using the keyboard and dismisses it
+with Escape three times. Inspect the source lines in `verify-local.png`
+(WinGet), `verify-live.png` (Microsoft Store) and `verify-restored.png`
+(WinGet again after turning off online search). The automated checks
+compare the source label widths, the product, publisher and version
+area, and the restored review body. They also check the log for unexpected
+installer activity. No installation is approved.
+
+Both catalogs listed PuTTY 0.85.0.0 on 31 December 2026. A change to
+either listing or to the English layout requires reviewing the captures.
+
 ## Slow transfers
 
 On a disposable personal account, request a verified classic package into a
