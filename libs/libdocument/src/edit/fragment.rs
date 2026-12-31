@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: MIT
 //! Parts of a document that are copied, moved and pasted.
 
+use alloc::collections::BTreeSet;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use super::{Editor, Kind, Place, Selection};
 use crate::layout::Address;
-use crate::model::Block;
+use crate::model::{Block, Document, Object, Story, DEEPEST_TABLE};
 
 impl Editor {
     /// The selected part. Rows and cells that are touched come as a whole table.
@@ -34,12 +35,81 @@ impl Editor {
     }
 
     /// Puts blocks in place of the selection. They use styles and pictures of this document.
-    pub fn paste(&mut self, blocks: Vec<Block>) {
-        if blocks.is_empty() {
-            return;
+    /// False if they do not fit there, as tables would be too deep inside of each other.
+    pub fn paste(&mut self, blocks: Vec<Block>) -> bool {
+        if blocks.is_empty() || !self.has_depth_for(&blocks) {
+            return false;
         }
         self.begin(Kind::Other);
+        self.put_in(blocks);
+        true
+    }
+
+    /// Like `paste` with blocks that bring lists or pictures, as one step.
+    pub fn paste_from(&mut self, make: impl FnOnce(&mut Document) -> Vec<Block>) -> bool {
+        self.begin(Kind::Other);
+        let blocks = make(&mut self.document);
+        self.restyled();
+        if blocks.is_empty() || !self.has_depth_for(&blocks) {
+            self.undo();
+            self.redo.clear();
+            return false;
+        }
+        self.put_in(blocks);
+        true
+    }
+
+    fn has_depth_for(&self, blocks: &[Block]) -> bool {
+        self.selection.ends().0.address.path.len() / 3 + depth(blocks) <= DEEPEST_TABLE
+    }
+
+    /// Each mark of a note needs a note of its own, or one text would stand at two places
+    /// and be saved only once. What was cut out keeps its note.
+    fn own_notes(&mut self, blocks: &mut [Block]) {
+        let mut taken = BTreeSet::new();
+        let document = &self.document;
+        for blocks in core::iter::once(&document.body).chain(document.stories.iter().map(|s| &s.blocks)) {
+            crate::layout::each_paragraph(blocks, 0, &[], &mut |_, paragraph| {
+                taken.extend(paragraph.objects().iter().filter_map(|o| match o {
+                    Object::Note { story, .. } => Some(*story),
+                    _ => None,
+                }));
+            });
+        }
+        self.renumber(blocks, &mut taken, 0);
+    }
+
+    fn renumber(&mut self, blocks: &mut [Block], taken: &mut BTreeSet<usize>, depth: usize) {
+        for block in blocks {
+            match block {
+                Block::Paragraph(paragraph) if paragraph.objects().iter().any(|o| matches!(o, Object::Note { .. })) => {
+                    for object in Rc::make_mut(paragraph).objects_mut() {
+                        let Object::Note { story, .. } = object else { continue };
+                        if *story < self.document.stories.len() && taken.insert(*story) {
+                            continue;
+                        }
+                        let mut copy = self.document.stories.get(*story).cloned().unwrap_or_else(|| Story { blocks: alloc::vec![Block::Paragraph(Rc::default())], ..Default::default() });
+                        // Notes in notes. A damaged file can have a circle of them.
+                        if depth < 4 {
+                            self.renumber(&mut copy.blocks, taken, depth + 1);
+                        }
+                        *story = self.document.stories.len();
+                        taken.insert(*story);
+                        self.document.stories.push(copy);
+                    }
+                }
+                Block::Table(table) => {
+                    let cells = Rc::make_mut(table).rows.iter_mut().flat_map(|r| &mut r.cells);
+                    cells.for_each(|cell| self.renumber(&mut cell.blocks, taken, depth));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn put_in(&mut self, mut blocks: Vec<Block>) {
         self.take_out();
+        self.own_notes(&mut blocks);
         let Place { address, at } = self.selection.caret.clone();
         if let [Block::Paragraph(only)] = &blocks[..] {
             if let Some(paragraph) = self.paragraph_mut(&address) {
@@ -56,7 +126,6 @@ impl Editor {
             Some(paragraph) => paragraph.split(at),
             None => return,
         };
-        let mut blocks = blocks;
         // The first paragraph goes on in the line of the caret.
         if let Some(Block::Paragraph(first)) = blocks.first().cloned() {
             if let Some(paragraph) = self.paragraph_mut(&address) {
@@ -96,4 +165,12 @@ impl Editor {
         }
         self.end(Kind::Other);
     }
+}
+
+/// How many tables are inside of each other.
+fn depth(blocks: &[Block]) -> usize {
+    blocks.iter().map(|block| match block {
+        Block::Table(table) => 1 + table.rows.iter().flat_map(|r| &r.cells).map(|c| depth(&c.blocks)).max().unwrap_or(0),
+        _ => 0,
+    }).max().unwrap_or(0)
 }

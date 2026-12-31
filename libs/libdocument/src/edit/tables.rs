@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use super::{Editor, Kind, Place, Selection};
 use crate::layout::Address;
 use crate::length::Length;
-use crate::model::Block;
+use crate::model::{Block, DEEPEST_TABLE};
 use crate::table::{Cell, Merge, Table};
 
 /// The table around the caret.
@@ -20,11 +20,14 @@ pub struct InTable {
 }
 
 impl Editor {
-    pub fn insert_table(&mut self, rows: usize, columns: usize, width: Length) {
+    pub fn insert_table(&mut self, rows: usize, columns: usize, width: Length) -> bool {
+        if self.selection.ends().0.address.path.len() / 3 >= DEEPEST_TABLE {
+            return false;
+        }
         self.begin(Kind::Other);
         self.take_out();
         let Place { address, at } = self.selection.caret.clone();
-        let Some(paragraph) = self.paragraph_mut(&address) else { return };
+        let Some(paragraph) = self.paragraph_mut(&address) else { return false };
         // In an empty paragraph the table takes its place.
         let rest = (!paragraph.is_empty()).then(|| paragraph.split(at));
         let table = Block::Table(Rc::new(Table::new(rows.min(500), columns, width)));
@@ -38,6 +41,7 @@ impl Editor {
         self.selection = Selection::at(Place::new(address.beside(number).inside(0, 0, 0), 0));
         self.settle();
         self.end(Kind::Other);
+        true
     }
 
     pub fn in_table(&self) -> Option<InTable> {

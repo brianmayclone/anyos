@@ -228,7 +228,7 @@ fn random_work() {
                 0 => e.enter(),
                 1 => e.backspace(),
                 2 => e.delete(),
-                3 => e.insert_table(1 + dice(3), 1 + dice(3), 5_000_000),
+                3 => { e.insert_table(1 + dice(3), 1 + dice(3), 5_000_000); }
                 4 => e.add_row(dice(2) == 0),
                 5 => e.add_column(dice(2) == 0),
                 6 => e.remove_row(),
@@ -273,4 +273,44 @@ fn random_work() {
         assert_eq!(shown(&e.document().body), shown(&start));
         assert!(e.document().body.iter().zip(&start).all(|(a, b)| matches!((a, b), (Block::Paragraph(a), Block::Paragraph(b)) if Rc::ptr_eq(a, b))));
     }
+}
+
+#[test]
+fn copied_notes_are_notes_of_their_own() {
+    let mut e = editor(&["abc"]);
+    e.place(place(0, 3), false);
+    e.insert_note(NoteKind::Foot);
+    e.insert("Note");
+    e.select_all();
+    select(&mut e, (0, 0), (0, 6));
+    let copy = e.copy();
+    e.place(place(0, 6), false);
+    assert!(e.paste(copy));
+    let stories = |e: &Editor| -> Vec<usize> {
+        e.paragraph(&Address::body(0)).unwrap().objects().iter().filter_map(|o| if let Object::Note { story, .. } = o { Some(*story) } else { None }).collect()
+    };
+    assert_eq!(stories(&e), [0, 1]);
+    assert_eq!(e.document().stories[0], e.document().stories[1]);
+    e.undo();
+    assert_eq!((stories(&e), e.document().stories.len()), (vec![0], 1));
+    // What was cut keeps its note.
+    select(&mut e, (0, 0), (0, 6));
+    let copy = e.copy();
+    e.delete();
+    e.paste(copy);
+    assert_eq!((stories(&e), e.document().stories.len()), (vec![0], 1));
+}
+
+#[test]
+fn tables_do_not_get_too_deep() {
+    let mut e = editor(&["a"]);
+    for n in 0..12 {
+        assert_eq!(e.insert_table(1, 1, 5_000_000), n < DEEPEST_TABLE);
+    }
+    let table = vec![Block::Table(Rc::new(Table::new(1, 1, 5_000_000)))];
+    assert!(!e.paste(table.clone()));
+    e.place(place(0, 0), false);
+    let before = e.document().clone();
+    assert!(!e.paste_from(|_| Vec::new()));
+    assert_eq!(e.document().body, before.body);
 }

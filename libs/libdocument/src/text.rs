@@ -111,6 +111,9 @@ impl Paragraph {
     pub fn object_at(&self, at: usize) -> Option<&Object> {
         self.text.get(at..)?.starts_with(OBJECT).then(|| self.objects.get(self.objects_before(at)))?
     }
+    pub fn objects_mut(&mut self) -> &mut [Object] {
+        &mut self.objects
+    }
     pub fn object_mut(&mut self, at: usize) -> Option<&mut Object> {
         if !self.text.get(at..)?.starts_with(OBJECT) {
             return None;

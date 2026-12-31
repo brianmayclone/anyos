@@ -242,3 +242,40 @@ impl Document {
         })
     }
 }
+
+impl Document {
+    /// Names of the parts that only a file of `format` can hold.
+    pub fn kept_of(&self, format: &str) -> Vec<String> {
+        fn walk(blocks: &[Block], format: &str, found: &mut Vec<String>) {
+            let mut add = |kept: &Kept| {
+                if kept.format == format && !kept.label.is_empty() && !found.contains(&kept.label) {
+                    found.push(kept.label.clone());
+                }
+            };
+            for block in blocks {
+                match block {
+                    Block::Kept(kept) => add(kept),
+                    Block::Paragraph(paragraph) => paragraph.objects().iter().for_each(|object| {
+                        if let Object::Kept(kept) = object {
+                            add(kept);
+                        }
+                    }),
+                    Block::Table(_) => {}
+                }
+            }
+            for table in blocks.iter().filter_map(|b| if let Block::Table(table) = b { Some(table) } else { None }) {
+                for cell in table.rows.iter().flat_map(|row| &row.cells) {
+                    if let Some(kept) = cell.kept.as_ref().filter(|k| k.format == format && !k.label.is_empty() && !found.contains(&k.label)) {
+                        found.push(kept.label.clone());
+                    }
+                    walk(&cell.blocks, format, found);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for blocks in core::iter::once(&self.body).chain(self.stories.iter().map(|s| &s.blocks)) {
+            walk(blocks, format, &mut found);
+        }
+        found
+    }
+}
