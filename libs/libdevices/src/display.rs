@@ -139,6 +139,33 @@ fn remember(text: &str) -> bool {
 fn state(at: [u8; 3]) -> String {
     sys::windows_driver_status(at).map_or_else(String::new, |[_, state]| state)
 }
+/// Let programs know which cards have a running driver, see
+/// `/System/Drivers/nt.running`.
+pub fn announce() {
+    let tid = process::spawn("/System/bin/wxe", "wxe --refresh-graphics");
+    if tid != 0 && tid != u32::MAX {
+        process::waitpid(tid);
+    }
+}
+/// The kernel had to restart the computer because of the driver that worked
+/// last. There is one card with the desktop, but the note does not name it, so
+/// no driver that is installed now starts again.
+const RESTARTED: &str = "/System/Drivers/nt.failed";
+pub fn settle(cards: &[Hardware]) {
+    if !exists(RESTARTED) {
+        return;
+    }
+    let mut all = fs::read_to_string(ATTEMPTS).unwrap_or_default();
+    for device in cards {
+        if let Some(image) = driver(device) {
+            all = attempts::end(&all, [device.vendor, device.device], &Digests::sha256(&image), false);
+        }
+    }
+    if remember(&all) {
+        fs::unlink(RESTARTED);
+        fs::sync();
+    }
+}
 /// Start the installed driver of a card in the running system. Takes some
 /// seconds.
 pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
@@ -149,7 +176,7 @@ pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
     let before = fs::read_to_string(ATTEMPTS).unwrap_or_default();
     let Some(trying) = attempts::begin(&before, id, &sum) else { return Live::Failed };
     // Without the note a crash could repeat itself for ever.
-    if !remember(&trying) || request(at, device).is_err() {
+    if exists(RESTARTED) || !remember(&trying) || request(at, device).is_err() {
         return Live::Failed;
     }
     let mut end = match sys::start_windows_driver(at) {
@@ -178,6 +205,7 @@ pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
         Live::Kept | Live::Restart => remember(&before),
         // `watch` decides whether it works.
         Live::Active => {
+            announce();
             let [bus, slot, function] = at;
             let command = format!("driverctl graphics-watch {bus:02x}:{slot:02x}.{function}");
             let tid = process::spawn("/System/bin/driverctl", &command);
@@ -200,6 +228,7 @@ pub fn watch(at: [u8; 3], device: &Hardware) -> bool {
         let failed = present() == Some(sum);
         if failed {
             note(false);
+            announce();
         }
         failed
     };

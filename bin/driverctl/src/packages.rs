@@ -160,12 +160,14 @@ pub fn start_all() -> bool {
         println!("error: Administrator rights are needed.");
         return false;
     }
-    for t in sys::driver_targets().into_iter().filter(|t| !t.usb && t.class[0] == 3) {
+    let cards = sys::driver_targets().into_iter().filter(|t| !t.usb && t.class[0] == 3).filter_map(|t| {
         let [bus, slot, function] = t.place;
-        let Some(d) = device(&format!("{bus:02x}:{slot:02x}.{function}")) else { continue };
-        if !display::installed(d.id) {
-            continue;
-        }
+        device(&format!("{bus:02x}:{slot:02x}.{function}")).filter(|d| display::installed(d.id))
+    });
+    let cards: Vec<Device> = cards.collect();
+    let boards: Vec<_> = cards.iter().map(|d| d.board.clone()).collect();
+    display::settle(&boards);
+    for d in cards {
         let live = display::activate(d.at, &d.board);
         println!("driverctl: graphics driver of {:04x}:{:04x}: {:?}", d.id[0], d.id[1], live);
     }
@@ -202,7 +204,10 @@ pub fn remove(line: &str, place: &str) -> bool {
         // -95: the card does not show the desktop, and its driver still runs.
         match sys::start_windows_driver(d.at) {
             -95 => "Removed. The driver stops at the next start.",
-            _ => display::removed(),
+            _ => {
+                display::announce();
+                display::removed()
+            }
         }
     }))
 }
