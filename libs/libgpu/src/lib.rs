@@ -495,7 +495,7 @@ pub fn load_vulkan() -> Option<GpuDrv> {
     }
 }
 
-/// Does not start the graphics service, which would only find the processor.
+/// Starts the graphics service only if it finds a card.
 fn card_with_vulkan() -> bool {
     use libsyscall::vulkan::{CAPS, ONLY_A_CARD};
     let mut caps = [0u8; 256];

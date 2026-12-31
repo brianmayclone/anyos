@@ -1455,7 +1455,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Inventory and optional firmware preparation. Host shader and queue tests do not establish native anyOS acceleration. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Inventory and optional firmware preparation. Host shader and queue tests do not establish native anyOS acceleration. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. NVIDIA's unmodified Windows driver 621.47 started on this card in a VM (#3105). No work, no picture and no restart yet. It never starts by itself.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs",

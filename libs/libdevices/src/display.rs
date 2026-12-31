@@ -1,10 +1,10 @@
 //! Windows packages of graphics cards. They hold gigabytes and the libraries
 //! for programs. `activate` starts one in the running system: the kernel moves
 //! the desktop to the driver, and back if no picture comes. The kernel deletes
-//! the request before it loads the driver, and `attempts` remembers a driver
-//! that failed. An administrator can also ask for one test at the next start.
+//! the request before it loads the driver, and `cards` remembers a driver
+//! that failed and what the user has answered. An administrator can also ask for one test at the next start.
 use super::{
-    t,
+    cards, t,
     windows::{administrator, changed, choice, exists, failed, folder, load, locate, Result},
 };
 use alloc::{format, string::String, vec::Vec};
@@ -13,7 +13,11 @@ use libinf::{
     signature::{Catalog, Crypto},
     Hardware, Inf, Setup,
 };
-use libwindrivers::{attempts, Digests};
+pub use libwindrivers::attempts::{Answer, Rule};
+use libwindrivers::{
+    attempts::{self, Kept, State, Step},
+    Digests,
+};
 
 /// Largest file of a graphics package
 pub(crate) const FILE_LIMIT: u32 = 256 << 20;
@@ -106,8 +110,13 @@ fn line(at: [u8; 3], device: &Hardware, sum: &[u8; 32]) -> String {
 /// Ask for one test of the installed driver at the next start.
 pub fn request(at: [u8; 3], device: &Hardware) -> Result<()> {
     administrator()?;
-    let image = driver(device).ok_or_else(changed)?;
-    let text = line(at, device, &Digests::sha256(&image));
+    let sum = stored_sum(device).ok_or_else(changed)?;
+    order(at, device, &sum, "")
+}
+/// With " live" at its end only the running kernel takes the order. One that a
+/// power cut leaves behind starts nothing.
+fn order(at: [u8; 3], device: &Hardware, sum: &[u8; 32], kind: &str) -> Result<()> {
+    let text = format!("{}{kind}\n", line(at, device, sum).trim_end());
     let saved = fs::write_bytes(REQUEST, text.as_bytes()).is_ok()
         && fs::read_to_vec(REQUEST).is_ok_and(|b| b == text.as_bytes());
     fs::sync();
@@ -122,22 +131,26 @@ pub fn request(at: [u8; 3], device: &Hardware) -> Result<()> {
 pub enum Live {
     /// It runs. If the card shows the desktop, that is on it.
     Active,
-    /// It is stored. anyOS cannot use it for this card yet.
+    /// It is stored. anyOS cannot use it for this card yet, or the user does not
+    /// want that.
     Kept,
+    /// It is stored and can start once the user has agreed.
+    Asks,
     /// Another Windows driver has the card until the next start.
     Restart,
-    /// It gave no picture, now or before. The former driver shows the desktop.
+    /// It did not work, now or before. The former driver shows the desktop.
     Failed,
 }
-const ATTEMPTS: &str = "/System/Drivers/nt.attempts";
-fn remember(text: &str) -> bool {
-    let saved = fs::write_bytes(ATTEMPTS, text.as_bytes()).is_ok()
-        && fs::read_to_string(ATTEMPTS).is_ok_and(|b| b == text);
-    fs::sync();
-    saved
-}
+/// How long a driver has to draw or do its work before it has passed
+const STEADY_SECONDS: u32 = 30;
+/// After that time a crash does not count against it any more.
+const LONG_SECONDS: u32 = 600;
+
 fn state(at: [u8; 3]) -> String {
     sys::windows_driver_status(at).map_or_else(String::new, |[_, state]| state)
+}
+fn stored_sum(device: &Hardware) -> Option<[u8; 32]> {
+    driver(device).map(|image| Digests::sha256(&image))
 }
 /// Let programs know which cards have a running driver, see
 /// `/System/Drivers/nt.running`.
@@ -147,41 +160,71 @@ pub fn announce() {
         process::waitpid(tid);
     }
 }
-/// The kernel could not bring back a picture after the driver that worked last.
-/// There is one card with the desktop, but the note does not name it, so
-/// no driver that is installed now starts again.
-const DARK: &str = "/System/Drivers/nt.failed";
-pub fn settle(cards: &[Hardware]) {
-    if !exists(DARK) {
-        return;
+/// What the settings of a card show
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CardState {
+    pub rule: Rule,
+    pub answer: Answer,
+    /// The stored version did not work.
+    pub given_up: bool,
+    /// anyOS can use the driver for this card in the place where it is. If not,
+    /// there is nothing to ask.
+    pub usable: bool,
+}
+impl CardState {
+    pub fn enabled(&self) -> bool {
+        self.usable && !self.given_up
+            && (self.answer == Answer::Yes || self.answer == Answer::Open && self.rule == Rule::Itself)
     }
-    let mut all = fs::read_to_string(ATTEMPTS).unwrap_or_default();
-    for device in cards {
-        if let Some(image) = driver(device) {
-            all = attempts::end(&all, [device.vendor, device.device], &Digests::sha256(&image), false);
-        }
-    }
-    if remember(&all) {
-        fs::unlink(DARK);
-        fs::sync();
+    /// Nobody has answered yet. After "later" nobody is asked again.
+    pub fn asks(&self) -> bool {
+        self.usable && !self.given_up
+            && (self.answer == Answer::Ask || self.answer == Answer::Open && self.rule == Rule::Asked)
     }
 }
-/// Start the installed driver of a card in the running system. Takes some
-/// seconds.
+/// Reads and checks the stored driver. `None` without one.
+pub fn card(at: [u8; 3], device: &Hardware) -> Option<CardState> {
+    let id = [device.vendor, device.device];
+    let sum = stored_sum(device)?;
+    let kept = cards::read(at);
+    let rule = attempts::rule(id);
+    Some(CardState {
+        rule,
+        answer: kept.answer(id, &sum),
+        given_up: attempts::next(rule, &kept, id, &sum) == Step::GivenUp,
+        usable: rule != Rule::Never && sys::windows_display_usable(at),
+    })
+}
+/// The user switches the driver of a card on, off, or decides later. Only an
+/// administrator can. It does not start or stop here.
+pub fn answer(at: [u8; 3], device: &Hardware, answer: Answer) -> Result<()> {
+    administrator()?;
+    let sum = stored_sum(device).ok_or_else(changed)?;
+    if cards::answer(at, [device.vendor, device.device], sum, answer) { Ok(()) } else { Err(failed()) }
+}
+/// Start the installed driver of a card in the running system, if that is allowed.
+/// Every way to a start but `request` ends here. Takes some seconds.
 pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
     let id = [device.vendor, device.device];
-    // On a real card a driver is only stored. Not even a request is written: a
-    // power cut would leave it for the next start.
-    if !super::names::virtual_card(id[0]) {
+    let rule = attempts::rule(id);
+    if rule == Rule::Never || !sys::windows_display_usable(at) {
         return Live::Kept;
     }
-    let Some(image) = driver(device) else { return Live::Failed };
-    let sum = Digests::sha256(&image);
-    drop(image);
-    let before = fs::read_to_string(ATTEMPTS).unwrap_or_default();
-    let Some(trying) = attempts::begin(&before, id, &sum) else { return Live::Failed };
+    let Some(sum) = stored_sum(device) else { return Live::Failed };
+    let before = cards::read(at);
+    let trying = match attempts::next(rule, &before, id, &sum) {
+        Step::Start(record) => record,
+        Step::Ask => return Live::Asks,
+        Step::GivenUp => return Live::Failed,
+        Step::Off | Step::Never => return Live::Kept,
+    };
     // Without the note a crash could repeat itself for ever.
-    if exists(DARK) || !remember(&trying) || request(at, device).is_err() {
+    if !cards::write(at, &trying) {
+        cards::restore(at, &before);
+        return Live::Failed;
+    }
+    if order(at, device, &sum, " live").is_err() {
+        cards::restore(at, &before);
         return Live::Failed;
     }
     let mut end = match sys::start_windows_driver(at) {
@@ -192,10 +235,9 @@ pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
     };
     let _ = cancel(id);
     if end == Live::Active {
-        // A card without the desktop is still starting. Drivers with 3D, which
-        // bring libraries for programs, may take much longer.
-        let full = choice(&folder(id)).split(|b| *b == b'\n').any(|l| l.starts_with(b"user="));
-        for _ in 0..if full { 1200 } else { 60 } {
+        // A card without the desktop is still starting. The kernel ends a
+        // driver that takes longer.
+        for _ in 0..1300 {
             if state(at) != "starting" {
                 break;
             }
@@ -203,13 +245,13 @@ pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
         }
         end = match state(at) {
             now if now == "running" => Live::Active,
-            now if now.starts_with("stored") => Live::Kept,
             _ => Live::Failed,
         };
     }
     match end {
-        Live::Failed => remember(&attempts::end(&trying, id, &sum, false)),
-        Live::Kept | Live::Restart => remember(&before),
+        Live::Failed => cards::write(at, &trying.with(State::Failed)),
+        // It was not tried.
+        Live::Kept | Live::Asks | Live::Restart => cards::restore(at, &before),
         // `watch` decides whether it works.
         Live::Active => {
             announce();
@@ -222,35 +264,37 @@ pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
     end
 }
 /// Stay with a driver that has started. True once it has failed, false if the
-/// user removed or replaced it.
+/// user removed or replaced it. If this ends early, the driver has not passed.
 pub fn watch(at: [u8; 3], device: &Hardware) -> bool {
     let id = [device.vendor, device.device];
-    let present = || driver(device).map(|image| Digests::sha256(&image));
-    let Some(sum) = present() else { return false };
-    let note = |works| {
-        let all = fs::read_to_string(ATTEMPTS).unwrap_or_default();
-        remember(&attempts::end(&all, id, &sum, works));
+    let Some(sum) = stored_sum(device) else { return false };
+    let record = || match cards::read(at).about(id) {
+        Kept::Known(r) if r.sum == sum => Some(r),
+        _ => None,
     };
     let failed = || {
-        let failed = present() == Some(sum);
-        if failed {
-            note(false);
+        let present = stored_sum(device) == Some(sum);
+        if let Some(r) = record().filter(|_| present) {
+            cards::write(at, &r.with(State::Failed));
             announce();
         }
-        failed
+        present
     };
-    // A driver that hangs or crashes mostly does so at once.
-    for _ in 0..10 {
+    for _ in 0..STEADY_SECONDS {
         process::sleep(1000);
         if state(at) != "running" {
             return failed();
         }
     }
+    let Some(passed) = record().filter(|r| matches!(r.state, State::Trying | State::TryingAgain)) else {
+        return false;
+    };
     let mut seen = sys::windows_driver_revision();
-    note(true);
+    cards::write(at, &passed.passed());
     if state(at) != "running" {
         return failed();
     }
+    let mut seconds = STEADY_SECONDS;
     loop {
         process::sleep(2000);
         let now = sys::windows_driver_revision();
@@ -258,6 +302,12 @@ pub fn watch(at: [u8; 3], device: &Hardware) -> bool {
             return failed();
         }
         seen = now;
+        seconds = seconds.saturating_add(2);
+        if seconds >= LONG_SECONDS && seconds < LONG_SECONDS + 2 {
+            if let Some(r) = record().filter(|r| matches!(r.state, State::Works | State::WorksAgain)) {
+                cards::write(at, &r.with(State::Good));
+            }
+        }
     }
 }
 impl Live {
@@ -266,6 +316,7 @@ impl Live {
         match self {
             Self::Active => "GRAPHICS STARTED",
             Self::Kept => "GRAPHICS STORED",
+            Self::Asks => "GRAPHICS ASKS",
             Self::Restart => "GRAPHICS WAITS",
             Self::Failed => "GRAPHICS FAILED",
         }
@@ -275,6 +326,10 @@ pub fn outcome(live: Live) -> &'static str {
     match live {
         Live::Active => t("Installed and in use.", "Installiert und in Benutzung."),
         Live::Kept => stored(),
+        Live::Asks => t(
+            "Installed. You can switch it on in Device Manager.",
+            "Installiert. Du kannst ihn im Gerätemanager einschalten.",
+        ),
         Live::Restart => t(
             "Installed. Restart the computer to use it.",
             "Installiert. Starte den Computer neu, um ihn zu benutzen.",
@@ -294,7 +349,7 @@ pub fn requested(id: [u16; 2]) -> bool {
 /// stop the whole system, so there only `driverctl package-try` asks for it. A
 /// test that is planned can always be called off.
 pub fn testable(id: [u16; 2]) -> bool {
-    super::names::virtual_card(id[0]) || requested(id)
+    attempts::virtual_card(id[0]) || requested(id)
 }
 /// Call off the test of a device.
 pub fn cancel(id: [u16; 2]) -> Result<()> {

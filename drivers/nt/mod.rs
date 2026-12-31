@@ -5,7 +5,10 @@
 //! `driver.conf`. A driver only gets a device that nothing else claims.
 mod cng;
 mod context;
+#[cfg(feature = "kunit")]
+pub(crate) use context::test_lost_context;
 mod cx;
+pub(crate) mod cards;
 mod dma;
 mod executive;
 mod identities;
@@ -226,7 +229,19 @@ extern "C" fn settled() {
 /// An orderly restart soon after the start is no failure.
 pub(crate) fn leaving() {
     let _ = vfs::delete(STARTS);
+    // What a graphics driver did until here did not end the computer.
+    if vfs::lstat(CARDS).is_ok() {
+        if let Ok(fd) = vfs::open(ENDED, crate::fs::file::FileFlags::CREATE_WRITE) {
+            let _ = vfs::write(fd, b"x");
+            let _ = vfs::close(fd);
+        }
+        vfs::sync_all();
+    }
 }
+/// The records of graphics drivers and the mark of an orderly end, see `cards.rs`
+/// in libdevices
+const CARDS: &str = "/System/Drivers/nt.cards";
+const ENDED: &str = "/System/Drivers/nt.ended";
 
 /// Drivers get physical addresses for their devices.
 static READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -240,7 +255,7 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     let units = Remappers::new(acpi);
     let idle = units.as_ref().is_some_and(|u| u.idle());
     let units = units.map(Remappers::into_owned);
-    wddm::take();
+    wddm::take(false);
     wddm::testing();
     let devices = hardware_list();
     let wanted: Vec<_> = devices
@@ -327,17 +342,17 @@ pub(crate) fn activate(at: Place) -> u32 {
         return LATER;
     }
     // One change at a time for the cards, there and back.
-    let _one = (p.class_code == 3).then(|| DISPLAYS.lock());
+    let _one = (p.class_code == 3).then(|| cards::DISPLAYS.lock());
     let windows = RUNNING.lock().iter().any(|r| place(&r.device) == at);
     *PACKAGES.lock() = None;
     if p.class_code == 3 && !usb::is(&p) {
         return match windows {
-            false => start_display(&p),
+            false => cards::start(&p),
             // Its package was removed: the desktop moves back.
             true if wddm::desktop::on(&p) && !packages().iter().any(|k| {
                 k.class == "display" && k.ids.contains(&(p.vendor_id, p.device_id))
             }) => {
-                return_desktop(&p);
+                cards::return_desktop(&p);
                 // Nothing went wrong.
                 REPORTS.lock().retain(|(other, _)| *other != at);
                 REVISION.fetch_add(1, core::sync::atomic::Ordering::Release);
@@ -397,95 +412,10 @@ pub(crate) fn activate(at: Place) -> u32 {
         }
     }
 }
-/// Held while a graphics card changes its driver
-static DISPLAYS: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(());
-/// Whether drivers with 3D start by themselves on a card without the desktop.
-/// Off until one of them has started and stayed on a real card. The order for
-/// one test at the next start works all the same.
-pub(super) const FULL_STARTS: bool = false;
-/// Whether drivers start by themselves on a card that shows nothing, such as a
-/// second one. Off for the same reason.
-const SECOND_CARDS: bool = false;
-const ONLY_STORED: &str = "stored, anyOS does not start drivers with 3D by itself yet";
-/// Start the ordered driver of a graphics card now. If the card shows the
-/// desktop, that moves to it, and back if no picture comes.
-fn start_display(p: &PciDevice) -> u32 {
-    const NONE: u32 = (-19i32) as u32;
-    const FAILED: u32 = (-5i32) as u32;
-    const KEPT: u32 = (-38i32) as u32;
-    wddm::take();
-    let Some(package) = choose(p).filter(|k| k.class == "display") else { return NONE };
-    // Drivers with 3D bring libraries for programs. To show the desktop they
-    // need the picture in the memory of the card, which does not exist yet.
-    let folder = package.path.rsplit_once('/').map_or("", |(f, _)| f);
-    let notes = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
-    let full = notes.split(|b| *b == b'\n').any(|line| line.starts_with(b"user="));
-    if full && !FULL_STARTS {
-        wddm::forget();
-        report(p, ONLY_STORED.into());
-        return KEPT;
-    }
-    if !wddm::desktop::on(p) {
-        // The firmware's picture cannot come back once a driver had the card.
-        let firmware = crate::drivers::framebuffer::info().is_some_and(|f| f.gop_owner == Some(place(p)));
-        if firmware || bound(p) || !SECOND_CARDS {
-            wddm::forget();
-            return KEPT;
-        }
-        return if launch(package, p) { 0 } else { FAILED };
-    }
-    if full || !wddm::desktop::begin(p) {
-        wddm::forget();
-        report(p, "stored, anyOS cannot show the desktop with this driver yet".into());
-        return KEPT;
-    }
-    if launch(package, p) && wddm::desktop::wait(p) {
-        wddm::desktop::guard();
-        return 0;
-    }
-    return_desktop(p);
-    FAILED
-}
 /// A Windows driver serves this device, or is about to.
 fn serves(p: &PciDevice) -> bool {
     JOBS.lock().iter().any(|(_, d)| place(d) == place(p))
         || RUNNING.lock().iter().any(|r| place(&r.device) == place(p))
-}
-/// The driver that got the desktop at `turn` has ended or hangs.
-fn desktop_lost(p: &PciDevice, turn: u32) {
-    let _one = DISPLAYS.lock();
-    // Meanwhile the user may have removed it, and installed another one.
-    if wddm::desktop::turn() == turn {
-        return_desktop(p);
-    }
-}
-/// The card with the desktop goes back to the driver of anyOS. The caller holds
-/// `DISPLAYS`.
-fn return_desktop(p: &PciDevice) {
-    if !wddm::desktop::leave() {
-        return;
-    }
-    let why = REPORTS.lock().iter().find(|(at, _)| *at == place(p)).map(|(_, text)| text.clone());
-    // A driver that ends by itself resets the card. Not under the next one.
-    let resets = || RUNNING.lock().iter().any(|r| r.leaving && place(&r.device) == place(p));
-    for _ in 0..500 {
-        if !resets() {
-            break;
-        }
-        context::pause(10);
-    }
-    let mut free = !resets();
-    let domain = RUNNING.lock().iter().find(|r| place(&r.device) == place(p)).and_then(|r| r.domain);
-    if unplugged(p) {
-        // Nobody may touch the card once the other driver has it.
-        free &= domain.is_none_or(context::end);
-        if !pci::reset(p, context::pause) {
-            pci::bus_master(p, false);
-        }
-    }
-    wddm::desktop::give_back(p, free);
-    let why = why.filter(|w| w != "running" && w != "starting").unwrap_or_else(|| "no picture in time".into());
-    report(p, alloc::format!("stopped, the former driver shows the desktop: {}", why));
 }
 /// Devices whose Windows driver starts again after a sleep without power. For
 /// the driver that is the same as unplugging the device and plugging it in.
@@ -706,11 +636,10 @@ fn folder() -> Option<String> {
     found.map(|r| r.folder.clone())
 }
 /// Take the device of this driver thread out of service.
-fn release() {
+fn release(own: Option<&'static context::Domain>) {
     let tid = scheduler::current_tid();
     let device = {
         let mut running = RUNNING.lock();
-        let own = context::domain();
         let found = running.iter_mut().find(|r| {
             !r.leaving && (r.thread == tid
                 || matches!((r.domain, own), (Some(a), Some(b)) if core::ptr::eq(a, b)))
@@ -769,7 +698,7 @@ extern "C" fn worker() {
         if RUNNING.lock().iter().any(|r| r.thread == tid) {
             report(&device, why);
         }
-        release();
+        release(context::domain());
     }
     scheduler::exit_current(1);
 }
@@ -788,7 +717,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     if package.class != "display" && image::display(&file) {
         return Err("a display driver starts on an order only".into());
     }
-    let detail = if package.class == "display" && wddm::looks() { 6 } else { package.trace };
+    let detail = if package.class == "display" && wddm::traces() { 6 } else { package.trace };
     trace::level(detail);
     if detail > 0 {
         scheduler::spawn_worker(context::watch, 70, "nt_watch");
@@ -882,6 +811,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let object = if package.class == "wdm" { page.ptr } else { core::ptr::null_mut() };
     core::mem::forget(page);
     if status < 0 {
+        wddm::unregister();
         if let Some(domain) = domain {
             domain.stop();
             domain.exit();

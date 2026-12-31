@@ -5305,6 +5305,8 @@
   "You can use them right away.": "Vous pouvez les utiliser immédiatement.",
   "Stored, not in use": "Enregistré, non utilisé",
   "The graphics driver is stored": "Le pilote graphique est enregistré",
+  "The graphics driver starts after the next restart.": "Le pilote graphique démarrera après le prochain redémarrage.",
+  "Installed. You can switch it on in Device Manager.": "Installé. Vous pouvez l’activer dans le Gestionnaire de périphériques.",
   "Graphics driver": "Pilote graphique",
   "Use the new graphics driver now?": "Utiliser le nouveau pilote graphique ?",
   "The screen may turn black for a moment.": "L’écran peut devenir noir un instant.",

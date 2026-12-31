@@ -6,9 +6,9 @@ use super::{
         memory::{residency::Step, PAGE},
         schedule::{self, abi::*, Action, Item},
     },
-    books::Job,
+    books::{Context, Job},
     line::reached,
-    Engine, Error, Ground, Outcome, Pages, Result, INVALID, MOST_PRIVATE, NO_SPACE,
+    windows, Engine, Error, Ground, Outcome, Pages, Result, INVALID, MOST_PRIVATE, NO_SPACE,
 };
 use alloc::{vec, vec::Vec};
 
@@ -25,14 +25,25 @@ pub(super) enum Wait {
 impl<G: Ground> Engine<G> {
     /// Commands at an address of the program. Returns the name of the work.
     pub fn submit(&mut self, program: u32, context: u32, address: u64, bytes: u32, private: Vec<u8>) -> Result<u64> {
-        let &handle = self.program(program)?.contexts.get(&context).ok_or(INVALID)?;
-        if private.len() > MOST_PRIVATE || bytes == 0 {
+        let from_program = private.len() as u32;
+        self.start_work(program, context, (address, bytes), private, from_program)
+    }
+
+    /// `from_program`: how much of the private data the vendor's library has made
+    pub(super) fn start_work(
+        &mut self, program: u32, context: u32, (address, bytes): (u64, u32), mut private: Vec<u8>, from_program: u32,
+    ) -> Result<u64> {
+        let &Context { handle, wants } = self.program(program)?.contexts.get(&context).ok_or(INVALID)?;
+        let room = private.len().max(wants.private_bytes as usize);
+        if room > MOST_PRIVATE || bytes == 0 {
             return Err(INVALID);
         }
+        // The driver uses all of it, however little the program has sent.
+        private.resize(room, 0);
         let job = self.next_job;
         self.scheduler.push(context, Item::Run { job })?;
         self.next_job += 1;
-        self.jobs.insert(job, Job { program, context: handle, address, bytes, private, again: false });
+        self.jobs.insert(job, Job { program, context: handle, address, bytes, private, from_program, again: false });
         self.turn();
         Ok(job)
     }
@@ -134,9 +145,9 @@ impl<G: Ground> Engine<G> {
                 context: job.context,
                 address: job.address,
                 bytes: job.bytes,
-                private: job.private.as_ptr() as u64,
+                private: list(&job.private),
                 private_bytes: job.private.len() as u32,
-                program_private_bytes: job.private.len() as u32,
+                program_private_bytes: job.from_program,
                 number,
                 node: start.engine as u32,
                 flags: if job.again { SUBMIT_AGAIN } else { 0 },
@@ -242,12 +253,18 @@ impl<G: Ground> Engine<G> {
         let place = self.memory.want(self.tables).ok().and_then(|_| self.memory.place(self.tables));
         self.off = status != 0 || !again || place != Some(self.books.base);
         if !self.off {
-            self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0 || self.write_system().is_err();
+            self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0
+                || windows::show(&self.ground, self.adapter, &self.books.card, 0, &self.tables_shown).is_err()
+                || self.bring_own_again().is_err()
+                || self.write_system(true).is_err();
         }
         if !self.off {
             if let Some(root) = self.books.pager.as_ref().map(|p| p.tables().root()) {
                 self.set_root(self.books.context, root);
             }
+            // If the card hangs again here, it comes back to this place and gives up.
+            self.off = core::mem::replace(&mut self.again, true) || self.fill_own().is_err();
+            self.again = false;
         }
         if self.off { Error::Off } else { Error::Lost }
     }

@@ -12,6 +12,8 @@ use core::mem::size_of;
 /// DXGK_SEGMENTFLAGS
 const APERTURE: u32 = 1 << 0;
 const PROCESSOR: u32 = 1 << 2;
+const LARGE_PAGES: u32 = 1 << 11;
+const WINDOW: u32 = 1 << 13;
 /// An entry of a page table has five bits for a segment, and 0 is the computer.
 const MOST_SEGMENTS: u32 = 31;
 const MOST_LEVELS: u32 = 6;
@@ -57,8 +59,12 @@ pub fn discover(mut ask: impl FnMut(&Query) -> u32) -> Result<Card> {
         // Large enough, aligned, and any bits make a valid structure.
         .map(|words| unsafe { words.as_ptr().cast::<Segment>().read() })
         .collect();
-    // Holes, protected parts and pictures of the firmware are not handled yet.
-    let plain = |s: &Segment| s.size != 0 && s.invalid_ranges == 0 && s.protected_size == 0 && s.firmware_ranges == 0;
+    // Holes and pictures of the firmware are not handled yet.
+    let protected = |s: &Segment| {
+        let end = s.protected_start.checked_add(s.protected_size);
+        s.protected_size == 0 || (s.protected_start % 4096 == 0 && end.is_some_and(|end| end <= s.size & !4095))
+    };
+    let plain = |s: &Segment| s.size != 0 && s.invalid_ranges == 0 && protected(s) && s.firmware_ranges == 0;
     let known = |index: Option<u32>| index.map_or(true, |i| i < count);
     if !segments.iter().all(plain) || !known(paging.paging_segment.index()) || paging.paging_bytes == 0 {
         return Err(Error::Invalid);
@@ -96,8 +102,19 @@ impl Segment {
     pub fn aperture(&self) -> bool {
         self.flags & APERTURE != 0
     }
+    /// What lies here begins and ends at such a boundary.
+    pub fn step(&self) -> u64 {
+        if self.flags & LARGE_PAGES != 0 { 64 * 1024 } else { 4096 }
+    }
     pub fn seen_by_processor(&self) -> bool {
         self.flags & PROCESSOR != 0 && self.cpu != 0
+    }
+    /// The addresses of the computer in which the driver shows parts of it on demand:
+    /// start and length. Never both this and `seen_by_processor`.
+    pub fn window(&self) -> Option<(u64, u64)> {
+        let there = self.flags & (WINDOW | PROCESSOR) == WINDOW && self.cpu != 0 && self.window_pages != 0;
+        let bytes = u64::from(self.window_pages) * self.step();
+        (there && self.cpu.checked_add(bytes).is_some()).then_some((self.cpu, bytes))
     }
 }
 
@@ -107,7 +124,15 @@ impl Card {
     }
 
     pub fn memory(&self) -> residency::Memory {
-        let segment = |s: &Segment| residency::Segment { heap: Heap::new(s.size), aperture: s.flags & APERTURE != 0 };
+        let segment = |s: &Segment| {
+            let mut heap = Heap::new(s.size);
+            if s.protected_size != 0 {
+                // Kept for protected video. `discover` has checked that it lies inside.
+                let done = heap.claim(s.protected_start, s.protected_size);
+                debug_assert!(done.is_ok());
+            }
+            residency::Segment { heap, aperture: s.aperture() }
+        };
         residency::Memory::new(self.segments.iter().map(segment).collect())
     }
 }

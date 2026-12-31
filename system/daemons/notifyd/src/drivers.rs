@@ -2,7 +2,7 @@
 //! package is announced once per device, not on every start.
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, i18n::either as t, sys};
-use libdevices::display;
+use libdevices::cards;
 
 /// Announced devices and packages, one per line
 const KNOWN: &str = "/System/Drivers/nt.known";
@@ -100,8 +100,8 @@ impl Watch {
     }
     pub fn poll(&mut self) -> Vec<(&'static str, String)> {
         // The computer stopped while it tried the driver of a graphics card.
-        if !core::mem::replace(&mut self.looked, true) && !display::unreported().is_empty() {
-            display::mark_reported();
+        if !core::mem::replace(&mut self.looked, true) && !cards::unreported().is_empty() {
+            cards::mark_reported();
             return alloc::vec![gave_up()];
         }
         let revision = sys::windows_driver_revision();

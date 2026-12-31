@@ -14,8 +14,8 @@ use super::{
 };
 use alloc::vec::Vec;
 
-/// The start of the first window. The second one follows it directly.
-const WINDOWS: u64 = 1 << 30;
+/// The longest window
+const LONGEST: u64 = 1 << 30;
 
 /// New entries for one table, so that much memory needs no long list
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +53,10 @@ pub enum Operation {
     /// The driver writes what its own memory starts with. `address`: where the
     /// system sees it.
     Init { allocation: u32, at: Place, address: u64 },
-    /// The same with data of the driver at `private`, which it keeps meanwhile
+    /// The driver hears where memory is now that the card uses without page tables, or
+    /// that it goes away.
+    Residency { allocation: u32, at: Option<Place> },
+    /// Like `Init`, with data of the driver at `private`, which it keeps meanwhile
     Context { address: u64, bytes: u64, private: u64, private_bytes: u32 },
 }
 
@@ -64,30 +67,55 @@ pub trait Book {
     fn page(&self, allocation: u32, index: u64) -> Option<u64>;
     /// Every range where a program sees it, with the number of its space
     fn uses(&self, allocation: u32) -> Vec<(u32, Range)>;
-    fn leaves(&self, space: u32, at: u64, end: u64) -> Result<Vec<Update>>;
+    fn leaves(&self, space: Option<u32>, at: u64, end: u64) -> Result<Vec<Update>>;
+    /// A segment that only shows memory of the computer. Page tables then name these
+    /// pages directly and not their place in the segment.
+    fn aperture(&self, segment: u32) -> bool;
+    /// Parts of the card use it without page tables, so it also has to be in the
+    /// aperture itself, such as a picture for an output.
+    fn physical(&self, allocation: u32) -> bool;
+    /// The driver wants to hear where it is, and nobody else tells it.
+    fn told(&self, _allocation: u32) -> bool {
+        false
+    }
     /// Where a page table lies, as the driver counts
     fn table(&self, place: Place) -> Option<Physical>;
 }
 
 pub struct Pager {
     tables: Tables,
+    /// Of the first window. The second one follows it directly.
+    start: u64,
     window: u64,
+    buffers: u64,
 }
 
 impl Pager {
-    /// `window`: how much goes in one copy. Before anything else, the root has to be
+    /// `start`: a free address, see `room`. `window`: how much goes in one copy. Before anything else, the root has to be
     /// emptied with `empty`, and what comes back here goes through `pointers`.
     /// `buffers`: room behind the windows for the paging buffers, see `buffer`.
     pub fn new(
-        levels: &[Level], bits: u32, root: Place, window: u64, buffers: u64,
+        levels: &[Level], bits: u32, root: Place, start: u64, (window, buffers): (u64, u64),
         make: impl FnMut(u64) -> Result<Place>, undo: impl FnMut(Place, u64),
     ) -> Result<(Self, Vec<Update>)> {
-        if window == 0 || window % PAGE != 0 || window > WINDOWS || buffers % PAGE != 0 || buffers > WINDOWS {
+        if window == 0 || window % PAGE != 0 || window > LONGEST || buffers % PAGE != 0 || buffers > LONGEST {
             return Err(Error::Invalid);
         }
         let mut tables = Tables::new(levels, bits, root)?;
-        let made = tables.cover(WINDOWS, WINDOWS + 2 * window + buffers, make, undo)?;
-        Ok((Self { tables, window }, made))
+        let made = tables.cover(start, start + Self::room(window, buffers), make, undo)?;
+        Ok((Self { tables, start, window, buffers }, made))
+    }
+    /// How many addresses it needs in one piece, with the same numbers as for `new`
+    pub fn room(window: u64, buffers: u64) -> u64 {
+        2 * window + buffers
+    }
+    pub fn windows(&self) -> (u64, u64) {
+        (self.start, self.start + Self::room(self.window, self.buffers))
+    }
+    /// They belong to the windows, and to nothing of the driver.
+    pub fn touches(&self, at: u64, end: u64) -> bool {
+        let (start, stop) = self.windows();
+        at < stop && start < end
     }
 
     /// Lets the system see a whole allocation, which both windows have to hold.
@@ -96,17 +124,18 @@ impl Pager {
         if bytes > 2 * self.window {
             return Err(Error::NoSpace);
         }
-        let first = Entry::page(Physical::card(place).ok_or(Error::Invalid)?, true, false).ok_or(Error::Invalid)?;
         let mut list = Vec::new();
-        self.point(&mut list, book, (allocation, 0), WINDOWS, bytes, |i, _| Some(Entries::Rising(ahead(first, i))))?;
-        list.push(Operation::Flush { space: None, start: WINDOWS, end: WINDOWS + bytes });
-        Ok((WINDOWS, list))
+        self.point(&mut list, book, (allocation, 0), self.start, bytes, |i, count| {
+            shown(book, allocation, place, i, count, (true, false))
+        })?;
+        list.push(Operation::Flush { space: None, start: self.start, end: self.start + bytes });
+        Ok((self.start, list))
     }
 
     /// The driver writes addresses of the paging buffer into it, so the card has to
     /// see it. Returns where, and the changes. `memory` is in one piece.
     pub fn buffer(&self, memory: Physical, bytes: u64, book: &impl Book) -> Result<(u64, Vec<Operation>)> {
-        let at = WINDOWS + 2 * self.window;
+        let at = self.start + 2 * self.window;
         let first = Entry::page(memory, true, false).ok_or(Error::Invalid)?;
         let mut list = Vec::new();
         for update in self.tables.leaves(at, at + bytes)? {
@@ -121,6 +150,10 @@ impl Pager {
     pub fn tables(&self) -> &Tables {
         &self.tables
     }
+    /// For more addresses of the system. The windows stay.
+    pub fn tables_mut(&mut self) -> &mut Tables {
+        &mut self.tables
+    }
 
     /// All operations for these steps. `Gone` needs none. After an error nothing
     /// may run, but `Memory` has moved the allocation already: the caller gives
@@ -132,17 +165,21 @@ impl Pager {
             match *step {
                 Step::Hide { allocation } => {
                     for (space, range) in book.uses(allocation) {
-                        view(&mut list, book, space, &range, None)?;
+                        view(&mut list, book, Some(space), &range, None)?;
+                    }
+                    if book.told(allocation) {
+                        list.push(Operation::Residency { allocation, at: None });
                     }
                 }
                 Step::Show { allocation, at } => {
                     for (space, range) in book.uses(allocation) {
-                        view(&mut list, book, space, &range, Some(at))?;
+                        view(&mut list, book, Some(space), &range, Some(at))?;
                     }
                 }
                 Step::Save { allocation, from } => self.copy(&mut list, book, allocation, from, Some(false))?,
                 Step::Load { allocation, to } => self.copy(&mut list, book, allocation, to, Some(true))?,
                 Step::Clear { allocation, to } => self.copy(&mut list, book, allocation, to, None)?,
+                Step::Attach { allocation, .. } | Step::Detach { allocation, .. } if !book.physical(allocation) => {}
                 Step::Attach { allocation, to } => {
                     list.push(Operation::Attach { allocation, at: to, bytes: size(book, allocation)? });
                 }
@@ -150,6 +187,12 @@ impl Pager {
                     list.push(Operation::Detach { allocation, at: from, bytes: size(book, allocation)? });
                 }
                 Step::Gone { .. } => {}
+            }
+            // After its content is there
+            if let Step::Load { allocation, to } | Step::Clear { allocation, to } | Step::Attach { allocation, to } = *step {
+                if book.told(allocation) {
+                    list.push(Operation::Residency { allocation, at: Some(to) });
+                }
             }
         }
         Ok(list)
@@ -160,7 +203,7 @@ impl Pager {
         &self, list: &mut Vec<Operation>, book: &impl Book, allocation: u32, place: Place, to_card: Option<bool>,
     ) -> Result<()> {
         let all = size(book, allocation)?;
-        let (card, computer) = (WINDOWS, WINDOWS + self.window);
+        let (card, computer) = (self.start, self.start + self.window);
         let mut offset = 0;
         while offset < all {
             let bytes = self.window.min(all - offset);
@@ -242,34 +285,37 @@ pub fn pointers(
 /// Makes one range of a program show memory at `place`, or nothing. Also for a
 /// new mapping of an allocation, with the place where it is at that time.
 pub fn view(
-    list: &mut Vec<Operation>, book: &impl Book, space: u32, range: &Range, place: Option<Place>,
+    list: &mut Vec<Operation>, book: &impl Book, space: Option<u32>, range: &Range, place: Option<Place>,
 ) -> Result<()> {
     let end = range.start + range.size;
+    let mut mapped = None;
     let first = match (range.what, place) {
         (What::Zero, _) => Entries::Same(Entry::EMPTY),
         (What::Computer { address }, _) => {
             Entries::Rising(Entry::page(Physical::computer(address), true, false).ok_or(Error::Invalid)?)
         }
         (What::Memory { offset, write, execute, .. }, Some(place)) => {
-            let at = Place { offset: place.offset.checked_add(offset).ok_or(Error::Invalid)?, ..place };
-            let at = Physical::card(at).ok_or(Error::Invalid)?;
-            Entries::Rising(Entry::page(at, write, execute).ok_or(Error::Invalid)?)
+            mapped = Some((place, offset / PAGE, (write, execute)));
+            Entries::Same(Entry::INVALID)
         }
         _ => Entries::Same(Entry::INVALID),
     };
     for update in book.leaves(space, range.start, end)? {
         let index = (update.base + u64::from(update.first) * PAGE - range.start) / PAGE;
-        let entries = match &first {
-            Entries::Rising(first) => Entries::Rising(ahead(*first, index)),
-            other => other.clone(),
+        let entries = match (&first, mapped, range.what) {
+            (_, Some((place, first, rights)), What::Memory { allocation, .. }) => {
+                shown(book, allocation, place, first + index, update.count.into(), rights).ok_or(Error::Invalid)?
+            }
+            (Entries::Rising(first), ..) => Entries::Rising(ahead(*first, index)),
+            (other, ..) => other.clone(),
         };
         let (of, protection) = match range.what {
             What::Memory { allocation, offset, protection, .. } => (Some((allocation, offset + index * PAGE)), protection),
             _ => (None, 0),
         };
-        list.push(change(book, Some(space), &update, range.start + index * PAGE, entries, of, protection)?);
+        list.push(change(book, space, &update, range.start + index * PAGE, entries, of, protection)?);
     }
-    list.push(Operation::Flush { space: Some(space), start: range.start, end });
+    list.push(Operation::Flush { space, start: range.start, end });
     Ok(())
 }
 
@@ -280,6 +326,19 @@ fn change(
     let table = book.table(update.table).ok_or(Error::Invalid)?;
     let Update { level, first, count, .. } = *update;
     Ok(Operation::Update { space, level, table, address, first, count, entries, of, protection })
+}
+
+/// Entries for some pages of an allocation that lies at `place`. `rights`: to write
+/// and to execute
+fn shown(
+    book: &impl Book, allocation: u32, place: Place, first: u64, count: u64, (write, execute): (bool, bool),
+) -> Option<Entries> {
+    if book.aperture(place.segment) {
+        let page = |i| Entry::page(Physical::computer(book.page(allocation, i)?), write, execute);
+        return Some(Entries::Each((first..first + count).map(page).collect::<Option<Vec<_>>>()?));
+    }
+    let at = Place { offset: place.offset.checked_add(first.checked_mul(PAGE)?)?, ..place };
+    Some(Entries::Rising(Entry::page(Physical::card(at)?, write, execute)?))
 }
 
 fn ahead(first: Entry, pages: u64) -> Entry {

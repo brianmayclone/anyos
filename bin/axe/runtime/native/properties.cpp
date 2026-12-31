@@ -47,7 +47,7 @@ static void load(const char *path) {
 // Whether anyOS offers a graphics card, see docs/graphics-api.md. If not, the
 // processor draws, with the same interface.
 static bool graphics_card() {
-  enum { VULKAN = 0x4159564e, CAPS = 7, ONLY_A_CARD = 1 };  // Lavapipe is here already, so no service for the processor.
+  enum { VULKAN = 0x4159564e, CAPS = 7, ONLY_A_CARD = 1 };  // Lavapipe is here already, so only a card counts.
   uint32_t caps[64] = {};
   return syscall(VULKAN, caps, sizeof caps, ONLY_A_CARD, 0, CAPS, 0) >= 156 && caps[4] && caps[38];  // The driver asks for the same.
 }

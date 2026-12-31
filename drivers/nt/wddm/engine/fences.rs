@@ -3,7 +3,7 @@
 //! it has locked. Whoever calls this puts the pages into the program and takes
 //! them out again before it gives them back here.
 use super::{
-    super::memory::{space::{Range, What}, PAGE},
+    super::memory::PAGE,
     books::Fence,
     Engine, Ground, Pages, Result, CONFLICT, INVALID, NO_SPACE,
 };
@@ -30,24 +30,14 @@ impl<G: Ground> Engine<G> {
         if self.fences.values().filter(|f| f.owner == program).count() >= MOST_FENCES {
             return Err(NO_SPACE);
         }
-        let page = self.ground.pages(PAGE).ok_or(NO_SPACE)?;
-        number(&page).store(value, Ordering::Release);
-        let what = What::Computer { address: page.physical() };
-        let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
-        let at = p.space.find(PAGE, PAGE, 0, 0)?;
-        p.space.reserve(at, PAGE)?;
-        p.space.set(at, PAGE, what, 0)?;
-        let result = self.show_range(program, Range { start: at, size: PAGE, what });
-        let id = result.and_then(|_| self.add_fence(value));
-        // The card may see the page even now.
-        let fence = Fence { owner: program, page, at };
-        match id {
+        let (page, at) = self.lend_pages(program, PAGE, |page| number(page).store(value, Ordering::Release))?;
+        match self.add_fence(value) {
             Ok(id) => {
-                self.fences.insert(id, fence);
+                self.fences.insert(id, Fence { owner: program, page, at });
                 Ok((id, at))
             }
             Err(why) => {
-                self.end_fence(fence);
+                self.take_pages(program, page, at, PAGE);
                 Err(why)
             }
         }
@@ -61,18 +51,9 @@ impl<G: Ground> Engine<G> {
         if let Some(fence) = self.fences.remove(&id) {
             // Its last value counts for those who wait.
             let _ = self.scheduler.signal(id, number(&fence.page).load(Ordering::Acquire));
-            self.end_fence(fence);
+            self.take_pages(fence.owner, fence.page, fence.at, PAGE);
         }
     }
-    fn end_fence(&mut self, fence: Fence<G::Pages>) {
-        self.quiet(fence.owner);
-        // After a reset there is nothing to take back.
-        let _ = self.take_back(fence.owner, fence.at, PAGE);
-        if self.off {
-            core::mem::forget(fence.page);
-        }
-    }
-
     /// The highest value of all, which says that the card has lost its work
     pub(super) fn end_fences(&mut self) {
         for &id in self.fences.keys() {
@@ -123,20 +104,24 @@ impl<G: Ground> Engine<G> {
         let place = self.memory.place(id).map(|p| (p, &self.books.card.segments[p.segment as usize]));
         match place {
             Some((place, segment)) if !segment.aperture() => {
-                if !segment.seen_by_processor() {
+                if let Some(shown) = a.seen {
+                    return Ok(Seen::Card { physical: shown.physical, bytes: a.bytes });
+                }
+                if !segment.seen_by_processor() && segment.window().is_none() {
                     return Err(CONFLICT);
                 }
-                let physical = segment.cpu.checked_add(place.offset).ok_or(INVALID)?;
+                let what = (place.segment, place.offset, a.bytes);
+                let mut windows = self.windows.borrow_mut();
+                let shown = windows.open(&self.ground, self.adapter, &self.books.card, a.handle, what)?;
                 // Only the ground knows what belongs to the card.
-                if a.seen.is_none() {
-                    if !self.ground.hold(physical, a.bytes) {
-                        return Err(INVALID);
-                    }
-                    a.seen = Some(physical);
+                if !self.ground.hold(shown.physical, a.bytes) {
+                    windows.close(&self.ground, self.adapter, &self.books.card, &shown);
+                    return Err(INVALID);
                 }
-                Ok(Seen::Card { physical, bytes: a.bytes })
+                a.seen = Some(shown);
+                Ok(Seen::Card { physical: shown.physical, bytes: a.bytes })
             }
-            _ => Ok(Seen::Pages(a.pages.iter().map(|p| p.physical()).collect())),
+            _ => Ok(Seen::Pages((0..a.list.len()).map_while(|i| a.page(i)).collect())),
         }
     }
     pub fn unlock(&mut self, program: u32, id: u32) -> Result<()> {
@@ -150,8 +135,9 @@ impl<G: Ground> Engine<G> {
     }
     pub(super) fn forget_seen(&mut self, id: u32) {
         if let Some(a) = self.books.allocations.get_mut(&id) {
-            if let Some(physical) = a.seen.take() {
-                self.ground.let_go(physical, a.bytes);
+            if let Some(shown) = a.seen.take() {
+                self.ground.let_go(shown.physical, a.bytes);
+                self.close_shown(&shown);
             }
         }
     }

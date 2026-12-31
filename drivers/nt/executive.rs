@@ -75,6 +75,8 @@ fn hold(resource: u64, wait: u8, shared: bool) -> u8 {
     context::wait((wait == 0).then_some(0), || try_hold(resource, shared)).into()
 }
 unsafe extern "win64" fn resource_new(p: *mut u8) -> u32 {
+    // A driver that ended may have held one at the same place.
+    HOLDS.lock().retain(|h| h.resource != p as u64);
     p.write_bytes(0, 0x68);
     OK
 }
@@ -396,9 +398,9 @@ unsafe extern "win64" fn process_find(_number: u64, out: *mut u64) -> u32 {
     out.write(0);
     NO_PROCESS
 }
-/// A token that no function here accepts for anything
+/// The token of everybody. `wddm/tokens.rs` answers questions about it.
 static TOKEN: [u64; 8] = [0; 8];
-extern "win64" fn token() -> u64 {
+pub(super) extern "win64" fn token() -> u64 {
     TOKEN.as_ptr() as u64
 }
 static BUGCHECK: [u64; 5] = [0; 5];

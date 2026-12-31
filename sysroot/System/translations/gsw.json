@@ -5151,6 +5151,8 @@
   "You can use them right away.": "Du chasch si sofort bruuche.",
   "Stored, not in use": "Abgleit, nöd im Gebruuch",
   "The graphics driver is stored": "De Grafiktriiber isch abgleit",
+  "The graphics driver starts after the next restart.": "De Grafiktriiber startet nach em nächschte Neustart.",
+  "Installed. You can switch it on in Device Manager.": "Installiert. Du chasch en im Grätemanager iischalte.",
   "Graphics driver": "Grafiktriiber",
   "Graphics card": "Grafikcharte",
   "Use the new graphics driver now?": "Neue Grafiktriiber jetzt bruuche?",

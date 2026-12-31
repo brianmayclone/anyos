@@ -352,7 +352,8 @@ pub fn install(address: &str) -> Result<()> {
                 return Ok(());
             }
             display::Live::Active => println!("DRIVER DONE {version}"),
-            display::Live::Kept => println!("DRIVER STORED {version}"),
+            // The question comes at the desktop, not from an update.
+            display::Live::Kept | display::Live::Asks => println!("DRIVER STORED {version}"),
             display::Live::Restart => println!("DRIVER RESTART {version}"),
         }
         windows::keep();

@@ -72,6 +72,19 @@ pub struct MmuCaps {
     pub legacy: u32,
 }
 
+/// Bits of `MmuCaps::flags`
+pub mod can {
+    pub const READ_ONLY: u32 = 1 << 0;
+    pub const NO_EXECUTE: u32 = 1 << 1;
+    pub const ZERO: u32 = 1 << 2;
+    pub const COHERENT: u32 = 1 << 4;
+    /// Tables of a program change only while nothing of it runs.
+    pub const ONLY_IDLE: u32 = 1 << 5;
+    /// An entry one level above the pages names two tables: one for small pages and
+    /// one for those of 64 KiB.
+    pub const TWO_TABLES: u32 = 1 << 7;
+}
+
 /// DXGK_PAGE_TABLE_LEVEL_DESC
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -325,6 +338,22 @@ impl Entry {
         Some(entry)
     }
 
+    /// Without the bits that the card does not know. Where it cannot answer with
+    /// zero, it finds nothing.
+    pub fn fit(mut self, flags: u32) -> Self {
+        for (known, bit) in [
+            (can::READ_ONLY, Self::READ_ONLY),
+            (can::NO_EXECUTE, Self::NO_EXECUTE),
+            (can::ZERO, Self::ZERO),
+            (can::COHERENT, Self::COHERENT),
+        ] {
+            if flags & known == 0 {
+                self.flags &= !bit;
+            }
+        }
+        self
+    }
+
     /// The table below, for the higher levels
     pub fn table(at: Physical) -> Option<Self> {
         if at.segment.0 > 31 || at.offset % super::PAGE != 0 {
@@ -372,6 +401,19 @@ pub struct InitContext {
     /// Where the processor sees it. Only for memory in an aperture, and not used.
     pub seen: u64,
     pub address: u64,
+}
+
+/// ExplicitResidencyNotification in DXGK_ALLOCATIONINFOFLAGS: the driver has to hear
+/// where such memory is, or that it is gone.
+pub const TELL_PLACE: u32 = 0x1_0000;
+
+/// DXGK_BUILDPAGINGBUFFER_NOTIFYRESIDENCY. `place` is all zero when it goes away.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Residency {
+    pub allocation: u64,
+    pub place: Physical,
+    pub there: u32,
 }
 
 /// DXGK_BUILDPAGINGBUFFER_UPDATECONTEXTALLOCATION
@@ -426,6 +468,29 @@ pub struct UpdateTable {
     pub first_address: u64,
 }
 
+/// DXGKARG_MAPCPUHOSTAPERTURE. `window` and `memory` are lists of pages, counted in
+/// the size of the segment's pages from the start of the window and of the segment.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MapWindow {
+    pub allocation: u64,
+    pub segment: u16,
+    pub adapter: u16,
+    pub count: u64,
+    pub window: u64,
+    pub memory: u64,
+}
+
+/// DXGKARG_UNMAPCPUHOSTAPERTURE
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct UnmapWindow {
+    pub count: u64,
+    pub window: u64,
+    pub segment: u16,
+    pub adapter: u16,
+}
+
 /// DXGK_BUILDPAGINGBUFFER_FLUSHTLB
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -474,6 +539,7 @@ pub union Work {
     pub unmap: UnmapAperture,
     pub init: InitContext,
     pub context: UpdateContext,
+    pub residency: Residency,
     pub reserved: [u32; 64],
 }
 

@@ -2284,6 +2284,8 @@
   "You can use them right away.": "Możesz od razu z nich korzystać.",
   "Stored, not in use": "Zapisany, nieużywany",
   "The graphics driver is stored": "Sterownik graficzny jest zapisany",
+  "The graphics driver starts after the next restart.": "Sterownik graficzny uruchomi się po następnym restarcie.",
+  "Installed. You can switch it on in Device Manager.": "Zainstalowany. Możesz go włączyć w Menedżerze urządzeń.",
   "Graphics driver": "Sterownik graficzny",
   "Use the new graphics driver now?": "Użyć teraz nowego sterownika graficznego?",
   "The screen may turn black for a moment.": "Ekran może na chwilę zrobić się czarny.",

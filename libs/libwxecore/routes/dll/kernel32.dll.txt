@@ -758,6 +758,7 @@ WxeConsoleScreen=win32:console:screen-info
 WxeConsoleOpen=win32:console:open
 WxePseudoConsole=win32:console:pseudo
 WxeDisplayDriver=win32:display-driver
+WxeGraphicsWorker=win32:graphics-worker
 WxeConsoleClose=win32:console:close
 WxeConsoleKeys=win32:console:keys
 WxeConsoleLine=win32:console:read-con-w

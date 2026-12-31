@@ -101,6 +101,8 @@ pub(crate) mod sharing;
 mod small_heap;
 #[cfg(target_arch = "x86_64")]
 mod display_driver;
+#[cfg(target_arch = "x86_64")]
+mod graphics_worker;
 mod region_info;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod system_region;
@@ -320,6 +322,8 @@ struct WxeProcessState {
     throttling: [u32; 2],
     pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
+    /// First thread of the Windows program that has started this one
+    creator: Option<u32>,
     session: u32,
     /// Without a desktop, see `background`
     background: bool,
@@ -374,14 +378,32 @@ struct WxeProcessState {
 static WXE_PROCESSES: Spinlock<Vec<WxeProcessState>> = Spinlock::new(Vec::new());
 
 pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16, console: bool, boost: i8) {
-    if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+    let own = current_process_pd();
+    let mut table = WXE_PROCESSES.lock();
+    let creator = table.iter().find(|p| Some(p.pd) == own).and_then(|p| p.identity).map(|i| i.0);
+    if let Some(process) = table.iter_mut().find(|p| p.pd == pd) {
         process.boost = boost;
         process.ui.input_idle |= console;
         process.identity = Some((pid, uid));
+        process.creator = creator;
         process.handles.status.uid.store(u32::from(uid), core::sync::atomic::Ordering::Relaxed);
         process.handles.status.wow64
             .store(process.pe32_imports.is_some(), core::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// First thread of the Windows program that has started the calling one. It may
+/// have ended, but no other program gets its number.
+fn creator() -> Option<u32> {
+    let own = current_process_pd()?;
+    WXE_PROCESSES.lock().iter().find(|p| p.pd == own)?.creator
+}
+
+/// Whether the calling program is the one with this first thread, or was started by it.
+pub(crate) fn is_or_was_started_by(first: u32) -> bool {
+    let own = current_process_pd();
+    WXE_PROCESSES.lock().iter().find(|p| Some(p.pd) == own)
+        .is_some_and(|p| p.creator == Some(first) || p.identity.is_some_and(|i| i.0 == first))
 }
 
 pub fn register_process(init: WxeProcessInit) {
@@ -422,6 +444,7 @@ pub fn register_process(init: WxeProcessInit) {
         throttling: [0; 2],
         pe32_imports: init.pe32_imports,
         identity: None,
+        creator: None,
         session: init.place.session,
         background: init.place.background,
         rules: 0,
@@ -1408,6 +1431,8 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         0x0342 => return pseudo_console::dispatch(a1 as u32, a2, a3, a4 as u32),
         #[cfg(target_arch = "x86_64")]
         0x0343 => return display_driver::call(a1 as u32, a2) as u64,
+        #[cfg(target_arch = "x86_64")]
+        graphics_worker::CALL => return graphics_worker::call(a1 as u32, a2, a3, a4),
         WXE_PRIV_CONSOLE_PROCESSES => return console::processes(a1, a2 as u32),
         WXE_PRIV_CONSOLE_EVENTS => return console_events::dispatch(a1 as u32, a2 as u32, a3 as u32),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),

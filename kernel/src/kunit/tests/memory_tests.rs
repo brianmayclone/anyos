@@ -18,6 +18,7 @@ pub static SUITE: TestSuite = TestSuite {
     name: "memory",
     cases: &[
         TestCase { name: "shortage_waits_for_ended_programs", run: shortage_waits_for_ended_programs },
+        TestCase { name: "size_of_a_device_range", run: size_of_a_device_range },
         TestCase {
             name: "bootmem_runs",
             run: crate::memory::physical::test_bootmem_runs,
@@ -85,6 +86,11 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "joined_blocks_shared",
             run: test_joined_blocks_shared,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "large_device_ranges",
+            run: test_large_device_ranges,
         },
         TestCase {
             name: "heap_stats_nonzero",
@@ -375,6 +381,44 @@ fn test_cow_fork_and_fault(ctx: &mut TestContext) {
     );
 }
 
+/// More than the common window for registers holds. Nothing is read there, only
+/// the addresses are compared.
+#[cfg(target_arch = "x86_64")]
+fn test_large_device_ranges(ctx: &mut TestContext) {
+    use crate::memory::{address::VirtAddr, physmap, virtual_mem};
+    const PAGE: u64 = 4096;
+    let flags = 0x13 | virtual_mem::page_nx_flag();
+    // The registers of a graphics card, then ranges with parts of large pages
+    let ranges = [(0xc000_0000, 0x400_0000), (0x40_0010_1000, 0x50_1000), (0x40_001f_f000, 0x2000), (0x40_0000_0000, 0x3000)];
+    // 32 GiB, as the memory of a large card. Its addresses are used again.
+    let card = (0x60_0000_0000, 32u64 << 30);
+    let mut places = [0; 20];
+    for at in &mut places {
+        *at = physmap::map_device(card.0, card.1, flags).unwrap_or(0);
+        let end = virtual_mem::virt_to_phys(VirtAddr::new(*at + card.1 - PAGE));
+        ctx.expect_true(*at != 0 && end == Some(card.0 + card.1 - PAGE), "memory of a large card");
+        physmap::unmap_device(*at, card.1);
+    }
+    ctx.expect_true(places.iter().all(|p| *p == places[0]), "addresses used again");
+    let both = [(); 2].map(|_| physmap::map_device(0xc000_0000, 0x20_0000, flags));
+    ctx.expect_true(matches!(both, [Some(a), Some(b)] if a.abs_diff(b) >= 0x40_0000), "a gap behind each");
+    both.into_iter().flatten().for_each(|at| physmap::unmap_device(at, 0x20_0000));
+    for (from, bytes) in ranges {
+        let Some(at) = physmap::map_device(from, bytes, flags) else {
+            ctx.expect_true(false, "range mapped");
+            return;
+        };
+        let place = |offset: u64| virtual_mem::virt_to_phys(VirtAddr::new(at + offset));
+        ctx.expect_true((0..bytes / PAGE).all(|i| place(i * PAGE + 8) == Some(from + i * PAGE + 8)), "every page in order");
+        ctx.expect_true(place(bytes).is_none(), "nothing behind it");
+        ctx.expect_true(from % (2 << 20) == 0 || virtual_mem::virt_to_phys(VirtAddr::new(at - PAGE)).is_none(), "nothing before it");
+        physmap::unmap_device(at, bytes);
+        ctx.expect_true((0..bytes / PAGE).all(|i| place(i * PAGE).is_none()), "all of it taken back");
+    }
+    ctx.expect_true(physmap::map_device(0xc000_0800, PAGE, flags).is_none(), "half a page refused");
+    ctx.expect_true(physmap::map_device(0xc000_0000, 0, flags).is_none(), "nothing refused");
+}
+
 /// Blocks that are apart in RAM appear in order, and address spaces that
 /// map them share every frame until the last one is gone.
 #[cfg(target_arch = "x86_64")]
@@ -450,4 +494,13 @@ fn shortage_waits_for_ended_programs(ctx: &mut TestContext) {
     ctx.expect_true(after_wait(true, 300) == Next::TryAgain, "enough memory came back");
     ctx.expect_true(after_wait(false, 1) == Next::LastTry, "one frame is worth a last try");
     ctx.expect_true(after_wait(false, 0) == Next::GiveUp, "no frame at all");
+}
+
+fn size_of_a_device_range(ctx: &mut TestContext) {
+    use crate::drivers::pci_size::bytes;
+    ctx.expect_true(bytes(0xfc00_0000, None, false) == Some(64 << 20), "64 MiB, a register of 32 bits");
+    ctx.expect_true(bytes(0xc, Some(0xffff_fff8), false) == Some(32 << 30), "32 GiB, only the upper half counts");
+    ctx.expect_true(bytes(0xffff_f000, Some(0), false) == Some(4096), "the upper half may read as zero");
+    ctx.expect_true(bytes(0xffe1, None, true) == Some(32), "ports without their high bits");
+    ctx.expect_true(bytes(0, None, false).is_none(), "no range");
 }

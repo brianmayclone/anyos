@@ -5,13 +5,17 @@
 use super::{
     abi::ddi,
     adapter::{self, find, Adapter as Running},
-    client::{self, Card, Handles},
+    client::{self, Card, Drawing, Handles},
+    engine::Keeper,
+    memory::abi::can,
     rendering,
+    schedule::abi::{list, list_mut},
     user::{self, Adapter, Adapters, Escape, Luid, Status, INVALID_PARAMETER, NOT_SUPPORTED, SUCCESS},
 };
 use super::super::{storport::set, wdf::call};
-use crate::{fs::vfs::shm::Object, sync::spinlock::Spinlock};
-use alloc::{vec, vec::Vec};
+use crate::sync::spinlock::Spinlock;
+use alloc::{boxed::Box, vec, vec::Vec};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 /// STATUS_DEVICE_REMOVED
 pub(super) const GONE: Status = 0xc000_02b6;
@@ -20,10 +24,16 @@ const QUESTION: usize = 48;
 
 static HANDLES: Spinlock<Handles> = Spinlock::new(Handles::new());
 
-/// Memory of the kernel in the calling program, which it can only read
+/// Memory of a card in the calling program, as pieces of (address, bytes)
 pub(crate) trait Memory {
-    fn show(&self, pages: &Object) -> Option<u64>;
-    fn hide(&self, at: u64);
+    /// `combine`: write combining, for memory on the card
+    fn show(&self, pieces: &[(u64, u64)], write: bool, combine: bool) -> Option<u64>;
+    /// False if a part was not where `show` had put it. Then the memory has to
+    /// stay the program's until it ends.
+    fn hide(&self, at: u64, pieces: &[(u64, u64)]) -> bool;
+    /// The pages of the program from `at` on that it may write to, as many as
+    /// follow each other, up to a limit. They stay until the second value is dropped.
+    fn hold(&self, at: u64) -> Option<(Vec<u64>, Box<dyn Keeper + Send>)>;
 }
 
 /// The cards for the program with this address space
@@ -56,24 +66,56 @@ impl Adapters for Program<'_> {
             Err(status) => return status,
         };
         if kind == client::PRIVATE {
-            return ask(card, data);
+            let status = ask(card, data);
+            note(kind, data.len(), status, &[]);
+            return status;
         }
         let p = &card.host.device;
-        Card {
+        let status = Card {
+            draws: card.graphics(|e| drawing(e.card())),
             place: [p.bus, p.device, p.function],
             vendor: p.vendor_id,
             device: p.device_id,
             board: p.subsystem.unwrap_or([0; 2]),
             revision: p.revision_id,
         }
-        .answer(kind, data)
+        .answer(kind, data);
+        note(kind, data.len(), status, data);
+        status
     }
     // Off until a driver with 3D has run. It reaches deep into the driver.
+    #[cfg(not(feature = "display-escape-test"))]
     fn escape(&self, escape: Escape, _: &mut [u8]) -> Status {
         match self.card(escape.adapter) {
             Ok(_) => NOT_SUPPORTED,
             Err(status) => status,
         }
+    }
+    #[cfg(feature = "display-escape-test")]
+    fn escape(&self, escape: Escape, data: &mut [u8]) -> Status {
+        self.hand_over(&escape, data).map_or_else(|status| status, |_| SUCCESS)
+    }
+}
+
+fn drawing(card: &super::setup::Card) -> Drawing {
+    let memory = card.segments.iter().filter(|s| !s.aperture()).fold(0u64, |sum, s| sum.saturating_add(s.size));
+    let (flags, tables) = (card.mmu.flags, can::READ_ONLY | can::NO_EXECUTE);
+    Drawing {
+        memory,
+        // As Windows: half of the computer
+        shared: crate::memory::physical::total_frames() as u64 / 2 * 4096,
+        tables: flags & tables | if flags & can::COHERENT != 0 { 4 } else { 0 },
+        address_bits: card.mmu.address_bits,
+    }
+}
+
+/// The driver in the program is closed, and its first questions are all there is to go by.
+fn note(kind: u32, bytes: usize, status: Status, answer: &[u8]) {
+    static LEFT: AtomicU32 = AtomicU32::new(200);
+    if LEFT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+        let words = answer.chunks_exact(4).take(8).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+        let words: Vec<u32> = if status == SUCCESS { words.collect() } else { Vec::new() };
+        crate::serial_println!("NT display: question {} with {} bytes: {:#x} {:x?}", kind, bytes, status, words);
     }
 }
 
@@ -86,9 +128,9 @@ fn ask(card: &Running, data: &mut [u8]) -> Status {
         let q = question.as_mut_ptr().cast::<u8>();
         let status = unsafe {
             set(q, 0, client::PRIVATE);
-            set(q, 8, input.as_ptr() as u64);
+            set(q, 8, list(&input));
             set(q, 16, input.len() as u32);
-            set(q, 24, output.as_mut_ptr() as u64);
+            set(q, 24, list_mut(&mut output));
             set(q, 32, output.len() as u32);
             call!(table.at(ddi::ADAPTER_INFO), device, q as u64) as u32
         };

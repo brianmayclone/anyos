@@ -11,7 +11,7 @@ mod render;
 #[path = "../../../drivers/nt/wddm/client.rs"]
 #[allow(dead_code)]
 mod client;
-use client::{Card, Handles};
+use client::{Card, Drawing, Handles};
 use user::*;
 use std::cell::RefCell;
 
@@ -255,21 +255,30 @@ fn handles_belong_to_one_program() {
 
 #[test]
 fn answers_from_the_bus() {
-    let card = Card { place: [3, 4, 1], vendor: 0x10de, device: 0x2b85, board: [0x1458, 0x4199], revision: 0xa1 };
-    let ask = |kind, words: usize| {
+    let mut card = Card { draws: None, place: [3, 4, 1], vendor: 0x10de, device: 0x2b85, board: [0x1458, 0x4199], revision: 0xa1 };
+    let ask = |card: &Card, kind, words: usize| {
         let mut data = vec![0u8; words * 4];
         let status = card.answer(kind, &mut data);
         let words: Vec<u32> = data.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect();
         (status, words)
     };
-    assert_eq!(ask(6, 3), (SUCCESS, vec![3, 4, 1]));
-    assert_eq!(ask(15, 1), (SUCCESS, vec![2]));
-    assert_eq!(ask(30, 1), (SUCCESS, vec![1]));
-    assert_eq!(ask(31, 7), (SUCCESS, vec![0, 0x10de, 0x2b85, 0x1458, 0x4199, 0xa1, 5]));
-    assert_eq!(ask(6, 2), (INVALID_PARAMETER, vec![0, 0]));
-    assert_eq!(ask(48, 4).0, NOT_SUPPORTED);
+    assert_eq!(ask(&card, 6, 3), (SUCCESS, vec![3, 4, 1]));
+    assert_eq!(ask(&card, 15, 1), (SUCCESS, vec![2]));
+    assert_eq!(ask(&card, 30, 1), (SUCCESS, vec![1]));
+    assert_eq!(ask(&card, 31, 7), (SUCCESS, vec![0, 0x10de, 0x2b85, 0x1458, 0x4199, 0xa1, 5]));
+    assert_eq!(ask(&card, 6, 2), (INVALID_PARAMETER, vec![0, 0]));
+    assert_eq!(ask(&card, 48, 4).0, NOT_SUPPORTED);
     assert_eq!(card.answer(31, &mut [1, 0, 0, 0].repeat(7)), INVALID_PARAMETER, "there is no second card behind it");
     assert_eq!(card.answer(31, &mut []), INVALID_PARAMETER);
+    let drawing = [3, 12, 13, 22, 24, 34, 70];
+    assert!(drawing.iter().all(|kind| ask(&card, *kind, 1).0 == NOT_SUPPORTED), "nothing about 3D without 3D");
+    card.draws = Some(Drawing { memory: 32 << 30, shared: 3 << 32, tables: 1, address_bits: 40 });
+    assert_eq!(ask(&card, 15, 1), (SUCCESS, vec![3]));
+    assert_eq!(ask(&card, 3, 6), (SUCCESS, vec![0, 8, 0, 0, 0, 3]));
+    assert_eq!(ask(&card, 13, 1), (SUCCESS, vec![2700]));
+    assert_eq!(ask(&card, 34, 2), (SUCCESS, vec![1, 40]));
+    assert_eq!((ask(&card, 24, 1).1, ask(&card, 70, 1).1, ask(&card, 12, 1).1), (vec![2], vec![0], vec![1]));
+    assert_eq!((ask(&card, 3, 2).0, ask(&card, 48, 4).0), (INVALID_PARAMETER, NOT_SUPPORTED));
 }
 
 // Calls for 3D have their own test, wddm_render.rs.
@@ -284,7 +293,8 @@ refuse! { Cards:
     destroy_device(u32) -> ();
     create_context(u32, u32, &mut Vec<u8>) -> u32;
     destroy_context(u32) -> ();
-    create_allocations(u32, &[u8], &mut [render::Made]) -> ();
+    create_allocations(u32, Vec<u8>, &mut [render::Made], bool) -> u32;
+    destroy_resource(u32, u32) -> ();
     destroy_allocations(u32, &[u32]) -> ();
     create_paging_queue(u32) -> (u32, render::Fence);
     destroy_paging_queue(u32) -> ();
@@ -308,7 +318,8 @@ refuse! { Nobody:
     destroy_device(u32) -> ();
     create_context(u32, u32, &mut Vec<u8>) -> u32;
     destroy_context(u32) -> ();
-    create_allocations(u32, &[u8], &mut [render::Made]) -> ();
+    create_allocations(u32, Vec<u8>, &mut [render::Made], bool) -> u32;
+    destroy_resource(u32, u32) -> ();
     destroy_allocations(u32, &[u32]) -> ();
     create_paging_queue(u32) -> (u32, render::Fence);
     destroy_paging_queue(u32) -> ();

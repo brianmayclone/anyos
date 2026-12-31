@@ -18,10 +18,13 @@ const INVALID: u32 = 0xc000_000d;
 const TOO_SMALL: u32 = 0xc000_0023;
 const NOT_FOUND: u32 = 0xc000_0034;
 const UNSUPPORTED: u32 = 0xc000_00bb;
+const NO_REQUEST: u32 = 0xc000_0010; // STATUS_INVALID_DEVICE_REQUEST
 const PREFIX: &str = "\\Device\\NTPNP_PCI";
 
 struct Entry {
     object: u64,
+    /// The device of its driver above it
+    top: u64,
     device: PciDevice,
 }
 /// One entry per device of the bus, in its order. They stay for good, because
@@ -52,11 +55,18 @@ fn fill() {
         let Some(driver) = (unsafe { bus_driver() }) else { return };
         let mut last = driver;
         for device in pci::devices() {
-            let object = memory::allocate(0x150);
-            if object.is_null() {
+            let (object, top) = (memory::allocate(0x150), memory::allocate(0x150));
+            if object.is_null() || top.is_null() {
                 break;
             }
             unsafe {
+                set(top, 0x00, 3u16);
+                set(top, 0x02, 0x150u16);
+                set(top, 0x04, 1u32);
+                set(top, 0x08, driver);
+                set(top, 0x48, 0x22u32);
+                set(top, 0x4c, 2u8);
+                set(object, 0x18, top as u64); // AttachedDevice
                 set(object, 0x00, 3u16);
                 set(object, 0x02, 0x150u16);
                 set(object, 0x04, 1u32);
@@ -68,7 +78,7 @@ fn fill() {
                 set(last as *mut u8, if last == driver { 0x08 } else { 0x10 }, object as u64);
             }
             last = object as u64;
-            list.push(Box::new(Entry { object: object as u64, device }));
+            list.push(Box::new(Entry { object: object as u64, top: top as u64, device }));
         }
     }
 }
@@ -104,7 +114,7 @@ unsafe extern "win64" fn dispatch(object: u64, irp: *mut u8) -> u32 {
 /// Name and device behind an object. Another object is the driver's own card.
 fn behind(object: u64) -> (Option<usize>, PciDevice) {
     let list = LIST.lock();
-    if let Some(i) = list.iter().position(|e| e.object == object) {
+    if let Some(i) = list.iter().position(|e| e.object == object || e.top == object) {
         return (Some(i), list[i].device.clone());
     }
     let own = wdf::host().device.clone();
@@ -174,12 +184,21 @@ pub(super) unsafe extern "win64" fn all(driver: u64, out: *mut u64, bytes: u32, 
     OK
 }
 
+/// `IoGetAttachedDeviceReference`. References are not counted.
+pub(super) extern "win64" fn topmost(object: u64) -> u64 {
+    LIST.lock().iter().find(|e| e.object == object).map_or(object, |e| e.top)
+}
+/// `IoGetDeviceAttachmentBaseRef`
+pub(super) extern "win64" fn lowest(object: u64) -> u64 {
+    LIST.lock().iter().find(|e| e.top == object).map_or(object, |e| e.object)
+}
+
 /// A request to one of these devices, or `None` for another object. `stack` is
 /// the stack location with the parameters.
 pub(super) unsafe fn request(object: u64, stack: *const u8) -> Option<u32> {
     let entry = {
         let list = LIST.lock();
-        let entry = list.iter().find(|e| e.object == object)?;
+        let entry = list.iter().find(|e| e.object == object || e.top == object)?;
         &**entry as *const Entry as u64
     };
     let kind: u16 = field(stack, 0);
@@ -192,11 +211,33 @@ pub(super) unsafe fn request(object: u64, stack: *const u8) -> Option<u32> {
             let (at, bytes): (u32, u32) = (field(stack, 0x18), field(stack, 0x20));
             if space != 0 || out.is_null() { INVALID } else { get(entry, 0, out, at, bytes); OK }
         }
+        // IRP_MN_QUERY_CAPABILITIES
+        0x091b => capabilities(entry, field(stack, 0x08)),
+        0x000e => control(field(stack, 0x18)),
         _ => {
-            crate::serial_verbose_println!("NT display: request {:#x} to a PCI device is not supported", kind);
+            crate::serial_println!("NT display: request {:#x} to a PCI device is not supported", kind);
             UNSUPPORTED
         }
     })
+}
+/// Requests with a number. Those with 0x32 are for ACPI, which anyOS does not
+/// connect with the card. It counts as a card that the firmware does not name.
+pub(super) fn control(code: u32) -> u32 {
+    crate::serial_println!("NT display: request {:#x} to a device is not supported", code);
+    if code >> 16 == 0x32 { NO_REQUEST } else { UNSUPPORTED }
+}
+/// DEVICE_CAPABILITIES: on while the system runs, off in every other state.
+unsafe fn capabilities(entry: u64, out: *mut u8) -> u32 {
+    if out.is_null() || field::<u16>(out, 0) < 0x40 {
+        return INVALID;
+    }
+    let p = &(*(entry as *const Entry)).device;
+    set(out, 0x08, u32::from(p.device) << 16 | u32::from(p.function));
+    for state in 0..7 {
+        // Working is the state 1 of the system and of the device.
+        set(out, 0x10 + state * 4, [0u32, 1, 4, 4, 4, 4, 4][state]);
+    }
+    OK
 }
 /// BUS_INTERFACE_STANDARD of the PCI bus
 unsafe fn interface(entry: u64, guid: *const u8, out: *mut u8, size: u16, version: u16) -> u32 {
@@ -209,6 +250,9 @@ unsafe fn interface(entry: u64, guid: *const u8, out: *mut u8, size: u16, versio
         set(out, 0x08, entry);
         set(out, 0x30, put as *const () as usize);
         set(out, 0x38, get as *const () as usize);
+    } else {
+        let id: [u8; 16] = field(guid, 0);
+        crate::serial_println!("NT display: interface {:02x?} is not there ({:#x})", id, status);
     }
     status
 }

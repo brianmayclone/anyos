@@ -103,6 +103,40 @@ Linux programs in LXE find it [without any setting](lxe/vulkan.md#what-runs-wher
 The driver of their distribution, which computes in the program itself, stays
 behind it as a replacement.
 
+### With a driver that is made for Windows
+
+A graphics driver for Windows brings a Vulkan driver of its own. If it runs, a
+second build of the service uses that one for all programs:
+`/System/bin/graphics-service.exe`, a Windows program in WXE. It is not proven on
+a real card yet.
+
+| Part | Place |
+| --- | --- |
+| Service and workers | `drivers/gpu/service-windows/main.c` |
+| The calls of Linux that Venus needs | `drivers/gpu/service-windows/posix.c` |
+| Way into the kernel, service 0x0344 | `kernel/src/syscall/windows/graphics_worker.rs` |
+| Choice between both | `kernel/src/drivers/gpu/service_start.rs` |
+| Build, with MinGW or clang in `MINGW_CC` | `scripts/build_windows_graphics_service.py` |
+| Test in a virtual machine | `tests/compat/windows_graphics_service.py` |
+
+The line `vulkan=` in `/System/Drivers/nt.running` names the JSON file of the
+Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
+may write to it. The driver manager writes it at every start, once the driver in
+the kernel works.
+
+Only the process that the kernel has started can become the service, and only
+programs that it has started itself can join as workers. Until its first job a
+worker, and with it the Vulkan driver, has the rights of the system, because the
+driver still reads its files. Before that job the kernel takes all rights from a
+worker: files, network, other programs and new processes. It still reaches the
+graphics driver, so the checks of the `D3DKMT` functions protect the kernel.
+
+Programs of Android and macOS, 64-bit Direct3D 11 and libgl bring a renderer for the
+processor along, so they use the service only with such a driver.
+
+If the driver does not load or has no card, the service for the processor starts,
+and stays until the next start of the computer.
+
 ## Kernel calls
 
 All personalities share these operations. Each has its own way in, with its own
@@ -116,7 +150,7 @@ capability get access. A result of zero means unavailable or rejected.
 | 2 map | bytes, up to 4 MiB | where to write the resource number | 0 | instance | address |
 | 3 control | packet | 16, 24 or 140 bytes | 0 | instance | 1 |
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
-| 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card | 0 | bytes written |
+| 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card, which never starts the service for the processor | 0 | bytes written |
 | 8 free | address | resource number, 0 for the progress page | 0 | instance | 1 |
 | 9 numbered | bytes, up to 64 MiB, or 256 MiB with an object | resource number that the program chooses | 0 or Vulkan memory object | instance | address |
 | 10 watch | event channel | 0 | 0 | instance | address of the progress page |
@@ -289,7 +323,7 @@ Programs with libgl, such as Forger, can draw through Vulkan without a change.
 and libgl gives it shaders as [SPIR-V](../libs/libgl/src/compiler/backend_spirv.rs). libgl
 takes it if a graphics card does the work, also the card of the host behind a virtual one. If the
 processor would do the work, libgl takes the driver of the virtual card (VirGL) or its own
-renderer, and does not start the graphics service. One word changes that:
+renderer, and starts the graphics service only for a card. One word changes that:
 
 ```sh
 echo vulkan > /System/etc/gl.conf    # Vulkan also on the processor, for all programs

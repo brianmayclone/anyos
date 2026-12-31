@@ -105,7 +105,7 @@ pub(super) fn running() -> Vec<&'static Adapter> {
 }
 
 /// How far the control thread of a card has come
-pub(super) fn beat(at: (u8, u8, u8)) -> Option<u32> {
+pub(in crate::drivers::nt) fn beat(at: (u8, u8, u8)) -> Option<u32> {
     running().into_iter().find(|a| a.at() == at).map(|a| a.beat.load(Ordering::Relaxed))
 }
 
@@ -115,7 +115,8 @@ pub(super) fn find(luid: [u32; 2]) -> Option<&'static Adapter> {
 }
 
 impl Adapter {
-    /// Work for the control thread that nobody waits for
+    /// Work for the control thread that nobody waits for. It runs as the system, so it
+    /// may only clean up and never carries data of a program.
     pub(super) fn later(&self, work: impl FnOnce(&Adapter) + Send + 'static) {
         self.jobs.lock().push_back(Box::new(work));
     }
@@ -137,7 +138,7 @@ impl Adapter {
         let answer = Arc::new(Spinlock::new(None));
         let place = answer.clone();
         self.jobs.lock().push_back(Box::new(move |a: &Adapter| {
-            let result = work(a);
+            let result = super::tokens::for_others(|| work(a));
             *place.lock() = Some(result);
         }));
         loop {
@@ -283,6 +284,12 @@ impl Adapter {
             self.stop();
         } else if self.table.full() {
             self.engine.start(self, device);
+            // Programs never get a card that does not work or draws wrong points.
+            if self.engine.with(super::proof::run) != Some(true) && !trial::looks() {
+                crate::serial_println!("NT display: no 3D with this card, it failed the proof");
+                self.stop();
+                return Err("the card failed the test of its driver".into());
+            }
             #[cfg(feature = "display-engine-guest-test")]
             self.engine.with(super::trial_engine::run);
         }
@@ -370,19 +377,20 @@ impl Adapter {
         let pending = domain.line.pending.swap(0, Ordering::AcqRel);
         if device != 0 {
             for i in (0..32u32).filter(|i| pending & 1 << i != 0) {
-                context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i));
+                context::timed("interrupt", i.into(), || context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i)));
                 busy = true;
             }
             if self.dpc.swap(false, Ordering::AcqRel) {
-                context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device));
+                context::timed("DPC of the card", 0, || context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device)));
                 busy = true;
             }
         }
-        while let Some((dpc, a, b)) = domain.call() {
-            context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
+        for _ in 0..domain.queued() {
+            let Some((dpc, a, b)) = domain.call() else { break };
+            context::timed("DPC", dpc as u64, || context.at(DISPATCH, || kernel::run_dpc(dpc, a, b)));
             busy = true;
         }
-        busy | wdm::run_timers(self.host) | system::run_timers(domain, context)
+        busy | context::timed("timers", 0, || wdm::run_timers(self.host) | system::run_timers(domain, context))
     }
 }
 
@@ -419,11 +427,6 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
     let started = port::registered()
         .ok_or_else(|| String::from("driver registered no display functions"))
         .and_then(|table| {
-            let p = &host.device;
-            let tested = trial::tested((p.bus, p.device, p.function));
-            if table.full() && !tested && !super::super::FULL_STARTS {
-                return Err(super::super::ONLY_STORED.into());
-            }
             unsafe { Adapter::new(host, table) }
         })
         .and_then(|a| {
@@ -455,14 +458,10 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
         // The lock ends before the driver is called.
         let job = a.jobs.lock().pop_front();
         match job {
-            Some(job) => {
-                job(a);
-                rendering::publish(a);
-            }
+            Some(job) => job(a),
             None => {
                 // Programs see the end of their work in their fences.
                 a.engine.poll();
-                rendering::publish(a);
                 context::outside(|| context::pause(1));
             }
         }

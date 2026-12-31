@@ -2284,6 +2284,7 @@
   "You can use them right away.": "Du kannst sie sofort benutzen.",
   "Stored, not in use": "Abgelegt, nicht in Benutzung",
   "The graphics driver is stored": "Der Grafiktreiber ist abgelegt",
+  "The graphics driver starts after the next restart.": "Der Grafiktreiber startet nach dem nächsten Neustart.",
   "Graphics driver": "Grafiktreiber",
   "Use the new graphics driver now?": "Neuen Grafiktreiber jetzt verwenden?",
   "The screen may turn black for a moment.": "Der Bildschirm kann kurz schwarz werden.",

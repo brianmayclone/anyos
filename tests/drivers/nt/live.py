@@ -31,6 +31,7 @@ BACK = b"NT display: the desktop is back on"
 ALONE = b"NT display: the compositor does not follow"
 LOADED = b": loaded at"
 AT = "00:08.0"
+RECORD = "/System/Drivers/nt.cards/00-08-0"
 # Letter of display_faults.c: what goes wrong, and whether a picture came before
 FAULTS = {"h": ("a loop in the start", False), "s": ("a wait at DISPATCH_LEVEL", False),
           "f": ("an error in the start", False), "c": ("a crash after the first picture", True),
@@ -126,8 +127,8 @@ def run(args, work):
         linux_gui.check(b"in use" in out and b"not in use" not in out and count(ON) == 1, f"not taken over: {out!r}")
         print("PASS live on", flush=True)
         shown(guest, args.output, "live-on")
-        time.sleep(12)
-        works = guest.command("cat /System/Drivers/nt.attempts", 20)
+        time.sleep(35)
+        works = guest.command(f"cat {RECORD}", 20)
         linux_gui.check(b" works" in works, f"not remembered as good: {works!r}")
         guest.command("cat /System/Drivers/nt.running", 20, expected_status=0)
         guest.command(f"driverctl package-remove {AT}", 60, expected_status=0)
@@ -185,7 +186,7 @@ def run(args, work):
     with linux_gui.boot(boot, disk, cpus=2) as guest:
         time.sleep(15)
         linux_gui.check(count(ON) == 0, "a driver that left the screen dark started again")
-        works = guest.command("cat /System/Drivers/nt.attempts", 20)
+        works = guest.command(f"cat {RECORD}", 20)
         linux_gui.check(b" failed" in works, f"not remembered as failed: {works!r}")
         guest.command("cat /System/Drivers/nt.failed", 20, expected_status=1)
         print("PASS a driver that left the screen dark stays off", flush=True)

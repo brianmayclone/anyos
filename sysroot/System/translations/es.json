@@ -2284,6 +2284,8 @@
   "You can use them right away.": "Ya puede utilizarlos.",
   "Stored, not in use": "Guardado, sin usar",
   "The graphics driver is stored": "El controlador gráfico está guardado",
+  "The graphics driver starts after the next restart.": "El controlador gráfico se iniciará tras el próximo reinicio.",
+  "Installed. You can switch it on in Device Manager.": "Instalado. Puede activarlo en el Administrador de dispositivos.",
   "Graphics driver": "Controlador gráfico",
   "Use the new graphics driver now?": "¿Usar ahora el nuevo controlador gráfico?",
   "The screen may turn black for a moment.": "La pantalla puede ponerse negra un momento.",
