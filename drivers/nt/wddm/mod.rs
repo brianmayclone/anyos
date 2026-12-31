@@ -49,7 +49,6 @@ mod work;
 
 pub(super) use adapter::control;
 pub(super) use port::find;
-pub(super) use trial::{allows, take, verified};
 
 /// For the call of programs, see kernel/src/syscall/windows/display_driver.rs
 pub(crate) mod display {
@@ -57,3 +56,4 @@ pub(crate) mod display {
     pub(crate) use super::user::{User, CALLS, PRIVATE_LIMIT};
     pub(crate) use super::programs::Memory;
 }
+pub(super) use trial::{allows, looks, take, verified};
