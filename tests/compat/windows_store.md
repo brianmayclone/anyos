@@ -105,16 +105,20 @@ results match those before opening the detail page.
 ## Switch between PuTTY installer sources (#2899)
 
 Use a fresh English 1024×768 profile with the bundled WinGet catalog,
-network access and Pillow. This check submits `putty` once to Microsoft.
+network access and Pillow. This check submits `putty` once to Microsoft,
+then disconnects the guest network before repeating the search.
 
 ```sh
 python3 tests/compat/store_sources.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-sources
 ```
 
 The test opens the Windows review using the keyboard and dismisses it
-with Escape three times. Inspect the source lines in `verify-local.png`
+with Escape five times. Inspect the source lines in `verify-local.png`
 (WinGet), `verify-live.png` (Microsoft Store) and `verify-restored.png`
-(WinGet again after turning off online search). The automated checks
+(WinGet again after turning off online search). Re-enabling the option
+should leave WinGet selected in `verify-enabled.png`. The disconnected
+search should show Retry in `verify-retry.png` and still offer the same
+WinGet installer in `verify-offline.png`. The automated checks
 compare the source label widths, the product, publisher and version
 area, and the restored review body. They also check the log for unexpected
 installer activity. No installation is approved.

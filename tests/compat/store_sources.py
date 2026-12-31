@@ -11,6 +11,7 @@ from PIL import Image
 
 from linux_gui import boot, parser
 from run import check
+from store_catalog_retry import wait_status
 from store_keyboard import launch
 
 
@@ -47,28 +48,27 @@ def exercise(guest):
     time.sleep(1)
     local = source("local", 108)
     keys("ctrl-f", "shift-tab", "shift-tab", "ret")
-    deadline = time.monotonic() + 35
-    while time.monotonic() < deadline:
-        time.sleep(1)
-        # Wait for the English "Microsoft Store included" status.
-        label = capture("online").crop((320, 141, 600, 162)).convert("L")
-        ink = label.point(lambda n: 255 if n > 110 else 0).getbbox()
-        if ink and 133 <= ink[2] <= 143 and label.getpixel((85, 2)) < 45:
-            break
-    else:
-        raise TimeoutError("PuTTY online search did not complete")
+    wait_status(guest, "online", "included")
     live = source("live", 161)
     keys("ctrl-f", "tab", "ret", "tab", "spc", "esc")
     capture("disabled")
     restored = source("restored", 108)
+    keys("ctrl-f", "tab", "ret", "tab", "spc", "esc")
+    enabled = source("enabled", 108)
+    guest.send("set_link n0 off")
+    keys("ctrl-f", "shift-tab", "shift-tab", "ret")
+    wait_status(guest, "retry", "retry")
+    offline = source("offline", 108)
     product = (243, 201, 780, 282)
     check(local.crop(product) == live.crop(product), "product, publisher or version changed")
     dialog = (243, 201, 780, 558)
     check(local.crop(dialog) == restored.crop(dialog), "WinGet review not restored")
+    check(local.crop(dialog) == enabled.crop(dialog), "old offer returned on opt-in")
+    check(local.crop(dialog) == offline.crop(dialog), "failed search changed local offer")
     log = guest.log.read_bytes()[offset:]
-    check(len(re.findall(review, log)) == 3, "expected exactly three reviews")
+    check(len(re.findall(review, log)) == 5, "expected exactly five reviews")
     check(b".msstore/stage-" not in log and b"wxe spawn:" not in log, "unexpected setup")
-    print("PASS local, online and restored installer source")
+    print("PASS local, online and restored installer source after link loss")
 
 
 if __name__ == "__main__":
