@@ -135,10 +135,15 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Forger
 
-- Forger runs more smoothly on slow graphics cards, most of all at the lake and in the castle. (Refs #2303)
+- Forger runs more smoothly on slow graphics cards, most of all at the lake and in the castle. (#2303)
 - Moonlight on water is a soft path that glitters close by, no longer a row of hard white stripes.
 - Rock on slopes comes through the grass with clear, uneven edges instead of slanted streaks.
 - The ground around a cactus follows the slope without a gap, and a cactus beside a tree is round like all others.
+- The land behind the menu is complete on slow computers too.
+- Gables are smooth walls right up to the roof, seen from both sides.
+- The shore stays dark and wet where the waves have been. This needs a 3D card.
+- Volcanoes are dull black rock instead of shiny patches.
+- Without a 3D card, trees close to you have their leaves again.
 
 ## 0.6.10009 (2026-12-30)
 
