@@ -291,6 +291,17 @@ CRT int _ftime64_s(Moment *out) {
                     state == UINT32_MAX ? 0 : (int16_t)(int)zone[0], state == 2, 0};
     return 0;
 }
+// msvcrt.dll keeps times of 32 bits.
+typedef struct { int seconds; u16 milliseconds; int16_t zone, summer; } Moment32;
+CRT void _ftime(Moment32 *out) {
+    Moment now;
+    if (!_ftime64_s(out ? &now : NULL)) *out = (Moment32){(int)now.seconds, now.milliseconds, now.zone, now.summer};
+}
+CRT char *ctime(const int *seconds) {
+    static char text[TIME_TEXT];
+    const int64_t wide = seconds ? *seconds : -1;
+    return _ctime64_s(text, sizeof text, &wide) ? NULL : text;
+}
 
 // Mathematics
 CRT float roundf(float x) { return (float)round(x); }

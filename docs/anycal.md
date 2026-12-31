@@ -49,6 +49,9 @@ languages English ones. Arguments are separated with `,` in English and with `;`
 
 ## Results
 
+`moves.rs` compares where formulas point after rows, columns and cells were inserted, deleted,
+moved, copied, sorted or filled in.
+
 More than 1200 formulas are compared with LibreOffice by `compare.rs` and `more.rs` in
 `libs/libsheet/tests`. Where anyCal intentionally gives another result, the formula and the reason
 are in [`compare/differences.tsv`](../libs/libsheet/tests/compare/differences.tsv) and

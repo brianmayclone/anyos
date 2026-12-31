@@ -241,6 +241,7 @@ fn system(dll: &str) -> bool {
             | "xinput9_1_0.dll"
             | "pdh.dll"
             | "psapi.dll"
+            | "dbghelp.dll"
             | "wsock32.dll"
             | "imm32.dll"
             | "secur32.dll"
@@ -262,7 +263,7 @@ fn system(dll: &str) -> bool {
 /// Libraries a setup program installs or a program brings along. Their file
 /// wins, the runtime only stands in where there is none.
 fn installable(dll: &str) -> bool {
-    dll == "vcruntime140.dll"
+    matches!(dll, "vcruntime140.dll" | "dbghelp.dll")
 }
 
 fn link(
@@ -506,6 +507,12 @@ fn link(
                 match raw & 0x7fff_ffff {
                     3 => exports.get("ADsGetObject"),
                     9 => exports.get("ADsOpenObject"),
+                    _ => None,
+                }
+                .copied()
+            } else if dll == "dwmapi.dll" {
+                match raw & 0x7fff_ffff {
+                    102 => exports.get("DwmEnableComposition"),
                     _ => None,
                 }
                 .copied()

@@ -28,6 +28,14 @@ static int watched_control(uintptr_t h, uintptr_t root, int space) {
            (o->info.proc || (!o->ending && o->info.button && radio_space(space, o->info.style)));
 }
 uintptr_t __stdcall GetFocus(void);
+// The top-level window of a field that keys are passed on to, or 0.
+u32 wxe_key_root(u32 h) {
+    enter();
+    const Owner *o = find_window(h);
+    const u32 root = o && o->root != h && watched_control(h, o->root, 0) ? o->root : 0;
+    leave();
+    return root;
+}
 #endif
 static void target_key(uint64_t *event) {
     if (event[1] < 0x100 || event[1] > 0x105) return; // WM_KEYDOWN to WM_SYSKEYUP

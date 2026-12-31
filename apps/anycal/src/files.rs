@@ -218,6 +218,7 @@ fn write(path: String, format: &Format, agreed: Vec<&'static str>, then: impl Fn
     let Some(make) = format.write else { return };
     let data = match make(a.doc.book(), a.sheet) {
         Ok(data) => data,
+        Err(Trouble::TooLarge) => return trouble(Trouble::TooLarge, path.rsplit('/').next().unwrap_or(&path)),
         Err(_) => return question::complain(t("This workbook cannot be saved as a file of this kind.")),
     };
     // The old file stays until the new one is complete.

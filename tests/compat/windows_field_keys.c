@@ -2,7 +2,7 @@
 // A program puts a procedure of its own before an edit field, as address
 // fields do. Posted keys reach it. With the argument "keys" somebody clicks the
 // field and types: GetFocus names the field, the page that had the focus is
-// told, and Enter arrives.
+// told, and Enter arrives as a key and as a character.
 #include <stddef.h>
 #include <stdint.h>
 #define API(t) __declspec(dllimport) t __stdcall
@@ -33,10 +33,10 @@ API(H) SetWindowLongW(H, int, H);
 API(H) SetWindowLongPtrW(H, int, H);
 #endif
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
-enum { KEYDOWN = 0x100, SETFOCUS = 7, KILLFOCUS = 8, PRESSED = 0x201, TIMER = 0x113 };
+enum { KEYDOWN = 0x100, CHARACTER = 0x102, SETFOCUS = 7, KILLFOCUS = 8, PRESSED = 0x201, TIMER = 0x113 };
 typedef struct { H h; U m; H w, l; U time; int x, y; U more; } Message;
 static H page, field, before;
-static int field_enter, field_set, field_kill, page_set, page_kill, page_key, focus_right;
+static int field_enter, field_char, field_set, field_kill, page_set, page_kill, page_key, focus_right;
 
 static void say(const char *text) {
     U n = 0, done;
@@ -45,6 +45,7 @@ static void say(const char *text) {
 }
 static H __stdcall in_field(H h, U m, H w, H l) {
     if (m == KEYDOWN && w == 13) ++field_enter, focus_right = GetFocus() == h;
+    if (m == CHARACTER && w == 13) ++field_char;
     if (m == SETFOCUS) ++field_set;
     if (m == KILLFOCUS) ++field_kill;
     return CallWindowProcW(before, h, m, w, l);
@@ -96,7 +97,7 @@ void mainCRTStartup(void) {
             char line[] = "enter 0 set 0 kill 0 page 0\n";
             for (int i = 0, at[4] = {6, 12, 19, 26}; i < 4; ++i) line[at[i]] += (char)(seen[i] % 10);
             say(line);
-            CHECK(field_enter == 1 && field_kill == 1 && page_set == 2);
+            CHECK(field_enter == 1 && field_char == 1 && field_kill == 1 && page_set == 2);
             CHECK(GetFocus() == page);
             ExitProcess(0);
         }

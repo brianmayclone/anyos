@@ -194,7 +194,8 @@ fn write_text(book: &Workbook, sheet: SheetId, separator: Option<char>) -> Resul
     let separator = separator.unwrap_or(if book.locale.decimal == ',' { ';' } else { ',' });
     // The mark tells other programs that it is UTF-8
     let file = table::save(book, sheet, Charset::Utf8Mark, Dialect { separator, quote: '"' }, book.locale);
-    file.map(|f| f.bytes).ok_or(Trouble::Other)
+    // The sheet is always there
+    file.map(|f| f.bytes).ok_or(Trouble::TooLarge)
 }
 
 fn read_ods(bytes: &[u8]) -> Result<Opened, Trouble> {

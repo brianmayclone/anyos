@@ -2,7 +2,7 @@
 use super::{cells::Table, chart, condition, extras, root, settings, styles::{self, Found, Once}};
 use crate::names::VERSION;
 use alloc::{format, string::String, sync::Arc, vec::Vec};
-use libopc::{Builder, Error};
+use libopc::{Builder, Error, Limits};
 use libsheet::{Area, Loss, Sheet, SheetId, Value, Workbook};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +70,12 @@ fn has_macros(package: &[u8]) -> bool {
 
 /// Writes the workbook as a file, and names what is missing in it.
 pub fn write(book: &Workbook, kind: Kind) -> Result<(Vec<u8>, Vec<Loss>), Error> {
+    // Cells may share a long text, here each of them has its own copy.
+    let rows = book.sheets().iter().flat_map(|sheet| sheet.rows());
+    let texts = rows.flat_map(|(_, row)| row.cells()).map(|(_, cell)| if let Value::Text(text) = &cell.value { text.len() } else { 0 });
+    if texts.fold(0usize, usize::saturating_add) > Limits::default().part {
+        return Err(Error::TooLarge);
+    }
     let mut losses = Losses(losses(book));
     let (mut found, mut looks) = (Found::default(), Vec::new());
 

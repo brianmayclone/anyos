@@ -87,14 +87,15 @@ static void child_area(const Rebar *r, const Band *b, int *area) {
 }
 
 // Fills the rows from the left. What is left over goes to the last band that
-// may grow. Returns the height of all rows.
+// may grow. RBBS_FIXEDSIZE only keeps the user from moving the border, so a row
+// of such bands is filled by its last one. Returns the height of all rows.
 static int arrange(Rebar *r, uintptr_t h, int width) {
     const u32 style = style_of(h);
     int y = 0, row = 0, highest = 0;
     for (int i = 0; i < r->count; ++i)
         if (!(r->bands[i].info.style & RBBS_HIDDEN) && band_height(&r->bands[i]) > highest) highest = band_height(&r->bands[i]);
     for (int first = 0; first < r->count;) {
-        int next = first, used = 0, height = 0, grows = -1, shown = 0;
+        int next = first, used = 0, height = 0, grows = -1, last = -1, shown = 0;
         for (; next < r->count; ++next) {
             Band *b = &r->bands[next];
             b->shown = !(b->info.style & RBBS_HIDDEN);
@@ -103,7 +104,7 @@ static int arrange(Rebar *r, uintptr_t h, int width) {
             if (shown && (b->info.style & RBBS_BREAK || used + least > width)) break;
             int wanted = b->info.width > least ? b->info.width : least;
             b->rect[2] = wanted, b->row = row; // widths first, places below
-            used += least, ++shown;
+            used += least, ++shown, last = next;
             if (!(b->info.style & RBBS_FIXEDSIZE)) grows = next;
             if (band_height(b) > height) height = band_height(b);
         }
@@ -118,7 +119,7 @@ static int arrange(Rebar *r, uintptr_t h, int width) {
             const int spare = b->rect[2] - least_width(r, b), cut = spare < total - width ? spare : total - width;
             b->rect[2] -= cut, total -= cut;
         }
-        if (total < width && grows >= 0) r->bands[grows].rect[2] += width - total;
+        if (total < width) r->bands[grows < 0 ? last : grows].rect[2] += width - total;
         for (int i = first, x = 0; i < next; ++i) {
             Band *b = &r->bands[i];
             if (!b->shown) continue;

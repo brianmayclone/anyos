@@ -178,6 +178,13 @@ static H address_bar(H root) {
     SendMessageW(field, 0x100, 'A', 0);
     CHECK(edit_why == 3);
     CHECK(SendMessageW(combo, 0x407, 0, 0) && SendMessageW(combo, 0x144, 0, 0) == 1 && SendMessageW(combo, 0x150, 0, 0) == 43);
+    // A band of fixed size fills its row as well when no other one can.
+    const Band whole = {.size = sizeof whole, .mask = 1};
+    for (int fixed = 1; fixed >= 0; --fixed) {
+        band = whole, band.style = 0x100 | (fixed ? 2 : 0);
+        CHECK(SendMessageW(rebar, 0x40b, 0, (H)&band) && SendMessageW(rebar, 0x40b, 1, (H)&band));
+        CHECK(SendMessageW(rebar, 0x409, 1, (H)r) && r[2] >= 380 && GetWindowRect(combo, r) && r[2] > outer[2] - 12);
+    }
     // The bands have ids, change places and go away.
     band = (Band){.size = sizeof band, .mask = 0x100, .id = 9};
     CHECK(SendMessageW(rebar, 0x40b, 1, (H)&band) && SendMessageW(rebar, 0x410, 9, 0) == 1 && SendMessageW(rebar, 0x427, 1, 0));

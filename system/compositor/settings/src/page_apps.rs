@@ -167,7 +167,7 @@ fn build_app_row(panel: &ui::View, app: &AppInfo, rows: &rows::Rows) {
     // ── Right-aligned buttons (added first so DOCK_RIGHT reserves space) ──
 
     if let Some(remove) = removal_button(app, rows) {
-        rows.add(&app.bundle_path, &app.rights, card);
+        rows.add(&app.bundle_path, &app.rights, app.entry_only, card);
         row.add(&remove);
     }
 

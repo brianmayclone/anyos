@@ -177,3 +177,17 @@ fn broken_files_never_panic() {
         walk(&bytes);
     }
 }
+
+/// What is written can be opened again.
+#[test]
+fn too_large_parts_are_not_written() {
+    let limit = Limits::default().part;
+    for (size, fits) in [(limit, true), (limit + 1, false)] {
+        let mut to = Builder::odf("text/plain", "1.3");
+        to.add("content.xml", "text/xml", vec![b' '; size]);
+        match to.finish() {
+            Ok(bytes) => assert!(fits && Package::open(bytes, &Limits::default()).is_ok()),
+            Err(error) => assert!(!fits && error == Error::TooLarge),
+        }
+    }
+}
