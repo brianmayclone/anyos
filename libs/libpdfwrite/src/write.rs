@@ -149,6 +149,8 @@ impl Writer {
                 let fill = *layer.fill();
                 return self.layers.push(Layer::new(fill));
             }
+            // Pages of this writer have no soft masks.
+            Command::Mask(_) => return,
             Command::EndGroup => return if self.layers.len() > 1 { self.end_group() },
         };
         layer.out += &text;

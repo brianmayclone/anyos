@@ -57,6 +57,15 @@ pub fn from_85(data: &[u8]) -> Vec<u8> {
 
 /// Takes the differences to neighbours back, as in PNG.
 pub fn predict(data: Vec<u8>, kind: usize, colours: usize, bits: usize, columns: usize) -> Option<Vec<u8>> {
+    if kind == 2 && bits == 8 {
+        let mut data = data;
+        for row in data.chunks_mut((columns * colours).max(1)) {
+            for x in colours..row.len() {
+                row[x] = row[x].wrapping_add(row[x - colours]);
+            }
+        }
+        return Some(data);
+    }
     if kind < 10 {
         return (kind == 1).then_some(data);
     }
@@ -82,6 +91,80 @@ pub fn predict(data: Vec<u8>, kind: usize, colours: usize, bits: usize, columns:
             to[x] = from[x + 1].wrapping_add(add as u8);
         }
         above.copy_from_slice(to);
+    }
+    Some(out)
+}
+
+pub fn from_runs(data: &[u8], most: usize) -> Option<Vec<u8>> {
+    let (mut out, mut rest) = (Vec::new(), data);
+    while let [len, more @ ..] = rest {
+        match *len {
+            0..=127 => {
+                let n = (*len as usize + 1).min(more.len());
+                out.extend(&more[..n]);
+                rest = &more[n..];
+            }
+            128 => break,
+            _ => {
+                let Some((byte, more)) = more.split_first() else { break };
+                out.extend(core::iter::repeat_n(*byte, 257 - *len as usize));
+                rest = more;
+            }
+        }
+        if out.len() > most.min(LARGEST) {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+pub fn from_lzw(data: &[u8], early: bool, most: usize) -> Option<Vec<u8>> {
+    // Each entry is a piece of what is already written.
+    let mut pieces: Vec<(usize, usize)> = Vec::new();
+    let mut out: Vec<u8> = Vec::new();
+    let (mut bits, mut have, mut size) = (0u32, 0, 9);
+    let mut last: Option<(usize, usize)> = None;
+    for &byte in data {
+        bits = bits << 8 | byte as u32;
+        have += 8;
+        if have < size {
+            continue;
+        }
+        have -= size;
+        let code = (bits >> have) as usize & ((1 << size) - 1);
+        let start = out.len();
+        match code {
+            256 => {
+                pieces.clear();
+                (size, last) = (9, None);
+                continue;
+            }
+            257 => break,
+            0..=255 => out.push(code as u8),
+            _ => {
+                let piece = match (pieces.get(code - 258), last) {
+                    (Some(piece), _) => *piece,
+                    // The entry that is about to be made: the last piece and its first byte.
+                    (None, Some((at, len))) if code - 258 == pieces.len() => (at, len + 1),
+                    _ => break,
+                };
+                for i in 0..piece.1 {
+                    out.push(out[piece.0 + i]);
+                }
+            }
+        }
+        if out.len() > most.min(LARGEST) {
+            return None;
+        }
+        if let Some((at, len)) = last {
+            if pieces.len() < 4096 - 258 {
+                pieces.push((at, len + 1));
+            }
+        }
+        last = Some((start, out.len() - start));
+        // This entry and the next one that will be made.
+        let next = 258 + pieces.len() + early as usize + 1;
+        size = if next > 2048 { 12 } else if next > 1024 { 11 } else if next > 512 { 10 } else { 9 };
     }
     Some(out)
 }
