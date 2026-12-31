@@ -59,6 +59,7 @@ fn shortcut(k: &KeyEvent) -> bool {
         ('n', false) => menu::NEW,
         ('o', false) => menu::OPEN,
         ('s', false) => menu::SAVE,
+        ('q', false) => menu::QUIT,
         ('s', true) => menu::SAVE_AS,
         ('p', false) => menu::PRINT,
         ('f', false) | ('h', false) => menu::FIND,

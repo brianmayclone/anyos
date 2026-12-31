@@ -132,7 +132,7 @@ fn text(area: Area) -> String {
 fn html(area: Area) -> String {
     let a = app();
     let (book, sheet) = (a.doc.book(), a.sheet());
-    let mut out = String::from("<table style=\"border-collapse:collapse\"><colgroup>");
+    let mut out = String::from("<table cellpadding=\"2\" style=\"border-collapse:collapse\"><colgroup>");
     for column in area.first.column..=area.last.column {
         // 1/96 inch
         out += &format!("<col width=\"{}\">", sheet.width(column) / 9525);

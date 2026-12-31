@@ -68,7 +68,7 @@ pub fn build() -> MenuBarBuilder {
         .item(FIT_PAGE, t("Print All Columns on One Page"), 0)
         .item_with_keys(PRINT, t("Print..."), &keys("Ctrl+P"), 0)
         .separator()
-        .item(QUIT, t("Quit"), 0)
+        .item_with_keys(QUIT, t("Quit"), &keys("Ctrl+Q"), 0)
         .end_menu()
         .menu(t("Edit"))
         .item_with_keys(UNDO, t("Undo"), &keys("Ctrl+Z"), 0)
