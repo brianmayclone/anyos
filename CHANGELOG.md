@@ -55,6 +55,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - When an update waits for a restart, only **Restart now** stands out in Settings, no longer **Install all** as well (#3071).
 - Settings shows the exact resolution at a scaling of 150 %, such as 1280 × 800 instead of 1279 × 799 (#3068).
 - Pictures and text no longer smear while you scroll in a window that is too large for the screen, for example at a scaling of 200 % (#2813).
+- Programs with a large window, such as anyTrace, also open at a scaling of 200 % on a small screen (#2813).
 - anyMail shows short dates in your language, says when a folder has no messages, and only offers to mark messages as read or unread when that changes something (#2813).
 - Settings no longer claims to delete a Windows program when it only removes its entry from your apps. The program itself stays installed (#3065).
 - The app overview opens over a translucent, blurred background (#3072).

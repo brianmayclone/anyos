@@ -458,16 +458,8 @@ impl Desktop {
             return false;
         }
 
-        let max_w = self
-            .screen_width
-            .saturating_mul(2)
-            .max(2048)
-            .min(MAX_WINDOW_DIM);
-        let max_h = self
-            .screen_height
-            .saturating_mul(2)
-            .max(2048)
-            .min(MAX_WINDOW_DIM);
+        let max_w = work_area::largest(self.screen_width, scale_factor()).min(MAX_WINDOW_DIM);
+        let max_h = work_area::largest(self.screen_height, scale_factor()).min(MAX_WINDOW_DIM);
         if content_w > max_w || content_h > max_h {
             return false;
         }
