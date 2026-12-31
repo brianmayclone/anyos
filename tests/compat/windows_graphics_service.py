@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 
 from linux_gui import boot
 from overlay_files import inject
@@ -28,6 +29,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("disk", "service", "driver", "native", "linux", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--direct3d", type=Path, action="append", default=[], metavar="PROGRAM",
+                        help="tests/graphics/windows_d3d11_card.c, for 64 or 32 bits")
+    parser.add_argument("--windows", type=Path, metavar="PROGRAM",
+                        help="tests/graphics/vulkan_probe/build-windows.sh: uses the driver itself, without the service")
+    parser.add_argument("--as-card", type=Path, metavar="DLL",
+                        help="windows_vulkan_as_card.c: --driver claims to be a card, so 64-bit Direct3D takes it as well")
     parser.add_argument("--kernel", type=Path, help="instead of the one in the image")
     parser.add_argument("--broken", action="store_true", help="a driver that does not load: the processor has to step in")
     parser.add_argument("--show", action="store_true", help="open a window for the guest")
@@ -60,22 +67,43 @@ def main():
             (args.native, "/System/bin/probe-native"),
             (args.linux, "/System/bin/probe-linux"),
         ]
+        if args.as_card:
+            files[1:2] = [(args.as_card, FOLDER + "driver.dll"), (args.driver, FOLDER + "real.dll")]
+        if args.windows:
+            files.append((args.windows, "/System/bin/probe64.exe"))
+        files += [(program, f"/System/bin/d3d{i}.exe") for i, program in enumerate(args.direct3d)]
         inject(disk, guest_disk, files)
         with boot(args, guest_disk, fresh=True) as guest:
             guest.command("wxe setup", expected_status=0)
-            results = [(name, guest.command(line, 120)) for name, line in (
+            results = []
+            for name, line in (
                 ("native", "/System/bin/probe-native 20"),
                 ("linux", "lxe run /System/bin/probe-linux 20"),
                 ("native again", "/System/bin/probe-native 20"),
-            )]
+            ):
+                # A native program leaves no line about its end.
+                guest.enter(line)
+                results.append((name, guest.wait(rb"PROBE (PASS|FAIL)[^\r\n]*", 60)))
+                time.sleep(1)
+            if args.windows and not args.broken:
+                guest.command("wxe run /system/bin/probe64.exe c:/anyos-test/driver.dll 20", expected_status=0)
+            drawn = [(p.stem, guest.command(f"wxe run /system/bin/d3d{i}.exe", expected_status=0)) for i, p in enumerate(args.direct3d)]
     log = (args.output / "verify.log").read_bytes()
     check(b"Graphics service: starts with the Windows driver" in log, "the service for Windows was not started")
     check((b"the Windows driver does not work" in log) == args.broken, "wrong service in use")
     for name, output in results:
         (args.output / f"{name.replace(' ', '-')}.log").write_bytes(output)
-        check(re.search(rb"^PROBE PASS\s*$", output, re.M), f"{name}: no correct picture")
+        check(b"PROBE PASS" in output, f"{name}: no correct picture")
         device = re.search(rb'PROBE device "([^"\r\n]+)"', output)
         print(f"PASS {name} on {device[1].decode() if device else 'an unnamed device'}")
+    for name, output in drawn:
+        (args.output / f"{name}.log").write_bytes(output)
+        check(b"D3D11CARD PASS" in output, f"{name}: Direct3D 11 has drawn nothing correct")
+        device = re.search(rb'D3D11CARD default: [^\r\n]*?"([^"\r\n]+)"', output)
+        name_of = device[1].decode() if device else "an unnamed device"
+        # A 64-bit program only leaves its own renderer for a card.
+        check("Venus" in name_of or not args.as_card, f"{name}: not through the service but on {name_of}")
+        print(f"PASS {name} on {name_of}")
 
 
 if __name__ == "__main__":

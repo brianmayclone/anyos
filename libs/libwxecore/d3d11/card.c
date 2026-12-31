@@ -12,7 +12,7 @@ __declspec(dllimport) int SwitchToThread(void);
 __declspec(dllimport) void *GetProcAddress(uintptr_t, const char *);
 __declspec(dllimport) unsigned WxeVenusCaps(unsigned *, unsigned);
 
-enum { ONLY_A_CARD = 1u << 31 }; // Otherwise the graphics service would answer.
+enum { ONLY_A_CARD = 1u << 31 }; // Otherwise the processor would answer as well.
 enum { UNKNOWN, CARD, PROCESSOR };
 static unsigned choice;
 

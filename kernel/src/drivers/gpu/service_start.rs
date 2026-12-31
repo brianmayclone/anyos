@@ -84,6 +84,14 @@ pub fn ready() -> bool {
     }
 }
 
+/// Whether the service works on a graphics card. Starts it only for a card, so
+/// without one nobody waits.
+pub fn on_a_card() -> bool {
+    // Set only while the one for a card runs. If that fails, `ready` may be the
+    // answer of the one for the processor.
+    windows_driver().is_some() && ready() && STARTED.load(Ordering::Acquire) != 0
+}
+
 fn fail() {
     FAILED.store(hal::timer_current_ticks().max(1), Ordering::Release);
     ACTIVE.store(false, Ordering::Release);

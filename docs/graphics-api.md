@@ -129,6 +129,9 @@ own workers can join. Before the first job the kernel takes all rights from a
 worker: files, network, other programs and new processes. It still reaches the
 graphics driver, so the checks of the `D3DKMT` functions protect the kernel.
 
+Programs of Android and macOS, 64-bit Direct3D 11 and libgl bring a renderer for the
+processor along, so they use the service only with such a driver.
+
 If the driver does not load or has no card, the service for the processor starts,
 and stays until the next start of the computer.
 
@@ -145,7 +148,7 @@ capability get access. A result of zero means unavailable or rejected.
 | 2 map | bytes, up to 4 MiB | where to write the resource number | 0 | instance | address |
 | 3 control | packet | 16, 24 or 140 bytes | 0 | instance | 1 |
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
-| 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card | 0 | bytes written |
+| 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card, which never starts the service for the processor | 0 | bytes written |
 | 8 free | address | resource number, 0 for the progress page | 0 | instance | 1 |
 | 9 numbered | bytes, up to 64 MiB, or 256 MiB with an object | resource number that the program chooses | 0 or Vulkan memory object | instance | address |
 | 10 watch | event channel | 0 | 0 | instance | address of the progress page |
@@ -318,7 +321,7 @@ Programs with libgl, such as Forger, can draw through Vulkan without a change.
 and libgl gives it shaders as [SPIR-V](../libs/libgl/src/compiler/backend_spirv.rs). libgl
 takes it if a graphics card does the work, also the card of the host behind a virtual one. If the
 processor would do the work, libgl takes the driver of the virtual card (VirGL) or its own
-renderer, and does not start the graphics service. One word changes that:
+renderer, and starts the graphics service only for a card. One word changes that:
 
 ```sh
 echo vulkan > /System/etc/gl.conf    # Vulkan also on the processor, for all programs
