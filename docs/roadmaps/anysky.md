@@ -392,6 +392,9 @@ genau rechnen, Raten messen, bis zum nächsten vollen oder leeren Lager springen
   Eine neue Datei ersetzt die alte erst, wenn sie vollständig ist. `settings.txt` hält die Einstellungen.
 - Was in den Dateien steht, legt `play/shelf.rs` fest. Die Programme darum herum können nur Dateien lesen und
   schreiben. Die Insel der ersten Fassung wird einmal übernommen, ihre Datei bleibt unverändert.
+- Im Fenster »Spielstände« lassen sich Spiele als `Name.anysky` exportieren und importieren (`play/parcel.rs`). Das Programm
+  darum herum fragt nach der Datei: unter anyOS mit dem Dateidialog, unter Linux mit `zenity`, das beim Export nur nach dem Ordner fragt. Ein Import wird geprüft und
+  bekommt immer eine freie Nummer, vorhandene Spiele bleiben unberührt.
 - Größen und Verweise werden beim Laden geprüft, damit beschädigte Stände nichts zum Absturz bringen.
 - `Info.conf` nennt nur die nötigen Rechte, nicht `all` und nicht `network`. Der Kernel bleibt unverändert.
 
@@ -438,6 +441,16 @@ Gemessen am 2026-12-29:
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
 - Klang und Musik, vom Spiel selbst berechnet (`libanysky/src/sound`).
+  - Jede Insel und der Startbildschirm haben einen eigenen Musikstil (`sound/tunes.rs`), aus dem `sound/music.rs` immer
+    neue Stücke macht. Beim Inselwechsel wird sie aus- und danach die andere eingeblendet.
+  - Auf dem Flug läuft die alte Dampfmaschine des Luftschiffs mit (`sound/engine.rs`): Maschinentelegraf, Zylinder,
+    Ventile, Getriebe und Propeller. Sie kommt auf Touren und wird bei der Ankunft gedrosselt.
+  - Ein angeklicktes Gebäude ist von innen zu hören (`sound/spots.rs`, `sheets.rs`, `deeds.rs`), die Musik tritt solange
+    zurück. Steht der Betrieb, bleibt nur der leise Raum. Neue Gebäude bekommen ihren Klang in `play/ears.rs`.
+    Im Script wählt `choose Tavern` ein Gebäude, `record` nimmt es auf.
+- Flug zwischen den Inseln (`play/voyage.rs`, `view/voyage.rs`): Die Kamera folgt knapp vier Sekunden einem Luftschiff durch
+  eine Wolkenbank, zur Orbitalstation und zurück einer Rakete. Ein Klick, Leertaste, Eingabe oder Escape kürzt ab.
+  Im Script zeigt ihn `fly Spring`.
 
 **Offen:**
 

@@ -9,6 +9,7 @@ use libanysky::play::shelf::Folder;
 use libanysky::play::{Button, Input, Key, Session};
 use libanysky::words::Tongue;
 
+use crate::courier::Courier;
 use crate::sound::Speaker;
 use crate::{gl, pen};
 
@@ -68,6 +69,7 @@ pub fn play(folder: &Path, first: &Path) {
     window.set_input_callback(Box::new(typed.clone()));
     let mut last = Instant::now();
     let mut speaker = Speaker::new();
+    let mut courier = Courier::new("zenity");
     let mut held = [false; 3];
     let mut keys: Vec<minifb::Key> = Vec::new();
     while window.is_open() && !s.quit {
@@ -104,6 +106,9 @@ pub fn play(folder: &Path, first: &Path) {
         last = Instant::now();
         s.frame(&mut host, &mut pen, dt);
         speaker.feed(&mut s.sound);
+        if let Some(reply) = s.parcel.take().and_then(|p| courier.go(p)).or_else(|| courier.back()) {
+            s.arrived(reply);
+        }
         let picture: Vec<u32> = host.picture().chunks_exact(4).map(|p| u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2])).collect();
         window.update_with_buffer(&picture, w, h).unwrap();
     }
@@ -119,8 +124,8 @@ fn key(k: minifb::Key) -> Option<Key> {
         K::Escape => Key::Escape, K::Tab => Key::Tab, K::Space => Key::Space, K::Delete => Key::Delete, K::Enter | K::NumPadEnter => Key::Enter, K::Backspace => Key::Back,
         K::W => Key::Char('w'), K::A => Key::Char('a'), K::S => Key::Char('s'), K::D => Key::Char('d'),
         K::Q => Key::Char('q'), K::E => Key::Char('e'), K::R => Key::Char('r'), K::X => Key::Char('x'),
-        K::F => Key::Char('f'), K::H => Key::Char('h'), K::K => Key::Char('k'), K::L => Key::Char('l'), K::B => Key::Char('b'), K::F1 => Key::Char('?'), K::F3 => Key::Rate,
-        K::Key1 => Key::Char('1'), K::Key2 => Key::Char('2'), K::Key3 => Key::Char('3'), K::Key4 => Key::Char('4'), K::Key5 => Key::Char('5'), K::Key6 => Key::Char('6'),
+        K::F => Key::Char('f'), K::H => Key::Char('h'), K::K => Key::Char('k'), K::L => Key::Char('l'), K::B => Key::Char('b'), K::G => Key::Char('g'), K::Z => Key::Char('z'), K::C => Key::Char('c'), K::F1 => Key::Char('?'), K::F3 => Key::Rate,
+        K::Key1 => Key::Char('1'), K::Key2 => Key::Char('2'), K::Key3 => Key::Char('3'), K::Key4 => Key::Char('4'), K::Key5 => Key::Char('5'), K::Key6 => Key::Char('6'), K::Key7 => Key::Char('7'),
         _ => return None,
     })
 }

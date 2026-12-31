@@ -1,7 +1,7 @@
 //! Mouse and keys, without OpenGL and letters.
 
 use libanysky::play::act::{Act, Leave, Sure, Tool, Window, GROUPS};
-use libanysky::play::settings::Setting;
+use libanysky::play::settings::{Setting, Settings};
 use libanysky::play::shelf::{Folder, Shelf};
 use libanysky::play::{Button, Input, Key, Pocket, Session};
 use libanysky::rules::island::{Ground, Top, PIPE};
@@ -667,4 +667,171 @@ fn any_input_is_survived() {
     // Buildings only ever stand on ground.
     let w = &t.s.world;
     assert!(w.all().all(|(_, b)| b.fields().all(|[x, y]| w.field(x, y).ground != Ground::Sky)));
+}
+
+#[test]
+fn a_flight_to_another_isle() {
+    use libanysky::rules::sites::Site;
+    let mut t = Table::new([1280.0, 800.0]);
+    for site in [Site::Spring, Site::Orbit] {
+        let mut isle = libanysky::rules::sites::Isle::default();
+        (isle.site, isle.fields) = (site, site.ground(1));
+        t.s.world.isles.push(isle);
+    }
+    let home = libanysky::view::camera::Camera::new().goal;
+    // There by ship, up by rocket, down again, and once in a hurry.
+    for (to, signal) in [(1, false), (2, true), (0, false)] {
+        t.s.signal = signal;
+        let before = t.s.world.here;
+        t.s.act(Act::Visit(to));
+        assert!(t.s.sails() && t.s.world.here == before, "exchanged in plain sight");
+        let mut pictures = 0;
+        while t.s.sails() {
+            t.frame();
+            pictures += 1;
+            assert!(pictures < 400, "never arrives");
+            assert!(!t.s.sails() || t.s.spots.is_empty(), "something to press on the way");
+        }
+        assert!(pictures > 100);
+        assert_eq!((t.s.world.here, t.s.cam.goal), (to, home));
+        t.frame();
+        assert!(!t.s.spots.is_empty());
+    }
+    t.s.act(Act::Visit(1));
+    t.frame();
+    t.click();
+    assert!(!t.s.sails() && t.s.world.here == 1 && t.s.chosen.is_none());
+    // Where one already is there is nowhere to fly.
+    t.s.act(Act::Visit(1));
+    assert!(!t.s.sails());
+}
+
+/// How loud the next seconds are.
+fn heard(t: &mut Table, seconds: f32) -> f64 {
+    let mut all = Vec::new();
+    for _ in 0..(seconds / 0.02) as usize {
+        t.frame();
+        let mut part = [0i16; 1920];
+        t.s.sound.fill(&mut part);
+        all.extend(part);
+    }
+    (all.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / all.len() as f64).sqrt()
+}
+
+#[test]
+fn a_click_lets_one_listen_inside() {
+    let mut t = Table::new([1280.0, 800.0]);
+    t.s.settings = Settings::read("music=0\n");
+    t.s.world.stock = [100; libanysky::rules::goods::COUNT];
+    t.s.tool = Some(Tool::Build(Kind::ClockColumn));
+    t.over(28, 32);
+    t.click();
+    t.s.tool = None;
+    let before = heard(&mut t, 4.0).min(heard(&mut t, 4.0));
+    t.over(28, 32);
+    t.click();
+    assert!(t.s.chosen.is_some());
+    heard(&mut t, 1.0);
+    let inside = heard(&mut t, 4.0);
+    assert!(inside > before * 1.5, "{before} and {inside}");
+    t.s.chosen = None;
+    heard(&mut t, 2.0);
+    let after = heard(&mut t, 4.0);
+    assert!(after < inside * 0.7, "{inside} and {after}");
+}
+
+#[test]
+fn the_music_fades_on_the_way_to_another_isle() {
+    use libanysky::rules::sites::{Isle, Site};
+    let mut t = Table::new([1280.0, 800.0]);
+    let mut isle = Isle::default();
+    (isle.site, isle.fields) = (Site::Spring, Site::Spring.ground(1));
+    t.s.world.isles.push(isle);
+    t.s.settings = Settings::read("sound=0\n");
+    heard(&mut t, 12.0);
+    let home = heard(&mut t, 4.0);
+    t.s.act(Act::Visit(1));
+    heard(&mut t, 1.15);
+    let clouds = heard(&mut t, 0.3);
+    assert!(t.s.sails() && t.s.world.here == 0 && clouds < home * 0.2, "{home} and {clouds}");
+    heard(&mut t, 4.0);
+    let spring = heard(&mut t, 8.0);
+    assert!(t.s.world.here == 1 && spring > home * 0.3, "{home} and {spring}");
+}
+
+#[test]
+fn games_go_out_and_come_back_in() {
+    use libanysky::play::parcel::{Parcel, Reply};
+    let (here, there) = (Drawer::default(), Drawer::default());
+    here.0.borrow_mut().time = 5000;
+    there.0.borrow_mut().time = 1000;
+    let mut t = open(&here);
+    t.s.act(Act::Open(Window::New));
+    t.s.act(Act::Begin);
+    (t.s.name, t.s.world.crowns) = ("Dampf/..: Öl".into(), 4711);
+    t.s.act(Act::Open(Window::Saves));
+    t.s.act(Act::Row(t.s.game.unwrap()));
+    t.frame();
+    t.press(Act::Export);
+    let Some(Parcel::Send { name, data }) = t.s.parcel.take() else { panic!("nothing to send") };
+    assert_eq!(name, "Dampf---- Öl.anysky");
+    // One file after the other.
+    t.press(Act::Import);
+    assert!(t.s.parcel.is_none());
+    t.s.arrived(Reply::Sent(name));
+
+    // Into an empty folder, from the start screen, twice, on a clock that is behind.
+    let mut t = open(&there);
+    t.press(Act::Open(Window::Saves));
+    for name in ["Dampf/..: Öl", "Dampf/..: Öl 2"] {
+        t.press(Act::Import);
+        assert_eq!(t.s.parcel.take(), Some(Parcel::Fetch));
+        // Files put there by hand meanwhile are not overwritten.
+        there.0.borrow_mut().files.insert("7.anysky".into(), b"mine".to_vec());
+        t.s.arrived(Reply::Fetched(data.clone()));
+        t.frame();
+        let card = t.s.shelf.cards.iter().find(|c| Some(c.id) == t.s.row).unwrap();
+        assert_eq!((card.name.as_str(), card.stamp, card.crowns), (name, 1000, 4711));
+        assert_eq!(there.0.borrow_mut().read("7.anysky").unwrap(), b"mine");
+    }
+    t.press(Act::Load);
+    assert_eq!(t.s.world.crowns, 4711);
+
+    // Whatever is no whole game changes nothing.
+    let before = there.0.borrow().files.clone();
+    let mut bent = data.clone();
+    *bent.last_mut().unwrap() ^= 1;
+    for bad in [&data[..0], &data[..20], &data[..data.len() - 1], &bent[..], b"rubbish"] {
+        t.s.act(Act::Import);
+        t.s.parcel = None;
+        t.s.arrived(Reply::Fetched(bad.to_vec()));
+    }
+    assert_eq!(there.0.borrow().files, before);
+    there.1.set(true);
+    t.s.arrived(Reply::Fetched(data));
+    there.1.set(false);
+    assert_eq!(there.0.borrow().files, before, "a full disk");
+}
+
+#[test]
+fn the_way_is_heard_and_ends_on_arrival() {
+    use libanysky::rules::sites::{Isle, Site};
+    let flight = |site: Site| {
+        let mut t = Table::new([1280.0, 800.0]);
+        let mut isle = Isle::default();
+        (isle.site, isle.fields) = (site, site.ground(1));
+        t.s.world.isles.push(isle);
+        t.s.settings = Settings::read("music=0\nsound=10\n");
+        let before = heard(&mut t, 4.0);
+        t.s.act(Act::Visit(1));
+        heard(&mut t, 0.8);
+        let away = heard(&mut t, 1.4);
+        assert!(t.s.sails());
+        heard(&mut t, 7.0);
+        assert!(!t.s.sails());
+        (before, away, heard(&mut t, 4.0))
+    };
+    let (before, away, after) = flight(Site::Glass);
+    assert!(away > before * 2.0 && away > after * 2.0, "{before}, {away}, {after}");
+    flight(Site::Orbit);
 }

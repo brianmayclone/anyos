@@ -8,6 +8,7 @@
 //!   size 1280 800      demo | sky | new [seed] | load file | save file
 //!   visit Spring       look at another isle (after sky)
 //!   isle Spring [seed] this isle before anybody has built there
+//!   fly Spring         the same as a flight, `wait` shows it
 //!   wait 2.5           seconds of the game, drawn at 30 pictures a second
 //!   move x y           press left|right|middle     release left|right|middle
 //!   click x y          drag x y x y                wheel 1
@@ -25,6 +26,7 @@
 //!   cards              the same town with punched cards in its readers
 //!   type text          into a name plate
 //!   record name 10     writes name.wav
+//!   choose Tavern      the first building of this kind, as if by a click
 //!   bare               without the plates in front
 //!   simple             as on computers without a graphics card
 //!   english            all texts in English
@@ -32,6 +34,7 @@
 //!   map | tell         the island as text
 //!   shot name          writes name.png             time
 
+mod courier;
 mod demo;
 mod gl;
 mod pen;
@@ -166,6 +169,11 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");
                 stage.settle(World::wild(site, words.get(2).and_then(|w| w.parse().ok()).unwrap_or(1)));
             }
+            "fly" => {
+                let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");
+                let k = stage.session.world.isle_at(site).expect("nobody lives there");
+                stage.session.act(Act::Visit(k));
+            }
             "new" => stage.settle(World::new(words.get(1).and_then(|w| w.parse().ok()).unwrap_or(1))),
             "load" => stage.settle(save::read(&std::fs::read(word(1)).unwrap()).expect("damaged save")),
             "save" => std::fs::write(folder.join(word(1)), save::write(&mut stage.session.world)).unwrap(),
@@ -288,6 +296,10 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 }
                 std::fs::write(folder.join(format!("{}.wav", word(1))), sound::wav(&sound)).unwrap();
                 println!("{}: {}", word(1), sound::about(&sound));
+            }
+            "choose" => {
+                let found = stage.session.world.all().find(|(_, b)| format!("{:?}", b.kind) == word(1)).map(|(n, _)| n);
+                stage.session.chosen = Some(found.expect("no such building"));
             }
             "bare" => stage.session.bare = true,
             "simple" => stage.session.weak = true,

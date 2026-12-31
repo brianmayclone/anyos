@@ -4,11 +4,11 @@ use libanysky::play::settings::{Setting, Settings};
 use libanysky::words::{self, english, Tongue, LISTS};
 
 /// Texts that are the same in both languages or never shown to anybody.
-const SAME: [&str; 47] = [
+const SAME: [&str; 49] = [
     "LOTSE", "kW", "II", "Name", "Signal", "Tab", "Escape", "Makerspace", "Deutsch", "English", "anySky", "{} kW {}", "{} kJ", "{} h {:02} min",
     // Keys and files.
     "sound", "music", "picture", "size", "speed", "wheel", "keep", "goals", "rate", "language", "moved", "moved=1\\n", "title.save", "settings.txt", "äöüÄÖÜß",
-    ".anysky", ".old", ".new", "{id}{end}", "{id}.new", "{id}.anysky", "{id}.old", "ANYSKY\\x00\\x01", "-{text}", "Iridium", "Quartz", "Synths",
+    ".anysky", ".old", ".new", "{id}{end}", "{}.anysky", "anysky", "{id}.new", "{id}.anysky", "{id}.old", "ANYSKY\\x00\\x01", "-{text}", "Iridium", "Quartz", "Synths",
     "Fusion", "Radios", "normal", "{} in {}", "Bronze", "F, H, G, K",
 ];
 

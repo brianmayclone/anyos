@@ -140,6 +140,8 @@ pub enum Act {
     Named,
     Keep,
     Copy,
+    Export,
+    Import,
     Leave(Leave),
     Sure(Sure),
     Set(Setting, i8),

@@ -3,14 +3,16 @@
 
 pub mod act;
 mod control;
-mod ears;
+pub mod ears;
 pub mod panels;
+pub mod parcel;
 pub mod plants;
 pub mod session;
 mod sketch;
 pub mod settings;
 pub mod shelf;
 mod title;
+mod voyage;
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;

@@ -107,12 +107,12 @@ impl Draw<'_> {
     pub(super) fn saves(&mut self) {
         let k = self.k;
         let note = if self.s.title { "" } else { "Das laufende Spiel wird vorher gesichert." };
-        let a = self.window(700.0, 412.0, "Spielstände", note);
-        const PAGE: usize = 6;
+        let a = self.window(700.0, 444.0, "Spielstände", note);
+        const PAGE: usize = shelf::PAGE;
         let cards = self.s.shelf.cards.clone();
         let now = self.s.shelf.now();
         let row = 54.0 * k;
-        let page = self.pages(Area::new(a.x, a.y, a.w, a.h - 40.0 * k), cards.len().div_ceil(PAGE));
+        let page = self.pages(Area::new(a.x, a.y, a.w, a.h - 72.0 * k), cards.len().div_ceil(PAGE));
         if cards.is_empty() {
             self.text(Font::Text, a.x, a.y + 6.0 * k, PALE, "Noch gibt es keine Spielstände.");
         }
@@ -138,20 +138,23 @@ impl Draw<'_> {
         }
         let some = cards.iter().find(|c| Some(c.id) == self.s.row);
         let good = some.is_some_and(|c| !c.broken);
-        let mut list = Vec::new();
+        // Above what is done with the chosen game, below it all the rest.
+        let (mut one, mut all) = (Vec::new(), Vec::new());
         if good {
-            list.extend([("Laden", Act::Load), ("Umbenennen", Act::Rename)]);
+            one.extend([("Laden", Act::Load), ("Umbenennen", Act::Rename), ("Exportieren", Act::Export)]);
         }
         if some.is_some() {
-            list.push(("Löschen", Act::Delete));
+            one.push(("Löschen", Act::Delete));
         }
         if !self.s.title {
-            list.extend([("Sichern", Act::Keep), ("Kopie anlegen", Act::Copy)]);
+            all.extend([("Sichern", Act::Keep), ("Kopie anlegen", Act::Copy)]);
         }
-        list.push(("Zurück", Act::Close));
-        let wide = 112.0 * k;
-        for (i, (text, act)) in list.into_iter().enumerate() {
-            self.button(Area::new(a.x + i as f32 * (wide + 5.0 * k), a.y + a.h - 30.0 * k, wide, 28.0 * k), act, act == Act::Load, text);
+        all.extend([("Importieren", Act::Import), ("Zurück", Act::Close)]);
+        let wide = a.w / 4.0;
+        for (list, up) in [(one, 62.0), (all, 30.0)] {
+            for (i, (text, act)) in list.into_iter().enumerate() {
+                self.button(Area::new(a.x + i as f32 * wide, a.y + a.h - up * k, wide - 5.0 * k, 28.0 * k), act, act == Act::Load, text);
+            }
         }
     }
 

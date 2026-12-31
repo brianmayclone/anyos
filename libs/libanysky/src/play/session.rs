@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use super::act::{Act, Tool, Window};
 use super::settings::{Setting, Settings};
 use super::shelf::{Folder, Shelf};
+use super::voyage::Voyage;
 use super::{Button, Input, Key, Pocket};
 use crate::math::floor;
 use crate::rules::mood::Lack;
@@ -65,6 +66,8 @@ pub struct Session {
     /// Where buttons were in the last picture.
     pub spots: Vec<(Area, Act)>,
     pub report: Option<Report>,
+    /// On the way to another isle.
+    pub(super) voyage: Option<Voyage>,
     pub scale: f32,
     pub(super) rest: f32,
     pub fps: f32,
@@ -82,6 +85,10 @@ pub struct Session {
     pub quit: bool,
     /// Without a graphics card.
     pub weak: bool,
+    /// A saved game that goes out or comes in, for the program around the game to
+    /// take. It says how it went with `arrived`.
+    pub parcel: Option<super::parcel::Parcel>,
+    pub(super) waits: bool,
     /// The language of the computer.
     pub tongue: Tongue,
 
@@ -114,6 +121,8 @@ pub struct Session {
     /// Whoever shows the pictures fetches the sound here.
     pub sound: Sound,
     pub(super) heard_at: f32,
+    /// For which building, and whether on a flight, the last look was.
+    pub(super) heard_for: (Option<u16>, bool),
     /// A train was already rolling nearby.
     pub(super) rolled: bool,
 }
@@ -142,6 +151,9 @@ impl Session {
         shelf.look();
         shelf.move_in(&mut settings);
         let mut s = Session::with(super::title::world(), shelf, settings, gl, pen, size);
+        // Other music than the last time.
+        let now = s.shelf.now() as u32;
+        s.sound.seed(now);
         s.show_title();
         s
     }
@@ -153,10 +165,10 @@ impl Session {
         Session {
             bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, filter: 0, row_at: 0, chosen: None, sought: None,
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
-            toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
-            title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, tongue: Tongue::German,
+            toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
+            title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, tongue: Tongue::German,
             page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
-            sound: Sound::default(), heard_at: 0.0, rolled: true,
+            sound: Sound::default(), heard_at: 0.0, heard_for: (None, false), rolled: true,
         }
     }
 
@@ -188,12 +200,15 @@ impl Session {
         (self.page, self.place, self.ship, self.entry) = (0, Site::Home, None, 0);
         (self.filter, self.row_at, self.sought) = (0, 0, None);
         self.toasts.clear();
+        self.voyage = None;
         self.look_home();
     }
     pub(super) fn look_home(&mut self) {
         let size = self.cam.size;
         self.cam = Camera::new();
         self.cam.size = size;
+        self.cam.follow(&self.world);
+        self.cam.at = self.cam.goal.0;
     }
 
     pub fn toast(&mut self, text: String, color: Color) {
@@ -280,6 +295,18 @@ impl Session {
     }
 
     pub fn input(&mut self, input: Input) {
+        if self.sails() {
+            // Whoever is in a hurry clicks, everything else has to wait.
+            match input {
+                Input::Press(_) | Input::Key(Key::Escape | Key::Space | Key::Enter, true) => return self.land(),
+                Input::Key(key, true) => {
+                    self.keys.retain(|k| *k != key);
+                    return self.keys.push(key);
+                }
+                Input::Wheel(_) | Input::Text(_) => return,
+                _ => {}
+            }
+        }
         match input {
             Input::Size(w, h) => self.cam.size = [w.max(1.0), h.max(1.0)],
             Input::Move(x, y) => {
@@ -599,7 +626,7 @@ impl Session {
         if !self.title && self.settings.keep().is_some_and(|t| self.unsaved >= t) {
             self.keep();
         }
-        let step = if self.types() || self.title { 0.0 } else { self.cam.far * 0.75 * [0.55, 1.0, 1.7, 2.6][usize::from(self.settings.get(Setting::Speed) & 3)] * dt };
+        let step = if self.types() || self.title || self.sails() { 0.0 } else { self.cam.far * 0.75 * [0.55, 1.0, 1.7, 2.6][usize::from(self.settings.get(Setting::Speed) & 3)] * dt };
         let has = |keys: &[Key], list: [Key; 2]| keys.iter().any(|k| list.contains(k));
         for (list, x, y) in [([Key::Left, Key::Char('a')], -1.0, 0.0), ([Key::Right, Key::Char('d')], 1.0, 0.0), ([Key::Up, Key::Char('w')], 0.0, -1.0), ([Key::Down, Key::Char('s')], 0.0, 1.0)] {
             if has(&self.keys, list) {
@@ -611,10 +638,14 @@ impl Session {
                 self.cam.goal.1 += k * dt;
             }
         }
-        if !self.title {
-            self.cam.follow(&self.world);
+        if self.sails() {
+            self.fly(dt);
+        } else {
+            if !self.title {
+                self.cam.follow(&self.world);
+            }
+            self.cam.step(dt);
         }
-        self.cam.step(dt);
         let goal = if if self.title { super::title::signals(self.clock) } else { self.signal } { 0.0 } else { 1.0 };
         self.fade += (goal - self.fade).clamp(-dt * 3.0, dt * 3.0);
         for t in self.toasts.iter_mut() {
@@ -635,8 +666,18 @@ impl Session {
         }
         let mut spots = Vec::new();
         if !self.bare {
+            let begin = plates.v.len();
             super::panels::draw(self, &self.painter.letters, &mut plates, &mut spots);
+            if let Some(v) = &self.voyage {
+                plates.dim(begin, v.plates());
+                // Nothing to press before the arrival.
+                spots.clear();
+            }
         }
+        if let Some(v) = &self.voyage {
+            v.draw(&self.painter.letters, &mut plates, self.fade < 0.5);
+        }
+        self.painter.passage = self.voyage.as_ref().map(|v| v.passage(&self.world, self.clock));
         self.spots = spots;
         self.painter.draw(gl, &self.world, &self.cam, dt * speed, 1.0 - self.fade, self.chosen, &marked, ghost.as_ref(), &plates);
     }
