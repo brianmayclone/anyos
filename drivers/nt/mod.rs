@@ -392,6 +392,10 @@ pub(crate) fn activate(at: Place) -> u32 {
         }
     }
 }
+/// Whether drivers with 3D start by themselves on a card without the desktop.
+/// Off until one of them has started and stayed on a real card. The order for
+/// one test at the next start works all the same.
+const FULL_STARTS: bool = false;
 /// Start the ordered driver of a graphics card now. If the card shows the
 /// desktop, that moves to it, and back if no picture comes.
 fn start_display(p: &PciDevice) -> u32 {
@@ -402,6 +406,16 @@ fn start_display(p: &PciDevice) -> u32 {
     let _one = ONE.lock();
     wddm::take();
     let Some(package) = choose(p).filter(|k| k.class == "display") else { return NONE };
+    // Drivers with 3D bring libraries for programs. To show the desktop they
+    // need the picture in the memory of the card, which does not exist yet.
+    let folder = package.path.rsplit_once('/').map_or("", |(f, _)| f);
+    let notes = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
+    let full = notes.split(|b| *b == b'\n').any(|line| line.starts_with(b"user="));
+    if full && !FULL_STARTS {
+        wddm::forget();
+        report(p, "stored, anyOS does not start drivers with 3D by itself yet".into());
+        return KEPT;
+    }
     if !wddm::desktop::on(p) {
         // The firmware's picture cannot come back once a driver had the card.
         let firmware = crate::drivers::framebuffer::info().is_some_and(|f| f.gop_owner == Some(place(p)));
@@ -411,11 +425,6 @@ fn start_display(p: &PciDevice) -> u32 {
         }
         return if launch(package, p) { 0 } else { FAILED };
     }
-    // Drivers with 3D bring libraries for programs. They need the picture in the
-    // memory of the card, which does not exist yet.
-    let folder = package.path.rsplit_once('/').map_or("", |(f, _)| f);
-    let notes = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
-    let full = notes.split(|b| *b == b'\n').any(|line| line.starts_with(b"user="));
     if full || !wddm::desktop::begin(p) {
         wddm::forget();
         report(p, "stored, anyOS cannot show the desktop with this driver yet".into());

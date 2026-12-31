@@ -252,8 +252,8 @@ pub fn cancel(id: [u16; 2]) -> Result<()> {
 
 pub fn stored() -> &'static str {
     t(
-        "Installed, but not in use. anyOS cannot show the desktop with this driver yet.",
-        "Installiert, aber nicht in Benutzung. anyOS kann den Desktop mit diesem Treiber noch nicht zeigen.",
+        "Installed, but not in use. anyOS cannot use this driver by itself yet.",
+        "Installiert, aber nicht in Benutzung. anyOS kann diesen Treiber noch nicht selbst einsetzen.",
     )
 }
 pub fn removed() -> &'static str {
