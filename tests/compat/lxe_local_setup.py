@@ -48,6 +48,7 @@ def store_mismatch(guest, mouse):
     time.sleep(.4)
     guest.enter("app store")
     guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
+    guest.wait(rb"first_present tid=\d+ win=\d+ size=400x\d+")
     guest.allow()
     guest.wait(rb"first_present tid=.*size=964x")
     time.sleep(2)

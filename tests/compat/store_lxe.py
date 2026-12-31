@@ -81,11 +81,14 @@ def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
         guest.key("esc")
         guest.wait(rb"\[ERROR\]\s+Administrator approval", 15)
         guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=77 ", 10)
-    guest.wait(rb"first_present tid=\d+ win=\d+ size=500x\d+", 10)
-    alert = "mismatch" if mismatch else "denied"
-    guest.screenshot(alert)
-    # The modal alert leaves the detail action visible. It should already
-    # show the original file picker action, even before dismissing the alert.
+    if mismatch:
+        guest.wait(rb"first_present tid=\d+ win=\d+ size=500x\d+", 10)
+    else:
+        time.sleep(2)
+        check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+",
+                            guest.log.read_bytes()), "unexpected alert after cancellation")
+    outcome_image = "mismatch" if mismatch else "denied"
+    guest.screenshot(outcome_image)
     from PIL import Image
 
     def action(name):
@@ -93,9 +96,10 @@ def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
         with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
             return image.crop((x - 60, y - 14, x + 60, y + 14)).convert("RGB").tobytes()
 
-    check(action("details") == action(alert), "file picker action still busy behind alert")
-    guest.key("ret")
-    time.sleep(1)
+    check(action("details") == action(outcome_image), "file picker action still busy")
+    if mismatch:
+        guest.key("ret")
+        time.sleep(1)
     click(*DETAIL_ACTION)
     guest.wait(rb"first_present tid=\d+ win=\d+ size=784x494", 10)
     guest.screenshot("retry")
@@ -482,8 +486,6 @@ def main():
                     time.sleep(1)
                     guest.screenshot("denied")
                     check(b"linux base ready" not in guest.log.read_bytes(), "LXE set up without approval")
-                    guest.key("ret")
-                    time.sleep(.8)
                 installer = install(retry=args.package in ("xzoom", "offline"))
                 guest.screenshot("runtime-approval")
                 click(620, 505)

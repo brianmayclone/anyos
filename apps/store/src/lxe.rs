@@ -509,7 +509,7 @@ fn remove(app: &Entry) -> Result {
     let command = app.remove_command().ok_or("Failed to remove")?;
     // The messages of an installation do not fit here.
     run(&command).map_err(|error| match error {
-        NOT_APPROVED => "Administrator approval was not granted.",
+        NOT_APPROVED => crate::reason::REMOVE_NOT_APPROVED,
         _ => "Failed to remove",
     })?;
     if installed(&LxeConfig::load(), &app.id) {

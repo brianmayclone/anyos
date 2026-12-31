@@ -69,6 +69,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- Closing a Linux approval request now leaves a single message in the Store. You can try again immediately (#3057).
 - Choosing Code::Blocks IDE for Linux now requests the program along with its shared files (#3051).
 - Microsoft Store searches skip oversized product listings without reporting a connection failure (#3045).
 - The Store can download classic Windows installers up to 512 MiB. The previous limit was 256 MiB (#3038).
