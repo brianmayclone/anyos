@@ -326,9 +326,12 @@ impl Controls {
                 0xfffafafa
             };
             // Buttons, lists and fields take the appearance that belongs to
-            // the background, disabled ones too.
+            // the background, disabled ones too. Inside of another window the
+            // default would be the appearance of that window, which can differ.
             let appearance = match color {
-                0 => 0,
+                0 if parent == self.parent => 0,
+                0 if native >= 128 => 1,
+                0 => 2,
                 _ if bg >= 128 => 2,
                 _ => 1,
             };
