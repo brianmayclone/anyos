@@ -120,7 +120,10 @@ static U directories(void) {
     // The folder for plug-ins of NSIS. A list with one other right is no mode.
     result = mode(L"O:BAG:BAD:(A;OICI;GA;;;BA)(A;OICI;0x1200c1;;;WD)", 4);
     if (result) return 500 + result;
+    result = mode(L"O:BAG:BAD:(A;OICI;GA;;;BA)(A;OICI;0x130041;;;WD)", 4); // Up to NSIS 3.08
+    if (result) return 600 + result;
     if (mode(L"D:(A;OICI;GA;;;BA)(A;OICI;0x1200c3;;;WD)", 4) != 22) return 599;
+    if (mode(L"D:(A;OICI;GA;;;BA)(A;OICI;0x130043;;;WD)", 4) != 22) return 597;
     if (mode(L"O:BAG:BUD:(A;OICI;GA;;;BA)(A;OICI;0x1200c1;;;WD)", 4) != 22) return 598;
 
     // Windows does not look at the length.

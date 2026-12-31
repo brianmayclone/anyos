@@ -116,12 +116,13 @@ u32 wxe_list_mode(const void *list, int directory, u32 group, u32 *mode) {
 // The list that setup programs made with NSIS give their folder for plug-ins:
 // everything for administrators, listing and reading for the others. No mode
 // says exactly this. Here nobody but the owner may change anything in the
-// folder, while the list lets others delete.
+// folder, while the list lets others delete. There are two such lists.
 static int plugin_folder(const u32 *list) {
+    enum { OTHERS = 9, NSIS_309 = 0x001200c1, NSIS_251 = 0x00130041 };
     static const u32 LIST[13] = {0x00340002, 2, 0x00180300, 0x10000000, 0x201, 5u << 24, 32, 544,
-                                 0x00140300, 0x001200c1, 0x101, 1u << 24, 0};
-    for (u32 i = 0; i < 13; ++i)
-        if (list[i] != LIST[i]) return 0; // The first number has the length.
+                                 0x00140300, NSIS_309, 0x101, 1u << 24, 0};
+    for (u32 i = 0; i < 13; ++i) // The first number has the length.
+        if (list[i] != LIST[i] && (i != OTHERS || list[i] != NSIS_251)) return 0;
     return 1;
 }
 u32 wxe_new_folder_mode(const void *list, u32 *mode) {
