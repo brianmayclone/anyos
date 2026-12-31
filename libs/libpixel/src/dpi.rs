@@ -84,7 +84,9 @@ pub fn exposed(start: i32, length: u32, limit: u32, delta: i32, percent: u32) ->
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
+    use std::vec::Vec;
 
     #[test]
     fn neighboring_cells_meet_and_hit_only_their_own_pixels() {
