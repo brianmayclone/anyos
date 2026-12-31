@@ -2052,8 +2052,26 @@ On 31 December 2026 the setup was started with a double click in Downloads.
   1603 when that is refused. The whole setup then ends.
 - Password refused: the setup ends without a message.
 - An account without these rights: no password, the setup installs for the
-  current user. The first package fails, as WXE cannot keep a product of a
-  single user yet (#3054).
+  current user. The first package installs, the second one,
+  `ICAWebWrapper.msi`, is not supported in this form yet and ends with 1620.
+
+### Packages for the current user
+
+A package without `ALLUSERS=1` that is installed by an account without
+administrator rights belongs to this account (`src/msi/store.rs`):
+
+| Part | Place |
+| --- | --- |
+| Package, receipt and lists | `AppData\Local\Microsoft\Installer` in the profile |
+| Files | Where the package puts them, with the rights of the account |
+| Registry rows with root -1 or 0 | `HKEY_CURRENT_USER` |
+| Shortcuts | Start menu and desktop of this account |
+
+Queries find the products of the account first, then those for all users. An
+upgrade only replaces a product of the same kind. Administrators never read a
+package from a profile, since its owner can change it there. They still
+install every package for all users
+([test](../../tests/compat/windows_msi_personal.c)).
 
 ### Drivers in an INF
 

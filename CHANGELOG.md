@@ -121,6 +121,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows Installer checks property comparisons in launch conditions and accepts validated standard action references from merged modules (#2989, #3012).
 - Windows Installer waits for its worker to close the reply pipe after an installation, removal or error. Windows processes give native helpers already closing files up to 100 ms in total to finish on exit (#2992).
 - With a selection on the command line, the setup of Citrix Workspace 26.3.20 installs its programs, and Workspace opens the page where you enter the address of your company. A double click on the setup still ends with an error, because Citrix requires its own Windows driver for USB devices. Signing in to a server is untested (#2815).
+- An account without administrator rights can install Windows Installer packages that are made for the current user. No password is needed, and other accounts do not see the program (#3054).
 - Setup programs recognise an account that manages the computer. They ask for the password once and then continue with the needed rights (#2815).
 - Windows drivers in a setup are stored and listed as stopped. anyOS never starts them and tells the setup so (#2815).
 - 32-bit Windows programs download files from addresses with encoded characters such as %20 (#2815).
