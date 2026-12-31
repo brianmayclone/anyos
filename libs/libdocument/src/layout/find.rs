@@ -152,6 +152,24 @@ impl Layout {
         floating.chain(standing).next()
     }
 
+    /// The page and the area of a picture whose letter is at `at`.
+    pub fn object_area(&self, address: &Address, at: usize) -> Option<(usize, Rect)> {
+        self.pages.iter().enumerate().find_map(|(page, own)| {
+            let floating = own.items.iter().find_map(|item| match item {
+                Item::Picture { area, address: a, at: own, .. } if a == address && *own == at => Some(*area),
+                _ => None,
+            });
+            let standing = || own.lines().filter(|(a, ..)| *a == address).find_map(|(_, line, left, top)| {
+                line.pieces.iter().find_map(|piece| {
+                    let super::Content::Picture { height, .. } = &piece.content else { return None };
+                    let own = line.stops.iter().rev().find(|s| s.1 <= piece.x)?.0;
+                    (own == at).then(|| Rect { x: left + piece.x, y: top + line.ascent - height, w: piece.width, h: *height })
+                })
+            });
+            floating.or_else(standing).map(|area| (page, area))
+        })
+    }
+
     /// Areas of the letters from `from` to `to` of a paragraph, for a selection.
     pub fn areas(&self, address: &Address, from: usize, to: usize) -> Vec<(usize, Rect)> {
         let mut found = Vec::new();

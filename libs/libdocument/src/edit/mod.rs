@@ -9,6 +9,7 @@ mod change;
 mod fragment;
 mod looks;
 mod moves;
+mod pages;
 mod search;
 mod tables;
 

@@ -1,0 +1,101 @@
+// Copyright (c) 2024-2026 Christian Moeller
+// SPDX-License-Identifier: MIT
+//! The panels on the right. They show what is selected and change it.
+
+mod document;
+mod parts;
+mod picture;
+mod table;
+mod text;
+
+use anyos_std::i18n::t;
+use libanyui_client as ui;
+use ui::Widget;
+
+use crate::app;
+
+const WIDTH: u32 = 272;
+/// Windows that are narrower begin without it.
+const LEAST: u32 = 760;
+
+pub struct Inspector {
+    panel: ui::View,
+    tabs: ui::Segmented,
+    format: ui::ScrollView,
+    paper: ui::ScrollView,
+    text: text::Panel,
+    table: table::Panel,
+    picture: picture::Panel,
+    document: document::Panel,
+    pub stale: bool,
+    wanted: bool,
+    shown: bool,
+}
+
+impl Inspector {
+    pub fn new(win: &ui::Window) -> Self {
+        let tc = ui::theme::colors();
+        let panel = ui::View::new();
+        panel.set_dock(ui::DOCK_RIGHT);
+        panel.set_size(WIDTH, 400);
+        panel.set_color(tc.sidebar_bg);
+        let head = ui::View::new();
+        head.set_dock(ui::DOCK_TOP);
+        head.set_size(WIDTH, 48);
+        head.set_color(tc.sidebar_bg);
+        let tabs = ui::Segmented::new(&alloc::format!("{}|{}", t("Format"), t("Document")));
+        tabs.set_position(parts::MARGIN, 10);
+        tabs.set_size(parts::ROOM, 28);
+        tabs.on_active_changed(|_| {
+            app().inspector.stale = true;
+            app().inspector.turn();
+        });
+        head.add(&tabs);
+        panel.add(&head);
+        win.add(&panel);
+        let (format, body) = parts::page(&panel);
+        let picture = picture::Panel::new(&body);
+        let table = table::Panel::new(&body);
+        let text = text::Panel::new(&body);
+        let (paper, body) = parts::page(&panel);
+        let document = document::Panel::new(&body);
+        paper.set_visible(false);
+        Self { panel, tabs, format, paper, text, table, picture, document, stale: true, wanted: true, shown: true }
+    }
+
+    fn turn(&self) {
+        let document = self.tabs.get_state() == 1;
+        self.format.set_visible(!document);
+        self.paper.set_visible(document);
+    }
+
+    pub fn toggle(&mut self) {
+        self.wanted = !self.shown;
+        self.set(self.wanted);
+    }
+
+    fn set(&mut self, on: bool) {
+        self.shown = on;
+        self.panel.set_visible(on);
+        self.stale = true;
+    }
+
+    pub fn fit(&mut self, width: u32) {
+        self.set(self.wanted && width >= LEAST);
+    }
+
+    /// Brings the open panel in line with the selection.
+    pub fn show(&self) {
+        if !self.shown {
+            return;
+        }
+        let a = app();
+        if self.tabs.get_state() == 1 {
+            return self.document.show();
+        }
+        let picture = a.view.chosen.is_some();
+        self.picture.show(picture);
+        self.table.show(!picture && a.editor.in_table().is_some());
+        self.text.show(!picture);
+    }
+}
