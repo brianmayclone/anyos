@@ -14,6 +14,7 @@ pub struct Connection {
     greeted: bool,
     broker: Option<crate::Broker>,
     text_only: bool,
+    decoder: Option<crate::Decoder>,
     pages: BTreeMap<u32, Page>,
 }
 
@@ -35,6 +36,11 @@ impl Connection {
     /// Nothing that the other side sends can run a script, whatever it asks for.
     pub fn text_only() -> Self {
         Self { text_only: true, ..Self::default() }
+    }
+
+    /// Show the pictures that a text without scripts contains.
+    pub fn decoding(self, decoder: crate::Decoder) -> Self {
+        Self { decoder: Some(decoder), ..self }
     }
 
     /// An error ends the connection.
@@ -80,8 +86,8 @@ impl Connection {
             Request::Close(_) => {
                 self.pages.remove(&frame.view);
             }
-            Request::LoadText(text) if html(&text.mime) => page.load(&text.text, &text.base, true, self.broker),
-            Request::LoadStatic(text) if html(&text.mime) => page.load(&text.text, &text.base, false, None),
+            Request::LoadText(text) if html(&text.mime) => page.load(&text.text, &text.base, true, self.broker, None),
+            Request::LoadStatic(text) if html(&text.mime) => page.load(&text.text, &text.base, false, None, self.decoder),
             Request::LoadText(_) | Request::LoadStatic(_) => out.push(answer(Unsupported {}.into())),
             Request::Resize(new) => {
                 if !sizes(new.width, new.height) {

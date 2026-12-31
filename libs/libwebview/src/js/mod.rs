@@ -29,6 +29,7 @@ mod fetch;
 mod referrer;
 mod http;
 pub use http::resolve_from_base;
+pub use local::data_content;
 pub(crate) mod frame_svg;
 pub(crate) mod selector;
 pub use selector::find_first as query_selector;

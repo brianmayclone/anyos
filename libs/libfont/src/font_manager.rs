@@ -734,8 +734,10 @@ impl Drop for ManagerLock {
 
 // ─── Public API (called from extern "C" exports) ────────────────────────
 
-/// System font filenames (indexed by font ID 0-7).
-const FONT_FILENAMES: [&[u8]; 8] = [
+pub const SYSTEM_FONTS: usize = 8;
+
+/// System font filenames, indexed by font ID.
+const FONT_FILENAMES: [&[u8]; SYSTEM_FONTS] = [
     b"inter-regular.ttf",           // ID 0 — primary UI font
     b"inter-bold.ttf",      // ID 1
     b"inter-light.ttf",      // ID 2

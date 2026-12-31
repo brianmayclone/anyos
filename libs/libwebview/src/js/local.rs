@@ -50,6 +50,11 @@ pub(super) fn data_url(url: &str) -> Option<(String, Vec<u8>)> {
     Some((mime, body))
 }
 
+/// What a `data:` address contains.
+pub fn data_content(url: &str) -> Option<Vec<u8>> {
+    data_url(url).map(|(_, body)| body)
+}
+
 fn percent_decode(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let digit = |at: usize| bytes.get(at).and_then(|b| (*b as char).to_digit(16));

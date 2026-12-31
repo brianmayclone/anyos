@@ -341,6 +341,11 @@ font with a further file of the same typeface. Characters that `font_id` lacks
 come from `other` before any system font. `false` means that one of the fonts is
 unknown or that the system library is older.
 
+`libfont_client::load_all()` loads every font of the system at once, for a
+program that then gives up its access to files, and returns `false` with an
+older system library. `system_count() -> u32` (export
+`font_system_count`) tells how many there are, 0 with an older system library.
+
 `libfont_client::measure_fine(font_id, size, text) -> (i32, u32)` (export
 `font_measure_fine`) gives the width in 1/256 of a pixel. Add these up and round
 once when words of a line are measured one by one.

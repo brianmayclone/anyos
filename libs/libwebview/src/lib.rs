@@ -252,6 +252,12 @@ pub extern "C" fn font_join(_font_id: u32, _other: u32) -> u32 {
 
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
+pub extern "C" fn font_system_count() -> u32 {
+    0
+}
+
+#[cfg(all(test, feature = "host"))]
+#[no_mangle]
 pub extern "C" fn font_ascent(_font_id: u32, size: u16) -> u32 {
     (font_parts(size) + 32) / 64 * 4 / 5
 }

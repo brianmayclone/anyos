@@ -62,7 +62,7 @@ impl Page {
         Self { view, scripts: true, watching: false, navigation: None, size: (open.width, open.height), shown: None, memories: 0, drawn: Vec::new(), dirty: true, told: None, pressed: None }
     }
 
-    pub fn load(&mut self, text: &str, base: &str, scripts: bool, broker: Option<crate::Broker>) {
+    pub fn load(&mut self, text: &str, base: &str, scripts: bool, broker: Option<crate::Broker>, decoder: Option<crate::Decoder>) {
         // Reset the runtime too. Timers and listeners belong to the old document.
         self.navigation = None;
         self.pressed = None;
@@ -71,6 +71,9 @@ impl Page {
         self.view.set_url(if base.is_empty() { "about:blank" } else { base });
         self.view.scroll_offscreen(0);
         self.view.set_html_no_js(text);
+        if let Some(decoder) = decoder {
+            crate::images::show(&mut self.view, decoder);
+        }
         if scripts {
             self.view.enable_html_clicks("");
             // Even offline, reject fetches explicitly instead of queueing work

@@ -40,7 +40,7 @@ impl Client {
         Self {
             stream,
             connection: match transport {
-                _ if text_only => Connection::text_only(),
+                _ if text_only => Connection::text_only().decoding(crate::pictures::decode),
                 Some(broker) => Connection::with_broker(broker),
                 None => Connection::default(),
             },

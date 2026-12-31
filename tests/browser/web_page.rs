@@ -875,7 +875,7 @@ fn template_base_does_not_redirect_import_map_targets() {
 /// Before the service gives up its access, it has drawn with everything once.
 #[test]
 fn a_service_prepares_itself_by_drawing() {
-    assert!(libwebpage::prepare());
+    assert!(libwebpage::prepare(None));
 }
 
 /// A page of text has links too. Following one needs no script.
@@ -922,4 +922,28 @@ fn a_service_for_texts_refuses_scripts() {
     refused(program.ask(RunScript { source: "1".into() }).unwrap());
     program.ask(LoadStatic { text: "<title>Next</title>".into(), base: String::new(), mime: String::new() }).unwrap();
     assert_eq!(last_state(&program.settle()).title, "Next");
+}
+
+/// Pictures inside the text are part of it. Others would need the network.
+#[test]
+fn text_shows_the_pictures_that_it_contains() {
+    fn decode(content: &[u8], most: usize) -> Option<(Vec<u32>, u32, u32)> {
+        assert_eq!(most, if content == b"GREEN" { 32 << 20 } else { (32 << 20) - 100 }, "once each, {content:?}");
+        match content {
+            b"GREEN" => Some((vec![0xff00ff00; 100], 10, 10)),
+            b"RED" => Some((vec![0xffff0000; 200], 10, 20)),
+            _ => None,
+        }
+    }
+    let mut program = Program::open(Connection::text_only().decoding(decode));
+    program.ask(LoadStatic {
+        text: "<style>body{margin:0}img{display:block}div{height:10px;background:#0000ff}</style>
+            <img src='data:image/png;base64,UkVE'><div></div><img src='https://example.test/a.png' width=9 height=5>
+            <div style='background:url(data:,GREEN)'></div>".into(),
+        base: String::new(),
+        mime: String::new(),
+    }).unwrap();
+    let number = last_picture(&program.settle()).number;
+    let colors = [5, 19, 25, 40].map(|y| program.pixel(number, 5, y));
+    assert_eq!(colors, [0xffff0000, 0xffff0000, 0xff0000ff, 0xff00ff00]);
 }

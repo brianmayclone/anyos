@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
 libfont_client = { path = "../../libs/libfont_client" }
+libimage_client = { path = "../../libs/libimage_client" }
 libwebpage = { path = "../../libs/libwebpage" }
 libwebwire = { path = "../../libs/libwebwire" }
 

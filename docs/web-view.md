@@ -25,8 +25,10 @@ and `RunScript` with `Unsupported`, so an app cannot ask for scripts itself. It 
 Links go to `shouldOverrideUrlLoading` of the app. If the app leaves a web
 address to the view, the browser opens it.
 
-Pictures are not shown yet, not even those inside the text as `data:`. The
-fonts of the service have no Chinese or Japanese letters.
+Pictures inside the text as `data:` are decoded with libimage (PNG, JPEG and the
+other formats it knows, no SVG), at most 32 million pixels a page. Pictures from
+the network stay empty. The fonts of the service have no Chinese or Japanese
+letters.
 
 ## What the service can reach
 

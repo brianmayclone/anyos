@@ -4448,6 +4448,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libfont_client",
+ "libimage_client",
  "libwebpage",
  "libwebwire",
 ]

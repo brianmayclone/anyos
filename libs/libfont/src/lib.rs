@@ -44,7 +44,7 @@ pub(crate) mod fontd_client;
 
 // ── System font paths (loaded at runtime via fontd or disk fallback) ────
 
-const FONT_PATHS: [&[u8]; 8] = [
+const FONT_PATHS: [&[u8]; font_manager::SYSTEM_FONTS] = [
     b"/System/fonts/inter-regular.ttf",
     b"/System/fonts/inter-bold.ttf",
     b"/System/fonts/inter-light.ttf",
@@ -229,6 +229,12 @@ pub extern "C" fn font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, r
 pub extern "C" fn font_cut(font_id: u32, weight: u32, width: u32) -> u32 {
     let (Ok(id), Ok(weight), Ok(width)) = (u16::try_from(font_id), u16::try_from(weight), u16::try_from(width)) else { return u32::MAX };
     font_manager::cut(id, weight, width).map_or(u32::MAX, u32::from)
+}
+
+/// The fonts of the system have the numbers below this one.
+#[no_mangle]
+pub extern "C" fn font_system_count() -> u32 {
+    font_manager::SYSTEM_FONTS as u32
 }
 
 /// Characters that a font lacks come from `other`, a further file of the same
