@@ -10,12 +10,13 @@ use ui::Widget;
 anyos_std::entry!(main);
 
 // ---- Layout ----
-const WIN_W: u32 = 240;
+// Four columns. The title has room beside the button for a second screen.
+const WIN_W: u32 = 4 * BTN_W + 3 * GAP as u32 + 2 * PAD as u32;
 const WIN_H: u32 = 340;
 const PAD: i32 = 8;
 const DISPLAY_H: u32 = 76;
 const GRID_Y: i32 = PAD + DISPLAY_H as i32 + 4;
-const BTN_W: u32 = 53;
+const BTN_W: u32 = 58;
 const BTN_H: u32 = 44;
 const GAP: i32 = 4;
 
