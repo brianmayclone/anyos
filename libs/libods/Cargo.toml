@@ -5,5 +5,3 @@ edition = "2021"
 description = "OpenDocument spreadsheets, read and written"
 
 [dependencies]
-
-[workspace]
