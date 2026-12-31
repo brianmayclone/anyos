@@ -5,8 +5,8 @@ use alloc::{format, string::String, vec::Vec};
 use libopc::xml::Writer;
 use libsheet::{chart::{Axis, Chart, Corner, Kind, Legend, Stack, Title}, Area, Formula, Sheet, Value, Workbook};
 
-/// The colours of a series without one, as in XLSX files
-const COLOURS: [u32; 6] = [0x4472C4, 0xED7D31, 0xA5A5A5, 0xFFC000, 0x5B9BD5, 0x70AD47];
+/// The colours of a series without one, those that `libchart` shows on white paper
+const COLOURS: [u32; 8] = [0x257DE0, 0xF47230, 0x00B894, 0xF2A600, 0xEE7FAC, 0x008A17, 0x6A4CE2, 0xEC4647];
 
 /// Width and height in EMU
 fn size(chart: &Chart, sheet: &Sheet) -> (u32, u32) {
