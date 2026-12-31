@@ -68,9 +68,9 @@ class Machine:
     def count(self, text):
         return self.log.read_bytes().count(text)
 
-    def until(self, text, seconds):
+    def until(self, text, seconds, times=1):
         for _ in range(seconds * 50):
-            if self.count(text):
+            if self.count(text) >= times:
                 return
             time.sleep(.02)
         linux_gui.check(False, f"{self.name}: no {text.decode()}")
@@ -125,10 +125,7 @@ def beside(machine, letter):
     """A card with 3D beside the desktop, whose first picture goes wrong"""
     order = "/System/gfx/order"
     with machine.start(fresh=True) as guest:
-        guest.command(f"mkdir {STORE}", 20)
-        guest.command(f"mkdir {STORE}/1002-5046", 20)
-        guest.command(f"cp /System/gfx/gpusim.sys {STORE}/1002-5046/gpusim.sys", 20, expected_status=0)
-        guest.command(f"cp /System/gfx/{letter}.conf {STORE}/1002-5046/driver.conf", 20, expected_status=0)
+        install(guest, letter)
         out = guest.command(f"live_start card {order}", 60)
         linux_gui.check(b"usable: true" in out and b"attempt: Asks" in out and not machine.count(LOADED),
                         f"started without a yes: {out!r}")
@@ -169,11 +166,49 @@ def only_card(machine):
     print("PASS only: the driver of the only card is stored, not started", flush=True)
 
 
+def install(guest, letter):
+    guest.command(f"mkdir {STORE}", 20)
+    guest.command(f"mkdir {STORE}/1002-5046", 20)
+    guest.command(f"cp /System/gfx/gpusim.sys {STORE}/1002-5046/gpusim.sys", 20, expected_status=0)
+    guest.command(f"cp /System/gfx/{letter}.conf {STORE}/1002-5046/driver.conf", 20, expected_status=0)
+
+
+def two(machine):
+    """Two equal cards in their self test at the same time"""
+    with machine.start(fresh=True) as guest:
+        install(guest, "h")
+        guest.enter("live_start two /System/gfx/order /System/gfx/order9")
+        machine.until(FIRST_WORK, 60, 2)
+        machine.cut(guest)
+    with machine.start() as guest:
+        time.sleep(20)
+        for slot in ("00-08-0", "00-09-0"):
+            text = b"\n".join(machine.record(guest, slot))
+            linux_gui.check(b" failed" in text, f"two: {slot}: {text!r}")
+        out = guest.command("live_start two /System/gfx/order /System/gfx/order9", 60)
+        linux_gui.check(out.count(b"attempt: Failed") == 2 and not machine.count(LOADED), f"tried again: {out!r}")
+        guest.command("sync", 20)
+    machine.quiet_starts(b" failed")
+
+
+def many(machine):
+    """The watch finds a driver that hangs, 20 times in a row."""
+    with machine.start(fresh=True) as guest:
+        install(guest, "h")
+        for turn in range(1, 21):
+            out = guest.command("live_start yes /System/gfx/order", 180)
+            linux_gui.check(b"attempt: Failed" in out and machine.count(LOADED) == turn, f"start {turn}: {out!r}")
+        guest.command("sync", 20)
+        guest.screenshot("after")
+    print("PASS many: 20 drivers that hang, each ended and noted", flush=True)
+
+
 # Case: cards, what happens
 CASES = {
     "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
     "runs": (SECOND, "g"), "only": (["-device", "ati-vga,addr=8"], None),
+    "two": ([*SECOND, "-device", "ati-vga,addr=9"], None), "many": (SECOND, None),
 }
 
 
@@ -187,12 +222,14 @@ def run(args, work):
     model = work / "own/gpusim.sys"
     order = work / "order"
     order.write_text(f"00:08.0 {AMD} {hashlib.sha256(model.read_bytes()).hexdigest()}\n")
+    other = work / "order9"
+    other.write_text(order.read_text().replace("00:08.0", "00:09.0"))
     files = [(flat, "/System/kernel.bin"), (built["driverctl"], "/System/bin/driverctl"),
              (built["svc"], "/System/bin/svc"), (built["notifyd"], "/System/notifyd"),
              (built["wxe"], "/System/bin/wxe"), (tool, "/System/bin/live_start"),
              (built["compositor"], args.compositor),
              (built["devicemanager"], "/Applications/Device Manager.app/Device Manager"),
-             (order, "/System/gfx/order"), (model, "/System/gfx/gpusim.sys")]
+             (order, "/System/gfx/order"), (other, "/System/gfx/order9"), (model, "/System/gfx/gpusim.sys")]
     # The self test is cut while the card hangs, so that it surely runs.
     for letter, name in {"k": "Simh", "h": "Simh", "c": "Simc", "w": "Simw", "g": "Simg"}.items():
         about = work / f"{letter}.conf"
@@ -210,8 +247,8 @@ def run(args, work):
         try:
             if letter:
                 beside(machine, letter)
-            elif case == "only":
-                only_card(machine)
+            elif case in ("only", "two", "many"):
+                {"only": only_card, "two": two, "many": many}[case](machine)
             else:
                 desktop(machine, inf, case)
         finally:
