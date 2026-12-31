@@ -57,6 +57,10 @@ pub struct App {
     /// The zoom fits the first window.
     sized: bool,
     counted: Option<(u64, usize, usize, bool)>,
+    /// The version of the text when it was last looked at, and since when it is the same.
+    rests: (u64, u32),
+    /// The words of the whole text at some version.
+    words: Option<(u64, usize)>,
 }
 
 impl App {
@@ -141,6 +145,8 @@ fn main() {
             dressed: false,
             sized: false,
             counted: None,
+            rests: (0, 0),
+            words: None,
         });
     }
     let a = app();
@@ -174,6 +180,7 @@ pub fn dress() {
     let is_pdf = a.pdf.is_some();
     a.titled = None;
     a.counted = None;
+    a.words = None;
     if a.dressed != is_pdf {
         a.dressed = is_pdf;
         a.menu = commands::menu(&a.win, is_pdf);
@@ -257,14 +264,25 @@ fn status() {
         return;
     }
     let selected = !editor.selection().is_empty();
+    // Counting takes a while in a long text, so it waits for a pause in the writing.
+    let time = anyos_std::sys::uptime_ms();
+    if a.rests.0 != version {
+        a.rests = (version, time);
+    }
+    let count = |text: String| text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
+    if a.words.is_none_or(|w| w.0 != version && time.wrapping_sub(a.rests.1) > 300) {
+        a.words = Some((version, count(editor.all_text())));
+        a.counted = None;
+    }
     let now = (version, a.view.page(), a.text.layout.pages.len(), selected);
     if a.counted != Some(now) || selected {
         a.counted = Some(now);
-        let text = if selected { editor.text() } else { editor.all_text() };
         let page = tf("Page {} / {}", &[&(now.1 + 1), &now.2]);
-        let words = text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
-        let count = tf(if selected { "Selected words {}" } else { "Words {}" }, &[&words]);
-        a.facts.set_text(&alloc::format!("{page}  ·  {count}"));
+        let words = match a.words {
+            Some((_, all)) if !selected => tf("Words {}", &[&all]),
+            _ => tf("Selected words {}", &[&count(editor.text())]),
+        };
+        a.facts.set_text(&alloc::format!("{page}  ·  {words}"));
     }
     a.percent.set_text(&alloc::format!("{} %", a.view.percent()));
 }
