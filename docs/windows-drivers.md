@@ -566,6 +566,11 @@ is active keeps it. Other threads reach the driver only through
 runs on the thread of the card only. After a hang the card is reset and every
 program has to start anew. No program can reach it yet.
 
+While such a driver sets up a process, device or context, it can ask for memory of
+its own, map it into the program's addresses, fill it, and keep addresses for
+itself. Only calls on the thread of the card get an answer. One such allocation can
+have 8 MiB at most if the driver has to fill it, and none can belong to the system.
+
 These cards are refused for now: page tables or paging buffers outside the
 memory that the interface names for them here (page tables on the card and seen
 by the processor, paging buffers in memory of the computer), page tables changed

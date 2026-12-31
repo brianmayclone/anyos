@@ -14,6 +14,8 @@ const LEVELS: [(u32, u64); 3] = [(4, PAGE), (6, PAGE), (12, PAGE)];
 const BITS: u32 = 34;
 /// Tables lie in segment 1, after the 40 pages for programs in segment 0.
 const TABLES: u32 = 1;
+/// What the driver writes into new memory of its own
+const FRESH: u32 = 1;
 
 type Page = (Option<u32>, u64);
 
@@ -114,6 +116,18 @@ impl Card {
                 }
                 Operation::Detach { at, bytes, .. } => {
                     (0..bytes / PAGE).for_each(|i| assert!(self.aperture.remove(&(at.offset / PAGE + i)).is_some()));
+                }
+                Operation::Init { allocation, address, .. } => {
+                    for i in 0..pages[allocation].len() as u64 {
+                        let to = self.find(None, address + i * PAGE).unwrap();
+                        self.content.insert(to, FRESH);
+                    }
+                }
+                Operation::Context { address, bytes, private, .. } => {
+                    for i in 0..bytes / PAGE {
+                        let to = self.find(None, address + i * PAGE).unwrap();
+                        self.content.insert(to, *private as u32);
+                    }
                 }
             }
         }
@@ -255,6 +269,25 @@ fn programs_always_see_their_own_memory() {
                     }
                     (letters.remove(&id), wanted.remove(&id), books.bytes.remove(&id));
                     books.pages.remove(&id).unwrap().iter().for_each(|p| assert!(card.content.remove(&(None, *p)).is_some()));
+                }
+                // The driver fills all of it, as far as the windows reach.
+                9 if id != 0 && random(3) == 0 && books.memory.place(id).is_some() => {
+                    let (at, bytes) = (books.memory.place(id).unwrap(), books.bytes[&id]);
+                    let shown = pager.show(&books, id, at);
+                    if bytes > 10 * PAGE {
+                        assert_eq!(shown, Err(Error::NoSpace));
+                        continue;
+                    }
+                    let (address, mut list) = shown.unwrap();
+                    letter += 1;
+                    let new = random(2) == 0;
+                    list.push(if new {
+                        Operation::Init { allocation: id, at, address }
+                    } else {
+                        Operation::Context { address, bytes, private: letter.into(), private_bytes: 8 }
+                    });
+                    card.run(&list, &books.pages);
+                    letters.get_mut(&id).unwrap().fill(if new { FRESH } else { letter });
                 }
                 // A program draws.
                 _ => {

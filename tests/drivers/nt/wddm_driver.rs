@@ -29,6 +29,7 @@ use schedule::{abi::Notice, Item};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
+    rc::Rc,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -40,6 +41,7 @@ thread_local! {
     static NOTICES: RefCell<VecDeque<Notice>> = const { RefCell::new(VecDeque::new()) };
     static CLOCK: Cell<u64> = const { Cell::new(0) };
     static MAPPED: Cell<u32> = const { Cell::new(0) };
+    static LENT: Cell<*mut ()> = const { Cell::new(std::ptr::null_mut()) };
 }
 extern "win64" fn notify(_: u64, data: *const [u8; Notice::BYTES]) {
     NOTICES.with_borrow_mut(|n| n.push_back(Notice::read(unsafe { &*data }).unwrap()));
@@ -66,9 +68,37 @@ impl Pages for Run {
     }
 }
 
+/// The engine that a call to the driver has lent
+fn lent<T>(work: impl FnOnce(&mut Engine<Computer>) -> T) -> T {
+    let engine = LENT.get().cast::<Engine<Computer>>();
+    assert!(!engine.is_null(), "asked at a wrong time");
+    work(unsafe { &mut *engine })
+}
+type Machine = Engine<Computer>;
+extern "win64" fn new(wish: *mut DriverAllocation) -> u32 {
+    Machine::status(&lent(|e| e.driver_allocation(unsafe { &mut *wish })))
+}
+extern "win64" fn end(_: u64, ours: u64) -> u32 {
+    Machine::status(&lent(|e| e.end_driver_allocation(ours)))
+}
+extern "win64" fn map(_: u64, wish: *const DriverMap) -> u64 {
+    lent(|e| e.driver_map(unsafe { &*wish })).unwrap_or(0)
+}
+extern "win64" fn update(_: u64, wish: *const DriverUpdate) -> u32 {
+    Machine::status(&lent(|e| e.driver_update(unsafe { &*wish })))
+}
+extern "win64" fn range(_: u64, wish: *mut DriverRange) -> u32 {
+    Machine::status(&lent(|e| e.driver_range(unsafe { &mut *wish })))
+}
+extern "win64" fn name(wish: *const [u32; 3]) -> u64 {
+    let wish = unsafe { *wish };
+    lent(|e| e.driver_name(wish[0], wish[2] & 1 != 0)).unwrap_or(0)
+}
+
 /// The driver and the clock, which only runs while somebody waits
+#[derive(Clone)]
 struct Computer {
-    driver: Table,
+    driver: Rc<Table>,
 }
 impl Ground for Computer {
     type Pages = Run;
@@ -89,6 +119,9 @@ impl Ground for Computer {
     }
     fn notice(&self) -> Option<Notice> {
         NOTICES.with_borrow_mut(|n| n.pop_front())
+    }
+    fn lend(&self, engine: *mut ()) -> *mut () {
+        LENT.replace(engine)
     }
     fn rest(&self) {
         CLOCK.set(CLOCK.get() + 1);
@@ -140,11 +173,17 @@ impl Test {
     fn start() -> Self {
         let mut raw = [0u64; 192];
         unsafe { gpusim_table(raw.as_mut_ptr()) };
-        let driver = Table::new(0xc004, |i| raw[i], |f| f != 0).unwrap();
+        let driver = Rc::new(Table::new(0xc004, |i| raw[i], |f| f != 0).unwrap());
         let mut interface = [0u64; 72];
         interface[2 + 14] = notify as *const () as u64;
         interface[2 + 4] = later as *const () as u64;
         interface[2 + 15] = later as *const () as u64;
+        interface[2 + 11] = name as *const () as u64;
+        interface[2 + 21] = new as *const () as u64;
+        interface[2 + 22] = end as *const () as u64;
+        interface[2 + 31] = map as *const () as u64;
+        interface[2 + 32] = update as *const () as u64;
+        interface[2 + 33] = range as *const () as u64;
         let (mut sources, mut children) = (9u32, 9u32);
         let start: extern "win64" fn(u64, u64, *const u64, *mut u32, *mut u32) -> u32 =
             unsafe { core::mem::transmute(driver.get(Function::StartDevice).unwrap()) };
