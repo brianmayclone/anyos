@@ -89,7 +89,8 @@ static DEVICE: Spinlock<Option<Device>> = Spinlock::new(None);
 static AWAY: AtomicBool = AtomicBool::new(false);
 /// Registers stay mapped for the next start.
 static MAPPED: Spinlock<Option<(u64, u64)>> = Spinlock::new(None);
-/// The interrupt reads the report without a lock, so that memory is kept.
+/// The interrupt reads the report without a lock, so the memory of a device
+/// that was given up is kept for the next one.
 static SPARE: Spinlock<Option<Area>> = Spinlock::new(None);
 
 static IRQ_MMIO: AtomicU64 = AtomicU64::new(0);
@@ -112,8 +113,14 @@ fn map(p: &PciDevice) -> Result<u64> {
     }
 }
 
+fn in_use() -> bool {
+    // Both under the lock, or the end of a restart falls between them.
+    let device = DEVICE.lock();
+    device.is_some() || AWAY.load(Ordering::Acquire)
+}
+
 fn attach(p: &PciDevice) -> Result<()> {
-    if DEVICE.lock().is_some() || AWAY.load(Ordering::Acquire) {
+    if in_use() {
         return Err("another adapter of this family is in use");
     }
     let base = map(p)?;

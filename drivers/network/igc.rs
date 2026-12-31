@@ -116,8 +116,14 @@ static IGC_STATE: Spinlock<Option<IgcState>> = Spinlock::new(None);
 /// The device is out of `IGC_STATE` to be started anew.
 static AWAY: AtomicBool = AtomicBool::new(false);
 
+fn in_use() -> bool {
+    // Both under the lock, or the end of a restart falls between them.
+    let state = IGC_STATE.lock();
+    state.is_some() || AWAY.load(Ordering::Acquire)
+}
+
 fn attach(p: &PciDevice) -> super::bus::Result<()> {
-    if IGC_STATE.lock().is_some() || AWAY.load(Ordering::Acquire) {
+    if in_use() {
         return Err("another adapter of this family is in use");
     }
     let physical = pcie::window(&p.bars, 0).ok_or("no memory window")?;

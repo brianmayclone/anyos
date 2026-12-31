@@ -172,8 +172,14 @@ fn registers(bars: &[u32; 6]) -> Option<u64> {
     pcie::window(bars, 2).or_else(|| pcie::window(bars, 1))
 }
 
+fn in_use(slot: &Slot) -> bool {
+    // Both under the lock, or the end of a restart falls between them.
+    let device = slot.device.lock();
+    device.is_some() || slot.away.load(Ordering::Acquire)
+}
+
 fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
-    if slot.device.lock().is_some() || slot.away.load(Ordering::Acquire) {
+    if in_use(slot) {
         return Err("another adapter of this family is in use");
     }
     let physical = registers(&p.bars).ok_or("no memory window")?;
