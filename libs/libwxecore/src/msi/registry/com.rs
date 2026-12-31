@@ -1,7 +1,7 @@
 //! Prepare local COM registration in the same transaction as Registry rows.
 //! Only enabled components with an installed file key path can publish a server.
 use super::super::product_code;
-use super::{word, BTreeMap, BTreeSet, Streams, String, Value, Vec};
+use super::{extension, word, BTreeMap, BTreeSet, Streams, String, Value, Vec};
 use alloc::format;
 
 fn rows<'a, const N: usize>(
@@ -25,8 +25,13 @@ fn rows<'a, const N: usize>(
             // Non-default settings need separate handling.
             if matches!(
                 (name, c),
-                ("!Class", 8 | 12) | ("!ProgId", 5) | ("!AppId", 5 | 6)
+                ("!Class", 8 | 12) | ("!AppId", 5 | 6)
             ) {
+                if raw != 0 && raw != 0x8000 {
+                    return None;
+                }
+            } else if (name, c) == ("!ProgId", 5) {
+                // Only the first icon of a file, which is what null means, too.
                 if raw != 0 && raw != 0x8000 {
                     return None;
                 }
@@ -39,7 +44,7 @@ fn rows<'a, const N: usize>(
     Some(result)
 }
 
-fn prog_id(s: &str) -> bool {
+pub(super) fn prog_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 255
         && !s.starts_with('.')
@@ -51,13 +56,14 @@ fn prog_id(s: &str) -> bool {
 pub(super) fn plan(
     db: &Streams,
     pool: &[&str],
+    code: &str,
     all_users: Option<&str>,
     paths: &super::super::ComponentPaths,
     files: &BTreeMap<&str, String>,
     features: &BTreeMap<&str, bool>,
     values: &mut Vec<Value>,
 ) -> Option<()> {
-    if !["!Class", "!ProgId", "!AppId"]
+    if !["!Class", "!ProgId", "!AppId", "!Extension", "!Verb", "!MIME"]
         .iter()
         .any(|k| db.get(*k).is_some_and(|t| !t.is_empty()))
     {
@@ -81,12 +87,23 @@ pub(super) fn plan(
     }
     let mut progs = BTreeMap::new();
     let mut aliases = BTreeMap::new();
+    let mut types = BTreeMap::new();
     for [id, parent, cls, description, icon, _] in rows(db, "!ProgId", pool)? {
-        if !prog_id(id) || !icon.is_empty() {
+        if !prog_id(id) || (!icon.is_empty() && !parent.is_empty()) {
             return None;
         }
+        let icon = if icon.is_empty() {
+            String::new()
+        } else {
+            format!("C:\\{},0", super::super::shortcut::icon_path(code, icon).replace('/', "\\"))
+        };
         if parent.is_empty() {
-            if !product_code(cls) || progs.insert(id, (cls, description)).is_some() {
+            if cls.is_empty() {
+                // It belongs to an extension.
+                if types.insert(id, (description, icon)).is_some() || progs.contains_key(id) {
+                    return None;
+                }
+            } else if !product_code(cls) || types.contains_key(id) || progs.insert(id, (cls, description, icon)).is_some() {
                 return None;
             }
         } else if !cls.is_empty() || aliases.insert(parent, (id, description)).is_some() {
@@ -117,74 +134,44 @@ pub(super) fn plan(
         let component = *pool.get(word(links, 2 * (n + r))?)?;
         membership.insert((feature, component));
     }
-    let mut keys = BTreeSet::new();
-    let mut left = 16usize * 1024 * 1024;
-    for v in values.iter() {
-        left = left.checked_sub(v.key.len() + v.name.len() + v.data.len())?;
-        keys.insert((
-            v.root,
-            v.key.to_ascii_uppercase(),
-            v.name.to_ascii_uppercase(),
-        ));
-    }
-    let mut emit = |flags, key: &str, name: &str, text: &str| {
-        let key = format!(r"Software\Classes\{key}");
-        let root = super::view(root, &key, flags);
-        if key.len() >= 480
-            || text.len() > 8192
-            || text.contains(['\0', '[', ']'])
-            || !keys.insert((root, key.to_ascii_uppercase(), name.to_ascii_uppercase()))
-        {
-            return None;
-        }
-        let data: Vec<_> = text
-            .encode_utf16()
-            .chain(core::iter::once(0))
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        if data.len() > 8192 {
-            return None;
-        }
-        left = left.checked_sub(key.len() + name.len() + data.len())?;
-        values.push(Value {
-            root,
-            key,
-            name: name.into(),
-            kind: 1,
-            data,
-        });
-        Some(())
-    };
+    let mut target = Classes::new(values)?;
     let mut classes = BTreeSet::new();
+    let mut servers = BTreeSet::new();
     for [id, context, component, prog, description, app, mask, icon, _, handler, argument, feature, _] in
         rows(db, "!Class", pool)?
     {
         if !product_code(id)
-            || !classes.insert(id)
+            || !servers.insert((id, context, component))
             || !membership.contains(&(feature, component))
             || !matches!(context, "InprocServer32" | "LocalServer32")
-            || [mask, icon, handler, argument]
+            || !(handler.is_empty() || context == "LocalServer32" && (prog_id(handler) || handler == "2"))
+            || [mask, icon, argument]
                 .iter()
                 .any(|s| !s.is_empty())
             || (!app.is_empty() && !apps.contains(app))
         {
             return None;
         }
+        // One of several components can bring the server for this processor.
+        classes.insert(id);
         let program = if prog.is_empty() {
             None
         } else {
-            let (class, desc) = progs.remove(prog)?;
+            let (class, desc, icon) = progs.remove(prog)?;
             if class != id {
                 return None;
             }
-            Some((desc, aliases.remove(prog)))
+            Some((desc, icon, aliases.remove(prog)))
         };
         let key = *key_files.get(component)?;
         let (_, _, active, flags) = paths.get(component)?;
         if !*features.get(feature)? || !active {
             continue;
         }
-        let mut publish = |key: &str, name: &str, text: &str| emit(*flags, key, name, text);
+        let mut publish = |key: &str, name: &str, text: &str| {
+            let view = super::view(root, &format!(r"Software\Classes\{key}"), *flags);
+            target.publish(view, key, name, text)
+        };
         let path = files.get(key)?;
         let cls = format!(r"CLSID\{id}");
         if !description.is_empty() {
@@ -196,14 +183,22 @@ pub(super) fn plan(
         } else {
             publish(&server, "", path)?;
         }
+        if !handler.is_empty() {
+            // The number stands for the handler of the system.
+            let handler = if handler == "2" { "ole32.dll" } else { handler };
+            publish(&format!(r"{cls}\InprocHandler32"), "", handler)?;
+        }
         if !app.is_empty() {
             publish(&cls, "AppID", app)?;
         }
-        if let Some((desc, alias)) = program {
+        if let Some((desc, icon, alias)) = program {
             publish(&format!(r"{cls}\ProgID"), "", prog)?;
             publish(&format!(r"{prog}\CLSID"), "", id)?;
             if !desc.is_empty() {
                 publish(prog, "", desc)?;
+            }
+            if !icon.is_empty() {
+                publish(&format!(r"{prog}\DefaultIcon"), "", &icon)?;
             }
             if let Some((name, description)) = alias {
                 publish(&format!(r"{cls}\VersionIndependentProgID"), "", name)?;
@@ -216,8 +211,55 @@ pub(super) fn plan(
         }
     }
     // A validated AppId row only participates when referenced by Class.
-    // Some packages instead publish the entire class through Registry.
-    (progs.is_empty() && aliases.is_empty()).then_some(())
+    // Some packages instead publish the entire class through Registry. Then
+    // the names of the class are registered there as well.
+    aliases.retain(|parent, _| progs.get(parent).is_none_or(|(class, _, _)| classes.contains(class)));
+    progs.retain(|_, (class, _, _)| classes.contains(class));
+    if !progs.is_empty() || !aliases.is_empty() {
+        return None;
+    }
+    let owners = extension::Owners { paths, keys: &key_files, files, features, membership: &membership };
+    extension::plan(db, pool, root, &owners, types, &mut target)
+}
+
+/// Adds values below the classes and refuses two for one place. A row of the
+/// Registry table comes later in the installation and keeps its place.
+pub(super) struct Classes<'a> {
+    values: &'a mut Vec<Value>,
+    given: BTreeSet<(u32, String, String)>,
+    keys: BTreeSet<(u32, String, String)>,
+    left: usize,
+}
+
+impl<'a> Classes<'a> {
+    pub fn new(values: &'a mut Vec<Value>) -> Option<Self> {
+        let mut given = BTreeSet::new();
+        let mut left = 16usize * 1024 * 1024;
+        for v in values.iter() {
+            left = left.checked_sub(v.key.len() + v.name.len() + v.data.len())?;
+            given.insert((v.root, v.key.to_ascii_uppercase(), v.name.to_ascii_uppercase()));
+        }
+        Some(Self { values, given, keys: BTreeSet::new(), left })
+    }
+
+    pub fn publish(&mut self, root: u32, key: &str, name: &str, text: &str) -> Option<()> {
+        let key = format!(r"Software\Classes\{key}");
+        let place = (root, key.to_ascii_uppercase(), name.to_ascii_uppercase());
+        let given = self.given.contains(&place);
+        if key.len() >= 480 || text.len() > 8192 || text.contains(['\0', '[', ']']) || !self.keys.insert(place) {
+            return None;
+        }
+        if given {
+            return Some(());
+        }
+        let data: Vec<_> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        if data.len() > 8192 {
+            return None;
+        }
+        self.left = self.left.checked_sub(key.len() + name.len() + data.len())?;
+        self.values.push(Value { root, key, name: name.into(), kind: 1, data });
+        Some(())
+    }
 }
 
 #[cfg(test)]
@@ -240,7 +282,7 @@ mod tests {
         let files = BTreeMap::from([("Dll", String::from(r"C:\Demo.dll"))]);
         let features = BTreeMap::from([("Main", true)]);
         let mut values = Vec::new();
-        plan(&db, &pool, None, &paths, &files, &features, &mut values).unwrap();
+        plan(&db, &pool, "", None, &paths, &files, &features, &mut values).unwrap();
         assert_eq!(values.len(), 3);
         for value in values {
             if value.key.starts_with("Software\\Classes\\CLSID\\") {

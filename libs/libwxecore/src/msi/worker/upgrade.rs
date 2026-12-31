@@ -13,6 +13,12 @@ pub(super) struct Previous {
     migrate: bool,
 }
 
+impl Previous {
+    pub(super) fn code(&self) -> &str {
+        &self.code
+    }
+}
+
 // The receipt cannot reproduce a transient FindRelatedProducts result at
 // uninstall. Refuse component and feature selections that depend on it.
 fn check_selection(db: &msi::Streams, pool: &[&str], uses: impl Fn(&str) -> bool) -> Result<(), u32> {
@@ -63,10 +69,13 @@ pub(super) fn related(
         }
         let (min, max) = (text(1)?, text(2)?);
         let flags = msi::long(table, 8 * rows + 4 * row).ok_or(BAD_PACKAGE)? ^ 0x80000000;
+        if flags & msi::related::ONLY_DETECT != 0 {
+            continue;
+        }
         for [code, upgrade, found] in &installed {
             if !upgrade.eq_ignore_ascii_case(id)
                 || code.eq_ignore_ascii_case(own)
-                || !super::upgrade_covers(found, min, max, flags).ok_or(BAD_PACKAGE)?
+                || !msi::related::covers(found, min, max, flags).ok_or(BAD_PACKAGE)?
             {
                 continue;
             }
@@ -74,12 +83,12 @@ pub(super) fn related(
             // Detection-only, conditional language lists and partial feature
             // removal must never turn into an unconditional uninstall.
             let new_version = super::property(db, &pool, "ProductVersion")
-                .and_then(super::version)
+                .and_then(msi::related::version)
                 .ok_or(BAD_PACKAGE)?;
             let property = text(7)?;
             if previous.is_some()
                 || !msi::product_code(code)
-                || super::version(found).ok_or(BAD_PACKAGE)? >= new_version
+                || msi::related::version(found).ok_or(BAD_PACKAGE)? >= new_version
                 || flags & !0x301 != 0
                 || !text(3)?.is_empty()
                 || !matches!(text(6)?, "" | "ALL")

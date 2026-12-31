@@ -2,6 +2,7 @@
 //! one typed value. Key-tree deletion and multi-string mutation are not
 //! part of this transaction.
 mod com;
+mod extension;
 use super::{sequence::identifier, word, Streams};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +21,15 @@ pub(super) struct Value {
     pub name: String,
     pub kind: u32,
     pub data: Vec<u8>,
+}
+
+impl Value {
+    pub(super) fn same_place(&self, other: &Value) -> bool {
+        self.root == other.root
+            && self.key.eq_ignore_ascii_case(&other.key)
+            && self.name.eq_ignore_ascii_case(&other.name)
+            && (self.kind == 0) == (other.kind == 0)
+    }
 }
 
 /// Both machine views reach the same SYSTEM keys. Publish only the final
@@ -134,7 +144,9 @@ fn encode_value(
     } else if text.starts_with("##") {
         (1, &text[1..])
     } else if let Some(num) = text.strip_prefix('#') {
-        let n = num
+        let num = expand(num, files, directories, components)?;
+        // An empty property counts as zero.
+        let n = Some(num.as_str()).filter(|n| !n.is_empty()).unwrap_or("0")
             .parse::<u32>()
             .ok()
             .or_else(|| num.parse::<i32>().ok().map(|n| n as u32))?;
@@ -216,6 +228,7 @@ pub(super) fn plan(
     db: &Streams,
     pool: &[&str],
     rows: &[Row],
+    code: &str,
     all_users: Option<&str>,
     paths: &super::ComponentPaths,
     directories: &BTreeMap<&str, String>,
@@ -258,7 +271,9 @@ pub(super) fn plan(
         }
         let mut key = expand(key, files, directories, components)?;
         let name = expand(name, files, directories, components)?;
-        let key_only = name == "+" && no_value;
+        // "*" stands for a key that a removal deletes with its contents. The
+        // key itself is all that this product adds.
+        let key_only = matches!(name.as_str(), "+" | "*") && no_value;
         if root == -1 || root == 0 {
             if root == 0 {
                 key = format!("Software\\Classes\\{key}");
@@ -280,9 +295,6 @@ pub(super) fn plan(
             || key
                 .split('\\')
                 .any(|p| p.is_empty() || matches!(p, "." | ".."))
-            // A value without data is an empty string. "*" stands for a key
-            // that a removal deletes with everything below it.
-            || (no_value && name == "*")
         {
             return None;
         }
@@ -294,8 +306,10 @@ pub(super) fn plan(
         };
         let dest = (root, key.to_ascii_uppercase(), name.to_ascii_uppercase(), key_only);
         if let Some(&i) = destinations.get(&dest) {
-            let previous: &Value = values.get(i)?;
-            if previous.kind != kind || previous.data != data { return None; }
+            // The rows are written in their order, so the last one stays.
+            let previous: &mut Value = values.get_mut(i)?;
+            remaining = remaining.checked_sub(data.len())?;
+            (previous.kind, previous.data) = (kind, data);
             continue;
         }
         destinations.insert(dest, values.len());
@@ -308,7 +322,7 @@ pub(super) fn plan(
             data,
         });
     }
-    com::plan(db, pool, all_users, paths, files, features, &mut values)?;
+    com::plan(db, pool, code, all_users, paths, files, features, &mut values)?;
     Some(values)
 }
 
@@ -389,7 +403,7 @@ mod tests {
         };
         let rows = [row("Small", "a32.dll"), row("Large", "a64.dll")];
         let run = |paths: &super::super::ComponentPaths| {
-            plan(&Streams::new(), &[], &rows, None, paths, &BTreeMap::new(),
+            plan(&Streams::new(), &[], &rows, "", None, paths, &BTreeMap::new(),
                  &BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new())
         };
         let values = run(&paths).unwrap();
@@ -398,7 +412,10 @@ mod tests {
         assert_eq!(values[0].key, values[1].key);
         assert_ne!(values[0].data, values[1].data);
         paths.get_mut("Large").unwrap().3 = 0;
-        assert!(run(&paths).is_none());
+        // In one place the later row counts.
+        let values = run(&paths).unwrap();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].data[2], b'6');
     }
 
     fn assignment(root: u32, key: &str, name: &str, kind: u32, size: usize) -> Value {

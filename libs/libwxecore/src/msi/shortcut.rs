@@ -9,6 +9,25 @@ use alloc::{
     vec::Vec,
 };
 
+/// Where the icons of a product are, for shortcuts and file types.
+pub(super) fn icon_path(code: &str, icon: &str) -> String {
+    format!("Windows/Installer/{}/{icon}", code.to_ascii_uppercase())
+}
+
+/// The icons of the class names. Shortcuts may have added some of them already.
+pub(super) fn class_icons(db: &Streams, pool: &[&str], code: &str, files: &mut Vec<(String, Vec<u8>)>) -> Option<()> {
+    let rows = db.get("!ProgId").map_or(&[][..], |t| &t[..]);
+    let n = rows.len() / 12;
+    for r in 0..n {
+        let icon = *pool.get(word(rows, 2 * (4 * n + r))?)?;
+        let path = icon_path(code, icon);
+        if !icon.is_empty() && !files.iter().any(|(known, _)| known.eq_ignore_ascii_case(&path)) {
+            files.push((path, db.get(&format!("Icon.{icon}"))?.clone()));
+        }
+    }
+    Some(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan(
     db: &Streams,
@@ -72,7 +91,7 @@ pub(super) fn plan(
         }
         let icon = text(8)?;
         if !icon.is_empty() {
-            let path = format!("Windows/Installer/{}/{icon}", code.to_ascii_uppercase());
+            let path = icon_path(code, icon);
             link.icon = format!("C:\\{}", path.replace('/', "\\"));
             link.index = i32::from(number(9)? as i16);
             if icons.insert(icon) {

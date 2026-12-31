@@ -171,6 +171,8 @@ pub(crate) enum Input<'a> {
     },
     /// The digests of all external payloads.
     Manifest(&'a dyn super::external::Files),
+    /// A file that the package itself changes later. It has to be there.
+    Edited,
 }
 
 impl Input<'_> {
@@ -216,6 +218,7 @@ impl Input<'_> {
     pub(super) fn matches(self, path: &str) -> bool {
         match self {
             Self::External { id, files, .. } => files.matches(id, path),
+            Self::Edited => check(path, 0).is_some(),
             Self::Manifest(files) => {
                 let bytes = files.manifest();
                 read(path, bytes.len()).as_deref() == Some(&bytes)
@@ -241,7 +244,7 @@ impl Input<'_> {
         matches!(self, Self::External { .. })
     }
 
-    fn create(self, path: &str) -> Result<(), &'static str> {
+    pub(super) fn create(self, path: &str) -> Result<(), &'static str> {
         match self {
             Self::External { id, files, .. } => return files.create(id, path),
             Self::Manifest(files) => return Input::Memory(&files.manifest()).create(path),

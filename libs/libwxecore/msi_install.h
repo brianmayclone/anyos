@@ -3,7 +3,6 @@
 // code. Never pass a path, an executable or a native command line to it.
 #ifdef _M_IX86
 extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
-#define WxePipe(fds, flags) wxe_call(0x2a3, (uintptr_t)(fds), flags, 0, 0)
 #define WxeMsiStart(in, out) wxe_call(0x303, in, out, 0, 0)
 #else
 IMPORT unsigned WxeMsiStart(unsigned, unsigned);
@@ -54,6 +53,7 @@ static int locate_path(unsigned fd, const Unit *path, int mode) {
 
 #include "msi_shared_value.h"
 #include "msi_list_value.h"
+#include "msi_clear.h"
 
 static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     unsigned header[3];
@@ -158,7 +158,7 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
 // Operation 10 (8 plus client-side action support) sends package and property bytes
 // but only on demand. A worker that cannot open its private scratch (or
 // predates this protocol) can reject the header without a blocked writer.
-enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_LOCATION, MSI_SIGNATURE, MSI_STOP, MSI_CONDITION, MSI_BLOCK = 65536 };
+enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_LOCATION, MSI_SIGNATURE, MSI_STOP, MSI_CONDITION, MSI_START, MSI_CLEAR, MSI_BLOCK = 65536 };
 IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
 #include "msi_signature.h"
 
@@ -257,6 +257,7 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     unsigned status = 1601;
     unsigned live = 0;
     struct ActionSource source = {data, size, stream ? file : NULL, NULL};
+    struct Clearing clearing = {0};
     while (ok) {
         if (!read_bytes(out[0], &status, sizeof status)) {
             ok = 0;
@@ -280,8 +281,14 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
             ok = action == 1 && location && location_request(in[1], location);
             continue;
         }
-        if (status == MSI_STOP) {
-            ok = action == 2 && stop_request(out[0], in[1]);
+        if (status == MSI_STOP || status == MSI_START) {
+            // A failed installation stops what it has started.
+            ok = (action == 1 || (action == 2 && status == MSI_STOP)) &&
+                 service_request(out[0], in[1], status == MSI_START);
+            continue;
+        }
+        if (status == MSI_CLEAR) {
+            ok = action == 1 && clear_request(out[0], in[1], &clearing);
             continue;
         }
         if (status == MSI_SIGNATURE) {
@@ -346,6 +353,7 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         unsigned count = 0;
         ReadFile(out[0], &unused, 1, &count, NULL);
     }
+    clear_done(&clearing, status != 0);
     if (status == 1639)
         OutputDebugStringA("[wxe-msi] worker rejected property list\n");
     if (!status && session) {
