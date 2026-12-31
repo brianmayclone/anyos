@@ -1984,6 +1984,17 @@ impl Control for DataGrid {
             }
         }
 
+        // Below the rows: nothing is chosen, neither for keys nor for the menu.
+        let extends = button & 0x02 == 0 && crate::state().last_modifiers != 0;
+        if self.selection_mode == SelectionMode::Multi && !extends
+            && ly >= self.header_height as i32 && self.row_at_y(ly).is_none()
+            && self.selected_rows.iter().any(|bits| *bits != 0)
+        {
+            self.select_from_program(u32::MAX);
+            self.base.mark_dirty();
+            return EventResponse::CHANGED;
+        }
+
         EventResponse::CONSUMED
     }
 
