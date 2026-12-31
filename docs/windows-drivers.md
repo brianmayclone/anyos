@@ -622,6 +622,10 @@ with known rows, and the driver makes the commands that copy the changed parts. 
 a reset the screen is lost like any program and has to be made again. So far this ran
 with the model card of the tests only, never on a real card.
 
+The card can also copy that picture back into one with known rows (`engine/readback.rs`).
+At each start of the engine `proof.rs` draws a picture that way, compares every point and
+writes the result to the log. It needs no monitor, and does not show that an output works.
+
 A program can look at the values of its fences and at locked memory without asking.
 Locked memory stays where it is, and after a reset its room is given to nobody else
 until it is unlocked. The part for programs has to take its pages out of the program

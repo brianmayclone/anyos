@@ -132,19 +132,32 @@ pub struct Scanout {
     pub address: u64,
 }
 
-pub struct Screen<P> {
-    program: u32,
-    context: u32,
-    mode: Mode,
-    primary: (u32, u64),
-    shadow: (u32, u64),
+/// A picture with known rows that the processor sees
+pub(super) struct Linear {
+    pub(super) id: u32,
+    /// Where the card sees it
+    at: u64,
     pitch: u32,
-    /// Where the processor sees the second picture, if it is on the card
+    /// Where the processor sees it, if it is on the card
     window: Option<(u64, u64)>,
+}
+
+impl Linear {
+    pub(super) fn place(&self) -> (u32, u64) {
+        (self.id, self.at)
+    }
+}
+
+pub struct Screen<P> {
+    pub(super) program: u32,
+    context: u32,
+    pub(super) mode: Mode,
+    pub(super) primary: (u32, u64),
+    shadow: Linear,
     commands: P,
     commands_at: u64,
     commands_bytes: u32,
-    job: Option<u64>,
+    pub(super) job: Option<u64>,
 }
 
 impl<P> Screen<P> {
@@ -171,50 +184,59 @@ impl<G: Ground> Engine<G> {
         let wants = self.program(program)?.contexts.get(&context).ok_or(INVALID)?.wants;
         let mut data = Primary { width, height, format: FORMAT, refresh, source };
         let primary = self.standard(program, PRIMARY, &raw mut data as u64)?;
-        let mut data = Shadow { width, height, format: FORMAT, pitch: 0 };
-        let shadow = self.standard(program, SHADOW, &raw mut data as u64)?;
-        let pitch = data.pitch;
-        let row = width as usize * POINT;
-        if (pitch as usize) < row || u64::from(pitch) * u64::from(height) > self.memory.size(shadow).unwrap_or(0) {
-            return Err(INVALID);
-        }
-        let mut seen = [0; 2];
-        for (at, id) in seen.iter_mut().zip([primary, shadow]) {
-            self.want(program, id)?;
-            // An output reads it all the time, so it must never move.
-            self.memory.hold(id)?;
-            let bytes = self.memory.size(id).ok_or(INVALID)?;
-            *at = self.map(program, id, 0, bytes, 0, true)?;
-        }
+        let primary = (primary, self.bring_picture(program, primary)?);
         let bytes = if wants.buffer_bytes == 0 { COMMANDS } else { wants.buffer_bytes };
         if bytes > MOST_COMMANDS || wants.private_bytes as usize > MOST_PRIVATE {
             return Err(INVALID);
         }
         let (commands, commands_at) = self.lend_pages(program, bytes.into(), |_| {})?;
-        let mut screen = Screen {
-            program, context, mode, primary: (primary, seen[0]), shadow: (shadow, seen[1]), pitch, window: None,
-            commands, commands_at, commands_bytes: bytes, job: None,
-        };
-        if let Err(why) = self.look_at(&mut screen) {
-            self.take_pages(program, screen.commands, commands_at, bytes.into());
-            return Err(why);
+        match self.add_linear(program, (width, height)) {
+            Ok(shadow) => Ok(Screen {
+                program, context, mode, primary, shadow, commands, commands_at, commands_bytes: bytes, job: None,
+            }),
+            Err(why) => {
+                self.take_pages(program, commands, commands_at, bytes.into());
+                Err(why)
+            }
         }
-        Ok(screen)
     }
 
-    fn look_at(&mut self, screen: &mut Screen<G::Pages>) -> Result<()> {
-        let place = self.memory.place(screen.shadow.0).ok_or(INVALID)?;
+    fn bring_picture(&mut self, program: u32, id: u32) -> Result<u64> {
+        self.want(program, id)?;
+        // An output reads it all the time, or the processor does, so it must never move.
+        self.memory.hold(id)?;
+        let bytes = self.memory.size(id).ok_or(INVALID)?;
+        self.map(program, id, 0, bytes, 0, true)
+    }
+
+    pub(super) fn add_linear(&mut self, program: u32, (width, height): (u32, u32)) -> Result<Linear> {
+        let mut data = Shadow { width, height, format: FORMAT, pitch: 0 };
+        let id = self.standard(program, SHADOW, &raw mut data as u64)?;
+        let made = self.make_linear(program, id, data.pitch, (width, height));
+        made.inspect_err(|_| self.drop_allocation(id))
+    }
+    fn make_linear(&mut self, program: u32, id: u32, pitch: u32, (width, height): (u32, u32)) -> Result<Linear> {
+        let bytes = self.memory.size(id).ok_or(INVALID)?;
+        if (pitch as usize) < width as usize * POINT || u64::from(pitch) * u64::from(height) > bytes {
+            return Err(INVALID);
+        }
+        let at = self.bring_picture(program, id)?;
+        let place = self.memory.place(id).ok_or(INVALID)?;
         let segment = &self.books.card.segments[place.segment as usize];
-        if segment.aperture() {
-            return Ok(());
-        }
-        if !segment.seen_by_processor() {
+        let window = if segment.aperture() {
+            None
+        } else if segment.seen_by_processor() {
+            let physical = segment.cpu.checked_add(place.offset).ok_or(INVALID)?;
+            Some((self.ground.map(physical, bytes).ok_or(NO_SPACE)?, bytes))
+        } else {
             return Err(CONFLICT);
+        };
+        Ok(Linear { id, at, pitch, window })
+    }
+    pub(super) fn close_window(&self, picture: &Linear) {
+        if let Some((window, bytes)) = picture.window {
+            self.ground.unmap(window, bytes);
         }
-        let bytes = self.memory.size(screen.shadow.0).ok_or(INVALID)?;
-        let physical = segment.cpu.checked_add(place.offset).ok_or(INVALID)?;
-        screen.window = Some((self.ground.map(physical, bytes).ok_or(NO_SPACE)?, bytes));
-        Ok(())
     }
 
     /// Lets the driver describe a picture of this kind, and makes it.
@@ -268,37 +290,52 @@ impl<G: Ground> Engine<G> {
             let (left, right) = (r[0] as usize, r[2] as usize);
             for y in r[1] as usize..r[3] as usize {
                 let start = y * width as usize;
-                self.write(screen, y * screen.pitch as usize + left * POINT, &points[start + left..start + right])?;
+                self.write(&screen.shadow, (left, y), &points[start + left..start + right])?;
             }
         }
-        self.copy_over(screen, changed)?;
+        self.copy_over(screen, screen.shadow.place(), screen.primary, changed)?;
         Ok(true)
     }
 
-    fn write(&self, screen: &Screen<G::Pages>, at: usize, points: &[u32]) -> Result<()> {
-        let bytes = size_of_val(points);
+    pub(super) fn write(&self, picture: &Linear, place: (usize, usize), points: &[u32]) -> Result<()> {
         let from = points.as_ptr() as *const u8;
-        if let Some((window, size)) = screen.window {
+        self.pieces(picture, place, size_of_val(points), |at, done, count| unsafe {
+            core::ptr::copy_nonoverlapping(from.add(done), at as *mut u8, count)
+        })
+    }
+    pub(super) fn read(&self, picture: &Linear, place: (usize, usize), points: &mut [u32]) -> Result<()> {
+        let to = points.as_mut_ptr() as *mut u8;
+        self.pieces(picture, place, size_of_val(points), |at, done, count| unsafe {
+            core::ptr::copy_nonoverlapping(at as *const u8, to.add(done), count)
+        })
+    }
+    /// Where the processor finds a part of a row: address, how much came before, bytes
+    fn pieces(
+        &self, picture: &Linear, (x, y): (usize, usize), bytes: usize, mut each: impl FnMut(usize, usize, usize),
+    ) -> Result<()> {
+        let at = y * picture.pitch as usize + x * POINT;
+        if let Some((window, size)) = picture.window {
             if at as u64 + bytes as u64 > size {
                 return Err(INVALID);
             }
-            unsafe { core::ptr::copy_nonoverlapping(from, (window as usize + at) as *mut u8, bytes) };
+            each(window as usize + at, 0, bytes);
             return Ok(());
         }
-        let pages = self.pages(screen.shadow.0).ok_or(INVALID)?;
+        let pages = self.pages(picture.id).ok_or(INVALID)?;
         let mut done = 0;
         while done < bytes {
             let (page, offset) = ((at + done) / PAGE as usize, (at + done) % PAGE as usize);
             let count = (PAGE as usize - offset).min(bytes - done);
-            let to = pages.get(page).ok_or(INVALID)?.address() as usize + offset;
-            unsafe { core::ptr::copy_nonoverlapping(from.add(done), to as *mut u8, count) };
+            each(pages.get(page).ok_or(INVALID)?.address() as usize + offset, done, count);
             done += count;
         }
         Ok(())
     }
 
     /// DxgkDdiPresent, once for each buffer that the driver fills
-    fn copy_over(&mut self, screen: &mut Screen<G::Pages>, changed: &[Rect]) -> Result<()> {
+    pub(super) fn copy_over(
+        &mut self, screen: &mut Screen<G::Pages>, from: (u32, u64), to: (u32, u64), changed: &[Rect],
+    ) -> Result<()> {
         let context = *self.program(screen.program)?.contexts.get(&screen.context).ok_or(INVALID)?;
         let opened = |id: u32| self.books.allocations.get(&id).map_or(0, |a| a.opened);
         let segment = |id: u32| self.memory.place(id).map_or(0, |p| p.segment + 1);
@@ -308,7 +345,7 @@ impl<G: Ground> Engine<G> {
             address,
         };
         // The source is the second, and the target the third. Both stay in place.
-        let all = [Listed::default(), listed(screen.shadow, false), listed(screen.primary, true)];
+        let all = [Listed::default(), listed(from, false), listed(to, true)];
         // With addresses in the list nothing is left to patch. But nobody says that a
         // driver writes no such notes, so it gets room for them, and nobody reads them.
         let mut patches = vec![Patch::default(); context.wants.patches.clamp(16, MOST_PATCHES) as usize];
@@ -353,6 +390,7 @@ impl<G: Ground> Engine<G> {
                 screen.job = Some(job);
                 if status == FULL {
                     self.wait_for(job)?;
+                    screen.job = None;
                 }
             }
             if status != FULL {
@@ -364,7 +402,7 @@ impl<G: Ground> Engine<G> {
     }
 
     /// Others go on meanwhile, and whoever polls still finds out what has ended.
-    fn wait_for(&mut self, job: u64) -> Result<()> {
+    pub(super) fn wait_for(&mut self, job: u64) -> Result<()> {
         let mut others = Vec::new();
         let mut result = None;
         while result.is_none() {
@@ -388,9 +426,7 @@ impl<G: Ground> Engine<G> {
     /// Only when no output shows it any more
     pub fn remove_screen(&mut self, screen: Screen<G::Pages>) {
         self.quiet(screen.program);
-        if let Some((window, bytes)) = screen.window {
-            self.ground.unmap(window, bytes);
-        }
+        self.close_window(&screen.shadow);
         self.remove_context(screen.program, screen.context);
         self.take_pages(screen.program, screen.commands, screen.commands_at, screen.commands_bytes.into());
         self.remove_program(screen.program);

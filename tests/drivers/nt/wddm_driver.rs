@@ -23,7 +23,7 @@ mod setup;
 mod work;
 
 use abi_full::{Place as Function, Table};
-use engine::{Mode, Rect, Engine, Error, Foreign, Ground, Outcome, Pages, Protect, Seen, Wish};
+use engine::{UNTOUCHED, Mode, Rect, Engine, Error, Foreign, Ground, Outcome, Pages, Protect, Seen, Wish};
 use memory::{abi::*, PAGE};
 use schedule::{abi::Notice, Item};
 use std::{
@@ -36,6 +36,7 @@ use std::{
 extern "C" {
     fn gpusim_table(table: *mut u64);
     static mut gpusim_resources: u64;
+    static mut gpusim_lazy: i32;
 }
 
 thread_local! {
@@ -465,8 +466,8 @@ fn screens(test: &mut Test) {
         let program = test.programs[known.program].id;
         (0..core::mem::take(&mut known.wanted)).for_each(|_| test.engine.release(program, *id).unwrap());
     }
-    // The second picture lies in an aperture, and on the card
-    for (width, height) in [(301u32, 40u32), (77, 33)] {
+    // The second picture lies in an aperture, where a third still fits, and on the card
+    for (width, height) in [(301u32, 34u32), (77, 33)] {
         let mode = Mode { width, height, refresh: (60, 1), source: 0, node: 0 };
         assert_eq!(test.engine.add_screen(Mode { width: 0, ..mode }).err(), Some(bad));
         assert_eq!(test.engine.add_screen(Mode { node: 9, ..mode }).err(), Some(bad));
@@ -516,6 +517,26 @@ fn screens(test: &mut Test) {
         }
         assert!(ended.contains(&(long, Outcome::Done)) && ended.iter().all(|e| e.1 == Outcome::Done), "{ended:?}");
         check(&new);
+        // What the card has, by way of the card
+        let mut back = vec![0; want.len()];
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back[1..]), Err(bad));
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back), Ok(()));
+        assert_eq!(back, new);
+        // It waits for what was drawn last, and does not hide its end.
+        assert_eq!(test.engine.draw_screen(&mut screen, &want, &[[0, 0, w, h]]), Ok(true));
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back), Ok(()));
+        assert_eq!(back, want);
+        assert_eq!(test.engine.poll().len(), 1);
+        // One wrong point is seen, and a driver that only says so.
+        let at = (base + 3 * row + 5 * 4) as *mut u32;
+        unsafe { at.write_volatile(!at.read_volatile()) };
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back), Ok(()));
+        assert_eq!(back.iter().zip(&want).filter(|(a, b)| a != b).count(), 1);
+        unsafe { gpusim_lazy = 1 };
+        assert_eq!(test.engine.read_screen(&mut screen, &mut back), Ok(()));
+        unsafe { gpusim_lazy = 0 };
+        assert!(back.iter().all(|p| *p == UNTOUCHED));
+        assert!(test.engine.poll().is_empty());
         test.engine.remove_screen(screen);
         assert_eq!(MAPPED.get(), mapped);
     }
@@ -536,6 +557,7 @@ fn a_lost_screen(test: &mut Test) {
     let all = [[0, 0, 33, 11]];
     assert_eq!(engine.draw_screen(&mut screen, &points, &all), Err(Error::Lost));
     assert_eq!(engine.scanout(&screen), Err(Error::Lost));
+    assert_eq!(engine.read_screen(&mut screen, &mut vec![0; 33 * 11]), Err(Error::Lost));
     engine.remove_screen(screen);
     let mut screen = engine.add_screen(mode).unwrap();
     assert_eq!(engine.draw_screen(&mut screen, &points, &all), Ok(true));

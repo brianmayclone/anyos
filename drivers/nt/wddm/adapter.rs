@@ -251,6 +251,7 @@ impl Adapter {
             self.stop();
         } else if self.table.full() {
             self.engine.start(self, device);
+            self.engine.with(super::proof::run);
             #[cfg(feature = "display-engine-guest-test")]
             self.engine.with(super::trial_engine::run);
         }

@@ -23,6 +23,7 @@ mod fences;
 mod jobs;
 mod line;
 mod memory;
+mod readback;
 mod screen;
 
 use self::{
@@ -129,6 +130,7 @@ pub struct Wish {
 
 pub use books::Foreign;
 pub use fences::Seen;
+pub use readback::UNTOUCHED;
 #[allow(unused_imports)]
 pub use screen::{Mode, Rect, Scanout, Screen};
 pub use memory::Protect;

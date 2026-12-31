@@ -327,7 +327,9 @@ static API u32 standard(void *adapter, void *s) {
 	AT(u32, out, 12) = row;
 	return OK;
 }
+int gpusim_lazy;                                                     // says that it has copied, and has not
 static API u32 present(struct context *c, void *p) {
+	if (gpusim_lazy) return OK;
 	struct line *l = AT(struct line *, p, 0);
 	u32 room = AT(u32, p, 8) / sizeof *l, *done = &AT(u32, p, 52);
 	u8 *list = AT(u8 *, p, 32);
