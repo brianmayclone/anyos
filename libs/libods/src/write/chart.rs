@@ -24,11 +24,17 @@ pub fn frame(out: &mut Writer, chart: &Chart, number: usize, sheet: &Sheet, book
     if !chart.name.is_empty() {
         out.attr("draw:name", &chart.name);
     }
-    for (name, length) in [("svg:x", chart.first.right), ("svg:y", chart.first.down), ("svg:width", width), ("svg:height", height), ("table:end-x", right), ("table:end-y", down)] {
+    for (name, length) in [("svg:x", chart.first.right), ("svg:y", chart.first.down), ("svg:width", width), ("svg:height", height)] {
         out.attr(name, &points(length));
     }
     out.attr("draw:style-name", "chart");
-    out.attr("table:end-cell-address", &address(book, sheet.id(), Area::cell(at), false));
+    // Other programs choose the height of automatic rows themselves. An end in a cell would
+    // then change the size of the chart, and counts more than its size.
+    if (chart.first.at.row..=at.row).take(10_000).all(|row| sheet.row(row).is_some_and(|row| row.height.is_some())) {
+        out.attr("table:end-x", &points(right));
+        out.attr("table:end-y", &points(down));
+        out.attr("table:end-cell-address", &address(book, sheet.id(), Area::cell(at), false));
+    }
     out.empty("draw:object", &[("xlink:href", &format!("./Object {number}")), ("xlink:type", "simple"), ("xlink:show", "embed"), ("xlink:actuate", "onLoad")]);
     out.end();
 }
