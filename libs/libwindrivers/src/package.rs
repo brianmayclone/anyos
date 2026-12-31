@@ -2,6 +2,7 @@
 //! the INF and its signature list are read once, and of every other file the
 //! bytes that are stored are the ones that were checked.
 use alloc::{string::String, vec::Vec};
+use core::cell::RefCell;
 
 /// A file of the package under the name it gets
 pub type File = (String, Vec<u8>);
@@ -43,11 +44,34 @@ pub fn store<'a, E>(
     Ok(())
 }
 
+/// Copy files that somebody chose. `read` hands over each of them once and
+/// answers for all. Only if `same` accepts the answer, `start` makes the
+/// folder and `put` writes: until then nothing of them is stored anywhere.
+pub fn copy_chosen<A, E>(
+    read: impl FnOnce(&dyn Fn(&str, &[u8]) -> Result<(), E>) -> Result<A, E>,
+    same: impl FnOnce(&A) -> bool,
+    start: impl FnOnce() -> Result<(), E>,
+    put: impl Fn(&str, &[u8]) -> Result<(), E>,
+) -> Result<bool, E> {
+    let files = RefCell::new(Vec::new());
+    let answer = read(&|name, data| {
+        files.borrow_mut().push((String::from(name), data.to_vec()));
+        Ok(())
+    })?;
+    if !same(&answer) {
+        return Ok(false);
+    }
+    start()?;
+    for (name, data) in files.into_inner() {
+        put(&name, &data)?;
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::{collections::BTreeMap, string::ToString, vec};
-    use core::cell::RefCell;
 
     type Folder = RefCell<BTreeMap<String, Vec<u8>>>;
     fn write(to: &Folder, name: &str, data: &[u8]) -> Result<(), ()> {
@@ -81,6 +105,34 @@ mod tests {
         let stored = Folder::default();
         assert_eq!(store(&known, names.iter(), read, good, |n, d| write(&stored, n, d)), Err(Fault::Changed));
         assert!(!stored.borrow().contains_key("a.sys"));
+    }
+
+    /// The comparison comes before the first write, and other files leave no trace.
+    #[test]
+    fn compares_before_it_writes() {
+        for (answer, expected) in [
+            ("chosen", vec!["read", "compare", "folder", "a.inf=1", "a.sys=2"]),
+            ("other", vec!["read", "compare"]),
+        ] {
+            let steps = RefCell::new(Vec::new());
+            let step = |s: &str| steps.borrow_mut().push(s.to_string());
+            let copied = copy_chosen::<_, ()>(
+                |take| {
+                    take("a.inf", b"1")?;
+                    take("a.sys", b"2")?;
+                    step("read");
+                    Ok(answer)
+                },
+                |a| {
+                    step("compare");
+                    *a == "chosen"
+                },
+                || Ok(step("folder")),
+                |name, data| Ok(step(&alloc::format!("{name}={}", data[0] as char))),
+            );
+            assert_eq!(copied, Ok(answer == "chosen"));
+            assert_eq!(*steps.borrow(), expected);
+        }
     }
 
     #[test]

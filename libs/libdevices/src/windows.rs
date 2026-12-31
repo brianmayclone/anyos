@@ -6,7 +6,7 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
 use core::cell::RefCell;
 use libinf::{signature::{Catalog, Crypto}, Inf, Match, Setup};
-use libwindrivers::{package::{store, Fault}, Digests};
+use libwindrivers::{package::{copy_chosen, store, Fault}, Digests};
 
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
@@ -446,18 +446,15 @@ impl Package {
     /// written is what was compared.
     pub fn gather(&self, digest: &str) -> Result<bool> {
         administrator()?;
-        if !clear(DOWNLOAD) || fs::mkdir(DOWNLOAD) != 0 {
-            return Err(failed());
-        }
+        let start = || if clear(DOWNLOAD) && fs::mkdir(DOWNLOAD) == 0 { Ok(()) } else { Err(failed()) };
         let write = |name: &str, data: &[u8]| {
             fs::write_bytes(&format!("{DOWNLOAD}/{name}"), data).map_err(|_| failed())
         };
-        let found = self.each(write);
-        if found.as_ref().is_ok_and(|f| f == digest) {
-            return Ok(true);
+        let copied = copy_chosen(|take| self.each(take), |found| found == digest, start, write);
+        if copied.is_err() {
+            clear(DOWNLOAD);
         }
-        clear(DOWNLOAD);
-        found.map(|_| false)
+        copied
     }
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
         if exists(&folder(id)) {
