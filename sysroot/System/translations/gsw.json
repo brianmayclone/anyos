@@ -7188,5 +7188,6 @@
   "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "D Siite verschwinde. Ihre Inhalt blibt i dr Datei, bis du di andere Siite als neui Datei sicherisch.",
   "Use 1 to 63 letters (A to Z), digits and hyphens. The name cannot start or end with a hyphen.": "Bruuch 1 bis 63 Buechstabe (A bis Z), Ziffere und Bindestrich. De Name dörf nid mit eme Bindestrich aafange oder ufhöre.",
   "1 item": "1 Objekt",
-  "{} items": "{} Objekt"
+  "{} items": "{} Objekt",
+  "{}×": "{}-mal"
 }

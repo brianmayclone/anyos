@@ -9679,5 +9679,6 @@
   "Save as…": "Speichern unter …",
   "Actual size": "Originalgröße",
   "Use 1 to 63 letters (A to Z), digits and hyphens. The name cannot start or end with a hyphen.": "Verwende 1 bis 63 Buchstaben (A bis Z), Ziffern und Bindestriche. Der Name darf nicht mit einem Bindestrich beginnen oder enden.",
-  "1 item": "1 Objekt"
+  "1 item": "1 Objekt",
+  "{}×": "{}-mal"
 }

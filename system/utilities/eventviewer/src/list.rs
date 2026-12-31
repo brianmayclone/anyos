@@ -130,7 +130,7 @@ fn fill(again: bool) {
         grid.set_cell(row as u32, 1, &time_text(record));
         grid.set_cell(row as u32, 2, if program.is_empty() { i18n::t(details::source_name(record)) } else { program });
         grid.set_cell(row as u32, 3, &summary(&a.store, record));
-        let times = if group.count > 1 { i18n::tf("{} times", &[&group.count]) } else { String::new() };
+        let times = if group.count > 1 { i18n::tf("{}×", &[&group.count]) } else { String::new() };
         grid.set_cell(row as u32, 4, &times);
     }
 }
