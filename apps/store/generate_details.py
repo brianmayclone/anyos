@@ -84,6 +84,8 @@ def components(stream, ids):
 def linux_rows(data):
     ids = {row[0] for row in table(HERE / "debian.tsv")}
     ids.update(row[1] for row in table(HERE / "catalog.tsv") if len(row) >= 5)
+    shared = {app: data for data, app in table(HERE / "debian-programs.tsv")}
+    ids.update(shared)
     lock = HERE.parents[1] / "scripts/lxe-bookworm-amd64.lock.json"
     installed = set(json.loads(lock.read_text())["packages"])
     with lzma.open(data / "Packages.xz", "rt", encoding="utf-8") as stream:
@@ -91,7 +93,7 @@ def linux_rows(data):
     with gzip.open(data / "Components-amd64.yml.gz", "rt", encoding="utf-8") as stream:
         metadata = components(stream, ids)
     for key in sorted(plans.keys() | metadata.keys()):
-        author, link, license_id, pictures = metadata.get(key, ("",) * 4)
+        author, link, license_id, pictures = metadata.get(key) or metadata.get(shared.get(key), ("",) * 4)
         version, download, unpacked = plans.get(key, ("",) * 3)
         yield (key, author, link, version, str(download), str(unpacked), license_id, "",
                pictures, "", "en", "estimate" if version else "")

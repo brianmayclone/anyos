@@ -5,6 +5,26 @@ use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 // Some desktop programs require an engine listed only in Debian Recommends.
 // Keep these reviewed package pairs independent of the remote AppStream feed.
 const COMPANIONS: &str = include_str!("../debian-companions.tsv");
+// AppStream sometimes lists the package with the desktop data instead
+// of the executable. Only reviewed package IDs can redirect installation.
+const PROGRAMS: &str = include_str!("../debian-programs.tsv");
+
+fn desktop_packages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PROGRAMS.lines().filter_map(|line| line.split_once('\t'))
+}
+
+pub fn desktop_data(package: &str) -> &str {
+    desktop_packages()
+        .find_map(|(data, app)| (package == app).then_some(data))
+        .unwrap_or(package)
+}
+
+fn program(package: &str) -> &str {
+    desktop_packages()
+        .find_map(|(data, app)| (package == data).then_some(app))
+        .unwrap_or(package)
+}
+
 const HEADER: &str = "anyos-store-v1\tbookworm\tamd64";
 pub const MAX_BYTES: usize = 128 * 1024;
 
@@ -381,7 +401,9 @@ pub fn search_debian(index: &str, known: &[Entry], query: &str) -> Vec<Entry> {
         else {
             continue;
         };
-        if !q.is_empty() && !id.contains(q) && !name.to_ascii_lowercase().contains(q) {
+        let data = id;
+        let id = program(data);
+        if !q.is_empty() && !id.contains(q) && !data.contains(q) && !name.to_ascii_lowercase().contains(q) {
             continue;
         }
         if !valid_package(id)
@@ -390,7 +412,10 @@ pub fn search_debian(index: &str, known: &[Entry], query: &str) -> Vec<Entry> {
         {
             continue;
         }
-        let entry = Entry::experimental(id, name, category);
+        let mut entry = Entry::experimental(id, name, category);
+        if data != id {
+            entry.aliases = data.into();
+        }
         if id == q {
             results.insert(0, entry);
         } else {
@@ -398,7 +423,7 @@ pub fn search_debian(index: &str, known: &[Entry], query: &str) -> Vec<Entry> {
         }
     }
     if results.is_empty() && valid_package(q) && !known.iter().any(|app| app.matches(q)) {
-        results.push(Entry::experimental(q, q, "utils"));
+        results.push(Entry::experimental(program(q), q, "utils"));
     }
     results
 }
@@ -587,6 +612,21 @@ mod tests {
         for entry in tested(None) {
             assert!(!entry.coverage.label().is_empty() && !entry.category.is_empty());
             assert_ne!(entry.coverage, Coverage::Experimental);
+        }
+    }
+
+    #[test]
+    fn desktop_data_alias_installs_the_program() {
+        let apps = tested(None);
+        for query in ["codeblocks-common", "codeblocks", "Code::Blocks IDE"] {
+            let entries = debian(&apps, query);
+            assert_eq!(entries.len(), 1);
+            let app = &entries[0];
+            assert!(app.matches(query));
+            assert_eq!(app.id, "codeblocks");
+            assert_eq!(desktop_data(&app.id), "codeblocks-common");
+            assert_eq!(app.coverage, Coverage::Experimental);
+            assert_eq!(app.command().as_deref(), Some("lxe apt install -y codeblocks"));
         }
     }
 

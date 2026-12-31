@@ -245,6 +245,12 @@ impl Artwork {
                 }
                 return icon;
             }
+            // The desktop icon stays with the data package in AppStream.
+            let id = if pkg.linux.is_some() {
+                crate::catalog::desktop_data(&id).into()
+            } else {
+                id
+            };
             let entry = VisibleIcon {
                 id,
                 view: icon,

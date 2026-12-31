@@ -176,6 +176,8 @@ installation never relies on that list, but on the signed catalog.
 
 The local Debian index covers desktop packages from Bookworm main on amd64.
 If a package is missing from this index, try its exact Debian package ID.
+For Code::Blocks IDE, the Store requests `codeblocks`. Debian installs
+`codeblocks-common` as a dependency for the desktop entry and shared files.
 The installer uses `lxe apt install -y` for ordinary Debian packages. The
 package must exist in the configured repository. LXE package removal and
 upgrades are outside the current Store controls.
