@@ -4,12 +4,16 @@
 extern crate alloc;
 #[path = "../../drivers/network/bus.rs"]
 mod bus;
+#[path = "../../drivers/network/realtek/corrections.rs"]
+mod corrections;
 #[path = "../../drivers/network/realtek/gigabit.rs"]
 mod gigabit;
 #[path = "../../drivers/network/realtek/layout.rs"]
 mod layout;
 #[path = "../../drivers/network/realtek/multigig.rs"]
 mod multigig;
+#[path = "../../drivers/network/realtek/patch.rs"]
+mod patch;
 #[path = "../../drivers/network/realtek/registers.rs"]
 mod registers;
 #[path = "../../drivers/network/realtek/tables.rs"]
@@ -569,5 +573,56 @@ fn a_dead_chip_or_a_missing_address_is_an_error() {
         let mut m = Model::new(0, multi);
         m.regs[if multi { 0x19e0 } else { 0 }..][..6].fill(0xff);
         assert!(fails(&mut m, multi).is_err());
+    }
+}
+
+fn patch_of(steps: &[u32]) -> patch::Patch {
+    patch::Patch::read(&steps.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<_>>()).unwrap()
+}
+#[test]
+fn corrections_reach_the_registers_of_port_and_mac() {
+    // Page 0xa43, register 0x13; common register 0x14; page 0xfc0 of the MAC
+    let steps = [0x801f_0a43, 0x8013_1234, 0x801f_0000, 0x8014_0005, 0x4000_0001, 0x801f_0fc0, 0x8026_0007, 0x4000_0000, 0x801f_0000];
+    let mut m = Model::new(0x5410_0000, false);
+    assert!(corrections::apply(&mut m, &patch_of(&steps)).is_ok());
+    assert_eq!(m.writes, [(Space::Port, 0xa436, 0x1234), (Space::Port, 0xa428, 5), (Space::MacCpu, 0xfc26, 7)]);
+    // A register below 16 on another page does not exist.
+    let mut m = Model::new(0x5410_0000, false);
+    assert!(corrections::apply(&mut m, &patch_of(&[0x801f_0a43, 0x8001_0001])).is_err());
+    assert_eq!(m.writes, [(Space::Port, 0xa400, 0x1200)], "the port is reset");
+}
+#[test]
+fn every_newer_chip_has_its_file_and_starts_after_it() {
+    for version in MULTIGIG {
+        assert!(corrections::file(version, false).is_some(), "{version:x}");
+        let (chip, mut m) = started(version);
+        chip.stop(&mut m).unwrap();
+        corrections::apply(&mut m, &patch_of(&[0x801f_0a43, 0x8013_1234])).unwrap();
+        chip.start(&mut m, 0x1000, 0x2000, 1536).unwrap();
+    }
+    for (version, slow, name) in [
+        (0x5410_0000, false, "rtl8168h-2.fw"), (0x5410_0000, true, "rtl8107e-2.fw"), (0x4c00_0000, false, "rtl8168g-2.fw"),
+        (0x5090_0000, false, "rtl8168g-3.fw"), (0x5090_0000, true, "rtl8106e-2.fw"), (0x5c80_0000, false, "rtl8411-2.fw"),
+    ] {
+        assert_eq!(corrections::file(version, slow), Some(name));
+    }
+    // Older ones, and those without a file
+    for version in [0x2810_0000, 0x2c80_0000, 0x4800_0000, 0x5020_0000, 0x54b0_0000, 0] {
+        assert_eq!(corrections::file(version, false), None, "{version:x}");
+    }
+}
+/// With PATCHES=FOLDER, where the unpacked files are
+#[test]
+fn no_file_goes_to_an_address_that_does_not_exist() {
+    let Ok(folder) = std::env::var("PATCHES") else {
+        return println!("PATCHES is not set");
+    };
+    let gigabit = [0x4c00_0000, 0x5090_0000, 0x5c80_0000, 0x5410_0000, 0x54a0_0000];
+    for (version, multigig) in gigabit.map(|v| (v, false)).into_iter().chain(MULTIGIG.map(|v| (v, true))) {
+        for slow in [false, true] {
+            let name = corrections::file(version, slow).unwrap();
+            let patch = patch::Patch::read(&std::fs::read(format!("{folder}/{name}")).unwrap()).unwrap();
+            assert_eq!(corrections::apply(&mut Model::new(version, multigig), &patch), Ok(()), "{name}");
+        }
     }
 }

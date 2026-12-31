@@ -1,8 +1,10 @@
 //! Realtek network adapters: RTL8168, RTL8111, RTL810x and RTL8169 with up to
 //! 1 Gbit/s, RTL8125, RTL8126 and RTL8127 with 2.5, 5 and 10 Gbit/s.
+mod corrections;
 mod gigabit;
 mod layout;
 mod multigig;
+mod patch;
 mod registers;
 mod rings;
 #[rustfmt::skip]
@@ -14,7 +16,7 @@ use super::{
     watch::{Sign, Watch},
 };
 use crate::{
-    drivers::{pci::{self, PciDevice}, pci_msi},
+    drivers::{firmware::File, pci::{self, PciDevice}, pci_msi},
     memory::{address::PhysAddr, virtual_mem},
     net::health::ChipHealth,
     sync::spinlock::Spinlock,
@@ -46,6 +48,10 @@ struct Device {
     /// Message instead of the shared line
     message: Option<(PciDevice, u8)>,
     watch: Watch,
+    /// Without gigabit
+    slow: bool,
+    /// Corrections from the maker
+    patch: Option<patch::Patch>,
 }
 
 impl Device {
@@ -84,6 +90,20 @@ impl Device {
     }
 
     fn start(&mut self) -> bus::Result<()> {
+        self.start_plain()?;
+        let Some(patch) = &self.patch else { return Ok(()) };
+        // The chip must be ours and awake for this, but quiet.
+        match self.chip {
+            Chip::Gigabit(c) => c.stop(&mut self.regs),
+            Chip::Multigig(c) => c.stop(&mut self.regs),
+        }?;
+        if let Err(why) = corrections::apply(&mut self.regs, patch) {
+            crate::serial_println!("[WARN] Realtek network: {}, going on without them", why);
+            self.patch = None;
+        }
+        self.start_plain()
+    }
+    fn start_plain(&mut self) -> bus::Result<()> {
         let (rx, tx) = self.rings.bases();
         self.mac = match self.chip {
             Chip::Gigabit(c) => c.start(&mut self.regs, rx, tx, BUFFER as u16).map(|(mac, late)| {
@@ -208,7 +228,7 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
     };
     let rings = Rings::allocate(layout).ok_or("out of memory")?;
     let place = (p.bus, p.device, p.function);
-    let mut device = Device { place, chip, regs, rings, mac: [0; 6], irq: p.interrupt_line, message: None, watch: Watch::default() };
+    let mut device = Device { place, chip, regs, rings, mac: [0; 6], irq: p.interrupt_line, message: None, watch: Watch::default(), slow: p.device_id == 0x8136, patch: None };
     if matches!(chip, Chip::Gigabit(c) if c.messages) {
         device.message = use_messages(slot, p);
     }
@@ -247,6 +267,30 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
     }
     super::register(Box::new(Handle(slot)));
     Ok(())
+}
+
+/// Once the files can be read: start the adapters anew with the corrections of
+/// the maker. Only on request (`realtek_fw`), as no device was tried with them.
+pub(crate) fn correct(params: &str) {
+    if !params.split_ascii_whitespace().any(|token| token == "realtek_fw") {
+        return;
+    }
+    for slot in [&GIGABIT, &MULTIGIG] {
+        let known = slot.device.lock().as_ref().map(|d| (d.regs.read32(registers::TX_CONFIG), d.slow));
+        let Some(name) = known.and_then(|(version, slow)| corrections::file(version, slow)) else { continue };
+        let path = alloc::format!("/System/Drivers/ethernet/{}", name);
+        let file = File::open(&path).and_then(|f| f.contents(64 * 1024));
+        let Some(patch) = file.and_then(|file| patch::Patch::read(&file)) else {
+            crate::serial_println!("[WARN] {}: {} is missing or damaged", slot.name, name);
+            continue;
+        };
+        if let Some(d) = slot.device.lock().as_mut() {
+            d.patch = Some(patch);
+        }
+        super::NetworkDriver::restart(&mut Handle(slot));
+        let kept = slot.device.lock().as_ref().is_some_and(|d| d.patch.is_some());
+        crate::serial_println!("[OK] {}: {} {}", slot.name, name, if kept { "applied" } else { "not applied" });
+    }
 }
 
 struct Handle(&'static Slot);
