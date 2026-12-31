@@ -54,6 +54,7 @@ fn shortcut(k: &KeyEvent) -> bool {
         ('o', false) => menu::OPEN,
         ('s', false) => menu::SAVE,
         ('s', true) => menu::SAVE_AS,
+        ('p', false) => menu::PRINT,
         ('+', _) | ('=', _) => menu::ZOOM_IN,
         ('-', false) => menu::ZOOM_OUT,
         ('0', false) => menu::ZOOM_FULL,
@@ -80,7 +81,7 @@ fn cells(k: &KeyEvent) {
     if a.writing.is_some() {
         return field(k);
     }
-    if shortcut(k) {
+    if shortcut(k) || crate::charts::key(k) {
         return;
     }
     if ctrl {

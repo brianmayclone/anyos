@@ -11,14 +11,18 @@ extern crate alloc;
 
 pub mod axis;
 mod borders;
+mod charts;
 pub mod frame;
 pub mod paint;
+pub mod pages;
 pub mod select;
 mod text;
 pub mod view;
 
 pub use axis::Axis;
-pub use frame::{Box2, Face, Frame, Letters};
+pub use charts::{draw as draw_chart, Grip};
+pub use libchart;
+pub use frame::{Box2, Face, Frame, Letters, Op};
 pub use paint::{paint, Colours, Extras, Source};
 pub use select::{Selection, Way};
 pub use view::{Hit, View};

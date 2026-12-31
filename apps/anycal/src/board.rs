@@ -1,8 +1,8 @@
 //! The cells: a scrolled area with one canvas that always covers just what is seen.
 use crate::{app, fonts::Fonts, ui, writing};
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 use libsheet::{place::{COLUMNS, ROWS}, rules::{Facts, Found}, Area, At, Sheet, Workbook};
-use libsheetview::{paint::{Shown, Source}, Colours, Extras, Frame, Letters, Selection, View};
+use libsheetview::{libchart::Data, paint::{Shown, Source}, Box2, Colours, Extras, Frame, Letters, Selection, View};
 
 /// Width of the scroll bars. Both are always there.
 const BAR: u32 = 12;
@@ -30,6 +30,10 @@ pub struct Board {
     pub copied: Option<Area>,
     pub filling: Option<Area>,
     pub guide: Option<(bool, i32)>,
+    pub charts: Arc<Vec<Data>>,
+    /// The selected chart, and where it is while it is pulled
+    pub chart: Option<usize>,
+    pub pulled: Option<Box2>,
     /// Paint again
     pub dirty: bool,
     /// Sizes of rows and columns may be others
@@ -37,7 +41,7 @@ pub struct Board {
     left: BTreeMap<u32, Left>,
     frame: Vec<u32>,
     /// For the formats that follow the values
-    facts: Facts,
+    pub facts: Facts,
     /// Points of the window
     seen: (u32, u32),
     all: (u32, u32),
@@ -46,11 +50,11 @@ pub struct Board {
     scale: u32,
 }
 
-struct Cells<'a> {
-    book: &'a Workbook,
-    sheet: &'a Sheet,
-    language: &'a str,
-    facts: &'a Facts,
+pub struct Cells<'a> {
+    pub book: &'a Workbook,
+    pub sheet: &'a Sheet,
+    pub language: &'a str,
+    pub facts: &'a Facts,
 }
 impl Source for Cells<'_> {
     fn shown(&self, at: At) -> Shown {
@@ -100,6 +104,9 @@ impl Board {
             copied: None,
             filling: None,
             guide: None,
+            charts: Default::default(),
+            chart: None,
+            pulled: None,
             dirty: true,
             stale: true,
             left: BTreeMap::new(),
@@ -147,6 +154,8 @@ impl Board {
         self.view = View::new(a.sheet(), &book.styles, self.zoom as u32 * self.scale / 100, true, &Fonts);
         self.view.size = (self.canvas.get_stride() as i32, self.canvas.get_height() as i32);
         self.facts = Facts::new(book, a.sheet());
+        self.charts = crate::charts::read();
+        self.chart = self.chart.filter(|&n| n < self.charts.len());
         self.stale = false;
         self.scroll_to(scroll);
     }
@@ -232,6 +241,7 @@ impl Board {
             zoom: to.zoom.clamp(ZOOM[0], ZOOM[ZOOM.len() - 1]),
         });
         self.selection = left.selection;
+        self.chart = None;
         self.zoom = left.zoom;
         self.view.scroll = left.scroll;
         self.stale = true;
@@ -239,6 +249,7 @@ impl Board {
     /// For another workbook.
     pub fn forget(&mut self) {
         self.left.clear();
+        self.chart = None;
         self.copied = None;
     }
 }
@@ -270,6 +281,8 @@ pub fn paint() {
         filling: board.filling,
         written: a.writing.as_ref().filter(|w| w.sheet == a.sheet && !w.in_bar).map(|w| w.at),
         guide: board.guide,
+        charts: board.charts.clone(),
+        chart: board.chart.map(|n| (n, board.pulled)),
     };
     let mut pixels = core::mem::take(&mut board.frame);
     pixels.clear();

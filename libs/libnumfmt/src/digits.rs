@@ -153,7 +153,9 @@ pub fn round(number: f64, decimals: i32) -> f64 {
     }
     let mut digits = Digits::of(number);
     if digits.decimals() <= decimals && digits.point + decimals >= 0 && digits.list.len() as i32 - digits.point <= decimals {
-        return number;
+        // 0.1 + 0.2 becomes 0.3, but digits after the 15th are not lost
+        let plain = value(&digits, number < 0.0);
+        return if libm::fabs(plain - number) <= libm::fabs(number) * f64::EPSILON { plain } else { number };
     }
     digits.round(decimals);
     value(&digits, number < 0.0)

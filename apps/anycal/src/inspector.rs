@@ -5,9 +5,9 @@ use anyos_std::i18n::t;
 use libsheet::{style::{Across, Border, Borders, Colour, Down, Stroke, Underline}, Area, At, Style};
 use ui::Widget;
 
-const WIDTH: u32 = 244;
-const LEFT: i32 = 16;
-const INNER: u32 = WIDTH - 2 * LEFT as u32;
+pub const WIDTH: u32 = 244;
+pub const LEFT: i32 = 16;
+pub const INNER: u32 = WIDTH - 2 * LEFT as u32;
 /// Sizes in points.
 const SIZES: [u32; 14] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
 
@@ -38,12 +38,16 @@ pub struct Inspector {
 }
 
 /// Puts controls below each other.
-struct Page<'a> {
+pub struct Page<'a> {
     panel: &'a ui::View,
-    y: i32,
-    labels: Vec<(ui::Label, bool)>,
+    pub y: i32,
+    /// `true` for titles
+    pub labels: Vec<(ui::Label, bool)>,
 }
-impl Page<'_> {
+impl<'a> Page<'a> {
+    pub fn new(panel: &'a ui::View) -> Self {
+        Page { panel, y: 14, labels: Vec::new() }
+    }
     fn label(&mut self, text: &str, title: bool, at: (i32, i32), width: u32) {
         let label = ui::Label::new(text);
         label.set_position(at.0, at.1);
@@ -52,11 +56,11 @@ impl Page<'_> {
         self.panel.add(&label);
         self.labels.push((label, title));
     }
-    fn title(&mut self, text: &str) {
+    pub fn title(&mut self, text: &str) {
         self.label(text, true, (LEFT, self.y), INNER);
         self.y += 24;
     }
-    fn put(&self, control: &impl Widget, x: i32, y: i32, w: u32) {
+    pub fn put(&self, control: &impl Widget, x: i32, y: i32, w: u32) {
         let control = ui::Control::from_id(control.id());
         control.set_position(x, y);
         control.set_size(w, ui::bars::FIELD_H);
@@ -90,7 +94,7 @@ impl Inspector {
     pub fn new(win: &ui::Window) -> Self {
         let panel = ui::View::new();
         panel.set_position(0, 0);
-        let mut page = Page { panel: &panel, y: 14, labels: Vec::new() };
+        let mut page = Page::new(&panel);
         let mut toggles = Vec::new();
 
         page.title(t("Number"));
@@ -198,17 +202,22 @@ impl Inspector {
         inspector
     }
     fn paint(&self) {
-        let c = ui::theme::colors();
-        self.scroll.set_color(c.sidebar_bg);
-        self.panel.set_color(c.sidebar_bg);
-        for (label, title) in &self.labels {
-            label.set_text_color(if *title { c.text } else { c.text_secondary });
-        }
+        paint(&self.scroll, &self.panel, &self.labels);
     }
     /// After the design changed between light and dark.
     pub fn colours(&mut self) {
         self.paint();
+        app().charts.paint();
         self.shown = None;
+    }
+}
+
+pub fn paint(scroll: &ui::ScrollView, panel: &ui::View, labels: &[(ui::Label, bool)]) {
+    let c = ui::theme::colors();
+    scroll.set_color(c.sidebar_bg);
+    panel.set_color(c.sidebar_bg);
+    for (label, title) in labels {
+        label.set_text_color(if *title { c.text } else { c.text_secondary });
     }
 }
 
@@ -271,12 +280,16 @@ fn borders(lines: Lines) {
 pub fn toggle() {
     let i = &mut app().inspector;
     i.open = !i.open;
-    i.scroll.set_visible(i.open);
+    crate::moved();
 }
 
 /// Shows the look of the active cell.
 pub fn refresh() {
     let a = app();
+    // A chart has looks of its own
+    let chart = a.inspector.open && crate::chart_panel::refresh();
+    a.charts.scroll.set_visible(chart);
+    a.inspector.scroll.set_visible(a.inspector.open && !chart);
     let style = a.style().clone();
     let i = &mut a.inspector;
     if !i.open || i.shown.as_ref() == Some(&style) {

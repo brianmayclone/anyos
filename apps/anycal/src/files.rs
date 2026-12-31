@@ -16,13 +16,13 @@ pub struct File {
     suggestion: String,
     /// What the file has and the workbook does not
     losses: Vec<&'static str>,
-    /// The user knows what this kind of file cannot hold
-    agreed: bool,
+    /// The losses that the user knows about
+    agreed: Vec<&'static str>,
     title: String,
 }
 
 impl File {
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         match (self.path.as_str(), self.suggestion.as_str()) {
             ("", "") => t("Untitled").into(),
             ("", name) => name.into(),
@@ -142,19 +142,19 @@ fn agree(path: String, format: &'static Format, then: impl FnOnce() + 'static) {
     if path == a.file.path {
         losses.extend(&a.file.losses);
     }
-    let mut names: Vec<&str> = losses.into_iter().map(formats::loss).collect();
+    let mut names: Vec<&'static str> = losses.into_iter().map(formats::loss).collect();
     names.sort_unstable();
     names.dedup();
-    let agreed = a.file.agreed && path == a.file.path;
-    if names.is_empty() || agreed {
-        return write(path, format, agreed, then);
+    // Asked again only when something new would be lost
+    if names.iter().all(|n| path == a.file.path && a.file.agreed.contains(n)) {
+        return write(path, format, names, then);
     }
     let list: Vec<String> = names.iter().map(|n| format!("•  {}", t(n))).collect();
     let question = tf("Not everything can be saved as {}.", &[&t(format.name)]);
     let detail = format!("{}\n{}", t("These parts would be missing in the file:"), list.join("\n"));
     question::ask(&question, &detail, &[t("Save Anyway"), t("Cancel")], move |answer| {
         if answer == 0 {
-            write(path, format, true, then);
+            write(path, format, names, then);
         }
     });
 }
@@ -181,7 +181,7 @@ fn save_as_then(then: impl FnOnce() + 'static) {
     agree(path, format, then);
 }
 
-fn write(path: String, format: &Format, agreed: bool, then: impl FnOnce()) {
+fn write(path: String, format: &Format, agreed: Vec<&'static str>, then: impl FnOnce()) {
     let a = app();
     let data = match (format.write)(a.doc.book(), a.sheet) {
         Ok(data) => data,

@@ -197,6 +197,9 @@ dependencies = [
  "libcsv",
  "libfont_client",
  "libnumfmt",
+ "libods",
+ "libpdfwrite",
+ "libprint",
  "libsheet",
  "libsheetview",
  "libxlsx",
@@ -2097,6 +2100,15 @@ name = "libcab"
 version = "0.1.0"
 
 [[package]]
+name = "libchart"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "libnumfmt",
+ "libsheet",
+]
+
+[[package]]
 name = "libcompositor_client"
 version = "0.1.0"
 
@@ -2544,6 +2556,7 @@ dependencies = [
 name = "libsheetview"
 version = "0.1.0"
 dependencies = [
+ "libchart",
  "libsheet",
 ]
 

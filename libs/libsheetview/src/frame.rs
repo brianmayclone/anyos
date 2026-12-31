@@ -1,5 +1,5 @@
 //! Pixels to paint on, and what the program knows about its fonts.
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 
 /// Left, top, right and bottom in pixels. Right and bottom do not belong to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,12 +54,23 @@ pub trait Letters {
     fn draw(&self, pixels: &mut [u32], size: (u32, u32), at: (i32, i32), colour: u32, face: Face, text: &str);
 }
 
+/// What was painted, for paper. Colours are 0xRRGGBB, the parts lie inside of the clip.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    Fill { area: Box2, colour: u32, alpha: u8 },
+    Polygon { points: Vec<[f64; 2]>, clip: Box2, colour: u32, alpha: u8 },
+    /// `at` is the left end of the foot line. `size` in pixels.
+    Text { at: [f64; 2], clip: Box2, colour: u32, name: String, size: f64, bold: bool, italic: bool, width: i32, text: String },
+}
+
 pub struct Frame<'a> {
     pub pixels: &'a mut [u32],
     pub width: i32,
     pub height: i32,
     pub letters: &'a dyn Letters,
     small: Vec<u32>,
+    /// Instead of pixels
+    record: Option<Vec<Op>>,
 }
 
 pub fn mix(below: u32, colour: u32, alpha: u32) -> u32 {
@@ -75,7 +86,18 @@ pub fn brightness(colour: u32) -> u32 {
 impl<'a> Frame<'a> {
     pub fn new(pixels: &'a mut [u32], width: i32, height: i32, letters: &'a dyn Letters) -> Self {
         assert!(width >= 0 && height >= 0 && pixels.len() >= width as usize * height as usize);
-        Frame { pixels, width, height, letters, small: Vec::new() }
+        Frame { pixels, width, height, letters, small: Vec::new(), record: None }
+    }
+    /// Writes down what is painted instead of making pixels.
+    pub fn recorder(width: i32, height: i32, letters: &'a dyn Letters) -> Self {
+        Frame { pixels: &mut [], width, height, letters, small: Vec::new(), record: Some(Vec::new()) }
+    }
+    pub fn recorded(self) -> Vec<Op> {
+        self.record.unwrap_or_default()
+    }
+    /// Whether a pixel has just this colour. Nobody knows that without pixels.
+    pub(crate) fn shows(&self, x: i32, y: i32, colour: u32) -> bool {
+        self.record.is_some() || self.pixels.get((y * self.width + x) as usize) == Some(&(colour | 0xff00_0000))
     }
     pub fn all(&self) -> Box2 {
         Box2::new(0, 0, self.width, self.height)
@@ -87,6 +109,9 @@ impl<'a> Frame<'a> {
         let area = area.common(&self.all());
         if area.is_empty() || alpha == 0 {
             return;
+        }
+        if let Some(record) = &mut self.record {
+            return record.push(Op::Fill { area, colour: colour & 0xff_ffff, alpha: alpha.min(255) as u8 });
         }
         for y in area.top..area.bottom {
             let row = y as usize * self.width as usize;
@@ -130,6 +155,52 @@ impl<'a> Frame<'a> {
             y += step * 2;
         }
     }
+    /// A closed outline with smooth edges.
+    pub fn polygon(&mut self, points: &[[f64; 2]], clip: Box2, colour: u32, alpha: u8) {
+        /// Lines that are looked at in each row of pixels
+        const FINE: i32 = 4;
+        let clip = clip.common(&self.all());
+        let ends = |n: usize| points.iter().fold((f64::MAX, f64::MIN), |e, p| (e.0.min(p[n]), e.1.max(p[n])));
+        let ((left, right), (top, bottom)) = (ends(0), ends(1));
+        // The casts keep far places inside of the numbers
+        let area = Box2::new((left as i32).saturating_sub(1), (top as i32).saturating_sub(1), (right as i32).saturating_add(2), (bottom as i32).saturating_add(2)).common(&clip);
+        if area.is_empty() || points.len() < 3 || points.iter().flatten().any(|v| !v.is_finite()) {
+            return;
+        }
+        if let Some(record) = &mut self.record {
+            return record.push(Op::Polygon { points: points.into(), clip, colour: colour & 0xff_ffff, alpha });
+        }
+        let mut cover = alloc::vec![0f32; area.width() as usize];
+        let mut cuts: Vec<f64> = Vec::new();
+        for y in area.top..area.bottom {
+            cover.fill(0.0);
+            for fine in 0..FINE {
+                let line = y as f64 + (fine as f64 + 0.5) / FINE as f64;
+                cuts.clear();
+                for (n, a) in points.iter().enumerate() {
+                    let b = points[(n + 1) % points.len()];
+                    if (a[1] <= line) != (b[1] <= line) {
+                        cuts.push(a[0] + (line - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+                    }
+                }
+                cuts.sort_unstable_by(f64::total_cmp);
+                for pair in cuts.chunks_exact(2) {
+                    let from = (pair[0] - area.left as f64).clamp(0.0, cover.len() as f64);
+                    let to = (pair[1] - area.left as f64).clamp(0.0, cover.len() as f64);
+                    for x in from as usize..(to as usize + 1).min(cover.len()) {
+                        cover[x] += ((to.min(x as f64 + 1.0) - from.max(x as f64)).max(0.0) / FINE as f64) as f32;
+                    }
+                }
+            }
+            let row = y as usize * self.width as usize + area.left as usize;
+            for (pixel, part) in self.pixels[row..].iter_mut().zip(&cover) {
+                let alpha = (part.min(1.0) * alpha as f32 + 0.5) as u32;
+                if alpha > 0 {
+                    *pixel = mix(*pixel, colour, alpha);
+                }
+            }
+        }
+    }
     /// Text whose left top corner is at a place, cut at a box.
     pub fn text(&mut self, at: (i32, i32), clip: Box2, colour: u32, face: Face, text: &str) {
         let clip = clip.common(&self.all());
@@ -137,6 +208,11 @@ impl<'a> Frame<'a> {
             return;
         }
         let letters = self.letters;
+        if let Some(record) = &mut self.record {
+            let foot = at.1 + letters.ascent(face);
+            let op = Op::Text { at: [at.0 as f64, foot as f64], clip, colour: colour & 0xff_ffff, name: face.name.into(), size: face.size as f64 / 100.0, bold: face.bold, italic: face.italic, width: letters.width(face, text), text: text.into() };
+            return record.push(op);
+        }
         let colour = colour | 0xff00_0000;
         // Slanted letters lean over their width
         let room = if face.italic { letters.height(face) / 3 } else { 2 };

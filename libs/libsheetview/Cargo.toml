@@ -6,3 +6,4 @@ description = "Shows a sheet of a workbook: places, painting, selection. For any
 
 [dependencies]
 libsheet = { path = "../libsheet" }
+libchart = { path = "../libchart" }

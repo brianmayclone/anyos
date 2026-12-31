@@ -11,9 +11,12 @@
 
 mod bar;
 mod board;
+mod chart_panel;
+mod charts;
 mod clip;
 mod commands;
 mod files;
+mod filters;
 mod fonts;
 mod formats;
 mod inspector;
@@ -21,6 +24,7 @@ mod keys;
 mod menu;
 mod numbers;
 mod pointer;
+mod printing;
 mod question;
 mod status;
 mod tabs;
@@ -49,6 +53,7 @@ pub struct App {
     pub board: board::Board,
     pub tabs: tabs::Tabs,
     pub inspector: inspector::Inspector,
+    pub charts: chart_panel::ChartPanel,
     pub status: status::Status,
     pub file: files::File,
     pub writing: Option<writing::Writing>,
@@ -131,6 +136,7 @@ fn main() {
     let status = status::Status::new(&win);
     let tabs = tabs::Tabs::new(&win);
     let inspector = inspector::Inspector::new(&win);
+    let charts = chart_panel::ChartPanel::new(&win);
     let board = board::Board::new(&win);
     let menu = ui::MenuBar::set(win.id(), menu::build().build());
     let language = i18n::lang();
@@ -146,6 +152,7 @@ fn main() {
             board,
             tabs,
             inspector,
+            charts,
             status,
             file: files::File::default(),
             writing: None,

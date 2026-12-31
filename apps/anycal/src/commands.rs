@@ -1,5 +1,5 @@
 //! What the menus, buttons and keys do.
-use crate::{app, board, changed, clip, files, menu::*, moved, question, tabs, ui, writing};
+use crate::{app, board, changed, charts, clip, files, filters, menu::*, moved, printing, question, tabs, ui, writing};
 use anyos_std::i18n::t;
 use libsheet::{edit::Clear, formula::Words, place::{COLUMNS, ROWS}, style::Underline, Area, At, Style, Value};
 use libsheetview::Selection;
@@ -24,6 +24,7 @@ pub fn run(id: u32) {
         COPY => return clip::take(false),
         PASTE => return clip::paste(false),
         PASTE_VALUES => return clip::paste(true),
+        CLEAR if a.board.chart.is_some() => charts::delete(),
         CLEAR => a.doc.clear(sheet, &a.board.selection.areas, Clear::Contents),
         CLEAR_LOOKS => a.doc.clear(sheet, &a.board.selection.areas, Clear::Looks),
         SELECT_ALL => {
@@ -34,6 +35,9 @@ pub fn run(id: u32) {
         ADD_COLUMNS if !area.whole_rows() => refused(a.doc.insert_columns(sheet, area.first.column, area.columns()).is_err()),
         DELETE_ROWS if !area.whole_columns() => refused(a.doc.delete_rows(sheet, area.first.row, area.rows()).is_err()),
         DELETE_COLUMNS if !area.whole_rows() => refused(a.doc.delete_columns(sheet, area.first.column, area.columns()).is_err()),
+        _ if (CHART..CHART + charts::KINDS.len() as u32).contains(&id) => return charts::add(charts::KINDS[(id - CHART) as usize].0),
+        FILTER => return filters::toggle(),
+        PRINT => return printing::print(),
         ADD_SHEET => return tabs::add(),
         SUM => return sum(),
         BOLD => {
@@ -173,7 +177,7 @@ fn sort(area: Area, down: bool) {
 }
 
 /// The filled cells without a gap around a cell.
-fn around(at: At) -> Area {
+pub fn around(at: At) -> Area {
     let sheet = app().sheet();
     let mut area = Area::cell(at);
     // Every round takes at least one more row or column

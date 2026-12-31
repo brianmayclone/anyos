@@ -1,5 +1,5 @@
 //! The menus, their numbers and their keys.
-use crate::{app, commands, ui};
+use crate::{app, charts, commands, ui};
 use alloc::{string::String, vec::Vec};
 use anyos_std::i18n::t;
 use ui::{MenuBarBuilder, MENU_FLAG_CHECKED, MENU_FLAG_DISABLED};
@@ -43,19 +43,26 @@ pub const ZOOM_IN: u32 = 62;
 pub const ZOOM_OUT: u32 = 63;
 pub const ZOOM_FULL: u32 = 64;
 
+pub const FILTER: u32 = 52;
+pub const PRINT: u32 = 6;
+/// The first of [`charts::KINDS`]
+pub const CHART: u32 = 70;
+
 /// The names of the keys in the language of the user.
 fn keys(combination: &str) -> String {
     combination.split('+').map(t).collect::<Vec<_>>().join("+")
 }
 
 pub fn build() -> MenuBarBuilder {
-    MenuBarBuilder::new()
+    let bar = MenuBarBuilder::new()
         .menu(t("File"))
         .item_with_keys(NEW, t("New"), &keys("Ctrl+N"), 0)
         .item_with_keys(OPEN, t("Open..."), &keys("Ctrl+O"), 0)
         .separator()
         .item_with_keys(SAVE, t("Save"), &keys("Ctrl+S"), 0)
         .item_with_keys(SAVE_AS, t("Save As..."), &keys("Ctrl+Shift+S"), 0)
+        .separator()
+        .item_with_keys(PRINT, t("Print..."), &keys("Ctrl+P"), 0)
         .separator()
         .item(QUIT, t("Quit"), 0)
         .end_menu()
@@ -85,9 +92,13 @@ pub fn build() -> MenuBarBuilder {
         .item(SUM, t("Sum"), 0)
         .item(SORT_UP, t("Sort Ascending"), 0)
         .item(SORT_DOWN, t("Sort Descending"), 0)
+        .item(FILTER, t("Filter"), 0)
         .separator()
         .item(ADD_SHEET, t("New Sheet"), 0)
         .end_menu()
+        .menu(t("Chart"));
+    let bar = charts::KINDS.iter().enumerate().fold(bar, |bar, (n, kind)| bar.item(CHART + n as u32, t(kind.1), 0));
+    bar.end_menu()
         .menu(t("Format"))
         .item_with_keys(BOLD, t("Bold"), &keys("Ctrl+B"), 0)
         .item_with_keys(ITALIC, t("Italic"), &keys("Ctrl+I"), 0)
@@ -124,6 +135,7 @@ pub fn refresh() {
         (STRIKE, checked(style.font.strike)),
         (WRAP, checked(style.align.wrap)),
         (INSPECTOR, checked(a.inspector.open)),
+        (FILTER, checked(a.sheet().filter.is_some())),
         (FREEZE, checked(a.sheet().frozen != (0, 0))),
     ] {
         a.menu.update_item(id, flags);

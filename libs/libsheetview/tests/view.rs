@@ -226,7 +226,7 @@ fn painting_everything_does_no_harm() {
     sheet.filter = Some(libsheet::sheet::Filter { area: Area::parse("A1:F9").unwrap(), tests: Default::default() });
     let mut selection = Selection::area(Area::parse("A:B").unwrap());
     selection.areas.insert(0, Area::parse("3:9").unwrap());
-    let extras = Extras { selection: Some(selection), copied: Some(Area::all()), named: vec![(Area::parse("C:C").unwrap(), 0xff0000)], filling: Some(Area::parse("A1:Z99").unwrap()), written: Some(at("A1")), guide: Some((true, 90)) };
+    let extras = Extras { selection: Some(selection), copied: Some(Area::all()), named: vec![(Area::parse("C:C").unwrap(), 0xff0000)], filling: Some(Area::parse("A1:Z99").unwrap()), written: Some(at("A1")), guide: Some((true, 90)), ..Extras::default() };
     for frozen in [(0, 0), (3, 2), (2000, 2000)] {
         book.sheet_mut(id).unwrap().frozen = frozen;
         for percent in [10, 100, 400] {
@@ -252,4 +252,55 @@ fn a_wrapped_text_makes_its_row_higher() {
     let wrapped = book.styles.changed(StyleId(0), |s| s.align.wrap = true);
     book.sheet_mut(id).unwrap().cell_mut(at("A2")).style = wrapped;
     assert!(view(&book, 100).down.size(1) > 2 * usual);
+}
+
+#[test]
+fn a_chart_lies_over_the_cells_and_can_be_found() {
+    use libsheet::chart::{Axis, Chart, Corner, Kind, Legend, Series, Stack};
+    let (mut book, id) = book();
+    for (row, n) in [3.0, 5.0, 4.0].into_iter().enumerate() {
+        book.load_value(id, At::new(row as u32, 0), Value::Number(n), StyleId(0));
+    }
+    let values = libsheet::formula::read(&book, id, "A1:A3", libsheet::Grammar::ENGLISH).unwrap();
+    let corner = |place: &str| Corner { at: at(place), right: 9525 * 5, down: 9525 * 5 };
+    let chart = Chart {
+        name: String::new(), first: corner("C3"), last: corner("H18"), kind: Kind::Columns, stack: Stack::Beside, title: None,
+        series: vec![Series { name: None, values, categories: None, colour: None }], across: Axis::default(), up: Axis::default(), legend: Legend::None, labels: false, kept: None,
+    };
+    let data = std::sync::Arc::new(vec![libsheetview::libchart::Data::read(&book, id, &chart, "en")]);
+    book.sheet_mut(id).unwrap().charts.push(chart);
+    book.sheet_mut(id).unwrap().frozen = (1, 0);
+    let mut view = view(&book, 100);
+    let sheet = book.sheet(id).unwrap();
+    let b = view.place(Area::parse("C3:H18").unwrap());
+    let (n, grip, place) = view.chart_at(sheet, b.left + 60, b.top + 60, None).unwrap();
+    assert_eq!((n, grip, place.left, place.top), (0, libsheetview::Grip::Inside, b.left + 5, b.top + 5));
+    assert!(view.chart_at(sheet, b.left + 2, b.top + 2, None).is_none());
+    assert_eq!(view.chart_at(sheet, b.left + 5, b.top + 5, Some(0)).unwrap().1, libsheetview::Grip::Corner { right: false, bottom: false });
+    // The corner under a place is the same place again
+    let again = view.corner(place.left, place.top);
+    assert_eq!((again.at, view.pixels(again.right)), (at("C3"), 5));
+
+    let mut pixels = vec![0u32; 800 * 600];
+    let extras = Extras { charts: data, chart: Some((0, None)), ..Extras::default() };
+    let colours = Colours { paper: 0xffffffff, ink: 0xff000000, quiet: 0xff777777, grid: 0xffdddddd, head: 0xffeeeeee, head_chosen: 0xffccccff, accent: 0xff0066ff };
+    paint(&mut Frame::new(&mut pixels, 800, 600, &Boxes), &view, sheet, &book.styles, &Words(sheet), &colours, &extras);
+    let bars = pixels.iter().filter(|p| **p == 0xff25_7de0).count();
+    assert!(bars > 2000, "{bars}");
+    // Scrolled under the frozen row
+    view.scroll = (0, 60);
+    assert_eq!(view.chart_at(sheet, b.left + 60, b.top + 60, None).unwrap().2.top, place.top - 60);
+}
+
+#[test]
+fn outlines_have_smooth_edges() {
+    let mut pixels = vec![0xff00_0000u32; 20 * 20];
+    let mut frame = Frame::new(&mut pixels, 20, 20, &Boxes);
+    let all = frame.all();
+    frame.polygon(&[[2.5, 2.0], [10.0, 2.0], [10.0, 10.5], [2.5, 10.5]], all, 0xffffff, 255);
+    // Far away, and nothing at all
+    frame.polygon(&[[-1e12, 15.0], [1e12, 15.0], [1e12, 16.0]], all, 0xffffff, 255);
+    frame.polygon(&[[f64::NAN, 1.0], [3.0, f64::INFINITY], [3.0, 4.0]], all, 0xffffff, 255);
+    let grey = |x: usize, y: usize| pixels[y * 20 + x] & 255;
+    assert_eq!((grey(5, 5), grey(2, 5), grey(5, 10), grey(1, 5), grey(10, 5)), (255, 128, 128, 0, 0));
 }

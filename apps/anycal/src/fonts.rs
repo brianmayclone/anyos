@@ -9,13 +9,13 @@ const INTER: u32 = 0;
 const BOLD: u32 = 1;
 const ITALIC: u32 = 3;
 const MONO: u32 = 4;
-const DEJAVU: u32 = 6;
+pub const DEJAVU: u32 = 6;
 const SERIF: u32 = 7;
 
 pub struct Fonts;
 
 /// The font that comes nearest to the one a file names.
-fn number(face: &Face) -> u32 {
+pub fn number(face: &Face) -> u32 {
     let has = |parts: &[&str]| parts.iter().any(|p| face.name.as_bytes().windows(p.len()).any(|w| w.eq_ignore_ascii_case(p.as_bytes())));
     // The same letters, only heavier where the file has them
     let heavy = |font: u32| if face.bold { font::cut(font, 700, 100).unwrap_or(font) } else { font };

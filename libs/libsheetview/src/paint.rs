@@ -46,6 +46,10 @@ pub struct Extras {
     pub filling: Option<Area>,
     /// This cell is written in a field of its own
     pub written: Option<At>,
+    /// The values of the charts, in the order of the sheet
+    pub charts: Arc<Vec<libchart::Data>>,
+    /// The chart that is selected, and where it is while it is pulled
+    pub chart: Option<(usize, Option<Box2>)>,
     /// The new edge of a column (`true`) or row while it is pulled
     pub guide: Option<(bool, i32)>,
 }
@@ -56,6 +60,7 @@ pub fn paint(frame: &mut Frame, view: &View, sheet: &Sheet, styles: &Styles, sou
     for part in &parts {
         cells(frame, view, sheet, styles, source, colours, extras, part);
         marks(frame, view, sheet, colours, extras, part);
+        crate::charts::paint(frame, view, sheet, colours, extras, part);
     }
     let (x, y) = view.frozen_end();
     let one = view.point();
@@ -206,6 +211,9 @@ fn words(frame: &mut Frame, view: &View, sheet: &Sheet, source: &dyn Source, col
     let gap = view.gap();
     let indent = style.align.indent as i32 * view.pixels(12700 * 7);
     let (before, behind) = (gap + if across == Across::Right { 0 } else { indent }, gap + if across == Across::Right { indent } else { 0 });
+    // The button of a filter stands at the right
+    let button = sheet.filter.as_ref().filter(|f| f.area.first.row == place.at.row && f.area.contains(place.at)).map_or(0, |_| cell.right - view.filter_button(place.at).left);
+    let behind = behind + button;
     let room = cell.width() - before - behind;
     let letters = frame.letters;
     let mut face = view.face(&style, 100);
@@ -249,6 +257,7 @@ fn words(frame: &mut Frame, view: &View, sheet: &Sheet, source: &dyn Source, col
             span = overflow(view, sheet, place.at, across, inside, width - room, clip);
         }
     }
+    let across = if button > 0 && width > room { Across::Left } else { across };
     let left = left_of(across, cell, before, behind, width);
     let top = down(style.align.down, inside, letters.height(face), view.point());
     if sheet.grid && span != inside {
@@ -329,7 +338,7 @@ fn clear_grid(frame: &mut Frame, view: &View, _sheet: &Sheet, at: At, (left, rig
         if edge > left && view.across.size(column) > 0 {
             let line = Box2::new(edge - one, span.top, edge, span.bottom).common(&clip);
             // Not where a colour or a border is
-            let plain = !line.is_empty() && frame.pixels[(line.top * frame.width + line.left) as usize] == colours.grid | 0xff00_0000;
+            let plain = !line.is_empty() && frame.shows(line.left, line.top, colours.grid);
             if plain {
                 frame.fill(line, colours.paper);
             }
@@ -379,7 +388,7 @@ fn marks(frame: &mut Frame, view: &View, sheet: &Sheet, colours: &Colours, extra
         frame.tint(b.common(&clip), *colour, 28);
         frame.outline(b, clip, one, *colour);
     }
-    if let Some(selection) = &extras.selection {
+    if let Some(selection) = extras.selection.as_ref().filter(|_| extras.chart.is_none()) {
         let active = sheet.merged_at(selection.active).unwrap_or(Area::cell(selection.active));
         let several = selection.areas.len() > 1 || selection.last() != active;
         if several {

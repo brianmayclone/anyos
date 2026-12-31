@@ -1,8 +1,8 @@
 //! The pointer on the cells and headings: select, pull edges and the fill handle, and
 //! give cells to a formula.
-use crate::{app, board, changed, moved, ui, writing};
+use crate::{app, board, charts, changed, moved, ui, writing};
 use libsheet::{place::{COLUMNS, ROWS}, Area, At};
-use libsheetview::Hit;
+use libsheetview::{Box2, Grip, Hit};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drag {
@@ -14,6 +14,8 @@ pub enum Drag {
     ColumnEdge(u32, i32, i32),
     RowEdge(u32, i32, i32),
     Fill,
+    /// A chart: where it was caught, by the pointer at which place, and where it lay
+    Chart(Grip, (i32, i32), Box2),
     /// Cells for the formula that is typed
     Pick,
 }
@@ -69,6 +71,10 @@ fn down(x: i32, y: i32, button: u32) {
         return;
     }
     a.board.home = None;
+    unsafe { LAST = (x, y) };
+    if button == 1 && crate::filters::down(x, y) || charts::down(x, y, button) {
+        return;
+    }
     let sheet = a.doc.book().sheet(a.sheet).expect("shown");
     if button == 2 {
         // The menu belongs to what is selected, or to what was clicked
@@ -183,6 +189,7 @@ fn follow(x: i32, y: i32) {
             }
         }
         Drag::Pick => writing::pick(at, true),
+        Drag::Chart(grip, from, b) => charts::follow(grip, from, b, x, y),
     }
 }
 
@@ -232,6 +239,7 @@ fn up() {
             }
             changed();
         }
+        Drag::Chart(grip, from, b) => charts::up(grip, from, b, x, y),
         Drag::Fill => {
             let from = a.board.selection.last();
             if let Some(to) = a.board.filling.filter(|to| *to != from) {

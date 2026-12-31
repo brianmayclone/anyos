@@ -51,6 +51,8 @@ impl Bar {
         bar.add_separator();
         tool("sum", "Sum", menu::SUM);
         tool("sort-ascending", "Sort Ascending", menu::SORT_UP);
+        tool("filter", "Filter", menu::FILTER);
+        tool("chart-bar", "Chart", menu::CHART);
         let inspector = tool("layout-sidebar-right", "Inspector", menu::INSPECTOR);
         inspector.set_dock(ui::DOCK_RIGHT);
 

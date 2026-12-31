@@ -33,9 +33,9 @@ pub struct Format {
 
 /// The first one is suggested for new workbooks.
 pub const ALL: &[Format] = &[
-    Format { name: "XLSX workbook", endings: "xlsx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsx), losses: |book| keys(libxlsx::losses(book, Kind::Xlsx)) },
-    Format { name: "XLSX workbook with macros", endings: "xlsm", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsm), losses: |book| keys(libxlsx::losses(book, Kind::Xlsm)) },
-    Format { name: "XLSX template", endings: "xltx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xltx), losses: |book| keys(libxlsx::losses(book, Kind::Xltx)) },
+    Format { name: "XLSX workbook", endings: "xlsx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsx), losses: |book| xlsx_losses(book, Kind::Xlsx) },
+    Format { name: "XLSX workbook with macros", endings: "xlsm", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xlsm), losses: |book| xlsx_losses(book, Kind::Xlsm) },
+    Format { name: "XLSX template", endings: "xltx", read: read_xlsx, write: |book, _| write_xlsx(book, Kind::Xltx), losses: |book| xlsx_losses(book, Kind::Xltx) },
     Format { name: "CSV text", endings: "csv,txt", read: read_text, write: |book, sheet| write_text(book, sheet, None), losses: plain_losses },
     Format { name: "Text with tabs", endings: "tsv,tab", read: read_text, write: |book, sheet| write_text(book, sheet, Some('\t')), losses: plain_losses },
 ];
@@ -82,6 +82,15 @@ fn plain_losses(book: &Workbook) -> Vec<&'static str> {
     }
     if sheets.iter().any(|s| !s.notes.is_empty()) {
         out.push("comment");
+    }
+    out
+}
+
+/// The library does not write charts that were made here.
+fn xlsx_losses(book: &Workbook, kind: Kind) -> Vec<&'static str> {
+    let mut out = keys(libxlsx::losses(book, kind));
+    if book.sheets().iter().any(|s| !s.charts.is_empty()) {
+        out.push("chart");
     }
     out
 }
