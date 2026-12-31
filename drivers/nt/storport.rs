@@ -862,7 +862,8 @@ fn start(adapter: &'static Adapter) -> Result<(), &'static str> {
         set(w.extension.ptr, 56, adapter as *const Adapter as usize);
         let mut count = 0;
         for i in 0..6 {
-            if let Some(bar) = pci::bar(p, i) {
+            // The length has 32 bits here.
+            if let Some(bar) = pci::bar(p, i).filter(|b| b.bytes <= u32::MAX as usize) {
                 let at = w.ranges.ptr.add(count * 16);
                 set(at, 0, bar.base);
                 set(at, 8, bar.bytes as u32);

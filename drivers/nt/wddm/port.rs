@@ -164,6 +164,10 @@ unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
             output.write(register_full as *const () as u64);
             OK
         }
+        code if code >> 16 == 0x32 => {
+            crate::serial_println!("NT display: ACPI request to device {:#x}", device);
+            pcilist::control(code)
+        }
         _ => {
             let known = if code == abi::FEATURES { ", as expected" } else { "" };
             crate::serial_println!("NT display: request {:#x} of the driver is not supported{}", code, known);
@@ -304,6 +308,8 @@ pub fn find(name: &str) -> Option<u64> {
         "IoCreateDeviceSecure" => new_device as *const () as usize,
         "IoValidateDeviceIoControlAccess" => no_access as *const () as usize,
         "IoEnumerateDeviceObjectList" => pcilist::all as *const () as usize,
+        "IoGetAttachedDevice" | "IoGetAttachedDeviceReference" => pcilist::topmost as *const () as usize,
+        "IoGetDeviceAttachmentBaseRef" => pcilist::lowest as *const () as usize,
         "IoGetDeviceProperty" => pcilist::property as *const () as usize,
         "ZwSetValueKey" => set_value as *const () as usize,
         "IoOpenDeviceRegistryKey" | "ZwOpenKey" | "ZwQueryValueKey" | "RtlQueryRegistryValues"
