@@ -18,7 +18,8 @@ only while DMA remapping is off.
 - 802.11a/b/g rates in 20 MHz. No 802.11n, ac, ax or be rates.
 - No radar channels and no 6 GHz. On 5 GHz the station transmits only on a
   channel where it has heard an access point.
-- Open networks and WPA2-Personal. No WPA3.
+- Open networks, WPA2-Personal and WPA3-Personal. WPA3 and protected
+  management frames were checked against hostapd on the host, not with a card.
 - The driver reads the interrupt status from its thread. MSI is not used.
 - PCIe settings beyond the first 256 bytes of configuration space are not
   reached, so the driver leaves the link power settings as the firmware set

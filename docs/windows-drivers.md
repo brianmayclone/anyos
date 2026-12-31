@@ -280,7 +280,7 @@ of the entries. The counts come from pattern matching and are lower bounds:
 | Intel I225 Ethernet `e2fn.sys` (KMDF 1.31) | 55 | 67 of 124 | |
 | Realtek Bluetooth filter `RtkBtFilter2.sys` (KMDF 1.15) | 107 | | |
 
-Not implemented: WPA3, WPA2 with protected management frames, 6 GHz, roaming,
+Not implemented: WPA3 and protected management frames with WiFiCx, 6 GHz, roaming,
 Wi-Fi Direct, access point, power saving, offloads, more than one transmit
 queue, USB, unload, ECDSA signature checks for optional firmware files.
 
