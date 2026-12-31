@@ -70,7 +70,8 @@ impl WifiSecurity {
     }
 
     /// The transition profile uses SAE with an adapter that is capable of it,
-    /// otherwise WPA2. A failed SAE exchange never continues with WPA2.
+    /// otherwise WPA2. Windows drivers stay with WPA2 there for now. A failed
+    /// SAE exchange never continues with WPA2.
     pub fn personal(self) -> bool {
         matches!(
             self,
