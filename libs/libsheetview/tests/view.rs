@@ -281,6 +281,15 @@ fn a_chart_lies_over_the_cells_and_can_be_found() {
     let again = view.corner(place.left, place.top);
     assert_eq!((again.at, view.pixels(again.right)), (at("C3"), 5));
 
+    // At the edge of the sheet it stops and keeps its size
+    let chart = &sheet.charts[0];
+    let part = view.parts().pop().unwrap();
+    for by in [(-2000, -2000), (-2000, 30), (40, -2000), (-10, -10)] {
+        let (first, last) = view.pulled(chart, [by.0, by.1, by.0, by.1]);
+        let b = view.chart(&Chart { first, last, ..chart.clone() }, &part);
+        assert!((b.width() - place.width()).abs() <= 1 && (b.height() - place.height()).abs() <= 1, "{by:?} {b:?} {place:?}");
+    }
+
     let mut pixels = vec![0u32; 800 * 600];
     let extras = Extras { charts: data, chart: Some((0, None)), ..Extras::default() };
     let colours = Colours { paper: 0xffffffff, ink: 0xff000000, quiet: 0xff777777, grid: 0xffdddddd, head: 0xffeeeeee, head_chosen: 0xffccccff, accent: 0xff0066ff };

@@ -139,7 +139,12 @@ fn show(opened: Result<Opened, Trouble>, path: String) {
             crate::set_clock(&mut opened.book);
             opened.book.loaded(false);
             let file = if opened.copy { File { suggestion: formats::suggestion(&name), losses: opened.losses, ..File::default() } } else { File { path, losses: opened.losses, ..File::default() } };
+            let text = formats::of(&file.path).is_some_and(|f| f.is_text());
             start(opened.book, file);
+            if text {
+                // A text file knows no widths
+                widen_all();
+            }
             if opened.macros {
                 question::complain(t("This workbook has macros. They stay in the file, but they do not run here."));
             }
@@ -227,4 +232,21 @@ fn write(path: String, format: &Format, agreed: Vec<&'static str>, then: impl Fn
     a.doc.saved();
     a.bars_stale = true;
     then();
+}
+
+/// Makes the columns of a new sheet wide enough for what they have, up to a limit.
+fn widen_all() {
+    const MOST: u32 = 12_700 * 240;
+    let a = app();
+    let Some(used) = a.sheet().used() else { return };
+    let widths: Vec<_> = (used.first.column..=used.last.column.min(200)).filter_map(|c| Some((c, crate::board::fitting(c)?.min(MOST)))).filter(|(c, w)| *w > a.sheet().width(*c)).collect();
+    let mut book = a.doc.book().clone();
+    if let Some(sheet) = book.sheet_mut(a.sheet) {
+        for (column, width) in widths {
+            sheet.columns.entry(column).or_default().width = Some(width);
+        }
+    }
+    // Not a change of the user: nothing to undo or to save
+    a.doc = Document::new(book);
+    changed();
 }

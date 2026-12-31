@@ -42,6 +42,12 @@ pub struct Format {
     pub losses: fn(&Workbook) -> Vec<&'static str>,
 }
 
+impl Format {
+    pub fn is_text(&self) -> bool {
+        self.endings.starts_with("csv") || self.endings.starts_with("tsv")
+    }
+}
+
 /// The first one is suggested for new workbooks.
 pub const ALL: &[Format] = &[
     Format { name: "XLSX workbook", endings: "xlsx", read: read_xlsx, write: Some(|book, _| write_xlsx(book, Kind::Xlsx)), losses: |book| keys(libxlsx::losses(book, Kind::Xlsx)) },

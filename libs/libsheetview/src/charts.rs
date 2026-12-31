@@ -111,7 +111,12 @@ impl View {
         Corner { at: At::new(row, column), right, down }
     }
     /// The corners of a chart after its sides moved by pixels: left, top, right, bottom.
+    /// At the edge of the sheet a chart stops and keeps its size.
     pub fn pulled(&self, chart: &Chart, by: [i32; 4]) -> (Corner, Corner) {
+        let start = |axis: &crate::Axis, index: u32, emu: u32| (axis.start(index) + (self.pixels(emu) as i64 * (emu > 0) as i64).min(axis.size(index) as i64)).min(i32::MAX as i64) as i32;
+        let (x, y) = (start(&self.across, chart.first.at.column, chart.first.right), start(&self.down, chart.first.at.row, chart.first.down));
+        let stop = |by: i32, other: i32, room: i32| if by == other { by.max(-room) } else { by };
+        let by = [stop(by[0], by[2], x), stop(by[1], by[3], y), stop(by[2], by[0], x), stop(by[3], by[1], y)];
         let one = |axis: &crate::Axis, index: u32, emu: u32, by: i32| {
             let inside = if by == 0 { return (index, emu) } else { self.pixels(emu) as i64 }.min(axis.size(index) as i64);
             let place = (axis.start(index) + inside * (emu > 0) as i64 + by as i64).max(0);
