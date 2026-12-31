@@ -1,4 +1,4 @@
-use alloc::rc::Rc;
+use alloc::{rc::Rc, string::String, vec::Vec};
 use core::cell::{Cell, RefCell};
 
 use crate::{
@@ -43,12 +43,22 @@ impl MessageBox {
     /// leave everything as it is.
     ///
     /// * `question` - one line, for example `Move "a.txt" to Trash?`
-    /// * `detail` - a second line in a quieter color, may be empty
+    /// * `detail` - more in a quieter color, may be empty. Long texts take several lines
     /// * `action` - names what happens, for example `Move to Trash`
     pub fn confirm(question: &str, detail: &str, action: &str, on_accept: impl FnOnce() + 'static) {
         let mut on_accept = Some(on_accept);
         let (color, cancel) = (theme::colors().destructive, anyos_std::i18n::t("Cancel"));
         Self::choice(action, question, detail, action, color, cancel, move |yes| {
+            if let Some(run) = on_accept.take().filter(|_| yes) {
+                run();
+            }
+        });
+    }
+
+    /// Like `confirm`, for an action that deletes nothing.
+    pub fn question(question: &str, detail: &str, action: &str, on_accept: impl FnOnce() + 'static) {
+        let mut on_accept = Some(on_accept);
+        Self::choice(action, question, detail, action, theme::colors().accent, anyos_std::i18n::t("Cancel"), move |yes| {
             if let Some(run) = on_accept.take().filter(|_| yes) {
                 run();
             }
@@ -72,14 +82,17 @@ impl MessageBox {
         on_answer: impl FnMut(bool) + 'static,
     ) {
         const W: u32 = 420;
-        const H: u32 = 144;
+        const LINE_H: u32 = 18;
+        let details = wrapped(detail, W - 86);
+        let more = details.len().saturating_sub(1) as u32 * LINE_H;
+        let height = 144 + more;
         let tc = theme::colors();
         let win = Window::new_with_flags(
             title,
             -1,
             -1,
             W,
-            H,
+            height,
             WIN_FLAG_NOT_RESIZABLE | WIN_FLAG_NO_MINIMIZE | WIN_FLAG_NO_MAXIMIZE | WIN_FLAG_ALWAYS_ON_TOP,
         );
         win.set_color(tc.window_bg);
@@ -99,14 +112,14 @@ impl MessageBox {
             win.add(&label);
         };
         line(question, if detail.is_empty() { 28 } else { 20 }, tc.text, 14);
-        if !detail.is_empty() {
-            line(detail, 44, tc.text_secondary, 12);
+        for (i, text) in details.iter().enumerate() {
+            line(text, 44 + (i as u32 * LINE_H) as i32, tc.text_secondary, 12);
         }
 
         let accept = Button::new(action);
         let width = (crate::measure_text(action, 0, 13).0 + 32).max(100);
         accept.set_size(width, 30);
-        accept.set_position((W - 20 - width) as i32, H as i32 - 50);
+        accept.set_position((W - 20 - width) as i32, height as i32 - 50);
         accept.set_color(color);
         // Closing the window reports a second time.
         let answered = Cell::new(false);
@@ -123,7 +136,7 @@ impl MessageBox {
         let cancel = Button::new(refuse);
         let narrow = (crate::measure_text(refuse, 0, 13).0 + 32).max(100);
         cancel.set_size(narrow, 30);
-        cancel.set_position((W - 30 - width - narrow) as i32, H as i32 - 50);
+        cancel.set_position((W - 30 - width - narrow) as i32, height as i32 - 50);
         let reply = answer.clone();
         cancel.on_click(move |_| reply(false));
         let reply = answer.clone();
@@ -139,4 +152,20 @@ impl MessageBox {
             }
         });
     }
+}
+
+/// The text in lines that fit into this width.
+fn wrapped(text: &str, width: u32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        if let Some(line) = lines.last_mut() {
+            let longer = alloc::format!("{line} {word}");
+            if crate::measure_text(&longer, 0, 12).0 <= width {
+                *line = longer;
+                continue;
+            }
+        }
+        lines.push(word.into());
+    }
+    lines
 }
