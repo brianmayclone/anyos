@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Terminal
+
+- `open https://...` opens the page in the browser that you chose. (#3099)
+
 ### Settings
 
 - The arrows on the Software Update page have smooth edges while they turn. (#3071)

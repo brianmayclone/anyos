@@ -124,6 +124,7 @@ libopen::web::default_browser()
 libopen::web::set_default_browser(app)
 ```
 
+In Terminal, `open https://example.org` is enough.
 Programs that are not written in Rust run `/System/bin/open --address URL`. An
 address may have 3000 characters. Characters that could end an argument are
 written as `%XX`, control characters are refused, and `open` never prints it.
