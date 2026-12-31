@@ -39,7 +39,7 @@ fn main() -> u32 {
         for index in 0..8 {
             let Some((model, checked, blocked, phase, beacons)) = net::wifi_intel_status(index) else { break; };
             anyos_std::println!("Intel {}{}  firmware: {}  hardware switch: {}",
-                if model == 9260 { "AC " } else { "AX" }, model,
+                if model > 9000 { "AC " } else { "AX" }, model,
                 if checked { "package verified" } else { "not verified" },
                 match blocked { Some(true) => "blocked", Some(false) => "unblocked", None => "unknown" });
             if matches!(model, 200 | 201 | 210 | 211) {

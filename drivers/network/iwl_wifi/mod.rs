@@ -108,6 +108,9 @@ pub(crate) fn diagnostic(index: usize) -> u32 {
     let model = match radio.family {
         Family::Ac9260 => 9260,
         Family::Ax200 => 200,
+        Family::Ac9560 | Family::Ac9560QuB | Family::Ac9560QuC | Family::Ac9560So => 9560,
+        Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC | Family::Ax201So
+            if radio.candidate.single_chain() => 101,
         Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC | Family::Ax201So => 201,
         Family::Ax210 => 210,
         Family::Ax211 => 211,
@@ -179,11 +182,11 @@ fn platform_data(family: Family) -> preflight::Result<Option<Vec<u8>>> {
     if !family.gen3() {
         return Ok(None);
     }
-    // The HR radio has no platform data. Its firmware reports an empty SKU.
-    if family == Family::Ax201So {
+    // HR and JF radios have no platform data. Their firmware reports an empty SKU.
+    let Ok(name) = gen3::filename(family) else {
         return Ok(Some(Vec::new()));
-    }
-    let path = alloc::format!("/System/Drivers/wifi/{}", gen3::filename(family)?);
+    };
+    let path = alloc::format!("/System/Drivers/wifi/{}", name);
     File::open(&path)
         .and_then(|f| f.contents(65536))
         .map(Some)

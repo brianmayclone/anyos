@@ -153,6 +153,7 @@ fn prepare(
     let mut context =
         ax200::Context::stage_mode(revision, sections, extra, mode, Pages::allocate)?;
     context.soc = preflight::soc(radio.device);
+    context.regions = radio.family.regions();
     crate::serial_verbose_println!("Intel WLAN: {} pinned DMA blocks", context.blocks());
     if preflight::loader_candidate(radio.device, config)? != radio.candidate
         || config(4) as u16 != command

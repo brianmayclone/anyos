@@ -261,7 +261,10 @@ fn reject_repeated_alive_and_rf_kill_before_command() {
 #[ignore = "uses the pinned QuZ-HR API 77 image in ANYOS_WIFI_DIR"]
 fn qu_steps_share_the_cnvi_boot_sequence() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
-    for (family, revision) in [(Family::Ax201QuB, 0x331), (Family::Ax201QuC, 0x332)] {
+    for (family, revision) in [
+        (Family::Ax201QuB, 0x331), (Family::Ax201QuC, 0x332), (Family::Ac9560, 0x351),
+        (Family::Ac9560QuB, 0x331), (Family::Ac9560QuC, 0x332),
+    ] {
         let bytes = std::fs::read(dir.join(family.file().0)).unwrap();
         let parts = verify(family, &bytes).unwrap().sections.unwrap();
         for scenario in 0..=16 {
@@ -887,15 +890,23 @@ fn gen3_continues_from_platform_data_to_nvm() {
         (0x7f70, 0x16718086, 0x370),
         (0x7f70, 0x16728086, 0x370),
         (0x51f0, 0x00748086, 0x370),
+        (0x51f0, 0x00348086, 0x370),
+        (0x51f0, 0x02448086, 0x370),
     ] {
-        let hr = subsystem == 0x00748086;
+        let radio = match subsystem {
+            0x00748086 => 0x10a100,
+            0x00348086 => 0x105100,
+            0x02448086 => 0x10c100,
+            _ => 0x10d000,
+        };
+        let plain = radio != 0x10d000;
         let mut pci = crate::config(device);
         pci[11] = subsystem;
         let card = crate::preflight::loader_candidate(device, |a| pci[a as usize / 4]).unwrap();
         let family =
             crate::preflight::identify(card, |at| match at {
                 0x28 => revision,
-                _ => if hr { 0x10a100 } else { 0x10d000 },
+                _ => radio,
             })
                 .unwrap();
         let image = std::fs::read(dir.join(family.file().0)).unwrap();
@@ -904,12 +915,12 @@ fn gen3_continues_from_platform_data_to_nvm() {
             Ok(name) => std::fs::read(dir.join(name)).unwrap(),
             Err(_) => vec![],
         };
-        assert_eq!(pnvm.is_empty(), hr);
+        assert_eq!(pnvm.is_empty(), plain);
         let parts = verify(family, &image).unwrap().sections.unwrap();
         let extra = Some((crate::gen3::loader(&image).unwrap(), &pnvm[..]));
         // 0 regular, 1 unprogrammed SKU needs no platform data,
         // 2 unknown SKU, 3 repeated PNVM reply, 4 missing NVM reply
-        for case in if hr { 1..3 } else { 0..5 } {
+        for case in if plain { 1..3 } else { 0..5 } {
             let live = Cell::new(0);
             let mut c = Context::stage_mode(revision, &parts, extra, Mode::Scan, |n| {
                 let base = 0x140000000 + live.get() as u64 * 65536;
@@ -923,6 +934,7 @@ fn gen3_continues_from_platform_data_to_nvm() {
             .unwrap();
             c.soc = crate::preflight::soc(device);
             assert!(c.is_station());
+            assert_eq!(c.blocks(), live.get());
             let mut replies = vec![
                 [148u8, 0, 0, 0, 1, 0, 0, 128, 0xfe, 0xca, 0, 0],
                 [8, 0, 0, 0, 0xfe, 12, 0, 128, 0, 0, 0, 0],
@@ -987,7 +999,13 @@ fn station_uses_bss_basic_rate_in_tx_v9() {
 }
 
 fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::Range<usize>) {
-    run_station_on(0x351, None, 6, rates, extended, expected, cases)
+    run_station_on(0x351, None, 6, rates, extended, expected, cases, 8)
+}
+
+#[test]
+fn jf_station_sends_three_regional_profiles() {
+    run_station_on(0x351, None, 6, &[130], &[], 0, 0..24, 3);
+    run_station_on(0x331, None, 36, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1, 3);
 }
 
 #[test]
@@ -995,16 +1013,18 @@ fn run_station(rates: &[u8], extended: &[u8], expected: u32, cases: core::ops::R
 fn gen3_station_uses_newer_descriptors_and_commands() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
     for (family, revision) in
-        [(Family::Ax210, 0x420), (Family::Ax211, 0x370), (Family::Ax201So, 0x370)]
+        [(Family::Ax210, 0x420), (Family::Ax211, 0x370), (Family::Ax201So, 0x370),
+            (Family::Ac9560So, 0x370)]
     {
+        let regions = family.regions();
         let image = std::fs::read(dir.join(family.file().0)).unwrap();
         let pnvm = match crate::gen3::filename(family) {
             Ok(name) => std::fs::read(dir.join(name)).unwrap(),
             Err(_) => vec![],
         };
         let extra = Some((crate::gen3::loader(&image).unwrap(), &pnvm[..]));
-        run_station_on(revision, extra, 6, &[130], &[], 0, 0..24);
-        run_station_on(revision, extra, 36, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1);
+        run_station_on(revision, extra, 6, &[130], &[], 0, 0..24, regions);
+        run_station_on(revision, extra, 36, &[0x8c, 18, 0x98, 36, 0xb0], &[], 0x100, 0..1, regions);
     }
 }
 
@@ -1016,6 +1036,7 @@ fn run_station_on(
     extended: &[u8],
     expected: u32,
     cases: core::ops::Range<usize>,
+    regions: usize,
 ) {
     let gen3 = extra.is_some();
     // The power tables of HR radios keep the format of the AX201.
@@ -1039,6 +1060,7 @@ fn run_station_on(
             })
         })
         .unwrap();
+        ctx.regions = regions;
         let mut prefix = [0; 28];
         prefix[8] = 3;
         prefix[20] = 1;
@@ -1125,7 +1147,7 @@ fn run_station_on(
         for (i, (cmd, n, group, version)) in [
             (0x98, 4, 1, 0),
             (0x9f, if six { 112 } else { 44 }, 1, 0),
-            (5, if six { 104 } else { 72 }, 4, 0),
+            (5, if six { 104 } else { 8 + 8 * regions }, 4, 0),
             (8, 32, 1, 0),
             (8, 32, 5, 2),
             (0x28, 148, 1, 0),
@@ -1161,7 +1183,12 @@ fn run_station_on(
                         assert_eq!(&bytes[96..], &[69, 0, 70, 71, 1, 0, 0, 0]);
                     } else {
                         assert_eq!(&bytes[12..16], &[9, 0, 10, 11]);
-                        assert_eq!(&bytes[64..], &[66, 0, 67, 68, 1, 0, 0, 0]);
+                        // Last profile, then the South Korea selector
+                        let last = 9 * regions as u8 - 6;
+                        assert_eq!(
+                            &bytes[8 * regions..],
+                            &[last, 0, last + 1, last + 2, 1, 0, 0, 0]
+                        );
                     }
                 }
                 3 => assert_eq!(&bytes[8..13], &[channel, 0, 0, 0, u8::from(!five)]),
