@@ -6,6 +6,8 @@ use std::cell::{Cell, UnsafeCell};
 mod controller;
 #[path = "../../drivers/network/i219/desktop.rs"]
 mod desktop;
+#[path = "../../drivers/network/i219/older.rs"]
+mod older;
 #[path = "../../drivers/network/i219/pch.rs"]
 mod pch;
 #[path = "../../drivers/network/watch.rs"]
@@ -711,7 +713,7 @@ fn an_adapter_that_did_not_wake_is_started_again_later() {
 #[test]
 fn every_generation_is_known_once() {
     use Family::*;
-    for (family, count) in [(Ibex, 4), (Cougar, 2), (Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
+    for (family, count) in [(Ich8, 8), (Ich9, 9), (Ich10, 6), (Ibex, 4), (Cougar, 2), (Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
         let ids = (0..=u16::MAX).filter(|&id| crate::family(id) == Some(family));
         assert_eq!(ids.count(), count, "{family:?}");
     }
