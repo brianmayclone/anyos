@@ -89,8 +89,8 @@ def png(name, size):
     return out.getvalue()
 
 
-def scene(name):
-    """Render a banner with the drawings it places at SCENE_SCALE."""
+def scene(name, width=None):
+    """Render a banner with the drawings it places, at SCENE_SCALE without a width."""
     from PIL import Image
 
     def place(m):
@@ -99,7 +99,7 @@ def scene(name):
         return f'<g transform="translate({m[2]} {m[3]}) scale({float(m[4]) / 64})">\n{body}</g>\n'
 
     text = PLACED.sub(place, (SRC / f"{name}.svg").read_text())
-    width = int(re.search(r'viewBox="0 0 (\d+)', text)[1]) * SCENE_SCALE
+    width = width or int(re.search(r'viewBox="0 0 (\d+)', text)[1]) * SCENE_SCALE
     data = subprocess.run(["rsvg-convert", "-w", str(width)], check=True,
                           input=synced(text, palette()).encode(), stdout=subprocess.PIPE).stdout
     out = io.BytesIO()
@@ -123,10 +123,12 @@ def main():
         for name, targets in json.loads((SRC / "catalog.json").read_text()).items():
             data = {}
             for target in targets:
-                kind = target.rsplit(".", 1)[1]
+                # A banner that is shown larger names its width: "file.png 1540"
+                target, _, width = target.partition(" ")
+                kind = target.rsplit(".", 1)[1] + width
                 if kind not in data:
                     if name.startswith("scenes/"):
-                        data[kind] = scene(name)
+                        data[kind] = scene(name, int(width or 0))
                     else:
                         data[kind] = ico(name) if kind == "ico" else png(name, 64)
                 if len(data[kind]) > LIMIT:

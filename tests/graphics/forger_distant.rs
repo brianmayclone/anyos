@@ -270,3 +270,36 @@ fn mountains_shade_the_land_behind_them() {
         assert!((part / 31.0 * 0.75 - h.min(0.75)).abs() < 0.014, "{h} {part}");
     }
 }
+
+/// Woods make the land below them dark at every level of detail, with the same
+/// shade on both sides of the border between two regions.
+#[test]
+fn far_land_lies_in_the_shade_of_its_trees() {
+    let [rx, rz] = home(8);
+    let sides = [[rx, rz], [rx + 1, rz]].map(|at| distant::region(&shallow(8, at, &[]), at, true));
+    let border = ((rx + 1) * SIDE * 16) as f32;
+    for level in 0..3u8 {
+        let [mut dark, mut all] = [0, 0];
+        let rims = sides.each_ref().map(|region| {
+            let mut rim = std::collections::BTreeMap::new();
+            region.index.runs(&[Some(level); ALL], Some(level as usize), Kind::Terrain, |first, count| {
+                for v in region.vertices[first as usize * F..(first + count) as usize * F].chunks_exact(F) {
+                    // Ground carries its second material here.
+                    if v[3] >= 0.0 || v[9] <= 0.005 || v[9] >= 0.085 {
+                        continue;
+                    }
+                    let size = (v[6] * v[6] + v[7] * v[7] + v[8] * v[8]).sqrt();
+                    let shade = 5.0 - size / if size > 6.0 { 8.0 } else if size > 3.0 { 4.0 } else { 1.0 } * 5.0;
+                    assert!((-0.001..=1.001).contains(&shade), "level {level}: {shade}");
+                    (dark, all) = (dark + (shade > 0.3) as u32, all + 1);
+                    if v[0] == border {
+                        rim.insert(v[2] as i32, shade);
+                    }
+                }
+            });
+            rim
+        });
+        assert!(dark * 20 > all && dark * 10 < all * 9, "level {level}: {dark} of {all}");
+        assert!(rims[0].len() > 8 && rims[0].iter().all(|(z, a)| rims[1].get(z).is_none_or(|b| (a - b).abs() < 0.01)), "level {level}");
+    }
+}

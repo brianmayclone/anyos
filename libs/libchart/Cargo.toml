@@ -1,0 +1,10 @@
+[package]
+name = "libchart"
+version = "0.1.0"
+edition = "2021"
+description = "Charts of a sheet as shapes and texts, for windows and for paper"
+
+[dependencies]
+libsheet = { path = "../libsheet" }
+libnumfmt = { path = "../libnumfmt" }
+libm = "=0.2.16"

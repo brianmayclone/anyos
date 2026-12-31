@@ -598,6 +598,7 @@ u32 WIN(FindWindowW, 8) FindWindowW(u32 cls, u32 title) { return wxe_call(0x167,
 u32 WIN(FindWindowA, 8) FindWindowA(u32 cls, u32 title) { return wxe_call(0x168, cls, title, 0, 0); }
 u32 WIN(GetTopWindow, 4) GetTopWindow(u32 hwnd) { return wxe_call(0x161, hwnd, 0, 0, 0); }
 int wxe_departing(uintptr_t);
+u32 wxe_key_root(u32);
 uintptr_t __stdcall GetAncestor(uintptr_t, u32);
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
     Session *s = dialog_for(hwnd);
@@ -1341,6 +1342,12 @@ int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
     if (!msg || (msg[1] != 0x100 && msg[1] != 0x104))
         return 0;
     uint64_t wide[6] = {msg[0], msg[1], msg[2], msg[3], 0, 0};
+    if (wxe_call(0x12e, U(wide), 0, 0, 0)) return 1;
+    // key_target.h passed the key on to a field. Its character is waiting under
+    // the address of the top-level window.
+    const u32 root = wxe_key_root(msg[0]);
+    if (!root) return 0;
+    wide[0] = root;
     return wxe_call(0x12e, U(wide), 0, 0, 0);
 }
 

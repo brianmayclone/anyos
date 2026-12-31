@@ -259,29 +259,26 @@ pub fn sys_getcwd(buf_ptr: u64, buf_size: u32) -> u32 {
     if buf_ptr == 0 || buf_size == 0 {
         return u32::MAX;
     }
-    // Fill a kernel-local buffer first, then copy out via a mapping-validated
-    // copy. Bound the temp allocation so a huge user-supplied buf_size cannot
-    // trigger an unbounded kernel allocation.
-    let cap = (buf_size as usize).min(4096);
-    let mut tmp = alloc::vec![0u8; cap];
-    let len = crate::task::scheduler::current_thread_cwd(&mut tmp);
-    if len == 0 {
-        // Fallback
-        if buf_size >= 2 && cap >= 2 {
-            tmp[0] = b'/';
-            tmp[1] = 0;
-            if !copy_to_user_bytes(buf_ptr, &tmp[..2], buf_size as usize) {
-                return u32::MAX;
-            }
-        }
-        return 1;
+    let mut folder = alloc::vec![0u8; crate::task::thread::CWD_ROOM];
+    match crate::task::scheduler::current_thread_cwd(&mut folder) {
+        0 => give_folder(b"/", buf_ptr, buf_size),
+        len => give_folder(&folder[..len], buf_ptr, buf_size),
     }
-    let nul = len.min(cap.saturating_sub(1));
-    tmp[nul] = 0;
-    if !copy_to_user_bytes(buf_ptr, &tmp[..=nul], buf_size as usize) {
+}
+
+/// Returns the length of the folder without the null byte after it. A buffer
+/// without room for both gets ERANGE, as the beginning of a path names another
+/// folder.
+pub(crate) fn give_folder(folder: &[u8], buf_ptr: u64, buf_size: u32) -> u32 {
+    if folder.len() >= buf_size as usize {
+        return (-34i32) as u32;
+    }
+    let mut text = folder.to_vec();
+    text.push(0);
+    if !copy_to_user_bytes(buf_ptr, &text, buf_size as usize) {
         return u32::MAX;
     }
-    nul as u32
+    folder.len() as u32
 }
 
 pub fn sys_chdir(path_ptr: u64) -> u32 {

@@ -1422,11 +1422,12 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Host PCI fixtures for 10DE:1D34 cover read-only gpu=peek sampling of D0 through D3hot on an unbound secondary function zero, including a shared slot with bus mastering enabled. Simulated changes to either the PM or PCIe header invalidate the sample even when PMCSR stays at D0. No subsystem filter, power transition, physical test or energy measurement.",
+    "scope": "Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering. Settings and Device Manager report the lack of 3D acceleration for an unbound P520. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Host PCI fixtures for 10DE:1D34 cover read-only gpu=peek sampling of D0 through D3hot on an unbound secondary function zero, including a shared slot with bus mastering enabled. Simulated changes to either the PM or PCIe header invalidate the sample even when PMCSR stays at D0. No subsystem filter, power transition, physical test or energy measurement.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs",
       "tests/graphics/nvidia_gp108.rs",
+      "tests/drivers/device_names.rs",
       "kernel/src/drivers/gpu/spare.rs",
       "kernel/src/drivers/gpu/spare/check.rs",
       "tests/drivers/gpu_idle.rs"

@@ -38,11 +38,12 @@ impl Bus for Device {
                         assert_eq!(self.reset, 2);
                     } else {
                         // No CNVi power gating and no HPM on a card.
-                        assert!(self.prph.is_empty() && self.hipm.is_empty());
+                        assert!(self.prph.keys().eq(&[0x03005c00]) && self.hipm.is_empty());
                         assert_eq!(self.csr[&0xd4], 0x88fa88fa);
                         assert_eq!(self.csr[&0] & 0xff8f, 0x9000);
                         assert_eq!(self.reset, 1);
                     }
+                    assert_eq!(self.prph[&0x03005c00], 1 << 24);
                     self.started = true;
                     self.csr.insert(INTA, 1);
                 } else {
@@ -50,15 +51,15 @@ impl Bus for Device {
                     if address == 0x03003458 {
                         self.hipm.push(val)
                     }
-                    if self.scenario == 1 && address == 0x03003480 {
-                        return;
-                    }
                     self.prph.insert(address, val);
                 }
             }
             0 if self.scenario == 15 && self.reset > 0 => val &= !OWN,
-            GP if self.scenario != 13 => val |= CLOCK,
-            0x448 => assert_eq!(
+            // The management engine lets go only when it is asked to.
+            0 if self.scenario == 19 && val & 1 << 27 == 0 => val &= !OWN,
+            // The clock needs the end of the initialization, not just a request.
+            GP if self.scenario != 13 && val & 4 != 0 => val |= CLOCK,
+            0x448 if !matches!(val, 0x03003440 | 0x03004d00) => assert_eq!(
                 self.read(GP) & (CLOCK | 8 | RF_ON | SLEEP),
                 CLOCK | 8 | RF_ON
             ),
@@ -161,6 +162,10 @@ fn run(
     match scenario {
         2 => {
             prph.insert(0x03003440, 1 << 12);
+            prph.insert(0x03004d00, 1 << 12);
+        }
+        18 => {
+            prph.insert(0x03003440, 1 << 12 | 5);
         }
         3 => c.pins[DATA].data[0] = 132,
         5 => c.pins[DATA + 1].data[6] = 1,
@@ -178,7 +183,7 @@ fn run(
         11 => c.pins[DATA].data[10] = 1,
         12 => c.pins[DATA + 1].data[4] = 0,
         14 => {
-            prph.insert(0x03003440, u32::MAX);
+            prph.insert(0x03003440, 0xa5a5a5a2); // the clock is off
         }
         _ => {}
     }
@@ -194,13 +199,17 @@ fn run(
         scenario,
         revision,
     };
+    if scenario == 1 {
+        // The firmware of the computer used the radio before the start.
+        dev.csr.extend([(0, OWN), (GP, RF_ON | CLOCK | 4 | 8), (MASK, 0x80000001), (INTA, 1)]);
+    }
     let blocks = c.blocks();
     let result = diagnose(&mut dev, c);
     assert!(!dev.master);
     if revision == 0x340 {
         // Firmware and queue protocol are shared, only the reset count and
         // the power path differ.
-        assert!(dev.started && dev.hipm.is_empty() && dev.prph.is_empty());
+        assert!(dev.started && dev.hipm.is_empty() && dev.prph.len() == 1);
         if scenario != 16 {
             assert_eq!((dev.reset, live.get(), dev.read(0) & OWN), (2, 0, 0));
         }
@@ -219,17 +228,19 @@ fn run(
         assert_eq!(dev.reset, 1);
         assert_eq!(dev.read(RESET), 0);
         assert!(dev.hipm.is_empty())
-    } else if matches!(scenario, 2 | 13 | 14) {
-        assert_eq!(dev.read(GP) & 8, 0);
-        if scenario == 13 {
-            assert_eq!(dev.read(0x448), 0)
-        }
-        assert_eq!(dev.reset, 0)
+    } else if scenario == 2 {
+        assert_eq!((dev.read(GP) & 8, dev.reset), (0, 0));
+        assert_eq!(dev.prph[&0x03003440], 1 << 12);
+    } else if scenario == 13 {
+        assert_eq!(dev.reset, 2);
     } else {
         assert_eq!(dev.hipm, [1024, 1027, 3]);
         assert_eq!(dev.reset, 3);
     }
-    assert_eq!(dev.started, !matches!(scenario, 1 | 2 | 13 | 14 | 15));
+    if scenario == 18 {
+        assert_eq!(dev.prph[&0x03003440], 5);
+    }
+    assert_eq!(dev.started, !matches!(scenario, 2 | 13 | 15));
     (result, dev.commands)
 }
 
@@ -267,9 +278,9 @@ fn qu_steps_share_the_cnvi_boot_sequence() {
     ] {
         let bytes = std::fs::read(dir.join(family.file().0)).unwrap();
         let parts = verify(family, &bytes).unwrap().sections.unwrap();
-        for scenario in 0..=16 {
+        for scenario in 0..=19 {
             let (result, _) = run(&parts, scenario, revision);
-            assert_eq!(result.is_ok(), matches!(scenario, 0 | 9), "case {scenario}");
+            assert_eq!(result.is_ok(), matches!(scenario, 0 | 1 | 9 | 14 | 17..=19), "case {scenario}");
         }
     }
 }
@@ -280,9 +291,9 @@ fn quz_hr_dqa_boot_and_failure_paths() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
     let bytes = std::fs::read(dir.join(Family::Ax201.file().0)).unwrap();
     let parts = verify(Family::Ax201, &bytes).unwrap().sections.unwrap();
-    for scenario in 0..=17 {
+    for scenario in 0..=19 {
         let (result, sent) = run(&parts, scenario, 0x351);
-        if matches!(scenario, 0 | 9 | 17) {
+        if matches!(scenario, 0 | 1 | 9 | 14 | 17..=19) {
             assert_eq!(
                 result,
                 Ok(Some(Info {
@@ -295,7 +306,7 @@ fn quz_hr_dqa_boot_and_failure_paths() {
             assert_eq!(sent, [1, 2, 3])
         } else {
             assert!(result.is_err(), "case {scenario}");
-            if matches!(scenario, 1..=4 | 11) {
+            if matches!(scenario, 2..=4 | 11) {
                 assert!(sent.is_empty())
             }
             if scenario == 8 {
@@ -860,6 +871,7 @@ impl Bus for Gen3Device {
             0x44c if self.read(0x444) == 0x03d05c44 => {
                 self.csr.insert(INTA, 1);
             }
+            0x44c if self.read(0x444) == 0x03d05c00 => assert_eq!(val, 1 << 24),
             0x44c | 0x1c80 | 0x460 => {
                 self.rings.push(reg);
                 // The second command is answered by its reply and, without
@@ -1561,6 +1573,10 @@ fn padded_software_qos_keeps_ccmp_envelope() {
     let f = scan::downlink(scan::V1, &mut copy).unwrap();
     assert_eq!(f.len(), 58);
     assert_eq!(f[26..], [0x12; 32]);
+    // Unknown cipher with the key bit set, still encrypted
+    let mut marked = bytes;
+    marked[12..14].copy_from_slice(&0x71bu16.to_le_bytes());
+    assert_eq!(scan::downlink(scan::V1, &mut marked).unwrap()[26..], [0x12; 32]);
     for (where_, val) in [
         (0, 31),
         (0, 65),

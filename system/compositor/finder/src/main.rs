@@ -106,8 +106,11 @@ mod columns;
 mod context_menu;
 mod empty_space;
 mod selection;
+mod symbols;
 mod recheck;
 mod copying;
+mod unpacking;
+mod archive_name;
 mod clipboard;
 use libdesktop::label;
 use libfiles::{transfers, volumes};
@@ -385,6 +388,7 @@ struct AppState {
     clipboard: clipboard::Files,
     // Copy/move operation state
     copying: Option<copying::Operation>,
+    unpacking: Option<unpacking::Operation>,
 }
 
 anyos_std::global_app_state!(AppState);
@@ -789,6 +793,8 @@ fn open_entry(idx: usize) {
     } else {
         match libopen::ui::open(&build_full_path(&s.cwd, &name)) {
             Opened::Folder(folder) => navigate(&folder),
+            // A program that was chosen for archives comes first.
+            Opened::Choose if unpacking::is_archive(&name) => unpacking::start(&s.cwd, &name),
             Opened::Choose => show_open_with(idx, ""),
             _ => {}
         }
@@ -2295,12 +2301,7 @@ fn draw_path() {
 
 fn show_count() {
     let s = app();
-    let unit = if s.entries.len() == 1 {
-        i18n::t("item")
-    } else {
-        i18n::t("items")
-    };
-    let count_str = anyos_std::format!("{} {}", s.entries.len(), unit);
+    let count_str = i18n::count(s.entries.len() as u64, "1 item", "{} items [few]", "{} items");
     s.sb_items_label.set_text(&count_str);
 }
 
@@ -2369,13 +2370,7 @@ fn populate_grid() {
     }
     s.grid.set_data(&rows);
 
-    // Set icons (ICON_SIZE_SMALL at the current scale)
-    for i in 0..n {
-        let icon_path = resolve_icon_path(s, i);
-        if let Some((pixels, w, h)) = s.icon_cache.get_or_load(&icon_path, ICON_SIZE_SMALL) {
-            s.grid.set_cell_icon(i as u32, 0, pixels, w, h);
-        }
-    }
+    symbols::fill_list();
 }
 
 // ============================================================================
@@ -2846,7 +2841,7 @@ fn main() {
     // ── Right: content area (holds both DataGrid and Canvas) ─────────────
     let content_panel = ui::View::new();
     content_panel.set_dock(ui::DOCK_FILL);
-    content_panel.set_color(tc.window_bg);
+    content_panel.set_color(tc.card_bg);
 
     // DataGrid (list view — visible by default)
     let grid = ui::DataGrid::new(0, 0);
@@ -2893,12 +2888,12 @@ fn main() {
     let icon_scroll = ui::ScrollView::new();
     icon_scroll.set_dock(ui::DOCK_FILL);
     icon_scroll.set_visible(false);
-    icon_scroll.set_color(tc.window_bg);
+    icon_scroll.set_color(tc.card_bg);
 
     let icon_flow = ui::FlowPanel::new();
     icon_flow.set_dock(ui::DOCK_TOP);
     icon_flow.set_margin(0, 0, 14, 0); // Keep the vertical scrollbar clear of the last column.
-    icon_flow.set_color(tc.window_bg);
+    icon_flow.set_color(tc.card_bg);
     icon_flow.set_padding(8, 8, 8, 8);
     icon_scroll.add(&icon_flow);
 
@@ -2961,6 +2956,7 @@ fn main() {
             rename_from: String::new(),
             clipboard: clipboard::Files::default(),
             copying: None,
+            unpacking: None,
         });
     }
 
@@ -3232,6 +3228,7 @@ fn main() {
         app().path_box.set_size(path, 30);
         fit_columns(width);
         draw_path();
+        symbols::follow_scale();
     });
     win.on_close(|_| {
         copying::leave();

@@ -23,6 +23,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "bootmem_runs",
             run: crate::memory::physical::test_bootmem_runs,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_driver_blocks",
+            run: crate::drivers::nt::test_blocks,
+        },
         TestCase {
             name: "swap_pins_active_readers_and_writers",
             run: crate::memory::swap::test_slot_lifetime,

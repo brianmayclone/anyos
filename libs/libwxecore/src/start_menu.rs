@@ -90,6 +90,24 @@ pub fn program(config: &WxeConfig, link: &shell_link::Link) -> Option<String> {
     (ext.eq_ignore_ascii_case("exe") && size(&path).is_some()).then_some(path)
 }
 
+/// Whether a shortcut in a menu or on a desktop still names this program, a
+/// path of anyOS. The program itself may be gone.
+pub(crate) fn leads_to(config: &WxeConfig, program: &str) -> bool {
+    let own = profile::folder();
+    let (menu, desktop) = (format!("{own}/{}", profile::MENU), format!("{own}/{}", profile::DESKTOP));
+    let mut items = Vec::new();
+    for source in MENUS.into_iter().chain([menu.as_str()]) {
+        collect(&config.drive_c, source, "", 0, &mut items);
+    }
+    for source in DESKTOPS.into_iter().chain([desktop.as_str()]) {
+        collect(&config.drive_c, source, "", MAX_DEPTH, &mut items);
+    }
+    items.iter().any(|item| {
+        let link = read(&format!("{}/{}", config.drive_c, item.link));
+        link.and_then(|link| native(config, &link.target)).is_some_and(|path| path.eq_ignore_ascii_case(program))
+    })
+}
+
 fn icon_file(path: &str, index: i32) -> Option<Vec<u8>> {
     if path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ico")) {
         size(path).filter(|n| *n <= 4 << 20)?;

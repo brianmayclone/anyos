@@ -65,6 +65,13 @@ pub(super) fn slots(dll_name: &str, exports: &[ExportDef]) -> Vec<usize> {
                 _ => 4096 + idx,
             } - 1;
         }
+    } else if dll_name.eq_ignore_ascii_case("dwmapi.dll") {
+        for (idx, export) in exports.iter().enumerate() {
+            slots[idx] = match export.name.as_str() {
+                "DwmEnableComposition" => 102,
+                _ => 4096 + idx,
+            } - 1;
+        }
     } else if dll_name.eq_ignore_ascii_case("comctl32.dll") {
         // Applications can import common controls by ordinal, including the
         // subclass helpers. Keep those stable when the named exports change.

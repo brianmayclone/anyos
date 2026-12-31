@@ -255,3 +255,32 @@ impl Drop for Run {
         }
     }
 }
+
+/// Devices get the addresses that the page tables hold, for every size.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_blocks(ctx: &mut crate::kunit::TestContext) {
+    for bytes in [1, 100, 2040, 2049, 4080, 4095, 4096, 4097, 70_000] {
+        let block = allocate(bytes);
+        ctx.expect_true(!block.is_null(), "block");
+        if block.is_null() {
+            continue;
+        }
+        let start = block as usize;
+        let fits = if bytes < PAGE { start % PAGE + bytes <= PAGE } else { start % PAGE == 0 };
+        ctx.expect_true(fits, "within one page or at the start of one");
+        for at in [0, bytes - 1] {
+            let address = (start + at) as u64;
+            let table = virtual_mem::virt_to_phys(VirtAddr::new(address));
+            ctx.expect_true(table.is_some() && physical(address) == table, "address for devices");
+            unsafe { block.add(at).write(0xa5) };
+            let direct = physical(address).and_then(|p| physmap::phys_to_virt(PhysAddr::new(p)));
+            let seen = direct.is_some_and(|p| unsafe { p.read_volatile() } == 0xa5);
+            ctx.expect_true(seen, "same byte through the direct map");
+        }
+        unsafe { free(block) };
+    }
+    if let Some(run) = Run::new(8192) {
+        let table = virtual_mem::virt_to_phys(VirtAddr::new(run.ptr as u64));
+        ctx.expect_true(table == Some(run.physical()), "memory in the direct map");
+    }
+}

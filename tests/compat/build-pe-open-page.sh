@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 build() {
     local machine=$1 target=$2 out=$3 prefix=$4 kill=$5
     shift 5
-    printf '%s\n' "LIBRARY kernel32.dll" EXPORTS "ExitProcess$1" "GetLastError$2" >"$work/k.def"
+    printf '%s\n' "LIBRARY kernel32.dll" EXPORTS "ExitProcess$1" "GetLastError$2" "GetCommandLineA$2" >"$work/k.def"
     printf '%s\n' "LIBRARY shell32.dll" EXPORTS "ShellExecuteW$3" "ShellExecuteA$3" >"$work/s.def"
     llvm-dlltool $kill -m "$machine" -d "$work/k.def" -l "$work/k.lib"
     llvm-dlltool $kill -m "$machine" -d "$work/s.def" -l "$work/s.lib"

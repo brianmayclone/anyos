@@ -922,6 +922,14 @@ impl ColorWell {
         self.ctrl.get_state()
     }
     pub fn on_color_selected(&self, _f: impl FnMut(&ColorSelectedEvent) + 'static) {}
+    pub fn on_color_chosen(&self, _title: &str, _palette: Palette, _f: impl Fn(u32) + 'static) {}
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Palette {
+    Strong,
+    Light,
+    All,
 }
 
 pub struct ColorSelectedEvent {

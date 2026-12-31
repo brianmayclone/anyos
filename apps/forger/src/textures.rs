@@ -82,6 +82,9 @@ const LATER: [block::Id; 31] = [block::CONCRETE, block::CONCRETE_WET, block::RED
 pub const PLASMA: block::Id = STRAW + 1;
 /// Petals of sunflowers, a yellow that stays one in full sun.
 pub const PETAL: block::Id = PLASMA + 1;
+/// The player's own hands, seen from closer than any other skin. Nothing is
+/// drawn with a picture of air, so they have its place in the atlas.
+pub const HAND: block::Id = PETAL + 1;
 const LATER_FROM: usize = (PLASMA - EXTRA + block::PAINTED) as usize + 1;
 pub const TILE_COUNT: usize = LATER_FROM + LATER.len();
 
@@ -91,6 +94,8 @@ pub fn slot(id: block::Id) -> usize {
         return LATER_FROM + n;
     }
     match id {
+        HAND => block::AIR as usize,
+        block::AIR => slot(DARK),
         EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
         ..block::PAINTED => id as usize,
         _ => slot(match block::item(id) {
@@ -151,6 +156,9 @@ fn tile_at(slot: usize) -> block::Id {
         return LATER[id];
     }
     let n = slot as block::Id;
+    if n == block::AIR {
+        return HAND;
+    }
     if n < block::PAINTED { n } else { n - block::PAINTED + EXTRA }
 }
 
@@ -183,7 +191,6 @@ fn base_color(id: block::Id, x: usize, y: usize) -> (u8, u8, u8, u8) {
     let grain = noise(x, y);
     let blotch = noise(x / 2, y / 2);
     match id {
-        block::AIR => (0, 0, 0, 0),
         block::STONE => shade(
             [143, 142, 145],
             grain / 3 + noise((x + y / 3) / 4, y / 2) / 2,

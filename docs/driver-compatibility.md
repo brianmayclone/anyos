@@ -990,13 +990,13 @@ Read-only chipset and memory inventory. Firmware display only when the adapter o
 <a id="driver-gpu-nvidia-gp108"></a>
 ### NVIDIA Quadro P520 firmware checks
 
-Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Host PCI fixtures for 10DE:1D34 cover read-only gpu=peek sampling of D0 through D3hot on an unbound secondary function zero, including a shared slot with bus mastering enabled. Simulated changes to either the PM or PCIe header invalidate the sample even when PMCSR stays at D0. No subsystem filter, power transition, physical test or energy measurement.
+Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering. Settings and Device Manager report the lack of 3D acceleration for an unbound P520. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Host PCI fixtures for 10DE:1D34 cover read-only gpu=peek sampling of D0 through D3hot on an unbound secondary function zero, including a shared slot with bus mastering enabled. Simulated changes to either the PM or PCIe header invalidate the sample even when PMCSR stays at D0. No subsystem filter, power transition, physical test or energy measurement.
 
 - **Models** `Quadro P520`, `GP108`, `ThinkPad P15s Gen 1`
 - **Device IDs** `10DE:1D34`
 - **License** MIT
 - **Source** [drivers/gpu/nvidia/identity.rs](../drivers/gpu/nvidia/identity.rs)
-- **Evidence** [tests/graphics/gpu_boot.rs](../tests/graphics/gpu_boot.rs), [tests/graphics/nvidia_gp108.rs](../tests/graphics/nvidia_gp108.rs), [kernel/src/drivers/gpu/spare.rs](../kernel/src/drivers/gpu/spare.rs), [kernel/src/drivers/gpu/spare/check.rs](../kernel/src/drivers/gpu/spare/check.rs), [tests/drivers/gpu_idle.rs](../tests/drivers/gpu_idle.rs)
+- **Evidence** [tests/graphics/gpu_boot.rs](../tests/graphics/gpu_boot.rs), [tests/graphics/nvidia_gp108.rs](../tests/graphics/nvidia_gp108.rs), [tests/drivers/device_names.rs](../tests/drivers/device_names.rs), [kernel/src/drivers/gpu/spare.rs](../kernel/src/drivers/gpu/spare.rs), [kernel/src/drivers/gpu/spare/check.rs](../kernel/src/drivers/gpu/spare/check.rs), [tests/drivers/gpu_idle.rs](../tests/drivers/gpu_idle.rs)
 
 <a id="driver-gpu-nvidia-turing"></a>
 ### NVIDIA Turing inventory

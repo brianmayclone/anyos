@@ -109,6 +109,13 @@ fn list(entries: Vec<FileEntry>, rows: &[u32]) {
     update_grid_selection();
 }
 
+/// The same files again, with the same ones selected
+pub fn rebuild_icons() {
+    let entries = core::mem::take(&mut app().entries);
+    let rows: Vec<u32> = (0..entries.len() as u32).collect();
+    icons(entries, &rows);
+}
+
 fn icons(entries: Vec<FileEntry>, rows: &[u32]) {
     let s = app();
     let (x, y) = s.icon_scroll.scroll_offsets();

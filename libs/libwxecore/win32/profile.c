@@ -30,6 +30,7 @@ void WIN(RtlGetNtVersionNumbers, 12) RtlGetNtVersionNumbers(u32 *major, u32 *min
     if (minor) *minor = info[2];
     if (build) *build = info[3] | 0xf0000000u;
 }
+#include "os_kind.h"
 u32 WIN(GetVersion, 0) GetVersion(void) {
     u32 info[69] = { sizeof info };
     if (!version(info, 1))

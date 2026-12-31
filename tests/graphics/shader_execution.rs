@@ -957,11 +957,49 @@ fn only_boughs_give_way_to_the_wind() {
         assert!((p[2] - 102.0 - (p[0] - 118.0) / 3.0).abs() < 0.001, "{p:?}");
     }
     assert!((tip[0][0] - tip[1][0]).abs() < 0.001 && (tip[0][2] - tip[1][2]).abs() < 0.001);
+    // The shadow of a bough falls from where it is seen. The land moves in
+    // neither, whichever normal it has.
+    for normal in [[0.0, 0.8, 0.0], [0.3, 0.6, 0.2], [0.0, 1.0, 0.0], [0.0, 3.4, 0.0], [0.0, 7.0, 0.0]] {
+        for (uv, stuff) in [(-0.3, 0.65), (-0.3, 0.0), (0.3, 0.0), (-0.3, 0.03)] {
+            let [seen, shade] = [forger_gpu::VS_TERRAIN, forger_gpu::VS_SHADOW].map(|s| at(s, normal, uv, stuff, [0.9, 0.3]));
+            assert!((0..4).all(|k| (seen[k] - shade[k]).abs() < 0.0001), "{normal:?} {uv} {stuff}: {seen:?} {shade:?}");
+        }
+    }
     for s in both {
         for (normal, uv, stuff) in [([0.0, 1.0, 0.0], -0.3, 0.65), ([0.0, 0.8, 0.0], 0.3, 0.0), ([0.0, 0.8, 0.0], -0.3, 0.03)] {
             assert_eq!(at(s, normal, uv, stuff, [0.9, 0.3]), [118.0, 71.0, 102.0, 1.0]);
         }
     }
+}
+
+/// Land in the shade of trees is dark where no shadow map reaches, and only
+/// there. Boughs with the same normals keep their light.
+#[test]
+fn only_far_land_carries_its_own_shade() {
+    let p = compile(forger_gpu::VS_TERRAIN, GL_VERTEX_SHADER).unwrap();
+    let surface = p.varyings.iter().position(|v| v.name == "vSurface").unwrap();
+    let sunlit = |away: f32, size: f32, stuff: f32| {
+        let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| match u.name.as_str() {
+            "uMVP" | "uLightMVP" => vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]],
+            "uEye" => vec![[8.0 - away, 90.0, 2.0, 0.0]],
+            "uSunDir" => vec![[0.0, 1.0, 0.0, 0.0]],
+            _ => vec![[0.0; 4]],
+        }).collect();
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [8.0, 71.0, 2.0, 1.0],
+            "aTexCoord" => [-0.3, 0.2, 0.0, 1.0],
+            "aNormal" => [0.0, size, 0.0, 1.0],
+            "aLight" => [1.0; 4],
+            _ => [stuff; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.varyings[surface][3]
+    };
+    assert_eq!([sunlit(30.0, 0.8, 0.03), sunlit(200.0, 1.0, 0.03), sunlit(200.0, 0.8, 0.0)], [1.0; 3]);
+    assert!((sunlit(200.0, 0.8, 0.03) - 0.2).abs() < 0.01 && (sunlit(200.0, 0.9, 0.03) - 0.6).abs() < 0.01);
+    let between = sunlit(66.0, 0.8, 0.03);
+    assert!(between > 0.3 && between < 0.9, "{between}");
 }
 
 /// The dark middle of a sunflower swings as far as its bright petals do.

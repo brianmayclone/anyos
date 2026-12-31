@@ -591,6 +591,7 @@ pub fn build() {
                 "/export:LoadIconWithScaleDown=_LoadIconWithScaleDown@20,@381",
                 "shlwapi32.obj",
                 "/export:QISearch=_QISearch@16,@219",
+                "/export:IsOS=_IsOS@4,@437",
                 "nls32.obj",
                 "ldr32.obj",
                 "draw_state32.obj",

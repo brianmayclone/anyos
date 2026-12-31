@@ -19,7 +19,6 @@ mod after;
 mod before;
 mod during;
 
-const NAME: &str = "Remote Driver Assistance";
 const ICON: &str = "/Applications/Remote Driver Assistance.app/Icon.ico";
 /// Of `Label::set_text_align`.
 const CENTRE: u32 = 1;
@@ -30,6 +29,10 @@ const HEADER_HEIGHT: u32 = 96;
 const ICON_SIZE: u32 = 68;
 const BELOW_MARK: i32 = 88;
 const WIDE: u32 = steps::WIDTH - 2 * EDGE as u32;
+
+fn name() -> &'static str {
+    crate::t("Remote Driver Assistance", "Treiber-Fernhilfe")
+}
 
 struct Page {
     view: ui::View,
@@ -52,7 +55,7 @@ pub fn open() {
             flags |= ui::WIN_FLAG_NO_CLOSE;
         }
     }
-    let win = ui::Window::new_with_flags(NAME, -1, -1, steps::WIDTH, steps::HEIGHT + HEADER_HEIGHT, flags);
+    let win = ui::Window::new_with_flags(name(), -1, -1, steps::WIDTH, steps::HEIGHT + HEADER_HEIGHT, flags);
     header(&win);
     let view = ui::View::new();
     view.set_dock(ui::DOCK_FILL);

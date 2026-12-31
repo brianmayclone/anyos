@@ -49,6 +49,8 @@ pub mod bars;
 #[cfg(not(feature = "host"))]
 pub mod form;
 #[cfg(not(feature = "host"))]
+pub mod inspector;
+#[cfg(not(feature = "host"))]
 pub mod steps;
 
 #[cfg(not(feature = "host"))]

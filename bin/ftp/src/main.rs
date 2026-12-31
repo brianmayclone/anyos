@@ -609,7 +609,7 @@ impl FtpClient {
                     println!("{}", resp.trim_end());
                 }
                 "lpwd" => {
-                    let mut buf = [0u8; 256];
+                    let mut buf = [0u8; 512];
                     let len = fs::getcwd(&mut buf);
                     if len > 0 && (len as usize) <= buf.len() {
                         if let Ok(s) = core::str::from_utf8(&buf[..len as usize]) {

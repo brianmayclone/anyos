@@ -1,11 +1,27 @@
 //! The menu of a right click on a file, a folder or the free area.
 use super::*;
 
+/// Added to the variant when the menu offers to unpack an archive.
+const UNPACK: u32 = 8;
+
 pub fn choose(index: u32) {
     // Use the menu variant that was stored at right-click time (by update),
     // NOT the current entry type — the directory or selection may have changed since then.
     let mut variant = app().ctx_menu_variant;
     let mut index = index;
+    // Unpack stands in third place, everything else is as without it.
+    if variant >= UNPACK {
+        if index == 2 {
+            let s = app();
+            if let [selected] = get_selected_indices()[..] {
+                let name = String::from(s.entries[selected].name_str());
+                unpacking::start(&s.cwd, &name);
+            }
+            return;
+        }
+        variant -= UNPACK;
+        index -= (index > 2) as u32;
+    }
     if variant == 4 {
         if index == 2 {
             show_share_with();
@@ -127,6 +143,13 @@ pub fn update() {
         )
     };
 
+    if !is_dir && get_selected_indices().len() == 1 && unpacking::is_archive(s.entries[idx].name_str()) {
+        let mut entries: Vec<&str> = menu_text.split('|').collect();
+        entries.insert(2, i18n::t("Unpack"));
+        s.ctx_menu_variant = variant + UNPACK;
+        s.ctx_menu.set_text(&entries.join("|"));
+        return;
+    }
     s.ctx_menu_variant = variant;
 
     // Update existing context menu text (don't create a new one — it wouldn't have a parent)

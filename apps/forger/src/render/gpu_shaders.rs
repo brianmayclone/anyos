@@ -3,7 +3,20 @@
 //! The compiler of libgl inlines only main() and knows no loops, hence the
 //! macros. Rendered textures start with their top row.
 
-pub const VS_TERRAIN: &str = "attribute vec3 aPosition;
+/// How a bough at `place` gives way to the wind, in the picture and in its
+/// shadow. `less` tells how far it moves, see foliage::sway.
+macro_rules! bough {
+    () => {
+        "        // Gusts run over the land with the wind, and a bough swings in them.
+        float gust = 0.6 + 0.4 * sin(uWind.x - place.x * 0.16 - place.z * 0.07);
+        float swing = sin(uWind.y - place.x * 0.41 + place.z * 0.33) * gust;
+        float give = less * (0.30 * gust + 0.12 * swing);
+        place += vec3(uGale.x * give, less * length(uGale.xy) * (0.10 * swing - 0.08 * gust), uGale.y * give);
+"
+    };
+}
+
+pub const VS_TERRAIN: &str = concat!("attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
 attribute vec3 aNormal;
@@ -56,12 +69,7 @@ void main() {
     float land = aTexCoord.x < 0.0 && aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
     float less = clamp(5.0 - size / (size > 6.0 ? 8.0 : size > 3.0 ? 4.0 : 1.0) * 5.0, 0.0, 1.0);
     if (aTexCoord.x < 0.0 && land < 0.5 && less > 0.004) {
-        // Gusts run over the land with the wind, and a bough swings in them.
-        float gust = 0.6 + 0.4 * sin(uWind.x - place.x * 0.16 - place.z * 0.07);
-        float swing = sin(uWind.y - place.x * 0.41 + place.z * 0.33) * gust;
-        float give = less * (0.30 * gust + 0.12 * swing);
-        place += vec3(uGale.x * give, less * length(uGale.xy) * (0.10 * swing - 0.08 * gust), uGale.y * give);
-    }
+", bough!(), "    }
     // Plants have their own texture coordinates, marked by a negative U.
     // Blades bend at the tip, where the light is highest. Crowns sway a bit.
     if (aTexCoord.x < 0.0 && aTranslucency > 0.1) {
@@ -83,7 +91,9 @@ void main() {
     vTexCoord = aTexCoord;
     vWorld = aPosition;
     vNormal = normal;
-    vSurface = vec4(light, aTranslucency, gl_Position.w, ridge > 0.0 ? sunny : 1.0);
+    // Beyond the shadow map trees and houses still make the land dark.
+    float away = clamp((length(place.xz - uEye.xz) - 50.0) * 0.03, 0.0, 1.0);
+    vSurface = vec4(light, aTranslucency, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less * away));
     vec4 shadow = uLightMVP * world;
     // In the thaw snow goes first where the sun comes, for less time below
     // trees and between mountains, and lasts in the shade.
@@ -92,7 +102,26 @@ void main() {
     float cover = min(uGround.x * 1.5 + uGale.z * (0.55 * clamp(uGround.x * 10.0, 0.0, 1.0) - 0.9 * sun), max(uGround.x * 1.5, 0.675));
     vShadow = vec4(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5, cover);
 }
-";
+");
+
+/// The shadows of boughs move with them.
+pub const VS_SHADOW: &str = concat!("attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+attribute vec3 aNormal;
+attribute float aTranslucency;
+uniform mat4 uLightMVP;
+uniform vec3 uWind;
+uniform vec3 uGale;
+void main() {
+    vec3 place = aPosition;
+    float size = length(aNormal);
+    float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+    float less = clamp(5.0 - size / (size > 6.0 ? 8.0 : size > 3.0 ? 4.0 : 1.0) * 5.0, 0.0, 1.0);
+    if (aTexCoord.x < 0.0 && land < 0.5 && less > 0.004) {
+", bough!(), "    }
+    gl_Position = uLightMVP * vec4(place, 1.0);
+}
+");
 
 macro_rules! shadow_tap {
     ($x:literal, $y:literal) => {

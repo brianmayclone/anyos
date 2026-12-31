@@ -464,6 +464,7 @@ impl Desktop {
                 self.compositor.move_layer(layer_id, new_x, new_y);
             }
         }
+        self.preview_drop();
 
         // Handle resize (show outline)
         if let Some(ref resize) = self.resizing {
@@ -1105,22 +1106,13 @@ impl Desktop {
             // End drag, with edge snapping
             if let Some(ref drag) = self.dragging {
                 let win_id = drag.window_id;
-                // Edge snapping: snap to half-screen when dragged to screen edge.
-                // Only activate if the mouse actually moved during the drag —
-                // otherwise a simple click on the title bar near a screen edge
-                // would trigger an unwanted snap (e.g. after "Fenster anordnen").
+                // Only if the mouse actually moved during the drag. A simple
+                // click on a title bar near an edge must not place the window.
                 if drag.moved {
-                    let snap_margin = 20i32;
-                    let mx = self.mouse_x;
-                    let sw = self.screen_width as i32;
-                    if mx <= snap_margin {
-                        self.snap_window_to_half(win_id, 0); // left half
-                    } else if mx >= sw - snap_margin - 1 {
-                        self.snap_window_to_half(win_id, 1); // right half
-                    }
+                    self.drop_at_edge(win_id);
                     // Notify the app of the final window-frame position so
                     // its cached x/y (used by Window::get_position) reflects
-                    // the drag. snap_window_to_half above also moves the
+                    // the drag. drop_at_edge above also moves the
                     // window — read the post-snap coords back out so the
                     // event carries the truth either way.
                     if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {

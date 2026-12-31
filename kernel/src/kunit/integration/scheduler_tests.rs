@@ -15,6 +15,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "numa_locality",
             run: crate::memory::physical::test_numa_locality,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "adapter_memory_below_4g",
+            run: crate::memory::physical::test_below_4g,
+        },
         TestCase {
             name: "tick_counters_start_at_zero",
             run: test_tick_counters_zero,

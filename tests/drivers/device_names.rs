@@ -40,7 +40,7 @@ fn a_thinkpad_p15s_names_its_devices() {
         (device(0x8086, 0x1911, [8, 0x80, 0], 2), "Intel GNA", Some(Gap::NotUsed)),
         (device(0x8086, 0x02ef, [5, 0, 0], 0), "Intel PCH Shared SRAM", Some(Gap::NotNeeded)),
         (device(0x8086, 0x15bf, [8, 0x80, 0], 2), "Intel JHL6240 Thunderbolt 3", Some(Gap::Thunderbolt)),
-        (device(0x10de, 0x1d34, [3, 2, 0], 2), "NVIDIA Quadro P520", Some(Gap::SwitchedOff)),
+        (device(0x10de, 0x1d34, [3, 2, 0], 2), "NVIDIA Quadro P520", Some(Gap::InventoryOnly)),
         (device(0x8086, 0x02ed, [0x0c, 3, 0x30], 1), "Intel USB 3 controller (xHCI)", None),
         (device(0x8086, 0x02b8, [6, 4, 0], 0), "Intel PCI bridge", None),
     ] {
@@ -68,6 +68,10 @@ fn a_radio_report_belongs_to_one_place() {
 
 #[test]
 fn real_gaps_stay_visible() {
+    assert_eq!(gap(&device(0x10de, 0x1d34, [3, 0, 0], 2)), Some(Gap::InventoryOnly));
+    assert_eq!(gap(&device(0x10de, 0x1d34, [3, 2, 0], 3)), Some(Gap::Failed));
+    assert_eq!(gap(&device(0x10de, 0x1d34, [2, 0, 0], 2)), Some(Gap::Unsupported));
+    assert_eq!(gap(&device(0x10de, 0x139a, [3, 0, 0], 2)), Some(Gap::SwitchedOff));
     assert_eq!(gap(&device(0x1234, 1, [2, 0, 0], 2)), Some(Gap::Unsupported));
     assert_eq!(gap(&device(0x1234, 1, [2, 0, 0], 3)), Some(Gap::Failed));
     // An NVIDIA card that the driver does not know either

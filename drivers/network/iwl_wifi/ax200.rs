@@ -458,7 +458,8 @@ pub(super) fn restartable(why: &str) -> bool {
                 | "Intel WLAN firmware persistence active"
                 | "Intel WLAN device changed before worker start"
                 | "Intel WLAN INTx masking failed"
-                | "Intel WLAN already in use or RF blocked"
+                | "Intel WLAN radio switched off"
+                | "Intel WLAN held by the management engine"
                 | "another radio already selected"
         )
 }
@@ -507,17 +508,19 @@ pub(super) fn diagnose<B: Block>(
     mut context: Context<B>,
 ) -> Result<Option<Info>> {
     let receiver = context.receiver()?;
-    if bus.read(MASK) != 0 || bus.read(GP) & (RF_ON | 4 | 8) != RF_ON || bus.read(0) & OWN != 0 {
-        return Err("Intel WLAN already in use or RF blocked");
+    // The firmware of the computer may have used the radio and left interrupts,
+    // clock and ownership on. Memory access is off since `quiet`, and the
+    // resets below end the rest.
+    let gp = bus.read(GP);
+    if gp == u32::MAX || gp & RF_ON == 0 {
+        return Err("Intel WLAN radio switched off");
     }
-    set(bus, 0, OWN)?;
-    if !poll(bus, 0, OWN, OWN, 5) {
-        return Err("Intel WLAN ownership unavailable");
-    }
+    ax201::claim(bus)?;
+    bus.write(MASK, 0);
     let station = context.quz.is_some();
     let integrated = station && ax201::integrated(context.revision);
     if integrated {
-        if let Err(why) = ax201::available(bus) {
+        if let Err(why) = ax201::forget(bus) {
             let ctl = bus.read(0);
             if ctl != u32::MAX {
                 bus.write(0, ctl & !OWN)
@@ -527,10 +530,11 @@ pub(super) fn diagnose<B: Block>(
     }
     let mut submitted = false;
     let result = (|| {
-        set(bus, 0x88, 1 << 5)?;
         if integrated {
             ax201::power(bus)?;
-        } else if station {
+        } else {
+            // In every mode: an earlier firmware must not write to memory
+            // once the bus master is on again.
             ax201::reset(bus)?;
         }
         bus.write(INTA, u32::MAX);
@@ -539,7 +543,7 @@ pub(super) fn diagnose<B: Block>(
         set(bus, 0x100, 1 << 23)?;
         set(bus, 0x240, 0xffff0000)?;
         set(bus, 0, 1 << 19)?;
-        if station && !integrated {
+        if !integrated {
             // The clock state machine may still be leaving the last reset.
             bus.delay(2000);
         }
@@ -550,10 +554,11 @@ pub(super) fn diagnose<B: Block>(
         if !poll(bus, GP, RF_ON | CLOCK | SLEEP, RF_ON | CLOCK, 2500) {
             return Err("Intel WLAN clock timeout");
         }
+        if !integrated {
+            bus.delay(200);
+        }
+        ax201::interrupts(bus, context.gen3.is_some());
         if station {
-            if !integrated {
-                bus.delay(200);
-            }
             // AX210 takes radio and latency settings from its scratch area.
             if context.gen3.is_none() {
                 ax201::configure(bus, context.revision)?;
