@@ -441,15 +441,21 @@ struct Area {
 impl Area {
     fn allocate() -> Option<Self> {
         let pages = DMA_BYTES / FRAME_SIZE;
-        let base = physical::alloc_contiguous_with(pages, physical::FrameAllocPolicy::Any)?;
-        let last = PhysAddr::new(base.as_u64() + DMA_BYTES as u64 - 1);
-        let ptr = physmap::phys_to_virt(last).and_then(|_| physmap::phys_to_virt(base));
-        let area = Self { base, ptr: ptr.unwrap_or(core::ptr::null_mut()) };
-        if area.ptr.is_null() {
-            return None;
+        // The adapters form 32-bit addresses. With much memory the first
+        // choice may lie above that, and the low zone has to help out.
+        for policy in [physical::FrameAllocPolicy::Any, physical::FrameAllocPolicy::LowIdentity] {
+            let Some(base) = physical::alloc_contiguous_with(pages, policy) else { continue };
+            let last = PhysAddr::new(base.as_u64() + DMA_BYTES as u64 - 1);
+            let ptr = physmap::phys_to_virt(last).and_then(|_| physmap::phys_to_virt(base));
+            // Dropping an unsuitable area gives its memory back.
+            let area = Self { base, ptr: ptr.unwrap_or(core::ptr::null_mut()) };
+            if area.ptr.is_null() || last.as_u64() > u64::from(u32::MAX) {
+                continue;
+            }
+            unsafe { area.ptr.write_bytes(0, DMA_BYTES) };
+            return Some(area);
         }
-        unsafe { area.ptr.write_bytes(0, DMA_BYTES) };
-        Some(area)
+        None
     }
 }
 impl Drop for Area {
