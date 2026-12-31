@@ -2083,6 +2083,12 @@ when the computer starts. Only an administrator can create such an entry. A
 section changes nothing if a row is not supported, such as `AddReg` or
 `Security` below a service, or if the account may not create services ([test](../../tests/compat/windows_oem_inf.c)).
 
+`DiInstallDriver` and `UpdateDriverForPlugAndPlayDevices` of `newdev.dll` hand
+the INF to Device Manager, see [Graphics packages](../windows-drivers.md#graphics-packages)
+([test](../../tests/compat/windows_driver_install.c)). `SetupOpenInfFile` reads
+at most 1 MiB, 256 sections and 4096 lines, so it refuses the INF files of
+graphics cards.
+
 ### Smaller rules
 
 - `NoImpersonate` (2048) and `HideTarget` (8192) change nothing in an immediate

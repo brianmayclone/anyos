@@ -35,7 +35,7 @@ fn callers(ctx: &mut TestContext) {
 }
 
 fn kinds(ctx: &mut TestContext) {
-    for name in ["/c/a.txt", "/c/a.PDF", "/c/a.b.png"] {
+    for name in ["/c/a.txt", "/c/a.PDF", "/c/a.b.png", "/c/a.inf"] {
         ctx.expect_true(command(name, false, false).is_some(), "a document");
     }
     for name in [

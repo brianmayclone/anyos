@@ -166,6 +166,7 @@ pub fn build() {
         "ldr",
         "draw_state",
         "hid",
+        "driver_install",
         "process",
         "async32",
         "system_times",
