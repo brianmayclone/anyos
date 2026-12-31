@@ -130,25 +130,12 @@ pub(crate) fn picked_date(packed: u32, document: &str, kind: FormFieldKind) -> S
 
 pub(crate) fn format_packed_date(packed: u32, kind: FormFieldKind) -> String {
     let (year, month, day, _, _) = unpack_datetime(packed);
-    let mut s = String::new();
-    // YYYY
-    format_u32_padded(&mut s, year, 4);
-    s.push('-');
-    format_u32_padded(&mut s, month, 2);
     match kind {
-        FormFieldKind::Month => {} // YYYY-MM
-        FormFieldKind::Week => {
-            // YYYY-Www — simplified: use day as week number.
-            s.push_str("-W");
-            format_u32_padded(&mut s, day.max(1), 2);
-        }
-        _ => {
-            // YYYY-MM-DD
-            s.push('-');
-            format_u32_padded(&mut s, day, 2);
-        }
+        FormFieldKind::Month => format!("{year:04}-{month:02}"),
+        // The day holds the number of the week.
+        FormFieldKind::Week => format!("{year:04}-W{:02}", day.max(1)),
+        _ => format!("{year:04}-{month:02}-{day:02}"),
     }
-    s
 }
 
 pub(crate) fn format_packed_time(packed: u32) -> String {
@@ -277,6 +264,21 @@ mod tests {
         assert_eq!(picked_date(pack_datetime(2027, 1, 5, 0, 0), "", Date), "2027-01-05");
         assert_eq!(picked_date(pack_datetime(2027, 1, 5, 8, 30), "", DatetimeLocal), "2027-01-05T08:30");
         assert_eq!(picked_date(pack_datetime(0, 0, 0, 8, 30), "", Time), "08:30");
+    }
+
+    #[test]
+    fn a_picked_date_reads_back_the_same() {
+        use FormFieldKind::*;
+        for (packed, kind, text) in [
+            (pack_datetime(2027, 1, 5, 0, 0), Week, "2027-W05"),
+            (pack_datetime(2027, 4, 1, 0, 0), Month, "2027-04"),
+            (pack_datetime(2027, 4, 30, 0, 0), Date, "2027-04-30"),
+            (pack_datetime(2027, 4, 30, 23, 59), DatetimeLocal, "2027-04-30T23:59"),
+            (pack_datetime(0, 0, 0, 7, 5), Time, "07:05"),
+        ] {
+            assert_eq!(picked_date(packed, "", kind), text);
+            assert_eq!(parse_value_to_packed(text, kind), packed);
+        }
     }
 
     #[test]
