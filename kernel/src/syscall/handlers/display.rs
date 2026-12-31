@@ -2374,6 +2374,11 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
             } else {
                 info.edid_hash
             };
+            if info.connected {
+                e.edid_hash = crate::drivers::gpu::output::settings_key(e.edid_hash, info.id, |key| {
+                    entries[..i as usize].iter().any(|old| old.connected != 0 && old.edid_hash == key)
+                });
+            }
             e.manufacturer = u32::from_le_bytes(info.manufacturer);
             if let Some(target) = info.mirror_of {
                 e.flags |= 2;
