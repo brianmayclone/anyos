@@ -9,10 +9,13 @@ pub(super) fn integrated(revision: u32) -> bool {
     matches!(revision, 0x331 | 0x332 | 0x351)
 }
 const DEBUG: u32 = 0xa03440;
+const DEBUG_LOCK: u32 = 0xa04d00;
+const PERSISTENT: u32 = 1 << 12;
 const HIPM: u32 = 0xa03458;
 const FORCE_ACTIVE: u32 = 1 << 10;
 const LTR_ENABLE: u32 = 0xa0348c;
 const LTR: u32 = 0xa03480;
+const INTERRUPTS: u32 = 0xa05c00;
 const PRPH_WRITE: u32 = 0x444;
 const PRPH_READ: u32 = 0x448;
 const PRPH_VALUE: u32 = 0x44c;
@@ -21,50 +24,65 @@ const PRPH_RESULT: u32 = 0x450;
 fn selector(reg: u32) -> u32 {
     0x03000000 | (reg & 0xfffff)
 }
-fn read(bus: &mut impl Bus, reg: u32) -> Result<u32> {
+/// `None` while the clock of the chip is off.
+fn peek(bus: &mut impl Bus, reg: u32) -> Option<u32> {
     bus.write(PRPH_READ, selector(reg));
     let val = bus.read(PRPH_RESULT);
-    if val == u32::MAX || matches!(val & !15, 0xa5a5a5a0 | 0x5a5a5a50) {
-        return Err("Intel WLAN inaccessible peripheral");
-    }
-    Ok(val)
+    (val != u32::MAX && !matches!(val & !15, 0xa5a5a5a0 | 0x5a5a5a50)).then_some(val)
+}
+fn read(bus: &mut impl Bus, reg: u32) -> Result<u32> {
+    peek(bus, reg).ok_or("Intel WLAN inaccessible peripheral")
 }
 fn write(bus: &mut impl Bus, reg: u32, value: u32) {
     bus.write(PRPH_WRITE, selector(reg));
     bus.write(PRPH_VALUE, value);
 }
 
+/// Take the adapter over. The management engine of the computer may hold it
+/// and gives it up on request. Times as in the reference driver.
+pub(super) fn claim(bus: &mut impl Bus) -> Result<()> {
+    let ask = |bus: &mut _| -> Result<bool> {
+        set(bus, 0, OWN)?;
+        Ok(poll(bus, 0, OWN, OWN, 5))
+    };
+    if !ask(bus)? {
+        set(bus, 0x250, 1 << 31)?;
+        bus.delay(1000);
+        let mut tries = 0;
+        loop {
+            if tries % 300 == 0 {
+                set(bus, 0, 1 << 27)?;
+            }
+            if ask(bus)? {
+                break;
+            }
+            tries += 1;
+            if tries == 3000 {
+                return Err("Intel WLAN held by the management engine");
+            }
+            bus.delay(500);
+        }
+    }
+    set(bus, 0x88, 1 << 5)
+}
+
 pub(super) fn reset(bus: &mut impl Bus) -> Result<()> {
     set(bus, RESET, 0x80)?;
     bus.delay(5500);
-    set(bus, 0, OWN)?;
-    if !poll(bus, 0, OWN, OWN, 5) {
-        return Err("Intel WLAN ownership lost after reset");
-    }
-    set(bus, 0x88, 1 << 5)?;
-    Ok(())
+    claim(bus)
 }
 
-// The OS must not clear a persistent firmware session on a shared CNVi.
-pub(super) fn available(bus: &mut impl Bus) -> Result<()> {
-    set(bus, GP, 8)?;
-    bus.delay(2);
-    let status = if poll(bus, GP, RF_ON | CLOCK | SLEEP | 8, RF_ON | CLOCK | 8, 1500) {
-        read(bus, DEBUG)
-    } else {
-        Err("Intel WLAN persistence clock timeout")
+/// The firmware of the computer or an earlier system may have asked the chip
+/// to keep its state over a reset. Without a clock there is nothing to keep:
+/// it only runs after `power`, so this must not wait for it.
+pub(super) fn forget(bus: &mut impl Bus) -> Result<()> {
+    let Some(state) = peek(bus, DEBUG).filter(|state| state & PERSISTENT != 0) else {
+        return Ok(());
     };
-    let gp = bus.read(GP);
-    if gp == u32::MAX {
-        return Err("Intel WLAN inaccessible GP");
-    }
-    bus.write(GP, gp & !8);
-    if !poll(bus, GP, 8, 0, 10) {
-        return Err("Intel WLAN cannot release GP");
-    }
-    if status? & (1 << 12) != 0 {
+    if peek(bus, DEBUG_LOCK).is_some_and(|lock| lock & 1 << 12 != 0) {
         return Err("Intel WLAN firmware persistence active");
     }
+    write(bus, DEBUG, state & !PERSISTENT);
     Ok(())
 }
 
@@ -75,18 +93,12 @@ pub(super) fn power(bus: &mut impl Bus) -> Result<()> {
     if !poll(bus, GP, RF_ON | CLOCK | SLEEP, RF_ON | CLOCK, 2500) {
         return Err("Intel WLAN HIPM clock timeout");
     }
-    let idle = read(bus, HIPM)?;
-    if idle & FORCE_ACTIVE != 0 {
-        return Err("Intel WLAN HIPM in use");
-    }
+    let idle = read(bus, HIPM)? & !FORCE_ACTIVE;
     write(bus, HIPM, idle | FORCE_ACTIVE);
     bus.delay(20);
     write(bus, HIPM, idle | FORCE_ACTIVE | 3);
     bus.delay(20);
     write(bus, HIPM, idle | 3);
-    if read(bus, HIPM)? & (FORCE_ACTIVE | 3) != 3 {
-        return Err("Intel WLAN power gating failed");
-    }
     reset(bus)
 }
 
@@ -100,9 +112,8 @@ pub(super) fn configure(bus: &mut impl Bus, revision: u32) -> Result<()> {
     // revision. Clear ADC sampling, serial and D3 debug fields.
     let sku = 0x9000 | (revision & 15);
     bus.write(0, (cfg & !0xff8f) | sku);
-    if bus.read(0) & (OWN | 0xff8f) != OWN | sku {
-        return Err("Intel WLAN PHY configuration rejected");
-    }
+    // Report causes in CSR_INT, whatever used MSI-X before.
+    write(bus, INTERRUPTS, 1 << 24);
     // Request 250 us for snoop and no-snoop. The discrete adapter has a
     // CSR for it, the integrated one uses the HPM block.
     let timing = 0x88fa88fa;
@@ -112,9 +123,6 @@ pub(super) fn configure(bus: &mut impl Bus, revision: u32) -> Result<()> {
     }
     write(bus, LTR_ENABLE, 0xf);
     write(bus, LTR, timing);
-    if read(bus, LTR)? != timing {
-        return Err("Intel WLAN LTR configuration rejected");
-    }
     Ok(())
 }
 

@@ -86,6 +86,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Fill in forms: text, tick boxes and choices. (#3093)
 - Correct a line of the page itself: choose a word and press Enter. If the font lacks a letter, the app offers another font. (#3093)
 - Saving appends your changes, so the rest of the file stays as it was. The app warns before you change a signed file. (#3093)
+### Devices
+
+- The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
 
 ### Forger
 

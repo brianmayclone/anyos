@@ -458,7 +458,8 @@ pub(super) fn restartable(why: &str) -> bool {
                 | "Intel WLAN firmware persistence active"
                 | "Intel WLAN device changed before worker start"
                 | "Intel WLAN INTx masking failed"
-                | "Intel WLAN already in use or RF blocked"
+                | "Intel WLAN radio switched off"
+                | "Intel WLAN held by the management engine"
                 | "another radio already selected"
         )
 }
@@ -507,17 +508,19 @@ pub(super) fn diagnose<B: Block>(
     mut context: Context<B>,
 ) -> Result<Option<Info>> {
     let receiver = context.receiver()?;
-    if bus.read(MASK) != 0 || bus.read(GP) & (RF_ON | 4 | 8) != RF_ON || bus.read(0) & OWN != 0 {
-        return Err("Intel WLAN already in use or RF blocked");
+    // The firmware of the computer may have used the radio and left interrupts,
+    // clock and ownership on. Memory access is off since `quiet`, and the
+    // resets below end the rest.
+    let gp = bus.read(GP);
+    if gp == u32::MAX || gp & RF_ON == 0 {
+        return Err("Intel WLAN radio switched off");
     }
-    set(bus, 0, OWN)?;
-    if !poll(bus, 0, OWN, OWN, 5) {
-        return Err("Intel WLAN ownership unavailable");
-    }
+    ax201::claim(bus)?;
+    bus.write(MASK, 0);
     let station = context.quz.is_some();
     let integrated = station && ax201::integrated(context.revision);
     if integrated {
-        if let Err(why) = ax201::available(bus) {
+        if let Err(why) = ax201::forget(bus) {
             let ctl = bus.read(0);
             if ctl != u32::MAX {
                 bus.write(0, ctl & !OWN)
@@ -527,7 +530,6 @@ pub(super) fn diagnose<B: Block>(
     }
     let mut submitted = false;
     let result = (|| {
-        set(bus, 0x88, 1 << 5)?;
         if integrated {
             ax201::power(bus)?;
         } else if station {
