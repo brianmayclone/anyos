@@ -1341,6 +1341,12 @@ int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
     if (!msg || (msg[1] != 0x100 && msg[1] != 0x104))
         return 0;
     uint64_t wide[6] = {msg[0], msg[1], msg[2], msg[3], 0, 0};
+    if (wxe_call(0x12e, U(wide), 0, 0, 0)) return 1;
+    // key_target.h passed the key on to a field. Its character is waiting under
+    // the address of the top-level window.
+    const u32 root = (u32)GetAncestor(msg[0], 2); // GA_ROOT
+    if (!root || root == msg[0]) return 0;
+    wide[0] = root;
     return wxe_call(0x12e, U(wide), 0, 0, 0);
 }
 
