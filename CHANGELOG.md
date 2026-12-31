@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Android
+
+- Text that an Android app brings itself also shows a picture that it only uses as a background (#2901).
+
 ### Graphics
 
 - GL Demo shows the right shadows with a 3D card, no bright spot in the shadow of the sphere and no fine rings. (#3097)
