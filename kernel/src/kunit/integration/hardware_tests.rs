@@ -19,6 +19,10 @@ pub static SUITE: TestSuite = TestSuite {
     cases: &[
         // ── ACPI ──────────────────────────────────────────────────────────────
         TestCase {
+            name: "crashed_graphics_card_loses_the_memory",
+            run: crate::drivers::gpu::adapters::test_cut_off,
+        },
+        TestCase {
             name: "power_button_without_a_desktop",
             run: test_power_button_without_a_desktop,
         },

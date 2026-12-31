@@ -67,6 +67,10 @@ fn register_3d_owner(owner: u64) {
 /// Called only after the last thread left this address space, before CR3 reuse.
 pub fn release_process(owner: u64) {
     crate::syscall::handlers::release_screen(owner);
+    // The crash handler could not wait. Here another access ends soon.
+    while !adapters::cut_off() {
+        core::hint::spin_loop();
+    }
     let Some(secondary) = GPU_OWNERS.lock().retire(owner) else { return; };
     #[cfg(target_arch = "x86_64")]
     {

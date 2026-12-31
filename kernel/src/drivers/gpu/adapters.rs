@@ -4,7 +4,7 @@ use super::routing::{self, choice::{self, Card, Renderer}};
 use super::{GpuDriver, GPU, GPU_OWNERS, GPU_POISONED};
 use crate::drivers::pci::PciDevice;
 use alloc::boxed::Box;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use libgpu_abi::adapter::*;
 
 pub struct Devices {
@@ -22,6 +22,9 @@ pub struct Devices {
 static OFFLOADING: AtomicBool = AtomicBool::new(false);
 /// Its driver crashed. Nobody calls it again before the next start.
 static OFFLOAD_FAILED: AtomicBool = AtomicBool::new(false);
+/// Address of the second card until it can no longer reach memory by itself
+static OFFLOAD_AT: AtomicU32 = AtomicU32::new(NOWHERE);
+const NOWHERE: u32 = u32::MAX;
 
 /// Marks work of the second card. A crash leaves the mark behind.
 pub fn working(secondary: bool) {
@@ -33,8 +36,27 @@ pub fn offload_crashed() -> bool {
     let only = OFFLOADING.swap(false, Ordering::AcqRel);
     if only {
         OFFLOAD_FAILED.store(true, Ordering::Release);
+        cut_off();
     }
     only
+}
+
+/// Takes a crashed second card off the memory. The rest of the computer goes on
+/// and uses again what programs give back, so this comes before any of that.
+/// False: not possible at this moment.
+pub fn cut_off() -> bool {
+    if !OFFLOAD_FAILED.load(Ordering::Acquire) {
+        return true;
+    }
+    let at = OFFLOAD_AT.load(Ordering::Acquire);
+    if at == NOWHERE {
+        return true;
+    }
+    let done = crate::drivers::pci::try_disable_bus_master(((at >> 8) as u8, (at >> 3 & 31) as u8, (at & 7) as u8));
+    if done {
+        OFFLOAD_AT.store(NOWHERE, Ordering::Release);
+    }
+    done
 }
 
 impl Devices {
@@ -156,6 +178,7 @@ pub fn attach(pci: &PciDevice, driver: Box<dyn GpuDriver>) -> bool {
         return false;
     }
     devices.add(driver, card(pci));
+    OFFLOAD_AT.store(id(pci).into(), Ordering::Release);
     crate::serial_println!(
         "[OK] GPU: offscreen renderer {:02x}:{:02x}.{}",
         pci.bus,
@@ -333,4 +356,29 @@ pub(crate) fn test_two_cards(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(two.target(false).is_some_and(|d| d.name() == "intel"), "the screen keeps working");
     OFFLOADING.store(before[0], Ordering::Release);
     OFFLOAD_FAILED.store(before[1], Ordering::Release);
+}
+
+/// The card of this computer stands in for a crashed one. The desktop has not
+/// started, and nothing uses its own access to memory yet.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_cut_off(ctx: &mut crate::kunit::TestContext) {
+    use crate::drivers::pci;
+    let Some(card) = pci::devices().into_iter().find(|p| p.class_code == 3) else {
+        ctx.expect_true(false, "a graphics card to test with");
+        return;
+    };
+    let access = |value| pci::config_access(card.bus, card.device, card.function, 4, 2, value);
+    let command = || access(None).unwrap_or(0);
+    let (old, failed) = (command(), OFFLOAD_FAILED.load(Ordering::Acquire));
+    let at = OFFLOAD_AT.swap(id(&card).into(), Ordering::AcqRel);
+    access(Some(old | 4));
+    ctx.expect_true(command() & 4 != 0, "it can reach memory");
+    OFFLOAD_FAILED.store(false, Ordering::Release);
+    ctx.expect_true(cut_off() && command() & 4 != 0, "a card that works keeps that");
+    OFFLOAD_FAILED.store(true, Ordering::Release);
+    ctx.expect_true(cut_off() && command() & 4 == 0, "a crashed one loses it");
+    ctx.expect_true(command() | 4 == old | 4, "nothing else changes");
+    access(Some(old));
+    OFFLOAD_AT.store(at, Ordering::Release);
+    OFFLOAD_FAILED.store(failed, Ordering::Release);
 }
