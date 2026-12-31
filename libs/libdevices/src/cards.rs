@@ -16,7 +16,7 @@ const NEWS: &str = ".news";
 fn there(path: &str) -> bool {
     fs::lstat(path, &mut [0; 7]) == 0
 }
-fn file([bus, slot, function]: [u8; 3]) -> String {
+pub(crate) fn file([bus, slot, function]: [u8; 3]) -> String {
     format!("{FOLDER}/{bus:02x}-{slot:02x}-{function:x}")
 }
 fn place(name: &str) -> Option<[u8; 3]> {

@@ -294,6 +294,11 @@ fn render() {
         ),
         Stage::Connecting => ("Setting up your devices", "Connecting to the network…"),
         Stage::Searching => ("Setting up your devices", "Searching for drivers for your devices…"),
+        // Not every card can show the former picture again without a new start.
+        _ if q.busy() && s.devices.iter().any(tests_picture) => (
+            "Testing the graphics driver",
+            "If the screen stays dark, turn the computer off and on again.",
+        ),
         _ if q.busy() => ("Setting up your devices", "anyOS found drivers and is installing them."),
         _ if has(State::Restart) => ("Almost done", "Restart your computer to finish the update."),
         _ if has(State::Done) => ("Your devices are ready", "You can use them right away."),
@@ -322,6 +327,11 @@ fn render() {
     if let Some(button) = &v.button {
         button.set_text(t(if working { "Continue in background" } else { "Done" }));
     }
+}
+
+/// A graphics driver is being installed and tested.
+pub(super) fn tests_picture(item: &Item) -> bool {
+    item.state == State::Installing && matches!(&item.kind, Kind::Driver(d) if d.class[0] == 3)
 }
 
 fn open(rows: u32) -> View {

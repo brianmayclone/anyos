@@ -11,6 +11,7 @@ mod directory;
 mod domain;
 mod locator;
 mod gpo;
+mod graphics_driver;
 mod introduction;
 mod sysvol;
 mod layout;
@@ -111,6 +112,11 @@ fn main() {
             anyos_std::process::exit(1);
         }
         anyos_std::process::exit(introduction::run(true).map_or(1, u32::from));
+    }
+    // Behind it may stand the place of one card.
+    let mut words = command.split_whitespace().skip_while(|word| *word != "--graphics-driver");
+    if words.next().is_some() {
+        return graphics_driver::run(words.next());
     }
     if mode == "--new-devices" {
         page_update::new_devices::run();

@@ -346,15 +346,15 @@ pub fn outcome(live: Live) -> &'static str {
         Live::Kept => stored(),
         Live::Asks => t(
             "Installed. You can switch it on in Device Manager.",
-            "Installiert. Sie können ihn im Geräte-Manager einschalten.",
+            "Installiert. Du kannst ihn im Gerätemanager einschalten.",
         ),
         Live::Restart => t(
             "Installed. Restart the computer to use it.",
-            "Installiert. Starten Sie den Computer neu, um ihn zu benutzen.",
+            "Installiert. Starte den Computer neu, um ihn zu benutzen.",
         ),
         Live::Failed => t(
             "The driver did not work. anyOS uses the previous display and does not try this version again.",
-            "Der Treiber hat nicht funktioniert. anyOS nutzt die bisherige Anzeige und startet diese Fassung nicht erneut.",
+            "Der Treiber hat nicht funktioniert. anyOS nutzt die bisherige Anzeige und versucht diese Fassung nicht noch einmal.",
         ),
     }
 }
@@ -383,8 +383,8 @@ pub fn cancel(id: [u16; 2]) -> Result<()> {
 
 pub fn stored() -> &'static str {
     t(
-        "Installed, but not in use. anyOS cannot use this driver by itself yet.",
-        "Installiert, aber nicht in Benutzung. anyOS kann diesen Treiber noch nicht selbst einsetzen.",
+        "Stored, but not in use. Your screen works without it.",
+        "Abgelegt, aber nicht in Benutzung. Dein Bildschirm geht auch ohne.",
     )
 }
 pub fn removed() -> &'static str {

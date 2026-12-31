@@ -242,6 +242,9 @@ fn summary(q: &Queue, offered: usize) -> (String, String) {
             Some(n) => format!("{}  ·  {} %", t("Installing updates…"), n),
             None => t("Installing updates…").into(),
         };
+        if q.items.iter().any(new_devices::tests_picture) {
+            return line(t("Testing the graphics driver"), t("If the screen stays dark, turn the computer off and on again.").into());
+        }
         return (title, t("Keep your computer turned on.").into());
     }
     if offered > 0 {
