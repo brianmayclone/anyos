@@ -27,8 +27,11 @@ pub struct Grasp {
     pub look: Option<V3>,
     pub gear: Outfit,
     pub own: u32,
-    /// What was dug last.
-    id: block::Id,
+    /// What was dug last, where, and whether it broke. The block itself is
+    /// gone by then.
+    pub id: block::Id,
+    pub cell: [i32; 3],
+    pub broke: bool,
     chips: Vec<Chip>,
     met: u32,
     then: u32,
@@ -38,6 +41,7 @@ impl Grasp {
     /// See `Swing::dig`.
     pub fn dig(&mut self, cell: [i32; 3], id: block::Id, tool: block::ToolKind, seconds: f32, progress: f32) {
         self.id = if block::material_kind(id) == block::MaterialKind::Liquid { block::CAVE_ICE } else { id };
+        (self.cell, self.broke) = (cell, progress >= 1.0);
         self.swing.dig(cell, id, tool, seconds, progress);
     }
 

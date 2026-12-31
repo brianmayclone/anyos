@@ -233,7 +233,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
         walk(a, s, foot, dt);
         creatures(a, s, dt);
         crafts(a, s, begins, dt);
-        dig(a, s, dt);
+        dig(a, s);
         doors(a, s);
         for (id, pos, amount) in core::mem::take(&mut s.sim.bodies.heard) {
             a.at(sounds::material(id).smash, pos, (amount as f32 / 14.0).clamp(0.35, 1.0), 9.0);
@@ -502,13 +502,13 @@ fn doors(a: &mut Sound, s: &GameState) {
     a.doors = now;
 }
 
-/// Blows on the block being mined.
+/// Blows on the block being mined, the last one breaks it.
 fn dig(a: &mut Sound, s: &GameState) {
-    let met = s.renderer.movers.grasp.swing.met;
-    if core::mem::replace(&mut a.met, met) != met {
-        if let Some(target) = s.mining_target {
-            a.at(sounds::material(target.block_id).touch, crate::sim::middle([target.x, target.y, target.z]), 0.75, 8.0);
-        }
+    let grasp = &s.renderer.movers.grasp;
+    if core::mem::replace(&mut a.met, grasp.swing.met) != grasp.swing.met {
+        let sound = sounds::material(grasp.id);
+        let (layers, loud) = if grasp.broke { (sound.smash, 0.55) } else { (sound.touch, 0.75) };
+        a.at(layers, crate::sim::middle(grasp.cell), loud, 8.0);
     }
 }
 
