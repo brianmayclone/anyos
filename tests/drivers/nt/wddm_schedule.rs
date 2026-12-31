@@ -130,13 +130,14 @@ fn stopped_work_goes_on_later_in_order() {
 
 #[test]
 fn a_card_that_keeps_hanging_stays_off() {
+    assert_eq!(RESETS, 2, "the third one within a minute is the last");
     let mut s = Scheduler::new(1);
     for i in 0..RESETS as u64 {
         assert!(s.reset(i * 1_000).1);
     }
     assert!(!s.reset(10_000).1);
     let mut s = Scheduler::new(1);
-    assert!((0..100).all(|i| s.reset(i * 15_000).1), "rare hangs are forgiven");
+    assert!((0..100).all(|i| s.reset(i * 40_000).1), "rare hangs are forgiven");
 }
 
 #[test]

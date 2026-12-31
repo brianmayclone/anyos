@@ -17,7 +17,7 @@ use core::cmp::Reverse;
 /// Windows waits two seconds for a task, and as long again for the request to stop.
 pub const PATIENCE_MS: u64 = 2_000;
 /// More resets than this within a minute, and the card stays off.
-pub const RESETS: usize = 5;
+pub const RESETS: usize = 2;
 /// Work of low priority is not passed over for longer.
 const HUNGER_MS: u64 = 500;
 /// No program may fill the memory of the kernel with waiting work.
