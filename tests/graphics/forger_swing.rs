@@ -212,8 +212,7 @@ fn arms(held: Held, lift: f32) -> ([Reach; 2], Pose) {
 
 #[test]
 fn fists_close_around_the_handle_with_the_thumb_to_its_head() {
-    let fist = Limb::new(true);
-    for held in [Held::Axe, Held::Pick] {
+    for (fist, held) in [true, false].into_iter().flat_map(|card| [Held::Axe, Held::Pick].map(|held| (Limb::new(true, card), held))) {
         for i in 0..=10 {
             let (arms, pose) = arms(held, i as f32 * 0.1);
             let head = pose.turn.0[0];
@@ -288,9 +287,9 @@ fn hands_do_not_roll_around_the_handle() {
 
 #[test]
 fn skin_and_sleeve_are_closed_and_look_outwards() {
-    for closed in [false, true] {
-        let limb = Limb::new(closed);
-        for (what, mesh, most) in [("skin", &limb.skin, 9000), ("sleeve", &limb.sleeve, 6000)] {
+    for (closed, card) in [(false, true), (true, true), (false, false), (true, false)] {
+        let limb = Limb::new(closed, card);
+        for (what, mesh, most) in [("skin", &limb.skin, if card { 9000 } else { 6000 }), ("sleeve", &limb.sleeve, if card { 6000 } else { 3000 })] {
             let count = mesh.len() / 3;
             assert!((1000..most).contains(&count), "{what}: {count}");
             let wrong = mesh.chunks_exact(3).filter(|t| {

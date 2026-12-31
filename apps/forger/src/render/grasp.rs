@@ -96,7 +96,7 @@ impl Movers {
         own.swing.step(dt);
         own.fly(dt);
         if own.limbs.is_empty() && own.look.is_some() {
-            own.limbs.extend([false, true].map(Limb::new));
+            own.limbs.extend([false, true].map(|closed| Limb::new(closed, libgl_client::get_hw_backend())));
         }
         let struck = own.swing.met != core::mem::replace(&mut own.met, own.swing.met);
         if let Some(look) = own.look.filter(|_| own.swing.shown()) {

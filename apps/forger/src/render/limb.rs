@@ -14,8 +14,9 @@ pub const HOLD: V3 = [0.0, -0.031, -0.078];
 const SKEW: [f32; 2] = [0.196, 0.9806];
 /// How far a wrist bends, as a tangent.
 const BEND: f32 = 0.72;
-/// Size of the cells the skin is searched in, and those of the sleeve.
-const GRAIN: [f32; 2] = [0.0058, 0.0078];
+/// Size of the cells the skin is searched in, and those of the sleeve: with a
+/// 3D card, and coarser without one.
+const GRAIN: [[f32; 2]; 2] = [[0.0058, 0.0078], [0.0069, 0.0125]];
 
 /// Place, direction and light of a corner, three to a triangle.
 pub type Corner = (V3, V3, f32);
@@ -241,12 +242,13 @@ pub struct Limb {
 }
 
 impl Limb {
-    pub fn new(closed: bool) -> Limb {
+    pub fn new(closed: bool, card: bool) -> Limb {
+        let [skin, cloth] = GRAIN[!card as usize];
         let hand = Hand::new(closed);
         Limb {
             // It goes on a little below the cuff.
-            skin: surface(|p| hand.far(p), [-0.075, -0.1, -0.185], [0.066, 0.055, 0.145], GRAIN[0]),
-            sleeve: surface(sleeve, [-0.08, -0.076, 0.08], [0.08, 0.076, 0.42], GRAIN[1]),
+            skin: surface(|p| hand.far(p), [-0.075, -0.1, -0.185], [0.066, 0.055, 0.145], skin),
+            sleeve: surface(sleeve, [-0.08, -0.076, 0.08], [0.08, 0.076, 0.42], cloth),
         }
     }
 }
