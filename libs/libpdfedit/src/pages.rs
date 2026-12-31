@@ -51,6 +51,9 @@ impl Editor {
 
     /// Turns pages clockwise by a multiple of 90 degrees.
     pub fn turn_pages(&mut self, pages: &[usize], by: i32) {
+        if !self.can_change() {
+            return;
+        }
         for &i in pages {
             let Some(p) = self.document.pages().get(i) else { continue };
             let (n, turned) = (p.object, (p.rotation as i32 + by).rem_euclid(360));
@@ -64,7 +67,7 @@ impl Editor {
     /// One page has to stay. Says whether the pages are gone.
     pub fn remove_pages(&mut self, pages: &[usize]) -> bool {
         let order: Vec<usize> = self.order().into_iter().enumerate().filter(|(i, _)| !pages.contains(i)).map(|p| p.1).collect();
-        if order.is_empty() || pages.is_empty() {
+        if order.is_empty() || pages.is_empty() || !self.can_change() {
             return false;
         }
         self.arrange(order);
@@ -78,14 +81,14 @@ impl Editor {
         let mut order: Vec<usize> = (0..before.len().min(to)).filter(|i| !pages.contains(i)).map(|i| before[i]).collect();
         order.extend(taken);
         order.extend((to..before.len()).filter(|i| !pages.contains(i)).map(|i| before[i]));
-        if order != before {
+        if order != before && self.can_change() {
             self.arrange(order);
             self.finish();
         }
     }
     /// An empty page with this size in points.
     pub fn insert_page(&mut self, at: usize, width: f64, height: f64) {
-        let Some(tree) = self.tree() else { return };
+        let Some(tree) = self.tree().filter(|_| self.can_change()) else { return };
         let contents = self.add_stream(Vec::new(), b"");
         let page = self.add(dictionary([
             ("Type", name("Page")), ("Parent", link(tree)), ("MediaBox", numbers(&[0., 0., width, height])),
@@ -100,8 +103,8 @@ impl Editor {
     /// file cannot be used.
     pub fn insert_file(&mut self, at: usize, data: Vec<u8>) -> Option<usize> {
         let other = Document::open(data)?;
-        let tree = self.tree()?;
-        if other.is_locked() || other.pages().is_empty() {
+        let tree = self.tree().filter(|_| self.can_change())?;
+        if other.is_locked() || other.pages().is_empty() || other.pages().iter().any(|p| p.object == 0) {
             return None;
         }
         let all: Vec<usize> = (0..other.pages().len()).collect();

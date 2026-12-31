@@ -159,12 +159,8 @@ pub fn shape_look(kind: Kind, area: Rect, points: &[Vec<[f64; 2]>], style: &Styl
             let Some(&[a, b]) = points.first().map(|p| &p[..]) else { return empty(area) };
             c += &format!("{begin}1 J 1 j\n{}S\n", row(&[a, b]));
             if kind == Kind::Arrow {
-                let (x, y) = (b[0] - a[0], b[1] - a[1]);
-                let length = libpdf::root(x * x + y * y).max(0.01);
-                let head = arrow_head(style.width).min(length) / length;
-                let (x, y) = (x * head, y * head);
-                let side = |s: f64| [b[0] - x - y * s, b[1] - y + x * s];
-                c += &format!("{}S\n", row(&[side(0.5), b, side(-0.5)]));
+                let [left, right] = barbs(a, b, style.width);
+                c += &format!("{}S\n", row(&[left, b, right]));
             }
         }
         Kind::Note => {
@@ -204,4 +200,37 @@ fn smooth(p: &[[f64; 2]]) -> String {
         now = end;
     }
     out
+}
+
+/// The outline of a shape while it is drawn, on the way from one corner or end to the other.
+pub fn shape(kind: Kind, a: [f64; 2], b: [f64; 2], style: &Style) -> libpdf::Path {
+    use libpdf::Segment::{Close, Curve, Line, Move};
+    match kind {
+        Kind::Line => vec![Move(a), Line(b)],
+        Kind::Arrow => {
+            let [left, right] = barbs(a, b, style.width);
+            vec![Move(a), Line(b), Move(left), Line(b), Line(right)]
+        }
+        Kind::Circle => {
+            let (x, y, w, h) = ((a[0] + b[0]) / 2., (a[1] + b[1]) / 2., (b[0] - a[0]) / 2., (b[1] - a[1]) / 2.);
+            let k = 0.5523;
+            vec![
+                Move([x + w, y]),
+                Curve([[x + w, y + k * h], [x + k * w, y + h], [x, y + h]]),
+                Curve([[x - k * w, y + h], [x - w, y + k * h], [x - w, y]]),
+                Curve([[x - w, y - k * h], [x - k * w, y - h], [x, y - h]]),
+                Curve([[x + k * w, y - h], [x + w, y - k * h], [x + w, y]]),
+                Close,
+            ]
+        }
+        _ => vec![Move(a), Line([b[0], a[1]]), Line(b), Line([a[0], b[1]]), Close],
+    }
+}
+/// The two ends of an arrow head.
+fn barbs(a: [f64; 2], b: [f64; 2], width: f64) -> [[f64; 2]; 2] {
+    let (x, y) = (b[0] - a[0], b[1] - a[1]);
+    let length = libpdf::root(x * x + y * y).max(0.01);
+    let head = arrow_head(width).min(length) / length;
+    let (x, y) = (x * head, y * head);
+    [0.5, -0.5].map(|s| [b[0] - x - y * s, b[1] - y + x * s])
 }
