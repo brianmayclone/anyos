@@ -98,6 +98,21 @@ let data = editor.save()?;   // then write it, and call mark_saved
 - Ask before you change a file with `document.is_signed()`: the signature then no
   longer holds for the new version.
 
+## A window for PDF files
+
+Three libraries show and edit a file in a program. The PDF editor is the example for all of them.
+
+| Library | Task |
+| --- | --- |
+| `libs/libpages` | Pages of any kind of document in a window: zoom, scrolling, thumbnails, fields above the page. The document fulfils the trait `Paged` |
+| `libs/libpdfpages` | `PdfPages`, a PDF file that fulfils `Paged`: tools, notes, forms, lines of text, search. It has no window and runs in tests |
+| `libs/libpdfdesk` | Toolbar, menus, keys and the dialogs for pictures, signatures and pages of other files |
+
+- The program owns the window, the `PageView`, the `PdfPages` and the `Bar`. A `Host` and a `Desk` tell the libraries where they are.
+- Functions of `PdfPages` answer with a `Reaction`. Give it to `Host::react`.
+- Call `Desk::finish(id)` before a command of the program, for example saving. After a question it runs the command by itself.
+- Saving must be possible while `PageView::has_field()` is true, because something is still being written then.
+
 ## Writing
 
 The commands and `Writer` are in `libs/libpdfwrite`, which `libpdf` passes on. A

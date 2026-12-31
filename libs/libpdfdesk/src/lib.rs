@@ -108,7 +108,8 @@ impl Desk {
     pub fn finish(self, id: u32) -> bool {
         let asking = (self.pdf)().is_some_and(|(view, _)| view.is_asking());
         let done = self.host.finish();
-        if !done && !asking {
+        // After a yes the user wants to see what was written, not take it back.
+        if !done && !asking && !matches!(id, UNDO | REDO) {
             (self.bar)().again = Some(id);
         }
         done
