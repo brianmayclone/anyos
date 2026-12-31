@@ -1,8 +1,10 @@
 //! From changed controls to a frame on the screen: layout, transitions, painting
 //! into the buffer of the window and handing it to the compositor.
 
+use alloc::vec::Vec;
 use crate::{compositor, control};
 use crate::control::ControlId;
+use crate::event_loop::callbacks::PendingCallback;
 use crate::event_loop::FRAME_ACK_TIMEOUT_MS;
 use crate::event_loop::damage::{
     blit_back_buffer_scroll, clear_back_buffer_rect, find_scroll_blit_damage,
@@ -29,6 +31,23 @@ pub(crate) fn lay_out(st: &mut AnyuiState) {
 
         st.needs_layout = false;
     }
+}
+
+/// Lists that show other rows than before, if their program wants to know.
+/// It runs before painting, so nobody sees rows that are not filled in yet.
+pub(crate) fn scrolled_lists(st: &mut AnyuiState) -> Vec<PendingCallback> {
+    let mut pending = Vec::new();
+    if st.needs_repaint {
+        for ctrl in &mut st.controls {
+            let Some(slot) = ctrl.get_event_callback(control::EVENT_SCROLL) else { continue };
+            let id = ctrl.id();
+            let grid = control::cast_mut::<crate::controls::data_grid::DataGrid>(ctrl, control::ControlKind::DataGrid);
+            if grid.is_some_and(|grid| grid.shows_other_rows()) {
+                pending.push(PendingCallback { sample: None, id, event_type: control::EVENT_SCROLL, cb: slot.cb, userdata: slot.userdata });
+            }
+        }
+    }
+    pending
 }
 
 /// Moves all running transitions of controls on.
