@@ -10,7 +10,7 @@ QEMU only proves that the record has left anyOS: what was written without a flus
 stays in the memory of the host. So the case "marker" also reads what
 anyOS says about the record and counts the flushes that the disk has received.
 The cases with a card beside the desktop use gpusim.c, whose card is only a model, in
-the place of a second VirtIO GPU. "asks" and "only" have a card with the numbers of AMD. None of this proves anything about a real card.
+the place of a second VirtIO GPU. "real" and "only" have a card with the numbers of AMD. None of this proves anything about a real card.
 """
 import argparse
 import hashlib
@@ -201,20 +201,28 @@ def install(guest, letter, card="1af4-1050"):
     guest.command(f"cp /System/gfx/{letter}.conf {folder}/driver.conf", 20, expected_status=0)
 
 
-def asks(machine):
-    """A card of AMD beside the desktop starts nothing before somebody agrees."""
+def real(machine):
+    """In this version no way starts the driver of a real card: not the rule, also with
+    a yes, not an order for the running system, not one for the next start."""
+    order = "/System/gfx/order-amd"
     with machine.start(fresh=True) as guest:
         install(guest, "g", "1002-5046")
-        out = guest.command("live_start card /System/gfx/order-amd", 60)
-        linux_gui.check(b"usable: true" in out and b"attempt: Asks" in out and not machine.count(LOADED),
-                        f"started without a yes: {out!r}")
-        guest.command(f"cat {RECORDS}/00-08-0", 20, expected_status=1)
-        print("PASS asks: nothing starts and nothing is noted without a yes", flush=True)
-        # QEMU's card of AMD has no message interrupts, so the start ends early.
-        out = guest.command("live_start yes /System/gfx/order-amd", 60)
-        linux_gui.check(b"attempt: Failed" in out and machine.count(LOADED) == 1, f"after the yes: {out!r}")
+        for word in ("card", "yes"):
+            out = guest.command(f"live_start {word} {order}", 60)
+            linux_gui.check(b"attempt: Kept" in out, f"{word}: {out!r}")
+        guest.command(f"live_start {order}", 60, expected_status=1)
+        linux_gui.check(not machine.count(LOADED), "the kernel started it in the running system")
+        print("PASS real: nothing starts in the running system", flush=True)
+        guest.command(f"cp {order} /System/Drivers/nt.display", 20, expected_status=0)
         guest.command("sync", 20)
-    machine.quiet_starts(b" yes failed", "live_start card /System/gfx/order-amd")
+    for turn in (1, 2):
+        with machine.start() as guest:
+            time.sleep(20)
+            guest.command("cat /System/Drivers/nt.display", 20, expected_status=1)
+            linux_gui.check(not machine.count(LOADED), f"start {turn}: the order started it")
+            guest.screenshot(f"next-{turn}")
+            guest.command("sync", 20)
+    print("PASS real: nothing starts from an order for the next start", flush=True)
 
 
 def two(machine):
@@ -252,7 +260,7 @@ CASES = {
     "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
     "runs": (SECOND, "g"), "only": (["-vga", "none", "-device", "ati-vga,addr=8"], None),
-    "asks": (["-vga", "std", "-device", "ati-vga,addr=8"], None),
+    "real": (["-vga", "std", "-device", "ati-vga,addr=8"], None),
     "two": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None), "many": (SECOND, None),
 }
 
@@ -294,8 +302,8 @@ def run(args, work):
         try:
             if letter:
                 beside(machine, letter)
-            elif case in ("only", "asks", "two", "many"):
-                {"only": only_card, "asks": asks, "two": two, "many": many}[case](machine)
+            elif case in ("only", "real", "two", "many"):
+                {"only": only_card, "real": real, "two": two, "many": many}[case](machine)
             else:
                 desktop(machine, inf, case)
         finally:
