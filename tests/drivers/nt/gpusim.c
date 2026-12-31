@@ -208,10 +208,13 @@ static API u32 destroy_device(void *device) { AT(u64, device, 0) = 0; return OK;
 // NumAllocations, pOpenAllocation: a driver only gets our numbers here
 static API u32 open_allocation(void *device, void *o) {
 	u8 *info = AT(u8 *, o, 8);
-	u32 ask[3] = {AT(u32, info, 0), 0, 0};
-	u64 name = CB(name_t, 11)(ask);
-	if (name < (u64)allocations || name >= (u64)(allocations + 256) || !AT(u32, name, 8)) return 0xc0000008;
-	AT(u64, info, 24) = name ^ 1;
+	if (AT(u32, o, 28) != 1) return INVALID;  // new ones, not shared ones
+	for (u32 i = 0; i < AT(u32, o, 0); i++, info += 32) {
+		u32 ask[3] = {AT(u32, info, 0), 0, 0};
+		u64 name = CB(name_t, 11)(ask);
+		if (name < (u64)allocations || name >= (u64)(allocations + 256) || !AT(u32, name, 8)) return 0xc0000008;
+		AT(u64, info, 24) = name ^ 1;
+	}
 	return OK;
 }
 static API u32 close_allocation(void *device, void *c) {
@@ -278,7 +281,10 @@ static API void set_root(void *adapter, void *s) {
 	c->root = AT(u32, s, 8) == 1 ? AT(u64, s, 16) : ~0ull;
 }
 // Private data of a program: bytes, segments
+u64 gpusim_resources;                      // those that are not destroyed yet
+enum { RESOURCE = 0x7e500001 };
 static API u32 create_allocation(void *adapter, void *c) {
+	if (AT(u32, c, 32) & 1) { gpusim_resources++; AT(u64, c, 24) = RESOURCE; }
 	u8 *info = AT(u8 *, c, 16);
 	for (u32 i = 0; i < AT(u32, c, 12); i++, info += 88) {
 		u8 *wish = AT(u8 *, info, 0);
@@ -298,6 +304,10 @@ static API u32 create_allocation(void *adapter, void *c) {
 }
 // NumAllocations, pAllocationList
 static API u32 destroy_allocation(void *adapter, void *d) {
+	if (AT(u32, d, 24) & 1) {
+		if (AT(u64, d, 16) != RESOURCE) return INVALID;
+		gpusim_resources--;
+	}
 	for (u32 i = 0; i < AT(u32, d, 0); i++) AT(u32, AT(u8 **, d, 8)[i], 8) = 0;
 	return OK;
 }

@@ -294,6 +294,11 @@ impl Adapter {
         }
         call!(self.table.at(ddi::UNLOAD));
     }
+    /// Whether all of this is memory of the card, behind one BAR
+    pub(super) fn has(&self, physical: u64, bytes: u64) -> bool {
+        let Some(end) = physical.checked_add(bytes).filter(|_| bytes != 0) else { return false };
+        self.bars.iter().any(|b| !b.io && physical >= b.base && end <= b.base + b.bytes as u64)
+    }
     unsafe fn stop(&self) {
         let screen = self.screen.lock().take();
         if let Some(screen) = &screen {

@@ -10,11 +10,13 @@
 //! | --- | --- |
 //! | `books.rs` | What the card and its programs have |
 //! | `line.rs` | The queue for paging |
+//! | `create.rs` | New allocations and groups of them |
 //! | `memory.rs` | Allocations and addresses |
 //! | `fences.rs` | What programs see directly: fences and locked memory |
 //! | `driver.rs` | What the driver asks for while it is called |
 //! | `jobs.rs` | Work of programs, and resets |
 mod books;
+mod create;
 mod driver;
 mod fences;
 mod jobs;
@@ -22,7 +24,7 @@ mod line;
 mod memory;
 
 use self::{
-    books::{Books, Fence, Job, Program},
+    books::{Books, Fence, Job, Kept, Program},
     jobs::Wait,
     line::{Line, Paper},
 };
@@ -90,6 +92,10 @@ pub trait Ground: Clone {
     /// Where the processor sees this memory of the card
     fn map(&self, physical: u64, bytes: u64) -> Option<u64>;
     fn unmap(&self, address: u64, bytes: u64);
+    /// The same for programs that look at it: whether it belongs to the card. It
+    /// stays with the card until it is let go as often.
+    fn hold(&self, physical: u64, bytes: u64) -> bool;
+    fn let_go(&self, physical: u64, bytes: u64);
     /// The oldest report of the driver that was not taken yet
     fn notice(&self) -> Option<Notice>;
     /// Until this is taken back, the driver may ask this engine for something from
@@ -120,6 +126,7 @@ pub struct Wish {
 }
 
 pub use fences::Seen;
+pub use memory::Protect;
 
 pub struct Engine<G: Ground> {
     ground: G,
@@ -145,7 +152,7 @@ pub struct Engine<G: Ground> {
     /// Addresses of the system that its driver keeps for itself
     system_space: Space,
     /// Allocations that ended while the driver holds on to their names
-    kept: BTreeMap<u32, (u64, u32)>,
+    kept: BTreeMap<u32, Kept>,
     ended: Vec<(u64, Outcome)>,
     next: u32,
     next_job: u64,
@@ -206,7 +213,8 @@ impl<G: Ground> Engine<G> {
             adapter,
             device: 0,
             books: Books {
-                card, allocations: BTreeMap::new(), programs: BTreeMap::new(), pager: None, process: 0, context: 0,
+                card, allocations: BTreeMap::new(),
+            resources: BTreeMap::new(), programs: BTreeMap::new(), pager: None, process: 0, context: 0,
                 window, base, dummy,
             },
             memory,
@@ -358,7 +366,7 @@ impl<G: Ground> Engine<G> {
         let space = Space::new(bits)?;
         let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
         let tables = Tables::new(&levels, bits, root).inspect_err(|_| self.give(root, levels[levels.len() - 1].bytes))?;
-        let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), lost: false };
+        let program = Program { space, tables, process: 0, device: 0, contexts: BTreeMap::new(), aside: Vec::new(), lost: false };
         // From here on the driver may ask for memory of this program.
         self.books.programs.insert(id, program);
         if let Err(why) = self.begin(id) {

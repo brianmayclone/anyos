@@ -86,8 +86,7 @@ impl Ground for Kernel {
         Run::new(bytes as usize)
     }
     fn map(&self, address: u64, bytes: u64) -> Option<u64> {
-        let end = address.checked_add(bytes).filter(|_| bytes != 0)?;
-        if self.0.bars.iter().any(|b| !b.io && address >= b.base && end <= b.base + b.bytes as u64) {
+        if self.0.has(address, bytes) {
             return Some(objects::map_io(address, bytes as usize, 0)).filter(|a| *a != 0);
         }
         // Of the computer's memory only what drivers got from the system. Memory
@@ -95,8 +94,17 @@ impl Ground for Kernel {
         system::given(address, bytes)
     }
     fn unmap(&self, address: u64, bytes: u64) {
-        // Does nothing for memory of the computer.
-        objects::unmap_io(address, bytes as usize);
+        if !system::given_back(address) {
+            objects::unmap_io(address, bytes as usize);
+        }
+    }
+    fn hold(&self, physical: u64, bytes: u64) -> bool {
+        self.0.has(physical, bytes) || system::given(physical, bytes).is_some()
+    }
+    fn let_go(&self, physical: u64, bytes: u64) {
+        if !self.0.has(physical, bytes) {
+            system::given_back_at(physical);
+        }
     }
     fn notice(&self) -> Option<Notice> {
         self.0.reports.take()

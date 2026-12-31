@@ -28,6 +28,10 @@ pub(super) struct Allocation<P> {
     pub(super) visible: bool,
     /// How often the driver holds on to its name
     pub(super) kept: u32,
+    /// The group it was made in, or 0
+    pub(super) resource: u32,
+    /// Memory of the card that somebody looks at while it is locked
+    pub(super) seen: Option<u64>,
     pub(super) pages: Vec<P>,
     /// The pages as an MDL
     pub(super) list: Vec<u64>,
@@ -40,7 +44,32 @@ pub(super) struct Program {
     pub(super) device: u64,
     /// Our number, and the driver's name
     pub(super) contexts: BTreeMap<u32, u64>,
+    /// Addresses that the driver keeps for its own memory: start and end
+    pub(super) aside: Vec<(u64, u64)>,
     pub(super) lost: bool,
+}
+
+impl Program {
+    /// The driver keeps all of this for itself.
+    pub(super) fn inside(&self, at: u64, end: u64) -> bool {
+        self.aside.iter().any(|&(low, high)| low <= at && end <= high)
+    }
+    pub(super) fn touches(&self, at: u64, end: u64) -> bool {
+        self.aside.iter().any(|&(low, high)| low < end && at < high)
+    }
+}
+
+/// What the driver has for a group of allocations
+pub(super) struct Resource {
+    pub(super) handle: u64,
+    pub(super) left: u32,
+}
+
+/// An allocation that ended while the driver holds on to its name
+pub(super) struct Kept {
+    pub(super) handle: u64,
+    pub(super) resource: u32,
+    pub(super) count: u32,
 }
 
 /// A fence whose value lies in memory that the program and the card see
@@ -64,6 +93,7 @@ pub(super) struct Job {
 pub(super) struct Books<P> {
     pub(super) card: Card,
     pub(super) allocations: BTreeMap<u32, Allocation<P>>,
+    pub(super) resources: BTreeMap<u32, Resource>,
     pub(super) programs: BTreeMap<u32, Program>,
     /// None only while it is made
     pub(super) pager: Option<Pager>,

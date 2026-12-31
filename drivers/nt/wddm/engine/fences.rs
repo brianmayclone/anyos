@@ -73,6 +73,14 @@ impl<G: Ground> Engine<G> {
         }
     }
 
+    /// The highest value of all, which says that the card has lost its work
+    pub(super) fn end_fences(&mut self) {
+        for &id in self.fences.keys() {
+            let _ = self.scheduler.signal(id, u64::MAX);
+        }
+        self.compare();
+    }
+
     /// Brings the values in memory and in the books together. None goes back, even
     /// if the card writes at the same moment.
     pub(super) fn compare(&mut self) {
@@ -110,8 +118,8 @@ impl<G: Ground> Engine<G> {
         }
         seen
     }
-    fn look(&self, id: u32) -> Result<Seen> {
-        let a = self.books.allocations.get(&id).ok_or(INVALID)?;
+    fn look(&mut self, id: u32) -> Result<Seen> {
+        let a = self.books.allocations.get_mut(&id).ok_or(INVALID)?;
         let place = self.memory.place(id).map(|p| (p, &self.books.card.segments[p.segment as usize]));
         match place {
             Some((place, segment)) if !segment.aperture() => {
@@ -120,8 +128,12 @@ impl<G: Ground> Engine<G> {
                 }
                 let physical = segment.cpu.checked_add(place.offset).ok_or(INVALID)?;
                 // Only the ground knows what belongs to the card.
-                let window = self.ground.map(physical, a.bytes).ok_or(INVALID)?;
-                self.ground.unmap(window, a.bytes);
+                if a.seen.is_none() {
+                    if !self.ground.hold(physical, a.bytes) {
+                        return Err(INVALID);
+                    }
+                    a.seen = Some(physical);
+                }
                 Ok(Seen::Card { physical, bytes: a.bytes })
             }
             _ => Ok(Seen::Pages(a.pages.iter().map(|p| p.physical()).collect())),
@@ -130,7 +142,18 @@ impl<G: Ground> Engine<G> {
     pub fn unlock(&mut self, program: u32, id: u32) -> Result<()> {
         self.books.allocations.get(&id).filter(|a| a.owner == program && !a.inner).ok_or(INVALID)?;
         // Nothing has to happen on the card, because it has not ended.
-        self.memory.unhold(id).map(|_| ()).map_err(Into::into)
+        self.memory.unhold(id)?;
+        if !self.memory.held(id) {
+            self.forget_seen(id);
+        }
+        Ok(())
+    }
+    pub(super) fn forget_seen(&mut self, id: u32) {
+        if let Some(a) = self.books.allocations.get_mut(&id) {
+            if let Some(physical) = a.seen.take() {
+                self.ground.let_go(physical, a.bytes);
+            }
+        }
     }
 }
 

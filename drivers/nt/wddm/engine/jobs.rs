@@ -236,6 +236,8 @@ impl<G: Ground> Engine<G> {
         self.stopping.clear();
         jobs.into_iter().for_each(|job| self.finish(job, Outcome::Lost));
         self.books.programs.values_mut().for_each(|p| p.lost = true);
+        // Whoever waits for them has to wake up and find out.
+        self.end_fences();
         // The tables of the system come back at the same place.
         let place = self.memory.want(self.tables).ok().and_then(|_| self.memory.place(self.tables));
         self.off = status != 0 || !again || place != Some(self.books.base);
