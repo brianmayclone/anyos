@@ -4,6 +4,7 @@
 //! with the first account. Otherwise every user sees it once after the first
 //! sign-in. The desktop appears when it closes.
 mod account;
+mod greeting;
 use crate::{layout, page_update::new_devices, zone_map::Map, zone_picker};
 use alloc::{string::String, vec::Vec};
 use anyos_std::{i18n::t, net::WifiState, process, sys};
@@ -51,6 +52,8 @@ struct Intro {
     skip: ui::LinkLabel,
     next: ui::Button,
     current: Page,
+    greeted: bool,
+    writing: Option<greeting::Writing>,
     seen: Vec<Page>,
     wifi: Wireless<ROWS>,
     /// Controls of the Wi-Fi page
@@ -172,7 +175,7 @@ pub fn run(first: bool) -> Option<u16> {
     unsafe {
         INTRO = Some(Intro {
             win, page, scroll, foot: 0, area: (0, 0), back, skip, next, wifi,
-            current: Page::Welcome,
+            current: Page::Welcome, greeted: false, writing: None,
             seen: alloc::vec![Page::Welcome],
             list: None, note: None, ring: None, password: None, joining: None, clock: None, settled: None,
             first, draft: Default::default(), form: None, account: None,
@@ -182,6 +185,7 @@ pub fn run(first: bool) -> Option<u16> {
     build();
     ui::set_timer(250, poll);
     ui::run();
+    if let Some(i) = intro() { i.writing = None; }
     if first {
         return unsafe { MADE };
     }
@@ -340,6 +344,8 @@ fn build() {
         // Only the palette changed.
         new_devices::detach();
     }
+    // A scale or theme change can rebuild the banner while writing.
+    let resume = i.writing.take().map(|w| w.start);
     i.page.clear();
     let lower = match i.current {
         Page::Wifi | Page::Appearance | Page::Account => HERO - hero(),
@@ -354,8 +360,13 @@ fn build() {
             let height = (i.foot as u32 - 96).min(page_height() - 142);
             heading(&i.page, include_bytes!("introduction/welcome.png"), height,
                 t("Welcome to anyOS"), t("Just a few steps and your computer is ready."));
-            let hello = label(&i.page, t("Hello"), height / 2 - 54, 96, 72, 0xFFFF_FFFF);
-            hello.set_font(2);
+            let text = t("Hello");
+            let start = if i.greeted { resume } else { Some(sys::uptime_ms()) };
+            match greeting::show(&i.page, text, page_width(), height, start) {
+                Ok(writing) => i.writing = writing,
+                Err(()) => label(&i.page, text, (height / 2).saturating_sub(54), 96, 72, 0xFFFF_FFFF).set_font(2),
+            }
+            i.greeted = true;
             next = "Get started";
         }
         Page::Wifi => {
