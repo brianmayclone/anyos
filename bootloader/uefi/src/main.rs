@@ -177,7 +177,7 @@ struct BootEntry {
     params: &'static [u8],
 }
 
-const BOOT_ENTRIES: [BootEntry; 21] = [
+const BOOT_ENTRIES: [BootEntry; 22] = [
     BootEntry {
         title: "anyOS",
         params: b"",
