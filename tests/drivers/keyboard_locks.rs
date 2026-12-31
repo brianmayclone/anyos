@@ -43,6 +43,7 @@ macro_rules! serial_println { ($($arg:tt)*) => {} }
 
 #[test]
 fn lock_key_edges_and_break() {
+    whole_keys_leave_the_prefix_alone();
     use keyboard::{handle_scancode as send, modifiers, program_code, read_event};
     // Keep the cases in one test because they share the driver queue.
     for scan in [0x3a, 0x45] {
@@ -90,4 +91,42 @@ fn lock_key_edges_and_break() {
         assert_eq!(modifiers().scroll_lock, expected);
         assert!(modifiers().num_lock && !modifiers().caps_lock);
     }
+}
+
+/// Keys of the firmware come from another CPU, between two bytes of the
+/// keyboard. Part of the test above, for the same queue.
+fn whole_keys_leave_the_prefix_alone() {
+    use keyboard::{handle_key, handle_scancode as send, program_code, read_event};
+    let took = |expected: &[(u32, bool)]| {
+        for (code, pressed) in expected {
+            let event = read_event().unwrap();
+            assert_eq!((program_code(&event), event.pressed), (*code, *pressed));
+        }
+        assert!(!keyboard::has_event());
+    };
+    // E0 of the cursor key, then volume up of the firmware, then the rest
+    send(0xe0);
+    handle_key(0x30, true);
+    handle_key(0xb0, true);
+    send(0x48);
+    send(0xe0);
+    send(0xc8);
+    took(&[(0x130, true), (0x130, false), (0x48, true), (0x48, false)]);
+    // The firmware key without a prefix does not take one either.
+    send(0xe0);
+    handle_key(0x3b, false);
+    handle_key(0xbb, false);
+    send(0x48);
+    send(0xe0);
+    send(0xc8);
+    took(&[(0x3b, true), (0x3b, false), (0x48, true), (0x48, false)]);
+    // Nor do the two bytes after E1 of the Pause key swallow it.
+    send(0xe1);
+    handle_key(0x30, true);
+    handle_key(0xb0, true);
+    send(0x1d);
+    send(0x45);
+    send(0x1e);
+    send(0x9e);
+    took(&[(0x130, true), (0x130, false), (0x1e, true), (0x1e, false)]);
 }

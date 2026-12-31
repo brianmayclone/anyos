@@ -12,8 +12,8 @@ use alloc::collections::VecDeque;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Numbers of `acpi_events.h`. The desktop gets them unchanged.
-const POWER_BUTTON: u32 = 1;
-const SLEEP_BUTTON: u32 = 2;
+pub(crate) const POWER_BUTTON: u32 = 1;
+pub(crate) const SLEEP_BUTTON: u32 = 2;
 pub(crate) const LID: u32 = 3;
 const ADAPTER: u32 = 4;
 const BATTERY: u32 = 5;
@@ -94,16 +94,12 @@ extern "C" fn anyos_ec_query() -> u32 {
 }
 #[no_mangle]
 extern "C" fn anyos_firmware_key(scancode: u32) {
-    use crate::drivers::input::keyboard::handle_scancode;
     for release in [0, 0x80] {
-        if scancode & 0x100 != 0 {
-            handle_scancode(0xE0);
-        }
-        handle_scancode(scancode as u8 | release);
+        crate::drivers::input::keyboard::handle_key(scancode as u8 | release, scancode & 0x100 != 0);
     }
 }
 #[no_mangle]
-extern "C" fn anyos_power_event(kind: u32, value: u32) {
+pub(crate) extern "C" fn anyos_power_event(kind: u32, value: u32) {
     if kind == POWER_BUTTON && repeated(&LAST_POWER, pit::elapsed_100ns() / 10_000) {
         return;
     }
@@ -114,6 +110,10 @@ extern "C" fn anyos_power_event(kind: u32, value: u32) {
         _ => true,
     };
     if wakes && super::sleep::wake() && kind != LID {
+        return;
+    }
+    // Firmware may report the button that woke the computer only afterwards.
+    if matches!(kind, POWER_BUTTON | SLEEP_BUTTON) && super::sleep::just_ended() {
         return;
     }
     match kind {
