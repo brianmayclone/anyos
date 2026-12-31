@@ -175,6 +175,8 @@ pub struct GameState {
     pub in_world: bool,
     /// Height of the camera behind the start page, zero before the first picture.
     pub preview_height: f32,
+    /// When the last picture behind the menu began.
+    pub preview_ms: u32,
     pub mining_active: bool,
     pub mining_target: Option<MiningTarget>,
     pub mining_progress: f32,
@@ -297,6 +299,7 @@ impl GameState {
             fullscreen: false,
             in_world: false,
             preview_height: 0.0,
+            preview_ms: anyos_std::sys::uptime_ms(),
             mining_active: false,
             mining_target: None,
             mining_progress: 0.0,

@@ -98,13 +98,19 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     let world = &s.sim.world;
     let village = world.site(world.start.0, world.start.1);
     let (x0, z0) = village.map_or(world.start, |v| (v.pos[0], v.pos[2]));
-    s.sim.world.stream_around(&[(x0, z0, 4)], 1, |x, z| s.renderer.remove_chunk(x, z));
-    mesh_dirty(s, (x0 >> 4, z0 >> 4), 3);
     let orbit = now as f32 * 0.00012;
     let cam_x = x0 as f32 + gl::cos(orbit) * 30.0;
     let cam_z = z0 as f32 + gl::sin(orbit) * 30.0;
-    // Stay above hills and trees on the way.
     let (cx, cz) = (player::floor(cam_x), player::floor(cam_z));
+    // A slow machine shows few pictures, so each brings more of the land.
+    let spare = (now.wrapping_sub(s.preview_ms) / 3).clamp(5, 150);
+    s.preview_ms = now;
+    let left = move |share: u32| (now.wrapping_add(spare * share / 2)).wrapping_sub(anyos_std::sys::uptime_ms()) as i32 > 0;
+    let mut first = true;
+    s.sim.world.stream_while(&[(x0, z0, 4)], |x, z| s.renderer.remove_chunk(x, z), || core::mem::replace(&mut first, false) || left(1));
+    // What lies before the camera comes first. The land ends well before this radius.
+    while mesh_dirty(s, (cx >> 4, cz >> 4), 6) && left(2) {}
+    // Stay above hills and trees on the way.
     let top = (-6..=6)
         .step_by(3)
         .flat_map(|x| (-6..=6).step_by(3).map(move |z| (cx + x, cz + z)))
