@@ -55,6 +55,18 @@ fn text_and_choice() {
 }
 
 #[test]
+fn form_in_the_catalog() {
+    let data = String::from_utf8(form().document().file().data.clone()).unwrap();
+    let below = "<< /Fields [5 0 R 6 0 R 7 0 R 10 0 R 13 0 R] /DA (0 0 1 rg /Helv 0 Tf) /XFA (old) >>";
+    let mut e = open(data.replace("/AcroForm 4 0 R", &format!("/AcroForm {below}")).into_bytes());
+    assert!(e.fill(5, "neu"));
+    let e = open(e.save().unwrap());
+    let file = e.document().file();
+    let form = file.entry(&file.root, "AcroForm");
+    assert_eq!((file.raw(form, "XFA"), file.entry(form, "Fields").array().len(), e.field(5).unwrap().value.as_str()), (&Value::Null, 5, "neu"));
+}
+
+#[test]
 fn ticks() {
     let mut e = form();
     assert!(e.tick(6) && e.field(6).unwrap().on && shapes(&e, 6) == 1);

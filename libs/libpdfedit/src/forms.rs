@@ -174,13 +174,22 @@ impl Editor {
     /// A second description of the form in XML would keep the old values.
     fn plain_form(&mut self) {
         let file = self.document.file();
-        let (at, mut form) = match file.raw(&file.root, "AcroForm") {
-            Value::Reference(n) => (*n, self.object(*n).clone()),
-            _ => return,
-        };
-        if *file.raw(&form, "XFA") != Value::Null {
-            put(&mut form, "XFA", Value::Null);
-            self.set(at, Some(form));
+        let mut form = file.entry(&file.root, "AcroForm").clone();
+        if *file.raw(&form, "XFA") == Value::Null {
+            return;
+        }
+        put(&mut form, "XFA", Value::Null);
+        let below = if let Value::Reference(n) = file.raw(&file.root, "AcroForm") { Some(*n) } else { None };
+        let root = if let Value::Reference(n) = &file.root { Some(*n) } else { None };
+        match (below, root) {
+            (Some(n), _) => self.set(n, Some(form)),
+            // The form stands in the catalog itself.
+            (None, Some(n)) => {
+                let mut root = self.object(n).clone();
+                put(&mut root, "AcroForm", form);
+                self.set(n, Some(root));
+            }
+            _ => {}
         }
     }
 
