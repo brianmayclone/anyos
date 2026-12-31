@@ -4142,6 +4142,8 @@
   "Uninstall": "Deinstalliere",
   "Uninstall \"{}\"?": "«{}» deinstalliere?",
   "The program is deleted. Your documents stay.": "S Programm wird glöscht. Dini Dokumänt bliibe.",
+  "Remove \"{}\" from your apps?": "«{}» us dine Apps ewägnäh?",
+  "Only the entry is removed. The Windows program and your documents stay.": "Nume dr Iitrag wird ewäggnoh. S Windows-Programm und dini Dokumänt bliibe.",
   "The program was not removed. Another package may need it.": "S Programm isch nöd entfärnt worde. Villicht bruucht s es anders Paket.",
   "The program could not be removed completely.": "S Programm het nöd ganz chönne entfernt werde.",
   "Unknown": "Unbekannt",

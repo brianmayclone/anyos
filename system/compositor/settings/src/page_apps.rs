@@ -471,7 +471,15 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     if app.id.starts_with("com.anyos.") {
         return None;
     }
-    let button = ui::IconButton::new(i18n::t("Uninstall"));
+    // The bundle of a Windows program only starts it, too. Nothing here can
+    // remove the program itself, so nothing here may promise that.
+    let entry_only = app.id.starts_with("org.wxe.");
+    let (action, question, effect) = if entry_only {
+        ("Remove", "Remove \"{}\" from your apps?", "Only the entry is removed. The Windows program and your documents stay.")
+    } else {
+        ("Uninstall", "Uninstall \"{}\"?", "The program is deleted. Your documents stay.")
+    };
+    let button = ui::IconButton::new(i18n::t(action));
     button.set_dock(ui::DOCK_RIGHT);
     button.set_size(110, 28);
     button.set_margin(4, 10, 0, 10);
@@ -491,9 +499,9 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     button.on_click(move |_| {
         let (id, bundle) = (id.clone(), bundle.clone());
         ui::MessageBox::confirm(
-            &i18n::tf("Uninstall \"{}\"?", &[&name]),
-            i18n::t("The program is deleted. Your documents stay."),
-            i18n::t("Uninstall"),
+            &i18n::tf(question, &[&name]),
+            i18n::t(effect),
+            i18n::t(action),
             move || {
                 let id = id.clone();
                 removal::start(&bundle, move |result| match result {

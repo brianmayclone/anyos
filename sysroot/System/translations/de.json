@@ -1252,6 +1252,8 @@
   "Uninstall": "Deinstallieren",
   "Uninstall \"{}\"?": "„{}“ deinstallieren?",
   "The program is deleted. Your documents stay.": "Das Programm wird gelöscht. Deine Dokumente bleiben.",
+  "Remove \"{}\" from your apps?": "„{}“ aus deinen Apps entfernen?",
+  "Only the entry is removed. The Windows program and your documents stay.": "Nur der Eintrag wird entfernt. Das Windows-Programm und deine Dokumente bleiben.",
   "The program was not removed. Another package may need it.": "Das Programm wurde nicht entfernt. Vielleicht braucht es ein anderes Paket.",
   "The program could not be removed completely.": "Das Programm konnte nicht vollständig entfernt werden.",
   "Unknown": "Unbekannt",
