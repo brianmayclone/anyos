@@ -28,6 +28,8 @@ pub struct Making {
     down: Vec<Down>,
     /// The next free column of the open row.
     column: usize,
+    /// A cell begins in the open row.
+    own: bool,
     columns: usize,
     widths: [Option<Length>; MOST_COLUMNS],
     /// Letters of the longest line in each column.
@@ -44,6 +46,7 @@ impl Default for Making {
             rows: Vec::new(),
             down: Vec::new(),
             column: 0,
+            own: false,
             columns: 0,
             widths: [None; MOST_COLUMNS],
             letters: [0; MOST_COLUMNS],
@@ -105,11 +108,13 @@ impl Making {
             self.down.push(Down { column: self.column, span, rows });
         }
         row.cells.push(cell);
+        self.own = true;
         self.column += span as usize;
         self.columns = self.columns.max(self.column);
     }
 
-    pub fn end_row(&mut self) {
+    /// Gives the number of cells that this row has, for the limit of all parts.
+    pub fn end_row(&mut self) -> usize {
         loop {
             self.cover();
             let Some(next) = self.down.iter().map(|d| d.column).filter(|c| *c > self.column).min() else { break };
@@ -121,9 +126,12 @@ impl Making {
             down.rows = down.rows.saturating_sub(1);
         }
         self.down.retain(|d| d.rows > 0);
-        if self.rows.last().is_some_and(|r| r.cells.is_empty()) {
+        let cells = self.rows.last().map_or(0, |r| r.cells.len());
+        // Browsers give a row without cells of its own no height.
+        if !core::mem::take(&mut self.own) {
             self.rows.pop();
         }
+        cells
     }
 
     /// `room` is the width of the text around the table.

@@ -53,6 +53,8 @@ struct Room {
     item: Option<(Item, Length)>,
     /// The next space says nothing.
     spaced: bool,
+    /// A space that counts only if more text follows in the line.
+    gap: Option<Span>,
     cell: Option<(Cell, [i32; 2], Option<Length>)>,
 }
 
@@ -203,7 +205,7 @@ impl Reader<'_> {
         }
         self.word = None;
         self.mark.clear();
-        self.trim();
+        self.room().gap = None;
         let Some(mut open) = self.room().open.take() else { return };
         // The last break of a block shows no empty line.
         let end = open.text().len();
@@ -216,12 +218,9 @@ impl Reader<'_> {
         self.room().blocks.push(Block::Paragraph(Rc::new(open)));
     }
 
-    /// Takes away a space at the end of a line.
-    fn trim(&mut self) {
-        let room = self.room();
-        if let Some(open) = room.open.as_mut().filter(|p| room.spaced && p.text().ends_with(' ')) {
-            let end = open.text().len();
-            open.remove(end - 1..end);
+    fn fill_gap(&mut self) {
+        if let Some(span) = self.room().gap.take() {
+            self.paragraph().push(" ", span);
         }
     }
 
@@ -267,6 +266,15 @@ impl Reader<'_> {
         if !run.is_empty() {
             self.parts += 1;
             let span = self.span();
+            if spaced && run.ends_with(' ') {
+                run.pop();
+                if !run.is_empty() {
+                    self.fill_gap();
+                }
+                self.room().gap = Some(span.clone());
+            } else {
+                self.fill_gap();
+            }
             self.paragraph().push(&run, span);
         }
         self.room().spaced = spaced;
@@ -279,6 +287,7 @@ impl Reader<'_> {
     fn object(&mut self, object: Object) {
         self.parts += 1;
         let span = self.span();
+        self.fill_gap();
         self.paragraph().push_object(object, span);
         self.room().spaced = false;
     }
@@ -358,6 +367,7 @@ impl Reader<'_> {
             return;
         }
         let values = self.rules.of(&name, attrs);
+        self.parts += values.len() / 8;
         match role {
             Role::Letters => self.begin_letters(&name, attrs, &values),
             Role::Block | Role::Item => self.begin_block(&name, attrs, &values),
@@ -421,6 +431,7 @@ impl Reader<'_> {
         if let Some((_, count)) = values.iter().find(|v| v.0 == "mso-tab-count") {
             let count = css::number(count).map_or(1, |n| (n.0 / 1000).clamp(1, 20));
             let span = self.span();
+            self.fill_gap();
             self.paragraph().push(&"\t".repeat(count as usize), span);
             self.room().spaced = false;
             self.state.hidden = true;
@@ -605,7 +616,7 @@ impl Reader<'_> {
                 if values.iter().any(|v| matches!(v.0.as_str(), "page-break-before" | "break-before") && matches!(v.1.as_str(), "always" | "page")) {
                     return self.object(Object::PageBreak);
                 }
-                self.trim();
+                self.room().gap = None;
                 self.parts += 1;
                 let span = self.span();
                 self.paragraph().push("\u{2028}", span);
@@ -708,7 +719,7 @@ impl Reader<'_> {
                 Role::Cell => self.end_cell(),
                 Role::Row => {
                     if let Some(making) = self.tables.last_mut() {
-                        making.end_row();
+                        self.parts += making.end_row();
                     }
                 }
                 Role::Table => {

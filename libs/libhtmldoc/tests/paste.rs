@@ -223,6 +223,26 @@ fn styles_are_written_out() {
     assert!(!html.contains("secret"));
 }
 
+/// HTML that was made to take long or much memory.
+#[test]
+fn prepared_input_ends() {
+    let start = std::time::Instant::now();
+    let many = 100_000;
+    let rules = format!("<style>{}</style>{}", ".a{color:red}".repeat(many), "<p class=a>x".repeat(many));
+    let (_, blocks) = paste(&rules);
+    assert_eq!(paragraph(&blocks[0]).spans()[0].own.colour, Some(Colour::Rgb(0xFF0000)));
+    // Rows that have only cells from above are not there.
+    let (_, blocks) = paste(&format!("<table><tr>{}{}", "<td rowspan=0>".repeat(63), "<tr>".repeat(many)));
+    assert_eq!(table(&blocks[0]).rows.len(), 1);
+    // Few letters, but many cells.
+    let mut document = Document::new();
+    let html = format!("<table><tr>{}{}", "<td rowspan=0>".repeat(62), "<tr><td>".repeat(many));
+    let pasted = read(&html, &mut document);
+    assert!(table(&pasted.blocks[0]).rows.len() < 10_000 && !pasted.losses.is_empty());
+    paste(&"x <br>".repeat(many));
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
 #[test]
 fn large_input_ends() {
     let start = std::time::Instant::now();

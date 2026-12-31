@@ -34,6 +34,8 @@ pub fn values(text: &str) -> Values {
 pub struct Rules(BTreeMap<String, Values>);
 
 const MOST_RULES: usize = 5000;
+/// For one element or class.
+const MOST_VALUES: usize = 100;
 
 impl Rules {
     pub fn add(&mut self, text: &str) {
@@ -52,7 +54,14 @@ impl Rules {
                 if simple && self.0.len() < MOST_RULES {
                     let (tag, class) = name.split_once('.').map_or((name, None), |(tag, class)| (tag, Some(class)));
                     let key = [tag.to_ascii_lowercase().as_str(), class.map_or("", |_| "."), class.unwrap_or("")].concat();
-                    self.0.entry(key).or_default().extend(found.iter().cloned());
+                    let entry = self.0.entry(key).or_default();
+                    for value in &found {
+                        match entry.iter().position(|v| v.0 == value.0) {
+                            Some(at) => entry[at].1.clone_from(&value.1),
+                            None if entry.len() < MOST_VALUES => entry.push(value.clone()),
+                            None => {}
+                        }
+                    }
                 }
             }
         }
