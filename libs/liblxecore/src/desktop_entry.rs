@@ -17,6 +17,11 @@ pub(crate) struct Entry {
     pub document: Option<(usize, String)>,
 }
 
+/// A display name may contain colons, which exFAT forbids in a filename.
+pub(crate) fn bundle_stem(name: &str) -> String {
+    name.replace(':', "-")
+}
+
 pub(crate) fn valid_id(id: &str) -> bool {
     id.len() <= 160 && id.ends_with(".desktop") && leaf(id)
 }
@@ -137,7 +142,7 @@ pub(crate) fn parse(
         || name.starts_with('.')
         || name
             .chars()
-            .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
+            .any(|c| c.is_control() || "/\\*?\"<>|".contains(c))
     {
         return None;
     }
@@ -364,6 +369,18 @@ mod tests {
     fn terminal_programs_are_marked() {
         assert!(entry("Exec=editor\nTerminal=true").unwrap().terminal);
         assert!(!entry("Exec=editor\nTerminal=false").unwrap().terminal);
+    }
+
+    #[test]
+    fn colons_belong_to_titles_only() {
+        let app = entry("Name=Editor::IDE\nExec=editor %F").unwrap();
+        assert_eq!(app.name, "Editor::IDE");
+        assert_eq!(bundle_stem(&app.name), "Editor--IDE");
+        assert_eq!(app.argv[0], "/usr/bin/editor");
+        assert!(!valid_id("editor:ide.desktop"));
+        for bad in ["../Editor", "a/b:c", "a\\b:c", "a:b?", ".:hidden", "a:b\tbad"] {
+            assert!(entry(&format!("Exec=editor\nName={bad}")).is_none());
+        }
     }
 
     #[test]

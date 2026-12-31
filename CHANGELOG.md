@@ -6,6 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Linux, Mac and Android programs
 
+- The Store can open Linux programs with colons in their names, such as Code::Blocks IDE (#3056).
 - Linux programs such as Geany that ended at once after an interrupted installation start again. LXE makes up for the missing steps at the next start, without a question (#2951).
 - `lxe init` no longer ends with an error of `passwd` when you set up Linux with your own administrator account (#3001).
 - Linux programs that look at an open file through `/proc/self/fd` or `/dev/stdin` see the file instead of a link (#2852).

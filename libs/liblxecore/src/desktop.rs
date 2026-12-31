@@ -156,13 +156,14 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry, endings: &Endings) -> bool
     while name.len() > 80 {
         name.pop();
     }
-    let mut path = format!("{APPLICATIONS}/{name}.app");
+    let stem = entry::bundle_stem(&name);
+    let mut path = format!("{APPLICATIONS}/{stem}.app");
     // Reserve a new path even if a native application has the same name.
     for n in 2..=100 {
         if !path_exists_no_follow(&path) {
             break;
         }
-        path = format!("{APPLICATIONS}/{name} ({n}).app");
+        path = format!("{APPLICATIONS}/{stem} ({n}).app");
     }
     if path_exists_no_follow(&path) {
         return false;
