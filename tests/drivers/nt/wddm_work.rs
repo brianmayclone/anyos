@@ -279,11 +279,11 @@ fn structures_say_what_was_meant() {
     }
     // The first tables of the system: no buffer, and through the processor
     let mut look = Look(vec![], vec![]);
-    now(&operations()[..1], &Books(mode::CARD_PHYSICAL), &mut look).unwrap();
+    now(&operations()[..1], &Books(mode::CARD_PHYSICAL), &mut look, 0).unwrap();
     let p = &look.0[0];
     assert_eq!((p.buffer, p.bytes), (0, 0));
     let u = unsafe { p.work.update };
     assert_eq!(u.mode, mode::PROCESSOR);
     assert_eq!(unsafe { *(&raw const u.table as *const u64) }, 0xffff_9000_0000_7000);
-    assert_eq!(now(&operations(), &Books(0), &mut look), Err(Error::Unknown), "a copy needs the card");
+    assert_eq!(now(&operations(), &Books(0), &mut look, 0), Err(Error::Unknown), "a copy needs the card");
 }

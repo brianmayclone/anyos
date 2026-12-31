@@ -13,7 +13,7 @@ use super::{
     port::Table,
     memory::abi::Query,
     schedule::abi::{Notice, SubmitVirtual},
-    setup, survey, trial,
+    setup, survey, tablelog, trial,
 };
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
 use alloc::{collections::VecDeque, vec::Vec};
@@ -119,7 +119,11 @@ impl Ground for Kernel {
                 crate::serial_println!("NT display: {:x?}", unsafe { &*(argument as *const SubmitVirtual) });
             }
         }
+        let table = if trace::on() { unsafe { tablelog::before(&function, argument) } } else { None };
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
+        if trace::on() {
+            unsafe { tablelog::after(&function, table) };
+        }
         if shown {
             trace::left(&function, status);
         }

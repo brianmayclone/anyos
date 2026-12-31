@@ -13,7 +13,7 @@ use super::memory::{
     paging::{Entries, Operation},
     PAGE,
 };
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 /// More buffers than this for one operation, and the driver goes in circles.
 const MOST_BUFFERS: u32 = 4_096;
@@ -79,7 +79,12 @@ pub trait Queue {
 
 /// Changes page tables at once, through the processor and without the card. The
 /// first tables of the system need this, as the card cannot work without them.
-pub fn now(operations: &[Operation], names: &impl Names, queue: &mut impl Queue) -> Result<(), Error> {
+/// `private_bytes`: what the driver wants for itself with each paging buffer. It uses
+/// that also where it gets no buffer.
+pub fn now(
+    operations: &[Operation], names: &impl Names, queue: &mut impl Queue, private_bytes: u32,
+) -> Result<(), Error> {
+    let mut private = vec![0u64; private_bytes.div_ceil(8) as usize];
     for wanted in operations {
         if !matches!(wanted, Operation::Update { .. }) {
             return Err(Error::Unknown);
@@ -87,6 +92,9 @@ pub fn now(operations: &[Operation], names: &impl Names, queue: &mut impl Queue)
         let mut list = Vec::new();
         let (operation, work) = fill(wanted, names, mode::PROCESSOR, &mut list)?;
         let mut paging = empty(names, operation, work);
+        if private_bytes != 0 {
+            (paging.private, paging.private_bytes) = (private.as_mut_ptr() as u64, private_bytes);
+        }
         match queue.build(&mut paging) {
             OK => {}
             status => return Err(Error::Failed(status)),

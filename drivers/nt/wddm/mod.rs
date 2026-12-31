@@ -21,6 +21,7 @@
 //! | `requests.rs` | What a driver with 3D asks for |
 //! | `errorlog.rs` | What the driver writes about errors of its card |
 //! | `keys.rs` | Registry keys that the driver makes |
+//! | `tablelog.rs` | In a trace: what page tables hold before and after a call |
 //! | `tokens.rs`, `identity.rs` | On whose behalf the driver is called |
 //! | `proof.rs` | Draws and reads back, to see whether a card works |
 //! | `trial_engine.rs` | For guests with a test driver only |
@@ -51,6 +52,7 @@ mod services;
 mod setup;
 mod shares;
 mod survey;
+mod tablelog;
 mod tokens;
 mod trial;
 #[cfg(feature = "display-engine-guest-test")]

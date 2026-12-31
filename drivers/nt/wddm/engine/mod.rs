@@ -326,8 +326,9 @@ impl<G: Ground> Engine<G> {
         self.at_once(list)
     }
     fn write_now(&mut self, list: &[Operation]) -> Result<()> {
+        let private = self.line.private_bytes;
         let mut paper = Paper { ground: &self.ground, adapter: self.adapter, line: &mut self.line };
-        work::now(list, &self.books, &mut paper).map_err(driver)
+        work::now(list, &self.books, &mut paper, private).map_err(driver)
     }
 
     fn table(&self, bytes: u64) -> MemoryResult<Place> {
