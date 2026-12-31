@@ -426,6 +426,48 @@ mod tests {
     }]}}"#;
 
     #[test]
+    fn microsoft_cached_setup_paths_bind_host_and_digest() {
+        let host = "cdn.storeedgefd.dsx.mp.microsoft.com";
+        let base = format!("https://{host}/eus2/cachedpackages");
+        let guid = "12345678-1234-4567-89ab-0123456789ab";
+        let digest = "abcdef0123456789".repeat(4);
+        for (kind, url, wrong_suffix) in [
+            ("exe", format!("{base}/{guid}_{digest}"), ".msi"),
+            (
+                "msi",
+                format!("{base}/12345678/{guid}/{digest}/file"),
+                ".exe",
+            ),
+        ] {
+            let mut sample = SAMPLE.replace(
+                r#""InstallerType":"exe""#,
+                &format!(r#""InstallerType":"{kind}""#),
+            );
+            if kind == "msi" {
+                sample = sample.replace(r#""Scope":"user","#, "");
+            }
+            let parse = |path: &str| {
+                let data = sample.replace("https://example.org/setup.exe", path);
+                manifest(ID, "DE", data.as_bytes()).and_then(|p| p.installer)
+            };
+            let installer = parse(&url).unwrap();
+            assert_eq!(installer.url, url);
+            assert_eq!(installer.kind, kind);
+            assert_eq!(installer.sha256, digest);
+            for bad in [
+                url.replace(host, "cdn.storeedgefd.dsx.mp.microsoft.com.example.org"),
+                url.replace(&digest, &"1".repeat(64)),
+                url.replace(&digest, &digest[..63]),
+                format!("{url}{wrong_suffix}"),
+                format!("{url}.zip"),
+                format!("{url}/extra"),
+            ] {
+                assert!(parse(&bad).is_none(), "{bad}");
+            }
+        }
+    }
+
+    #[test]
     fn installer_switches_must_match_the_package_type_before_download() {
         let msi = SAMPLE.replace("exe", "msi");
         assert!(manifest(ID, "DE", msi.as_bytes()).is_some());

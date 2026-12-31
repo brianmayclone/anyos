@@ -5,6 +5,41 @@ use alloc::{format, vec};
 use anyos_std::fs;
 use libtls::crypto::sha256::Sha256;
 
+// Microsoft also publishes extensionless cache objects. Match the entire
+// cache key to the catalog digest. The local filename still needs its suffix.
+fn cached_package(url: &str, digest: &str) -> bool {
+    fn guid(value: &str) -> bool {
+        value.len() == 36
+            && value.bytes().enumerate().all(|(n, b)| match n {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => b.is_ascii_hexdigit(),
+            })
+    }
+
+    let Some(key) =
+        url.strip_prefix("https://cdn.storeedgefd.dsx.mp.microsoft.com/eus2/cachedpackages/")
+    else {
+        return false;
+    };
+    if let Some((id, hash)) = key.split_once('_') {
+        return guid(id) && hash.eq_ignore_ascii_case(digest);
+    }
+    let mut parts = key.split('/');
+    let (Some(bucket), Some(id), Some(hash), Some("file"), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    !bucket.is_empty()
+        && bucket.bytes().all(|b| b.is_ascii_digit())
+        && guid(id)
+        && hash.eq_ignore_ascii_case(digest)
+}
+
 pub fn valid_installer(i: &Installer) -> bool {
     let extension = match i.kind.as_str() {
         "msi" => ".msi",
@@ -12,9 +47,9 @@ pub fn valid_installer(i: &Installer) -> bool {
         _ => return false,
     };
     microsoft::https(&i.url).is_some()
-        && i.url.to_ascii_lowercase().ends_with(extension)
         && i.sha256.len() == 64
         && i.sha256.bytes().all(|c| c.is_ascii_hexdigit())
+        && (i.url.to_ascii_lowercase().ends_with(extension) || cached_package(&i.url, &i.sha256))
         && matches!(i.arch.as_str(), "x64" | "x86")
         && matches!(i.scope.as_str(), "user" | "machine" | "unknown")
         && i.locale.len() <= 35
@@ -42,17 +77,23 @@ pub(crate) fn setup_flags(i: &Installer) -> Option<&'static str> {
 
 /// Verify an existing private file, including bytes after the installer payload.
 pub(crate) fn verified(path: &str, expected: &str, size: usize) -> bool {
+    verify_file(path, expected, size, &[]).is_ok()
+}
+
+fn verify_file(path: &str, expected: &str, size: usize, prefix: &[u8]) -> Result<(), &'static str> {
+    const MISMATCH: &str = "Installer checksum mismatch";
+    let mut header_ok = size >= prefix.len();
     if expected.len() != 64
         || !expected.bytes().all(|c| c.is_ascii_hexdigit())
         || size == 0
         || size > store_http::MAX_FILE
         || path.contains('\0')
     {
-        return false;
+        return Err(MISMATCH);
     }
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
-        return false;
+        return Err(MISMATCH);
     }
     let mut sha = Sha256::new();
     let mut buf = vec![0; 64 * 1024];
@@ -65,15 +106,27 @@ pub(crate) fn verified(path: &str, expected: &str, size: usize) -> bool {
         if n == 0 {
             break read == size && read != 0;
         }
+        if read < prefix.len() {
+            let count = n.min(prefix.len() - read);
+            header_ok &= buf[..count] == prefix[read..read + count];
+        }
         sha.update(&buf[..n]);
         read += n;
     };
     fs::close(fd);
-    ok && sha
-        .finalize()
-        .iter()
-        .enumerate()
-        .all(|(j, b)| u8::from_str_radix(&expected[j * 2..j * 2 + 2], 16) == Ok(*b))
+    if !ok
+        || !sha
+            .finalize()
+            .iter()
+            .enumerate()
+            .all(|(j, b)| u8::from_str_radix(&expected[j * 2..j * 2 + 2], 16) == Ok(*b))
+    {
+        return Err(MISMATCH);
+    }
+    if !header_ok {
+        return Err("Invalid installer");
+    }
+    Ok(())
 }
 
 #[cfg(feature = "host")]
@@ -150,12 +203,21 @@ fn save(
     });
     let flushed = fetched && fs::fsync(fd as i32);
     let closed = fs::close(fd) == 0;
+    // Extensionless cache URLs supply no file type. Require the DOS
+    // executable or compound document header before publishing.
+    let prefix: &[u8] = if !cached_package(&i.url, &i.sha256) {
+        &[]
+    } else if i.kind == "msi" {
+        b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    } else {
+        b"MZ"
+    };
     let result = if io_error || !closed || (fetched && !flushed) {
         Err("Cannot save download")
     } else if !fetched {
         Err("Download failed")
-    } else if !verified(&temp, &i.sha256, written) {
-        Err("Installer checksum mismatch")
+    } else if let Err(error) = verify_file(&temp, &i.sha256, written, prefix) {
+        Err(error)
     } else if !publish(&temp, path) {
         Err("Cannot publish download")
     } else {
