@@ -4,7 +4,7 @@ pub mod names;
 mod read;
 mod write;
 
-use crate::{place::{Area, Point}, sheet::SheetId, value::{Error, Value}, workbook::Workbook};
+use crate::{place::{Area, At, Point, COLUMNS, ROWS}, sheet::SheetId, value::{Error, Value}, workbook::Workbook};
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 pub use names::Function;
 pub use read::Wrong;
@@ -143,7 +143,10 @@ impl Expr {
     pub fn area(&self) -> Option<(Option<SheetId>, Area)> {
         Some(match self {
             Expr::Cell(sheet, point) => (*sheet, Area::cell(point.at)),
-            Expr::Area(sheet, one, other) | Expr::Columns(sheet, one, other) | Expr::Rows(sheet, one, other) => (*sheet, Area::new(one.at, other.at)),
+            Expr::Area(sheet, one, other) => (*sheet, Area::new(one.at, other.at)),
+            // Their points only name the column or the row, the area reaches to the edges.
+            Expr::Columns(sheet, one, other) => (*sheet, Area::new(At::new(0, one.at.column), At::new(ROWS - 1, other.at.column))),
+            Expr::Rows(sheet, one, other) => (*sheet, Area::new(At::new(one.at.row, 0), At::new(other.at.row, COLUMNS - 1))),
             Expr::Paren(one) => return one.area(),
             _ => return None,
         })
@@ -233,3 +236,18 @@ pub fn read_area(book: &Workbook, sheet: SheetId, text: &str, grammar: Grammar) 
     Some((found.unwrap_or(sheet), area))
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_columns_and_rows_reach_to_the_edges() {
+        let mut book = Workbook::new();
+        let sheet = book.add_sheet("A").unwrap();
+        for text in ["B:C", "2:4", "A1:B2", "D5"] {
+            let (_, area) = read_area(&book, sheet, text, Grammar::XLSX).unwrap();
+            assert_eq!(Some(area), Area::parse(text), "{text}");
+        }
+    }
+}
