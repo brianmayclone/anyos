@@ -235,7 +235,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Xournal++ 1.1.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Drew with the pen, saved the note and exported it as PDF. |
 | [Xpdf 3.04+git20220601-1+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Changed PDF pages with Page Down and Page Up, then exited cleanly. |
 | [xterm 379-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | In an anyOS 0.5.7397 VM with LXE built from 0.5.7796, [Ctrl+left-click](https://github.com/brianmayclone/anyos/issues/2461) opened the menu and `echo 42` still worked afterwards. The same menu and command worked with LXE 0.6.8023 in an anyOS 0.6.7900 VM in both themes at 100%, 150% and 200%. Xt warned about missing Helvetica and used the fixed font. The Dock icon was a placeholder. |
-| [XZoom 0.3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ? | Installed from the App Store, opened and removed again. Its window stays black until screen recording is allowed. Magnifying was not checked. |
+| [XZoom 0.3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ? | Installed from the App Store, opened and removed again. In a separate test, cancelling removal left XZoom 0.3-27 installed and Open launched it without an error alert (#3057). Its window stays black until screen recording is allowed. Magnifying was not checked. |
 | [Zathura 0.5.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated a two-page PDF with Shift+G and gg. |
 | [Zim 0.75.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a notebook, wrote a page and found it again after a new start. |
 

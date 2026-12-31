@@ -504,7 +504,9 @@ python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --packa
 
 The XZoom check declines the first Linux request (exit 77) and retries
 directly from Get. It expects no alert or extra LXE launch between the two
-attempts. After approval it checks installation and the first XZoom window.
+attempts. After installation it selects Remove and declines that request
+as well. Open must still launch XZoom and display its first window without
+an intervening error alert.
 
 The two file cancellation checks use an empty Downloads folder and a dummy
 file with a long name containing spaces. They decline the first LXE request, then check

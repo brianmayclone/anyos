@@ -36,6 +36,25 @@ ICON_QUERIES = {"icon-retry": "microsoft teams", "debian-retry": "mousepad", "an
 DETAIL_ACTION = (896, 167)
 
 
+def cancel_removal(guest, click):
+    """Decline removal on the installed XZoom page before testing Open."""
+    start = guest.log.stat().st_size
+    click(760, 443)
+    launch = rb"spawn: '/System/bin/lxe' -> T(\d+) "
+    tid = re.search(launch, guest.wait(launch, 15))[1]
+    time.sleep(3)
+    guest.screenshot("remove-request")
+    guest.key("esc")
+    guest.wait(rb"\[ERROR\]\s+Administrator approval", 15)
+    guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=77 ", 10)
+    time.sleep(2)
+    guest.screenshot("remove-denied")
+    log = guest.log.read_bytes()[start:]
+    check(re.findall(launch, log) == [tid], "unexpected LXE launch while removing")
+    check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+", log),
+          "unexpected alert after declining removal")
+
+
 def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
     """Use the file picker. Only the generated mismatch fixture may be approved."""
     check(not mismatch or install_dependencies, "mismatch requires the local file step")
@@ -546,6 +565,8 @@ def main():
                 guest.wait(rb"lxe exit: tid=" + installer + rb" parent=\d+ code=0 ", 180)
                 time.sleep(2)
                 guest.screenshot("installed")
+                if args.package == "xzoom":
+                    cancel_removal(guest, click)
                 click(*DETAIL_ACTION)
                 if args.package == "claude-code":
                     guest.wait(rb"PERM_NEEDED for '/Applications/Claude Code.app'")
