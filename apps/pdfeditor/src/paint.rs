@@ -189,7 +189,7 @@ pub fn draw() {
             paint_part(&drawing.commands, m, &mut Surface { pixels: &mut frame, width: size.0, height: size.1 }, area);
         }
         let drawing = a.paint.drawing(doc, page);
-        let mut areas = |frame: &mut [u32], range: core::ops::Range<usize>, colour, alpha| {
+        let areas = |frame: &mut [u32], range: core::ops::Range<usize>, colour, alpha| {
             for q in libpdfedit::words::quads(&drawing.letters, range) {
                 let path = q.iter().enumerate().map(|(i, p)| if i == 0 { Segment::Move(*p) } else { Segment::Line(*p) }).chain([Segment::Close]).collect();
                 let commands = [Command::FillColour(rgb(colour)), Command::FillAlpha(alpha), Command::Fill { path, even_odd: false }];

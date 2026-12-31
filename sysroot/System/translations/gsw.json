@@ -6985,5 +6985,6 @@
   "The font of this text has no “{}”. Another font can take its place.": "D Schrift vo däm Text het kes «{}». En anderi Schrift cha se ersetze.",
   "Use another font?": "Anderi Schrift bruche?",
   "Use another font": "Anderi Schrift bruche",
-  "This line could not be changed.": "Die Zile het nid chönne gänderet wärde."
+  "This line could not be changed.": "Die Zile het nid chönne gänderet wärde.",
+  "Page {} / {}": "Siite {} / {}"
 }

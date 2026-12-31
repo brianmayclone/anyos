@@ -303,7 +303,7 @@ pub fn may_change(then: impl Fn() + 'static) -> bool {
     if doc.agreed || !doc.editor.document().is_signed() {
         return doc.editor.can_change();
     }
-    ui::MessageBox::question(t("PDF Editor"), t("Change a signed file?"), t("The signature does not cover your changes and may become invalid."), t("Change"), t("Cancel"), move |yes| {
+    ui::MessageBox::question(&app().win, t("PDF Editor"), t("Change a signed file?"), t("The signature does not cover your changes and may become invalid."), t("Change"), false, move |yes| {
         if let Some(doc) = app().doc.as_mut().filter(|_| yes) {
             doc.agreed = true;
             then();
@@ -330,6 +330,8 @@ pub fn pages_changed() {
     let a = app();
     a.paint.forget(true);
     a.thumbs.pages_changed();
+    a.thumbs.drag = None;
+    a.drag = crate::pointer::Drag::None;
     a.chosen = None;
     if a.doc.as_ref().is_some_and(|d| a.note.is_some_and(|n| !d.editor.document().annotations(n.0).contains(&n.1))) {
         a.note = None;
@@ -444,7 +446,11 @@ pub fn mark(kind: Kind) {
 
 pub fn run(id: u32) {
     let a = app();
+    a.drag = crate::pointer::Drag::None;
     let field = if matches!(id, COPY | SELECT_ALL) { false } else { writing::finish() };
+    if a.asking {
+        return;
+    }
     if a.doc.is_none() && !matches!(id, OPEN | QUIT | SIDEBAR) {
         return;
     }
@@ -565,7 +571,10 @@ pub fn run(id: u32) {
             let pages = a.thumbs.chosen(a.page);
             let question = if pages.len() == 1 { anyos_std::i18n::tf("Delete page {}?", &[&(pages[0] + 1)]) } else { anyos_std::i18n::tf("Delete {} pages?", &[&pages.len()]) };
             let detail = t("The content stays in the file until you save the other pages as a new file.");
-            ui::MessageBox::confirm(&question, detail, t("Delete"), move || {
+            ui::MessageBox::question(&a.win, t("Delete pages…").trim_end_matches(['…', ' ']), &question, detail, t("Delete"), true, move |yes| {
+                if !yes {
+                    return;
+                }
                 with_doc(|d| {
                     d.editor.remove_pages(&pages);
                 });

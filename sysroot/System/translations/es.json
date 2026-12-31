@@ -9656,5 +9656,6 @@
   "The font of this text has no “{}”. Another font can take its place.": "La fuente de este texto no tiene «{}». Otra fuente puede reemplazarla.",
   "Use another font?": "¿Usar otra fuente?",
   "Use another font": "Usar otra fuente",
-  "This line could not be changed.": "No se pudo cambiar esta línea."
+  "This line could not be changed.": "No se pudo cambiar esta línea.",
+  "Page {} / {}": "Página {} / {}"
 }

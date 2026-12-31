@@ -9482,5 +9482,6 @@
   "The font of this text has no “{}”. Another font can take its place.": "Die Schrift dieses Textes hat kein „{}“. Eine andere Schrift kann sie ersetzen.",
   "Use another font?": "Andere Schrift verwenden?",
   "Use another font": "Andere Schrift verwenden",
-  "This line could not be changed.": "Diese Zeile ließ sich nicht ändern."
+  "This line could not be changed.": "Diese Zeile ließ sich nicht ändern.",
+  "Page {} / {}": "Seite {} / {}"
 }

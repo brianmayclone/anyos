@@ -87,6 +87,8 @@ pub struct App {
     pub dirty: bool,
     pub side_dirty: bool,
     pub finish_soon: bool,
+    /// A question about a change is open.
+    pub asking: bool,
 }
 
 static mut APP: Option<App> = None;
@@ -210,6 +212,7 @@ fn build(win: ui::Window) {
             dirty: true,
             side_dirty: true,
             finish_soon: false,
+            asking: false,
         });
     }
 }
@@ -229,7 +232,7 @@ fn tick() {
         a.paint.window = a.main.scroll.get_size();
         arrange(None);
     }
-    a.dirty |= a.main.stick();
+    a.dirty |= a.main.follow(a.layout.size);
     a.side_dirty |= a.side.follow(a.thumbs.size()) | a.side.stick();
     if core::mem::take(&mut a.dirty) {
         paint::draw();
@@ -314,7 +317,7 @@ pub fn status() {
     let mut facts = String::new();
     let mut percent = String::new();
     if let Some(doc) = &a.doc {
-        facts = tf("Page {} of {}", &[&(a.page + 1), &doc.editor.document().pages().len()]);
+        facts = tf("Page {} / {}", &[&(a.page + 1), &doc.editor.document().pages().len()]);
         let more = match a.search.status() {
             Some(found) => Some(found),
             None => a.paint.lacks(doc, a.page).map(|l| String::from(t(l))),

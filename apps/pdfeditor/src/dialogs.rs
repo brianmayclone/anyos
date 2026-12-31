@@ -67,6 +67,8 @@ const SIGN_H: u32 = 180;
 struct Sign {
     canvas: ui::Canvas,
     lines: Vec<Vec<[f64; 2]>>,
+    /// The button of the mouse is down.
+    down: bool,
 }
 /// Only for this run of the program. A signature is not kept on the disk.
 static mut SIGN: Option<Sign> = None;
@@ -90,10 +92,11 @@ pub fn signature() {
     canvas.on_mouse_down(|x, y, button| {
         if let Some(s) = sign().filter(|_| button <= 1) {
             s.lines.push(vec![[x as f64, y as f64]]);
+            s.down = true;
         }
     });
     canvas.on_mouse_move(|x, y| {
-        if let Some(line) = sign().and_then(|s| s.lines.last_mut()) {
+        if let Some(line) = sign().filter(|s| s.down).and_then(|s| s.lines.last_mut()) {
             let p = [x.clamp(0, SIGN_W as i32) as f64, y.clamp(0, SIGN_H as i32) as f64];
             if line[line.len() - 1] != p && line.len() < 20_000 {
                 line.push(p);
@@ -101,7 +104,14 @@ pub fn signature() {
             }
         }
     });
-    unsafe { SIGN = Some(Sign { canvas, lines: before }) };
+    canvas.on_mouse_up(|_, _, _| {
+        if let Some(s) = sign() {
+            s.down = false;
+        }
+    });
+    let pixels = |v: u32| (v as f64 * paint::scale()) as u32;
+    canvas.set_pixel_size(pixels(SIGN_W), pixels(SIGN_H));
+    unsafe { SIGN = Some(Sign { canvas, lines: before, down: false }) };
     show_sign();
     let close = move || ui::Window::from_id(id).destroy();
     let y = SIGN_H as i32 + 68;
@@ -129,7 +139,7 @@ fn show_sign() {
     let (w, h) = (s.canvas.get_stride() as usize, s.canvas.get_height() as usize);
     // Always on paper, as it will be on the page.
     let mut pixels = vec![!0u32; w * h];
-    let scale = paint::scale();
+    let scale = w as f64 / SIGN_W as f64;
     let colour = app().styles[crate::commands::style_of(Tool::Pen)].colour;
     let mut commands = vec![Command::StrokeColour([0.75; 3]), Command::LineWidth(1.), Command::Stroke(vec![Segment::Move([24., SIGN_H as f64 - 44.]), Segment::Line([SIGN_W as f64 - 24., SIGN_H as f64 - 44.])])];
     commands.extend([Command::StrokeColour(colour), Command::LineWidth(2.4), Command::LineCap(1), Command::LineJoin(1)]);

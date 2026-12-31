@@ -9644,5 +9644,6 @@
   "The font of this text has no “{}”. Another font can take its place.": "La police de ce texte n’a pas « {} ». Une autre police peut la remplacer.",
   "Use another font?": "Utiliser une autre police ?",
   "Use another font": "Utiliser une autre police",
-  "This line could not be changed.": "Cette ligne n’a pas pu être modifiée."
+  "This line could not be changed.": "Cette ligne n’a pas pu être modifiée.",
+  "Page {} / {}": "Page {} / {}"
 }

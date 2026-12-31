@@ -30,8 +30,12 @@ pub fn open_dialog() {
         open(&path);
     }
 }
+/// Where the open file is.
+fn folder() -> &'static str {
+    app().doc.as_ref().and_then(|d| d.path.rsplit_once('/')).map_or("", |p| p.0)
+}
 fn choose(title: &str, kinds: &str) -> Option<String> {
-    ui::FilePanel { owner: app().win.id(), files: true, title, kinds, ..Default::default() }.run().into_iter().next()
+    ui::FilePanel { owner: app().win.id(), files: true, folder: folder(), title, kinds, ..Default::default() }.run().into_iter().next()
 }
 
 pub fn open(path: &str) {
@@ -92,7 +96,7 @@ pub fn save() {
 }
 
 fn ask_place(name: &str) -> Option<String> {
-    ui::FilePanel { owner: app().win.id(), save: true, name, title: t("Save As..."), types: &[("PDF", "pdf")], first_type: 1, complete: true, ..Default::default() }.run().into_iter().next()
+    ui::FilePanel { owner: app().win.id(), save: true, folder: folder(), name, title: t("Save As..."), types: &[("PDF", "pdf")], first_type: 1, complete: true, ..Default::default() }.run().into_iter().next()
 }
 /// Says whether the file is safe.
 pub fn save_as() -> bool {
@@ -212,18 +216,18 @@ fn read_picture(path: &str) -> Option<libpdf::Picture> {
     let data = fs::read_to_vec(path).ok()?;
     let info = libimage_client::probe(&data)?;
     let (width, height) = (info.width as usize, info.height as usize);
-    let count = width.checked_mul(height).filter(|n| *n > 0 && *n < 1 << 28)?;
+    let count = width.checked_mul(height).filter(|n| *n > 0 && *n < 100_000_000)?;
     let mut points = anyos_std::vec![0u32; count];
     let mut scratch = anyos_std::vec![0u8; info.scratch_needed as usize];
     libimage_client::decode(&data, &mut points, &mut scratch).ok()?;
     // More than print needs only makes the file large.
     let step = width.max(height).div_ceil(3000);
-    let (w, h) = (width / step, height / step);
+    let (w, h) = ((width / step).max(1), (height / step).max(1));
     let mut pixels = Vec::with_capacity(w * h * 4);
     for y in 0..h {
         for x in 0..w {
             let mut sum = [0u32; 4];
-            for p in (0..step * step).map(|i| points[(y * step + i / step) * width + x * step + i % step]) {
+            for p in (0..step * step).map(|i| points[(y * step + i / step).min(height - 1) * width + (x * step + i % step).min(width - 1)]) {
                 let alpha = p >> 24;
                 for (s, v) in sum.iter_mut().zip([(p >> 16 & 255) * alpha, (p >> 8 & 255) * alpha, (p & 255) * alpha, alpha]) {
                     *s += v;

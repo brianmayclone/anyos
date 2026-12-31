@@ -157,10 +157,16 @@ fn write_line(page: usize, line: &Line, text: &str, other: bool) {
     let a = app();
     let Some(doc) = &mut a.doc else { return };
     let drawing = a.paint.drawing(doc, page);
+    if doc.editor.line_at(&drawing, line.letters.start).is_none_or(|l| l.letters != line.letters || l.text != line.text) {
+        return;
+    }
     if let Some(letter) = doc.editor.lacking(page, &drawing, line, text).filter(|_| !other) {
         let (line, text) = (line.clone(), String::from(text));
         let question = tf("The font of this text has no “{}”. Another font can take its place.", &[&letter]);
-        return ui::MessageBox::question(t("Edit text"), t("Use another font?"), &question, t("Use another font"), t("Cancel"), move |yes| {
+        // No command may go on without the change that is still open.
+        a.asking = true;
+        return ui::MessageBox::question(&a.win, t("Edit text"), t("Use another font?"), &question, t("Use another font"), false, move |yes| {
+            app().asking = false;
             if yes {
                 write_line(page, &line, &text, true);
                 changed();

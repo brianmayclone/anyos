@@ -25,7 +25,7 @@ pub struct Thumbs {
     pictures: BTreeMap<usize, Small>,
     layout: Layout,
     /// Where the button went down, where the pointer is, and whether it moved.
-    drag: Option<(i32, i32, bool)>,
+    pub drag: Option<(i32, i32, bool)>,
     /// Becomes the only chosen page when the button goes up without a move.
     single: Option<usize>,
 }

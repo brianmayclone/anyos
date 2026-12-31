@@ -13,6 +13,8 @@ pub struct Pane {
     pub all: (u32, u32),
     pub seen: (u32, u32),
     place: (i32, i32),
+    /// Percent of the display.
+    scale: u32,
 }
 
 impl Pane {
@@ -26,7 +28,7 @@ impl Pane {
         canvas.set_position(0, 0);
         canvas.set_interactive(true);
         extent.add(&canvas);
-        Pane { scroll, extent, canvas, all: (0, 0), seen: (0, 0), place: (-1, -1) }
+        Pane { scroll, extent, canvas, all: (0, 0), seen: (0, 0), place: (-1, -1), scale: 0 }
     }
     /// The room for pages of any height, next to a scroll bar.
     pub fn room(&self) -> (u32, u32) {
@@ -42,14 +44,18 @@ impl Pane {
             bars = (content.0 > seen.0, content.1 > seen.1);
         }
         let all = (content.0.max(seen.0), content.1.max(seen.1));
-        let other = seen != self.seen;
+        let scale = ui::theme::get_scale_factor().max(100);
+        let other = seen != self.seen || scale != self.scale;
         if all != self.all {
             self.all = all;
             self.extent.set_size(all.0, all.1);
         }
         if other {
             self.seen = seen;
+            self.scale = scale;
             self.canvas.set_size(seen.0, seen.1);
+            // Sharp on a fine display too.
+            self.canvas.set_pixel_size(seen.0 * scale / 100, seen.1 * scale / 100);
         }
         self.stick() || other
     }
