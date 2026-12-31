@@ -28,7 +28,7 @@ the user. CSV has `libcsv::table::load` and `save` with the character set and th
 - Macros are never run. XLSM files keep them, all other formats name them as a loss
 - Nothing is loaded from outside of the file: no links to other files, no pictures from the network
 - Size, depth and number of parts are limited. The tests change bytes of good files at random
-- In CSV files `007`, `1E5`, `3-4` and numbers with more than 15 digits stay texts
+- In CSV files `007`, `1E5`, `3-4` and numbers with more than 15 digits stay texts. `10.11.12` becomes a date where people write dates like that
 
 ## What is taken over
 

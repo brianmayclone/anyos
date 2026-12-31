@@ -3,7 +3,7 @@ use super::{cells::Table, chart, condition, extras, root, settings, styles::{sel
 use crate::names::VERSION;
 use alloc::{format, string::String, sync::Arc, vec::Vec};
 use libopc::{Builder, Error};
-use libsheet::{Area, Loss, Sheet, SheetId, Workbook};
+use libsheet::{Area, Loss, Sheet, SheetId, Value, Workbook};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -45,6 +45,11 @@ pub fn losses(book: &Workbook) -> Vec<Loss> {
     for sheet in book.sheets() {
         if !sheet.charts.iter().all(chart::fits) {
             losses.add("chart", Some(sheet.id()));
+        }
+        // Control characters, XML has no place for them.
+        let odd = |c: char| (c < ' ' && !matches!(c, '\t' | '\n' | '\r')) || matches!(c, '\u{FFFE}' | '\u{FFFF}');
+        if sheet.rows().flat_map(|(_, row)| row.cells()).any(|(_, cell)| matches!(&cell.value, Value::Text(text) if text.contains(odd))) {
+            losses.add("part", Some(sheet.id()));
         }
         // What only the original of a chart had
         if sheet.charts.iter().any(|chart| chart.kept.as_ref().is_some_and(|kept| !kept.data.is_empty())) {
