@@ -81,6 +81,10 @@ pub static SUITE: TestSuite = TestSuite {
             name: "keyboard_number_pad",
             run: crate::drivers::input::keyboard::test_keypad,
         },
+        TestCase {
+            name: "keyboard_accents",
+            run: crate::drivers::input::accent::test_accents,
+        },
         #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "hardware_clock_in_local_time",

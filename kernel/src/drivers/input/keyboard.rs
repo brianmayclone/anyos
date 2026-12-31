@@ -114,12 +114,14 @@ const REPEAT_INTERVAL_TICKS: u32 = 30;
 /// The currently held-down key (if any) and the tick it was pressed.
 struct RepeatState {
     event: Option<KeyEvent>,
+    scancode: u8, // of the key itself, `event` may tell another one
     pressed_at: u32,  // tick when key was first pressed
     next_repeat: u32, // tick when next repeat fires
 }
 
 static REPEAT: Spinlock<RepeatState> = Spinlock::new(RepeatState {
     event: None,
+    scancode: 0,
     pressed_at: 0,
     next_repeat: 0,
 });
@@ -361,7 +363,7 @@ pub fn handle_key(scancode: u8, is_e0: bool) {
     let modifiers = *mods;
     drop(mods);
 
-    let event = KeyEvent {
+    let mut event = KeyEvent {
         scancode: code,
         key,
         pressed,
@@ -397,26 +399,34 @@ pub fn handle_key(scancode: u8, is_e0: bool) {
     // ignore it, and let tick() be the single repeat source at a consistent
     // rate. This must run BEFORE the buffer push so dropped repeats never reach
     // the compositor.
+    let mut accent = None;
     {
         let mut rep = REPEAT.lock();
         if pressed {
             if !is_modifier {
-                let already_held = rep.event.as_ref().map_or(false, |h| h.scancode == code);
+                let already_held = rep.event.is_some() && rep.scancode == code;
                 if already_held {
                     return;
                 }
+                accent = super::accent::press(&mut event);
                 let now = crate::arch::hal::timer_current_ticks();
                 rep.event = Some(event);
+                rep.scancode = code;
                 rep.pressed_at = now;
                 rep.next_repeat = now.wrapping_add(REPEAT_DELAY_TICKS);
+            } else if matches!(key, Key::LeftSuper | Key::RightSuper) {
+                super::accent::forget(); // a shortcut follows
             }
-        } else if let Some(ref held) = rep.event {
+        } else if rep.event.is_some() {
             // Match on the physical scancode only: the resolved key may differ
             // from press time if modifiers changed while the key was held, but
             // the release still belongs to the same physical key.
-            if held.scancode == code {
+            if rep.scancode == code {
                 rep.event = None;
             }
+        }
+        if !pressed && !is_modifier {
+            super::accent::release(&mut event);
         }
     }
 
@@ -426,6 +436,10 @@ pub fn handle_key(scancode: u8, is_e0: bool) {
     }
     {
         let mut buf = KEY_BUFFER.lock();
+        if let Some(accent) = accent.filter(|_| buf.len() < 254) {
+            buf.push_back(accent);
+            buf.push_back(KeyEvent { pressed: false, ..accent });
+        }
         if buf.len() < 256 {
             buf.push_back(event);
         }
