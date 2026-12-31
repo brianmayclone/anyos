@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tests/compat"))
@@ -52,10 +53,27 @@ ServiceBinary=%12%\viogpudo.sys
 """
 STARTED = b"NT display: started, 1 pictures, 1 outputs"
 CASES = {
-    "order": ([STARTED, b"NT display: output 0 "], [b"NT driver: exception", b"abandon"]),
+    "order": ([STARTED, b"NT display: output 0 ", b"NT display: test picture "], [b"NT driver: exception", b"abandon"]),
     "none": ([], [b"NT driver VioGpuDod: loaded"]),
     "other": ([b"driver file is not the one that was ordered"], [b"NT driver VioGpuDod: loaded"]),
 }
+
+
+def compare(guest, picture):
+    """Every point of the picture at the monitor of the second card"""
+    for _ in range(20):
+        picture.unlink(missing_ok=True)
+        guest.send(f"screendump {picture} second")
+        time.sleep(1)
+        if not picture.exists():
+            continue
+        head, size, _, points = picture.read_bytes().split(b"\n", 3)
+        width, height = map(int, size.split())
+        wanted = b"".join(bytes(((x ^ y) & 255, y & 255, x & 255)) for y in range(height) for x in range(width))
+        if points == wanted:
+            print(f"   {width}x{height}: all {width * height} points right")
+            return
+    linux_gui.check(False, f"the picture at the second card is wrong, see {picture}")
 
 
 class Guest(linux_gui.Guest):
@@ -88,9 +106,13 @@ def run(case, args, base, kernel):
     wanted, unwanted = CASES[case]
     try:
         with linux_gui.boot(boot, disk) as guest:
+            # The driver starts before the login, which has read that far.
             for text in wanted:
+                guest.offset = 0
                 guest.wait(text, 30)
             guest.screenshot("desktop")
+            if case == "order":
+                compare(guest, work / "second.ppm")
     finally:
         disk.unlink(missing_ok=True)
         log = (work / "verify.log").read_bytes()

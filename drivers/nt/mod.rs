@@ -7,6 +7,7 @@ mod cng;
 mod context;
 mod cx;
 mod dma;
+mod executive;
 mod image;
 mod interrupt;
 mod kernel;

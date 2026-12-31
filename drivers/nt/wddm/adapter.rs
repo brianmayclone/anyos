@@ -6,6 +6,7 @@ use super::{
     abi::{self, ddi},
     callbacks,
     port::{self, Table},
+    present::{self, Picture, Screen},
 };
 use super::super::{
     context::{self, Context},
@@ -52,6 +53,7 @@ pub(super) struct Adapter {
     /// Interrupts that the driver reported to the system
     pub(super) notices: AtomicU32,
     jobs: Spinlock<VecDeque<Job>>,
+    screen: Spinlock<Option<Screen>>,
     _messages: Vec<Message>,
     _map: Option<DeviceMapping>,
 }
@@ -157,6 +159,7 @@ impl Adapter {
             changed: AtomicBool::new(false),
             notices: AtomicU32::new(0),
             jobs: Spinlock::new(VecDeque::new()),
+            screen: Spinlock::new(None),
             _messages: messages,
             _map: map,
         })))
@@ -196,14 +199,18 @@ impl Adapter {
         let result = if children > MOST_CHILDREN {
             Err("driver reported too many outputs".into())
         } else {
-            self.outputs(children)
+            self.outputs(children).and_then(|output| match output {
+                Some(output) => self.test_picture(output),
+                None => Ok(()),
+            })
         };
         if result.is_err() {
             self.stop();
         }
         result
     }
-    unsafe fn outputs(&self, count: u32) -> Result<(), String> {
+    /// The first output with a monitor
+    unsafe fn outputs(&self, count: u32) -> Result<Option<u32>, String> {
         // One empty entry more, as the documentation asks for
         let bytes = (count as usize + 1) * abi::CHILD;
         let list = Run::new(bytes).ok_or("not enough memory")?;
@@ -211,6 +218,7 @@ impl Adapter {
             "listing the outputs",
             call!(self.table[ddi::CHILD_RELATIONS], self.device(), list.ptr as u64, bytes as u32),
         )?;
+        let mut first = None;
         let status = Run::new(4096).ok_or("not enough memory")?;
         for i in 0..count as usize {
             let child = list.ptr.add(i * abi::CHILD);
@@ -223,11 +231,30 @@ impl Adapter {
             set(status.ptr, 8, 0u32);
             let answer = call!(self.table[ddi::CHILD_STATUS], self.device(), status.ptr as u64, 1u8) as u32;
             let connected = (answer as i32) >= 0 && field::<u8>(status.ptr, 8) != 0;
+            if connected && first.is_none() {
+                first = Some(number);
+            }
             crate::serial_println!(
                 "NT display: output {} connector {:#x} {} ({:#x})",
                 number, field::<u32>(child, 4), if connected { "connected" } else { "free" }, answer
             );
         }
+        Ok(first)
+    }
+    /// A start on an order shows a picture whose every point is known, so that
+    /// a test can compare what arrives at the monitor.
+    fn test_picture(&self, output: u32) -> Result<(), String> {
+        let screen = Screen::start(self, 0, output, (1280, 800))?;
+        let (width, height) = (screen.width, screen.height);
+        let mut points = Vec::new();
+        points.try_reserve_exact(width as usize * height as usize).map_err(|_| "not enough memory")?;
+        points.extend((0..height).flat_map(|y| (0..width).map(move |x| abi::test_point(x, y))));
+        let picture = Picture { points: &points, width, height };
+        let shown = screen.show(self, &picture, &[[0, 0, width as i32, height as i32]]);
+        // Kept in any case: the driver may still use the mode.
+        *self.screen.lock() = Some(screen);
+        shown?;
+        crate::serial_println!("NT display: test picture {}x{} handed over", width, height);
         Ok(())
     }
 
@@ -239,6 +266,10 @@ impl Adapter {
         call!(self.table[ddi::UNLOAD]);
     }
     unsafe fn stop(&self) {
+        let screen = self.screen.lock().take();
+        if let Some(screen) = &screen {
+            let _ = screen.hide(self);
+        }
         let status = call!(self.table[ddi::STOP], self.device()) as u32;
         crate::serial_println!("NT display: stopped with {:#x}", status);
         self.remove();
@@ -265,6 +296,13 @@ impl Adapter {
             busy = true;
         }
         busy | system::run_timers(domain, context)
+    }
+}
+
+impl present::Driver for Adapter {
+    unsafe fn call(&self, function: usize, argument: *mut u64) -> Option<u32> {
+        let run = self.table[function];
+        (run != 0).then(|| call!(run, self.device(), argument as u64) as u32)
     }
 }
 

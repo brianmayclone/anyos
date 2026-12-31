@@ -4,7 +4,7 @@
 //! asks for the registration function with a device control request.
 use super::abi::{self, DISPLAY_ONLY_ENTRIES};
 use super::super::{
-    context, kernel, memory,
+    context, executive, kernel, memory,
     objects::unicode,
     storport::{field, set},
     wdf, wdm,
@@ -191,7 +191,7 @@ pub fn find(name: &str) -> Option<u64> {
         "ZwSetValueKey" => set_value as *const () as usize,
         "IoOpenDeviceRegistryKey" | "ZwOpenKey" | "ZwQueryValueKey" | "RtlQueryRegistryValues"
         | "IoCreateNotificationEvent" => return wdm::find(name),
-        _ => return kernel::find(name),
+        _ => return kernel::find(name).or_else(|| executive::find(name)),
     };
     Some(f as u64)
 }
