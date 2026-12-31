@@ -2,6 +2,7 @@
 //! /System/bin/sysupdate.
 
 pub mod new_devices;
+mod activity;
 mod protocol;
 mod queue;
 
@@ -11,9 +12,11 @@ use anyos_std::{i18n, i18n::t, process};
 use libanyui_client as ui;
 use queue::{queue, Item, Kind, Queue, State};
 use ui::Widget;
+use activity::{Action, action};
 
 struct Page {
     panel: u32,
+    arrows: Option<(ui::ImageView, ui::Icon, alloc::vec::Vec<u32>, usize)>,
     title: ui::Label,
     description: ui::Label,
     progress: ui::ProgressBar,
@@ -42,12 +45,14 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     status.set_size(480, 58);
     status.set_margin(20, 18, 20, 10);
     card.add(&status);
-    if let Some(icon) = ui::Icon::system("refresh", ui::IconType::Outline, layout::accent(), 36) {
-        let image = icon.into_image_view(36, 36);
+    let arrows = ui::Icon::system("refresh", ui::IconType::Outline, layout::accent(), 72).map(|icon| {
+        let image = ui::ImageView::new(36, 36);
+        image.set_pixels(&icon.pixels, 72, 72);
         image.set_dock(ui::DOCK_LEFT);
         image.set_margin(0, 8, 16, 14);
         status.add(&image);
-    }
+        (image, icon, alloc::vec![0; 72 * 72], 0)
+    });
     let title = ui::Label::new("");
     title.set_dock(ui::DOCK_TOP);
     title.set_size(440, 28);
@@ -81,10 +86,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     install.set_color(layout::accent());
     install.on_click(|_| {
         let Some(q) = queue() else { return };
-        if restart_due(q) {
-            process::reboot();
-        }
-        q.install(None)
+        if !q.busy() { q.install(None) }
     });
     actions.add(&install);
     let check = ui::Button::new(t("Check for Updates"));
@@ -92,7 +94,11 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     check.set_size(184, 32);
     check.on_click(|_| {
         if let Some(q) = queue() {
-            q.check(true)
+            match action(q.busy(), q.has(State::Restart)) {
+                Action::Busy => (),
+                Action::Restart => process::reboot(),
+                Action::Check => q.check(true),
+            }
         }
     });
     actions.add(&check);
@@ -101,7 +107,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     build_apps(&panel);
     parent.add(&panel);
     let id = panel.id();
-    unsafe { PAGE = Some(Page { panel: id, title, description, progress, check, install, list }) };
+    unsafe { PAGE = Some(Page { panel: id, arrows, title, description, progress, check, install, list }) };
     if queue().is_none() {
         queue::open(refresh);
         if let Some(q) = queue() {
@@ -159,24 +165,33 @@ fn refresh() {
     }
 }
 
-/// The new version is in place and nothing else is left to install. Programs
-/// of the new version may need libraries that the running system does not have.
-fn restart_due(q: &Queue) -> bool {
-    !q.busy() && q.has(State::Restart) && !q.items.iter().any(|i| matches!(i.state, State::Offered | State::Failed))
+/// The same timer also drives the separate driver dialog, which has no Page.
+fn animate() {
+    let Some(page) = (unsafe { (*core::ptr::addr_of_mut!(PAGE)).as_mut() }) else { return };
+    let Some((image, icon, pixels, frame)) = &mut page.arrows else { return };
+    let state = crate::app();
+    if state.pages.get(state.active_idx).map(|entry| entry.panel_id) != Some(page.panel) {
+        return;
+    }
+    if queue().is_some_and(|q| q.busy()) && ui::theme::animations_enabled() {
+        *frame = (*frame + 1) % 16;
+        activity::rotate(&icon.pixels, pixels, 72, *frame, layout::accent());
+        image.set_pixels(pixels, 72, 72);
+    } else if *frame != 0 {
+        *frame = 0;
+        image.set_pixels(&icon.pixels, 72, 72);
+    }
 }
 
 fn render() {
     let Some(p) = (unsafe { (*core::ptr::addr_of!(PAGE)).as_ref() }) else { return };
     let Some(q) = queue() else { return };
     let offered = q.items.iter().filter(|i| matches!(i.state, State::Offered | State::Failed)).count();
+    let restart = action(q.busy(), q.has(State::Restart)) == Action::Restart;
+    p.check.set_text(t(if restart { "Restart now" } else { "Check for Updates" }));
     p.check.set_enabled(!q.busy());
-    p.check.set_color(if offered > 0 { ui::theme::colors().control_bg } else { layout::accent() });
-    let restart = restart_due(q);
-    if restart {
-        p.check.set_color(ui::theme::colors().control_bg);
-    }
-    p.install.set_text(t(if restart { "Restart" } else { "Install all" }));
-    p.install.set_visible(offered > 0 || restart);
+    p.check.set_color(if restart || offered == 0 { layout::accent() } else { ui::theme::colors().control_bg });
+    p.install.set_visible(offered > 0);
     p.install.set_enabled(!q.busy());
     p.progress.set_visible(q.progress.is_some());
     p.progress.set_state(q.progress.unwrap_or(0));

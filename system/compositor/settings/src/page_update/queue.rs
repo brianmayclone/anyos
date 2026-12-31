@@ -113,6 +113,7 @@ pub fn close() {
 }
 extern "C" fn poll(_: u32, _: u32, _: u64) {
     advance();
+    super::animate();
 }
 /// One step. The timer does it while an event loop runs.
 pub fn advance() {
