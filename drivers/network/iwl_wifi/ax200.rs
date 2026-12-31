@@ -46,6 +46,8 @@ pub(super) struct Context<B> {
     revision: u32,
     /// SOC_CONFIGURATION flags and crystal latency of this platform
     pub(super) soc: [u32; 2],
+    /// Profiles in the regional power table
+    pub(super) regions: usize,
     next: usize,
     seen: [bool; POSTED],
 }
@@ -193,6 +195,7 @@ impl<B: Block> Context<B> {
             quz,
             revision,
             soc: [0; 2],
+            regions: 8,
             pins,
             image,
             gen3,
@@ -208,7 +211,7 @@ impl<B: Block> Context<B> {
         self.pins[CTX].address()
     }
     pub(super) fn blocks(&self) -> usize {
-        self.pins.len() + self.image.blocks.len() + if self.gen3.is_some() { 7 } else { 0 }
+        self.pins.len() + self.image.blocks.len() + self.gen3.as_ref().map_or(0, |boot| boot.blocks())
     }
 
     /// Obtain the register-facing view before handing ownership to the NIC.
