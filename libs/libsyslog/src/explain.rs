@@ -129,6 +129,14 @@ impl Note {
     }
 }
 
+/// The kernel makes these folders each time it saves what a program may do, and
+/// an ordinary account may not. They exist already. If saving really fails,
+/// another message says so.
+const FALSE_ALARMS: [&str; 2] = [
+    "PERM: ensure_perm_dir: mkdir('/System/users') failed: PermissionDenied",
+    "PERM: ensure_perm_dir: mkdir('/System/users/perm') failed: PermissionDenied",
+];
+
 /// The console has no levels. What only developers need stays out of the way,
 /// what clearly failed is a warning.
 pub(crate) fn console_level(program: &str, text: &str) -> Level {
@@ -142,6 +150,9 @@ pub(crate) fn console_level(program: &str, text: &str) -> Level {
         Note::DiskSlow | Note::FileSaved | Note::DataReordered | Note::PartReady | Note::ProgramStarted | Note::LinuxEnded
         | Note::Statistics | Note::DeviceFound | Note::DriverDetail | Note::WindowsSettings => return Level::Technical,
         Note::None | Note::Crash => {}
+    }
+    if FALSE_ALARMS.contains(&text) {
+        return Level::Technical;
     }
     let warns = ["WARNING", "Warning", "warning:", "[WARN]", "error:", "ERROR"].iter().any(|word| text.starts_with(word));
     if warns || text.contains(" failed") || text.contains("could not ") || text.contains(" cannot ") {
@@ -193,6 +204,15 @@ mod tests {
         assert_eq!(console_level("", "FATAL: unrecoverable"), Level::Error);
         assert_eq!(console_level("certd", "loaded 3 lists"), Level::Technical);
         assert_eq!(console_level("crond", "executing [12:41] /System/bin/sh"), Level::Info);
+        for alarm in FALSE_ALARMS {
+            assert_eq!(console_level("", alarm), Level::Technical);
+        }
+        for real in [
+            "PERM: ensure_perm_dir: mkdir('/System/users/perm/1002') failed: PermissionDenied",
+            "PERM: ensure_perm_dir: mkdir('/System/users') failed: NotFound",
+        ] {
+            assert_eq!(console_level("", real), Level::Warning);
+        }
         assert_eq!(console_level("", "Keyboard layout changed to DE"), Level::Info);
     }
 }
