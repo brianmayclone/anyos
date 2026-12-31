@@ -1,4 +1,9 @@
 D3DKMTEscape=forward:wxegdi.dll!D3DKMTEscape
+D3DKMTOpenAdapterFromLuid=forward:wxegdi.dll!D3DKMTOpenAdapterFromLuid
+D3DKMTCloseAdapter=forward:wxegdi.dll!D3DKMTCloseAdapter
+D3DKMTEnumAdapters=forward:wxegdi.dll!D3DKMTEnumAdapters
+D3DKMTEnumAdapters2=forward:wxegdi.dll!D3DKMTEnumAdapters2
+D3DKMTQueryAdapterInfo=forward:wxegdi.dll!D3DKMTQueryAdapterInfo
 D3DKMTOpenAdapterFromHdc=forward:wxegdi.dll!D3DKMTOpenAdapterFromHdc
 GetKerningPairsW=forward:wxegdi.dll!GetKerningPairsW
 GetKerningPairsA=forward:wxegdi.dll!GetKerningPairsA

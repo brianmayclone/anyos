@@ -220,6 +220,33 @@ format. PE32 used Venus through the graphics service and PE32+ used
 llvmpipe. Both surface probes also passed. Steam and physical GPUs were
 outside this test.
 
+### The driver of a card maker
+
+Status: the way in exists, no Windows graphics driver runs yet, and nothing here has been
+tested on a card (#3105).
+
+The official Windows driver of a card brings its own Vulkan driver, which runs in the program.
+It reaches its half in the kernel through the `D3DKMT` functions of `gdi32.dll`. Direct3D
+is meant to use the same Vulkan driver, through the translations described below.
+
+| Part | Where |
+|---|---|
+| Functions of gdi32, both widths | `libs/libwxecore/win32/display_driver.c` |
+| Service 0x0343, memory of the program | `kernel/src/syscall/windows/display_driver.rs` |
+| Structures and checks, knows no card | `drivers/nt/wddm/user.rs` |
+
+A driver only ever sees copies of what the program passes. Private data may have 1 MiB. Six
+functions exist: open by LUID, close, two lists, query and escape. Without a driver the lists
+are empty and the others refuse. The Vulkan loader asks these functions first (`D3DKMTEnumAdapters2`,
+then `D3DKMTQueryAdapterInfo` for the registry value `VulkanDriverName` of each card). If the list is
+empty it asks `cfgmgr32.dll`, then the registry key named above.
+
+```sh
+rustc --edition 2021 --test tests/drivers/nt/wddm_user.rs -o build/wddm_user && build/wddm_user
+tests/drivers/nt/wddm_sizes.sh LIBDXG       # sizes against Microsoft's headers
+tests/compat/build-pe-display-driver.sh dd64.exe dd32.exe   # for the guest, expect exit 0
+```
+
 ## Direct3D 11 for PE32+
 
 `D3D11CreateDevice` loads a provider on first use: DXVK translates Direct3D 11
