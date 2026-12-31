@@ -17,15 +17,19 @@ fn ax201(p: &PciDeviceInfo) -> bool {
     }
 }
 
-/// Model reported by the wireless driver for boards it can operate. AX211
-/// shares its PCI IDs with other modules, so only a match shows details.
-pub fn wifi_model(p: &PciDeviceInfo) -> Option<u16> {
+/// Adapters that the built-in Intel driver is made for. The status is shown
+/// for them even if the driver declined the radio on the board.
+pub fn intel_wifi(p: &PciDeviceInfo) -> bool {
     match (p.vendor, p.product) {
-        (0x8086, 0x2723) => Some(200),
-        (0x8086, 0x2725) => Some(210),
-        (0x8086, 0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0) => Some(211),
-        _ => ax201(p).then_some(201),
+        (0x8086, 0x2723 | 0x2725 | 0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0) => true,
+        _ => ax201(p),
     }
+}
+
+/// What a driver reports about this very adapter. The PCI ID is no help: an
+/// AX201 and an AX211 can have the same one, and a computer can have two.
+pub fn at<T>(p: &PciDeviceInfo, mut reports: impl Iterator<Item = ([u8; 3], T)>) -> Option<T> {
+    reports.find(|(place, _)| *place == [p.bus, p.device, p.function]).map(|(_, report)| report)
 }
 
 /// The model, for devices that many computers have

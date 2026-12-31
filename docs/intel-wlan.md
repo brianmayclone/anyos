@@ -14,6 +14,8 @@ client test below requires explicit selection and physical validation.
 | 8086:2725 AX210 | 0x42 | 0x10d | iwlwifi-ty-a0-gf-a0-77.ucode | 15 + 16 | 720896 bytes |
 | AX211 candidates on 51f0, 51f1, 54f0, 7a70 and 7af0 | 0x37 | 0x10d | iwlwifi-so-a0-gf-a0-77.ucode | 15 + 16 | 749568 bytes |
 | AX201 and AX203 candidates on the same IDs | 0x37 | 0x10a | iwlwifi-so-a0-hr-b0-77.ucode | 15 + 15 | 622592 bytes |
+| AC 9560, 9461 and 9462 candidates on the IDs of the AX201 | 0x33, 0x35, 0x37 | 0x105, 0x108 | iwlwifi-Qu-b0-, Qu-c0-, QuZ-a0- or so-a0-jf-b0-77.ucode | see tests | see tests |
+| AX101 candidates on the same IDs | 0x33, 0x35, 0x37 | 0x10c | the image of the AX201 | see above | see above |
 
 For Comet Lake-LP, PCI ID 02f0 identifies the integrated controller. The
 driver also checks the Intel subsystem, QuZ stepping and HR2 radio before
@@ -171,7 +173,15 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
 - The AX201 and AX203 of Alder and Raptor Lake start like the AX211, but their
   firmware reports an empty SKU and needs no platform NVM. Any other SKU ends
   the start. They keep REDUCE_TX_POWER v5 and PER_CHAIN_LIMIT_OFFSET v4,
-  without fields for 6 GHz. The one-chain AX101 is declined.
+  without fields for 6 GHz.
+- The AC 9560, 9461 and 9462 of these chipsets start like the AX201 next to
+  them. Of the commands in use, their images differ only in
+  PER_CHAIN_LIMIT_OFFSET v2 with three regional profiles. The AX101 uses the
+  images of the AX201 with the one chain its NVM reports. For all four the
+  board number and the radio register must name the same radio.
+- Not supported: the AC 9260 and the AC 9560 of Gemini, Coffee and Whiskey Lake,
+  the AC 8260, 8265 and 7265 (older loader and transmit descriptors), and the
+  BE200 (newer ones). Their start is a different sequence.
 - Before AX210 a receive buffer may hold several packets. The driver walks all of them up
   to the end marker.
 - Transmit queues are created with SCD_QUEUE_CONFIG v3, the version listed by

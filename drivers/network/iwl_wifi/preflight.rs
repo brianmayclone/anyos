@@ -18,6 +18,11 @@ pub(super) enum Family {
     Ax201QuC,
     /// SO MAC with the radio of the AX201, sold as AX201 and AX203
     Ax201So,
+    /// The same four chipsets with a JF radio: AC 9560, 9461 and 9462
+    Ac9560,
+    Ac9560QuB,
+    Ac9560QuC,
+    Ac9560So,
     Ac9260,
     Ax210,
     Ax211,
@@ -41,6 +46,10 @@ impl Family {
             Self::Ax201QuB => iwl_firmware::AX201_QU_B,
             Self::Ax201QuC => iwl_firmware::AX201_QU_C,
             Self::Ax201So => iwl_firmware::AX201_SO,
+            Self::Ac9560 => iwl_firmware::AC9560,
+            Self::Ac9560QuB => iwl_firmware::AC9560_QU_B,
+            Self::Ac9560QuC => iwl_firmware::AC9560_QU_C,
+            Self::Ac9560So => iwl_firmware::AC9560_SO,
             Self::Ax210 => iwl_firmware::AX210,
             Self::Ax211 => iwl_firmware::AX211,
             Self::Ac9260 => iwl_firmware::AC9260,
@@ -54,6 +63,10 @@ impl Family {
             Self::Ax201QuB => 1_406_572,
             Self::Ax201QuC => 1_406_588,
             Self::Ax201So => 1_500_532,
+            Self::Ac9560 => 1_323_376,
+            Self::Ac9560QuB => 1_323_292,
+            Self::Ac9560QuC => 1_323_308,
+            Self::Ac9560So => 1_446_036,
             Self::Ax210 => 1_594_276,
             Self::Ax211 => 1_641_260,
             Self::Ac9260 => 1_490_508,
@@ -66,6 +79,10 @@ impl Family {
             Self::Ax201QuB => b"a85f254a769166fef905b525c139d681b84f39ac5cde16dc46eab1f374154660",
             Self::Ax201QuC => b"0ac0d331491932e6acb11c5bc291db5702e542f5fcdb9171c9ac99a4029572e6",
             Self::Ax201So => b"bed4958236366c3c451b3ec994a56b2ad83c08d70e0a1eae42fb00f2eaabbcc8",
+            Self::Ac9560 => b"94585097bd3165efcc3f2b68bf9abf8c84b8c446d449adada291fc3254aa91f0",
+            Self::Ac9560QuB => b"fdcb4f6968e0459e6120afb2ffadf28de97fe79c9df46c8f7acb55becbaaa84c",
+            Self::Ac9560QuC => b"5bfa97c596d5411f58d749f588081fc385107e838c70597428f05c4fddacf236",
+            Self::Ac9560So => b"9dccba0a8ba98483cb8385398d013b693b5b37cbff9402763ba215cc4921386c",
             Self::Ax210 => b"fd8977dbfacfe50b8a6601479aa9ffd21d01e274e4a9efd13935dd9d667fd45b",
             Self::Ax211 => b"87590ea9535a8939fddb296bc7622f3a900f28f47b45cb4e435a2a1d5f496ccd",
             Self::Ax200 => b"91287279674622f80a89dd31f49a489c74b7316c36f4f0ec57947cd504042341",
@@ -202,12 +219,13 @@ fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Resu
     // These IDs describe the integrated MAC, not the board. Only Intel AX201
     // SKUs explicitly paired with an HR radio in Linux v6.8 iwlwifi/pcie/drv.c.
     // Killer AX1650s and AX1650i are AX201 boards under the vendor ID of Intel
-    // or Rivet Networks, with the same image and radio. The JF radios are not
-    // reported. `identify` checks the radio of every board once more.
+    // or Rivet Networks, with the same image and radio. Boards with another
+    // radio name its type. `identify` checks the radio of every board again.
     let killer = matches!(subsystem >> 16, 0x1651 | 0x1652)
         && matches!(subsystem as u16, 0x8086 | 0x1a56);
     if family.integrated()
         && !killer
+        && other_radio(subsystem).is_none()
         && (subsystem as u16 != 0x8086
             || !match subsystem >> 16 {
                 0x0070 | 0x0074 | 0x0078 | 0x007c | 0x2074 | 0x4070 => true,
@@ -280,6 +298,24 @@ fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Resu
     })
 }
 
+/// Radio of an Intel board that carries neither HR2 nor GF. Bits 4 to 7 of the
+/// subsystem name the radio, bits 10 to 12 what else is on the module (Linux
+/// v6.8 iwlwifi/pcie/drv.c): JF2 is the AC 9560, JF1 the AC 9461 and 9462, HR1
+/// the AX101. The boards of the AX201 and AX211 have other values.
+fn other_radio(subsystem: u32) -> Option<u32> {
+    let board = subsystem >> 16;
+    if subsystem as u16 != 0x8086 {
+        return None;
+    }
+    match (board >> 4 & 15, board >> 10 & 7) {
+        (3, 0) => Some(0x105),
+        (6 | 10, 0) => Some(0x108),
+        (4, _) => Some(HR1),
+        _ => None,
+    }
+}
+const HR1: u32 = 0x10c;
+
 /// Match both MAC and RF families. No PRPH, OTP, interrupt-status or
 /// ownership registers are accessed. Reject unstable or powered-off reads.
 pub(super) fn identify(candidate: Candidate, mut csr: impl FnMut(u32) -> u32) -> Result<Family> {
@@ -291,6 +327,24 @@ pub(super) fn identify(candidate: Candidate, mut csr: impl FnMut(u32) -> u32) ->
         || csr(CSR_HW_RF_ID) != rf
     {
         return Err("unavailable or unstable device identity");
+    }
+    let kind = (rf >> 12) & 0xfff;
+    let other = other_radio(candidate.subsystem);
+    if other == Some(kind) && rf & (1 << 28) == 0 {
+        let (hr, jf) = match (candidate.family, rev) {
+            (Family::Ax201 | Family::Ax201QuB, 0x351) => (Family::Ax201, Family::Ac9560),
+            (Family::Ax201QuB, 0x331) => (Family::Ax201QuB, Family::Ac9560QuB),
+            (Family::Ax201QuB, 0x332) => (Family::Ax201QuC, Family::Ac9560QuC),
+            (Family::Ax211, _) if (rev >> 4) & 0xfff == 0x37 => {
+                (Family::Ax201So, Family::Ac9560So)
+            }
+            _ => return Err("MAC or RF family mismatch"),
+        };
+        // One image serves both HR radios.
+        return Ok(if kind == HR1 { hr } else { jf });
+    }
+    if candidate.family.integrated() && other.is_some() {
+        return Err("MAC or RF family mismatch");
     }
     // The first letter of the packaged image name follows the MAC type, the
     // second its step. HR2 without concurrent dual-band in all cases.
@@ -446,11 +500,23 @@ fn requested(params: &str, token: &str) -> bool {
 impl Family {
     /// CNVi module of the chipset, powered and clocked by the platform.
     pub fn integrated(self) -> bool {
-        matches!(self, Self::Ax201 | Self::Ax201QuB | Self::Ax201QuC)
+        matches!(
+            self,
+            Self::Ax201 | Self::Ax201QuB | Self::Ax201QuC
+                | Self::Ac9560 | Self::Ac9560QuB | Self::Ac9560QuC
+        )
+    }
+    /// Profiles in the regional power table: the JF images take the older
+    /// PER_CHAIN_LIMIT_OFFSET v2 with three, all others eight.
+    pub fn regions(self) -> usize {
+        match self {
+            Self::Ac9560 | Self::Ac9560QuB | Self::Ac9560QuC | Self::Ac9560So => 3,
+            _ => 8,
+        }
     }
     /// Started with the AX210 boot records
     pub fn gen3(self) -> bool {
-        matches!(self, Self::Ax201So | Self::Ax210 | Self::Ax211)
+        matches!(self, Self::Ax201So | Self::Ac9560So | Self::Ax210 | Self::Ax211)
     }
 }
 
@@ -474,5 +540,9 @@ impl Candidate {
     /// implemented by the station. The subsystem was checked on inspection.
     pub fn station(&self) -> bool {
         self.family != Family::Ac9260
+    }
+    /// The AX101 shares the images of the AX201 but has one chain.
+    pub fn single_chain(&self) -> bool {
+        other_radio(self.subsystem) == Some(HR1)
     }
 }

@@ -89,6 +89,16 @@ fn identify(p: &PciDevice) -> preflight::Result<Radio> {
     })
 }
 
+/// PCI address of the radio with this index: bit 16, then bus, device and
+/// function. Modules with different radios share their PCI IDs, so only the
+/// address tells which adapter a diagnostic word belongs to.
+pub(crate) fn location(index: usize) -> u32 {
+    RADIOS.lock().get(index).map_or(0, |radio| {
+        let (b, d, f) = radio.location;
+        1 << 16 | u32::from(b) << 8 | u32::from(d) << 3 | u32::from(f)
+    })
+}
+
 /// Per-radio diagnostic word. Revalidate PCI identity, D0 and the BAR before
 /// sampling the hardware switch. No kernel addresses are exported.
 pub(crate) fn diagnostic(index: usize) -> u32 {
@@ -108,6 +118,9 @@ pub(crate) fn diagnostic(index: usize) -> u32 {
     let model = match radio.family {
         Family::Ac9260 => 9260,
         Family::Ax200 => 200,
+        Family::Ac9560 | Family::Ac9560QuB | Family::Ac9560QuC | Family::Ac9560So => 9560,
+        Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC | Family::Ax201So
+            if radio.candidate.single_chain() => 101,
         Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC | Family::Ax201So => 201,
         Family::Ax210 => 210,
         Family::Ax211 => 211,
@@ -179,11 +192,11 @@ fn platform_data(family: Family) -> preflight::Result<Option<Vec<u8>>> {
     if !family.gen3() {
         return Ok(None);
     }
-    // The HR radio has no platform data. Its firmware reports an empty SKU.
-    if family == Family::Ax201So {
+    // HR and JF radios have no platform data. Their firmware reports an empty SKU.
+    let Ok(name) = gen3::filename(family) else {
         return Ok(Some(Vec::new()));
-    }
-    let path = alloc::format!("/System/Drivers/wifi/{}", gen3::filename(family)?);
+    };
+    let path = alloc::format!("/System/Drivers/wifi/{}", name);
     File::open(&path)
         .and_then(|f| f.contents(65536))
         .map(Some)

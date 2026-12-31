@@ -7,6 +7,7 @@ pub mod sys {
     pub struct PciDeviceInfo {
         pub bus: u8,
         pub device: u8,
+        pub function: u8,
         pub vendor: u16,
         pub product: u16,
         pub class: [u8; 3],
@@ -46,6 +47,23 @@ fn a_thinkpad_p15s_names_its_devices() {
         assert_eq!((name(&d).as_str(), gap(&d)), (wanted, why));
     }
     assert!(!binding(&device(0x8086, 0x1911, [8, 0x80, 0], 2)).problem());
+}
+
+#[test]
+fn a_radio_report_belongs_to_one_place() {
+    // Three modules with the same PCI ID, reported in another order
+    let card = |bus, device, function| sys::PciDeviceInfo {
+        bus, device, function, ..self::device(0x8086, 0x51f0, [2, 0x80, 0], 2)
+    };
+    let radios = [([4, 0, 0], 9560), ([0, 20, 3], 201), ([4, 0, 1], 211)];
+    let model = |p: &sys::PciDeviceInfo| products::at(p, radios.into_iter());
+    assert_eq!(model(&card(0, 20, 3)), Some(201));
+    assert_eq!(model(&card(4, 0, 0)), Some(9560));
+    assert_eq!(model(&card(4, 0, 1)), Some(211));
+    // Its radio was declined: still an Intel adapter, but nobody else's report
+    assert_eq!(model(&card(0, 20, 0)), None);
+    assert!(products::intel_wifi(&card(0, 20, 0)));
+    assert!(!products::intel_wifi(&device(0x8086, 0x2526, [2, 0x80, 0], 2)));
 }
 
 #[test]

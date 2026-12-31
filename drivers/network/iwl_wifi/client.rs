@@ -229,7 +229,14 @@ pub(super) struct Config {
 }
 
 impl Config {
-    pub fn new(info: Info, board: Board, six_ghz: bool, local: [u8; 6], bss: &Target) -> Result<Self> {
+    /// `tables`: fields for 6 GHz, and the number of regional profiles
+    pub fn new(
+        info: Info,
+        board: Board,
+        (six_ghz, regions): (bool, usize),
+        local: [u8; 6],
+        bss: &Target,
+    ) -> Result<Self> {
         if !(1..=3).contains(&info.tx) || !(1..=3).contains(&info.rx) {
             return Err("Intel WLAN invalid chain limits");
         }
@@ -259,13 +266,13 @@ impl Config {
             }
             (power, size)
         });
-        // PER_CHAIN_LIMIT_OFFSET v4 and v5: SET_TABLES, eight profiles of
-        // two or three bands (le16 maximum, chain A, chain B), then the
+        // PER_CHAIN_LIMIT_OFFSET v2, v4 and v5: SET_TABLES, three or eight
+        // profiles of two or three bands (le16 maximum, chain A, chain B), then the
         // South Korea selector.
         cmd.regional = board.chains.and(board.regional).map(|(korea, table)| {
             let mut out = [0; 104];
             let bands = if six_ghz { 3 } else { 2 };
-            for (profile, values) in table.chunks_exact(9).enumerate() {
+            for (profile, values) in table.chunks_exact(9).take(regions).enumerate() {
                 for (i, band) in values.chunks_exact(3).take(bands).enumerate() {
                     let at = 4 + (profile * bands + i) * 4;
                     out[at] = band[0];
@@ -273,7 +280,7 @@ impl Config {
                     out[at + 3] = band[2];
                 }
             }
-            let end = 4 + 8 * bands * 4;
+            let end = 4 + regions * bands * 4;
             le32(&mut out, end, korea);
             (out, end + 4)
         });

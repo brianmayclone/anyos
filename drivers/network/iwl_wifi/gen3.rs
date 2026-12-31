@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! AX210/AX211 boot records. A platform section is selected only by the
 //! hardware SKU returned by firmware and the verified MAC/RF pair. The SO MAC
-//! with an HR radio starts the same way without platform data.
+//! with an HR or JF radio starts the same way without platform data.
 extern crate alloc;
 use super::{
     preflight::{Family, Result},
@@ -182,9 +182,12 @@ impl<B: Block> Boot<B> {
         })
     }
     /// GF radios have 6 GHz, and their power tables have fields for it. They
-    /// are the ones with platform data. HR radios take the tables of the AX201.
+    /// are the ones with platform data. HR and JF radios take the tables of the AX201.
     pub(super) fn six_ghz(&self) -> bool {
         !self.boards.is_empty()
+    }
+    pub(super) fn blocks(&self) -> usize {
+        3 + self.boards.len()
     }
     pub(super) fn iml_address(&self) -> u64 {
         self.iml.address()
