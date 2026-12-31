@@ -11,6 +11,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The middle of a sunflower stays with its petals in the wind, and its head is closed from behind. (#3081)
 - While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
 
+### Graphics
+
+- GL Demo shows the right shadows with a 3D card, no bright spot in the shadow of the sphere and no fine rings. (#3097)
+
 ## 0.7.10701 (2026-12-31)
 
 Focus: Stabilize.
