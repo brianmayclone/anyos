@@ -51,6 +51,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Desktop
 
 - In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
+- The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).
 - A new name for the computer is saved and stays after a restart. Settings asks an administrator first and says so when a name is not possible. `hostname` prints the real name (#3110).
 - While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
 - A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)

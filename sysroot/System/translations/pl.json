@@ -902,8 +902,6 @@
   "Invalid password. Please try again.": "Nieprawidłowe hasło. Spróbuj ponownie.",
   "Invalid username or password.\nPlease try again.": "Nieprawidłowa nazwa użytkownika lub hasło.\nSpróbuj ponownie.",
   "IP Address": "Adres IP",
-  "item": "element",
-  "items": "elementów",
   "Iterations:": "Iteracje:",
   "Iters": "Iter.",
   "Junk": "Niechciane",
@@ -7787,7 +7785,7 @@
   "Enter an account and password.": "Podaj konto i hasło.",
   "A connection is already in progress.": "Trwa już nawiązywanie połączenia.",
   "Cannot start the connection.": "Nie można rozpocząć połączenia.",
-  "{} items": "Liczba elementów: {}",
+  "{} items": "{} elementów",
   "Username or DOMAIN\\username": "Nazwa użytkownika lub DOMENA\\użytkownik",
   "Enter a path such as \\\\server\\share\\folder without credentials.": "Podaj ścieżkę, np. \\\\serwer\\udział\\folder, bez danych logowania.",
   "Show Desktop": "Pokaż Biurko",
@@ -9858,5 +9856,7 @@
   "The page disappears. Its content stays in the file until you save the other pages as a new file.": "Strona zniknie. Jej zawartość pozostanie w pliku, dopóki nie zapiszesz pozostałych stron jako nowy plik.",
   "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Strony znikną. Ich zawartość pozostanie w pliku, dopóki nie zapiszesz pozostałych stron jako nowy plik.",
   "Change the name of this computer?": "Zmienić nazwę tego komputera?",
-  "Use 1 to 63 letters (A to Z), digits and hyphens. The name cannot start or end with a hyphen.": "Użyj od 1 do 63 liter (od A do Z), cyfr i łączników. Nazwa nie może zaczynać się ani kończyć łącznikiem."
+  "Use 1 to 63 letters (A to Z), digits and hyphens. The name cannot start or end with a hyphen.": "Użyj od 1 do 63 liter (od A do Z), cyfr i łączników. Nazwa nie może zaczynać się ani kończyć łącznikiem.",
+  "1 item": "1 element",
+  "{} items [few]": "{} elementy"
 }

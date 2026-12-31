@@ -2295,12 +2295,7 @@ fn draw_path() {
 
 fn show_count() {
     let s = app();
-    let unit = if s.entries.len() == 1 {
-        i18n::t("item")
-    } else {
-        i18n::t("items")
-    };
-    let count_str = anyos_std::format!("{} {}", s.entries.len(), unit);
+    let count_str = i18n::count(s.entries.len() as u64, "1 item", "{} items [few]", "{} items");
     s.sb_items_label.set_text(&count_str);
 }
 

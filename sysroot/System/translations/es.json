@@ -902,8 +902,6 @@
   "Invalid password. Please try again.": "Contraseña incorrecta. Inténtelo de nuevo.",
   "Invalid username or password.\nPlease try again.": "Nombre de usuario o contraseña incorrectos.\nInténtelo de nuevo.",
   "IP Address": "Dirección IP",
-  "item": "elemento",
-  "items": "elementos",
   "Iterations:": "Iteraciones:",
   "Iters": "Iter.",
   "Junk": "Correo no deseado",
@@ -9854,5 +9852,6 @@
   "The page disappears. Its content stays in the file until you save the other pages as a new file.": "La página desaparece. Su contenido permanece en el archivo hasta que guardes las demás páginas como archivo nuevo.",
   "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Las páginas desaparecen. Su contenido permanece en el archivo hasta que guardes las demás páginas como archivo nuevo.",
   "Change the name of this computer?": "¿Cambiar el nombre de este equipo?",
-  "Use 1 to 63 letters (A to Z), digits and hyphens. The name cannot start or end with a hyphen.": "Use de 1 a 63 letras (de la A a la Z), números y guiones. El nombre no puede empezar ni terminar con un guion."
+  "Use 1 to 63 letters (A to Z), digits and hyphens. The name cannot start or end with a hyphen.": "Use de 1 a 63 letras (de la A a la Z), números y guiones. El nombre no puede empezar ni terminar con un guion.",
+  "1 item": "1 elemento"
 }
