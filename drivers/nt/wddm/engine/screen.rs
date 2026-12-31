@@ -248,7 +248,7 @@ impl<G: Ground> Engine<G> {
             self.ground.unmap(window, bytes);
         }
         if let Some(shown) = &picture.shown {
-            self.windows.borrow_mut().close(&self.ground, self.adapter, &self.books.card, shown);
+            self.close_shown(shown);
         }
     }
 

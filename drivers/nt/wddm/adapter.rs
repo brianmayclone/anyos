@@ -251,7 +251,11 @@ impl Adapter {
             self.stop();
         } else if self.table.full() {
             self.engine.start(self, device);
-            self.engine.with(super::proof::run);
+            // Programs never get a card that does not work or draws wrong points.
+            if self.engine.with(super::proof::run) == Some(false) {
+                crate::serial_println!("NT display: no 3D with this card, it failed the proof");
+                self.engine.stop(self);
+            }
             #[cfg(feature = "display-engine-guest-test")]
             self.engine.with(super::trial_engine::run);
         }

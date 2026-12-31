@@ -535,7 +535,13 @@ impl<G: Ground> Engine<G> {
             let _ = self.open_call(Function::DestroyProcess, self.adapter, self.books.process);
         }
         self.ground.unmap(self.books.window, self.room.borrow().size());
-        self.windows.borrow_mut().close(&self.ground, self.adapter, &self.books.card, &self.tables_shown);
+        self.close_shown(&self.tables_shown);
+    }
+    /// The driver of a dead card is not asked any more. The addresses stay taken.
+    fn close_shown(&self, shown: &Shown) {
+        if !self.off {
+            self.windows.borrow_mut().close(&self.ground, self.adapter, &self.books.card, shown);
+        }
     }
 }
 

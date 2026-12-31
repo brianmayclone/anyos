@@ -803,9 +803,11 @@ fn a_dead_card_keeps_its_memory(mut test: Test) {
     for program in std::mem::take(&mut test.programs) {
         test.engine.remove_program(program.id);
     }
+    let large = test.card() == 1;
     test.engine.stop();
     assert_eq!(FREED.load(Ordering::Relaxed), freed, "the card may still write there");
-    assert_eq!((MAPPED.get(), unsafe { gpusim_windows }), (0, 0));
+    // Nor is its driver asked to close the window with the page tables.
+    assert_eq!((MAPPED.get(), unsafe { gpusim_windows } != 0), (0, large));
 }
 
 fn fences_and_foreign_numbers(test: &mut Test) {
