@@ -255,12 +255,16 @@ impl<G: Ground> Engine<G> {
         if !self.off {
             self.off = self.ground.call(Function::RestartFromTimeout, self.adapter, 0) != 0
                 || windows::show(&self.ground, self.adapter, &self.books.card, 0, &self.tables_shown).is_err()
+                || self.bring_own_again().is_err()
                 || self.write_system().is_err();
         }
         if !self.off {
             if let Some(root) = self.books.pager.as_ref().map(|p| p.tables().root()) {
                 self.set_root(self.books.context, root);
             }
+            // If the card hangs again here, it comes back to this place and gives up.
+            self.off = core::mem::replace(&mut self.again, true) || self.fill_own().is_err();
+            self.again = false;
         }
         if self.off { Error::Off } else { Error::Lost }
     }

@@ -161,8 +161,12 @@ impl<P: Pages> Book for Books<P> {
         let Some(program) = self.programs.get(&a.owner).filter(|p| !p.lost) else { return Vec::new() };
         program.space.uses(allocation).map(|r| (a.owner, *r)).collect()
     }
-    fn leaves(&self, space: u32, at: u64, end: u64) -> memory::Result<Vec<Update>> {
-        self.programs.get(&space).ok_or(memory::Error::Invalid)?.tables.leaves(at, end)
+    fn leaves(&self, space: Option<u32>, at: u64, end: u64) -> memory::Result<Vec<Update>> {
+        let tables = match space {
+            Some(space) => self.programs.get(&space).map(|p| &p.tables),
+            None => self.pager.as_ref().map(|p| p.tables()),
+        };
+        tables.ok_or(memory::Error::Invalid)?.leaves(at, end)
     }
     fn aperture(&self, segment: u32) -> bool {
         self.card.segments.get(segment as usize).is_some_and(|s| s.aperture())

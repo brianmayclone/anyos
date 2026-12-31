@@ -627,7 +627,9 @@ program has to start anew. No program can reach it yet.
 While such a driver sets up a process, device or context, it can ask for memory of
 its own, map it into the program's addresses, fill it, and keep addresses for
 itself. Only calls on the thread of the card get an answer. One such allocation can
-have 32 MiB at most if the driver has to fill it, and none can belong to the system.
+have 32 MiB at most if the driver has to fill it. For the context of the system, which
+moves all memory, it can ask only while that is made (`engine/own.rs`). The processor
+empties and shows that memory, and the driver fills it as the first work of the card.
 
 A program can also give pages that it already has. They only appear in an aperture
 and are never copied, and they stay taken until the card cannot reach them.

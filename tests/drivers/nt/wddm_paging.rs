@@ -154,8 +154,8 @@ impl Book for Books {
         let all = self.spaces.iter().enumerate();
         all.flat_map(|(i, s)| s.0.uses(allocation).map(move |r| (i as u32, *r))).collect()
     }
-    fn leaves(&self, space: u32, at: u64, end: u64) -> memory::Result<Vec<tables::Update>> {
-        self.spaces[space as usize].1.leaves(at, end)
+    fn leaves(&self, space: Option<u32>, at: u64, end: u64) -> memory::Result<Vec<tables::Update>> {
+        self.spaces[space.unwrap() as usize].1.leaves(at, end)
     }
     fn aperture(&self, segment: u32) -> bool {
         segment == 2
@@ -243,7 +243,7 @@ fn programs_always_see_their_own_memory() {
                     let made = tables.cover(at, at + size, make, undo).unwrap();
                     let mut list = pointers(&books.spaces[number as usize].1, &made, Some(number), &books).unwrap();
                     let range = Range { start: at, size, what };
-                    view(&mut list, &books, number, &range, books.memory.place(id)).unwrap();
+                    view(&mut list, &books, Some(number), &range, books.memory.place(id)).unwrap();
                     card.run(&list, &books.pages);
                 }
                 3..=5 if id != 0 => match books.memory.want(id) {

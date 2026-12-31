@@ -14,6 +14,7 @@
 //! | `memory.rs` | Allocations and addresses |
 //! | `fences.rs` | What programs see directly: fences and locked memory |
 //! | `driver.rs` | What the driver asks for while it is called |
+//! | `own.rs` | Memory of the driver for the system itself |
 //! | `jobs.rs` | Work of programs, and resets |
 //! | `screen.rs` | The picture that an output shows |
 //! | `readback.rs` | That picture again, read from the card |
@@ -25,6 +26,7 @@ mod fences;
 mod jobs;
 mod line;
 mod memory;
+mod own;
 mod readback;
 mod screen;
 mod windows;
@@ -165,6 +167,10 @@ pub struct Engine<G: Ground> {
     windows: RefCell<Windows>,
     /// Where the processor sees the page tables
     tables_shown: Shown,
+    /// Memory of the driver for the context of the system
+    own: own::Own,
+    /// The card is just coming back from a reset.
+    again: bool,
     /// Allocations that ended while the driver holds on to their names
     kept: BTreeMap<u32, Kept>,
     ended: Vec<(u64, Outcome)>,
@@ -246,6 +252,8 @@ impl<G: Ground> Engine<G> {
             system_space,
             windows: RefCell::new(windows),
             tables_shown,
+            own: BTreeMap::new(),
+            again: false,
             kept: BTreeMap::new(),
             ended: Vec::new(),
             next: 1,
@@ -273,7 +281,7 @@ impl<G: Ground> Engine<G> {
         self.books.context = self.create_context(driver::SYSTEM, self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?.handle;
         self.line.context = self.books.context;
         self.set_root(self.books.context, root);
-        Ok(())
+        self.fill_own()
     }
 
     /// Writes all page tables of the system, for a card that has none of them.
@@ -286,9 +294,13 @@ impl<G: Ground> Engine<G> {
         let bytes = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;
         let (address, seen) = pager.buffer(memory, bytes, books)?;
         list.extend(seen);
+        list.extend(self.own_views()?);
         self.line.address = address;
+        self.at_once(list)
+    }
+    fn write_now(&mut self, list: &[Operation]) -> Result<()> {
         let mut paper = Paper { ground: &self.ground, adapter: self.adapter, line: &mut self.line };
-        work::now(&list, books, &mut paper).map_err(driver)
+        work::now(list, &self.books, &mut paper).map_err(driver)
     }
 
     fn table(&self, bytes: u64) -> MemoryResult<Place> {
