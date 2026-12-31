@@ -142,21 +142,17 @@ pub(crate) fn bar(p: &PciDevice, index: usize) -> Option<Bar> {
     }
     access(4, 2, Some(command & !7))?;
     access(at, 4, Some(u32::MAX))?;
-    let mut size = u64::from(access(at, 4, None)?);
+    let size = access(at, 4, None)?;
+    let mut upper = None;
     access(at, 4, Some(low))?;
     if wide {
-        // Memory of 4 GiB and more has its size in the upper half.
         access(at + 4, 4, Some(u32::MAX))?;
-        size |= u64::from(access(at + 4, 4, None)?) << 32;
+        upper = Some(access(at + 4, 4, None)?);
         access(at + 4, 4, Some(p.bars[index + 1]))?;
-    } else {
-        size |= 0xffff_ffff_0000_0000;
     }
     access(4, 2, Some(command))?;
-    let size = !(size & (u64::from(mask) | 0xffff_ffff_0000_0000) | if io { 0xffff_0000 } else { 0 });
-    let bytes = size.wrapping_add(1) as usize;
-    let valid = bytes.is_power_of_two() && bytes <= 256 << 30 && base % bytes as u64 == 0;
-    valid.then_some(Bar { base, bytes, io })
+    let bytes = super::pci_size::bytes(size, upper, io)?;
+    (base % bytes == 0).then_some(Bar { base, bytes: bytes as usize, io })
 }
 
 /// Turn memory and port decoding on and device DMA on or off. The legacy
