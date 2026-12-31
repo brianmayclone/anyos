@@ -108,6 +108,23 @@ fn breaking_off_strikes_nothing_and_ends_out_of_sight() {
 }
 
 #[test]
+fn changing_the_tool_or_pace_does_not_replay_old_hits() {
+    let mut swing = Swing::default();
+    let mut dig = |cell, tool, seconds, progress| {
+        swing.dig(cell, block::STONE, tool, seconds, progress);
+        swing.step(0.016);
+        swing.met
+    };
+    assert_eq!(dig(CELL, Hand, 3.0, 0.62), 6);
+    assert_eq!(dig(CELL, Pick, 1.2, 0.62), 6);
+    assert_eq!(dig(CELL, Pick, 1.8, 0.63), 6);
+    assert_eq!(dig(CELL, Pick, 1.8, 0.67), 7);
+    assert_eq!(dig(CELL, Hand, 3.0, 0.71), 8);
+    assert_eq!(dig(CELL, Pick, 0.6, 1.0), 9);
+    assert_eq!(dig([2, 2, 3], Hand, 0.3, 1.0), 10);
+}
+
+#[test]
 fn a_tool_goes_down_before_the_next_comes_up() {
     let mut s = Swing::default();
     whole(&mut s, block::WOOD_LOG, Pick, 60.0);

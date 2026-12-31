@@ -101,7 +101,6 @@ impl Swing {
     }
 
     pub fn step(&mut self, dt: f32) {
-        let begun = |a: &Work, b: &Work| a.cell == b.cell && a.held == b.held && a.blows == b.blows && b.progress >= a.progress;
         let Some(work) = self.work else {
             self.before = None;
             self.idle += dt;
@@ -123,12 +122,14 @@ impl Swing {
             }
             self.out = (self.out + dt * 9.0).min(1.0);
         }
-        let done = self.before.filter(|b| begun(b, &work));
-        if done.is_none() {
+        let previous = self.before.filter(|b| b.cell == work.cell && b.progress <= work.progress);
+        if !previous.is_some_and(|b| b.held == work.held && b.blows == work.blows) {
             self.low = self.lifts;
         }
-        let count = |w: &Work| (w.progress * w.blows as f32) as u32;
-        let met = count(&work) - done.map_or(0, |b| count(&b));
+        // A new tool can change the pace mid-block. Count only crossings
+        // since the last frame, using the current pace for both endpoints.
+        let count = |progress: f32| (progress * work.blows as f32) as u32;
+        let met = count(work.progress) - previous.map_or(0, |b| count(b.progress));
         self.met = self.met.wrapping_add(met);
         let way = work.progress * work.blows as f32;
         // From wherever the arm was, a new block never makes it jump.
