@@ -1179,8 +1179,7 @@ Add it with `DOCK_TOP` before the editor and pass the keys of the window to
 ### RichTextEditor
 
 Formatted text with fonts, colours, lists, links, pictures and tables. anyMail
-uses it with HTML, Texts with RTF. What RTF files can hold is in
-[librtf.md](../librtf.md).
+uses it with HTML. It also takes RTF, see [librtf.md](../librtf.md).
 
 ```rust
 // Files

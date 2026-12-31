@@ -9774,7 +9774,7 @@
   "{} is no text.": "{} n'est pas un texte.",
   "{} is too large for this program.": "{} est trop volumineux pour ce programme.",
   "Words {}, characters {}": "Mots {}, caractères {}",
-  "Write letters and other formatted texts": "Écrire des lettres et d'autres textes mis en forme",
+  "Write documents, and read and edit PDF files": "Rédiger des documents, lire et modifier des fichiers PDF",
   "LXE is unavailable. Reopen this app to set up LXE.": "La prise en charge de Linux est absente. Rouvrez l'application pour la configurer.",
   "LXE could not verify the installed files.": "Les fichiers Linux installés n'ont pas pu être vérifiés.",
   "AXE could not complete the request. See Details.": "L’opération Android n’a pas pu être terminée. Voir « Détails ».",

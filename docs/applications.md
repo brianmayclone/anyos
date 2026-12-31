@@ -14,7 +14,7 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 |---|---|
 | **System** | Installer, Keyboard, Runner, Settings, Updater, App Store, FTP Settings, VNC Settings |
 | **Utilities** | Activity Monitor, Calculator, Clipboard Manager, Clock, Font Viewer, Icon Browser, Notifications, Web Manager |
-| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), [anyCal](anycal.md), Notepad, Texts, [anyPage](anypage.md), PDF Editor, Diff, Markdown Viewer |
+| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), [anyCal](anycal.md), Notepad, [anyPage](anypage.md), Diff, Markdown Viewer |
 | **Internet** | Surf (Browser), anyMail, anyzilla (FTP) |
 | **Graphics** | Paint, Image Viewer |
 | **Development** | anyOS Studio, anyUI Demo, GL Demo |
@@ -584,44 +584,16 @@ Browse the system icon pack (`ico.pak`):
 ---
 
 ### anyPage
-**Writes documents with pages, tables and pictures**
+**Writes documents, and reads and edits PDF files**
 
 | | |
 |---|---|
 | ID | `com.anyos.anypage` |
 | Category | Productivity |
 
-Opens and saves DOCX, ODT, RTF and text files, opens DOC and Pages files, opens and changes PDF files. Formats,
-features and limits: [anypage.md](anypage.md).
-
----
-
-### PDF Editor
-**Reads and edits PDF files**
-
-| | |
-|---|---|
-| ID | `com.anyos.pdf-editor` |
-| Category | Productivity |
-
-Features:
-- Page overview, zoom, search, select and copy text, print
-- Text, highlights, underlines, freehand drawing, shapes, pictures, notes and a signature. They are saved as standard PDF annotations and stay editable
-- Move, rotate, insert and delete pages, add another PDF, save pages as a new file
-- Fill in text fields, tick boxes, radio buttons and choices
-- Correct a line of the page: choose a word, then **Edit text** or Enter
-- Undo and redo for every change
-
-Saving appends the changes to the file. Deleted content therefore stays in
-the file until the pages are saved as a new file.
-
-Limits: files with a password cannot be opened. Existing
-text changes line by line and does not flow into the next line. Scripts in
-forms do not run. A line above the page says
-when something cannot be shown correctly.
-
-The app builds on `libpdf`, `libpdfraster` and `libpdfedit`, see
-[libpdf-api.md](libpdf-api.md).
+Opens and saves DOCX, ODT, RTF and text files, opens DOC and Pages files, opens and changes PDF files. A double
+click on such a file starts anyPage, only plain text opens in Notepad. Formats, features and limits:
+[anypage.md](anypage.md).
 
 ---
 
@@ -912,27 +884,6 @@ cannot be opened.
 Settings has one window per user. Starting it again, also with a page such as
 `settings --update`, shows that page in the open window. Only a certificate
 opened from Finder gets its own window.
-
----
-
-### Texts
-**Letters and other formatted texts**
-
-| | |
-|---|---|
-| ID | `com.anyos.texts` |
-| Category | Productivity |
-| Capabilities | filesystem, dll, event, thread, pipe, shm, print |
-
-Opens and saves RTF files, and plain text in the encoding it was in:
-- Fonts, sizes, colours, alignment, lists, indents, spacing, links, PNG and JPEG pictures, tables
-- Find and replace (Ctrl+F, Ctrl+H), number of words and characters
-- Print and save as PDF
-- Before it saves, it names the parts of a file that it cannot keep, such as headers, and offers to save a copy
-- Links are not opened
-- Limits: no table inside of another one, columns of a table cannot be added, pictures keep their size
-
-What it reads and writes is in [librtf.md](librtf.md).
 
 ---
 

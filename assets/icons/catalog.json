@@ -275,10 +275,6 @@
     "apps/notepad/Icon.ico",
     "sysroot/System/media/icons/apps/notepad.ico"
   ],
-  "apps/texts": [
-    "apps/texts/Icon.ico",
-    "sysroot/System/media/icons/apps/texts.ico"
-  ],
   "apps/notifications": [
     "apps/notifications/Icon.ico"
   ],
@@ -290,9 +286,6 @@
   ],
   "apps/vnc-settings": [
     "apps/vnc-settings/Icon.ico"
-  ],
-  "apps/pdfeditor": [
-    "apps/pdfeditor/Icon.ico"
   ],
   "apps/screenshot": [
     "apps/screenshot/Icon.ico",

@@ -3,7 +3,7 @@
 anyPage is one program for documents with pages: it writes letters, reports and books, and
 it opens and edits PDF files. It looks calm: pages in the middle, one bar on top, an
 inspector on the right that follows the selection, thumbnails or the table of contents
-on the left. It replaces Texts and PDF Editor once it does everything that they do.
+on the left. It took the place of Texts and PDF Editor, which were never released.
 
 This plan says what is built and in which order. What works is listed in
 `docs/anypage.md` as soon as there is something to list. Nothing here is a promise.
@@ -134,8 +134,7 @@ Each is finished, reviewed and on `main` before the next one begins.
 3. Changes with undo, caret and selection in `libdocument`
 4. `libpages` out of PDF Editor, after its release
 5. `apps/anypage` with bar and inspector, RTF bridge, PDF files
-6. Texts and PDF Editor go: the update moves file types, Dock and recent files, and
-   keeps a choice of the user
+6. Texts and PDF Editor go, their files open in anyPage
 
 ## Files of others
 
