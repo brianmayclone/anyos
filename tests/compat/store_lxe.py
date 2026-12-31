@@ -483,14 +483,22 @@ def main():
                     for key in ("x", "y", "o", "o", "m"):
                         guest.key(key)
                     time.sleep(.7)
-                    install()
+                    denied = install()
                     time.sleep(3)
                     guest.key("esc")
-                    guest.wait(rb"\[ERROR\] Administrator approval")
+                    guest.wait(rb"\[ERROR\]\s+Administrator approval")
+                    guest.wait(rb"lxe exit: tid=" + denied + rb" parent=\d+ code=77 ", 10)
                     time.sleep(1)
                     guest.screenshot("denied")
                     check(b"linux base ready" not in guest.log.read_bytes(), "LXE set up without approval")
-                installer = install(retry=args.package in ("xzoom", "offline"))
+                retry = args.package in ("xzoom", "offline")
+                installer = install(retry=retry)
+                if retry:
+                    log = guest.log.read_bytes()
+                    check(re.findall(rb"spawn: '/System/bin/lxe' -> T(\d+) ", log) == [denied, installer],
+                          "expected one cancelled request and one retry")
+                    check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+", log),
+                          "unexpected alert before retry")
                 guest.screenshot("runtime-approval")
                 click(620, 505)
                 guest.wait(rb"LXE-PROGRESS fetch ", 180)

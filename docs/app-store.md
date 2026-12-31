@@ -495,14 +495,18 @@ rustc +stable --edition 2021 --test tests/compat/store_market.rs -o /tmp/store-m
 cargo +stable test --release --features host --target x86_64-unknown-linux-gnu --manifest-path libs/libmxecore/Cargo.toml --lib
 python3 tests/compat/store_mxe.py --output build/store-mxe
 python3 tests/compat/store_mxe_download.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-office
-python3 tests/compat/store_lxe.py build/anyos-uefi.img
+python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package xzoom --nvme
 python3 tests/compat/store_lxe.py build/anyos-uefi.img --package code
 python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package claude-progress
 python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package local-cancel --nvme
 python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package chrome-cancel --nvme
 ```
 
-The two cancellation checks use an empty Downloads folder and a dummy
+The XZoom check declines the first Linux request (exit 77) and retries
+directly from Get. It expects no alert or extra LXE launch between the two
+attempts. After approval it checks installation and the first XZoom window.
+
+The two file cancellation checks use an empty Downloads folder and a dummy
 file with a long name containing spaces. They decline the first LXE request, then check
 that retrying opens the file picker before a second LXE invocation.
 A missing approval should leave one neutral status line with the retry
