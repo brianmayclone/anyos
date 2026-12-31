@@ -19,6 +19,9 @@
 //! | `survey.rs` | What such a driver says about its card, for a start that only looks |
 //! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
 //! | `requests.rs` | What a driver with 3D asks for |
+//! | `errorlog.rs` | What the driver writes about errors of its card |
+//! | `keys.rs` | Registry keys that the driver makes |
+//! | `tokens.rs`, `identity.rs` | On whose behalf the driver is called |
 //! | `proof.rs` | Draws and reads back, to see whether a card works |
 //! | `trial_engine.rs` | For guests with a test driver only |
 mod abi;
@@ -29,6 +32,7 @@ mod callbacks;
 mod client;
 #[allow(dead_code)] // for programs, #3105
 mod engine;
+mod errorlog;
 mod ground;
 mod identity;
 mod keys;

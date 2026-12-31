@@ -87,7 +87,10 @@ impl<G: Ground> work::Queue for Paper<'_, G> {
                 match notice {
                     Notice::Done { number: n, node, .. } if node == self.line.node && reached(n, number) => return Ok(()),
                     Notice::Failed { number: n, status, .. } if n == number => return Err(work::Error::Failed(status)),
-                    Notice::PageFault { number: n, .. } if n == number => return Err(work::Error::Broken),
+                    // A driver that does not know the work gives the number 0.
+                    Notice::PageFault { number: n, node, .. } if n == number || (n == 0 && node == self.line.node) => {
+                        return Err(work::Error::Broken)
+                    }
                     _ => {}
                 }
             }

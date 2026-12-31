@@ -510,6 +510,13 @@ impl<G: Ground> Engine<G> {
     pub fn pages(&self, id: u32) -> Option<&[G::Pages]> {
         Some(&self.books.allocations.get(&id)?.pages)
     }
+    /// Addresses of the system: its windows, its paging buffer. Then in the memory of
+    /// the card its first table and all tables, and where the processor sees those.
+    pub fn layout(&self) -> (u64, u64, u64, u64, u64, u64) {
+        let (start, end) = self.books.pager.as_ref().map_or((0, 0), |p| p.windows());
+        let root = self.books.pager.as_ref().map_or(0, |p| p.tables().root().offset);
+        (start, end, self.line.address, root, self.books.base.offset, self.tables_shown.physical)
+    }
     pub fn card(&self) -> &Card {
         &self.books.card
     }

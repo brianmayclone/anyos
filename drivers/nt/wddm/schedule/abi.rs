@@ -79,7 +79,7 @@ pub const SUBMIT_AGAIN: u32 = 1 << 7;
 
 /// DXGKARG_SUBMITCOMMAND, for paging buffers
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Submit {
     pub context: u64,
     /// As the driver counts, see `memory::abi::SegmentId`: 0 is the computer.
