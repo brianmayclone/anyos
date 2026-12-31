@@ -7,10 +7,14 @@ extern crate alloc;
 
 pub mod calc;
 pub mod chart;
+pub mod collate;
+pub mod edit;
 pub mod formula;
+mod functions;
 pub mod loss;
 pub mod place;
 pub mod sheet;
+pub mod show;
 pub mod style;
 pub mod value;
 pub mod workbook;

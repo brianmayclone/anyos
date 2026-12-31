@@ -159,6 +159,33 @@ pub fn round(number: f64, decimals: i32) -> f64 {
     value(&digits, number < 0.0)
 }
 
+/// Cuts digits off, or goes away from zero if anything was cut off.
+pub fn cut(number: f64, decimals: i32, away: bool) -> f64 {
+    if number == 0.0 || !number.is_finite() || decimals > 330 {
+        return number;
+    }
+    let mut digits = Digits::of(number);
+    let keep = digits.point.saturating_add(decimals);
+    if keep >= digits.list.len() as i32 {
+        return number;
+    }
+    digits.list.truncate(keep.max(0) as usize);
+    if away {
+        // One more at the last place that is kept
+        let place = -decimals;
+        let step = Digits { list: alloc::vec![1], point: place + 1 };
+        if digits.list.is_empty() {
+            return value(&step, number < 0.0);
+        }
+        digits.list.resize(keep as usize, 0);
+        digits.list.push(9);
+        digits.round(decimals);
+    } else {
+        digits.trim();
+    }
+    value(&digits, number < 0.0)
+}
+
 fn value(digits: &Digits, minus: bool) -> f64 {
     let list: String = digits.list.iter().map(|d| (b'0' + d) as char).collect();
     let size: f64 = if list.is_empty() { 0.0 } else { format!("0.{list}e{}", digits.point).parse().unwrap_or(0.0) };
@@ -191,6 +218,13 @@ mod tests {
         assert_eq!(general(1.5, 20, Locale::of("de")), "1,5");
         assert_eq!(general(123456789012345.0, 20, en), "123456789012345");
         assert_eq!(general(1e15, 20, en), "1E+15");
+    }
+
+    #[test]
+    fn cutting() {
+        for (number, decimals, down, up) in [(3.14159, 2, 3.14, 3.15), (-3.14159, 2, -3.14, -3.15), (1999.0, -2, 1900.0, 2000.0), (5.0, -2, 0.0, 100.0), (2.5, 1, 2.5, 2.5), (0.001, 1, 0.0, 0.1), (9.99, 1, 9.9, 10.0), (4.35, 2, 4.35, 4.35), (76.9, 0, 76.0, 77.0)] {
+            assert_eq!((cut(number, decimals, false), cut(number, decimals, true)), (down, up), "{number} {decimals}");
+        }
     }
 
     #[test]

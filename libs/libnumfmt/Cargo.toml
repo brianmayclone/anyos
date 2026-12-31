@@ -6,5 +6,3 @@ description = "Number formats of spreadsheets, dates, and numbers as people type
 
 [dependencies]
 libm = "=0.2.16"
-
-[workspace]

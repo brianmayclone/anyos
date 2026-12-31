@@ -7,6 +7,3 @@ description = "Workbooks: cells, formulas, recalculation and changes, without a 
 [dependencies]
 libm = "=0.2.16"
 libnumfmt = { path = "../libnumfmt" }
-libpdfwrite = { path = "../libpdfwrite" }
-
-[workspace]

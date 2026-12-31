@@ -8,5 +8,3 @@ description = "OpenDocument spreadsheets, read and written"
 libnumfmt = { path = "../libnumfmt" }
 libopc = { path = "../libopc" }
 libsheet = { path = "../libsheet" }
-
-[workspace]

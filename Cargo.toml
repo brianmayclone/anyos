@@ -3,6 +3,9 @@ members = [
   # Not yet used by a program
   "libs/libole",
   "libs/libopc",
+  "libs/libcsv",
+  "libs/libods",
+  "libs/libxlsx",
   "kernel",
   # All user-space programs (built together via cargo build --workspace)
   "bin/*",

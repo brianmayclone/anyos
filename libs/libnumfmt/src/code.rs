@@ -95,6 +95,49 @@ pub fn decimals(code: &str) -> Option<usize> {
     Some(point.map_or(0, |at| parts[at..].iter().take_while(|p| !matches!(p, Part::Exponent(_))).filter(|p| matches!(p, Part::Digit(_))).count()))
 }
 
+/// Formats inside TEXT are written in the language of the user, `TT.MM.JJJJ` or `#.##0,00`.
+/// English letters are understood as well.
+pub fn from_local(code: &str, locale: &crate::Locale) -> String {
+    let (day, year) = match locale.language {
+        "de" | "gsw" => ('t', 'j'),
+        "fr" => ('j', 'a'),
+        "it" => ('g', 'a'),
+        "es" => ('d', 'a'),
+        "pl" => ('d', 'r'),
+        _ => return String::from(code),
+    };
+    let mut quoted = false;
+    let mut bare = code.chars().filter(|c| {
+        quoted ^= *c == '"';
+        !quoted
+    });
+    let digits = bare.any(|c| matches!(c, '0' | '#'));
+    let mut result = String::new();
+    let mut quoted = false;
+    let mut letters = code.chars().peekable();
+    while let Some(c) = letters.next() {
+        quoted ^= c == '"';
+        let lower = c.to_ascii_lowercase();
+        if c == '\\' {
+            result.push(c);
+            result.extend(letters.next());
+        } else if quoted {
+            result.push(c);
+        } else if digits && c == locale.decimal {
+            result.push('.');
+        } else if digits && (c == locale.group || c == ' ' && locale.group == '\u{a0}' && letters.peek().is_some_and(|n| matches!(n, '0' | '#'))) {
+            result.push(',');
+        } else if lower == day {
+            result.push('d');
+        } else if lower == year && !letters.peek().is_some_and(|n| matches!(n, '/' | 'M')) {
+            result.push('y');
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
 /// The parts of a format, one section for each `;`, at most four.
 pub fn parse(code: &str) -> Vec<Section> {
     let code: String = code.chars().take(LONGEST).collect();
