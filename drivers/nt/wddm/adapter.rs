@@ -349,7 +349,8 @@ impl Adapter {
                 busy = true;
             }
         }
-        while let Some((dpc, a, b)) = domain.call() {
+        for _ in 0..domain.queued() {
+            let Some((dpc, a, b)) = domain.call() else { break };
             context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
             busy = true;
         }

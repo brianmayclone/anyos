@@ -19,6 +19,8 @@ pub(super) struct Domain {
     /// Wakes the thread that runs interrupts and deferred calls.
     pub(super) line: Line,
     calls: Spinlock<VecDeque<(usize, u64, u64)>>,
+    /// How many of them ran, for the trace
+    ran: AtomicU32,
     pub(super) timers: super::system::Timers,
 }
 
@@ -80,6 +82,7 @@ impl Domain {
             dead: AtomicBool::new(false),
             line: Line::default(),
             calls: Spinlock::new(VecDeque::new()),
+            ran: AtomicU32::new(0),
             timers: Spinlock::new(Vec::new()),
         }
     }
@@ -100,7 +103,16 @@ impl Domain {
     }
     /// The next queued KDPC with its two arguments
     pub(super) fn call(&self) -> Option<(usize, u64, u64)> {
-        self.calls.lock().pop_front()
+        let next = self.calls.lock().pop_front();
+        if next.is_some() {
+            self.ran.fetch_add(1, Ordering::Relaxed);
+        }
+        next
+    }
+    /// How many are queued now. One may queue itself again while it runs, and has to
+    /// leave the gate to the threads in between: it may wait for one of them.
+    pub(super) fn queued(&self) -> usize {
+        self.calls.lock().len()
     }
 }
 
@@ -176,6 +188,9 @@ pub(super) extern "C" fn watch() {
                 tid, state, c.irql.load(Ordering::Relaxed),
                 domain.gate.is_owned_by_thread(tid), rip
             );
+            if domain.line.thread.load(Ordering::Relaxed) == tid {
+                crate::serial_println!("NT driver:   {} deferred calls so far", domain.ran.load(Ordering::Relaxed));
+            }
             if domain.gate.is_owned_by_thread(tid) {
                 show_calls(rsp);
             }
