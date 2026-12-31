@@ -34,6 +34,20 @@ fn next_run(bits: &[u8], span: &Range<usize>, at: usize) -> Option<Range<usize>>
 }
 
 impl ExFatFs {
+    /// Only local drives with ordered writeback separate the FAT from the
+    /// entries and track when a removed entry has reached the medium.
+    pub(super) fn ordered_entries(&self) -> bool {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let disk = self.device_id as u8;
+            (disk as usize) < crate::fs::blockcache::MAX_DISKS
+                && crate::fs::blockcache::is_ready()
+                && !crate::drivers::storage::network_block::owns(disk)
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        { false }
+    }
+
     /// Put changed sectors of the FAT and the bitmap into the sector cache.
     pub(super) fn store_tables(&mut self) -> Result<(), FsError> {
         let mut at = 0;

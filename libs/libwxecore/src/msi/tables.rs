@@ -32,3 +32,13 @@ fn custom_tables() {
     assert!(custom("!Wix4XmlConfig") && custom("!_sqlAction"));
     assert!(!custom("!IniFile") && !custom("!MsiEmbeddedChainer") && !custom("!ISRegistry") && !custom("Data"));
 }
+
+// Only report names from the fixed MSI schema. Custom stream names and
+// their contents come from the installer and may include private data.
+#[cfg(feature = "msi-snapshot-trace")]
+pub(super) fn trace_rejection(key: &str, bytes: usize) {
+    if let Some(name) = key.strip_prefix('!').filter(|name| STANDARD.contains(name)) {
+        let line = alloc::format!("[wxe-msi] unsupported table {name} bytes={bytes}\n");
+        anyos_std::fs::write(2, line.as_bytes());
+    }
+}

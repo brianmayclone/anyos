@@ -5,7 +5,7 @@ use super::{ahci, blockdev, has_io_override, Attachment};
 pub(super) fn flush(attachment: Attachment) -> bool {
     let disk = attachment.disk;
     let done = if ahci::hotplug::owns(disk) {
-        ahci::flush_disk(disk)
+        super::answered(ahci::flush_disk(disk))
     } else if let Some(done) = crate::drivers::usb::storage::flush(attachment) {
         done
     } else {

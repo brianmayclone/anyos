@@ -169,6 +169,7 @@
 #define SYS_TCP_LISTEN         132
 #define SYS_TCP_ACCEPT         133
 #define SYS_TCP_LIST           134
+#define SYS_TCP_LIST_EXT       751
 
 /* ---- GPU acceleration ---- */
 #define SYS_GPU_HAS_ACCEL      135

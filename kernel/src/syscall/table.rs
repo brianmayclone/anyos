@@ -163,6 +163,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_TCP_ACCEPT, "tcp_accept"),
     (SYS_TCP_ACCEPT_NOWAIT, "tcp_accept_nowait"),
     (SYS_TCP_LIST, "tcp_list"),
+    (SYS_TCP_LIST_EXT, "tcp_list_ext"),
     (SYS_UDP_LIST, "udp_list"),
     (SYS_NET_STATS, "net_stats"),
     (SYS_PIPE_BYTES_AVAILABLE, "pipe_bytes_available"),

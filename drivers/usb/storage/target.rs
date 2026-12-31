@@ -15,5 +15,5 @@ pub(crate) fn flush(attachment: crate::drivers::storage::Attachment) -> Option<b
     }
     // SYNCHRONIZE CACHE has no data phase. Even a successful BOT status
     // cannot account for a nonzero residue. UAS returns zero on success.
-    Some(synchronize(dev) == Ok(0))
+    Some(crate::drivers::storage::answered(synchronize(dev) == Ok(0)))
 }

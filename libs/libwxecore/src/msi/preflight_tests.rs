@@ -176,3 +176,32 @@ fn live_directory_after_cost_without_early_actions() {
     assert_eq!(plan(&db, &options).unwrap().files.len(), 2);
     assert!(!accepts(&with_location("[MISSING]", "", 1001), &options));
 }
+
+#[test]
+fn extension_and_verb_need_registration_before_payload_access() {
+    let input = std::fs::read(std::env::var("WXE_TEST_MSI").unwrap()).unwrap();
+    let mut db = compound::decode(&input).unwrap();
+    let options = Options {
+        registry: true,
+        deferred: true,
+        ..Options::default()
+    };
+    let component = word(&db["!Component"], 0).unwrap() as u16;
+    let feature = word(&db["!Feature"], 0).unwrap() as u16;
+    let ext = add_text(&mut db, "demo");
+    let prog = add_text(&mut db, "Example.demo");
+    let verb = add_text(&mut db, "open");
+    let args = add_text(&mut db, r#""%1""#);
+    for (name, row) in [
+        ("!Extension", [ext, component, prog, 0, feature]),
+        ("!Verb", [ext, verb, 0, 0, args]),
+    ] {
+        db.insert(name.into(), Vec::new());
+        assert_eq!(plan(&db, &options).unwrap().files.len(), 2);
+        db.insert(name.into(), row.into_iter().flat_map(u16::to_le_bytes).collect());
+        assert!(plan_with::<Vec<u8>>(&db, &options, |_| {
+            panic!("unsupported association must fail before payload access")
+        }).is_none());
+        db.remove(name);
+    }
+}

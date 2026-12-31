@@ -79,7 +79,12 @@ fn lookup(
     if !wanted() {
         return Err(CANCELLED);
     }
-    let Some(value) = microsoft::manifest(id, market, &bytes.ok_or(OFFLINE)?) else {
+    // Skip an oversized listing like other unsupported metadata. A retry
+    // cannot make that product fit the parser's limits.
+    let store_http::Response::Complete(bytes) = bytes.ok_or(OFFLINE)? else {
+        return Ok(None);
+    };
+    let Some(value) = microsoft::manifest(id, market, &bytes) else {
         return Ok(None);
     };
     cached(|entries| remember(entries, market, &value, uptime_ms()));
@@ -127,7 +132,10 @@ pub fn search(
     if !wanted() {
         return Err(CANCELLED);
     }
-    let ids = microsoft::search(&rows.ok_or(OFFLINE)?).ok_or("Invalid search response")?;
+    let store_http::Response::Complete(rows) = rows.ok_or(OFFLINE)? else {
+        return Err("Invalid search response");
+    };
+    let ids = microsoft::search(&rows).ok_or("Invalid search response")?;
     let mut products = Vec::new();
     let mut unavailable = false;
     for id in ids {

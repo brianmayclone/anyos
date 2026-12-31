@@ -52,6 +52,12 @@ thread_local! {
     static SWITCH: Cell<&'static str> = const { Cell::new("") };
     static SENT: Cell<u32> = const { Cell::new(0) };
     static CONFIRMATIONS: Cell<u32> = const { Cell::new(0) };
+    static ANSWERS: Cell<u32> = const { Cell::new(0) };
+}
+
+fn answered(ok: bool) -> bool {
+    ANSWERS.set(ANSWERS.get() + ok as u32);
+    ok
 }
 
 fn replace(at: &str) {
@@ -122,7 +128,7 @@ mod ahci {
 
 mod drivers {
     pub mod storage {
-        pub(crate) use crate::Attachment;
+        pub(crate) use crate::{answered, Attachment};
         pub(crate) fn flush_disk_checked(disk: u8) -> bool {
             Attachment::capture(disk).flush()
         }
@@ -188,7 +194,9 @@ fn usb_and_sata_propagate_device_status() {
                 reply: Some(ok),
                 ..DEVICE.get()
             });
+            ANSWERS.set(0);
             assert_eq!(flush(), ok);
+            assert_eq!(ANSWERS.get(), ok as u32);
         }
     }
 }
@@ -202,7 +210,9 @@ fn sd_still_requires_a_registered_handler() {
             handler,
             ..DEVICE.get()
         });
+        ANSWERS.set(0);
         assert_eq!(flush(), handler);
+        assert_eq!(ANSWERS.get(), 0, "no command was sent");
     }
 }
 

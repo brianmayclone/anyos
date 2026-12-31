@@ -515,9 +515,14 @@ mod tests {
 
     #[test]
     fn skip_oversized_setup_before_ranking() {
+        let at_limit = SAMPLE.replace(
+            r#""Architecture""#,
+            r#""InstallerSize":536870912,"Architecture""#,
+        );
+        assert_eq!(manifest(ID, "DE", at_limit.as_bytes()).unwrap().size, 512 * 1024 * 1024);
         let too_big = SAMPLE.replace(
             r#""Architecture""#,
-            r#""InstallerSize":268435457,"Architecture""#,
+            r#""InstallerSize":536870913,"Architecture""#,
         );
         assert!(manifest(ID, "DE", too_big.as_bytes()).is_none());
         let choices=too_big.replace(r#""Installers":["#,r#""Installers":[{"InstallerType":"exe","Architecture":"x86","InstallerSize":123,"Scope":"user","Markets":{"AllowedMarkets":["DE"]},"DownloadCommandProhibited":false,"InstallerUrl":"https://example.org/setup.exe","InstallerSha256":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"},"#);

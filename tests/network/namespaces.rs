@@ -36,6 +36,9 @@ impl Stack {
         }
         let listener = net::tcp_listen(PORT, 4);
         assert_ne!(listener, ERROR);
+        let owner = net::tcp_list().into_iter().find(|c| c.local_port == PORT && c.state == 8).unwrap();
+        assert_eq!(owner.owner_tid, process::getpid());
+        assert!(net::program_listens("netnstest", PORT));
         assert_eq!(net::tcp_listen(PORT, 4), ERROR);
         assert_eq!(net::udp_bind(PORT), 0);
         assert_eq!(net::udp_bind(PORT), ERROR);

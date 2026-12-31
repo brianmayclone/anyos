@@ -13,11 +13,20 @@ use libhttpwire::{
 
 const BASE: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/";
 const MAX_HEAD: usize = 32 * 1024;
-pub(crate) const MAX_FILE: usize = 256 * 1024 * 1024;
+pub(crate) const MAX_FILE: usize = 512 * 1024 * 1024;
 const DOWNLOAD_BASE_MS: u32 = 300_000;
-// Allow one extra millisecond per 64 accepted bytes. The cap for a 256 MiB
-// file is just under 75 minutes. A trickle cannot reset the whole deadline.
+// Only the first 256 MiB earn extra time. Even larger installers must
+// finish in under 75 minutes, regardless of how often data arrives.
+const TIMED_BYTES: usize = 256 * 1024 * 1024;
 const BYTES_PER_MS: usize = 64;
+
+/// An oversized response is distinct from a failed transfer. Never expose
+/// a partial body to a catalog parser or installer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Response<T> {
+    Complete(T),
+    TooLarge,
+}
 
 pub fn catalog(
     path: &str,
@@ -25,7 +34,7 @@ pub fn catalog(
     max: usize,
     budget: u32,
     wanted: fn() -> bool,
-) -> Option<Vec<u8>> {
+) -> Option<Response<Vec<u8>>> {
     if path.is_empty()
         || path.len() > 256
         || path.starts_with('/')
@@ -40,14 +49,17 @@ pub fn catalog(
     let url = Url::parse(&format!("{BASE}{path}")).ok()?;
     let transfer = Transfer::new(max.min(512 * 1024), budget.min(20_000), wanted, true);
     let mut result = Vec::new();
-    transfer.run(url, post, |part, _| {
+    let response = transfer.run(url, post, |part, _| {
         if result.try_reserve(part.len()).is_err() {
             return false;
         }
         result.extend_from_slice(part);
         true
     })?;
-    Some(result)
+    Some(match response {
+        Response::Complete(()) => Response::Complete(result),
+        Response::TooLarge => Response::TooLarge,
+    })
 }
 
 pub fn download(url: &str, chunk: impl FnMut(&[u8], Option<u64>) -> bool) -> bool {
@@ -59,7 +71,7 @@ pub fn download(url: &str, chunk: impl FnMut(&[u8], Option<u64>) -> bool) -> boo
     };
     Transfer::new(MAX_FILE, DOWNLOAD_BASE_MS, || true, false)
         .run(url, None, chunk)
-        .is_some()
+        == Some(Response::Complete(()))
 }
 
 fn valid_address(text: &str) -> bool {
@@ -118,6 +130,25 @@ fn framing(head: &Head) -> Option<Body> {
     head.body("GET").filter(|b| !matches!(b, Body::Open))
 }
 
+// Length counts the remaining payload. For chunked responses only the
+// decoded bytes count, even when a chunk spans several reads.
+fn decode_part(
+    body: &mut Body,
+    input: &[u8],
+    decoded: &mut Vec<u8>,
+    remaining: usize,
+) -> Option<Response<()>> {
+    decoded.clear();
+    if matches!(body, Body::Length(n) if *n > remaining as u64) {
+        return Some(Response::TooLarge);
+    }
+    body.feed(input, decoded)?;
+    if decoded.len() > remaining {
+        return Some(Response::TooLarge);
+    }
+    Some(Response::Complete(()))
+}
+
 struct Transfer {
     max: usize,
     start: u32,
@@ -144,7 +175,7 @@ impl Transfer {
         if self.catalog {
             return 0;
         }
-        let bytes = received.min(MAX_FILE);
+        let bytes = received.min(TIMED_BYTES);
         let extra = (bytes / BYTES_PER_MS).saturating_sub(self.accepted / BYTES_PER_MS) as u32;
         self.accepted = self.accepted.max(bytes);
         self.budget = self.budget.saturating_add(extra);
@@ -217,7 +248,7 @@ impl Transfer {
         mut url: Url,
         post: Option<&str>,
         mut chunk: impl FnMut(&[u8], Option<u64>) -> bool,
-    ) -> Option<()> {
+    ) -> Option<Response<()>> {
         let mut buf = vec![0; MAX_HEAD];
         for hop in 0..=4 {
             let mut conn = self.request(&url, post)?;
@@ -244,7 +275,6 @@ impl Transfer {
             }
             let mut body = framing(&head)?;
             let total = match &body {
-                Body::Length(n) if *n > self.max as u64 => return None,
                 Body::Length(n) => Some(*n),
                 _ => None,
             };
@@ -252,10 +282,12 @@ impl Transfer {
             let mut decoded = Vec::with_capacity(MAX_HEAD);
             let mut input = &buf[end..used];
             loop {
-                decoded.clear();
-                body.feed(input, &mut decoded)?;
+                let remaining = self.max - received;
+                if decode_part(&mut body, input, &mut decoded, remaining)? == Response::TooLarge {
+                    return Some(Response::TooLarge);
+                }
                 received += decoded.len();
-                if received > self.max || (!decoded.is_empty() && !chunk(&decoded, total)) {
+                if !decoded.is_empty() && !chunk(&decoded, total) {
                     return None;
                 }
                 let extra = self.accept(received);
@@ -267,7 +299,7 @@ impl Transfer {
                 let _ = extra;
                 if body.done() {
                     self.remaining()?;
-                    return (received > 0).then_some(());
+                    return (received > 0).then_some(Response::Complete(()));
                 }
                 let n = self.read(&mut conn, &mut buf)?;
                 input = &buf[..n];
@@ -294,7 +326,9 @@ mod tests {
         assert_eq!(file.time_left(edge + 1), None);
         assert_eq!(file.accept(3_846_144), 60_095);
         assert_eq!(file.time_left(edge + 30_000), Some(30_096));
-        file.accept(usize::MAX);
+        file.accept(TIMED_BYTES);
+        assert_eq!(file.accept(MAX_FILE), 0);
+        assert_eq!(file.time_left(edge + 4_194_303), Some(1));
         assert_eq!(file.time_left(edge + 4_194_304), None);
         let mut catalog = Transfer::new(524288, 20_000, || true, true);
         catalog.start = 100;
@@ -338,6 +372,19 @@ mod tests {
             "https://files.sumatrapdfreader.org.example.org/setup.exe"
         )
         .is_none());
+    }
+
+    #[test]
+    fn oversized_bodies_are_distinct_from_invalid_framing() {
+        let mut part = Vec::new();
+        let mut fixed = Body::Length(4);
+        assert_eq!(decode_part(&mut fixed, b"", &mut part, 3), Some(Response::TooLarge));
+        assert_eq!(decode_part(&mut fixed, b"abcd", &mut part, 4), Some(Response::Complete(())));
+        let head = Head::parse(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+        let mut chunks = framing(&head).unwrap();
+        assert_eq!(decode_part(&mut chunks, b"4\r\nab", &mut part, 3), Some(Response::Complete(())));
+        assert_eq!(decode_part(&mut chunks, b"cd\r\n0\r\n\r\n", &mut part, 1), Some(Response::TooLarge));
+        assert_eq!(decode_part(&mut framing(&head).unwrap(), b"X", &mut part, 3), None);
     }
 
     #[test]

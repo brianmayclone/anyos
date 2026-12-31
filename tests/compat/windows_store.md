@@ -13,6 +13,27 @@ below. Record the build, account role, package ID, source, version and full
 digest. Keep the system prompt and final Store state in separate screenshots.
 Do not include account details or credentials in reports.
 
+## Offline retry and oversized product information (#3045)
+
+Use a fresh image containing the updated Store and an English 1024×768
+desktop. The test requires Pillow and sends the searches `pdf24 creator`
+and `putty` to the German Microsoft catalog.
+
+```sh
+python3 tests/compat/store_catalog_retry.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-catalog-retry
+```
+
+With the virtual link down, the first search must offer **Retry**. After
+reconnecting, retrying the same query must show **No free Microsoft Store
+results**. The PuTTY search must then show **Microsoft Store included**
+and a result. The test checks the button fill and label positions and saves
+the three states as `offline`, `skipped` and `included`. It never chooses Get.
+
+This is a live catalog check. On 31 December 2026 the manifest for
+`XPFD51H3VQZFM0` exceeded 512 KiB. If the results change, inspect the
+screenshots and check the current manifest before diagnosing a regression.
+The library tests cover fixed and chunked response limits independently.
+
 ## Keyboard search
 
 Use an offline English desktop with online search enabled. Type `putty`
@@ -80,6 +101,30 @@ Press Space and compare the detail title with the last focused result.
 Check that no installer starts. Repeat on the second results page.
 Press Alt+Left and verify that the search text, page number and visible
 results match those before opening the detail page.
+
+## Switch between PuTTY installer sources (#2899)
+
+Use a fresh English 1024×768 profile with the bundled WinGet catalog,
+network access and Pillow. This check submits `putty` once to Microsoft,
+then disconnects the guest network before repeating the search.
+
+```sh
+python3 tests/compat/store_sources.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-sources
+```
+
+The test opens the Windows review using the keyboard and dismisses it
+with Escape five times. Inspect the source lines in `verify-local.png`
+(WinGet), `verify-live.png` (Microsoft Store) and `verify-restored.png`
+(WinGet again after turning off online search). Re-enabling the option
+should leave WinGet selected in `verify-enabled.png`. The disconnected
+search should show Retry in `verify-retry.png` and still offer the same
+WinGet installer in `verify-offline.png`. The automated checks
+compare the source label widths, the product, publisher and version
+area, and the restored review body. They also check the log for unexpected
+installer activity. No installation is approved.
+
+Both catalogs listed PuTTY 0.85.0.0 on 31 December 2026. A change to
+either listing or to the English layout requires reviewing the captures.
 
 ## Slow transfers
 
@@ -162,6 +207,22 @@ alone cannot verify this transition.
    cancellation message and the same installed edition.
 4. Choose **Remove** again and approve. Check both engines against the
    recorded installer architecture. Confirm successful removal and **Get**.
+
+For step 1 on x64, run the following check in a clean English 1024×768
+guest with network access and Pillow.
+
+```sh
+python3 tests/compat/store_msi_cancel.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-msi-cancel
+```
+
+The test compares the visible PuTTY 0.85.0.0 review with the previously
+inspected pixels before requesting a download. If the review changes,
+inspect the product, publisher, version, source and terms before updating
+the reference. Check `verify-prompt.png` for the System32 command,
+`verify-cancelled.png` for cancellation and `verify-returned.png` for
+**Get**. The test compares the button with the original **Get** and
+requires status 1602 from both the x64 engine and its parent. It never
+enters an administrator password.
 
 Run the x86 case separately with a matching package. A successful x64 run
 only verifies the x64 row.

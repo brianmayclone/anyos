@@ -1094,5 +1094,6 @@ fn write(disk: u8, lba: u32, count: u32, data: &[u8]) -> bool {
 }
 pub(crate) fn flush(disk: u8) -> Option<bool> {
     let (a, to) = adapter(disk)?;
-    Some(a.run(to, &[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], None, None))
+    let ok = a.run(to, &[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], None, None);
+    Some(crate::drivers::storage::answered(ok))
 }

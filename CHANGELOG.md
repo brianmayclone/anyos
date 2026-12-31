@@ -8,6 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Linux programs such as Geany that ended at once after an interrupted installation start again. LXE makes up for the missing steps at the next start, without a question (#2951).
 - `lxe init` no longer ends with an error of `passwd` when you set up Linux with your own administrator account (#3001).
+- Linux programs that look at an open file through `/proc/self/fd` or `/dev/stdin` see the file instead of a link (#2852).
 - Drag files from Finder into Linux programs that accept file drops. Only files in shared folders are offered (#2865).
 - The Store recognizes the updated LibreOffice 26.8.4 download for Apple Silicon and verifies its new size and checksum (#3020).
 - On a computer with little memory, a program that starts many short copies of itself no longer ends with an error. It waits until the memory of the ended copies is free again (#2447).
@@ -30,12 +31,14 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Files and folders
 
+- On local exFAT drives, replacing a file no longer forces an extra drive flush when both names fit in the same sector (#2888).
 - Finder asks for approval when copying to the shared Applications or Library folder, regardless of capitalization. It reports when the copy was cancelled (#2813).
 - Finder and the desktop keep file permissions when copying between locations on exFAT, subject to stricter destination permissions (#3024).
 - In Finder, Ctrl+A now selects all files in icon view. Dragging a selected row in list view carries the whole selection. Clicking without dragging selects just that row (#2870, #2871).
 
 ### Services and web server
 
+- `netstat -tlp` and the service settings now use the full thread number to identify a TCP listener (#3036).
 - `netstat -ulp` now shows the correct UDP owner even when the thread number exceeds 65535 (#2851).
 - The service manager and the web manager ask for the password of an administrator. Changes no longer need the rescue account (#2813).
 - The web server gives up administrator rights before it answers visitors. It publishes only folders that everybody may read (#2813).
@@ -43,6 +46,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Power
 
+- Restarting or switching off no longer hangs on the last picture while programs still write a lot to a SATA disk. If no disk answers for two minutes, the computer goes off or restarts without the last writes.
 - Programs that draw 3D with the processor wake it less often. In a VM with 8 processors each drawing thread of GL Demo woke up at most 122 instead of up to 723 times per second, at the same frame rate (#2709).
 - Closing 3D output drawn by the processor waits for its drawing threads before their memory is released (#3033).
 
@@ -62,6 +66,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- Microsoft Store searches skip oversized product listings without reporting a connection failure (#3045).
+- The Store can download classic Windows installers up to 512 MiB. The previous limit was 256 MiB (#3038).
 - The Debian catalog now shows Dust Racing 2D and KDE Connect instead of their level editor and SMS helper (#2322).
 - Use the keyboard to search the Microsoft Store, switch between editions and review an installation (#2899).
 - The Store opens Mousepad when its package also installs a settings tool. App icons can load again when the network returns (#2996, #2997, #2998).
@@ -69,6 +75,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- 32-bit Windows DLLs can release cached C++ type names when they unload without a separately installed Visual C++ runtime. The built-in runtime also copies and releases exception messages (#3040).
+- Windows installers that append a file name to a directory keep the final backslash when normalizing the directory with PathAllocCanonicalize or PathCchCanonicalizeEx (#3044).
+- Windows installers can look up more than 16 kinds of controls in one XML query. The limit remains 32 steps in total (#3042).
 - 32-bit .NET programs can wait for a program that they started (#3034).
 - Windows programs can start another program by its name when they say in which folder it is (#3032).
 - Enter confirms a Windows dialog even when a check box has the focus. Until now it changed the mark (#3011).

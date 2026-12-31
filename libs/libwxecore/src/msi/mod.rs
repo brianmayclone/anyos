@@ -883,6 +883,8 @@ fn plan_with<T: Content>(
                     | "!InstallExecuteSequence"
             )
         {
+            #[cfg(feature = "msi-snapshot-trace")]
+            tables::trace_rejection(key, value.len());
             return None;
         }
     }
