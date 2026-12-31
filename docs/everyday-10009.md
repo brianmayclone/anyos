@@ -214,7 +214,7 @@ Standardauflösung von 720p60 auf 1080p. Nach dem Schließen und erneutem
 Start über das Appmenü zeigte NewPipe weiterhin 1080p. Anschließend
 stellte ich 720p60 wieder ein. Beide Fenster schlossen mit Status 0.
 Der Test belegt nur das Speichern der Einstellung. Kanalgruppen und
-Wiedergabe bleiben für diese Version ungeprüft.
+Wiedergabe wurden in diesem Durchgang nicht geprüft.
 
 ## Auswertung
 
