@@ -14,6 +14,7 @@ mod gpo;
 mod introduction;
 mod sysvol;
 mod layout;
+mod look;
 mod module_loader;
 mod page_apps;
 mod page_dashboard;

@@ -645,56 +645,16 @@ fn time_zone(page: &ui::View) -> (ui::Label, Option<Map>) {
 }
 
 fn appearance(page: &ui::View) {
-    let tc = ui::theme::colors();
-    let light = ui::theme::is_light();
     heading(page, include_bytes!("introduction/look.png"), hero(),
         t("Choose your look"), t("You can change it at any time in Settings under Display."));
     let wide = (page_width() - 120) / 2;
-    let size = (wide, wide * 142 / 220);
     // The picture and its name are in the middle of the room below the texts.
     let (start, room) = body();
-    let top = (start + room.saturating_sub(size.1 + 40) / 2) as i32;
-    let looks: [(&str, &[u8], bool); 2] = [
-        ("Light", include_bytes!("introduction/look-light.png"), true),
-        ("Dark", include_bytes!("introduction/look-dark.png"), false),
-    ];
-    for (n, (name, picture, value)) in looks.into_iter().enumerate() {
-        let x = 44 + n as i32 * (wide as i32 + 32);
-        let chosen = value == light;
-        // A ring around the chosen picture
-        let ring = ui::View::new();
-        ring.set_position(x - 5, top - 5);
-        ring.set_size(size.0 + 10, size.1 + 10);
-        ring.set_style(ui::STYLE_RADIUS, 14);
-        ring.set_color(if chosen { tc.accent } else { tc.window_bg });
-        page.add(&ring);
-        let gap = ui::View::new();
-        gap.set_position(x - 2, top - 2);
-        gap.set_size(size.0 + 4, size.1 + 4);
-        gap.set_style(ui::STYLE_RADIUS, 12);
-        gap.set_color(tc.window_bg);
-        page.add(&gap);
-        let image = ui::ImageView::new(size.0, size.1);
-        image.set_position(x, top);
-        if let Some(picture) = ui::Icon::from_bytes(picture) {
-            picture.apply_to(&image);
+    let top = start + room.saturating_sub(crate::look::height(wide) + 40) / 2;
+    crate::look::choice(page, (44, top as i32), wide, 32, ui::theme::colors().window_bg, |light| {
+        if let Some(i) = intro() {
+            i.win.begin_transition(Transition::Fade);
         }
-        image.set_scale_mode(ui::SCALE_STRETCH);
-        page.add(&image);
-        let name = label(page, t(name), 0, 24, 15, if chosen { tc.text } else { tc.text_secondary });
-        name.set_position(x, top + 16 + size.1 as i32);
-        name.set_size(size.0, 24);
-        let hit = ui::Label::new("");
-        hit.set_position(x, top);
-        hit.set_size(size.0, size.1 + 40);
-        hit.on_click(move |_| {
-            if ui::theme::is_light() != value {
-                if let Some(i) = intro() {
-                    i.win.begin_transition(Transition::Fade);
-                }
-                ui::set_theme(value);
-            }
-        });
-        page.add(&hit);
-    }
+        ui::set_theme(light);
+    });
 }
