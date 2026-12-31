@@ -14,7 +14,8 @@ use super::{
     },
     Pages,
 };
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
+use core::any::Any;
 
 pub(super) struct Allocation<P> {
     pub(super) owner: u32,
@@ -33,8 +34,26 @@ pub(super) struct Allocation<P> {
     /// Memory of the card that somebody looks at while it is locked
     pub(super) seen: Option<u64>,
     pub(super) pages: Vec<P>,
+    /// Instead of `pages`: those of somebody else, and what keeps them there
+    pub(super) foreign: Option<Foreign>,
     /// The pages as an MDL
     pub(super) list: Vec<u64>,
+}
+
+/// Pages that belong to a program or somebody else. `keeper` is dropped once the
+/// card cannot reach them any more, and never if that is not certain.
+pub struct Foreign {
+    pub pages: Vec<u64>,
+    pub keeper: Box<dyn Any>,
+}
+
+impl<P: Pages> Allocation<P> {
+    pub(super) fn page(&self, index: usize) -> Option<u64> {
+        match &self.foreign {
+            Some(foreign) => foreign.pages.get(index).copied(),
+            None => self.pages.get(index).map(|p| p.physical()),
+        }
+    }
 }
 
 pub(super) struct Program {
@@ -121,7 +140,7 @@ impl<P: Pages> Book for Books<P> {
         Some(self.allocations.get(&allocation)?.bytes)
     }
     fn page(&self, allocation: u32, index: u64) -> Option<u64> {
-        Some(self.allocations.get(&allocation)?.pages.get(index as usize)?.physical())
+        self.allocations.get(&allocation)?.page(index as usize)
     }
     fn uses(&self, allocation: u32) -> Vec<(u32, Range)> {
         // Nobody else sees it: sharing is not there yet.

@@ -5,7 +5,7 @@ use super::{
         abi_full::Place as Function,
         memory::abi::{AllocationInfo, CreateAllocation, HandleList, OpenAllocation, OpenInfo},
     },
-    books::Resource,
+    books::{Foreign, Resource},
     Engine, Ground, Result, Wish, INVALID, MOST_PRIVATE, NO_SPACE,
 };
 use alloc::{vec, vec::Vec};
@@ -24,7 +24,20 @@ impl<G: Ground> Engine<G> {
     /// Several with common data: all of them or none. `resource`: the driver keeps
     /// something for the whole group until its last one is gone.
     pub fn add_allocations(
+        &mut self, program: u32, private: Vec<Vec<u8>>, common: Vec<u8>, resource: bool,
+    ) -> Result<Vec<(u32, Vec<u8>)>> {
+        self.create(program, private, common, resource, &mut None)
+    }
+
+    /// One allocation on pages that are there already. The driver has to allow an
+    /// aperture for it. All pages must stay until the keeper is dropped.
+    pub fn add_foreign(&mut self, program: u32, wish: Wish, foreign: Foreign) -> Result<(u32, Vec<u8>)> {
+        self.create(program, vec![wish.private], wish.common, false, &mut Some(foreign))?.pop().ok_or(INVALID)
+    }
+
+    fn create(
         &mut self, program: u32, mut private: Vec<Vec<u8>>, mut common: Vec<u8>, resource: bool,
+        foreign: &mut Option<Foreign>,
     ) -> Result<Vec<(u32, Vec<u8>)>> {
         self.program(program)?;
         let small = |v: &Vec<u8>| v.len() <= MOST_PRIVATE;
@@ -55,7 +68,7 @@ impl<G: Ground> Engine<G> {
         }
         let mut made = Vec::new();
         let result = all.iter().try_for_each(|info| {
-            let id = self.hold_pages(program, info)?;
+            let id = self.hold_pages(program, info, foreign)?;
             made.push(id);
             self.books.allocations.get_mut(&id).ok_or(INVALID)?.resource = group;
             Ok(())

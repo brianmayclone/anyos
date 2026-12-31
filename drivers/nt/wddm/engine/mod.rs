@@ -125,6 +125,7 @@ pub struct Wish {
     pub common: Vec<u8>,
 }
 
+pub use books::Foreign;
 pub use fences::Seen;
 pub use memory::Protect;
 

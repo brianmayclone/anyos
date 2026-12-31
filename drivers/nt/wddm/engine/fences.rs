@@ -141,7 +141,7 @@ impl<G: Ground> Engine<G> {
                 }
                 Ok(Seen::Card { physical, bytes: a.bytes })
             }
-            _ => Ok(Seen::Pages(a.pages.iter().map(|p| p.physical()).collect())),
+            _ => Ok(Seen::Pages((0..a.list.len()).map_while(|i| a.page(i)).collect())),
         }
     }
     pub fn unlock(&mut self, program: u32, id: u32) -> Result<()> {

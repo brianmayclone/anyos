@@ -23,7 +23,7 @@ mod setup;
 mod work;
 
 use abi_full::{Place as Function, Table};
-use engine::{Engine, Error, Ground, Outcome, Pages, Protect, Seen, Wish};
+use engine::{Engine, Error, Foreign, Ground, Outcome, Pages, Protect, Seen, Wish};
 use memory::{abi::*, PAGE};
 use schedule::{abi::Notice, Item};
 use std::{
@@ -371,6 +371,7 @@ fn programs_draw_through_a_driver() {
     fences_in_memory(&mut test);
     reserved_addresses(&mut test);
     groups(&mut test);
+    pages_of_a_program(&mut test);
     locked_memory(&mut test);
     long_work_makes_room(&mut test);
     a_dead_card_keeps_its_memory(test);
@@ -423,6 +424,35 @@ fn fences_in_memory(test: &mut Test) {
     assert_eq!(test.draw(1, raise(99)), Outcome::Fault(at), "a foreign fence");
     test.engine.remove_fence(fence);
     assert_eq!(test.draw(0, raise(13)), Outcome::Fault(at), "it still sees this");
+}
+
+fn pages_of_a_program(test: &mut Test) {
+    let id = test.programs[0].id;
+    let wish = |pages: u64, segments: u64| Wish {
+        private: [pages * PAGE, segments].iter().flat_map(|w| w.to_le_bytes()).collect(),
+        common: Vec::new(),
+    };
+    let own = Rc::new([Page([3; 4096]), Page([4; 4096]), Page([5; 4096])]);
+    let at = |i: usize| own[i].0.as_ptr() as u64;
+    let lend = |pages: Vec<u64>| Foreign { pages, keeper: Box::new(own.clone()) };
+    // They cannot be copied to the card, and their number has to fit.
+    assert!(test.engine.add_foreign(id, wish(2, 1), lend(vec![at(2), at(0)])).is_err());
+    assert!(test.engine.add_foreign(id, wish(3, 3), lend(vec![at(2), at(0)])).is_err());
+    assert!(test.engine.add_foreign(id, wish(2, 3), lend(vec![at(2), at(0) + 8])).is_err());
+    assert_eq!(Rc::strong_count(&own), 1);
+    let (new, _) = test.engine.add_foreign(id, wish(2, 3), lend(vec![at(2), at(0)])).unwrap();
+    test.engine.want(id, new).unwrap();
+    assert_eq!(test.engine.place(new).unwrap().segment, 1);
+    assert_eq!(test.engine.lock(id, new), Ok(Seen::Pages(vec![at(2), at(0)])));
+    test.engine.unlock(id, new).unwrap();
+    let seen = test.engine.map(id, new, 0, 2 * PAGE, 0, true).unwrap();
+    let copy = Line { kind: COPY, count: 1, a: seen, b: seen + PAGE, c: 0 };
+    assert_eq!(test.draw(0, copy), Outcome::Done);
+    let first = |i: usize| unsafe { (at(i) as *const u8).read_volatile() };
+    assert_eq!((first(0), first(1), first(2)), (5, 4, 5));
+    test.engine.remove_allocation(id, new).unwrap();
+    assert_eq!(Rc::strong_count(&own), 1, "the card is done with it");
+    assert_eq!(test.draw(0, copy), Outcome::Fault(seen + PAGE));
 }
 
 fn groups(test: &mut Test) {

@@ -42,7 +42,7 @@ impl<G: Ground> Engine<G> {
             handle: wish.theirs,
             ..Default::default()
         };
-        let id = self.hold_pages(program, &info)?;
+        let id = self.hold_pages(program, &info, &mut None)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
         }
