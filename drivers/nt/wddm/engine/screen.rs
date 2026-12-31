@@ -183,8 +183,14 @@ impl<G: Ground> Engine<G> {
         let Mode { width, height, refresh, source, node } = mode;
         let context = self.new_context(program, node, CONTEXT_VIRTUAL | CONTEXT_GDI, &[])?;
         let wants = self.program(program)?.contexts.get(&context).ok_or(INVALID)?.wants;
+        // TRIAL: work that touches nothing of the context, right after its first content.
+        let (page, at) = self.lend_pages(program, PAGE, |_| {})?;
+        self.take_pages(program, page, at, PAGE);
         let mut data = Primary { width, height, format: FORMAT, refresh, source };
-        let primary = self.standard(program, PRIMARY, &raw mut data as u64)?;
+        let mut other = Shadow { width, height, format: FORMAT, pitch: 0 };
+        // TRIAL: the second kind only proves that the card draws. No output can show it.
+        let primary = self.standard(program, PRIMARY, &raw mut data as u64)
+            .or_else(|_| self.standard(program, SHADOW, &raw mut other as u64))?;
         if let Some(a) = self.books.allocations.get_mut(&primary) {
             // An output has no page tables.
             a.physical = true;

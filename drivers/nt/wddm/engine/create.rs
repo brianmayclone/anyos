@@ -111,7 +111,15 @@ impl<G: Ground> Engine<G> {
             flags: CREATE,
             ..Default::default()
         };
-        self.open_call(Function::OpenAllocation, device, &raw mut open as u64)?;
+        let mut result = self.open_call(Function::OpenAllocation, device, &raw mut open as u64);
+        // TRIAL for the first cards: which of these flags does the driver want?
+        for flags in [0, 2] {
+            if result.is_err() {
+                open.flags = flags;
+                result = self.open_call(Function::OpenAllocation, device, &raw mut open as u64);
+            }
+        }
+        result?;
         // Not by the numbers in the list, which the driver could have changed.
         for (id, info) in made.iter().zip(&list) {
             self.books.allocations.get_mut(id).ok_or(INVALID)?.opened = info.handle;
