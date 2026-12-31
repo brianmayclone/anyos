@@ -91,6 +91,15 @@ pub mod interface {
     pub const NOTIFY_DPC: usize = 15;
     pub const QUERY_VIDPN: usize = 16;
     pub const ACQUIRE_POST_DISPLAY: usize = 25;
+    // For drivers with 3D, see requests.rs
+    pub const GET_HANDLE_DATA: usize = 11;
+    pub const NEW_ALLOCATION: usize = 21;
+    pub const END_ALLOCATION: usize = 22;
+    pub const MAP_ALLOCATION: usize = 31;
+    pub const UPDATE_ALLOCATION: usize = 32;
+    pub const RESERVE_RANGE: usize = 33;
+    pub const ACQUIRE_HANDLE_DATA: usize = 34;
+    pub const RELEASE_HANDLE_DATA: usize = 35;
 }
 
 /// `DXGK_CHILD_DESCRIPTOR`: kind, connector, orientation, television,

@@ -4,7 +4,7 @@
 use super::{
     abi::{self, interface as at},
     adapter::{self, Adapter},
-    vidpn,
+    requests, vidpn,
 };
 use super::super::{context, objects, storport::set, wdf::call};
 use crate::drivers::pci;
@@ -171,4 +171,5 @@ pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
     place(at::NOTIFY_DPC, notify_dpc as *const ());
     place(at::QUERY_VIDPN, vidpn::query as *const ());
     place(at::ACQUIRE_POST_DISPLAY, acquire_post_display as *const ());
+    requests::fill(place);
 }
