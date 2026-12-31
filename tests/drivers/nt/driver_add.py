@@ -71,8 +71,8 @@ def run(args, work):
     page.write_text(PAGE)
     boot = argparse.Namespace(guestfwd=f"tcp:10.0.2.100:80-cmd:{sys.executable} {page}", output=args.output, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
                               adjust_qemu=lambda c: [*c[:c.index(nic) - 1], "-machine", "q35",
-                                                     "-device", "pcie-root-port,id=port,addr=9",
-                                                     "-device", nic + ",bus=port", *c[c.index(nic) + 1:],
+                                                     "-device", "pcie-root-port,id=nicport,addr=9",
+                                                     "-device", nic + ",bus=nicport", *c[c.index(nic) + 1:],
                                                      "-device", "virtio-gpu-pci,id=second,addr=8"])
     linux_gui.Guest = Second
     whole = digest(args.graphics, ".inf", ".cat", ".sys")
