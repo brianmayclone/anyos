@@ -9838,7 +9838,6 @@
   "The fonts of the system have no “{}”. A question mark takes its place.": "Czcionki systemu nie mają znaku „{}”. Zastępuje go znak zapytania.",
   "The pages of this file cannot be added.": "Nie można dodać stron z tego pliku.",
   "The signature does not cover your changes and may become invalid.": "Podpis nie obejmuje Twoich zmian i może stracić ważność.",
-  "The content stays in the file until you save the other pages as a new file.": "Zawartość pozostaje w pliku, dopóki nie zapiszesz pozostałych stron jako nowy plik.",
   "This PDF file is damaged and has no pages.": "Ten plik PDF jest uszkodzony i nie ma stron.",
   "This PDF file is protected with a password. It cannot be opened yet.": "Ten plik PDF jest chroniony hasłem. Nie można go jeszcze otworzyć.",
   "This is not a PDF file.": "To nie jest plik PDF.",
@@ -9852,5 +9851,10 @@
   "{} words": "Słowa: {}",
   "{} word": "Słowa: {}",
   "{} character": "znaki: {}",
-  "{} characters": "znaki: {}"
+  "{} characters": "znaki: {}",
+  "Select all": "Zaznacz wszystko",
+  "Save as…": "Zapisz jako…",
+  "Actual size": "Rozmiar rzeczywisty",
+  "The page disappears. Its content stays in the file until you save the other pages as a new file.": "Strona zniknie. Jej zawartość pozostanie w pliku, dopóki nie zapiszesz pozostałych stron jako nowy plik.",
+  "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Strony znikną. Ich zawartość pozostanie w pliku, dopóki nie zapiszesz pozostałych stron jako nowy plik."
 }

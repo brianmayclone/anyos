@@ -9823,7 +9823,6 @@
   "The fonts of the system have no “{}”. A question mark takes its place.": "Les polices du système n’ont pas « {} ». Un point d’interrogation le remplace.",
   "The pages of this file cannot be added.": "Les pages de ce fichier ne peuvent pas être ajoutées.",
   "The signature does not cover your changes and may become invalid.": "La signature ne couvre pas vos modifications et peut devenir non valide.",
-  "The content stays in the file until you save the other pages as a new file.": "Le contenu reste dans le fichier jusqu’à ce que vous enregistriez les autres pages dans un nouveau fichier.",
   "This PDF file is damaged and has no pages.": "Ce fichier PDF est endommagé et n’a pas de pages.",
   "This PDF file is protected with a password. It cannot be opened yet.": "Ce fichier PDF est protégé par un mot de passe. Il ne peut pas encore être ouvert.",
   "This is not a PDF file.": "Ce n’est pas un fichier PDF.",
@@ -9837,5 +9836,10 @@
   "{} words": "{} mots",
   "{} word": "{} mot",
   "{} character": "{} caractère",
-  "{} characters": "{} caractères"
+  "{} characters": "{} caractères",
+  "Select all": "Tout sélectionner",
+  "Save as…": "Enregistrer sous…",
+  "Actual size": "Taille réelle",
+  "The page disappears. Its content stays in the file until you save the other pages as a new file.": "La page disparaît. Son contenu reste dans le fichier jusqu’à ce que vous enregistriez les autres pages dans un nouveau fichier.",
+  "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Les pages disparaissent. Leur contenu reste dans le fichier jusqu’à ce que vous enregistriez les autres pages dans un nouveau fichier."
 }

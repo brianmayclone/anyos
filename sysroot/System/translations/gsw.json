@@ -7168,7 +7168,6 @@
   "The fonts of the system have no “{}”. A question mark takes its place.": "D Schrifte vom System hei kes «{}». Dert steit es Fragezeiche.",
   "The pages of this file cannot be added.": "D Siite vo dere Datei chöi nid derzueta wärde.",
   "The signature does not cover your changes and may become invalid.": "D Signatur gilt nid für dini Änderige und cha ungültig wärde.",
-  "The content stays in the file until you save the other pages as a new file.": "Dr Inhalt blibt i dr Datei, bis du di andere Siite als neui Datei spicherisch.",
   "This PDF file is damaged and has no pages.": "Die PDF-Datei isch beschädiget und het kei Siite.",
   "This PDF file is protected with a password. It cannot be opened yet.": "Die PDF-Datei isch mit emne Passwort gschützt. Si cha no nid ufta wärde.",
   "This is not a PDF file.": "Das isch kei PDF-Datei.",
@@ -7183,5 +7182,10 @@
   "{} character": "{} Zeiche",
   "{} words": "{} Wörter",
   "{} characters": "{} Zeiche",
-  "{} word": "{} Wort"
+  "{} word": "{} Wort",
+  "Select all": "Alles uswähle",
+  "Save as…": "Speichere als …",
+  "Actual size": "Originalgrössi",
+  "The page disappears. Its content stays in the file until you save the other pages as a new file.": "D Siite verschwindet. Ihre Inhalt blibt i dr Datei, bis du di andere Siite als neui Datei sicherisch.",
+  "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "D Siite verschwinde. Ihre Inhalt blibt i dr Datei, bis du di andere Siite als neui Datei sicherisch."
 }
