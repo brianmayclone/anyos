@@ -26,12 +26,13 @@ PLACE = "00:08.0"
 
 
 class Alone(Guest):
-    """Only looks on while Settings sets up the devices before the desktop appears."""
+    """Only waits while Settings sets up the devices before the desktop appears."""
     def open_terminal(self):
         self.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=560x451\b", 60)
-        for number in range(12):
-            time.sleep(10)
-            self.screenshot(f"alone{number:02}")
+        self.wait(b"DRIVER STORED ", 400)
+        time.sleep(3)
+        self.screenshot("settings")
+        self.key("ret")  # Done
         super().open_terminal()
 
 
