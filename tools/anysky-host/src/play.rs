@@ -68,6 +68,7 @@ pub fn play(folder: &Path, first: &Path) {
     let typed = Typed::default();
     window.set_input_callback(Box::new(typed.clone()));
     let mut last = Instant::now();
+    let mut picture: Vec<u32> = Vec::new();
     let mut speaker = Speaker::new();
     let mut courier = Courier::new("zenity");
     let mut held = [false; 3];
@@ -109,7 +110,7 @@ pub fn play(folder: &Path, first: &Path) {
         if let Some(reply) = s.parcel.take().and_then(|p| courier.go(p)).or_else(|| courier.back()) {
             s.arrived(reply);
         }
-        let picture: Vec<u32> = host.picture().chunks_exact(4).map(|p| u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2])).collect();
+        host.show(&mut picture);
         window.update_with_buffer(&picture, w, h).unwrap();
     }
     if !s.quit && !s.keep() {

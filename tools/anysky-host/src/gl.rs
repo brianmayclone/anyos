@@ -44,6 +44,23 @@ impl Host {
     }
     /// The finished picture from top to bottom, red, green, blue, alpha.
     pub fn picture(&self) -> Vec<u8> {
+        let (raw, wide) = (self.read(), self.size[0] as usize * 4);
+        let mut out = Vec::with_capacity(raw.len());
+        raw.chunks_exact(wide).rev().for_each(|row| out.extend_from_slice(row));
+        // Smoke leaves its own alpha behind, a picture has none.
+        out.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+        out
+    }
+    /// The same as a window takes it, one number a pixel, into `out`.
+    pub fn show(&self, out: &mut Vec<u32>) {
+        let (raw, wide) = (self.read(), self.size[0] as usize * 4);
+        out.clear();
+        for row in raw.chunks_exact(wide).rev() {
+            out.extend(row.chunks_exact(4).map(|p| u32::from_be_bytes([p[0], p[1], p[2], p[3]]) >> 8));
+        }
+    }
+    /// From bottom to top, as OpenGL has it.
+    fn read(&self) -> Vec<u8> {
         let [w, h] = self.size;
         let mut raw = vec![0u8; (w * h * 4) as usize];
         unsafe {
@@ -54,9 +71,7 @@ impl Host {
             self.gl.read_pixels(0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(&mut raw));
             assert_eq!(self.gl.get_error(), glow::NO_ERROR, "OpenGL complains");
         }
-        // Smoke leaves its own alpha behind, a picture has none.
-        raw.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
-        raw.chunks_exact((w * 4) as usize).rev().flatten().copied().collect()
+        raw
     }
 }
 
@@ -148,6 +163,10 @@ impl Gl for Host {
             }
         }
         id
+    }
+    fn patch(&mut self, texture: u32, [x, y]: [i32; 2], [w, h]: [i32; 2], pixels: &[u8]) {
+        self.bind(0, texture);
+        unsafe { self.gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, x, y, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(pixels)) };
     }
     fn bind(&mut self, unit: u32, texture: u32) {
         unsafe {

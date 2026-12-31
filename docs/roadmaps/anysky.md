@@ -514,12 +514,46 @@ Er hängt an den Namen `vLighting` und `vTexCoord`.
 
 | Rechner | Bilder je Sekunde |
 | --- | --- |
-| Linux, RTX 2060, große Stadt, 1280 × 800 | etwa 55, mit Zurücklesen |
+| Linux, RTX 2060, große Stadt, 1280 × 800 | etwa 160, mit Zurücklesen (2026-12-31), vorher etwa 70 |
 | anyOS in QEMU ohne 3D, leere Insel | 28, vorher 14 |
 | anyOS in QEMU ohne 3D, große Stadt | 17 |
 | anyOS in QEMU, VirGL auf dem Prozessor gerechnet, große Stadt | 7 |
 
-Einzeln gemessen am 2026-12-29 bei 1000 × 620 mit 4 Kernen. Auf echter Hardware unter anyOS noch nicht geprüft.
+anyOS einzeln gemessen am 2026-12-29 bei 1000 × 620 mit 4 Kernen, seitdem nicht wieder. Auf echter Hardware
+unter anyOS noch nicht geprüft.
+
+### Leistung
+
+Umgesetzt am 2026-12-31, gemessen auf dem Host in der großen Stadt:
+
+| Was | Vorher | Nachher |
+| --- | --- | --- |
+| Bild nach dem Bau eines Kabels oder Hauses | 100 bis 115 ms | 8 bis 13 ms |
+| dasselbe ohne 3D | etwa 60 ms | 3 bis 4 ms |
+| Die Walze macht ein Feld fest | 90 bis 140 ms, alle 3,5 s | keines über 30 ms |
+| Rechenzeit des Prozessors je Bild | 3,2 ms | 1,7 ms |
+| Bild zurücklesen für das Fenster unter Linux | 9,8 ms | 2,4 ms |
+
+- **Schatten:** Die Karte bleibt im Speicher (20 MiB, ohne 3D 5 MiB). Neu gemalt und geladen wird nur, wo sich ein
+  Schatten ändert (`view/shade.rs`). `tests/shade.rs` prüft, dass dabei dasselbe herauskommt wie beim Malen der ganzen Karte.
+- **Was sich bewegt:** Zahnräder, Räder, Reifen, Rumpf und Kopf entstehen einmal und werden dann nur noch
+  eingesetzt (`view/parts.rs`), höchstens 24 MiB.
+
+Noch offen, nach erwartetem Nutzen:
+
+| Was | Warum |
+| --- | --- |
+| Software-Renderer von `libgl` in QEMU mit der großen Stadt messen | Ohne 3D rechnet das Spiel selbst nur etwa 0,5 ms, der Rest der Zeit muss dort liegen. Hier entscheidet sich das Ziel von 30 FPS |
+| Bewegliche Teile auf der Grafikkarte drehen | Je Bild gehen weiter 7 MB an die Karte, aus der Nähe fast 10. Braucht einen Shader mit voller Drehung und gebündelte Aufrufe |
+| Start | Etwa 1,7 s auf dem Host, vermutlich vor allem für die Oberflächen (`view/skin.rs`). Noch nicht aufgeschlüsselt |
+
+Kleinigkeiten, jede höchstens etwa 0,15 ms je Bild:
+
+- Wartende Karren suchen ihren Weg in jedem Bild neu (`Mover::errand`). Den Weg behalten, bis Platz ist.
+- Der Himmel ohne 3D (`haze`) rechnet seine 252 Felder immer neu. Nur nötig, wenn Kamera oder Wolken sich bewegen.
+- Arme und Beine der Bewohner, Blasen in den Tanks und die Flügel der Windräder als Teile behalten.
+- Den Platz für Rauch, Schilder und Tafeln wie bei `corners` von Bild zu Bild weiterverwenden.
+- Ohne 3D werden zwei Schattenkarten geladen, meist wird nur eine gezeigt.
 
 ## Risiken
 

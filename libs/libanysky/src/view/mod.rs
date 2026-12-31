@@ -18,6 +18,7 @@ pub mod loco;
 pub mod letters;
 mod models;
 mod ornaments;
+pub mod parts;
 pub mod photo;
 pub mod plates;
 pub mod punch;
