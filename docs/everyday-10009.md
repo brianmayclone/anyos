@@ -179,6 +179,15 @@ X = 0. Strg+Q ergab Status 1. In beiden Fällen blieb die Szene unverändert
 und Blender meldete „Blender quit“. Der Startweg allein erklärt den
 Unterschied nicht. Die Ursache bleibt offen (#3015).
 
+**R011 · 7-Zip 26.07 x64 (EXE)**
+Auf 0.6.10009 packte der über das Appmenü gestartete File Manager
+`pattern.mp4` in Downloads als `pattern.7z` (141 676 Bytes). Nach dem
+Öffnen des Archivs meldete „Test“ keine Fehler. „Extract“ entpackte den
+Clip in den Unterordner `pattern`. Nach dem Herunterfahren ergab die
+Rücklesung der beiden Dateien von der Platte identische 149 095 Bytes
+(SHA-256 `420141ed4a3cf29aa6f06c44f72cd71c7cac02fcb05496c3264422721f34cc5e`).
+Der Durchgang prüfte ausschließlich die x64-Ausgabe.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
