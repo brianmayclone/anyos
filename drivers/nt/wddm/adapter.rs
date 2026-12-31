@@ -133,6 +133,10 @@ impl Adapter {
             context::pause(1);
         }
     }
+    /// Bus and device
+    pub(super) fn place(&self) -> (u8, u8) {
+        (self.host.device.bus, self.host.device.device)
+    }
     fn device(&self) -> u64 {
         self.context.load(Ordering::Acquire)
     }

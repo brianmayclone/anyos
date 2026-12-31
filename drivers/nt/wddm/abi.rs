@@ -91,6 +91,20 @@ pub mod interface {
     pub const NOTIFY_DPC: usize = 15;
     pub const QUERY_VIDPN: usize = 16;
     pub const ACQUIRE_POST_DISPLAY: usize = 25;
+    // See services.rs
+    pub const QUERY_SERVICES: usize = 5;
+    pub const IS_DEVICE_PRESENT: usize = 10;
+    pub const LOG_EVENT: usize = 19;
+    /// Active, idle, latency, residency, and the ends of both transitions
+    pub const POWER: [usize; 6] = [23, 24, 27, 28, 29, 30];
+    pub const POWER_REQUEST: usize = 26;
+    pub const OVERLAY_OFF: usize = 37;
+    pub const CONNECTOR_CHANGE: usize = 40;
+    pub const NEW_PIECE: usize = 44;
+    pub const FREE_PIECE: usize = 45;
+    pub const NEW_PAGES: usize = 46;
+    pub const FREE_PAGES: usize = 47;
+    pub const IS_FEATURE_ENABLED: usize = 56;
     // For drivers with 3D, see requests.rs
     pub const GET_HANDLE_DATA: usize = 11;
     pub const NEW_ALLOCATION: usize = 21;

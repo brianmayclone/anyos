@@ -12,6 +12,7 @@
 //! | `trial.rs` | The order for a single start |
 //! | `vidpn.rs`, `present.rs` | Modes and pictures |
 //! | `memory`, `schedule` | Bookkeeping for drivers with 3D |
+//! | `services.rs` | Time limits, reports, power, memory in one piece |
 //! | `setup.rs`, `work.rs` | Questions to such a driver, and work for its paging buffers |
 //! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
 //! | `requests.rs` | What a driver with 3D asks for |
@@ -32,6 +33,7 @@ mod present;
 mod requests;
 #[allow(dead_code)] // for programs, #3105
 mod schedule;
+mod services;
 mod setup;
 mod trial;
 #[cfg(feature = "display-engine-guest-test")]

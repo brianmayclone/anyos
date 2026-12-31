@@ -171,5 +171,6 @@ pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
     place(at::NOTIFY_DPC, notify_dpc as *const ());
     place(at::QUERY_VIDPN, vidpn::query as *const ());
     place(at::ACQUIRE_POST_DISPLAY, acquire_post_display as *const ());
-    requests::fill(place);
+    super::services::fill(&place);
+    requests::fill(&place);
 }
