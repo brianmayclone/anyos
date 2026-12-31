@@ -228,7 +228,8 @@ fn ask() {
 /// Does not ask again for this version. Device Manager still has it.
 fn put_off() {
     let Some(d) = dialog().filter(|d| d.tool.is_none()) else { return };
-    if d.card.asks {
+    // Closing a result is no answer.
+    if d.card.asks && !d.words[1].is_empty() {
         let profile = libconf_schema::profile("desktop");
         let note = d.card.note();
         // Only the present version of a card counts.
@@ -260,10 +261,7 @@ fn poll() {
     }
     d.tool = None;
     match code {
-        0 => {
-            d.card.asks = false;
-            show("The graphics driver is in use", &["From now on it starts by itself."], "Done", None)
-        }
+        0 => show("The graphics driver is in use", &["From now on it starts by itself."], "Done", None),
         // Nobody agreed, so the question is still open.
         authorization::NOT_ALLOWED => ask(),
         RESTART => show("Restart required", &["The graphics driver starts after the next restart."], "Close", None),
