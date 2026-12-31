@@ -6,7 +6,10 @@ extern crate self as libhttp_client;
 pub mod hashmap {
     pub use std::collections::HashMap;
 }
+#[path = "../libs/stdlib/src/i18n/languages.rs"]
+mod languages;
 pub mod i18n {
+    pub use crate::languages::polish_month;
     pub fn either(_: &'static str, german: &'static str) -> &'static str {
         german
     }
