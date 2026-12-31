@@ -186,70 +186,11 @@ pub fn save(config: &SurfConfig, store: &BookmarkStore) {
 }
 
 // ═══════════════════════════════════════════════════════════
-// Favicon fetching
+// Icons
 // ═══════════════════════════════════════════════════════════
 
-/// Favicon target size in pixels.
-const FAVICON_SIZE: u32 = 16;
-
-/// Try to fetch and decode `/favicon.ico` from the bookmark's domain.
-/// Returns (pixels, w, h) on success.
-pub fn fetch_favicon(bookmark_url: &str) -> Option<(Vec<u32>, u32, u32)> {
-    let parsed = crate::http::parse_url(bookmark_url).ok()?;
-    let favicon_path = alloc::format!(
-        "{}://{}:{}/favicon.ico",
-        parsed.scheme,
-        parsed.host,
-        parsed.port
-    );
-    let favicon_url = crate::http::parse_url(&favicon_path).ok()?;
-
-    let st = crate::state();
-    let resp = crate::http::fetch_with_destination(
-        &favicon_url,
-        &mut st.cookies,
-        &mut st.conn_pool,
-        crate::http::FetchDestination::Image,
-    )
-    .ok()?;
-    if resp.status != 200 || resp.body.is_empty() {
-        return None;
-    }
-
-    // Try ICO-specific decoding first (picks best size from multi-res .ico).
-    if let Some(info) = libimage_client::probe_ico_size(&resp.body, FAVICON_SIZE) {
-        let w = info.width.min(64);
-        let h = info.height.min(64);
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let mut pixels = alloc::vec![0u32; (w * h) as usize];
-        let mut scratch = alloc::vec![0u8; info.scratch_needed as usize];
-        if libimage_client::decode_ico_size(&resp.body, FAVICON_SIZE, &mut pixels, &mut scratch)
-            .is_ok()
-        {
-            let (pixels, w, h) = scale_icon(&pixels, w, h, FAVICON_SIZE);
-            return Some((pixels, w, h));
-        }
-    }
-
-    // Fallback: generic image probe (PNG, etc.).
-    if let Some(info) = libimage_client::probe(&resp.body) {
-        let w = info.width.min(256);
-        let h = info.height.min(256);
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let mut pixels = alloc::vec![0u32; (w * h) as usize];
-        let mut scratch = alloc::vec![0u8; info.scratch_needed as usize];
-        if libimage_client::decode(&resp.body, &mut pixels, &mut scratch).is_ok() {
-            let (pixels, w, h) = scale_icon(&pixels, w, h, FAVICON_SIZE);
-            return Some((pixels, w, h));
-        }
-    }
-
-    None
-}
+/// Width and height of the icon of a bookmark.
+pub(crate) const FAVICON_SIZE: u32 = 16;
 
 use libpixel::sampling;
 

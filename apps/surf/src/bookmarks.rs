@@ -235,6 +235,15 @@ fn open_dialog(title: &str, action: &str, name: &str, url: Option<&str>, done: i
     ui_lib::Control::from_id(first).focus();
 }
 
+/// The icon that a tab with this page already shows. Asking the server here
+/// would stop the whole browser until it answers.
+fn icon_of(url: &str) -> (Vec<u32>, u32, u32) {
+    let shown = state().tabs.iter().find(|tab| tab.url_text == url && !tab.favicon_pixels.is_empty());
+    shown.map_or((Vec::new(), 0, 0), |tab| {
+        config::scale_icon(&tab.favicon_pixels, tab.favicon_w, tab.favicon_h, config::FAVICON_SIZE)
+    })
+}
+
 fn open_add_dialog(is_folder: bool) {
     let st = state();
     let tab = &st.tabs[st.active_tab];
@@ -244,9 +253,7 @@ fn open_add_dialog(is_folder: bool) {
         (t("Add Bookmark"), tab.page_title.as_str(), Some(tab.url_text.as_str()))
     };
     open_dialog(heading, t("Add"), name, url, move |title, url| {
-        // Fetch favicon for bookmarks (not folders).
-        let (icon, icon_w, icon_h) =
-            if is_folder { None } else { config::fetch_favicon(&url) }.unwrap_or((Vec::new(), 0, 0));
+        let (icon, icon_w, icon_h) = icon_of(&url);
         let item = BookmarkItem { title, url, is_folder, children: Vec::new(), icon, icon_w, icon_h };
 
         // Insert into selected folder, or at root level.
@@ -371,7 +378,7 @@ pub fn add_current_page() {
         return;
     }
 
-    let (icon, icon_w, icon_h) = config::fetch_favicon(&url).unwrap_or((Vec::new(), 0, 0));
+    let (icon, icon_w, icon_h) = icon_of(&url);
 
     st.bookmarks.roots.push(BookmarkItem {
         title,
