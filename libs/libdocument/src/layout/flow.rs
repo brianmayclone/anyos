@@ -515,7 +515,6 @@ impl<'b, 'a> Flow<'b, 'a> {
     }
 }
 
-/// Stories of the notes of a kind, in the order of the text.
 /// Where the marks of footnotes stand in a paragraph, and their stories.
 fn foot_notes(paragraph: &Paragraph) -> Vec<(usize, usize)> {
     if paragraph.objects().is_empty() {
@@ -528,6 +527,7 @@ fn foot_notes(paragraph: &Paragraph) -> Vec<(usize, usize)> {
     }).collect()
 }
 
+/// Stories of the notes of a kind, in the order of the text.
 fn notes_of(blocks: &[Block], kind: NoteKind) -> Vec<usize> {
     let mut found = Vec::new();
     super::builder::each_paragraph(blocks, 0, &[], &mut |_, paragraph| {
