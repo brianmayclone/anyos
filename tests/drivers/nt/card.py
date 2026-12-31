@@ -28,7 +28,7 @@ STEPS = [
     ("started", b"NT display: started, "),
 ]
 ENDS = [b"DriverEntry failed", b"NT display: stopped", b"NT driver: exception", b"abandon", b"starting the device",
-        b"adding the device", b"PANIC", b"panicked", b"is not the one that was ordered", b"order for a start ignored"]
+        b"adding the device", b"PANIC", b"FATAL: ", b"panicked", b"is not the one that was ordered", b"order for a start ignored"]
 SLOT = 8
 VIRTUAL = (0x1af4, 0x1050, 0x1af4, 0x1100, 1)
 
