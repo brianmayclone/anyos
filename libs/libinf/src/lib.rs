@@ -10,8 +10,11 @@ use alloc::{format, string::String, vec::Vec};
 /// Windows version whose drivers are preferred: major, minor, build. It is
 /// the one that anyOS reports to them.
 pub const WINDOWS: (u32, u32, u32) = (10, 0, 19041);
-/// Largest file that is read. Vendor files reach three megabytes.
-pub const LIMIT: usize = 8 << 20;
+/// Largest file that is read. Graphics packages have files of 15 megabytes.
+pub const LIMIT: usize = 32 << 20;
+
+/// Class of graphics cards
+const DISPLAY: &str = "{4d36e968-e325-11ce-bfc1-08002be10318}";
 
 /// A device on the PCI bus or on USB
 #[derive(Clone, Copy, Debug)]
@@ -68,12 +71,20 @@ pub struct Setup {
     /// Settings under the key of the device. Numbers are decimal, bytes start
     /// with `hex:`.
     pub values: Vec<(String, String)>,
+    /// A graphics driver. Its other half are libraries for programs.
+    pub display: bool,
+    /// Libraries of a graphics driver by the name of the setting that lists
+    /// them, such as `UserModeDriverName`. Paths are as in the INF.
+    pub user: Vec<(String, Vec<String>)>,
 }
 impl Setup {
     /// Files that anyOS uses. Parts for the Windows user interface have no use
-    /// here.
+    /// here, but the libraries of a graphics driver do.
     pub fn needed(&self) -> impl Iterator<Item = &String> {
         self.files.iter().filter(|name| {
+            if self.display {
+                return true;
+            }
             let lower = name.to_ascii_lowercase();
             !lower.ends_with(".dll") && !lower.ends_with(".exe")
         })
@@ -267,6 +278,13 @@ impl Inf {
             .find_map(|key| self.value("version", key))
             .unwrap_or_default()
     }
+    /// The package is for a graphics card.
+    pub fn display(&self) -> bool {
+        match self.value("version", "classguid") {
+            Some(guid) => guid.eq_ignore_ascii_case(DISPLAY),
+            None => self.value("version", "class").is_some_and(|c| c.eq_ignore_ascii_case("display")),
+        }
+    }
     /// Date and number of the version
     pub fn version(&self) -> (String, String) {
         let text = self.value("version", "driverver").unwrap_or_default();
@@ -328,7 +346,7 @@ impl Inf {
     }
     pub fn setup(&self, found: &Match) -> Option<Setup> {
         let main = self.install_section(&found.section)?;
-        let mut setup = Setup::default();
+        let mut setup = Setup { display: self.display(), ..Setup::default() };
         // Sections of this file that the main one includes come first, so that
         // its own settings win.
         let mut order = Vec::new();
@@ -345,6 +363,9 @@ impl Inf {
                 if key.eq_ignore_ascii_case("addreg") {
                     for list in self.fields(value) {
                         self.registry(&list, &mut defaults, &mut direct);
+                        if setup.display {
+                            self.libraries(&list, &mut setup.user);
+                        }
                     }
                 } else if key.eq_ignore_ascii_case("copyfiles") {
                     for list in self.fields(value) {
@@ -450,6 +471,32 @@ impl Inf {
             let source = entry.get(1).filter(|s| !s.is_empty()).or(entry.first());
             if let Some(source) = source {
                 add(source);
+            }
+        }
+    }
+    /// Settings of the device that name libraries for programs
+    fn libraries(&self, section: &str, found: &mut Vec<(String, Vec<String>)>) {
+        for line in self.lines(section) {
+            let entry = self.fields(line);
+            let [root, key, name, flags, paths @ ..] = entry.as_slice() else { continue };
+            let flags = number(flags).unwrap_or(0);
+            if !root.eq_ignore_ascii_case("hkr") || !key.is_empty() || flags & 1 != 0 {
+                continue;
+            }
+            // A list of texts, or one text
+            let paths = if flags & 0x1_0000 != 0 { paths } else { &paths[..paths.len().min(1)] };
+            let library = |p: &String| {
+                let lower = p.to_ascii_lowercase();
+                lower.ends_with(".dll") || lower.ends_with(".json")
+            };
+            if paths.is_empty() || !paths.iter().all(library) {
+                continue;
+            }
+            let known = found.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(name));
+            match known {
+                Some((_, list)) if flags & 8 != 0 => list.extend_from_slice(paths),
+                Some((_, list)) => *list = paths.to_vec(),
+                None => found.push((name.clone(), paths.to_vec())),
             }
         }
     }

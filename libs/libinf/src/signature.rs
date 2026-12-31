@@ -195,11 +195,11 @@ impl Catalog {
         let parts = program_parts(file).unwrap_or_else(|| alloc::vec![file]);
         // Program files leave out their checksum, so the parts are joined.
         let joined = parts.concat();
-        self.0.iter().any(|h| match h.len() {
-            20 => h[..] == C::sha1(&joined),
-            32 => h[..] == C::sha256(&joined),
-            _ => false,
-        })
+        // Each hash is made once: graphics packages have hundreds of entries and
+        // files of a hundred megabytes.
+        let has = |hash: &[u8]| self.0.iter().any(|h| h[..] == *hash);
+        let used = |length: usize| self.0.iter().any(|h| h.len() == length);
+        used(32) && has(&C::sha256(&joined)) || used(20) && has(&C::sha1(&joined))
     }
 }
 /// Old lists write the hash as text in 16-bit characters.
