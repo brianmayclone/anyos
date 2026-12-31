@@ -426,8 +426,9 @@ impl Game {
         next.map(|m| self.step(m)).is_some()
     }
 
+    /// Takes back every move. Redo brings them again.
     pub fn restart(&mut self) {
-        *self = Self::new(self.order, self.now.table.draw_count);
+        while self.undo() {}
     }
 
     /// Order, cards to draw, position and moves, separated by semicolons.

@@ -159,10 +159,9 @@ impl Game {
         true
     }
 
+    /// Takes back every step. Redo brings them again.
     pub fn restart(&mut self) {
-        self.now = Position { grid: self.given, notes: [0; CELLS] };
-        self.past.clear();
-        self.acts.clear();
+        while self.undo() {}
         self.ruled_out = [0; CELLS];
     }
 

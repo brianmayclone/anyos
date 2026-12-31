@@ -158,8 +158,13 @@ fn acts_can_be_taken_back_and_saved() {
         assert!(again.position() == game.position() && again.can_redo() && again.act_count() == game.act_count());
         let last = *game.position();
         assert!(game.undo() && game.redo() && *game.position() == last);
-        while game.undo() {}
-        assert!(*game.position() == first);
+        game.restart();
+        assert!(*game.position() == first && game.act_count() == 0);
+        // Starting again can be taken back as well.
+        for _ in 0..again.act_count() {
+            assert!(game.redo());
+        }
+        assert!(*game.position() == last);
     }
 }
 

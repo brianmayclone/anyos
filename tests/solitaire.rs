@@ -56,9 +56,14 @@ fn random_play_keeps_the_cards_and_can_be_taken_back_and_saved() {
         assert_eq!((again.points(), again.move_count(), again.can_redo()), (game.points(), game.move_count(), true));
         let last = *game.table();
         assert!(game.undo() && game.redo() && *game.table() == last);
-        while game.undo() {}
+        game.restart();
         assert!(*game.table() == first);
-        assert_eq!(game.points(), 0);
+        assert_eq!((game.points(), game.move_count()), (0, 0));
+        // Starting again can be taken back as well.
+        for _ in 0..again.move_count() {
+            assert!(game.redo());
+        }
+        assert!(*game.table() == last && game.points() == again.points());
     }
 }
 

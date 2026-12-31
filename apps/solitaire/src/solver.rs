@@ -196,7 +196,8 @@ pub fn solve(start: &Table, effort: u32, stop: impl Fn() -> bool) -> Option<Vec<
         if next.won() {
             return Some(way(&levels));
         }
-        if !seen.add(key(&next)) || levels.len() >= DEEPEST {
+        // The depth comes first: only counted positions may fill the table.
+        if levels.len() >= DEEPEST || !seen.add(key(&next)) {
             continue;
         }
         left -= 1;
