@@ -244,6 +244,19 @@ impl Own {
                     "NT display: system windows {:#x} to {:#x}, buffer {:#x}, root {:#x}, tables {:#x}, seen at {:#x}",
                     start, end, buffer, root, tables, window
                 );
+                if trace::on() {
+                    // Neighbours that count up page by page need one line only.
+                    let (mut last, mut lines) = ((0, 0), 0);
+                    for (at, value) in engine.tables_seen(256 << 10) {
+                        let follows = at == last.0 + 8 && value.wrapping_sub(last.1) == 0x1000;
+                        last = (at, value);
+                        if !follows && lines < 150 {
+                            lines += 1;
+                            crate::serial_println!("NT display: table entry at {:#x}: {:#018x}", at, value);
+                        }
+                    }
+                    crate::serial_println!("NT display: last table entry at {:#x}: {:#018x}", last.0, last.1);
+                }
                 if let Some(mut own) = self.enter() {
                     *own = Some(engine);
                 }

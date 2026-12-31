@@ -515,6 +515,13 @@ impl<G: Ground> Engine<G> {
         let root = self.books.pager.as_ref().map_or(0, |p| p.tables().root().offset);
         (start, end, self.line.address, root, self.books.base.offset, self.tables_shown.physical)
     }
+    /// Entries of page tables as the card has them: offset and value of those that are
+    /// not empty. Only reads.
+    pub fn tables_seen(&self, bytes: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let bytes = bytes.min(self.room.borrow().size());
+        let read = |at: u64| unsafe { ((self.books.window + at) as *const u64).read_volatile() };
+        (0..bytes / 8).map(move |i| (i * 8, read(i * 8))).filter(|(_, value)| *value != 0)
+    }
     pub fn card(&self) -> &Card {
         &self.books.card
     }
