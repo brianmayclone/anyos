@@ -35,6 +35,9 @@ void mainCRTStartup(void) {
     if (!GetFileSizeEx(file, &size)) ExitProcess(2);
     // Success means that there is a dump, failure names a reason.
     if (ok ? !size : !code) ExitProcess(3);
+    // Programs also ask for the function while they run.
+    P help = LoadLibraryW(L"dbghelp.dll");
+    if (!help || !GetProcAddress(help, "MiniDumpWriteDump")) ExitProcess(9);
     P dwm = LoadLibraryW(L"dwmapi.dll");
     U(__stdcall *enable)(U) = (void *)GetProcAddress(dwm, (const char *)102);
     if (!enable || enable != (void *)GetProcAddress(dwm, "DwmEnableComposition")) ExitProcess(4);

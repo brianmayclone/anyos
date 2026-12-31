@@ -1135,6 +1135,9 @@ static int keyboard_library(const char *name) {
     return equals(name, "kbdus.dll") || equals(name, "kbdgr.dll") || equals(name, "kbdsg.dll") || equals(name, "kbdfr.dll") ||
            equals(name, "kbdpl1.dll") || equals(name, "kbdsp.dll");
 }
+// Programs bring this library along with more functions than the runtime has.
+// Their file wins, as for imports: see installable() in the kernel's pe32.rs.
+static int brought_along(const char *name) { return equals(name, "dbghelp.dll"); }
 static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if (!raw)
         return image();
@@ -1178,6 +1181,10 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
             name[i] = 0;
         }
     }
+    if (!prefix && brought_along(name)) {
+        app = wxe_call(0x100, U(name), 0, 0, 0);
+        if (app && application_module(app)) return app;
+    }
     // The core API set is provided by the single in-process PE32 runtime.
     if ((search & 0x800) &&
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
@@ -1206,7 +1213,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "shfolder.dll") ||
-         equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || equals(name, "avrt.dll") || equals(name, "avicap32.dll") || equals(name, "mfplat.dll") || equals(name, "mfreadwrite.dll") || equals(name, "mfplay.dll") || equals(name, "oledlg.dll") || xinput(name) || keyboard_library(name) || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "wsock32.dll") ||
+         equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || equals(name, "avrt.dll") || equals(name, "avicap32.dll") || equals(name, "mfplat.dll") || equals(name, "mfreadwrite.dll") || equals(name, "mfplay.dll") || equals(name, "oledlg.dll") || xinput(name) || keyboard_library(name) || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "dbghelp.dll") || equals(name, "wsock32.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
@@ -1409,6 +1416,20 @@ static int relative_path(const void *s, int wide) {
         return i || (next != '/' && next != '\\'); // two in front name a share
     }
 }
+static int names_brought_along(const void *raw, int wide) {
+    char name[16];
+    u32 i = 0, dot = 0;
+    for (; i < 11; ++i) {
+        const u32 ch = wide ? ((const u16 *)raw)[i] : ((const u8 *)raw)[i];
+        if (!ch) break;
+        name[i] = (char)(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
+        dot |= ch == '.';
+    }
+    if (i == 11 && (wide ? ((const u16 *)raw)[i] : ((const u8 *)raw)[i])) return 0;
+    for (u32 j = 0; !dot && i < 12 && j < 4; ++j) name[i++] = ".dll"[j];
+    name[i] = 0;
+    return brought_along(name);
+}
 static u32 load(const void *s, int wide, u32 file, u32 flags) {
     // LOAD_WITH_ALTERED_SEARCH_PATH is mutually exclusive with SEARCH_*.
     // The PE32 mapper receives an explicit path after directory selection.
@@ -1459,6 +1480,10 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     const u32 failure = GetLastError();
     if (!loaded)
         loaded = lookup(s, wide, search, image_policy & 4);
+    if (loaded == U(&__ImageBase) && !datafile && names_brought_along(s, wide)) {
+        const u32 own = map_sibling(s, wide, 0, search & ~0x800u); // without the system directory
+        if (own || GetLastError() == 1114) loaded = own;
+    }
     if (loaded && application_module(loaded)) module_reference(loaded, MODULE_RETAIN);
     if (!loaded && absolute && !datafile)
         loaded = map_plugin(s, wide);
