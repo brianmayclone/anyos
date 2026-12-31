@@ -216,6 +216,15 @@ stellte ich 720p60 wieder ein. Beide Fenster schlossen mit Status 0.
 Der Test belegt nur das Speichern der Einstellung. Kanalgruppen und
 Wiedergabe wurden in diesem Durchgang nicht geprüft.
 
+**L04 · GIMP 2.10.34 für Linux**
+Nach dem Update auf 0.6.10009 und der Paketpflege zeigte der Werkzeugkasten
+wieder Symbole für Pinsel, Schere und Auswahl. Auf 0.6.9436 waren dort
+Platzhalter mit roten Kreuzen zu sehen (#2904). Im neuen Protokoll fand
+sich keine GdkPixbuf-Meldung. Über Strg+1 öffnete ich `Punkte.xcf`
+(1920 × 1080 Pixel). Der sichtbare Ausschnitt mit allen sieben Punkten
+(582 × 348 Pixel ohne Rand) stimmte im RGB-Vergleich mit dem Bildschirmfoto
+vor dem Update überein. Strg+Q beendete GIMP mit Status 0.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
