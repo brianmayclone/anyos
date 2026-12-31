@@ -4,7 +4,7 @@
 extern crate self as libkeymap;
 #[path = "../../libs/libkeymap/src/lib.rs"]
 mod tables;
-pub use tables::{spanish, KeyboardLayout};
+pub use tables::{compose, is_accent, spanish, KeyboardLayout};
 
 mod sync {
     pub mod spinlock {
@@ -45,4 +45,21 @@ fn spanish_iso() {
     assert_eq!(decimal_separator(), ',');
     set_layout(LayoutId::PlPl);
     assert_eq!(translate(0x1e, false, true, false), 'ą');
+}
+
+#[test]
+fn accents() {
+    for (accent, plain, joined) in [
+        ('´', "aeiouyAEIOUY", "áéíóúýÁÉÍÓÚÝ"), ('`', "aeiouAEIOU", "àèìòùÀÈÌÒÙ"),
+        ('^', "aeiouAEIOU", "âêîôûÂÊÎÔÛ"), ('¨', "aeiouyAEIOUY", "äëïöüÿÄËÏÖÜŸ"),
+    ] {
+        assert!(is_accent(accent));
+        assert_eq!(plain.chars().map(|c| compose(accent, c).unwrap()).collect::<String>(), joined);
+        assert_eq!(compose(accent, ' '), Some(accent));
+        assert_eq!(compose(accent, 'x'), None);
+    }
+    assert_eq!(compose('`', 'y'), None);
+    assert_eq!(compose('^', 'Y'), None);
+    assert_eq!(compose('+', 'a'), None);
+    assert!(!is_accent('ñ') && !is_accent('+'));
 }

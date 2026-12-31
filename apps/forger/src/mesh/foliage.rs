@@ -165,6 +165,18 @@ pub(super) fn fold(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block:
     }
 }
 
+/// Tell the shader how far a tree gives way to the wind: its trunk stands still
+/// and the tips of its boughs move most. Wood and leaves at the same place get
+/// the same weight, so nothing comes off. Shorter normals carry it.
+pub(super) fn sway(vertices: &mut [f32], trunk: [f32; 2], top: f32, most: f32) {
+    for v in vertices.chunks_exact_mut(super::FLOATS_PER_VERTEX) {
+        let out = length([v[0] - trunk[0], (v[1] - top).max(0.0), v[2] - trunk[1]]);
+        let far = ((out - 0.2) / 2.6).clamp(0.0, 1.0);
+        let short = 1.0 - super::ground::SHORT * most * far * (0.4 + 0.6 * far);
+        v[6..9].iter_mut().for_each(|n| *n *= short);
+    }
+}
+
 /// Single leaves along a twig, in place of a cutout shoot. Each is one kite
 /// with a crease, and they alternate from one side of the twig to the other.
 pub(super) fn sprig(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block::Id, light: f32, seed: u32) {

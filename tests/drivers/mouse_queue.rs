@@ -27,7 +27,7 @@ fn idle_polls_and_fresh_input_after_idle_are_quiet() {
     at(25_000);
     assert_eq!(q.poll(), None);
     at(60_000);
-    q.push_back(1);
+    q.push(1);
     at(60_003);
     assert_eq!(q.poll(), None);
     assert_eq!(q.pop_front(), Some(1));
@@ -39,9 +39,9 @@ fn idle_polls_and_fresh_input_after_idle_are_quiet() {
 fn strict_threshold_oldest_event_and_keyboard_pressure() {
     let mut q = Queue::new();
     at(10);
-    q.push_back(1);
+    q.push(1);
     at(90);
-    q.push_back(2);
+    q.push(2);
     at(110);
     assert_eq!(q.poll(), None);
     // A keyboard-only batch exhausted the requested event count.
@@ -62,9 +62,9 @@ fn strict_threshold_oldest_event_and_keyboard_pressure() {
 #[test]
 fn partial_drain_uses_actual_next_timestamp_and_rate_limits() {
     let mut q = Queue::new();
-    q.push_back(7);
+    q.push(7);
     at(190);
-    q.push_back(8);
+    q.push(8);
     at(200);
     assert_eq!(
         q.poll(),
@@ -92,13 +92,13 @@ fn partial_drain_uses_actual_next_timestamp_and_rate_limits() {
 #[test]
 fn splash_takeover_drops_old_timing_and_events() {
     let mut q = Queue::new();
-    q.push_back(1);
+    q.push(1);
     q.poll();
     at(4000);
     q.clear();
     assert!(q.is_empty());
     assert_eq!(q.pop_front(), None);
-    q.push_back(2);
+    q.push(2);
     at(4200);
     assert_eq!(
         q.poll(),
@@ -116,16 +116,16 @@ fn full_and_wrapped_queue_preserves_fifo_and_timestamps() {
     let mut q = Queue::new();
     for i in 0..256 {
         at(i);
-        q.push_back(i);
+        q.push(i);
     }
-    q.push_back(9999);
+    q.push(9999);
     assert_eq!(q.len(), 256);
     for i in 0..250 {
         assert_eq!(q.pop_front(), Some(i));
     }
     for i in 256..506 {
         at(i);
-        q.push_back(i);
+        q.push(i);
     }
     assert_eq!(
         q.poll(),
@@ -145,7 +145,7 @@ fn full_and_wrapped_queue_preserves_fifo_and_timestamps() {
 fn backwards_clock_does_not_invent_delay() {
     let mut q = Queue::new();
     at(200);
-    q.push_back(0);
+    q.push(0);
     at(180);
     assert_eq!(q.poll(), None);
     at(301);
@@ -163,12 +163,12 @@ fn backwards_clock_does_not_invent_delay() {
 fn keyboard_flood_cannot_exclude_queued_pointer_events() {
     let mut q = Queue::new();
     assert_eq!(q.keyboard_budget(256), 256);
-    q.push_back(0);
+    q.push(0);
     assert_eq!(q.keyboard_budget(0), 0);
     assert_eq!(q.keyboard_budget(1), 1);
     assert_eq!(q.keyboard_budget(256), 255);
     for n in 1..256 {
-        q.push_back(n);
+        q.push(n);
     }
     let mut next = 0;
     for limit in [2, 3, 5, 64, 256, 256] {
@@ -189,7 +189,7 @@ fn keyboard_flood_cannot_exclude_queued_pointer_events() {
 fn unused_keyboard_slots_remain_available_to_pointer_events() {
     let mut q = Queue::new();
     for n in 1..=8 {
-        q.push_back(n);
+        q.push(n);
     }
     for keys in [1, 0] {
         let limit = 5;

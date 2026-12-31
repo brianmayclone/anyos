@@ -229,7 +229,7 @@ pub(super) struct Config {
 }
 
 impl Config {
-    pub fn new(info: Info, board: Board, gen3: bool, local: [u8; 6], bss: &Target) -> Result<Self> {
+    pub fn new(info: Info, board: Board, six_ghz: bool, local: [u8; 6], bss: &Target) -> Result<Self> {
         if !(1..=3).contains(&info.tx) || !(1..=3).contains(&info.rx) {
             return Err("Intel WLAN invalid chain limits");
         }
@@ -248,7 +248,7 @@ impl Config {
         // REDUCE_TX_POWER mode SET_CHAINS, BIOS units of 1/8 dBm. Version 5
         // has five sub-bands, version 6 has eleven and a second table for
         // concurrent dual-band that stays empty.
-        let (bands, size) = if gen3 { (11, 112) } else { (5, 44) };
+        let (bands, size) = if six_ghz { (11, 112) } else { (5, 44) };
         cmd.power = board.chains.map(|limits| {
             let mut power = [0; 112];
             le32(&mut power, 0, 2);
@@ -264,7 +264,7 @@ impl Config {
         // South Korea selector.
         cmd.regional = board.chains.and(board.regional).map(|(korea, table)| {
             let mut out = [0; 104];
-            let bands = if gen3 { 3 } else { 2 };
+            let bands = if six_ghz { 3 } else { 2 };
             for (profile, values) in table.chunks_exact(9).enumerate() {
                 for (i, band) in values.chunks_exact(3).take(bands).enumerate() {
                     let at = 4 + (profile * bands + i) * 4;

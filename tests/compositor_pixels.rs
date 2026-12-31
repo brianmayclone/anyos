@@ -296,6 +296,12 @@ fn windows_keep_a_usable_size() {
 
 #[test]
 fn dock_margins_and_automatic_placement() {
+    // A window of 1400 x 900 points opens at every scaling, also on a small screen.
+    for scale in [100, 125, 150, 200, 300] {
+        assert!(work_area::largest(1280, scale) >= 1400 * scale / 100);
+        assert!(work_area::largest(800, scale) >= 900 * scale / 100);
+    }
+    assert_eq!(work_area::largest(1280, 100), 2560);
     let bottom = work_area::primary(1024, 768, 25, 0, 74);
     let placed = work_area::place(bottom, (62, 32), 900, 728, true);
     assert_eq!(

@@ -16,6 +16,8 @@ pub(super) enum Family {
     /// Qu MAC B-step and C-step, Ice Lake through Tiger and Jasper Lake
     Ax201QuB,
     Ax201QuC,
+    /// SO MAC with the radio of the AX201, sold as AX201 and AX203
+    Ax201So,
     Ac9260,
     Ax210,
     Ax211,
@@ -38,6 +40,7 @@ impl Family {
             Self::Ax201 => iwl_firmware::AX201,
             Self::Ax201QuB => iwl_firmware::AX201_QU_B,
             Self::Ax201QuC => iwl_firmware::AX201_QU_C,
+            Self::Ax201So => iwl_firmware::AX201_SO,
             Self::Ax210 => iwl_firmware::AX210,
             Self::Ax211 => iwl_firmware::AX211,
             Self::Ac9260 => iwl_firmware::AC9260,
@@ -50,6 +53,7 @@ impl Family {
             Self::Ax201 => 1_406_716,
             Self::Ax201QuB => 1_406_572,
             Self::Ax201QuC => 1_406_588,
+            Self::Ax201So => 1_500_532,
             Self::Ax210 => 1_594_276,
             Self::Ax211 => 1_641_260,
             Self::Ac9260 => 1_490_508,
@@ -61,6 +65,7 @@ impl Family {
             Self::Ax201 => b"e90e20febb5d240fc1cd60f84fdae0ae5e7af27ae9566ab0e7f2431db8b0a7fe",
             Self::Ax201QuB => b"a85f254a769166fef905b525c139d681b84f39ac5cde16dc46eab1f374154660",
             Self::Ax201QuC => b"0ac0d331491932e6acb11c5bc291db5702e542f5fcdb9171c9ac99a4029572e6",
+            Self::Ax201So => b"bed4958236366c3c451b3ec994a56b2ad83c08d70e0a1eae42fb00f2eaabbcc8",
             Self::Ax210 => b"fd8977dbfacfe50b8a6601479aa9ffd21d01e274e4a9efd13935dd9d667fd45b",
             Self::Ax211 => b"87590ea9535a8939fddb296bc7622f3a900f28f47b45cb4e435a2a1d5f496ccd",
             Self::Ax200 => b"91287279674622f80a89dd31f49a489c74b7316c36f4f0ec57947cd504042341",
@@ -196,8 +201,13 @@ fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Resu
     }
     // These IDs describe the integrated MAC, not the board. Only Intel AX201
     // SKUs explicitly paired with an HR radio in Linux v6.8 iwlwifi/pcie/drv.c.
-    // In particular, do not report the Killer 1651/1652 or the JF radios.
+    // Killer AX1650s and AX1650i are AX201 boards under the vendor ID of Intel
+    // or Rivet Networks, with the same image and radio. The JF radios are not
+    // reported. `identify` checks the radio of every board once more.
+    let killer = matches!(subsystem >> 16, 0x1651 | 0x1652)
+        && matches!(subsystem as u16, 0x8086 | 0x1a56);
     if family.integrated()
+        && !killer
         && (subsystem as u16 != 0x8086
             || !match subsystem >> 16 {
                 0x0070 | 0x0074 | 0x0078 | 0x007c | 0x2074 | 0x4070 => true,
@@ -300,6 +310,13 @@ pub(super) fn identify(candidate: Candidate, mut csr: impl FnMut(u32) -> u32) ->
         }
         // SO-GF with CSR_HW_RFID_IS_CDB is AX411 (Linux v6.12 iwlwifi/pcie/drv.c).
         (Family::Ax211, 0x37, 0x10d) if rf & (1 << 28) == 0 => Ok(candidate.family),
+        // The same integrated MAC with an HR2 radio. The Killer boards 1671
+        // and 1672 always carry GF, so another radio there is a misread.
+        (Family::Ax211, 0x37, 0x10a)
+            if rf & (1 << 28) == 0 && !matches!(candidate.subsystem >> 16, 0x1671 | 0x1672) =>
+        {
+            Ok(Family::Ax201So)
+        }
         (Family::Ax210, 0x42, 0x10d)
         | (Family::Ax200, 0x34, 0x10a)
         | (Family::Ac9260, 0x32, 0x105) => Ok(candidate.family),
@@ -430,6 +447,10 @@ impl Family {
     /// CNVi module of the chipset, powered and clocked by the platform.
     pub fn integrated(self) -> bool {
         matches!(self, Self::Ax201 | Self::Ax201QuB | Self::Ax201QuC)
+    }
+    /// Started with the AX210 boot records
+    pub fn gen3(self) -> bool {
+        matches!(self, Self::Ax201So | Self::Ax210 | Self::Ax211)
     }
 }
 

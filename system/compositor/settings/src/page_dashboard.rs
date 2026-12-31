@@ -46,9 +46,15 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
 
     layout::section_title(&panel, t("Quick access"));
     let quick = layout::build_auto_card(&panel);
-    let (w, h) = ui::screen_size();
     let scale = ui::theme::get_scale_factor();
-    let size = format!("{} × {}   ·   {} %", w * scale / 100, h * scale / 100, scale);
+    // The logical size is rounded, 1280 would come back as 1279 at 150 %.
+    let main = anyos_std::display::list(16).into_iter()
+        .find(|info| info.is_primary() && info.current_w > 0);
+    let (w, h) = main.map_or_else(|| {
+        let (w, h) = ui::screen_size();
+        (w * scale / 100, h * scale / 100)
+    }, |info| (info.current_w, info.current_h));
+    let size = format!("{} × {}   ·   {} %", w, h, scale);
     shortcut(&quick, BuiltinId::Display, "device-desktop", t("Display"), &size);
     layout::build_separator(&quick);
     let mut config = [0; 24];

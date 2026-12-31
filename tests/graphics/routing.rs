@@ -62,3 +62,73 @@ fn many_owners_retire_independently() {
     }
     assert_eq!(routes.retire(2), None);
 }
+
+mod choice {
+    use super::routing::choice::{kind, second, Card, Kind, Renderer};
+
+    const INTEL: Card = Card { bdf: 0x0010, vendor: 0x8086, device: 0x191b };
+    const NVIDIA: Card = Card { bdf: 0x0100, vendor: 0x10de, device: 0x1436 };
+
+    fn on(card: Card) -> Renderer {
+        Renderer { card: Some(card), usable: true }
+    }
+    fn off(card: Card) -> Renderer {
+        Renderer { usable: false, ..on(card) }
+    }
+
+    #[test]
+    fn integrated_and_separate_cards() {
+        assert_eq!(kind(0x0010, 0x8086, 0x191b), Kind::Integrated);
+        assert_eq!(kind(0x0300, 0x8086, 0x56a0), Kind::Discrete); // Arc A770
+        assert_eq!(kind(0x0400, 0x1002, 0x1681), Kind::Integrated);
+        assert_eq!(kind(0x0008, 0x1002, 0x9999), Kind::Integrated);
+        assert_eq!(kind(0x0300, 0x1002, 0x73bf), Kind::Discrete);
+        assert_eq!(kind(0x0100, 0x10de, 0x1436), Kind::Discrete);
+        assert_eq!(kind(0x0020, 0x1af4, 0x1050), Kind::Other);
+    }
+
+    #[test]
+    fn the_faster_card_draws_in_either_order() {
+        assert!(second(on(INTEL), on(NVIDIA), None, false));
+        assert!(!second(on(NVIDIA), on(INTEL), None, false));
+    }
+
+    #[test]
+    fn equal_cards_stay_with_the_screen() {
+        let twin = Card { bdf: 0x0200, ..NVIDIA };
+        assert!(!second(on(NVIDIA), on(twin), None, false));
+        assert!(second(on(NVIDIA), on(twin), Some(twin), false));
+        assert!(!second(on(NVIDIA), on(twin), Some(NVIDIA), false));
+        // It has moved, and nobody can say which one it was.
+        assert!(!second(on(NVIDIA), on(twin), Some(Card { bdf: 0x0500, ..NVIDIA }), false));
+    }
+
+    #[test]
+    fn the_desktop_stays_with_the_screen() {
+        assert!(!second(on(INTEL), on(NVIDIA), None, true));
+        assert!(!second(on(INTEL), on(NVIDIA), Some(NVIDIA), true));
+        // The other card is the only one that can draw at all.
+        assert!(second(off(INTEL), on(NVIDIA), None, true));
+    }
+
+    #[test]
+    fn the_users_card_wins_while_it_works() {
+        assert!(!second(on(INTEL), on(NVIDIA), Some(INTEL), false));
+        assert!(second(on(NVIDIA), on(INTEL), Some(INTEL), false));
+        assert!(second(on(INTEL), on(NVIDIA), Some(Card { bdf: 0x0200, ..NVIDIA }), false), "in another slot");
+        assert!(second(off(INTEL), on(NVIDIA), Some(INTEL), false), "it cannot draw");
+        let gone = Card { bdf: 0x0300, vendor: 0x1002, device: 0x73bf };
+        assert!(second(on(INTEL), on(NVIDIA), Some(gone), false));
+        assert!(!second(on(NVIDIA), on(INTEL), Some(gone), false));
+    }
+
+    #[test]
+    fn a_failed_card_gets_no_work() {
+        for preferred in [None, Some(INTEL), Some(NVIDIA)] {
+            assert!(!second(on(INTEL), off(NVIDIA), preferred, false));
+            assert!(!second(off(INTEL), off(NVIDIA), preferred, false));
+        }
+        let unknown = Renderer { card: None, usable: false };
+        assert!(second(unknown, on(INTEL), None, false));
+    }
+}

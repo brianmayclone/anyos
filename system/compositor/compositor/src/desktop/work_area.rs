@@ -20,6 +20,13 @@ pub(crate) fn primary(width: u32, height: u32, menu: u32, edge: u32, inset: u32)
     area
 }
 
+/// The longest side a window may ask for before it is fitted to the screen.
+/// Programs choose their size without the scaling, so the limit grows with it.
+pub(crate) fn largest(screen: u32, scale: u32) -> u32 {
+    let limit = screen.saturating_mul(2).max(2048) as u64;
+    (limit * scale.max(100) as u64 / 100).min(u32::MAX as u64) as u32
+}
+
 /// Keep the usual centered location whenever the window already fits.
 /// An oversized fixed-size window keeps its size and its title bar visible.
 pub(crate) fn place(

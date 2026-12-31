@@ -75,6 +75,8 @@ impl Desktop {
         self.mouse_buttons = 0;
         let focus = self.focused_window;
         self.drop_focus();
+        // This also drops an accent that waits for its letter.
+        anyos_std::kbd::set_layout(anyos_std::kbd::get_layout());
         println!("compositor: session locked");
         self.lock = Some(Lock { tid: start(), since: sys::uptime_ms(), window: None, sleep, focus });
         self.apply_menubar_layer_visibility();

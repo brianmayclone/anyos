@@ -126,10 +126,7 @@ fn prepare(
     let (b, d, f) = radio.location;
     let config = |off| pci::pci_config_read32(b, d, f, off);
     if preflight::loader_candidate(radio.device, config)? != radio.candidate
-        || matches!(
-            radio.family,
-            preflight::Family::Ax210 | preflight::Family::Ax211
-        ) != extra.is_some()
+        || radio.family.gen3() != extra.is_some()
     {
         return Err("Intel WLAN PCI identity or loader changed");
     }

@@ -1,12 +1,20 @@
-//! Network controllers inside Intel chipsets, from 5 Series (82577, 82578) to today
+//! Network controllers inside Intel chipsets, from ICH8 (82566) to today
 //! (I219). Register definitions cross-checked against Intel's e1000e in Linux
 //! v6.8 and its BSD licensed counterpart in FreeBSD (e1000_ich8lan.c).
 //! Only take over D0, firmware-initialized copper devices. What a start over
 //! the network left running is stopped, and the MAC reset without its PHY.
 
+use super::older;
+
 /// Generations that need different settings, oldest first.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub enum Family {
+    /// ICH8 of 2006: 82566, 82562 and one 82567
+    Ich8,
+    /// ICH9
+    Ich9,
+    /// ICH10
+    Ich10,
     /// 5 Series: 82577 in notebooks, 82578 in desktop computers
     Ibex,
     /// 6 and 7 Series: 82579
@@ -23,6 +31,9 @@ pub enum Family {
 
 pub fn family(id: u16) -> Option<Family> {
     Some(match id {
+        0x1049..=0x104d | 0x10c4 | 0x10c5 | 0x1501 => Family::Ich8,
+        0x10bd | 0x10bf | 0x10c0 | 0x10c2 | 0x10c3 | 0x10cb | 0x10e5 | 0x10f5 | 0x294c => Family::Ich9,
+        0x10cc..=0x10ce | 0x10de | 0x10df | 0x1525 => Family::Ich10,
         0x10ea | 0x10eb | 0x10ef | 0x10f0 => Family::Ibex,
         0x1502 | 0x1503 => Family::Cougar,
         0x153a | 0x153b | 0x155a | 0x1559 | 0x15a0..=0x15a3 => Family::Lynx,
@@ -38,7 +49,10 @@ pub fn family(id: u16) -> Option<Family> {
 }
 
 /// Every name `name` can give. Sleep looks adapters up by them.
-pub const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 9] = [
+    "Intel 82562 Fast Ethernet",
+    "Intel 82566 Gigabit Ethernet",
+    "Intel 82567 Gigabit Ethernet",
     "Intel 82577 Gigabit Ethernet",
     "Intel 82578 Gigabit Ethernet",
     "Intel 82579 Gigabit Ethernet",
@@ -50,17 +64,20 @@ pub const NAMES: [&str; 6] = [
 pub fn name(id: u16) -> Option<&'static str> {
     family(id)?;
     Some(NAMES[match id {
-        0x10ea | 0x10eb => 0,
-        0x10ef | 0x10f0 => 1,
-        0x1502 | 0x1503 => 2,
-        0x153a | 0x153b => 3,
-        0x155a | 0x1559 | 0x15a0..=0x15a3 => 4,
-        _ => 5,
+        0x104c | 0x10c0 | 0x10c2..=0x10c5 => 0,
+        0x1049..=0x104d | 0x10bd | 0x294c => 1,
+        _ if family(id)? < Family::Ibex => 2,
+        0x10ea | 0x10eb => 3,
+        0x10ef | 0x10f0 => 4,
+        0x1502 | 0x1503 => 5,
+        0x153a | 0x153b => 6,
+        0x155a | 0x1559 | 0x15a0..=0x15a3 => 7,
+        _ => 8,
     }])
 }
 
 const MANC: u32 = 0x5820;
-const FWSM: u32 = 0x5b54;
+pub(super) const FWSM: u32 = 0x5b54;
 
 /// The firmware of the 82579 transfers something right now. Remote management
 /// itself is no obstacle on any chip: it has its own filters and buffers, and
@@ -161,7 +178,7 @@ pub trait Bus {
 }
 pub type Result<T> = core::result::Result<T, &'static str>;
 
-fn require_phy(bus: &impl Bus) -> Result<u32> {
+pub(super) fn require_phy(bus: &impl Bus) -> Result<u32> {
     let held = bus.read(EXTCNF);
     if held == u32::MAX || held & SWFLAG == 0 || firmware_transfers(bus) {
         return Err("PHY arbitration lost");
@@ -200,6 +217,9 @@ pub(super) fn mdio(bus: &mut impl Bus, addr: u32, reg: u32, value: Option<u16>) 
 const DESKTOP: u16 = 0x004d;
 
 fn copper(bus: &mut impl Bus) -> Result<()> {
+    if bus.family() < Family::Ibex {
+        return older::copper(bus);
+    }
     // HV page 0 is addressed via PHY 2. Only the page selector uses PHY 1.
     let phy = u32::from(mdio(bus, 2, 2, None)?) << 16 | u32::from(mdio(bus, 2, 3, None)?);
     let family = bus.family();
@@ -255,8 +275,8 @@ fn copper(bus: &mut impl Bus) -> Result<()> {
 }
 
 const PHY_CTRL: u32 = 0xf10;
-const FEXTNVM: u32 = 0x28;
-const KMRN: u32 = 0x34;
+pub(super) const FEXTNVM: u32 = 0x28;
+pub(super) const KMRN: u32 = 0x34;
 const CRC_OFFSET: u32 = 0x5f50;
 
 /// Corrections the PHY of the 5 Series needs after each reset. True if its
@@ -323,7 +343,7 @@ fn stay_awake(bus: &mut impl Bus) -> Result<()> {
 }
 
 const RST: u32 = 1 << 26;
-const PHY_RST: u32 = 1 << 31;
+pub(super) const PHY_RST: u32 = 1 << 31;
 const KABGTXD: u32 = 0x3004;
 
 /// No other driver is in charge, and no engine or old ring is left. RCTL and
@@ -336,8 +356,8 @@ fn idle(bus: &impl Bus) -> bool {
         && [TX, TX + 0x100].iter().all(|q| bus.read(q + 0x10) == bus.read(q + TAIL))
 }
 
-/// Stop what a start over the network left running, and reset the MAC. The PHY
-/// keeps its connection, which the firmware may be using as well.
+/// Stop what a start over the network left running, and reset the MAC. From the
+/// 5 Series on the PHY keeps its connection, which the firmware may be using.
 fn stop(bus: &mut impl Bus) -> Result<()> {
     let address = [bus.read(0x5400), bus.read(0x5404)];
     bus.write(IMC, u32::MAX);
@@ -359,8 +379,17 @@ fn stop(bus: &mut impl Bus) -> Result<()> {
         }
         bus.wait_us(1000);
     }
+    let older = bus.family() < Family::Ibex;
+    let mut reset = RST;
+    if older {
+        older::divide_buffer(bus);
+        // MAC and port lose each other here if only one of them is reset.
+        if older::port_may_reset(bus) {
+            reset |= PHY_RST;
+        }
+    }
     let ctrl = bus.read(CTRL);
-    bus.write(CTRL, ctrl | RST);
+    bus.write(CTRL, ctrl | reset);
     // Reading anything too early hangs the adapter.
     bus.wait_us(20_000);
     let ctrl = bus.read(CTRL);
@@ -374,6 +403,9 @@ fn stop(bus: &mut impl Bus) -> Result<()> {
     }
     if ctrl & RST != 0 {
         return Err("PCH reset did not finish");
+    }
+    if reset & PHY_RST != 0 {
+        let _ = older::port_settles(bus); // Late settings are no failure.
     }
     bus.write(IMC, u32::MAX);
     let _ = bus.read(ICR);
@@ -392,13 +424,14 @@ pub fn prepare(bus: &mut impl Bus) -> Result<[u8; 6]> {
     if firmware_transfers(bus) {
         return Err("firmware uses the adapter");
     }
-    if bus.read(EXT) & FORCE_SMBUS != 0 {
+    let older = bus.family() < Family::Ibex;
+    if !older && bus.read(EXT) & FORCE_SMBUS != 0 {
         return Err("PHY in forced SMBus mode");
     }
     if bus.read(CTRL) & (RST | PHY_RST) != 0 {
         return Err("PCH resetting");
     }
-    if !idle(bus) {
+    if !idle(bus) || older && older::wants_reset(bus) {
         stop(bus)?;
         if !idle(bus) {
             return Err("firmware queues survived the reset");
@@ -498,6 +531,9 @@ pub(super) fn with_port<B: Bus>(bus: &mut B, work: impl FnOnce(&mut B) -> Result
 
 fn tune_owned(bus: &mut impl Bus, link: u32) -> Result<()> {
     let family = bus.family();
+    if family < Family::Ibex {
+        return older::follow_link(bus, link);
+    }
     let full = link & 1 != 0;
     let gigabit = link & 0x80 != 0;
     let slowest = link & 0xc0 == 0;
@@ -593,6 +629,9 @@ fn answers(bus: &mut impl Bus) -> Result<bool> {
 /// After a sleep the PHY may still be on the slow management bus. Switch its
 /// power off and on, as the e1000e driver does, unless the firmware uses it.
 pub fn connect(bus: &mut impl Bus) -> Result<()> {
+    if bus.family() < Family::Ibex {
+        return Ok(()); // The port has no power switch.
+    }
     let early = bus.family() <= Family::Cougar;
     if early {
         // These chips do not tell.
@@ -667,9 +706,11 @@ pub fn quiesce(bus: &mut impl Bus) -> Result<()> {
 /// platform reset. Never restart DMA against changed or firmware-owned rings.
 pub fn owns_queues(bus: &impl Bus, rx: u64, tx: u64, len: u32) -> bool {
     let ext = bus.read(EXT);
+    // On the older chips this bit is a pin of the board.
+    let slow_bus = if bus.family() < Family::Ibex { 0 } else { FORCE_SMBUS };
     !firmware_transfers(bus)
         && ext != u32::MAX
-        && ext & (DRV_LOAD | 0x800) == DRV_LOAD
+        && ext & (DRV_LOAD | slow_bus) == DRV_LOAD
         && bus.read(CTRL) & (0x84000000 | GIO_MASTER_DISABLE) == 0
         && bus.read(STATUS) != u32::MAX
         && [(RX, rx), (TX, tx)].iter().all(|&(q, base)| {
@@ -733,6 +774,9 @@ pub fn configure(bus: &mut impl Bus, rx: u64, tx: u64, len: u32) -> Result<()> {
         bus.update(0xf28, 0, 1 << 16);
         bus.update(TX + 0x40, 3 << 28, 2 << 28);
     }
+    if bus.family() < Family::Ibex {
+        older::configure(bus);
+    }
     let mulr = bus.read(TCTL) & (1 << 28);
     bus.update(TX + 0x140, 1 << 28, 0x45000000 | ((1 << 28) ^ mulr));
     bus.write(TIPG, 8 | (8 << 10) | (6 << 20));
@@ -748,7 +792,9 @@ pub fn configure(bus: &mut impl Bus, rx: u64, tx: u64, len: u32) -> Result<()> {
     {
         return Err("MAC mode readback failed");
     }
-    bus.update(EXT, 0, DRV_LOAD | 1 << 22 | 1 << 20);
+    // The port saves power while the computer sleeps, where it can.
+    let saves = u32::from(bus.family() >= Family::Ibex) << 20;
+    bus.update(EXT, 0, DRV_LOAD | 1 << 22 | saves);
     let ext = bus.read(EXT);
     if ext == u32::MAX || ext & DRV_LOAD == 0 {
         return Err("firmware driver handoff failed");

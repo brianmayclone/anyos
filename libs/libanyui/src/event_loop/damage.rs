@@ -84,7 +84,8 @@ pub(crate) fn find_scroll_blit_damage(
 ) -> Option<ScrollBlitDamage> {
     let mut found = None;
     let mut rejected = false;
-    find_scroll_blit_damage_walk(controls, root_id, 0, 0, &mut found, &mut rejected);
+    let all = (i32::MIN, i32::MIN, i32::MAX, i32::MAX);
+    find_scroll_blit_damage_walk(controls, root_id, 0, 0, all, &mut found, &mut rejected);
     if rejected {
         None
     } else {
@@ -97,6 +98,8 @@ fn find_scroll_blit_damage_walk(
     id: ControlId,
     parent_abs_x: i32,
     parent_abs_y: i32,
+    // The part that all parents show: left, top, right, bottom
+    seen: (i32, i32, i32, i32),
     found: &mut Option<ScrollBlitDamage>,
     rejected: &mut bool,
 ) {
@@ -131,6 +134,16 @@ fn find_scroll_blit_damage_walk(
         let dx = sx - rendered_sx;
         let dy = sy - rendered_sy;
         let (view_w, view_h) = sv.viewport_size();
+        if abs_x < seen.0
+            || abs_y < seen.1
+            || abs_x + view_w as i32 > seen.2
+            || abs_y + view_h as i32 > seen.3
+        {
+            // A view inside another one can reach below its edge. The strip
+            // that scrolling exposes would then be painted out of sight.
+            *rejected = true;
+            return;
+        }
         if subtree_has_dirty_in_rect(
             controls,
             id,
@@ -184,8 +197,20 @@ fn find_scroll_blit_damage_walk(
         ),
         _ => (abs_x, abs_y),
     };
+    let (w, h) = match control::cast_ref::<crate::controls::scroll_view::ScrollView>(
+        &controls[idx], ControlKind::ScrollView,
+    ) {
+        Some(view) => view.viewport_size(),
+        None => (b.w, b.h),
+    };
+    let seen = (
+        seen.0.max(abs_x),
+        seen.1.max(abs_y),
+        seen.2.min(abs_x.saturating_add(w as i32)),
+        seen.3.min(abs_y.saturating_add(h as i32)),
+    );
     for &cid in controls[idx].children() {
-        find_scroll_blit_damage_walk(controls, cid, child_abs_x, child_abs_y, found, rejected);
+        find_scroll_blit_damage_walk(controls, cid, child_abs_x, child_abs_y, seen, found, rejected);
         if *rejected {
             return;
         }

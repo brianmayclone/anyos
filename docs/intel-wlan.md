@@ -13,6 +13,7 @@ client test below requires explicit selection and physical validation.
 | 8086:2526 AC 9260 | 0x32 | 0x105 | iwlwifi-9260-th-b0-jf-b0-46.ucode | 4 + 4 | 241664 bytes |
 | 8086:2725 AX210 | 0x42 | 0x10d | iwlwifi-ty-a0-gf-a0-77.ucode | 15 + 16 | 720896 bytes |
 | AX211 candidates on 51f0, 51f1, 54f0, 7a70 and 7af0 | 0x37 | 0x10d | iwlwifi-so-a0-gf-a0-77.ucode | 15 + 16 | 749568 bytes |
+| AX201 and AX203 candidates on the same IDs | 0x37 | 0x10a | iwlwifi-so-a0-hr-b0-77.ucode | 15 + 15 | 622592 bytes |
 
 For Comet Lake-LP, PCI ID 02f0 identifies the integrated controller. The
 driver also checks the Intel subsystem, QuZ stepping and HR2 radio before
@@ -167,6 +168,10 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
 - AX210 and AX211 receive their platform NVM between ALIVE and the first
   command. They use TX_CMD v10, RX_MPDU v5, REDUCE_TX_POWER v6 and
   PER_CHAIN_LIMIT_OFFSET v5.
+- The AX201 and AX203 of Alder and Raptor Lake start like the AX211, but their
+  firmware reports an empty SKU and needs no platform NVM. Any other SKU ends
+  the start. They keep REDUCE_TX_POWER v5 and PER_CHAIN_LIMIT_OFFSET v4,
+  without fields for 6 GHz. The one-chain AX101 is declined.
 - Before AX210 a receive buffer may hold several packets. The driver walks all of them up
   to the end marker.
 - Transmit queues are created with SCD_QUEUE_CONFIG v3, the version listed by

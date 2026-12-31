@@ -126,6 +126,12 @@ mod sync {
 /// The driver has one state for all tests.
 static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+mod accent {
+    use crate::keyboard::KeyEvent;
+    pub fn forget() {}
+    pub fn press(_: &mut KeyEvent) -> Option<KeyEvent> { None }
+    pub fn release(_: &mut KeyEvent) {}
+}
 fn note_use() {}
 mod legacy {
     pub static REQUESTS: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());

@@ -37,6 +37,12 @@ mod layout {
     pub fn decimal_separator() -> char { '.' }
     pub fn translate(_: u8, _: bool, _: bool, _: bool) -> char { '\0' }
 }
+mod accent {
+    use crate::keyboard::KeyEvent;
+    pub fn forget() {}
+    pub fn press(_: &mut KeyEvent) -> Option<KeyEvent> { None }
+    pub fn release(_: &mut KeyEvent) {}
+}
 fn note_use() {}
 #[macro_export]
 macro_rules! serial_println { ($($arg:tt)*) => {} }

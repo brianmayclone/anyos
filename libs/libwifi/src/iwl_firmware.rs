@@ -8,10 +8,11 @@ pub const AX200: (&str, u32) = ("iwlwifi-cc-a0-77.ucode", 77);
 pub const AX201: (&str, u32) = ("iwlwifi-QuZ-a0-hr-b0-77.ucode", 77);
 pub const AX201_QU_B: (&str, u32) = ("iwlwifi-Qu-b0-hr-b0-77.ucode", 77);
 pub const AX201_QU_C: (&str, u32) = ("iwlwifi-Qu-c0-hr-b0-77.ucode", 77);
+pub const AX201_SO: (&str, u32) = ("iwlwifi-so-a0-hr-b0-77.ucode", 77);
 pub const AX210: (&str, u32) = ("iwlwifi-ty-a0-gf-a0-77.ucode", 77);
 pub const AX211: (&str, u32) = ("iwlwifi-so-a0-gf-a0-77.ucode", 77);
-pub const FILES: [(&str, u32); 7] = [
-    AC9260, AX200, AX201, AX201_QU_B, AX201_QU_C, AX211, AX210,
+pub const FILES: [(&str, u32); 8] = [
+    AC9260, AX200, AX201, AX201_QU_B, AX201_QU_C, AX201_SO, AX211, AX210,
 ];
 
 #[derive(Debug, PartialEq)]

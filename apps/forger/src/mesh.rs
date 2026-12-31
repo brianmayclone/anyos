@@ -71,6 +71,8 @@ mod tunnel;
 pub mod shingles;
 #[path = "mesh/roofs.rs"]
 mod roofs;
+#[path = "mesh/sunny.rs"]
+pub mod sunny;
 #[path = "mesh/ground.rs"]
 pub mod ground;
 #[path = "mesh/cells.rs"]
@@ -173,7 +175,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
 
 /// The same with or without cutout shoots, see `foliage::without_shoots`.
 pub fn chunk_mesh(world: &World, cx: i32, cz: i32, bare: bool) -> ChunkMesh {
-    build(world, cx, cz, &ground::Ground::new(world, cx, cz), false, bare)
+    build(world, cx, cz, &ground::Ground::new(world, cx, cz).unblended(bare).shaded(world), false, bare)
 }
 
 /// `far` leaves out grown ground and everything too small to be seen from

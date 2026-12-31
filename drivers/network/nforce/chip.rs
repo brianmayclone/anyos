@@ -1,5 +1,8 @@
-//! Steps of the NVIDIA nForce network chips. What they do is known from the
-//! descriptions in Linux (forcedeth) and FreeBSD (nfe).
+//! Start and stop of the NVIDIA nForce network chips.
+//!
+//! The order of the steps and the known faults were taken from the behaviour
+//! that the BSD (nfe) and Linux (forcedeth) drivers document. No code comes
+//! from there.
 use super::{port::{self, Link}, registers::*};
 use crate::drivers::network::bus::{Bus, Result};
 

@@ -191,6 +191,8 @@ fn render() {
     p.check.set_text(t(if restart { "Restart now" } else { "Check for Updates" }));
     p.check.set_enabled(!q.busy());
     p.check.set_color(if restart || offered == 0 { layout::accent() } else { ui::theme::colors().control_bg });
+    // One main action at a time, the restart comes first.
+    p.install.set_color(if restart { ui::theme::colors().control_bg } else { layout::accent() });
     p.install.set_visible(offered > 0);
     p.install.set_enabled(!q.busy());
     p.progress.set_visible(q.progress.is_some());

@@ -808,7 +808,7 @@ impl Transport<'_> {
             .ok_or("Intel WLAN selected AP no longer matches")?;
         let local = self.station.ok_or("Intel WLAN missing station address")?;
         self.chain = info.tx & info.tx.wrapping_neg();
-        self.setup = Some((Config::new(info, board, self.receiver.gen3, local, target)?, 0));
+        self.setup = Some((Config::new(info, board, self.receiver.six_ghz, local, target)?, 0));
         self.advance_station(bus)
     }
 

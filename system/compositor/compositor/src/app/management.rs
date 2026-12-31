@@ -770,6 +770,13 @@ fn persist_last_login_user(username: &str) {
     }
 }
 
+/// The card for programs that start to draw. The kernel keeps the desktop on the
+/// card with the screen, and uses another one if this one is gone.
+pub(crate) fn apply_graphics_card() {
+    let wanted = libconf_schema::profile("compositor").read_i64("graphics_card").unwrap_or(0);
+    libgpu::adapters::prefer(wanted as u64);
+}
+
 /// Use a language for the system menu and for every program started from now on.
 pub(super) fn apply_language(lang: Option<&str>) {
     let lang = lang
@@ -824,6 +831,7 @@ fn load_profile(uid: u16) {
     };
     let lang = migrate("language", "/System/settings/language.conf");
     apply_language(lang.as_deref());
+    apply_graphics_card();
     let _ = migrate("accent", "/System/compositor/themes/current_style");
     let motion = profile.read_i64("motion_mode").unwrap_or(0).clamp(0, 2) as u32;
     let glass_mode = profile.read_i64("glassy_mode").unwrap_or(0).clamp(0, 2) as u32;
