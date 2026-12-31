@@ -187,7 +187,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The ground around a cactus follows the slope without a gap, and a cactus beside a tree is round like all others.
 - The land behind the menu is complete on slow computers too.
 - Gables are smooth walls right up to the roof, seen from both sides.
-- The shore stays dark and wet where the waves have been. This needs a 3D card.
+- The shore stays dark and wet where the waves have been.
 - Volcanoes are dull black rock instead of shiny patches.
 - Without a 3D card, trees close to you have their leaves again.
 
