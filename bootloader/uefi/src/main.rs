@@ -395,9 +395,15 @@ fn main() -> Status {
 
     // -- Step 1: Set up GOP framebuffer ---------------------------------------
     serial_print("[UEFI] Querying GOP...\n");
-    let found = boot::get_handle_for_protocol::<GraphicsOutput>().ok().and_then(|handle| {
+    let picture = |handle| {
         let (handle, pci, real) = display_owner(handle);
         setup_gop(handle, real).map(|picture| (picture, pci, Some(handle)))
+    };
+    let first = boot::get_handle_for_protocol::<GraphicsOutput>().ok();
+    // With two cards the first one may have no memory that can be drawn into.
+    let found = first.and_then(picture).or_else(|| {
+        let others = boot::find_handles::<GraphicsOutput>().unwrap_or_default();
+        others.into_iter().filter(|handle| Some(*handle) != first).find_map(picture)
     });
     // Without a monitor some firmware has no picture at all. Only an entry
     // whose driver makes its own can go on then, see usual_entry.
