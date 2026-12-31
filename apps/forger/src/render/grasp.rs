@@ -62,7 +62,7 @@ impl Grasp {
 
     fn burst(&mut self, at: V3, look: V3, size: f32, now: u32) {
         let mut random = Random(now | 1);
-        for _ in 0..8.min(40usize.saturating_sub(self.chips.len())) {
+        for _ in 0..8usize.min(40usize.saturating_sub(self.chips.len())) {
             let vel = add(random.vector(0.9), add(scale(look, -0.7), [0.0, 1.1, 0.0]));
             self.chips.push(Chip { pos: at, vel: scale(vel, size), age: random.unit() * 0.15, size, id: self.id });
         }

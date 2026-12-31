@@ -1,16 +1,7 @@
 //! Hands, axe and pickaxe while a block is dug.
 #![allow(dead_code)]
-extern crate alloc;
-extern crate self as anyos_std;
-pub mod i18n {
-    pub fn lang() -> &'static str {
-        "en"
-    }
-}
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
-#[path = "../../libs/libforger/src/circuit.rs"]
-mod circuit;
 #[path = "../../libs/libforger/src/math.rs"]
 mod math;
 #[path = "../../apps/forger/src/render/swing.rs"]
