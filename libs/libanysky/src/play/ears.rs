@@ -101,6 +101,9 @@ impl Session {
             s.wind = (0.10 + 0.25 * (1.0 - high)) * (0.6 + w.wind() as f32 / 90.0);
             s.storm = [0.0, 0.45, 0.75, 1.0][usize::from(w.storm & 3)];
         }
+        if self.sails() {
+            s.wind = s.wind.max(0.8);
+        }
         if !runs {
             (s.wind, s.storm) = (s.wind * 0.5, s.storm * 0.4);
         }

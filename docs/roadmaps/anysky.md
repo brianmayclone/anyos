@@ -437,6 +437,9 @@ Gemessen am 2026-12-29:
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
 - Klang und Musik, vom Spiel selbst berechnet (`libanysky/src/sound`).
+- Flug zwischen den Inseln (`play/voyage.rs`, `view/voyage.rs`): Die Kamera folgt knapp vier Sekunden einem Luftschiff durch
+  eine Wolkenbank, zur Orbitalstation und zurück einer Rakete. Ein Klick, Leertaste, Eingabe oder Escape kürzt ab.
+  Im Script zeigt ihn `fly Spring`.
 
 **Offen:**
 

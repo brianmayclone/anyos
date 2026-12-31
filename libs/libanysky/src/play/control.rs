@@ -108,11 +108,7 @@ impl Session {
                 (self.christens, self.window) = (Some(n), Some(Window::Name));
             }
             Act::Entry(n) => self.entry = n,
-            Act::Visit(k) => {
-                self.world.visit(k);
-                (self.chosen, self.tool, self.window, self.sought) = (None, None, None, None);
-                self.look_home();
-            }
+            Act::Visit(k) => self.sail(k),
             Act::Continue => {
                 if let Some(id) = self.shelf.cards.iter().find(|c| !c.broken).map(|c| c.id) {
                     self.leave(Leave::Load(id));

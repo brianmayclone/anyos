@@ -7,6 +7,7 @@
 //! A script has one step a line:
 //!   size 1280 800      demo | sky | new [seed] | load file | save file
 //!   visit Spring       look at another isle (after sky)
+//!   fly Spring         the same as a flight, `wait` shows it
 //!   wait 2.5           seconds of the game, drawn at 30 pictures a second
 //!   move x y           press left|right|middle     release left|right|middle
 //!   click x y          drag x y x y                wheel 1
@@ -155,6 +156,11 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");
                 let k = w.isle_at(site).expect("nobody lives there");
                 w.visit(k);
+            }
+            "fly" => {
+                let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");
+                let k = stage.session.world.isle_at(site).expect("nobody lives there");
+                stage.session.act(Act::Visit(k));
             }
             "new" => stage.settle(World::new(words.get(1).and_then(|w| w.parse().ok()).unwrap_or(1))),
             "load" => stage.settle(save::read(&std::fs::read(word(1)).unwrap()).expect("damaged save")),

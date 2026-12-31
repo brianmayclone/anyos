@@ -10,6 +10,7 @@ pub mod session;
 pub mod settings;
 pub mod shelf;
 mod title;
+mod voyage;
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;

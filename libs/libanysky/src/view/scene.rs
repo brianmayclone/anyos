@@ -119,6 +119,8 @@ pub struct Painter {
     models: Models,
     /// Engines and ships put somewhere by hand: which, where, turned how far, way rolled.
     pub shown: Vec<(Craft, V3, f32, f32)>,
+    /// The ship the camera follows to another isle.
+    pub passage: Option<super::voyage::Passage>,
     wet: f32,
     /// Time each machine has been running, for its wheels.
     phases: Vec<f32>,
@@ -178,7 +180,7 @@ impl Painter {
             clouds_page: gl.texture(None, [skin::CLOUDS as i32; 2], &skin::clouds(), true),
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
-            shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), wet: 0.0,
+            shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), passage: None, wet: 0.0,
             phases: Vec::new(), moving: None, smoke: None, front: None, back: None, street: Street::default(), letters, simple: false,
         }
     }
@@ -372,6 +374,7 @@ impl Painter {
         self.yards(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         self.flights(world, &by, &mut s, [&mut smoke, &mut signals], &mut crafts, face, t, signs, steam);
         self.show(&by, &mut s, &mut smoke, &mut below, &mut crafts, face, t, signs, steam);
+        self.voyage(eye, &mut s, [&mut smoke, &mut signals], &mut crafts, face, signs, steam);
         s.dot = 0.0;
         for b in marked.iter().filter(|n| Some(**n) != chosen).filter_map(|n| world.building(*n)) {
             frame(&mut s, [b.x, b.y], b.size(), [1.0, 0.36, 0.16, 1.9]);

@@ -668,3 +668,40 @@ fn any_input_is_survived() {
     let w = &t.s.world;
     assert!(w.all().all(|(_, b)| b.fields().all(|[x, y]| w.field(x, y).ground != Ground::Sky)));
 }
+
+#[test]
+fn a_flight_to_another_isle() {
+    use libanysky::rules::sites::Site;
+    let mut t = Table::new([1280.0, 800.0]);
+    for site in [Site::Spring, Site::Orbit] {
+        let mut isle = libanysky::rules::sites::Isle::default();
+        (isle.site, isle.fields) = (site, site.ground(1));
+        t.s.world.isles.push(isle);
+    }
+    let home = libanysky::view::camera::Camera::new().goal;
+    // There by ship, up by rocket, down again, and once in a hurry.
+    for (to, signal) in [(1, false), (2, true), (0, false)] {
+        t.s.signal = signal;
+        let before = t.s.world.here;
+        t.s.act(Act::Visit(to));
+        assert!(t.s.sails() && t.s.world.here == before, "exchanged in plain sight");
+        let mut pictures = 0;
+        while t.s.sails() {
+            t.frame();
+            pictures += 1;
+            assert!(pictures < 400, "never arrives");
+            assert!(!t.s.sails() || t.s.spots.is_empty(), "something to press on the way");
+        }
+        assert!(pictures > 100);
+        assert_eq!((t.s.world.here, t.s.cam.goal), (to, home));
+        t.frame();
+        assert!(!t.s.spots.is_empty());
+    }
+    t.s.act(Act::Visit(1));
+    t.frame();
+    t.click();
+    assert!(!t.s.sails() && t.s.world.here == 1 && t.s.chosen.is_none());
+    // Where one already is there is nowhere to fly.
+    t.s.act(Act::Visit(1));
+    assert!(!t.s.sails());
+}

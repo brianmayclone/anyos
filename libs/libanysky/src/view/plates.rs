@@ -69,6 +69,10 @@ impl Plates {
         let c = [([a.x, a.y], [uv[0], uv[1]], top), ([a.x, a.y + a.h], [uv[0], uv[3]], low), ([a.x + a.w, a.y + a.h], [uv[2], uv[3]], low), ([a.x + a.w, a.y], [uv[2], uv[1]], top)];
         self.corners(page, [c[0], c[1], c[2], c[0], c[2], c[3]]);
     }
+    /// Let everything since this place in the list fade, 1 leaves it as it is.
+    pub fn dim(&mut self, since: usize, much: f32) {
+        self.v[since..].chunks_exact_mut(FLAT).for_each(|c| c[FLAT - 1] *= much);
+    }
     pub fn fill(&mut self, a: Area, c: Color) {
         self.sheet(0, a, WHITE, c, c);
     }
