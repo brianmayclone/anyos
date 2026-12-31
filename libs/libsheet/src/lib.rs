@@ -7,7 +7,9 @@ extern crate alloc;
 
 pub mod calc;
 pub mod chart;
+pub mod collate;
 pub mod formula;
+mod functions;
 pub mod place;
 pub mod sheet;
 pub mod style;

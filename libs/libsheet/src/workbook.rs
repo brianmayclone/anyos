@@ -28,6 +28,8 @@ pub struct Workbook {
     pub now: f64,
     /// For RAND. The program sets it once.
     pub seed: u64,
+    /// For texts that become numbers and the other way. The program sets it to the language of the user.
+    pub locale: &'static libnumfmt::Locale,
 }
 
 impl Default for Workbook {
@@ -50,6 +52,7 @@ impl Workbook {
             links: Links::default(),
             now: 0.0,
             seed: 1,
+            locale: libnumfmt::Locale::of("en"),
         }
     }
     pub fn sheets(&self) -> &[Sheet] {
@@ -102,7 +105,7 @@ impl Workbook {
     /// [`Formula::copied`] to its next cell.
     pub fn load_tree(&mut self, sheet: SheetId, at: At, formula: Formula, stored: Value, style: StyleId) {
         if let Some(sheet) = self.sheet_mut(sheet).filter(|_| at.inside()) {
-            *sheet.cell_mut(at) = crate::sheet::Cell { value: stored, formula: Some(Box::new(formula)), style };
+            *sheet.cell_mut(at) = crate::sheet::Cell { value: stored, formula: Some(Box::new(formula)), style, ..Default::default() };
         }
     }
     /// An array formula: one formula whose result fills an area. For readers.

@@ -37,7 +37,6 @@ const fn f(english: &'static str, german: &'static str, least: u8, most: u8, fla
 /// By English name, sorted.
 pub static FUNCTIONS: &[Definition] = &[
     f("ABS", "ABS", 1, 1, 0),
-    f("ACCRINT", "AUFGELZINS", 6, 8, 0),
     f("ACOS", "ARCCOS", 1, 1, 0),
     f("ACOSH", "ARCCOSHYP", 1, 1, 0),
     f("ACOT", "ARCCOT", 1, 1, N),

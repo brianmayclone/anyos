@@ -13,6 +13,17 @@ pub struct Cell {
     pub value: Value,
     pub formula: Option<Box<Formula>>,
     pub style: StyleId,
+    pub(crate) state: State,
+}
+
+/// Whether the result is right.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum State {
+    #[default]
+    Right,
+    Old,
+    /// Being calculated, waits for others
+    Busy,
 }
 
 impl Cell {

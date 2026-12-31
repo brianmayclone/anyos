@@ -108,11 +108,7 @@ pub(super) fn lex(text: &str, grammar: Grammar) -> Result<Lexed, Wrong> {
 }
 
 fn separator_in_array(c: char, grammar: Grammar) -> Option<Token> {
-    let (column, row) = match (grammar.file, grammar.separator) {
-        (File::Ods, _) => (';', '|'),
-        (_, ',') => (',', ';'),
-        _ => ('.', ';'),
-    };
+    let (column, row) = grammar.array();
     (c == column).then_some(Token::NextColumn).or((c == row).then_some(Token::NextRow))
 }
 

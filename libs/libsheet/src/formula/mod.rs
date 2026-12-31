@@ -44,11 +44,21 @@ impl Grammar {
     /// `table:formula` in ODS files after `of:=`
     pub const ODS: Grammar = Grammar { separator: ';', file: File::Ods, ..Grammar::ENGLISH };
 
+    /// Between the columns and rows of an array.
+    pub(crate) fn array(self) -> (char, char) {
+        match (self.file, self.separator, self.decimal) {
+            (File::Ods, ..) => (';', '|'),
+            (_, ',', _) => (',', ';'),
+            (_, _, '.') => ('\\', ';'),
+            _ => ('.', ';'),
+        }
+    }
     /// For the language of the user. Names of functions are translated to German only,
     /// other languages write them in English with their own decimal separator.
     pub fn of_language(language: &str) -> Grammar {
         match language {
-            "de" | "gsw" => Grammar::GERMAN,
+            "de" => Grammar::GERMAN,
+            "gsw" => Grammar { decimal: '.', ..Grammar::GERMAN },
             "en" => Grammar::ENGLISH,
             _ => Grammar { words: Words::English, ..Grammar::GERMAN },
         }

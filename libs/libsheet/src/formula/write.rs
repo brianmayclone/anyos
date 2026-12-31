@@ -110,11 +110,7 @@ fn part(book: &Workbook, tree: &Expr, grammar: Grammar, to: &mut String) {
             to.push_str(name);
         }
         Expr::Array(_, columns, values) => {
-            let (next, row) = match (grammar.file, grammar.separator) {
-                (File::Ods, _) => (';', '|'),
-                (_, ',') => (',', ';'),
-                _ => ('.', ';'),
-            };
+            let (next, row) = grammar.array();
             to.push('{');
             for (at, value) in values.iter().enumerate() {
                 if at > 0 {
