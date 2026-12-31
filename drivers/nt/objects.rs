@@ -122,16 +122,38 @@ extern "win64" fn handler() -> u32 {
 
 // ---- hardware ---------------------------------------------------------------------
 static MAPS: Spinlock<Vec<DeviceMapping>> = Spinlock::new(Vec::new());
+static LARGE: Spinlock<Vec<memory::Registers>> = Spinlock::new(Vec::new());
+/// The window of the kernel has 16 MiB for all devices.
+const SMALL: usize = 1 << 20;
 pub(super) extern "win64" fn map_io(address: u64, bytes: usize, _protection: u32) -> u64 {
     let page = address & !4095;
     let span = ((address - page) as usize + bytes).next_multiple_of(4096);
-    let Some(map) = DeviceMapping::new(page, span) else { return 0 };
-    let base = map.base();
-    MAPS.lock().push(map);
+    let base = if span <= SMALL {
+        DeviceMapping::new(page, span).map(|map| {
+            let base = map.base();
+            MAPS.lock().push(map);
+            base
+        })
+    } else {
+        memory::Registers::new(page, span).map(|map| {
+            let base = map.base;
+            LARGE.lock().push(map);
+            base
+        })
+    };
+    let Some(base) = base else {
+        crate::serial_println!("NT driver: no mapping for {:#x} bytes of a device at {:#x}", bytes, address);
+        return 0;
+    };
     base + (address - page)
 }
 pub(super) extern "win64" fn unmap_io(address: u64, _bytes: usize) {
     MAPS.lock().retain(|m| m.base() != address & !4095);
+    let gone = {
+        let mut large = LARGE.lock();
+        large.iter().position(|m| m.base == address & !4095).map(|i| large.swap_remove(i))
+    };
+    drop(gone);
 }
 pub(super) unsafe fn read_config(p: &PciDevice, at: u32, out: *mut u8, bytes: u32) -> u32 {
     let end = at.saturating_add(bytes).min(256);

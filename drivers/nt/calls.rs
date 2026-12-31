@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 const ENTRIES: usize = 1024;
 /// A driver that works calls thousands of times a second.
-const LINES: u32 = 8000;
+const LINES: u32 = 16000;
 
 struct Import {
     name: String,
