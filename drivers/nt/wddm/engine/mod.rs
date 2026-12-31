@@ -271,7 +271,6 @@ impl<G: Ground> Engine<G> {
     /// The process that moves memory
     fn system(&mut self, levels: &[Level], copy: u64) -> Result<()> {
         self.books.process = self.create_process(driver::SYSTEM, PROCESS_SYSTEM)?;
-        self.device = self.create_device(driver::SYSTEM, self.books.process, DEVICE_SYSTEM)?;
         let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
         let buffers = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;
         let bits = self.books.card.mmu.address_bits;
@@ -281,6 +280,8 @@ impl<G: Ground> Engine<G> {
         self.system_space.reserve(start, room)?;
         let (pager, _) = Pager::new(levels, bits, root, start, (copy, buffers), |b| self.table(b), |p, b| self.give(p, b))?;
         self.books.pager = Some(pager);
+        // From here on the driver may ask for memory of its own.
+        self.device = self.create_device(driver::SYSTEM, self.books.process, DEVICE_SYSTEM)?;
         self.write_system()?;
         self.books.context = self.create_context(driver::SYSTEM, self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?.handle;
         self.line.context = self.books.context;
