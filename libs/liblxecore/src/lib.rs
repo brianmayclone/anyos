@@ -18,6 +18,8 @@ mod system_users;
 #[cfg(any(not(feature = "host"), test))]
 use anyos_std::posix;
 #[cfg(any(not(feature = "host"), test))]
+mod caches;
+#[cfg(any(not(feature = "host"), test))]
 mod accounts;
 #[cfg(any(not(feature = "host"), test))]
 mod exit_status;

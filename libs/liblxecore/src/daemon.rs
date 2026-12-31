@@ -130,6 +130,20 @@ pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease
     Ok(lease)
 }
 
+/// The lease of an installation for an account that needs no question. None if
+/// somebody else has it.
+pub(crate) fn try_install(config: &mut LxeConfig) -> Option<RuntimeLease> {
+    if !Action::LinuxPackages.allowed() {
+        return None;
+    }
+    let response = request("BEGIN_INSTALL finish", REQUEST_TIMEOUT_MS).ok()?;
+    if !response.starts_with("OK") {
+        return None;
+    }
+    apply_config_fields(config, &response);
+    Some(RuntimeLease { kind: LeaseKind::Install, active: true, _approval: None, _work: LinuxWork::begin() })
+}
+
 pub fn status() -> Result<RuntimeStatus, String> {
     let response = request("STATUS", REQUEST_TIMEOUT_MS)?;
     parse_status_response(&response).ok_or_else(|| String::from("lxed returned malformed status"))

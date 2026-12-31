@@ -60,7 +60,7 @@ mod finish;
 mod office;
 #[path = "vulkan.rs"]
 mod vulkan;
-use finish::finish_install;
+use finish::{finish_install, make_up_for_install};
 
 pub fn run_cli(raw: &str) {
     let mut verbose = false;
@@ -410,6 +410,7 @@ fn gui_status(config: &LxeConfig, mut args: &[&str]) -> Option<u32> {
         log_error!("lxe gui: argument list too long");
         return None;
     }
+    make_up_for_install(config);
     let child = process::spawn("/System/bin/lxegui", &command);
     if child == u32::MAX {
         log_error!("lxe gui: application failed");
