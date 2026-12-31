@@ -6,6 +6,8 @@ use alloc::{collections::BTreeMap, vec::Vec};
 
 /// Reservations start at such a boundary, so that 64 KiB pages stay possible.
 pub const STEP: u64 = 64 * 1024;
+/// No program may fill the memory of the kernel with tiny ranges.
+pub const RANGES: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
@@ -84,19 +86,23 @@ impl Space {
         if self.overlapping(at, end).next().is_some() {
             return Err(Error::Conflict);
         }
+        self.room()?;
         self.ranges.insert(at, Range { start: at, size: end - at, what: What::Reserved });
         Ok(())
     }
 
     /// Puts `what` over a range that is reserved or mapped without a gap.
     /// Returns what was there, for the page tables and the counts of allocations.
-    pub fn set(&mut self, at: u64, size: u64, what: What) -> Result<Vec<Range>> {
+    /// `limit`: the size of the allocation. Beyond it lies memory of others.
+    pub fn set(&mut self, at: u64, size: u64, what: What, limit: u64) -> Result<Vec<Range>> {
         let end = self.check(at, size)?;
         if let What::Memory { offset, .. } = what {
-            if offset % PAGE != 0 || offset.checked_add(end - at).is_none() {
+            let last = offset.checked_add(end - at).ok_or(Error::Invalid)?;
+            if offset % PAGE != 0 || last > up(limit, PAGE).ok_or(Error::Invalid)? {
                 return Err(Error::Invalid);
             }
         }
+        self.room()?;
         let mut next = at;
         for range in self.overlapping(at, end) {
             if range.start > next {
@@ -131,6 +137,21 @@ impl Space {
 
     pub fn at(&self, address: u64) -> Option<&Range> {
         self.ranges.range(..=address).next_back().map(|(_, r)| r).filter(|r| address < r.end())
+    }
+
+    /// The whole empty range around an address, or None if it is taken. Tables
+    /// can go only when all they cover is empty, so `Tables::drop_empty` gets this.
+    pub fn gap(&self, address: u64) -> Option<(u64, u64)> {
+        if address >= self.end || self.at(address).is_some() {
+            return None;
+        }
+        let low = self.ranges.range(..address).next_back().map_or(0, |(_, r)| r.end());
+        Some((low, self.ranges.range(address..).next().map_or(self.end, |(&start, _)| start)))
+    }
+
+    /// One change adds two ranges at most. Freeing always works.
+    fn room(&self) -> Result<()> {
+        if self.ranges.len() + 2 > RANGES { Err(Error::NoSpace) } else { Ok(()) }
     }
 
     fn check(&self, at: u64, size: u64) -> Result<u64> {

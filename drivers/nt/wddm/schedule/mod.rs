@@ -163,11 +163,14 @@ impl Scheduler {
                 .iter()
                 .filter(|(_, c)| c.engine == engine)
                 .filter_map(|(&id, c)| {
-                    let hungry = now.saturating_sub(c.ready?) >= HUNGER_MS;
-                    Some((hungry, c.priority, Reverse((c.served, id))))
+                    let ready = c.ready?;
+                    // Of those that wait too long, the longest waiting, whatever its priority.
+                    let hungry = now.saturating_sub(ready) >= HUNGER_MS;
+                    let (priority, since) = if hungry { (0, ready) } else { (c.priority, 0) };
+                    Some((hungry, priority, Reverse((since, c.served, id))))
                 })
                 .max();
-            let Some((.., Reverse((_, id)))) = best else { continue };
+            let Some((.., Reverse((.., id)))) = best else { continue };
             let Some(context) = self.contexts.get_mut(&id) else { continue };
             let Some(Item::Run { job }) = context.items.pop_front() else { continue };
             self.turn += 1;
@@ -252,6 +255,8 @@ impl Scheduler {
                                 *f = value.max(*f);
                             }
                         }
+                        // It does not wait for its turn while it has it.
+                        Item::Run { .. } if busy => break,
                         Item::Run { .. } => {
                             context.ready.get_or_insert(now);
                             break;

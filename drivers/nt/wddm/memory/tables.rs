@@ -33,6 +33,10 @@ pub struct Update {
     pub below: Option<Place>,
 }
 
+/// The most leaf tables for one call, 128 GiB with the usual 512 entries. More
+/// has to come in parts, so that no program keeps the kernel busy.
+pub const AT_ONCE: u64 = 65_536;
+
 pub struct Tables {
     levels: Vec<Level>,
     /// Level and first address. The root is the only one of the last level.
@@ -82,6 +86,7 @@ impl Tables {
         mut undo: impl FnMut(Place, u64),
     ) -> Result<Vec<Update>> {
         self.check(at, end)?;
+        self.bounded(at, end)?;
         let top = self.levels.len() - 1;
         let mut new = Vec::new();
         for level in 0..top {
@@ -109,6 +114,7 @@ impl Tables {
     /// The entries of the leaf tables for a range that has tables.
     pub fn leaves(&self, at: u64, end: u64) -> Result<Vec<Update>> {
         self.check(at, end)?;
+        self.bounded(at, end)?;
         let size = self.table(0);
         let mut updates = Vec::new();
         let mut at = at;
@@ -165,6 +171,10 @@ impl Tables {
         let base = address & !(self.table(level) - 1);
         let first = ((address - base) / self.entry(level)) as u32;
         Update { level, table: self.tables[&(level, base)], base, first, count: 1, below }
+    }
+
+    fn bounded(&self, at: u64, end: u64) -> Result<()> {
+        if (end - at) / self.table(0) >= AT_ONCE { Err(Error::Invalid) } else { Ok(()) }
     }
 
     fn check(&self, at: u64, end: u64) -> Result<()> {

@@ -210,3 +210,30 @@ fn random_programs_lose_no_work() {
     }
     assert_eq!(given, run);
 }
+
+#[test]
+fn long_work_of_high_priority_leaves_room() {
+    for high in 1..=3 {
+        let mut s = Scheduler::new(1);
+        s.add_context(0, 0, 0).unwrap();
+        s.push(0, Run { job: 0 }).unwrap();
+        for id in 1..=high {
+            s.add_context(id, 0, 5).unwrap();
+            (0..60).for_each(|job| s.push(id, Run { job }).unwrap());
+        }
+        let (mut active, mut served) = (None::<(Start, u64)>, None);
+        for now in (0..30_000).step_by(10) {
+            if let Some((start, _)) = active.filter(|(_, since)| now - since >= 600) {
+                finish(&mut s, start);
+                active = None;
+            }
+            for start in s.next(now) {
+                if start.context == 0 {
+                    served = Some(now);
+                }
+                active = Some((start, now));
+            }
+        }
+        assert!(served.is_some_and(|at| at <= 600 * (high as u64 + 1)), "{high}: {served:?}");
+    }
+}

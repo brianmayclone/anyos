@@ -75,6 +75,11 @@ impl Memory {
         Ok(id)
     }
 
+    /// How much of it a program may map.
+    pub fn size(&self, id: u32) -> Option<u64> {
+        self.allocations.get(&id).filter(|a| !a.ended).map(|a| a.size)
+    }
+
     pub fn place(&self, id: u32) -> Option<Place> {
         self.allocations.get(&id)?.place
     }
@@ -93,6 +98,7 @@ impl Memory {
     }
 
     /// Takes one request back. It stays where it is until the room is needed.
+    /// Only after the card has finished all work that uses it, as with `end`.
     pub fn release(&mut self, id: u32) -> Result<()> {
         self.clock += 1;
         let used = self.clock;
@@ -116,7 +122,8 @@ impl Memory {
         Ok(if a.ended && a.held == 0 { self.remove(id) } else { Vec::new() })
     }
 
-    /// No new use from now on. Whoever still holds it keeps the memory.
+    /// No new use from now on. Whoever still holds it keeps the memory. Work that
+    /// is still on the card counts as a holder: `hold` before, `unhold` after it.
     pub fn end(&mut self, id: u32) -> Result<Vec<Step>> {
         let a = self.live(id)?;
         (a.ended, a.wanted) = (true, 0);
@@ -128,7 +135,10 @@ impl Memory {
     /// of held allocations: their room is free from here on.
     /// An older copy of these in the memory of the computer is out of date: the
     /// caller has to empty it, because an aperture would show it again.
-    pub fn forget(&mut self) -> Vec<u32> {
+    ///
+    /// `open`: the steps that the card had not finished, in part or at all. What
+    /// was to be saved is lost as well. `Gone` among them still has to be done.
+    pub fn forget(&mut self, open: &[Step]) -> Vec<u32> {
         let mut lost = Vec::new();
         for (&id, a) in &mut self.allocations {
             a.wanted = 0;
@@ -139,6 +149,14 @@ impl Memory {
             a.saved = segment.aperture;
             if !a.saved {
                 lost.push(id);
+            }
+        }
+        for step in open {
+            let Step::Save { allocation, .. } = *step else { continue };
+            let Some(a) = self.allocations.get_mut(&allocation) else { continue };
+            a.saved = false;
+            if !lost.contains(&allocation) {
+                lost.push(allocation);
             }
         }
         lost

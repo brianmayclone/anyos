@@ -109,7 +109,7 @@ fn space_against_a_page_map() {
                     2 => What::Zero,
                     _ => What::Memory { allocation: 5, offset, write: true, execute: false },
                 };
-                let done = space.set(at, size, what);
+                let done = space.set(at, size, what, 200 * PAGE);
                 assert_eq!(done.is_ok(), old.iter().all(Option::is_some));
                 let Ok(given) = done else { continue };
                 for i in 0..count {
@@ -132,6 +132,13 @@ fn space_against_a_page_map() {
             let found = space.at(address + 9).map(|r| page(r.what, (address - r.start) / PAGE));
             assert_eq!(found, *wanted, "page {i}");
         }
+        let probe = random.below(PAGES) as usize;
+        let gap = model[probe].is_none().then(|| {
+            let low = model[..probe].iter().rposition(Option::is_some).map_or(0, |p| p + 1);
+            let high = model[probe..].iter().position(Option::is_some).map_or(PAGES as usize, |p| probe + p);
+            (low as u64 * PAGE, high as u64 * PAGE)
+        });
+        assert_eq!(space.gap(probe as u64 * PAGE), gap);
         let used: u64 = space.uses(5).map(|r| r.size / PAGE).sum();
         assert_eq!(used as usize, model.iter().filter(|w| matches!(w, Some(What::Memory { .. }))).count());
     }
@@ -154,7 +161,10 @@ fn space_finds_the_lowest_place() {
     assert_eq!(space.reserve(0, PAGE), Err(Error::Invalid), "an address of zero");
     assert_eq!(space.reserve((1 << 40) - PAGE, 2 * PAGE), Err(Error::Invalid));
     let beyond = What::Memory { allocation: 1, offset: u64::MAX - PAGE + 1, write: false, execute: false };
-    assert_eq!(space.set(STEP, STEP, beyond), Err(Error::Invalid));
+    assert_eq!(space.set(STEP, STEP, beyond, u64::MAX), Err(Error::Invalid));
+    let part = |offset| What::Memory { allocation: 1, offset, write: false, execute: false };
+    assert_eq!(space.set(STEP, STEP, part(PAGE), STEP), Err(Error::Invalid), "memory of others");
+    assert!(space.set(STEP, STEP, part(PAGE), STEP + 1).is_ok(), "the last page is only partly used");
 }
 
 /// A card that only knows what the updates have told it.
@@ -264,6 +274,9 @@ fn tables_refuse_what_a_driver_must_not_say() {
     assert_eq!(tables.leaves(0, PAGE), Err(Error::Conflict), "no table yet");
     assert_eq!(tables.leaves(0, 1 << 31), Err(Error::Invalid));
     assert_eq!(tables.leaves(PAGE, PAGE), Err(Error::Invalid));
+    let mut tables = Tables::new(&[level(9, PAGE); 4], 48, root).unwrap();
+    let all = tables.cover(0, 1 << 48, |_| panic!("too much at once"), |_, _| ());
+    assert_eq!(all, Err(Error::Invalid));
 }
 
 /// Carries out the steps as a card would, with one letter per page.
@@ -375,7 +388,11 @@ fn no_content_is_lost_or_seen_by_others() {
                     }
                 }
                 11 if random.below(30) == 0 => {
-                    let lost = memory.forget();
+                    // The card hangs in the middle of bringing something.
+                    let steps = memory.want(id).unwrap_or_default();
+                    let (finished, open) = steps.split_at(random.below(steps.len() as u64 + 1) as usize);
+                    machine.run(finished);
+                    let lost = memory.forget(open);
                     machine.card.fill(888);
                     machine.shown.clear();
                     for (id, m) in &mut model {
@@ -407,4 +424,27 @@ fn no_content_is_lost_or_seen_by_others() {
             }
         }
     }
+}
+
+#[test]
+fn a_hang_before_saving_loses_the_content() {
+    let mut memory = Memory::new(vec![Segment { heap: Heap::new(PAGE), aperture: false }]);
+    let (a, b) = (memory.create(PAGE, PAGE, &[0]).unwrap(), memory.create(PAGE, PAGE, &[0]).unwrap());
+    memory.want(a).unwrap();
+    memory.release(a).unwrap();
+    let open = memory.want(b).unwrap();
+    assert!(matches!(open[..], [Step::Hide { .. }, Step::Save { .. }, Step::Clear { .. }, Step::Show { .. }]));
+    let mut lost = memory.forget(&open);
+    lost.sort();
+    assert_eq!(lost, [a, b]);
+    assert!(matches!(memory.want(a).unwrap()[0], Step::Clear { .. }), "nothing was saved");
+    assert_eq!(memory.size(a), Some(PAGE));
+}
+
+#[test]
+fn a_program_cannot_make_endless_ranges() {
+    let mut space = Space::new(47).unwrap();
+    let count = (1..).take_while(|i| space.reserve(i * STEP, PAGE).is_ok()).count();
+    assert!(count < RANGES);
+    space.free(STEP, PAGE).unwrap();
 }
