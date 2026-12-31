@@ -8,7 +8,7 @@
 use super::{
     super::memory::{
         self,
-        abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate, TELL_PLACE},
+        abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate},
         paging::Operation,
         space::What,
         tables::Place,
@@ -45,6 +45,7 @@ impl<G: Ground> Engine<G> {
             align: if wish.align.is_power_of_two() { wish.align } else { 0 },
             segments: wish.segments,
             handle: wish.theirs,
+            flags: wish.flags,
             ..Default::default()
         };
         let program = match (wish.device, wish.context) {
@@ -60,7 +61,7 @@ impl<G: Ground> Engine<G> {
         let id = self.hold_pages(program, &info, &mut None)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
-            a.told = wish.flags & TELL_PLACE != 0;
+            a.visible = false;
         }
         let there = self.memory.want(id).map_err(Error::from).and_then(|steps| self.steps(&steps));
         if let Err(why) = there {
@@ -88,6 +89,8 @@ impl<G: Ground> Engine<G> {
         let (id, owner) = self.inner(ours)?;
         // That of the system goes with the card.
         if owner != SYSTEM as u32 {
+            // At once: later the driver does not know this memory any more, and it still
+            // has to hear that it goes.
             self.drop_allocation(id);
         }
         Ok(())
@@ -148,6 +151,11 @@ impl<G: Ground> Engine<G> {
     pub(super) fn show_and(&mut self, id: u32, then: impl FnOnce(Place, u64) -> Operation) -> Result<()> {
         let place = self.memory.place(id).ok_or(INVALID)?;
         let (address, mut list) = self.lasting(id, place)?;
+        // Once for each place. That of the system is filled again after a reset.
+        let told = self.books.allocations.get(&id).is_some_and(|a| a.told && (a.owner == SYSTEM as u32 || !list.is_empty()));
+        if told {
+            list.push(Operation::Residency { allocation: id, at: Some(place) });
+        }
         list.push(then(place, address));
         self.run(&list, &[])
     }

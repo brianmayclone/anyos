@@ -144,6 +144,7 @@ static void report(u32 kind, u32 number, u64 address) {
 	AT(notify_t, interface, 16 + 14 * 8)(handle, data);
 	AT(queue_t, interface, 16 + 4 * 8)(handle);
 }
+static u64 told[256];                      // places of allocations, and 1
 static u32 finished[32], stuck;                 // of each node the last work, and the node that hangs
 static void work(struct context *c, struct line *l, u32 count, u32 number) {
 	node = c->node;
@@ -154,6 +155,7 @@ static void work(struct context *c, struct line *l, u32 count, u32 number) {
 		if (state && c->system && !c->works) continue;
 		if (!state || state[0] != STATE(c) || state[511] != STATE(c)) { report(4, number, 0); return; }
 	}
+	if (!c->system && (!told[c->slot] || vram + told[c->slot] - 1 != look(c->root, c->state, 1))) { report(4, number, 0); return; }
 	// The card keeps the address of the system for the state, too.
 	for (int i = 0; c->kept && i < 16; i++)
 		if (contexts[i].used && contexts[i].system && contexts[i].root != ~0ull)
@@ -297,6 +299,8 @@ static API u32 create_context(void *device, void *c) {
 			AT(u64, wish, 40) = SAVED * PAGE;
 			AT(u32, wish, 48) = PAGE;
 			AT(u32, wish, 52) = SWAP(1);
+			if (!contexts[i].system) AT(u32, wish, 68) = 3 << 15;  // the card uses its place, so it has to be told
+			told[slot] = 0;
 			creating = contexts + i;
 			u32 status = CB(ask_t, 21)(wish);
 			if (status) { creating = 0; contexts[i].used = allocations[slot].used = 0; return status; }
@@ -358,7 +362,9 @@ static API u32 create_allocation(void *adapter, void *c) {
 		AT(u64, info, 16) = AT(u64, wish, 0);
 		AT(u32, info, 40) = AT(u32, info, 44) = SWAP(AT(u32, wish, 8));
 		AT(void *, info, 56) = allocations + slot;
-		AT(u32, info, 64) = 1;                // programs may look at it
+		// Programs may look at it. Of what is only on the card, the card also uses its place.
+		AT(u32, info, 64) = AT(u32, wish, 8) == 1 ? 1 | 3 << 15 : 1;
+		told[slot] = 0;
 	}
 	return OK;
 }
@@ -438,6 +444,12 @@ static API u32 build(void *adapter, u8 *p) {
 		}
 		for (u32 i = 0; i < AT(u32, w, 44); i++)
 			AT(u64 *, w, 16)[AT(u32, w, 40) + i] = own(entries[repeat ? 0 : i * 2], entries[repeat ? 1 : i * 2 + 1]);
+		return OK;
+	}
+	if (kind == 15) {                                      // where an allocation lies now
+		u64 slot = ((u64)AT(void *, w, 0) - (u64)allocations) / sizeof *allocations;
+		if (slot >= 256 || !allocations[slot].used || !told[slot] == !(AT(u32, w, 24) & 1)) return INVALID;
+		told[slot] = AT(u32, w, 24) & 1 ? AT(u64, w, 16) + 1 : 0;
 		return OK;
 	}
 	if (kind == 11) count = repeat ? 1 : AT(u32, w, 44);

@@ -37,6 +37,7 @@ impl<G: Ground> Engine<G> {
         let id = self.hold_pages(SYSTEM as u32, info, &mut None)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
+            a.visible = false;
         }
         if let Err(why) = self.bring_own(id) {
             self.books.allocations.remove(&id);
