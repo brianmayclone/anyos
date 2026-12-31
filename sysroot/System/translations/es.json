@@ -9648,7 +9648,7 @@
   "Sources": "Orígenes",
   "The clock could not be set over the network.": "No se pudo ajustar el reloj a través de la red.",
   "The computer found a device.": "El equipo encontró un dispositivo.",
-  "The computer started and began to write this log.": "El equipo se inició y comenzó este registro.",
+  "The computer started.": "El equipo se inició.",
   "The disk corrected its count of free space. No files are affected.": "Se corrigió el espacio libre indicado del disco. No afecta a ningún archivo.",
   "The disk took long to answer.": "El disco tardó en responder.",
   "The file could not be saved.": "No se pudo guardar el archivo.",
@@ -9666,5 +9666,6 @@
   "{} times since {}": "{} veces desde {}",
   "{} was saved.": "{} se guardó.",
   "{} was started.": "{} se inició.",
-  "A program quit unexpectedly.": "Un programa se cerró inesperadamente."
+  "A program quit unexpectedly.": "Un programa se cerró inesperadamente.",
+  "A scheduled task was started.": "Se inició una tarea programada."
 }
