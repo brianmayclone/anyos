@@ -26,6 +26,7 @@ mod engine;
 mod ground;
 #[allow(dead_code)] // for programs, #3105
 mod memory;
+mod pcilist;
 mod port;
 mod present;
 mod requests;

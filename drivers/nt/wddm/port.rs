@@ -5,15 +5,18 @@
 use super::{
     abi::{self, DISPLAY_ONLY_ENTRIES},
     abi_full::{self, Place},
+    pcilist,
 };
 use super::super::{
     context, executive, kernel, memory,
     objects::unicode,
     storport::{field, set},
-    wdf, wdm,
+    wdf::{self, call},
+    wdm,
 };
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, vec::Vec};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 const OK: u32 = 0;
 const INVALID: u32 = 0xc000_000d;
@@ -95,7 +98,17 @@ unsafe extern "win64" fn load(service: *const u8) -> u32 {
     if known { LOADED } else { NOT_FOUND }
 }
 unsafe extern "win64" fn open(name: *const u8, _access: u32, file: *mut u64, out: *mut u64) -> u32 {
-    if !unicode(name).eq_ignore_ascii_case("\\Device\\DxgKrnl") {
+    let name = unicode(name);
+    if let Some(device) = pcilist::open(&name) {
+        file.write(device);
+        out.write(device);
+        return OK;
+    }
+    if !name.eq_ignore_ascii_case("\\Device\\DxgKrnl") {
+        static SHOWN: AtomicU32 = AtomicU32::new(0);
+        if SHOWN.fetch_add(1, Ordering::Relaxed) < 8 {
+            crate::serial_println!("NT display: driver looked for the device {}", name);
+        }
         return NOT_FOUND;
     }
     let device = device();
@@ -130,8 +143,13 @@ unsafe extern "win64" fn build(
     set(next, 0x28, device);
     irp
 }
-/// Only requests from `build` come here. They end at once.
+/// Requests to the display kernel come from `build`, those to devices of the
+/// bus from there or from the driver. They end at once.
 unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
+    let stack = (field::<u64>(irp, 0xb8) - STACK as u64) as *const u8;
+    if let Some(status) = pcilist::request(device, stack) {
+        return finish(device, irp, status, 0);
+    }
     let next = irp.add(HEAD);
     let (code, room): (u32, u32) = (field(next, 0x18), field(next, 0x08));
     let output: *mut u64 = field(irp, 0x70);
@@ -151,10 +169,25 @@ unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
             UNSUPPORTED
         }
     };
+    finish(device, irp, status, if status == OK { 8 } else { 0 })
+}
+/// End a request with the number of bytes it brought.
+pub(super) unsafe fn finish(device: u64, irp: *mut u8, status: u32, bytes: u64) -> u32 {
+    set(irp, 0x30, status);
+    set(irp, 0x38, bytes);
+    // A packet of the driver: it wants a call, and keeps the packet.
+    if field::<u8>(irp, 0x47) != 0 {
+        let stack = (field::<u64>(irp, 0xb8) - STACK as u64) as *const u8;
+        let (run, argument): (u64, u64) = (field(stack, 0x38), field(stack, 0x40));
+        if run != 0 {
+            call!(run, device, irp, argument);
+        }
+        return status;
+    }
     let (block, event): (*mut u8, *mut u8) = (field(irp, 0x48), field(irp, 0x50));
     if !block.is_null() {
         set(block, 0, status);
-        set(block, 8, if status == OK { 8u64 } else { 0 });
+        set(block, 8, bytes);
     }
     if !event.is_null() {
         kernel::set_event(event);
@@ -248,6 +281,8 @@ pub fn find(name: &str) -> Option<u64> {
         "IoBuildDeviceIoControlRequest" => build as *const () as usize,
         "IofCallDriver" => send as *const () as usize,
         "MmGetSystemRoutineAddress" => routine_address as *const () as usize,
+        "IoEnumerateDeviceObjectList" => pcilist::all as *const () as usize,
+        "IoGetDeviceProperty" => pcilist::property as *const () as usize,
         "ZwSetValueKey" => set_value as *const () as usize,
         "IoOpenDeviceRegistryKey" | "ZwOpenKey" | "ZwQueryValueKey" | "RtlQueryRegistryValues"
         | "IoCreateNotificationEvent" => return wdm::find(name),
