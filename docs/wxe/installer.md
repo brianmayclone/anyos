@@ -2062,8 +2062,8 @@ On 31 December 2026 the setup was started with a double click in Downloads.
 like on Windows without the device. `StartService` answers with
 `ERROR_DRIVER_BLOCKED` (1275), its state stays stopped, and nothing loads it
 when the computer starts. Only an administrator can create such an entry. A
-section with something that is not supported, such as `AddReg` below a service,
-changes nothing ([test](../../tests/compat/windows_oem_inf.c)).
+section changes nothing if a row is not supported, such as `AddReg` or
+`Security` below a service, or if the account may not create services ([test](../../tests/compat/windows_oem_inf.c)).
 
 ### Smaller rules
 

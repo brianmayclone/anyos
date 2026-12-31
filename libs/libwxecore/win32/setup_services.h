@@ -10,10 +10,17 @@ uintptr_t __stdcall CreateServiceW(uintptr_t, const u16 *, const u16 *, u32, u32
 int __stdcall ChangeServiceConfigW(uintptr_t, u32, u32, u32, const u16 *, const u16 *, u32 *, const u16 *, const u16 *,
                                    const u16 *, const u16 *);
 int __stdcall DeleteService(uintptr_t);
+int __stdcall QueryServiceConfigW(uintptr_t, void *, u32, u32 *);
 int __stdcall ControlService(uintptr_t, u32, void *);
 int __stdcall CloseServiceHandle(uintptr_t);
 
 typedef struct { u32 type, start, error; u16 binary[INF_PATH], display[INF_PATH], group[INF_PATH]; } InfService;
+
+static unsigned inf_units(const u16 *text) {
+    unsigned n = 0;
+    while (text[n]) ++n;
+    return n;
+}
 
 static u32 inf_service_read(SetupInf *h, const char *section, InfService *s) {
     static const char *const keys[] = {"ServiceType", "StartType", "ErrorControl", "ServiceBinary", "DisplayName", "LoadOrderGroup"};
@@ -38,8 +45,28 @@ static u32 inf_service_read(SetupInf *h, const char *section, InfService *s) {
             return 13;
     }
     if ((seen & 15) != 15 || !*s->binary) return 13;
-    if (s->start > 4 || s->error > 3) return 87;
-    return s->type == 1 || s->type == 2 || s->type == 16 ? 0 : 50;
+    if (s->type != 1 && s->type != 2 && s->type != 16) return 50;
+    // The limits of the service manager. Only a driver starts with the system.
+    return s->start > 4 || (s->start < 2 && s->type == 16) || s->error > 3 || inf_units(s->display) > 256 ||
+           inf_units(s->group) > 256 ? 87 : 0;
+}
+
+// Whether the service manager will take this entry: a valid name, and one that
+// is there already must be of the same kind.
+static u32 inf_service_check(uintptr_t manager, const u16 *name, const InfService *s) {
+    enum { QUERY = 1, CHANGE = 2, MISSING = 1060, KEPT = 8192 };
+    for (const u16 *p = name; *p; ++p)
+        if (*p == '/' || *p == '\\') return 123;
+    if (inf_units(name) > 256) return 123;
+    uintptr_t service = OpenServiceW(manager, name, s ? QUERY | CHANGE : QUERY);
+    if (!service) return GetLastError() == MISSING ? 0 : GetLastError();
+    u32 need = 0, error = 0, *old = s ? malloc(KEPT) : NULL;
+    if (s && !old) error = 8;
+    else if (s && !QueryServiceConfigW(service, old, KEPT, &need)) error = GetLastError();
+    else if (s && (*old == 16) != (s->type == 16)) error = 87;
+    free(old);
+    CloseServiceHandle(service);
+    return error;
 }
 
 static u32 inf_service_add(uintptr_t manager, const u16 *name, const InfService *s) {
@@ -73,7 +100,7 @@ static u32 inf_service_delete(uintptr_t manager, const u16 *name, int stop) {
 // All rows of a section. Without `apply` nothing changes, but the rows and the
 // rights of the caller are checked as far as possible.
 u32 wxe_inf_services(SetupInf *h, const char *section, int apply) {
-    enum { CREATE = 2, ASSOCIATE = 2, STOP_FIRST = 0x200 };
+    enum { CONNECT_AND_CREATE = 3, ASSOCIATE = 2, STOP_FIRST = 0x200 };
     InfSection *s = inf_section(&h->inf, section);
     if (!s) return 0;
     uintptr_t manager = 0;
@@ -104,7 +131,8 @@ u32 wxe_inf_services(SetupInf *h, const char *section, int apply) {
         if (!*name) error = 13;
         InfService service;
         if (!error && add) error = inf_service_read(h, from, &service);
-        if (!error && !manager && !(manager = OpenSCManagerW(NULL, NULL, CREATE))) error = GetLastError();
+        if (!error && !manager && !(manager = OpenSCManagerW(NULL, NULL, CONNECT_AND_CREATE))) error = GetLastError();
+        if (!error) error = inf_service_check(manager, name, add ? &service : NULL);
         if (error || !apply) continue;
         error = add ? inf_service_add(manager, name, &service) : inf_service_delete(manager, name, flags & STOP_FIRST);
     }

@@ -30,6 +30,10 @@ __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(U);
 #define INSTALLED L"C:\\Windows\\System32\\drivers\\wxehinf.sys"
 #define SOURCE L"C:\\Users\\Public\\wxe-oem.inf"
 
+#define L16 "0123456789abcdef"
+#define L64 L16 L16 L16 L16
+#define LONG L64 L64 L64 L64
+
 static int marked(void) {
     return !RegGetValueW((uintptr_t)(intptr_t)(int)0x80000001, L"Software\\WXE.Hinf", L"Mark", 0xffff, 0, 0, 0);
 }
@@ -41,7 +45,7 @@ void start(void) {
         "[Driver.NT]\r\nCopyFiles=Files\r\n[Files]\r\nwxehinf.sys,,,0x60\r\n"
         "[Driver.NT.Services]\r\nAddService=wxehinf,,Service ; comment\r\n"
         "[Service]\r\nDisplayName=%Name%\r\nServiceType=1\r\nStartType=2\r\nErrorControl=1\r\n"
-        "ServiceBinary=%12%\\wxehinf.sys\r\n[Strings]\r\nName=\"WXE driver\"\r\n"
+        "ServiceBinary=%12%\\wxehinf.sys\r\n[Strings]\r\nName=\"WXE driver\"\r\nLong=\"" LONG "x\"\r\n"
         "[Remove.NT]\r\nDelFiles=Files\r\n[Remove.NT.Services]\r\nDelService=wxehinf,0x200\r\n"
         "[Refused.NT]\r\nCopyFiles=Files\r\n[Refused.NT.Services]\r\nAddService=wxehinf,,Other\r\n"
         "[Other]\r\nServiceType=1\r\nStartType=3\r\nErrorControl=1\r\nServiceBinary=%12%\\wxehinf.sys\r\n"
@@ -54,6 +58,13 @@ void start(void) {
         REFUSED("Bad4", "AddService=wxehinf,,Bad4.S,Log", "StartType=3\r\nErrorControl=1\r\n[Log]")
         REFUSED("Bad5", "AddService=wxehinf,0x800,Bad5.S", "StartType=3\r\nErrorControl=1")
         REFUSED("Bad6", "AddService=wxehinf,,Bad6.S", "StartType=3\r\nErrorControl=1\r\nDisplayName=%Missing%")
+        REFUSED("Bad7", "AddService=wxe/hinf,,Bad7.S", "StartType=3\r\nErrorControl=1")
+        REFUSED("Bad8", "AddService=wxehinf,,Bad8.S", "StartType=3\r\nErrorControl=1\r\nDisplayName=%Long%")
+        REFUSED("Bad9", "AddService=wxehinf,,Bad9.S", "StartType=3\r\nErrorControl=1\r\nLoadOrderGroup=%Long%")
+        "[BadA.NT]\r\nCopyFiles=Files\r\nAddReg=Mark\r\n[BadA.NT.Services]\r\nAddService=wxehinf,,BadA.S\r\n"
+        "[BadA.S]\r\nServiceType=16\r\nStartType=1\r\nErrorControl=1\r\nServiceBinary=%12%\\wxehinf.sys\r\n"
+        "[Kind.NT]\r\nAddReg=Mark\r\n[Kind.NT.Services]\r\nAddService=wxehinf,,Kind.S\r\n"
+        "[Kind.S]\r\nServiceType=16\r\nStartType=3\r\nErrorControl=1\r\nServiceBinary=%12%\\wxehinf.sys\r\n"
         REFUSED("Fine", "AddService=wxehinf,2,Fine.S", "StartType=3\r\nErrorControl=1")
         "[Mark]\r\nHKCU,Software\\WXE.Hinf,Mark,,x\r\n";
     uintptr_t file = CreateFileW(SOURCE, 0x40000000, 0, 0, 2, 0x80, 0);
@@ -97,8 +108,9 @@ void start(void) {
     InstallHinfSectionW(0, 0, L"Refused 128 " SOURCE, 0);
     CHECK(GetFileAttributesW(INSTALLED) == ~0u && !OpenServiceW(manager, L"wxehinf", 5) && GetLastError() == 1060);
     static const W *const bad[] = {L"Bad1 128 " SOURCE, L"Bad2 128 " SOURCE, L"Bad3 128 " SOURCE,
-                                   L"Bad4 128 " SOURCE, L"Bad5 128 " SOURCE, L"Bad6 128 " SOURCE};
-    for (U i = 0; i < 6; ++i) {
+                                   L"Bad4 128 " SOURCE, L"Bad5 128 " SOURCE, L"Bad6 128 " SOURCE, L"Bad7 128 " SOURCE,
+                                   L"Bad8 128 " SOURCE, L"Bad9 128 " SOURCE, L"BadA 128 " SOURCE};
+    for (U i = 0; i < sizeof bad / sizeof *bad; ++i) {
         InstallHinfSectionW(0, 0, bad[i], 0);
         if (!GetLastError() || GetFileAttributesW(INSTALLED) != ~0u || marked()) ExitProcess(1000 + i);
         CHECK(!OpenServiceW(manager, L"wxehinf", 5) && GetLastError() == 1060);
@@ -117,6 +129,9 @@ void start(void) {
         CHECK(QueryServiceStatusEx(service, 0, state, sizeof state, &need) && state[0] == 1 && state[1] == 1);
         CHECK(CloseServiceHandle(service));
     }
+    // A driver does not turn into a program.
+    InstallHinfSectionW(0, 0, L"Kind 128 " SOURCE, 0);
+    CHECK(GetLastError() == 87 && !marked());
     InstallHinfSectionW(0, 0, L"Remove 128 " SOURCE, 0);
     CHECK(GetFileAttributesW(INSTALLED) == ~0u && !OpenServiceW(manager, L"wxehinf", 5) && GetLastError() == 1060);
     CHECK(CloseServiceHandle(manager) && DeleteFileW(DRIVER));
