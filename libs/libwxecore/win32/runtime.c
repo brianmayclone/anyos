@@ -33,9 +33,13 @@ extern const u8 __ImageBase;
 static const char kernel32_path[] = "C:\\Windows\\SysWOW64\\kernel32.dll";
 static const u32 past_module = 3;
 static const char past_path[] = "C:\\Windows\\SysWOW64\\dpnhpast.dll";
+static const u32 dwmapi_module = 7;
+static const char dwmapi_path[] = "C:\\Windows\\SysWOW64\\dwmapi.dll";
 static u32 provider_filename(u32 mod, u16 *out, u32 n) {
-    const char *path = mod == U(&past_module) ? past_path : kernel32_path;
-    u32 size = mod == U(&past_module) ? sizeof past_path : sizeof kernel32_path;
+    const char *path = kernel32_path;
+    u32 size = sizeof kernel32_path;
+    if (mod == U(&past_module)) path = past_path, size = sizeof past_path;
+    if (mod == U(&dwmapi_module)) path = dwmapi_path, size = sizeof dwmapi_path;
     if (!out || !n) {
         SetLastError(87);
         return 0;
@@ -52,7 +56,7 @@ static u32 provider_filename(u32 mod, u16 *out, u32 n) {
 }
 u32 __stdcall GetModuleFileNameA(u32, char *, u32);
 u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
-    if (mod == U(&__ImageBase) || mod == U(&past_module)) return provider_filename(mod, out, n);
+    if (mod == U(&__ImageBase) || mod == U(&past_module) || mod == U(&dwmapi_module)) return provider_filename(mod, out, n);
     return wxe_call(0x223, mod, U(out), n, 0);
 }
 // Win32 keeps its native handle limit. Only DOS used this request to resize it.
@@ -1208,6 +1212,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
         if (equals(name, "msi.dll")) return U(&msi_module);
         if (equals(name, "comctl32.dll")) return U(&comctl32_module);
+        if (equals(name, "dwmapi.dll")) return U(&dwmapi_module);
         if (equals(name, "oleaut32.dll")) return U(&oleaut32_module);
         if (equals(name, "ws2_32.dll")) return U(&ws2_32_module);
         if (equals(name, "wsock32.dll")) return U(&wsock32_module);
@@ -1529,7 +1534,7 @@ int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
         base == U(&oleaut32_module) || base == U(&msi_module) || base == U(&comctl32_module) || base == U(&past_module) ||
-        base == U(&ws2_32_module) || base == U(&wsock32_module) || application_module(base))
+        base == U(&ws2_32_module) || base == U(&wsock32_module) || base == U(&dwmapi_module) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -1555,6 +1560,13 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
                 SetLastError(127);
                 return NULL;
             }
+        }
+        base = U(&__ImageBase);
+    } else if (base == U(&dwmapi_module)) {
+        if (U(name) == 102) name = "DwmEnableComposition"; // import libraries name it by number
+        if (U(name) <= 65535) {
+            SetLastError(127);
+            return NULL;
         }
         base = U(&__ImageBase);
     } else if (base == U(&comctl32_module)) {

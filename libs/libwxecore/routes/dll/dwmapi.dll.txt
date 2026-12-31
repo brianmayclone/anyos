@@ -14,3 +14,4 @@ DwmUnregisterThumbnail=forward:wxegdi.dll!DwmUnregisterThumbnail
 DwmUpdateThumbnailProperties=forward:wxegdi.dll!DwmUpdateThumbnailProperties
 DwmQueryThumbnailSourceSize=forward:wxegdi.dll!DwmQueryThumbnailSourceSize
 DwmSetIconicLivePreviewBitmap=forward:wxegdi.dll!DwmSetIconicLivePreviewBitmap
+DwmEnableComposition=forward:wxegdi.dll!DwmEnableComposition

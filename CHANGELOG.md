@@ -99,6 +99,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Enter in a text field reaches Windows programs that wait for the typed character instead of the key (#3022).
 - Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
 - Windows programs can open web addresses of up to 2083 characters in the browser, 235 before (#2531).
+- More 32-bit programs built with MinGW start, such as MPlayer. (#3101)
+- Programs that import `DwmEnableComposition` by its number start, such as Outcast 1.1 after its start window. (#3059)
+- 32-bit programs can ask for a crash report without being ended. (#3055)
 
 ### PDF Editor
 
