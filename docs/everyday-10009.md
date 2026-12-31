@@ -235,6 +235,16 @@ sichtbar. Geany endete mit Status 0. Anschließend stellte ich die
 ursprüngliche Netzwerkeinstellung wieder her und prüfte beide Schalter.
 Der Startfehler von 0.6.9436 trat nicht mehr auf (#2903).
 
+**M01 und A05 · PDF über den Finder**
+Auf 0.6.10009 öffnete ein Doppelklick auf `dummy.pdf` in Downloads die
+Programmauswahl. Ich wählte Firefox für Mac 162.0.2 ohne Änderung der
+Standardauswahl. Der Dateipfad erschien in der Adressleiste. MXE meldete
+verweigerten Lesezugriff auf genau diese Datei (#2906). Hinter dem
+Willkommensdialog war „Seiten-Ladefehler“ zu sehen. Ich beendete Firefox
+ohne „Weiter“ zu bestätigen. Beim zweiten Doppelklick öffnete ich dieselbe
+Datei mit MuPDF viewer 1.28.5a für Android. Seite 1 von 1 zeigte
+„Dummy PDF file“. Die frühere Erstwertung bleibt unverändert.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
