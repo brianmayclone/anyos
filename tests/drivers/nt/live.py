@@ -113,7 +113,7 @@ def run(args, work):
     boot = argparse.Namespace(output=args.output, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
                               persistent_overlay=True,
                               adjust_qemu=lambda c: [w + ",addr=8" if w.startswith("virtio-vga") else w for w in c]
-                              + ["-global", "ICH9-LPC.disable_s3=0"])
+                              + ["-machine", "q35", "-global", "ICH9-LPC.disable_s3=0"])
     linux_gui.Guest = Guest
     log = args.output / "verify.log"
 
