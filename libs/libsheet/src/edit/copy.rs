@@ -1,7 +1,7 @@
 //! Copying, moving and filling cells.
 use super::{Document, Refused};
 use crate::{formula::shift::Move, place::{Area, At, ROWS}, sheet::{Cell, SheetId}, style::{Style, StyleId}, value::Value};
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, vec::Vec};
 
 /// Copied cells. They stay as they were when the sheet changes.
 pub struct Clip {
