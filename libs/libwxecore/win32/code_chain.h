@@ -64,7 +64,8 @@ static AuthTime chain_time(const WxeFileTime *at) {
 static u32 chain_revocation(const AuthCertificate *issuer, const AuthCertificate *subject,
                             const AuthStore *local, u32 budget, int cached) {
     const Bytes lists[] = {local->root_crl, local->root2011_crl, local->signing_crl, local->signing2011_crl,
-                           local->signing2024_crl[0], local->signing2024_crl[1], local->timestamp_crl};
+                           local->signing2024_crl[0], local->signing2024_crl[1], local->timestamp_crl,
+                           local->timestamp2010_crl};
     AuthTime now = chain_time(NULL);
     for (u32 i = 0; i < sizeof lists / sizeof *lists; ++i) {
         u32 status = lists[i].n ? wxe_code_crl(lists[i], now, issuer, subject) : (u32)AUTH_OFFLINE;
