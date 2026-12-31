@@ -265,8 +265,11 @@ fn render() {
             layout::build_separator(&v.list);
         }
         let (row, texts) = row(&v.list, item, true);
+        // Without a network nothing is searched for.
+        let waits = s.offline && s.stage == Stage::Connecting && item.state == State::Looking;
+        let shown = if waits { State::Waiting } else { item.state };
         // The ring is at the right edge, a quiet word for it to its left.
-        let working = matches!(item.state, State::Looking | State::Searching | State::Installing);
+        let working = matches!(shown, State::Looking | State::Searching | State::Installing);
         if working {
             let ring = ui::Spinner::new();
             ring.set_dock(ui::DOCK_RIGHT);
@@ -275,7 +278,7 @@ fn render() {
             ring.set_progress(None);
             row.add(&ring);
         }
-        let state = state_label(item.state);
+        let state = state_label(shown);
         if working {
             state.set_text_color(layout::text_dim());
         }
