@@ -81,6 +81,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "joined_blocks_shared",
             run: test_joined_blocks_shared,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "large_device_ranges",
+            run: test_large_device_ranges,
+        },
         TestCase {
             name: "heap_stats_nonzero",
             run: test_heap_stats_nonzero,
@@ -368,6 +373,34 @@ fn test_cow_fork_and_fault(ctx: &mut TestContext) {
         crate::memory::virtual_mem::kunit_cow_fork_and_fault(),
         "fork twice, isolate DLL data, preserve read-only text and reuse the sole remaining frame",
     );
+}
+
+/// More than the common window for registers holds. Nothing is read there, only
+/// the addresses are compared.
+#[cfg(target_arch = "x86_64")]
+fn test_large_device_ranges(ctx: &mut TestContext) {
+    use crate::memory::{address::VirtAddr, physmap, virtual_mem};
+    const PAGE: u64 = 4096;
+    let flags = 0x13 | virtual_mem::page_nx_flag();
+    // The registers of a graphics card, then ranges with parts of large pages
+    let ranges = [(0xc000_0000, 0x400_0000), (0x40_0010_1000, 0x50_1000), (0x40_001f_f000, 0x2000), (0x40_0000_0000, 0x3000)];
+    let mut last = 0;
+    for (from, bytes) in ranges {
+        let Some(at) = physmap::map_device(from, bytes, flags) else {
+            ctx.expect_true(false, "range mapped");
+            return;
+        };
+        let place = |offset: u64| virtual_mem::virt_to_phys(VirtAddr::new(at + offset));
+        ctx.expect_true((0..bytes / PAGE).all(|i| place(i * PAGE + 8) == Some(from + i * PAGE + 8)), "every page in order");
+        ctx.expect_true(place(bytes).is_none(), "nothing behind it");
+        ctx.expect_true(from % (2 << 20) == 0 || virtual_mem::virt_to_phys(VirtAddr::new(at - PAGE)).is_none(), "nothing before it");
+        ctx.expect_true(at > last, "addresses of its own");
+        last = at;
+        physmap::unmap_device(at, bytes);
+        ctx.expect_true((0..bytes / PAGE).all(|i| place(i * PAGE).is_none()), "all of it taken back");
+    }
+    ctx.expect_true(physmap::map_device(0xc000_0800, PAGE, flags).is_none(), "half a page refused");
+    ctx.expect_true(physmap::map_device(0xc000_0000, 0, flags).is_none(), "nothing refused");
 }
 
 /// Blocks that are apart in RAM appear in order, and address spaces that
