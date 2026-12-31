@@ -2,6 +2,8 @@
 
 The [mixed desktop run](everyday-80.md) keeps one personal installation across all four platforms (#2884). These results are separate from the per-app totals. A [separate check on a fresh 0.6.10007 installation](everyday-80.md#stichprobe-auf-frischer-installation-0610007) covered twelve applications. The [in-place update to 0.6.10009](everyday-80.md#nachtest-auf-derselben-installation) preserved the Blender scene. Geany and Inkscape worked after the next Linux package installation.
 
+**Release check on 0.6.10456** · 31 December 2026 · On a fresh personal desktop, 7-Zip 26.07 x64 and SumatraPDF 3.6.1 x64 installed from Downloads, opened from the application menu and closed normally. 7-Zip calculated a SHA-256 hash. SumatraPDF showed the installer options and a one-page PDF, but the sidebar and several controls were black (#3022). After Settings reported removal, both launchers were gone. Offline inspection still found both program folders, executables and DLLs (#3065). Geany reopened a two-line document with network and audio disabled. All 18 bytes matched after shutdown. Mousepad package setup finished, but its launcher was not tested. This check is separate from the mixed desktop counts (#2884).
+
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
 **748 app and platform combinations** · 241 Linux · 120 Windows · 335 Android · 52 macOS
