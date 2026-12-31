@@ -32,6 +32,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/rtf_text.h");
     println!("cargo:rerun-if-changed=win32/double_click.h");
     println!("cargo:rerun-if-changed=win32/key_target.h");
+    println!("cargo:rerun-if-changed=win32/brought_along.h");
     println!("cargo:rerun-if-changed=win32/radio_click.h");
     println!("cargo:rerun-if-changed=win32/control_kit.h");
     println!("cargo:rerun-if-changed=win32/control_measure.h");
