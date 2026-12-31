@@ -65,6 +65,9 @@ with GPUs at 00:02.0, or _BCM, in this order. Panels on DisplayPort AUX
 brightness are not supported yet. The ThinkPad, IdeaPad, Intel and WMI keys and the
 Intel PWM have only been run against models, not on a notebook.
 
+`keys_guest.py` takes keys of INT33D6 and WMI up to the desktop in QEMU, and
+checks that the button that wakes the computer does not turn it off.
+
 ## Sleep
 
 The computer suspends to RAM (S3) if the firmware offers it, no virtual
