@@ -2267,6 +2267,13 @@ name = "libheap"
 version = "0.1.0"
 
 [[package]]
+name = "libhtmldoc"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+]
+
+[[package]]
 name = "libhttp_client"
 version = "0.1.0"
 dependencies = [
