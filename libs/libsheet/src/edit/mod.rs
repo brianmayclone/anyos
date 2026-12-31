@@ -60,12 +60,14 @@ pub struct Document {
     base: u64,
     /// Tells copied cells from those of another workbook
     own: u32,
+    /// Formulas that became values since the last [`Document::take_unread`]
+    unread: usize,
 }
 
 impl Document {
     pub fn new(book: Workbook) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(1);
-        Document { book, done: Vec::new(), undone: Vec::new(), open: Vec::new(), together: false, steps: 0, saved: 0, base: 0, own: NEXT.fetch_add(1, Ordering::Relaxed) }
+        Document { book, done: Vec::new(), undone: Vec::new(), open: Vec::new(), together: false, steps: 0, saved: 0, base: 0, own: NEXT.fetch_add(1, Ordering::Relaxed), unread: 0 }
     }
     pub fn book(&self) -> &Workbook {
         &self.book
@@ -73,6 +75,11 @@ impl Document {
     /// For what is no step: the time, the language, the visible sheet, the selection.
     pub fn book_mut(&mut self) -> &mut Workbook {
         &mut self.book
+    }
+    /// How many formulas became values since the last call. anyCal cannot read them, so they
+    /// could not follow a change. The user must be told.
+    pub fn take_unread(&mut self) -> usize {
+        core::mem::take(&mut self.unread)
     }
     pub fn can_undo(&self) -> bool {
         !self.done.is_empty()

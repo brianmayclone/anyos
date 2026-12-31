@@ -27,12 +27,18 @@ impl Document {
             return Ok(());
         }
         let mut new: Vec<(At, Option<Cell>)> = Vec::new();
+        let mut unread = 0;
         let mut places: BTreeMap<u32, u32> = BTreeMap::new();
         for (to, from) in order.iter().enumerate() {
             let (from, to) = (rows[*from], rows[to]);
             places.insert(from, to);
             for column in part.first.column..=part.last.column {
                 let cell = s.cell(At::new(from, column)).cloned().map(|mut cell| {
+                    // What cannot be read cannot follow its row
+                    if from != to && cell.formula.as_ref().is_some_and(|f| f.tree().is_none()) {
+                        cell.formula = None;
+                        unread += 1;
+                    }
                     if let Some(formula) = &mut cell.formula {
                         **formula = formula.copied(to as i64 - from as i64, 0);
                     }
@@ -43,6 +49,7 @@ impl Document {
                 }
             }
         }
+        self.unread += unread;
         let inside = |at: &At| part.contains(*at);
         if s.runs.keys().any(inside) || s.links.keys().any(inside) || s.notes.keys().any(inside) {
             self.keep_frame(sheet);

@@ -52,6 +52,7 @@ impl Document {
         // An array formula cannot be copied in part, its values can
         let cut = |cell: &Cell| cell.formula.as_ref().and_then(|f| f.array).is_some_and(|a| !clip.area.covers(&a) || clip.rows.len() as u32 != clip.rows.last().unwrap_or(&0) + 1 - clip.rows.first().unwrap_or(&0));
         let mut new: BTreeMap<At, Cell> = BTreeMap::new();
+        let mut unread = 0;
         for (from, cell) in &clip.cells {
             let Ok(row) = clip.rows.binary_search(&from.row) else { continue };
             let to = At::new(at.row + row as u32, at.column + from.column - clip.area.first.column);
@@ -64,6 +65,8 @@ impl Document {
             if let Some(formula) = cell.formula.as_ref().filter(|_| self.own == clip.own && what == What::All && !cut(cell)) {
                 if formula.tree().is_some() {
                     copy.formula = Some(alloc::boxed::Box::new(formula.copied(to.row as i64 - from.row as i64, to.column as i64 - from.column as i64)));
+                } else {
+                    unread += 1;
                 }
             }
             new.insert(to, copy);
@@ -100,8 +103,56 @@ impl Document {
             let empty = cell.is_blank() && cell.style == s.style(At::new(ROWS - 1, at.column)) && cell.style == StyleId(0);
             self.put((sheet, at), (!empty).then_some(cell));
         }
+        self.unread += unread;
         self.finish(sheet, target, &[(sheet, target)]);
         Ok(target)
+    }
+
+    /// Puts one copied cell into every cell of an area, the same everywhere. Merged cells get
+    /// it once, rows that a filter hides stay as they are.
+    pub fn paste_each(&mut self, sheet: SheetId, area: Area, clip: &Clip, what: What) -> Result<(), Refused> {
+        let s = self.book.sheet(sheet).ok_or(Refused)?;
+        if self.cuts(sheet, area, what == What::All) {
+            return Err(Refused);
+        }
+        let blank = Cell::default();
+        let (from, model) = clip.cells.first().map_or((clip.area.first, &blank), |c| (c.0, &c.1));
+        let merged: Vec<Area> = s.merged.iter().copied().filter(|m| m.common(&area).is_some()).collect();
+        let places: Vec<At> = (area.first.row..=area.last.row)
+            .filter(|r| !s.row(*r).is_some_and(|r| r.filtered))
+            .flat_map(|r| (area.first.column..=area.last.column).map(move |c| At::new(r, c)))
+            .filter(|at| merged.iter().all(|m| !m.contains(*at) || m.first == *at))
+            .collect();
+        let style = match clip.styles.get(&model.style) {
+            Some(style) if self.own != clip.own => self.book.styles.id(style.clone()),
+            _ => model.style,
+        };
+        let formula = model.formula.as_ref().filter(|_| self.own == clip.own && what == What::All);
+        if formula.is_some_and(|f| f.tree().is_none()) {
+            self.unread += places.len();
+        }
+        if what != What::Looks && self.book.sheet(sheet).is_some_and(|s| s.runs.keys().any(|at| area.contains(*at))) {
+            self.keep_frame(sheet);
+            if let Some(s) = self.book.sheet_mut(sheet) {
+                s.runs.retain(|at, _| places.binary_search(at).is_err());
+            }
+        }
+        for at in places {
+            let mut cell = Cell { value: model.value.clone(), style, ..Cell::default() };
+            if let Some(formula) = formula.filter(|f| f.tree().is_some()) {
+                cell.formula = Some(alloc::boxed::Box::new(formula.copied(at.row as i64 - from.row as i64, at.column as i64 - from.column as i64)));
+            }
+            let s = self.book.sheet(sheet).ok_or(Refused)?;
+            match what {
+                What::All => {}
+                What::Values => cell.style = s.style(at),
+                What::Looks => cell = Cell { style, ..s.cell(at).cloned().unwrap_or_default() },
+            }
+            let empty = cell.is_blank() && cell.style == StyleId(0);
+            self.put((sheet, at), (!empty).then_some(cell));
+        }
+        self.finish(sheet, area, &[(sheet, area)]);
+        Ok(())
     }
 
     /// Cut and paste: the cells go to another place, and every formula follows them.
@@ -121,6 +172,7 @@ impl Document {
             return Err(Refused);
         }
         self.keep_all();
+        self.freeze_unread();
         let step = Move::Cells { from, area, to, at };
         let (rows, columns) = (at.row as i64 - area.first.row as i64, at.column as i64 - area.first.column as i64);
         let there = |p: &At| p.moved(rows, columns).unwrap_or(*p);
@@ -193,6 +245,7 @@ impl Document {
             let place = distance.rem_euclid(count) as usize;
             let model = &source[place];
             let mut cell = Cell { style: model.style, ..Cell::default() };
+            self.unread += model.formula.as_ref().is_some_and(|f| f.tree().is_none()) as usize;
             match &model.formula {
                 Some(formula) if formula.array.is_none_or(|a| a.count() == 1) && formula.tree().is_some() => {
                     let (a, b) = (at(first + place as u32), at(n));

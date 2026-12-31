@@ -82,7 +82,7 @@ impl Document {
 
     /// Formulas that anyCal cannot read name cells that now move. They become values,
     /// returns how many.
-    fn freeze_unread(&mut self) -> usize {
+    pub(super) fn freeze_unread(&mut self) -> usize {
         let mut count = 0;
         for sheet in &mut self.book.sheets {
             for r in sheet.rows_mut().values_mut() {
@@ -94,6 +94,7 @@ impl Document {
                 }
             }
         }
+        self.unread += count;
         count
     }
 

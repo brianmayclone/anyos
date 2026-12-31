@@ -68,13 +68,15 @@ pub fn paste(values: bool) {
         let mut last = None;
         for area in targets {
             let area = if area.count() as u64 > FILLED { a.sheet().used().and_then(|u| u.common(&area)).unwrap_or(Area::cell(area.first)) } else { area };
-            match a.doc.paste(a.sheet, area.first, cells, if values { What::Values } else { What::All }) {
+            let what = if values { What::Values } else { What::All };
+            let pasted = if clip.area.count() == 1 { a.doc.paste_each(a.sheet, area, cells, what).map(|_| area) } else { a.doc.paste(a.sheet, area.first, cells, what) };
+            match pasted {
                 Ok(pasted) => last = Some(pasted),
-                Err(_) => return question::complain(t("This is not possible here, because cells that belong together would be cut apart or lost.")),
-            }
-            if area.count() > 1 && clip.area.count() == 1 {
-                a.doc.fill(a.sheet, Area::cell(area.first), area);
-                last = Some(area);
+                Err(_) => {
+                    // What went well before is a change too
+                    changed();
+                    return question::complain(t("This is not possible here, because cells that belong together would be cut apart or lost."));
+                }
             }
         }
         last

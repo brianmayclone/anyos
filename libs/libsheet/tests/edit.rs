@@ -291,3 +291,73 @@ fn lengths_of_time_stay_as_typed() {
         assert_eq!(*doc.book().sheet(s).unwrap().value(at("A1")), value);
     }
 }
+
+#[test]
+fn one_copied_cell_is_the_same_everywhere() {
+    use libsheet::edit::What;
+    let (mut doc, s) = document();
+    set(&mut doc, s, &[("A1", "1/2/2024"), ("B1", "Monday"), ("C1", "x7"), ("D1", "=A1+1"), ("F6", "9")]);
+    let before = all(&doc);
+    for column in ["A", "B", "C"] {
+        let clip = doc.copy(s, area(&format!("{column}1")));
+        doc.paste_each(s, area(&format!("{column}5:{column}8")), &clip, What::All).unwrap();
+        for row in 5..9 {
+            assert_eq!(typed(&doc, s, &format!("{column}{row}")), typed(&doc, s, &format!("{column}1")));
+        }
+        doc.undo();
+        assert_eq!(all(&doc), before);
+    }
+    // Formulas follow their place, values do not take a look with them
+    let clip = doc.copy(s, area("D1"));
+    doc.paste_each(s, area("D5:E6"), &clip, What::All).unwrap();
+    assert_eq!((typed(&doc, s, "D6"), typed(&doc, s, "E5")), ("=A6+1".into(), "=B5+1".into()));
+    let look = doc.book().sheet(s).unwrap().style(at("F6"));
+    doc.paste_each(s, area("F5:F7"), &clip, What::Values).unwrap();
+    assert_eq!((typed(&doc, s, "F6"), typed(&doc, s, "F7")), ("45294".into(), "45294".into()));
+    assert_eq!(doc.book().sheet(s).unwrap().style(at("F6")), look);
+    // Merged cells get it once
+    doc.merge(s, area("H1:I2"));
+    let clip = doc.copy(s, area("C1"));
+    doc.paste_each(s, area("H1:I3"), &clip, What::All).unwrap();
+    assert_eq!(["H1", "I1", "H2", "H3", "I3"].map(|p| typed(&doc, s, p)), ["x7", "", "", "x7", "x7"].map(String::from));
+    assert_eq!(doc.take_unread(), 0);
+}
+
+#[test]
+fn unread_formulas_become_values_before_they_are_wrong() {
+    let start = || {
+        let (mut doc, s) = document();
+        set(&mut doc, s, &[("A1", "3"), ("A2", "1"), ("A3", "2")]);
+        for row in 0..3 {
+            doc.book_mut().load_formula(s, At::new(row, 1), &format!("SUM(Tab[Betrag])*A{}", row + 1), Grammar::XLSX, Value::Number(row as f64 * 10.0), Default::default());
+        }
+        (doc, s)
+    };
+    let formulas = |doc: &Document, s| doc.book().sheet(s).unwrap().cells(Area::all()).filter(|c| c.1.formula.is_some()).count();
+    let value = |doc: &Document, s, place: &str| doc.book().sheet(s).unwrap().value(at(place)).clone();
+    let (mut doc, s) = start();
+    assert_eq!(formulas(&doc, s), 3);
+    doc.sort(s, area("A1:B3"), &[(0, false)], false).unwrap();
+    assert_eq!((formulas(&doc, s), doc.take_unread(), doc.take_unread()), (0, 3, 0));
+    assert_eq!((value(&doc, s, "B1"), value(&doc, s, "B3")), (Value::Number(10.0), Value::Number(0.0)));
+    doc.undo();
+    assert_eq!(formulas(&doc, s), 3);
+    // A row that stays keeps its formula
+    let (mut doc, s) = start();
+    set(&mut doc, s, &[("A1", "0"), ("A3", "0.5")]);
+    doc.sort(s, area("A1:B3"), &[(0, false)], false).unwrap();
+    assert_eq!((formulas(&doc, s), doc.take_unread()), (1, 2));
+
+    let (mut doc, s) = start();
+    doc.move_cells(s, area("A1:A3"), s, at("E1")).unwrap();
+    assert_eq!((formulas(&doc, s), doc.take_unread()), (0, 3));
+    assert_eq!(value(&doc, s, "B2"), Value::Number(10.0));
+    doc.undo();
+    assert_eq!(formulas(&doc, s), 3);
+
+    let clip = doc.copy(s, area("B1:B2"));
+    doc.paste(s, at("D1"), &clip, libsheet::edit::What::All).unwrap();
+    assert_eq!((formulas(&doc, s), doc.take_unread()), (3, 2));
+    assert!(doc.rename_sheet(s, "Other"));
+    assert_eq!((formulas(&doc, s), doc.take_unread()), (0, 3));
+}

@@ -31,10 +31,10 @@ pub fn run(id: u32) {
             a.board.selection = Selection::area(Area::all());
             return moved();
         }
-        ADD_ROWS if !area.whole_columns() => moved_cells(a.doc.insert_rows(sheet, area.first.row, area.rows())),
-        ADD_COLUMNS if !area.whole_rows() => moved_cells(a.doc.insert_columns(sheet, area.first.column, area.columns())),
-        DELETE_ROWS if !area.whole_columns() => moved_cells(a.doc.delete_rows(sheet, area.first.row, area.rows())),
-        DELETE_COLUMNS if !area.whole_rows() => moved_cells(a.doc.delete_columns(sheet, area.first.column, area.columns())),
+        ADD_ROWS if !area.whole_columns() => refused(a.doc.insert_rows(sheet, area.first.row, area.rows()).is_err()),
+        ADD_COLUMNS if !area.whole_rows() => refused(a.doc.insert_columns(sheet, area.first.column, area.columns()).is_err()),
+        DELETE_ROWS if !area.whole_columns() => refused(a.doc.delete_rows(sheet, area.first.row, area.rows()).is_err()),
+        DELETE_COLUMNS if !area.whole_rows() => refused(a.doc.delete_columns(sheet, area.first.column, area.columns()).is_err()),
         _ if (CHART..CHART + charts::KINDS.len() as u32).contains(&id) => return charts::add(charts::KINDS[(id - CHART) as usize].0),
         FILTER => return filters::toggle(),
         PRINT => return printing::print(),
@@ -87,16 +87,6 @@ pub fn run(id: u32) {
         _ => return,
     }
     changed();
-}
-
-/// The number of formulas that only keep their results, because this program cannot read
-/// them and so cannot move what they name.
-fn moved_cells(result: Result<usize, libsheet::edit::Refused>) {
-    match result {
-        Ok(0) => {}
-        Ok(count) => question::complain(&anyos_std::i18n::tf("{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.", &[&count])),
-        Err(_) => refused(true),
-    }
 }
 
 fn refused(refused: bool) {

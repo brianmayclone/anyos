@@ -96,6 +96,11 @@ pub fn changed() {
     let a = app();
     a.board.stale = true;
     a.bars_stale = true;
+    // Formulas that this program cannot read could not follow the change
+    let count = a.doc.take_unread();
+    if count > 0 {
+        question::complain(&i18n::tf("{} formulas are unknown to this program and could not follow. Their cells keep the last results as values. Undo brings the formulas back.", &[&count]));
+    }
 }
 
 /// After something else was selected.
