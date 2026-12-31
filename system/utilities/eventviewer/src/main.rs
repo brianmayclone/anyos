@@ -82,11 +82,21 @@ fn refilter() {
 /// Shows what the store has got since the last call.
 fn show_new() {
     let a = app();
-    let before = a.store.generation();
-    let chosen = a.list.chosen(a);
-    let moved = a.view.update(&a.store, &a.filter) == Some(0) && before != a.list.generation;
-    a.list.generation = before;
-    if moved { list::rebuilt(chosen) } else { list::grown() }
+    // Messages have new numbers after the oldest were left out or a report was
+    // put between them. The former choice would then be another message.
+    let moved = a.store.generation() != a.list.generation;
+    let follow = a.list.follow;
+    a.view.update(&a.store, &a.filter);
+    if moved {
+        list::rebuilt(None);
+        if !follow {
+            a.list.follow = false;
+            a.list.grid.set_scroll_offset(a.list.place);
+            list::fill(true);
+        }
+    } else {
+        list::grown();
+    }
     a.sidebar.update(&a.store);
     fill_programs();
     refresh_status();
@@ -115,6 +125,11 @@ fn refresh_status() {
     let a = app();
     let shown = a.view.messages() as u64;
     let mut text = i18n::count(shown, "1 message", "{} messages [few]", "{} messages");
+    let rows = a.view.groups().len() as u64;
+    if rows != shown {
+        let rows = i18n::count(rows, "1 entry", "{} entries [few]", "{} entries");
+        text = i18n::tf("{}, {}", &[&rows, &text]);
+    }
     if a.paused {
         text.push_str(" · ");
         text.push_str(i18n::t("Paused"));
@@ -220,6 +235,8 @@ fn main() {
         a.filter.program = (e.index as usize).checked_sub(1).and_then(|i| a.programs.get(i)).copied();
         refilter();
     });
+    // An empty label takes the free width, so the search is at the right edge.
+    toolbar.add(&ui::Label::new(""));
     let search = ui::SearchField::new();
     search.set_placeholder(t("Search"));
     search.set_size(190, ui::bars::FIELD_H);

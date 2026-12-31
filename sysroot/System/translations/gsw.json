@@ -6976,7 +6976,7 @@
   "Sources": "Quelle",
   "The clock could not be set over the network.": "D Uhr het nöd chöne übers Netzwerk gstellt werde.",
   "The computer found a device.": "De Computer het es Grät gfunde.",
-  "The computer started and began to write this log.": "De Computer isch gstartet und schriibt siither das Protokoll.",
+  "The computer started.": "De Computer isch gstartet worde.",
   "The disk corrected its count of free space. No files are affected.": "D Aagab zum freie Speicherplatz isch korrigiert worde. Dateie sind nöd betroffe.",
   "The disk took long to answer.": "De Dateträger het lang für en Antwort bruucht.",
   "The file could not be saved.": "D Datei het nöd chöne gsicheret werde.",
@@ -6994,5 +6994,6 @@
   "{} times since {}": "{}-mal sit {}",
   "{} was saved.": "{} isch gsicheret worde.",
   "{} was started.": "{} isch gstartet worde.",
-  "A program quit unexpectedly.": "Es Programm isch unerwartet beändet worde."
+  "A program quit unexpectedly.": "Es Programm isch unerwartet beändet worde.",
+  "A scheduled task was started.": "E planti Ufgab isch gstartet worde."
 }

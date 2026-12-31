@@ -9652,7 +9652,7 @@
   "Sources": "Źródła",
   "The clock could not be set over the network.": "Nie udało się ustawić zegara przez sieć.",
   "The computer found a device.": "Komputer znalazł urządzenie.",
-  "The computer started and began to write this log.": "Komputer uruchomił się i rozpoczął ten dziennik.",
+  "The computer started.": "Komputer został uruchomiony.",
   "The disk corrected its count of free space. No files are affected.": "Poprawiono informację o wolnym miejscu na dysku. Nie dotyczy to żadnych plików.",
   "The disk took long to answer.": "Dysk długo nie odpowiadał.",
   "The file could not be saved.": "Nie udało się zapisać pliku.",
@@ -9670,5 +9670,6 @@
   "{} times since {}": "{} razy od {}",
   "{} was saved.": "Zapisano: {}.",
   "{} was started.": "Uruchomiono: {}.",
-  "A program quit unexpectedly.": "Program nieoczekiwanie zakończył działanie."
+  "A program quit unexpectedly.": "Program nieoczekiwanie zakończył działanie.",
+  "A scheduled task was started.": "Uruchomiono zaplanowane zadanie."
 }

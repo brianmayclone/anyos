@@ -17,7 +17,9 @@ pub struct List {
     /// Rows that have texts now.
     filled: Range<usize>,
     /// Stay at the newest message when others arrive.
-    follow: bool,
+    pub follow: bool,
+    /// Where the user has scrolled to.
+    pub place: u32,
     /// Height and rows at the last look, to tell scrolling from growing.
     size: (u32, usize),
     pub generation: u32,
@@ -84,7 +86,7 @@ impl List {
             _ => {}
         });
         grid.set_context_menu(&menu);
-        List { grid, filled: 0..0, follow: true, size: (0, 0), generation: 0 }
+        List { grid, filled: 0..0, follow: true, place: 0, size: (0, 0), generation: 0 }
     }
 
     /// Number of the newest message in the chosen row.
@@ -108,14 +110,15 @@ fn shown() {
     let size = (list.visible_height(), rows);
     if core::mem::replace(&mut list.size, size) == size {
         // Only the user can have scrolled. At the end the list follows again.
-        list.follow = list.grid.scroll_offset() + ROW_H / 2 >= list.bottom(rows);
+        list.place = list.grid.scroll_offset();
+        list.follow = list.place + ROW_H / 2 >= list.bottom(rows);
     } else if list.follow {
         list.grid.set_scroll_offset(list.bottom(rows));
     }
     fill(false);
 }
 
-fn fill(again: bool) {
+pub fn fill(again: bool) {
     let a = app();
     let rows = a.view.groups().len();
     let first = (a.list.grid.scroll_offset() / ROW_H) as usize;

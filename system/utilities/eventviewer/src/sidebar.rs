@@ -48,6 +48,9 @@ impl Sidebar {
         tree.set_color(colors.sidebar_bg);
         tree.set_text_color(colors.text);
         tree.set_row_height(32);
+        // Grey as in Finder. Blue is for the chosen row of the list.
+        tree.set_style(ui::STYLE_ACTIVE_BG, colors.control_bg);
+        tree.set_style(ui::STYLE_ACTIVE_TEXT, colors.text);
         panel.add(&tree);
         tree.on_selection_changed(|e| {
             let a = app();
