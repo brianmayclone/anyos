@@ -112,6 +112,7 @@ pub fn evidence(platform: Platform, id: &str, version: &str) -> Option<u8> {
         // Failed setup, receipt or launch checks, documented in app-store.md.
         (Windows, "XP8K0J757HHRDW", "3.7.9")
         | (Windows, "XP9JK4RMGJZDF9", "4.0.2.263060742")
+        | (Windows, "XPDDTBJ80F8PC9", "2.3.4.0")
         | (Windows, "XP89DCGQ3K6VLD", "0.103.3622.0")
         | (Windows, "XPDDTSC128HMRW", "0.85.125")
         | (Windows, "XP8K4RGX25G3GM", "9.9.6")
@@ -379,6 +380,8 @@ mod tests {
         assert_eq!(evidence(Windows, "XP9KHM4BK9FZ7Q", "1.84.0"), None);
         assert_eq!(evidence(Windows, "XPFFH613W8V6LV", "33.0.1"), Some(1));
         assert_eq!(evidence(Windows, "XPFFH613W8V6LV", "33.0.3"), None);
+        assert_eq!(evidence(Windows, "XPDDTBJ80F8PC9", "2.3.4.0"), Some(0));
+        assert_eq!(evidence(Windows, "XPDDTBJ80F8PC9", "2.3.5.0"), None);
         assert_eq!(evidence(Windows, "XPDDTSC128HMRW", "0.85.125"), Some(0));
         assert_eq!(evidence(Windows, "XP8K4RGX25G3GM", "9.9.6"), Some(0));
         assert_eq!(evidence(Windows, "SumatraPDF.SumatraPDF", "3.6.1"), Some(1));
