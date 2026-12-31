@@ -8,9 +8,12 @@ anyos_std = { path = "../../libs/stdlib" }
 dynlink = { path = "../../libs/dynlink" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libdocument = { path = "../../libs/libdocument" }
+libdocx = { path = "../../libs/libdocx" }
 libimage_client = { path = "../../libs/libimage_client" }
+libopc = { path = "../../libs/libopc" }
 libpages = { path = "../../libs/libpages" }
 libprint = { path = "../../libs/libprint" }
+librtfdoc = { path = "../../libs/librtfdoc" }
 libtypeset = { path = "../../libs/libtypeset" }
 
 [profile.dev]

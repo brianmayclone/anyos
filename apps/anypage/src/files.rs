@@ -11,7 +11,7 @@ use libanyui_client::{FilePanel, QuestionBox, Widget};
 use libdocument::{Document, Loss};
 
 use crate::dialogs::complain;
-use crate::formats::{self, Format, Refused};
+use crate::formats::{self, Format, Origin, Refused};
 use crate::{app, NAME};
 
 /// Larger files are refused before they are read.
@@ -22,6 +22,9 @@ pub struct File {
     /// Empty for a document that has no file yet.
     pub path: String,
     pub format: Option<&'static Format>,
+    origin: Origin,
+    /// What the file holds and the document does not.
+    missing: Vec<Loss>,
     /// The state of the document that is in the file.
     saved: u64,
 }
@@ -47,7 +50,7 @@ pub fn show(document: Document, file: File) {
 }
 
 pub fn new() {
-    unless_unsaved(|| show(formats::blank(), File::default()));
+    unless_unsaved(|| show(Document::new(), File::default()));
 }
 
 fn ask(title: &str, question: &str, detail: &str, answers: &[&str], on_answer: impl FnOnce(usize) + 'static) {
@@ -104,13 +107,14 @@ pub fn open(path: String) {
     let Ok(data) = anyos_std::fs::read_to_vec(&path) else {
         return complain(&tf("{} cannot be read.", &[&name]));
     };
-    let Some(format) = formats::of(&data) else {
-        return complain(&tf("{} is no document that {} can open.", &[&name, &NAME]));
-    };
-    match (format.read)(&data) {
-        Ok(document) => show(document, File { path, format: Some(format), saved: 0 }),
+    match formats::read(&data) {
+        Ok((document, origin, format)) => {
+            let missing = document.losses.clone();
+            show(document, File { path, format: Some(format), origin, missing, saved: 0 });
+        }
+        Err(Refused::Foreign) => complain(&tf("{} is no document that {} can open.", &[&name, &NAME])),
         Err(refused) => complain(&tf(match refused {
-            Refused::Damaged => "{} is damaged and cannot be opened.",
+            Refused::Foreign | Refused::Damaged => "{} is damaged and cannot be opened.",
             Refused::TooLarge => "{} is too large for this program.",
             Refused::Locked => "{} is protected by a password and cannot be opened.",
         }, &[&name])),
@@ -123,22 +127,48 @@ pub fn save() {
 
 /// `then` runs only after the file is safe.
 fn save_then(then: impl FnOnce() + 'static) {
+    let file = &app().file;
+    let own = file.format.and_then(|f| f.ending(&file.origin));
+    match file.format {
+        // Templates and formats that are only read stay as they are.
+        Some(format) if !file.path.is_empty() && own == Some(formats::ending(&file.path).as_str()) => {
+            checked(file.path.clone(), format, then);
+        }
+        _ => save_as_then(then),
+    }
+}
+
+/// Names what would be lost before the file is written.
+fn checked(path: String, format: &'static Format, then: impl FnOnce() + 'static) {
     let a = app();
-    let writable = a.file.format.is_some_and(|f| f.write.is_some());
-    if a.file.path.is_empty() || !writable {
-        return save_as_then(then);
+    let document = a.text.editor.document();
+    if format.plain {
+        if librtfdoc::plain::is_plain(document) {
+            return write(path, format, then);
+        }
+        let question = t("Save as plain text?");
+        let detail = t("Formatting, pictures and tables are lost. Only the text stays.");
+        return ask(t("Save"), question, detail, &[t("Save as Plain Text"), t("Cancel")], move |answer| {
+            if answer == 0 {
+                write(path, format, then);
+            }
+        });
     }
-    let path = a.file.path.clone();
-    let losses = named(&a.text.editor.document().losses);
+    let mut losses = (format.losses)(document);
+    losses.retain(|loss| !document.losses.contains(loss));
+    if path == a.file.path {
+        losses.extend(a.file.missing.iter().cloned());
+    }
+    let losses = named(&losses);
     if losses.is_empty() {
-        return write(path, then);
+        return write(path, format, then);
     }
-    let question = tf("Not everything in {} can be saved.", &[&a.file.name()]);
+    let question = tf("Not everything in {} can be saved.", &[&anyos_std::path::basename(&path)]);
     let detail = format!("{}\n{losses}\n{}", t("These parts of the file would be lost:"), t("Save a copy to keep the original as it is."));
     let answers = [t("Save a Copy..."), t("Save Anyway"), t("Cancel")];
-    ask(t("Save"), &question, &detail, &answers, |answer| match answer {
+    ask(t("Save"), &question, &detail, &answers, move |answer| match answer {
         0 => save_as_then(then),
-        1 => write(path, then),
+        1 => write(path, format, then),
         _ => {}
     });
 }
@@ -171,13 +201,14 @@ pub fn save_as() {
 
 fn save_as_then(then: impl FnOnce() + 'static) {
     let a = app();
-    let writable: Vec<&'static Format> = formats::FORMATS.iter().filter(|f| f.write.is_some()).collect();
+    let writable: Vec<&'static Format> = formats::FORMATS.iter().filter(|f| f.saved.is_some()).collect();
     let folder = a.file.path.rsplit_once('/').map_or("", |(folder, _)| folder).to_string();
     let first = a.file.format.and_then(|own| writable.iter().position(|f| core::ptr::eq(*f, own))).unwrap_or(0);
+    let ending = |f: &Format| f.ending(&a.file.origin).unwrap_or("");
     let name = a.file.name();
     let stem = if a.file.path.is_empty() { name.as_str() } else { name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem) };
-    let name = format!("{stem}.{}", writable[first].endings[0]);
-    let types: Vec<(&str, &str)> = writable.iter().map(|f| (t(f.name), f.endings[0])).collect();
+    let name = format!("{stem}.{}", ending(writable[first]));
+    let types: Vec<(&str, &str)> = writable.iter().map(|f| (t(f.name), ending(f))).collect();
     let panel = FilePanel {
         owner: a.win.id(),
         save: true,
@@ -192,31 +223,26 @@ fn save_as_then(then: impl FnOnce() + 'static) {
     let chosen = panel.run().pop();
     app().focus();
     let Some(path) = chosen else { return };
-    let Some(format) = formats::by_path(&path).filter(|f| f.write.is_some()) else {
+    let chosen = formats::ending(&path);
+    let Some(format) = writable.into_iter().find(|f| ending(f) == chosen) else {
         return complain(t("Documents cannot be saved with this file extension."));
     };
-    if !format.plain {
-        app().file.format = Some(format);
-        return write(path, then);
-    }
-    let question = t("Save as plain text?");
-    let detail = t("Formatting, pictures and tables are lost. Only the text stays.");
-    ask(t("Save"), question, detail, &[t("Save as Plain Text"), t("Cancel")], move |answer| {
-        if answer == 0 {
-            app().file.format = Some(format);
-            write(path, then);
-        }
-    });
+    checked(path, format, then);
 }
 
-fn write(path: String, then: impl FnOnce()) {
+fn write(path: String, format: &'static Format, then: impl FnOnce()) {
     let a = app();
-    let Some(make) = a.file.format.and_then(|f| f.write) else { return };
-    let data = make(a.text.editor.document());
+    let Some(data) = (format.write)(a.text.editor.document(), &a.file.origin) else {
+        return complain(t("The document is too large for this format."));
+    };
     // The old file stays until the new one is complete.
     if let Err(error) = anyos_std::fs::write_bytes(&path, &data) {
         return complain(t(error.save_message()));
     }
+    // What the new file has besides the document is needed when it is saved again.
+    a.file.origin = formats::read(&data).map_or(Origin::New, |(_, origin, _)| origin);
+    a.file.missing.clear();
+    a.file.format = Some(format);
     a.file.path = path;
     a.file.saved = a.text.editor.version();
     then();

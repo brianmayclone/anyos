@@ -287,9 +287,12 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libdocument",
+ "libdocx",
  "libimage_client",
+ "libopc",
  "libpages",
  "libprint",
+ "librtfdoc",
  "libtypeset",
 ]
 

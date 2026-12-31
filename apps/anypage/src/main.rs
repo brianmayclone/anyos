@@ -91,7 +91,9 @@ fn main() {
         return;
     };
 
-    let win = ui::Window::new(NAME, -1, -1, 1180, 760);
+    // A page of A4 fits beside the thumbnails and the inspector.
+    let (_, _, area_w, area_h) = ui::work_area();
+    let win = ui::Window::new(NAME, -1, -1, area_w.saturating_sub(60).clamp(560, 1320), area_h.saturating_sub(70).clamp(360, 940));
     win.set_min_size(560, 360);
     let bar = bar::Bar::new(&win);
     let status = ui::bars::status_bar(&win);
@@ -114,7 +116,7 @@ fn main() {
             facts,
             percent,
             view,
-            text: writing::Writing::new(formats::blank(), fonts),
+            text: writing::Writing::new(libdocument::Document::new(), fonts),
             file: files::File::default(),
             wanted: true,
             titled: None,
@@ -125,8 +127,7 @@ fn main() {
     HOST.connect(&mut a.view);
     keys::connect();
     a.find.attach_own(Rc::new(find::Finder));
-    commands::zoom_to(Zoom::Percent(100));
-    files::show(formats::blank(), files::File::default());
+    files::show(libdocument::Document::new(), files::File::default());
 
     let mut buffer = [0u8; anyos_std::process::ARGS_MAX];
     let path = anyos_std::process::args(&mut buffer).trim();
@@ -137,6 +138,11 @@ fn main() {
     a.win.on_resize(|_| fit());
     a.win.on_close_request(|_| files::unless_unsaved(ui::quit));
     fit();
+    // As large as on paper, or smaller in a small window.
+    commands::zoom_to(Zoom::Width);
+    if a.view.percent() > 100 {
+        commands::zoom_to(Zoom::Percent(100));
+    }
     ui::set_timer(15, tick);
     a.focus();
     ui::run();
