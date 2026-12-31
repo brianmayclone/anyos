@@ -256,6 +256,14 @@ Beide Hauptprozesse endeten mit Status 0. Nach dem Herunterfahren
 bestätigte die Szenendatei „Color“ als Quelle von „Szene M17“.
 Keine Aufnahme und kein Streaming.
 
+**L10 · FileZilla 3.63.0 für Linux**
+Auf 0.6.10009 öffnete ich über „Local site“ den Ordner Downloads und
+per Doppelklick den von 7-Zip für Windows angelegten Unterordner
+`pattern` (R011). FileZilla zeigte `pattern.mp4` mit 149 095 Bytes an.
+Nach Strg+Q und erneutem Start über das Appmenü erschien derselbe Ordner
+mit derselben Dateigröße. Beide Hauptprozesse endeten mit Status 0.
+Die Warteschlange blieb leer. Es wurde keine Serververbindung getestet.
+
 ## Auswertung
 
 `python3 tests/compat/everyday_retests.py` prüft die Auswahl anhand
