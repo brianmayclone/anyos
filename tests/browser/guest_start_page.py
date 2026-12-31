@@ -68,7 +68,8 @@ def visit(guest, servers):
     """Open all sites one after the other in a new window of Surf."""
     sequence = list(servers.values())
     # A later challenge on a known site must leave its original tile intact.
-    sequence.insert(sequence.index(servers["Private"]), servers["Harbour"])
+    if "Private" in servers:
+        sequence.insert(sequence.index(servers["Private"]), servers["Harbour"])
     for number, server in enumerate(sequence):
         before = server.visits
         if before:
