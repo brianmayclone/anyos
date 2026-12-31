@@ -12,7 +12,7 @@ use super::{
     engine::{Engine, Ground, Outcome, Pages},
     port::Table,
     memory::abi::Query,
-    schedule::abi::Notice,
+    schedule::abi::{Notice, Submit},
     setup, survey, trial,
 };
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
@@ -94,6 +94,9 @@ impl Ground for Kernel {
         let shown = !matches!(function, Place::BuildPagingBuffer) || PAGING.fetch_add(1, Ordering::Relaxed) < 60;
         if shown {
             trace::entering(&function, handle, argument);
+            if trace::on() && matches!(function, Place::SubmitCommand) {
+                crate::serial_println!("NT display: {:x?}", unsafe { &*(argument as *const Submit) });
+            }
         }
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
         if shown {

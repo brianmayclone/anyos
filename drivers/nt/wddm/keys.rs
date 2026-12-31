@@ -4,6 +4,7 @@
 use super::super::{objects::unicode, storport::field, wdf, wdm};
 use crate::sync::spinlock::Spinlock;
 use alloc::{format, string::String, vec::Vec};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 const OK: u32 = 0;
 const INVALID: u32 = 0xc000_000d;
@@ -15,6 +16,9 @@ const FIRST: u64 = 0x5e78_0000;
 const STEP: u64 = 0x10;
 const KEYS: usize = 256;
 const VALUES: usize = 512;
+/// Bytes of one value, and how often it may have more than 4096 until the restart
+const LARGEST: u32 = 1 << 20;
+const MOST_LARGE: u32 = 16;
 
 type Values = Vec<(String, String)>;
 struct Key {
@@ -101,8 +105,16 @@ unsafe extern "win64" fn query(
 unsafe extern "win64" fn change(
     key: u64, name: *const u8, _index: u32, kind: u32, data: *const u8, bytes: u32,
 ) -> u32 {
-    if bytes > 4096 || (bytes != 0 && data.is_null()) {
+    if bytes > LARGEST || (bytes != 0 && data.is_null()) {
         return INVALID;
+    }
+    if bytes > 4096 {
+        // A driver keeps its record of an error of the card here.
+        static LARGE: AtomicU32 = AtomicU32::new(0);
+        if LARGE.fetch_add(1, Ordering::Relaxed) >= MOST_LARGE {
+            return NO_MEMORY;
+        }
+        crate::serial_println!("NT display: value {} of kind {} with {} bytes", unicode(name), kind, bytes);
     }
     let raw: &[u8] = if bytes == 0 { &[] } else { core::slice::from_raw_parts(data, bytes as usize) };
     let text = match (kind, raw.len()) {
@@ -111,7 +123,13 @@ unsafe extern "win64" fn change(
             let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             String::from_utf16_lossy(&units).trim_end_matches('\0').into()
         }
-        _ => raw.iter().fold(String::from("hex:"), |s, b| s + &format!("{:02x}", b)),
+        _ => {
+            let mut text = String::with_capacity(4 + raw.len() * 2);
+            text.push_str("hex:");
+            let digit = |n: u8| char::from(b"0123456789abcdef"[n as usize & 15]);
+            raw.iter().for_each(|b| text.extend([digit(b >> 4), digit(*b)]));
+            text
+        }
     };
     let name = unicode(name);
     let put = |values: &mut Values| {
