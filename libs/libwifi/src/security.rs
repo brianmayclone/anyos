@@ -65,6 +65,12 @@ impl WifiSecurity {
         }
     }
 
+    /// Profiles offered by the interactive station clients. A radio must
+    /// explicitly support the advertised mode, including transition mode.
+    pub fn station_profile(self) -> bool {
+        matches!(self, Self::Open | Self::Wpa2Personal | Self::Wpa3Personal | Self::Transition)
+    }
+
     /// The WPA2/WPA3 transition profile requires SAE. It must not be
     /// treated as consent to negotiate WPA2 after failure.
     pub fn personal(self) -> bool {
@@ -215,3 +221,27 @@ fn classify(mut data: &[u8], rsn: bool) -> Option<WifiSecurity> {
         Protected
     })
 }
+
+/// Resolve a network name without guessing security from password length.
+/// The caller filters by exact SSID and supplies (security, RSSI) in scan order.
+/// A mixed set requires explicit selection of the BSSID in the Wi-Fi menu.
+pub fn select_station(
+    networks: impl Iterator<Item = (WifiSecurity, i8)>,
+) -> Result<Option<usize>, AmbiguousProfile> {
+    let mut best = None;
+    for (index, (security, rssi)) in networks.enumerate() {
+        if let Some((_, mode, signal)) = best {
+            if mode != security {
+                return Err(AmbiguousProfile);
+            }
+            if signal >= rssi {
+                continue;
+            }
+        }
+        best = Some((index, security, rssi));
+    }
+    Ok(best.map(|(index, _, _)| index))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct AmbiguousProfile;
