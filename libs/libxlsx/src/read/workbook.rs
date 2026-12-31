@@ -1,0 +1,169 @@
+//! `workbook.xml`: which sheets there are, names, and the order of reading.
+use super::{colour::Palette, sheet::{self, keep, Common}, strings, styles, tag::{flag, number}, text, NAMES};
+use crate::{own, FORMAT};
+use alloc::{borrow::ToOwned, collections::BTreeSet, format, string::String, sync::Arc, vec::Vec};
+use libopc::{xml::{Event, Reader}, Error, Limits, Package};
+use libsheet::{formula::{self, Expr}, sheet::Kept, workbook::Name, Grammar, Loss, SheetId, Workbook};
+
+/// A workbook from a file.
+#[derive(Debug)]
+pub struct Read {
+    pub book: Workbook,
+    /// What did not find a place in the workbook
+    pub losses: Vec<Loss>,
+    /// It is a template: saving makes a new file
+    pub template: bool,
+    /// It has macros. They are kept but never run.
+    pub macros: bool,
+}
+
+struct Entry {
+    name: String,
+    link: String,
+    state: Option<String>,
+}
+
+struct Defined {
+    name: String,
+    sheet: Option<usize>,
+    hidden: bool,
+    text: String,
+}
+
+/// Reads a file.
+pub fn read(bytes: &[u8]) -> Result<Read, Error> {
+    let package = Package::open(bytes.to_vec(), &Limits::default())?;
+    let main = package.related("", "officeDocument")?.ok_or(Error::NotAPackage)?;
+    let kind = package.content_type(&main).unwrap_or("").to_owned();
+    // A DOCX file, or XLSB, which holds the same in another form
+    if !kind.contains("spreadsheetml") && !kind.contains("ms-excel") || kind.contains("binary") {
+        return Err(Error::NotAPackage);
+    }
+    let mut book = Workbook::new();
+    let (entries, names) = outline(&text(&package, &main)?, &mut book)?;
+    let links = package.relationships(&main)?;
+    let part = |kind: &str| links.iter().find(|l| l.kind == kind && !l.external).map(|l| l.target.as_str());
+
+    let palette = Palette::read(&package, part("theme"))?;
+    let styles = styles::read(&package, part("styles"), palette, &mut book)?;
+    let strings = strings::read(&package, part("sharedStrings"), &styles.palette)?;
+    let mut losses = Vec::new();
+    if styles.simplified {
+        losses.push(Loss { key: "style", sheet: None });
+    }
+    let mut common = Common { package: &package, strings, styles, losses, cells: 0, no_results: false };
+
+    // All sheets first: formulas can only name those that exist.
+    let mut sheets = Vec::new();
+    for entry in entries {
+        let id = add(&mut book, &entry.name, &mut common.losses);
+        if let Some(sheet) = book.sheet_mut(id) {
+            sheet.very_hidden = entry.state.as_deref() == Some("veryHidden");
+            sheet.hidden = sheet.very_hidden || entry.state.as_deref() == Some("hidden");
+        }
+        sheets.push((id, links.iter().find(|l| l.id == entry.link && !l.external).map(|l| l.target.clone())));
+    }
+    if sheets.is_empty() {
+        return Err(Error::Damaged);
+    }
+    define(&mut book, names, &sheets);
+    for (id, part) in &sheets {
+        match part {
+            Some(part) => sheet::read(&mut book, *id, part, &mut common)?,
+            None => common.lose("sheet", *id),
+        }
+    }
+    let (losses, no_results) = (common.losses, common.no_results);
+    let macros = links.iter().any(|link| link.kind == "vbaProject") || kind.contains("macroEnabled");
+    book.active = book.active.min(book.sheets().len() - 1);
+    book.kept.push(Kept { format: FORMAT, name: own::PACKAGE.into(), data: Arc::from(bytes) });
+    book.loaded(no_results);
+    Ok(Read { book, losses, template: kind.contains("template"), macros })
+}
+
+/// Adds a sheet, under a similar name if the file has one that is not allowed.
+fn add(book: &mut Workbook, name: &str, losses: &mut Vec<Loss>) -> SheetId {
+    if let Some(id) = book.add_sheet(name) {
+        return id;
+    }
+    losses.push(Loss { key: "sheet-name", sheet: None });
+    let plain: String = name.chars().map(|c| if "[]:*?/\\'".contains(c) { '_' } else { c }).take(12).collect();
+    (1..).find_map(|n| book.add_sheet(&format!("{plain}_{n}"))).unwrap_or_default()
+}
+
+fn outline(xml: &str, book: &mut Workbook) -> Result<(Vec<Entry>, Vec<Defined>), Error> {
+    let mut reader = Reader::new(xml, NAMES);
+    let (mut sheets, mut names) = (Vec::new(), Vec::new());
+    while let Some(event) = reader.more()? {
+        let Event::Start(tag) = event else { continue };
+        match tag.key() {
+            ("x", "workbookPr") => {
+                book.from_1904 = flag(&tag, "date1904", false);
+                if let Some(name) = tag.attr("", "codeName") {
+                    book.kept.push(keep(own::CODE_NAME, name));
+                }
+            }
+            ("x", "workbookView") if sheets.is_empty() => book.active = number(&tag, "activeTab").unwrap_or(0),
+            ("x", "workbookProtection") => {
+                let xml = reader.capture()?;
+                book.kept.push(keep(own::PROTECTION, &xml));
+            }
+            ("x", "sheet") => {
+                if sheets.len() == 10_000 {
+                    return Err(Error::TooLarge);
+                }
+                sheets.push(Entry {
+                    name: tag.attr("", "name").unwrap_or("").into(),
+                    link: tag.attr("r", "id").unwrap_or("").into(),
+                    state: tag.attr("", "state").map(String::from),
+                });
+            }
+            ("x", "definedName") => names.push(Defined {
+                name: tag.attr("", "name").unwrap_or("").into(),
+                sheet: number(&tag, "localSheetId"),
+                hidden: flag(&tag, "hidden", false),
+                text: reader.text()?,
+            }),
+            _ => {}
+        }
+    }
+    Ok((sheets, names))
+}
+
+fn define(book: &mut Workbook, names: Vec<Defined>, sheets: &[(SheetId, Option<String>)]) {
+    let mut taken = BTreeSet::new();
+    for defined in names {
+        let sheet = defined.sheet.and_then(|place| sheets.get(place)).map(|(id, _)| *id);
+        // Names are written for the first cell of a sheet.
+        let home = sheet.unwrap_or(sheets[0].0);
+        let formula = formula::read_or_keep(book, home, defined.text.trim(), Grammar::XLSX);
+        if let Some(own) = defined.name.strip_prefix("_xlnm.") {
+            if let (Some(tree), Some(sheet)) = (formula.tree(), sheet) {
+                paper(book, sheet, own, tree);
+            }
+            continue;
+        }
+        if !defined.name.is_empty() && taken.insert((sheet, defined.name.to_lowercase())) {
+            book.names.push(Name { name: defined.name, sheet, formula, hidden: defined.hidden });
+        }
+    }
+}
+
+/// Names that Excel keeps for itself: what is printed.
+fn paper(book: &mut Workbook, id: SheetId, name: &str, tree: &Expr) {
+    let Some(sheet) = book.sheet_mut(id) else { return };
+    match name {
+        // Several areas are several pages; the model has one.
+        "Print_Area" => {
+            let mut area = None;
+            tree.each(&mut |e| area = area.or(e.area().map(|(_, area)| area)));
+            sheet.paper.area = area;
+        }
+        "Print_Titles" => tree.each(&mut |e| match e {
+            Expr::Rows(_, one, other) => sheet.paper.repeat_rows = Some((one.at.row.min(other.at.row), one.at.row.max(other.at.row))),
+            Expr::Columns(_, one, other) => sheet.paper.repeat_columns = Some((one.at.column.min(other.at.column), one.at.column.max(other.at.column))),
+            _ => {}
+        }),
+        _ => {}
+    }
+}
