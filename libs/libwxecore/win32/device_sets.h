@@ -47,7 +47,7 @@ enum { SET_MAGIC = 0x53444957, SET_MOST = 8 };
 typedef struct {
     u32 magic, count, selected;
     ClassId class;
-    int has_class;
+    int has_class, interfaces;  // The class is one of interfaces.
     Device whole; // For calls that name no device
     Device devices[SET_MOST];
 } DeviceSet;
@@ -57,6 +57,9 @@ enum { E_HANDLE = 6, E_DATA = 13, E_MEMORY = 14, E_PARAM = 87, E_SMALL = 122, E_
 #define E_NO_KEY 0xe0000204u
 #define E_DO_DEFAULT 0xe000020eu
 static const ClassId display_class = {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 8, 0, 0x2b, 0xe1, 3, 0x18}};
+
+static const u16 *interface_class(const ClassId *class);
+static int interface_there(u32 node);
 
 static DeviceSet *set_of(uintptr_t handle) {
     DeviceSet *s = (DeviceSet *)handle;
@@ -117,11 +120,14 @@ uintptr_t WIN(SetupDiGetClassDevsW, 16)
     enum { ALL_CLASSES = 4, INTERFACES = 16 };
     if (!class && !(flags & ALL_CLASSES)) return inf_fail(E_PARAM), UINTPTR_MAX;
     uintptr_t handle = SetupDiCreateDeviceInfoList(flags & ALL_CLASSES ? NULL : class, parent);
-    if (handle == UINTPTR_MAX || (flags & INTERFACES)) return handle;
-    if (!(flags & ALL_CLASSES) && memcmp(class, &display_class, sizeof *class)) return handle;
+    if (handle == UINTPTR_MAX) return handle;
+    int shown = flags & INTERFACES;
+    ((DeviceSet *)handle)->interfaces = shown;
+    if (!(flags & ALL_CLASSES) && (shown ? !interface_class(class) : memcmp(class, &display_class, sizeof *class) != 0)) return handle;
     u16 id[NODE_ID];
     for (u32 node = NODE_FIRST; node_id(node, id); ++node)
-        if (!filter || !*filter || wide_equal(filter, L"PCI") || wide_equal(filter, id))
+        if (shown && !interface_there(node)) continue;
+        else if (!filter || !*filter || wide_equal(filter, L"PCI") || wide_equal(filter, id))
             set_add((DeviceSet *)handle, node);
     return handle;
 }
@@ -292,18 +298,7 @@ int WIN(SetupDiSetClassInstallParamsW, 16)
     return 1;
 }
 
-// ---- what is not shown: interfaces, and values of whole classes
-int WIN(SetupDiEnumDeviceInterfaces, 20)
-    SetupDiEnumDeviceInterfaces(uintptr_t handle, void *device, const void *class, u32 index, void *out) {
-    (void)device; (void)class; (void)index; (void)out;
-    return set_of(handle) ? inf_fail(E_END) : 0;
-}
-int WIN(SetupDiGetDeviceInterfaceDetailW, 24)
-    SetupDiGetDeviceInterfaceDetailW(uintptr_t handle, void *interface, void *out, u32 size, u32 *required, void *device) {
-    (void)interface; (void)out; (void)size; (void)device;
-    if (required) *required = 0;
-    return set_of(handle) ? inf_fail(E_PARAM) : 0;
-}
+// ---- what is not shown: values of whole classes
 int WIN(SetupDiBuildClassInfoList, 16) SetupDiBuildClassInfoList(u32 flags, ClassId *list, u32 size, u32 *required) {
     enum { MOST = sizeof setup_classes / sizeof *setup_classes };
     (void)flags;
@@ -326,28 +321,3 @@ int WIN(SetupDiSetClassRegistryPropertyW, 24)
     (void)class; (void)property; (void)data; (void)size; (void)machine; (void)reserved;
     return inf_fail(5);
 }
-#ifndef _M_IX86
-int WIN(SetupDiGetDevicePropertyW, 32)
-    SetupDiGetDevicePropertyW(uintptr_t handle, DeviceInfo *info, const void *key, u32 *type, void *out, u32 size,
-                              u32 *required, u32 flags) {
-    (void)key; (void)type; (void)out; (void)size; (void)flags;
-    if (required) *required = 0;
-    return set_device(handle, info) ? inf_fail(1168) : 0; // ERROR_NOT_FOUND
-}
-int WIN(SetupDiGetDeviceInterfacePropertyW, 32)
-    SetupDiGetDeviceInterfacePropertyW(uintptr_t handle, void *interface, const void *key, u32 *type, void *out,
-                                       u32 size, u32 *required, u32 flags) {
-    (void)interface; (void)key; (void)type; (void)out; (void)size; (void)flags;
-    if (required) *required = 0;
-    return set_of(handle) ? inf_fail(E_PARAM) : 0;
-}
-int WIN(SetupDiDeleteDeviceInterfaceData, 8) SetupDiDeleteDeviceInterfaceData(uintptr_t handle, void *interface) {
-    (void)interface;
-    return set_of(handle) ? inf_fail(E_PARAM) : 0;
-}
-int WIN(SetupDiOpenDeviceInterfaceW, 16)
-    SetupDiOpenDeviceInterfaceW(uintptr_t handle, const u16 *path, u32 flags, void *out) {
-    (void)path; (void)flags; (void)out;
-    return set_of(handle) ? inf_fail(2) : 0;
-}
-#endif
