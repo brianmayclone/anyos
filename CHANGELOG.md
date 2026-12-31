@@ -8,6 +8,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
 
+### Devices
+
+- The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
+
 ### Forger
 
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
