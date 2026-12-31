@@ -468,6 +468,7 @@ fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
     let all: Vec<_> = devices.iter().map(hardware).collect();
     let choice = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
     let (chosen, skipped) = (libinf::chosen(&choice), libinf::skipped(&choice));
+    let graphics = choice.split(|b| *b == b'\n').any(|line| line == b"class=display");
     for e in vfs::read_dir(folder).unwrap_or_default() {
         if !e.name.to_ascii_lowercase().ends_with(".inf") || e.size as usize > libinf::LIMIT {
             continue;
@@ -493,6 +494,10 @@ fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
                 report(p, alloc::format!("{} is no driver of a supported kind", setup.image));
                 continue;
             };
+            // Only the driver of the card, and that waits for its order.
+            if graphics && class != "display" {
+                continue;
+            }
             // The registry interface hands out numbers and text only.
             let mut values = setup.values;
             values.retain(|(_, v)| !v.starts_with("hex:"));

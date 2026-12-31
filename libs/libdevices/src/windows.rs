@@ -5,7 +5,7 @@ use super::{display, drivers::Bundle, model::Hardware, t};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
 use libinf::{signature::Catalog, Inf, Match, Setup};
-use libwindrivers::Digests;
+use libwindrivers::{package::{store, Fault}, Digests};
 
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
@@ -36,12 +36,29 @@ pub struct Package {
     pub(crate) fit: Match,
     pub(crate) setup: Setup,
     inf: String,
-    catalog: String,
+    /// What was read and checked. The files may change after that.
+    text: Vec<u8>,
+    list: Option<SignatureList>,
     /// Folder of the INF file with everything below it
     files: Vec<String>,
     pub(crate) provider: String,
     pub(crate) date: String,
     pub(crate) version: String,
+}
+/// The signature list that the INF names, read once
+struct SignatureList {
+    path: String,
+    bytes: Vec<u8>,
+    /// None if nobody trusted signed it
+    signed: Option<Catalog>,
+}
+impl SignatureList {
+    fn read(files: &[String], name: &str) -> Option<Self> {
+        let path = locate(files, name)?.clone();
+        let bytes = fs::read_to_vec(&path).ok()?;
+        let signed = Catalog::verify::<Digests>(&bytes);
+        Some(Self { path, bytes, signed })
+    }
 }
 pub enum Candidate {
     Native(Bundle),
@@ -102,16 +119,12 @@ fn day(date: &str) -> u32 {
 /// Check the INF and all needed files against the list named in the INF. Of a
 /// graphics package, which has gigabytes, only the driver: `copy` checks every
 /// file that it stores.
-fn check(inf: &str, setup: &Setup, files: &[String], list: &str) -> Trust {
-    let bytes = |path: &String| fs::read_to_vec(path).ok();
-    let Some(catalog) = locate(files, list)
-        .and_then(bytes)
-        .and_then(|b| Catalog::verify::<Digests>(&b))
-    else {
+fn check(inf: &[u8], setup: &Setup, files: &[String], list: Option<&SignatureList>) -> Trust {
+    let Some(catalog) = list.and_then(|l| l.signed.as_ref()) else {
         return Trust::Unknown;
     };
-    let good = |path: &String| bytes(path).is_some_and(|b| catalog.covers::<Digests>(&b));
-    let whole = good(&String::from(inf))
+    let good = |path: &String| fs::read_to_vec(path).is_ok_and(|b| catalog.covers::<Digests>(&b));
+    let whole = catalog.covers::<Digests>(inf)
         && if setup.display {
             locate(files, &setup.image).is_some_and(good)
         } else {
@@ -183,17 +196,19 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
             continue;
         }
         let (date, version) = inf.version();
-        let trust = check(path, &setup, &package, &inf.catalog());
+        let list = SignatureList::read(&package, &inf.catalog());
+        let trust = check(&bytes, &setup, &package, list.as_ref());
         windows.push(Package {
             trust,
             fit,
             setup,
             inf: path.clone(),
-            catalog: inf.catalog(),
+            list,
             files: package,
             provider: inf.provider(),
             date,
             version,
+            text: bytes,
         });
     }
     // Signed ones first, then the closest match, then the newest
@@ -358,7 +373,7 @@ impl Package {
     fn put(&self, id: [u16; 2]) -> Result<()> {
         administrator()?;
         // Read again: the files may lie on a removable disk.
-        let trust = check(&self.inf, &self.setup, &self.files, &self.catalog);
+        let trust = check(&self.text, &self.setup, &self.files, self.list.as_ref());
         if trust != self.trust || trust == Trust::Changed {
             return Err(changed().into());
         }
@@ -389,22 +404,26 @@ impl Package {
                 && fs::read_to_vec(&path).is_ok_and(|copy| copy == data);
             if good { Ok(()) } else { Err(failed()) }
         };
-        let take = |from: &str, name: &str| put(name, &fs::read_to_vec(from).map_err(|_| failed())?);
-        take(&self.inf, file_name(&self.inf))?;
-        // The signature list that belongs to the INF
-        if let Some(path) = locate(&self.files, &self.catalog) {
-            take(path, file_name(path))?;
-        }
-        if self.display() {
-            let list = locate(&self.files, &self.catalog).ok_or_else(failed)?;
-            display::copy(&self.files, &self.setup, list, &put)?;
-        }
-        for name in self.setup.needed().filter(|_| !self.display()) {
-            let Some(path) = locate(&self.files, name) else {
-                return Err(lacks(name));
-            };
-            take(path, file_name(path))?;
-        }
+        let mut known = alloc::vec![(file_name(&self.inf), &self.text[..])];
+        known.extend(self.list.iter().map(|l| (file_name(&l.path), &l.bytes[..])));
+        let signed = self.list.as_ref().and_then(|l| l.signed.as_ref());
+        let read = |name: &str| {
+            if self.display() {
+                return Some((String::from(name), display::contents(&self.files, name)?));
+            }
+            let path = locate(&self.files, name)?;
+            Some((String::from(file_name(path)), fs::read_to_vec(path).ok()?))
+        };
+        // The kernel starts a driver by the kind of its file, whatever the INF says.
+        let good = |name: &str, data: &[u8]| {
+            signed.is_none_or(|s| s.covers::<Digests>(data))
+                && (!self.display() || name != self.setup.image || image::model(data) == Some("display"))
+        };
+        store(&known, self.setup.needed(), read, good, put).map_err(|fault| match fault {
+            Fault::Missing(name) => lacks(&name),
+            Fault::Changed => changed().into(),
+            Fault::Write(error) => error,
+        })?;
         let mut choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
         if self.display() {
             choice.push_str(display::MARK);

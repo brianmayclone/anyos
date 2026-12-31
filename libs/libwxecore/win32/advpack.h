@@ -77,6 +77,7 @@ u32 WIN(RegInstallA, 12) RegInstallA(u32 module, const char *section, const InfT
     inf->text[bytes] = 0;
     u32 n = GetModuleFileNameA(module, inf->module, sizeof inf->module);
     u32 error = n && n < sizeof inf->module ? inf_install(inf, section, table) : 126;
+    inf_release(inf);
     free(inf);
     return error ? 0x80070000 | (error & 0xffff) : 0;
 }

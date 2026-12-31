@@ -829,7 +829,6 @@ fn build_graphics() {
         "services",
         "registry",
         "cfgmgr32",
-        "device_info",
         "once",
         "rtl_bitmap",
         "aligned",
