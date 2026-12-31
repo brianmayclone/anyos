@@ -237,3 +237,35 @@ fn long_work_of_high_priority_leaves_room() {
         assert!(served.is_some_and(|at| at <= 600 * (high as u64 + 1)), "{high}: {served:?}");
     }
 }
+
+/// As in wddm_memory.rs: from a C compiler, fed with Microsoft's declarations.
+#[test]
+fn layouts_match_the_published_interface() {
+    use schedule::abi::*;
+    use std::mem::{offset_of, size_of};
+    assert_eq!((size_of::<CreateProcess>(), offset_of!(CreateProcess, name)), (56, 48));
+    assert_eq!((size_of::<CreateDevice>(), offset_of!(CreateDevice, process)), (32, 24));
+    assert_eq!((size_of::<CreateContext>(), offset_of!(CreateContext, info)), (72, 36));
+    assert_eq!((size_of::<SetRoot>(), offset_of!(SetRoot, entries)), (32, 24));
+    assert_eq!((size_of::<Submit>(), offset_of!(Submit, number), offset_of!(Submit, address)), (96, 60, 80));
+    assert_eq!((size_of::<SubmitVirtual>(), offset_of!(SubmitVirtual, number)), (64, 40));
+    assert_eq!(size_of::<Preempt>(), 16);
+}
+
+#[test]
+fn reports_of_the_driver() {
+    use schedule::abi::Notice;
+    let data = |words: &[u32]| words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+    assert_eq!(Notice::read(&data(&[1, 0, 7, 2, 0])), Some(Notice::Done { number: 7, node: 2, engine: 0 }));
+    let stopped = Notice::Stopped { request: 9, last: 7, node: 1, engine: 0 };
+    assert_eq!(Notice::read(&data(&[2, 0, 9, 7, 1, 0])), Some(stopped));
+    let failed = Notice::Failed { number: 7, status: 0xc000_0001, node: 1, engine: 0 };
+    assert_eq!(Notice::read(&data(&[4, 0, 7, 0xc000_0001, 1, 0])), Some(failed));
+    let mut fault = [0u32; 14];
+    (fault[0], fault[2], fault[10], fault[11], fault[12]) = (9, 7, 0x1000, 2, 3);
+    let wanted = Notice::PageFault { number: 7, address: 0x2_0000_1000, node: 3, engine: 0 };
+    assert_eq!(Notice::read(&data(&fault)), Some(wanted));
+    assert_eq!(data(&fault).len(), Notice::BYTES);
+    assert_eq!(Notice::read(&data(&[3, 0, 0, 0, 0])), None, "a picture was shown");
+    assert_eq!(Notice::read(&data(&[1, 0, 7])), None, "cut off");
+}

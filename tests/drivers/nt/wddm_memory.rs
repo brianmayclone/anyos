@@ -448,3 +448,45 @@ fn a_program_cannot_make_endless_ranges() {
     assert!(count < RANGES);
     space.free(STEP, PAGE).unwrap();
 }
+
+/// Size, then offsets. The numbers are from a C compiler for x64, fed with the
+/// declarations that Microsoft shows in its documentation.
+macro_rules! layout {
+    ($kind:ty, $size:expr $(, $field:ident = $at:expr)*) => {
+        assert_eq!(std::mem::size_of::<$kind>(), $size, stringify!($kind));
+        $(assert_eq!(std::mem::offset_of!($kind, $field), $at, stringify!($kind.$field));)*
+    };
+}
+
+#[test]
+fn layouts_match_the_published_interface() {
+    use memory::abi::*;
+    layout!(Query, 48, process = 40);
+    layout!(Segments, 40, stride = 32);
+    layout!(Segment, 96, cpu = 40, invalid_ranges = 56, protected_start = 64, firmware_ranges = 92);
+    layout!(MmuCaps, 24, levels = 16);
+    layout!(memory::abi::Level, 20);
+    layout!(AllocationInfo, 88, size = 16, segments = 44, handle = 56, flags2 = 84);
+    layout!(CreateAllocation, 40, flags = 32);
+    layout!(Transfer, 64, target_table = 56);
+    layout!(Fill, 40, target = 32);
+    layout!(UpdateTable, 104, entries = 32, flags = 52, process = 72, first_address = 96);
+    layout!(Flush, 40);
+    layout!(MapAperture, 56, list_offset = 52);
+    layout!(UnmapAperture, 48, dummy = 40);
+    layout!(Paging, 320, progress = 32, work = 40, context = 296, written = 312);
+}
+
+#[test]
+fn entries_say_where_and_how() {
+    use memory::abi::{Entry, Physical};
+    let at = Place { segment: 3, offset: 0x5000 };
+    assert_eq!(Entry::page(at, true, true), Some(Entry { flags: 1 | 3 << 5, address: 5 }));
+    assert_eq!(Entry::page(at, false, false), Some(Entry { flags: 1 | 1 << 3 | 1 << 4 | 3 << 5, address: 5 }));
+    let system = Place { segment: 0, offset: 0x1000 };
+    assert_eq!(Entry::page(system, true, true), Some(Entry { flags: 1 | 1 << 2, address: 1 }));
+    assert_eq!(Entry::table(Place { segment: 32, offset: 0 }), None, "five bits only");
+    assert_eq!(Entry::table(Place { segment: 1, offset: 0x800 }), None);
+    assert_eq!((Entry::INVALID.flags, Entry::EMPTY.flags), (0, 2));
+    assert_eq!(Physical::from(at), Physical { segment: 3, padding: 0, offset: 0x5000 });
+}

@@ -5,6 +5,9 @@
 //! Only bookkeeping, like `memory`. The caller submits what comes back to the
 //! driver and reports what the card has finished.
 extern crate alloc;
+
+pub mod abi;
+
 use alloc::{
     collections::{BTreeMap, VecDeque},
     vec::Vec,

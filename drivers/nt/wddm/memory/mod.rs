@@ -6,6 +6,7 @@
 //! After Microsoft's public description of the display driver interfaces.
 extern crate alloc;
 
+pub mod abi;
 pub mod heap;
 pub mod residency;
 pub mod space;
