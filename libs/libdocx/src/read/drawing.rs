@@ -17,10 +17,37 @@ pub fn read(reader: &mut Reader, state: &mut State) -> Result<Object, Error> {
     let mut found = Found::default();
     let mut inner = Reader::new(raw.xml(), NAMES);
     inner.root()?;
-    inner.children(|reader, tag| match tag.key() {
-        ("wp", "inline" | "anchor") => found.place(reader, &tag),
-        _ => Ok(()),
+    found.drawing(&mut inner)?;
+    finish(raw, found, state)
+}
+
+/// Reads the `mc:AlternateContent` that was just started. LibreOffice wraps some
+/// pictures in it. Everything but a single picture stays as it is.
+pub fn choice(reader: &mut Reader, state: &mut State) -> Result<Object, Error> {
+    let raw = Raw::capture(reader, &state.links)?;
+    let (mut found, mut choices, mut others) = (Found::default(), 0, false);
+    let mut inner = Reader::new(raw.xml(), NAMES);
+    inner.root()?;
+    inner.children(|reader, tag| {
+        if tag.key() != ("mc", "Choice") {
+            return Ok(());
+        }
+        choices += 1;
+        let mut drawings = 0;
+        reader.children(|reader, tag| {
+            drawings += 1;
+            others |= tag.key() != ("w", "drawing") || drawings > 1;
+            if others { Ok(()) } else { found.drawing(reader) }
+        })
     })?;
+    if choices != 1 || others || found.picture.is_none() {
+        return Ok(Object::Kept(Mark::Xml(Place::Run, raw).keep("Shape")));
+    }
+    finish(raw, found, state)
+}
+
+/// The picture, or the element as it is if there is none
+fn finish(raw: Raw, found: Found, state: &mut State) -> Result<Object, Error> {
     let link = found.picture.as_deref().and_then(|value| raw.link(value)).filter(|link| !link.external);
     let media = match link {
         Some(link) => state.media(&link.target.clone())?,
@@ -97,6 +124,14 @@ impl Found {
             Some("picture") => "Picture",
             _ => "Shape",
         }
+    }
+
+    /// The inside of a `w:drawing`
+    fn drawing(&mut self, reader: &mut Reader) -> Result<(), Error> {
+        reader.children(|reader, tag| match tag.key() {
+            ("wp", "inline" | "anchor") => self.place(reader, &tag),
+            _ => Ok(()),
+        })
     }
 
     fn place(&mut self, reader: &mut Reader, tag: &Tag) -> Result<(), Error> {

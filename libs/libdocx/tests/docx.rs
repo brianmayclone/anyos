@@ -260,6 +260,39 @@ fn comments_in_notes_stay_and_others_are_named() {
     assert_eq!(libdocx::losses(&doc), [Loss::Comments, Loss::Notes]);
 }
 
+/// LibreOffice wraps some pictures as if they were shapes.
+#[test]
+fn a_wrapped_picture_is_a_picture() {
+    let picture = sample::inline_picture("rIdPic", "");
+    let object = |inside: &str| {
+        let body = format!("<w:body><w:p><w:r><mc:AlternateContent>{inside}</mc:AlternateContent></w:r></w:p></w:body>");
+        let (doc, origin) = read(&sample::file(&body, false)).unwrap();
+        let (again, _) = read(&write(&doc, Some(&origin)).unwrap()).unwrap();
+        assert_eq!(doc.body, again.body);
+        (paragraphs(&doc.body)[0].objects()[0].clone(), doc, origin)
+    };
+    let choice = |inside: &str| format!(r#"<mc:Choice Requires="wps">{inside}</mc:Choice>"#);
+    let fallback = r#"<mc:Fallback><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="alt"/></w:pict></mc:Fallback>"#;
+    let (found, mut doc, origin) = object(&(choice(&picture) + fallback));
+    let Object::Picture(found) = found else { panic!("{found:?}") };
+    assert_eq!((found.width, found.height, doc.media[found.media].kind.as_str()), (952500, 476250, "png"));
+    let main = |doc: &Document| text(&package(&write(doc, Some(&origin)).unwrap()), "word/document.xml");
+    let kept = main(&doc);
+    assert!(kept.contains("Requires=\"wps\"") && kept.contains("id=\"alt\"") && kept.contains("xmlns:wps="), "{kept}");
+    // With another size it is written anew, once and without the wrapper.
+    let mut one = Paragraph::default();
+    one.push_object(Object::Picture(Picture { width: 100, ..(*found).clone() }.into()), Span::default());
+    doc.body = vec![Block::Paragraph(one.into())];
+    let new = main(&doc);
+    assert!(new.matches("<pic:pic").count() == 1 && !new.contains("AlternateContent"), "{new}");
+
+    // Anything else would lose something.
+    let shape = "<w:drawing><wps:wsp/></w:drawing>";
+    for inside in [choice(shape), choice(&(picture.clone() + shape)), choice(&picture.repeat(2)), choice(&picture) + &choice(shape), fallback.into()] {
+        assert!(matches!(object(&inside).0, Object::Kept(kept) if kept.label == "Shape"), "{inside}");
+    }
+}
+
 /// The texts of the paragraphs after the file was read and written once.
 fn after_saving(body: &str) -> (Vec<String>, Vec<Loss>) {
     let (doc, origin) = read(&sample::file(&format!("<w:body>{body}</w:body>"), false)).unwrap();
