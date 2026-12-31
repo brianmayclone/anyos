@@ -3,7 +3,7 @@
 use super::super::{
     context,
     memory::{physical, Run},
-    objects, system,
+    objects, system, trace,
     wdf::call,
 };
 use super::{
@@ -12,8 +12,8 @@ use super::{
     engine::{Engine, Ground, Outcome, Pages},
     port::Table,
     memory::abi::Query,
-    schedule::abi::Notice,
-    setup, survey, trial,
+    schedule::abi::{Notice, SubmitVirtual},
+    report, setup, survey, tablelog, trial,
 };
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
 use alloc::{collections::VecDeque, vec::Vec};
@@ -22,11 +22,18 @@ use core::{
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
 };
 
-/// How much memory moves in one piece
-const COPY: u64 = 4 << 20;
+/// How much memory moves in one piece. What a driver asks for itself and fills at
+/// once may be twice as long.
+const COPY: u64 = 16 << 20;
 /// More reports than this never wait: every one ends work that was handed over.
 const WAITING: usize = 256;
 const UNSUPPORTED: u32 = 0xc000_00bb;
+/// STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER and STATUS_GRAPHICS_ALLOCATION_BUSY: the
+/// engine goes on after these.
+const USUAL: [u32; 2] = [0xc01e_0001, 0xc01e_0102];
+/// So many refusals of drivers are written down. Programs can cause them, too.
+const TOLD: u32 = 64;
+static REFUSED: AtomicU32 = AtomicU32::new(0);
 
 /// Reports of the driver, from its interrupt to the control thread
 pub(super) struct Reports {
@@ -42,6 +49,7 @@ impl Reports {
     }
     /// Takes no memory, because it runs at the level of interrupts.
     pub(super) unsafe fn add(&self, data: *const u8) {
+        tell(data);
         if !self.wanted.load(Ordering::Acquire) {
             return;
         }
@@ -65,6 +73,41 @@ impl Reports {
     }
 }
 
+/// Writes down what the driver reports. Finished work and shown pictures come all the
+/// time, so they do it only in a trace, the first of them all and later once a second.
+unsafe fn tell(data: *const u8) {
+    static FAULTS: AtomicU32 = AtomicU32::new(0);
+    static SECOND: AtomicU32 = AtomicU32::new(0);
+    static FIRST: AtomicU32 = AtomicU32::new(0);
+    let kind = data.cast::<u32>().read_unaligned();
+    let second = (pit::elapsed_100ns() / 10_000_000) as u32 + 1;
+    // 2 is an answer to the engine, 4, 9, 12 and 16 are faults.
+    let told = match kind {
+        4 | 9 | 12 | 16 => FAULTS.fetch_add(1, Ordering::Relaxed) < TOLD,
+        _ => {
+            let new = SECOND.swap(second, Ordering::Relaxed) != second;
+            trace::on() && (new || FIRST.fetch_add(1, Ordering::Relaxed) < 60)
+        }
+    };
+    if told {
+        // Up to the process of a page fault, the longest part that says something here
+        let word = |i: usize| data.cast::<u32>().add(i).read_unaligned();
+        let words: [u32; 16] = core::array::from_fn(|i| word(i + 2));
+        crate::serial_println!("NT display: card reports {}, {:x?}", kind, words);
+    }
+}
+
+/// The first words that the driver has left for itself with a piece of work
+fn told_private(submit: &SubmitVirtual) {
+    const MOST: usize = 24;
+    let count = if submit.private == 0 { 0 } else { submit.private_bytes as usize / 8 };
+    let used = (0..count)
+        .map(|i| (i * 8, unsafe { (submit.private as *const u64).add(i).read_unaligned() }))
+        .filter(|(_, word)| *word != 0);
+    let words: alloc::vec::Vec<_> = used.clone().take(MOST).collect();
+    crate::serial_println!("NT display: private data has {} words: {:x?}", used.count(), words);
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Kernel(&'static Adapter);
 
@@ -82,7 +125,39 @@ impl Ground for Kernel {
     fn call(&self, function: Place, handle: u64, argument: u64) -> u32 {
         let Table::Full(all) = &self.0.table else { return UNSUPPORTED };
         // The table was checked when the driver registered.
-        all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 })
+        // Tables of a program take thousands of these calls.
+        static PAGING: AtomicU32 = AtomicU32::new(0);
+        let shown = !matches!(function, Place::BuildPagingBuffer) || PAGING.fetch_add(1, Ordering::Relaxed) < 160;
+        // As Windows does it, right before the card is reset.
+        if trace::on() && matches!(function, Place::ResetFromTimeout) {
+            report::write(self, handle);
+        }
+        if shown {
+            trace::entering(&function, handle, argument);
+            if trace::on() && matches!(function, Place::SubmitCommandVirtual) {
+                let submit = unsafe { &*(argument as *const SubmitVirtual) };
+                crate::serial_println!("NT display: {:x?}", submit);
+                told_private(submit);
+            }
+        }
+        if trace::on() {
+            unsafe { tablelog::memory(&function, argument, "before") };
+        }
+        let table = if trace::on() { unsafe { tablelog::before(&function, argument) } } else { None };
+        let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
+        if trace::on() {
+            unsafe { tablelog::after(&function, argument, table) };
+            unsafe { tablelog::memory(&function, argument, "after") };
+        }
+        if shown {
+            trace::left(&function, status);
+        }
+        // This one returns nothing, so whatever is there means nothing.
+        let says = !matches!(function, Place::SetRootPageTable);
+        if says && status as i32 != 0 && !USUAL.contains(&status) && REFUSED.fetch_add(1, Ordering::Relaxed) < TOLD {
+            crate::serial_println!("NT display: {:?} was refused with {:#x}", function, status);
+        }
+        status
     }
     fn pages(&self, bytes: u64) -> Option<Run> {
         Run::new(bytes as usize)
@@ -192,6 +267,25 @@ impl Own {
                     "NT display: engine started, {} segments, {} nodes, {} bits",
                     card.segments.len(), card.nodes, card.mmu.address_bits
                 );
+                // With these a fault of the card can be placed.
+                let (start, end, buffer, root, tables, window) = engine.layout();
+                crate::serial_println!(
+                    "NT display: system windows {:#x} to {:#x}, buffer {:#x}, root {:#x}, tables {:#x}, seen at {:#x}",
+                    start, end, buffer, root, tables, window
+                );
+                if trace::on() {
+                    // Neighbours that are equal or count up page by page need one line only.
+                    let (mut last, mut lines) = ((0, 0), 0);
+                    for (at, value) in engine.tables_seen(256 << 10) {
+                        let follows = at == last.0 + 8 && matches!(value.wrapping_sub(last.1), 0 | 0x1000);
+                        last = (at, value);
+                        if !follows && lines < 150 {
+                            lines += 1;
+                            crate::serial_println!("NT display: table entry at {:#x}: {:#018x}", at, value);
+                        }
+                    }
+                    crate::serial_println!("NT display: last table entry at {:#x}: {:#018x}", last.0, last.1);
+                }
                 if let Some(mut own) = self.enter() {
                     *own = Some(engine);
                 }

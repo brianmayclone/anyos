@@ -6,12 +6,14 @@ use super::{
     abi::ddi,
     adapter::{self, find, Adapter as Running},
     client::{self, Card, Handles},
+    engine::Keeper,
     rendering,
+    schedule::abi::{list, list_mut},
     user::{self, Adapter, Adapters, Escape, Luid, Status, INVALID_PARAMETER, NOT_SUPPORTED, SUCCESS},
 };
 use super::super::{storport::set, wdf::call};
-use crate::{fs::vfs::shm::Object, sync::spinlock::Spinlock};
-use alloc::{vec, vec::Vec};
+use crate::sync::spinlock::Spinlock;
+use alloc::{boxed::Box, vec, vec::Vec};
 
 /// STATUS_DEVICE_REMOVED
 pub(super) const GONE: Status = 0xc000_02b6;
@@ -20,10 +22,16 @@ const QUESTION: usize = 48;
 
 static HANDLES: Spinlock<Handles> = Spinlock::new(Handles::new());
 
-/// Memory of the kernel in the calling program, which it can only read
+/// Memory of a card in the calling program, as pieces of (address, bytes)
 pub(crate) trait Memory {
-    fn show(&self, pages: &Object) -> Option<u64>;
-    fn hide(&self, at: u64);
+    /// `combine`: write combining, for memory on the card
+    fn show(&self, pieces: &[(u64, u64)], write: bool, combine: bool) -> Option<u64>;
+    /// False if a part was not where `show` had put it. Then the memory has to
+    /// stay the program's until it ends.
+    fn hide(&self, at: u64, pieces: &[(u64, u64)]) -> bool;
+    /// The pages of the program from `at` on that it may write to, as many as
+    /// follow each other, up to a limit. They stay until the second value is dropped.
+    fn hold(&self, at: u64) -> Option<(Vec<u64>, Box<dyn Keeper + Send>)>;
 }
 
 /// The cards for the program with this address space
@@ -69,11 +77,16 @@ impl Adapters for Program<'_> {
         .answer(kind, data)
     }
     // Off until a driver with 3D has run. It reaches deep into the driver.
+    #[cfg(not(feature = "display-escape-test"))]
     fn escape(&self, escape: Escape, _: &mut [u8]) -> Status {
         match self.card(escape.adapter) {
             Ok(_) => NOT_SUPPORTED,
             Err(status) => status,
         }
+    }
+    #[cfg(feature = "display-escape-test")]
+    fn escape(&self, escape: Escape, data: &mut [u8]) -> Status {
+        self.hand_over(&escape, data).map_or_else(|status| status, |_| SUCCESS)
     }
 }
 
@@ -86,9 +99,9 @@ fn ask(card: &Running, data: &mut [u8]) -> Status {
         let q = question.as_mut_ptr().cast::<u8>();
         let status = unsafe {
             set(q, 0, client::PRIVATE);
-            set(q, 8, input.as_ptr() as u64);
+            set(q, 8, list(&input));
             set(q, 16, input.len() as u32);
-            set(q, 24, output.as_mut_ptr() as u64);
+            set(q, 24, list_mut(&mut output));
             set(q, 32, output.len() as u32);
             call!(table.at(ddi::ADAPTER_INFO), device, q as u64) as u32
         };

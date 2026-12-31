@@ -4,7 +4,7 @@
 //! a card, so it has one program of the engine, however many devices it makes.
 use super::{
     adapter::{find, Adapter as Running},
-    engine::{Engine, Error, Wish},
+    engine::{Engine, Error, Foreign, Protect, Seen, Wish},
     ground::Kernel,
     memory,
     programs::{Program, GONE},
@@ -13,8 +13,13 @@ use super::{
     user::{Luid, INVALID_PARAMETER, NOT_SUPPORTED},
 };
 use super::super::context;
-use crate::{fs::vfs::shm::Object, memory::physmap, sync::spinlock::Spinlock, task::scheduler};
-use alloc::vec::Vec;
+use crate::{
+    arch::x86::smp,
+    memory::{address::PhysAddr, physmap, virtual_mem},
+    sync::spinlock::Spinlock,
+    task::scheduler,
+};
+use alloc::{vec, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const NO_MEMORY: u32 = 0xc000_0017;
@@ -25,30 +30,35 @@ const LIMIT: usize = 1 << 16;
 /// What a fence shows after its card is lost, as in Windows
 const NEVER: u64 = u64::MAX;
 
-/// One word that the program reads. Only the kernel writes it.
-struct Board(Object);
-impl Board {
-    fn new(value: u64) -> Option<Self> {
-        let board = Self(Object::zeroed(4096).ok()?);
-        board.word()?.store(value, Ordering::Release);
-        Some(board)
+/// Memory that the program sees, where and what
+#[derive(Clone)]
+struct Window {
+    at: u64,
+    pieces: Vec<(u64, u64)>,
+}
+impl Window {
+    fn bytes(&self) -> u64 {
+        self.pieces.iter().map(|p| p.1).sum()
     }
-    fn word(&self) -> Option<&AtomicU64> {
-        let at = physmap::phys_to_virt(*self.0.frames().first()?)?;
-        // SAFETY: the object owns this page, and everybody uses it atomically.
-        Some(unsafe { &*(at as *const AtomicU64) })
+    /// Out of a program that is not the caller, or has ended. The caller holds
+    /// `STATE`, so its page tables are still there. True: flush.
+    fn take(&self, owner: u64) -> bool {
+        virtual_mem::clear_device_pages(PhysAddr::new(owner), self.at, self.at + self.bytes())
     }
 }
 
 enum Kind {
     Device,
     Context(u32),
-    Allocation(u32),
+    /// `locks`: how often the program has locked it, `seen` if at all
+    Allocation { id: u32, seen: Option<Window>, locks: u32 },
+    /// The handles of its allocations
+    Resource(Vec<u32>),
     /// The handle of its fence. Paging ends before a call returns, so the
     /// fence only counts.
     Queue { fence: u32 },
-    /// `id`: none for the fence of a queue
-    Fence { id: Option<u32>, board: Board, seen: u64 },
+    /// `page`: its value for the kernel, None after the card has gone.
+    Fence { id: u32, page: Option<u64>, seen: Window, of_queue: bool },
 }
 struct Thing {
     number: u32,
@@ -101,13 +111,13 @@ impl State {
     /// The engine's number of an allocation, on this card
     fn allocation(&self, owner: u64, luid: Luid, number: u32) -> Result<u32> {
         match self.get(owner, number)? {
-            Thing { luid: l, kind: Kind::Allocation(id), .. } if *l == luid => Ok(*id),
+            Thing { luid: l, kind: Kind::Allocation { id, .. }, .. } if *l == luid => Ok(*id),
             _ => Err(INVALID_PARAMETER),
         }
     }
     fn fence(&self, owner: u64, luid: Luid, number: u32) -> Result<u32> {
         match self.get(owner, number)? {
-            Thing { luid: l, kind: Kind::Fence { id: Some(id), .. }, .. } if *l == luid => Ok(*id),
+            Thing { luid: l, kind: Kind::Fence { id, .. }, .. } if *l == luid => Ok(*id),
             _ => Err(INVALID_PARAMETER),
         }
     }
@@ -138,41 +148,43 @@ fn later(luid: Luid, work: impl FnOnce(&mut Own) + Send + 'static) {
     }
 }
 
-/// Shows programs how far the fences of this card are. Called by its control
-/// thread after every step of the engine.
-pub(super) fn publish(card: &Running) {
-    let (luid, state) = (card.luid(), STATE.lock());
-    if !state.things.iter().any(|t| t.luid == luid) {
-        return;
-    }
-    card.engine.with(|engine| {
-        for thing in state.things.iter().filter(|t| t.luid == luid) {
-            let Kind::Fence { id: Some(id), board, .. } = &thing.kind else { continue };
-            let lost = state.space(thing.owner, luid).map_or(true, |p| engine.lost(p));
-            let value = if lost { NEVER } else { engine.fence(*id).unwrap_or(NEVER) };
-            if let Some(word) = board.word() {
-                word.store(value, Ordering::Release);
-            }
-        }
-    });
+/// The value of a fence. Only under `STATE`, which keeps the page.
+fn value(page: Option<u64>) -> u64 {
+    let word = page.and_then(|p| physmap::phys_to_virt(PhysAddr::new(p)));
+    // SAFETY: a page of the engine with an aligned number, which the card and
+    // the engine change at any time.
+    word.map_or(NEVER, |at| unsafe { &*(at as *const AtomicU64) }.load(Ordering::Acquire))
 }
-/// The card is gone. Nobody may wait for it any longer.
+
+/// The card is gone. Nobody may wait for it or use its memory any longer.
 pub(super) fn gone(luid: Luid) {
-    for thing in STATE.lock().things.iter().filter(|t| t.luid == luid) {
-        if let Kind::Fence { board, .. } = &thing.kind {
-            board.word().inspect(|w| w.store(NEVER, Ordering::Release));
+    let mut flush = false;
+    for thing in STATE.lock().things.iter_mut().filter(|t| t.luid == luid) {
+        match &mut thing.kind {
+            Kind::Fence { page, seen, .. } => {
+                *page = None;
+                flush |= seen.take(thing.owner);
+            }
+            Kind::Allocation { seen: Some(seen), .. } => flush |= seen.take(thing.owner),
+            _ => {}
         }
+    }
+    if flush {
+        smp::flush_every_address_space();
     }
 }
 
-/// The program has ended. Its views of the boards went with its memory.
+/// The program has ended. Its page tables are still there.
 pub(super) fn ended(owner: u64) {
-    let (mut fences, mut spaces) = (Vec::new(), Vec::new());
+    let (mut spaces, mut flush) = (Vec::new(), false);
     {
         let mut state = STATE.lock();
         state.things.retain(|t| {
-            if let (true, Kind::Fence { id: Some(id), .. }) = (t.owner == owner, &t.kind) {
-                fences.push((t.luid, *id));
+            if t.owner == owner {
+                match &t.kind {
+                    Kind::Fence { seen, .. } | Kind::Allocation { seen: Some(seen), .. } => flush |= seen.take(owner),
+                    _ => {}
+                }
             }
             t.owner != owner
         });
@@ -183,9 +195,11 @@ pub(super) fn ended(owner: u64) {
             s.owner != owner
         });
     }
-    // First the work that may use them
+    // No processor may know the memory any more when the engine gets it back.
+    if flush {
+        smp::flush_every_address_space();
+    }
     spaces.into_iter().for_each(|(luid, program)| later(luid, move |e| e.remove_program(program)));
-    fences.into_iter().for_each(|(luid, id)| later(luid, move |e| e.remove_fence(id)));
 }
 
 impl Program<'_> {
@@ -215,20 +229,53 @@ impl Program<'_> {
         list.iter().map(|(n, value)| Ok((state.fence(self.owner, luid, *n)?, *value))).collect()
     }
     /// A fence with its page in the program
-    fn board(&self, luid: Luid, device: u32, id: Option<u32>, value: u64) -> Result<Fence> {
-        let board = Board::new(value).ok_or(NO_MEMORY)?;
-        let seen = self.user.show(&board.0).ok_or(NO_MEMORY)?;
-        let made = STATE.lock().add(self.owner, luid, device, Kind::Fence { id, board, seen });
-        let handle = made.inspect_err(|_| self.user.hide(seen))?;
-        // The card has no address for it yet, only for work of the scheduler.
-        Ok(Fence { handle, seen, address: 0 })
+    fn new_fence(&self, device: u32, value: u64, of_queue: bool) -> Result<Fence> {
+        let (luid, program) = self.device(device)?;
+        let (id, address, page) = on(luid, move |e| {
+            let (id, address) = e.add_seen_fence(program, value)?;
+            let page = e.fence_page(program, id).ok_or(Error::Lost)?;
+            Ok((id, address, page))
+        })?;
+        let drop_it = || later(luid, move |e| e.remove_fence(id));
+        let pieces = alloc::vec![(page, 4096)];
+        let Some(at) = self.user.show(&pieces, false, false) else {
+            drop_it();
+            return Err(NO_MEMORY);
+        };
+        let seen = Window { at, pieces: pieces.clone() };
+        let made = STATE.lock().add(self.owner, luid, device, Kind::Fence { id, page: Some(page), seen, of_queue });
+        let handle = made.inspect_err(|_| {
+            if self.user.hide(at, &pieces) {
+                drop_it();
+            }
+        })?;
+        Ok(Fence { handle, seen: at, address })
     }
     fn drop_fence(&self, fence: u32, of_queue: bool) -> Result<()> {
-        let fits = |k: &Kind| matches!(k, Kind::Fence { id, .. } if id.is_none() == of_queue);
+        let fits = |k: &Kind| matches!(k, Kind::Fence { of_queue: q, .. } if *q == of_queue);
         let thing = STATE.lock().take(self.owner, fence, fits)?;
         let Kind::Fence { id, seen, .. } = thing.kind else { return Err(INVALID_PARAMETER) };
-        self.user.hide(seen);
-        id.map_or(Ok(()), |id| on(thing.luid, move |e| Ok(e.remove_fence(id))))
+        // If the program may still see it, the engine keeps it until the end.
+        if !self.user.hide(seen.at, &seen.pieces) {
+            return Ok(());
+        }
+        on(thing.luid, move |e| Ok(e.remove_fence(id)))
+    }
+    /// Takes allocations out of the books, and out of the program if it has
+    /// locked them. Returns those that the engine may remove.
+    fn give_up(&self, luid: Luid, program: u32, things: Vec<Thing>) -> Vec<u32> {
+        let mut free = Vec::new();
+        for thing in things {
+            let Kind::Allocation { id, seen, .. } = thing.kind else { continue };
+            if let Some(seen) = seen {
+                if !self.user.hide(seen.at, &seen.pieces) {
+                    continue;
+                }
+                later(luid, move |e| drop(e.unlock(program, id)));
+            }
+            free.push(id);
+        }
+        free
     }
 }
 
@@ -275,27 +322,21 @@ impl Render for Program<'_> {
             }
         }
         drop(state);
-        let mut work = Vec::new();
+        let (mut contexts, mut fences, mut memory) = (Vec::new(), Vec::new(), Vec::new());
         for thing in own {
-            if let Kind::Fence { seen, .. } = &thing.kind {
-                self.user.hide(*seen);
+            match thing.kind {
+                Kind::Context(id) => contexts.push(id),
+                Kind::Fence { id, seen, .. } if self.user.hide(seen.at, &seen.pieces) => fences.push(id),
+                Kind::Allocation { .. } => memory.push(thing),
+                _ => {}
             }
-            work.push(thing.kind);
         }
+        let memory = self.give_up(luid, program, memory);
         let done = on(luid, move |e| {
             // Contexts first, because they use the rest.
-            for kind in &work {
-                if let Kind::Context(id) = kind {
-                    e.remove_context(program, *id);
-                }
-            }
-            for kind in &work {
-                match kind {
-                    Kind::Allocation(id) => drop(e.remove_allocation(program, *id)),
-                    Kind::Fence { id: Some(id), .. } => e.remove_fence(*id),
-                    _ => {}
-                }
-            }
+            contexts.into_iter().for_each(|id| e.remove_context(program, id));
+            memory.into_iter().for_each(|id| drop(e.remove_allocation(program, id)));
+            fences.into_iter().for_each(|id| e.remove_fence(id));
             Ok(())
         });
         self.leave(luid);
@@ -313,47 +354,62 @@ impl Render for Program<'_> {
         STATE.lock().take(self.owner, context, |k| matches!(k, Kind::Context(_)))?;
         on(luid, move |e| Ok(e.remove_context(program, id)))
     }
-    fn create_allocations(&self, device: u32, common: &[u8], list: &mut [Made]) -> Result<()> {
+    fn create_allocations(&self, device: u32, common: Vec<u8>, list: &mut [Made], resource: bool) -> Result<u32> {
         let (luid, program) = self.device(device)?;
-        let wishes: Vec<Wish> =
-            list.iter().map(|m| Wish { private: m.private.clone(), common: common.to_vec() }).collect();
-        let made = on(luid, move |e| {
-            let mut made: Vec<(u32, Vec<u8>)> = Vec::new();
-            for wish in wishes {
-                match e.add_allocation(program, wish) {
-                    Ok(one) => made.push(one),
-                    Err(why) => {
-                        made.iter().for_each(|(id, _)| drop(e.remove_allocation(program, *id)));
-                        return Err(why);
-                    }
-                }
+        let made = match list {
+            [m] if m.memory != 0 => {
+                // The program may write there, or the card could for it.
+                let (pages, keeper) = self.user.hold(m.memory).ok_or(INVALID_PARAMETER)?;
+                let wish = Wish { private: m.private.clone(), common };
+                on(luid, move |e| Ok(vec![e.add_foreign(program, wish, Foreign { pages, keeper })?]))?
             }
-            Ok(made)
-        })?;
+            _ => {
+                let private = list.iter().map(|m| m.private.clone()).collect();
+                on(luid, move |e| e.add_allocations(program, private, common, resource))?
+            }
+        };
+        let ids: Vec<u32> = made.iter().map(|m| m.0).collect();
         let mut state = STATE.lock();
-        for (i, (id, private)) in made.iter().enumerate() {
-            match state.add(self.owner, luid, device, Kind::Allocation(*id)) {
-                Ok(handle) => list[i] = Made { handle, private: private.clone() },
-                Err(why) => {
-                    let mine = |t: &Thing| list[..i].iter().any(|m| m.handle == t.number);
-                    state.things.retain(|t| !mine(t));
-                    drop(state);
-                    later(luid, move |e| made.iter().for_each(|(id, _)| drop(e.remove_allocation(program, *id))));
-                    return Err(why);
-                }
-            }
-        }
-        Ok(())
+        let mut handles = Vec::new();
+        let mut add = |kind| -> Result<u32> {
+            let handle = state.add(self.owner, luid, device, kind)?;
+            handles.push(handle);
+            Ok(handle)
+        };
+        let result = made.into_iter().zip(list).try_for_each(|((id, private), m)| {
+            *m = Made { handle: add(Kind::Allocation { id, seen: None, locks: 0 })?, private, memory: m.memory };
+            Ok(())
+        });
+        let group = result.and_then(|_| {
+            if resource { state.add(self.owner, luid, device, Kind::Resource(handles.clone())) } else { Ok(0) }
+        });
+        group.inspect_err(|_| {
+            state.things.retain(|t| t.owner != self.owner || !handles.contains(&t.number));
+            later(luid, move |e| ids.into_iter().for_each(|id| drop(e.remove_allocation(program, id))));
+        })
     }
     fn destroy_allocations(&self, device: u32, list: &[u32]) -> Result<()> {
         let (luid, program) = self.device(device)?;
-        let ids = self.allocations(luid, list)?;
-        STATE.lock().things.retain(|t| t.owner != self.owner || !list.contains(&t.number));
+        self.allocations(luid, list)?;
+        let fits = |k: &Kind| matches!(k, Kind::Allocation { .. });
+        let mut state = STATE.lock();
+        // One that is named twice, or that another thread has just destroyed, is skipped.
+        let things = list.iter().filter_map(|n| state.take(self.owner, *n, fits).ok()).collect();
+        drop(state);
+        let ids = self.give_up(luid, program, things);
         on(luid, move |e| ids.into_iter().try_for_each(|id| e.remove_allocation(program, id)))
+    }
+    fn destroy_resource(&self, device: u32, resource: u32) -> Result<()> {
+        self.device(device)?;
+        let thing = STATE.lock().take(self.owner, resource, |k| matches!(k, Kind::Resource(_)))?;
+        let Kind::Resource(mut list) = thing.kind else { return Err(INVALID_PARAMETER) };
+        // Some may have gone on their own.
+        list.retain(|n| STATE.lock().allocation(self.owner, thing.luid, *n).is_ok());
+        if list.is_empty() { Ok(()) } else { self.destroy_allocations(device, &list) }
     }
     fn create_paging_queue(&self, device: u32) -> Result<(u32, Fence)> {
         let (luid, _) = self.device(device)?;
-        let fence = self.board(luid, device, None, 0)?;
+        let fence = self.new_fence(device, 0, true)?;
         let made = STATE.lock().add(self.owner, luid, device, Kind::Queue { fence: fence.handle });
         let queue = made.inspect_err(|_| drop(self.drop_fence(fence.handle, true)))?;
         Ok((queue, fence))
@@ -364,11 +420,17 @@ impl Render for Program<'_> {
         self.drop_fence(fence, true)
     }
     fn paged(&self, queue: u32) -> Result<u64> {
-        let state = STATE.lock();
-        let Kind::Queue { fence } = state.get(self.owner, queue)?.kind else { return Err(INVALID_PARAMETER) };
-        let Kind::Fence { board, .. } = &state.get(self.owner, fence)?.kind else { return Err(INVALID_PARAMETER) };
-        let word = board.word().ok_or(INVALID_PARAMETER)?;
-        Ok(word.fetch_add(1, Ordering::AcqRel) + 1)
+        let (luid, id) = {
+            let state = STATE.lock();
+            let Kind::Queue { fence } = state.get(self.owner, queue)?.kind else { return Err(INVALID_PARAMETER) };
+            let luid = state.get(self.owner, fence)?.luid;
+            (luid, state.fence(self.owner, luid, fence)?)
+        };
+        on(luid, move |e| {
+            let next = e.fence(id).ok_or(Error::Lost)?.checked_add(1).ok_or(Error::Lost)?;
+            e.signal(id, next)?;
+            Ok(next)
+        })
     }
     fn resident(&self, queue: u32, list: &[u32]) -> Result<()> {
         let (luid, program) = self.space(queue)?;
@@ -389,25 +451,21 @@ impl Render for Program<'_> {
         on(luid, move |e| ids.into_iter().try_for_each(|id| e.release(program, id)))
     }
     fn map(&self, queue: u32, v: View) -> Result<u64> {
-        // Bits of the driver for the page tables are not handed on yet.
-        if v.protection != 0 {
-            return Err(NOT_SUPPORTED);
-        }
         let (luid, program) = self.space(queue)?;
         let id = self.allocations(luid, &[v.allocation])?[0];
-        on(luid, move |e| {
-            let at = e.map(program, id, v.offset, v.bytes, v.at, v.write)?;
-            let fits = at >= v.low && (v.high == 0 || at + v.bytes <= v.high);
-            if v.at == 0 && !fits {
-                e.unmap(program, at, v.bytes)?;
-                return Err(Error::Memory(memory::Error::NoSpace));
-            }
-            Ok(at)
-        })
+        let protect = Protect { write: v.write, execute: v.execute, driver: v.protection };
+        on(luid, move |e| e.map_between(program, id, (v.offset, v.bytes), (v.at, v.low, v.high), protect))
     }
-    // The engine cannot keep a range free for later yet.
-    fn reserve(&self, _: u32, _: View) -> Result<u64> {
-        Err(NOT_SUPPORTED)
+    /// `owner`: a queue for paging or a card
+    fn reserve(&self, owner: u32, v: View) -> Result<u64> {
+        let (luid, program) = match self.space(owner) {
+            Ok(both) => both,
+            Err(_) => {
+                let luid = self.luid(owner)?;
+                (luid, STATE.lock().space(self.owner, luid)?)
+            }
+        };
+        on(luid, move |e| e.reserve(program, v.bytes, (v.at, v.low, v.high)))
     }
     fn free(&self, adapter: u32, at: u64, bytes: u64) -> Result<()> {
         let luid = self.luid(adapter)?;
@@ -419,9 +477,7 @@ impl Render for Program<'_> {
         on(luid, move |e| e.submit(program, id, commands, bytes, private).map(|_| ()))
     }
     fn create_fence(&self, device: u32, value: u64) -> Result<Fence> {
-        let (luid, _) = self.device(device)?;
-        let id = on(luid, move |e| e.add_fence(value))?;
-        self.board(luid, device, Some(id), value).inspect_err(|_| later(luid, move |e| e.remove_fence(id)))
+        self.new_fence(device, value, false)
     }
     fn destroy_fence(&self, fence: u32) -> Result<()> {
         self.drop_fence(fence, false)
@@ -437,13 +493,13 @@ impl Render for Program<'_> {
             {
                 let state = STATE.lock();
                 let mut reached = 0;
-                for (number, value) in list {
-                    let Kind::Fence { board, .. } = &state.get(self.owner, *number)?.kind else {
+                for (number, wanted) in list {
+                    let Kind::Fence { page, .. } = &state.get(self.owner, *number)?.kind else {
                         return Err(INVALID_PARAMETER);
                     };
-                    match board.word().map_or(NEVER, |w| w.load(Ordering::Acquire)) {
-                        NEVER if *value != NEVER => return Err(GONE),
-                        now => reached += usize::from(now >= *value),
+                    match value(*page) {
+                        NEVER if *wanted != NEVER => return Err(GONE),
+                        now => reached += usize::from(now >= *wanted),
                     }
                 }
                 if reached == list.len() || (any && reached != 0) {
@@ -467,12 +523,97 @@ impl Render for Program<'_> {
             })
         })
     }
-    // Needs the pages of an allocation wherever they are now, see #3105.
-    fn lock(&self, _: u32, _: u32) -> Result<u64> {
-        Err(NOT_SUPPORTED)
+    fn lock(&self, device: u32, allocation: u32) -> Result<u64> {
+        let (luid, program) = self.device(device)?;
+        // Again: the same address
+        let again = |state: &mut State| match state.things.iter_mut().find(|t| t.number == allocation && t.owner == self.owner) {
+            Some(Thing { luid: l, kind: Kind::Allocation { id, seen, locks }, .. }) if *l == luid => {
+                if let Some(seen) = seen {
+                    *locks = locks.checked_add(1).ok_or(NO_MEMORY)?;
+                    return Ok((*id, Some(seen.at)));
+                }
+                Ok((*id, None))
+            }
+            _ => Err(INVALID_PARAMETER),
+        };
+        let (id, known) = again(&mut *STATE.lock())?;
+        if let Some(at) = known {
+            return Ok(at);
+        }
+        let (pieces, combine) = match on(luid, move |e| e.lock(program, id))? {
+            Seen::Card { physical, bytes } => (alloc::vec![(physical, bytes)], true),
+            Seen::Pages(pages) => (join(&pages), false),
+        };
+        let unlock = || later(luid, move |e| drop(e.unlock(program, id)));
+        let Some(at) = self.user.show(&pieces, true, combine) else {
+            unlock();
+            return Err(NO_MEMORY);
+        };
+        // Another thread may have locked or destroyed it meanwhile.
+        let mut state = STATE.lock();
+        let result = again(&mut *state);
+        if let Ok((_, None)) = result {
+            for t in state.things.iter_mut().filter(|t| t.number == allocation) {
+                if let Kind::Allocation { seen, locks, .. } = &mut t.kind {
+                    (*seen, *locks) = (Some(Window { at, pieces: pieces.clone() }), 1);
+                }
+            }
+            return Ok(at);
+        }
+        drop(state);
+        if self.user.hide(at, &pieces) {
+            unlock();
+        }
+        result.and_then(|(_, at)| at.ok_or(INVALID_PARAMETER))
     }
-    fn unlock(&self, _: u32, _: u32) -> Result<()> {
-        Err(NOT_SUPPORTED)
+    fn unlock(&self, device: u32, allocation: u32) -> Result<()> {
+        let (luid, program) = self.device(device)?;
+        let (id, seen) = {
+            let mut state = STATE.lock();
+            let thing = state.things.iter_mut().find(|t| t.number == allocation && t.owner == self.owner);
+            let Some(Thing { kind: Kind::Allocation { id, seen, locks }, .. }) = thing else { return Err(INVALID_PARAMETER) };
+            if *locks == 0 {
+                return Err(INVALID_PARAMETER);
+            }
+            *locks -= 1;
+            if *locks != 0 {
+                return Ok(());
+            }
+            (*id, seen.take())
+        };
+        let Some(seen) = seen else { return Ok(()) };
+        if !self.user.hide(seen.at, &seen.pieces) {
+            return Ok(());
+        }
+        on(luid, move |e| e.unlock(program, id))
+    }
+}
+#[cfg(feature = "display-escape-test")]
+impl Program<'_> {
+    /// Private data only for the driver of the card that the program has opened,
+    /// with its own device and context on just this card.
+    pub(super) fn hand_over(&self, escape: &super::user::Escape, data: &mut [u8]) -> Result<()> {
+        let luid = self.luid(escape.adapter)?;
+        let on_card = |other: Luid| if other == luid { Ok(()) } else { Err(INVALID_PARAMETER) };
+        let has_device = escape.device != 0;
+        if has_device {
+            on_card(self.device(escape.device)?.0)?;
+        }
+        let context = match escape.context {
+            0 => None,
+            number => {
+                let (other, _, id) = self.context(number)?;
+                on_card(other)?;
+                Some(id)
+            }
+        };
+        let program = STATE.lock().space(self.owner, luid).ok();
+        let (flags, mut copy) = (escape.flags, data.to_vec());
+        let result = on(luid, move |e| e.escape(program, has_device, context, flags, &mut copy).map(|_| copy));
+        // The contents stay private to the driver.
+        crate::serial_println!("NT display: escape with {} bytes, flags {:#x}: {:#x}", data.len(), flags, result.as_ref().err().unwrap_or(&0));
+        data.copy_from_slice(&result?);
+        Ok(())
     }
 }
 impl Program<'_> {
@@ -487,4 +628,16 @@ impl Program<'_> {
             later(luid, move |e| e.remove_program(program));
         }
     }
+}
+
+/// Pages one after the other become one piece.
+fn join(pages: &[u64]) -> Vec<(u64, u64)> {
+    let mut pieces: Vec<(u64, u64)> = Vec::new();
+    for &page in pages {
+        match pieces.last_mut() {
+            Some((start, bytes)) if *start + *bytes == page => *bytes += 4096,
+            _ => pieces.push((page, 4096)),
+        }
+    }
+    pieces
 }

@@ -56,6 +56,8 @@ rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-che
 build/ci-tests/wddm_work
 rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_user.rs -o build/ci-tests/wddm_user
 build/ci-tests/wddm_user
+rustc --edition 2021 -Awarnings --test tests/drivers/nt/wddm_render.rs -o build/ci-tests/wddm_render
+build/ci-tests/wddm_render
 clang -fshort-wchar -fdeclspec -fms-extensions -Wall -Wextra -Werror -Wno-ignored-attributes \
     tests/compat/display_registry.c -o build/ci-tests/display_registry
 build/ci-tests/display_registry

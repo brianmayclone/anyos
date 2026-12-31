@@ -9,12 +9,14 @@ use super::{
             space::{Range, Space},
             tables::{Place, Tables, Update},
         },
+        schedule::abi::ContextInfo,
         setup::Card,
         work,
     },
+    windows::Shown,
     Pages,
 };
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
 
 pub(super) struct Allocation<P> {
     pub(super) owner: u32,
@@ -24,6 +26,8 @@ pub(super) struct Allocation<P> {
     pub(super) opened: u64,
     /// The driver asked for it itself, and ends it as well.
     pub(super) inner: bool,
+    /// The driver wants to hear where it is.
+    pub(super) told: bool,
     /// The driver allows programs to look at it.
     pub(super) visible: bool,
     /// How often the driver holds on to its name
@@ -31,10 +35,43 @@ pub(super) struct Allocation<P> {
     /// The group it was made in, or 0
     pub(super) resource: u32,
     /// Memory of the card that somebody looks at while it is locked
-    pub(super) seen: Option<u64>,
+    pub(super) seen: Option<Shown>,
+    /// Parts of the card use it without page tables.
+    pub(super) physical: bool,
     pub(super) pages: Vec<P>,
+    /// Instead of `pages`: those of somebody else, and what keeps them there
+    pub(super) foreign: Option<Foreign>,
     /// The pages as an MDL
     pub(super) list: Vec<u64>,
+}
+
+/// Pages that belong to a program or somebody else. `keeper` is dropped once the
+/// card cannot reach them any more, and never if that is not certain. Only the
+/// driver knows how many it needs, so there may be more than that.
+pub struct Foreign {
+    pub pages: Vec<u64>,
+    pub keeper: Box<dyn Keeper>,
+}
+
+pub trait Keeper {
+    /// Only the first ones are needed. The others may go at once.
+    fn shorten(&mut self, pages: usize);
+}
+
+impl<P: Pages> Allocation<P> {
+    pub(super) fn page(&self, index: usize) -> Option<u64> {
+        match &self.foreign {
+            Some(foreign) => foreign.pages.get(index).copied(),
+            None => self.pages.get(index).map(|p| p.physical()),
+        }
+    }
+}
+
+/// The driver's name of a context, and the buffers it wants for its work
+#[derive(Clone, Copy)]
+pub(super) struct Context {
+    pub(super) handle: u64,
+    pub(super) wants: ContextInfo,
 }
 
 pub(super) struct Program {
@@ -43,9 +80,11 @@ pub(super) struct Program {
     pub(super) process: u64,
     pub(super) device: u64,
     /// Our number, and the driver's name
-    pub(super) contexts: BTreeMap<u32, u64>,
+    pub(super) contexts: BTreeMap<u32, Context>,
     /// Addresses that the driver keeps for its own memory: start and end
     pub(super) aside: Vec<(u64, u64)>,
+    /// Those that the program has reserved. They stay when an allocation goes.
+    pub(super) reserved: Vec<(u64, u64)>,
     pub(super) lost: bool,
 }
 
@@ -53,6 +92,15 @@ impl Program {
     /// The driver keeps all of this for itself.
     pub(super) fn inside(&self, at: u64, end: u64) -> bool {
         self.aside.iter().any(|&(low, high)| low <= at && end <= high)
+    }
+    /// It stays reserved when nothing is mapped there any more.
+    pub(super) fn keeps(&self, at: u64, end: u64) -> bool {
+        self.inside(at, end) || self.reserved.iter().any(|&(low, high)| low <= at && end <= high)
+    }
+    /// The program does not need its reservation any more, or not this part.
+    pub(super) fn give_up(&mut self, at: u64, end: u64) {
+        let parts = |&(low, high): &(u64, u64)| [(low, high.min(at)), (low.max(end), high)];
+        self.reserved = self.reserved.iter().flat_map(parts).filter(|(low, high)| low < high).collect();
     }
     pub(super) fn touches(&self, at: u64, end: u64) -> bool {
         self.aside.iter().any(|&(low, high)| low < end && at < high)
@@ -84,7 +132,9 @@ pub(super) struct Job {
     pub(super) context: u64,
     pub(super) address: u64,
     pub(super) bytes: u32,
+    /// As long as the driver wants it, and how much of it came from the program
     pub(super) private: Vec<u8>,
+    pub(super) from_program: u32,
     /// It was stopped half-way before.
     pub(super) again: bool,
 }
@@ -110,7 +160,7 @@ impl<P: Pages> Book for Books<P> {
         Some(self.allocations.get(&allocation)?.bytes)
     }
     fn page(&self, allocation: u32, index: u64) -> Option<u64> {
-        Some(self.allocations.get(&allocation)?.pages.get(index as usize)?.physical())
+        self.allocations.get(&allocation)?.page(index as usize)
     }
     fn uses(&self, allocation: u32) -> Vec<(u32, Range)> {
         // Nobody else sees it: sharing is not there yet.
@@ -118,8 +168,22 @@ impl<P: Pages> Book for Books<P> {
         let Some(program) = self.programs.get(&a.owner).filter(|p| !p.lost) else { return Vec::new() };
         program.space.uses(allocation).map(|r| (a.owner, *r)).collect()
     }
-    fn leaves(&self, space: u32, at: u64, end: u64) -> memory::Result<Vec<Update>> {
-        self.programs.get(&space).ok_or(memory::Error::Invalid)?.tables.leaves(at, end)
+    fn leaves(&self, space: Option<u32>, at: u64, end: u64) -> memory::Result<Vec<Update>> {
+        let tables = match space {
+            Some(space) => self.programs.get(&space).map(|p| &p.tables),
+            None => self.pager.as_ref().map(|p| p.tables()),
+        };
+        tables.ok_or(memory::Error::Invalid)?.leaves(at, end)
+    }
+    fn aperture(&self, segment: u32) -> bool {
+        self.card.segments.get(segment as usize).is_some_and(|s| s.aperture())
+    }
+    fn physical(&self, allocation: u32) -> bool {
+        self.allocations.get(&allocation).is_some_and(|a| a.physical)
+    }
+    /// The driver hears about its own memory together with its first content.
+    fn told(&self, allocation: u32) -> bool {
+        self.allocations.get(&allocation).is_some_and(|a| a.told && !a.inner)
     }
     fn table(&self, place: Place) -> Option<Physical> {
         Physical::card(place)
@@ -145,6 +209,9 @@ impl<P: Pages> work::Names for Books<P> {
     }
     fn mode(&self) -> u32 {
         self.card.mmu.update_mode
+    }
+    fn can(&self) -> u32 {
+        self.card.mmu.flags
     }
     fn table(&self, table: Physical, wanted: u32) -> Option<Physical> {
         if wanted != mode::PROCESSOR {

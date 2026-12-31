@@ -21,6 +21,8 @@ acpi-pad-guest-test = []
 intel-boot-guest-test = []
 # Try memory and work of display drivers with tests/drivers/nt/gpusim.c.
 display-engine-guest-test = []
+# Hand private data of programs to the display driver of their card. For tests.
+display-escape-test = []
 # Enable in-kernel KUnit self-tests.  Tests run during boot after heap init
 # and report results via serial output.  Never enable in production builds.
 kunit = []

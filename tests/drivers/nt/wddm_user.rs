@@ -284,7 +284,8 @@ refuse! { Cards:
     destroy_device(u32) -> ();
     create_context(u32, u32, &mut Vec<u8>) -> u32;
     destroy_context(u32) -> ();
-    create_allocations(u32, &[u8], &mut [render::Made]) -> ();
+    create_allocations(u32, Vec<u8>, &mut [render::Made], bool) -> u32;
+    destroy_resource(u32, u32) -> ();
     destroy_allocations(u32, &[u32]) -> ();
     create_paging_queue(u32) -> (u32, render::Fence);
     destroy_paging_queue(u32) -> ();
@@ -308,7 +309,8 @@ refuse! { Nobody:
     destroy_device(u32) -> ();
     create_context(u32, u32, &mut Vec<u8>) -> u32;
     destroy_context(u32) -> ();
-    create_allocations(u32, &[u8], &mut [render::Made]) -> ();
+    create_allocations(u32, Vec<u8>, &mut [render::Made], bool) -> u32;
+    destroy_resource(u32, u32) -> ();
     destroy_allocations(u32, &[u32]) -> ();
     create_paging_queue(u32) -> (u32, render::Fence);
     destroy_paging_queue(u32) -> ();

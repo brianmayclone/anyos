@@ -13,6 +13,7 @@ const FILE: &str = "/System/Drivers/nt.display";
 static LOOK: AtomicBool = AtomicBool::new(false);
 /// The card that is tested in this start, by an order from before it
 static TESTED: Spinlock<Option<(u8, u8, u8)>> = Spinlock::new(None);
+static TRACE: AtomicBool = AtomicBool::new(false);
 static ORDER: Spinlock<Option<Order>> = Spinlock::new(None);
 
 /// Read the order and remove it. Without a safe removal nothing starts.
@@ -26,6 +27,7 @@ pub fn take() {
         return;
     }
     LOOK.store(order.as_ref().is_some_and(|o| o.look), Ordering::Relaxed);
+    TRACE.store(order.as_ref().is_some_and(|o| o.trace), Ordering::Relaxed);
     *ORDER.lock() = order;
 }
 
@@ -42,9 +44,13 @@ pub fn forget() {
     *ORDER.lock() = None;
 }
 
-/// This start only looks at the card, and names all calls of the driver.
+/// This start only looks at the card.
 pub fn looks() -> bool {
     LOOK.load(Ordering::Relaxed)
+}
+/// This start names all calls of the driver.
+pub fn traces() -> bool {
+    TRACE.load(Ordering::Relaxed)
 }
 
 pub fn allows(p: &PciDevice) -> bool {

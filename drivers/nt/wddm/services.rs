@@ -211,14 +211,34 @@ unsafe extern "win64" fn pages_free(_: u64, wish: *const u8) -> u32 {
     OK
 }
 
+/// DxgkCbLogEtwEvent: what a driver tells about its card, such as the details of an error
+unsafe extern "win64" fn log_event(id: *const u8, kind: u8, bytes: u16, data: *const u8) {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    const MOST: usize = 64;
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    if !super::super::trace::on() || id.is_null() || data.is_null() || TOLD.fetch_add(1, Ordering::Relaxed) >= 100 {
+        return;
+    }
+    let name: [u32; 4] = core::array::from_fn(|i| field(id, i * 4));
+    let mut words = [0u32; MOST];
+    let count = (bytes as usize / 4).min(MOST);
+    for (i, word) in words[..count].iter_mut().enumerate() {
+        *word = field(data, i * 4);
+    }
+    crate::serial_println!("NT display: driver tells {:x?} kind {}, {} bytes: {:x?}", name, kind, bytes, &words[..count]);
+}
+
 pub(super) fn fill(place: impl Fn(usize, *const ())) {
     place(at::QUERY_SERVICES, query as *const ());
     place(at::IS_DEVICE_PRESENT, present as *const ());
-    place(at::LOG_EVENT, nothing as *const ());
+    place(at::LOG_EVENT, log_event as *const ());
     for i in at::POWER {
         place(i, power as *const ());
     }
     place(at::POWER_REQUEST, power_request as *const ());
+    for i in at::NOTICES {
+        place(i, nothing as *const ());
+    }
     place(at::OVERLAY_OFF, nothing as *const ());
     place(at::CONNECTOR_CHANGE, connector as *const ());
     place(at::NEW_PIECE, piece_new as *const ());

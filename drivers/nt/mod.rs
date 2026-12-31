@@ -705,6 +705,11 @@ fn folder() -> Option<String> {
     let found = running.iter().find(|r| r.domain.is_some_and(|d| core::ptr::eq(d, own)));
     found.map(|r| r.folder.clone())
 }
+/// The domain of the device that this thread started, without its context
+fn own_domain() -> Option<&'static context::Domain> {
+    let tid = scheduler::current_tid();
+    RUNNING.lock().iter().find(|r| r.thread == tid).and_then(|r| r.domain)
+}
 /// Take the device of this driver thread out of service.
 fn release() {
     let tid = scheduler::current_tid();
@@ -788,7 +793,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     if package.class != "display" && image::display(&file) {
         return Err("a display driver starts on an order only".into());
     }
-    let detail = if package.class == "display" && wddm::looks() { 6 } else { package.trace };
+    let detail = if package.class == "display" && wddm::traces() { 6 } else { package.trace };
     trace::level(detail);
     if detail > 0 {
         scheduler::spawn_worker(context::watch, 70, "nt_watch");
@@ -882,6 +887,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     let object = if package.class == "wdm" { page.ptr } else { core::ptr::null_mut() };
     core::mem::forget(page);
     if status < 0 {
+        wddm::unregister();
         if let Some(domain) = domain {
             domain.stop();
             domain.exit();

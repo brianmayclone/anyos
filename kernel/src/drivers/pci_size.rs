@@ -11,7 +11,9 @@ pub fn bytes(low: u32, high: Option<u32>, io: bool) -> Option<u64> {
         None if low == 0 => return None,
         None => u32::MAX,
         Some(0) if low != 0 => u32::MAX,
-        Some(high) => high,
+        Some(0) => return None,
+        // Some cards leave out the highest bits, which they cannot use.
+        Some(high) => high | !(u32::MAX >> high.leading_zeros()),
     };
     let bytes = (!(u64::from(high) << 32 | u64::from(low))).wrapping_add(1);
     (bytes.is_power_of_two() && bytes <= 256 << 30).then_some(bytes)
@@ -53,6 +55,7 @@ mod tests {
         assert_eq!(bytes(0xc, Some(0xffff_ffff), false), Some(4 << 30));
         assert_eq!(bytes(0xc, Some(0xffff_fff8), false), Some(32 << 30));
         assert_eq!(bytes(0xc, Some(0xffff_ff00), false), None);
+        assert_eq!(bytes(0xc, Some(0xfff8), false), Some(32 << 30), "a card with 48 bits");
     }
 
     #[test]

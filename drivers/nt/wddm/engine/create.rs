@@ -4,8 +4,9 @@ use super::{
     super::{
         abi_full::Place as Function,
         memory::abi::{AllocationInfo, CreateAllocation, HandleList, OpenAllocation, OpenInfo},
+        schedule::abi::list_mut,
     },
-    books::Resource,
+    books::{Foreign, Resource},
     Engine, Ground, Result, Wish, INVALID, MOST_PRIVATE, NO_SPACE,
 };
 use alloc::{vec, vec::Vec};
@@ -24,7 +25,21 @@ impl<G: Ground> Engine<G> {
     /// Several with common data: all of them or none. `resource`: the driver keeps
     /// something for the whole group until its last one is gone.
     pub fn add_allocations(
+        &mut self, program: u32, private: Vec<Vec<u8>>, common: Vec<u8>, resource: bool,
+    ) -> Result<Vec<(u32, Vec<u8>)>> {
+        self.create(program, private, common, resource, &mut None)
+    }
+
+    /// One allocation on pages that are there already. The driver has to allow an
+    /// aperture for it. All pages must stay until the keeper is dropped, and the
+    /// program must be allowed to write to them: not every card can prevent that.
+    pub fn add_foreign(&mut self, program: u32, wish: Wish, foreign: Foreign) -> Result<(u32, Vec<u8>)> {
+        self.create(program, vec![wish.private], wish.common, false, &mut Some(foreign))?.pop().ok_or(INVALID)
+    }
+
+    fn create(
         &mut self, program: u32, mut private: Vec<Vec<u8>>, mut common: Vec<u8>, resource: bool,
+        foreign: &mut Option<Foreign>,
     ) -> Result<Vec<(u32, Vec<u8>)>> {
         self.program(program)?;
         let small = |v: &Vec<u8>| v.len() <= MOST_PRIVATE;
@@ -32,14 +47,14 @@ impl<G: Ground> Engine<G> {
             return Err(INVALID);
         }
         let info = |p: &mut Vec<u8>| AllocationInfo {
-            private: p.as_mut_ptr() as u64,
+            private: list_mut(p),
             private_bytes: p.len() as u32,
             ..Default::default()
         };
         let mut all: Vec<AllocationInfo> = private.iter_mut().map(info).collect();
         let count = all.len() as u32;
         let mut create = CreateAllocation {
-            private: common.as_mut_ptr() as u64,
+            private: list_mut(&mut common),
             private_bytes: common.len() as u32,
             count,
             list: all.as_mut_ptr() as u64,
@@ -55,12 +70,12 @@ impl<G: Ground> Engine<G> {
         }
         let mut made = Vec::new();
         let result = all.iter().try_for_each(|info| {
-            let id = self.hold_pages(program, info)?;
+            let id = self.hold_pages(program, info, foreign)?;
             made.push(id);
             self.books.allocations.get_mut(&id).ok_or(INVALID)?.resource = group;
             Ok(())
         });
-        let result = result.and_then(|_| self.open(program, &made, &all, &mut common));
+        let result = result.and_then(|_| self.open(program, &made, &mut private, &mut common));
         if let Err(why) = result {
             for id in made {
                 self.books.allocations.remove(&id);
@@ -70,23 +85,29 @@ impl<G: Ground> Engine<G> {
             all.iter().for_each(|info| self.destroy_handle(info.handle, group));
             return Err(why);
         }
+        // The driver may have asked for memory of its own in between.
+        if let Err(why) = self.fill_new(program) {
+            made.into_iter().for_each(|id| self.drop_allocation(id));
+            return Err(why);
+        }
         Ok(made.into_iter().zip(private).collect())
     }
 
     /// The driver looks up its own names meanwhile.
-    fn open(&mut self, program: u32, made: &[u32], all: &[AllocationInfo], common: &mut [u8]) -> Result<()> {
+    fn open(&mut self, program: u32, made: &[u32], private: &mut [Vec<u8>], common: &mut [u8]) -> Result<()> {
         let device = self.program(program)?.device;
-        let info = |(&ours, a): (&u32, &AllocationInfo)| OpenInfo {
+        // From our own list: a driver may have cleared the pointers in the one it got.
+        let info = |(&ours, p): (&u32, &mut Vec<u8>)| OpenInfo {
             ours,
-            private: a.private,
-            private_bytes: a.private_bytes,
+            private: list_mut(p),
+            private_bytes: p.len() as u32,
             handle: 0,
         };
-        let mut list: Vec<OpenInfo> = made.iter().zip(all).map(info).collect();
+        let mut list: Vec<OpenInfo> = made.iter().zip(private).map(info).collect();
         let mut open = OpenAllocation {
             count: list.len() as u32,
             list: list.as_mut_ptr() as u64,
-            private: common.as_mut_ptr() as u64,
+            private: list_mut(common),
             private_bytes: common.len() as u32,
             flags: CREATE,
             ..Default::default()

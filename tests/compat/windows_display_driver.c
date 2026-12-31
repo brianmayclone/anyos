@@ -21,7 +21,6 @@ __declspec(dllimport) long __stdcall RegSetValueExW(Key, const Unit *, U, U, con
 
 #define INVALID 0xc000000du
 #define UNREADABLE 0xc0000005u
-#define UNSUPPORTED 0xc00000bbu
 typedef struct { U handle, luid[2], sources, precise; } Info;
 static struct { U count; Info list[16]; } all;
 static struct { U count; Info *list; } some;
@@ -112,7 +111,8 @@ void mainCRTStartup(void) {
     more.count = 9;
     EXPECT(D3DKMTEnumAdapters3(&more) == 0 && more.count == 0);                    // 12
     device.adapter = 1;
-    EXPECT(D3DKMTCreateDevice(&device) == UNSUPPORTED);                            // 13
+    // There is no such card.
+    EXPECT(D3DKMTCreateDevice(&device) == INVALID);                                // 13
 #if _WIN64
     EXPECT(D3DKMTEscape((void *)0xffffffff80000000ull) == UNREADABLE);             // 14
 #endif

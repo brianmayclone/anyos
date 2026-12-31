@@ -9,6 +9,8 @@ mod abi;
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
 mod image;
+#[path = "../../../drivers/nt/wddm/identity.rs"]
+mod identity;
 use abi::{ddi, DISPLAY_ONLY_ENTRIES};
 
 const HASH: &str = "adb624a34dc1b6519af0601268af7c1e3e8972c16c69467f6e3144e66b67f5e1";
@@ -28,6 +30,7 @@ fn damaged_orders_start_nothing() {
     let good = format!("01:00.0 1af4:1050 1100:1af4 01 {HASH}");
     assert!(abi::order(&good).is_some_and(|o| !o.look));
     assert!(abi::order(&format!("{good} look")).is_some_and(|o| o.look));
+    assert!(abi::order(&format!("{good} trace")).is_some_and(|o| o.trace && !o.look));
     assert!(abi::order(&format!("{good} look look")).is_none());
     for bad in [
         String::new(),
@@ -116,4 +119,48 @@ fn display_driver_is_known_by_its_device_before_anything_else() {
     assert_eq!(image::model(&plain("\\Device\\DxgKrnl")), Some("display"));
     assert_eq!(image::model(&plain("\\Device\\DxgKrnl2")), None);
     assert_eq!(image::model(&plain("nothing")), None);
+}
+
+/// The SID that an entry of a list points to, as text
+fn owner(answer: &[u8], at: u64, entry: usize) -> String {
+    let number = |i: usize| u64::from_le_bytes(answer[i..i + 8].try_into().unwrap());
+    let sid = &answer[(number(entry) - at) as usize..];
+    let parts = (0..sid[1] as usize).map(|i| u32::from_le_bytes(sid[8 + i * 4..12 + i * 4].try_into().unwrap()));
+    parts.fold(format!("S-1-{}", sid[7]), |text, part| format!("{text}-{part}"))
+}
+
+#[test]
+fn programs_are_never_the_system() {
+    use identity::{describe, Who::{System, User}};
+    const AT: u64 = 0xffff_c880_0000_1000;
+    let ask = |who, class| describe(who, class, AT).unwrap();
+    assert_eq!(owner(&ask(System, 1), AT, 0), "S-1-5-18");
+    assert_eq!(owner(&ask(User, 1), AT, 0), "S-1-5-21-1-1-1-1001");
+    assert_eq!(owner(&ask(System, 2), AT, 8), "S-1-5-32-544");
+    // No entry of an ordinary user names the administrators.
+    let groups: Vec<_> = (0..3).map(|i| owner(&ask(User, 2), AT, 8 + i * 16)).collect();
+    assert_eq!(groups, ["S-1-5-32-545", "S-1-1-0", "S-1-5-11"]);
+    assert_eq!((ask(System, 20), ask(User, 20)), (vec![1, 0, 0, 0], vec![0; 4]));
+    assert_eq!(owner(&ask(User, 25), AT, 0), "S-1-16-8192");
+    assert_eq!(ask(System, 10).len(), 56);
+    // The length does not depend on the place, a caller asks for it first.
+    for class in 0..64 {
+        assert_eq!(describe(User, class, 0).map(|a| a.len()), describe(User, class, AT).map(|a| a.len()));
+    }
+    assert!(describe(User, 99, AT).is_none());
+}
+
+#[test]
+fn work_on_two_cards_does_not_change_who_asks() {
+    use identity::{Others, Who::{System, User}};
+    let mut others = Others::new();
+    others.begin(1);
+    others.begin(2);
+    others.end(1);
+    assert_eq!((others.who(1), others.who(2), others.who(3)), (System, User, System));
+    others.begin(2);
+    others.end(2);
+    assert_eq!(others.who(2), User);
+    others.end(2);
+    assert_eq!(others.who(2), System);
 }

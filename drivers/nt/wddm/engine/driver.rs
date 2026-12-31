@@ -7,6 +7,7 @@
 //! program, but the program can neither move, map nor remove it.
 use super::{
     super::memory::{
+        self,
         abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate},
         paging::Operation,
         space::What,
@@ -23,32 +24,54 @@ pub(super) const SYSTEM: u64 = u32::MAX as u64;
 /// AllowUserModeMapping in DXGKARGCB_RESERVEGPUVIRTUALADDRESSRANGE
 const FOR_PROGRAMS: u32 = 1;
 
+/// What a mapping shows, and its length
+pub(super) fn what_of(id: u32, wish: &DriverMap) -> Result<(What, u64)> {
+    let what = What::Memory {
+        allocation: id,
+        offset: wish.first_page.checked_mul(PAGE).ok_or(INVALID)?,
+        write: wish.protection & protect::WRITE != 0,
+        execute: wish.protection & protect::EXECUTE != 0,
+        protection: wish.driver_protection,
+    };
+    Ok((what, wish.pages.checked_mul(PAGE).filter(|b| *b != 0).ok_or(INVALID)?))
+}
+
 impl<G: Ground> Engine<G> {
     /// DxgkCbCreateContextAllocation
     pub fn driver_allocation(&mut self, wish: &mut DriverAllocation) -> Result<()> {
-        let program = match (wish.device, wish.context) {
-            (0 | SYSTEM, 0 | SYSTEM) => return Err(INVALID), // not known to be needed
-            (0, context) => self.books.programs.iter().find(|(_, p)| p.contexts.contains_key(&(context as u32))).map(|(&id, _)| id),
-            (device, _) => u32::try_from(device).ok(),
-        };
-        let program = program.ok_or(INVALID)?;
-        self.program(program)?;
         let info = AllocationInfo {
             size: wish.size,
             // Behind it the low half may be a size of pages, which is a power of two as well.
             align: if wish.align.is_power_of_two() { wish.align } else { 0 },
             segments: wish.segments,
             handle: wish.theirs,
+            flags: wish.flags,
             ..Default::default()
         };
-        let id = self.hold_pages(program, &info)?;
+        let program = match (wish.device, wish.context) {
+            (0 | SYSTEM, 0 | SYSTEM) => {
+                wish.ours = self.own_allocation(&info)?.into();
+                return Ok(());
+            }
+            (0, context) => self.books.programs.iter().find(|(_, p)| p.contexts.contains_key(&(context as u32))).map(|(&id, _)| id),
+            (device, _) => u32::try_from(device).ok(),
+        };
+        let program = program.ok_or(INVALID)?;
+        self.program(program)?;
+        let id = self.hold_pages(program, &info, &mut None)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
+            a.visible = false;
         }
         let there = self.memory.want(id).map_err(Error::from).and_then(|steps| self.steps(&steps));
         if let Err(why) = there {
             self.drop_allocation(id);
             return Err(why);
+        }
+        // The card uses it whenever it works for this context, so it never moves.
+        if let Err(why) = self.memory.hold(id) {
+            self.drop_allocation(id);
+            return Err(why.into());
         }
         self.fresh.push(id);
         wish.ours = id.into();
@@ -63,30 +86,33 @@ impl<G: Ground> Engine<G> {
 
     /// DxgkCbDestroyContextAllocation
     pub fn end_driver_allocation(&mut self, ours: u64) -> Result<()> {
-        let (id, _) = self.inner(ours)?;
-        self.drop_allocation(id);
+        let (id, owner) = self.inner(ours)?;
+        // That of the system goes with the card.
+        if owner != SYSTEM as u32 {
+            // At once: later the driver does not know this memory any more, and it still
+            // has to hear that it goes.
+            self.drop_allocation(id);
+        }
         Ok(())
     }
 
     /// DxgkCbMapContextAllocation. Returns the address for the program's process.
     pub fn driver_map(&mut self, wish: &DriverMap) -> Result<u64> {
         let (id, program) = self.inner(wish.allocation)?;
+        if program == SYSTEM as u32 {
+            return self.own_map(id, wish);
+        }
         self.program(program)?;
-        let offset = wish.first_page.checked_mul(PAGE).ok_or(INVALID)?;
-        let bytes = wish.pages.checked_mul(PAGE).filter(|b| *b != 0).ok_or(INVALID)?;
-        let what = What::Memory {
-            allocation: id,
-            offset,
-            write: wish.protection & protect::WRITE != 0,
-            execute: wish.protection & protect::EXECUTE != 0,
-            protection: wish.driver_protection,
-        };
+        let (what, bytes) = what_of(id, wish)?;
         self.place_at(program, id, what, bytes, (wish.base, wish.low, wish.high))
     }
 
     /// DxgkCbUpdateContextAllocation. It is done when this returns.
     pub fn driver_update(&mut self, wish: &DriverUpdate) -> Result<()> {
         let (id, program) = self.inner(wish.allocation)?;
+        if program == SYSTEM as u32 {
+            return self.own_update(id, wish);
+        }
         self.program(program)?;
         if wish.private_bytes as usize > MOST_PRIVATE {
             return Err(INVALID);
@@ -101,18 +127,35 @@ impl<G: Ground> Engine<G> {
 
     /// Lets the driver write what its new memory starts with.
     pub(super) fn fill_new(&mut self, program: u32) -> Result<()> {
-        for id in core::mem::take(&mut self.fresh) {
-            if self.books.allocations.get(&id).is_some_and(|a| a.owner == program) {
-                self.show_and(id, |at, address| Operation::Init { allocation: id, at, address })?;
+        let mut all = core::mem::take(&mut self.fresh);
+        let owner = |id: &u32| self.books.allocations.get(id).map(|a| a.owner);
+        all.retain(|id| owner(id).is_some());
+        let (own, others): (Vec<u32>, Vec<u32>) = all.into_iter().partition(|id| owner(id) == Some(program));
+        self.fresh = others;
+        // All of it is there before the first one begins, and it is one piece of work.
+        let (mut list, mut first) = (Vec::new(), Vec::new());
+        for id in own {
+            let at = self.memory.place(id).ok_or(INVALID)?;
+            let (address, views) = self.lasting(id, at)?;
+            list.extend(views);
+            // Without it the driver takes the start of the card's memory for its place.
+            if self.books.allocations[&id].told {
+                list.push(Operation::Residency { allocation: id, at: Some(at) });
             }
+            first.push(Operation::Init { allocation: id, at, address });
         }
-        Ok(())
+        list.append(&mut first);
+        self.run(&list, &[])
     }
 
-    fn show_and(&mut self, id: u32, then: impl FnOnce(Place, u64) -> Operation) -> Result<()> {
+    pub(super) fn show_and(&mut self, id: u32, then: impl FnOnce(Place, u64) -> Operation) -> Result<()> {
         let place = self.memory.place(id).ok_or(INVALID)?;
-        let pager = self.books.pager.as_ref().ok_or(INVALID)?;
-        let (address, mut list) = pager.show(&self.books, id, place)?;
+        let (address, mut list) = self.lasting(id, place)?;
+        // Once for each place. That of the system is filled again after a reset.
+        let told = self.books.allocations.get(&id).is_some_and(|a| a.told && (a.owner == SYSTEM as u32 || !list.is_empty()));
+        if told {
+            list.push(Operation::Residency { allocation: id, at: Some(place) });
+        }
         list.push(then(place, address));
         self.run(&list, &[])
     }
@@ -127,11 +170,12 @@ impl<G: Ground> Engine<G> {
                 (&mut p.space, Some(&mut p.aside))
             }
         };
+        let bytes = memory::up(wish.bytes, PAGE).ok_or(INVALID)?;
         let align = u64::from(wish.align.max(1));
-        let start = if wish.base != 0 { wish.base } else { space.find(wish.bytes, align, 0, 0)? };
-        space.reserve(start, wish.bytes)?;
+        let start = if wish.base != 0 { wish.base } else { space.find(bytes, align, 0, 0)? };
+        space.reserve(start, bytes)?;
         if let Some(aside) = aside.filter(|_| wish.flags & FOR_PROGRAMS == 0) {
-            aside.push((start, start + wish.bytes));
+            aside.push((start, start + bytes));
         }
         wish.start = start;
         Ok(())

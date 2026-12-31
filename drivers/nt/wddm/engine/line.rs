@@ -51,31 +51,32 @@ impl<G: Ground> work::Queue for Paper<'_, G> {
     }
     fn buffer(&mut self) -> Option<Buffer> {
         let line = &mut *self.line;
+        // What the driver noted for earlier work means nothing for the next one.
+        line.private.fill(0);
         Some(Buffer {
             memory: line.pages.address(),
             bytes: line.bytes,
             address: line.address,
-            private: line.private.as_mut_ptr() as u64,
+            private: list_mut(&mut line.private),
             private_bytes: line.private_bytes,
         })
     }
-    fn submit(&mut self, buffer: Buffer, bytes: u32, private_bytes: u32) -> core::result::Result<(), work::Error> {
+    fn submit(&mut self, buffer: Buffer, bytes: u32, _private_bytes: u32) -> core::result::Result<(), work::Error> {
         let number = self.line.number();
-        let submit = Submit {
+        // The context of the system uses addresses of the card like all others, and work
+        // for such a context comes to the driver in this way only.
+        let submit = SubmitVirtual {
             context: self.line.context,
-            physical: self.line.pages.physical(),
-            bytes: buffer.bytes,
-            end: bytes,
+            address: buffer.address,
+            bytes,
             private: buffer.private,
             private_bytes: buffer.private_bytes,
-            private_end: private_bytes,
             number,
             flags: SUBMIT_PAGING,
-            address: buffer.address,
             node: self.line.node,
             ..Default::default()
         };
-        match self.ground.call(Function::SubmitCommand, self.adapter, &submit as *const Submit as u64) {
+        match self.ground.call(Function::SubmitCommandVirtual, self.adapter, &submit as *const SubmitVirtual as u64) {
             0 => {}
             status => return Err(work::Error::Failed(status)),
         }
@@ -87,7 +88,10 @@ impl<G: Ground> work::Queue for Paper<'_, G> {
                 match notice {
                     Notice::Done { number: n, node, .. } if node == self.line.node && reached(n, number) => return Ok(()),
                     Notice::Failed { number: n, status, .. } if n == number => return Err(work::Error::Failed(status)),
-                    Notice::PageFault { number: n, .. } if n == number => return Err(work::Error::Broken),
+                    // A driver that does not know the work gives the number 0.
+                    Notice::PageFault { number: n, node, .. } if n == number || (n == 0 && node == self.line.node) => {
+                        return Err(work::Error::Broken)
+                    }
                     _ => {}
                 }
             }

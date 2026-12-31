@@ -63,12 +63,14 @@ impl Card {
         })
     }
 
-    /// The page behind an address, also through the aperture
+    /// The page behind an address. Those of the computer are never named by their
+    /// place in the aperture.
     fn find(&self, space: Option<u32>, address: u64) -> Option<Page> {
         let entry = self.walk(space, address)?;
         assert_eq!(entry.flags & 1, 1);
         let page = Self::target(entry);
-        Some(if page.0 == Some(2) { (None, self.aperture[&page.1]) } else { page })
+        assert_ne!(page.0, Some(2));
+        Some(page)
     }
 
     fn run(&mut self, operations: &[Operation], pages: &HashMap<u32, Vec<u64>>) {
@@ -117,6 +119,7 @@ impl Card {
                 Operation::Detach { at, bytes, .. } => {
                     (0..bytes / PAGE).for_each(|i| assert!(self.aperture.remove(&(at.offset / PAGE + i)).is_some()));
                 }
+                Operation::Residency { .. } => {}
                 Operation::Init { allocation, address, .. } => {
                     for i in 0..pages[allocation].len() as u64 {
                         let to = self.find(None, address + i * PAGE).unwrap();
@@ -152,8 +155,14 @@ impl Book for Books {
         let all = self.spaces.iter().enumerate();
         all.flat_map(|(i, s)| s.0.uses(allocation).map(move |r| (i as u32, *r))).collect()
     }
-    fn leaves(&self, space: u32, at: u64, end: u64) -> memory::Result<Vec<tables::Update>> {
-        self.spaces[space as usize].1.leaves(at, end)
+    fn leaves(&self, space: Option<u32>, at: u64, end: u64) -> memory::Result<Vec<tables::Update>> {
+        self.spaces[space.unwrap() as usize].1.leaves(at, end)
+    }
+    fn aperture(&self, segment: u32) -> bool {
+        segment == 2
+    }
+    fn physical(&self, allocation: u32) -> bool {
+        allocation % 2 == 0
     }
     fn table(&self, place: Place) -> Option<Physical> {
         Physical::card(place)
@@ -195,7 +204,7 @@ fn programs_always_see_their_own_memory() {
         let root = make(PAGE).unwrap();
         card.roots.insert(None, page(Physical::card(root).unwrap()));
         // A small window, so that most copies need several rounds.
-        let (pager, made) = Pager::new(&levels(), BITS, root, 5 * PAGE, 0, make, undo).unwrap();
+        let (pager, made) = Pager::new(&levels(), BITS, root, 1 << 30, (5 * PAGE, 0), make, undo).unwrap();
         card.run(&[empty(pager.tables(), None, &books).unwrap()], &books.pages);
         card.run(&pointers(pager.tables(), &made, None, &books).unwrap(), &books.pages);
 
@@ -235,7 +244,7 @@ fn programs_always_see_their_own_memory() {
                     let made = tables.cover(at, at + size, make, undo).unwrap();
                     let mut list = pointers(&books.spaces[number as usize].1, &made, Some(number), &books).unwrap();
                     let range = Range { start: at, size, what };
-                    view(&mut list, &books, number, &range, books.memory.place(id)).unwrap();
+                    view(&mut list, &books, Some(number), &range, books.memory.place(id)).unwrap();
                     card.run(&list, &books.pages);
                 }
                 3..=5 if id != 0 => match books.memory.want(id) {
@@ -339,9 +348,9 @@ fn books_that_do_not_fit_are_refused() {
         Ok(Place { segment: 0, offset: next })
     };
     for window in [0, 5, 1 << 31] {
-        assert!(Pager::new(&levels(), BITS, root, window, 0, &mut make, |_, _| ()).is_err());
+        assert!(Pager::new(&levels(), BITS, root, 1 << 30, (window, 0), &mut make, |_, _| ()).is_err());
     }
-    let (pager, _) = Pager::new(&levels(), BITS, root, PAGE, 0, &mut make, |_, _| ()).unwrap();
+    let (pager, _) = Pager::new(&levels(), BITS, root, 1 << 30, (PAGE, 0), &mut make, |_, _| ()).unwrap();
     let steps = [residency::Step::Clear { allocation: 1, to: root }];
     assert_eq!(pager.operations(&steps, &books), Err(Error::Invalid), "no such allocation");
     assert_eq!(pager.operations(&[residency::Step::Gone { allocation: 1 }], &books), Ok(vec![]));

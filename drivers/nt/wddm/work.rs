@@ -7,13 +7,13 @@
 //! code runs in host tests.
 use super::memory::{
     abi::{
-        mode, operation, Entry, Fill, Flush, InitContext, UpdateContext, MapAperture, Paging, Physical, SegmentId, Transfer, UnmapAperture,
+        can, mode, operation, Entry, Fill, Flush, InitContext, UpdateContext, MapAperture, Paging, Physical, Residency, SegmentId, Transfer, UnmapAperture,
         UpdateTable, Work, REPEAT,
     },
     paging::{Entries, Operation},
     PAGE,
 };
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 /// More buffers than this for one operation, and the driver goes in circles.
 const MOST_BUFFERS: u32 = 4_096;
@@ -54,6 +54,8 @@ pub trait Names {
     fn root(&self, space: Option<u32>) -> Option<Physical>;
     /// DXGK_GPUMMUCAPS says how tables are changed.
     fn mode(&self) -> u32;
+    /// Its bits, see `abi::can`
+    fn can(&self) -> u32;
     /// How to reach a page table in this way, see `abi::mode`
     fn table(&self, table: Physical, mode: u32) -> Option<Physical>;
     /// The pages of the computer, as an MDL
@@ -77,7 +79,12 @@ pub trait Queue {
 
 /// Changes page tables at once, through the processor and without the card. The
 /// first tables of the system need this, as the card cannot work without them.
-pub fn now(operations: &[Operation], names: &impl Names, queue: &mut impl Queue) -> Result<(), Error> {
+/// `private_bytes`: what the driver wants for itself with each paging buffer. It uses
+/// that also where it gets no buffer.
+pub fn now(
+    operations: &[Operation], names: &impl Names, queue: &mut impl Queue, private_bytes: u32,
+) -> Result<(), Error> {
+    let mut private = vec![0u64; private_bytes.div_ceil(8) as usize];
     for wanted in operations {
         if !matches!(wanted, Operation::Update { .. }) {
             return Err(Error::Unknown);
@@ -85,6 +92,9 @@ pub fn now(operations: &[Operation], names: &impl Names, queue: &mut impl Queue)
         let mut list = Vec::new();
         let (operation, work) = fill(wanted, names, mode::PROCESSOR, &mut list)?;
         let mut paging = empty(names, operation, work);
+        if private_bytes != 0 {
+            (paging.private, paging.private_bytes) = (private.as_mut_ptr() as u64, private_bytes);
+        }
         match queue.build(&mut paging) {
             OK => {}
             status => return Err(Error::Failed(status)),
@@ -190,16 +200,22 @@ fn fill(
     let kind = match *wanted {
         Operation::Update { space, level, table, address, first, count, ref entries, of, protection } => {
             let mut flags = 0;
+            // Only small pages are used, so the other table is never there.
+            let two = level == 1 && names.can() & can::TWO_TABLES != 0;
             match entries {
                 Entries::Same(entry) => {
-                    list.push(*entry);
+                    list.push(entry.fit(names.can()));
                     flags = REPEAT;
                 }
                 _ => {
                     for i in 0..count {
-                        list.push(entries.get(i).ok_or(Unknown)?);
+                        list.push(entries.get(i).ok_or(Unknown)?.fit(names.can()));
                     }
                 }
+            }
+            let small = list.len();
+            if two {
+                list.resize(2 * small, Entry::INVALID);
             }
             work.update = UpdateTable {
                 level: level as u32,
@@ -214,7 +230,7 @@ fn fill(
                 offset: of.map_or(0, |(_, offset)| offset),
                 process: names.process(space).ok_or(Unknown)?,
                 mode,
-                entries_64k: 0,
+                entries_64k: if two { list[small..].as_ptr() as u64 } else { 0 },
                 first_address: address,
             };
             operation::UPDATE_TABLE
@@ -261,6 +277,14 @@ fn fill(
             let segment = SegmentId::card(at.segment).ok_or(Unknown)?;
             work.init = InitContext { allocation: name(allocation)?, segment, offset: at.offset, seen: 0, address };
             operation::INIT_CONTEXT
+        }
+        Operation::Residency { allocation, at } => {
+            let place = match at {
+                Some(at) => Physical::card(at).ok_or(Unknown)?,
+                None => Physical::default(),
+            };
+            work.residency = Residency { allocation: name(allocation)?, place, there: at.is_some().into() };
+            operation::NOTIFY_RESIDENCY
         }
         Operation::Context { address, bytes, private, private_bytes } => {
             work.context = UpdateContext { address, bytes, private, private_bytes };
