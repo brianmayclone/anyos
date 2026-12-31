@@ -239,3 +239,47 @@ fn needles_without_a_tree_are_twigs_unless_planted() {
     assert!(cards == 0 && all > 0, "{cards} {all}");
     assert_eq!(sprays(&meadow(&[(at, block::NEEDLES)]), false), (0, 36));
 }
+
+/// Area that shows a tile from above, in a chunk drawn without a card.
+fn shown(w: &world::World, tile: block::Id) -> (f32, Vec<[[f32; 3]; 3]>) {
+    let m = mesh::chunk_mesh(w, 0, 0, true);
+    let (u0, v0, u1, v1) = textures::block_uv(tile);
+    let corners: Vec<&[f32]> = m.vertices.chunks_exact(F).collect();
+    let faces: Vec<[[f32; 3]; 3]> = corners.chunks_exact(3).filter(|t| {
+        let [u, v] = [3, 4].map(|k| t.iter().map(|c| c[k]).sum::<f32>() / 3.0);
+        t.iter().all(|c| (c[1] - (Y + 1) as f32).abs() < 0.01 && c[7] > 0.9) && u < 0.0 && (u0..u1).contains(&-u) && (v0..v1).contains(&v)
+    }).map(|t| [0, 1, 2].map(|i| [t[i][0], t[i][1], t[i][2]])).collect();
+    let area = |t: &[[f32; 3]; 3]| ((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][0] - t[0][0])).abs() * 0.5;
+    (faces.iter().map(area).sum(), faces)
+}
+
+/// Without a card gravel and grass meet in lines across the cells, not along
+/// their edges, and together they still cover all of the land.
+#[test]
+fn materials_meet_in_smooth_lines_without_a_card() {
+    let mut w = meadow(&[]);
+    for (cx, cz) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        let chunk = w.chunks.get_mut(&(cx, cz)).unwrap();
+        for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            if cx * 16 + x < cz * 16 + z {
+                chunk.set(x as usize, Y as usize, z as usize, block::GRAVEL);
+            }
+        }
+        chunk.survey();
+    }
+    let (gravel, grass) = (shown(&w, textures::face_block_id(block::GRAVEL, textures::Face::Top)), shown(&w, textures::face_block_id(block::GRASS, textures::Face::Top)));
+    // Level cells away from the border are drawn as blocks.
+    let cells: std::collections::BTreeSet<[i32; 2]> = gravel.1.iter().chain(&grass.1).map(|t| [0, 2].map(|k| ((t[0][k] + t[1][k] + t[2][k]) / 3.0).floor() as i32)).collect();
+    assert!(cells.len() > 30 && (gravel.0 + grass.0 - cells.len() as f32).abs() < 0.01, "{} {} of {}", gravel.0, grass.0, cells.len());
+    // The border is one straight line, here half a cell beside the diagonal.
+    let off = |f: &Vec<[[f32; 3]; 3]>| f.iter().flatten().map(|p| p[0] - p[2]).collect::<Vec<_>>();
+    let (a, b) = (off(&gravel.1).into_iter().fold(f32::MIN, f32::max), off(&grass.1).into_iter().fold(f32::MAX, f32::min));
+    assert!((a - b).abs() < 0.01, "{a} {b}");
+    // A single block among others can still be seen.
+    let mut w = meadow(&[]);
+    let chunk = w.chunks.get_mut(&(0, 0)).unwrap();
+    chunk.set(8, Y as usize, 8, block::GRAVEL);
+    chunk.survey();
+    let one = shown(&w, textures::face_block_id(block::GRAVEL, textures::Face::Top)).0;
+    assert!((0.2..0.9).contains(&one), "{one}");
+}

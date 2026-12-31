@@ -179,7 +179,7 @@ pub fn plant(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3, ripe: f32) {
         let n = |t: f32, k: f32| normalize(add(up, scale(sub(on(t, 1.0, 0.0), middle), k)));
         let l = light(1.0);
         let k = l * 0.62;
-        face(out, &[(on(a, 0.114, -0.012), k * 0.55), (on(b, 0.114, -0.012), k * 0.55), (on(b, 0.085, 0.045), k), (on(a, 0.085, 0.045), k)], n(a, 2.4), SEEDS, [0.4, 0.4], HEAD);
+        face(out, &[(on(a, 0.112, -0.004), k * 0.55), (on(b, 0.112, -0.004), k * 0.55), (on(b, 0.085, 0.045), k), (on(a, 0.085, 0.045), k)], n(a, 2.4), SEEDS, [0.4, 0.4], HEAD);
         face(out, &[(on(a, 0.085, 0.045), k), (on(b, 0.085, 0.045), k), (on(b, 0.04, 0.062), k * 0.85), (on(a, 0.04, 0.062), k * 0.85)], n(a, 1.9), SEEDS, [0.4, 0.4], HEAD);
         face(out, &[(on(a, 0.04, 0.062), k * 0.85), (on(b, 0.04, 0.062), k * 0.85), (on(0.0, 0.0, 0.056), k * 0.6)], n(a, 1.6), SEEDS, [0.4, 0.4], HEAD);
         // Green behind, seen from the other side of the field.

@@ -59,6 +59,65 @@ fn soil(tile: block::Id) -> (block::Id, bool) {
     if tile == textures::GRASS_BANK { (block::DIRT, true) } else { (tile, false) }
 }
 
+/// A corner of a face from above, with its place on the tile and its share of
+/// the other material.
+#[derive(Clone, Copy)]
+struct Point {
+    at: [f32; 3],
+    spot: [f32; 2],
+    light: f32,
+    normal: [f32; 3],
+    share: f32,
+}
+
+impl Point {
+    fn between(a: &Self, b: &Self, k: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        Self {
+            at: [0, 1, 2].map(|i| mix(a.at[i], b.at[i])),
+            spot: [0, 1].map(|i| mix(a.spot[i], b.spot[i])),
+            light: mix(a.light, b.light),
+            normal: [0, 1, 2].map(|i| mix(a.normal[i], b.normal[i])),
+            share: mix(a.share, b.share),
+        }
+    }
+
+    fn push(&self, out: &mut Vec<f32>, tile: block::Id, mark: f32) {
+        let (u0, v0, u1, v1) = textures::block_uv(tile);
+        // Negative values carry their own place on the tile.
+        push_vertex(out, self.at, (-(u0 + (u1 - u0) * self.spot[0]), v0 + (v1 - v0) * self.spot[1]), self.light, self.normal, mark);
+    }
+}
+
+/// A triangle cut where one material has as much of it as the other. Each part
+/// shows only its own, so their border does not follow the cells.
+fn halves(out: &mut Vec<f32>, corners: &[Point; 3], tiles: [block::Id; 2]) {
+    for (tile, side) in tiles.into_iter().zip([-1.0f32, 1.0]) {
+        // How far inside a corner lies. The border itself belongs to nobody.
+        let inside = |p: &Point| (p.share - 0.5) * side;
+        if corners.iter().all(|p| inside(p) <= 0.0001) && !(side < 0.0 && corners.iter().all(|p| inside(p) >= -0.0001)) {
+            continue;
+        }
+        let mut part = [corners[0]; 4];
+        let mut n = 0;
+        for i in 0..3 {
+            let (a, b) = (&corners[i], &corners[(i + 1) % 3]);
+            let (from, to) = (inside(a), inside(b));
+            if from >= 0.0 {
+                part[n] = *a;
+                n += 1;
+            }
+            if from * to < 0.0 {
+                part[n] = Point::between(a, b, from / (from - to));
+                n += 1;
+            }
+        }
+        for i in 1..n.max(1) - 1 {
+            [0, i, i + 1].into_iter().for_each(|k| part[k].push(out, tile, mark(tile, 0.0)));
+        }
+    }
+}
+
 pub(super) fn mark(tile: block::Id, share: f32) -> f32 {
     MARK + (textures::slot(tile) as f32 + share * 0.9) * TILE
 }
@@ -511,19 +570,39 @@ impl Ground {
             return self.fan(out, [x, z], slope, cell);
         }
         let (tile, lights) = self.shade(cell, column, row);
-        let (u0, v0, u1, v1) = textures::block_uv(tile);
         let other = beside(&self.tiles, column, row).unwrap_or(if cinders(&self.tiles, &self.ashes, column, row) { block::BASALT } else { cell.tex_id });
         let shares = [0, 1, 2, 3].map(|k| if other == cell.tex_id { 0.0 } else { share(&self.tiles, &self.ashes, column, row, k, other) });
+        // A single one among others would be lost, it keeps its middle.
+        if self.cuts(tile, other) && shares.iter().all(|s| *s > 0.5) {
+            return self.fan(out, [x, z], slope, cell);
+        }
         let order = if slope.split() { [0, 3, 1, 0, 2, 3] } else { [0, 2, 1, 1, 2, 3] };
         let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
-        for (i, k) in order.into_iter().enumerate() {
-            let (dx, dz) = (k % 2, k / 2);
-            let face = [0, 1, 2].map(|n| place(order[i / 3 * 3 + n]));
-            let at = place(k);
-            // Negative values carry their own place on the tile.
-            let uv = (-[u0, u1][dx], [v0, v1][dz]);
-            push_vertex(out, at, uv, lights[k], leaning(face, self.dim(first + dx + dz * 17)), mark(other, shares[k]));
+        for three in order.chunks_exact(3) {
+            let three = [three[0], three[1], three[2]];
+            let face = three.map(place);
+            self.face(out, three.map(|k| Point {
+                at: place(k),
+                spot: [k % 2, k / 2].map(|v| v as f32),
+                light: lights[k],
+                normal: leaning(face, self.dim(first + k % 2 + k / 2 * 17)),
+                share: shares[k],
+            }), tile, other);
         }
+    }
+
+    /// Whether two materials meet in a cut: without a card for 3D the shader
+    /// does not blend them. Volcanoes do it with light, see `shade`.
+    fn cuts(&self, tile: block::Id, other: block::Id) -> bool {
+        self.bare && other != tile && tile != block::BASALT && other != block::BASALT
+    }
+
+    /// One face from above that runs into another material.
+    fn face(&self, out: &mut Vec<f32>, corners: [Point; 3], tile: block::Id, other: block::Id) {
+        if self.cuts(tile, other) && corners.iter().any(|p| p.share > 0.5) {
+            return halves(out, &corners, [tile, other]);
+        }
+        corners.iter().for_each(|p| p.push(out, tile, mark(other, p.share)));
     }
 
     /// The top of a column that touches several materials: a triangle to
@@ -532,7 +611,6 @@ impl Ground {
     fn fan(&self, out: &mut Vec<f32>, [x, z]: [i32; 2], slope: &Slope, cell: MaskCell) {
         let (column, row) = ((x - self.from[0]) as usize, (z - self.from[1]) as usize);
         let (tile, lights) = self.shade(cell, column, row);
-        let (u0, v0, u1, v1) = textures::block_uv(tile);
         let light = lights.iter().sum::<f32>() * 0.25;
         let normal = |k: usize| self.dim((row + k / 2) * 17 + column + k % 2);
         let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
@@ -546,10 +624,9 @@ impl Ground {
         for [a, b] in [[3, 1], [1, 0], [0, 2], [2, 3]] {
             let (other, shares) = border(&self.tiles, &self.ashes, column, row, [a, b]);
             let face = [middle, place(a), place(b)];
-            push_vertex(out, middle, (-(u0 + u1) * 0.5, (v0 + v1) * 0.5), light, leaning(face, up), mark(other, 0.0));
-            for (k, share) in [(a, shares[0]), (b, shares[1])] {
-                push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), lights[k], leaning(face, normal(k)), mark(other, share));
-            }
+            let corner = |k: usize, share: f32| Point { at: place(k), spot: [k % 2, k / 2].map(|v| v as f32), light: lights[k], normal: leaning(face, normal(k)), share };
+            let middle = Point { at: middle, spot: [0.5; 2], light, normal: leaning(face, up), share: 0.0 };
+            self.face(out, [middle, corner(a, shares[0]), corner(b, shares[1])], tile, other);
         }
     }
 
