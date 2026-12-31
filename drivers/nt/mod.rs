@@ -286,7 +286,10 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     *UNITS.lock() = units;
     READY.store(true, core::sync::atomic::Ordering::Release);
     for (p, package) in wanted {
-        launch(package, p);
+        let card = package.class == "display";
+        if launch(package, p) && card {
+            cards::watch(p);
+        }
     }
 }
 /// Built-in radio drivers that run without being registered for their device

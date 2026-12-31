@@ -102,11 +102,7 @@ pub(super) fn start(p: &PciDevice) -> u32 {
         if !launch(package, p) {
             return FAILED;
         }
-        WATCHED.lock().push(p.clone());
-        if scheduler::spawn_worker(watch_card, 60, "nt_card") == 0 {
-            // Nobody would notice that it hangs.
-            WATCHED.lock().pop();
-            halt(p);
+        if !watch(p) {
             return FAILED;
         }
         // The order of another card must not come before this driver has read its own.
@@ -129,6 +125,17 @@ pub(super) fn start(p: &PciDevice) -> u32 {
     FAILED
 }
 static WATCHED: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
+/// Without it nobody would notice that the driver hangs, for example in the one
+/// reset of a card that does not come back. So the driver ends if it cannot be watched.
+pub(super) fn watch(p: &PciDevice) -> bool {
+    WATCHED.lock().push(p.clone());
+    let watched = scheduler::spawn_worker(watch_card, 60, "nt_card") != 0;
+    if !watched {
+        WATCHED.lock().retain(|w| place(w) != place(p));
+        halt(p);
+    }
+    watched
+}
 /// Stays with the driver of a card without the desktop. One that hangs is
 /// stopped, so that everybody sees that it failed.
 extern "C" fn watch_card() {
