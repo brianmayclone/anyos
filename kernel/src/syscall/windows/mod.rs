@@ -3251,6 +3251,8 @@ fn language_id(name: &str) -> u16 {
         "de" | "gsw" => 0x407, // programs have no texts in Swiss German
         "fr" => 0x40c,
         "it" => 0x410,
+        "es" => 0xc0a,
+        "pl" => 0x415,
         _ => 0x409,
     }
 }

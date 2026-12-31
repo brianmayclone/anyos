@@ -11,6 +11,8 @@ struct KeyboardLayout {
 mod ch;
 #[path = "../../kernel/src/drivers/input/layout/de.rs"]
 mod de;
+#[path = "../../kernel/src/drivers/input/layout/es.rs"]
+mod es;
 #[path = "../../kernel/src/drivers/input/layout/fr.rs"]
 mod fr;
 #[path = "../../kernel/src/drivers/input/layout/pl.rs"]
@@ -38,6 +40,7 @@ pub fn generate() {
         (0x0807, &ch::LAYOUT_CH),
         (0x040c, &fr::LAYOUT_FR),
         (0x0415, &pl::LAYOUT_PL),
+        (0x040a, &es::LAYOUT_ES),
     ]
     .into_iter()
     .enumerate()

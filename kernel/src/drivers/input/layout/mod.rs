@@ -12,6 +12,7 @@
 
 mod ch;
 mod de;
+mod es;
 mod fr;
 mod pl;
 mod us;
@@ -28,6 +29,7 @@ pub enum LayoutId {
     DeCh = 2,
     FrFr = 3,
     PlPl = 4,
+    EsEs = 5,
 }
 
 /// Metadata about a layout, exposed via SYS_KBD_LIST_LAYOUTS.
@@ -39,7 +41,7 @@ pub struct LayoutInfo {
     pub label: [u8; 4], // e.g. b"US\0\0" (tray icon text)
 }
 
-pub const LAYOUT_COUNT: usize = 5;
+pub const LAYOUT_COUNT: usize = 6;
 
 pub static LAYOUT_INFOS: [LayoutInfo; LAYOUT_COUNT] = [
     LayoutInfo {
@@ -66,6 +68,11 @@ pub static LAYOUT_INFOS: [LayoutInfo; LAYOUT_COUNT] = [
         id: 4,
         code: *b"pl-PL\0\0\0",
         label: *b"PL\0\0",
+    },
+    LayoutInfo {
+        id: 5,
+        code: *b"es-ES\0\0\0",
+        label: *b"ES\0\0",
     },
 ];
 
@@ -95,6 +102,7 @@ pub fn layout_id_from_u32(v: u32) -> Option<LayoutId> {
         2 => Some(LayoutId::DeCh),
         3 => Some(LayoutId::FrFr),
         4 => Some(LayoutId::PlPl),
+        5 => Some(LayoutId::EsEs),
         _ => None,
     }
 }
@@ -106,6 +114,7 @@ fn layout_from_id(id: LayoutId) -> &'static KeyboardLayout {
         LayoutId::DeCh => &ch::LAYOUT_CH,
         LayoutId::FrFr => &fr::LAYOUT_FR,
         LayoutId::PlPl => &pl::LAYOUT_PL,
+        LayoutId::EsEs => &es::LAYOUT_ES,
     }
 }
 
@@ -121,7 +130,7 @@ pub fn windows_key(scancode: u32) -> u32 {
 /// The sign on the Delete key of the number pad
 pub fn decimal_separator() -> char {
     match get_layout() {
-        LayoutId::DeDe | LayoutId::PlPl => ',',
+        LayoutId::DeDe | LayoutId::PlPl | LayoutId::EsEs => ',',
         _ => '.',
     }
 }
@@ -153,7 +162,7 @@ pub fn translate(scancode: u8, shift: bool, altgr: bool, caps_lock: bool) -> cha
 
     // CapsLock inverts shift only for alphabetic keys.
     let normal_ch = layout.normal[idx];
-    let is_alpha = normal_ch.is_ascii_alphabetic();
+    let is_alpha = normal_ch.is_ascii_alphabetic() || matches!((normal_ch, layout.shift[idx]), ('ñ', 'Ñ') | ('ç', 'Ç'));
     let use_shift = if is_alpha { shift ^ caps_lock } else { shift };
 
     if use_shift {

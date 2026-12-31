@@ -344,6 +344,8 @@ fn render_clock() {
     let name = t(months.get(month.wrapping_sub(1) as usize).unwrap_or(&""));
     let date = match i18n::lang() {
         "de" | "gsw" => format!("{}. {}", day, name),
+        "es" => format!("{} de {}", day, name.to_lowercase()),
+        "pl" => format!("{} {}", day, i18n::polish_month(month as u32)),
         "fr" | "it" => format!("{} {}", day, name.to_lowercase()),
         _ => format!("{} {}", name, day),
     };

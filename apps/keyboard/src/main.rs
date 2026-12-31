@@ -212,24 +212,13 @@ static mut NORMAL_CHARS: [char; 128] = ['\0'; 128];
 static mut SHIFT_CHARS: [char; 128] = ['\0'; 128];
 
 fn load_layout_chars(layout_id: u32) {
-    // Read layout tables from kernel via a translation syscall.
-    // We call translate for each scancode to get the characters.
-    // This is a bit indirect but works without exposing raw layout arrays.
-
-    // We build the tables by calling the kernel's translate function
-    // for each scancode with shift=false and shift=true.
-    // Since there's no direct "get layout table" syscall, we use
-    // the known PS/2 scancode→character mapping structure.
-
-    // For now, hard-code the 5 layout tables (same data as kernel).
-    // The layouts are small and this avoids adding a new syscall.
-
     let (normal, shift) = match layout_id {
         0 => (US_NORMAL, US_SHIFT),
         1 => (DE_NORMAL, DE_SHIFT),
         2 => (CH_NORMAL, CH_SHIFT),
         3 => (FR_NORMAL, FR_SHIFT),
         4 => (PL_NORMAL, PL_SHIFT),
+        5 => (ES_NORMAL, ES_SHIFT),
         _ => (US_NORMAL, US_SHIFT),
     };
     unsafe {
@@ -924,3 +913,41 @@ const FR_SHIFT: [char; 128] = layout_table(&[
 // Polish Programmer (same base as US, AltGr has Polish chars)
 const PL_NORMAL: [char; 128] = US_NORMAL;
 const PL_SHIFT: [char; 128] = US_SHIFT;
+
+const ES_NORMAL: [char; 128] = {
+    let mut m = US_NORMAL;
+    m[0x0c] = '\'';
+    m[0x0d] = '¡';
+    m[0x1a] = '`';
+    m[0x1b] = '+';
+    m[0x27] = 'ñ';
+    m[0x28] = '´';
+    m[0x29] = 'º';
+    m[0x2b] = 'ç';
+    m[0x35] = '-';
+    m[0x56] = '<';
+    m
+};
+const ES_SHIFT: [char; 128] = {
+    let mut m = US_SHIFT;
+    m[0x03] = '"';
+    m[0x04] = '·';
+    m[0x07] = '&';
+    m[0x08] = '/';
+    m[0x09] = '(';
+    m[0x0a] = ')';
+    m[0x0b] = '=';
+    m[0x0c] = '?';
+    m[0x0d] = '¿';
+    m[0x1a] = '^';
+    m[0x1b] = '*';
+    m[0x27] = 'Ñ';
+    m[0x28] = '¨';
+    m[0x29] = 'ª';
+    m[0x2b] = 'Ç';
+    m[0x33] = ';';
+    m[0x34] = ':';
+    m[0x35] = '_';
+    m[0x56] = '>';
+    m
+};

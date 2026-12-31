@@ -19,7 +19,7 @@ uintptr_t KEYBOARD(GetKeyboardLayout,4) GetKeyboardLayout(unsigned thread) {
   }
   // LayoutId in kernel/src/drivers/input/layout. HKL carries LANGID in
   // its low word. Use that same ID as the device for a standard layout.
-  static const unsigned ids[] = {0x0409, 0x0407, 0x0807, 0x040c, 0x0415};
+  static const unsigned ids[] = {0x0409, 0x0407, 0x0807, 0x040c, 0x0415, 0x040a};
   unsigned index = WxeKeyboardLayout();
   if (index >= sizeof ids / sizeof ids[0]) {
     SetLastError(50);

@@ -30,6 +30,14 @@ use crate::hashmap::HashMap;
 use crate::{env, fs, json};
 use alloc::string::String;
 
+mod languages;
+pub use languages::{polish_month, CODES as LANG_CODES};
+
+/// Drop-down labels and their stable IDs. English is built in.
+pub fn language_choices() -> (String, alloc::vec::Vec<usize>) {
+    languages::choices(|lang| fs::stat(&json_path(lang), &mut [0; 7]) == 0)
+}
+
 /// Path to the system-wide language preference file.
 const LANG_CONF_PATH: &str = "/System/settings/language.conf";
 

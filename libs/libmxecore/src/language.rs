@@ -26,7 +26,7 @@ mod tests {
     fn languages_become_locales() {
         for (language, expected) in [
             ("en", "en_US"), ("", "en_US"), ("C", "en_US"), ("de", "de_DE"), ("fr", "fr_FR"), ("it", "it_IT"),
-            ("gsw", "de_CH"), ("ja", "ja_JP"), ("pt_BR", "pt_BR"), ("de_AT.UTF-8", "de_AT"),
+            ("es", "es_ES"), ("pl", "pl_PL"), ("gsw", "de_CH"), ("ja", "ja_JP"), ("pt_BR", "pt_BR"), ("de_AT.UTF-8", "de_AT"),
         ] {
             assert_eq!(locale(language), expected, "{language}");
         }

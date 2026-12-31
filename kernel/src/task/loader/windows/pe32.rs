@@ -152,6 +152,7 @@ fn system(dll: &str) -> bool {
             | "kbdsg.dll"
             | "kbdfr.dll"
             | "kbdpl1.dll"
+            | "kbdsp.dll"
             | "d3d9.dll"
             | "ddraw.dll"
             | "dsound.dll"

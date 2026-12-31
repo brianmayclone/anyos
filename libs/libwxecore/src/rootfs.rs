@@ -100,6 +100,7 @@ kbdgr.dll
 kbdsg.dll
 kbdfr.dll
 kbdpl1.dll
+kbdsp.dll
 sensapi.dll
 winmm.dll
 msi.dll
@@ -321,6 +322,7 @@ const BASE_DLLS: &[&str] = &[
     "kbdsg.dll",
     "kbdfr.dll",
     "kbdpl1.dll",
+    "kbdsp.dll",
     "sensapi.dll",
     "winmm.dll",
     "msi.dll",

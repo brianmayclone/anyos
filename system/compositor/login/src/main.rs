@@ -800,9 +800,12 @@ fn update_clock(date_label: &ui::Label, time_label: &ui::Label, shown: &mut [u8;
         let month = b[2].clamp(1, 12) as u32;
         let day = b[3].clamp(1, 31) as u32;
         let weekday=i18n::t(weekday_name(year, month, day));
+        let month_num = month;
         let month=i18n::t(month_name(month));
         let date=match i18n::lang() {
             "de"|"gsw"=>format!("{}, {}. {}",weekday,day,month),
+            "es" => format!("{}, {} de {}", weekday, day, month.to_lowercase()),
+            "pl" => format!("{}, {} {}", weekday, day, i18n::polish_month(month_num)),
             "fr"|"it"=>format!("{} {} {}",weekday,day,month),
             _=>format!("{}, {} {}",weekday,month,day),
         };

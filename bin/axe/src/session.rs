@@ -223,6 +223,8 @@ fn locale() -> &'static str {
         ("fr", _) => "fr-FR",
         ("it", "Europe/Zurich") => "it-CH",
         ("it", _) => "it-IT",
+        ("es", _) => "es-ES",
+        ("pl", _) => "pl-PL",
         (_, "Europe/London") => "en-GB",
         _ => "en-US",
     }

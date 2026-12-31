@@ -1123,7 +1123,7 @@ static int xinput(const char *name) {
 }
 static int keyboard_library(const char *name) {
     return equals(name, "kbdus.dll") || equals(name, "kbdgr.dll") || equals(name, "kbdsg.dll") || equals(name, "kbdfr.dll") ||
-           equals(name, "kbdpl1.dll");
+           equals(name, "kbdpl1.dll") || equals(name, "kbdsp.dll");
 }
 static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if (!raw)

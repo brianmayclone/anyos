@@ -340,8 +340,7 @@ fn show_diagnostics(welcome: &ui::View) {
         let (_, _, blocked, phase, beacons) = status.unwrap_or_default();
         let mut reason = [0; 192];
         let error = net::wifi_ax201_reason(&mut reason);
-        let lang = LANGUAGE.load(core::sync::atomic::Ordering::Acquire);
-        let localized = |en, de| if matches!(lang, 1 | 4) { de } else { en };
+        let localized = anyos_std::i18n::either;
         let client = phase == 6 && blocked != Some(true) && net::wifi_supports(net::WifiSecurity::Wpa2Personal);
         join.set_enabled(client && !crate::wireless::is_open());
         join.set_text(localized("Wi-Fi…", "WLAN…"));
@@ -439,20 +438,21 @@ pub fn build() -> InstallerApp {
     overview.set_position(INSET, 186);
     overview.set_size(INNER, 121);
     overview.set_color(tc.card_bg);
-    let lang = ui::DropDown::new("English|Deutsch|Français|Italiano|Schwizerdütsch");
+    let (names, ids) = anyos_std::i18n::language_choices();
+    let lang = ui::DropDown::new(&names);
     lang.set_selected_index(0);
-    lang.on_selection_changed(|e| {
-        if (e.index as usize) < LANG_CODES.len() {
+    lang.on_selection_changed(move |e| {
+        if let Some(&id) = ids.get(e.index as usize) {
             let a = app();
             if a.page != Page::Welcome {
                 return;
             }
-            LANGUAGE.store(e.index as u32, core::sync::atomic::Ordering::Release);
-            anyos_std::env::set("LANG", LANG_CODES[e.index as usize]);
+            LANGUAGE.store(id as u32, core::sync::atomic::Ordering::Release);
+            anyos_std::env::set("LANG", LANG_CODES[id]);
             anyos_std::i18n::init();
             // The clock in the menu bar takes the time zone from the language.
             // This file is in the memory of the running installation medium.
-            let _ = anyos_std::fs::write_bytes("/System/settings/language.conf", LANG_CODES[e.index as usize].as_bytes());
+            let _ = anyos_std::fs::write_bytes("/System/settings/language.conf", LANG_CODES[id].as_bytes());
             a.refresh_language();
         }
     });

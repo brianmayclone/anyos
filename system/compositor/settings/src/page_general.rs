@@ -322,21 +322,13 @@ fn build_keyboard_card(panel: &ui::View) {
 
 // ── Language card ──────────────────────────────────────────────────────────
 
-const LANG_CODES: [&str; 5] = ["en", "de", "fr", "it", "gsw"];
-const LANG_NAMES: &str = "English|Deutsch|Français|Italiano|Schwizerdütsch";
-
 fn build_language_card(panel: &ui::View) {
     let card = layout::build_auto_card(panel);
 
     // Determine currently active language
     let current = i18n::lang();
-    let mut selected_idx: u32 = 0;
-    for (i, code) in LANG_CODES.iter().enumerate() {
-        if *code == current {
-            selected_idx = i as u32;
-            break;
-        }
-    }
+    let (names, ids) = i18n::language_choices();
+    let selected_idx = ids.iter().position(|&id| i18n::LANG_CODES[id] == current).unwrap_or(0) as u32;
 
     // DropDown for language selection
     let row = ui::View::new();
@@ -351,7 +343,7 @@ fn build_language_card(panel: &ui::View) {
     lbl.set_font_size(13);
     row.add(&lbl);
 
-    let dd = ui::DropDown::new(LANG_NAMES);
+    let dd = ui::DropDown::new(&names);
     dd.set_dock(ui::DOCK_FILL);
     dd.set_margin(196, 8, 0, 8);
     dd.set_size(240, 28);
@@ -359,8 +351,8 @@ fn build_language_card(panel: &ui::View) {
 
     dd.on_selection_changed(move |e| {
         let idx = e.index as usize;
-        if idx < LANG_CODES.len() {
-            let code = LANG_CODES[idx];
+        if let Some(&id) = ids.get(idx) {
+            let code = i18n::LANG_CODES[id];
             if libconf_schema::profile("settings")
                 .write_string("language", code)
                 .is_err()

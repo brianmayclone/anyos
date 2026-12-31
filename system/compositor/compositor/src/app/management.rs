@@ -773,7 +773,7 @@ fn persist_last_login_user(username: &str) {
 /// Use a language for the system menu and for every program started from now on.
 pub(super) fn apply_language(lang: Option<&str>) {
     let lang = lang
-        .filter(|v| matches!(*v, "en" | "de" | "fr" | "it" | "gsw"))
+        .filter(|v| anyos_std::i18n::LANG_CODES.contains(v))
         .unwrap_or("en");
     anyos_std::env::set("LANG", lang);
     acquire_lock();
