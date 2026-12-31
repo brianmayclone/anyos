@@ -14,6 +14,10 @@ API D3DKMTQueryAdapterInfo(void *);
 API D3DKMTCreateDevice(void *);
 API D3DKMTEscape(const void *);
 __declspec(dllimport) void __stdcall ExitProcess(U);
+typedef unsigned short Unit;
+typedef __UINTPTR_TYPE__ Key;
+__declspec(dllimport) long __stdcall RegCreateKeyExW(Key, const Unit *, U, Unit *, U, U, void *, Key *, U *);
+__declspec(dllimport) long __stdcall RegSetValueExW(Key, const Unit *, U, U, const void *, U);
 
 #define INVALID 0xc000000du
 #define UNREADABLE 0xc0000005u
@@ -35,6 +39,34 @@ static U ask(U adapter, U type, void *data, U bytes) {
     query.adapter = adapter, query.type = type, query.data = data, query.bytes = bytes;
     return D3DKMTQueryAdapterInfo(&query);
 }
+static int put(const Unit *path, const Unit *name, const Unit *value, U bytes) {
+    Key key;
+    return !RegCreateKeyExW(0x80000002u, path, 0, 0, 0, 0x20006, 0, &key, 0) && !RegSetValueExW(key, name, 0, 1, value, bytes);
+}
+#define PUT(path, name, value) put(path, name, value, sizeof(value))
+#define DEVICE L"SYSTEM\\CurrentControlSet\\Enum\\PCI\\VEN_1AF4&DEV_1050&SUBSYS_11001AF4&REV_01\\3&0"
+#define CLASS L"{4d36e968-e325-11ce-bfc1-08002be10318}\\0042"
+static struct { U query, flags; Unit name[260]; U type, card, bytes, status; Unit value[32]; } registry =
+    {1, 1, L"VulkanDriverName", 1, 0, 0, 0, {0}};
+// What the Vulkan loader asks for each card
+static void with_registry(U card) {
+    static const Unit driver[] = L"C:\\driver.json";
+    U code = 121;
+    // The probe of the other width may have left its entries.
+    U first = ask(card, 48, &registry, 552);
+    EXPECT(first == 0xc0000034u || (first == 0 && registry.status == 1));          // 121
+    EXPECT(PUT(DEVICE, L"LocationInformation", L"PCI bus 0, device 8, function 0")); // 122
+    EXPECT(PUT(DEVICE, L"Driver", CLASS));                                         // 123
+    EXPECT(PUT(L"SYSTEM\\CurrentControlSet\\Control\\Class\\" CLASS, L"VulkanDriverName", driver)); // 124
+    EXPECT(ask(card, 48, &registry, 552) == 0 && registry.status == 1);            // 125
+    EXPECT(registry.bytes == sizeof driver);                                       // 126
+    EXPECT(ask(card, 48, &registry, sizeof registry) == 0 && registry.status == 0); // 127
+    for (U i = 0; i < sizeof driver / 2; i++)
+        if (registry.value[i] != driver[i]) ExitProcess(128);
+    registry.type = 7;
+    code = 129;
+    EXPECT(ask(card, 48, &registry, sizeof registry) == 0xc0000024u);              // 129
+}
 static void with_card(void) {
     static U place[3], names[7], type, count;
     U code = 101, card = all.list[0].handle;
@@ -51,6 +83,7 @@ static void with_card(void) {
     EXPECT(ask(luid.handle, 15, &type, 4) == 0);                                   // 110
     // The driver answers this one. A driver without a half for programs refuses.
     EXPECT(ask(luid.handle, 0, names, sizeof names) >> 30 == 3);                   // 111
+    with_registry(luid.handle);
     ExitProcess(77);
 }
 

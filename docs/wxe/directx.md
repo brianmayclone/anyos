@@ -233,6 +233,7 @@ is meant to use the same Vulkan driver, through the translations described below
 |---|---|
 | Functions of gdi32, both widths | `libs/libwxecore/win32/display_driver.c` |
 | Service 0x0343, memory of the program | `kernel/src/syscall/windows/display_driver.rs` |
+| Registry values of a card, for the Vulkan loader | `libs/libwxecore/win32/display_registry.c` |
 | Structures and checks, knows no card | `drivers/nt/wddm/user.rs` |
 | Handles of each program, answers from the bus | `drivers/nt/wddm/client.rs` |
 | Way to the running card | `drivers/nt/wddm/programs.rs` |
@@ -245,7 +246,9 @@ the handle. A query is answered for the place on the bus, the kind of card, the 
 and their PCI numbers. The kind for private data goes to the driver. The program needs the
 capability `display`. Without a driver the lists are empty and nothing else works. The Vulkan loader asks these functions first (`D3DKMTEnumAdapters2`,
 then `D3DKMTQueryAdapterInfo` for the registry value `VulkanDriverName` of each card). If the list is
-empty it asks `cfgmgr32.dll`, then the registry key named above.
+empty it asks `cfgmgr32.dll`, then the registry key named above. For the value, the library looks
+below `Enum\PCI` for the device whose `LocationInformation` is `PCI bus B, device D, function F`,
+and follows its `Driver` to the key of the class.
 
 ```sh
 rustc --edition 2021 --test tests/drivers/nt/wddm_user.rs -o build/wddm_user && build/wddm_user

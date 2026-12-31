@@ -112,8 +112,8 @@ fn numbers_do_not_change() {
     assert_eq!(Op::new(5), Some(Op::Escape));
     // The library in the program names them in the same order.
     let library = include_str!("../../../libs/libwxecore/win32/display_driver.c");
-    let list = library.split_once("#define CALLS(X)").unwrap().1.split_once("\n\n").unwrap().0;
-    let theirs: Vec<_> = list.split("X(").skip(1).map(|c| format!("D3DKMT{}", c.split_once(')').unwrap().0)).collect();
+    let list = library.split_once("#define CALLS(X, OWN)").unwrap().1.split_once("\n\n").unwrap().0;
+    let theirs: Vec<_> = list.split(" OWN(").collect::<Vec<_>>().join(" X(").split("X(").skip(1).map(|c| format!("D3DKMT{}", c.split_once(')').unwrap().0)).collect();
     assert_eq!(names, theirs);
     assert_eq!(Op::new(CALLS.len() as u32), None);
 }

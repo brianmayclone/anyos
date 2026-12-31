@@ -3,16 +3,16 @@
 // The kernel checks and serves them, see drivers/nt/wddm/user.rs. Without such
 // a driver they refuse with an NTSTATUS, and libraries that ask one for vendor
 // data take their default.
-#include "dispatcher.h"
+#include "display_registry.h"
 enum { INVALID_PARAMETER = 0xc000000du, NOT_SUPPORTED = 0xc00000bbu };
 
-// In the order of the kernel, the position is the number of the call.
-#define CALLS(X) \
+// In the order of the kernel, the position is the number of the call. OWN: with a function below.
+#define CALLS(X, OWN) \
     X(OpenAdapterFromLuid) \
     X(CloseAdapter) \
     X(EnumAdapters) \
     X(EnumAdapters2) \
-    X(QueryAdapterInfo) \
+    OWN(QueryAdapterInfo) \
     X(Escape) \
     X(EnumAdapters3) \
     X(AcquireKeyedMutex) \
@@ -121,9 +121,26 @@ DISPATCH_IMPORT u32 WxeDisplayDriver(u32, void *);
 static u32 kernel(u32 call, void *data) { return WxeDisplayDriver(call, data); }
 #endif
 #define NUMBER(name) CALL_##name,
-enum { CALLS(NUMBER) };
+enum { CALLS(NUMBER, NUMBER) };
 #define ENTRY(name) u32 WIN(D3DKMT##name, 4) D3DKMT##name(void *data) { return kernel(CALL_##name, data); }
-CALLS(ENTRY)
+#define NOTHING(name)
+CALLS(ENTRY, NOTHING)
+
+typedef struct { u32 adapter, type; void *data; u32 bytes; } Question; // D3DKMT_QUERYADAPTERINFO
+enum { PLACE = 6, NAMES = 31, REGISTRY = 48 };
+u32 WIN(D3DKMTQueryAdapterInfo, 4) D3DKMTQueryAdapterInfo(Question *question) {
+    if (!question || question->type != REGISTRY) return kernel(CALL_QueryAdapterInfo, question);
+    // The kernel checks the handle and tells which card it is.
+    Card card;
+    u32 names[7] = {0};
+    Question place = {question->adapter, PLACE, card.place, sizeof card.place};
+    Question ids = {question->adapter, NAMES, names, sizeof names};
+    u32 status = kernel(CALL_QueryAdapterInfo, &place);
+    if (!status) status = kernel(CALL_QueryAdapterInfo, &ids);
+    if (status) return status;
+    card.vendor = names[1], card.device = names[2];
+    return wxe_display_registry(&card, question->data, question->bytes);
+}
 
 typedef struct { uintptr_t dc; u32 adapter, luid[2], source; } OpenFromDc; // D3DKMT_OPENADAPTERFROMHDC
 u32 WIN(D3DKMTOpenAdapterFromHdc, 4) D3DKMTOpenAdapterFromHdc(OpenFromDc *open) {

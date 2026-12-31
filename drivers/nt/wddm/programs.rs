@@ -82,7 +82,7 @@ fn ask(card: &Running, data: &mut [u8]) -> Status {
             set(q, 16, input.len() as u32);
             set(q, 24, output.as_mut_ptr() as u64);
             set(q, 32, output.len() as u32);
-            call!(table[ddi::ADAPTER_INFO], device, q as u64) as u32
+            call!(table.at(ddi::ADAPTER_INFO), device, q as u64) as u32
         };
         (status, output)
     });
