@@ -471,6 +471,7 @@ impl<'a> Reader<'a> {
                 0x13..=0x15 => {
                     self.say(line, &mut text);
                     let instruction = self.fields.instruction().map(str::trim_start).unwrap_or("");
+                    let is_shape = instruction.split_whitespace().next() == Some("SHAPE");
                     if instruction.starts_with("FORM") {
                         self.doc.lose(Loss::Forms);
                     }
@@ -482,11 +483,23 @@ impl<'a> Reader<'a> {
                             continue;
                         }
                     }
+                    if code == 0x14 && is_shape {
+                        self.fields.show_only();
+                        line.frame = Frame::Open;
+                        continue;
+                    }
+                    if code == 0x15 {
+                        line.frame = Frame::None;
+                    }
                     self.step(line, [Step::Begin, Step::Separate, Step::End].into_iter().nth(code as usize - 0x13).unwrap_or(Step::End));
                 }
                 0x01 if marks.special => {
                     self.say(line, &mut text);
-                    self.picture_in_line(line, &marks);
+                    if line.frame == Frame::Shown {
+                        line.frame = Frame::Open;
+                    } else {
+                        self.picture_in_line(line, &marks);
+                    }
                 }
                 0x08 if marks.special => {
                     self.say(line, &mut text);
@@ -551,7 +564,10 @@ impl<'a> Reader<'a> {
             return self.picture(line, key);
         }
         match self.drawings.at(anchor) {
-            Some(found) => {
+            Some(mut found) => {
+                if line.frame != Frame::None {
+                    found.picture.float = None;
+                }
                 self.add_picture(found, key);
                 self.picture(line, key);
             }
@@ -577,15 +593,32 @@ impl<'a> Reader<'a> {
 
     fn picture(&mut self, line: &mut Line, key: u32) {
         match self.pictures.get(&key).cloned().flatten() {
-            Some(picture) => self.put(line, Object::Picture(picture)),
+            Some(picture) => {
+                if line.frame != Frame::None && picture.float.is_none() {
+                    line.frame = Frame::Shown;
+                }
+                self.put(line, Object::Picture(picture));
+            }
             None => self.doc.lose(Loss::Other("Pictures that are not in the file".into())),
         }
     }
 }
 
+/// The value of a `SHAPE` field: a drawing that stands in the line like a letter. Its
+/// anchor comes first, then an empty picture that only keeps the room for it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Frame {
+    #[default]
+    None,
+    Open,
+    /// The picture is there, what keeps the room is to come.
+    Shown,
+}
+
 /// The paragraph that is being read
 #[derive(Default)]
 struct Line {
+    frame: Frame,
     out: Paragraph,
     run: Rc<Run>,
     boxes: Vec<Block>,
