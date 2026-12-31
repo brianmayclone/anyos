@@ -233,3 +233,19 @@ fn wild_values() {
         assert!(!layout.pages.is_empty());
     }
 }
+
+#[test]
+fn one_paragraph_cannot_take_forever() {
+    let mut p = Paragraph::default();
+    for _ in 0..60_000 {
+        p.push("a", Span::default());
+        p.push_object(Object::PageBreak, Span::default());
+    }
+    let mut d = Document::new();
+    d.body = vec![Block::Paragraph(Rc::new(p))];
+    assert!(Layout::new(&d, &mut Even).pages.len() <= layout::MOST_PAGES + 2);
+    d.body = vec![Block::text(&"Wort ".repeat(400_000))];
+    let start = std::time::Instant::now();
+    Layout::new(&d, &mut Even);
+    println!("2 MB in one line: {:?}", start.elapsed());
+}

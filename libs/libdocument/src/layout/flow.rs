@@ -332,8 +332,13 @@ impl<'b, 'a> Flow<'b, 'a> {
         let below = same(blocks.get(number + 1), self);
         let mut from = 0;
         let mut cut = false;
+        let marks = foot_notes(paragraph);
         while from < broken.lines.len() {
-            let (count, notes) = if cut { (0, Vec::new()) } else { self.fitting(&broken, from, paragraph, &shape) };
+            // One paragraph can have any number of page breaks.
+            if self.pages.len() > MOST_PAGES {
+                break;
+            }
+            let (count, notes) = if cut { (0, Vec::new()) } else { self.fitting(&broken, from, &marks, &shape) };
             if count == 0 {
                 cut = false;
                 self.next(None);
@@ -403,14 +408,14 @@ impl<'b, 'a> Flow<'b, 'a> {
     }
 
     /// How many lines fit into the column, and the notes that come with them.
-    fn fitting(&mut self, broken: &Broken, from: usize, paragraph: &Paragraph, shape: &Shape) -> (usize, Vec<Strip>) {
+    fn fitting(&mut self, broken: &Broken, from: usize, marks: &[(usize, usize)], shape: &Shape) -> (usize, Vec<Strip>) {
         let origin = if from == 0 { 0 } else { broken.lines[from].y };
         let room = self.column.bottom - self.column.y;
         let mut notes: Vec<(usize, Strip)> = Vec::new();
         let mut high = if self.notes.is_empty() { NOTE_GAP } else { 0 };
         let mut count = 0;
         for line in &broken.lines[from..] {
-            let own = self.notes_in(paragraph, line.start..line.end);
+            let own = self.notes_in(marks, line.start..line.end);
             let more: Length = own.iter().map(|n| n.height).sum();
             let all = if notes.is_empty() && own.is_empty() { 0 } else { high + more };
             // Rounding of heights must not cost a line.
@@ -444,15 +449,9 @@ impl<'b, 'a> Flow<'b, 'a> {
         (count, notes.into_iter().map(|n| n.1).collect())
     }
 
-    fn notes_in(&mut self, paragraph: &Paragraph, range: core::ops::Range<usize>) -> Vec<Strip> {
-        let mut found = Vec::new();
-        let marks = paragraph.text().match_indices(crate::text::OBJECT).zip(paragraph.objects());
-        for ((at, _), object) in marks {
-            if let (Object::Note { kind: NoteKind::Foot, story }, true) = (object, range.contains(&at)) {
-                found.extend(self.note(*story));
-            }
-        }
-        found
+    fn notes_in(&mut self, marks: &[(usize, usize)], range: core::ops::Range<usize>) -> Vec<Strip> {
+        let first = marks.partition_point(|m| m.0 < range.start);
+        marks[first..].iter().take_while(|m| m.0 < range.end).filter_map(|m| self.note(m.1)).collect()
     }
 
     fn note(&mut self, story: usize) -> Option<Strip> {
@@ -517,6 +516,18 @@ impl<'b, 'a> Flow<'b, 'a> {
 }
 
 /// Stories of the notes of a kind, in the order of the text.
+/// Where the marks of footnotes stand in a paragraph, and their stories.
+fn foot_notes(paragraph: &Paragraph) -> Vec<(usize, usize)> {
+    if paragraph.objects().is_empty() {
+        return Vec::new();
+    }
+    let marks = paragraph.text().match_indices(crate::text::OBJECT).zip(paragraph.objects());
+    marks.filter_map(|((at, _), object)| match object {
+        Object::Note { kind: NoteKind::Foot, story } => Some((at, *story)),
+        _ => None,
+    }).collect()
+}
+
 fn notes_of(blocks: &[Block], kind: NoteKind) -> Vec<usize> {
     let mut found = Vec::new();
     super::builder::each_paragraph(blocks, 0, &[], &mut |_, paragraph| {
