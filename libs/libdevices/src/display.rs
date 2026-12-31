@@ -170,6 +170,11 @@ pub fn settle(cards: &[Hardware]) {
 /// seconds.
 pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
     let id = [device.vendor, device.device];
+    // On a real card a driver is only stored. Not even a request is written: a
+    // power cut would leave it for the next start.
+    if !super::names::virtual_card(id[0]) {
+        return Live::Kept;
+    }
     let Some(image) = driver(device) else { return Live::Failed };
     let sum = Digests::sha256(&image);
     drop(image);
