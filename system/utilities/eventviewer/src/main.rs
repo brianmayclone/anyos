@@ -240,7 +240,7 @@ fn main() {
         app().period = e.index;
         refilter();
     });
-    let program = choice(&["All programs"], 160);
+    let program = choice(&["All programs"], 184);
     program.on_selection_changed(|e| {
         let a = app();
         a.filter.program = (e.index as usize).checked_sub(1).and_then(|i| a.programs.get(i)).copied();
