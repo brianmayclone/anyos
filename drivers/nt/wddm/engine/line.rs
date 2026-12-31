@@ -55,7 +55,7 @@ impl<G: Ground> work::Queue for Paper<'_, G> {
             memory: line.pages.address(),
             bytes: line.bytes,
             address: line.address,
-            private: line.private.as_mut_ptr() as u64,
+            private: list_mut(&mut line.private),
             private_bytes: line.private_bytes,
         })
     }

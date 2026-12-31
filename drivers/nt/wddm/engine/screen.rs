@@ -261,9 +261,8 @@ impl<G: Ground> Engine<G> {
             return Err(INVALID);
         }
         let (mut private, mut common) = (vec![0u8; private_bytes as usize], vec![0u8; common_bytes as usize]);
-        let at = |v: &mut Vec<u8>| if v.is_empty() { 0 } else { v.as_mut_ptr() as u64 };
         let mut ask = Standard {
-            kind, data, private: at(&mut private), private_bytes, common: at(&mut common), common_bytes, adapter: 0,
+            kind, data, private: list_mut(&mut private), private_bytes, common: list_mut(&mut common), common_bytes, adapter: 0,
         };
         self.open_call(Function::GetStandardAllocationDriverData, self.adapter, &raw mut ask as u64)?;
         self.add_allocations(program, vec![private], common, true)?.pop().map(|(id, _)| id).ok_or(INVALID)
@@ -364,23 +363,23 @@ impl<G: Ground> Engine<G> {
         let mut patches = vec![Patch::default(); context.wants.patches.clamp(16, MOST_PATCHES) as usize];
         let mut progress = 0;
         for _ in 0..MOST_PARTS {
-            let list = all;
+            let listed = all;
             let whole = [0, 0, screen.mode.width as i32, screen.mode.height as i32];
             let mut private = vec![0u8; context.wants.private_bytes as usize];
             let start = screen.commands.address();
             let mut present = Present {
                 buffer: start,
                 bytes: screen.commands_bytes,
-                private: private.as_mut_ptr() as u64,
+                private: list_mut(&mut private),
                 private_bytes: private.len() as u32,
-                list: list.as_ptr() as u64,
+                list: list(&listed),
                 patches: patches.as_mut_ptr() as u64,
                 patch_count: patches.len() as u32,
                 progress,
                 to: whole,
                 from: whole,
                 count: changed.len() as u32,
-                parts: changed.as_ptr() as u64,
+                parts: list(changed),
                 flags: COPY,
                 physical: screen.commands.physical(),
                 address: screen.commands_at,

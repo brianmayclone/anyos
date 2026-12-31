@@ -145,7 +145,7 @@ impl<G: Ground> Engine<G> {
                 context: job.context,
                 address: job.address,
                 bytes: job.bytes,
-                private: job.private.as_ptr() as u64,
+                private: list(&job.private),
                 private_bytes: job.private.len() as u32,
                 program_private_bytes: job.from_program,
                 number,
