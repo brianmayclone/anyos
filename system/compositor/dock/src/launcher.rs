@@ -609,8 +609,9 @@ fn draw(l: &mut Launcher, catalog: &Catalog) {
     let fb = &mut l.fb;
     fb.clear();
     let pointer = l.frame.pointer.map(|at| Pointer { edge: dock_edge(), at });
+    // No shadow: the desktop would blur what is behind it as well.
     fb.panel(left, top, panel.w as u32, panel.h as u32, RADIUS,
-        &Panel { fill: (tooltip_bg() & 0x00FFFFFF) | 0xB8000000, spread: 24, shadow: 0x48000000, pointer, ..tooltip_panel() });
+        &Panel { fill: (tooltip_bg() & 0x00FFFFFF) | 0xB8000000, shadow: 0, pointer, ..tooltip_panel() });
 
     let (sx, sy) = (search.x + ox, search.y + oy);
     fb.fill_rounded_rect(sx, sy, search.w as u32, search.h as u32, 12, faint(if is_light() { 0x10 } else { 0x1A }));
