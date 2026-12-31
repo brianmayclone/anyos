@@ -4,58 +4,21 @@
 //! AMD FCH SMBus (same class/subclass). Provides byte, word, and block
 //! data read/write operations using the host controller's I/O registers.
 //!
-//! Intel ICH SMBus register layout (I/O base from BAR4 or config offset 0x20):
-//!   base+0x00 = SMBHSTSTS  (status)
-//!   base+0x02 = SMBHSTCNT  (control)
-//!   base+0x03 = SMBHSTCMD  (command byte)
-//!   base+0x04 = SMBHSTADD  (slave address, bit 0 = read/write)
-//!   base+0x05 = SMBHSTDAT0 (data byte 0)
-//!   base+0x06 = SMBHSTDAT1 (data byte 1)
-//!
-//! AMD FCH: identical register layout; base from BAR or config offset 0x90.
+//! The registers and the transfers are in smbus_host.rs.
+//! Intel: I/O base from BAR4. AMD: from config offset 0x90 or BAR0.
 
 use crate::arch::x86::port::{inb, outb};
 use crate::drivers::pci::PciDevice;
 use crate::sync::spinlock::Spinlock;
 
-// ── Register Offsets ─────────────────────────────────────────────────────────
+#[path = "smbus_host.rs"]
+mod host;
+use host::{Host, Io};
 
-const SMBHSTSTS: u16 = 0x00; // Host Status
-const SMBHSTCNT: u16 = 0x02; // Host Control
-const SMBHSTCMD: u16 = 0x03; // Host Command
-const SMBHSTADD: u16 = 0x04; // Host Address (slave addr | r/w bit)
-const SMBHSTDAT0: u16 = 0x05; // Data byte 0
-const SMBHSTDAT1: u16 = 0x06; // Data byte 1 (word reads / block)
-const SMBBLKDAT: u16 = 0x07; // Block data port
-
-// ── Status Bits (SMBHSTSTS) ──────────────────────────────────────────────────
-
-const STS_INUSE: u8 = 0x40; // Bus In Use (another master active)
-const STS_FAILED: u8 = 0x10; // Failed
-const STS_BUSERR: u8 = 0x08; // Bus Error
-const STS_DEVNACK: u8 = 0x04; // Device NAK
-const STS_INTR: u8 = 0x02; // Interrupt (transaction complete)
-const STS_HOSTBUSY: u8 = 0x01; // Host Busy
-
-const STS_ERROR_BITS: u8 = STS_FAILED | STS_BUSERR | STS_DEVNACK;
-
-// ── Control Bits (SMBHSTCNT) ─────────────────────────────────────────────────
-
-const CNT_START: u8 = 0x40; // Start transaction
-const CNT_KILL: u8 = 0x20; // Kill/abort transaction
-const CNT_LAST_BYTE: u8 = 0x10; // Last byte (block reads)
-
-// SMB_CMD protocol field (bits [4:2] of SMBHSTCNT)
-const CMD_QUICK: u8 = 0x00 << 2; // Quick Command
-const CMD_BYTE: u8 = 0x01 << 2; // Byte
-const CMD_BYTE_DATA: u8 = 0x02 << 2; // Byte Data
-const CMD_WORD_DATA: u8 = 0x03 << 2; // Word Data
-const CMD_BLOCK: u8 = 0x05 << 2; // Block Data
-
-// Polling timeout in loop iterations.
-// Keep short (~1 ms) — in VMs the SMBus may not be fully emulated,
-// and 250k iterations per probe causes 14+ second boot stalls.
-const POLL_TIMEOUT: u32 = 10_000;
+// Looks at the status before a transfer is given up. A look takes about a
+// microsecond, the longest block four milliseconds. Keep it short: in VMs the
+// SMBus may be missing, and every probe at boot waits that long.
+const PATIENCE: u32 = 10_000;
 
 // ── Public Types ─────────────────────────────────────────────────────────────
 
@@ -141,9 +104,6 @@ pub fn init(pci_devices: &[PciDevice]) {
             continue;
         }
 
-        // Clear any stale status bits before use.
-        clear_status(base_port);
-
         let mut guard = SMBUS.lock();
         *guard = Some(SmBusController { base_port, vendor, address: (dev.bus, dev.device, dev.function) });
         crate::serial_verbose_println!(
@@ -158,229 +118,60 @@ pub fn init(pci_devices: &[PciDevice]) {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-/// SMBus Byte Data Read: sends `cmd` to slave at `addr` and reads one byte back.
-/// Returns `None` if the bus is busy, the device NAK'd, or a timeout occurred.
+struct Ports {
+    base: u16,
+    left: u32,
+}
+impl Io for Ports {
+    fn read(&mut self, register: u16) -> u8 {
+        unsafe { inb(self.base + register) }
+    }
+    fn write(&mut self, register: u16, value: u8) {
+        unsafe { outb(self.base + register, value) }
+    }
+    fn wait(&mut self) -> bool {
+        core::hint::spin_loop();
+        self.left = self.left.saturating_sub(1);
+        self.left != 0
+    }
+}
+
+/// One transfer at a time. None if there is no controller, too.
+fn with<R>(transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>) -> Option<R> {
+    let guard = SMBUS.lock();
+    let bus = guard.as_ref()?;
+    let mut ports = Ports { base: bus.base_port, left: PATIENCE };
+    transfer(&mut Host { io: &mut ports, intel: bus.vendor == SmBusVendor::Intel })
+}
+
+/// Sends `cmd` to the device at `addr` and reads one byte back.
+/// None if the bus is busy, the device does not answer, or it takes too long.
 pub fn read_byte(addr: u8, cmd: u8) -> Option<u8> {
-    let guard = SMBUS.lock();
-    let ctrl = guard.as_ref()?;
-    let base = ctrl.base_port;
-
-    if !wait_for_idle(base) {
-        return None;
-    }
-    clear_status(base);
-
-    // Set up transaction: slave address with read bit, command register, Byte Data protocol.
-    unsafe {
-        outb(base + SMBHSTADD, (addr << 1) | 0x01); // bit 0 = read
-        outb(base + SMBHSTCMD, cmd);
-        outb(base + SMBHSTCNT, CMD_BYTE_DATA | CNT_START);
-    }
-
-    // Poll until complete or error.
-    if !poll_complete(base) {
-        return None;
-    }
-
-    let data = unsafe { inb(base + SMBHSTDAT0) };
-    Some(data)
+    with(|bus| bus.read_byte(addr, cmd))
 }
 
-/// SMBus Byte Data Write: sends `cmd` and `value` to slave at `addr`.
-/// Returns `true` on success.
+/// Sends `cmd` and `value` to the device at `addr`. True on success.
 pub fn write_byte(addr: u8, cmd: u8, value: u8) -> bool {
-    let guard = SMBUS.lock();
-    let ctrl = match guard.as_ref() {
-        Some(c) => c,
-        None => return false,
-    };
-    let base = ctrl.base_port;
-
-    if !wait_for_idle(base) {
-        return false;
-    }
-    clear_status(base);
-
-    unsafe {
-        outb(base + SMBHSTADD, (addr << 1) | 0x00); // bit 0 = write
-        outb(base + SMBHSTCMD, cmd);
-        outb(base + SMBHSTDAT0, value);
-        outb(base + SMBHSTCNT, CMD_BYTE_DATA | CNT_START);
-    }
-
-    poll_complete(base)
+    with(|bus| bus.write_byte(addr, cmd, value)).is_some()
 }
 
-/// SMBus Word Data Read: reads two bytes from slave at `addr`, register `cmd`.
-/// Returns the 16-bit value (low byte = DAT0, high byte = DAT1) or `None` on error.
+/// Reads two bytes from register `cmd`, the lower one first.
 pub fn read_word(addr: u8, cmd: u8) -> Option<u16> {
-    let guard = SMBUS.lock();
-    let ctrl = guard.as_ref()?;
-    let base = ctrl.base_port;
-
-    if !wait_for_idle(base) {
-        return None;
-    }
-    clear_status(base);
-
-    unsafe {
-        outb(base + SMBHSTADD, (addr << 1) | 0x01); // read
-        outb(base + SMBHSTCMD, cmd);
-        outb(base + SMBHSTCNT, CMD_WORD_DATA | CNT_START);
-    }
-
-    if !poll_complete(base) {
-        return None;
-    }
-
-    let lo = unsafe { inb(base + SMBHSTDAT0) } as u16;
-    let hi = unsafe { inb(base + SMBHSTDAT1) } as u16;
-    Some(lo | (hi << 8))
+    with(|bus| bus.read_word(addr, cmd))
 }
 
-/// SMBus Block Read: reads up to 32 bytes from slave `addr`, register `cmd`.
-/// The first byte the device returns is the block length (per SMBus spec).
-/// Returns the number of data bytes written into `buf`, or `None` on error.
+/// Reads up to 32 bytes from register `cmd`. The device says how many there
+/// are. Returns the number of bytes written into `buf`.
 pub fn read_block(addr: u8, cmd: u8, buf: &mut [u8]) -> Option<usize> {
-    let guard = SMBUS.lock();
-    let ctrl = guard.as_ref()?;
-    let base = ctrl.base_port;
-
-    if !wait_for_idle(base) {
-        return None;
-    }
-    clear_status(base);
-
-    unsafe {
-        outb(base + SMBHSTADD, (addr << 1) | 0x01); // read
-        outb(base + SMBHSTCMD, cmd);
-        // Enable block mode and start; some controllers need the block-count register cleared
-        outb(base + SMBHSTDAT1, 0x00); // reset block count
-        outb(base + SMBHSTCNT, CMD_BLOCK | CNT_START);
-    }
-
-    // The ICH block data port transfers bytes one at a time; after each byte the
-    // host controller updates STS_INTR when the next byte is ready (cleared by reading).
-    // We poll for the final INTR after the last byte.
-    let block_len_raw = unsafe { inb(base + SMBHSTDAT0) } as usize;
-    let block_len = block_len_raw.min(32).min(buf.len());
-
-    for i in 0..block_len {
-        // Wait for byte ready (STS_INTR asserted between each byte in block mode).
-        let mut timeout = POLL_TIMEOUT;
-        loop {
-            let sts = unsafe { inb(base + SMBHSTSTS) };
-            if sts & STS_ERROR_BITS != 0 {
-                clear_status(base);
-                return None;
-            }
-            if sts & STS_INTR != 0 {
-                // Clear INTR to acknowledge the byte
-                unsafe {
-                    outb(base + SMBHSTSTS, STS_INTR);
-                }
-                break;
-            }
-            if timeout == 0 {
-                // Kill the transaction
-                unsafe {
-                    outb(base + SMBHSTCNT, CNT_KILL);
-                }
-                return None;
-            }
-            timeout -= 1;
-            core::hint::spin_loop();
-        }
-        buf[i] = unsafe { inb(base + SMBBLKDAT) };
-    }
-
-    Some(block_len)
+    with(|bus| bus.read_block(addr, cmd, buf))
 }
 
-/// SMBus Quick Command: sends a start condition and slave address with the R/W
-/// bit cleared (write), then a stop. Used to detect device presence.
-/// Returns `true` if the device ACK'd its address.
+/// Writes 1 to 32 bytes to register `cmd`. True on success.
+pub fn write_block(addr: u8, cmd: u8, bytes: &[u8]) -> bool {
+    with(|bus| bus.write_block(addr, cmd, bytes)).is_some()
+}
+
+/// Only the address, for writing. True if a device is there.
 pub fn quick_write(addr: u8) -> bool {
-    let guard = SMBUS.lock();
-    let ctrl = match guard.as_ref() {
-        Some(c) => c,
-        None => return false,
-    };
-    let base = ctrl.base_port;
-
-    if !wait_for_idle(base) {
-        return false;
-    }
-    clear_status(base);
-
-    unsafe {
-        outb(base + SMBHSTADD, (addr << 1) | 0x00); // write direction for Quick
-        outb(base + SMBHSTCNT, CMD_QUICK | CNT_START);
-    }
-
-    poll_complete(base)
-}
-
-// ── Private Helpers ───────────────────────────────────────────────────────────
-
-/// Poll SMBHSTSTS until the host is not busy.
-/// Returns `true` if idle within timeout, `false` if timeout expired.
-pub(crate) fn wait_for_idle(base: u16) -> bool {
-    let mut timeout = POLL_TIMEOUT;
-    loop {
-        let sts = unsafe { inb(base + SMBHSTSTS) };
-        if sts & (STS_HOSTBUSY | STS_INUSE) == 0 {
-            return true;
-        }
-        if timeout == 0 {
-            crate::serial_verbose_println!("  SMBus: wait_for_idle timeout (sts={:#04x})", sts);
-            return false;
-        }
-        timeout -= 1;
-        core::hint::spin_loop();
-    }
-}
-
-/// Clear all error and completion status bits in SMBHSTSTS.
-pub(crate) fn clear_status(base: u16) {
-    // Writing 1 to each status bit clears it (W1C — write-one-to-clear).
-    unsafe {
-        outb(
-            base + SMBHSTSTS,
-            STS_INUSE | STS_FAILED | STS_BUSERR | STS_DEVNACK | STS_INTR,
-        );
-    }
-}
-
-/// Poll for transaction completion (STS_INTR) or an error condition.
-/// Returns `true` on successful completion, `false` on error or timeout.
-fn poll_complete(base: u16) -> bool {
-    let mut timeout = POLL_TIMEOUT;
-    loop {
-        let sts = unsafe { inb(base + SMBHSTSTS) };
-
-        if sts & STS_ERROR_BITS != 0 {
-            // Transaction failed; clear error bits
-            clear_status(base);
-            return false;
-        }
-        if sts & STS_INTR != 0 {
-            // Transaction complete; clear the interrupt bit
-            unsafe {
-                outb(base + SMBHSTSTS, STS_INTR);
-            }
-            return true;
-        }
-        if timeout == 0 {
-            crate::serial_verbose_println!("  SMBus: poll_complete timeout (sts={:#04x})", sts);
-            // Abort the transaction
-            unsafe {
-                outb(base + SMBHSTCNT, CNT_KILL);
-            }
-            clear_status(base);
-            return false;
-        }
-        timeout -= 1;
-        core::hint::spin_loop();
-    }
+    with(|bus| bus.quick_write(addr)).is_some()
 }
