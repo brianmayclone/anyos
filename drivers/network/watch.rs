@@ -18,6 +18,8 @@ pub(super) enum Sign {
     Sending(usize),
     /// It switched itself off.
     Off,
+    /// Received frames stay inside.
+    Deaf,
 }
 
 #[derive(Default)]
