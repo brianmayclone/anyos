@@ -8,6 +8,7 @@ extern crate alloc;
 
 pub mod abi;
 pub mod heap;
+pub mod paging;
 pub mod residency;
 pub mod space;
 pub mod tables;

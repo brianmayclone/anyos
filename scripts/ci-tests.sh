@@ -42,6 +42,8 @@ rustc --edition 2021 -Awarnings --test tests/drivers/device_names.rs -o build/ci
 build/ci-tests/device_names
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_memory.rs -o build/ci-tests/wddm_memory
 build/ci-tests/wddm_memory
+rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_paging.rs -o build/ci-tests/wddm_paging
+build/ci-tests/wddm_paging
 rustc --edition 2021 -Awarnings --test -O -C debug-assertions=on -C overflow-checks=on tests/drivers/nt/wddm_schedule.rs -o build/ci-tests/wddm_schedule
 build/ci-tests/wddm_schedule
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid

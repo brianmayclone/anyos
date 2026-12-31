@@ -165,6 +165,14 @@ impl Physical {
     pub fn computer(address: u64) -> Self {
         Self { segment: SegmentId::COMPUTER, padding: 0, offset: address }
     }
+
+    pub fn segment(self) -> SegmentId {
+        self.segment
+    }
+
+    pub fn offset(self) -> u64 {
+        self.offset
+    }
 }
 
 /// DXGK_PTE: what an entry shall say. The driver turns it into its own form.

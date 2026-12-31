@@ -62,8 +62,17 @@ impl Tables {
     }
 
     /// How many bytes one entry of this level covers.
-    fn entry(&self, level: usize) -> u64 {
+    pub(super) fn entry(&self, level: usize) -> u64 {
         self.levels[..level].iter().fold(PAGE, |size, l| size << l.index_bits)
+    }
+
+    /// How many entries a table of this level has.
+    pub(super) fn entries(&self, level: usize) -> u32 {
+        1 << self.levels[level].index_bits
+    }
+
+    pub(super) fn top(&self) -> usize {
+        self.levels.len() - 1
     }
 
     fn table(&self, level: usize) -> u64 {
