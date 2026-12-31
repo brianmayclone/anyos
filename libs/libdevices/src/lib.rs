@@ -11,6 +11,7 @@
 #![no_std]
 extern crate alloc;
 
+pub mod about;
 pub mod display;
 pub mod drivers;
 #[cfg(feature = "icons")]

@@ -2,6 +2,7 @@
 //! package is announced once per device, not on every start.
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, i18n::either as t, sys};
+use libdevices::display;
 
 /// Announced devices and packages, one per line
 const KNOWN: &str = "/System/Drivers/nt.known";
@@ -22,6 +23,13 @@ pub struct Monitor {
 }
 /// Start of the state that the kernel reports for them
 const RETURNED: &str = "stopped, the former driver shows the desktop";
+fn gave_up() -> (&'static str, String) {
+    let text = t(
+        "anyOS uses the previous display and does not try this version again.",
+        "anyOS nutzt die bisherige Anzeige und versucht diese Fassung nicht noch einmal.",
+    );
+    (t("The graphics driver did not work", "Der Grafiktreiber hat nicht funktioniert"), text.into())
+}
 impl Monitor {
     pub fn new(known: &str) -> Self {
         Self { known: known.lines().map(String::from).collect(), ..Self::default() }
@@ -44,11 +52,7 @@ impl Monitor {
                 }
                 self.returned.push(e.key.clone());
                 self.begun.retain(|k| *k != e.key);
-                let text = t(
-                    "anyOS uses the previous display and does not try this version again.",
-                    "anyOS nutzt die bisherige Anzeige und versucht diese Fassung nicht noch einmal.",
-                );
-                return Some((t("The graphics driver did not work", "Der Grafiktreiber hat nicht funktioniert"), text.into()));
+                return Some(gave_up());
             }
             if let Some(i) = seen {
                 self.returned.swap_remove(i);
@@ -86,13 +90,20 @@ impl Monitor {
 pub struct Watch {
     monitor: Monitor,
     revision: u32,
+    /// Whether an earlier start has been asked about
+    looked: bool,
 }
 impl Watch {
     pub fn new() -> Self {
         let known = fs::read_to_string(KNOWN).unwrap_or_default();
-        Self { monitor: Monitor::new(&known), revision: 0 }
+        Self { monitor: Monitor::new(&known), revision: 0, looked: false }
     }
     pub fn poll(&mut self) -> Vec<(&'static str, String)> {
+        // The computer stopped while it tried the driver of a graphics card.
+        if !core::mem::replace(&mut self.looked, true) && !display::unreported().is_empty() {
+            display::mark_reported();
+            return alloc::vec![gave_up()];
+        }
         let revision = sys::windows_driver_revision();
         if revision == self.revision {
             return Vec::new();
