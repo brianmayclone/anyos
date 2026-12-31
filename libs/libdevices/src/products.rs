@@ -45,6 +45,7 @@ pub fn product(p: &PciDeviceInfo) -> Option<&'static str> {
         (0x10ec, 0xc822 | 0xc82f) => "Realtek Wi-Fi 5 RTL8822CE",
         (0x10ec, 0xb851) => "Realtek Wi-Fi 6 RTL8851BE",
         (0x10ec, 0x8852 | 0xa85a) => "Realtek Wi-Fi 6 RTL8852AE",
+        (0x10ec, 0xb520) => "Realtek Wi-Fi 6 RTL8852BTE",
         (0x10ec, 0xb852) => "Realtek Wi-Fi 6 RTL8852BE",
         (0x10ec, 0x522a) => "Realtek RTS522A SD",
         (0x8086, 0x15bf) => "Intel JHL6240 Thunderbolt 3",

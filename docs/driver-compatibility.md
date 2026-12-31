@@ -9,11 +9,11 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 11 · VM 55 · Host 87 · Unknown 164
+Hardware 11 · VM 55 · Host 88 · Unknown 163
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
-- anyOS based: 274 entries, 164 in the image, 87 free ones not yet present
+- anyOS based: 274 entries, 164 in the image, 86 free ones not yet present
 - Windows based: 43 entries, 3 in the image, 16 free ones not yet present
 
 ## Audio
@@ -1513,7 +1513,7 @@ Signed binary from virtio-win for virtual machines. The license text has to acco
 | [Realtek RTL8851BE](#driver-net-rtw89-8851be) | anyOS | PCI | Yes | No | Yes | host | Unknown |
 | [Realtek RTL8852AE](#driver-net-rtw89-8852ae) | anyOS | PCI | Yes | No | Yes | host | Unknown |
 | [Realtek RTL8852BE PCIe source](#driver-net-rtw89-8852be) | anyOS | PCI | Yes | No | Yes | host | Unknown |
-| [Realtek RTL8852BT](#driver-free-rtw89) | anyOS | PCI | No | No | Yes | unknown | Unknown |
+| [Realtek RTL8852BTE](#driver-net-rtw89-8852bte) | anyOS | PCI | Yes | No | Yes | host | Unknown |
 | [Realtek RTL8852CE PCIe source](#driver-net-rtw89-8852ce) | anyOS | PCI | Yes | No | Yes | host | Unknown |
 | [Realtek USB WLAN](#driver-net-rtl8188eu) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [Realtek Wi-Fi 6](#driver-net-rtl8852be) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
@@ -2368,14 +2368,17 @@ Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checke
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
 - **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_lasting.rs](../tests/drivers/wifi_lasting.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs), [tests/drivers/realtek/reports.c](../tests/drivers/realtek/reports.c), [tests/drivers/realtek/software_scan.c](../tests/drivers/realtek/software_scan.c)
 
-<a id="driver-free-rtw89"></a>
-### Realtek RTL8852BT
+<a id="driver-net-rtw89-8852bte"></a>
+### Realtek RTL8852BTE
 
-Additional rtw89 devices outside the included PCI sources.
+Linux v6.12 driver on the shared station layer. Only for one explicitly selected start, never on its own. No radio operation, VM or card tested. The image build adds the firmware from linux-firmware 20250917. Host tests run the real driver up to the missing BAR and, with registers that read as zero or as all ones, up to the failed power-on. With its firmware file it reads the version and gives up within one second, and leaves no memory behind. 802.11a/b/g rates in 20 MHz.
 
+- **Models** `RTL8852BTE`
 - **Device IDs** `10EC:B520`
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
+- **Source** [third_party/rtw89/rtw8852bte.c](../third_party/rtw89/rtw8852bte.c)
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
+- **Evidence** [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/realtek/dead_card.c](../tests/drivers/realtek/dead_card.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [docs/realtek-wlan.md](../docs/realtek-wlan.md)
 
 <a id="driver-net-rtw89-8852ce"></a>
 ### Realtek RTL8852CE PCIe source
