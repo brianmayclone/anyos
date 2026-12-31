@@ -2,7 +2,7 @@
 use super::{strings, MAIN};
 use alloc::{collections::BTreeMap, format, string::{String, ToString}, vec::Vec};
 use libopc::xml::Writer;
-use libsheet::At;
+use libsheet::{place::{COLUMNS, ROWS}, At};
 
 pub type Notes = BTreeMap<At, (String, String)>;
 
@@ -47,8 +47,9 @@ pub fn boxes(notes: &Notes) -> Vec<u8> {
         "<v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>",
     ));
     for (place, at) in notes.keys().enumerate() {
-        // The box stands to the right of its cell, four rows high.
-        let (left, top) = (at.column + 1, at.row.saturating_sub(1));
+        // The box stands to the right of its cell, four rows high. At the edge of the sheet it moves inside.
+        let left = if at.column + 3 < COLUMNS { at.column + 1 } else { at.column.saturating_sub(3) };
+        let top = at.row.saturating_sub(1).min(ROWS - 5);
         out.push_str(&format!(
             concat!(
                 "<v:shape id=\"_x0000_s{}\" type=\"#_x0000_t202\" style=\"position:absolute;visibility:hidden\" ",

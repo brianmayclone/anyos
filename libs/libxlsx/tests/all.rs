@@ -298,3 +298,25 @@ fn wrong_values_are_named() {
     let missing = changed("r=\"A3\"", "r=\"A3\" t=\"s\"");
     assert_eq!((missing.book.sheets()[0].value(at("A3")), missing.losses.as_slice()), (&Value::Empty, &named[..]));
 }
+
+/// The box of a comment at the edge would otherwise lie outside of the sheet.
+#[test]
+fn boxes_of_comments_stay_on_the_sheet() {
+    let mut book = Workbook::new();
+    let id = book.add_sheet("Edge").unwrap();
+    let places = ["A1", "XFA7", "XFB7", "XFD1048576"];
+    for place in places {
+        book.sheet_mut(id).unwrap().notes.insert(at(place), (String::new(), "Note".into()));
+    }
+    let (bytes, _) = write(&book, Kind::Xlsx).unwrap();
+    let package = libopc::Package::open(bytes.clone(), &libopc::Limits::default()).unwrap();
+    let name = package.names().find(|name| name.ends_with(".vml")).unwrap().to_string();
+    let drawing = String::from_utf8(package.read(&name).unwrap()).unwrap();
+    let boxes: Vec<Vec<u32>> = drawing.split("<x:Anchor>").skip(1)
+        .map(|rest| rest.split('<').next().unwrap().split(", ").map(|number| number.parse().unwrap()).collect()).collect();
+    assert_eq!(boxes.len(), places.len());
+    for edge in boxes {
+        assert!(edge[0] < edge[4] && edge[4] < 16_384 && edge[2] < edge[6] && edge[6] < 1_048_576, "{edge:?}");
+    }
+    assert_eq!(read(&bytes).unwrap().book.sheets()[0].notes.len(), places.len());
+}
