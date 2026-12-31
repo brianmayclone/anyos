@@ -39,4 +39,9 @@ pub fn build(parent: &ui::View) {
         choose.on_click(move |_| own.show(keys));
         document.add(&choose);
     }
+    let hide = ui::Button::new(t("Inspector"));
+    hide.set_position(20, 100);
+    hide.set_size(140, 30);
+    hide.on_click(move |_| inspector.set_visible(!inspector.is_visible()));
+    document.add(&hide);
 }

@@ -73,7 +73,14 @@ impl Number {
 
     /// Shows a value without telling the program. `None` stays empty, for a
     /// selection with several values.
+    /// The same value again leaves alone what the user is typing.
     pub fn set(&self, value: Option<i32>) {
+        if self.inner.value.get() != value {
+            self.show(value);
+        }
+    }
+
+    fn show(&self, value: Option<i32>) {
         self.inner.value.set(value);
         let text = value.map_or_else(String::new, |v| shown(v, &self.inner.unit, comma()));
         if content(&self.inner.field) != text {
@@ -104,13 +111,13 @@ impl Number {
         }
         match typed(&text) {
             Some(value) => self.choose(value.clamp(self.inner.range.least, self.inner.range.most)),
-            None => self.set(before),
+            None => self.show(before),
         }
     }
 
     fn choose(&self, value: i32) {
         let other = self.inner.value.get() != Some(value);
-        self.set(Some(value));
+        self.show(Some(value));
         if !other {
             return;
         }

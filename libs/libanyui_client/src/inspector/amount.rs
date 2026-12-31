@@ -53,7 +53,8 @@ pub fn typed(text: &str) -> Option<i32> {
     let mut value: i64 = 0;
     let mut places: Option<u32> = None;
     let mut digits = 0;
-    for letter in text.chars() {
+    let mut letters = text.chars();
+    while let Some(letter) = letters.next() {
         match (letter, places) {
             ('0'..='9', None) => value = (value * 10 + (letter as i64 - 48)).min(1 << 40),
             ('0'..='9', Some(n)) => {
@@ -66,7 +67,15 @@ pub fn typed(text: &str) -> Option<i32> {
                 places = Some(0);
                 continue;
             }
-            (' ' | '\u{a0}', _) if digits > 0 => break,
+            (' ' | '\u{a0}' | '\u{202f}', _) if digits > 0 => {
+                let more = letters.as_str().trim_start().starts_with(|c: char| c.is_ascii_digit());
+                match (more, places) {
+                    (false, _) => break,
+                    // "1 250" is one number in French and Polish.
+                    (true, None) => continue,
+                    (true, Some(_)) => return None,
+                }
+            }
             _ if digits > 0 && letter.is_alphabetic() || matches!(letter, '%' | '°' | '"') => break,
             _ => return None,
         }
