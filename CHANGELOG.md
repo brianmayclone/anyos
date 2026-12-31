@@ -43,7 +43,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - On first start, a pencil writes the welcome greeting once in the language chosen during installation. With reduced motion, the complete greeting appears immediately (#3061).
 - You can use anyOS in Polish. File, folder and message counts use Polish plural forms (#3063).
 - In the App Store, Get keeps keyboard focus and responds to clicks even when screenshots finish loading while the mouse button is down (#3027).
-- When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings back its windows, including any dialog that blocks input (#2941).
+- When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings its windows back and leaves previously minimized windows minimized (#2941).
 
 ### Files and folders
 
@@ -148,6 +148,18 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Kernel
 
 - A program that ends at the wrong moment no longer leaves others waiting for its message (#2753, #2754, #2755).
+
+### Forger
+
+- Forger runs more smoothly on slow graphics cards, most of all at the lake and in the castle. (#2303)
+- Moonlight on water is a soft path that glitters close by, no longer a row of hard white stripes.
+- Rock on slopes comes through the grass with clear, uneven edges instead of slanted streaks.
+- The ground around a cactus follows the slope without a gap, and a cactus beside a tree is round like all others.
+- The land behind the menu is complete on slow computers too.
+- Gables are smooth walls right up to the roof, seen from both sides.
+- The shore stays dark and wet where the waves have been. This needs a 3D card.
+- Volcanoes are dull black rock instead of shiny patches.
+- Without a 3D card, trees close to you have their leaves again.
 
 ## 0.6.10009 (2026-12-30)
 

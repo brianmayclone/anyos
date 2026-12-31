@@ -5,6 +5,19 @@ use super::vegetation::{crown_corners, Corners, hash, unit};
 use super::{block, push_vertex, textures, Vec, World, FACE_DIRS};
 use crate::math::*;
 
+/// Nobody draws the cutout shoots, which needs a card for 3D. Then the boughs
+/// around the eye carry the same clusters of leaves as those far away.
+/// Known once the renderer has started, before it asks for any land.
+static BARE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn without_shoots(yes: bool) {
+    BARE.store(yes, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub(super) fn bare() -> bool {
+    BARE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Leaves at each face of a crown, and the corners of one.
 pub const EACH: usize = 5;
 pub const CORNERS: usize = 18;
@@ -149,6 +162,31 @@ pub(super) fn fold(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block:
         let x = [0.5, 1., 0.5, 0., 0.5][i];
         let y = [0., 0.5, 1., 0.5, 0.5][i];
         push_vertex(out, points[i], (-(u + (s - u) * x), v + (t - v) * y), light, n, block::translucency(id));
+    }
+}
+
+/// Single leaves along a twig, in place of a cutout shoot. Each is one kite
+/// with a crease, and they alternate from one side of the twig to the other.
+pub(super) fn sprig(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block::Id, light: f32, seed: u32) {
+    const EACH: i32 = 5;
+    let (u, v, s, t) = textures::block_uv(textures::face_block_id(id, textures::Face::Top));
+    let up = normalize(cross(side, along));
+    for i in 0..EACH {
+        let own = hash(seed as i32, i, 331);
+        let sign = if i + 1 == EACH { 0.25 } else if i % 2 == 0 { 1. } else { -1. };
+        let foot = add(root, scale(along, 0.12 + 0.17 * i as f32));
+        let tip = add(add(scale(along, 0.30), scale(side, sign * (0.62 + 0.26 * unit(own, 0)))), scale(up, 0.3 * length(side) * (unit(own, 8) - 0.3)));
+        let across = scale(normalize(cross(up, tip)), length(tip) * 0.29);
+        let mid = add(foot, scale(tip, 0.46));
+        let points = [foot, sub(mid, across), add(foot, tip), add(mid, across)];
+        let n = normalize(add(up, [0., 0.54, 0.]));
+        let light = light * (0.78 + 0.4 * unit(own, 16));
+        // A quarter of the tile, so its grain stays as fine as on the hedges.
+        let (x0, y0) = ((own >> 5 & 1) as f32 * 0.5, (own >> 6 & 1) as f32 * 0.5);
+        for k in [0, 1, 2, 0, 2, 3] {
+            let (x, y) = (x0 + [0.25, 0., 0.25, 0.5][k], y0 + [0., 0.25, 0.5, 0.25][k]);
+            push_vertex(out, points[k], (-(u + (s - u) * x), v + (t - v) * y), light, n, block::translucency(id));
+        }
     }
 }
 

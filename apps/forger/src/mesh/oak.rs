@@ -68,11 +68,12 @@ fn tops(world: &World, cx: i32, cz: i32, mut each: impl FnMut([i32; 3])) {
     }
 }
 
-/// All trees whose trunk is in this chunk.
-pub fn build(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, cx: i32, cz: i32, far: bool) {
+/// All trees whose trunk is in this chunk. The boughs around the eye are `bare`
+/// where nobody draws the shoots, and carry single leaves in their place then.
+pub fn build(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, cx: i32, cz: i32, far: bool, bare: bool) {
     tops(world, cx, cz, |at| {
         let from = out.len();
-        canopy(out, sprays, world, at, far);
+        canopy(out, sprays, world, at, far, bare);
         if far {
             super::distant::root(&mut out[from..], at[0], at[2]);
         }
@@ -130,7 +131,7 @@ fn reach(world: &World, mut at: [i32; 3], offset: V3) -> V3 {
     }
 }
 
-fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [i32; 3], far: bool) {
+fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [i32; 3], far: bool, bare: bool) {
     let [x, y, z] = at;
     let seed = hash(x, y, z);
     let [spread, height, lean] = habit(seed);
@@ -208,6 +209,12 @@ fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [
                 let long = (0.70 + unit(key, 16) * 0.40) * size;
                 let side = scale(add(scale(flat, cs), scale(cross(axis, flat), sn)), long * 0.59);
                 let along = scale(axis, long);
+                if bare {
+                    // From below as well as from above, as single faces are culled.
+                    let side = if k % 2 == 0 { side } else { scale(side, -1.) };
+                    foliage::sprig(out, sub(root, scale(along, 0.18)), along, side, block::LEAVES, light, key);
+                    continue;
+                }
                 foliage::spray(
                     if k < 2 { &mut sprays.main } else { &mut sprays.close },
                     sub(root, scale(along, 0.18)),
@@ -238,7 +245,7 @@ fn branches_stop_at_missing_leaves() {
     world.chunks.insert((0, 0), chunk);
     let at = [8, 80, 8];
     let (mut out, mut cards) = (Vec::new(), foliage::Sprays::default());
-    canopy(&mut out, &mut cards, &world, at, false);
+    canopy(&mut out, &mut cards, &world, at, false, false);
     assert!(!cards.main.is_empty() && !out.is_empty());
     assert!(out.chunks_exact(super::FLOATS_PER_VERTEX).all(|p| p[3] >= -1.0));
     assert!(cards.main.chunks_exact(super::FLOATS_PER_VERTEX).all(|p| p[3] < -2.0 && p[4] < 0.5));
@@ -265,7 +272,7 @@ fn a_cut_separates_a_leaf_cell_from_the_branch() {
     world.set_block(9, 85, 8, block::AIR);
     assert!(!grown(&world, [10, 85, 8]));
     let mut cards = foliage::Sprays::default();
-    build(&mut Vec::new(), &mut cards, &world, 0, 0, false);
+    build(&mut Vec::new(), &mut cards, &world, 0, 0, false, false);
     assert!(!cards.main.is_empty());
     assert!(cards.main.chunks_exact(super::FLOATS_PER_VERTEX).all(|p| length(sub([p[0], p[1], p[2]], [8.5, 85.5, 8.5])) < 1.6));
 }
@@ -316,7 +323,7 @@ fn lakeside_oaks_flower_in_both_meshes() {
     let sizes = |world: &World| {
         [false, true].map(|far| {
             let mut out = Vec::new();
-            build(&mut out, &mut foliage::Sprays::default(), world, cx, cz, far);
+            build(&mut out, &mut foliage::Sprays::default(), world, cx, cz, far, false);
             assert!(!out.is_empty());
             out.len()
         })

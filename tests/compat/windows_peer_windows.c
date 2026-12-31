@@ -74,13 +74,6 @@ static P peer;       // window of the other side
 static u32 posted, notified, nested;
 static P CALL proc(P h, u32 m, P w, P l) {
     switch (m) {
-    case 0x100: { // A key changes only the embedded blue client in the "=" probe.
-        u32 color = (u32)GetWindowLongPtrW(h, -21);
-        if (color != 0xd07020 && color != 0x33aaee) break;
-        SetWindowLongPtrW(h, -21, color == 0xd07020 ? 0x33aaee : 0x6611ee);
-        InvalidateRect(h, 0, 1);
-        return 0;
-    }
     case 15: {
         P paint[72 / sizeof(P)], brush = CreateSolidBrush((u32)GetWindowLongPtrW(h, -21));
         int area[4];

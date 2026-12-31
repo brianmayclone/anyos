@@ -144,6 +144,8 @@ impl Renderer {
             a_light
         );
 
+        let branches = if rich { super::foliage::Branches::new(&atlas.sprays) } else { None };
+        crate::mesh::foliage::without_shoots(branches.is_none());
         Renderer {
             raytrace_enabled: false,
             traced: traced::Traced::new(traces),
@@ -180,7 +182,7 @@ impl Renderer {
             painted: atlas.color.clone(),
             dyed: (-1, -1),
             terrain_tex,
-            branches: if rich { super::foliage::Branches::new(&atlas.sprays) } else { None },
+            branches,
             normal_tex,
             sky_vbo,
             u_mvp,

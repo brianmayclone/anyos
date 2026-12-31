@@ -138,9 +138,6 @@ impl Desktop {
 
     /// Put a window over the middle of its owner, on the same screen.
     pub(crate) fn center_over(&mut self, idx: usize, owner: u32) {
-        if self.windows[idx].minimized_at.is_some() {
-            return;
-        }
         let Some(below) = self.windows.iter().find(|w| w.id == owner && w.minimized_at.is_none()) else { return };
         let win = &self.windows[idx];
         let (w, h) = (win.content_width, win.full_height());
@@ -307,8 +304,7 @@ impl Desktop {
     pub(crate) fn next_in_focus(&self, id: u32) -> Option<u32> {
         let shell = WIN_FLAG_DESKTOP | WIN_FLAG_NO_ACTIVATE;
         self.windows.iter().rev()
-            .find(|w| w.id != id && w.flags & shell == 0 && self.focus_allowed(w.id)
-                && !self.blocked_by_dialog(w.id)
+            .find(|w| w.id != id && w.minimized_at.is_none() && w.flags & shell == 0
                 && (!w.is_borderless() || (w.listed_in_dock() && !w.is_always_on_top())))
             .map(|w| w.id)
     }
