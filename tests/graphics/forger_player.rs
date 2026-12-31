@@ -171,20 +171,28 @@ fn digging_into_a_slope() {
     assert!(holes.len() > 5, "only {} holes", holes.len());
     let w = DUG.with(|dug| *dug.get_or_init(|| Box::leak(Box::new(w))));
     let mut p = Player::new(0.0, 200.0, 0.0);
-    let mut close = Vec::new();
+    let (mut close, mut shaken) = (Vec::new(), Vec::new());
     for [x, y, z] in holes {
         for way in 0..16 {
             p.move_to(x, y, z);
             p.yaw = way as f32 * core::f32::consts::TAU / 16.0;
             p.forward = true;
+            let mut trail = Vec::new();
             for tick in 0..90 {
                 p.jump = tick >= 45;
                 p.update(w, STEP, false, false);
                 let (ex, ey, ez) = p.eye_position();
+                trail.push([ex, ez]);
                 let eye = [ex, ey, ez];
                 let free = relief::aside(w, eye);
                 if math::length(math::sub(free, eye)) > 0.01 || relief::buried(w, eye).is_some() {
                     close.push((eye, free, way, tick));
+                }
+            }
+            // Pressed against the rock nobody trembles to and fro.
+            for t in trail.windows(3) {
+                if (0..2).any(|k| (t[1][k] - t[0][k]) * (t[2][k] - t[1][k]) < -1e-6) {
+                    shaken.push((way, t.to_vec()));
                 }
             }
             p.jump = false;
@@ -192,4 +200,5 @@ fn digging_into_a_slope() {
         }
     }
     assert!(close.is_empty(), "{} times too close, such as {:?}", close.len(), &close[..close.len().min(6)]);
+    assert!(shaken.is_empty(), "{} times shaken, such as {:?}", shaken.len(), &shaken[..shaken.len().min(4)]);
 }

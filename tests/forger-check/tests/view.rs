@@ -17,7 +17,8 @@ const NEAR: f32 = 0.1;
 fn cuts(world: &World, eye: V3) -> bool {
     // Running widens the view.
     let up = ((70.0f32 * 1.09).to_radians() * 0.5).tan();
-    let side = up * 16.0 / 9.0;
+    // The widest windows show the most beside the middle.
+    let side = up * 21.0 / 9.0;
     (0..16).flat_map(|i| [-1.2f32, -0.6, 0.0, 0.6, 1.2].map(|pitch| (i as f32 * core::f32::consts::TAU / 16.0, pitch))).any(|(yaw, pitch)| {
         let ((sy, cy), (sp, cp)) = (yaw.sin_cos(), pitch.sin_cos());
         let (ahead, right, over) = ([sy * cp, -sp, -cy * cp], [cy, 0.0, sy], [sy * sp, cp, -cy * sp]);
