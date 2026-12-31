@@ -82,7 +82,8 @@ pub(crate) fn set_driver_thread(object: u64) -> u64 {
 }
 
 /// The CPU goes on with this thread. Interrupts are off until it does.
-pub(super) fn publish_driver_thread(cpu: usize, thread: Option<&Thread>) {
+pub(super) fn publish_next(cpu: usize, thread: Option<&Thread>) {
+    super::affinity::publish(cpu, thread);
     #[cfg(target_arch = "x86_64")]
     crate::arch::x86::syscall_msr::set_nt_thread(cpu, thread.map_or(0, |t| t.driver_thread));
     #[cfg(not(target_arch = "x86_64"))]
