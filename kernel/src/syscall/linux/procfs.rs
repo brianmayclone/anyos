@@ -40,6 +40,9 @@ const LINUX_PROC_NET_TCP: u16 = 139;
 const LINUX_PROC_NET_TCP6: u16 = 140;
 const NET_DEV: u16 = 170;
 const VMSTAT: u16 = 171;
+// 172 is the target of a descriptor.
+const SYS_USER_DIR: u16 = 173;
+const USER_NAMESPACES: u16 = 174;
 const LINUX_PROC_RANDOM_DIR: u16 = 141;
 const LINUX_PROC_BOOT_ID: u16 = 142;
 pub(super) const LINUX_PROC_NS_NET: u16 = 143;
@@ -484,6 +487,8 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         "sys/kernel/overflowuid" => Some((LINUX_PROC_OVERFLOWUID, 0)),
         "sys/kernel/overflowgid" => Some((LINUX_PROC_OVERFLOWGID, 0)),
         "sys/fs/inotify/max_user_watches" => Some((LINUX_PROC_WATCHES, 0)),
+        "sys/user" => Some((SYS_USER_DIR, 0)),
+        "sys/user/max_user_namespaces" => Some((USER_NAMESPACES, 0)),
         "sys/crypto" => Some((LINUX_PROC_SYS_CRYPTO_DIR, 0)),
         "sys/crypto/fips_enabled" => Some((LINUX_PROC_FIPS_ENABLED, 0)),
         "self" => Some((LINUX_PROC_SELF_DIR, crate::task::scheduler::current_tid())),
@@ -705,6 +710,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_SYS_DIR => Some(String::from("/proc/sys")),
         SYS_NET_DIR => Some(String::from("/proc/sys/net")),
         SYS_IPV4_DIR => Some(String::from("/proc/sys/net/ipv4")),
+        SYS_USER_DIR => Some(String::from("/proc/sys/user")),
         OOM_ADJ => Some(format!("/proc/{}/oom_score_adj", crate::task::scheduler::linux_pid_translate(pid, false)?)),
         PING_RANGE => Some(String::from("/proc/sys/net/ipv4/ping_group_range")),
         IP_FORWARD => Some(String::from("/proc/sys/net/ipv4/ip_forward")),
@@ -741,7 +747,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
             | LINUX_PROC_PID_NS
             | fdinfo::DIR
             | LINUX_PROC_PID_FD_DIR
-            | SYS_NET_DIR | SYS_IPV4_DIR
+            | SYS_NET_DIR | SYS_IPV4_DIR | SYS_USER_DIR
             | LINUX_PROC_SYS_DIR
             | LINUX_PROC_SYS_KERNEL_DIR
             | LINUX_PROC_RANDOM_DIR
@@ -900,6 +906,7 @@ fuseblk\n"
         LINUX_PROC_PID_STATM => linux_proc_pid_statm(pid).into_bytes(),
         LINUX_PROC_FIPS_ENABLED => b"0\n".to_vec(),
         CAP_LAST_CAP => format!("{}\n", crate::task::linux_identity::CAP_LAST).into_bytes(),
+        USER_NAMESPACES => format!("{}\n", namespace::most_users()).into_bytes(),
         LINUX_PROC_OVERFLOWUID | LINUX_PROC_OVERFLOWGID => {
             format!("{}\n", crate::task::linux_identity::OVERFLOW).into_bytes()
         }

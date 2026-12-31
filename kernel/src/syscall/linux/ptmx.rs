@@ -17,6 +17,9 @@ fn errno(e: EndpointError) -> i32 {
 }
 
 fn node(path: &str) -> Option<(Instance, bool, u32)> {
+    if let Some(id) = bound(path) {
+        return Some((Instance::DEFAULT, false, id));
+    }
     let name = path.rsplit('/').next()?;
     if name != "ptmx" && (name.is_empty() || !name.as_bytes().iter().all(u8::is_ascii_digit)) {
         return None;
@@ -59,6 +62,24 @@ fn node(path: &str) -> Option<(Instance, bool, u32)> {
     ))
 }
 
+/// The terminal of a Linux program that a sandbox shows under another name,
+/// such as `/dev/console`. Its own `/dev/pts` has other terminals.
+fn bound(path: &str) -> Option<u32> {
+    let abs = linux_strip_rootfs(path);
+    let visible = mounts::pseudo(&abs);
+    (visible != abs.as_str()).then(|| shared(&visible)).flatten()
+}
+
+/// These numbers are never used again, so a name kept after the end of its
+/// terminal does not lead to a new one.
+fn shared(visible: &str) -> Option<u32> {
+    let name = visible.strip_prefix("/dev/pts/")?;
+    if name.starts_with('0') || !name.as_bytes().iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Instance::DEFAULT.lookup(name.parse().ok()?)
+}
+
 /// The terminal of an anyOS window behind a path, called `/dev/pts/N` like
 /// those of Linux programs. Programs such as tmux refuse the name `/dev/tty`.
 /// Both kinds share one count, so a number names one terminal.
@@ -77,10 +98,20 @@ fn window(path: &str) -> Option<u32> {
     name.parse().ok().filter(|&id| crate::ipc::pty::has_window(id))
 }
 
-/// A sandbox gives its programs the terminal it was started in.
+/// A sandbox gives its programs the terminal it was started in. That of a
+/// Linux program, such as tmux, keeps its owner and mode under each name.
 pub(super) fn bindable(visible: &str) -> bool {
-    visible.strip_prefix("/dev/pts/").and_then(|name| name.parse().ok())
+    shared(visible).is_some() || visible.strip_prefix("/dev/pts/").and_then(|name| name.parse().ok())
         .is_some_and(|id| id == scheduler::current_thread_pty_id() && crate::ipc::pty::has_window(id))
+}
+
+/// Opens the native device, as for a bound /dev/null. Every path in the root
+/// of a sandbox can lead to a /dev/pts that has no such file.
+fn name_only(path: &str, flags: u64) -> u64 {
+    if flags & 0o200000 != 0 {
+        return linux_err(ENOTDIR);
+    }
+    opath::open_as("/dev/console", flags, Some(linux_strip_rootfs(path))).map_or_else(linux_err, u64::from)
 }
 
 fn open_window(path: &str, id: u32, flags: u64) -> u64 {
@@ -91,9 +122,7 @@ fn open_window(path: &str, id: u32, flags: u64) -> u64 {
         return linux_err(ENOTDIR);
     }
     if flags & opath::O_PATH != 0 {
-        // The native device, as for a bound /dev/null. Every path in the root
-        // of a sandbox can lead to a /dev/pts that has no such file.
-        return opath::open_as("/dev/console", flags, Some(linux_strip_rootfs(path))).map_or_else(linux_err, u64::from);
+        return name_only(path, flags);
     }
     if flags & 0o300 == 0o300 {
         return linux_err(EEXIST);
@@ -211,6 +240,13 @@ pub(super) fn open(path: &str, flags: u64) -> Option<u64> {
     let (instance, master, id) = node(path)?;
     if mounts::disk_flags(path) & mounts::MS_NODEV as u32 != 0 {
         return Some(linux_err(EACCES));
+    }
+    if flags & opath::O_PATH != 0 {
+        return Some(match id {
+            _ if master => linux_err(EOPNOTSUPP),
+            u32::MAX => linux_err(ENOENT),
+            _ => name_only(path, flags),
+        });
     }
     Some(install(instance, master, id, flags))
 }

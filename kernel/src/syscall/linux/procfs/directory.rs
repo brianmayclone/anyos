@@ -212,8 +212,10 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
             push_dirent(&mut entries, "ip_forward", proc_inode(IP_FORWARD, 0), DT_REG);
             push_dirent(&mut entries, "ping_group_range", proc_inode(PING_RANGE, netns::current_id()), DT_REG);
         }
+        SYS_USER_DIR => push_dirent(&mut entries, "max_user_namespaces", proc_inode(USER_NAMESPACES, 0), DT_REG),
         LINUX_PROC_SYS_DIR => {
             push_dirent(&mut entries, "net", proc_inode(SYS_NET_DIR, 0), DT_DIR);
+            push_dirent(&mut entries, "user", proc_inode(SYS_USER_DIR, 0), DT_DIR);
             push_dirent(
                 &mut entries,
                 "kernel",

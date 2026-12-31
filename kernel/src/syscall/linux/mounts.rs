@@ -870,6 +870,10 @@ fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs:
         return attach_proc(ns, &bind_path(target)?);
     }
     let target = bind_path(target)?;
+    // Bubblewrap of root mounts it in the root that it has built in memory.
+    if !sysfs && pivoted(&ns.bindings.lock()) {
+        return attach_proc(ns, &target);
+    }
     let path = canonical(&target)?;
     let pin = crate::fs::vfs::file_bind::pin(path).map_err(fs_errno)?;
     require_directory(&target)?;

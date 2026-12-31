@@ -99,6 +99,8 @@ static void restrict_bind(const char *at, unsigned long flags) {
 }
 
 static char terminal[64]; /* where this program was started, if anywhere */
+static int root; /* Without a user namespace, as Bubblewrap of root. */
+static int multiplexer = -1; /* the other end, if it is one like those of tmux */
 
 static void bind_to(const char *from, const char *to, unsigned long flags) {
     if (mount(from, to, NULL, MS_SILENT | MS_BIND | MS_REC, NULL) != 0) {
@@ -142,8 +144,8 @@ static int inside(int empty) {
     static const char *devices[] = {"null", "zero", "full", "random", "urandom", "tty"};
     CHECK(getpid() == 1);
     loopback();
-    CHECK(put("self/uid_map", "0 1000 1\n") == 9);
-    CHECK(put("self/setgroups", "deny\n") == 5 && put("self/gid_map", "0 1000 1\n") == 9);
+    CHECK(root || put("self/uid_map", "0 1000 1\n") == 9);
+    if (!root) CHECK(put("self/setgroups", "deny\n") == 5 && put("self/gid_map", "0 1000 1\n") == 9);
     CHECK(mount(NULL, "/", NULL, MS_REC | MS_SILENT | MS_SLAVE, NULL) == 0);
     CHECK(mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, NULL) == 0);
     CHECK(chdir("/tmp") == 0 && mkdir("newroot", 0755) == 0);
@@ -197,17 +199,20 @@ static int inside(int empty) {
     CHECK(mkdir("/newroot/tmp/a", 0755) == 0 && mkdir("/newroot/tmp/a/lib", 0755) == 0);
     bind_to("/oldroot/usr/lib", "/newroot/tmp/a/lib", 0);
     CHECK(stat("/newroot/tmp/a/lib/x86_64-linux-gnu", &st) == 0);
-    bind_to("/oldroot/usr", "/newroot/tmp/a", MS_RDONLY);
-    CHECK(stat("/newroot/tmp/a/bin", &st) == 0 && stat("/newroot/tmp/a/lib/x86_64-linux-gnu", &st) == 0);
+    /* LXE refuses this to root: its containers count on the mounts below. */
+    if (!root) bind_to("/oldroot/usr", "/newroot/tmp/a", MS_RDONLY);
+    CHECK(root || (stat("/newroot/tmp/a/bin", &st) == 0 && stat("/newroot/tmp/a/lib/x86_64-linux-gnu", &st) == 0));
     CHECK(mount("oldroot", "oldroot", NULL, MS_SILENT | MS_REC | MS_PRIVATE, NULL) == 0);
     CHECK(umount2("oldroot", MNT_DETACH) == 0);
     CHECK(chdir("/newroot") == 0 && syscall(SYS_pivot_root, ".", ".") == 0);
     CHECK(umount2(".", MNT_DETACH) == 0 && chdir("/") == 0);
-    CHECK(unshare(CLONE_NEWUSER) == 0);
-    int own = openat(proc, "self", O_PATH | O_CLOEXEC), map = openat(own, "uid_map", O_RDWR | O_CLOEXEC);
-    CHECK(own >= 0 && map >= 0 && write(map, "1000 0 1\n", 9) == 9 && close(map) == 0 && close(own) == 0);
-    CHECK(put("self/setgroups", "deny\n") == 5 && put("self/gid_map", "1000 0 1\n") == 9);
-    CHECK(getuid() == 1000 && getgid() == 1000);
+    if (!root) {
+        CHECK(unshare(CLONE_NEWUSER) == 0);
+        int own = openat(proc, "self", O_PATH | O_CLOEXEC), map = openat(own, "uid_map", O_RDWR | O_CLOEXEC);
+        CHECK(own >= 0 && map >= 0 && write(map, "1000 0 1\n", 9) == 9 && close(map) == 0 && close(own) == 0);
+        CHECK(put("self/setgroups", "deny\n") == 5 && put("self/gid_map", "1000 0 1\n") == 9);
+        CHECK(getuid() == 1000 && getgid() == 1000);
+    }
     /* What a program finds, and what it does not. */
     CHECK(stat("/usr/bin", &st) == 0 && stat("/bin/", &st) == 0);
     CHECK(stat("/oldroot/usr", &st) == -1 && stat("/etc", &st) == -1 && stat("/newroot", &st) == -1);
@@ -217,6 +222,17 @@ static int inside(int empty) {
     int fd = open("/dev/null", O_RDWR);
     CHECK(fd >= 0 && write(fd, "x", 1) == 1 && fstat(fd, &st) == 0 && S_ISCHR(st.st_mode));
     CHECK(!terminal[0] || ((fd = open("/dev/console", O_RDWR | O_NOCTTY)) >= 0 && isatty(fd)));
+    if (multiplexer >= 0) {
+        CHECK(stat("/dev/console", &st) == 0 && S_ISCHR(st.st_mode));
+        CHECK(write(fd, "x", 1) == 1 && read(multiplexer, name, 1) == 1 && name[0] == 'x');
+        CHECK(close(fd) == 0 && close(multiplexer) == 0);
+        /* The name goes with its terminal, once the parent has closed it too. */
+        for (int i = 0; i < 200 && (fd = open("/dev/console", O_RDWR | O_NOCTTY)) >= 0; i++) {
+            close(fd);
+            usleep(10000);
+        }
+        CHECK(fd == -1);
+    }
     CHECK((fd = open("/dev/urandom", O_RDONLY)) >= 0 && read(fd, name, 8) == 8);
     CHECK((fd = open("/tmp/file", O_CREAT | O_RDWR, 0600)) >= 0 && write(fd, "x", 1) == 1);
     CHECK((fd = posix_openpt(O_RDWR | O_NOCTTY)) >= 0 && unlockpt(fd) == 0);
@@ -228,18 +244,38 @@ static int inside(int empty) {
     return 0;
 }
 
-static int run(int empty) {
-    phase = empty ? "tmpfs root setup" : "bind root";
+/* Whether Bubblewrap may ask for a user namespace. */
+static int limited(void) {
+    char text[16] = {0};
+    int fd = open("/proc/sys/user/max_user_namespaces", O_RDONLY);
+    CHECK(fd >= 0 && read(fd, text, 15) > 1 && close(fd) == 0);
+    return atoi(text) == 0;
+}
+
+static int run(int empty, int own) {
+    phase = root ? "sandbox of root" : own ? "terminal of a Linux program" : empty ? "tmpfs root setup" : "bind root";
     pid_t pid = fork();
     CHECK(pid >= 0);
     if (!pid) {
-        if (getuid() == 0) CHECK(setresgid(1000, 1000, 1000) == 0 && setresuid(1000, 1000, 1000) == 0);
+        if (getuid() == 0 && !root) CHECK(setresgid(1000, 1000, 1000) == 0 && setresuid(1000, 1000, 1000) == 0);
+        CHECK(root || !limited());
         CHECK((proc = open("/proc", O_PATH)) >= 0);
-        pid_t child = syscall(SYS_clone, CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWUSER | CLONE_NEWPID
+        if (own) {
+            CHECK((multiplexer = posix_openpt(O_RDWR | O_NOCTTY)) >= 0 && unlockpt(multiplexer) == 0);
+            CHECK(ptsname_r(multiplexer, terminal, sizeof terminal) == 0);
+            /* A descriptor for the name alone must not transfer data. */
+            char byte;
+            int name = open(terminal, O_PATH);
+            CHECK(name >= 0 && read(name, &byte, 1) == -1 && errno == EBADF && close(name) == 0);
+            name = ioctl(multiplexer, TIOCGPTPEER, O_PATH);
+            CHECK(name == -1 || (write(name, "x", 1) == -1 && close(name) == 0));
+        }
+        pid_t child = syscall(SYS_clone, CLONE_NEWNS | CLONE_NEWUTS | (root ? 0 : CLONE_NEWUSER) | CLONE_NEWPID
             | CLONE_NEWNET | CLONE_NEWIPC | SIGCHLD, 0, 0, 0, 0);
         CHECK(child >= 0);
         if (!child) _exit(inside(empty));
         int status;
+        if (own) CHECK(close(multiplexer) == 0);
         CHECK(waitpid(child, &status, 0) == child);
         _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
     }
@@ -251,7 +287,11 @@ static int run(int empty) {
 int main(void) {
     setvbuf(stdout, 0, _IONBF, 0);
     if (isatty(1)) CHECK(ttyname_r(1, terminal, sizeof terminal) == 0);
-    if (run(0) || run(1)) return 1;
+    if (run(0, 0) || run(1, 0) || run(0, 1)) return 1;
+    if (getuid() == 0 && limited()) {
+        root = 1;
+        if (run(0, 0) || run(0, 1)) return 1; /* A second tmpfs over a mount is not for root, either. */
+    }
     puts("linux_sandbox: PASS");
     return 0;
 }
