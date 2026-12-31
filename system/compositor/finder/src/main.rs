@@ -106,6 +106,7 @@ mod columns;
 mod context_menu;
 mod empty_space;
 mod selection;
+mod symbols;
 mod recheck;
 mod copying;
 mod clipboard;
@@ -2364,13 +2365,7 @@ fn populate_grid() {
     }
     s.grid.set_data(&rows);
 
-    // Set icons (ICON_SIZE_SMALL at the current scale)
-    for i in 0..n {
-        let icon_path = resolve_icon_path(s, i);
-        if let Some((pixels, w, h)) = s.icon_cache.get_or_load(&icon_path, ICON_SIZE_SMALL) {
-            s.grid.set_cell_icon(i as u32, 0, pixels, w, h);
-        }
-    }
+    symbols::fill_list();
 }
 
 // ============================================================================
@@ -3227,6 +3222,7 @@ fn main() {
         app().path_box.set_size(path, 30);
         fit_columns(width);
         draw_path();
+        symbols::follow_scale();
     });
     win.on_close(|_| {
         copying::leave();
