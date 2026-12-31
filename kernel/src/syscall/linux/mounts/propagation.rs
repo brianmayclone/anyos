@@ -172,7 +172,7 @@ pub(super) fn mount_tmpfs(
             target,
             parent,
             |table, receiver, target| {
-                if table.len() == MAX_BINDS {
+                if used(&table) >= MAX_BINDS {
                     return Err(ENOMEM);
                 }
                 if table
@@ -187,7 +187,7 @@ pub(super) fn mount_tmpfs(
                     return Err(EOPNOTSUPP);
                 }
                 Ok(DirectoryBind {
-                    buried: false,
+                    hides: Hidden::Nothing,
                     pin: Arc::new(()),
                     mount_id: next_mount_id()?,
                     shared: if receiver { 0 } else { shared },
@@ -225,7 +225,7 @@ pub(super) fn mount_network(ns: &MountNamespace, target: &str, id: u32) -> Resul
         target,
         parent,
         |table, receiver, target| {
-            if table.len() == MAX_BINDS {
+            if used(&table) >= MAX_BINDS {
                 return Err(ENOMEM);
             }
             if table
@@ -240,7 +240,7 @@ pub(super) fn mount_network(ns: &MountNamespace, target: &str, id: u32) -> Resul
                 }
             }
             Ok(DirectoryBind {
-                buried: false,
+                hides: Hidden::Nothing,
                 pin: Arc::new(()),
                 mount_id: next_mount_id()?,
                 shared: if receiver { 0 } else { shared },

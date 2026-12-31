@@ -11,6 +11,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - `lxe init` no longer ends with an error of `passwd` when you set up Linux with your own administrator account (#3001).
 - Linux programs that look at an open file through `/proc/self/fd` or `/dev/stdin` see the file instead of a link (#2852).
 - Linux programs that isolate themselves with Bubblewrap now also start inside tmux and as root (#3000).
+- Bubblewrap can show the whole Linux system read-only and leave single folders writable, as tools do that isolate commands (#3053).
 - Drag files from Finder into Linux programs that accept file drops. Only files in shared folders are offered (#2865).
 - The Store recognizes the updated LibreOffice 26.8.4 download for Apple Silicon and verifies its new size and checksum (#3020).
 - On a computer with little memory, a program that starts many short copies of itself no longer ends with an error. It waits until the memory of the ended copies is free again (#2447).

@@ -137,6 +137,150 @@ static void stacked(void) {
     CHECK(umount2("/pile/first", 0) == 0 && umount2("/pile", 0) == 0);
 }
 
+static char folder[] = "/var/tmp/sandboxXXXXXX";
+
+static int comm_at(int dir, int flags) {
+    int fd = openat(dir, "self/comm", flags);
+    return fd < 0 ? -errno : close(fd);
+}
+
+static int comm(int flags) {
+    int dir = open("/newroot/proc", O_PATH | O_DIRECTORY);
+    CHECK(dir >= 0);
+    int result = comm_at(dir, flags);
+    CHECK(close(dir) == 0);
+    return result;
+}
+
+static int limited_levels(void) {
+    char text[256] = {0};
+    int fd = open("/oldroot/proc/version", O_RDONLY);
+    CHECK(fd >= 0 && read(fd, text, sizeof text - 1) > 0 && close(fd) == 0);
+    return strstr(text, "anyOS") != NULL;
+}
+
+/* Each mount hides the one before. LXE limits the levels, Linux does not. */
+static void layers(void) {
+    static const char *at[] = {"/1", "/1/2", "/1/2/3", "/1/2/3/4", "/1/2/3/4/5", "/1/2/3/4/5/6", "/1/2/3/4/5/6/7"};
+    struct stat st;
+    for (int i = 0; i < 7; i++) CHECK(mkdir(at[i], 0755) == 0);
+    int lowest = 7;
+    while (lowest > 0 && mount("tmpfs", at[lowest - 1], "tmpfs", MS_NOSUID | MS_NODEV, NULL) == 0) lowest--;
+    int error = errno;
+    CHECK(limited_levels() ? lowest == 2 && error == ENOMEM : lowest == 0);
+    CHECK(lowest == 6 || stat(at[6], &st) == -1);
+    for (int i = lowest; i < 7; i++) CHECK(umount2(at[i], 0) == 0);
+    CHECK(stat(at[6], &st) == 0 && umount2(at[6], 0) == -1 && errno == EINVAL);
+    for (int i = 6; i >= 0; i--) CHECK(rmdir(at[i]) == 0);
+}
+
+static int attach(const char *from, const char *to) {
+    return mount(from, to, NULL, MS_SILENT | MS_BIND | MS_REC, NULL);
+}
+
+/* LXE remembers a limited number of read-only mounts of /proc. What fails
+ * then leaves everything as it was. Returns how many there was room for. */
+static int fill(int most) {
+    int n = 0;
+    while (n < most && attach("/newroot/proc", "/many/one") == 0) {
+        CHECK(umount2("/many/one", 0) == 0);
+        n++;
+    }
+    int error = errno;
+    CHECK(n == most || error == ENOMEM);
+    return n;
+}
+
+static void many(void) {
+    static const char *at[] = {"/many", "/many/one", "/many/own", "/many/copy", "/many/tree", "/many/tree/a", "/many/tree/b"};
+    int room[2], count = 0, status;
+    CHECK(pipe(room) == 0);
+    for (int i = 0; i < 7; i++) {
+        CHECK(mkdir(at[i], 0755) == 0);
+        if (i == 0 || i == 4) CHECK(mount("tmpfs", at[i], "tmpfs", MS_NOSUID | MS_NODEV, NULL) == 0);
+    }
+    CHECK(mount("proc", "/many/own", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) == 0);
+    CHECK(attach("/newroot/proc", "/many/tree/a") == 0 && attach("/newroot/proc", "/many/tree/b") == 0);
+    for (int second = 0; second < 2; second++) {
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            int fd;
+            CHECK(unshare(CLONE_NEWNS) == 0);
+            if (!second) {
+                count = fill(600);
+                CHECK(write(room[1], &count, sizeof count) == sizeof count);
+                CHECK(limited_levels() == (count < 600));
+                if (count < 600) CHECK(attach("/newroot/proc", "/many/own") == -1 && errno == ENOMEM);
+                if (count < 600) CHECK((fd = open("/many/own/self/comm", O_WRONLY)) >= 0 && close(fd) == 0);
+            } else if (count < 600) {
+                CHECK(fill(count - 1) == count - 1);
+                CHECK(attach("/many/tree", "/many/copy") == -1 && errno == ENOMEM);
+                CHECK(fill(2) == 1);
+            }
+            _exit(0);
+        }
+        CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+        if (!second) CHECK(read(room[0], &count, sizeof count) == sizeof count);
+    }
+    CHECK(close(room[0]) == 0 && close(room[1]) == 0 && umount2("/many", MNT_DETACH) == 0);
+}
+
+/* The whole system read-only except for one folder, with a /proc and /dev of
+ * its own: bwrap --ro-bind / / --dev /dev --proc /proc --bind FOLDER FOLDER. */
+static void whole(void) {
+    const char *before = phase;
+    char from[64], to[64], file[80];
+    struct stat st;
+    phase = "whole system read-only";
+    CHECK(mount("/oldroot", "/newroot", NULL, MS_SILENT | MS_BIND | MS_REC, NULL) == 0);
+    CHECK(mount("none", "/newroot", NULL, MS_SILENT | MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_RDONLY, NULL) == 0);
+    CHECK(comm(O_WRONLY) == 0);
+    CHECK(mount("none", "/newroot/proc", NULL, MS_SILENT | MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_NOEXEC
+        | MS_RELATIME | MS_RDONLY, NULL) == 0);
+    CHECK(comm(O_WRONLY) == -EROFS && comm(O_RDONLY) == 0 && access("/newroot/proc/self/comm", W_OK) == -1);
+    /* A descriptor keeps the access of the mount that it was opened on. */
+    int old = open("/oldroot/proc", O_PATH | O_DIRECTORY), limited = open("/newroot/proc", O_PATH | O_DIRECTORY);
+    CHECK(old >= 0 && limited >= 0 && comm_at(old, O_WRONLY) == 0 && comm_at(limited, O_WRONLY) == -EROFS);
+    CHECK(mkdir("/bound", 0755) == 0 && mount("tmpfs", "/bound", "tmpfs", MS_NOSUID | MS_NODEV, NULL) == 0);
+    CHECK(mkdir("/bound/proc", 0755) == 0 && mkdir("/bound/self", 0755) == 0);
+    CHECK(mount("/newroot/proc", "/bound/proc", NULL, MS_SILENT | MS_BIND | MS_REC, NULL) == 0);
+    CHECK(open("/bound/proc/self/comm", O_WRONLY) == -1 && errno == EROFS);
+    CHECK(mount("/newroot/proc/self", "/bound/self", NULL, MS_SILENT | MS_BIND | MS_REC, NULL) == 0);
+    CHECK(open("/bound/self/comm", O_WRONLY) == -1 && errno == EROFS);
+    CHECK(umount2("/bound", MNT_DETACH) == 0);
+    many();
+    CHECK(mount("proc", "/newroot/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) == 0 && comm(O_WRONLY) == 0);
+    CHECK(comm_at(old, O_WRONLY) == 0 && comm_at(limited, O_WRONLY) == -EROFS && comm_at(limited, O_RDONLY) == 0);
+    /* A remount also counts for what was opened before, and stays. */
+    int early = open("/newroot/proc", O_PATH | O_DIRECTORY);
+    CHECK(early >= 0 && comm_at(early, O_WRONLY) == 0);
+    CHECK(mount("none", "/newroot/proc", NULL, MS_SILENT | MS_BIND | MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_NOEXEC
+        | MS_RELATIME | MS_RDONLY, NULL) == 0);
+    CHECK(comm_at(early, O_WRONLY) == -EROFS && comm(O_WRONLY) == -EROFS);
+    CHECK(mount("proc", "/newroot/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) == 0 && comm(O_WRONLY) == 0);
+    CHECK(comm_at(early, O_WRONLY) == -EROFS && comm_at(early, O_RDONLY) == 0 && close(early) == 0);
+    CHECK(close(old) == 0 && close(limited) == 0);
+    CHECK(stat("/newroot/dev/shm", &st) == 0);
+    CHECK(mount("tmpfs", "/newroot/dev", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") == 0);
+    CHECK(stat("/newroot/dev/shm", &st) == -1);
+    /* A copy of the tree does not show what the /dev hides. */
+    CHECK(mkdir("/copy", 0755) == 0 && mount("/newroot", "/copy", NULL, MS_SILENT | MS_BIND | MS_REC, NULL) == 0);
+    CHECK(stat("/copy/dev/shm", &st) == -1 && umount2("/copy", MNT_DETACH) == 0);
+    CHECK(umount2("/newroot/dev", 0) == 0 && stat("/newroot/dev/shm", &st) == 0);
+    layers();
+    snprintf(from, sizeof from, "/oldroot%s", folder);
+    snprintf(to, sizeof to, "/newroot%s", folder);
+    snprintf(file, sizeof file, "%s/file", to);
+    CHECK(creat(file, 0600) == -1 && errno == EROFS);
+    CHECK(mount(from, to, NULL, MS_SILENT | MS_BIND | MS_REC, NULL) == 0);
+    int fd = creat(file, 0600);
+    CHECK(fd >= 0 && close(fd) == 0 && unlink(file) == 0);
+    CHECK(creat("/newroot/var/tmp/sandbox", 0600) == -1 && errno == EROFS);
+    CHECK(umount2("/newroot", MNT_DETACH) == 0);
+    phase = before;
+}
+
 /* `empty`: the new root is a file system of its own, as with bwrap --tmpfs /. */
 static int inside(int empty) {
     struct stat st;
@@ -152,6 +296,7 @@ static int inside(int empty) {
     CHECK(mount("newroot", "newroot", NULL, MS_MGC_VAL | MS_SILENT | MS_BIND | MS_REC, NULL) == 0);
     CHECK(mkdir("oldroot", 0755) == 0);
     CHECK(syscall(SYS_pivot_root, "/tmp", "oldroot") == 0 && chdir("/") == 0);
+    if (!empty) whole();
     if (empty) {
         /* Reproduce #2481 before testing other stacked mounts. */
         phase = "bwrap --tmpfs / at /newroot";
@@ -199,9 +344,8 @@ static int inside(int empty) {
     CHECK(mkdir("/newroot/tmp/a", 0755) == 0 && mkdir("/newroot/tmp/a/lib", 0755) == 0);
     bind_to("/oldroot/usr/lib", "/newroot/tmp/a/lib", 0);
     CHECK(stat("/newroot/tmp/a/lib/x86_64-linux-gnu", &st) == 0);
-    /* LXE refuses this to root: its containers count on the mounts below. */
-    if (!root) bind_to("/oldroot/usr", "/newroot/tmp/a", MS_RDONLY);
-    CHECK(root || (stat("/newroot/tmp/a/bin", &st) == 0 && stat("/newroot/tmp/a/lib/x86_64-linux-gnu", &st) == 0));
+    bind_to("/oldroot/usr", "/newroot/tmp/a", MS_RDONLY);
+    CHECK(stat("/newroot/tmp/a/bin", &st) == 0 && stat("/newroot/tmp/a/lib/x86_64-linux-gnu", &st) == 0);
     CHECK(mount("oldroot", "oldroot", NULL, MS_SILENT | MS_REC | MS_PRIVATE, NULL) == 0);
     CHECK(umount2("oldroot", MNT_DETACH) == 0);
     CHECK(chdir("/newroot") == 0 && syscall(SYS_pivot_root, ".", ".") == 0);
@@ -259,6 +403,7 @@ static int run(int empty, int own) {
     if (!pid) {
         if (getuid() == 0 && !root) CHECK(setresgid(1000, 1000, 1000) == 0 && setresuid(1000, 1000, 1000) == 0);
         CHECK(root || !limited());
+        CHECK(mkdtemp(folder));
         CHECK((proc = open("/proc", O_PATH)) >= 0);
         if (own) {
             CHECK((multiplexer = posix_openpt(O_RDWR | O_NOCTTY)) >= 0 && unlockpt(multiplexer) == 0);
@@ -267,7 +412,7 @@ static int run(int empty, int own) {
             char byte;
             int name = open(terminal, O_PATH);
             CHECK(name >= 0 && read(name, &byte, 1) == -1 && errno == EBADF && close(name) == 0);
-            name = ioctl(multiplexer, TIOCGPTPEER, O_PATH);
+            name = ioctl(multiplexer, TIOCGPTPEER, O_PATH | O_RDWR);
             CHECK(name == -1 || (write(name, "x", 1) == -1 && close(name) == 0));
         }
         pid_t child = syscall(SYS_clone, CLONE_NEWNS | CLONE_NEWUTS | (root ? 0 : CLONE_NEWUSER) | CLONE_NEWPID
@@ -276,7 +421,7 @@ static int run(int empty, int own) {
         if (!child) _exit(inside(empty));
         int status;
         if (own) CHECK(close(multiplexer) == 0);
-        CHECK(waitpid(child, &status, 0) == child);
+        CHECK(waitpid(child, &status, 0) == child && rmdir(folder) == 0);
         _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
     }
     int status;
@@ -290,7 +435,7 @@ int main(void) {
     if (run(0, 0) || run(1, 0) || run(0, 1)) return 1;
     if (getuid() == 0 && limited()) {
         root = 1;
-        if (run(0, 0) || run(0, 1)) return 1; /* A second tmpfs over a mount is not for root, either. */
+        if (run(0, 0) || run(1, 0) || run(0, 1)) return 1;
     }
     puts("linux_sandbox: PASS");
     return 0;

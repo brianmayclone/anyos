@@ -612,7 +612,7 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
     if devices::mounted(file) && mode & 2 != 0 && mounts::proc_mount_id(path) != 0 {
         return linux_err(30); // EROFS
     }
-    if mode & 2 != 0 && matches!(file, PING_RANGE | IP_FORWARD) && mounts::readonly_sysctls(path) {
+    if mode & 2 != 0 && !proc_is_link(file) && mounts::readonly_proc(mounts::proc_mount_id(path)) {
         return linux_err(30);
     }
     let renames = file == LINUX_PROC_PID_COMM && visible_proc_node(path).is_some_and(|(_, tid)| can_rename(tid));

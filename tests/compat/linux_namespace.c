@@ -466,9 +466,11 @@ static int nested_tmpfs_child(void) {
     snprintf(fd_name, sizeof(fd_name), "/proc/self/fd/%d", target);
     CHECK(!mount("tmpfs", fd_name, "tmpfs", MS_NOSUID | MS_NODEV, "size=4096,mode=0700"));
     CHECK(!close(target));
-    // Stacking must preserve the namespace root and existing child mounts.
+    // Stacking must preserve the namespace root and bring back child mounts.
     CHECK(mount("tmpfs", "/", "tmpfs", 0, NULL) == -1 && errno == EPERM);
-    CHECK(mount("tmpfs", "/newroot/parent", "tmpfs", 0, NULL) == -1 && errno == EBUSY);
+    CHECK(!mount("tmpfs", "/newroot/parent", "tmpfs", 0, NULL));
+    CHECK(access(path, F_OK) == -1 && errno == ENOENT);
+    CHECK(!umount2("/newroot/parent", MNT_DETACH) && !access(path, F_OK));
     CHECK(rename(disk, moved) < 0 && errno == EBUSY);
     CHECK(rmdir(disk) < 0 && errno == EBUSY);
     const char *data = "/newroot/parent/covered/data";
