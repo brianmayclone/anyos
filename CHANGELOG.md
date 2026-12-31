@@ -74,6 +74,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Windows programs
 
 - 32-bit Windows DLLs can release cached C++ type names when they unload without a separately installed Visual C++ runtime. The built-in runtime also copies and releases exception messages (#3040).
+- Windows installers that append a file name to a directory keep the final backslash when normalizing the directory with PathAllocCanonicalize or PathCchCanonicalizeEx (#3044).
 - Windows installers can look up more than 16 kinds of controls in one XML query. The limit remains 32 steps in total (#3042).
 - 32-bit .NET programs can wait for a program that they started (#3034).
 - Windows programs can start another program by its name when they say in which folder it is (#3032).

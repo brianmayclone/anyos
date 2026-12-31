@@ -54,7 +54,10 @@ static long resolve(const u16 *in, u32 flags, u16 **out, size_t *units) {
         return result;
     }
     size_t n = length(work, ROOM);
-    if (flags & TRAILING_SLASH && n && work[n - 1] != '\\') work[n++] = '\\', work[n] = 0;
+    // A caller may concatenate a child name directly to a directory.
+    // Preserve an explicit final separator after normalizing the input.
+    int trailing = (flags & TRAILING_SLASH) || (given && text[given - 1] == '\\');
+    if (trailing && n && work[n - 1] != '\\') work[n++] = '\\', work[n] = 0;
     // A path beyond MAX_PATH needs the prefix, unless the process does without.
     if (flags & EXTENDED || (n >= SHORT && !(flags & LONG_PROCESS))) n = extend(work, n);
     if (n >= limit) {
