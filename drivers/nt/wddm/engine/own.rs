@@ -163,6 +163,9 @@ impl<G: Ground> Engine<G> {
             return Ok(());
         }
         let mut list = Vec::new();
+        if self.books.allocations.get(&id).is_some_and(|a| a.told) {
+            list.push(Operation::Residency { allocation: id, at: None });
+        }
         for range in &ranges {
             paging::view(&mut list, &self.books, None, range, None)?;
         }

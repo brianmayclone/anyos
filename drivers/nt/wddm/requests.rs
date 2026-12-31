@@ -35,6 +35,8 @@ unsafe fn copy<T: Copy>(from: *const T) -> Option<T> {
 unsafe extern "win64" fn new(wish: *mut DriverAllocation) -> u32 {
     let Some(mut own) = copy(wish) else { return INVALID };
     let status = engine(|e| Machine::status(&e.driver_allocation(&mut own))).unwrap_or(INVALID);
+    let (context, bytes, kind, segments, flags) = (own.context, own.size, own.kind, own.segments, own.flags);
+    crate::serial_println!("NT display: memory for context {:#x}: {:#x} bytes, kind {:#x}, segments {:#x}, flags {:#x}", context, bytes, kind, segments, flags);
     if status == 0 {
         wish.write_unaligned(own);
     } else {

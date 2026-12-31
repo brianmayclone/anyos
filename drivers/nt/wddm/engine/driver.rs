@@ -8,7 +8,7 @@
 use super::{
     super::memory::{
         self,
-        abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate},
+        abi::{protect, AllocationInfo, DriverAllocation, DriverMap, DriverRange, DriverUpdate, TELL_PLACE},
         paging::Operation,
         space::What,
         tables::Place,
@@ -60,6 +60,7 @@ impl<G: Ground> Engine<G> {
         let id = self.hold_pages(program, &info, &mut None)?;
         if let Some(a) = self.books.allocations.get_mut(&id) {
             a.inner = true;
+            a.told = wish.flags & TELL_PLACE != 0;
         }
         let there = self.memory.want(id).map_err(Error::from).and_then(|steps| self.steps(&steps));
         if let Err(why) = there {
@@ -134,6 +135,10 @@ impl<G: Ground> Engine<G> {
             let at = self.memory.place(id).ok_or(INVALID)?;
             let (address, views) = self.lasting(id, at)?;
             list.extend(views);
+            // Without it the driver takes the start of the card's memory for its place.
+            if self.books.allocations[&id].told {
+                list.push(Operation::Residency { allocation: id, at: Some(at) });
+            }
             first.push(Operation::Init { allocation: id, at, address });
         }
         list.append(&mut first);

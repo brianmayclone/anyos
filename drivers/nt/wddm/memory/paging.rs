@@ -53,7 +53,10 @@ pub enum Operation {
     /// The driver writes what its own memory starts with. `address`: where the
     /// system sees it.
     Init { allocation: u32, at: Place, address: u64 },
-    /// The same with data of the driver at `private`, which it keeps meanwhile
+    /// The driver hears where memory is now that the card uses without page tables, or
+    /// that it goes away.
+    Residency { allocation: u32, at: Option<Place> },
+    /// Like `Init`, with data of the driver at `private`, which it keeps meanwhile
     Context { address: u64, bytes: u64, private: u64, private_bytes: u32 },
 }
 

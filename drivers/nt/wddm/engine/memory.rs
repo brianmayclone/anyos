@@ -60,7 +60,7 @@ impl<G: Ground> Engine<G> {
             Some((pages, list)) => {
                 let visible = info.flags & VISIBLE != 0;
                 let a = Allocation {
-                    owner, bytes, handle: info.handle, opened: 0, inner: false, visible, kept: 0, resource: 0, seen: None, pages,
+                    owner, bytes, handle: info.handle, opened: 0, inner: false, told: false, visible, kept: 0, resource: 0, seen: None, pages,
                     foreign: foreign.take(), list, physical: info.flags & PHYSICAL != 0,
                 };
                 self.books.allocations.insert(id, a);

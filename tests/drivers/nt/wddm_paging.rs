@@ -119,6 +119,7 @@ impl Card {
                 Operation::Detach { at, bytes, .. } => {
                     (0..bytes / PAGE).for_each(|i| assert!(self.aperture.remove(&(at.offset / PAGE + i)).is_some()));
                 }
+                Operation::Residency { .. } => {}
                 Operation::Init { allocation, address, .. } => {
                     for i in 0..pages[allocation].len() as u64 {
                         let to = self.find(None, address + i * PAGE).unwrap();
