@@ -35,6 +35,15 @@ pub fn about(id: [u16; 2]) -> Option<About> {
     read(core::str::from_utf8(&choice(&folder(id))).ok()?)
 }
 
+/// Whether a driver starts right after its installation. The others are only stored
+/// or wait for an answer, so the screen cannot turn dark. `id` as in `10DE:2B85`.
+pub fn starts_at_once(id: &str) -> bool {
+    let number = |text| u16::from_str_radix(text, 16).ok();
+    id.split_once(':')
+        .and_then(|(vendor, device)| Some([number(vendor)?, number(device)?]))
+        .is_some_and(|id| attempts::rule(id) == Rule::Itself)
+}
+
 /// What programs say about the stored driver
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
@@ -81,6 +90,11 @@ mod tests {
     use super::*;
     use attempts::Record;
 
+    #[test]
+    fn only_some_drivers_start_at_once() {
+        assert!(starts_at_once("1AF4:1050"));
+        assert!(["1002:744C", "8086:46A6", "", "1af4", "1af4:x"].iter().all(|id| !starts_at_once(id)));
+    }
     #[test]
     fn the_record_decides_unless_it_is_about_another_version() {
         let known = |answer, state| Kept::Known(Record::new([0x1002, 0x744c], [1; 32], answer).with(state));

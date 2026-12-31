@@ -329,9 +329,9 @@ fn render() {
     }
 }
 
-/// A graphics driver is being installed and tested.
+/// A graphics driver is being installed and starts right after that.
 pub(super) fn tests_picture(item: &Item) -> bool {
-    item.state == State::Installing && matches!(&item.kind, Kind::Driver(d) if d.class[0] == 3)
+    item.state == State::Installing && matches!(&item.kind, Kind::Driver(d) if d.class[0] == 3 && libdevices::about::starts_at_once(&d.id))
 }
 
 fn open(rows: u32) -> View {
