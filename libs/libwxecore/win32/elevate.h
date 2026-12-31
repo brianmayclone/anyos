@@ -6,7 +6,8 @@
 // Included by children.c.
 #pragma once
 #ifdef _M_IX86
-#define WxeElevate(op, packet, mode) wxe_call(0x341, op, (u32)(uintptr_t)(packet), mode, 0)
+// The upper half of the answer is the handle of the started process.
+#define WxeElevate(op, packet, mode) wxe_call_wide(0x341, op, (uintptr_t)(packet), mode, 0)
 #else
 DISPATCH_IMPORT uint64_t WxeElevate(u32 op, const void *packet, u32 mode);
 #endif

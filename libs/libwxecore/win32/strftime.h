@@ -43,7 +43,6 @@ static const char *const time_months[] = {
     "September", "October", "November", "December"
 };
 
-#ifndef _M_IX86
 DISPATCH_IMPORT void *malloc(size_t);
 
 // MSVC's time facets own these strings and free them with the CRT allocator.
@@ -110,7 +109,6 @@ static TimeSnapshot *snapshot(void) {
 }
 __declspec(dllexport) void *_Gettnames(void) { return snapshot(); }
 __declspec(dllexport) void *_W_Gettnames(void) { return snapshot(); }
-#endif
 
 // All recursive calls use literal patterns, with no user-controlled nesting.
 static int time_format(TimeBuffer *b, const char *fmt, const CrtTime *t) {

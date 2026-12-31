@@ -197,12 +197,8 @@ static uint32_t reference_read(ClassStream *stream, Guid *key, ObjectReference *
     return got == rest ? 0 : 0x8003001eu; // STG_E_READFAULT
 }
 
-static uint32_t marshal_write(ClassStream *stream, const Guid *iid, Object *obj,
-                              unsigned context, void *reserved, unsigned flags, Guid *key) {
-    if (!stream || !iid || !obj || reserved)
-        return INVALID_ARG;
-    if (context != 3 || flags > 1)
-        return NOT_IMPL;
+// Enters an interface into the table under a new key.
+static uint32_t marshal_put(const Guid *iid, Object *obj, unsigned flags, Guid *key) {
     unsigned apartment, owner;
     uint32_t hr = caller(&apartment, &owner);
     if (hr)
@@ -235,6 +231,26 @@ static uint32_t marshal_write(ClassStream *stream, const Guid *iid, Object *obj,
         held->vt->release(held);
         return 0x8007000eu;
     }
+    return 0;
+}
+static uint32_t marshal_get(const Guid *key, const Guid *iid, void **out) {
+    struct MarshalEntry *lease;
+    Object *obj = marshal_take(key, 0, &lease);
+    if (!obj)
+        return sta_unmarshal(key, iid, out);
+    uint32_t hr = obj->vt->query(obj, iid, out);
+    marshal_drop(lease);
+    return hr;
+}
+static uint32_t marshal_write(ClassStream *stream, const Guid *iid, Object *obj,
+                              unsigned context, void *reserved, unsigned flags, Guid *key) {
+    if (!stream || !iid || !obj || reserved)
+        return INVALID_ARG;
+    if (context != 3 || flags > 1)
+        return NOT_IMPL;
+    uint32_t hr = marshal_put(iid, obj, flags, key);
+    if (hr)
+        return hr;
     hr = WriteClassStm(stream, key);
     if (hr)
         marshal_revoke(key);
@@ -276,13 +292,7 @@ CoUnmarshalInterface(ClassStream *stream, const Guid *iid, void **out) {
         made->vt->release(made);
         return hr;
     }
-    struct MarshalEntry *lease;
-    Object *obj = marshal_take(&key, 0, &lease);
-    if (!obj)
-        return sta_unmarshal(&key, iid, out);
-    hr = obj->vt->query(obj, iid, out);
-    marshal_drop(lease);
-    return hr;
+    return marshal_get(&key, iid, out);
 }
 
 uint32_t WIN(CoReleaseMarshalData, 4) CoReleaseMarshalData(ClassStream *stream) {

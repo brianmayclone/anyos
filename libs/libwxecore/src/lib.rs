@@ -13,7 +13,13 @@ pub use libshelllink as shell_link;
 pub mod program_check;
 pub mod file_types;
 #[cfg(not(feature = "host"))]
+mod older_installations;
+#[cfg(not(feature = "host"))]
+mod shared_folders;
+#[cfg(not(feature = "host"))]
 pub mod start_menu;
+#[cfg(not(feature = "host"))]
+mod uninstall;
 #[cfg(not(feature = "host"))]
 mod http;
 
@@ -51,6 +57,8 @@ mod registry_store;
 mod typelib_registry;
 #[cfg(not(feature = "host"))]
 mod keyboard_layouts;
+#[cfg(not(feature = "host"))]
+mod network_order;
 #[cfg(not(feature = "host"))]
 mod time_zones;
 #[cfg(not(feature = "host"))]

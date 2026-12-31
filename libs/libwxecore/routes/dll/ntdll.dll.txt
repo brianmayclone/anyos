@@ -123,6 +123,7 @@ NtUnmapViewOfSection=forward:wxegdi.dll!NtUnmapViewOfSection
 ZwQueryVirtualMemory=forward:wxegdi.dll!NtQueryVirtualMemory
 RtlDestroyHeap=forward:wxegdi.dll!RtlDestroyHeap
 RtlNtStatusToDosError=forward:wxegdi.dll!RtlNtStatusToDosError
+RtlGetLastNtStatus=forward:wxegdi.dll!RtlGetLastNtStatus
 RtlNtStatusToDosErrorNoTeb=forward:wxegdi.dll!RtlNtStatusToDosErrorNoTeb
 NtCreateFile=forward:wxegdi.dll!NtCreateFile
 ZwCreateFile=nt:0x000e

@@ -1,17 +1,15 @@
 // Product queries that name an installation context (Windows Installer 3.0).
-// WXE has one inventory. The package itself tells whether it belongs to the
-// machine or to the user.
+// The installer tells for whom it has installed a product, see context() in
+// src/msi/worker.rs. An imported inventory only knows products of the machine.
 enum { CONTEXT_USER = 2, CONTEXT_MACHINE = 4, CONTEXT_ALL = 7 };
 
 static unsigned product_context(const Unit *product, unsigned *context) {
-    Unit package[256], scope[8];
-    unsigned size = 8;
+    Unit package[256];
     *context = CONTEXT_MACHINE;
     unsigned status = local_package(product, package);
     if (status)
         return indexed_product(product) ? 0 : status;
-    status = property_row(package, L"ALLUSERS", scope, &size);
-    if (status == UNKNOWN_PROPERTY || (!status && !*scope))
+    if (package[254] == CONTEXT_USER)
         *context = CONTEXT_USER;
     return 0;
 }

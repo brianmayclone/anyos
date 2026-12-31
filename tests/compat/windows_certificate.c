@@ -27,6 +27,7 @@ API int CertVerifyTimeValidity(const U *, const void *);
 API const Oid *CryptFindOIDInfo(U, const void *, U);
 API int CryptDecodeObject(U, const char *, const B *, U, U, void *, U *);
 API const Context *CertFindCertificateInStore(H, U, U, U, const void *, const Context *);
+API int CertStrToNameA(U, const char *, U, void *, B *, U *, const char **);
 API int CertStrToNameW(U, const W *, U, void *, B *, U *, const W **);
 API int CryptFormatObject(U, U, U, void *, const char *, const B *, U, void *, U *);
 API U CertNameToStrW(U, const Blob *, U, W *, U);
@@ -250,6 +251,10 @@ void mainCRTStartup(void) {
     CHECK(CertStrToNameW(1, L"", 3, NULL, buffer, &n, NULL) && n == 2 && buffer[0] == 0x30 && !buffer[1]);
     static const W bad[] = L"CN=a, bad";
     CHECK(!CertStrToNameW(1, bad, 3, NULL, NULL, &n, &where) && GetLastError() == 0x80092023 && where == bad + 6);
+    static const char narrow[] = "CN=a, bad", *spot;
+    CHECK(!CertStrToNameA(1, narrow, 3, NULL, NULL, &n, &spot) && GetLastError() == 0x80092023 && spot == narrow + 6);
+    n = sizeof buffer;
+    CHECK(CertStrToNameA(1, "C=US", 3, NULL, buffer, &n, &spot) && !spot && n == 15 && buffer[13] == 'U');
     CHECK(!CertStrToNameW(1, L"CN=\"a", 3, NULL, NULL, &n, NULL) && GetLastError() == 0x80092023);
     CHECK(!CertStrToNameW(1, L"C=Germany", 3, NULL, NULL, &n, NULL) && GetLastError() == 0x80092022);
     CHECK((member = CertFindCertificateInStore(root, 1, 0, 0, NULL, NULL)) && CertFreeCertificateContext(member));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// STATIC as a window of its own: splash pictures, and receivers of messages
-// whose procedure the program replaces. Inside another window the desktop
-// draws this class.
+// STATIC as a window of its own: splash pictures, receivers of messages whose
+// procedure the program replaces, and boxes for other windows. The desktop
+// draws the others, see own_static_box.
 #include "control_kit.h"
 #include "static_box.h"
 int __stdcall DrawIconEx(uintptr_t, int, int, uintptr_t, int, int, u32, uintptr_t, u32);

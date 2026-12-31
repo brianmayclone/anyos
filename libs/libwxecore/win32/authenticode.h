@@ -65,6 +65,9 @@ typedef struct {
     const Bytes *purposes;
     // For WINTRUST_SIGNATURE_SETTINGS, NULL without them
     AuthChoice *choice;
+    // Last list of the time stamp authority that ended in 2025. The one of today
+    // has the same name and another key, so each list counts only for its own.
+    Bytes timestamp2010_crl;
 } AuthStore;
 // SHA-256 values that the signature of an MSIX package covers.
 typedef struct {

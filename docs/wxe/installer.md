@@ -670,8 +670,10 @@ assignment directly.
 
 Type 321 runs an immediate DLL action with FirstSequence and Continue.
 The session retains property changes when the DLL returns an error.
-Failure to load the DLL, resolve its entry point or prepare its thread
-state still fails the action. The 32-bit helper applies Continue before
+Failure to load the DLL or prepare its thread state still fails the
+action. A function that the DLL does not export is passed over like one
+that fails, because the package of Citrix Workspace names such a function
+and installs on Windows. The 32-bit helper applies Continue before
 returning changed properties to a 64-bit caller.
 
 Build the direct-call fixture with
@@ -684,8 +686,9 @@ a separate action without Continue still reports 1602.
 A type 65 DLL action uses Continue without FirstSequence. When it precedes
 a required immediate DLL in the early plan, WXE calls it before that DLL
 and keeps its property changes. A type 65 action alone does not extend the
-early plan. Only the return value of an invoked function is ignored.
-Loading the module and resolving the entry point must still succeed.
+early plan. The return value of the function and its absence are ignored.
+Loading the module must still succeed. `windows_msi_missing_entry.c` checks
+this with a package that `msi_database.py` writes without further tools.
 
 Calling `MsiDoActionW(session, L"AppSearch")` uses the same lookup engine
 as package installation. The caller handles read-only folder queries and
@@ -721,11 +724,14 @@ probe as well. Place `RequireFlag.msi` at `C:\multi.msi` and
 check cancellation, property propagation, installation and removal.
 
 Use `--scheduled-cost` with that layout to check DLL calls after
-`CostFinalize`. For flat features without a Condition table the live
+`CostFinalize`. For flat features the live
 session accepts `ADDLOCAL=ALL` and includes all positive feature levels.
 Named selections and explicit selection in a feature hierarchy remain
 unsupported in this pass. The transaction planner still verifies the
-installation and removal independently.
+installation and removal independently. Without
+`ADDLOCAL`, a row of the Condition table gives its feature another level while
+its condition is true. Two such rows with different levels are refused, as the
+table has no order (`windows_msi_feature_level.c`).
 
 The test DLL checks `CostingComplete` and `PrimaryVolumeSpaceRequired`.
 The default selection uses 495 bytes (one 512-byte unit). Adding the
@@ -2028,10 +2034,71 @@ On 30 December 2026 the same setup ran online on a guest based on 0.6.9436.
 .NET Framework 4.8 and every other prerequisite installed with status 0. The
 main program starts with the 32-bit runtime of .NET 8 and reads the packages of
 Workspace. Its window shows the welcome page, the license and the choice of
-add-ons, and all of them can be used with the mouse. The installation then ends
-at the first package, `RIInstaller.msi`, with status 1620: the installer of WXE
-does not know every action that this package uses. Workspace is not installed.
+add-ons, and all of them can be used with the mouse. Twelve components install,
+and the setup ends with status 0. The driver of App Protection is refused, as
+WXE loads no kernel drivers. The custom actions that register performance
+counters and set up the filter of App Protection return 1603, and the setup
+continues. It cannot start Workspace at its end, because it looks for the
+process of a Windows shell (#3035).
 The test ran as root on a prepared disk.
+
+On 31 December 2026 the setup was started with a double click in Downloads.
+
+- An account that manages the computer: after the password the setup installs
+  .NET 8, the Visual C++ runtimes and WebView2. The setup of .NET Framework 4.8
+  ends with status 0 without installing anything, because the reported version
+  of Windows includes it. See `managed.md` for the switch that it needs. The
+  package `GenericUSB.msi` stores its driver, tries to start it and ends with
+  1603 when that is refused. The whole setup then ends.
+- Password refused: the setup ends without a message.
+- An account without these rights: no password, the setup installs for the
+  current user. The first package installs, the second one,
+  `ICAWebWrapper.msi`, is not supported in this form yet and ends with 1620.
+
+### Packages for the current user
+
+A package without `ALLUSERS=1` that is installed by an account without
+administrator rights belongs to this account (`src/msi/store.rs`):
+
+| Part | Place |
+| --- | --- |
+| Package, receipt and lists | `AppData\Local\Microsoft\Installer` in the profile |
+| Files | Where the package puts them, with the rights of the account |
+| Registry rows with root -1 or 0 | `HKEY_CURRENT_USER` |
+| Shortcuts | Start menu and desktop of this account |
+
+Queries find the products of the account first, then those for all users. An
+upgrade only replaces a product of the same kind. Administrators never read a
+package from a profile, since its owner can change it there. They still
+install every package for all users
+([test](../../tests/compat/windows_msi_personal.c)).
+
+### Drivers in an INF
+
+`InstallHinfSection` copies the files of a section and carries out `DelFiles`,
+`AddService` and `DelService`. The entry of a driver (types 1 and 2) is stored
+like on Windows without the device. `StartService` answers with
+`ERROR_DRIVER_BLOCKED` (1275), its state stays stopped, and nothing loads it
+when the computer starts. Only an administrator can create such an entry. A
+section changes nothing if a row is not supported, such as `AddReg` or
+`Security` below a service, or if the account may not create services ([test](../../tests/compat/windows_oem_inf.c)).
+
+### Smaller rules
+
+- `NoImpersonate` (2048) and `HideTarget` (8192) change nothing in an immediate
+  action ([test](../../tests/compat/windows_msi_missing_entry.c)).
+- `[~]text[~]` in the Registry table is a list with one string, `[~][~]` an
+  empty list.
+- `GetExitCodeProcess` tells the exit code as soon as the program has announced
+  it. A caller that waits for the end of the output can ask right away
+  ([test](../../tests/compat/windows_exit_after_output.c)).
+
+`Receiver.exe` starts with its icon in the menu bar. `SelfService.exe` opens the
+Workspace window with its welcome page, which WebView2 shows. The field for the
+store address takes the focus, text and the Tab key. No address was sent.
+The page needs three things of a 32-bit program: the size of a shared section
+from `NtQuerySection`, a STATIC window that can hold a window of the program,
+and `SetParent` for the window of the browser process, see `ui.md`.
 
 A section of a file accepts `PAGE_EXECUTE_READ` like `PAGE_READONLY`. Its
 views stay without the right to execute. `LoadLibrary` maps a 32-bit program

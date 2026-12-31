@@ -12,6 +12,7 @@ typedef uintptr_t DispatchHandle;
 #define DISPATCH_PORT  ((DispatchHandle)0x53000000)
 #define DISPATCH_TIMER ((DispatchHandle)0x54000000)
 #define DISPATCH_QUEUE_TIMER ((DispatchHandle)0x55000000)
+#define DISPATCH_JOB ((DispatchHandle)0x5c000000)
 #define DISPATCH_IMPORT
 #define dispatch_close CloseHandle
 #define dispatch_wait WaitForSingleObject
@@ -27,9 +28,6 @@ typedef uint16_t u16;
 int close_keyed_event(DispatchHandle);
 int close_afd(DispatchHandle);
 #define DISPATCH_JOB ((DispatchHandle)0x5c00000000)
-int valid_job_port(DispatchHandle);
-void poll_jobs(DispatchHandle);
-int close_job(DispatchHandle);
 #define DISPATCH_CHILD ((DispatchHandle)0x5100000000)
 #define DISPATCH_TOKEN ((DispatchHandle)0x5a00000000)
 #define DISPATCH_PORT  ((DispatchHandle)0x5300000000)
@@ -48,6 +46,9 @@ int close_token(DispatchHandle);
 int wxe_duplicate_token(uintptr_t source, uintptr_t handle, uintptr_t target, uintptr_t *out, uint32_t access,
                         int inherit, uint32_t flags);
 int close_port(DispatchHandle);
+int valid_job_port(DispatchHandle);
+void poll_jobs(DispatchHandle);
+int close_job(DispatchHandle);
 int close_timer(DispatchHandle);
 u32 wait_timer(DispatchHandle, u32);
 int close_child(DispatchHandle);

@@ -150,11 +150,79 @@ int wxe_http_target(const u16 *input, u16 host[254], u16 *port, int *secure, u16
     return 0;
 }
 
+// Text that is counted first and written as far as it fits.
+typedef struct { void *out; u32 width, used, room; int escape; } Joined;
+static void join_unit(Joined *j, u32 c) {
+    if (j->used < j->room) {
+        if (j->width == 1) ((unsigned char *)j->out)[j->used] = (unsigned char)c;
+        else ((u16 *)j->out)[j->used] = (u16)c;
+    }
+    ++j->used;
+}
+// One character, whose second half may be next. Returns whether it was used.
+static u32 join_escaped(Joined *j, u32 c, u32 next) {
+    static const char digits[] = "0123456789ABCDEF";
+    u32 count = 1, pair = 0;
+    int unsafe = c <= 32 || c >= 127;
+    for (const char *p = "\"<>^`{|}\\"; *p; ++p) unsafe |= c == (u32)*p;
+    if (!unsafe) {
+        join_unit(j, c);
+        return 0;
+    }
+    if (c >= 0xd800 && c < 0xdc00 && next >= 0xdc00 && next < 0xe000) {
+        c = 0x10000 + ((c - 0xd800) << 10) + next - 0xdc00;
+        pair = 1;
+    }
+    unsigned char bytes[4] = {(unsigned char)c};
+    if (c >= 128) {
+        count = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+        for (u32 k = count; k-- > 1; c >>= 6) bytes[k] = 0x80 | (c & 63);
+        bytes[0] = (unsigned char)((0xf00 >> count) | c);
+    }
+    for (u32 k = 0; k < count; ++k) {
+        join_unit(j, '%');
+        join_unit(j, digits[bytes[k] >> 4]);
+        join_unit(j, digits[bytes[k] & 15]);
+    }
+    return pair;
+}
+static void join(Joined *j, const u16 *s, u32 n, int escape) {
+    for (u32 i = 0; i < n; ++i) {
+        if (escape && j->escape) i += join_escaped(j, s[i], i + 1 < n ? s[i + 1] : 0);
+        else join_unit(j, s[i]);
+    }
+}
+static u32 hex(u32 c) {
+    if (c - '0' < 10) return c - '0';
+    c |= 32;
+    return c - 'a' < 6 ? c - 'a' + 10 : 16;
+}
+// A component as the caller wants it. Decoding turns %xx into the character
+// with that number. An encoded zero stays as it is, for it would end the text.
+static u32 component(Url url, Part part, int decode, int escape, void *out, u32 room) {
+    Joined j = {out, url.width, 0, room, 0};
+    const u32 end = part.at + part.len;
+    for (u32 i = part.at; i < end; ++i) {
+        u32 c = unit(url, i);
+        const u32 high = decode && c == '%' && end - i > 2 ? hex(unit(url, i + 1)) : 16;
+        const u32 low = high < 16 ? hex(unit(url, i + 2)) : 16;
+        if (low < 16 && (high | low)) {
+            c = high << 4 | low;
+            i += 2;
+        }
+        if (escape) i += join_escaped(&j, c, i + 1 < end ? unit(url, i + 1) : 0);
+        else join_unit(&j, c);
+    }
+    return j.used;
+}
+
 static int crack(Url url, u32 flags, Components *out, int winhttp) {
-    const u32 reject_userpwd = 0x4000;
+    const u32 reject_userpwd = 0x4000, decode = 0x10000000, escape = 0x80000000u;
+    // WinINet decodes with ICU_ESCAPE as well, WinHTTP does the opposite.
+    const int decoded = (flags & (winhttp ? decode : decode | escape)) != 0, escaped = winhttp && (flags & escape);
     Parsed p = {0};
     int error = !out || out->size != sizeof *out ? 87 :
-                (flags & ~(winhttp ? reject_userpwd : 0)) ? 50 : split_url(&url, &p);
+                (flags & ~(decode | escape | (winhttp ? reject_userpwd : 0))) ? 50 : split_url(&url, &p);
     // Test the presence of the authority separator, including empty userinfo.
     if (!error && (flags & reject_userpwd) && p.user.at)
         error = 12005;
@@ -167,17 +235,23 @@ static int crack(Url url, u32 flags, Components *out, int winhttp) {
     struct Field {
         Part part;
         void **data;
-        u32 *len;
+        u32 *len, need;
     } fields[] = {
-#define PART(x) {p.x, &out->x, &out->x##_len}
+#define PART(x) {p.x, &out->x, &out->x##_len, p.x.len}
         PART(scheme), PART(host), PART(user), PART(password),
         PART(path),   PART(extra)
 #undef PART
     };
     for (u32 i = 0; i < 6; i++) {
+        // The scheme and the host are never encoded.
+        if (i > 1 && (decoded || escaped)) {
+            // What changes needs a buffer of the caller.
+            if (!*fields[i].data && *fields[i].len) error = 87;
+            fields[i].need = component(url, fields[i].part, decoded, escaped, NULL, 0);
+        }
         struct Field f = fields[i];
-        if (*f.data && *f.len <= f.part.len) {
-            *f.len = f.part.len + 1;
+        if (error != 87 && *f.data && *f.len <= f.need) {
+            *f.len = f.need + 1;
             error = 122;
         }
     }
@@ -195,16 +269,15 @@ static int crack(Url url, u32 flags, Components *out, int winhttp) {
         const unsigned char *v = (const unsigned char *)url.input + url.width * f.part.at;
         if (*f.data) {
             unsigned char *dst = *f.data;
-            u32 bytes = f.part.len * url.width;
-            for (u32 j = 0; j < bytes; j++)
-                dst[j] = v[j];
+            u32 bytes = f.need * url.width;
+            component(url, f.part, i > 1 && decoded, i > 1 && escaped, dst, f.need);
             dst[bytes] = 0;
             if (url.width == 2)
                 dst[bytes + 1] = 0;
         } else {
             *f.data = f.part.len ? (void *)v : NULL;
         }
-        *f.len = f.part.len;
+        *f.len = f.need;
     }
     return 1;
 }
@@ -220,36 +293,6 @@ int WIN(WinHttpCrackUrl, 16) WinHttpCrackUrl(const u16 *input, u32 n, u32 flags,
 }
 
 // The reverse: a URL from its components, for HTTP and HTTPS.
-typedef struct { u16 *out; u32 used, room; int escape; } Joined;
-static void join_unit(Joined *j, u32 c) {
-    if (j->used < j->room) j->out[j->used] = (u16)c;
-    ++j->used;
-}
-static void join(Joined *j, const u16 *s, u32 n, int escape) {
-    static const char digits[] = "0123456789ABCDEF";
-    for (u32 i = 0; i < n; ++i) {
-        u32 c = s[i], count = 1;
-        int unsafe = c <= 32 || c >= 127;
-        for (const char *p = "\"<>^`{|}\\"; *p; ++p) unsafe |= c == (u32)*p;
-        if (!escape || !j->escape || !unsafe) {
-            join_unit(j, c);
-            continue;
-        }
-        if (c >= 0xd800 && c < 0xdc00 && i + 1 < n && s[i + 1] >= 0xdc00 && s[i + 1] < 0xe000)
-            c = 0x10000 + ((c - 0xd800) << 10) + s[++i] - 0xdc00;
-        unsigned char bytes[4] = {(unsigned char)c};
-        if (c >= 128) {
-            count = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-            for (u32 k = count; k-- > 1; c >>= 6) bytes[k] = 0x80 | (c & 63);
-            bytes[0] = (unsigned char)((0xf00 >> count) | c);
-        }
-        for (u32 k = 0; k < count; ++k) {
-            join_unit(j, '%');
-            join_unit(j, digits[bytes[k] >> 4]);
-            join_unit(j, digits[bytes[k] & 15]);
-        }
-    }
-}
 // Components with a pointer and no length end with their NUL.
 static u32 text_length(const u16 *s, u32 n) {
     if (s && !n) while (s[n]) ++n;
@@ -276,7 +319,7 @@ int WIN(WinHttpCreateUrl, 16) WinHttpCreateUrl(const Components *c, u32 flags, u
         SetLastError(error);
         return 0;
     }
-    Joined j = {out, 0, out ? *size : 0, flags == escape};
+    Joined j = {out, 2, 0, out ? *size : 0, flags == escape};
     join(&j, L"https", 4 + (u32)secure, 0);
     join(&j, L"://", 3, 0);
     if (c->user) {

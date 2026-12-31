@@ -100,6 +100,10 @@ pub(crate) fn windows_software(path: &str) -> bool {
     matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && scope(path) == Some(WINDOWS_RUNTIME) && setup_area(path)
 }
 
+/// Whether this belongs to the environment that all Windows programs share.
+pub(crate) fn shared_windows(path: &str) -> bool {
+    scope(path) == Some(WINDOWS_RUNTIME)
+}
 pub(super) fn scope(path: &str) -> Option<u32> {
     if path.split('/').any(|p| p == "..") {
         return classify(&super::path::normalize_path(path));
@@ -208,9 +212,15 @@ fn classify(path: &str) -> Option<u32> {
         if top.eq_ignore_ascii_case("opt") && parts.next().is_some_and(android) {
             return Some(SYSTEM_PARENT);
         }
+        // The kernel provides what is in here. Only shared memory with a name is
+        // made by programs of all accounts.
+        if top.eq_ignore_ascii_case("dev") {
+            let shared = parts.next().is_some_and(|d| d.eq_ignore_ascii_case("shm")) && parts.next().is_some();
+            return (!shared).then_some(LINUX_RUNTIME);
+        }
         // Per-user files, volatile data and mount points are not system software.
         if [
-            "tmp", "run", "dev", "sys", "proc", "home", "root", "mnt", "media",
+            "tmp", "run", "proc", "home", "root", "mnt", "media",
         ]
         .iter()
         .any(|d| d.eq_ignore_ascii_case(top))
@@ -220,40 +230,11 @@ fn classify(path: &str) -> Option<u32> {
         return Some(LINUX_RUNTIME);
     }
     if env.eq_ignore_ascii_case("wxe") {
-        let Some(dir) = parts.next() else {
-            return Some(WINDOWS_RUNTIME);
-        };
-        // Downloads are checked in the cache and then unpacked for all users.
-        if ["db", "cache"].iter().any(|d| d.eq_ignore_ascii_case(dir)) {
-            return Some(WINDOWS_RUNTIME);
-        }
-        if !dir.eq_ignore_ascii_case("drive_c") {
-            return None;
-        }
-        let Some(top) = parts.next() else {
-            return Some(WINDOWS_RUNTIME);
-        };
-        // System tasks can run shared Windows components at boot. Protect
-        // their directories and parents against replacement by other users.
-        if top.eq_ignore_ascii_case("Program Files") || top.eq_ignore_ascii_case("Program Files (x86)") {
-            return match parts.next() {
-                None => Some(WINDOWS_RUNTIME),
-                Some(dir) if dir.eq_ignore_ascii_case("Common Files") => Some(WINDOWS_RUNTIME),
-                _ => None,
-            };
-        }
-        if !top.eq_ignore_ascii_case("Windows") {
-            return None;
-        }
-        let Some(system) = parts.next() else {
-            return Some(WINDOWS_RUNTIME);
-        };
-        return ["System32", "SysWOW64"]
-            .iter()
-            .any(|d| d.eq_ignore_ascii_case(system))
-            .then_some(WINDOWS_RUNTIME);
+        return windows_folders::shared(parts).then_some(WINDOWS_RUNTIME);
     }
-    None
+    // Only administrators add something to the folder itself. Below, the rights
+    // of the files decide.
+    parts.next().is_none().then_some(SYSTEM_PARENT)
 }
 
 // Cache builders are narrowly scoped to their own output and temporary
@@ -406,6 +387,7 @@ fn own_grants(path: &str, uid: u16) -> bool {
     parts.next().is_some_and(|dir| dir == alloc::format!("{}", uid)) && parts.all(|p| p != "..")
 }
 
+mod windows_folders;
 #[cfg(any(test, feature = "kunit"))]
 pub(crate) mod setup_tests;
 #[cfg(feature = "kunit")]
@@ -462,7 +444,7 @@ pub(super) fn setup_removes(path: &str, owner: u16, directory: bool, link: bool)
 /// The rights of the files still count. A sandbox that it starts gets nothing.
 fn setup_may(path: &str, uid: u16) -> bool {
     use crate::task::users::windows_setup;
-    uid == windows_setup::UID && windows_setup::manages() && setup_area(path)
+    uid == windows_setup::UID && (windows_setup::manages() && setup_area(path) || windows_folders::service_profile(path))
 }
 
 fn setup_area(path: &str) -> bool {
@@ -603,7 +585,7 @@ pub(super) fn same_scope(a: &str, b: &str) -> bool {
     let shared = scope(a);
     shared == scope(b) && cache_builder(a) == cache_builder(b)
         && (shared != Some(WINDOWS_RUNTIME) || crate::task::scheduler::current_thread_uid() != UID
-            || setup_area(a) == setup_area(b))
+            || (setup_area(a) == setup_area(b) && windows_folders::service_profile(a) == windows_folders::service_profile(b)))
 }
 
 #[cfg(test)]
@@ -726,6 +708,10 @@ mod tests {
             "/System/var/lxe/staging/7",
             "/system/var/lxe/rootfs/etc/profile",
             "/System/var/lxe/rootfs/tmp/../usr/bin/gcc",
+            "/System/var/lxe/rootfs/dev",
+            "/System/var/lxe/rootfs/Dev/a",
+            "/System/var/lxe/rootfs/dev/shm",
+            "/System/var/lxe/rootfs/sys/fs/cgroup",
         ] {
             assert_eq!(scope(p), Some(LINUX_RUNTIME));
         }
@@ -745,6 +731,7 @@ mod tests {
             "/System/var/wxe/drive_c/Users/Documents",
             "/System/var/lxe/rootfs/home/user/doc",
             "/System/var/lxe/rootfs/root/.cache",
+            "/System/var/lxe/rootfs/dev/shm/a",
             "/System/var/lxe/staging/7/0",
             "/System/var/lxe-alt/rootfs/usr",
         ] {

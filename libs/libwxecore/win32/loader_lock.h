@@ -318,13 +318,7 @@ WIN(WxeLockedFree, 4) int WxeLockedFree(uintptr_t module) {
 // Do not report other mitigation flags unless the loader enforces them.
 enum { DEP_POLICY = 0, ASLR_POLICY = 1, OPTIONS_MASK = 5, EXTENSION_POINT_POLICY = 6,
        IMAGE_LOAD_POLICY = 10, DYNAMIC_CODE_POLICY = 2, STRICT_HANDLE_POLICY = 3, SIGNATURE_POLICY = 8, PREFER_SYSTEM32_IMAGES = 4 };
-// What holds for every PE32+ process: pages without execute rights never
-// run, allocations start at a random address, nothing loads AppInit or hook
-// DLLs into it. CreateProcess accepts exactly these creation options.
-const uint64_t wxe_mitigation_options[2] = {
-    1 | 1ull << 16 | 1ull << 32 | 1ull << 60, // DEP, bottom-up ASLR, extension points, System32 first
-    2ull << 28,                                // USER_SHADOW_STACKS_ALWAYS_OFF
-};
+extern const uint64_t wxe_mitigation_options[2]; // children.c
 extern u32 wxe_strict_handles; // dispatcher.c
 // Rules that the kernel keeps for this process, see kernel restrict.rs.
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);

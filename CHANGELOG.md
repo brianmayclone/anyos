@@ -4,6 +4,17 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Forger
+
+- Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
+- Without a 3D card, gravel, sand, grass and snow meet in smooth lines instead of a zigzag along the blocks. (#3080)
+- The middle of a sunflower stays with its petals in the wind, and its head is closed from behind. (#3081)
+- While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
+
+## 0.7.10701 (2026-12-31)
+
+Focus: Stabilize.
+
 ### Linux, Mac and Android programs
 
 - A program with several threads no longer ends when one of them writes to memory that another one gives back at that moment, shortly after a fork (#3058).
@@ -21,7 +32,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Shortcuts such as Ctrl+S, Ctrl+A and Ctrl+C reach Mac programs that use SWT, for example DBeaver. Until now such a program did not get them unless the menu with them was open (#2987).
 - Mac programs can use the existing single-byte output routine for one-byte writes. In host tests, jq 1.8.1 used less CPU time for JSON output on both Intel and ARM64 (#2224).
 - Android apps show text that they bring themselves in a web view, such as the notes of an episode, and its links work. Pictures from the network are still missing in it. The program that draws it cannot open files or connections. Pages from the network and pages with scripts still show the notice (#2901).
-- The experimental Android WebView reports vertical scroll positions and handles scrollTo, scrollBy and clearing a scrolled page (#2483).
+- The Android WebView reports vertical scroll positions and handles scrollTo, scrollBy and clearing a scrolled page (#2483).
 
 ### Surf
 
@@ -58,12 +69,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Pictures and text no longer smear while you scroll in a window that is too large for the screen, for example at a scaling of 200 % (#2813).
 - Programs with a large window, such as anyTrace, also open at a scaling of 200 % on a small screen (#2813).
 - anyMail shows short dates in your language, says when a folder has no messages, and only offers to mark messages as read or unread when that changes something (#2813).
-- Settings no longer claims to delete a Windows program when it only removes its entry from your apps. The program itself stays installed (#3065).
 - The app overview opens over a translucent, blurred background (#3072).
 - In Software Update, the arrows turn while anyOS checks for or installs updates. When a restart is needed, Restart now replaces Check for Updates, even if other updates are still available (#3071).
 - Sentences in the permission dialog and in the mail setup are no longer cut off, and the installer uses one name for the rescue account (#2813).
 - Search fields, combo boxes and fields with suggestions take umlauts, accents and other letters outside of plain ASCII, typed and pasted. They were dropped before (#3075).
 - The installer and Settings offer Spanish and Polish when their translations are installed. Spanish keyboards are available alongside the existing layouts (#3064). Their accent keys join with the next letter, as in á, ü or è. A space gives the accent itself (#2438).
+- Uninstall in Settings opens the uninstaller of a Windows program, instead of removing only its entry from your apps. If anyOS finds no uninstaller that certainly belongs to the program, it says so and offers to remove the entry (#3065).
+- A Windows program that you removed and installed again shows up among your apps again, also for accounts without administrator rights (#3065).
 - On first start, a pencil writes the welcome greeting once in the language chosen during installation. With reduced motion, the complete greeting appears immediately (#3061).
 - You can use anyOS in Polish. File, folder and message counts use Polish plural forms (#3063).
 - In the App Store, Get keeps keyboard focus and responds to clicks even when screenshots finish loading while the mouse button is down (#3027).
@@ -157,6 +169,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- Windows programs belong to the account that installs them. An old game that saves in its own program folder may no longer be able to do so.
 - 32-bit Windows DLLs can release cached C++ type names when they unload without a separately installed Visual C++ runtime. The built-in runtime also copies and releases exception messages (#3040).
 - Windows installers that append a file name to a directory keep the final backslash when normalizing the directory with PathAllocCanonicalize or PathCchCanonicalizeEx (#3044).
 - Windows installers can look up more than 16 kinds of controls in one XML query. The limit remains 32 steps in total (#3042).
@@ -182,6 +195,21 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - More 32-bit programs can reopen standard streams, handle Unicode paths, read environment variables, format numbered arguments and read console keys without echo (#2990, #2991, #2993, #2841).
 - Windows Installer checks property comparisons in launch conditions and accepts validated standard action references from merged modules (#2989, #3012).
 - Windows Installer waits for its worker to close the reply pipe after an installation, removal or error. Windows processes give native helpers already closing files up to 100 ms in total to finish on exit (#2992).
+- With a selection on the command line, the setup of Citrix Workspace 26.3.20 installs its programs, and Workspace opens the page where you enter the address of your company. A double click on the setup still ends with an error, because Citrix requires its own Windows driver for USB devices. Signing in to a server is untested (#2815).
+- An account without administrator rights can install Windows Installer packages that are made for the current user. No password is needed, and other accounts do not see the program (#3054).
+- Setup programs recognise an account that manages the computer. They ask for the password once and then continue with the needed rights (#2815).
+- Windows drivers in a setup are stored and listed as stopped. anyOS never starts them and tells the setup so (#2815).
+- 32-bit Windows programs download files from addresses with encoded characters such as %20 (#2815).
+- Older signatures of Microsoft are accepted again when their time stamp comes from the authority that Microsoft closed in 2025. Its list of withdrawn certificates is still checked (#2815).
+- A Windows program that reads the output of another one gets its exit code as soon as the program has announced its end (#2815).
+- 32-bit Windows programs can show web pages through WebView2 and hold windows of other programs inside their own (#2815).
+- Windows Installer packages can let you choose folders, search the disk and INI files, change INI files, start services and programs, register file types and keep values that belong to other products (#2815).
+- Large 32-bit setup programs, such as the offline installer of WebView2, no longer fail at random for lack of address space (#2815).
+- 32-bit .NET programs show icons and pictures from files. Before, a program with an icon of its own could stop at the start (#2815).
+- 32-bit Windows programs can share timers by name, watch folders for changes and calculate with decimal numbers of OLE Automation (#2815).
+- 32-bit Windows programs learn that no smart card reader is there instead of ending (#2815).
+- 32-bit services of Windows programs that leave their start function early stay running (#2815).
+- Windows programs belong to the group INTERACTIVE, so objects that a setup shares with the person at the desktop open again (#2967).
 
 ### anyOS Studio
 
@@ -210,10 +238,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Boughs and leaves give way to the wind, and a storm tears at them.
 - Boughs that grow past the trunk of another tree are twigs with needles, no longer flat dark plates.
 - With a 3D card, snow melts first where the sun shines and stays longer below trees and beside houses.
-- Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
-- Without a 3D card, gravel, sand, grass and snow meet in smooth lines instead of a zigzag along the blocks. (#3080)
-- The middle of a sunflower stays with its petals in the wind, and its head is closed from behind. (#3081)
-- While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
 
 ## 0.6.10009 (2026-12-30)
 

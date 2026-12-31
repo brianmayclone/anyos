@@ -33,6 +33,7 @@ struct PropertyMap {
 struct CostEntry {
     uint64_t bytes;
     unsigned directory, level, condition, selected;
+    unsigned costed_level, conditioned; // after the Condition table, and whether a row of it held
     int feature;
 };
 struct CostPlan {

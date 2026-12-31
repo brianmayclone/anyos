@@ -1081,7 +1081,7 @@ A process can address the windows of every process of the same user and session
   the owner ends, the sender's call returns 0. Programs of 32 and 64 bits reach
   each other. A 32-bit message loop learns together with its input that a call
   waits, so it asks the kernel nothing more.
-- **Containment** (64 bits only): `CreateWindowEx` with `WS_CHILD` and a foreign parent, and
+- **Containment**: `CreateWindowEx` with `WS_CHILD` and a foreign parent, and
   `SetParent` from either side, put a window with its own native surface inside a
   window of another process. The kernel stores the relation. The host process
   announces it with `CMD_SET_EMBEDDED`, and the compositor asks the kernel for the
@@ -1092,6 +1092,9 @@ A process can address the windows of every process of the same user and session
   top-level window is hidden, one per host process. Mouse input over
   it goes to that child, not to the hidden window. `SetWindowPos`, `MoveWindow`
   and `ShowWindow` from another thread or process reach the owner as requests.
+- Both widths can take part (`win32/foreign32.h` for 32 bits), checked by
+  `windows_peer_windows.c` in all four combinations. Mouse input over a child that
+  a 32-bit program lends still goes to its hidden window.
 
 ## Calls from other threads of the same program
 

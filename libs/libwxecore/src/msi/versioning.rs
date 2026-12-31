@@ -120,7 +120,7 @@ pub(super) fn image_version(data: &[u8]) -> Option<Version> {
 }
 
 #[cfg(not(feature = "host"))]
-fn file_version(path: &str) -> Option<Version> {
+pub(super) fn file_version(path: &str) -> Option<Version> {
     image_version(&read(path, MAX_IMAGE)?)
 }
 
@@ -159,7 +159,7 @@ pub(super) fn decide(
 /// The paths, in small letters, that installed products share with others.
 #[cfg(not(feature = "host"))]
 pub(super) fn shared(drive: &str) -> Option<BTreeSet<String>> {
-    let base = alloc::format!("{drive}/Program Files (x86)");
+    let base = alloc::format!("{drive}/{}", super::store::current());
     let mut names = BTreeSet::new();
     if check(&base, 1).is_none() {
         return Some(names);

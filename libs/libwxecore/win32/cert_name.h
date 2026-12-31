@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// CertStrToNameW: the DER form of an X.500 name such as "CN=a, O=\"b, c\"".
+// CertStrToName: the DER form of an X.500 name such as "CN=a, O=\"b, c\"".
 #pragma once
 DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 enum { INVALID_X500 = 0x80092023u };
@@ -162,6 +162,26 @@ CertStrToNameW(u32 encoding, const u16 *text, u32 flags, void *reserved, u8 *out
     return ok || error(MORE_DATA);
 #undef SPACE
 #undef SEPARATOR
+}
+
+int WIN(CertStrToNameA, 28)
+CertStrToNameA(u32 encoding, const char *text, u32 flags, void *reserved, u8 *out, u32 *size, const char **where) {
+    if (where) *where = NULL;
+    int units = text ? MultiByteToWideChar(0, 0, text, -1, NULL, 0) : 0;
+    if (units <= 0 || units > 65536) return error(BAD_ARGUMENT);
+    u16 *wide = malloc(units * 2);
+    if (!wide) return error(NO_MEMORY);
+    MultiByteToWideChar(0, 0, text, -1, wide, units);
+    const u16 *bad = NULL;
+    int ok = CertStrToNameW(encoding, wide, flags, reserved, out, size, &bad);
+    if (!ok) {
+        const u32 code = GetLastError();
+        if (bad && where)
+            *where = text + (bad > wide ? WideCharToMultiByte(0, 0, wide, (int)(bad - wide), NULL, 0, NULL, NULL) : 0);
+        SetLastError(code);
+    }
+    free(wide);
+    return ok;
 }
 
 // Names in the order of their encoding. Everything else is shown as bytes,

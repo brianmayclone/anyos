@@ -1997,7 +1997,7 @@ static int sync_test(void) {
            !over && CloseHandle(a) && !PostQueuedCompletionStatus(a, 1, 2, 3) && GetLastError() == 6;
 }
 static int token_test(void) {
-    u32 h, n = 0, buf[24];
+    u32 h, n = 0, buf[36];
     if (GetTokenInformation((u32)-4, 25, 0, 0, &n) || GetLastError() != 122 || n != 20 ||
         !GetTokenInformation((u32)-4, 25, buf, n, &n) || buf[0] != (u32)(buf + 2) || buf[1] != 0x60 ||
         buf[2] != 0x101 || buf[3] != 0x10000000 || (buf[4] != 0x2000 && buf[4] != 0x3000) ||
@@ -2008,13 +2008,18 @@ static int token_test(void) {
         GetTokenInformation(h, 1, 0, 0, &n) || GetLastError() != 122 || n != 24 ||
         !GetTokenInformation(h, 1, buf, n, &n) || buf[0] != (u32)(buf + 2))
         return 0;
-    u32 uid = buf[5];
+    u32 uid = buf[5], user[4];
+    __builtin_memcpy(user, buf + 2, sizeof user);
+    u32 logon = GetTokenInformation(h, 28, buf, sizeof buf, &n); // part of a logon session
+    if (!logon && GetLastError() != 1168) return 0;
     const unsigned char auth[] = {0, 0, 0, 0, 0, 22};
     void *s = 0;
-    if (!AllocateAndInitializeSid(auth, 2, 1, buf[5], 0, 0, 0, 0, 0, 0, &s) || !EqualSid(s, buf + 2) ||
-        FreeSid(s) || !GetTokenInformation(h, 2, buf, sizeof buf, &n) || buf[0] != (uid ? 3u : 4u) ||
+    if (!AllocateAndInitializeSid(auth, 2, 1, uid, 0, 0, 0, 0, 0, 0, &s) || !EqualSid(s, user) ||
+        FreeSid(s) || !GetTokenInformation(h, 2, buf, sizeof buf, &n) || buf[0] != (uid ? 3u : 4u) + 2 * logon ||
         n != buf[0] * 24 - 4 || buf[n / 4 - 6] != 0x101 ||
         buf[n / 4 - 5] != 5u << 24 || buf[n / 4 - 4] != 11 ||
+        // Whoever logs on at the screen is INTERACTIVE, S-1-5-4, as on Windows
+        (logon && (buf[n / 4 - 9] != 0x101 || buf[n / 4 - 8] != 5u << 24 || buf[n / 4 - 7] != 4)) ||
         !CloseHandle(h) || GetTokenInformation(h, 1, buf, sizeof buf, &n) || GetLastError() != 6)
         return 0;
     u32 dup, denied = 1;

@@ -8,14 +8,14 @@
 typedef uint32_t U;
 typedef uint16_t W;
 #define IMPORT __declspec(dllimport)
-IMPORT void ExitProcess(U);
-IMPORT U GetLastError(void);
-IMPORT const W *GetCommandLineW(void);
-IMPORT void *LocalFree(void *);
-IMPORT uintptr_t CreateFileW(const W *, U, U, void *, U, U, uintptr_t);
-IMPORT int ReadFile(uintptr_t, void *, U, U *, void *);
-IMPORT int WriteFile(uintptr_t, const void *, U, U *, void *);
-IMPORT int CloseHandle(uintptr_t);
+IMPORT void __stdcall ExitProcess(U);
+IMPORT U __stdcall GetLastError(void);
+IMPORT const W *__stdcall GetCommandLineW(void);
+IMPORT void *__stdcall LocalFree(void *);
+IMPORT uintptr_t __stdcall CreateFileW(const W *, U, U, void *, U, U, uintptr_t);
+IMPORT int __stdcall ReadFile(uintptr_t, void *, U, U *, void *);
+IMPORT int __stdcall WriteFile(uintptr_t, const void *, U, U *, void *);
+IMPORT int __stdcall CloseHandle(uintptr_t);
 typedef struct { U n; unsigned char *p; } Blob;
 typedef struct { W *keyword; U flags, size; unsigned char *value; } Property;
 typedef struct {
@@ -27,13 +27,13 @@ typedef struct {
     Property *properties;
     W *alias, *user;
 } Credential;
-IMPORT int CryptProtectData(const Blob *, const W *, const Blob *, void *, void *, U, Blob *);
-IMPORT int CryptUnprotectData(const Blob *, W **, const Blob *, void *, void *, U, Blob *);
-IMPORT int CredWriteW(const Credential *, U);
-IMPORT int CredReadW(const W *, U, U, Credential **);
-IMPORT int CredDeleteW(const W *, U, U);
-IMPORT int CredEnumerateW(const W *, U, U *, Credential ***);
-IMPORT void CredFree(void *);
+IMPORT int __stdcall CryptProtectData(const Blob *, const W *, const Blob *, void *, void *, U, Blob *);
+IMPORT int __stdcall CryptUnprotectData(const Blob *, W **, const Blob *, void *, void *, U, Blob *);
+IMPORT int __stdcall CredWriteW(const Credential *, U);
+IMPORT int __stdcall CredReadW(const W *, U, U, Credential **);
+IMPORT int __stdcall CredDeleteW(const W *, U, U);
+IMPORT int __stdcall CredEnumerateW(const W *, U, U *, Credential ***);
+IMPORT void __stdcall CredFree(void *);
 #define CHECK(n, c) do { if (!(c)) ExitProcess(n); } while (0)
 static int same(const W *a, const W *b) {
     while (a && *a && *a == *b) ++a, ++b;

@@ -16,14 +16,18 @@ __declspec(dllimport) void Sleep(u32);
 #endif
 int wxe_pump_activation(void);
 
-static long class_string(const uint16_t *key, const uint16_t *name, uint16_t *out, u32 cap) {
+static long class_string_in(u32 view, const uint16_t *key, const uint16_t *name, uint16_t *out, u32 cap) {
     u32 bytes = cap * 2;
-    long err = RegGetValueW(0x80000000u, key, name, 2, NULL, out, &bytes);
+    long err = RegGetValueW(0x80000000u, key, name, 2 | view, NULL, out, &bytes);
     if (err) return err;
     if (!bytes || bytes > cap * 2 || bytes % 2 || out[bytes/2-1]) return 13;
     for (u32 i = 0; i + 1 < bytes/2; ++i)
         if (!out[i]) return 13;
     return 0;
+}
+
+static long class_string(const uint16_t *key, const uint16_t *name, uint16_t *out, u32 cap) {
+    return class_string_in(0, key, name, out, cap);
 }
 
 static u32 activation_error(u32 code) {

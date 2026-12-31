@@ -146,14 +146,10 @@ fn icons(db: &Streams, pool: &[&str], table: &[u8]) -> Option<()> {
     let n = rows(table, 4, 512)?;
     for i in 0..n {
         let name = *pool.get(word(table, 2 * i)?)?;
-        // Only icons of shortcuts need the extension of their target.
-        let ext = name.rsplit_once('.').map_or("ico", |(_, ext)| ext);
+        // The part behind a dot can also be the identifier of a merge module.
         // Data is an object marker, not a string-pool index. Metadata
         // decoding retains the presence of validated nonempty streams.
         if !key(name)
-            || !["ico", "exe", "dll"]
-                .iter()
-                .any(|e| ext.eq_ignore_ascii_case(e))
             || word(table, 2 * (n + i))? != 1
             || !names.insert(name)
             || db.get(&format!("Icon.{name}"))?.is_empty()

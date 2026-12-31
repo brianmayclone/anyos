@@ -31,6 +31,11 @@ pub fn forget_last_run(config: &LxeConfig) {
             let _ = fs::chmod(&path, st[5] as u16);
         }
     }
+    // The power can fail before the new folder is there. An ordinary account
+    // cannot make it.
+    if folder(&format!("{}/dev", config.rootfs)).is_some() {
+        ensure_dir(&format!("{}/dev/shm", config.rootfs));
+    }
     // Packages create their folders in /run only once, so these stay.
     for path in ["/run", "/var/run", "/var/lock"] {
         empty(&format!("{}{path}", config.rootfs), 0);

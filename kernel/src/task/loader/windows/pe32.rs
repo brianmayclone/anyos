@@ -40,6 +40,13 @@ fn offset(data: &[u8], info: &PeImageInfo, rva: u32, len: usize) -> Result<usize
     rva_to_file_offset(data, info, rva, len).ok_or(BAD)
 }
 
+/// How many places 64 KiB apart a moved program can get. A setup program of some
+/// hundred megabytes maps its own file again, which needs one large gap. So a
+/// large image moves within 16 MiB, as every program does on Windows.
+fn places(info: &PeImageInfo) -> u32 {
+    if info.size_of_image as u64 > 64 << 20 { 256 } else { 2048 }
+}
+
 /// Only programs with the DYNAMIC_BASE flag may be moved. Others can contain
 /// addresses that their relocations do not list, as code of a launcher that was
 /// added later. A program also moves when its address is not free in WXE.
@@ -55,6 +62,12 @@ fn rebase_at(data: &mut [u8], info: &mut PeImageInfo, base: u64) -> Result<(), &
     // inspect_pe already enforces a 64 KiB null guard and image alignment.
     // A non-relocatable main EXE may occupy the remaining low interval,
     // keeping the shared DLIB area and the existing DLL policy intact.
+    if info.is_dll && info.position_independent {
+        // A library that says it can move and has no fixups, for example one
+        // that only holds resources or text of other API sets.
+        info.image_base = base;
+        return Ok(());
+    }
     let can_move = info.reloc_rva != 0 && info.reloc_size != 0;
     if !can_move {
         let end = info.image_base + info.size_of_image as u64;
@@ -111,7 +124,7 @@ fn exports(data: &[u8], info: &PeImageInfo) -> Result<BTreeMap<String, u32>, &'s
         {
             return Err(BAD);
         }
-        let name = read_cstr_rva(data, info, read_u32(data, labels + 4 * i)?, 256)?;
+        let name = read_cstr_rva(data, info, read_u32(data, labels + 4 * i)?, MAX_SYMBOL_BYTES)?;
         if name == "Wxe32Missing"
             && !tls::section_contains(
                 data,
@@ -212,6 +225,7 @@ fn system(dll: &str) -> bool {
             | "winspool.drv"
             | "mpr.dll"
             | "sensapi.dll"
+            | "winscard.dll"
             | "dwrite.dll"
             | "dwmapi.dll"
             | "msctf.dll"
@@ -301,7 +315,7 @@ fn link(
             let mut symbol = 0;
             let resolved = if raw & (1 << 31) == 0 {
                 let rva = raw.checked_add(2).ok_or(BAD)?;
-                let text = read_cstr_rva(data, info, rva, 256)?;
+                let text = read_cstr_rva(data, info, rva, MAX_SYMBOL_BYTES)?;
                 symbol = info.image_base + rva as u64;
                 exports
                     .get(&text)
@@ -393,6 +407,7 @@ fn link(
                     82 => exports.get("MsiGetUserInfoW"),
                     87 => exports.get("MsiInstallProductA"),
                     88 => exports.get("MsiInstallProductW"),
+                    89 => exports.get("MsiLocateComponentA"),
                     90 => exports.get("MsiLocateComponentW"),
                     91 => exports.get("MsiOpenDatabaseA"),
                     92 => exports.get("MsiOpenDatabaseW"),
@@ -451,6 +466,7 @@ fn link(
                     193 => exports.get("MsiUseFeatureExW"),
                     195 => exports.get("MsiGetFileVersionW"),
                     203 => exports.get("MsiProvideQualifiedComponentExW"),
+                    204 => exports.get("MsiEnumRelatedProductsA"),
                     205 => exports.get("MsiEnumRelatedProductsW"),
                     206 => exports.get("MsiSetFeatureAttributesA"),
                     209 => exports.get("MsiSourceListClearAllW"),
@@ -747,7 +763,7 @@ pub(super) fn load(
         return Err(INVALID_ENTRY);
     }
     if !keeps_base(&info) {
-        let base = PROGRAM_LOAD_ADDR + u64::from(random_page_offset(2048)) * 65536;
+        let base = PROGRAM_LOAD_ADDR + u64::from(random_page_offset(places(&info))) * 65536;
         rebase_at(&mut data, &mut info, base)?;
     }
     let mut pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;

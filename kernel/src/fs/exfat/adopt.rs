@@ -1,4 +1,4 @@
-//! Give the closed files of root in one folder to another account.
+//! Give what is in one folder to another account, or close it for others.
 use super::*;
 
 /// What happened in a folder.
@@ -10,6 +10,11 @@ pub(crate) struct Adopted {
     /// The folders in it, without symbolic links
     pub(crate) folders: Vec<String>,
 }
+
+/// What to do with something of this owner and with these rights
+pub(crate) type Change<'a> = &'a dyn Fn(u16, u16) -> Option<Rights>;
+/// Another owner and group, if that changes as well, and the mode
+pub(crate) type Rights = (Option<(u16, u16)>, u16);
 
 /// Only what root closed for others needs a new owner.
 fn closed(uid: u16, mode: u16) -> bool {
@@ -35,10 +40,14 @@ impl ExFatFs {
         .map(|_| ())
     }
 
+    pub(crate) fn adopt(&mut self, folder: &str, to: (u16, u16), wanted: impl Fn(&str) -> bool) -> Result<Adopted, FsError> {
+        self.change_folder(folder, &wanted, &|uid, mode| closed(uid, mode).then_some((Some(to), mode)))
+    }
+
     /// `wanted` selects the names. The folder is found without following
     /// links, and all happens under the lock of the volume, so nobody can put
     /// something else in place in between.
-    pub(crate) fn adopt(&mut self, folder: &str, to: (u16, u16), wanted: impl Fn(&str) -> bool) -> Result<Adopted, FsError> {
+    pub(crate) fn change_folder(&mut self, folder: &str, wanted: &dyn Fn(&str) -> bool, change: Change) -> Result<Adopted, FsError> {
         let dir = match self.lookup(folder)? {
             (inode, FileType::Directory, _) => decode_inode(inode).0,
             _ => return Err(FsError::NotADirectory),
@@ -47,7 +56,7 @@ impl ExFatFs {
         let mut next = Some(dir);
         while let Some(cluster) = next {
             let mut part = self.read_dir_part(cluster)?;
-            let changed = self.adopt_in_part(&mut part.data, to, &wanted, &mut result);
+            let changed = self.change_in_part(&mut part.data, wanted, change, &mut result);
             if !changed.is_empty() {
                 result.changed += changed.len() as u32;
                 self.metadata_dirty = true;
@@ -57,8 +66,8 @@ impl ExFatFs {
                 }
                 // Clearing the folder would look at every known name of the
                 // volume, for each of maybe ten thousands of folders.
-                for name in &changed {
-                    self.dir_cache_set_owner(dir, name, to);
+                for (name, rights) in &changed {
+                    self.dir_cache_set_rights(dir, name, *rights);
                 }
             }
             next = self.next_cluster(cluster);
@@ -66,8 +75,8 @@ impl ExFatFs {
         Ok(result)
     }
 
-    /// Returns the names with a new owner.
-    fn adopt_in_part(&self, data: &mut [u8], to: (u16, u16), wanted: &impl Fn(&str) -> bool, result: &mut Adopted) -> Vec<String> {
+    /// Returns the names with new rights.
+    fn change_in_part(&self, data: &mut [u8], wanted: &dyn Fn(&str) -> bool, change: Change, result: &mut Adopted) -> Vec<(String, (u16, u16, u16))> {
         let mut changed = Vec::new();
         let mut at = 0;
         while at + 64 <= data.len() {
@@ -90,22 +99,23 @@ impl ExFatFs {
                 continue;
             }
             if attributes & links::ATTR_LINK != 0 {
-                let file = self.object(uid as u32 | (gid as u32) << 16);
-                result.linked += u32::from(file.is_ok_and(|file| closed(file.uid, file.mode)));
+                if let Ok(file) = self.object(uid as u32 | (gid as u32) << 16) {
+                    result.linked += u32::from(change(file.uid, file.mode).is_some());
+                }
                 continue;
             }
             if attributes & ATTR_DIRECTORY != 0 {
                 result.folders.push(name.clone());
             }
             let first = u32::from_le_bytes([data[start + 52], data[start + 53], data[start + 54], data[start + 55]]);
-            if !closed(uid, mode) || self.pinned_swap.contains(&first) {
-                continue;
-            }
-            data[start + 6..start + 8].copy_from_slice(&to.0.to_le_bytes());
-            data[start + 8..start + 10].copy_from_slice(&to.1.to_le_bytes());
+            let Some(rights) = change(uid, mode).filter(|_| !self.pinned_swap.contains(&first)) else { continue };
+            let (uid, gid) = rights.0.unwrap_or((uid, gid));
+            data[start + 6..start + 8].copy_from_slice(&uid.to_le_bytes());
+            data[start + 8..start + 10].copy_from_slice(&gid.to_le_bytes());
+            data[start + 10..start + 12].copy_from_slice(&rights.1.to_le_bytes());
             let checksum = Self::entry_set_checksum(&data[start..at], len / 32);
             data[start + 2..start + 4].copy_from_slice(&checksum.to_le_bytes());
-            changed.push(name);
+            changed.push((name, (uid, gid, rights.1)));
         }
         changed
     }

@@ -164,6 +164,49 @@ WTSQuerySessionInformationW(uintptr_t server, u32 id, u32 kind, void **out, u32 
     return 1;
 }
 
+typedef struct {
+    u32 id;
+    const char *station;
+    u32 state;
+} SessionInfoA;
+
+int WIN(WTSEnumerateSessionsA, 20)
+WTSEnumerateSessionsA(uintptr_t server, u32 reserved, u32 version, SessionInfoA **out, u32 *count) {
+    SessionInfo *list;
+    if (!WTSEnumerateSessionsW(server, reserved, version, out ? &list : NULL, count))
+        return 0;
+    // The names of the stations are plain letters. They become shorter in place.
+    for (u32 i = 0; i < *count; ++i) {
+        const u16 *wide = list[i].station;
+        char *text = (char *)wide;
+        for (u32 j = 0; (text[j] = (char)wide[j]); ++j) {}
+    }
+    *out = (SessionInfoA *)list;
+    return 1;
+}
+
+int WIN(WTSQuerySessionInformationA, 20)
+WTSQuerySessionInformationA(uintptr_t server, u32 id, u32 kind, void **out, u32 *bytes) {
+    void *wide;
+    if (!WTSQuerySessionInformationW(server, id, kind, out ? &wide : NULL, bytes))
+        return 0;
+    if (kind != 5 && kind != 6 && kind != 7 && kind != 10) {
+        *out = wide;
+        return 1;
+    }
+    int size = WideCharToMultiByte(0, 0, wide, -1, NULL, 0, NULL, NULL);
+    char *text = size > 0 ? sid_alloc(size) : NULL;
+    int ok = text && WideCharToMultiByte(0, 0, wide, -1, text, size, NULL, NULL) > 0;
+    sid_free(wide);
+    if (!ok) {
+        if (text) sid_free(text);
+        return error(8);
+    }
+    *out = text;
+    *bytes = size;
+    return 1;
+}
+
 // Windows reserves this call for LocalSystem. The token names the logged on
 // user. It opens no anyOS permission of that user, like all WXE tokens.
 int WIN(WTSQueryUserToken, 8) WTSQueryUserToken(u32 id, uintptr_t *out) {
@@ -225,10 +268,6 @@ static int impersonate(const Token *token, u32 level, u32 call) {
     u32 own;
     if (!process_identity(&own))
         return error(5);
-#ifdef _M_IX86
-    (void)call;
-    if (own != token->principal) return error(5);
-#else
     if (own != token->principal) {
         const uint64_t result = WxeRestrict(RUN_AS_USER, token->principal | (uint64_t)call << 32, token->limits | (uint64_t)level << ACTING_SHIFT);
         if (result == 2 && !token->principal) {
@@ -242,7 +281,6 @@ static int impersonate(const Token *token, u32 level, u32 call) {
     } else if (!WxeRestrict(RUN_AS_PROCESS, 0, 0) || !WxeRestrict(RUN_THREAD, 0, token->limits)) {
         return 0;
     }
-#endif
     *thread_level() = level | token->session << SESSION_SHIFT;
     return 1;
 }
@@ -262,9 +300,7 @@ int WIN(ImpersonateLoggedOnUser, 4) ImpersonateLoggedOnUser(uintptr_t handle) {
     return impersonate(&token, token.type == 1 ? 2 : token.level, wxe_rpc_call_number());
 }
 int WIN(SetThreadToken, 8) SetThreadToken(const uintptr_t *thread, uintptr_t handle) {
-#ifndef _M_IX86
     if (thread && wxe_is_child(*thread)) return run_first_thread(*thread, handle);
-#endif
     if (thread && *thread != UINTPTR_MAX - 1)
         return error(6);
     if (!handle) return RevertToSelf();

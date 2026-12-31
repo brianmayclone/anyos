@@ -131,6 +131,9 @@ static uintptr_t peer_send(WinMessage m, int wide, u32 flags, u32 ms, int *done)
     void *copy = NULL;
     const void *data = NULL;
     size_t bytes = 0;
+#ifdef _M_IX86
+    WindowPos64 place;
+#endif
     if (done) *done = 0;
 #ifdef _M_IX86
     if (!ensure_queue()) return 0; // calls that arrive meanwhile
@@ -147,10 +150,14 @@ static uintptr_t peer_send(WinMessage m, int wide, u32 flags, u32 ms, int *done)
         if (source->bytes)
             __builtin_memcpy((char *)copy + sizeof tag, source->data, source->bytes);
         data = copy;
-#ifdef _M_X64
     } else if (m.msg == PLACE_WINDOW) {
         data = (const void *)m.l;
         bytes = sizeof(WindowPos64);
+#ifdef _M_IX86
+        const u32 *p = data;
+        place = (WindowPos64){.hwnd = p[0], .after = (uint64_t)(int64_t)(int)p[1], .flags = p[6]};
+        __builtin_memcpy(&place.x, p + 2, 16);
+        data = &place;
 #endif
     } else if (m.msg == 0x0c && m.l) {
         data = (const void *)m.l;

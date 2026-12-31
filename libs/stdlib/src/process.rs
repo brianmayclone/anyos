@@ -329,7 +329,15 @@ pub fn wxe_spawn_service(path: &str, args: &str) -> u32 {
 /// many folders could not be read.
 pub fn wxe_adopt() -> Option<[u32; 3]> {
     let mut counts = [0u32; 3];
-    (syscall1(SYS_WXE_ADOPT, counts.as_mut_ptr() as u64) == 0).then_some(counts)
+    (syscall2(SYS_WXE_ADOPT, counts.as_mut_ptr() as u64, 0) == 0).then_some(counts)
+}
+
+/// Close the Windows programs that older versions left open to all accounts.
+/// Only root may do this. Returns how many entries changed, how many files stay
+/// because they have several names, and how many programs stay open.
+pub fn wxe_close_programs() -> Option<[u32; 3]> {
+    let mut counts = [0u32; 3];
+    (syscall2(SYS_WXE_ADOPT, counts.as_mut_ptr() as u64, 1) == 0).then_some(counts)
 }
 
 /// A request to the registry of Windows programs, see the kernel module

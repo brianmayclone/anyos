@@ -160,7 +160,7 @@ static void test_dispatch(void) {
     int64_t due = -200000; // Relative 20 ms, in 100 ns units.
     if (!timer || WaitForSingleObject(timer, 1) != 258 ||
         WaitForSingleObjectEx(timer, 0, 1) != 258 ||
-        CreateWaitableTimerA(NULL, 0, "named") || GetLastError() != 50 ||
+        !CloseHandle(CreateWaitableTimerA(NULL, 0, "named")) ||
         SetWaitableTimer(timer, &due, -1, NULL, NULL, 0) || GetLastError() != 87 ||
         SetWaitableTimerEx(timer, &due, 0, a, NULL, NULL, 0) || GetLastError() != 50)
         ExitProcess(172);

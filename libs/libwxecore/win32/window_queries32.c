@@ -29,6 +29,24 @@ static int class_is(u32 h, const u16 *name) {
     return !name[n];
 }
 
+int __stdcall IsWindowEnabled(u32);
+// A child counts even if nobody sees it, unless the flags leave it out.
+u32 WIN(ChildWindowFromPointEx, 16) ChildWindowFromPointEx(u32 parent, int x, int y, u32 flags) {
+    enum { SKIP_INVISIBLE = 1, SKIP_DISABLED = 2, SKIP_TRANSPARENT = 4 };
+    int r[4], p[2] = {x, y};
+    if (!GetClientRect(parent, r) || x < 0 || y < 0 || x >= r[2] || y >= r[3]) return 0;
+    MapWindowPoints(parent, 0, p, 1);
+    for (u32 h = GetWindow(parent, 5); h; h = GetWindow(h, 2)) {
+        if ((flags & SKIP_INVISIBLE && !IsWindowVisible(h)) || (flags & SKIP_DISABLED && !IsWindowEnabled(h)) ||
+            (flags & SKIP_TRANSPARENT && GetWindowLongW(h, -20) & 0x20) || !GetWindowRect(h, r)) continue;
+        if (p[0] >= r[0] && p[1] >= r[1] && p[0] < r[2] && p[1] < r[3]) return h;
+    }
+    return parent;
+}
+u32 WIN(ChildWindowFromPoint, 12) ChildWindowFromPoint(u32 parent, int x, int y) {
+    return ChildWindowFromPointEx(parent, x, y, 0);
+}
+
 u32 WIN(RealChildWindowFromPoint, 12) RealChildWindowFromPoint(u32 parent, int x, int y) {
     int r[4], p[2] = {x, y};
     if (!GetClientRect(parent, r) || x < 0 || y < 0 || x >= r[2] || y >= r[3]) return 0;
