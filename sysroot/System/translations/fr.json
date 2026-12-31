@@ -9760,7 +9760,6 @@
   "Save as plain text?": "Enregistrer en texte brut ?",
   "Save the changes in {}?": "Enregistrer les modifications de {} ?",
   "Sections with their own columns, margins or headers": "Sections avec leurs propres colonnes, marges ou en-têtes",
-  "Selection: words {}, characters {}": "Sélection : mots {}, caractères {}",
   "Space after (pt)": "Espace après (pt)",
   "Space before (pt)": "Espace avant (pt)",
   "Spacing...": "Espacement…",
@@ -9776,7 +9775,6 @@
   "{} is damaged and cannot be opened.": "{} est endommagé et ne peut pas être ouvert.",
   "{} is no text.": "{} n'est pas un texte.",
   "{} is too large for this program.": "{} est trop volumineux pour ce programme.",
-  "Words {}, characters {}": "Mots {}, caractères {}",
   "Write letters and other formatted texts": "Écrire des lettres et d'autres textes mis en forme",
   "LXE is unavailable. Reopen this app to set up LXE.": "La prise en charge de Linux est absente. Rouvrez l'application pour la configurer.",
   "LXE could not verify the installed files.": "Les fichiers Linux installés n'ont pas pu être vérifiés.",
@@ -9835,5 +9833,9 @@
   "Use another font?": "Utiliser une autre police ?",
   "Use another font": "Utiliser une autre police",
   "This line could not be changed.": "Cette ligne n’a pas pu être modifiée.",
-  "Page {} / {}": "Page {} / {}"
+  "Page {} / {}": "Page {} / {}",
+  "{} words": "{} mots",
+  "{} word": "{} mot",
+  "{} character": "{} caractère",
+  "{} characters": "{} caractères"
 }

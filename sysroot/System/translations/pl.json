@@ -9775,7 +9775,6 @@
   "Save as plain text?": "Zapisać jako zwykły tekst?",
   "Save the changes in {}?": "Zapisać zmiany w {}?",
   "Sections with their own columns, margins or headers": "Sekcje z własnymi kolumnami, marginesami lub nagłówkami",
-  "Selection: words {}, characters {}": "Zaznaczenie: słowa {}, znaki {}",
   "Space after (pt)": "Odstęp po (pt)",
   "Space before (pt)": "Odstęp przed (pt)",
   "Spacing...": "Odstępy…",
@@ -9791,7 +9790,6 @@
   "{} is damaged and cannot be opened.": "{} jest uszkodzony i nie można go otworzyć.",
   "{} is no text.": "{} nie jest tekstem.",
   "{} is too large for this program.": "{} jest za duży dla tego programu.",
-  "Words {}, characters {}": "Słowa {}, znaki {}",
   "Write letters and other formatted texts": "Pisanie listów i innych sformatowanych tekstów",
   "AXE could not complete the request. See Details.": "Nie można zrealizować żądania dla Androida. Zobacz szczegóły.",
   "Could not start AXE.": "Nie można uruchomić obsługi Androida.",
@@ -9850,5 +9848,9 @@
   "Use another font?": "Użyć innej czcionki?",
   "Use another font": "Użyj innej czcionki",
   "This line could not be changed.": "Nie udało się zmienić tego wiersza.",
-  "Page {} / {}": "Strona {} / {}"
+  "Page {} / {}": "Strona {} / {}",
+  "{} words": "Słowa: {}",
+  "{} word": "Słowa: {}",
+  "{} character": "znaki: {}",
+  "{} characters": "znaki: {}"
 }
