@@ -714,6 +714,7 @@ mod backend {
         if count == 0 || count > (1usize << MAX_ORDER) || !BUDDY_LIVE.load(Ordering::Acquire) {
             return None;
         }
+        reclaim_if_low(count);
         sections::allocate_below_4g(count)
             .map(frame_to_phys)
             .or_else(|| alloc_contiguous_with(count, FrameAllocPolicy::LowIdentity))
