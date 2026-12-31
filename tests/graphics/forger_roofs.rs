@@ -106,6 +106,33 @@ fn a_gable_roof_is_a_closed_slope_of_shingles() {
     }
 }
 
+/// The wall goes on up to the shingles, without a step of roof blocks in it.
+#[test]
+fn a_gable_is_made_of_its_wall() {
+    let scene = meadow(|w| {
+        gable(w);
+        for x in 2i32..=12 {
+            (21..29 - (x - 7).abs()).for_each(|y| put(w, x, y, 12, block::STONE));
+        }
+    });
+    let out = mesh::build_chunk_mesh(&scene, 0, 0);
+    let solid = &out.vertices[..out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX];
+    let (u0, v0, u1, v1) = textures::block_uv(textures::face_block_id(block::STONE, textures::Face::North));
+    let mut area = 0.0;
+    for f in solid.chunks_exact(mesh::FLOATS_PER_VERTEX * 3) {
+        let [a, b, c] = [0, 1, 2].map(|i| &f[i * mesh::FLOATS_PER_VERTEX..][..5]);
+        if [a, b, c].iter().any(|p| (p[2] - 13.0).abs() > 0.001 || p[1] < 21.0) {
+            continue;
+        }
+        area += ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5;
+        let (u, v) = ((a[3] + b[3] + c[3]).abs() / 3.0, (a[4] + b[4] + c[4]) / 3.0);
+        assert!((u0.min(u1)..=u0.max(u1)).contains(&u) && (v0.min(v1)..=v0.max(v1)).contains(&v), "{a:?} {b:?} {c:?}");
+    }
+    // The wall is 11 wide, 4.5 high at the eaves and 10 at the ridge.
+    let whole: f32 = (0..11).map(|i| 10.0 - ((i as f32 + 0.5) - 5.5).abs()).sum::<f32>() - 0.25;
+    assert!((area - whole).abs() < 0.5, "{area}, not {whole}");
+}
+
 #[test]
 fn snow_lies_on_the_slope() {
     let mut scene = meadow(gable);
