@@ -46,7 +46,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Settings lists your programs and their categories in your language, and the button that resets the permissions of a program is visible again. German messages now address you the same way everywhere (#2813).
 - **Settings > Display** starts with pictures of the light and dark design, followed by the resolution and scaling. Several displays appear as a picture in which you drag them into place, and a display you plug in shows up by itself. With one display, the page can look for others. Rarely used options are under **Advanced** (#3068).
 - Settings no longer claims to delete a Windows program when it only removes its entry from your apps. The program itself stays installed (#3065).
-- The app overview no longer lets the text of windows behind it shine through. Sentences in the permission dialog and in the mail setup are no longer cut off, and the installer uses one name for the rescue account (#2813).
+- The app overview opens over a translucent, blurred background (#3072).
+- In Software Update, the arrows turn while anyOS checks for or installs updates. When a restart is needed, Restart now replaces Check for Updates, even if other updates are still available (#3071).
+- Sentences in the permission dialog and in the mail setup are no longer cut off, and the installer uses one name for the rescue account (#2813).
 - The installer and Settings offer Spanish and Polish when their translations are installed. Spanish keyboards are available alongside the existing layouts (#3064).
 - On first start, a pencil writes the welcome greeting once in the language chosen during installation. With reduced motion, the complete greeting appears immediately (#3061).
 - You can use anyOS in Polish. File, folder and message counts use Polish plural forms (#3063).
