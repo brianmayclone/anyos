@@ -533,8 +533,9 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     } else if (!result) {
         // FirstSequence, OncePerProcess and ClientRepeat tell in which of the
         // sequences an action runs. There is only one, and an explicit call
-        // runs it in any case.
-        unsigned type = (unsigned)MsiRecordGetInteger(row, 2) & ~0x300u;
+        // runs it in any case. NoImpersonate concerns only the script, and
+        // HideTarget only the log.
+        unsigned type = (unsigned)MsiRecordGetInteger(row, 2) & ~(0x300u | 0x800 | 0x2000);
         switch (type) {
 #ifdef _M_IX86
         case 1 | 0x40 | 0x80: // DLL, Continue, Async

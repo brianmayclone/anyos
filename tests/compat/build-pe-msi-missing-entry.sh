@@ -30,7 +30,8 @@ import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from msi_database import database
-kinds = [("Fails", 1, "Present"), ("FailsAndGoesOn", 65, "Present"), ("Missing", 1, "Absent"), ("MissingAndGoesOn", 65, "Absent")]
+kinds = [("Fails", 1, "Present"), ("FailsAndGoesOn", 65, "Present"), ("Missing", 1, "Absent"), ("Marked", 1 + 64 + 2048 + 8192, "Present"),
+          ("MissingAndGoesOn", 65, "Absent")]
 actions = [(n + w, t, "Probe" + w, e) for w in ("32", "64") for n, t, e in kinds]
 Path(sys.argv[3]).write_bytes(database([
     ("Property", ["Property:s72*", "Value:s0"], [

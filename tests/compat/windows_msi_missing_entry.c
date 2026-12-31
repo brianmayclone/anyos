@@ -16,6 +16,7 @@ int __stdcall _DllMainCRTStartup(void *module, u32 reason, void *reserved) {
     return 1;
 }
 #else
+I u32 __stdcall MsiSetPropertyW(u32, const unsigned short *, const unsigned short *);
 I void __stdcall ExitProcess(u32);
 I u32 __stdcall MsiSetInternalUI(u32, P *);
 I u32 __stdcall MsiOpenPackageW(const unsigned short *, u32 *);
@@ -38,6 +39,14 @@ void mainCRTStartup(void) {
     if (MsiGetPropertyW(session, L"SEEN", seen, &n) || n != 1 || seen[0] != '2') ExitProcess(14);
     if (MsiDoActionW(session, L"Missing64") != 1603) ExitProcess(15);
     if (MsiDoActionW(session, L"MissingAndGoesOn64")) ExitProcess(16);
+    // NoImpersonate and HideTarget change nothing outside the script.
+    if (MsiSetPropertyW(session, L"SEEN", L"0")) ExitProcess(17);
+    if (MsiDoActionW(session, L"Marked32")) ExitProcess(18);
+    n = 4;
+    if (MsiGetPropertyW(session, L"SEEN", seen, &n) || n != 1 || seen[0] != '1') ExitProcess(19);
+    if (MsiDoActionW(session, L"Marked64")) ExitProcess(20);
+    n = 4;
+    if (MsiGetPropertyW(session, L"SEEN", seen, &n) || n != 1 || seen[0] != '2') ExitProcess(21);
     if (MsiCloseHandle(session)) ExitProcess(7);
     ExitProcess(0);
 }

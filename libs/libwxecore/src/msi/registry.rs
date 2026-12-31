@@ -125,11 +125,16 @@ fn encode_value(
             .collect::<Option<Vec<_>>>()?;
         return Some((3, data));
     }
-    // A separator between two strings makes a list. One at an end would extend
-    // the existing value, which is not supported.
+    // A separator between two strings makes a list. One at each end does so for
+    // a single string, or for none. One at only one end would extend the
+    // existing value, which is not supported.
     if text.contains("[~]") {
         let mut bytes = Vec::new();
-        for part in text.split("[~]") {
+        let whole = text.strip_prefix("[~]").and_then(|rest| rest.strip_suffix("[~]"));
+        if whole == Some("") {
+            return Some((7, alloc::vec![0, 0]));
+        }
+        for part in whole.unwrap_or(text).split("[~]") {
             let part = expand(part, files, directories, components)?;
             if part.is_empty() {
                 return None;
@@ -514,7 +519,10 @@ mod tests {
         assert!(Row::from_receipt("row", "2").is_none());
         let files = BTreeMap::new();
         assert_eq!(encode("a[~]b", &files).unwrap(), (7, b"a\0\0\0b\0\0\0\0\0".to_vec()));
-        for bad in ["[~]a", "a[~]", "a[~][~]b"] {
+        assert_eq!(encode("[~]a[~]", &files).unwrap(), (7, b"a\0\0\0\0\0".to_vec()));
+        assert_eq!(encode("[~]a[~]b[~]", &files), encode("a[~]b", &files));
+        assert_eq!(encode("[~][~]", &files).unwrap(), (7, vec![0, 0]));
+        for bad in ["[~]a", "a[~]", "a[~][~]b", "[~]a[~][~]b[~]"] {
             assert!(encode(bad, &files).is_none());
         }
     }
