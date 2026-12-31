@@ -6,6 +6,10 @@
 extern crate alloc;
 pub mod pages;
 #[cfg(not(feature = "host"))]
+mod formatted;
+#[cfg(not(feature = "host"))]
+pub use formatted::formatted;
+#[cfg(not(feature = "host"))]
 mod queue;
 #[cfg(not(feature = "host"))]
 pub use queue::{submit, tend};

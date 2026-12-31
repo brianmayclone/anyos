@@ -17,6 +17,13 @@ mod plain_document;
 mod local_address;
 #[path = "../../apps/surf/src/address.rs"]
 mod address;
+// The loopback harness has no diagnostics log or browser window to notify.
+mod problems {
+    pub fn request(_: &str, _: Result<u16, &crate::http::FetchError>) {}
+}
+mod other_browser {
+    pub fn answered(_: &str, _: &crate::http::Url, _: u16) {}
+}
 mod event_source {
     pub enum Notice {
         Headers { url: super::http::Url, headers: String },

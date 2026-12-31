@@ -42,7 +42,8 @@ fn main() -> u32 {
     }
     // Web pages go to the browser of the user. The address is not printed,
     // it can belong to a sign-in.
-    if let Some(address) = raw.strip_prefix("--address ") {
+    let plain = raw.trim_matches(|quote| matches!(quote, '"' | '\''));
+    if let Some(address) = raw.strip_prefix("--address ").or(libopen::address::is_web(plain).then_some(plain)) {
         return match libopen::web::open(address) {
             Opened::Failed(reason) => {
                 anyos_std::println!("open: {}", reason);
@@ -59,7 +60,8 @@ fn main() -> u32 {
         anyos_std::println!("  open --choose FILE       Show messages and questions in windows");
         anyos_std::println!("  open --type image/png F  Say what the file is, if its name does not");
         anyos_std::println!("  open --refresh APP       Read again which files an application opens");
-        anyos_std::println!("  open --address URL       Open a web page in the browser that the user chose");
+        anyos_std::println!("  open https://...         Open a web page in the browser that the user chose");
+        anyos_std::println!("  open --address URL       The same, also for addresses of other kinds");
         return 0;
     }
 

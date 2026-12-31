@@ -789,6 +789,7 @@ fn main() {
             app().leave_detail();
         }
     });
+    app().win.on_focus(|_| app().check_windows_shortcuts());
     app().win.on_resize(|_| app().render());
     app().win.on_theme_changed(|_| app().render());
     app().win.on_close_request(|_| close());

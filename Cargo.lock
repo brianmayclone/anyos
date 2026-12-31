@@ -1458,6 +1458,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libsyslog",
 ]
 
 [[package]]
@@ -2194,6 +2195,16 @@ name = "libforger"
 version = "0.1.0"
 
 [[package]]
+name = "libgamekit"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libfont_client",
+ "libpixel",
+]
+
+[[package]]
 name = "libgdbremote"
 version = "0.1.0"
 dependencies = [
@@ -2544,6 +2555,10 @@ name = "librender_client"
 version = "0.1.0"
 
 [[package]]
+name = "librtf"
+version = "0.1.0"
+
+[[package]]
 name = "libsearch"
 version = "0.1.0"
 
@@ -2608,6 +2623,10 @@ version = "0.1.0"
 dependencies = [
  "libgpu_abi",
 ]
+
+[[package]]
+name = "libsyslog"
+version = "0.1.0"
 
 [[package]]
 name = "libterminal"
@@ -3957,6 +3976,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "solitaire"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libgamekit",
+]
+
+[[package]]
 name = "sort"
 version = "0.1.0"
 dependencies = [
@@ -4065,6 +4094,16 @@ name = "sudo"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+]
+
+[[package]]
+name = "sudoku"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libgamekit",
 ]
 
 [[package]]
@@ -4224,6 +4263,17 @@ dependencies = [
  "anyos_std",
  "libconf_schema",
  "libshellcommon",
+]
+
+[[package]]
+name = "texts"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libprint",
+ "librtf",
 ]
 
 [[package]]

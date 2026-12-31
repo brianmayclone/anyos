@@ -1,5 +1,5 @@
 //! The service for web pages in other programs, seen from such a program.
-use libwebpage::{exchange, Canvas, Connection, ScriptRequest, ScriptResponse};
+use libwebpage::{exchange, Canvas, Connection, Decoder, ScriptRequest, ScriptResponse};
 use libwebwire::*;
 use std::{cell::RefCell, rc::Rc};
 
@@ -927,15 +927,17 @@ fn a_service_for_texts_refuses_scripts() {
 /// Pictures inside the text are part of it. Others would need the network.
 #[test]
 fn text_shows_the_pictures_that_it_contains() {
-    fn decode(content: &[u8], most: usize) -> Option<(Vec<u32>, u32, u32)> {
-        assert_eq!(most, if content == b"GREEN" { 32 << 20 } else { (32 << 20) - 100 }, "once each, {content:?}");
+    fn size(content: &[u8]) -> Option<(u32, u32)> {
         match content {
-            b"GREEN" => Some((vec![0xff00ff00; 100], 10, 10)),
-            b"RED" => Some((vec![0xffff0000; 200], 10, 20)),
+            b"GREEN" => Some((10, 10)),
+            b"RED" => Some((10, 20)),
             _ => None,
         }
     }
-    let mut program = Program::open(Connection::text_only().decoding(decode));
+    fn pixels(content: &[u8]) -> Option<Vec<u32>> {
+        Some(if content == b"GREEN" { vec![0xff00ff00; 100] } else { vec![0xffff0000; 200] })
+    }
+    let mut program = Program::open(Connection::text_only().decoding(Decoder { size, pixels }));
     program.ask(LoadStatic {
         text: "<style>body{margin:0}img{display:block}div{height:10px;background:#0000ff}</style>
             <img src='data:image/png;base64,UkVE'><div></div><img src='https://example.test/a.png' width=9 height=5>
@@ -946,4 +948,40 @@ fn text_shows_the_pictures_that_it_contains() {
     let number = last_picture(&program.settle()).number;
     let colors = [5, 19, 25, 40].map(|y| program.pixel(number, 5, y));
     assert_eq!(colors, [0xffff0000, 0xffff0000, 0xff0000ff, 0xff00ff00]);
+}
+
+/// Nothing else in this text asks for a new layout once its picture is there.
+#[test]
+fn text_shows_a_picture_that_is_only_a_background() {
+    let decoder = Decoder { size: |_| Some((10, 10)), pixels: |_| Some(vec![0xff00ff00; 100]) };
+    let mut program = Program::open(Connection::text_only().decoding(decoder));
+    program.ask(LoadStatic {
+        text: "<style>body{margin:0}div{height:10px;background:url(data:,GREEN)}</style><div></div>".into(),
+        base: String::new(),
+        mime: String::new(),
+    }).unwrap();
+    let number = last_picture(&program.settle()).number;
+    assert_eq!(program.pixel(number, 5, 5), 0xff00ff00);
+}
+
+/// Reading a broken picture costs as much as a good one, so it counts as well.
+#[test]
+fn broken_pictures_use_up_the_limit_of_a_text() {
+    fn size(content: &[u8]) -> Option<(u32, u32)> {
+        Some(if content == b"GREEN" { (10, 10) } else { (4096, 4096) })
+    }
+    fn pixels(content: &[u8]) -> Option<Vec<u32>> {
+        (content == b"GREEN").then(|| vec![0xff00ff00; 100])
+    }
+    // In the order of their addresses, two broken ones fill 32 million pixels.
+    for (broken, color) in [("<img src='data:,A'>", 0xff00ff00), ("<img src='data:,A'><img src='data:,B'>", 0xffffffff)] {
+        let mut program = Program::open(Connection::text_only().decoding(Decoder { size, pixels }));
+        program.ask(LoadStatic {
+            text: format!("<style>body{{margin:0}}img{{display:none}}</style>{broken}<div style='height:10px;background:url(data:,GREEN)'></div>"),
+            base: String::new(),
+            mime: String::new(),
+        }).unwrap();
+        let number = last_picture(&program.settle()).number;
+        assert_eq!(program.pixel(number, 5, 5), color, "{broken}");
+    }
 }

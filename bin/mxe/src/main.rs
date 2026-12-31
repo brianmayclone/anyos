@@ -135,7 +135,7 @@ fn run_here(words: &[&str]) -> ! {
 /// makes the bundle the working folder. Without files the command line is empty,
 /// otherwise it begins with the path of the bundle, with or without quotes.
 fn launched(line: &str) -> Option<(String, String)> {
-    let mut dir = [0u8; 256];
+    let mut dir = [0u8; 512];
     let len = fs::getcwd(&mut dir) as usize;
     let dir = core::str::from_utf8(dir.get(..len)?).ok()?.trim_end_matches('\0');
     if !dir.ends_with(".app") {

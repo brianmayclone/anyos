@@ -243,7 +243,9 @@ ccargo_crate_tests! {
     apps_notifications, "apps/notifications";
     apps_paint, "apps/paint";
     apps_screenshot, "apps/screenshot";
+    apps_solitaire, "apps/solitaire";
     apps_store, "apps/store";
+    apps_sudoku, "apps/sudoku";
     apps_surf, "apps/surf";
     apps_updater, "apps/updater";
     apps_videoplayer, "apps/videoplayer";

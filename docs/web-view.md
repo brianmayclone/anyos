@@ -26,8 +26,9 @@ Links go to `shouldOverrideUrlLoading` of the app. If the app leaves a web
 address to the view, the browser opens it.
 
 Pictures inside the text as `data:` are decoded with libimage (PNG, JPEG and the
-other formats it knows, no SVG), at most 32 million pixels a page. Pictures from
-the network stay empty. The fonts of the service have no Chinese or Japanese
+other formats it knows, no SVG), at most 32 million pixels a page. A
+broken picture counts too. Pictures from the network stay empty, and so do those
+that a page only uses after its size has changed (`srcset`, media queries). The fonts of the service have no Chinese or Japanese
 letters.
 
 ## What the service can reach
