@@ -9242,6 +9242,7 @@
   "Built-in keyboard works": "El teclado integrado funciona",
   "Built-in keyboard found, but no key has arrived": "Se ha encontrado el teclado integrado, pero no se ha recibido ninguna pulsación",
   "Built-in keyboard not found": "No se ha encontrado el teclado integrado",
+  "Pointer works": "El puntero funciona",
   "Touchpad works": "El panel táctil funciona",
   "Touchpad ready, but no movement has arrived": "El panel táctil está listo, pero no se ha recibido ningún movimiento",
   "Touchpad found, but it does not answer": "Se ha encontrado el panel táctil, pero no responde",

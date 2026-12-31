@@ -9243,6 +9243,7 @@
   "Built-in keyboard works": "Eingebaute Tastatur funktioniert",
   "Built-in keyboard found, but no key has arrived": "Eingebaute Tastatur gefunden, aber noch kein Tastendruck angekommen",
   "Built-in keyboard not found": "Eingebaute Tastatur nicht gefunden",
+  "Pointer works": "Zeiger funktioniert",
   "Touchpad works": "Touchpad funktioniert",
   "Touchpad ready, but no movement has arrived": "Touchpad bereit, aber noch keine Bewegung angekommen",
   "Touchpad found, but it does not answer": "Touchpad gefunden, aber es antwortet nicht",

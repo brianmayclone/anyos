@@ -9318,6 +9318,7 @@
   "Built-in keyboard works": "La tastiera integrata funziona",
   "Built-in keyboard found, but no key has arrived": "Tastiera integrata rilevata, ma nessun tasto ricevuto",
   "Built-in keyboard not found": "Tastiera integrata non trovata",
+  "Pointer works": "Il puntatore funziona",
   "Touchpad works": "Il touchpad funziona",
   "Touchpad ready, but no movement has arrived": "Touchpad pronto, ma nessun movimento ricevuto",
   "Touchpad found, but it does not answer": "Touchpad rilevato, ma non risponde",

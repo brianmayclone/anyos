@@ -9242,6 +9242,7 @@
   "Built-in keyboard works": "Wbudowana klawiatura działa",
   "Built-in keyboard found, but no key has arrived": "Wykryto wbudowaną klawiaturę, ale nie odnotowano naciśnięcia klawisza",
   "Built-in keyboard not found": "Nie wykryto wbudowanej klawiatury",
+  "Pointer works": "Wskaźnik działa",
   "Touchpad works": "Gładzik działa",
   "Touchpad ready, but no movement has arrived": "Gładzik jest gotowy, ale nie wykryto ruchu",
   "Touchpad found, but it does not answer": "Wykryto gładzik, ale nie odpowiada",

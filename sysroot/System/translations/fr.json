@@ -9317,6 +9317,7 @@
   "Built-in keyboard works": "Le clavier intégré fonctionne",
   "Built-in keyboard found, but no key has arrived": "Clavier intégré détecté, mais aucune touche reçue",
   "Built-in keyboard not found": "Clavier intégré introuvable",
+  "Pointer works": "Le pointeur fonctionne",
   "Touchpad works": "Le pavé tactile fonctionne",
   "Touchpad ready, but no movement has arrived": "Pavé tactile prêt, mais aucun mouvement reçu",
   "Touchpad found, but it does not answer": "Pavé tactile détecté, mais il ne répond pas",
