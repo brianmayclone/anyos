@@ -11,12 +11,12 @@ use super::{
     adapter::Adapter,
     engine::{Engine, Ground, Outcome, Pages},
     port::Table,
-    memory::abi::{query, Query, Segments},
+    memory::abi::Query,
     schedule::abi::Notice,
-    setup, trial,
+    setup, survey, trial,
 };
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
-use alloc::{collections::VecDeque, string::String, vec::Vec};
+use alloc::{collections::VecDeque, vec::Vec};
 use core::{
     cell::{RefCell, RefMut},
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
@@ -122,32 +122,12 @@ impl Ground for Kernel {
     }
 }
 
-/// Ask the driver about its card and write down the answers as they come.
+/// Asks the driver about its card, writes down the answers and gives it no work.
 fn look(adapter: &'static Adapter, device: u64) {
-    fn dump(what: &str, at: u64, bytes: usize) {
-        let raw = unsafe { core::slice::from_raw_parts(at as *const u8, bytes.min(4096)) };
-        for (i, line) in raw.chunks(32).enumerate() {
-            let mut text = String::new();
-            line.iter().for_each(|b| text += &alloc::format!("{:02x}", b));
-            crate::serial_println!("NT display: {} +{:03x} {}", what, i * 32, text);
-        }
-    }
     let kernel = Kernel(adapter);
-    let card = setup::discover(|q: &Query| {
-        let status = kernel.call(Place::QueryAdapterInfo, device, q as *const Query as u64);
-        crate::serial_println!("NT display: question {} answered with {:#x}", q.kind, status);
-        if status == 0 {
-            dump("answer", q.output, q.output_bytes as usize);
-            if q.kind == query::SEGMENTS {
-                let s = unsafe { &*(q.output as *const Segments) };
-                if s.list != 0 {
-                    dump("segments", s.list, (u64::from(s.count) * s.stride) as usize);
-                }
-            }
-        }
-        status
-    });
-    match card {
+    survey::write(&kernel, device);
+    let ask = |q: &Query| kernel.call(Place::QueryAdapterInfo, device, q as *const Query as u64);
+    match setup::discover(ask) {
         Ok(card) => crate::serial_println!(
             "NT display: looked only, card fits, {} segments, {} nodes", card.segments.len(), card.nodes
         ),

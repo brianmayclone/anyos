@@ -13,7 +13,10 @@ import display
 
 display.CASES = {"order": (
     [b"NT display: 3D driver registered", b"NT display: engine started", b"NT display: engine trial passed"],
-    [b"NT driver: exception", b"abandon", b"engine trial failed"])}
+    [b"NT driver: exception", b"abandon", b"engine trial failed"]), "look": (
+    [b"NT display: MMU 0 answers 0x0:", b"NT display: segment 2:", b"NT display: adapter 0 answers 0x0:",
+     b"NT display: looked only, card fits, 2 segments"],
+    [b"NT driver: exception", b"abandon", b"engine started", b"engine trial"])}
 # It has no outputs.
 display.compare = lambda guest, picture: None
 
