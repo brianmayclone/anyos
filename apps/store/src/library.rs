@@ -325,8 +325,9 @@ impl AppState {
     pub(super) fn render(&mut self) {
         // Keep only installation rings for the current page.
         self.catalog_ring = None;
+        let asking = self.place_agreement();
         self.android_filter
-            .set_visible(!self.search.is_empty() && self.detail.is_none() && !self.starting);
+            .set_visible(!asking && !self.search.is_empty() && self.detail.is_none() && !self.starting);
         self.rings.get_mut().clear();
         self.artwork.forget();
         self.edition_page.before_clear(self.detail.is_some());
@@ -368,7 +369,9 @@ impl AppState {
             .set_position((ui::SIDE + 24) as i32, h as i32 - 18);
         self.progress.set_size(inner - 48, 10);
 
-        if self.starting {
+        if asking {
+            // Its page covers the content.
+        } else if self.starting {
             ui::loading(self, inner, h, t("Loading apps…"));
         } else if let Some(index) = self.detail {
             ui::detail(self, index, inner, h);

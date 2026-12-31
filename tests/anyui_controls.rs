@@ -115,6 +115,8 @@ mod tile_tests;
 mod suggestion_list;
 #[path = "anyui/suggestions.rs"]
 mod suggestion_tests;
+#[path = "anyui/rich_reading.rs"]
+mod rich_reading_tests;
 #[path = "anyui/headings.rs"]
 mod heading_tests;
 #[path = "anyui/follow.rs"]

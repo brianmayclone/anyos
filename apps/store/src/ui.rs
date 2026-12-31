@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 mod detail;
 mod market;
 mod terms;
+pub use market::settings;
 pub use detail::{detail, Page};
 use alloc::{format, string::String};
 use anyos_std::i18n::t;

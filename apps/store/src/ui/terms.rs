@@ -48,7 +48,7 @@ fn dismiss(id: u32) -> bool {
 
 pub(super) fn confirm(index: usize, product: &Product) {
     let shown = product.clone();
-    if crate::app().terms.is_some() || !current(index, &shown) {
+    if crate::app().terms.is_some() || !current(index, &shown) || crate::app().needs_agreement(index) {
         return;
     }
     let Some(installer) = &shown.installer else {

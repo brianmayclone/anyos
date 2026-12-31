@@ -1,6 +1,6 @@
 # App Store
 
-1. Open **App Store** from the Dock or the launcher.
+1. Open **App Store** from the Dock or the launcher. The first time, read the terms of use and accept them.
 2. Search or choose a category. **Discover** shows a selection of apps.
 3. Choose **Get** to see what was tested. When several versions are available,
    select a card under **Choose a version** to change the selection.

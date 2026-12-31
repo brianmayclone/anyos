@@ -109,6 +109,10 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         i18n::t("Manage installed applications and permissions"),
     );
 
+    // Above the list, which is long.
+    store_terms(&panel);
+    layout::section_title(&panel, i18n::t("Installed"));
+
     // ── Scan apps ───────────────────────────────────────────────────────
     let apps = scan_apps();
 
@@ -131,6 +135,19 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
 
     parent.add(&panel);
     panel.id()
+}
+
+/// The terms that the user accepted in the Store, to read them again.
+fn store_terms(panel: &ui::View) {
+    layout::section_title(panel, i18n::t("App Store"));
+    let card = layout::build_auto_card(panel);
+    let row = layout::build_setting_row(&card, i18n::t("Terms of use"), true);
+    let button = ui::IconButton::new(i18n::t("Show"));
+    button.set_dock(ui::DOCK_RIGHT);
+    button.set_size(110, 28);
+    button.set_margin(4, 8, 0, 8);
+    button.on_click(|_| libstoreterms::show(&ui::Window::from_id(crate::app().win_id)));
+    row.add(&button);
 }
 
 // ── Single app row ──────────────────────────────────────────────────────────
