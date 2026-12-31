@@ -3,6 +3,8 @@ name = "libcsv"
 version = "0.1.0"
 edition = "2021"
 
-# CSV and TSV as text: character set, separator, quoting. What a field means (number,
-# date, formula) is decided by the caller. Tested with `cargo +stable test`.
+# `table` puts the fields into a workbook, everything else is only text. Tested with
+# `cargo +stable test`.
 [dependencies]
+libnumfmt = { path = "../libnumfmt" }
+libsheet = { path = "../libsheet" }
