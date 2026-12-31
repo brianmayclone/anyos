@@ -547,9 +547,10 @@ static int missing_below(const Unit *product, const Unit *root) {
         unsigned attributes, created[2], accessed[2], written[2], high, low, reserved[2];
         Unit name[260], alternate[14];
     } item;
-    Unit path[350];
+    enum { NAME = 260, SUFFIX = 46 };
+    Unit path[NAME + NAME + SUFFIX];
     unsigned length = unit_count(root);
-    if (length > 200) return 0;
+    if (length >= NAME) return 0;
     appv_copy(path, root, length * sizeof(Unit));
     appv_copy(path + length, L"*", sizeof L"*");
     uintptr_t search = FindFirstFileW(path, &item);

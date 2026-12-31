@@ -563,7 +563,8 @@ pub(super) fn take_changes(
         if choice && !costed {
             // A property without text does not exist.
             options.values.remove(&key);
-            if !value.is_empty() {
+            // Without its own value the one of the package would count again.
+            if !value.is_empty() || key == "ALLUSERS" {
                 options.values.insert(key, value);
             }
             continue;
@@ -745,7 +746,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         if op != 2 {
             let db = data.with_input(|source| super::query::tables(source, code))?;
             if op == 3 {
-                return package_path(&dir, code, response);
+                return package_path(&dir, code, context(&db, &selected)?, response);
             }
             match super::query::feature(&db, &selected, &line) {
                 Some(0) => return Ok(()),
@@ -941,7 +942,9 @@ fn component_path_in(place: &str, drive: &str, own: &str, id: &str, folder: bool
     let db = data.with_input(|source| super::query::tables(source, &code))?;
     let mut options = super::options::Options::default();
     restore_options(&mut options, &selected)?;
-    let Some(mut path) = super::component::key_path(&db, &options, id) else { return Ok(Some(String::new())) };
+    // Its shortcuts and settings are where that product has them.
+    let path = super::folders::with_product(place, &selected, || super::component::key_path(&db, &options, id));
+    let Some(mut path) = path else { return Ok(Some(String::new())) };
     // A feature that was not chosen leaves no file.
     let Some(host) = path.strip_prefix(r"C:\").map(|rel| format!("{drive}/{}", rel.replace('\\', "/"))) else {
         return Ok(Some(String::new()));
@@ -1117,9 +1120,14 @@ fn prepare(
     }
     if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
         run_early(terminal, db, &mut options, op == 1, drive)?;
-        // An action may have decided for whom the product is.
+        // Folders and an earlier version were looked up for the first choice.
         if op == 1 {
+            let personal = store::personal();
             choose_scope(db, &super::strings(db).ok_or(BAD_PACKAGE)?, &options);
+            if store::personal() != personal {
+                fs::write(2, b"[wxe-msi] an action changes for whom the product is, this is not supported\n");
+                return Err(50);
+            }
         }
     }
     if op == 1 && store::personal() {
@@ -1414,12 +1422,31 @@ impl Drop for Attributes<'_> {
 }
 
 /// Answers with the Windows path of the cached package.
-fn package_path(directory: &str, code: &str, response: &mut Vec<u8>) -> Result<(), u32> {
+/// Whom an installed product belongs to, as MSIINSTALLCONTEXT. The command line
+/// of the installation counts before the package.
+fn context(db: &super::Streams, receipt: &str) -> Result<u8, u32> {
+    const USER: u8 = 2;
+    const MACHINE: u8 = 4;
+    if store::personal() {
+        return Ok(USER);
+    }
+    let pool = super::strings(db).ok_or(FAILED)?;
+    let given = receipt.split(';').find_map(|field| field.strip_prefix("ALLUSERS="));
+    Ok(match given.or(property(db, &pool, "ALLUSERS")) {
+        None | Some("") => USER,
+        Some("2") if property(db, &pool, "MSIINSTALLPERUSER") == Some("1") => USER,
+        _ => MACHINE,
+    })
+}
+
+/// Byte 254 of the answer is the context.
+fn package_path(directory: &str, code: &str, context: u8, response: &mut Vec<u8>) -> Result<(), u32> {
     let path = format!("C:\\{}\\{directory}\\{}", store::current().replace('/', "\\"), cache_name(code));
-    if path.len() >= 256 {
+    if path.len() >= 254 {
         return Err(FAILED);
     }
     response.resize(256, 0);
+    response[254] = context;
     response[..path.len()].copy_from_slice(path.as_bytes());
     Ok(())
 }

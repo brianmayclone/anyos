@@ -166,6 +166,17 @@ pub(super) fn choose(receipt: Option<&str>) {
     FORMER.store(receipt.is_some_and(is_former), Ordering::Release);
 }
 
+/// Works with the folders of another product, then with the former ones again.
+pub(super) fn with_product<T>(place: &str, receipt: &str, work: impl FnOnce() -> T) -> T {
+    let before = (super::store::current(), FORMER.load(Ordering::Acquire));
+    super::store::choose(place);
+    choose(Some(receipt));
+    let result = work();
+    super::store::choose(before.0);
+    FORMER.store(before.1, Ordering::Release);
+    result
+}
+
 fn is_former(receipt: &str) -> bool {
     !receipt.split(';').any(is_receipt)
 }
