@@ -66,6 +66,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With two screens, the title of the calculator is no longer cut off. (#2183)
 - A window that is dragged when a question for a password comes up no longer sticks to the pointer afterwards. (#2183)
 - An open Finder window draws its symbols anew when the scaling changes. (#2183)
+- Remote Driver Assistance has a name in every language. (#2034)
 - Menus and lists fade in. Windows also fade with two displays. (#2179)
 - A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
 - In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)

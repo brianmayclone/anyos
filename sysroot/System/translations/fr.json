@@ -9842,5 +9842,6 @@
   "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Les pages disparaissent. Leur contenu reste dans le fichier jusqu’à ce que vous enregistriez les autres pages dans un nouveau fichier.",
   "Change the name of this computer?": "Modifier le nom de cet ordinateur ?",
   "Use 1 to 63 letters (A to Z), digits and hyphens. The name cannot start or end with a hyphen.": "Utilisez de 1 à 63 lettres (A à Z), chiffres et traits d’union. Le nom ne peut ni commencer ni finir par un trait d’union.",
-  "1 item": "1 élément"
+  "1 item": "1 élément",
+  "Remote Driver Assistance": "Assistance à distance pour les pilotes"
 }
