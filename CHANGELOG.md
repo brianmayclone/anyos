@@ -65,6 +65,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- Microsoft Store searches skip oversized product listings without reporting a connection failure (#3045).
 - The Store can download classic Windows installers up to 512 MiB. The previous limit was 256 MiB (#3038).
 - The Debian catalog now shows Dust Racing 2D and KDE Connect instead of their level editor and SMS helper (#2322).
 - Use the keyboard to search the Microsoft Store, switch between editions and review an installation (#2899).
