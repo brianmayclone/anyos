@@ -6,6 +6,7 @@ use super::{
     abi::{self, ddi},
     callbacks,
     ground::{Own, Reports},
+    pcilist,
     port::{self, Table},
     present::{self, Picture, Screen},
 };
@@ -145,17 +146,12 @@ impl Adapter {
         set(registry.ptr, 0, n as u16);
         set(registry.ptr, 2, n as u16 + 2);
         set(registry.ptr, 8, registry.ptr as u64 + 16);
-        let object = memory::allocate(0x150);
-        if object.is_null() {
-            return Err(MEMORY.into());
-        }
-        set(object, 0, 3u16);
-        set(object, 0x4c, 1u8);
+        let object = pcilist::of(p).ok_or(MEMORY)?;
         Ok(Box::leak(Box::new(Self {
             host,
             table,
             context: AtomicU64::new(0),
-            object: object as u64,
+            object,
             resources,
             registry,
             bars,
