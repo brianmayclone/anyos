@@ -3,6 +3,8 @@
 //! replay windows and teardown. It must keep its data port closed until ready.
 #[path = "../../../drivers/network/wifi/ccmp.rs"]
 mod ccmp;
+mod mfp;
+mod tkip;
 #[path = "../../../drivers/network/wifi/worker.rs"]
 pub mod worker;
 use crate::{Beacon, WifiSecurity};
@@ -28,6 +30,9 @@ pub struct Capabilities {
     pub pmf: bool,
     /// Requires MIC failure reporting and TKIP countermeasures.
     pub tkip: bool,
+    /// The same for group frames only, as access points send them that also
+    /// admit WPA stations. The station's own traffic uses CCMP.
+    pub group_tkip: bool,
     /// The selected channel is in a band without CCK rates (5 GHz).
     pub ofdm_only: bool,
 }
@@ -46,12 +51,17 @@ pub struct Target<'a> {
 pub struct Prepared {
     software: Option<ccmp::Port>,
     peer: [u8; 6],
+    group: Cipher,
     association: Association,
 }
 
 impl Prepared {
     pub fn ies(&self) -> &[u8] {
         self.association.station_ies()
+    }
+    /// The cipher of frames from the access point to everyone
+    pub fn group_cipher(&self) -> Cipher {
+        self.group
     }
     /// The driver built the security element of the request itself. The
     /// exchange repeats it if it stands for the same profile.
@@ -78,6 +88,29 @@ impl Target<'_> {
         Ok(())
     }
 
+    /// Join with the password in the first way without SAE that the access
+    /// point and this radio have in common.
+    pub fn personal(
+        self,
+        credential: &[u8],
+        keep_going: impl FnMut() -> bool,
+    ) -> Result<Prepared, Error> {
+        self.check()?;
+        let ie = self.beacon.rsn.ok_or(Error::Unsupported)?;
+        let radio = self.radio;
+        let mode = [
+            (Mode::Wpa2(Cipher::Ccmp128), radio.ccmp),
+            (Mode::Wpa2TkipGroup, radio.ccmp && radio.group_tkip),
+            (Mode::Wpa2Pmf, radio.ccmp && radio.pmf),
+            (Mode::Wpa2PmfSha256, radio.ccmp && radio.pmf),
+        ]
+        .into_iter()
+        .find(|(mode, able)| *able && mode.validate_ap(ie, self.beacon.rsnxe).is_ok())
+        .ok_or(Error::Unsupported)?
+        .0;
+        self.psk(mode, credential, keep_going)
+    }
+
     /// The caller explicitly selects WPA1 for a legacy profile. No automatic
     /// fallback from SAE, RSN, mandatory PMF or CCMP after a failed exchange.
     pub fn psk(
@@ -90,8 +123,12 @@ impl Target<'_> {
         let ie = match (self.beacon.security(), mode) {
             (WifiSecurity::WpaPersonal, Mode::Wpa1(_)) => self.beacon.wpa,
             (
-                WifiSecurity::Wpa2Personal,
-                Mode::Wpa2(Cipher::Ccmp128) | Mode::Wpa2Pmf | Mode::Wpa2PmfSha256,
+                // The transition is there for stations that know WPA2 only.
+                WifiSecurity::Wpa2Personal | WifiSecurity::Transition,
+                Mode::Wpa2(Cipher::Ccmp128)
+                | Mode::Wpa2TkipGroup
+                | Mode::Wpa2Pmf
+                | Mode::Wpa2PmfSha256,
             ) => self.beacon.rsn,
             _ => None,
         }
@@ -99,6 +136,7 @@ impl Target<'_> {
         if mode.requires_pmf() && !self.radio.pmf
             || mode.cipher() == Cipher::Tkip && !self.radio.tkip
             || mode.cipher() == Cipher::Ccmp128 && !self.radio.ccmp
+            || mode == Mode::Wpa2TkipGroup && !self.radio.group_tkip
         {
             return Err(Error::Unsupported);
         }
@@ -124,12 +162,13 @@ impl Target<'_> {
         Ok(Prepared {
             software: None,
             peer: self.peer,
+            group: mode.group_cipher(),
             association,
         })
     }
 
-    /// Software data protection for ordered, raw three-address MPDUs.
-    /// No management frame protection or legacy fallback.
+    /// The same, with software protection of ordered, raw three-address MPDUs.
+    /// No legacy fallback.
     pub fn software_wpa2(
         mut self,
         credential: &[u8],
@@ -137,9 +176,10 @@ impl Target<'_> {
     ) -> Result<Prepared, Error> {
         self.radio = Capabilities {
             ccmp: true,
-            ..Default::default()
+            group_tkip: true,
+            ..self.radio
         };
-        let mut prepared = self.psk(Mode::Wpa2(Cipher::Ccmp128), credential, keep_going)?;
+        let mut prepared = self.personal(credential, keep_going)?;
         prepared.software = Some(ccmp::Port::new(self.station, self.peer));
         Ok(prepared)
     }
@@ -171,6 +211,7 @@ impl Target<'_> {
         let updates = sae.initiate_sae();
         Ok((
             SaeExchange {
+                station: self.station,
                 peer: self.peer,
                 sae,
             },
@@ -180,16 +221,23 @@ impl Target<'_> {
 }
 
 pub struct SaeExchange {
+    station: [u8; 6],
     peer: [u8; 6],
     pub sae: Sae,
 }
 
 impl SaeExchange {
+    /// Like `finish`, with software protection of data and management frames
+    pub fn finish_software(self) -> Result<Prepared, Error> {
+        let port = ccmp::Port::new(self.station, self.peer);
+        Ok(Prepared { software: Some(port), ..self.finish()? })
+    }
     pub fn finish(mut self) -> Result<Prepared, Error> {
         let association = self.sae.take_association().ok_or(Error::Authentication)?;
         Ok(Prepared {
             software: None,
             peer: self.peer,
+            group: Cipher::Ccmp128,
             association,
         })
     }
@@ -204,6 +252,8 @@ pub struct Station<R> {
     /// has the same key, and whether it did
     replies: u8,
     agreed: bool,
+    /// Management frames are protected in software.
+    shielded: bool,
 }
 
 impl<R: NonceSource> Station<R> {
@@ -214,6 +264,7 @@ impl<R: NonceSource> Station<R> {
             software: None,
             replies: 0,
             agreed: false,
+            shielded: false,
         })
     }
 
@@ -232,7 +283,7 @@ impl<R: NonceSource> Station<R> {
             .map_err(|_| Error::Authentication)?;
         self.software = attempt.software;
         self.active = Some((id, peer));
-        (self.replies, self.agreed) = (0, false);
+        (self.replies, self.agreed, self.shielded) = (0, false, false);
         Ok(id)
     }
 
@@ -259,10 +310,16 @@ impl<R: NonceSource> Station<R> {
         if self.core.pending().map(|(key, _)| key) != Some(id) {
             return Err(Error::Radio);
         }
-        if let (Some(port), Submission::Submitted, Some((_, Action::Install(key)))) =
-            (&mut self.software, &result, self.core.pending())
-        {
-            if !port.install(key) {
+        if let (Some(port), Submission::Submitted) = (&mut self.software, &result) {
+            let installed = match self.core.pending() {
+                Some((_, Action::Install(key))) => port.install(key),
+                Some((_, Action::InstallIgtk(key))) => {
+                    self.shielded = true;
+                    port.shield.install(key)
+                }
+                _ => true,
+            };
+            if !installed {
                 return Err(self.abort());
             }
         }
@@ -306,6 +363,36 @@ impl<R: NonceSource> Station<R> {
         self.software.as_mut()?.transmit(ethernet, sequence, mpdu)
     }
 
+    /// Like `protect`, for the reply to an encrypted message of the key
+    /// exchange. The data port is closed until that reply is out.
+    fn protect_reply(&mut self, eapol: &[u8], sequence: u16, mpdu: &mut [u8]) -> Option<usize> {
+        let (_, peer) = self.active?;
+        let port = self.software.as_mut()?;
+        let mut ethernet = alloc::vec::Vec::with_capacity(14 + eapol.len());
+        ethernet.extend_from_slice(&peer);
+        ethernet.extend_from_slice(&port.station());
+        ethernet.extend_from_slice(&[0x88, 0x8e]);
+        ethernet.extend_from_slice(eapol);
+        port.seal(&ethernet, sequence, mpdu)
+    }
+
+    /// Management frames count only with protection from now on.
+    fn shielded(&self) -> bool {
+        self.shielded && self.active.is_some()
+    }
+    fn port(&mut self) -> Option<&mut ccmp::Port> {
+        self.software.as_mut().filter(|_| self.shielded && self.active.is_some())
+    }
+
+    /// The driver found a group frame with a forged Michael code. The report
+    /// to the access point is the next pending action, then the link ends.
+    pub fn forged_group_frame(&mut self, id: AssociationId, now_ms: u64) -> Result<(), Error> {
+        self.core
+            .michael_mic_failure(id, wpa_core::KeyType::Group, now_ms)
+            .map(|_| ())
+            .map_err(|_| self.abort())
+    }
+
     /// Consume an ordered, complete MPDU without FCS. Only authenticated
     /// frames produce Ethernet output. EAPOL remains outside the data port.
     pub fn unprotect(
@@ -314,6 +401,18 @@ impl<R: NonceSource> Station<R> {
         mpdu: &mut [u8],
         ethernet: &mut [u8],
     ) -> Option<usize> {
+        match self.open(id, mpdu, ethernet)? {
+            ccmp::Content::Data(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    fn open(
+        &mut self,
+        id: AssociationId,
+        mpdu: &mut [u8],
+        ethernet: &mut [u8],
+    ) -> Option<ccmp::Content> {
         if !self.ready() || self.active?.0 != id {
             return None;
         }

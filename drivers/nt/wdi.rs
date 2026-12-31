@@ -13,7 +13,7 @@ use crate::{
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
 use libwifi::{
     station::{Capabilities, Error, Prepared, Station, Target},
-    wpa_core::{Action, AssociationId, Cipher, EntropyError, InstallKey, KeyType, Mode, Submission},
+    wpa_core::{Action, AssociationId, Cipher, EntropyError, InstallKey, KeyType, Submission},
     Beacon, WifiSecurity, SCAN_LIMIT,
 };
 use zeroize::Zeroizing;
@@ -183,7 +183,10 @@ impl wifi::Radio for Adapter {
         true
     }
     fn supports(&self, security: WifiSecurity) -> bool {
-        matches!(security, WifiSecurity::Open | WifiSecurity::Wpa2Personal)
+        matches!(
+            security,
+            WifiSecurity::Open | WifiSecurity::Wpa2Personal | WifiSecurity::Transition
+        )
     }
     fn join(&self, id: u64, bss: &BssInfo, credential: &[u8]) -> bool {
         if !bss.security.accepts(credential) || !self.supports(bss.security) {
@@ -488,15 +491,15 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
             peer: bss.bssid,
             ssid: name,
             beacon: &advert,
-            radio: Capabilities { ccmp: true, ..Default::default() },
+            radio: Capabilities { ccmp: true, group_tkip: true, ..Default::default() },
         };
-        let key = context::outside(|| target.psk(Mode::Wpa2(Cipher::Ccmp128), &credential, || true));
+        let key = context::outside(|| target.personal(&credential, || true));
         Some(key.map_err(|why| {
             let (reason, text) = match why {
                 _ if advert.ssid != Some(name) => {
                     (Refusal::Name, "network announces another name")
                 }
-                _ if advert.security() != WifiSecurity::Wpa2Personal => {
+                _ if advert.security() != bss.security => {
                     (Refusal::Protection, "network announces another protection")
                 }
                 Error::Credential => (Refusal::Password, "password does not fit the network"),
@@ -511,12 +514,17 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
     drop(credential);
     // Open or WPA2 with a passphrase, no cipher or CCMP
     let (login, cipher) = if protected { (7, 4) } else { (1, 0) };
+    // Group frames may still come with TKIP.
+    let group = prepared.as_ref().map_or(cipher, |p| match p.group_cipher() {
+        Cipher::Ccmp128 => 4,
+        Cipher::Tkip => 2,
+    });
     let parameters = Body::default()
         .add(0x3f, &settings(version))
         .add(0x3b, name)
         .add(0x3c, &words(&[login]))
         .add(0x3d, &words(&[cipher]))
-        .add(0x3e, &words(&[cipher]));
+        .add(0x3e, &words(&[group]));
     let target = Body::default()
         .add(BSSID, &bss.bssid)
         .add(if entry.probed { PROBE_RESPONSE } else { BEACON }, &entry.body)
@@ -629,15 +637,22 @@ fn result(message: &[u8]) -> Option<Vec<u8>> {
 /// Install one key of the handshake.
 unsafe fn install(h: &'static Host, key: &InstallKey, peer: [u8; 6]) -> bool {
     let pairwise = matches!(key.kind, KeyType::Pairwise);
-    let mut kind = words(&[4, if pairwise { 3 } else { 1 }]);
+    let tkip = key.cipher == Cipher::Tkip;
+    let mut kind = words(&[if tkip { 2 } else { 4 }, if pairwise { 3 } else { 1 }]);
     kind.push(0);
     kind.extend(words(&[if pairwise { 1 } else { 2 }]));
     let entry = Body::default()
         .some(0x4c, pairwise.then_some(&peer[..]))
         .add(0x4d, &words(&[key.index.into()]))
         .add(0x4e, &kind)
-        .add(0x4f, &key.rsc[..6])
-        .add(0x50, key.bytes());
+        .add(0x4f, &key.rsc[..6]);
+    let entry = if tkip {
+        // The key, then its codes for sending and for receiving
+        let (key, codes) = key.bytes().split_at(16);
+        entry.nest(0x4b, Body::default().add(0x49, key).add(0x4a, codes))
+    } else {
+        entry.add(0x50, key.bytes())
+    };
     let body = Zeroizing::new(Body::default().nest(0x52, entry).0);
     cx::command(h, ADD_KEYS, false, &body).is_ok()
 }

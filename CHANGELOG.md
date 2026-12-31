@@ -68,6 +68,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Drivers
 
+- Wi-Fi joins networks of routers that are set to "WPA+WPA2". anyOS asked for the password again although it was right (#2555).
+- Wi-Fi joins networks that offer WPA2 and WPA3 together (#2555).
+- The built-in drivers for Intel and Realtek adapters can join networks that allow only WPA3 or demand protected management frames. This was checked against a real access point program, not yet with a radio (#2555).
+- The built-in Wi-Fi drivers take over new group keys, which many routers send once an hour, instead of losing the connection (#2555).
+- Wi-Fi passwords may contain umlauts and other characters outside ASCII (#2555).
 - FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).
 - USB keyboards and mice reconnect through nested hubs. A keyboard on a second controller remains usable after the first PCIe USB controller is removed and reinserted (#1927, #2800).
 - PCI hotplug checks assigned addresses before starting a driver and defers setup if the device still has bus mastering enabled (#2838).

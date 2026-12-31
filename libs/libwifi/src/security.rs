@@ -52,27 +52,37 @@ impl WifiSecurity {
         match self {
             Self::Open | Self::Owe => credential.is_empty(),
             Self::Wpa2Personal | Self::WpaPersonal => {
-                ((8..=63).contains(&credential.len())
-                    && credential.iter().all(|b| (32..=126).contains(b)))
-                    || (credential.len() == 64 && credential.iter().all(u8::is_ascii_hexdigit))
+                // The standard names ASCII only. Routers take umlauts as well,
+                // and other systems send them as UTF-8.
+                (8..=63).contains(&credential.len()) && text(credential) || raw_key(credential)
             }
-            Self::Wpa3Personal | Self::Transition => {
-                (1..=63).contains(&credential.len())
-                    && !credential.contains(&0)
-                    && core::str::from_utf8(credential).is_ok()
-            }
+            Self::Wpa3Personal => sae_password(credential),
+            // Either way in, depending on what the adapter can do
+            Self::Transition => sae_password(credential) || raw_key(credential),
             _ => false,
         }
     }
 
-    /// The WPA2/WPA3 transition profile requires SAE. It must not be
-    /// treated as consent to negotiate WPA2 after failure.
+    /// The transition profile uses SAE with an adapter that is capable of it,
+    /// otherwise WPA2. A failed SAE exchange never continues with WPA2.
     pub fn personal(self) -> bool {
         matches!(
             self,
             Self::WpaPersonal | Self::Wpa2Personal | Self::Wpa3Personal | Self::Transition
         )
     }
+}
+
+fn text(credential: &[u8]) -> bool {
+    !credential.iter().any(u8::is_ascii_control) && core::str::from_utf8(credential).is_ok()
+}
+fn raw_key(credential: &[u8]) -> bool {
+    credential.len() == 64 && credential.iter().all(u8::is_ascii_hexdigit)
+}
+fn sae_password(credential: &[u8]) -> bool {
+    (1..=63).contains(&credential.len())
+        && !credential.contains(&0)
+        && core::str::from_utf8(credential).is_ok()
 }
 
 /// Borrowed elements include tag and length for the association validator.
@@ -203,6 +213,12 @@ fn classify(mut data: &[u8], rsn: bool) -> Option<WifiSecurity> {
         match (modern, psk, required) {
             (true, true, _) => Transition,
             (true, false, true) => Wpa3Personal,
+            // Nobody can use SAE there, but plain WPA2 is a complete offer.
+            (false, true, false)
+                if has(2) && matches!(group, 2 | 4) && pairwise & (1 << 4) != 0 =>
+            {
+                Wpa2Personal
+            }
             _ => Protected,
         }
     } else if psk {
