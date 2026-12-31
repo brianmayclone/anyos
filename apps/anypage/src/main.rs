@@ -37,6 +37,7 @@ const FOR_THUMBS: u32 = 960;
 pub struct App {
     pub win: ui::Window,
     pub menu: ui::MenuBar,
+    context: ui::ContextMenu,
     pub bar: bar::Bar,
     pub find: ui::FindBar,
     pub inspector: inspector::Inspector,
@@ -128,10 +129,12 @@ fn main() {
     win.add(&view.thumbs.pane.scroll);
     win.add(&view.main.scroll);
     let menu = commands::menu(&win, false);
+    let context = commands::context(&win);
     unsafe {
         APP = Some(App {
             win,
             menu,
+            context,
             bar,
             find,
             inspector,
@@ -195,8 +198,14 @@ pub fn dress() {
     a.inspector.stale = true;
     // In a text the tabulator goes to the next stop or cell, and not to the inspector.
     match is_pdf {
-        true => a.view.main.canvas.set_interactive(true),
-        false => a.view.main.canvas.set_console_input(),
+        true => {
+            a.view.main.canvas.set_interactive(true);
+            a.view.main.canvas.set_context_menu(&ui::Control::from_id(0));
+        }
+        false => {
+            a.view.main.canvas.set_console_input();
+            a.view.main.canvas.set_context_menu(&a.context);
+        }
     }
 }
 

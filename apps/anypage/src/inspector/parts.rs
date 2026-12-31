@@ -261,6 +261,16 @@ pub fn well(row: &ui::View, title: &str, palette: ui::Palette, chosen: impl Fn(u
     Well { well, shown: Cell::new(u32::MAX) }
 }
 
+/// Takes the colour of a well away again.
+pub fn cross(row: &ui::View, tip: &str, clear: impl Fn() + 'static) {
+    let cross = ui::IconButton::new("");
+    cross.set_flat_style(true);
+    paint(&cross, Role::Cross);
+    cross.set_tooltip(t(tip));
+    place(row, &cross, CONTROL + 54, 28);
+    cross.on_click(move |_| clear());
+}
+
 pub struct Well {
     well: ui::ColorWell,
     shown: Cell<u32>,
