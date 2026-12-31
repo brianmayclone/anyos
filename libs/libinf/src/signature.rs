@@ -192,7 +192,7 @@ impl Catalog {
     }
     /// The list names this file, unchanged.
     pub fn covers<C: Crypto>(&self, file: &[u8]) -> bool {
-        let parts = program_parts(file).unwrap_or_else(|| alloc::vec![file]);
+        let parts = program_parts(file).or_else(|| cabinet_parts(file)).unwrap_or_else(|| alloc::vec![file]);
         // Program files leave out their checksum, so the parts are joined.
         let joined = parts.concat();
         // Each hash is made once: graphics packages have hundreds of entries and
@@ -211,6 +211,19 @@ fn plain(name: &[u8]) -> Vec<u8> {
     let digits = text.trim_end_matches('\0').as_bytes();
     let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
     digits.chunks_exact(2).filter_map(|p| Some(hex(p[0])? << 4 | hex(p[1])?)).collect()
+}
+/// What the hash of an archive with a signature of its own covers. The signature
+/// stands at the end, and its place in a field behind the head. Neither these
+/// nor two fields that a later change may fill count.
+fn cabinet_parts(file: &[u8]) -> Option<Vec<&[u8]>> {
+    const RESERVED: [u8; 4] = [20, 0, 0, 0];
+    let u32_at = |at: usize| Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?) as usize);
+    let marked = file.get(..4)? == b"MSCF" && file.get(30)? & 4 != 0 && file.get(36..40)? == RESERVED;
+    let (start, length) = (u32_at(44)?, u32_at(48)?);
+    if !marked || start < 60 || start.checked_add(length)? != file.len() {
+        return None;
+    }
+    Some(alloc::vec![&file[..4], &file[8..34], &file[56..start]])
 }
 /// What the hash of a program file covers: all but its checksum, the entry
 /// of the embedded signature, and that signature

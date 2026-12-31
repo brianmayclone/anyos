@@ -418,7 +418,18 @@ Device Manager stores a package of the class Display, but nothing starts it.
 - Removal deletes the package and calls off a planned test.
 - System Update and Install Preparation skip these packages.
 
-`libdevices::display::request` writes `/System/Drivers/nt.display`, which asks
+`driverctl` does the work in a process of its own, since copying takes minutes.
+It asks for an administrator:
+
+```
+driverctl package-install 01:00.0 /path/driver.inf
+driverctl package-try 01:00.0
+driverctl package-cancel 01:00.0
+driverctl package-remove 01:00.0
+```
+
+Device Manager runs these commands. It also opens `.inf` files and selects the
+device that fits. `package-try` writes `/System/Drivers/nt.display`, which asks
 for one test at the next start. The line names the place, the device, the board
 as `device:vendor`, the revision and the SHA-256 of the driver:
 
@@ -427,8 +438,25 @@ as `device:vendor`, the revision and the SHA-256 of the driver:
 ```
 
 The kernel must delete the file before it loads the driver, so that a failed
-start is not repeated. The kernel does not read it yet, and Device Manager
-does not offer the test yet.
+start is not repeated. The kernel does not read it yet, so a planned test has
+no effect so far.
+
+`tests/drivers/nt/package.py` stores the unmodified package of viogpudo in a VM,
+refuses changed, unsigned and incomplete ones, plans and calls off the test, and
+removes the package. No driver starts in it.
+
+`wxe --prepare-system` runs at every start. While the kernel reports `running`
+for the card, it writes what Windows programs look for: `Enum\PCI` with the
+place of the card, the class key with the libraries that the INF names, such as
+`VulkanDriverName`, and a link to the package in `DriverStore\FileRepository`.
+Otherwise it removes these entries, so programs use the parts of anyOS. This has
+not run with a card yet.
+
+A setup program for Windows calls `newdev.dll`, for example `DiInstallDriver`.
+WXE opens the INF with Device Manager, where the user sees the checked package
+and decides. The setup gets no rights in the kernel. The call returns before the
+decision, so it fails with `ERROR_CANCELLED` (1223) and the setup may report
+that no driver was installed.
 
 Checked on the host with the unmodified packages NVIDIA 621.47 (RTX 5090) and
 Intel 31.0.101.2146 (8086:9b41): both INFs match, and the signatures of INF

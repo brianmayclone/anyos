@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+//! The notes that Device Manager keeps with a graphics package, and how values
+//! of the registry are stored. See `graphics_package`.
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+/// What Device Manager noted when it stored the package
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Notes {
+    pub(crate) inf: String,
+    pub(crate) name: String,
+    pub(crate) provider: String,
+    pub(crate) version: String,
+    pub(crate) date: String,
+    /// Settings of the INF that name libraries, with paths as in the INF
+    pub(crate) user: Vec<(String, Vec<String>)>,
+}
+pub(crate) fn notes(text: &str) -> Option<Notes> {
+    text.lines().find(|l| *l == "class=display")?;
+    let mut all = Notes::default();
+    for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
+        let field = match key {
+            "inf" => &mut all.inf,
+            "name" => &mut all.name,
+            "provider" => &mut all.provider,
+            "version" => &mut all.version,
+            "date" => &mut all.date,
+            "user" => {
+                let mut parts = value.split('|').map(String::from);
+                all.user.push((parts.next()?, parts.collect()));
+                continue;
+            }
+            _ => continue,
+        };
+        *field = value.into();
+    }
+    (!all.inf.is_empty()).then_some(all)
+}
+/// Folder of the package in the driver store. Windows adds a checksum as well.
+pub(crate) fn stored(text: &str, inf: &str) -> String {
+    let sum = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!("{}_amd64_{sum:016x}", inf.to_ascii_lowercase())
+}
+
+pub(crate) enum Value<'a> {
+    Text(&'a str),
+    List(&'a [String]),
+    Number(u32),
+}
+impl Value<'_> {
+    pub(crate) fn record(&self) -> Vec<u8> {
+        let (kind, texts): (u32, Vec<&str>) = match self {
+            Value::Text(t) => (1, Vec::from([*t])),
+            Value::List(all) => (7, all.iter().map(String::as_str).chain([""]).collect()),
+            Value::Number(n) => return [4u32, *n].iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let units = texts.iter().flat_map(|t| t.encode_utf16().chain([0]));
+        kind.to_le_bytes().into_iter().chain(units.flat_map(u16::to_le_bytes)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_notes_of_a_package() {
+        let text = "device=10DE:2B85\nclass=display\ninf=nv_dispi.inf\nname=Card = 1\nprovider=NVIDIA\nversion=32.0\n\
+                    date=12/01/2026\nuser=VulkanDriverName|%13%\\nv-vk64.json\nuser=UserModeDriverName|a.dll|b.dll\n";
+        let all = notes(text).unwrap();
+        assert_eq!((all.inf.as_str(), all.name.as_str(), all.user.len()), ("nv_dispi.inf", "Card = 1", 2));
+        assert_eq!(all.user[1].1, ["a.dll", "b.dll"]);
+        assert_eq!(notes("device=10DE:2B85\ninf=net.inf\n"), None);
+        assert_eq!(notes("class=display\n"), None);
+        let name = stored(text, "NV_dispi.inf");
+        assert!(name.starts_with("nv_dispi.inf_amd64_") && name.len() == 35 && name != stored("", "NV_dispi.inf"));
+    }
+    #[test]
+    fn a_list_ends_with_an_empty_text() {
+        let list = [String::from("a"), String::from("b")];
+        assert_eq!(Value::List(&list).record(), [7, 0, 0, 0, b'a', 0, 0, 0, b'b', 0, 0, 0, 0, 0]);
+        assert_eq!(Value::Number(0x30002).record(), [4, 0, 0, 0, 2, 0, 3, 0]);
+    }
+}

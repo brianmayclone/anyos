@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libdevices = { path = "../../libs/libdevices" }
+libinf = { path = "../../libs/libinf" }
 anyos_std = { path = "../../libs/stdlib" }
 
 [profile.dev]

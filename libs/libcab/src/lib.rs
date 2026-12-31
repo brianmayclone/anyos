@@ -4,12 +4,10 @@
 #![no_std]
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
+use libzip::inflate;
 
-// The file needs nothing but memory. The library around it needs anyOS.
-#[allow(dead_code)]
-#[path = "../../libzip/src/inflate.rs"]
-mod inflate;
 mod lzx;
+pub mod stream;
 #[cfg(test)]
 extern crate std;
 #[cfg(test)]
@@ -24,6 +22,19 @@ pub struct File {
     folder: usize,
     start: usize,
     bytes: usize,
+}
+/// Where the compressed data of some files is
+struct Folder {
+    data: usize,
+    blocks: usize,
+    kind: usize,
+    /// Bytes between the head of a block and its data
+    extra: usize,
+}
+impl Folder {
+    fn decoder(&self) -> Option<Option<lzx::Decoder>> {
+        stream::decoder(self.kind)
+    }
 }
 pub struct Cabinet {
     pub files: Vec<File>,
@@ -53,61 +64,70 @@ fn safe(name: &[u8], utf8: bool) -> Option<String> {
     (!name.split('/').any(bad) && !name.contains(char::is_control)).then_some(name)
 }
 
+/// The lists at the start of an archive, which is all that `b` has to hold
+fn directory(b: &[u8]) -> Option<(Vec<Folder>, Vec<File>)> {
+    if b.get(..4)? != b"MSCF" {
+        return None;
+    }
+    let first = u32_at(b, 16)?;
+    let (count, files, flags) = (u16_at(b, 26)?, u16_at(b, 28)?, u16_at(b, 30)?);
+    // Parts of a larger set are not complete by themselves.
+    if flags & 3 != 0 || count == 0 {
+        return None;
+    }
+    let (mut at, mut folder_extra, mut extra) = (36, 0, 0);
+    if flags & 4 != 0 {
+        let header_extra = u16_at(b, 36)?;
+        (folder_extra, extra) = (usize::from(*b.get(38)?), usize::from(*b.get(39)?));
+        at = 40 + header_extra;
+    }
+    let mut folders = Vec::new();
+    for _ in 0..count {
+        let (data, blocks, kind) = (u32_at(b, at)?, u16_at(b, at + 4)?, u16_at(b, at + 6)?);
+        folders.push(Folder { data, blocks, kind, extra });
+        at += 8 + folder_extra;
+    }
+    let mut list = Vec::new();
+    let mut at = first;
+    for _ in 0..files {
+        let (bytes, start) = (u32_at(b, at)?, u32_at(b, at + 4)?);
+        let (folder, attributes) = (u16_at(b, at + 8)?, u16_at(b, at + 14)?);
+        let (name, next) = text(b, at + 16)?;
+        at = next;
+        let name = safe(name, attributes & 0x80 != 0)?;
+        start.checked_add(bytes)?;
+        folders.get(folder)?;
+        list.push(File { name, folder, start, bytes });
+    }
+    Some((folders, list))
+}
+
 impl Cabinet {
     /// Unpack everything. `None` for damaged and unsupported archives.
     pub fn open(b: &[u8]) -> Option<Self> {
-        if b.get(..4)? != b"MSCF" {
-            return None;
-        }
-        let first = u32_at(b, 16)?;
-        let (count, files, flags) = (u16_at(b, 26)?, u16_at(b, 28)?, u16_at(b, 30)?);
-        // Parts of a larger set are not complete by themselves.
-        if flags & 3 != 0 || count == 0 {
-            return None;
-        }
-        let (mut at, mut folder_extra, mut data_extra) = (36, 0, 0);
-        if flags & 4 != 0 {
-            let header_extra = u16_at(b, 36)?;
-            (folder_extra, data_extra) = (usize::from(*b.get(38)?), usize::from(*b.get(39)?));
-            at = 40 + header_extra;
-        }
+        let (places, files) = directory(b)?;
         let mut total = 0;
         let mut folders = Vec::new();
-        for _ in 0..count {
-            let (data, blocks, kind) = (u32_at(b, at)?, u16_at(b, at + 4)?, u16_at(b, at + 6)?);
-            at += 8 + folder_extra;
-            let folder = unpack(b, data, blocks, kind, data_extra, LIMIT - total)?;
+        for place in &places {
+            let folder = unpack(b, place, LIMIT - total)?;
             total += folder.len();
             folders.push(folder);
         }
-        let mut list = Vec::new();
-        let mut at = first;
-        for _ in 0..files {
-            let (bytes, start) = (u32_at(b, at)?, u32_at(b, at + 4)?);
-            let (folder, attributes) = (u16_at(b, at + 8)?, u16_at(b, at + 14)?);
-            let (name, next) = text(b, at + 16)?;
-            at = next;
-            let name = safe(name, attributes & 0x80 != 0)?;
-            folders.get(folder)?.get(start..start.checked_add(bytes)?)?;
-            list.push(File { name, folder, start, bytes });
+        for f in &files {
+            folders[f.folder].get(f.start..f.start + f.bytes)?;
         }
-        Some(Self { files: list, folders })
+        Some(Self { files, folders })
     }
     pub fn data(&self, file: &File) -> &[u8] {
         &self.folders[file.folder][file.start..file.start + file.bytes]
     }
 }
 
-fn unpack(
-    b: &[u8], mut at: usize, blocks: usize, kind: usize, extra: usize, limit: usize,
-) -> Option<Vec<u8>> {
+fn unpack(b: &[u8], folder: &Folder, limit: usize) -> Option<Vec<u8>> {
+    let (mut at, blocks, extra) = (folder.data, folder.blocks, folder.extra);
     let mut out = Vec::new();
-    let mszip = kind & 15 == 1;
-    let mut decoder = match kind & 15 {
-        0 | 1 => None,
-        3 => Some(lzx::Decoder::new((kind >> 8 & 31) as u32)?),
-        _ => return None,
-    };
+    let mszip = folder.kind & 15 == 1;
+    let mut decoder = folder.decoder()?;
     for i in 0..blocks {
         let (packed, bytes) = (u16_at(b, at + 4)?, u16_at(b, at + 6)?);
         let start = at + 8 + extra;
@@ -134,7 +154,7 @@ fn unpack(
         }
     }
     if let Some(lzx) = decoder {
-        lzx.finish(&mut out);
+        lzx.finish(&mut out, 0);
     }
     Some(out)
 }

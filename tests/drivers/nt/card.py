@@ -33,6 +33,14 @@ SLOT = 8
 VIRTUAL = (0x1af4, 0x1050, 0x1af4, 0x1100, 1)
 
 
+class Guest(display.Guest):
+    def login(self, *_, **__):
+        """The driver starts before the login, and only the log counts."""
+
+
+linux_gui.Guest = Guest
+
+
 def read(card, name):
     return int((Path("/sys/bus/pci/devices") / card / name).read_text(), 16)
 
@@ -59,7 +67,7 @@ def main():
     cli.add_argument("--base", type=Path, default=display.REPO / "build/common-base/clean")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--output", type=Path, required=True)
-    cli.add_argument("--limit", type=int, default=90, help="seconds after the login until the VM ends")
+    cli.add_argument("--limit", type=int, default=120, help="seconds from the start of the VM to its end")
     cli.add_argument("--memory", type=int, default=8192, help="MiB for the guest")
     cli.add_argument("--machine", choices=["pc", "q35"], default="pc")
     cli.add_argument("--bus", default="00", help="bus of the card in the guest, 01 or later with q35")

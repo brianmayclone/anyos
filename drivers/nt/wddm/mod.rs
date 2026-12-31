@@ -14,6 +14,7 @@
 //! | `user.rs`, `client.rs`, `programs.rs` | Calls of programs: checks, handles, way to the card |
 //! | `render.rs`, `rendering.rs` | The same for 3D: checks, way to the engine |
 //! | `memory`, `schedule` | Bookkeeping for drivers with 3D |
+//! | `services.rs` | Time limits, reports, power, memory in one piece |
 //! | `setup.rs`, `work.rs` | Questions to such a driver, and work for its paging buffers |
 //! | `survey.rs` | What such a driver says about its card, for a start that only looks |
 //! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
@@ -39,6 +40,7 @@ mod rendering;
 mod requests;
 #[allow(dead_code)] // for programs, #3105
 mod schedule;
+mod services;
 mod setup;
 mod survey;
 mod trial;
@@ -51,6 +53,7 @@ mod work;
 
 pub(super) use adapter::control;
 pub(super) use port::find;
+pub(super) use trial::{allows, looks, take, verified};
 
 /// For the call of programs, see kernel/src/syscall/windows/display_driver.rs
 pub(crate) mod display {
@@ -58,4 +61,3 @@ pub(crate) mod display {
     pub(crate) use super::user::{User, CALLS, PRIVATE_LIMIT};
     pub(crate) use super::programs::Memory;
 }
-pub(super) use trial::{allows, looks, take, verified};

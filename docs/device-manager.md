@@ -52,6 +52,11 @@ restart. An active driver keeps its resources until restart even if its
 package is removed. Remove a previously installed optional package before
 replacing it.
 
+Opening an `.inf` file selects the device it fits and shows the package, also
+when the setup of a Windows program hands it over. Packages of graphics cards
+are stored without being started. The same button then plans or calls off one
+test at the next start. See [Graphics packages](windows-drivers.md#graphics-packages).
+
 A missing catalog means no list is published for this exact build. A search
 with no match means the signed list had no compatible package. USB drivers
 and integrated GPU drivers still ship with the OS. See the [package and

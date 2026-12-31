@@ -1,0 +1,4 @@
+DiInstallDriverA=forward:wxegdi.dll!DiInstallDriverA
+DiInstallDriverW=forward:wxegdi.dll!DiInstallDriverW
+UpdateDriverForPlugAndPlayDevicesA=forward:wxegdi.dll!UpdateDriverForPlugAndPlayDevicesA
+UpdateDriverForPlugAndPlayDevicesW=forward:wxegdi.dll!UpdateDriverForPlugAndPlayDevicesW

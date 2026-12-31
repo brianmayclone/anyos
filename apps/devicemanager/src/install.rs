@@ -5,9 +5,9 @@ use super::{
     model::Hardware,
     place, question, t,
     windows::{self, Candidate},
-    Manager, Node,
+    stayed, Manager, Node,
 };
-use alloc::{rc::Rc, string::String, vec::Vec};
+use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::process::Thread;
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -76,6 +76,37 @@ pub fn start(state: &State) {
     }
     let Some(folder) = ui::FileDialog::open_folder() else { return };
     search(state, folder, target);
+}
+/// Offer the driver of an INF file that was opened with Device Manager, for
+/// example by the setup of a Windows program.
+pub fn open(state: &State, path: &str) {
+    let target = {
+        let mut m = state.borrow_mut();
+        let all: Vec<_> = m
+            .devices
+            .iter()
+            .filter_map(|d| Some((d.key.clone(), d.name.clone(), d.hardware?, d.board?)))
+            .filter(|(_, _, hw, _)| possible(*hw))
+            .collect();
+        let boards: Vec<_> = all.iter().map(|(.., board)| *board).collect();
+        let found = windows::fitting(path, &boards).and_then(|i| all.into_iter().nth(i));
+        found.map(|(key, name, hw, board)| {
+            m.show(&key);
+            Target { key, name, hw, board }
+        })
+    };
+    let folder = path.rsplit_once('/').map(|(folder, _)| folder).filter(|f| !f.is_empty());
+    match (target, folder) {
+        (Some(target), _) if installed(target.hw, Some(&target.board)) => message(t(
+            "This device has an added driver already. Remove it first.",
+            "Für dieses Gerät ist schon ein Treiber installiert. Bitte zuerst entfernen.",
+        )),
+        (Some(target), Some(folder)) => search(state, folder.into(), target),
+        _ => message(t(
+            "This package has no driver for a device of this computer.",
+            "Dieses Paket enthält keinen Treiber für ein Gerät dieses Computers.",
+        )),
+    }
 }
 /// Look for drivers of a device in a folder and offer them.
 pub fn search(state: &State, folder: String, target: Target) {
@@ -163,6 +194,15 @@ fn choose(state: &State, search: Search) {
         ok.set_enabled(false);
         let Some((location, id, _)) = search.target.hw.target() else { return };
         let index = list.selected_index() as usize;
+        if let Some(Candidate::Windows(p)) = search.found.get(index).filter(|_| unchanged(&search.target)) {
+            if p.display() {
+                // Gigabytes take minutes, so another process does the work.
+                let [bus, slot, function] = location;
+                let command = format!("driverctl package-install {bus:02x}:{slot:02x}.{function} \"{}\"", p.inf());
+                let waiting = t("Checking and copying. This takes some minutes.", "Prüfen und kopieren. Das dauert einige Minuten.");
+                return stayed::run(&state, (win, info, ok), &command, [waiting, display::stored()]);
+            }
+        }
         let result = match search.found.get(index) {
             _ if !unchanged(&search.target) => Err(changed()),
             Some(Candidate::Native(b)) => b
@@ -172,9 +212,7 @@ fn choose(state: &State, search: Search) {
                         .unwrap_or("")
                 })
                 .map_err(String::from),
-            Some(Candidate::Windows(p)) => p.install(id).map(|_| {
-                if p.display() { display::stored() } else { windows::activate(location) }
-            }),
+            Some(Candidate::Windows(p)) => p.install(id).map(|_| windows::activate(location)),
             None => return,
         };
         finish(&state, &win, result);
