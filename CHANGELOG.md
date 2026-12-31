@@ -91,6 +91,15 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - More 32-bit programs can reopen standard streams, handle Unicode paths, read environment variables, format numbered arguments and read console keys without echo (#2990, #2991, #2993, #2841).
 - Windows Installer checks property comparisons in launch conditions and accepts validated standard action references from merged modules (#2989, #3012).
 - Windows Installer waits for its worker to close the reply pipe after an installation, removal or error. Windows processes give native helpers already closing files up to 100 ms in total to finish on exit (#2992).
+- The setup of Citrix Workspace 26.3.20 installs its programs, and Workspace opens the page where you enter the address of your company. Signing in to a server is untested (#2815).
+- 32-bit Windows programs can show web pages through WebView2 and hold windows of other programs inside their own (#2815).
+- Windows Installer packages can let you choose folders, search the disk and INI files, change INI files, start services and programs, register file types and keep values that belong to other products (#2815).
+- Large 32-bit setup programs, such as the offline installer of WebView2, no longer fail at random for lack of address space (#2815).
+- 32-bit .NET programs show icons and pictures from files. Before, a program with an icon of its own could stop at the start (#2815).
+- 32-bit Windows programs can share timers by name, watch folders for changes and calculate with decimal numbers of OLE Automation (#2815).
+- 32-bit Windows programs learn that no smart card reader is there instead of ending (#2815).
+- 32-bit services of Windows programs that leave their start function early stay running (#2815).
+- Windows programs belong to the group INTERACTIVE, so objects that a setup shares with the person at the desktop open again (#2967).
 
 ### anyOS Studio
 
