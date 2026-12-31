@@ -102,6 +102,15 @@ impl Page {
         Some(())
     }
 
+    /// Text that is not seen but found and copied: each letter with its place on
+    /// the line, and the place behind the last one. Letters and pictures of
+    /// text do not bring it by themselves.
+    pub fn words(&mut self, font: u32, letters: &[(char, f64)], end: f64, baseline: f64, size: f64) -> Option<()> {
+        self.charge(letters.len().saturating_mul(16).saturating_add(128))?;
+        self.writer.words_down(font, letters, end, baseline, size);
+        Some(())
+    }
+
     /// An opaque rectangle in page coordinates.
     pub fn rectangle(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32) -> Option<()> {
         self.area(x.into(), y.into(), w.into(), h.into(), rgb)

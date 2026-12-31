@@ -165,4 +165,23 @@ mod pdf_tests {
         let data = screen.print_pdf("local", &Paper::with_limits((595., 842.), None, LIMIT)).unwrap();
         assert!(data.windows(15).any(|s| s == b"/Subtype /Image"));
     }
+
+    /// Text is in the file, also where the page is a picture.
+    #[test]
+    fn printed_text_is_found() {
+        let mut screen = WebView::new_headless(320, 100);
+        let paper = Paper::with_limits((595., 842.), None, LIMIT);
+        let has = |data: &[u8], needle: &[u8]| data.windows(needle.len()).any(|part| part == needle);
+        for (style, bitmap) in [("", false), ("opacity:0.5", true)] {
+            screen.set_html_no_js(&alloc::format!("<body><p style='{style}'>ABC</p>"));
+            let data = screen.print_pdf("local", &paper).unwrap();
+            assert_eq!(has(&data, b"/Subtype /Image"), bitmap);
+            // The widths name each letter of the text.
+            for code in [b"65 [", b"66 [", b"67 ["] {
+                assert!(has(&data, code), "{style}");
+            }
+        }
+        screen.set_html_no_js("<body><p style='opacity:0'>ABC</p>");
+        assert!(!has(&screen.print_pdf("local", &paper).unwrap(), b"/ToUnicode"));
+    }
 }
