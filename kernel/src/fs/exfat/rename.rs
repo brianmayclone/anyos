@@ -239,6 +239,8 @@ impl ExFatFs {
         let chained = found.contiguous && found.first_cluster >= 2 && found.data_length > 0;
         if chained {
             self.materialize_contiguous_chain(found.first_cluster, found.data_length)?;
+            // A full cache can evict a sector directly. Persist the chain
+            // before a directory entry can stop using the contiguous flag.
             self.link_barrier()?;
         }
         let contiguous = found.contiguous && !chained;
@@ -333,7 +335,17 @@ impl ExFatFs {
         );
         // From here on the rename has happened. An error can only leave
         // clusters behind that nothing uses.
-        let released = self.link_barrier().and_then(|()| match old.link() {
+        // A single sector changes both names together. free_chain already
+        // delays reuse until that sector is durable. For separate writes
+        // finish removing the old name before returning to the caller.
+        let files = (old.attributes | entry.attributes) & (ATTR_DIRECTORY | ATTR_SYMLINK) == 0
+            && old.link().is_none() && entry.link().is_none();
+        let ready = if together && files && self.ordered_entries() {
+            Ok(())
+        } else {
+            self.link_barrier()
+        };
+        let released = ready.and_then(|()| match old.link() {
             Some(id) => self.drop_link(id),
             None => {
                 if old.attributes & ATTR_DIRECTORY != 0 {
