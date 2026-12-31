@@ -1,13 +1,14 @@
-//! Sunflowers turn with the sun all day. So they are not part of the land they
+//! Sunflowers turn with the sun all day, and to the lake at night. So they are not part of the land they
 //! stand on: each chunk has a buffer with nothing else in it, which is made
 //! again every now and then, one after the other.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use super::beckon::{between, night, Beckon, CLOSE};
 use super::foliage::far;
 use super::ChunkBuffer;
-use crate::math::V3;
+use crate::math::{self, V3};
 use crate::mesh::sunflower::{self, Plant};
 use crate::mesh::{Kind, Ranges};
 use crate::world::World;
@@ -20,10 +21,18 @@ const NEAR: f32 = 9.0;
 const PETALS: f32 = 52.0;
 /// Milliseconds between two chunks that only turn.
 const PAUSE: u32 = 90;
+/// Numbers in the mesh of a chunk for each of them while the heads turn to
+/// somebody, and how far away chunks take part.
+const SHARE: usize = 24_000;
+const AROUND: f32 = 40.0;
+/// How far a head looks aside before it is drawn again, for each level.
+const ASIDE: [f32; 3] = [0.035, 0.035, 0.24];
 
 struct Stand {
     plants: Vec<Plant>,
-    step: u8,
+    look: V3,
+    /// The way to the lake.
+    lake: Option<V3>,
     level: u8,
     blooming: bool,
     /// The chunk was built again since.
@@ -35,6 +44,10 @@ pub struct Field {
     stands: BTreeMap<Key, Stand>,
     pub buffers: BTreeMap<Key, ChunkBuffer>,
     last: u32,
+    /// Milliseconds the next chunk has to wait while the heads turn quickly.
+    pause: u32,
+    beckon: Beckon,
+    was: u32,
 }
 
 impl Field {
@@ -58,11 +71,18 @@ impl Field {
     }
 
     /// Bring one chunk of those that are drawn up to date.
-    pub fn turn(&mut self, world: &World, drawn: &BTreeMap<Key, ChunkBuffer>, traced: &super::traced::Traced, eye: V3, hour: f32, now: u32) {
+    pub fn turn(&mut self, world: &World, drawn: &BTreeMap<Key, ChunkBuffer>, traced: &super::traced::Traced, [eye, feet]: [V3; 2], hour: f32, now: u32) {
+        // Nothing goes on here while the game is paused.
+        let dt = now.wrapping_sub(core::mem::replace(&mut self.was, now)).min(250) as f32;
+        let close = self.stands.iter().any(|(key, s)| far(*key, feet) < CLOSE && s.plants.iter().any(|p| p.near(feet, CLOSE)));
+        let turned = self.beckon.step(feet, close, hour, dt);
         if let Some(key) = self.stands.keys().find(|key| !drawn.contains_key(key)).copied() {
             return self.remove(key, traced);
         }
-        let step = sunflower::step(hour);
+        let sun = sunflower::facing(sunflower::step(hour));
+        let dark = night(hour);
+        let look = |key: &Key, lake: Option<V3>| lake.map_or(sun, |lake| between(sun, lake, if far(*key, feet) < AROUND { turned } else { dark }));
+        let quick = turned > 0.0 && turned < 1.0;
         let level = |key: &Key, old: Option<u8>| {
             let far = far(*key, eye);
             // Whoever stands at the border does not make it change all the time.
@@ -70,27 +90,31 @@ impl Field {
             if far < NEAR + more(0) { 0 } else if far < PETALS + more(1) { 1 } else { 2 }
         };
         // What is missing or wrong comes before what looks a little aside.
-        let turns = now.wrapping_sub(self.last) >= PAUSE;
+        let turns = now.wrapping_sub(self.last) >= if quick { self.pause } else { PAUSE };
         let next = drawn.keys().filter(|key| world.chunks.get(key).is_some_and(|c| c.sunflowers)).filter_map(|key| {
             let wants = level(key, self.stands.get(key).map(|s| s.level));
+            let aside = self.stands.get(key).map_or(0.0, |s| math::length(math::sub(s.look, look(key, s.lake))) / ASIDE[s.level as usize]);
             let first = match self.stands.get(key) {
                 None => 0,
                 Some(s) if s.stale || s.blooming != world.blooming => 0,
                 Some(s) if s.level != wants => 1,
                 // Nobody sees the small ones turn a little.
-                Some(s) if turns && s.step.abs_diff(step) >= [1, 1, 5][s.level as usize] => 2,
+                Some(_) if turns && aside >= 1.0 => 2,
                 _ => return None,
             };
-            Some((first, far(*key, eye), *key, wants))
+            // Those that look aside most are next, or they would not turn together.
+            Some((first, if first == 2 { -aside } else { far(*key, eye) }, *key, wants))
         });
         let Some((first, _, key, level)) = next.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))) else { return };
         self.last = now;
-        let plants = match self.stands.remove(&key) {
-            Some(old) if first > 0 => old.plants,
-            _ => sunflower::find(world, key.0, key.1),
+        let (plants, lake) = match self.stands.remove(&key) {
+            Some(old) if first > 0 => (old.plants, old.lake),
+            _ => (sunflower::find(world, key.0, key.1), world.lines.lakeward([key.0 * 16 + 8, key.1 * 16 + 8]).map(|[x, z]| math::normalize([x, 0.22, z]))),
         };
-        let mut mesh = sunflower::draw(&plants, step, level);
-        self.stands.insert(key, Stand { plants, step, level, blooming: world.blooming, stale: false });
+        let look = look(&key, lake);
+        let mut mesh = sunflower::draw(&plants, look, level);
+        self.pause = (mesh.len() / SHARE) as u32;
+        self.stands.insert(key, Stand { plants, look, lake, level, blooming: world.blooming, stale: false });
         if mesh.is_empty() {
             if let Some(old) = self.buffers.remove(&key) {
                 traced.gone(old.vbo);

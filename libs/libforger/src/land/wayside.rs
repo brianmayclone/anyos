@@ -35,9 +35,23 @@ struct Group {
     full: f32,
 }
 
+/// So close to the lake nobody needs the way any more. How far from it others
+/// still follow it, and how far ahead they look.
+const THERE: f32 = 110.0;
+const BESIDE: f32 = 64.0;
+const AHEAD: f32 = 48.0;
+
 /// All groups, by the chunks they reach into.
 #[derive(Default)]
-pub struct Wayside(BTreeMap<(i32, i32), Vec<Group>>);
+pub struct Wayside {
+    groups: BTreeMap<(i32, i32), Vec<Group>>,
+    /// From the first station to the lake. Empty in worlds without one.
+    way: Vec<[f32; 2]>,
+}
+
+fn apart(a: [f32; 2], b: [f32; 2]) -> f32 {
+    sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]))
+}
 
 /// What a step over a place costs, twice the plain ground.
 fn cost(lines: &Lines, x: i32, z: i32) -> i32 {
@@ -132,6 +146,7 @@ impl Wayside {
         let small = campaign(lines.of.land);
         if let Some(way) = small.then(|| trace(lines)).flatten() {
             all.along(lines, &way);
+            all.way = way;
         }
         let wide = if small { SMALL } else { WIDE };
         let n = wide as i32 / APART + 1;
@@ -174,10 +189,20 @@ impl Wayside {
         }
     }
 
+    /// Where to go next from a place on the way to the lake.
+    pub(super) fn next(&self, cove: &super::cove::Cove, at: [f32; 2]) -> [f32; 2] {
+        let water = cove.water().map(|v| v as f32);
+        let close = (0..self.way.len()).min_by(|&a, &b| apart(self.way[a], at).total_cmp(&apart(self.way[b], at)));
+        match close.filter(|&i| apart(at, cove.field().map(|v| v as f32)) > THERE && apart(self.way[i], at) < BESIDE) {
+            Some(i) => self.way[i..].iter().find(|p| apart(**p, self.way[i]) > AHEAD).copied().unwrap_or(water),
+            None => water,
+        }
+    }
+
     fn put(&mut self, group: Group) {
         let around = |v: f32| (v - group.reach) as i32 >> 4..=((v + group.reach) as i32 + 1) >> 4;
         for key in around(group.at[0]).flat_map(|cx| around(group.at[1]).map(move |cz| (cx, cz))) {
-            self.0.entry(key).or_default().push(group);
+            self.groups.entry(key).or_default().push(group);
         }
     }
 
@@ -193,7 +218,7 @@ impl Wayside {
     }
 
     pub(super) fn build(&self, lines: &Lines, [cx, cz]: [i32; 2], height: &dyn Fn(i32, i32) -> i32, chunk: &mut Chunk) {
-        let Some(groups) = self.0.get(&(cx, cz)).filter(|_| !lines.trodden.holds(cx, cz)) else { return };
+        let Some(groups) = self.groups.get(&(cx, cz)).filter(|_| !lines.trodden.holds(cx, cz)) else { return };
         for (lx, lz) in (0..16).flat_map(|lx| (0..16).map(move |lz| (lx, lz))) {
             let (x, z) = (cx * 16 + lx, cz * 16 + lz);
             if !Self::grows(groups, lines.of.seed, x, z) || lines.cove().is_some_and(|c| c.firm(x, z)) {

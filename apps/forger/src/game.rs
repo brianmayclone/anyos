@@ -703,7 +703,7 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     s.renderer.look_far(&s.sim.world, x, z);
     crate::almanac::step(s, now);
     s.terminal.step(now);
-    s.renderer.spread_light(&s.sim.world, eye, now);
+    s.renderer.spread_light(&s.sim.world, eye, s.player.position().into(), now);
 }
 
 fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {

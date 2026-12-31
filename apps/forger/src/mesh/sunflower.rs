@@ -181,6 +181,7 @@ pub fn plant(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3, ripe: f32) {
         face(out, &[(on(a, 0.04, 0.062), k * 0.85), (on(b, 0.04, 0.062), k * 0.85), (on(0.0, 0.0, 0.056), k * 0.6)], n(a, 1.6), SEEDS, [0.4, 0.4], SWAYS);
         // Green behind, seen from the other side of the field.
         face(out, &[(on(b, 0.12, -0.006), l), (on(a, 0.12, -0.006), l), (on(a, 0.05, -0.05), l), (on(b, 0.05, -0.05), l)], scale(n(a, -0.8), -1.0), block::LEAVES, [0.5, 0.5], SWAYS);
+        face(out, &[(on(b, 0.05, -0.05), l), (on(a, 0.05, -0.05), l), (on(0.0, 0.0, -0.06), l)], scale(up, -1.0), block::LEAVES, [0.5, 0.5], SWAYS);
     }
 }
 
@@ -277,6 +278,13 @@ pub struct Plant {
     ripe: bool,
 }
 
+impl Plant {
+    /// Whether a grown one stands within some blocks of a place.
+    pub fn near(&self, at: V3, far: f32) -> bool {
+        self.ripe && length(sub(self.foot, at)) < far
+    }
+}
+
 /// All sunflowers of a chunk.
 pub fn find(world: &World, cx: i32, cz: i32) -> Vec<Plant> {
     let Some(chunk) = world.chunks.get(&(cx, cz)).filter(|c| c.sunflowers) else { return Vec::new() };
@@ -297,8 +305,7 @@ pub fn find(world: &World, cx: i32, cz: i32) -> Vec<Plant> {
 }
 
 /// Draw them, with every petal for level 0 and less for 1 and 2.
-pub fn draw(plants: &[Plant], step: u8, level: u8) -> Vec<f32> {
-    let look = facing(step);
+pub fn draw(plants: &[Plant], look: V3, level: u8) -> Vec<f32> {
     let mut out = Vec::with_capacity(plants.len() * [660, 220, 140][level as usize] * super::FLOATS_PER_VERTEX);
     for p in plants {
         match level {

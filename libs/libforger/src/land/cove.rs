@@ -232,6 +232,11 @@ impl Cove {
         [self.pos[0], self.pos[2] - FIELD as i32 / 2]
     }
 
+    /// The middle of the water.
+    pub fn water(&self) -> [i32; 2] {
+        [self.pos[0], self.pos[2] + (BANK + HALF[1]) as i32]
+    }
+
     /// Nothing that hunts comes to be here.
     pub fn quiet(&self, x: i32, z: i32) -> bool {
         self.around(x, z)
