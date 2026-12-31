@@ -48,6 +48,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A formula that anyCal does not know keeps the result of the file and is marked, instead of showing a wrong number. (#3109)
 - Not in anyCal yet: pivot tables and pictures are not shown, but stay in an XLSX file when you save it. Colors that depend on values are shown, but cannot be created. Old XLS files can be opened, but not saved as XLS. Numbers files cannot be opened. (#3109)
 
+### Printing
+
+- Text in PDF files that are saved from the print dialog can be searched, selected and copied. This holds for text files, mails, tables and websites. (#3111)
+
 ### Kernel
 
 - A download that begins right after waking up waits for the network address. Before, it could hang for good. (#2713)

@@ -95,12 +95,15 @@ impl Pen {
                 self.clipped(!whole, clip, |pen| {
                     pen.writer.draw(&colour(*rgb));
                     let mut x = at[0];
-                    for (advance, shape) in letters {
+                    let mut words = Vec::with_capacity(letters.len());
+                    for (letter, (advance, shape)) in text.chars().zip(letters) {
+                        words.push((letter, x));
                         if let Some(shape) = shape {
                             pen.writer.place(shape, [*size, 0.0, 0.0, -*size, x, at[1]]);
                         }
                         x += advance * size * step;
                     }
+                    pen.writer.words_down(font, &words, x, at[1], *size);
                 });
             }
         }
