@@ -12,7 +12,7 @@ use crate::game::{Card, Move, Pile, Table, CARDS, COLUMNS};
 const GLIDE_MS: u32 = 190;
 const FLIP_MS: u32 = 160;
 /// How long a hint stays.
-const HINT_MS: u32 = 2200;
+const HINT_MS: u32 = 3000;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Spot {
@@ -433,7 +433,7 @@ impl View {
             .collect();
         let marks = self.marks(table);
         let party = self.party.map(|start| time.wrapping_sub(start));
-        let (ring, accent) = (self.board.px(3), ui::theme::colors().accent);
+        let (ring, accent) = (self.board.px(4), ui::theme::colors().accent);
         let line = self.board.px(1).max(1);
         let Self { board, deck, spots, glides, .. } = self;
         let empty = table.stock().is_empty() && !table.waste().is_empty();
@@ -442,6 +442,11 @@ impl View {
                 let color = mix(upper, lower, (y * 256 / height) as u32);
                 let row = (y * s.width) as usize;
                 s.pixels[row + s.clip[0] as usize..row + s.clip[2] as usize].fill(color);
+            }
+            // On the bare board a frame needs the table inside it again.
+            for Mark { area: [x, y, w, h], .. } in marks.iter().filter(|m| m.card.is_none()) {
+                outline(s, [*x, *y, *w, *h], ring, radius, accent);
+                s.fill_round(*x, *y, *w, *h, radius, mix(upper, lower, ((y + h / 2) * 256 / height) as u32));
             }
             for (pile, (x, y)) in &places {
                 if *pile == Pile::Waste {
@@ -454,11 +459,6 @@ impl View {
                     Pile::Foundation(suit) => draw_suit(s, *suit as usize, middle.0, middle.1, w as f32 * 0.42, faint),
                     Pile::Stock if empty => turn_arrow(s, middle, w as f32 * 0.2),
                     _ => {}
-                }
-            }
-            for mark in &marks {
-                if mark.card.is_none() {
-                    outline(s, mark.area, ring, radius, accent);
                 }
             }
             for (card, (x, y)) in order.iter().zip(&corners) {

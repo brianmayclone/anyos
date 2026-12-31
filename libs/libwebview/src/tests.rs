@@ -481,6 +481,16 @@ fn light_dark_follows_the_scheme_of_the_element() {
 }
 
 #[test]
+fn links_without_a_colour_can_be_read_in_both_schemes() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js("<style>.d{color-scheme:dark}.c{color:#123456}</style><a id=l href=x>l</a>\
+            <p class=d><a id=d href=x>d</a><a id=c class=c href=x>c</a><a id=n>n</a></p>");
+    let color = |id| view.resolved_style_ref(find_node_by_id(view.dom().unwrap(), id)).unwrap().color & 0xFFFFFF;
+    assert_eq!(["l", "d", "c"].map(color), [0x0000EE, 0x9E9EFF, 0x123456]);
+    assert_ne!(color("n"), 0x9E9EFF);
+}
+
+#[test]
 fn the_page_background_comes_from_html_then_body_then_the_embedder() {
     let color = |html: &str| {
         let dom = html::parse(html);

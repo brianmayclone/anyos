@@ -46,7 +46,7 @@ fn label(bytes: &[u8]) -> &str {
 
 fn pct(n: u64) -> String {
     if n <= 100 {
-        format!("{}%", n)
+        format!("{} %", n)
     } else {
         tr("Unavailable").into()
     }

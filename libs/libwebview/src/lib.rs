@@ -3860,7 +3860,7 @@ p, dl { margin: 1em 0; }
 ul, ol, menu, dir { margin: 1em 0; padding-left: 40px; }
 menu, dir { display: block; list-style-type: disc; }
 ul ul, ul ol, ol ul, ol ol, dl ul, dl ol { margin: 0; }
-a[href] { color: #0000ee; text-decoration: underline; }
+a[href] { color: light-dark(#0000ee, #9e9eff); text-decoration: underline; }
 pre, code, kbd, samp, tt { font-family: monospace; }
 pre { margin: 1em 0; }
 big { font-size: larger; }

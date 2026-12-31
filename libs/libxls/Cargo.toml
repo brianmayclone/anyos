@@ -1,0 +1,10 @@
+[package]
+name = "libxls"
+version = "0.1.0"
+edition = "2021"
+description = "XLS and XLT files of Excel 97 to 2003, read"
+
+[dependencies]
+libole = { path = "../libole" }
+libsheet = { path = "../libsheet" }
+libxlsx = { path = "../libxlsx" }

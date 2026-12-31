@@ -1,0 +1,9 @@
+[package]
+name = "libsheet"
+version = "0.1.0"
+edition = "2021"
+description = "Workbooks: cells, formulas, recalculation and changes, without a file format or window"
+
+[dependencies]
+libm = "=0.2.16"
+libnumfmt = { path = "../libnumfmt" }

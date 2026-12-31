@@ -106,6 +106,10 @@ mp3||/System/media/icons/audio.ico\n\
 flac||/System/media/icons/audio.ico\n\
 ogg||/System/media/icons/audio.ico\n\
 pdf||/System/media/icons/document.ico\n\
+rtf||/System/media/icons/text.ico\n\
+doc||/System/media/icons/text.ico\n\
+docx||/System/media/icons/text.ico\n\
+odt||/System/media/icons/text.ico\n\
 zip||/System/media/icons/archive.ico\n\
 tar||/System/media/icons/archive.ico\n\
 gz||/System/media/icons/archive.ico\n\

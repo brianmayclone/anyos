@@ -157,7 +157,7 @@ impl Question {
             14 => tr("Settings", "Einstellungen"),
             15 => tr("macOS Apps", "macOS-Programme"),
             16 => "anyOS Studio",
-            30 => "Remote Driver Assistance",
+            30 => tr("Remote Driver Assistance", "Treiber-Fernhilfe"),
             33 => "Finder",
             20 => tr("App Installer", "App-Installation"),
             _ => "",

@@ -14,7 +14,7 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 |---|---|
 | **System** | Installer, Keyboard, Runner, Settings, Updater, App Store, FTP Settings, VNC Settings |
 | **Utilities** | Activity Monitor, Calculator, Clipboard Manager, Clock, Font Viewer, Icon Browser, Notifications, Web Manager |
-| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), Notepad, Texts, [anyPage](anypage.md), PDF Editor, Diff, Markdown Viewer |
+| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), [anyCal](anycal.md), Notepad, Texts, [anyPage](anypage.md), PDF Editor, Diff, Markdown Viewer |
 | **Internet** | Surf (Browser), anyMail, anyzilla (FTP) |
 | **Graphics** | Paint, Image Viewer |
 | **Development** | anyOS Studio, anyUI Demo, GL Demo |
@@ -698,6 +698,20 @@ Renders Markdown files with:
 - Links and images
 - Source/preview toggle
 - File open dialog
+
+---
+
+### anyCal
+**Tables with formulas and charts**
+
+| | |
+|---|---|
+| ID | `com.anyos.anycal` |
+| Category | Productivity |
+| Capabilities | filesystem, dll, event, thread, pipe, shm |
+
+Opens XLSX, ODS, CSV and XLS files, saves XLSX, ODS and CSV. Keys, results and
+limits: [anyCal](anycal.md).
 
 ---
 

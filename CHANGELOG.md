@@ -8,6 +8,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - anyPage is a new word processor with real pages: margins, page header and footer, page numbers, styles, lists, tables, pictures and footnotes, with an inspector that follows what is selected. It opens and saves Word documents (DOCX), OpenDocument texts (ODT), RTF and text files, opens and changes PDF files, and exports documents as PDF. Parts of a file that it cannot keep are named before it saves. (#3108)
 
+### anyCal
+
+- anyCal is new: a program for tables, with formulas, several sheets, number formats, sorting, filters, frozen rows and columns, charts and printing. (#3109)
+- It opens XLSX, ODS, CSV and XLS files and saves XLSX, ODS and CSV. What a kind of file cannot hold is named before saving. Macros are kept in XLSM files, but never run. (#3109)
+- A formula that anyCal does not know keeps the result of the file and is marked, instead of showing a wrong number. (#3109)
+
 ### Texts
 
 - Texts is a new, simple program for letters and notes. It opens and saves RTF files and plain text, with fonts, colours, lists, tables, pictures and links, finds and replaces text, and prints or saves as PDF. Parts of a file that it cannot keep are named before it saves, and it offers to save a copy. (#3094)
@@ -38,6 +44,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Surf
 
 - Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
+- Links without a colour of their own can be read on dark pages. (#2170)
 
 ### Android
 
@@ -47,6 +54,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - GL Demo shows the right shadows with a 3D card, no bright spot in the shadow of the sphere and no fine rings. (#3097)
 
+### Wi-Fi
+
+- Realtek Wi-Fi cards find the memory they need more reliably on computers with more than 4 GB, such as after waking up. (#1898)
+
 ### Linux, Mac and Android programs
 
 - Linux programs that were installed without D-Bus have sound as well. Before, they started without it and nothing said why (#2493).
@@ -54,11 +65,19 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- The Finder unpacks ZIP files: double-click one, or choose “Unpack” in its menu. The files appear in a new folder beside it, nothing that is there is overwritten (#3112).
 - In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
+- The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).
+- A new name for the computer is saved and stays after a restart. Settings asks an administrator first and says so when a name is not possible. `hostname` prints the real name (#3110).
 - While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
 - A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
 - The button for another display shows the same number as the settings. (#2183)
 - Scrolling at a scaling above 100 % leaves no torn lines behind. (#2183)
+- The print dialog shows the whole state of the printer in every language. (#2183)
+- With two screens, the title of the calculator is no longer cut off. (#2183)
+- A window that is dragged when a question for a password comes up no longer sticks to the pointer afterwards. (#2183)
+- An open Finder window draws its symbols anew when the scaling changes. (#2183)
+- Remote Driver Assistance has a name in every language. (#2034)
 - Menus and lists fade in. Windows also fade with two displays. (#2179)
 - A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
 - In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
@@ -77,7 +96,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A Windows program that asks a window of another program gets its early answer at once instead of waiting until the window has finished its work. (#2815)
 - SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field does not place the cursor there yet, Ctrl+F does (#3022).
 - Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
-- After a Windows program is removed in Settings, its icon on the desktop goes too, even when the uninstaller deletes the shortcut last. An icon left behind by an older version disappears when it is opened (#3086).
 - Windows programs can open web addresses of up to 2083 characters in the browser, 235 before (#2531).
 
 ### PDF Editor
@@ -88,6 +106,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Fill in forms: text, tick boxes and choices. (#3093)
 - Correct a line of the page itself: choose a word and press Enter. If the font lacks a letter, the app offers another font. (#3093)
 - Saving appends your changes, so the rest of the file stays as it was. The app warns before you change a signed file. (#3093)
+
+### Devices
+
+- The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
+- After a Windows program is removed in Settings, its icon on the desktop goes too, even when the uninstaller deletes the shortcut last. The entries of its other modes leave the open list of apps at once. An icon left behind by an older version disappears when it is opened (#3086).
+- Drivers of Windows give their device the right address for every block of memory. Before, a device could get an address without memory behind it. Tested with network and disk drivers in a virtual machine. (#3105)
 
 ### Forger
 

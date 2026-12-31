@@ -87,6 +87,7 @@ impl Desktop {
             self.compositor.damage_all();
         }
         if let Some(prompt) = pending {
+            self.let_go();
             let output = self.compositor.output_at(self.mouse_x, self.mouse_y);
             let most = scale_factor().min(output.fb_width * 100 / W);
             let Some(mut question) = question::Question::new(&prompt, most) else {
