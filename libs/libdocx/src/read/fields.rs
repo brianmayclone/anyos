@@ -45,6 +45,16 @@ impl Fields {
     }
 
     pub fn takes_text(&self) -> bool {
+        match self.open.last() {
+            Some(Open { state: State::Value(..), .. }) => true,
+            // Only the value of a field inside is no text of the document.
+            Some(Open { state: State::Instruction, .. }) => self.inside > 0,
+            _ => false,
+        }
+    }
+
+    /// Whether another field cannot begin here.
+    fn is_busy(&self) -> bool {
         matches!(self.open.last(), Some(Open { state: State::Instruction | State::Value(..), .. }))
     }
 
@@ -52,7 +62,8 @@ impl Fields {
     pub fn take(&mut self, text: &str) -> bool {
         match self.open.last_mut().map(|open| &mut open.state) {
             Some(State::Value(_, shown)) => shown.push_str(text),
-            Some(State::Instruction) => {}
+            // Real text in an instruction: the field is broken, or never ends.
+            Some(State::Instruction) if self.inside > 0 => {}
             _ => return false,
         }
         true
@@ -61,7 +72,7 @@ impl Fields {
     /// Gives what has to be put into the text, and whether something is lost.
     pub fn step(&mut self, step: Step) -> (Vec<Object>, bool) {
         match step {
-            Step::Begin if self.inside > 0 || self.takes_text() || self.open.len() == MOST_OPEN => {
+            Step::Begin if self.inside > 0 || self.is_busy() || self.open.len() == MOST_OPEN => {
                 self.inside += 1;
                 return (Vec::new(), true);
             }
@@ -89,8 +100,10 @@ impl Fields {
         (Vec::new(), false)
     }
 
-    /// Ends the fields that hold only a value.
+    /// Ends the fields that hold only a value. If one never ends, no more than the
+    /// rest of its paragraph is taken for a part of it.
     pub fn end_line(&mut self) -> Vec<Field> {
+        self.inside = 0;
         let mut ended = Vec::new();
         for open in &mut self.open {
             if let State::Value(..) = open.state {

@@ -15,7 +15,7 @@ use crate::origin::note_number;
 use crate::{Error, Origin, FORMAT};
 use alloc::{collections::BTreeMap, format, string::String, string::ToString, vec::Vec};
 use body::Pairs;
-use libdocument::{Block, Colour, Document, Kept, Loss, NoteKind, Object};
+use libdocument::{Block, Colour, Document, FieldKind, Kept, Loss, NoteKind, Object};
 use libopc::{xml::Writer, Builder};
 
 const MAIN: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -352,6 +352,9 @@ fn each_kept(blocks: &[Block], each: &mut impl FnMut(&Kept)) {
                 Object::Kept(kept) => each(kept),
                 Object::Embedded(embedded) if embedded.kind != "xlsx" => {
                     each(&Kept { format: "", label: "Embedded object".into(), data: Vec::new() });
+                }
+                Object::Field(field) if matches!(&field.kind, FieldKind::Other(text) if text.starts_with('<')) => {
+                    each(&Kept { format: "", label: "Fields that count again".into(), data: Vec::new() });
                 }
                 _ => {}
             }),

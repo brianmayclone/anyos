@@ -4,7 +4,7 @@
 //! named in it, so that it may move to another place of the document.
 
 use crate::{FORMAT, NAMES};
-use alloc::{collections::BTreeMap, format, rc::Rc, string::String, string::ToString, vec::Vec};
+use alloc::{collections::BTreeMap, collections::BTreeSet, format, rc::Rc, string::String, string::ToString, vec::Vec};
 use libdocument::Kept;
 use libopc::{xml, Error, Relationship};
 
@@ -76,40 +76,114 @@ pub fn capture(reader: &mut xml::Reader) -> Result<String, Error> {
     reader.capture().map(transitional)
 }
 
+fn is_link(key: xml::Key) -> bool {
+    key.0 == "r" || key == ("o", "relid")
+}
+
+/// Puts something else in the place of every number of a link.
+fn each_number(xml: &str, mut put: impl FnMut(usize) -> String) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some((before, after)) = rest.split_once(LINK[0]) {
+        out += before;
+        rest = after;
+        if let Some((number, after)) = after.split_once(LINK[1]) {
+            if let Ok(number) = number.parse() {
+                out += &put(number);
+                rest = after;
+            }
+        }
+    }
+    out + rest
+}
+
+/// Calls `each` with the name and the place of the value of every attribute.
+fn attributes<'a>(xml: &'a str, mut each: impl FnMut(&'a str, core::ops::Range<usize>)) {
+    let mut at = 0;
+    while let Some(start) = xml[at..].find('<').map(|n| at + n + 1) {
+        let inside = &xml[start..];
+        let other = [("!--", "-->"), ("![CDATA[", "]]>"), ("?", "?>")].into_iter().find(|(begin, _)| inside.starts_with(begin));
+        if let Some((_, end)) = other {
+            at = inside.find(end).map_or(xml.len(), |n| start + n + end.len());
+            continue;
+        }
+        at = start;
+        while let Some(next) = xml[at..].find(['=', '>']).map(|n| at + n) {
+            let name = xml[at..next].trim_end();
+            let value = next + 1 + xml[next + 1..].len() - xml[next + 1..].trim_start().len();
+            at = next + 1;
+            if xml[next..].starts_with('>') {
+                break;
+            }
+            let Some(quote) = xml[value..].chars().next().filter(|c| matches!(c, '"' | '\'')) else { break };
+            let Some(end) = xml[value + 1..].find(quote).map(|n| value + 1 + n) else { return };
+            each(name.rsplit([' ', '\t', '\n', '\r']).next().unwrap_or(""), value + 1..end);
+            at = end + 1;
+        }
+    }
+}
+
+/// The XML with the numbers of links in place of their ids.
+fn with_numbers(xml: &str, ids: &BTreeMap<String, usize>) -> String {
+    let mut prefixes: BTreeSet<&str> = BTreeSet::new();
+    let mut found: Vec<(core::ops::Range<usize>, usize)> = Vec::new();
+    attributes(xml, |name, value| {
+        let space = NAMES.iter().any(|(short, uri)| matches!(*short, "r" | "o") && *uri == &xml[value.clone()]);
+        if let (Some(prefix), true) = (name.strip_prefix("xmlns:"), space) {
+            prefixes.insert(prefix);
+        }
+    });
+    attributes(xml, |name, value| {
+        let linked = name.split_once(':').is_some_and(|(prefix, _)| prefixes.contains(prefix));
+        if let (true, Some(number)) = (linked, ids.get(&xml[value.clone()])) {
+            found.push((value, *number));
+        }
+    });
+    let mut out = String::with_capacity(xml.len());
+    let mut at = 0;
+    for (place, number) in found {
+        out += &xml[at..place.start];
+        out += &format!("{}{number}{}", LINK[0], LINK[1]);
+        at = place.end;
+    }
+    out + &xml[at..]
+}
+
 impl Raw {
     /// Takes the element that was just started out of the file.
     pub fn capture(reader: &mut xml::Reader, links: &BTreeMap<String, Relationship>) -> Result<Raw, Error> {
         let mut raw = Raw { links: Vec::new(), xml: capture(reader)? };
+        // These letters have a meaning here, those of the file are written as numbers.
+        for letter in [LINK[0], LINK[1], NEXT] {
+            if raw.xml.contains(letter) {
+                raw.xml = raw.xml.replace(letter, &format!("&#x{:X};", letter as u32));
+            }
+        }
         if links.is_empty() {
             return Ok(raw);
         }
-        let mut ids: Vec<String> = Vec::new();
+        let mut ids: BTreeMap<String, usize> = BTreeMap::new();
         let mut inner = xml::Reader::new(&raw.xml, NAMES);
         while let Some(event) = inner.more()? {
             let xml::Event::Start(tag) = event else { continue };
             for attr in &tag.attrs {
-                if (attr.key.0 == "r" || attr.key == ("o", "relid")) && !ids.iter().any(|id| **id == *attr.value) {
+                if is_link(attr.key) && !ids.contains_key(&*attr.value) {
                     if let Some(link) = links.get(&*attr.value) {
-                        ids.push(link.id.clone());
+                        ids.insert(link.id.clone(), raw.links.len());
                         raw.links.push(Link { uri: transitional(link.uri.clone()), target: link.target.clone(), external: link.external });
                     }
                 }
             }
         }
-        for (number, id) in ids.iter().enumerate() {
-            let token = format!("=\"{}{number}{}\"", LINK[0], LINK[1]);
-            raw.xml = raw.xml.replace(&format!("=\"{id}\""), &token).replace(&format!("='{id}'"), &token);
+        if !ids.is_empty() {
+            raw.xml = with_numbers(&raw.xml, &ids);
         }
         Ok(raw)
     }
 
     pub fn add(&mut self, other: Raw) {
         let first = self.links.len();
-        let mut xml = other.xml;
-        // From the back, so that a new number is never taken for an old one.
-        for number in (0..other.links.len()).rev().filter(|_| first > 0) {
-            xml = xml.replace(&format!("{}{number}{}", LINK[0], LINK[1]), &format!("{}{}{}", LINK[0], first + number, LINK[1]));
-        }
+        let xml = each_number(&other.xml, |number| format!("{}{}{}", LINK[0], first + number, LINK[1]));
         if !self.xml.is_empty() {
             self.xml.push(NEXT);
         }
@@ -119,10 +193,11 @@ impl Raw {
 
     /// The elements, one by one. `id` gives the id of a link in the new file.
     pub fn elements(&self, mut id: impl FnMut(&Link) -> String) -> Vec<String> {
-        let mut xml = self.xml.clone();
-        for (number, link) in self.links.iter().enumerate() {
-            xml = xml.replace(&format!("{}{number}{}", LINK[0], LINK[1]), &id(link));
-        }
+        let mut ids: Vec<Option<String>> = alloc::vec![None; self.links.len()];
+        let xml = each_number(&self.xml, |number| match (ids.get_mut(number), self.links.get(number)) {
+            (Some(known), Some(link)) => known.get_or_insert_with(|| id(link)).clone(),
+            _ => String::new(),
+        });
         xml.split(NEXT).filter(|x| !x.is_empty()).map(String::from).collect()
     }
 

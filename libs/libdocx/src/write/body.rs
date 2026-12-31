@@ -153,6 +153,10 @@ fn object_in(out: &mut Out, xml: &mut Writer, object: &Object, format: &str, spa
     match object {
         Object::Picture(picture) => drawing::picture(out, xml, picture, format),
         Object::Embedded(embedded) => drawing::embedded(out, xml, embedded, format),
+        // A field of another format: its last text stays.
+        Object::Field(Field { kind: FieldKind::Other(text), shown }) if text.starts_with('<') => {
+            in_run(xml, format, |xml| say(xml, shown));
+        }
         Object::Field(Field { kind, shown }) => {
             begin_field(xml, format, &instruction(kind));
             if !shown.is_empty() {
