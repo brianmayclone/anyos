@@ -24,6 +24,7 @@ mod inspector;
 mod keys;
 mod menu;
 mod numbers;
+mod picture;
 mod pointer;
 mod printing;
 mod question;
@@ -60,6 +61,8 @@ pub struct App {
     pub file: files::File,
     pub writing: Option<writing::Writing>,
     pub clip: Option<clip::Taken>,
+    /// A copied chart, while the clipboard has this number
+    pub chart_clip: Option<(libsheet::chart::Chart, Option<u32>)>,
     pub drag: pointer::Drag,
     /// Bars, tabs and title do not show the newest state yet.
     pub bars_stale: bool,
@@ -164,6 +167,7 @@ fn main() {
             file: files::File::default(),
             writing: None,
             clip: None,
+            chart_clip: None,
             drag: pointer::Drag::None,
             bars_stale: true,
         });

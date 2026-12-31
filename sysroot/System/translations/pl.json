@@ -9984,5 +9984,6 @@
   "XLS workbook": "Skoroszyt XLS",
   "Links to other files, only their last values stay": "Łącza do innych plików, zostają tylko ich ostatnie wartości",
   "Sheets without cells, such as those of a chart or a macro": "Arkusze bez komórek, na przykład z wykresem lub makrem",
-  "{} comes from Excel 95 or an older version and cannot be opened.": "{} pochodzi z programu Excel 95 lub starszego i nie można go otworzyć."
+  "{} comes from Excel 95 or an older version and cannot be opened.": "{} pochodzi z programu Excel 95 lub starszego i nie można go otworzyć.",
+  "Fill colour": "Wypełnienie"
 }

@@ -42,6 +42,7 @@ languages English ones. Arguments are separated with `,` in English and with `;`
 - **Charts:** select the cells with their headings and click the chart button. Columns, bars,
   lines, areas, circles, rings and points are possible. Click a chart to move it, change its size or
   choose its options at the right.
+- **Copy:** other programs get cells as a table with its looks, and a chart as a picture.
 - **Print:** File has a switch that puts all columns on one page.
 
 ## Results

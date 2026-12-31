@@ -145,7 +145,7 @@ impl Inspector {
             look(|s| s.font.colour = Some(Colour::rgb(colour)));
         });
         page.y += 36;
-        page.label(t("Background color"), false, (LEFT, page.y + 7), INNER - 88);
+        page.label(t("Fill colour"), false, (LEFT, page.y + 7), INNER - 88);
         let fill = ui::ColorWell::new();
         page.put(&button("x", "No background", || commands::restyle(|s| s.fill = None)), LEFT + INNER as i32 - 80, page.y, 32);
         page.put(&fill, LEFT + INNER as i32 - 44, page.y, 44);
@@ -306,8 +306,10 @@ pub fn refresh() {
 
     // A font of the file that is not installed is named all the same
     i.fonts = fonts::NAMES.iter().map(|n| n.to_string()).collect();
-    let font = i.fonts.iter().position(|n| n.eq_ignore_ascii_case(&style.font.name)).unwrap_or_else(|| {
-        i.fonts.push(style.font.name.to_string());
+    // Files name it like this too when nothing was chosen
+    let name = if style.font.name.is_empty() { "Calibri" } else { &style.font.name };
+    let font = i.fonts.iter().position(|n| n.eq_ignore_ascii_case(name)).unwrap_or_else(|| {
+        i.fonts.push(name.to_string());
         i.fonts.len() - 1
     });
     i.font.set_items(&i.fonts.iter().map(|n| n.replace('|', " ")).collect::<Vec<_>>().join("|"));

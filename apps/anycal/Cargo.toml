@@ -15,6 +15,7 @@ libprint = { path = "../../libs/libprint" }
 libnumfmt = { path = "../../libs/libnumfmt" }
 libsheet = { path = "../../libs/libsheet" }
 libsheetview = { path = "../../libs/libsheetview" }
+libzip = { path = "../../libs/libzip", features = ["embedded"] }
 libxls = { path = "../../libs/libxls" }
 libxlsx = { path = "../../libs/libxlsx" }
 

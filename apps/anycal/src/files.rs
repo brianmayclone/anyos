@@ -44,7 +44,7 @@ pub fn refresh_title() {
 fn start(book: Workbook, file: File) {
     let a = app();
     a.writing = None;
-    a.clip = None;
+    (a.clip, a.chart_clip) = (None, None);
     let active = book.sheets().get(book.active).filter(|s| !s.hidden).or(book.sheets().iter().find(|s| !s.hidden)).unwrap_or(&book.sheets()[0]).id();
     a.doc = Document::new(book);
     a.file = file;

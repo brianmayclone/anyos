@@ -9805,5 +9805,6 @@
   "XLS workbook": "XLS-Arbeitsmappe",
   "Links to other files, only their last values stay": "Verknüpfungen mit anderen Dateien, nur ihre letzten Werte bleiben",
   "Sheets without cells, such as those of a chart or a macro": "Blätter ohne Zellen, etwa die eines Diagramms oder Makros",
-  "{} comes from Excel 95 or an older version and cannot be opened.": "{} stammt aus Excel 95 oder einer älteren Version und kann nicht geöffnet werden."
+  "{} comes from Excel 95 or an older version and cannot be opened.": "{} stammt aus Excel 95 oder einer älteren Version und kann nicht geöffnet werden.",
+  "Fill colour": "Füllfarbe"
 }

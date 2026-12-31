@@ -7316,5 +7316,6 @@
   "XLS workbook": "XLS-Arbetsmappe",
   "Links to other files, only their last values stay": "Verchnüpfige mit andere Dateie, nur iri letschte Wärt bliibed",
   "Sheets without cells, such as those of a chart or a macro": "Blätter ohni Zälle, öppe die vomene Diagramm oder Makro",
-  "{} comes from Excel 95 or an older version and cannot be opened.": "{} chunt us Excel 95 oder ere eltere Version und cha nöd ufgmacht werde."
+  "{} comes from Excel 95 or an older version and cannot be opened.": "{} chunt us Excel 95 oder ere eltere Version und cha nöd ufgmacht werde.",
+  "Fill colour": "Füllfarb"
 }

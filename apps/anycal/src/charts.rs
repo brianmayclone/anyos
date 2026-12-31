@@ -123,6 +123,56 @@ pub fn up(grip: Grip, from: (i32, i32), b: Box2, x: i32, y: i32) {
     changed();
 }
 
+/// Copies the selected chart: a picture for other programs, the chart itself for this one.
+pub fn take(cut: bool) {
+    let a = app();
+    let Some((n, chart)) = chosen() else { return };
+    let chart = chart.clone();
+    if let Some(data) = a.board.charts.get(n) {
+        let part = a.board.view.parts().pop();
+        let size = part.map_or(Box2::default(), |p| a.board.view.chart(&chart, &p));
+        // On paper, not on the ground of a dark window, and twice as fine as the screen shows it
+        let fine = if size.width() as i64 * size.height() as i64 > 1_000_000 { 1 } else { 2 };
+        let (width, height) = (size.width() * fine, size.height() * fine);
+        let mut pixels = alloc::vec![0u32; width.max(0) as usize * height.max(0) as usize];
+        let all = Box2::new(0, 0, width, height);
+        let mut frame = libsheetview::Frame::new(&mut pixels, width, height, &crate::fonts::Fonts);
+        libsheetview::draw_chart(&mut frame, &chart, data, all, all, a.board.view.unit() * fine as f64, &libsheetview::pages::PAPER);
+        let points = |emu: i32| a.board.view.emu(emu) / 9525;
+        let title = match &chart.title {
+            Some(libsheet::chart::Title::Text(text)) => text.clone(),
+            _ => t("Chart").into(),
+        };
+        ui::clipboard_set(&title);
+        ui::clipboard_set_html(&alloc::format!("<img width=\"{}\" height=\"{}\" src=\"{}\">", points(size.width()), points(size.height()), crate::picture::data_uri(width as u32, height as u32, &pixels)));
+    }
+    (a.clip, a.board.copied) = (None, None);
+    a.chart_clip = Some((chart, ui::clipboard_sequence()));
+    if cut {
+        delete();
+    }
+}
+
+/// Puts the copied chart at the selected cell. `false` if none was copied.
+pub fn paste() -> bool {
+    let a = app();
+    let Some((chart, _)) = a.chart_clip.as_ref().filter(|c| c.1.is_some() && c.1 == ui::clipboard_sequence()) else { return false };
+    let mut chart = chart.clone();
+    let Some(part) = a.board.view.parts().pop() else { return true };
+    let from = a.board.view.chart(&chart, &part);
+    // Over itself nobody would see it
+    let to = a.board.view.place(Area::cell(a.active()));
+    let (x, y) = if a.board.chart.is_some() { (from.left + from.width() / 12, from.top + from.height() / 12) } else { (to.left, to.top) };
+    let (dx, dy) = (x - from.left, y - from.top);
+    (chart.first, chart.last) = a.board.view.pulled(&chart, [dx, dy, dx, dy]);
+    let count = a.sheet().charts.len();
+    let area = Area::cell(chart.first.at);
+    a.doc.change_sheet(a.sheet, area, &mut |s| s.charts.push(chart.clone()));
+    changed();
+    choose(Some(count));
+    true
+}
+
 /// Names of the kinds for a list.
 pub fn kinds() -> alloc::string::String {
     KINDS.iter().map(|k| t(k.1)).collect::<Vec<_>>().join("|")

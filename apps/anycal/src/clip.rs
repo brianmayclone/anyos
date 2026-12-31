@@ -1,6 +1,6 @@
 //! Copy, cut and paste. Other programs get text and an HTML table, this one gets the
 //! cells with formulas and formats.
-use crate::{app, changed, moved, question, ui};
+use crate::{app, changed, charts, moved, question, ui};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::i18n::t;
 use libsheet::{edit::{Clip, What}, show, style::{Across, Underline}, Area, At, SheetId, Style};
@@ -23,6 +23,10 @@ pub struct Taken {
 
 pub fn take(cut: bool) {
     let a = app();
+    if a.board.chart.is_some() {
+        return charts::take(cut);
+    }
+    a.chart_clip = None;
     if a.board.selection.areas.len() > 1 {
         return question::complain(t("Several areas cannot be copied at once."));
     }
@@ -42,6 +46,9 @@ pub fn take(cut: bool) {
 
 pub fn paste(values: bool) {
     let a = app();
+    if charts::paste() {
+        return;
+    }
     let target = a.board.selection.last().first;
     // A cut can be moved once
     let own = a.clip.as_ref().filter(|c| c.sequence == ui::clipboard_sequence() && (c.sequence.is_some() || c.text == read()));
@@ -123,7 +130,12 @@ fn text(area: Area) -> String {
 fn html(area: Area) -> String {
     let a = app();
     let (book, sheet) = (a.doc.book(), a.sheet());
-    let mut out = String::from("<table style=\"border-collapse:collapse\">");
+    let mut out = String::from("<table style=\"border-collapse:collapse\"><colgroup>");
+    for column in area.first.column..=area.last.column {
+        // 1/96 inch
+        out += &format!("<col width=\"{}\">", sheet.width(column) / 9525);
+    }
+    out += "</colgroup>";
     for row in rows(area) {
         out += "<tr>";
         for column in area.first.column..=area.last.column {
@@ -161,6 +173,10 @@ fn html(area: Area) -> String {
 fn look(style: &Style, number: bool, colour: Option<u32>) -> String {
     let mut out = String::new();
     let font = &style.font;
+    out += &format!("font-size:{}pt;", font.size as f64 / 100.0);
+    if !font.name.is_empty() && !font.name.contains(['"', '\'', ';', '<', '&']) {
+        out += &format!("font-family:'{}';", font.name);
+    }
     if font.bold {
         out += "font-weight:bold;";
     }

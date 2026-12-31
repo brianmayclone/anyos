@@ -9968,5 +9968,6 @@
   "XLS workbook": "Classeur XLS",
   "Links to other files, only their last values stay": "Liens vers d’autres fichiers, seules leurs dernières valeurs restent",
   "Sheets without cells, such as those of a chart or a macro": "Feuilles sans cellules, comme celles d’un graphique ou d’une macro",
-  "{} comes from Excel 95 or an older version and cannot be opened.": "{} vient d’Excel 95 ou d’une version plus ancienne et ne peut pas être ouvert."
+  "{} comes from Excel 95 or an older version and cannot be opened.": "{} vient d’Excel 95 ou d’une version plus ancienne et ne peut pas être ouvert.",
+  "Fill colour": "Couleur de fond"
 }

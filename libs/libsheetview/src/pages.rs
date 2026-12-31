@@ -3,6 +3,9 @@ use crate::{frame::{Box2, Frame, Letters, Op}, paint::{paint, Colours, Extras, S
 use alloc::{borrow::Cow, format, string::String, sync::Arc, vec::Vec};
 use libsheet::{style::Styles, Area, At, Sheet, Value};
 
+/// Black on white, whatever the window looks like.
+pub const PAPER: Colours = Colours { paper: 0xffffff, ink: 0x000000, quiet: 0x555555, grid: 0xb8b8b8, head: 0xf0f0f0, head_chosen: 0xf0f0f0, accent: 0 };
+
 /// Pixels of the pages for one point.
 pub const FINE: f64 = 4.0;
 /// More pages than anyone wants.
@@ -100,7 +103,6 @@ impl Pages {
     /// comes from [`for_paper`].
     #[allow(clippy::too_many_arguments)]
     pub fn paint(&self, page: usize, sheet: &Sheet, styles: &Styles, source: &dyn Source, charts: &Arc<Vec<libchart::Data>>, letters: &dyn Letters) -> Vec<Block> {
-        const COLOURS: Colours = Colours { paper: 0xffffff, ink: 0x000000, quiet: 0x555555, grid: 0xb8b8b8, head: 0xf0f0f0, head_chosen: 0xf0f0f0, accent: 0 };
         let part = self.parts[page];
         let (across, down) = (&self.view.across, &self.view.down);
         let wide = |axis: &Axis, from: u32, to: u32| (axis.start(to + 1) - axis.start(from)) as i32;
@@ -123,7 +125,7 @@ impl Pages {
                 let room = self.room();
                 view.size = (view.size.0.min(room.0 + head.0), view.size.1.min(room.1 + head.1));
                 let mut frame = Frame::recorder(view.size.0, view.size.1, letters);
-                paint(&mut frame, &view, sheet, styles, source, &COLOURS, &extras);
+                paint(&mut frame, &view, sheet, styles, source, &PAPER, &extras);
                 blocks.push(Block { left: x, top: y, ops: frame.recorded() });
                 x += view.size.0 as f64;
                 height = view.size.1;
