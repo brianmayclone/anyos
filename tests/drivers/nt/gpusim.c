@@ -39,6 +39,7 @@ static u8 mapped[MOST / STEP];
 #define VRAM (gpusim_large ? MOST : 2 << 20)
 #define CARD (gpusim_large ? 2 : 1)
 #define APERTURE (gpusim_large ? 1 : 2)
+#define OWN(system) (gpusim_large && (system) ? 1ull << 30 : 7ull << 33)
 #define SHOWN (gpusim_large ? WINDOW : 24)
 #define SWAP(s) (gpusim_large ? (s) >> 1 & 1 | (s) << 1 & 2 : (s))    // the test always calls the card 1
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
@@ -230,9 +231,11 @@ static API u32 create_process(void *device, void *p) {
 	for (int i = 0; i < 48; i++) ((volatile u8 *)range)[i] = 0;
 	AT(u64, range, 0) = AT(u64, p, 0);
 	AT(u64, range, 8) = SAVED * 16 * PAGE;
-	AT(u64, range, 32) = 7ull << 33;
+	// On the large card the system has to give it these, and not where it wants to be itself.
+	u64 base = OWN(AT(u32, p, 16) & 1);
+	AT(u64, range, 32) = base;
 	u32 status = CB(ask2_t, 33)(SELF, range);
-	if (status || AT(u64, range, 24) != 7ull << 33) return status ? status : INVALID;
+	if (status || AT(u64, range, 24) != base) return status ? status : INVALID;
 	AT(u64, p, 8) = ++processes;
 	return OK;
 }
@@ -290,7 +293,7 @@ static API u32 create_context(void *device, void *c) {
 			if (status) { contexts[i].used = allocations[slot].used = 0; return status; }
 			contexts[i].saved = AT(u64, wish, 72);
 			contexts[i].slot = slot;
-			AT(u64, map, 0) = (7ull << 33) + i * SAVED * PAGE;
+			AT(u64, map, 0) = OWN(contexts[i].system) + i * SAVED * PAGE;
 			AT(u64, map, 24) = contexts[i].saved;
 			AT(u64, map, 40) = SAVED;
 			AT(u64, map, 48) = 1;

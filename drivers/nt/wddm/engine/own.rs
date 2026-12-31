@@ -70,6 +70,9 @@ impl<G: Ground> Engine<G> {
         let limit = self.memory.size(id).ok_or(INVALID)?;
         let at = if wish.base == 0 { self.system_space.find(bytes, PAGE, wish.low, wish.high)? } else { wish.base };
         let end = at.checked_add(bytes).ok_or(INVALID)?;
+        if self.books.pager.as_ref().is_none_or(|p| p.touches(at, end)) {
+            return Err(INVALID);
+        }
         if !self.system_space.reserved(at, end) {
             self.system_space.reserve(at, bytes)?;
         }

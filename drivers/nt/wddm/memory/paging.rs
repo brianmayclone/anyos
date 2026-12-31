@@ -14,8 +14,8 @@ use super::{
 };
 use alloc::vec::Vec;
 
-/// The start of the first window. The second one follows it directly.
-const WINDOWS: u64 = 1 << 30;
+/// The longest window
+const LONGEST: u64 = 1 << 30;
 
 /// New entries for one table, so that much memory needs no long list
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,23 +77,34 @@ pub trait Book {
 
 pub struct Pager {
     tables: Tables,
+    /// Of the first window. The second one follows it directly.
+    start: u64,
     window: u64,
+    buffers: u64,
 }
 
 impl Pager {
-    /// `window`: how much goes in one copy. Before anything else, the root has to be
+    /// `start`: a free address, see `room`. `window`: how much goes in one copy. Before anything else, the root has to be
     /// emptied with `empty`, and what comes back here goes through `pointers`.
     /// `buffers`: room behind the windows for the paging buffers, see `buffer`.
     pub fn new(
-        levels: &[Level], bits: u32, root: Place, window: u64, buffers: u64,
+        levels: &[Level], bits: u32, root: Place, start: u64, (window, buffers): (u64, u64),
         make: impl FnMut(u64) -> Result<Place>, undo: impl FnMut(Place, u64),
     ) -> Result<(Self, Vec<Update>)> {
-        if window == 0 || window % PAGE != 0 || window > WINDOWS || buffers % PAGE != 0 || buffers > WINDOWS {
+        if window == 0 || window % PAGE != 0 || window > LONGEST || buffers % PAGE != 0 || buffers > LONGEST {
             return Err(Error::Invalid);
         }
         let mut tables = Tables::new(levels, bits, root)?;
-        let made = tables.cover(WINDOWS, WINDOWS + 2 * window + buffers, make, undo)?;
-        Ok((Self { tables, window }, made))
+        let made = tables.cover(start, start + Self::room(window, buffers), make, undo)?;
+        Ok((Self { tables, start, window, buffers }, made))
+    }
+    /// How many addresses it needs in one piece, with the same numbers as for `new`
+    pub fn room(window: u64, buffers: u64) -> u64 {
+        2 * window + buffers
+    }
+    /// They belong to the windows, and to nothing of the driver.
+    pub fn touches(&self, at: u64, end: u64) -> bool {
+        at < self.start + Self::room(self.window, self.buffers) && self.start < end
     }
 
     /// Lets the system see a whole allocation, which both windows have to hold.
@@ -103,17 +114,17 @@ impl Pager {
             return Err(Error::NoSpace);
         }
         let mut list = Vec::new();
-        self.point(&mut list, book, (allocation, 0), WINDOWS, bytes, |i, count| {
+        self.point(&mut list, book, (allocation, 0), self.start, bytes, |i, count| {
             shown(book, allocation, place, i, count, (true, false))
         })?;
-        list.push(Operation::Flush { space: None, start: WINDOWS, end: WINDOWS + bytes });
-        Ok((WINDOWS, list))
+        list.push(Operation::Flush { space: None, start: self.start, end: self.start + bytes });
+        Ok((self.start, list))
     }
 
     /// The driver writes addresses of the paging buffer into it, so the card has to
     /// see it. Returns where, and the changes. `memory` is in one piece.
     pub fn buffer(&self, memory: Physical, bytes: u64, book: &impl Book) -> Result<(u64, Vec<Operation>)> {
-        let at = WINDOWS + 2 * self.window;
+        let at = self.start + 2 * self.window;
         let first = Entry::page(memory, true, false).ok_or(Error::Invalid)?;
         let mut list = Vec::new();
         for update in self.tables.leaves(at, at + bytes)? {
@@ -172,7 +183,7 @@ impl Pager {
         &self, list: &mut Vec<Operation>, book: &impl Book, allocation: u32, place: Place, to_card: Option<bool>,
     ) -> Result<()> {
         let all = size(book, allocation)?;
-        let (card, computer) = (WINDOWS, WINDOWS + self.window);
+        let (card, computer) = (self.start, self.start + self.window);
         let mut offset = 0;
         while offset < all {
             let bytes = self.window.min(all - offset);
