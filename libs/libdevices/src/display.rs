@@ -4,7 +4,7 @@
 //! the driver, so a start that fails is not repeated.
 use super::{
     t,
-    windows::{administrator, changed, choice, exists, failed, folder, lacks, locate, Result},
+    windows::{administrator, changed, choice, exists, failed, folder, locate, Result},
 };
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::fs;
@@ -25,7 +25,7 @@ const REQUEST: &str = "/System/Drivers/nt.display";
 
 /// A file of the package. Vendors store some as `name.dl_`, a cabinet with one
 /// file.
-fn contents(files: &[String], name: &str) -> Option<Vec<u8>> {
+pub(crate) fn contents(files: &[String], name: &str) -> Option<Vec<u8>> {
     if let Some(path) = locate(files, name) {
         return fs::read_to_vec(path).ok();
     }
@@ -47,22 +47,6 @@ pub(crate) fn room(files: &[String], setup: &Setup) -> Result<()> {
         t("Not enough free disk space. Needed:", "Zu wenig freier Speicherplatz. Benötigt:"),
         sum >> 20
     ))
-}
-
-/// Store every file that the package needs. What is written is what was
-/// checked: the files are read once.
-pub(crate) fn copy(
-    files: &[String], setup: &Setup, list: &str, put: &dyn Fn(&str, &[u8]) -> Result<()>,
-) -> Result<()> {
-    let signed = fs::read_to_vec(list).ok().and_then(|b| Catalog::verify::<Digests>(&b)).ok_or_else(changed)?;
-    for name in setup.needed() {
-        let data = contents(files, name).ok_or_else(|| lacks(name))?;
-        if !signed.covers::<Digests>(&data) {
-            return Err(changed().into());
-        }
-        put(name, &data)?;
-    }
-    Ok(())
 }
 
 /// Installed graphics driver of a device, checked against its signature again
