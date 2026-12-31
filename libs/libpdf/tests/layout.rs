@@ -81,3 +81,14 @@ fn outlines_of_truetype() {
     assert!(matches!(path[path.len() - 2], Segment::Curve(c) if near(c[2], [0.5, 0.])));
     assert!(truetype(&[[1, 1, 3]], 1.).is_empty());
 }
+
+/// What is printed can be searched and copied.
+#[test]
+fn text_is_found() {
+    let d = print("Grüße aus\tder Küche\nZweite Zeile", &SHEET);
+    let drawing = d.show(0);
+    let text: String = drawing.letters.iter().map(|l| l.text.as_str()).collect();
+    for part in ["Title", "Grüße aus", "der Küche", "Zweite Zeile", "1 / 1"] {
+        assert!(text.contains(part), "{part}: {text:?}");
+    }
+}

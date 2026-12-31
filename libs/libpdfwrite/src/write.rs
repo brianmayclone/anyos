@@ -134,6 +134,14 @@ impl Writer {
         layer.out += &out;
         layer.out += "] TJ 0 Tr ET\n";
     }
+    /// The same where the page was turned to count from the top down, which
+    /// would put the text on its head.
+    pub fn words_down(&mut self, font: u32, letters: &[(char, f64)], end: f64, y: f64, size: f64) {
+        self.draw(&Command::Save);
+        self.draw(&Command::Transform([1., 0., 0., -1., 0., y]));
+        self.words(font, letters, end, 0., size);
+        self.draw(&Command::Restore);
+    }
     /// No viewer has to know the font, as its letters are never drawn.
     fn font(&mut self, font: usize, widths: &BTreeMap<u16, f64>) {
         let upper: BTreeSet<u8> = widths.keys().map(|code| (code >> 8) as u8).collect();

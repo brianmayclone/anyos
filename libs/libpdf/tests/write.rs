@@ -106,3 +106,19 @@ fn unseen_words() {
     assert!(text.contains("Grüß") && text.contains('Ω'), "{text:?}");
     assert!(!drawing.commands.iter().any(|c| matches!(c, Command::Fill { .. })));
 }
+
+/// On a page that counts from the top down the text stands upright, where its
+/// outlines are.
+#[test]
+fn unseen_words_on_a_turned_page() {
+    let mut w = Writer::new();
+    w.begin_page([0., 0., 200., 100.]);
+    w.draw(&Command::Transform([1., 0., 0., -1., 0., 100.]));
+    w.words_down(0, &[('a', 10.), ('b', 16.)], 22., 30., 10.);
+    let document = Document::open(w.finish("")).unwrap();
+    let letters = document.show(0).letters;
+    let text: String = letters.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(text, "ab");
+    assert_eq!((letters[0].at, letters[0].along), ([10., 70.], [6., 0.]));
+    assert!(letters[0].up[1] > 0.);
+}

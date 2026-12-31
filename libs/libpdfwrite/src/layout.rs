@@ -47,14 +47,20 @@ impl<F: FnMut(char) -> Glyph> Letters<F> {
     fn width(&mut self, text: &str, size: f64) -> f64 {
         text.chars().map(|c| self.letter(c).0 * size).sum()
     }
-    fn show(&mut self, text: &str, size: f64, mut x: f64, y: f64) {
+    /// One line. A tab leads to the next multiple of `tab` columns.
+    fn show(&mut self, text: &str, size: f64, tab: usize, mut x: f64, y: f64) {
+        let (mut column, mut words) = (0, Vec::new());
         for c in text.chars() {
+            let (c, cells) = if c == '\t' { (' ', tab.max(1) - column % tab.max(1)) } else { (c, 1) };
             let (advance, shape) = self.letter(c);
             if let Some(shape) = shape {
                 self.writer.place(shape, [size, 0., 0., size, x, y]);
             }
-            x += advance * size;
+            words.push((c, x));
+            x += advance * size * cells as f64;
+            column += cells;
         }
+        self.writer.words(0, &words, x, y, size);
     }
 }
 
@@ -119,23 +125,14 @@ pub fn text_pages(title: &str, text: &str, size: f64, tab: usize, sheet: &Sheet,
         while l.width(head, SMALL) > room {
             head = &head[..head.char_indices().last().map_or(0, |(i, _)| i)];
         }
-        l.show(head, SMALL, MARGIN, height - MARGIN / 2. - SMALL / 2.);
+        l.show(head, SMALL, 1, MARGIN, height - MARGIN / 2. - SMALL / 2.);
         let foot = format!("{} / {count}", n + 1);
         let wide = l.width(&foot, SMALL);
-        l.show(&foot, SMALL, width - MARGIN - wide, MARGIN / 2. - SMALL / 2.);
+        l.show(&foot, SMALL, 1, width - MARGIN - wide, MARGIN / 2. - SMALL / 2.);
         l.writer.draw(&Command::FillColour([0.; 3]));
         for (row, (from, to)) in lines.iter().enumerate() {
             let y = height - MARGIN - size - row as f64 * size * LINE;
-            let (mut x, mut column) = (MARGIN, 0);
-            for c in text[*from..*to].chars() {
-                let (advance, shape) = l.letter(if c == '\t' { ' ' } else { c });
-                let cells = if c == '\t' { tab.max(1) - column % tab.max(1) } else { 1 };
-                if let Some(shape) = shape {
-                    l.writer.place(shape, [size, 0., 0., size, x, y]);
-                }
-                x += advance * size * cells as f64;
-                column += cells;
-            }
+            l.show(&text[*from..*to], size, tab, MARGIN, y);
         }
     }
     Some(l.writer.finish(title))
