@@ -546,6 +546,7 @@ pub fn build() {
                 "set_parent3232.obj",
                 "event_trace32.obj",
                 "open_file32.obj",
+                "driver_install32.obj",
                 "attributes_ansi32.obj",
                 "nt_information32.obj",
                 "exception32.obj",
