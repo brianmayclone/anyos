@@ -28,6 +28,11 @@ pub fn take(live: bool) {
         crate::serial_println!("NT display: order for a start ignored");
         return;
     }
+    // The user chose a start without such drivers. The test does not wait.
+    if crate::boot::NO_DISPLAY_DRIVERS.load(Ordering::Relaxed) {
+        crate::serial_println!("NT display: this start is without drivers of graphics cards");
+        return;
+    }
     LOOK.store(order.as_ref().is_some_and(|o| o.look), Ordering::Relaxed);
     TRACE.store(order.as_ref().is_some_and(|o| o.trace), Ordering::Relaxed);
     *ORDER.lock() = order;
