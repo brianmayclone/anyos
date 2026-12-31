@@ -181,6 +181,11 @@ pub fn dress() {
         fit();
     }
     a.inspector.stale = true;
+    // In a text the tabulator goes to the next stop or cell, and not to the inspector.
+    match is_pdf {
+        true => a.view.main.canvas.set_interactive(true),
+        false => a.view.main.canvas.set_console_input(),
+    }
 }
 
 /// What a small window has no room for goes away.

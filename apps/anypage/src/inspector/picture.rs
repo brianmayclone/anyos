@@ -16,6 +16,8 @@ pub struct Panel {
     height: Number,
     wrap: Choice,
     side: Choice,
+    /// The row for the position. A picture in the text has none.
+    beside: ui::View,
 }
 
 fn change_picture(change: impl FnOnce(&mut Picture)) {
@@ -61,12 +63,12 @@ impl Panel {
             0 => p.float = None,
             n => float(p).wrap = [Wrap::Around, Wrap::Between, Wrap::InFront, Wrap::Behind][(n - 1).min(3)],
         }));
-        let line = row(&place);
-        caption(&line, "Position");
-        let side = choice(&line, &["Left", "Center", "Right"], CONTROL, CONTROL_W, |n| change_picture(|p| {
+        let beside = row(&place);
+        caption(&beside, "Position");
+        let side = choice(&beside, &["Left", "Center", "Right"], CONTROL, CONTROL_W, |n| change_picture(|p| {
             float(p).across.1 = [Spot::Start, Spot::Centre, Spot::End][n.min(2)];
         }));
-        Self { groups: [size, place], width, height, wrap, side }
+        Self { groups: [size, place], width, height, wrap, side, beside }
     }
 
     pub fn show(&self, on: bool) {
@@ -82,6 +84,7 @@ impl Panel {
             Some(Wrap::InFront) => 3,
             Some(Wrap::Behind) => 4,
         }));
+        self.beside.set_visible(picture.float.is_some());
         self.side.show(match picture.float.map(|f| f.across.1) {
             Some(Spot::Start) => Some(0),
             Some(Spot::Centre) => Some(1),
