@@ -203,6 +203,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
 - After a Windows program is removed in Settings, its icon on the desktop goes too, even when the uninstaller deletes the shortcut last. The entries of its other modes leave the open list of apps at once. An icon left behind by an older version disappears when it is opened (#3086).
 - Drivers of Windows give their device the right address for every block of memory. Before, a device could get an address without memory behind it. Tested with network and disk drivers in a virtual machine. (#3105)
+### Wired network
+
+- For trials: with the start parameter `realtek_fw`, adapters with Realtek RTL8168G to RTL8168H, RTL8125, RTL8126 and RTL8127 get the corrections of the maker for their port. Checked with a model of the chips, not yet on a real one. (#2713)
 
 ### Forger
 

@@ -56,6 +56,10 @@ def stage(output: Path, root: Path = Path(__file__).resolve().parents[1]) -> Non
         for entry in manifest.read_text().splitlines():
             expected, name = entry.split()
             fetch(output.parent / name, BASE + f"{source}/{name}?format=TEXT", expected)
+    # Corrections for wired adapters, beside the folder of Wi-Fi
+    for entry in (root / "drivers/network/realtek/firmware.sha256").read_text().splitlines():
+        expected, name = entry.split()
+        fetch(output.parent.parent / "ethernet" / name, BASE + f"rtl_nic/{name}?format=TEXT", expected)
     fetch(output, URL, SHA256)
 
 

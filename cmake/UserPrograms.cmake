@@ -1843,6 +1843,13 @@ foreach(_manifest IN LISTS _wifi_downloads)
     list(APPEND NETWORK_FIRMWARE "${SYSROOT_DIR}/System/Drivers/wifi/${_name}")
   endforeach()
 endforeach()
+set(_wired_downloads "${CMAKE_SOURCE_DIR}/drivers/network/realtek/firmware.sha256")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_wired_downloads}")
+file(STRINGS "${_wired_downloads}" _entries)
+foreach(_entry IN LISTS _entries)
+  string(REGEX REPLACE "^[a-f0-9]+ +" "" _name "${_entry}")
+  list(APPEND NETWORK_FIRMWARE "${SYSROOT_DIR}/System/Drivers/ethernet/${_name}")
+endforeach()
 add_custom_command(
   OUTPUT ${NETWORK_FIRMWARE}
   COMMAND ${PYTHON_EXECUTABLE}
@@ -1852,7 +1859,7 @@ add_custom_command(
     "${SYSROOT_DIR}/.stamp"
     "${CMAKE_SOURCE_DIR}/scripts/stage-rtl8852b-firmware.py"
     "${CMAKE_SOURCE_DIR}/kernel/src/drivers/network/rtw89/firmware.sha256"
-    "${_wifi_manifest}" ${_wifi_downloads} ${_wifi_sources}
+    "${_wifi_manifest}" ${_wifi_downloads} ${_wired_downloads} ${_wifi_sources}
   COMMENT "Staging verified network firmware and licenses"
 )
 include("${CMAKE_SOURCE_DIR}/cmake/AmdGraphics.cmake")

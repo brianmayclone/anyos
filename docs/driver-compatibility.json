@@ -3443,7 +3443,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only. The 8168G and 8168H do not save power on the cable, checked against the model only.",
+    "scope": "Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only. The 8168G and 8168H do not save power on the cable, checked against the model only. With the start parameter realtek_fw the chips from the 8168G on get the corrections of the maker for the port. This was checked against a model only.",
     "source": "drivers/network/realtek/mod.rs",
     "evidence": [
       "tests/drivers/realtek.rs"
@@ -3453,7 +3453,7 @@
     "license": "MIT",
     "redistributable": true,
     "origin": "",
-    "firmware": ""
+    "firmware": "Realtek redistributable binary license"
   },
   {
     "id": "net.rtl8125",
@@ -3481,7 +3481,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.",
+    "scope": "Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only. With the start parameter realtek_fw the chips get the corrections of the maker for the port. This was checked against a model only.",
     "source": "drivers/network/realtek/mod.rs",
     "evidence": [
       "tests/drivers/realtek.rs"
@@ -3491,7 +3491,7 @@
     "license": "MIT AND ISC",
     "redistributable": true,
     "origin": "https://github.com/openbsd/src/blob/78428be2acd1786c21b559b20c911d613d4b9131/sys/dev/pci/if_rge.c",
-    "firmware": ""
+    "firmware": "Realtek redistributable binary license"
   },
   {
     "id": "net.igc",

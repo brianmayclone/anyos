@@ -33,6 +33,11 @@ def check(directory):
     files.update(downloads)
     for name, digest in files.items():
         assert hashlib.sha256((directory / name).read_bytes()).hexdigest() == digest, name
+    wired = ROOT / "drivers/network/realtek/firmware.sha256"
+    ethernet = directory.parent / "ethernet"
+    for expected, name in (entry.split() for entry in wired.read_text().splitlines()):
+        assert hashlib.sha256((ethernet / name).read_bytes()).hexdigest() == expected, name
+    assert (ethernet / "LICENSE.r8169.txt").is_file(), "the files may only go with their notice"
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         source = root / "sysroot/System/Drivers/wifi"
@@ -45,6 +50,8 @@ def check(directory):
         (root / "drivers/network/wlan").mkdir()
         shutil.copy(realtek, root / "drivers/network/wlan")
         shutil.copy(older, root / "drivers/network/wlan")
+        (root / "drivers/network/realtek").mkdir()
+        (root / "drivers/network/realtek/firmware.sha256").touch()
         for name in files:
             if name in downloads:
                 shutil.copy(directory / name, root)

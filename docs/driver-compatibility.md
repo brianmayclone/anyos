@@ -2318,11 +2318,11 @@ Wireless client with firmware upload. Free source that may be ported. Not part o
 <a id="driver-net-rtl8125"></a>
 ### Realtek 2.5, 5 and 10 Gigabit Ethernet
 
-Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only.
+Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only. With the start parameter realtek_fw the chips get the corrections of the maker for the port. This was checked against a model only.
 
 - **Models** `RTL8125`, `RTL8125B`, `RTL8125BP`, `RTL8125D`, `RTL8126`, `RTL8127`, `Killer E3000`, `Killer E5000`
 - **Device IDs** `10EC:8125`, `10EC:8126`, `10EC:8127`, `10EC:3000`, `10EC:5000`
-- **License** MIT AND ISC
+- **License** MIT AND ISC, firmware: Realtek redistributable binary license
 - **Source** [drivers/network/realtek/mod.rs](../drivers/network/realtek/mod.rs)
 - **Origin** <https://github.com/openbsd/src/blob/78428be2acd1786c21b559b20c911d613d4b9131/sys/dev/pci/if_rge.c>
 - **Evidence** [tests/drivers/realtek.rs](../tests/drivers/realtek.rs)
@@ -2341,11 +2341,11 @@ Response contents and the retry total after receiver termination have only been 
 <a id="driver-net-rtl8168"></a>
 ### Realtek Gigabit Ethernet
 
-Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only. The 8168G and 8168H do not save power on the cable, checked against the model only.
+Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested. A chip that stops sending is started again, without holding up the rest of the computer. This was checked against a model only. The 8168G and 8168H do not save power on the cable, checked against the model only. With the start parameter realtek_fw the chips from the 8168G on get the corrections of the maker for the port. This was checked against a model only.
 
 - **Models** `RTL8168`, `RTL8111`, `RTL810x`, `RTL8161`, `RTL8162`, `RTL8167`, `RTL8169`, `Killer E2500 V2`, `Killer E2600`
 - **Device IDs** `10EC:8168`, `10EC:8136`, `10EC:8161`, `10EC:8162`, `10EC:8167`, `10EC:8169`, `10EC:2502`, `10EC:2600`
-- **License** MIT
+- **License** MIT, firmware: Realtek redistributable binary license
 - **Source** [drivers/network/realtek/mod.rs](../drivers/network/realtek/mod.rs)
 - **Evidence** [tests/drivers/realtek.rs](../tests/drivers/realtek.rs)
 
