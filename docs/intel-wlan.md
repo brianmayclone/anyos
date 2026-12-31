@@ -177,8 +177,9 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
 - TLC_MNG_CONFIG hands the legacy rates of the access point to the firmware,
   which selects up to 54 Mbit/s for data. Management and key exchange use
   the lowest basic rate. Up to 32 data frames are in flight.
-- 802.11n and newer rates, aggregation, WPA3 and protected management
-  frames are not implemented.
+- 802.11n and newer rates and aggregation are not implemented.
+- WPA3-Personal and protected management frames were checked against hostapd
+  on the host, not with a card.
 - SESSION_PROTECTION reserves 900 ms on the channel of the access point.
   Authentication starts only after the firmware reports that the window
   is open.

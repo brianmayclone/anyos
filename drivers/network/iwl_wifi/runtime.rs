@@ -35,7 +35,13 @@ impl wifi::Radio for Adapter {
         true
     }
     fn supports(&self, sec: WifiSecurity) -> bool {
-        matches!(sec, WifiSecurity::Open | WifiSecurity::Wpa2Personal)
+        matches!(
+            sec,
+            WifiSecurity::Open
+                | WifiSecurity::Wpa2Personal
+                | WifiSecurity::Transition
+                | WifiSecurity::Wpa3Personal
+        )
             && self.0.lock().profile.is_some_and(|(radio, mac)| {
                 mac.is_some() && super::ax200_pci::board(&radio).is_ok()
             })

@@ -1,0 +1,14 @@
+[package]
+name = "wifi-bench"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+libwifi = { path = "../../../libs/libwifi", features = ["station"] }
+
+[profile.dev]
+opt-level = 2
+
+[workspace]

@@ -82,6 +82,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - `wifi connect` uses the security mode found by the scan. Networks with conflicting modes need an explicit choice in the Wi-Fi menu. The installer also offers WPA3 when the adapter supports it. (#1909)
 - The network and USB drivers release their locks before checking the cable and controller state, reducing pauses when a virtual machine gets a slow reply (#2936).
+- Wi-Fi joins networks of routers that are set to "WPA+WPA2". anyOS asked for the password again although it was right (#2555).
+- Wi-Fi joins networks that offer WPA2 and WPA3 together. The built-in drivers for Intel and Realtek adapters use WPA3 there, Windows drivers WPA2 (#2555).
+- The built-in drivers for Intel and Realtek adapters can join networks that allow only WPA3 or demand protected management frames. This was checked against a real access point program, not yet with a radio (#2555).
+- With Windows drivers for Wi-Fi, networks that allow only WPA3 can be joined if the driver offers WPA3 itself. No adapter has tested this yet (#2555).
+- The built-in Wi-Fi drivers take over new group keys, which many routers send once an hour, instead of losing the connection (#2555).
+- Wi-Fi passwords may contain umlauts and other characters outside ASCII (#2555).
 - FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).
 - USB keyboards and mice reconnect through nested hubs. A keyboard on a second controller remains usable after the first PCIe USB controller is removed and reinserted (#1927, #2800).
 - PCI hotplug checks assigned addresses before starting a driver and defers setup if the device still has bus mastering enabled (#2838).

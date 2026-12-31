@@ -27,6 +27,7 @@ mod wdfusb;
 mod wdi;
 mod wdm;
 mod wdinic;
+mod wdisae;
 
 pub(crate) use context::{intercept, uses_fpu};
 pub(crate) use memory::tick;

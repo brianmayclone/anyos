@@ -129,7 +129,13 @@ impl wifi::Radio for Adapter {
         true
     }
     fn supports(&self, security: WifiSecurity) -> bool {
-        matches!(security, WifiSecurity::Open | WifiSecurity::Wpa2Personal)
+        matches!(
+            security,
+            WifiSecurity::Open
+                | WifiSecurity::Wpa2Personal
+                | WifiSecurity::Transition
+                | WifiSecurity::Wpa3Personal
+        )
     }
     fn join(&self, id: u64, bss: &wifi::BssInfo, credential: &[u8]) -> bool {
         if !bss.security.accepts(credential)
