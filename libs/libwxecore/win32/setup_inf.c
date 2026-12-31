@@ -687,6 +687,7 @@ int WIN(SetupUninstallOEMInfW, 12) SetupUninstallOEMInfW(const u16 *name, u32 fl
 #include "setup_fields.h"
 #include "device_nodes.h"
 #include "device_sets.h"
+#include "device_interfaces.h"
 #include "driver_lists.h"
 
 uintptr_t WIN(SetupDiGetClassDevsA, 16)
