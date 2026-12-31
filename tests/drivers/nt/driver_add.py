@@ -28,6 +28,14 @@ CARD = f"{AT} 1af4:1050"
 NIC = "00:09.0 1af4:1000"
 
 
+# Answers one request on its standard input.
+PAGE = """import sys
+while sys.stdin.buffer.readline().strip():
+    pass
+sys.stdout.write("HTTP/1.0 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\nok")
+"""
+
+
 def digest(folder, *parts):
     """As `Package::digest` in libdevices: name and content of every stored file."""
     files = [next(p for p in folder.iterdir() if p.suffix == part) for part in parts]
@@ -56,7 +64,10 @@ def run(args, work):
     inject_esp_kernel(base / DISK, disk, flat)
     os.environ["ANYOS_VM_PREVIEW_LABEL"] = "AMD-Intel/Treiber hinzufügen"
     nic = "virtio-net-pci,netdev=n0"
-    boot = argparse.Namespace(output=args.output, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
+    # Without the internet: System Update would fetch both drivers by itself.
+    page = work / "page.py"
+    page.write_text(PAGE)
+    boot = argparse.Namespace(guestfwd=f"tcp:10.0.2.100:80-cmd:{sys.executable} {page}", output=args.output, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
                               adjust_qemu=lambda c: [w + ",addr=9" if w == nic else w for w in c]
                               + ["-device", "virtio-gpu-pci,id=second,addr=8"])
     linux_gui.Guest = Second
@@ -64,14 +75,15 @@ def run(args, work):
     bare = digest(args.graphics, ".inf", ".sys")
     network = digest(args.network, ".inf", ".cat", ".sys")
     log = args.output / "verify.log"
-    with linux_gui.boot(boot, disk, fresh=True, online=True, cpus=2) as guest:
+    with linux_gui.boot(boot, disk, fresh=True, cpus=2) as guest:
         def ask(order, text, status):
             out = guest.command(f"sysupdate {order}", 120, expected_status=status)
             linux_gui.check(text in out, f"{order}: {out!r}")
             print("PASS", text.decode() + ":", order[:60], flush=True)
 
         def online():
-            guest.command("curl -s -o /dev/null http://example.com/", 60, expected_status=0)
+            out = guest.command("curl -s http://10.0.2.100/", 60, expected_status=0)
+            linux_gui.check(b"ok" in out, f"no network: {out!r}")
 
         other = "0" * 64
         ask(f"driver-add signed {CARD} {other} /System/gfx/good", b"UPDATE ERROR changed", 1)
