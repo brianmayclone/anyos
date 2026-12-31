@@ -183,7 +183,8 @@ def beside(machine, letter):
 
 
 def only_card(machine):
-    """A card of a maker that shows the desktop keeps the driver of anyOS."""
+    """The only card of the computer keeps the driver of anyOS, also if the firmware does
+    not tell whose picture it is."""
     with machine.start(fresh=True) as guest:
         install(guest, "g", "1002-5046")
         out = guest.command("live_start yes /System/gfx/order-amd", 60)
@@ -274,7 +275,10 @@ def many(machine):
 CASES = {
     "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
-    "runs": (SECOND, "g"), "only": (["-vga", "none", "-device", "ati-vga,addr=8"], None),
+    "runs": (SECOND, "g"),
+    # OVMF has no driver for ati-vga. Its picture is in main memory, so anyOS cannot
+    # know that it is not the one of the only card.
+    "only": (["-vga", "none", "-device", "ramfb", "-device", "ati-vga,addr=8"], None),
     "real": (["-vga", "std", "-device", "ati-vga,addr=8"], None),
     "two": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None), "many": (SECOND, None),
 }
