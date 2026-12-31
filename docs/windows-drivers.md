@@ -311,6 +311,12 @@ hardware that offers an open network and returns every frame. It checks call
 order, messages and frame layout, and stops with a bug check on a violation.
 Scan, connect, traffic and a second connection passed. It shows that both sides
 fit together as anyOS understands the interface, not that a real card works.
+Its network `wdisa2` allows only WPA3: the driver asks for the first frame of
+the SAE exchange, checks the answer and reports a wrong password. A complete
+exchange runs on the host only, in `libs/libwifi/tests/driver_sae.rs` and
+against hostapd in `tests/wifi/hostapd`. anyOS offers WPA3 with a WDI driver
+that announces SAE and protected management frames. WiFiCx drivers join with
+WPA2 for now.
 It also checks the context that a timer object passes to its function: a wrong
 offset there stopped Intel's `NETwtw10.sys` on a physical AX201 (8086:02F0)
 shortly after it had started. With that corrected the driver ran on the card up

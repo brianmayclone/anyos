@@ -276,6 +276,7 @@ mod station {
                 pmf: true,
                 tkip: true,
                 group_tkip: true,
+                sae_loop_only: false,
                 ofdm_only: false,
             },
             beacon,

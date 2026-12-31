@@ -75,6 +75,7 @@ pub fn run(case: &str) -> Result<(), &'static str> {
             pmf: true,
             tkip: true,
             group_tkip: false,
+            sae_loop_only: false,
             ofdm_only: false,
         },
     };

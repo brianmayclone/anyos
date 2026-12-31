@@ -66,6 +66,8 @@ const CASES: &[Case] = &[
     case("wpa3-loop", "sae attack", &["h2e 0", "SAE ACCEPTED", "akm 400", "ASKED", "ANSWERED", "LEFT sealed"]),
     case("wpa3-h2e", "sae-h2e attack", &["h2e 1", "SAE ACCEPTED", "akm 400", "ASKED", "ANSWERED", "LEFT sealed"]),
     case("wpa3-both", "sae-both", &["h2e 1", "SAE ACCEPTED"]),
+    // As with a Windows driver, which knows only the older method
+    case("wpa3-both-windows", "sae-both", &["h2e 0", "SAE ACCEPTED"]),
     case("wpa3-loop-token", "sae token", &["token 32", "SAE ACCEPTED"]),
     case("wpa3-h2e-token", "sae-h2e token", &["token 32", "SAE ACCEPTED"]),
     case("wpa3-renewal", "sae-h2e rekey", &["GROUP KEY 1", "GROUP KEY 2", "GROUP KEY 4", "GROUP KEY 5"]),
@@ -170,7 +172,12 @@ fn join(case: &Case, air_in: &mpsc::Receiver<Vec<u8>>, air: &mut Air) -> Result<
         ssid: beacon.ssid.ok_or("name")?,
         beacon: &beacon,
         // What the drivers with this client declare
-        radio: Capabilities { ccmp: true, pmf: true, ..Default::default() },
+        radio: Capabilities {
+            ccmp: true,
+            pmf: true,
+            sae_loop_only: case.name.contains("windows"),
+            ..Default::default()
+        },
     };
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;

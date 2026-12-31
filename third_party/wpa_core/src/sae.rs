@@ -165,7 +165,39 @@ impl Sae {
         rsnxe: Option<&[u8]>,
         source: &mut impl NonceSource,
     ) -> Result<Self, AuthError> {
-        let pwe_method = PweMethod::from_rsnxe(rsnxe);
+        let method = PweMethod::from_rsnxe(rsnxe);
+        Self::with_method(method, station, peer, ssid, password, ap_ie, rsnxe, source)
+    }
+
+    /// The same with hunting and pecking, even if the AP also offers
+    /// hash-to-element. For drivers that cannot send the newer commit.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::new`].
+    pub fn new_looping(
+        station: MacAddr,
+        peer: MacAddr,
+        ssid: &[u8],
+        password: &[u8],
+        ap_ie: &[u8],
+        rsnxe: Option<&[u8]>,
+        source: &mut impl NonceSource,
+    ) -> Result<Self, AuthError> {
+        Self::with_method(PweMethod::Loop, station, peer, ssid, password, ap_ie, rsnxe, source)
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "the parameters of the public constructors")]
+    fn with_method(
+        pwe_method: PweMethod,
+        station: MacAddr,
+        peer: MacAddr,
+        ssid: &[u8],
+        password: &[u8],
+        ap_ie: &[u8],
+        rsnxe: Option<&[u8]>,
+        source: &mut impl NonceSource,
+    ) -> Result<Self, AuthError> {
         let target = Association::new_sae(
             pwe_method,
             station,

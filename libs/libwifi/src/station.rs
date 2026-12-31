@@ -3,6 +3,7 @@
 //! replay windows and teardown. It must keep its data port closed until ready.
 #[path = "../../../drivers/network/wifi/ccmp.rs"]
 mod ccmp;
+pub mod driver_sae;
 mod mfp;
 mod tkip;
 #[path = "../../../drivers/network/wifi/worker.rs"]
@@ -33,6 +34,8 @@ pub struct Capabilities {
     /// The same for group frames only, as access points send them that also
     /// admit WPA stations. The station's own traffic uses CCMP.
     pub group_tkip: bool,
+    /// The driver cannot send a commit of the newer SAE method.
+    pub sae_loop_only: bool,
     /// The selected channel is in a band without CCK rates (5 GHz).
     pub ofdm_only: bool,
 }
@@ -52,6 +55,7 @@ pub struct Prepared {
     software: Option<ccmp::Port>,
     peer: [u8; 6],
     group: Cipher,
+    protects_management: bool,
     association: Association,
 }
 
@@ -62,6 +66,10 @@ impl Prepared {
     /// The cipher of frames from the access point to everyone
     pub fn group_cipher(&self) -> Cipher {
         self.group
+    }
+    /// The driver must protect management frames.
+    pub fn protects_management(&self) -> bool {
+        self.protects_management
     }
     /// The driver built the security element of the request itself. The
     /// exchange repeats it if it stands for the same profile.
@@ -163,6 +171,7 @@ impl Target<'_> {
             software: None,
             peer: self.peer,
             group: mode.group_cipher(),
+            protects_management: mode.requires_pmf(),
             association,
         })
     }
@@ -198,7 +207,8 @@ impl Target<'_> {
         {
             return Err(Error::Unsupported);
         }
-        let mut sae = Sae::new(
+        let new = if self.radio.sae_loop_only { Sae::new_looping } else { Sae::new };
+        let mut sae = new(
             self.station,
             self.peer,
             self.ssid,
@@ -238,6 +248,7 @@ impl SaeExchange {
             software: None,
             peer: self.peer,
             group: Cipher::Ccmp128,
+            protects_management: true,
             association,
         })
     }

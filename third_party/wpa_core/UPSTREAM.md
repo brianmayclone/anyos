@@ -50,6 +50,9 @@ with [tools/vectors.py](tools/vectors.py).
 - **Mixed WPA and WPA2 networks (anyOS only).** `Mode::Wpa2TkipGroup` accepts
   TKIP for group frames beside CCMP. Message 3 may repeat the WPA element of
   the AP next to its RSNE.
+- **Drivers without hash-to-element (anyOS only).** `Sae::new_looping` uses
+  hunting and pecking even if the AP offers both methods. A driver RSNE may
+  also belong to a profile with protected management frames.
 - **Passphrases (anyOS only).** WPA2 passphrases may be UTF-8, 8–63 bytes
   without control characters. IEEE 802.11 names ASCII only.
 
