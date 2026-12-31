@@ -437,6 +437,11 @@ Gemessen am 2026-12-29:
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
 - Klang und Musik, vom Spiel selbst berechnet (`libanysky/src/sound`).
+  - Jede Insel und der Startbildschirm haben einen eigenen Musikstil (`sound/tunes.rs`), aus dem `sound/music.rs` immer
+    neue Stücke macht. Beim Inselwechsel wird sie aus- und danach die andere eingeblendet.
+  - Ein angeklicktes Gebäude ist von innen zu hören (`sound/spots.rs`, `sheets.rs`, `deeds.rs`), die Musik tritt solange
+    zurück. Steht der Betrieb, bleibt nur der leise Raum. Neue Gebäude bekommen ihren Klang in `play/ears.rs`.
+    Im Script wählt `choose Tavern` ein Gebäude, `record` nimmt es auf.
 - Flug zwischen den Inseln (`play/voyage.rs`, `view/voyage.rs`): Die Kamera folgt knapp vier Sekunden einem Luftschiff durch
   eine Wolkenbank, zur Orbitalstation und zurück einer Rakete. Ein Klick, Leertaste, Eingabe oder Escape kürzt ab.
   Im Script zeigt ihn `fly Spring`.

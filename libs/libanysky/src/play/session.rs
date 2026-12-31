@@ -116,6 +116,8 @@ pub struct Session {
     /// Whoever shows the pictures fetches the sound here.
     pub sound: Sound,
     pub(super) heard_at: f32,
+    /// For which building, and whether on a flight, the last look was.
+    pub(super) heard_for: (Option<u16>, bool),
     /// A train was already rolling nearby.
     pub(super) rolled: bool,
 }
@@ -144,6 +146,9 @@ impl Session {
         shelf.look();
         shelf.move_in(&mut settings);
         let mut s = Session::with(super::title::world(), shelf, settings, gl, pen, size);
+        // Other music than the last time.
+        let now = s.shelf.now() as u32;
+        s.sound.seed(now);
         s.show_title();
         s
     }
@@ -158,7 +163,7 @@ impl Session {
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, tongue: Tongue::German,
             page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
-            sound: Sound::default(), heard_at: 0.0, rolled: true,
+            sound: Sound::default(), heard_at: 0.0, heard_for: (None, false), rolled: true,
         }
     }
 

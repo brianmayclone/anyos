@@ -7,10 +7,73 @@ use crate::rules::island::{place, Ground};
 use crate::rules::sites::Site;
 use crate::rules::world::Note;
 use crate::rules::{Command, Kind};
-use crate::sound::{Effect, Scene};
+use crate::sound::{Effect, Scene, Spot, Tune};
 
 /// Seconds between two looks around.
 const EVERY: f32 = 0.3;
+
+fn tune(site: Site) -> Tune {
+    match site {
+        Site::Home => Tune::Home,
+        Site::Spring => Tune::Spring,
+        Site::Glass => Tune::Glass,
+        Site::Storm => Tune::Storm,
+        Site::Growth => Tune::Growth,
+        Site::Archive => Tune::Archive,
+        Site::Launch => Tune::Launch,
+        Site::Orbit => Tune::Orbit,
+        Site::Wreck => Tune::Wreck,
+    }
+}
+
+/// What one hears inside a building.
+pub fn spot(kind: Kind) -> Spot {
+    match kind {
+        Kind::Heart => Spot::Heart,
+        Kind::Depot => Spot::Depot,
+        Kind::Dock => Spot::Dock,
+        Kind::House => Spot::Home,
+        Kind::Condenser | Kind::Pump => Spot::Water,
+        Kind::WaterWheel => Spot::Wheel,
+        Kind::Tank | Kind::Pharmacy | Kind::FuelShop => Spot::Bubbles,
+        Kind::Kitchen => Spot::Kitchen,
+        Kind::Bakery => Spot::Bakery,
+        Kind::Press => Spot::Press,
+        Kind::Catcher | Kind::Sorter | Kind::Salvage => Spot::Scrap,
+        Kind::Foundry | Kind::GlassWorks | Kind::CrystalOven => Spot::Furnace,
+        Kind::GearShop | Kind::HullShop => Spot::Shop,
+        Kind::Weaver | Kind::SuitShop => Spot::Loom,
+        Kind::Smith => Spot::Smith,
+        Kind::Boiler | Kind::Lifter | Kind::SteamTank => Spot::Boiler,
+        Kind::Turbine => Spot::Turbine,
+        Kind::Wind => Spot::Mill,
+        Kind::Solar | Kind::Battery | Kind::DustTrap => Spot::Spark,
+        Kind::TubeShop | Kind::CoreShop => Spot::Bench,
+        Kind::RadioShop => Spot::Radio,
+        Kind::SynthHall => Spot::Synths,
+        Kind::Lab => Spot::Lab,
+        Kind::Station => Spot::Station,
+        Kind::Paver | Kind::TractorYard | Kind::BusYard => Spot::Engine,
+        Kind::Acre => Spot::Field,
+        Kind::Greenhouse => Spot::Garden,
+        Kind::Drones => Spot::Drones,
+        Kind::Yard => Spot::Yard,
+        Kind::Computer => Spot::Relays,
+        Kind::Puncher | Kind::Reader | Kind::SmallReader => Spot::Cards,
+        Kind::Pad => Spot::Pad,
+        Kind::Radiator => Spot::Frost,
+        Kind::Fusion => Spot::Fusion,
+        Kind::Tavern => Spot::Tavern,
+        Kind::Bath => Spot::Bath,
+        Kind::Makerspace => Spot::Makers,
+        Kind::Cinema => Spot::Cinema,
+        Kind::Observatory => Spot::Stars,
+        Kind::BrassLamp => Spot::Lamp,
+        Kind::SteamFountain => Spot::Fountain,
+        Kind::ClockColumn => Spot::Clock,
+        Kind::AviatorStatue | Kind::AutomatonStatue => Spot::Square,
+    }
+}
 
 impl Session {
     /// The sound of a button, if it has one of its own.
@@ -48,9 +111,12 @@ impl Session {
     pub(super) fn listen(&mut self, dt: f32) {
         self.sound.volume(self.settings.volume(Setting::Sound), self.settings.volume(Setting::Music));
         self.heard_at -= dt;
-        if self.heard_at > 0.0 {
+        // A click on a building or a departure is answered at once.
+        let now = (self.chosen, self.sails());
+        if self.heard_at > 0.0 && now == self.heard_for {
             return;
         }
+        self.heard_for = now;
         self.heard_at = EVERY;
         let w = &self.world;
         let runs = self.title || (self.speed > 0 && !self.window.is_some_and(|w| w.halts()));
@@ -61,8 +127,16 @@ impl Session {
             let d = [x - at[0], y - at[2]];
             high / (1.0 + (d[0] * d[0] + d[1] * d[1]) / 36.0)
         };
+        // The works stay behind in the clouds and come up on the other side.
+        let clear = self.voyage.as_ref().map_or(1.0, |v| 1.0 - v.veil());
         let some = |v: f32| v / (0.6 + v);
-        let mut s = Scene { signal: if self.title { false } else { self.signal }, space: w.site == Site::Orbit, ..Scene::default() };
+        let mut s = Scene { signal: if self.title { false } else { self.signal }, ..Scene::default() };
+        // The music of the other isle begins while the clouds are still close.
+        s.tune = if self.title { Tune::Title } else { tune(self.voyage.as_ref().map_or(w.site, |v| v.site())) };
+        if let Some(b) = self.chosen.filter(|_| !self.title).and_then(|n| w.building(n)) {
+            s.spot = Some(spot(b.kind));
+            s.busy = runs && b.on && (b.runs() || b.kind.decoration());
+        }
         for (_, b) in w.all().filter(|(_, b)| b.on && b.runs()) {
             let [bw, bh] = b.size();
             let n = near(b.x as f32 + bw as f32 / 2.0, b.y as f32 + bh as f32 / 2.0);
@@ -95,9 +169,9 @@ impl Session {
         let leaves = s.train > 0.25 && !self.rolled;
         self.rolled = s.train > 0.05;
         for v in [&mut s.steam, &mut s.wheels, &mut s.hum, &mut s.stream, &mut s.train] {
-            *v = if runs { some(*v) } else { 0.0 };
+            *v = if runs { some(*v) * clear } else { 0.0 };
         }
-        if !s.space {
+        if w.site != Site::Orbit {
             s.wind = (0.10 + 0.25 * (1.0 - high)) * (0.6 + w.wind() as f32 / 90.0);
             s.storm = [0.0, 0.45, 0.75, 1.0][usize::from(w.storm & 3)];
         }

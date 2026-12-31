@@ -3,7 +3,7 @@
 
 pub mod act;
 mod control;
-mod ears;
+pub mod ears;
 pub mod panels;
 pub mod plants;
 pub mod session;

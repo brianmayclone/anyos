@@ -64,6 +64,9 @@ impl Voyage {
         };
         Voyage { to, site, craft, dir, base, behind, from: (cam.at, cam.turn, cam.tilt, cam.far), age: 0.0, mist: None }
     }
+    pub(super) fn site(&self) -> Site {
+        self.site
+    }
     /// 0 to 1 on the way out and on the way in.
     fn parts(&self) -> (f32, f32) {
         ((self.age / OUT).min(1.0), ((self.age - OUT) / IN).clamp(0.0, 1.0))
@@ -102,7 +105,7 @@ impl Voyage {
         (cam.at, cam.turn, cam.tilt, cam.far) = goal;
     }
     /// 1 where nothing but cloud is to be seen.
-    fn veil(&self) -> f32 {
+    pub(super) fn veil(&self) -> f32 {
         let (a, b) = self.parts();
         if b <= 0.0 { smooth(0.70, 0.97, a) } else { 1.0 - smooth(0.03, 0.34, b) }
     }

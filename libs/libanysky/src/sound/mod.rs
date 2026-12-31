@@ -1,8 +1,12 @@
 //! All that is to be heard, made from numbers while the game runs: steam,
-//! wheels, wind, storms, bells and music. The program around the game fetches
+//! wheels, wind, storms, bells, voices and music. The program around the game fetches
 //! finished samples with `fill`, 48000 a second for each ear.
 
+mod deeds;
 mod music;
+mod sheets;
+mod spots;
+mod tunes;
 mod voice;
 
 use alloc::vec;
@@ -10,6 +14,8 @@ use alloc::vec::Vec;
 
 use crate::math::{hash, smooth};
 use music::Music;
+pub use spots::{Spot, SPOTS};
+pub use tunes::{Tune, TUNES};
 use voice::{Low, Noise, Voice, Wave};
 
 /// Everything is made at half the rate, the rest is filled in between.
@@ -34,9 +40,13 @@ pub struct Scene {
     /// A train nearby and how fast it is, in fields a second.
     pub train: f32,
     pub pace: f32,
-    /// The view of the signals, and the silence above the weather.
+    /// The view of the signals.
     pub signal: bool,
-    pub space: bool,
+    /// The music that belongs here.
+    pub tune: Tune,
+    /// Inside which building the player listens, and whether it works.
+    pub spot: Option<Spot>,
+    pub busy: bool,
 }
 
 impl Scene {
@@ -59,6 +69,7 @@ pub struct Sound {
     slow: f32,
     random: u32,
     music: Music,
+    place: spots::Place,
     effects: Vec<Voice>,
     room: Room,
     last: [f32; 2],
@@ -68,7 +79,7 @@ impl Default for Sound {
     fn default() -> Self {
         Sound {
             scene: Scene::default(), level: [0.0; 7], want: [0.0; 2], loud: [0.0; 2], noise: Noise(1), filters: Default::default(), beats: [0.0; 5],
-            slow: 0.0, random: 5, music: Music::default(), effects: Vec::new(), room: Room::new(), last: [0.0; 2],
+            slow: 0.0, random: 5, music: Music::default(), place: spots::Place::default(), effects: Vec::new(), room: Room::new(), last: [0.0; 2],
         }
     }
 }
@@ -172,20 +183,30 @@ impl Sound {
         }
         self.effects.truncate(64);
         self.effects.retain(|v| !v.over());
+        if self.loud[0] > 0.0005 || self.want[0] > 0.0 {
+            self.place.step(dt, self.scene.spot, self.scene.busy);
+        }
         if self.loud[1] > 0.0005 || self.want[1] > 0.0 {
-            self.music.step(dt, self.scene.signal, self.scene.space);
+            self.music.step(dt, self.scene.tune, self.scene.signal);
         }
     }
 
     fn sample(&mut self) -> [f32; 2] {
-        let mut works = self.works();
+        // Whoever listens inside hears less of the rest.
+        let (inside, left) = (self.place.much(), if self.loud[0] > 0.0005 { self.place.music() } else { 1.0 });
+        let mut works = self.works().map(|v| v * (1.0 - 0.65 * inside));
         let mut echo = 0.0;
         for v in &mut self.effects {
             let s = v.next(&mut self.noise);
             works = [works[0] + s[0], works[1] + s[1]];
             echo += (s[0] + s[1]) * 0.5;
         }
-        let tune = if self.loud[1] > 0.0005 { self.music.sample(&mut self.noise) } else { [0.0; 2] };
+        if inside > 0.0 && self.loud[0] > 0.0005 {
+            let s = self.place.sample(&mut self.noise);
+            works = [works[0] + s[0], works[1] + s[1]];
+            echo += (s[0] + s[1]) * 0.35;
+        }
+        let tune = if self.loud[1] > 0.0005 { self.music.sample(&mut self.noise).map(|v| v * left) } else { [0.0; 2] };
         let far = self.room.pass(echo * 0.35 * self.loud[0] + (tune[0] + tune[1]) * 0.30 * self.loud[1]);
         let mix = |i: usize| works[i] * self.loud[0] + tune[i] * self.loud[1] + far[i];
         [mix(0), mix(1)]

@@ -1,7 +1,7 @@
 //! Mouse and keys, without OpenGL and letters.
 
 use libanysky::play::act::{Act, Leave, Sure, Tool, Window, GROUPS};
-use libanysky::play::settings::Setting;
+use libanysky::play::settings::{Setting, Settings};
 use libanysky::play::shelf::{Folder, Shelf};
 use libanysky::play::{Button, Input, Key, Pocket, Session};
 use libanysky::rules::island::{Ground, Top, PIPE};
@@ -704,4 +704,57 @@ fn a_flight_to_another_isle() {
     // Where one already is there is nowhere to fly.
     t.s.act(Act::Visit(1));
     assert!(!t.s.sails());
+}
+
+/// How loud the next seconds are.
+fn heard(t: &mut Table, seconds: f32) -> f64 {
+    let mut all = Vec::new();
+    for _ in 0..(seconds / 0.02) as usize {
+        t.frame();
+        let mut part = [0i16; 1920];
+        t.s.sound.fill(&mut part);
+        all.extend(part);
+    }
+    (all.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / all.len() as f64).sqrt()
+}
+
+#[test]
+fn a_click_lets_one_listen_inside() {
+    let mut t = Table::new([1280.0, 800.0]);
+    t.s.settings = Settings::read("music=0\n");
+    t.s.world.stock = [100; libanysky::rules::goods::COUNT];
+    t.s.tool = Some(Tool::Build(Kind::ClockColumn));
+    t.over(28, 32);
+    t.click();
+    t.s.tool = None;
+    let before = heard(&mut t, 4.0).min(heard(&mut t, 4.0));
+    t.over(28, 32);
+    t.click();
+    assert!(t.s.chosen.is_some());
+    heard(&mut t, 1.0);
+    let inside = heard(&mut t, 4.0);
+    assert!(inside > before * 1.5, "{before} and {inside}");
+    t.s.chosen = None;
+    heard(&mut t, 2.0);
+    let after = heard(&mut t, 4.0);
+    assert!(after < inside * 0.7, "{inside} and {after}");
+}
+
+#[test]
+fn the_music_fades_on_the_way_to_another_isle() {
+    use libanysky::rules::sites::{Isle, Site};
+    let mut t = Table::new([1280.0, 800.0]);
+    let mut isle = Isle::default();
+    (isle.site, isle.fields) = (Site::Spring, Site::Spring.ground(1));
+    t.s.world.isles.push(isle);
+    t.s.settings = Settings::read("sound=0\n");
+    heard(&mut t, 12.0);
+    let home = heard(&mut t, 4.0);
+    t.s.act(Act::Visit(1));
+    heard(&mut t, 1.15);
+    let clouds = heard(&mut t, 0.3);
+    assert!(t.s.sails() && t.s.world.here == 0 && clouds < home * 0.2, "{home} and {clouds}");
+    heard(&mut t, 4.0);
+    let spring = heard(&mut t, 8.0);
+    assert!(t.s.world.here == 1 && spring > home * 0.3, "{home} and {spring}");
 }

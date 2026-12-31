@@ -25,6 +25,7 @@
 //!   cards              the same town with punched cards in its readers
 //!   type text          into a name plate
 //!   record name 10     writes name.wav
+//!   choose Tavern      the first building of this kind, as if by a click
 //!   bare               without the plates in front
 //!   simple             as on computers without a graphics card
 //!   english            all texts in English
@@ -268,6 +269,10 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 }
                 std::fs::write(folder.join(format!("{}.wav", word(1))), sound::wav(&sound)).unwrap();
                 println!("{}: {}", word(1), sound::about(&sound));
+            }
+            "choose" => {
+                let found = stage.session.world.all().find(|(_, b)| format!("{:?}", b.kind) == word(1)).map(|(n, _)| n);
+                stage.session.chosen = Some(found.expect("no such building"));
             }
             "bare" => stage.session.bare = true,
             "simple" => stage.session.weak = true,
