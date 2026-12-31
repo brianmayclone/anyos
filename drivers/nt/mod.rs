@@ -8,6 +8,7 @@ mod context;
 mod cx;
 mod dma;
 mod executive;
+mod identities;
 mod image;
 mod interrupt;
 mod kernel;
@@ -654,6 +655,10 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
     if package.class == "display" && !wddm::verified(&file) {
         return Err("driver file is not the one that was ordered".into());
     }
+    // A package without an INF file names its class itself.
+    if package.class != "display" && image::display(&file) {
+        return Err("a display driver starts on an order only".into());
+    }
     trace::level(package.trace);
     if package.trace > 0 {
         scheduler::spawn_worker(context::watch, 70, "nt_watch");
@@ -678,7 +683,7 @@ fn run(package: &Package, device: &PciDevice) -> image::Result<String> {
                 ndis::find(name).or_else(|| objects::find_file(name))
             }
             "wdfldr.sys" => wdf::find(name),
-            "cng.sys" => cng::find(name),
+            "cng.sys" | "ksecdd.sys" => cng::find(name),
             "netio.sys" => system::find_network(name),
             // Crash reports, an optional part of Windows
             "ext-ms-win-ntos-werkernel-l1-1-1.dll" => kernel::find(name),

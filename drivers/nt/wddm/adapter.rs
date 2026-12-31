@@ -5,6 +5,7 @@
 use super::{
     abi::{self, ddi},
     callbacks,
+    ground::{Own, Reports},
     port::{self, Table},
     present::{self, Picture, Screen},
 };
@@ -17,6 +18,7 @@ use super::super::{
     storport::{field, set},
     system,
     wdf::{call, Host},
+    wdm,
 };
 use crate::{
     arch::x86::pad_host::DeviceMapping,
@@ -34,7 +36,7 @@ const MOST_CHILDREN: u32 = 64;
 
 pub(super) struct Adapter {
     pub(super) host: &'static Host,
-    table: Table,
+    pub(super) table: Table,
     /// What the driver calls its device
     pub(super) context: AtomicU64,
     /// Device object of the bus
@@ -54,6 +56,9 @@ pub(super) struct Adapter {
     pictures: AtomicU32,
     /// Interrupts that the driver reported to the system
     pub(super) notices: AtomicU32,
+    pub(super) reports: Reports,
+    /// Memory and work of a card with 3D
+    pub(super) engine: Own,
     jobs: Spinlock<VecDeque<Job>>,
     screen: Spinlock<Option<Screen>>,
     _messages: Vec<Message>,
@@ -168,6 +173,8 @@ impl Adapter {
             changed: AtomicBool::new(false),
             pictures: AtomicU32::new(0),
             notices: AtomicU32::new(0),
+            reports: Reports::new(),
+            engine: Own::new(),
             jobs: Spinlock::new(VecDeque::new()),
             screen: Spinlock::new(None),
             _messages: messages,
@@ -216,6 +223,10 @@ impl Adapter {
         };
         if result.is_err() {
             self.stop();
+        } else if self.table.full() {
+            self.engine.start(self, device);
+            #[cfg(feature = "display-engine-guest-test")]
+            self.engine.with(super::trial_engine::run);
         }
         result
     }
@@ -280,6 +291,7 @@ impl Adapter {
         if let Some(screen) = &screen {
             let _ = screen.hide(self);
         }
+        self.engine.stop();
         let status = call!(self.table.at(ddi::STOP), self.device()) as u32;
         crate::serial_println!("NT display: stopped with {:#x}", status);
         self.remove();
@@ -305,7 +317,7 @@ impl Adapter {
             context.at(DISPATCH, || kernel::run_dpc(dpc, a, b));
             busy = true;
         }
-        busy | system::run_timers(domain, context)
+        busy | wdm::run_timers(self.host) | system::run_timers(domain, context)
     }
 }
 
@@ -359,7 +371,11 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
         let job = a.jobs.lock().pop_front();
         match job {
             Some(job) => job(a),
-            None => context::outside(|| context::pause(1)),
+            None => {
+                // Nobody waits for work yet, #3105.
+                a.engine.poll();
+                context::outside(|| context::pause(1));
+            }
         }
     }
     ALL.lock().retain(|other| !core::ptr::eq(*other, a));

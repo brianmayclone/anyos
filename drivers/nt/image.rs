@@ -142,7 +142,7 @@ pub fn model(file: &[u8]) -> Option<&'static str> {
 }
 
 /// Display drivers name the device of the display kernel instead of a library.
-fn display(file: &[u8]) -> bool {
+pub(super) fn display(file: &[u8]) -> bool {
     let name: Vec<u8> = "\\Device\\DxgKrnl\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
     file.windows(name.len()).any(|w| w == name)
 }

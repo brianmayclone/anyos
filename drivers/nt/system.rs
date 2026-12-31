@@ -746,7 +746,11 @@ pub(super) fn find_network(name: &str) -> Option<u64> {
     let f = match name {
         "GetIfEntry2" | "GetUnicastIpAddressEntry" | "GetUnicastIpAddressTable"
         | "NotifyUnicastIpAddressChange" => unsupported as *const () as usize,
-        "CancelMibChangeNotify2" | "FreeMibTable" => zero as *const () as usize,
+        // No other module of the network can find a driver here.
+        "NmrRegisterProvider" | "NmrDeregisterProvider" | "NmrWaitForProviderDeregisterComplete" => {
+            unsupported as *const () as usize
+        }
+        "NmrProviderDetachClientComplete" | "CancelMibChangeNotify2" | "FreeMibTable" => zero as *const () as usize,
         _ => return None,
     };
     Some(f as u64)

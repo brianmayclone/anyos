@@ -10,6 +10,7 @@ pub mod query {
     pub const SEGMENTS: u32 = 11;
     pub const GPU_MMU_CAPS: u32 = 13;
     pub const PAGE_TABLE_LEVEL: u32 = 14;
+    pub const PHYSICAL_ADAPTER: u32 = 15;
 }
 
 /// DXGKARG_QUERYADAPTERINFO
@@ -112,6 +113,52 @@ pub struct AllocationInfo {
     pub hint: u64,
     pub priority: u32,
     pub flags2: u32,
+}
+
+/// DXGK_PHYSICALADAPTERCAPS
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PhysicalAdapter {
+    pub nodes: u16,
+    pub paging_node: u16,
+    pub handle: u64,
+    pub flags: u32,
+    pub protected_node: u32,
+    pub copy_node: u32,
+}
+
+/// DXGK_OPENALLOCATIONINFO
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct OpenInfo {
+    pub ours: u32,
+    pub private: u64,
+    pub private_bytes: u32,
+    pub handle: u64,
+}
+
+/// DXGKARG_OPENALLOCATION
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct OpenAllocation {
+    pub count: u32,
+    pub list: u64,
+    pub private: u64,
+    pub private_bytes: u32,
+    pub flags: u32,
+    pub part: u32,
+    pub part_offset: u64,
+    pub pitch: u32,
+}
+
+/// DXGKARG_DESTROYALLOCATION, and with its first two fields DXGKARG_CLOSEALLOCATION
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct HandleList {
+    pub count: u32,
+    pub list: u64,
+    pub resource: u64,
+    pub flags: u32,
 }
 
 /// DXGKARG_CREATEALLOCATION

@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT
+//! Asks a driver how the memory of its card is made. Nothing it says is used
+//! before it is checked.
+use super::memory::{
+    abi::{mode, query, Level, MmuCaps, PhysicalAdapter, Query, Segment, Segments},
+    heap::Heap,
+    residency, tables, Error, Result,
+};
+use alloc::{vec, vec::Vec};
+use core::mem::size_of;
+
+/// DXGK_SEGMENTFLAGS
+const APERTURE: u32 = 1 << 0;
+const PROCESSOR: u32 = 1 << 2;
+/// An entry of a page table has five bits for a segment, and 0 is the computer.
+const MOST_SEGMENTS: u32 = 31;
+const MOST_LEVELS: u32 = 6;
+/// DXGK_MAX_ASYMETRICAL_PROCESSING_NODES
+const MOST_NODES: u16 = 64;
+
+pub struct Card {
+    pub segments: Vec<Segment>,
+    /// The leaf level first
+    pub levels: Vec<Level>,
+    pub mmu: MmuCaps,
+    /// About paging buffers. The list in it is gone.
+    pub paging: Segments,
+    /// Parts of the card that work on their own, and the one that moves memory
+    pub nodes: u16,
+    pub paging_node: u16,
+}
+
+/// `ask` is DxgkDdiQueryAdapterInfo and returns its status.
+pub fn discover(mut ask: impl FnMut(&Query) -> u32) -> Result<Card> {
+    let mut mmu = MmuCaps::default();
+    put(&mut ask, query::GPU_MMU_CAPS, &0u32, &mut mmu)?;
+    if !(2..=MOST_LEVELS).contains(&mmu.levels) || !(24..=57).contains(&mmu.address_bits) || mmu.update_mode > 2 {
+        return Err(Error::Invalid);
+    }
+
+    let mut paging = Segments::default();
+    put(&mut ask, query::SEGMENTS, &0u32, &mut paging)?;
+    let count = paging.count;
+    let stride = if paging.stride == 0 { size_of::<Segment>() as u64 } else { paging.stride };
+    if !(1..=MOST_SEGMENTS).contains(&count) || !(size_of::<Segment>() as u64..=4096).contains(&stride) || stride % 8 != 0 {
+        return Err(Error::Invalid);
+    }
+    let mut list = vec![0u64; count as usize * stride as usize / 8];
+    paging = Segments { count, list: list.as_mut_ptr() as u64, stride, ..Default::default() };
+    put(&mut ask, query::SEGMENTS, &0u32, &mut paging)?;
+    if paging.count != count || paging.stride != stride {
+        return Err(Error::Invalid);
+    }
+    paging.list = 0;
+    let segments: Vec<Segment> = list
+        .chunks_exact(stride as usize / 8)
+        // Large enough, aligned, and any bits make a valid structure.
+        .map(|words| unsafe { words.as_ptr().cast::<Segment>().read() })
+        .collect();
+    // Holes, protected parts and pictures of the firmware are not handled yet.
+    let plain = |s: &Segment| s.size != 0 && s.invalid_ranges == 0 && s.protected_size == 0 && s.firmware_ranges == 0;
+    let known = |index: Option<u32>| index.map_or(true, |i| i < count);
+    if !segments.iter().all(plain) || !known(paging.paging_segment.index()) || paging.paging_bytes == 0 {
+        return Err(Error::Invalid);
+    }
+
+    let mut levels = Vec::new();
+    for index in 0..mmu.levels {
+        let mut level = Level::default();
+        // DXGK_QUERYPAGETABLELEVELDESCIN has two short numbers: level and adapter.
+        put(&mut ask, query::PAGE_TABLE_LEVEL, &[index as u16, 0], &mut level)?;
+        // Tables in memory of the computer are not handled yet.
+        let place = level.segment.index().filter(|i| *i < count && segments[*i as usize].flags & APERTURE == 0);
+        if place.is_none() || level.bytes % 4096 != 0 || (level.align != 0 && !level.align.is_power_of_two()) {
+            return Err(Error::Invalid);
+        }
+        levels.push(level);
+    }
+    if mmu.update_mode == mode::CARD_VIRTUAL {
+        // The tables would have to be seen by the process of the system.
+        return Err(Error::Invalid);
+    }
+    let mut adapter = PhysicalAdapter::default();
+    put(&mut ask, query::PHYSICAL_ADAPTER, &0u32, &mut adapter)?;
+    let PhysicalAdapter { nodes, paging_node, .. } = adapter;
+    if !(1..=MOST_NODES).contains(&nodes) || paging_node >= nodes {
+        return Err(Error::Invalid);
+    }
+    let card = Card { segments, levels, mmu, paging, nodes, paging_node };
+    // The widths have to fit together. The place does not matter for that.
+    tables::Tables::new(&card.tables(), mmu.address_bits, tables::Place { segment: 0, offset: 0 })?;
+    Ok(card)
+}
+
+impl Segment {
+    pub fn seen_by_processor(&self) -> bool {
+        self.flags & PROCESSOR != 0 && self.cpu != 0
+    }
+}
+
+impl Card {
+    pub fn tables(&self) -> Vec<tables::Level> {
+        self.levels.iter().map(|l| tables::Level { index_bits: l.index_bits, bytes: l.bytes.into() }).collect()
+    }
+
+    pub fn memory(&self) -> residency::Memory {
+        let segment = |s: &Segment| residency::Segment { heap: Heap::new(s.size), aperture: s.flags & APERTURE != 0 };
+        residency::Memory::new(self.segments.iter().map(segment).collect())
+    }
+}
+
+fn put<I, O>(ask: &mut impl FnMut(&Query) -> u32, kind: u32, input: &I, output: &mut O) -> Result<()> {
+    let status = ask(&Query {
+        kind,
+        input: input as *const I as u64,
+        input_bytes: size_of::<I>() as u32,
+        output: output as *mut O as u64,
+        output_bytes: size_of::<O>() as u32,
+        flags: 0,
+        process: 0,
+    });
+    if status == 0 { Ok(()) } else { Err(Error::Invalid) }
+}
