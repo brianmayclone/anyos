@@ -344,10 +344,18 @@ pub fn install(address: &str) -> Result<()> {
     clear(FOLDER);
     stored.map_err(|_| "storage")?;
     if shown {
-        // It lies ready for a test. Nobody has seen a picture from it on this
-        // card yet, so it does not start by itself.
+        match display::activate(d.at, &d.board) {
+            display::Live::Failed => {
+                windows::undo(d.id).map_err(|_| "storage")?;
+                remember(d.id, first.as_deref().unwrap_or(&version));
+                println!("DRIVER FAILED");
+                return Ok(());
+            }
+            display::Live::Active => println!("DRIVER DONE {version}"),
+            display::Live::Kept => println!("DRIVER STORED {version}"),
+            display::Live::Restart => println!("DRIVER RESTART {version}"),
+        }
         windows::keep();
-        println!("DRIVER STORED {version}");
         return Ok(());
     }
     match sys::start_windows_driver(d.at) {

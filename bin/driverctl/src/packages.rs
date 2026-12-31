@@ -90,12 +90,17 @@ pub fn install(line: &str, place: &str, path: &str) -> bool {
     }
     let shown = package.display();
     let stored = package.install(d.id);
-    done(stored.map(|_| if shown { display::stored() } else { windows::activate(d.at) }))
+    if !shown || stored.is_err() {
+        return done(stored.map(|_| windows::activate(d.at)));
+    }
+    let live = display::activate(d.at, &d.board);
+    println!("{}", display::outcome(live));
+    live != display::Live::Failed
 }
 
 /// For setup programs that an administrator approved, see `driver_setup.rs` in
-/// the kernel: store the graphics package of an INF for the card it fits. The
-/// driver does not start by that. The answer is the status of this process,
+/// the kernel: store the graphics package of an INF for the card it fits, and
+/// start the driver. The answer is the status of this process,
 /// which `driver_install.c` of WXE reads.
 pub fn setup(path: &str) -> ! {
     const FAILED: u32 = 1;
@@ -134,12 +139,47 @@ pub fn setup(path: &str) -> ! {
         // The order for a test names the old driver.
         let result = display::cancel(d.id).and_then(|_| package.replace(d.id));
         stored.push(d.id);
-        end = if done(result.map(|_| display::stored())) { 0 } else { FAILED };
-        if end != 0 {
-            break;
+        if !done(result.map(|_| "The package is stored.")) {
+            process::exit(FAILED);
         }
+        end = 0;
+    }
+    // The setup is done with its files. What becomes of the driver shows on the
+    // screen, and an earlier package stays away: the setup removed it.
+    windows::keep();
+    if end == 0 {
+        start_all();
     }
     process::exit(end)
+}
+
+/// Start the graphics drivers of this computer, one after the other. At every
+/// start of anyOS, and after a setup program.
+pub fn start_all() -> bool {
+    if process::getuid() != 0 {
+        println!("error: Administrator rights are needed.");
+        return false;
+    }
+    for t in sys::driver_targets().into_iter().filter(|t| !t.usb && t.class[0] == 3) {
+        let [bus, slot, function] = t.place;
+        let Some(d) = device(&format!("{bus:02x}:{slot:02x}.{function}")) else { continue };
+        if !display::installed(d.id) {
+            continue;
+        }
+        let live = display::activate(d.at, &d.board);
+        println!("driverctl: graphics driver of {:04x}:{:04x}: {:?}", d.id[0], d.id[1], live);
+    }
+    true
+}
+/// Stays with a graphics driver that has started and notes whether it works.
+/// `notifyd` tells the user if anyOS had to give it up.
+pub fn watch(place: &str) -> bool {
+    if process::getuid() != 0 {
+        return false;
+    }
+    let Some(d) = device(place) else { return false };
+    display::watch(d.at, &d.board);
+    true
 }
 
 pub fn remove(line: &str, place: &str) -> bool {
@@ -156,7 +196,14 @@ pub fn remove(line: &str, place: &str) -> bool {
     // System Update must not bring it back by itself.
     done(removed.map(|_| {
         windows::decline(d.id);
-        if shown { display::removed() } else { windows::give_back(d.at) }
+        if !shown {
+            return windows::give_back(d.at);
+        }
+        // -95: the card does not show the desktop, and its driver still runs.
+        match sys::start_windows_driver(d.at) {
+            -95 => "Removed. The driver stops at the next start.",
+            _ => display::removed(),
+        }
     }))
 }
 

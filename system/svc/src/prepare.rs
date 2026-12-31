@@ -13,6 +13,9 @@ pub fn run() {
     if tid != 0 && tid != u32::MAX && process::waitpid(tid) != 0 {
         println!("svc: files of an earlier release are still there");
     }
+    // Drivers of graphics cards start once the desktop is there: it moves to
+    // them, and back if they show nothing.
+    spawn("/System/bin/driverctl", "driverctl graphics-start", "graphics");
     // Custom layouts and failed updates still use the normal launch path.
     spawn("/System/bin/wxe", "wxe --prepare-system", "WXE");
 }

@@ -1,18 +1,19 @@
 //! Windows packages of graphics cards. They hold gigabytes and the libraries
-//! for programs, and they never start by themselves: an administrator asks for
-//! one test at the next start. The kernel deletes the request before it loads
-//! the driver, so a start that fails is not repeated.
+//! for programs. `activate` starts one in the running system: the kernel moves
+//! the desktop to the driver, and back if no picture comes. The kernel deletes
+//! the request before it loads the driver, and `attempts` remembers a driver
+//! that failed. An administrator can also ask for one test at the next start.
 use super::{
     t,
     windows::{administrator, changed, choice, exists, failed, folder, locate, Result},
 };
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::fs;
+use anyos_std::{fs, process, sys};
 use libinf::{
     signature::{Catalog, Crypto},
     Hardware, Inf, Setup,
 };
-use libwindrivers::Digests;
+use libwindrivers::{attempts, Digests};
 
 /// Largest file of a graphics package
 pub(crate) const FILE_LIMIT: u32 = 256 << 20;
@@ -116,6 +117,122 @@ pub fn request(at: [u8; 3], device: &Hardware) -> Result<()> {
     fs::unlink(REQUEST);
     Err(failed())
 }
+/// What became of a driver that was to start now
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Live {
+    /// It runs. If the card shows the desktop, that is on it.
+    Active,
+    /// It is stored. anyOS cannot use it for this card yet.
+    Kept,
+    /// Another Windows driver has the card until the next start.
+    Restart,
+    /// It gave no picture, now or before. The former driver shows the desktop.
+    Failed,
+}
+const ATTEMPTS: &str = "/System/Drivers/nt.attempts";
+fn remember(text: &str) -> bool {
+    let saved = fs::write_bytes(ATTEMPTS, text.as_bytes()).is_ok()
+        && fs::read_to_string(ATTEMPTS).is_ok_and(|b| b == text);
+    fs::sync();
+    saved
+}
+fn state(at: [u8; 3]) -> String {
+    sys::windows_driver_status(at).map_or_else(String::new, |[_, state]| state)
+}
+/// Start the installed driver of a card in the running system. Takes some
+/// seconds.
+pub fn activate(at: [u8; 3], device: &Hardware) -> Live {
+    let id = [device.vendor, device.device];
+    let Some(image) = driver(device) else { return Live::Failed };
+    let sum = Digests::sha256(&image);
+    drop(image);
+    let before = fs::read_to_string(ATTEMPTS).unwrap_or_default();
+    let Some(trying) = attempts::begin(&before, id, &sum) else { return Live::Failed };
+    // Without the note a crash could repeat itself for ever.
+    if !remember(&trying) || request(at, device).is_err() {
+        return Live::Failed;
+    }
+    let mut end = match sys::start_windows_driver(at) {
+        0 => Live::Active,
+        -38 => Live::Kept,
+        -95 => Live::Restart,
+        _ => Live::Failed,
+    };
+    let _ = cancel(id);
+    if end == Live::Active {
+        // A card without the desktop is still starting.
+        for _ in 0..100 {
+            if state(at) != "starting" {
+                break;
+            }
+            process::sleep(100);
+        }
+        if state(at) != "running" {
+            end = Live::Failed;
+        }
+    }
+    match end {
+        Live::Failed => remember(&attempts::end(&trying, id, &sum, false)),
+        Live::Kept | Live::Restart => remember(&before),
+        // `watch` decides whether it works.
+        Live::Active => {
+            let [bus, slot, function] = at;
+            let command = format!("driverctl graphics-watch {bus:02x}:{slot:02x}.{function}");
+            let tid = process::spawn("/System/bin/driverctl", &command);
+            tid != 0 && tid != u32::MAX && process::detach(tid)
+        }
+    };
+    end
+}
+/// Stay with a driver that has started. True once it has failed, false if the
+/// user removed or replaced it.
+pub fn watch(at: [u8; 3], device: &Hardware) -> bool {
+    let id = [device.vendor, device.device];
+    let present = || driver(device).map(|image| Digests::sha256(&image));
+    let Some(sum) = present() else { return false };
+    let note = |works| {
+        let all = fs::read_to_string(ATTEMPTS).unwrap_or_default();
+        remember(&attempts::end(&all, id, &sum, works));
+    };
+    let failed = || {
+        let failed = present() == Some(sum);
+        if failed {
+            note(false);
+        }
+        failed
+    };
+    // A driver that hangs or crashes mostly does so at once.
+    for _ in 0..10 {
+        process::sleep(1000);
+        if state(at) != "running" {
+            return failed();
+        }
+    }
+    note(true);
+    let mut seen = sys::windows_driver_revision();
+    loop {
+        process::sleep(2000);
+        let now = sys::windows_driver_revision();
+        if now != seen && state(at) != "running" {
+            return failed();
+        }
+        seen = now;
+    }
+}
+pub fn outcome(live: Live) -> &'static str {
+    match live {
+        Live::Active => t("Installed and in use.", "Installiert und in Benutzung."),
+        Live::Kept => stored(),
+        Live::Restart => t(
+            "Installed. Restart the computer to use it.",
+            "Installiert. Starten Sie den Computer neu, um ihn zu benutzen.",
+        ),
+        Live::Failed => t(
+            "The driver did not work. anyOS uses the previous display and does not try this version again.",
+            "Der Treiber hat nicht funktioniert. anyOS nutzt die bisherige Anzeige und startet diese Fassung nicht erneut.",
+        ),
+    }
+}
 /// A test of this device is planned.
 pub fn requested(id: [u16; 2]) -> bool {
     let device = format!("{:04x}:{:04x}", id[0], id[1]);
@@ -135,14 +252,14 @@ pub fn cancel(id: [u16; 2]) -> Result<()> {
 
 pub fn stored() -> &'static str {
     t(
-        "Installed, but not in use. anyOS does not start graphics packages by itself.",
-        "Installiert, aber nicht in Benutzung. anyOS startet Grafikpakete nicht von selbst.",
+        "Installed, but not in use. anyOS cannot show the desktop with this driver yet.",
+        "Installiert, aber nicht in Benutzung. anyOS kann den Desktop mit diesem Treiber noch nicht zeigen.",
     )
 }
 pub fn removed() -> &'static str {
     t(
-        "Removed. A running driver stays until the next start.",
-        "Entfernt. Ein laufender Treiber bleibt bis zum nächsten Start.",
+        "Removed. anyOS uses its own display again.",
+        "Entfernt. anyOS nutzt wieder seine eigene Anzeige.",
     )
 }
 

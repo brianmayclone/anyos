@@ -352,7 +352,7 @@ impl Package {
     pub fn inf(&self) -> &str {
         &self.inf
     }
-    /// A graphics package. It never starts by itself.
+    /// A graphics package. `display::activate` starts it.
     pub fn display(&self) -> bool {
         self.setup.display
     }
