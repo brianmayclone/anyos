@@ -1,6 +1,6 @@
 //! Terms of use before the first use of the Store. The page takes the place
 //! of the catalog. Updates and removal of installed programs work without it.
-use crate::{anyui, app, ui, AppState, DISCOVER, INSTALLED, UPDATES};
+use crate::{anyui, app, layout, ui, AppState, DISCOVER, INSTALLED, UPDATES};
 use anyos_std::i18n::{either, t};
 use anyui::Widget;
 
@@ -52,12 +52,13 @@ impl Page {
         self.view.set_position(ui::SIDE as i32, 0);
         self.view.set_size(w, h);
         self.view.set_color(tc.window_bg);
-        let size = [28, 22, 18]
-            .into_iter()
-            .find(|size| anyui::measure_text(libstoreterms::title(), 1, *size).0 <= inner)
-            .unwrap_or(16);
-        self.title.set_position(left, 14);
-        self.title.set_size(inner, 38);
+        let width = |text: &str, size| anyui::measure_text(text, 1, size).0;
+        let title = libstoreterms::title();
+        // A small window has room for two lines of small text.
+        let size = [28, 22].into_iter().find(|size| width(title, *size) <= inner).unwrap_or(17);
+        self.title.set_text(&layout::wrap(title, inner, |text| width(text, size)).join("\n"));
+        self.title.set_position(left, if size == 17 { 10 } else { 14 });
+        self.title.set_size(inner, 46);
         self.title.set_font_size(size.into());
         self.title.set_text_color(tc.text);
         self.text.set_position(left, 60);
