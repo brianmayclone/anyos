@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use super::ground::{leaning, mark, marked, Ground};
+use super::ground::{black, leaning, mark, marked, volcanic, Ground};
 use super::{build, Kind, FLOATS_PER_VERTEX};
 use crate::block;
 use crate::math::{floor, normalize, scale};
@@ -149,9 +149,9 @@ impl Land {
         ground.point(x, z).map(|c| c.height)
     }
 
-    fn tile(&self, x: i32, z: i32) -> block::Id {
+    fn tile(&self, x: i32, z: i32) -> (block::Id, bool) {
         let (ground, x, z) = self.at(x, z);
-        ground.tile(x, z)
+        (ground.tile(x, z), ground.ashes(x, z))
     }
 
     /// Corners of a square of a level if it is drawn as one piece. Beside
@@ -230,13 +230,15 @@ struct Point {
     normal: [f32; 3],
     fall: f32,
     tile: block::Id,
+    /// Cinders of a volcano, see `ground::black`.
+    ashes: bool,
 }
 
 /// Write a triangle with the material of its first corner, that runs into the
 /// first other one.
 fn triangle(out: &mut Vec<f32>, points: [Point; 3]) {
     let own = points[0].tile;
-    let other = points.iter().map(|p| p.tile).find(|t| *t != own).unwrap_or(own);
+    let other = points.iter().map(|p| p.tile).find(|t| *t != own).unwrap_or(if points[0].ashes { block::BASALT } else { own });
     let own_slot = slot(own);
     let corners = points.each_ref().map(|p| p.at);
     for p in points {
@@ -247,7 +249,13 @@ fn triangle(out: &mut Vec<f32>, points: [Point; 3]) {
         out.extend(p.at);
         out.extend([u, v, 1.0]);
         out.extend(leaning(corners, p.normal));
-        out.push(mark(other, if other != own && p.tile == other { 1.0 } else { 0.0 }));
+        let share = match p.tile {
+            _ if other == own => 0.0,
+            _ if volcanic(own, other) && other == block::BASALT => black(p.tile, p.ashes),
+            _ if volcanic(own, other) => 1.0 - black(p.tile, p.ashes),
+            tile => (tile == other) as u32 as f32,
+        };
+        out.push(mark(other, share));
     }
 }
 
@@ -255,10 +263,11 @@ fn triangle(out: &mut Vec<f32>, points: [Point; 3]) {
 fn ground(out: &mut Vec<f32>, land: &Land, cx: i32, cz: i32, step: i32) {
     let (x0, z0) = (cx * 16, cz * 16);
     let own = land.chunk(cx, cz);
-    let mut quad = |x: i32, z: i32, side: i32, heights: [f32; 4], tiles: [block::Id; 4], moves: bool| {
+    let material = |x: i32, z: i32| (own.tile(x as usize, z as usize), own.ashes(x as usize, z as usize));
+    let mut quad = |x: i32, z: i32, side: i32, heights: [f32; 4], tiles: [(block::Id, bool); 4], moves: bool| {
         let points: [Point; 4] = core::array::from_fn(|k| {
             let (x, z) = (x + k as i32 % 2 * side, z + k as i32 / 2 * side);
-            Point { at: [x as f32, heights[k], z as f32], normal: land.normal(x, z, step), fall: if moves { land.fall(x, z, step) } else { 0.0 }, tile: tiles[k] }
+            Point { at: [x as f32, heights[k], z as f32], normal: land.normal(x, z, step), fall: if moves { land.fall(x, z, step) } else { 0.0 }, tile: tiles[k].0, ashes: tiles[k].1 }
         });
         for [a, b, c] in [[0, 3, 1], [0, 2, 3]] {
             triangle(out, [points[a], points[b], points[c]]);
@@ -278,7 +287,7 @@ fn ground(out: &mut Vec<f32>, land: &Land, cx: i32, cz: i32, step: i32) {
         if let Some(heights) = land.square(x0 + x, z0 + z, step) {
             let tiles = [0, 1, 2, 3].map(|k| {
                 let tile = land.tile(x0 + x + k % 2 * step, z0 + z + k / 2 * step);
-                if tile == 0 { own.tile(x as usize, z as usize) } else { tile }
+                if tile.0 == 0 { material(x, z) } else { tile }
             });
             quad(x0 + x, z0 + z, step, heights, tiles, true);
             continue;
@@ -288,7 +297,7 @@ fn ground(out: &mut Vec<f32>, land: &Land, cx: i32, cz: i32, step: i32) {
             let (x, z) = (x + i % step, z + i / step);
             let Some(y) = own.cell(x as usize, z as usize) else { continue };
             let heights = [0, 1, 2, 3].map(|k| own.point(x as usize + k % 2, z as usize + k / 2).and_then(|c| c.of(y)).unwrap_or(y as f32 + 1.0));
-            quad(x0 + x, z0 + z, 1, heights, [own.tile(x as usize, z as usize); 4], false);
+            quad(x0 + x, z0 + z, 1, heights, [material(x, z); 4], false);
         }
     }
 }

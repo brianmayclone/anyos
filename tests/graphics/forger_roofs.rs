@@ -115,6 +115,52 @@ fn the_shader_of_the_land_knows_its_tiles() {
     }
 }
 
+/// Gravel on the basalt of a volcano is cinders and partly black, on both sides
+/// of its border alike. Other gravel stays as it is.
+#[test]
+fn cinders_are_partly_black() {
+    let slot = |id| textures::slot(id) as i32;
+    for (below, black) in [(block::BASALT, true), (block::STONE, false)] {
+        let scene = meadow(|w| {
+            for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+                // As the land has it, nobody put it there.
+                let chunk = w.chunks.get_mut(&(0, 0)).unwrap();
+                chunk.set(x, 19, z, below);
+                chunk.set(x, 20, z, if x < 8 { block::GRAVEL } else { below });
+            }
+        });
+        let mut shares: std::collections::BTreeMap<(i32, i32), Vec<(bool, f32)>> = Default::default();
+        let mut inner = 0;
+        let out = mesh::build_chunk_mesh(&scene, 0, 0);
+        let all: Vec<&[f32]> = out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).collect();
+        for t in all.chunks_exact(3).filter(|t| t.iter().all(|v| v[1] == 21.0 && v[7] > 0.9 && (1.0..=15.0).contains(&v[0]) && (1.0..=15.0).contains(&v[2]))) {
+            let gravel = t.iter().map(|v| v[0]).sum::<f32>() < 24.0;
+            for v in t {
+                let code = (v[9] - 0.01) * 1428.5714;
+                let other = (code + 0.02).floor();
+                let share = (code - other) / 0.9;
+                if v[0] < 7.0 && black {
+                    assert!(other as i32 == slot(block::BASALT) && (share - 0.55).abs() < 0.02, "{other} {share}");
+                    inner += 1;
+                } else if v[0] < 7.0 && v[3] < 0.0 && v[9] > 0.0099 {
+                    assert!(share.abs() < 0.02, "{share}");
+                }
+                if v[0] == 8.0 {
+                    assert_eq!(other as i32, slot(if gravel { below } else { block::GRAVEL }));
+                    shares.entry((v[0] as i32, v[2] as i32)).or_default().push((gravel, share));
+                }
+            }
+        }
+        assert_eq!(inner > 0, black);
+        assert!(shares.len() > 10);
+        for (at, all) in shares {
+            let of = |side| all.iter().find(|(g, _)| *g == side).unwrap().1;
+            assert!((of(true) + of(false) - 1.0).abs() < 0.03, "{at:?}: {all:?}");
+            assert!((of(true) - if black { 0.775 } else { 0.5 }).abs() < 0.02, "{at:?}: {all:?}");
+        }
+    }
+}
+
 /// The wall goes on up to the shingles, without a step of roof blocks in it,
 /// and is seen from outside. Under a roof that stands out it ends below it.
 #[test]

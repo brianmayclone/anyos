@@ -276,7 +276,7 @@ void main() {
             // Large stones, small ones show their pattern. Bent, no stone is
             // like the next.
             // Gravel and the basalt of a volcano, tiles 8 and 93, stay on
-            // every slope, and are dull until rain falls.
+            // every slope, and are always dull.
             float black = abs(own - 93.0) < 0.5 ? 1.0 : 0.0;
             float dark = abs(other - 93.0) < 0.5 ? 1.0 : 0.0;
             polish = 1.0 - mix(abs(own - 8.0) < 0.5 ? 1.0 : black, abs(other - 8.0) < 0.5 ? 1.0 : dark, share);
@@ -378,14 +378,14 @@ void main() {
     // Where no sky is left the sun never comes, whatever the map has seen.
     lit *= clamp(vSurface.x * 24.0, 0.0, 1.0);
     vec3 halfway = normalize(uSunDir - ray);
-    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * (polish + wet * 3.0);
+    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish * (1.0 + wet * 3.0);
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
     vec3 light = sky + sun * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
-    // A wet floor mirrors a little of the sky.
+    // A wet floor mirrors a little of the sky, but not the porous black rock.
     float slant = 1.0 + ray.y;
     // Only flames have a light value above that of the brightest leaf.
     light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
-    vec3 color = albedo * light + sun * lit * gloss * direct + uSkyLight * wet * level * slant * slant * slant * 0.55;
+    vec3 color = albedo * light + sun * lit * gloss * direct + uSkyLight * wet * level * polish * slant * slant * slant * 0.55;
 
     // Polished things have a negative value here: lacquer up to a half, then
     // bare metal. They mirror sky, horizon and ground.
