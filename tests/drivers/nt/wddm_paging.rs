@@ -28,6 +28,8 @@ struct Card {
     /// Letter in each page
     content: HashMap<Page, u32>,
     remembered: RefCell<HashMap<(Option<u32>, u64), Option<Entry>>>,
+    /// Tables on the way, by space, level and the part of the address above them
+    ways: RefCell<HashMap<(Option<u32>, usize, u64), Page>>,
     aperture: HashMap<u64, u64>,
 }
 
@@ -42,6 +44,10 @@ impl Card {
             for level in (0..3).rev() {
                 let shift = 12 + LEVELS[..level].iter().map(|l| l.0).sum::<u32>();
                 let index = (address >> shift) as u32 & ((1 << LEVELS[level].0) - 1);
+                if let Some(next) = self.ways.borrow().get(&(space, level, address >> shift)).filter(|_| level > 0) {
+                    table = *next;
+                    continue;
+                }
                 let entry = *self.entries.get(&(table, index)).expect("the card follows what was never written");
                 if entry.flags & 3 == 0 {
                     return None;
@@ -49,7 +55,7 @@ impl Card {
                 if level == 0 {
                     return Some(entry);
                 }
-                table = Self::target(entry);
+                table = *self.ways.borrow_mut().entry((space, level, address >> shift)).or_insert(Self::target(entry));
             }
             None
         })
@@ -66,14 +72,27 @@ impl Card {
     fn run(&mut self, operations: &[Operation], pages: &HashMap<u32, Vec<u64>>) {
         for operation in operations {
             match operation {
-                Operation::Update { space: _, level: _, table, address: _, first, count, entries } => {
+                Operation::Update { level, table, address, first, count, entries, of, .. } => {
+                    let shift = 12 + LEVELS[..*level].iter().map(|l| l.0).sum::<u32>();
+                    assert_eq!((address >> shift) as u32 & ((1 << LEVELS[*level].0) - 1), *first);
                     for i in 0..*count {
+                        // What it says about the allocation has to fit what it points to.
+                        let entry = entries.get(i).unwrap();
+                        if let Some((id, offset)) = of.filter(|_| entry.flags & 1 != 0) {
+                            let page = Self::target(entry);
+                            let index = (offset / PAGE + u64::from(i)) as usize;
+                            assert!(page.0.is_some() || page.1 == pages[&id][index]);
+                        }
                         self.entries.insert((page(*table), first + i), entries.get(i).unwrap());
                     }
                 }
                 Operation::Flush { space, start, end } => {
                     let gone = |k: &(Option<u32>, u64)| k.0 == *space && (start / PAGE..end / PAGE).contains(&k.1);
                     self.remembered.borrow_mut().retain(|k, _| !gone(k));
+                    self.ways.borrow_mut().retain(|(s, level, part), _| {
+                        let shift = 12 + LEVELS[..*level].iter().map(|l| l.0).sum::<u32>();
+                        s != space || (part + 1) << shift <= *start || part << shift >= *end
+                    });
                 }
                 Operation::Copy { bytes, source, target, .. } => {
                     for at in (0..*bytes).step_by(PAGE as usize) {
@@ -197,7 +216,7 @@ fn programs_always_see_their_own_memory() {
                     // Often across the end of a table
                     let at = space.find(size + 16 * PAGE, PAGE, random(1 << 24), 0).unwrap() + random(16) * PAGE;
                     space.reserve(at, size).unwrap();
-                    let what = What::Memory { allocation: id, offset: first * PAGE, write: true, execute: false };
+                    let what = What::Memory { allocation: id, offset: first * PAGE, write: true, execute: false, protection: 0 };
                     space.set(at, size, what, books.memory.size(id).unwrap()).unwrap();
                     let made = tables.cover(at, at + size, make, undo).unwrap();
                     let mut list = pointers(&books.spaces[number as usize].1, &made, Some(number), &books).unwrap();
@@ -221,7 +240,18 @@ fn programs_always_see_their_own_memory() {
                     card.run(&pager.operations(&steps, &books).unwrap(), &books.pages);
                     for (space, range) in books.uses(id) {
                         assert_eq!(card.find(Some(space), range.start), None, "still visible");
-                        books.spaces[space as usize].0.free(range.start, range.size).unwrap();
+                        let (ranges, tables) = &mut books.spaces[space as usize];
+                        ranges.free(range.start, range.size).unwrap();
+                        let (low, high) = ranges.gap(range.start).unwrap();
+                        let (updates, gone) = tables.drop_empty(low, high).unwrap();
+                        let list = pointers(&books.spaces[space as usize].1, &updates, Some(space), &books).unwrap();
+                        card.run(&list, &books.pages);
+                        for (place, bytes) in gone {
+                            let old = page(Physical::card(place).unwrap());
+                            card.entries.retain(|(table, _), _| *table != old);
+                            undo(place, bytes);
+                        }
+                        assert_eq!(card.find(Some(space), range.start), None, "follows a table that is gone");
                     }
                     (letters.remove(&id), wanted.remove(&id), books.bytes.remove(&id));
                     books.pages.remove(&id).unwrap().iter().for_each(|p| assert!(card.content.remove(&(None, *p)).is_some()));

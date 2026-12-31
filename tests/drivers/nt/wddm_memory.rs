@@ -78,8 +78,8 @@ fn space_against_a_page_map() {
     let mut space = Space::new(21).unwrap();
     let mut model: Vec<Option<What>> = vec![None; PAGES as usize];
     let page = |what: What, by: u64| match what {
-        What::Memory { allocation, offset, write, execute } => {
-            What::Memory { allocation, offset: offset + by * PAGE, write, execute }
+        What::Memory { allocation, offset, write, execute, protection } => {
+            What::Memory { allocation, offset: offset + by * PAGE, write, execute, protection }
         }
         other => other,
     };
@@ -107,7 +107,7 @@ fn space_against_a_page_map() {
                 let offset = random.below(100) * PAGE;
                 let what = match kind {
                     2 => What::Zero,
-                    _ => What::Memory { allocation: 5, offset, write: true, execute: false },
+                    _ => What::Memory { allocation: 5, offset, write: true, execute: false, protection: 0 },
                 };
                 let done = space.set(at, size, what, 200 * PAGE);
                 assert_eq!(done.is_ok(), old.iter().all(Option::is_some));
@@ -160,9 +160,9 @@ fn space_finds_the_lowest_place() {
     assert_eq!(space.find(u64::MAX, PAGE, 0, 0), Err(Error::Invalid));
     assert_eq!(space.reserve(0, PAGE), Err(Error::Invalid), "an address of zero");
     assert_eq!(space.reserve((1 << 40) - PAGE, 2 * PAGE), Err(Error::Invalid));
-    let beyond = What::Memory { allocation: 1, offset: u64::MAX - PAGE + 1, write: false, execute: false };
+    let beyond = What::Memory { allocation: 1, offset: u64::MAX - PAGE + 1, write: false, execute: false, protection: 0 };
     assert_eq!(space.set(STEP, STEP, beyond, u64::MAX), Err(Error::Invalid));
-    let part = |offset| What::Memory { allocation: 1, offset, write: false, execute: false };
+    let part = |offset| What::Memory { allocation: 1, offset, write: false, execute: false, protection: 0 };
     assert_eq!(space.set(STEP, STEP, part(PAGE), STEP), Err(Error::Invalid), "memory of others");
     assert!(space.set(STEP, STEP, part(PAGE), STEP + 1).is_ok(), "the last page is only partly used");
 }
