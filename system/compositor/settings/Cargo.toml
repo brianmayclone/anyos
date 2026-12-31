@@ -13,6 +13,7 @@ libimage_client = { path = "../../../libs/libimage_client" }
 libconf_schema = { path = "../../../libs/libconf_schema" }
 libconf = { path = "../../../libs/libconf" }
 librdp_config = { path = "../../../libs/librdp_config" }
+libgpu = { path = "../../../libs/libgpu" }
 libdevices = { path = "../../../libs/libdevices", features = ["icons"] }
 libstoreterms = { path = "../../../libs/libstoreterms" }
 libopen = { path = "../../../libs/libopen" }

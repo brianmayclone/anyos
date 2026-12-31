@@ -3760,6 +3760,7 @@ dependencies = [
  "libconf_schema",
  "libdevices",
  "libdisplay_client",
+ "libgpu",
  "libimage_client",
  "libkeyring",
  "libopen",

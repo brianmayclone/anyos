@@ -346,6 +346,8 @@ pub const CMD_SET_MAXIMIZED: u32 = 0x1049;
 /// [command, window_id, owner_tid, width, height]. The user can not make the
 /// content smaller than this, in logical pixels.
 pub const CMD_SET_LEAST_SIZE: u32 = 0x104A;
+/// Reload which graphics card the signed-in user wants for programs. No payload.
+pub const CMD_REFRESH_GRAPHICS_CARD: u32 = 0x104C;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 

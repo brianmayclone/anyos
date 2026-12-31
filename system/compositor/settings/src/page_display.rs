@@ -18,6 +18,8 @@ use ui::Widget;
 
 use crate::layout;
 
+mod graphics_card;
+
 // ── Constants ───────────────────────────────────────────────────────────────
 
 const WALLPAPER_DIR: &str = "/media/wallpapers";
@@ -246,6 +248,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         };
         layout::build_info_row(&info, i18n::t(label), value, false);
     }
+    graphics_card::build(&info);
 
     parent.add(&panel);
     panel.id()
