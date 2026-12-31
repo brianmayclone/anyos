@@ -4,7 +4,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-calls='OpenAdapterFromLuid CloseAdapter EnumAdapters EnumAdapters2 QueryAdapterInfo Escape'
+calls='OpenAdapterFromLuid CloseAdapter EnumAdapters EnumAdapters2 EnumAdapters3 QueryAdapterInfo CreateDevice Escape'
 build() { # machine of dlltool, of clang, of the linker, suffix of each name, entry, output
     { printf 'LIBRARY gdi32.dll\nEXPORTS\n'; printf "D3DKMT%s$4\n" $calls; } >"$work/gdi32.def"
     printf 'LIBRARY kernel32.dll\nEXPORTS\nExitProcess%s\n' "$4" >"$work/kernel32.def"

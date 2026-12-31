@@ -8,7 +8,9 @@ API D3DKMTOpenAdapterFromLuid(void *);
 API D3DKMTCloseAdapter(const void *);
 API D3DKMTEnumAdapters(void *);
 API D3DKMTEnumAdapters2(void *);
+API D3DKMTEnumAdapters3(void *);
 API D3DKMTQueryAdapterInfo(void *);
+API D3DKMTCreateDevice(void *);
 API D3DKMTEscape(const void *);
 __declspec(dllimport) void __stdcall ExitProcess(U);
 
@@ -18,6 +20,8 @@ __declspec(dllimport) void __stdcall ExitProcess(U);
 typedef struct { U handle, luid[2], sources, precise; } Info;
 static struct { U count; Info list[16]; } all;
 static struct { U count; Info *list; } some;
+static struct { U64 filter; U count; Info *list; } more;
+static struct { U adapter, rest[15]; } device;
 static struct { U luid[2], handle; } luid = {{0x1234, 0}, 7};
 static struct { U adapter, type; void *data; U bytes; } query;
 static struct { U adapter, device, type, flags; void *data; U bytes, context; } escape;
@@ -47,8 +51,12 @@ void mainCRTStartup(void) {
     EXPECT(D3DKMTQueryAdapterInfo(&query) == UNREADABLE);                          // 10
     // Code can be read but not written.
     EXPECT(D3DKMTEnumAdapters((void *)mainCRTStartup) == UNREADABLE);              // 11
+    more.count = 9;
+    EXPECT(D3DKMTEnumAdapters3(&more) == 0 && more.count == 0);                    // 12
+    device.adapter = 1;
+    EXPECT(D3DKMTCreateDevice(&device) == UNSUPPORTED);                            // 13
 #if _WIN64
-    EXPECT(D3DKMTEscape((void *)0xffffffff80000000ull) == UNREADABLE);             // 12
+    EXPECT(D3DKMTEscape((void *)0xffffffff80000000ull) == UNREADABLE);             // 14
 #endif
     ExitProcess(0);
 }
