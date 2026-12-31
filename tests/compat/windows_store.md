@@ -208,6 +208,22 @@ alone cannot verify this transition.
 4. Choose **Remove** again and approve. Check both engines against the
    recorded installer architecture. Confirm successful removal and **Get**.
 
+For step 1 on x64, run the following check in a clean English 1024×768
+guest with network access and Pillow.
+
+```sh
+python3 tests/compat/store_msi_cancel.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-msi-cancel
+```
+
+The test compares the visible PuTTY 0.85.0.0 review with the previously
+inspected pixels before requesting a download. If the review changes,
+inspect the product, publisher, version, source and terms before updating
+the reference. Check `verify-prompt.png` for the System32 command,
+`verify-cancelled.png` for cancellation and `verify-returned.png` for
+**Get**. The test compares the button with the original **Get** and
+requires status 1602 from both the x64 engine and its parent. It never
+enters an administrator password.
+
 Run the x86 case separately with a matching package. A successful x64 run
 only verifies the x64 row.
 
