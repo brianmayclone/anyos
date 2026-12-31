@@ -14,7 +14,6 @@ mod dialogs;
 mod files;
 mod layout;
 mod paint;
-mod pane;
 mod pointer;
 mod search;
 mod thumbs;
@@ -28,7 +27,7 @@ use layout::{Layout, Zoom};
 use libanyui_client as ui;
 use libpdf::Lack;
 use libpdfedit::{Editor, Kind, Style};
-use pane::Pane;
+use libpages::Pane;
 use ui::Widget;
 
 anyos_std::entry!(main);
@@ -259,7 +258,7 @@ pub fn arrange(at: Option<(i32, i32)>) {
     let (px, py) = at.map_or((a.main.seen.0 as f64 / 2., a.main.seen.1 as f64 / 2.), |p| (p.0 as f64, p.1 as f64));
     let page = a.layout.page_at(y as f64 + py);
     let part = a.layout.pages.get(page).map(|p| ((x as f64 + px - p.x) / p.w, (y as f64 + py - p.y) / p.h));
-    a.layout = Layout::new(doc.editor.document(), a.zoom, room);
+    a.layout = Layout::new(&layout::sizes(doc.editor.document()), a.zoom, room);
     a.main.follow(a.layout.size);
     if let (Some((u, v)), Some(p)) = (part, a.layout.pages.get(page)) {
         a.main.scroll_to((p.x + u * p.w - px) as i32, (p.y + v * p.h - py) as i32);

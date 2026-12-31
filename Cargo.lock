@@ -2419,6 +2419,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpages"
+version = "0.1.0"
+dependencies = [
+ "libanyui_client",
+ "libpdf",
+ "libpdfraster",
+]
+
+[[package]]
 name = "libpdf"
 version = "0.1.0"
 dependencies = [
@@ -3285,6 +3294,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libimage_client",
+ "libpages",
  "libpdf",
  "libpdfedit",
  "libpdfraster",

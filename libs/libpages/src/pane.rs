@@ -1,6 +1,7 @@
 //! A scrolled area with one canvas that always covers just what is seen.
 //! Pages of any number and size need no more memory than the window.
-use crate::ui;
+use libanyui_client as ui;
+use ui::Widget;
 
 /// Width of the scroll bars.
 const BAR: u32 = 12;
