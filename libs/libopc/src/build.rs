@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! Writing a package.
 
-use crate::{names, package, xml, Error, Package, Relationship};
+use crate::{names, package, xml, Error, Limits, Package, Relationship};
 use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 use libzip::zip::{ZipReader, ZipWriter};
 
@@ -186,6 +186,18 @@ impl Builder {
             Content::New(bytes) => (name, bytes.len()),
             Content::Kept(one) => (name, one.data.len()),
         });
+        // A file that nobody can open again would be lost work.
+        let (limits, mut unpacked) = (Limits::default(), 0u64);
+        for part in self.parts.values() {
+            let bytes = match &part.content {
+                Content::New(bytes) => bytes.len(),
+                Content::Kept(one) => one.entries.iter().map(|entry| entry.uncompressed_size as usize).sum(),
+            };
+            unpacked += bytes as u64;
+            if bytes > limits.part || unpacked > limits.total {
+                return Err(Error::TooLarge);
+            }
+        }
         let (mut size, mut count) = (1000u64, 1usize);
         for (name, bytes) in parts.chain(own.iter().map(|(name, bytes)| (name, bytes.len()))) {
             size += (bytes + 2 * name.len() + 128) as u64;

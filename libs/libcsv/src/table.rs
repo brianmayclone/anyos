@@ -34,6 +34,8 @@ pub struct Import {
 }
 
 const MOST_CELLS: usize = 8_000_000;
+/// Separators and texts of a file that is written, in bytes
+const MOST_BYTES: u64 = 256 << 20;
 /// Rows that are looked at to find the decimal sign
 const SAMPLE: usize = 20_000;
 
@@ -207,12 +209,19 @@ pub struct Export {
 }
 
 /// Writes the values of one sheet. Numbers keep all their digits, whatever the cell shows.
+/// `None` if there is no such sheet or the file would be too large.
 pub fn save(book: &Workbook, id: SheetId, charset: Charset, dialect: Dialect, locale: &Locale) -> Option<Export> {
     let sheet = book.sheet(id)?;
     let mut losses = Vec::new();
     let mut out = Writer::new(dialect);
     let (mut formulas, mut styles) = (false, false);
-    let columns = sheet.used().map_or(0, |used| used.last.column + 1);
+    let used = sheet.used();
+    let columns = used.map_or(0, |used| used.last.column + 1);
+    // Two cells far apart need a separator for every cell between them, and cells may share a long text.
+    let texts = sheet.rows().flat_map(|(_, row)| row.cells()).map(|(_, cell)| if let Value::Text(text) = &cell.value { text.len() as u64 } else { 0 });
+    if texts.sum::<u64>() + used.map_or(0, |used| u64::from(used.last.row + 1) * u64::from(columns)) > MOST_BYTES {
+        return None;
+    }
     let mut next = 0;
     for (at, row) in sheet.rows() {
         if row.cells().iter().all(|(_, cell)| cell.value.is_empty()) {

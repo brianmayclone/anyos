@@ -290,3 +290,18 @@ fn line_ends_stay_and_lost_letters_are_named() {
     book.load_value(id, at("B1"), Value::text("a\u{1}b"), StyleId(0));
     assert_eq!(write(&book, Kind::Ods).unwrap().1, [Loss { key: "part", sheet: Some(id) }]);
 }
+
+/// Ten thousand cells with one text are small in memory and in XLSX, but not in ODS.
+#[test]
+fn long_shared_texts_are_refused_before_they_fill_the_memory() {
+    let mut book = libsheet::Workbook::new();
+    let sheet = book.add_sheet("A").unwrap();
+    let text = libsheet::Value::text(&"a".repeat(30_000));
+    for row in 0..10_000 {
+        book.load_value(sheet, libsheet::At::new(row, 0), text.clone(), Default::default());
+    }
+    book.loaded(false);
+    let start = std::time::Instant::now();
+    assert_eq!(libods::write(&book, libods::Kind::Ods).unwrap_err(), libods::Error::TooLarge);
+    assert!(start.elapsed().as_millis() < 500);
+}

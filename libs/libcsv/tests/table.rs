@@ -85,3 +85,14 @@ fn out_and_in_again() {
 fn a_quote_that_never_ends_is_named() {
     assert_eq!(open("a;\"b\nc", "de").losses.len(), 1);
 }
+
+#[test]
+fn cells_far_apart_do_not_fill_the_memory() {
+    let mut book = Workbook::new();
+    let id = book.add_sheet("A").unwrap();
+    book.load_value(id, At::new(0, 16_383), Value::Number(1.0), StyleId(0));
+    let write = |book: &Workbook| save(book, id, Charset::Utf8Mark, Dialect { separator: ';', quote: '"' }, Locale::of("de"));
+    assert!(write(&book).is_some());
+    book.load_value(id, At::new(1_048_575, 0), Value::Number(1.0), StyleId(0));
+    assert!(write(&book).is_none());
+}
