@@ -786,10 +786,13 @@ impl Bot {
                 }
             }
             if self.w.now / 600_000 > last {
+                // Whatever there is by now, it must be possible to go on later.
+                self.w.visit(0);
+                let saved = libanysky::rules::save::write(&mut self.w);
+                assert!(libanysky::rules::save::read(&saved).is_some(), "cannot be loaded after {} minutes", self.w.now / 60_000);
                 // To look at the town: TOWN=folder
                 if let Ok(folder) = std::env::var("TOWN") {
-                    self.w.visit(0);
-                    std::fs::write(format!("{folder}/{}-{}.save", self.w.seed, last * 10), libanysky::rules::save::write(&mut self.w)).unwrap();
+                    std::fs::write(format!("{folder}/{}-{}.save", self.w.seed, last * 10), saved).unwrap();
                 }
                 last = self.w.now / 600_000;
                 self.w.visit(0);
