@@ -9850,9 +9850,9 @@
   "Select all": "Seleccionar todo",
   "Actual size": "Tamaño real",
   "Above and below": "Arriba y abajo",
-  "After paragraph": "Después del párrafo",
+  "After paragraph": "Después",
   "Around": "Alrededor",
-  "Before paragraph": "Antes del párrafo",
+  "Before paragraph": "Antes",
   "Behind text": "Detrás del texto",
   "Body text": "Texto normal",
   "Borders": "Bordes",
@@ -10137,5 +10137,6 @@
   "Outlines and shadows of letters": "Contornos y sombras de letras",
   "Text from right to left": "Texto de derecha a izquierda",
   "Pictures as signs of lists": "Imágenes como viñetas",
-  "This copy is very large. It can be pasted completely only in this window, elsewhere pictures and formatting are missing.": "Esta copia es muy grande. Solo se puede pegar completa en esta ventana; en otros sitios faltarán las imágenes y el formato."
+  "This copy is very large. It can be pasted completely only in this window, elsewhere pictures and formatting are missing.": "Esta copia es muy grande. Solo se puede pegar completa en esta ventana; en otros sitios faltarán las imágenes y el formato.",
+  "Write documents with pages, tables and pictures": "Escribir documentos con páginas, tablas e imágenes"
 }
