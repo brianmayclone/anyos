@@ -111,6 +111,21 @@ fn both(p: &Program, start: &Regs) -> [(Regs, [f32; 4]); 2] {
     [(regs, color), (Box::new(exec.regs), exec.frag_color)]
 }
 
+/// The strength of a highlight, with bases just below 1 as on a flat surface.
+#[test]
+fn powers_match_the_host_on_both_ways() {
+    let mut start: Regs = Box::new([[0.0; 4]; ir::MAX_REGS]);
+    start[1] = [0.95, 0.99, 0.999, 1.5];
+    start[2] = [36.0, 36.0, 36.0, 2.2];
+    let p = program(vec![Inst::Pow(0, 1, 2), Inst::StoreFragColor(0)], vec![], 3);
+    for (_, color) in both(&p, &start) {
+        for i in 0..4 {
+            let want = start[1][i].powf(start[2][i]);
+            assert!((color[i] - want).abs() <= 1e-4 * want, "{color:?}, not {want} at {i}");
+        }
+    }
+}
+
 #[test]
 fn large_programs_run_to_the_last_instruction() {
     let mut start: Regs = Box::new([[0.0; 4]; ir::MAX_REGS]);
