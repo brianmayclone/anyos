@@ -1,7 +1,7 @@
 //! Windows driver packages: search a folder tree for the INF file that fits a
 //! device and copy the package to the driver store. The kernel reads the same
 //! INF at every start and runs the driver.
-use super::{drivers::Bundle, model::Hardware, t};
+use super::{display, drivers::Bundle, model::Hardware, t};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
 use libinf::{signature::Catalog, Inf, Match, Setup};
@@ -11,14 +11,14 @@ use libwindrivers::Digests;
 #[path = "../../../drivers/nt/image.rs"]
 mod image;
 
-const STORE: &str = "/System/Drivers/nt";
+pub(crate) const STORE: &str = "/System/Drivers/nt";
 const STAGE: &str = "/System/Drivers/nt.pending";
 /// Package that an update replaced, until the new driver runs
 const PREVIOUS: &str = "/System/Drivers/nt.previous";
 const FILE_LIMIT: u32 = 64 << 20;
 /// Folders and files of one search
 const ENTRIES: usize = 20_000;
-type Result<T> = core::result::Result<T, String>;
+pub(crate) type Result<T> = core::result::Result<T, String>;
 
 /// What the signature list of a package says about its files
 #[derive(Clone, Copy, PartialEq)]
@@ -56,6 +56,10 @@ impl Candidate {
                     "Signature verified: signed by Microsoft, unchanged.",
                     "Signatur geprüft: von Microsoft signiert, unverändert.",
                 ),
+                Trust::Unknown if p.display() => t(
+                    "No valid signature. Graphics drivers are not installed without one.",
+                    "Keine gültige Signatur. Grafiktreiber werden nur mit Signatur installiert.",
+                ),
                 Trust::Unknown => t(
                     "Warning: no valid signature. Install only if you trust the source.",
                     "Warnung: keine gültige Signatur. Nur aus vertrauter Quelle installieren.",
@@ -65,7 +69,9 @@ impl Candidate {
         }
     }
     pub fn allowed(&self) -> bool {
-        !matches!(self, Self::Windows(p) if p.trust == Trust::Changed)
+        // A graphics driver runs in the kernel and shows the screen.
+        !matches!(self, Self::Windows(p) if p.trust == Trust::Changed
+            || p.display() && p.trust != Trust::Signed)
     }
     pub fn title(&self) -> String {
         match self {
@@ -93,7 +99,9 @@ fn day(date: &str) -> u32 {
     y.saturating_mul(10_000).saturating_add(m * 100).saturating_add(d)
 }
 
-/// Check the INF and all needed files against the list named in the INF.
+/// Check the INF and all needed files against the list named in the INF. Of a
+/// graphics package, which has gigabytes, only the driver: `copy` checks every
+/// file that it stores.
 fn check(inf: &str, setup: &Setup, files: &[String], list: &str) -> Trust {
     let bytes = |path: &String| fs::read_to_vec(path).ok();
     let Some(catalog) = locate(files, list)
@@ -104,7 +112,11 @@ fn check(inf: &str, setup: &Setup, files: &[String], list: &str) -> Trust {
     };
     let good = |path: &String| bytes(path).is_some_and(|b| catalog.covers::<Digests>(&b));
     let whole = good(&String::from(inf))
-        && setup.needed().all(|name| locate(files, name).is_none_or(good));
+        && if setup.display {
+            locate(files, &setup.image).is_some_and(good)
+        } else {
+            setup.needed().all(|name| locate(files, name).is_none_or(good))
+        };
     if whole { Trust::Signed } else { Trust::Changed }
 }
 
@@ -159,14 +171,15 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
         let Some(fit) = inf.find(device) else { continue };
         let Some(setup) = inf.setup(&fit) else { continue };
         let inside = format!("{folder}/");
+        let limit = if setup.display { display::FILE_LIMIT } else { FILE_LIMIT };
         let package: Vec<String> = files
             .iter()
-            .filter(|(p, s)| p.starts_with(&inside) && *s > 0 && *s <= FILE_LIMIT)
+            .filter(|(p, s)| p.starts_with(&inside) && *s > 0 && *s <= limit)
             .map(|(p, _)| p.clone())
             .collect();
         let Some(driver) = locate(&package, &setup.image) else { continue };
         // A driver of a kind that the kernel can run
-        if fs::read_to_vec(driver).ok().and_then(|f| image::model(&f)).is_none() {
+        if !setup.display && fs::read_to_vec(driver).ok().and_then(|f| image::model(&f)).is_none() {
             continue;
         }
         let (date, version) = inf.version();
@@ -189,15 +202,15 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
     native.chain(windows.into_iter().map(Candidate::Windows)).collect()
 }
 /// A file by its name, the one closest to the INF first
-fn locate<'a>(files: &'a [String], name: &str) -> Option<&'a String> {
+pub(crate) fn locate<'a>(files: &'a [String], name: &str) -> Option<&'a String> {
     let same = files.iter().filter(|p| file_name(p).eq_ignore_ascii_case(name));
     same.min_by_key(|p| p.matches('/').count())
 }
 
-fn folder(id: [u16; 2]) -> String {
+pub(crate) fn folder(id: [u16; 2]) -> String {
     format!("{STORE}/{:04x}-{:04x}", id[0], id[1])
 }
-fn exists(path: &str) -> bool {
+pub(crate) fn exists(path: &str) -> bool {
     fs::lstat(path, &mut [0; 7]) == 0
 }
 fn choice(folder: &str) -> Vec<u8> {
@@ -280,12 +293,15 @@ pub fn clear(path: &str) -> bool {
     }
     !exists(path)
 }
-fn failed() -> String {
+pub(crate) fn failed() -> String {
     t(
         "Driver changes could not be saved.",
         "Treiberänderungen konnten nicht gespeichert werden.",
     )
     .into()
+}
+pub(crate) fn lacks(name: &str) -> String {
+    format!("{} {name}", t("The package lacks a file:", "Im Paket fehlt eine Datei:"))
 }
 pub fn changed() -> &'static str {
     t(
@@ -293,7 +309,7 @@ pub fn changed() -> &'static str {
         "Dieses Paket wurde nach dem Signieren verändert und wird nicht installiert.",
     )
 }
-fn administrator() -> Result<()> {
+pub(crate) fn administrator() -> Result<()> {
     if process::getuid() == 0 {
         return Ok(());
     }
@@ -307,6 +323,10 @@ impl Package {
     }
     pub fn version(&self) -> &str {
         &self.version
+    }
+    /// A graphics package. It never starts by itself.
+    pub fn display(&self) -> bool {
+        self.setup.display
     }
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
         if exists(&folder(id)) {
@@ -328,6 +348,12 @@ impl Package {
         let trust = check(&self.inf, &self.setup, &self.files, &self.catalog);
         if trust != self.trust || trust == Trust::Changed {
             return Err(changed().into());
+        }
+        if self.display() {
+            if trust != Trust::Signed {
+                return Err(changed().into());
+            }
+            display::room(&self.files, &self.setup)?;
         }
         if !clear(STAGE) {
             return Err(failed());
@@ -356,12 +382,13 @@ impl Package {
         if let Some(path) = locate(&self.files, &self.catalog) {
             take(path, file_name(path))?;
         }
-        for name in self.setup.needed() {
+        if self.display() {
+            let list = locate(&self.files, &self.catalog).ok_or_else(failed)?;
+            display::copy(&self.files, &self.setup, list, &put)?;
+        }
+        for name in self.setup.needed().filter(|_| !self.display()) {
             let Some(path) = locate(&self.files, name) else {
-                return Err(format!(
-                    "{} {name}",
-                    t("The package lacks a file:", "Im Paket fehlt eine Datei:")
-                ));
+                return Err(lacks(name));
             };
             take(path, file_name(path))?;
         }
@@ -419,6 +446,7 @@ pub fn remove(device: &libinf::Hardware) -> Result<()> {
 }
 fn take_out(id: [u16; 2]) -> Result<()> {
     administrator()?;
+    display::cancel(id)?;
     if !clear(STAGE) || fs::rename(&folder(id), STAGE) != 0 {
         return Err(failed());
     }

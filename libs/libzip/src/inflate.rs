@@ -210,7 +210,6 @@ pub fn inflate_with_output_capacity(
     max_output: usize,
     initial_output_capacity: usize,
 ) -> Option<Vec<u8>> {
-    let mut reader = BitReader::new(compressed);
     let capacity = if initial_output_capacity < max_output {
         initial_output_capacity
     } else {
@@ -221,7 +220,14 @@ pub fn inflate_with_output_capacity(
     } else {
         Vec::new()
     };
+    inflate_onto(compressed, &mut output, max_output)?;
+    Some(output)
+}
 
+/// Decompress DEFLATE data behind what `output` already has. The data may refer
+/// back to it, as the blocks of a cabinet do.
+pub fn inflate_onto(compressed: &[u8], output: &mut Vec<u8>, max_output: usize) -> Option<()> {
+    let mut reader = BitReader::new(compressed);
     loop {
         let bfinal = reader.read_bits(1)?;
         let btype = reader.read_bits(2)?;
@@ -254,7 +260,7 @@ pub fn inflate_with_output_capacity(
                     &mut reader,
                     &lit_table,
                     &dist_table,
-                    &mut output,
+                    output,
                     max_output,
                 )?;
             }
@@ -265,7 +271,7 @@ pub fn inflate_with_output_capacity(
                     &mut reader,
                     &lit_table,
                     &dist_table,
-                    &mut output,
+                    output,
                     max_output,
                 )?;
             }
@@ -273,11 +279,9 @@ pub fn inflate_with_output_capacity(
         }
 
         if bfinal != 0 {
-            break;
+            return Some(());
         }
     }
-
-    Some(output)
 }
 
 /// Code tables in front of a block with dynamic Huffman codes.

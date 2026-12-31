@@ -156,7 +156,9 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 | 5 | Wireless: WDI message interface, connected to anyOS Wi-Fi | The Windows driver of the RTL8922AE on the physical card |
 | 6 | Audio, I2C, GPIO and sensors, by need of real notebooks | Physical devices |
 
-Graphics drivers of the card makers are the next step, see
+Graphics cards use the drivers of their makers as well
+([#3105](https://github.com/brianmayclone/anyos/issues/3105)). No graphics
+driver runs yet. See [Graphics packages](#graphics-packages) and
 [Display drivers](#display-drivers).
 
 ## Disk drivers (step 1)
@@ -404,6 +406,36 @@ rtw89 already runs through `drivers/compat`. Many Ethernet drivers of Linux are
 GPL only. For those chips anyOS keeps its own drivers. GPL only code and files
 from Microsoft or vendors without such a license stay out.
 
+## Graphics packages
+
+Device Manager stores a package of the class Display, but nothing starts it.
+
+- The INF must fit the card, and a list signed by Microsoft must cover the INF
+  and the driver. Packages without a valid signature are refused.
+- Every file that the INF names is stored, also the libraries for programs.
+  Each is checked against the list while it is copied. Files that the maker
+  packed as `name.dl_` are unpacked first. 1 GiB of the disk stays free.
+- Removal deletes the package and calls off a planned test.
+- System Update and Install Preparation skip these packages.
+
+`libdevices::display::request` writes `/System/Drivers/nt.display`, which asks
+for one test at the next start. The line names the place, the device, the board
+as `device:vendor`, the revision and the SHA-256 of the driver:
+
+```
+01:00.0 10de:2b85 4199:1458 a1 <sha256>
+```
+
+The kernel must delete the file before it loads the driver, so that a failed
+start is not repeated. The kernel does not read it yet, and Device Manager
+does not offer the test yet.
+
+Checked on the host with the unmodified packages NVIDIA 621.47 (RTX 5090) and
+Intel 31.0.101.2146 (8086:9b41): both INFs match, and the signatures of INF
+and driver are valid. `tests/drivers/nt/needs.py` lists the kernel functions
+that a driver imports and anyOS lacks: 142 of 336 for `nvlddmkm.sys`, 71 of 228
+for `igdkmd64.sys`. It compares names and says nothing about behaviour.
+
 ## Limits
 
 - PCI devices only. Windows drivers for USB devices need a USB interface in
@@ -412,7 +444,7 @@ from Microsoft or vendors without such a license stay out.
   support. A device that is plugged in gets its built-in network driver or its
   driver package. Bridges, such as those in docks, are not set up, and only one
   wired network adapter is in use at a time.
-- 64-bit x86 only. No 32-bit, no ARM and no graphics drivers.
+- 64-bit x86 only. No 32-bit, no ARM and no running graphics drivers yet.
 - Drivers that hook into Windows internals, such as anti-cheat and antivirus
   filters, are out of scope.
 - A driver that works on Windows 11 may still fail here. Support is recorded
