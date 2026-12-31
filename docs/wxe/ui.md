@@ -26,6 +26,7 @@ LLVM and runs both programs from the guest terminal.
   Owner-drawn items and bitmaps are not supported there yet.
 * `TrackPopupMenu` and `TrackPopupMenuEx` of a PE32+ program open real menus with
   submenus, check and radio marks, keys, access keys and owner-drawn items.
+  Several menus can show the same submenu.
   Bitmaps, the area to keep free and `MNS_NOTIFYBYPOS` are not supported.
   Test: `tests/compat/windows_popup_menu.c`.
 * `UpdateLayeredWindow` and `UpdateLayeredWindowIndirect` show a top-level
