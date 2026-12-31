@@ -446,18 +446,25 @@ impl Package {
     /// written is what was compared.
     pub fn gather(&self, digest: &str) -> Result<bool> {
         administrator()?;
+        // Nothing is written before the comparison.
+        let files = RefCell::new(Vec::new());
+        let found = self.each(|name, data| {
+            files.borrow_mut().push((String::from(name), data.to_vec()));
+            Ok(())
+        })?;
+        if found != digest {
+            return Ok(false);
+        }
         if !clear(DOWNLOAD) || fs::mkdir(DOWNLOAD) != 0 {
             return Err(failed());
         }
-        let write = |name: &str, data: &[u8]| {
-            fs::write_bytes(&format!("{DOWNLOAD}/{name}"), data).map_err(|_| failed())
-        };
-        let found = self.each(write);
-        if found.as_ref().is_ok_and(|f| f == digest) {
-            return Ok(true);
+        for (name, data) in files.into_inner() {
+            if fs::write_bytes(&format!("{DOWNLOAD}/{name}"), &data).is_err() {
+                clear(DOWNLOAD);
+                return Err(failed());
+            }
         }
-        clear(DOWNLOAD);
-        found.map(|_| false)
+        Ok(true)
     }
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
         if exists(&folder(id)) {
