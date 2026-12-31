@@ -992,7 +992,6 @@ fn parse_swizzle(s: &str) -> ([u8; 4], u8) {
     (indices, count)
 }
 
-/// Compute a write mask from a swizzle string.
 /// Where each lane of `v.xz = value` comes from. `None` if every part of the
 /// value already stands in the lane it is written to.
 fn lane_order(s: &str) -> Option<[u8; 4]> {
@@ -1013,6 +1012,7 @@ fn lane_order(s: &str) -> Option<[u8; 4]> {
     Some(order)
 }
 
+/// Compute a write mask from a swizzle string.
 fn swizzle_write_mask(s: &str) -> u8 {
     let mut mask = 0u8;
     for c in s.bytes() {

@@ -165,3 +165,58 @@ fn only_trees_have_short_normals() {
         }
     }
 }
+
+
+/// The middle of a face between two slopes is no darker than its corners.
+#[test]
+fn bent_land_makes_no_shade_of_its_own() {
+    let (mut bad, mut all, mut worst, mut mixed) = (0, 0, 1.0f32, 0);
+    for land in [3, 4, 7, 8] {
+        let mut w = world::World::with_land(42, land);
+        let (x, z) = (w.start.0 >> 4, w.start.1 >> 4);
+        w.ensure_chunks_around(w.start.0, w.start.1, 6);
+        for (i, k) in (-4..=4).flat_map(|i| (-4..=4).map(move |k| (x + i, z + k))) {
+            let shade = sunny::shade(&w, i, k);
+            let mesh = mesh::chunk_mesh(&w, i, k, false);
+            for v in mesh.vertices.chunks_exact(F).filter(|v| v[3] < 0.0 && (0.0099..0.085).contains(&v[9]) && v[0].fract() != 0.0 && v[2].fract() != 0.0) {
+                let (cx, cz) = (math::floor(v[0]) - i * 16, math::floor(v[2]) - k * 16);
+                if !(0..16).contains(&cx) || !(0..16).contains(&cz) {
+                    continue;
+                }
+                let c = (cz * 17 + cx) as usize;
+                let most = [0, 1, 17, 18].map(|d| shade[c + d]).into_iter().fold(0.0, f32::max);
+                let s = size(v);
+                let kind = if s > 6.0 { 8.0 } else if s > 3.0 { 4.0 } else { 1.0 };
+                let less = (5.0 - s / kind * 5.0).clamp(0.0, 1.0);
+                all += 1;
+                if less > most + 0.1 { bad += 1; worst = worst.min(s / kind); }
+                if s > 4.01 && s * s < 30.0 { mixed += 1; }
+            }
+        }
+    }
+    println!("middle points {all}, too much shade {bad}, shortest {worst}, z side taken for x {mixed}");
+    assert_eq!(bad + mixed, 0);
+}
+
+/// Whatever changes the shade of a neighbour has it built again.
+#[test]
+fn neighbours_in_new_shade_are_built_again() {
+    let chunks = [[0, -1], [0, 1], [-1, 0], [1, 0], [-1, -1], [1, 1]];
+    for (z, x) in (0..16).flat_map(|z| [0, 5, 15].map(|x| (z, x))) {
+        let mut w = meadow(&[]);
+        for (y, id) in [(1, block::COBBLESTONE), (2, block::COBBLESTONE), (3, block::LEAVES), (8, block::LEAVES), (8, block::AIR), (2, block::AIR), (3, block::AIR), (1, block::AIR)] {
+            let old = chunks.map(|[x, z]| sunny::shade(&w, x, z));
+            w.chunks.values_mut().for_each(|c| c.dirty = false);
+            // Workers lay their blocks another way.
+            if z % 2 == 0 {
+                w.set_block(x, Y + y, z, id);
+            } else {
+                w.modifications.clear();
+                w.lay(&[([x, Y + y, z], id)]);
+            }
+            for ([cx, cz], old) in chunks.into_iter().zip(old) {
+                assert!(sunny::shade(&w, cx, cz) == old || w.chunks.get(&(cx, cz)).unwrap().dirty, "{x} {y} {z}: {cx} {cz}");
+            }
+        }
+    }
+}

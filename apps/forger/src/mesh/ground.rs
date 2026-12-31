@@ -533,7 +533,11 @@ impl Ground {
         let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
         let fold = if slope.split() { [0, 3] } else { [1, 2] };
         let half = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| (a[i] + b[i]) * 0.5);
-        let (middle, up) = (half(place(fold[0]), place(fold[1])), half(normal(fold[0]), normal(fold[1])));
+        let (middle, up) = (half(place(fold[0]), place(fold[1])), {
+            // The mean of two directions is shorter, and that would be shade.
+            let [a, b] = fold.map(normal);
+            scale(normalize(half(normalize(a), normalize(b))), (length(a) + length(b)) * 0.5)
+        });
         for [a, b] in [[3, 1], [1, 0], [0, 2], [2, 3]] {
             let (other, shares) = border(&self.tiles, &self.ashes, column, row, [a, b]);
             let face = [middle, place(a), place(b)];
