@@ -89,6 +89,16 @@ fn identify(p: &PciDevice) -> preflight::Result<Radio> {
     })
 }
 
+/// PCI address of the radio with this index: bit 16, then bus, device and
+/// function. Modules with different radios share their PCI IDs, so only the
+/// address tells which adapter a diagnostic word belongs to.
+pub(crate) fn location(index: usize) -> u32 {
+    RADIOS.lock().get(index).map_or(0, |radio| {
+        let (b, d, f) = radio.location;
+        1 << 16 | u32::from(b) << 8 | u32::from(d) << 3 | u32::from(f)
+    })
+}
+
 /// Per-radio diagnostic word. Revalidate PCI identity, D0 and the BAR before
 /// sampling the hardware switch. No kernel addresses are exported.
 pub(crate) fn diagnostic(index: usize) -> u32 {
