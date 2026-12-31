@@ -21,7 +21,7 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 | **Games** | Minesweeper, Forger |
 | **Media** | Video Player |
 | **Benchmark** | anyBench |
-| **Diagnostics** | Diagnostics, Screenshot |
+| **Diagnostics** | Diagnostics, [Event Viewer](services.md#event-viewer), Screenshot |
 | **Virtualization** | [AVM](avm-control-center.md) |
 
 ---

@@ -29,6 +29,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field does not place the cursor there yet, Ctrl+F does (#3022).
 - Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
 
+### Event Viewer
+
+- The Event Viewer is new: it sorts the messages of the computer by source, shows crashes in a list of their own and says in plain words what a message means. The original text is one click away. (#3095)
+- New messages appear by themselves. You can pause the list, jump to the newest message, and choose a time, a level or one program. Equal messages in a row become one with their number. (#3095)
+- Copy a crash as a readable report, or export messages as text or JSON. Before the export, a note says that logs can contain personal details. (#3095)
+
 ### Forger
 
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)

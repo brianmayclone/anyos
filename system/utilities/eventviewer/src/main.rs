@@ -1,268 +1,184 @@
-//! Event Viewer — Windows EventViewer-style log viewer for anyOS.
+//! Event Viewer: the messages of the system for people.
 //!
-//! Reads log files produced by logd (/System/logs/system.log and rotated files)
-//! and presents them in a sortable, filterable DataGrid with a detail pane.
+//! This file builds the window and connects its parts. `libsyslog` reads and
+//! sorts the messages, `sources` opens the files with the rights of the user,
+//! `sidebar`, `list` and `details` show them, `commands` copies and exports.
 
 #![no_std]
 #![no_main]
 
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-use anyos_std::i18n;
+use anyos_std::{i18n, String, Vec};
 use libanyui_client as ui;
+use libsyslog::{Filter, Level, Stamp, Store, View};
 use ui::Widget;
+
+mod commands;
+mod details;
+mod list;
+mod sidebar;
+mod sources;
 
 anyos_std::entry!(main);
 
-// ── Constants ────────────────────────────────────────────────────────────────
+/// How often the size of the log is looked at. Nothing is read if it is the same.
+const LOOK_MS: u32 = 2000;
+const LEVELS: [Level; 4] = [Level::Info, Level::Warning, Level::Error, Level::Technical];
 
-const LOG_DIR: &str = "/System/logs";
-const WIN_W: u32 = 800;
-const WIN_H: u32 = 520;
-const TOOLBAR_H: u32 = ui::bars::TOOLBAR_H;
-const DETAIL_H: u32 = 100;
-
-// ── Parsed log entry ─────────────────────────────────────────────────────────
-
-struct LogEntry {
-    timestamp: String,
-    level: String,
-    source: String,
-    message: String,
-}
-
-// ── Application state ────────────────────────────────────────────────────────
-
-struct App {
-    /// All parsed log entries (newest first).
-    entries: Vec<LogEntry>,
-    /// Filtered view indices into `entries`.
-    filtered: Vec<usize>,
-    /// Current level filter: 0=All, 1=Error, 2=Warn, 3=Info, 4=Kern, 5=Debug.
-    filter_level: u32,
-    /// Current search text (lowercase).
-    search_text: String,
-    /// DataGrid control.
-    grid: ui::DataGrid,
-    /// Detail label.
-    detail: ui::Label,
-    /// Status bar label.
+pub struct App {
+    win: ui::Window,
+    store: Store,
+    view: View,
+    filter: Filter,
+    /// Index of the chosen time: any, last hour, today, 24 hours, 7 days.
+    period: u32,
+    reader: sources::Reader,
+    paused: bool,
+    readable: bool,
+    sidebar: sidebar::Sidebar,
+    list: list::List,
+    details: details::Details,
+    pause: ui::IconButton,
+    level: ui::DropDown,
+    period_box: ui::DropDown,
+    program: ui::DropDown,
+    /// Numbers of the programs in the order of the box.
+    programs: Vec<u16>,
+    search: ui::SearchField,
     status: ui::Label,
+    menu: Option<ui::MenuBar>,
 }
 
 anyos_std::global_app_state!(App);
 
-// ── Log file parsing ─────────────────────────────────────────────────────────
+/// The translation as a text of its own, for `libsyslog`.
+pub fn tr(text: &str) -> String {
+    i18n::t(text).into()
+}
 
-/// Parse a single log line.
-/// Format: `[YYYY-MM-DD HH:MM:SS] LEVEL source: message`
-fn parse_log_line(line: &str) -> Option<LogEntry> {
-    let line = line.trim();
-    if line.len() < 22 || !line.starts_with('[') {
-        return None;
-    }
+pub fn now() -> Stamp {
+    let t = anyos_std::timezone::now();
+    Stamp::new(t.year as u32, t.month as u32, t.day as u32, t.hour as u32, t.minute as u32, t.second as u32).unwrap_or_default()
+}
 
-    // The time "[YYYY-MM-DD HH:MM:SS]", written for people with the seconds.
-    let close = line.find(']')?;
-    let stored = &line[1..close];
-    let timestamp = format!("{}{}", i18n::stored_time(stored), stored.get(16..19).unwrap_or(""));
-
-    let rest = line[close + 1..].trim_start();
-    if rest.is_empty() {
-        return None;
-    }
-
-    // Extract level (first whitespace-delimited word)
-    let level_end = rest.find(' ').unwrap_or(rest.len());
-    let level = String::from(&rest[..level_end]);
-
-    let rest = rest[level_end..].trim_start();
-
-    // Extract source and message: `source: message`
-    let (source, message) = if let Some(colon_pos) = rest.find(": ") {
-        (
-            String::from(&rest[..colon_pos]),
-            String::from(&rest[colon_pos + 2..]),
-        )
-    } else {
-        (String::from(""), String::from(rest))
+/// The chosen filter changed: look through all messages again.
+fn refilter() {
+    let a = app();
+    let now = now();
+    a.filter.since = match a.period {
+        1 => Some(now.minus(3600)),
+        2 => Some(now.day_start()),
+        3 => Some(now.minus(libsyslog::stamp::DAY)),
+        4 => Some(now.minus(7 * libsyslog::stamp::DAY)),
+        _ => None,
     };
-
-    Some(LogEntry {
-        timestamp,
-        level,
-        source,
-        message,
-    })
+    let chosen = a.list.chosen(a);
+    a.view.clear();
+    a.view.update(&a.store, &a.filter);
+    list::rebuilt(chosen);
+    refresh_status();
 }
 
-/// Read and parse all log files (system.log, system.log.1, etc.).
-/// Returns entries with newest first.
-fn load_log_files() -> Vec<LogEntry> {
-    let mut entries = Vec::new();
-
-    // Read current log file first (has newest entries)
-    load_single_file(&format!("{}/system.log", LOG_DIR), &mut entries);
-
-    // Read rotated files (older entries)
-    for i in 1..=8 {
-        let path = format!("{}/system.log.{}", LOG_DIR, i);
-        let before = entries.len();
-        load_single_file(&path, &mut entries);
-        if entries.len() == before {
-            break; // No more rotated files
-        }
-    }
-
-    // Reverse so newest entries are first
-    entries.reverse();
-    entries
+/// Shows what the store has got since the last call.
+fn show_new() {
+    let a = app();
+    let before = a.store.generation();
+    let chosen = a.list.chosen(a);
+    let moved = a.view.update(&a.store, &a.filter) == Some(0) && before != a.list.generation;
+    a.list.generation = before;
+    if moved { list::rebuilt(chosen) } else { list::grown() }
+    a.sidebar.update(&a.store);
+    fill_programs();
+    refresh_status();
 }
 
-/// Parse a single log file and append entries to the vector.
-fn load_single_file(path: &str, entries: &mut Vec<LogEntry>) {
-    if let Ok(content) = anyos_std::fs::read_to_string(path) {
-        for line in content.split('\n') {
-            if let Some(entry) = parse_log_line(line) {
-                entries.push(entry);
-            }
-        }
-    }
-}
-
-// ── Filtering ────────────────────────────────────────────────────────────────
-
-/// Level name for filter index.
-fn level_matches(entry_level: &str, filter: u32) -> bool {
-    match filter {
-        0 => true, // All
-        1 => entry_level == "ERROR",
-        2 => entry_level == "WARN",
-        3 => entry_level == "INFO",
-        4 => entry_level == "KERN",
-        5 => entry_level == "DEBUG",
-        _ => true,
-    }
-}
-
-/// Apply current filters and rebuild the filtered index list.
-fn apply_filters(a: &mut App) {
-    a.filtered.clear();
-    for (i, entry) in a.entries.iter().enumerate() {
-        if !level_matches(&entry.level, a.filter_level) {
-            continue;
-        }
-        if !a.search_text.is_empty() {
-            // Simple case-insensitive substring search
-            let haystack_src = to_lower(&entry.source);
-            let haystack_msg = to_lower(&entry.message);
-            let haystack_lvl = to_lower(&entry.level);
-            if !haystack_src.contains(a.search_text.as_str())
-                && !haystack_msg.contains(a.search_text.as_str())
-                && !haystack_lvl.contains(a.search_text.as_str())
-            {
-                continue;
-            }
-        }
-        a.filtered.push(i);
-    }
-}
-
-/// Simple ASCII lowercase conversion.
-fn to_lower(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b >= b'A' && b <= b'Z' {
-            out.push((b + 32) as char);
-        } else {
-            out.push(b as char);
-        }
-    }
-    out
-}
-
-// ── DataGrid population ─────────────────────────────────────────────────────
-
-/// Only entries that need attention have a symbol.
-fn level_mark(level: &str) -> ui::Mark {
-    match level {
-        "ERROR" => ui::Mark::Error,
-        "WARN" => ui::Mark::Warning,
-        _ => ui::Mark::None,
-    }
-}
-
-/// Populate the DataGrid from the filtered entries.
-fn populate_grid(a: &App) {
-    let count = a.filtered.len();
-
-    // Build row data
-    let mut rows: Vec<Vec<&str>> = Vec::with_capacity(count);
-    for &idx in &a.filtered {
-        let e = &a.entries[idx];
-        rows.push(alloc::vec![
-            e.timestamp.as_str(),
-            e.level.as_str(),
-            e.source.as_str(),
-            e.message.as_str(),
-        ]);
-    }
-    a.grid.set_data(&rows);
-
-    let secondary = ui::theme::colors().text_secondary;
-    let mut colors = Vec::with_capacity(count * 4);
-    let mut marks = Vec::with_capacity(count * 4);
-    for &idx in &a.filtered {
-        let mark = level_mark(&a.entries[idx].level);
-        // The level column
-        colors.extend([0, if mark == ui::Mark::None { secondary } else { 0 }, 0, 0]);
-        marks.extend([ui::Mark::None, mark, ui::Mark::None, ui::Mark::None]);
-    }
-    a.grid.set_cell_colors(&colors);
-    a.grid.set_cell_marks(&marks);
-
-    // Update status bar
-    let total = a.entries.len();
-    let shown = a.filtered.len();
-    if a.filter_level == 0 && a.search_text.is_empty() {
-        a.status
-            .set_text(&format!("{} {}", total, i18n::t(if total == 1 { "event" } else { "events" })));
-    } else {
-        a.status.set_text(&format!(
-            "{} {} {} {}",
-            shown,
-            i18n::t("of"),
-            total,
-            i18n::t("events")
-        ));
-    }
-}
-
-/// Show detail for a selected row.
-fn show_detail(a: &App, row_index: u32) {
-    if (row_index as usize) >= a.filtered.len() {
-        a.detail.set_text("");
+/// The names in the box follow the messages.
+fn fill_programs() {
+    let a = app();
+    let known = a.store.programs();
+    if known.len() == a.programs.len() && !a.programs.is_empty() {
         return;
     }
-    let idx = a.filtered[row_index as usize];
-    let e = &a.entries[idx];
-    let detail = format!("{} {} {}: {}", e.timestamp, e.level, e.source, e.message);
-    a.detail.set_text(&detail);
+    let mut items = tr("All programs");
+    a.programs.clear();
+    for (number, name) in known {
+        items.push('|');
+        items.push_str(&name.replace('|', "/"));
+        a.programs.push(number);
+    }
+    a.program.set_items(&items);
+    let at = a.filter.program.and_then(|p| a.programs.iter().position(|&q| q == p)).map_or(0, |i| i as u32 + 1);
+    a.program.set_selected_index(at);
 }
 
-// ── Reload ───────────────────────────────────────────────────────────────────
-
-/// Reload log files and refresh the view.
-fn reload() {
+fn refresh_status() {
     let a = app();
-    a.entries = load_log_files();
-    apply_filters(a);
-    populate_grid(a);
-    a.detail.set_text("");
+    let shown = a.view.messages() as u64;
+    let mut text = i18n::count(shown, "1 message", "{} messages [few]", "{} messages");
+    if a.paused {
+        text.push_str(" · ");
+        text.push_str(i18n::t("Paused"));
+    }
+    a.status.set_text(&text);
+    a.list.grid.set_empty_text(i18n::t(if !a.readable {
+        "The system log cannot be read."
+    } else if a.filter.section == libsyslog::Section::Crashes && !a.filter.searches() {
+        "No program crashed."
+    } else {
+        "No messages match this selection."
+    }));
 }
 
-// ── Main ─────────────────────────────────────────────────────────────────────
+fn look() {
+    let a = app();
+    if a.paused {
+        return;
+    }
+    match a.reader.poll(&mut a.store) {
+        libsyslog::follow::Outcome::New => {
+            a.readable = true;
+            show_new();
+        }
+        libsyslog::follow::Outcome::Nothing | libsyslog::follow::Outcome::Missing => {}
+    }
+}
+
+/// Reads everything anew.
+pub fn reload() {
+    let a = app();
+    a.store = Store::default();
+    a.readable = a.reader.start(&mut a.store) != libsyslog::follow::Outcome::Missing;
+    // Numbers of programs belong to the former store.
+    a.filter.program = None;
+    a.programs.clear();
+    a.sidebar.update(&a.store);
+    fill_programs();
+    refilter();
+}
+
+pub fn set_paused(paused: bool) {
+    let a = app();
+    if a.paused == paused {
+        return;
+    }
+    a.paused = paused;
+    let (glyph, tip) = if paused { ("player-play", "Continue (Ctrl+P)") } else { ("player-pause", "Pause (Ctrl+P)") };
+    a.pause.set_system_icon(glyph, ui::IconType::Outline, ui::theme::colors().text, 19);
+    a.pause.set_tooltip(i18n::t(tip));
+    commands::check(commands::PAUSE, paused);
+    if paused { refresh_status() } else { look(); refresh_status() }
+}
+
+pub fn set_level(index: u32) {
+    let a = app();
+    a.filter.least = LEVELS[index as usize % LEVELS.len()];
+    for (i, item) in commands::LEVEL_ITEMS.enumerate() {
+        commands::check(item, i as u32 == index);
+    }
+    if a.level.selected_index() != index {
+        a.level.set_selected_index(index);
+    }
+    refilter();
+}
 
 fn main() {
     if !ui::init() {
@@ -270,222 +186,75 @@ fn main() {
         return;
     }
     i18n::init();
+    let t = i18n::t;
 
-    // ── Window ──
-    let win = ui::Window::new(i18n::t("Event Viewer"), -1, -1, WIN_W, WIN_H);
-    win.set_min_size(640, 360);
+    let win = ui::Window::new(t("Event Viewer"), -1, -1, 1040, 660);
+    win.set_min_size(760, 420);
 
-    // ── Toolbar ──
     let toolbar = ui::bars::toolbar(&win);
-    let btn_refresh = toolbar.add_tool("refresh", i18n::t("Refresh"));
-
+    let pause = toolbar.add_tool("player-pause", t("Pause (Ctrl+P)"));
+    pause.on_click(|_| set_paused(!app().paused));
+    toolbar.add_tool("arrow-bar-to-down", t("Newest message (Ctrl+End)")).on_click(|_| list::newest());
     toolbar.add_separator();
-
-    let seg_items = format!(
-        "{}|{}|{}|{}|{}|{}",
-        i18n::t("All"),
-        i18n::t("Errors"),
-        i18n::t("Warnings"),
-        i18n::t("Info"),
-        i18n::t("Kernel"),
-        i18n::t("Debug")
-    );
-    let seg_level = ui::SegmentedControl::new(&seg_items);
-    seg_level.set_size(470, 30);
-    toolbar.add(&seg_level);
-
+    toolbar.add_tool("copy", t("Copy (Ctrl+C)")).on_click(|_| commands::copy());
+    toolbar.add_tool("table-export", t("Export (Ctrl+S)")).on_click(|_| commands::export());
     toolbar.add_separator();
-
+    let choice = |items: &[&str], width: u32| {
+        let items: Vec<&str> = items.iter().map(|item| t(item)).collect();
+        let choice = ui::DropDown::new(&items.join("|"));
+        choice.set_size(width, ui::bars::FIELD_H);
+        toolbar.add(&choice);
+        choice
+    };
+    let level = choice(&["Without technical details", "Warnings and errors", "Only errors", "With technical details"], 208);
+    level.on_selection_changed(|e| set_level(e.index));
+    let period_box = choice(&["Any time", "Last hour", "Today", "Last 24 hours", "Last 7 days"], 156);
+    period_box.on_selection_changed(|e| {
+        app().period = e.index;
+        refilter();
+    });
+    let program = choice(&["All programs"], 160);
+    program.on_selection_changed(|e| {
+        let a = app();
+        a.filter.program = (e.index as usize).checked_sub(1).and_then(|i| a.programs.get(i)).copied();
+        refilter();
+    });
     let search = ui::SearchField::new();
-    search.set_placeholder(i18n::t("Search..."));
-    search.set_size(140, 30);
+    search.set_placeholder(t("Search"));
+    search.set_size(190, ui::bars::FIELD_H);
+    search.on_text_changed(|e| {
+        app().filter.search(&e.text(), &tr);
+        refilter();
+    });
     toolbar.add(&search);
 
-    // ── Theme colors ──
-    let tc = ui::theme::colors();
-
-    // ── Status bar (bottom) ──
     let status_bar = ui::bars::status_bar(&win);
-    let status_label = ui::bars::status_text(&status_bar, ui::DOCK_FILL, 600, ui::TEXT_ALIGN_LEFT);
-    status_label.set_text(i18n::t("Loading..."));
+    let status = ui::bars::status_text(&status_bar, ui::DOCK_FILL, 600, ui::TEXT_ALIGN_LEFT);
 
-    // ── Detail pane (above status bar) ──
-    let detail_view = ui::View::new();
-    detail_view.set_dock(ui::DOCK_BOTTOM);
-    detail_view.set_size(WIN_W, DETAIL_H);
-    detail_view.set_color(tc.editor_bg);
-    detail_view.set_padding(12, 8, 12, 8);
-    win.add(&detail_view);
-
-    let detail_title = ui::Label::new(i18n::t("Details"));
-    detail_title.set_position(12, 8);
-    detail_title.set_size(100, 16);
-    detail_title.set_text_color(tc.text_secondary);
-    detail_title.set_font_size(11);
-    detail_view.add(&detail_title);
-
-    let detail_label = ui::Label::new("");
-    detail_label.set_position(12, 30);
-    detail_label.set_size(WIN_W - 24, DETAIL_H - 40);
-    detail_label.set_text_color(tc.text);
-    detail_label.set_font_size(12);
-    detail_label.set_font(4); // Monospace
-    detail_view.add(&detail_label);
-
-    // ── Separator between grid and detail ──
-    let sep = ui::Divider::new();
-    sep.set_dock(ui::DOCK_BOTTOM);
-    sep.set_size(WIN_W, 1);
-    win.add(&sep);
-
-    // ── DataGrid (fills remaining space) ──
-    let grid = ui::DataGrid::new(WIN_W, WIN_H - TOOLBAR_H - DETAIL_H - 28 - 1);
-    grid.set_empty_text(i18n::t("No events"));
-    grid.set_dock(ui::DOCK_FILL);
-    grid.set_row_height(20);
-    grid.set_header_height(24);
-    grid.set_font_size(12);
-    grid.set_font(4); // Monospace for log data
-
-    let cols = alloc::vec![
-        ui::ColumnDef::new(i18n::t("Time")).width(170),
-        ui::ColumnDef::new(i18n::t("Level")).width(92),
-        ui::ColumnDef::new(i18n::t("Source")).width(100),
-        ui::ColumnDef::new(i18n::t("Message")).width(450).fill(),
-    ];
-    grid.set_columns(&cols);
-    win.add(&grid);
-
-    // ── Initialize app state ──
-    let entries = load_log_files();
-    let entry_count = entries.len();
-    let mut filtered = Vec::with_capacity(entry_count);
-    for i in 0..entry_count {
-        filtered.push(i);
-    }
+    let sidebar = sidebar::Sidebar::new(&win);
+    // The list takes what the details leave. The user can move the border.
+    let split = ui::SplitView::new();
+    split.set_dock(ui::DOCK_FILL);
+    split.set_orientation(ui::ORIENTATION_VERTICAL);
+    split.set_split_ratio(68);
+    split.set_min_split(30);
+    split.set_max_split(85);
+    win.add(&split);
+    let list = list::List::new(&split);
+    let details = details::Details::new(&split);
 
     unsafe {
         APP = Some(App {
-            entries,
-            filtered,
-            filter_level: 0,
-            search_text: String::new(),
-            grid,
-            detail: detail_label,
-            status: status_label,
+            win, store: Store::default(), view: View::default(), filter: Filter::default(), period: 0,
+            reader: sources::Reader::default(), paused: false, readable: true, sidebar, list, details, pause, level, period_box, program,
+            programs: Vec::new(), search, status, menu: None,
         });
     }
+    commands::menu();
+    details::show(None);
+    reload();
 
-    // Initial grid population
-    populate_grid(app());
-
-    // ── Event handlers ──
-
-    // Refresh button
-    btn_refresh.on_click(|_| {
-        reload();
-    });
-
-    // Level filter
-    seg_level.on_active_changed(|e| {
-        let a = app();
-        a.filter_level = e.index;
-        apply_filters(a);
-        populate_grid(a);
-        a.detail.set_text("");
-    });
-
-    // Search field — filter on each keystroke
-    search.on_text_changed(|e| {
-        let text = e.text();
-        let a = app();
-        a.search_text = to_lower(&text);
-        apply_filters(a);
-        populate_grid(a);
-        a.detail.set_text("");
-    });
-
-    // Grid row selection
-    app().grid.on_selection_changed(|e| {
-        show_detail(app(), e.index);
-    });
-
-    // ── Menu bar ──
-    let mut mb = ui::MenuBarBuilder::new()
-        .menu(i18n::t("File"))
-        .item(1, i18n::t("Refresh"), 0)
-        .separator()
-        .item(2, i18n::t("Quit"), 0)
-        .end_menu()
-        .menu(i18n::t("View"))
-        .item(10, i18n::t("All"), 0)
-        .item(11, i18n::t("Errors"), 0)
-        .item(12, i18n::t("Warnings"), 0)
-        .item(13, i18n::t("Info"), 0)
-        .item(14, i18n::t("Kernel"), 0)
-        .item(15, i18n::t("Debug"), 0)
-        .end_menu();
-    let menu_data = mb.build();
-    let menu = ui::MenuBar::set(win.id(), menu_data);
-    menu.on_item(move |e| match e.item_id {
-        1 => reload(),
-        2 => ui::quit(),
-        10 => {
-            seg_level.set_state(0);
-            let a = app();
-            a.filter_level = 0;
-            apply_filters(a);
-            populate_grid(a);
-            a.detail.set_text("");
-        }
-        11 => {
-            seg_level.set_state(1);
-            let a = app();
-            a.filter_level = 1;
-            apply_filters(a);
-            populate_grid(a);
-            a.detail.set_text("");
-        }
-        12 => {
-            seg_level.set_state(2);
-            let a = app();
-            a.filter_level = 2;
-            apply_filters(a);
-            populate_grid(a);
-            a.detail.set_text("");
-        }
-        13 => {
-            seg_level.set_state(3);
-            let a = app();
-            a.filter_level = 3;
-            apply_filters(a);
-            populate_grid(a);
-            a.detail.set_text("");
-        }
-        14 => {
-            seg_level.set_state(4);
-            let a = app();
-            a.filter_level = 4;
-            apply_filters(a);
-            populate_grid(a);
-            a.detail.set_text("");
-        }
-        15 => {
-            seg_level.set_state(5);
-            let a = app();
-            a.filter_level = 5;
-            apply_filters(a);
-            populate_grid(a);
-            a.detail.set_text("");
-        }
-        _ => {}
-    });
-
-    // Auto-refresh every 10 seconds
-    ui::set_timer(10_000, || {
-        reload();
-    });
-
-    // ── Run ──
+    ui::set_timer(LOOK_MS, look);
+    app().list.grid.focus();
     ui::run();
 }
