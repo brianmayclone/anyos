@@ -351,7 +351,11 @@ unsafe extern "win64" fn work_queue(p: *mut u8, run: u64, _queue: u32, argument:
     kernel::spawn(work_run as *const () as u64, p as u64, 0);
 }
 unsafe extern "win64" fn work_run(p: *mut u8, _: u64) {
-    call!(field::<u64>(p, 0x08), field::<u64>(p, 0), field::<u64>(p, 0x10), p);
+    // The driver frees the item in its routine.
+    let argument: u64 = field(p, 0x10);
+    super::trace::work("begins", argument);
+    call!(field::<u64>(p, 0x08), field::<u64>(p, 0), argument, p);
+    super::trace::work("ends", argument);
 }
 
 // ---- memory for devices -------------------------------------------------------------------------------
