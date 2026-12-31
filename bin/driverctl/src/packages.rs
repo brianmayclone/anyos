@@ -1,7 +1,7 @@
 //! Windows driver packages. `libdevices` finds, checks and stores them. The
 //! work runs as root, so for other accounts this program starts itself again
 //! through the question for an administrator.
-use anyos_std::{authorization, format, println, process, sys, String};
+use anyos_std::{authorization, format, println, process, sys, String, Vec};
 use libdevices::{
     display,
     model::Hardware,
@@ -111,9 +111,14 @@ pub fn setup(path: &str) -> ! {
         process::exit(FAILED);
     }
     let mut end = NO_DEVICE;
+    // Two equal cards share one package.
+    let mut stored = Vec::new();
     for t in sys::driver_targets().into_iter().filter(|t| !t.usb) {
         let [bus, slot, function] = t.place;
         let Some(d) = device(&format!("{bus:02x}:{slot:02x}.{function}")) else { continue };
+        if stored.contains(&d.id) {
+            continue;
+        }
         let found = windows::search(folder, d.hw, &d.board).into_iter().find_map(|c| match c {
             Candidate::Windows(p) if p.inf().eq_ignore_ascii_case(path) => Some(p),
             _ => None,
@@ -127,8 +132,9 @@ pub fn setup(path: &str) -> ! {
             process::exit(UNSIGNED);
         }
         // The order for a test names the old driver.
-        let stored = display::cancel(d.id).and_then(|_| package.replace(d.id));
-        end = if done(stored.map(|_| display::stored())) { 0 } else { FAILED };
+        let result = display::cancel(d.id).and_then(|_| package.replace(d.id));
+        stored.push(d.id);
+        end = if done(result.map(|_| display::stored())) { 0 } else { FAILED };
         if end != 0 {
             break;
         }
