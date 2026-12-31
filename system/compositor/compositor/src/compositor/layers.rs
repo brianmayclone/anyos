@@ -265,6 +265,16 @@ impl Compositor {
         }
     }
 
+    /// Put a layer directly under another one.
+    pub(crate) fn place_below(&mut self, id: u32, other: u32) {
+        let Some(from) = self.layer_index(id) else { return };
+        let layer = self.layers.remove(from);
+        let to = self.layer_index(other).unwrap_or(self.layers.len());
+        self.layers.insert(to, layer);
+        self.blur_generation = self.blur_generation.wrapping_add(1);
+        self.push_damage(self.layers[to].damage_bounds());
+    }
+
     /// Fade a layer together with its shadow. The caller moves it separately.
     pub(crate) fn set_layer_opacity(&mut self, id: u32, opacity: u8) {
         if let Some(idx) = self.layer_index(id) {

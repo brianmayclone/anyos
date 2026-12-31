@@ -239,7 +239,7 @@ fn summary(q: &Queue, offered: usize) -> (String, String) {
     }
     if q.busy() {
         let title = match q.progress {
-            Some(n) => format!("{}  ·  {}%", t("Installing updates…"), n),
+            Some(n) => format!("{}  ·  {} %", t("Installing updates…"), n),
             None => t("Installing updates…").into(),
         };
         return (title, t("Keep your computer turned on.").into());

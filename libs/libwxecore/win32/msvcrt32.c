@@ -16,6 +16,10 @@ u16 ***__p__wenviron(void);
 u16 **_get_initial_wide_environment(void);
 char *__stdcall GetCommandLineA(void);
 u16 *__stdcall GetCommandLineW(void);
+int __stdcall SetEnvironmentVariableA(const char *, const char *);
+int *_errno(void);
+void *malloc(size_t);
+void free(void *);
 
 // The start code of every program calls __set_app_type before anything else.
 // It fills the command line that WinMain programs read as a variable.
@@ -68,4 +72,36 @@ CRT const u16 *wcsstr(const u16 *text, const u16 *part) {
         if (!part[n]) return text;
         if (!*text) return NULL;
     }
+}
+CRT int __lconv_init(void) { return 0; } // localeconv needs no preparation
+CRT u32 *__doserrno(void) { return &SYSTEM_ERRNO; }
+
+// Old programs and libraries look into the table of open files for the kind of
+// a handle. All handles are binary files here, as in msvcrt64.c.
+typedef struct {
+    int handle;
+    char state, peeked;
+    int locked;
+    u32 lock[6];
+    char kind, line_ends[2];
+} OpenFile;
+_Static_assert(sizeof(OpenFile) == 40, "ioinfo of msvcrt.dll");
+enum { FILES = 32, TABLES = 64 };
+static OpenFile binary[FILES];
+CRT OpenFile *__pioinfo[TABLES] = {[0 ... TABLES - 1] = binary};
+
+// "NAME=text" sets a variable, "NAME=" removes it.
+CRT int _putenv(const char *text) {
+    size_t at = 0, end;
+    while (text && text[at] && text[at] != '=') ++at;
+    if (!text || !at || !text[at]) return *_errno() = 22, -1;
+    for (end = at; text[end];) ++end;
+    char *name = malloc(end + 1);
+    if (!name) return *_errno() = 12, -1;
+    __builtin_memcpy(name, text, end + 1);
+    name[at] = 0;
+    // Removing a variable that does not exist is no failure.
+    const int ok = SetEnvironmentVariableA(name, at + 1 < end ? name + at + 1 : NULL) || at + 1 == end;
+    free(name);
+    return ok ? 0 : (*_errno() = 22, -1);
 }

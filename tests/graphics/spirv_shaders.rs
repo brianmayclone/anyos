@@ -76,7 +76,7 @@ fn every_shader_of_forger_is_valid() {
     let lit = traced::shader(&land).unwrap();
     for (name, source) in [
         ("terrain", rich::VS_TERRAIN), ("layered", &near), ("tint", rich::VS_TINT), ("screen", rich::VS_SCREEN),
-        ("shore", rich::VS_SHORE), ("ice", rich::VS_ICE), ("block", plain::VS_BLOCK), ("shadow", plain::VS_SHADOW), ("sky", plain::VS_SKY),
+        ("shore", rich::VS_SHORE), ("ice", rich::VS_ICE), ("block", plain::VS_BLOCK), ("shadow", plain::VS_SHADOW), ("boughs", rich::VS_SHADOW), ("sky", plain::VS_SKY),
         ("glass", plain::VS_GLASS), ("water", plain::VS_WATER), ("mirror", plain::VS_MIRROR), ("fall", plain::VS_FALL), ("smoke", plain::VS_SMOKE),
     ] {
         check(name, source, types::GL_VERTEX_SHADER);

@@ -691,7 +691,8 @@ chamber, the chest and the map (`[forger/reload] charts same=true`).
 `--front` looks to where a storm front comes up, breaks and stays. `--ice`
 lets a lake freeze over, cuts a hole and breaks through in the thaw. `--burrow`
 goes down a pit into a tunnel, by day alone and with a torch, and ends at a
-shore. `--story=flock` shows sheep and wolves, `--story=glass` a house of glass
+shore. `--hillside` digs into slopes, stands close to the wall and looks along
+it, where only rock may be seen. `--story=flock` shows sheep and wolves, `--story=glass` a house of glass
 in winter and the mail train. `--peaks`
 shows distant mountains for eight seconds each at noon, with a low sun in the
 south and in the north, at night, before a front and in the storm. `--ship

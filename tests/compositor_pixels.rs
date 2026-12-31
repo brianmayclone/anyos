@@ -87,6 +87,8 @@ pub mod display {
 }
 #[path = "../system/compositor/compositor/src/compositor/mod.rs"]
 mod compositor;
+#[path = "../system/compositor/compositor/src/desktop/snap_zones.rs"]
+mod snap_zones;
 use compositor::{Compositor, Rect};
 const WIDTH: u32 = 131;
 const PITCH: u32 = 141;
@@ -1017,4 +1019,115 @@ fn hidden_banners_stay_parked_and_dialogs_do_not_count_as_hidden() {
     // A dialog beyond the right edge after the desktop became smaller.
     assert!(!work_area::parked(Rect::new(1500, 900, 564, 300)));
     assert!(!work_area::parked(Rect::new(-20, 40, 564, 300)));
+}
+
+/// A layer that fades is as transparent on the second screen as on the first.
+#[test]
+fn secondary_scanout_draws_fading_layers() {
+    let (_primary, mut c) = scene();
+    let mut fb = vec![SENTINEL; (PITCH * HEIGHT) as usize];
+    c.outputs.push(beside(&mut fb, 0));
+    let id = paint(&mut c, WIDTH as i32 + 10, 10, 40, 30, 0xFFFFFFFF, false, 0);
+    let at = (20 * PITCH + 20) as usize;
+    let mut last = 0;
+    for opacity in [0, 90, 180, 255] {
+        c.set_layer_opacity(id, opacity);
+        c.compose();
+        c.render_secondary_outputs();
+        let red = fb[at] >> 16 & 255;
+        assert!(opacity == 0 || red > last, "{opacity}: {red} after {last}");
+        last = red;
+    }
+    assert_eq!(fb[at] & 0xFFFFFF, 0xFFFFFF);
+}
+
+#[test]
+fn a_layer_goes_directly_below_another_one() {
+    let (_fb, mut c) = scene();
+    let low = paint(&mut c, 10, 10, 30, 30, 0xFF0000FF, false, 0);
+    let high = paint(&mut c, 10, 10, 20, 30, 0xFF00FF00, false, 0);
+    let new = paint(&mut c, 10, 10, 30, 30, 0xFFFF0000, false, 0);
+    c.place_below(new, high);
+    c.compose();
+    let order: Vec<u32> = c.layers.iter().map(|l| l.id).collect();
+    assert_eq!(order[order.len() - 3..], [low, new, high]);
+    c.place_below(low, 9999);
+    assert_eq!(c.layers.last().unwrap().id, low);
+}
+
+#[test]
+fn zones_at_the_edges_of_every_screen() {
+    use snap_zones::{place, zone, Reach, Zone};
+    let reach = Reach { side: 20, top: 6, corner: 56 };
+    let (left, right) = (Rect::new(0, 0, 1600, 900), Rect::new(1600, 0, 1280, 800));
+    let alone = |at| zone(left, core::iter::empty(), at, reach);
+    assert_eq!(alone((0, 400)), Some(Zone::Left));
+    assert_eq!(alone((19, 400)), Some(Zone::Left));
+    assert_eq!(alone((20, 400)), None);
+    assert_eq!(alone((1599, 400)), Some(Zone::Right));
+    assert_eq!(alone((3, 10)), Some(Zone::TopLeft));
+    assert_eq!(alone((1599, 899)), Some(Zone::BottomRight));
+    assert_eq!(alone((800, 0)), Some(Zone::Full));
+    assert_eq!(alone((800, 899)), None);
+    // Between two screens is a way through.
+    let two = |screen, other, at| zone(screen, core::iter::once(other), at, reach);
+    assert_eq!(two(left, right, (1599, 400)), None);
+    assert_eq!(two(right, left, (1600, 400)), None);
+    assert_eq!(two(right, left, (2879, 400)), Some(Zone::Right));
+    // The second screen is lower. Beside it nothing is behind the edge.
+    assert_eq!(two(left, right, (1599, 850)), Some(Zone::BottomRight));
+
+    let area = Rect::new(0, 25, 1601, 801);
+    let parts = [Zone::TopLeft, Zone::TopRight, Zone::BottomLeft, Zone::BottomRight].map(|z| place(area, z));
+    for (i, a) in parts.iter().enumerate() {
+        assert!(area.fully_contains(a));
+        assert!(parts[i + 1..].iter().all(|b| a.intersect(b).is_none()));
+    }
+    assert_eq!(place(area, Zone::Full), area);
+}
+
+#[test]
+fn preview_pane_is_symmetric_and_reaches_its_place() {
+    use snap_zones::{between, paint};
+    let (from, to) = (Rect::new(40, 60, 300, 200), Rect::new(6, 31, 788, 860));
+    assert_eq!(between(from, to, 0.0), from);
+    assert_eq!(between(from, to, 1.0), to);
+    for (w, h) in [(1, 1), (3, 9), (24, 24), (90, 61)] {
+        let mut pixels = vec![SENTINEL; (w * h) as usize];
+        paint(&mut pixels, (w, h), 10, 2, 0x40C8CCD4, 0xA6E4E6EA);
+        assert!(pixels.iter().all(|&p| p != SENTINEL));
+        for y in 0..h {
+            for x in 0..w {
+                let p = |x: u32, y: u32| pixels[(y * w + x) as usize];
+                assert_eq!(p(x, y), p(w - 1 - x, y));
+                assert_eq!(p(x, y), p(x, h - 1 - y));
+            }
+        }
+        if w == 90 {
+            assert_eq!(pixels[0] >> 24, 0);
+            assert_eq!(pixels[(30 * w) as usize], 0xA6E4E6EA);
+            assert_eq!(pixels[(30 * w + 45) as usize], 0x40C8CCD4);
+        }
+    }
+}
+
+#[test]
+fn window_pictures_shrink_without_losing_colour_or_leaving_the_source() {
+    use snap_zones::shrink;
+    let plain = vec![0xFF3C78B4u32; 90 * 61];
+    let ramp: Vec<u32> = (0..90 * 61).map(|i| 0xFF000000 | (i % 90) * 2).collect();
+    for to in [(90, 61), (89, 60), (45, 30), (7, 5), (1, 1), (200, 3)] {
+        let mut out = vec![SENTINEL; (to.0 * to.1) as usize];
+        shrink(&plain, (90, 61), &mut out, to);
+        assert!(out.iter().all(|&p| p == 0xFF3C78B4), "{to:?}");
+        shrink(&ramp, (90, 61), &mut out, to);
+        assert!(out[..to.0 as usize].windows(2).all(|p| p[0] <= p[1]), "{to:?}");
+    }
+    let mut same = vec![0; 90 * 61];
+    shrink(&ramp, (90, 61), &mut same, (90, 61));
+    assert!(same == ramp);
+    // A picture that does not fit its size is left alone.
+    let mut out = [SENTINEL; 4];
+    shrink(&plain[1..], (90, 61), &mut out, (2, 2));
+    assert_eq!(out, [SENTINEL; 4]);
 }

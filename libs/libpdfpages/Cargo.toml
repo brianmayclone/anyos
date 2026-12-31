@@ -1,0 +1,25 @@
+[package]
+name = "libpdfpages"
+version = "0.1.0"
+edition = "2021"
+description = "A PDF file in the page view: tools, notes, forms, text and search"
+
+[features]
+# Tests and tools on the development machine.
+host = ["libpages/host", "libpdf/host", "libpdfedit/host", "libpdfraster/host"]
+
+[dependencies]
+libpages = { path = "../libpages", default-features = false }
+libpdf = { path = "../libpdf" }
+libpdfedit = { path = "../libpdfedit" }
+libpdfraster = { path = "../libpdfraster" }
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

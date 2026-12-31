@@ -7,6 +7,11 @@ u32 WIN(DwmIsCompositionEnabled, 4) DwmIsCompositionEnabled(int *enabled) {
     *enabled = 0;
     return 0;
 }
+// Since Windows 8 the call has no effect and reports success.
+u32 WIN(DwmEnableComposition, 4) DwmEnableComposition(u32 action) {
+    (void)action;
+    return 0;
+}
 u32 WIN(DwmFlush, 0) DwmFlush(void) {
     return 0x80263001; // DWM_E_COMPOSITIONDISABLED
 }

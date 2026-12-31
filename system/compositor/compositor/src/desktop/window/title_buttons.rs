@@ -87,7 +87,7 @@ pub(crate) fn monitor_btn_x_at(window_full_w: u32, slot: u32) -> i32 {
 }
 
 /// Render one monitor-send button at the given X. The button shows a
-/// stylised display icon plus the target output id as a single digit.
+/// stylised display icon plus the number of the target display.
 pub(crate) fn render_monitor_btn(
     pixels: &mut [u32],
     stride: u32,
@@ -177,13 +177,13 @@ pub(crate) fn render_monitor_btn(
         stroke,
     );
 
-    // Digit (target output id 0..9).
+    // The number the settings show, from 1
     let mut buf = [0u8; 2];
-    let label = if target_id < 10 {
-        buf[0] = b'0' + target_id;
+    let label = if target_id < 9 {
+        buf[0] = b'1' + target_id;
         core::str::from_utf8(&buf[..1]).unwrap_or("")
     } else {
-        // 10-15 fall back to a generic glyph — we still have unique
+        // Higher ones fall back to a generic glyph — we still have unique
         // ids so callers can disambiguate by hit-test slot.
         buf[0] = b'+';
         core::str::from_utf8(&buf[..1]).unwrap_or("")

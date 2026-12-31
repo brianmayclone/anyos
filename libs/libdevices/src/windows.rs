@@ -4,7 +4,8 @@
 use super::{display, drivers::Bundle, model::Hardware, t};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
-use libinf::{signature::Catalog, Inf, Match, Setup};
+use core::cell::RefCell;
+use libinf::{signature::{Catalog, Crypto}, Inf, Match, Setup};
 use libwindrivers::{package::{store, Fault}, Digests};
 
 #[allow(dead_code)]
@@ -55,7 +56,7 @@ struct SignatureList {
 impl SignatureList {
     fn read(files: &[String], name: &str) -> Option<Self> {
         let path = locate(files, name)?.clone();
-        let bytes = fs::read_to_vec(&path).ok()?;
+        let bytes = load(&path, FILE_LIMIT)?;
         let signed = Catalog::verify::<Digests>(&bytes);
         Some(Self { path, bytes, signed })
     }
@@ -96,6 +97,21 @@ impl Candidate {
             Self::Windows(p) => format!("Windows · {} · {} {}", p.provider, p.version, p.date),
         }
     }
+    /// What `sysupdate driver-add` needs to find exactly this package again:
+    /// its kind, its digest and its folder. The question for an administrator
+    /// depends on the kind, and the updater refuses one that is not true.
+    pub fn order(&self) -> Result<(&'static str, String, &str)> {
+        match self {
+            Self::Native(b) if !b.approved() => {
+                Err(t("This package is not approved by the system.", "Das System hat dieses Paket nicht freigegeben.").into())
+            }
+            Self::Native(b) => Ok(("anyos", b.digest(), b.folder())),
+            Self::Windows(p) => {
+                let kind = if p.trust == Trust::Signed { "signed" } else { "unsigned" };
+                Ok((kind, p.digest()?, p.folder()))
+            }
+        }
+    }
     /// Name of the device in the package
     pub fn device(&self) -> Option<&str> {
         match self {
@@ -116,6 +132,33 @@ fn day(date: &str) -> u32 {
     y.saturating_mul(10_000).saturating_add(m * 100).saturating_add(d)
 }
 
+/// A file of a package. It may be another one than the search saw, for example
+/// one without an end, so the limit counts here too.
+pub(crate) fn load(path: &str, limit: u32) -> Option<Vec<u8>> {
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return None;
+    }
+    let mut data = Vec::new();
+    let done = loop {
+        let start = data.len();
+        if start > limit as usize {
+            break false;
+        }
+        data.resize(start + (256 << 10), 0);
+        let n = fs::read(fd, &mut data[start..]) as usize;
+        if n > data.len() - start {
+            break false;
+        }
+        data.truncate(start + n);
+        if n == 0 {
+            break true;
+        }
+    };
+    fs::close(fd);
+    done.then_some(data)
+}
+
 /// Check the INF and all needed files against the list named in the INF. Of a
 /// graphics package, which has gigabytes, only the driver: `copy` checks every
 /// file that it stores.
@@ -123,7 +166,8 @@ fn check(inf: &[u8], setup: &Setup, files: &[String], list: Option<&SignatureLis
     let Some(catalog) = list.and_then(|l| l.signed.as_ref()) else {
         return Trust::Unknown;
     };
-    let good = |path: &String| fs::read_to_vec(path).is_ok_and(|b| catalog.covers::<Digests>(&b));
+    let limit = if setup.display { display::FILE_LIMIT } else { FILE_LIMIT };
+    let good = |path: &String| load(path, limit).is_some_and(|b| catalog.covers::<Digests>(&b));
     let whole = catalog.covers::<Digests>(inf)
         && if setup.display {
             locate(files, &setup.image).is_some_and(good)
@@ -176,7 +220,7 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
         if !name.to_ascii_lowercase().ends_with(".inf") || *size as usize > libinf::LIMIT {
             continue;
         }
-        let Ok(bytes) = fs::read_to_vec(path) else { continue };
+        let Some(bytes) = load(path, FILE_LIMIT) else { continue };
         if !libinf::mentions(&bytes, core::slice::from_ref(device)) {
             continue;
         }
@@ -192,7 +236,7 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
             .collect();
         let Some(driver) = locate(&package, &setup.image) else { continue };
         // A driver of a kind that the kernel can run
-        if !setup.display && fs::read_to_vec(driver).ok().and_then(|f| image::model(&f)).is_none() {
+        if !setup.display && load(driver, FILE_LIMIT).and_then(|f| image::model(&f)).is_none() {
             continue;
         }
         let (date, version) = inf.version();
@@ -356,11 +400,79 @@ impl Package {
     pub fn display(&self) -> bool {
         self.setup.display
     }
+    /// The folder of the INF file
+    pub fn folder(&self) -> &str {
+        self.inf.rsplit_once('/').map(|(folder, _)| folder).filter(|f| !f.is_empty()).unwrap_or("/")
+    }
+    /// Read every file that is stored once, check it and hand it over. The answer
+    /// identifies all of them, by name and content.
+    fn each(&self, put: impl Fn(&str, &[u8]) -> Result<()>) -> Result<String> {
+        let mut known = alloc::vec![(file_name(&self.inf), &self.text[..])];
+        known.extend(self.list.iter().map(|l| (file_name(&l.path), &l.bytes[..])));
+        let signed = self.list.as_ref().and_then(|l| l.signed.as_ref());
+        let read = |name: &str| {
+            if self.display() {
+                return Some((String::from(name), display::contents(&self.files, name)?));
+            }
+            let path = locate(&self.files, name)?;
+            Some((String::from(file_name(path)), load(path, FILE_LIMIT)?))
+        };
+        // The kernel starts a driver by the kind of its file, whatever the INF says.
+        let good = |name: &str, data: &[u8]| {
+            signed.is_none_or(|s| s.covers::<Digests>(data))
+                && (!self.display() || !name.eq_ignore_ascii_case(&self.setup.image) || image::model(data) == Some("display"))
+        };
+        let all = RefCell::new(Vec::new());
+        let put = |name: &str, data: &[u8]| {
+            all.borrow_mut().extend(Digests::sha256(name.as_bytes()));
+            all.borrow_mut().extend(Digests::sha256(data));
+            put(name, data)
+        };
+        store(&known, self.setup.needed(), read, good, put).map_err(|fault| match fault {
+            Fault::Missing(name) => lacks(&name),
+            Fault::Changed => changed().into(),
+            Fault::Write(error) => error,
+        })?;
+        let digest = Digests::sha256(&all.borrow());
+        Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+    }
+    /// Identifies the files that are installed. Of a graphics package this
+    /// reads gigabytes.
+    pub fn digest(&self) -> Result<String> {
+        self.each(|_, _| Ok(()))
+    }
+    /// Copy the files to `DOWNLOAD`, where nobody else can exchange them. True
+    /// if they are those of the digest. Every file is read once, so what is
+    /// written is what was compared.
+    pub fn gather(&self, digest: &str) -> Result<bool> {
+        administrator()?;
+        if !clear(DOWNLOAD) || fs::mkdir(DOWNLOAD) != 0 {
+            return Err(failed());
+        }
+        let write = |name: &str, data: &[u8]| {
+            fs::write_bytes(&format!("{DOWNLOAD}/{name}"), data).map_err(|_| failed())
+        };
+        let found = self.each(write);
+        if found.as_ref().is_ok_and(|f| f == digest) {
+            return Ok(true);
+        }
+        clear(DOWNLOAD);
+        found.map(|_| false)
+    }
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
         if exists(&folder(id)) {
             return Err(failed());
         }
-        self.put(id)
+        self.put(id, None)
+    }
+    /// Install a graphics package if its files are those of the digest. They are
+    /// copied only once, to a folder that nobody else can change, and take
+    /// their place after the comparison.
+    pub fn install_chosen(&self, id: [u16; 2], digest: &str) -> Result<()> {
+        if exists(&folder(id)) {
+            return Err(failed());
+        }
+        self.put(id, Some(digest))
     }
     /// Install in place of the present package, which `undo` brings back.
     pub fn replace(&self, id: [u16; 2]) -> Result<()> {
@@ -368,9 +480,9 @@ impl Package {
         if !clear(PREVIOUS) {
             return Err(failed());
         }
-        self.put(id)
+        self.put(id, None)
     }
-    fn put(&self, id: [u16; 2]) -> Result<()> {
+    fn put(&self, id: [u16; 2], pin: Option<&str>) -> Result<()> {
         administrator()?;
         // Read again: the files may lie on a removable disk.
         let trust = check(&self.text, &self.setup, &self.files, self.list.as_ref());
@@ -386,14 +498,14 @@ impl Package {
         if !clear(STAGE) {
             return Err(failed());
         }
-        let result = self.copy(id);
+        let result = self.copy(id, pin);
         if result.is_err() {
             clear(STAGE);
         }
         fs::sync();
         result
     }
-    fn copy(&self, id: [u16; 2]) -> Result<()> {
+    fn copy(&self, id: [u16; 2], pin: Option<&str>) -> Result<()> {
         if !exists(STORE) && fs::mkdir(STORE) != 0 || fs::mkdir(STAGE) != 0 {
             return Err(failed());
         }
@@ -404,26 +516,10 @@ impl Package {
                 && fs::read_to_vec(&path).is_ok_and(|copy| copy == data);
             if good { Ok(()) } else { Err(failed()) }
         };
-        let mut known = alloc::vec![(file_name(&self.inf), &self.text[..])];
-        known.extend(self.list.iter().map(|l| (file_name(&l.path), &l.bytes[..])));
-        let signed = self.list.as_ref().and_then(|l| l.signed.as_ref());
-        let read = |name: &str| {
-            if self.display() {
-                return Some((String::from(name), display::contents(&self.files, name)?));
-            }
-            let path = locate(&self.files, name)?;
-            Some((String::from(file_name(path)), fs::read_to_vec(path).ok()?))
-        };
-        // The kernel starts a driver by the kind of its file, whatever the INF says.
-        let good = |name: &str, data: &[u8]| {
-            signed.is_none_or(|s| s.covers::<Digests>(data))
-                && (!self.display() || !name.eq_ignore_ascii_case(&self.setup.image) || image::model(data) == Some("display"))
-        };
-        store(&known, self.setup.needed(), read, good, put).map_err(|fault| match fault {
-            Fault::Missing(name) => lacks(&name),
-            Fault::Changed => changed().into(),
-            Fault::Write(error) => error,
-        })?;
+        let digest = self.each(put)?;
+        if pin.is_some_and(|pin| pin != digest) {
+            return Err(changed().into());
+        }
         let mut choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
         if self.display() {
             choice.push_str(display::MARK);
@@ -513,24 +609,41 @@ fn served(at: [u8; 3]) -> bool {
     })
 }
 /// Hand the device back to its anyOS driver after the package is removed.
+/// The answer is for `message`, as is that of `activate`.
 pub fn give_back(at: [u8; 3]) -> &'static str {
     match anyos_std::sys::start_windows_driver(at) {
-        0 if served(at) => t("Removed. The device uses its anyOS driver again.",
-               "Entfernt. Das Gerät nutzt wieder seinen anyOS-Treiber."),
-        0 => t("Removed. The device has no driver now.",
-               "Entfernt. Das Gerät hat jetzt keinen Treiber."),
-        _ => t("Removed. The change takes effect after a restart.",
-               "Entfernt. Die Änderung wirkt nach einem Neustart."),
+        0 if served(at) => "DRIVER RETURNED",
+        0 => "DRIVER GONE",
+        _ => "DRIVER REMOVED",
     }
 }
 /// Switch the device to the installed package.
 pub fn activate(at: [u8; 3]) -> &'static str {
     match anyos_std::sys::start_windows_driver(at) {
-        0 => t("Installed and started.", "Installiert und gestartet."),
-        -95 => t(
+        0 => "DRIVER STARTED",
+        -95 => "DRIVER WAITS",
+        _ => "DRIVER STORED",
+    }
+}
+/// The text for the user. The updater does not know their language.
+pub fn message(answer: &str) -> Option<&'static str> {
+    Some(match answer {
+        "DRIVER RETURNED" => t("Removed. The device uses its anyOS driver again.",
+               "Entfernt. Das Gerät nutzt wieder seinen anyOS-Treiber."),
+        "DRIVER GONE" => t("Removed. The device has no driver now.",
+               "Entfernt. Das Gerät hat jetzt keinen Treiber."),
+        "DRIVER REMOVED" => t("Removed. The change takes effect after a restart.",
+               "Entfernt. Die Änderung wirkt nach einem Neustart."),
+        "DRIVER STAYS" => t("Removed. The running driver stays until the next start.",
+               "Entfernt. Der laufende Treiber bleibt bis zum nächsten Start aktiv."),
+        "GRAPHICS STORED" => display::stored(),
+        "GRAPHICS REMOVED" => display::removed(),
+        "DRIVER STARTED" => t("Installed and started.", "Installiert und gestartet."),
+        "DRIVER WAITS" => t(
             "Installed. Restart anyOS to switch the device to this driver.",
             "Installiert. Nach einem Neustart von anyOS nutzt das Gerät diesen Treiber.",
         ),
-        _ => t("Installed. Restart anyOS.", "Installiert. anyOS bitte neu starten."),
-    }
+        "DRIVER STORED" => t("Installed. Restart anyOS.", "Installiert. anyOS bitte neu starten."),
+        _ => return None,
+    })
 }

@@ -1,0 +1,9 @@
+[package]
+name = "libsheetview"
+version = "0.1.0"
+edition = "2021"
+description = "Shows a sheet of a workbook: places, painting, selection. For anyCal and for tables in documents"
+
+[dependencies]
+libsheet = { path = "../libsheet" }
+libchart = { path = "../libchart" }

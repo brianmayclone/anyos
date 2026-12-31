@@ -140,7 +140,8 @@ on both `#f6f6f8` and `#202024` before committing.
 Files in `scenes` are banners, such as the guest pictures in AVM and the head
 of the new-device dialog. A scene draws only the backdrop and places catalogue
 drawings on it with `<!-- icon devices/disc X Y SIZE -->`. It is rendered as a
-PNG at twice its size.
+PNG at twice its size. A target that is shown larger names its width in the
+catalogue: `"welcome.png 1540"`.
 
 Applications keep `Icon.ico` in their bundle directory. It is a generated file
 too and must not be edited by hand.

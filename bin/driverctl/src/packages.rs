@@ -74,17 +74,17 @@ pub fn install(line: &str, place: &str, path: &str) -> bool {
         Some((folder, _)) => folder,
     };
     let found = windows::search(folder, d.hw, &d.board).into_iter().find_map(|c| {
-        let allowed = c.allowed();
         match c {
-            Candidate::Windows(p) if p.inf().eq_ignore_ascii_case(path) => Some((p, allowed)),
+            Candidate::Windows(p) if p.inf().eq_ignore_ascii_case(path) => Some(p),
             _ => None,
         }
     });
-    let Some((package, allowed)) = found else {
+    let Some(package) = found else {
         println!("error: This package has no driver for this device that anyOS can use.");
         return false;
     };
-    if !allowed {
+    // Device Manager warns of others, the question for this program does not.
+    if package.trust != Trust::Signed {
         println!("error: The package has no valid signature.");
         return false;
     }

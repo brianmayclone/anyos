@@ -10,6 +10,7 @@ pub(super) struct Job {
     /// Device to look for among Windows drivers if anyOS has none
     then: Option<install::Target>,
     install: bool,
+    removes: bool,
     tid: u32,
     pipe: u32,
     reply: Vec<u8>,
@@ -19,6 +20,8 @@ impl Job {
     pub(super) fn status(&self) -> &'static str {
         if self.windows.is_some() {
             t("Searching Microsoft Update Catalog…", "Microsoft-Katalog wird durchsucht…")
+        } else if self.removes {
+            t("Removing driver…", "Treiber wird entfernt…")
         } else if self.install {
             t("Installing driver…", "Treiber wird installiert…")
         } else {
@@ -64,6 +67,7 @@ fn windows(state: &State, target: install::Target) {
         windows: Some(target),
         then: None,
         install: false,
+        removes: false,
         tid,
         pipe,
         reply: Vec::new(),
@@ -79,7 +83,16 @@ fn start(state: &State, id: String, pin: Option<&str>, then: Option<install::Tar
         if install {
             process::detach(tid);
         }
-        Job { id, windows: None, then, install, tid, pipe, reply: Vec::new() }
+        Job { id, windows: None, then, install, removes: false, tid, pipe, reply: Vec::new() }
+    });
+}
+/// Install or remove a driver from a folder, see `install`.
+pub(super) fn change(state: &State, order: &str) {
+    let removes = order.starts_with("driver-remove ");
+    spawn(state, &format!("sysupdate {order}"), |tid, pipe| {
+        // Closing the window does not take back what was agreed to.
+        process::detach(tid);
+        Job { id: String::new(), windows: None, then: None, install: true, removes, tid, pipe, reply: Vec::new() }
     });
 }
 fn spawn(state: &State, args: &str, job: impl FnOnce(u32, u32) -> Job) {
@@ -157,8 +170,10 @@ fn poll(state: &State) {
         }
     }
     if exit == 0 && job.install {
-        if let Some(text) = super::drivers::activation_message(reply) {
-            return ui::MessageBox::show(ui::MessageBoxType::Info, text, None);
+        if let Some(text) = super::windows::message(reply).or(super::drivers::activation_message(reply)) {
+            ui::MessageBox::show(ui::MessageBoxType::Info, text, None);
+            // The driver reports its state a moment later.
+            return state.borrow_mut().populate(true);
         }
     }
     let (kind, text) = match (exit, reply) {
@@ -186,7 +201,13 @@ fn poll(state: &State) {
                 t("Cannot reach System Update.", "Systemupdate ist nicht erreichbar.")
             })
         }
-        (anyos_std::authorization::NOT_ALLOWED, _) | (_, "UPDATE ERROR admin") => {
+        (anyos_std::authorization::NOT_ALLOWED, _) => {
+            return message(t(
+                "Nothing was changed. An administrator has to agree.",
+                "Es wurde nichts geändert. Ein Administrator muss zustimmen.",
+            ))
+        }
+        (_, "UPDATE ERROR admin") => {
             return message(t(
                 "Administrator access required.",
                 "Administratorrechte erforderlich.",

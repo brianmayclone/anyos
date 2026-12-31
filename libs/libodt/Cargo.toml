@@ -1,0 +1,9 @@
+[package]
+name = "libodt"
+version = "0.1.0"
+edition = "2021"
+description = "Reads and writes ODT files as text documents"
+
+[dependencies]
+libdocument = { path = "../libdocument" }
+libopc = { path = "../libopc" }

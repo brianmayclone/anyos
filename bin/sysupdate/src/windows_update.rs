@@ -49,15 +49,15 @@ fn room(bytes: u64) -> Result<()> {
     if enough { Ok(()) } else { Err("storage") }
 }
 
-struct Device {
+pub struct Device {
     /// Bus, device and function as `bb:dd.f`
     address: String,
-    at: [u8; 3],
-    id: [u16; 2],
+    pub at: [u8; 3],
+    pub id: [u16; 2],
     /// No driver serves it
     missing: bool,
-    hw: model::Hardware,
-    board: libinf::Hardware,
+    pub hw: model::Hardware,
+    pub board: libinf::Hardware,
 }
 impl Device {
     fn graphics(&self) -> bool {
@@ -89,7 +89,7 @@ fn devices() -> Result<Vec<Device>> {
     });
     Ok(all.collect())
 }
-fn device(address: &str) -> Result<Device> {
+pub fn device(address: &str) -> Result<Device> {
     devices()?.into_iter().find(|d| d.address == address).ok_or("device")
 }
 fn found(url: &str) -> Result<Vec<catalog::Entry>> {

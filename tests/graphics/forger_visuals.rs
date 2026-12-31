@@ -197,6 +197,49 @@ fn the_colour_of_a_lake_has_no_seam_between_chunks() {
 }
 
 #[test]
+fn the_hands_have_a_place_that_nothing_else_shows() {
+    use textures::*;
+    assert_eq!(slot(HAND), block::AIR as usize);
+    assert!((0..1100).filter(|id| *id != HAND).all(|id| slot(id) != slot(HAND)));
+    // Their skin is warm and no copy of the one that figures have.
+    let mean = |id| {
+        let [colors, _] = layer(slot(id), 64);
+        [0, 1, 2].map(|k| colors.chunks_exact(4).map(|c| c[k] as f32).sum::<f32>() / 4096.0)
+    };
+    let (own, others) = (mean(HAND), mean(SKIN));
+    assert!(own[0] > own[1] * 1.3 && own[1] > own[2] * 1.2, "{own:?}");
+    assert!((0..3).all(|k| own[k] < others[k] - 8.0), "{own:?} {others:?}");
+    // Nothing on a shore shows it.
+    let mut scene = world::World::new(164);
+    scene.ensure_chunks_around(0, 0, 6);
+    let mut wet = 0;
+    for (cx, cz) in (-4..4).flat_map(|x| (-4..4).map(move |z| (x, z))) {
+        let out = mesh::build_chunk_mesh(&scene, cx, cz);
+        wet += out.water_vertex_count;
+        for v in out.vertices[..out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX].chunks_exact(mesh::FLOATS_PER_VERTEX) {
+            let place = (v[4] * ATLAS_ROWS as f32) as usize * ATLAS_COLS + (v[3].abs() * ATLAS_COLS as f32) as usize;
+            assert_ne!(place, slot(HAND), "{v:?}");
+        }
+    }
+    assert!(wet > 1000, "{wet}");
+}
+
+#[test]
+fn a_running_fountain_shows_water() {
+    use textures::*;
+    let mut out = Vec::new();
+    mesh::machines::splash(&mut out, [0, 0, 0], 0.3);
+    assert!(!out.is_empty());
+    for v in out.chunks_exact(mesh::FLOATS_PER_VERTEX) {
+        let place = (v[4] * ATLAS_ROWS as f32) as usize * ATLAS_COLS + (v[3].abs() * ATLAS_COLS as f32) as usize;
+        assert_eq!(place, slot(block::WATER));
+    }
+    let [colors, _] = layer(slot(block::WATER), 64);
+    let [r, g, b] = [0, 1, 2].map(|k| colors.chunks_exact(4).map(|c| c[k] as f32).sum::<f32>() / 4096.0);
+    assert!(r < 60.0 && g > 120.0 && b > g, "{r} {g} {b}");
+}
+
+#[test]
 fn adjacent_lanterns_keep_separate_posts_across_negative_coordinates() {
     let mut scene = world::World::new(0);
     let mut chunk = world::Chunk::new();

@@ -312,6 +312,10 @@ pub const CMD_GET_CURSOR_POS: u32 = 0x1035;
 /// A hidden dock releases its reservation by setting the inset to zero.
 pub const CMD_SET_DOCK_AREA: u32 = 0x1038;
 
+/// [CMD, dock_tid, program_tid, logical place along the Dock's edge, 0].
+/// Where a minimized window goes. Program 0 starts a new list.
+pub const CMD_SET_DOCK_SLOT: u32 = 0x104D;
+
 /// [cmd, window, owner, x | y<<14 | radius_low<<28, w | h<<14 | radius_high<<28]
 pub const CMD_SET_GLASS: u32 = 0x103B;
 /// [cmd, mode, blur, 0, 0]. u32::MAX leaves a field unchanged.

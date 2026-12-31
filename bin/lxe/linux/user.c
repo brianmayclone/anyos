@@ -226,26 +226,27 @@ __attribute__((noreturn)) void launch(long *stack) {
     // privilege drop and let dbus-run-session reap it when the app exits.
     // Reuse argv[0] so long desktop entries need no extra command-line space.
     static char runner[] = "/usr/bin/dbus-run-session";
-    if (graphical && !session && !starts_with(argv[1], runner) &&
-        !call(SYS_access, (long)runner, 0, 0) &&
+    static char tray[] = "/usr/local/bin/lxe-tray-session";
+    int own = graphical && !session && !starts_with(argv[1], runner);
+    // The installer copies these files without the permission to execute
+    // them, and they start without it. So ask only whether they exist.
+    int helpers = own && !call(SYS_access, (long)tray, 0, 0) &&
+        !call(SYS_access, (long)"/usr/local/bin/lxe-tray", 0, 0) &&
+        !call(SYS_access, (long)"/usr/lib/x86_64-linux-gnu/libxcb.so.1", 0, 0);
+    char *with_tray[argc + 2];
+    with_tray[0] = runner;
+    with_tray[1] = tray;
+    for (long i = 1; i <= argc; ++i) with_tray[i + 1] = argv[i];
+    if (own && !call(SYS_access, (long)runner, 0, 0) &&
         !call(SYS_access, (long)"/usr/bin/dbus-daemon", 0, 0) &&
         !call(SYS_access, (long)"/usr/share/dbus-1/session.conf", 0, 0)) {
-        static char tray[] = "/usr/local/bin/lxe-tray-session";
-        // The installer copies these files without the permission to execute
-        // them, and they start without it. So ask only whether they exist.
-        if (!call(SYS_access, (long)tray, 0, 0) &&
-            !call(SYS_access, (long)"/usr/local/bin/lxe-tray", 0, 0) &&
-            !call(SYS_access, (long)"/usr/lib/x86_64-linux-gnu/libxcb.so.1", 0, 0)) {
-            char *with_tray[argc + 2];
-            with_tray[0] = runner;
-            with_tray[1] = tray;
-            for (long i = 1; i <= argc; ++i) with_tray[i + 1] = argv[i];
-            call(SYS_execve, (long)runner, (long)with_tray, (long)child_env);
-        }
+        if (helpers) call(SYS_execve, (long)runner, (long)with_tray, (long)child_env);
         argv[0] = runner;
         call(SYS_execve, (long)runner, (long)argv, (long)child_env);
         die("lxe --user: cannot start D-Bus session\n");
     }
+    // Sound does not need the bus. If this fails, the program starts without.
+    if (helpers) call(SYS_execve, (long)tray, (long)(with_tray + 1), (long)child_env);
     call(SYS_execve, (long)argv[1], (long)(argv + 1), (long)child_env);
     die("lxe --user: cannot execute Linux program\n");
 }

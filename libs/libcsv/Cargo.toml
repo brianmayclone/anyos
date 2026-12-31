@@ -1,0 +1,10 @@
+[package]
+name = "libcsv"
+version = "0.1.0"
+edition = "2021"
+
+# `table` puts the fields into a workbook, everything else is only text. Tested with
+# `cargo +stable test`.
+[dependencies]
+libnumfmt = { path = "../libnumfmt" }
+libsheet = { path = "../libsheet" }

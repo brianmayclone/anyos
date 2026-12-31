@@ -176,14 +176,14 @@ pub(crate) fn open_settings_dialog(win_id: u32) {
     sl_opacity.set_size(field_w, 26);
     p_general.add(&sl_opacity);
 
-    let lbl_opacity_val = anyui::Label::new(&format!("{}%", opacity_pct));
+    let lbl_opacity_val = anyui::Label::new(&format!("{} %", opacity_pct));
     lbl_opacity_val.set_position(16 + lbl_w as i32 + field_w as i32 + 8, y + 2);
     lbl_opacity_val.set_size(50, 20);
     p_general.add(&lbl_opacity_val);
 
     let lbl_opac_id = lbl_opacity_val.id();
     sl_opacity.on_value_changed(move |e| {
-        anyui::Control::from_id(lbl_opac_id).set_text(&format!("{}%", e.value));
+        anyui::Control::from_id(lbl_opac_id).set_text(&format!("{} %", e.value));
     });
     y += 36;
 

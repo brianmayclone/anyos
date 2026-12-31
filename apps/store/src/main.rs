@@ -782,11 +782,14 @@ fn main() {
         if e.ctrl() && !e.shift() && !e.alt() && !e.altgr()
             && matches!(char::from_u32(e.char_code), Some('f' | 'F'))
         {
-            app().sidebar.search.focus();
+            if app().agreement.is_none() {
+                app().sidebar.search.focus();
+            }
         } else if e.alt() && !e.ctrl() && !e.shift() && !e.altgr() && e.keycode == anyui::KEY_LEFT {
             app().leave_detail();
         }
     });
+    app().win.on_focus(|_| app().check_windows_shortcuts());
     app().win.on_resize(|_| app().render());
     app().win.on_theme_changed(|_| app().render());
     app().win.on_close_request(|_| close());

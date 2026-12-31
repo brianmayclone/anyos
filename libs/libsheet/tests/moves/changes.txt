@@ -1,0 +1,39 @@
+irows 0 0 1
+irows 0 3 2
+irows 0 9 1
+irows 0 10 1
+irows 1 1 2
+drows 0 0 1
+drows 0 3 1
+drows 0 2 4
+drows 0 9 1
+drows 0 0 10
+drows 1 0 2
+icols 0 0 1
+icols 0 1 2
+icols 0 4 1
+dcols 0 0 1
+dcols 0 1 1
+dcols 0 1 3
+dcols 1 0 1
+sort 0 A1:F10 0 up
+sort 0 A1:F10 1 up 0 down
+sort 0 A2:F9 1 down 2 up
+sort 0 A1:F10 1 down
+sort 0 A2:F10 2 up
+sort 0 A1:D10 3 down
+sort 0 A1:F10 0 down
+copy 0 F1:J4 F13
+copy 0 F1:J4 A15
+copy 0 F5:J8 G20
+copy 0 A1:D3 A12
+move 0 A1:D3 A20
+move 0 A2:A5 C20
+move 0 B1:B10 M1
+move 0 F1:J10 F11
+move 0 C5:C5 N30
+move 0 A1:A10 A3
+fill 0 F1:J2 down 20
+fill 0 A1:B2 down 14
+fill 0 D1:E3 down 14
+fill 0 F1:G3 right 3

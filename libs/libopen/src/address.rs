@@ -38,6 +38,11 @@ pub fn scheme(address: &str) -> Option<String> {
     good.then(|| scheme.to_ascii_lowercase())
 }
 
+/// Whether somebody has typed the address of a web page and not a file name.
+pub fn is_web(text: &str) -> bool {
+    matches!(scheme(text).as_deref(), Some("http" | "https")) && text.contains("://")
+}
+
 /// The type under which a program names a scheme in `opens=`, as on Linux.
 pub fn kind(scheme: &str) -> String {
     format!("x-scheme-handler/{scheme}")
@@ -53,6 +58,14 @@ mod tests {
             assert_eq!(clean(same).as_deref(), Some(same));
         }
         assert_eq!(clean(" HTTPS://a.de/b c\"d'ü ").as_deref(), Some("https://a.de/b%20c%22d%27%C3%BC"));
+    }
+
+    #[test]
+    fn web_pages_and_file_names() {
+        assert!(is_web("https://a.de/b c") && is_web("HTTP://a.de"));
+        for file in ["", "a.txt", "/tmp/https://a.de", "http:notes.txt", "file:///etc/hosts", "claude://login"] {
+            assert!(!is_web(file), "{file:?}");
+        }
     }
 
     #[test]
