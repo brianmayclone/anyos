@@ -13,6 +13,8 @@ pub enum Refused {
     TooLarge,
     /// Needs a password.
     Locked,
+    /// Written by a program from before Word 97.
+    TooOld,
 }
 
 /// What a file has besides the document. Saved in the same format, it stays.
@@ -78,6 +80,23 @@ pub static FORMATS: &[Format] = &[
             libodt::write(document, own).ok()
         },
         losses: libodt::losses,
+        plain: false,
+    },
+    Format {
+        endings: &["doc", "dot"],
+        saved: None,
+        name: "Word 97-2003 document",
+        looks_like: |data| data.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+        read: |data| match libmsdoc::read(data) {
+            Ok(document) => Ok((document, Origin::New)),
+            Err(libmsdoc::Error::NotADocument) => Err(Refused::Foreign),
+            Err(libmsdoc::Error::TooOld) => Err(Refused::TooOld),
+            Err(libmsdoc::Error::Encrypted) => Err(Refused::Locked),
+            Err(libmsdoc::Error::Container(libole::Error::TooLarge)) => Err(Refused::TooLarge),
+            Err(libmsdoc::Error::Damaged | libmsdoc::Error::Container(_)) => Err(Refused::Damaged),
+        },
+        write: |_, _| None,
+        losses: |_| Vec::new(),
         plain: false,
     },
     Format {

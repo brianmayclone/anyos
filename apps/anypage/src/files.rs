@@ -126,6 +126,7 @@ pub fn open(path: String) {
         Err(Refused::Foreign) => complain(&tf("{} is no document that {} can open.", &[&name, &NAME])),
         Err(refused) => complain(&tf(match refused {
             Refused::Foreign | Refused::Damaged => "{} is damaged and cannot be opened.",
+            Refused::TooOld => "{} comes from Word 95 or older and cannot be opened.",
             Refused::TooLarge => "{} is too large for this program.",
             Refused::Locked => "{} is protected by a password and cannot be opened.",
         }, &[&name])),
@@ -170,15 +171,23 @@ fn checked(path: String, format: &'static Format, then: impl FnOnce() + 'static)
     }
     let mut losses = (format.losses)(document);
     losses.retain(|loss| !document.losses.contains(loss));
-    if path == a.file.path {
-        losses.extend(a.file.missing.iter().cloned());
-    }
+    // What was not read is missing in a copy too.
+    losses.extend(a.file.missing.iter().cloned());
     let losses = named(&losses);
     if losses.is_empty() {
         return write(path, format, then);
     }
     let question = tf("Not everything in {} can be saved.", &[&anyos_std::path::basename(&path)]);
-    let detail = format!("{}\n{losses}\n{}", t("These parts of the file would be lost:"), t("Save a copy to keep the original as it is."));
+    let lost = t("These parts of the file would be lost:");
+    if path != a.file.path {
+        let detail = format!("{lost}\n{losses}\n{}", t("The original stays as it is."));
+        return ask(t("Save"), &question, &detail, &[t("Save Anyway"), t("Cancel")], move |answer| {
+            if answer == 0 {
+                write(path, format, then);
+            }
+        });
+    }
+    let detail = format!("{lost}\n{losses}\n{}", t("Save a copy to keep the original as it is."));
     let answers = [t("Save a Copy..."), t("Save Anyway"), t("Cancel")];
     ask(t("Save"), &question, &detail, &answers, move |answer| match answer {
         0 => save_as_then(then),

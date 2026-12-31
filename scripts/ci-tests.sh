@@ -103,7 +103,6 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libwxeui --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libpdf -p libpdfedit --features libpdf/host,libpdfedit/host
 cargo test --locked --target x86_64-unknown-linux-gnu -p libpages --no-default-features --features host
 cargo test --locked --target x86_64-unknown-linux-gnu -p libpdfpages --features host
-cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libdocx -p libodt
 cargo test --locked --target x86_64-unknown-linux-gnu -p libsyslog --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libdocx -p libodt -p libmsdoc
 tests/studio.sh
