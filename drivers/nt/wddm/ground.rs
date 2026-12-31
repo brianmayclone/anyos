@@ -112,7 +112,7 @@ impl Ground for Kernel {
         // The table was checked when the driver registered.
         // Tables of a program take thousands of these calls.
         static PAGING: AtomicU32 = AtomicU32::new(0);
-        let shown = !matches!(function, Place::BuildPagingBuffer) || PAGING.fetch_add(1, Ordering::Relaxed) < 60;
+        let shown = !matches!(function, Place::BuildPagingBuffer) || PAGING.fetch_add(1, Ordering::Relaxed) < 160;
         if shown {
             trace::entering(&function, handle, argument);
             if trace::on() && matches!(function, Place::SubmitCommandVirtual) {
