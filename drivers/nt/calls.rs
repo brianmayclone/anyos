@@ -74,15 +74,10 @@ unsafe extern "win64" fn show(number: u32, stack: *const u64) -> u64 {
             "NT call {} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x} from {:#x}",
             name, a(0), a(1), a(2), a(3), a(9), a(10), a(4)
         );
-        // The text a driver writes for its developers often names the reason.
-        if name == "RtlInitUnicodeString" && a(1) != 0 {
-            let units = (0..80).map(|i| (a(1) as *const u16).add(i).read_unaligned()).take_while(|u| *u != 0);
-            let text: String = char::decode_utf16(units).map(|c| c.unwrap_or('?')).collect();
-            crate::serial_println!("NT call   name {}", text);
-        }
         if name == "EtwWrite" && a(3) <= 16 && a(9) != 0 {
             event(a(1) as *const u16, a(9) as *const [u64; 2], a(3) as usize);
         }
+        // The text a driver writes for its developers often names the reason.
         if name == "_vsnprintf_s" {
             let format = core::ffi::CStr::from_ptr(a(3) as *const core::ffi::c_char);
             crate::serial_println!("NT call   text {}", String::from_utf8_lossy(format.to_bytes()).trim_end());
@@ -126,7 +121,10 @@ pub(super) fn follow(name: &str, target: u64) -> u64 {
     let mut list = IMPORTS.lock();
     // The first gets its argument in a register that a call may change. The
     // others come between all calls and say nothing.
-    const QUIET: [&str; 9] = [
+    // Reading its hundreds of settings slows down the start of a card.
+    const QUIET: [&str; 18] = [
+        "ZwClose", "ZwOpenKey", "ZwQueryValueKey", "IoOpenDeviceRegistryKey", "IoOpenDriverRegistryKey",
+        "ExAllocatePool2", "ExFreePoolWithTag", "KeQueryTimeIncrement", "RtlInitUnicodeString",
         "__chkstk",
         "KeGetCurrentIrql", "KfRaiseIrql", "KeLowerIrql", "KeGetCurrentProcessorNumberEx", "PsGetCurrentProcessId",
         "KeEnterCriticalRegion", "KeLeaveCriticalRegion", "KeQueryPerformanceCounter",

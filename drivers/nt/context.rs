@@ -283,11 +283,10 @@ pub(super) fn show_callers() {
 /// leftovers of earlier calls.
 fn show_calls(rsp: u64) {
     let at = rsp & !7;
+    // Nothing is mapped behind the end of a stack.
+    let end = crate::memory::stacks::end_of(at).unwrap_or((at | 4095) + 1);
     let mut shown = 0;
-    for i in 0..256 {
-        if (at + i * 8) & !4095 != at & !4095 && i > 64 {
-            break;
-        }
+    for i in 0..256.min((end - at) / 8) {
         let value = unsafe { ((at + i * 8) as *const u64).read_volatile() };
         if super::memory::in_image(value) && shown < 12 {
             crate::serial_println!("NT driver:   called from {:#x}", value);
