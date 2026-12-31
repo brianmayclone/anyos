@@ -53,13 +53,13 @@ of anyOS. Drivers for Windows are not counted.
 |--:|---|--:|---|
 | 1 | eMMC, storage soldered to the board | 2.1 % | Often the only disk of small notebooks, so anyOS cannot be installed there |
 | 2 | Touchpad bus of Apollo Lake and Gemini Lake | 1.5 % | Touchpad does nothing in the installer. Mostly the same notebooks as 1 |
-| 3 | Broadcom NetXtreme and NetLink | 4.8 % | No wired network |
-| 4 | Atheros AR8131, AR8132, AR8151, AR8152 | 2.6 % | No wired network |
-| 5 | Realtek card readers other than RTS522A | 8.1 % | Cards cannot be read |
-| 6 | NVIDIA nForce, 1.7 %, Marvell Yukon 2, 1.5 %, Intel 82566 and 82567, 1.4 %, older Atheros, 0.8 %, Intel 82577 and 82578, 0.7 % | | No wired network, mostly before 2011 |
+| 3 | Realtek card readers other than RTS522A | 8.1 % | Cards cannot be read |
+| 4 | NVIDIA nForce, 1.7 %, Marvell Yukon 2, 1.5 %, Intel 82566 and 82567, 1.4 %, older Atheros, 0.8 %, Intel 82578, Broadcom BCM5717 to BCM5720, BCM5761 and BCM5906 | | No wired network, mostly before 2011 |
 
-Intel 82579 (3.6 %) had been in this list and has a driver now, which was only
-checked against a model.
+Intel 82579 (3.6 %), most of Broadcom NetXtreme and NetLink (4.8 % with those
+still missing), Atheros AR8131 to AR8152 (2.6 %) and Intel 82577 had been in this
+list and have drivers now, which were only checked against models. The table at
+the top still counts computers with these adapters as "without driver".
 
 ## Sleep
 

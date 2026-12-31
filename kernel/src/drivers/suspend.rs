@@ -155,13 +155,14 @@ fn known(name: &str) -> Option<&'static Ops> {
 /// These adapters start from the beginning. The network stack treats them like
 /// ones that were unplugged, so it asks for a new address. Name in the device
 /// list and in the network stack
-const WIRED_NAMES: [(&str, &str); 6] = [
+const WIRED_NAMES: [(&str, &str); 7] = [
     ("Intel E1000", "Intel E1000"),
     ("Intel 82574L", "Intel 82574L"),
     ("Intel I225/I210 Ethernet", "Intel I225"),
     (network::realtek::GIGABIT_NAME, "Realtek RTL8168"),
     (network::realtek::MULTIGIG_NAME, "Realtek RTL8125"),
     (network::atheros::NAME, network::atheros::NAME),
+    (network::broadcom::NAME, network::broadcom::NAME),
 ];
 static RELEASED: Spinlock<Vec<pci::PciDevice>> = Spinlock::new(Vec::new());
 fn release_wired() {

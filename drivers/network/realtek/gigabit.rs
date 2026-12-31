@@ -301,8 +301,12 @@ impl Chip {
             _ => {}
         }
         bus.write16(STATUS, u16::MAX);
-        bus.write16(MASK, EVENTS);
         Ok((mac, late))
+    }
+
+    /// Announce events, also one that came up since the start.
+    pub fn listen<B: Bus>(bus: &mut B) {
+        bus.write16(MASK, EVENTS);
     }
 
     pub fn send<B: Bus>(bus: &mut B) {

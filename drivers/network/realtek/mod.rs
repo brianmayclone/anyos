@@ -20,7 +20,7 @@ use crate::{
     sync::spinlock::Spinlock,
 };
 use alloc::{boxed::Box, vec::Vec};
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use rings::{Rings, BUFFER};
 
 pub const GIGABIT_IDS: &[u16] = &[0x8168, 0x8136, 0x8161, 0x8162, 0x8167, 0x8169, 0x2502, 0x2600];
@@ -68,7 +68,14 @@ impl Device {
         }
     }
 
-    /// Frames in the rings are lost.
+    fn listen(&mut self) {
+        match self.chip {
+            Chip::Gigabit(_) => gigabit::Chip::listen(&mut self.regs),
+            Chip::Multigig(_) => multigig::Chip::listen(&mut self.regs),
+        }
+    }
+
+    /// Frames in the rings are lost. Events stay unannounced.
     fn restart(&mut self) -> bus::Result<()> {
         // Until then the chip may still write into the rings.
         self.stop()?;
@@ -113,6 +120,8 @@ fn allow_line(p: &PciDevice) {
 /// One adapter of each family can be in use.
 struct Slot {
     device: Spinlock<Option<Device>>,
+    /// The device is out of its slot to be started anew.
+    away: AtomicBool,
     /// Registers for the interrupt handler, which must not take the lock.
     armed: AtomicU64,
     interrupts: AtomicU32,
@@ -124,6 +133,7 @@ struct Slot {
 
 static GIGABIT: Slot = Slot {
     device: Spinlock::new(None),
+    away: AtomicBool::new(false),
     armed: AtomicU64::new(0),
     interrupts: AtomicU32::new(0),
     mapped: Spinlock::new(None),
@@ -139,6 +149,7 @@ static GIGABIT: Slot = Slot {
 };
 static MULTIGIG: Slot = Slot {
     device: Spinlock::new(None),
+    away: AtomicBool::new(false),
     armed: AtomicU64::new(0),
     interrupts: AtomicU32::new(0),
     mapped: Spinlock::new(None),
@@ -162,7 +173,7 @@ fn registers(bars: &[u32; 6]) -> Option<u64> {
 }
 
 fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
-    if slot.device.lock().is_some() {
+    if slot.device.lock().is_some() || slot.away.load(Ordering::Acquire) {
         return Err("another adapter of this family is in use");
     }
     let physical = registers(&p.bars).ok_or("no memory window")?;
@@ -208,8 +219,9 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
     }
     let irq = device.irq;
     let message = device.message.as_ref().map(|(_, vector)| *vector);
-    *slot.device.lock() = Some(device);
     slot.armed.store(base, Ordering::Release);
+    device.listen();
+    *slot.device.lock() = Some(device);
     if message.is_some() {
         // What came up before now was not acknowledged, and nothing else would
         // be announced until it is. `net::worker` fetches the frames.
@@ -273,26 +285,33 @@ impl super::NetworkDriver for Handle {
         let registers = [state, allowed, d.regs.read8(registers::COMMAND).into()];
         Some(ChipHealth { interrupts: self.0.interrupts.load(Ordering::Relaxed), unread, unsent, registers })
     }
-    fn tend(&mut self, now: u32) {
+    fn tend(&mut self, now: u32) -> bool {
         let mut device = self.0.device.lock();
-        let Some(d) = device.as_mut() else { return };
+        let Some(d) = device.as_mut() else { return false };
         let sign = d.sign();
-        if !d.watch.look(sign, now) {
-            return;
-        }
-        let why = if sign == Sign::Off { "had switched itself off" } else { "sent nothing for five seconds" };
-        if matches!(d.chip, Chip::Multigig(_)) {
-            // Its start can take seconds, too long with interrupts off.
+        let due = d.watch.look(sign, now);
+        if due {
+            let why = if sign == Sign::Off { "had switched itself off" } else { "sent nothing for five seconds" };
             crate::serial_println!("[WARN] {}: the chip {}", self.0.name, why);
-            return;
         }
-        // The handler of the interrupt uses the registers without the lock.
-        let base = self.0.armed.swap(0, Ordering::SeqCst);
-        let result = d.restart();
-        self.0.armed.store(base, Ordering::SeqCst);
-        // What came up before that would not be announced any more.
-        gigabit::Chip::events(&mut d.regs);
-        crate::serial_println!("[WARN] {}: the chip {}, started anew: {:?}", self.0.name, why, result);
+        due
+    }
+    fn restart(&mut self) {
+        let slot = self.0;
+        slot.away.store(true, Ordering::Release);
+        let taken = slot.device.lock().take();
+        if let Some(mut d) = taken {
+            // The handler of the interrupt uses the registers without the lock.
+            let base = slot.armed.swap(0, Ordering::SeqCst);
+            let result = d.restart();
+            slot.armed.store(base, Ordering::SeqCst);
+            if result.is_ok() {
+                d.listen();
+            }
+            crate::serial_println!("[WARN] {}: started anew: {:?}", slot.name, result);
+            *slot.device.lock() = Some(d);
+        }
+        slot.away.store(false, Ordering::Release);
     }
     fn place(&self) -> Option<(u8, u8, u8)> {
         self.0.device.lock().as_ref().map(|d| d.place)

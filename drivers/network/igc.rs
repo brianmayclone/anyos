@@ -4,7 +4,7 @@
 //! The steps of the chip are in `igc/chip.rs`. PCI IDs are kept here. Matching
 //! an ID alone does not establish that the board has been verified.
 
-use super::{dma::Ring, pcie::{self, Mmio}, bus::Bus};
+use super::{bus::{self, Bus}, dma::Ring, pcie::{self, Mmio}, watch::{Sign, Watch}};
 use crate::drivers::{pci::{self, PciDevice}, pci_msi};
 use crate::memory::{address::PhysAddr, virtual_mem};
 use crate::sync::spinlock::Spinlock;
@@ -37,10 +37,61 @@ struct IgcState {
     message: Option<(PciDevice, u8)>,
     regs: Mmio,
     mac: [u8; 6],
+    /// 82576
+    old: bool,
+    port: u32,
+    watch: Watch,
     rx: Ring<Entry, ENTRIES>,
     tx: Ring<Entry, ENTRIES>,
     rx_next: usize,
     tx_next: usize,
+}
+
+/// All buffers free, nothing to send. The chip must be stopped.
+fn clear(rx: &Ring<Entry, ENTRIES>, tx: &Ring<Entry, ENTRIES>) {
+    for i in 0..ENTRIES {
+        let (rx_entry, tx_entry) = (rx.descriptor(i), tx.descriptor(i));
+        unsafe {
+            rx_entry.write_volatile(Entry { address: rx.buffer_address(i), command: 0, state: 0 });
+            // As if the chip had sent it
+            tx_entry.write_volatile(Entry { address: 0, command: 0, state: 1 });
+        }
+    }
+    fence(Ordering::Release);
+}
+
+impl IgcState {
+    fn sign(&self) -> Sign {
+        let status = self.regs.read32(chip::STATUS);
+        // Pulled out, which others take care of
+        if status == u32::MAX {
+            return Sign::Idle;
+        }
+        if !chip::works(&self.regs) {
+            return Sign::Off;
+        }
+        if status & 2 == 0 {
+            return Sign::Idle;
+        }
+        let waits = |i: &usize| unsafe { (&raw const (*self.tx.descriptor(*i)).state).read_volatile() } & 1 == 0;
+        let oldest = (self.tx_next..self.tx_next + ENTRIES).map(|i| i % ENTRIES).find(waits);
+        oldest.map_or(Sign::Idle, Sign::Sending)
+    }
+
+    /// Frames in the rings are lost. Events stay unannounced.
+    fn restart(&mut self) -> bus::Result<()> {
+        let at = chip::interrupts(self.old);
+        // Until then the chip may still write into the rings.
+        chip::stop(&mut self.regs, at);
+        clear(&self.rx, &self.tx);
+        (self.rx_next, self.tx_next) = (0, 0);
+        let (rx, tx) = (self.rx.dma_base(), self.tx.dma_base());
+        let started = chip::start(&mut self.regs, self.old, self.port, rx, tx, ENTRIES as u32);
+        if started.is_err() {
+            chip::stop(&mut self.regs, at);
+        }
+        started.map(|_| ())
+    }
 }
 
 // Chipset LAN belongs to the i219 driver. Never probe an unknown
@@ -62,9 +113,11 @@ static IRQ_OLD: AtomicBool = AtomicBool::new(false);
 /// Registers stay mapped for the next start.
 static MAPPED: Spinlock<Option<(u64, u64)>> = Spinlock::new(None);
 static IGC_STATE: Spinlock<Option<IgcState>> = Spinlock::new(None);
+/// The device is out of `IGC_STATE` to be started anew.
+static AWAY: AtomicBool = AtomicBool::new(false);
 
 fn attach(p: &PciDevice) -> super::bus::Result<()> {
-    if IGC_STATE.lock().is_some() {
+    if IGC_STATE.lock().is_some() || AWAY.load(Ordering::Acquire) {
         return Err("another adapter of this family is in use");
     }
     let physical = pcie::window(&p.bars, 0).ok_or("no memory window")?;
@@ -80,15 +133,7 @@ fn attach(p: &PciDevice) -> super::bus::Result<()> {
             base
         }
     };
-    for i in 0..ENTRIES {
-        let (rx_entry, tx_entry) = (rx.descriptor(i), tx.descriptor(i));
-        unsafe {
-            rx_entry.write_volatile(Entry { address: rx.buffer_address(i), command: 0, state: 0 });
-            // As if the chip had sent it
-            tx_entry.write_volatile(Entry { address: 0, command: 0, state: 1 });
-        }
-    }
-    fence(Ordering::Release);
+    clear(&rx, &tx);
     pcie::wake(p);
     let mut regs = Mmio(base);
     // The I210, the I211 and the 82576 have their port at 1, the later ones at 0.
@@ -110,6 +155,9 @@ fn attach(p: &PciDevice) -> super::bus::Result<()> {
         message: vector.map(|v| (p.clone(), v)),
         regs,
         mac,
+        old,
+        port,
+        watch: Watch::default(),
         rx,
         tx,
         rx_next: 0,
@@ -225,6 +273,33 @@ impl super::NetworkDriver for IgcDriver {
             .lock()
             .as_ref()
             .is_some_and(|s| s.regs.read32(chip::STATUS) & 2 != 0)
+    }
+    fn tend(&mut self, now: u32) -> bool {
+        let mut state = IGC_STATE.lock();
+        let Some(igc) = state.as_mut() else { return false };
+        let sign = igc.sign();
+        let due = igc.watch.look(sign, now);
+        if due {
+            let why = if sign == Sign::Off { "had switched itself off" } else { "sent nothing for five seconds" };
+            crate::serial_println!("[WARN] Intel network: the chip {}", why);
+        }
+        due
+    }
+    fn restart(&mut self) {
+        AWAY.store(true, Ordering::Release);
+        let taken = IGC_STATE.lock().take();
+        if let Some(mut igc) = taken {
+            // The handler of the interrupt uses the registers without the lock.
+            let base = IRQ_MMIO.swap(0, Ordering::SeqCst);
+            let result = igc.restart();
+            IRQ_MMIO.store(base, Ordering::SeqCst);
+            if result.is_ok() {
+                chip::listen(&mut igc.regs, chip::interrupts(igc.old));
+            }
+            crate::serial_println!("[WARN] Intel network: started anew: {:?}", result);
+            *IGC_STATE.lock() = Some(igc);
+        }
+        AWAY.store(false, Ordering::Release);
     }
     fn place(&self) -> Option<(u8, u8, u8)> {
         IGC_STATE.lock().as_ref().map(|s| s.place)

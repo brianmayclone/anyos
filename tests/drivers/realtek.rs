@@ -302,6 +302,8 @@ fn started(version: u32) -> (multigig::Chip, Model) {
     let mut m = Model::new(version, true);
     let chip = multigig::Chip::identify(m.read32(0x40)).unwrap();
     assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok(ADDRESS));
+    assert_eq!(m.read32(0x38), 0, "announces events before somebody listens");
+    multigig::Chip::listen(&mut m);
     (chip, m)
 }
 
@@ -331,6 +333,19 @@ fn multigig_receives_sends_and_reports() {
     }
     assert!(multigig::Chip::identify(0x5400_0000).is_none());
     assert!(multigig::Chip::identify(u32::MAX).is_none());
+}
+
+#[test]
+fn a_stopped_chip_starts_anew() {
+    for version in MULTIGIG {
+        let (chip, mut m) = started(version);
+        m.regs[0x37] = 0;
+        chip.stop(&mut m).unwrap();
+        assert_eq!(m.read32(0x38), 0);
+        assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok(ADDRESS));
+        assert_eq!((m.read8(0x37), m.read32(0x38)), (0x0c, 0), "{chip:?}");
+        assert_eq!(m.read32(RX_RING), RX as u32);
+    }
 }
 
 #[test]
@@ -374,6 +389,8 @@ fn gigabit_opens_the_gate_of_newer_chips() {
         let mut m = Model::new(version, false);
         let chip = gigabit::Chip::identify(m.read32(0x40));
         assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok((ADDRESS, Default::default())));
+        assert_eq!(m.read16(0x3c), 0, "announces events before somebody listens");
+        gigabit::Chip::listen(&mut m);
         assert_eq!(m.read32(0xf0) & 1 << 19 == 0, gate, "{version:x}");
         assert_eq!(m.read32(0x44), 0xe70e | early);
         assert_eq!((m.read8(0x37), m.read16(0x3c), m.read16(0x3e)), (0x0c, 0x8023, 0));

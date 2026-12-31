@@ -226,6 +226,24 @@ fn a_dead_chip_or_queue_is_an_error() {
 }
 
 #[test]
+fn a_stopped_chip_is_noticed_and_starts_anew() {
+    for old in [false, true] {
+        let mut m = Model::new();
+        m.number = u32::from(old);
+        start(&mut m, old).unwrap();
+        assert!(chip::works(&m));
+        for (at, bit) in [(0x100, 2), (0x400, 2), (0x3828, ON)] {
+            let value = m.at(at);
+            m.regs.insert(at, value & !bit);
+            assert!(!chip::works(&m), "{at:x}");
+            chip::stop(&mut m, chip::interrupts(old));
+            assert_eq!(start(&mut m, old), Ok(MAC));
+            assert!(chip::works(&m));
+        }
+    }
+}
+
+#[test]
 fn nothing_runs_after_the_stop() {
     for old in [false, true] {
         let mut m = Model::new();
