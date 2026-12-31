@@ -71,7 +71,6 @@ pub fn open(path: String, data: Vec<u8>) {
     a.view.opened(pdf);
     crate::dress();
     zoom_to(libpages::Zoom::Width);
-    app().view.main.scroll_to(0, 0);
     show_state();
 }
 
