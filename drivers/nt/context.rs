@@ -270,6 +270,53 @@ pub(super) fn abandon(why: &str) -> ! {
     finish()
 }
 
+/// Threads of a stopped driver are to end even if they never wait.
+static ENDING: AtomicBool = AtomicBool::new(false);
+extern "C" fn ended() -> ! {
+    finish()
+}
+/// A thread of a stopped driver ends here instead of using the device again.
+pub(super) fn end_if_dead() {
+    if domain().is_some_and(Domain::dead) {
+        finish();
+    }
+}
+/// End the threads of a stopped domain. False if some are still there, which
+/// then end as soon as they run driver code again.
+pub(super) fn end(domain: &'static Domain) -> bool {
+    domain.stop();
+    ENDING.store(true, Ordering::Release);
+    for _ in 0..500 {
+        let (own, any) = {
+            let all = THREADS.lock();
+            let dead = || all.iter().filter_map(|(_, c)| c.domain).filter(|d| d.dead());
+            (dead().any(|d| core::ptr::eq(d, domain)), dead().next().is_some())
+        };
+        if !own {
+            // Threads of another driver may still have to end.
+            ENDING.store(any, Ordering::Release);
+            return true;
+        }
+        pause(10);
+    }
+    false
+}
+/// Called by the timer with the place it interrupted in the kernel. A thread
+/// in a loop of a stopped driver does not go back there. It can hold no lock
+/// of the kernel, because it was in code of the driver. So nobody may call a
+/// driver while holding a lock or a mutex of the kernel, but for the gate of
+/// its domain.
+pub(crate) fn leave_loop(rip: &mut u64, rsp: &mut u64) {
+    if !ENDING.load(Ordering::Relaxed) || !super::memory::in_image(*rip) {
+        return;
+    }
+    if current().and_then(|c| c.domain).is_some_and(Domain::dead) {
+        crate::serial_println!("NT driver: thread left a loop at {:#x}", *rip);
+        *rip = ended as *const () as u64;
+        *rsp = ((*rsp - 256) & !15) - 8;
+    }
+}
+
 extern "C" fn crashed() -> ! {
     abandon("exception in driver code")
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! What Windows programs find of a graphics card whose Windows driver runs: the
 //! device, the key of its driver with the libraries for Vulkan and Direct3D,
-//! and the package in the driver store. The kernel starts such a driver only
-//! while the computer starts, so this is written once then. Without a running
+//! and the package in the driver store. This is written at every start of the
+//! computer, and when such a driver starts or stops later. Without a running
 //! driver only the device is there, so that the setup of its vendor finds it,
 //! and programs use the parts of anyOS.
 use crate::graphics_notes::{notes, running, stored, Notes, Value};
@@ -144,7 +144,7 @@ fn show(drive: &str, number: usize, device: &sys::PciDeviceInfo, folder: &str, t
     write(drive, &class, &values) && node(drive, device, Some((&driver, notes)))
 }
 
-/// Runs once at every start of the computer, as the system.
+/// Runs as the system, one at a time.
 pub(crate) fn refresh(drive: &str) {
     clear_all(drive);
     fs::unlink(RUNNING);

@@ -43,6 +43,15 @@ pub fn run_cli(raw: &str) {
         process::launch_app("/Applications/Surf.app", &alloc::format!("Surf {url}"));
         return;
     }
+    if raw == "--refresh-graphics" {
+        // Before the first preparation there is nothing to keep up to date.
+        let stock = WxeConfig::defaults();
+        let allowed = process::getuid() == 0 && anyos_std::authorization::Action::WindowsRuntime.allowed();
+        if allowed && crate::rootfs::runtime_ready(&stock) {
+            crate::graphics_package::refresh(&stock.drive_c);
+        }
+        process::exit(!allowed as u32);
+    }
     if matches!(raw, "--prepare-system" | "--prepare-install") {
         // Never consult user-controlled arguments or prompt during boot.
         // This path cannot launch a PE or download optional components.

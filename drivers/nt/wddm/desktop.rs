@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: MIT
+//! The desktop on a card with a Windows driver, switched while anyOS runs.
+//!
+//! The compositor draws into memory of the computer. The control thread of the
+//! card hands what has changed to the driver. While the driver starts, that
+//! memory is already there, so nobody waits for the card. If no picture comes
+//! within a few seconds, or the driver ends later, the driver of anyOS gets the
+//! card back and the desktop moves again.
+use super::{
+    adapter::Adapter,
+    present::{Picture, Rect, Screen},
+};
+use super::super::memory::{self, Run};
+use crate::{
+    drivers::{
+        framebuffer,
+        gpu::{adapters, damage::Damage, GpuDriver},
+        hal, pci,
+        pci::PciDevice,
+        pci_drivers,
+    },
+    memory::FRAME_SIZE,
+    sync::spinlock::Spinlock,
+    task::scheduler,
+};
+use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+type Place = (u8, u8, u8);
+/// A driver that shows nothing for this long has failed.
+const PATIENCE_MS: u32 = 6_000;
+/// Refused pictures in a row before the driver counts as stopped
+const REFUSALS: u32 = 5;
+/// There when no picture came back after a driver
+const FAILED: &str = "/System/Drivers/nt.failed";
+/// The mapping window of the compositor
+const MOST: usize = 64 << 20;
+
+#[derive(Clone, Copy, PartialEq)]
+#[repr(u32)]
+pub(in crate::drivers::nt) enum Phase {
+    /// The desktop is on a driver of anyOS.
+    Own,
+    Starting,
+    Shown,
+    /// Somebody brings the desktop back.
+    Returning,
+    /// The driver of anyOS is back.
+    Failed,
+}
+static PHASE: AtomicU32 = AtomicU32::new(Phase::Own as u32);
+/// Counts the moves to a Windows driver, so that nobody ends the next one.
+static TURN: AtomicU32 = AtomicU32::new(0);
+pub(in crate::drivers::nt) fn turn() -> u32 {
+    TURN.load(Ordering::Acquire)
+}
+fn enter(phase: Phase) {
+    PHASE.store(phase as u32, Ordering::Release);
+}
+fn is(phase: Phase) -> bool {
+    PHASE.load(Ordering::Acquire) == phase as u32
+}
+
+/// The picture of the desktop, for the compositor and for the card
+struct Canvas {
+    place: Place,
+    width: u32,
+    height: u32,
+    memory: Run,
+    changed: Spinlock<Damage>,
+    refused: AtomicU32,
+    /// The compositor draws here.
+    mapped: AtomicBool,
+}
+unsafe impl Send for Canvas {}
+unsafe impl Sync for Canvas {}
+
+static CANVAS: Spinlock<Option<Arc<Canvas>>> = Spinlock::new(None);
+/// The picture memory that the compositor may still have in its tables
+static LAST: Spinlock<Option<Arc<Canvas>>> = Spinlock::new(None);
+
+/// Keep the memory of the last picture. What was kept before is freed out of
+/// the locks, because that may wait for other processors.
+fn keep(canvas: Option<Arc<Canvas>>) {
+    let before = core::mem::replace(&mut *LAST.lock(), canvas);
+    drop(before);
+}
+
+impl Canvas {
+    fn new(place: Place, (width, height): (u32, u32)) -> Option<Arc<Self>> {
+        let bytes = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        if bytes == 0 || bytes > MOST {
+            return None;
+        }
+        Some(Arc::new(Self {
+            place,
+            width,
+            height,
+            memory: Run::new(bytes)?,
+            changed: Spinlock::new(Damage::default()),
+            refused: AtomicU32::new(0),
+            mapped: AtomicBool::new(false),
+        }))
+    }
+    fn change(&self, x: u32, y: u32, width: u32, height: u32) {
+        self.changed.lock().add(x, y, width, height, (self.width, self.height));
+    }
+}
+
+/// What the compositor and the rest of the kernel see as the card
+struct Desktop(Arc<Canvas>);
+
+impl GpuDriver for Desktop {
+    fn name(&self) -> &str {
+        "Windows display driver"
+    }
+    fn set_mode(&mut self, width: u32, height: u32, bpp: u32) -> Option<(u32, u32, u32, u32)> {
+        ((width, height, bpp) == (self.0.width, self.0.height, 32)).then(|| self.get_mode())
+    }
+    fn get_mode(&self) -> (u32, u32, u32, u32) {
+        (self.0.width, self.0.height, self.0.width * 4, self.0.memory.physical() as u32)
+    }
+    fn supported_modes(&self) -> &[(u32, u32)] {
+        &[]
+    }
+    fn supports_direct_scanout(&self) -> bool {
+        true
+    }
+    fn framebuffer_kernel_addr(&self) -> u64 {
+        self.0.memory.ptr as u64
+    }
+    fn capture_mapping(&self) -> Option<*const u8> {
+        Some(self.0.memory.ptr)
+    }
+    fn framebuffer_pages(&self) -> Vec<u64> {
+        let (base, bytes) = (self.0.memory.physical(), self.0.width as usize * self.0.height as usize * 4);
+        (0..bytes.div_ceil(FRAME_SIZE) as u64).map(|i| base + i * FRAME_SIZE as u64).collect()
+    }
+    fn compositor_remapped(&mut self) -> Vec<u64> {
+        self.0.mapped.store(true, Ordering::Release);
+        Vec::new()
+    }
+    fn update_rect(&mut self, x: u32, y: u32, width: u32, height: u32) {
+        self.0.change(x, y, width, height);
+    }
+}
+
+fn place(p: &PciDevice) -> Place {
+    (p.bus, p.device, p.function)
+}
+/// The desktop waits for a picture of this card, or has it.
+pub(super) fn wanted(at: Place) -> Option<(u32, u32)> {
+    CANVAS.lock().as_ref().filter(|c| c.place == at).map(|c| (c.width, c.height))
+}
+/// Let the desktop draw into `canvas`. Gives back what it used before. False if
+/// the compositor does not follow: then everything is as before.
+fn move_to(canvas: Arc<Canvas>) -> Result<Option<Box<dyn GpuDriver>>, String> {
+    let (width, height, at) = (canvas.width, canvas.height, canvas.memory.ptr as u64);
+    let place = canvas.place;
+    let before = framebuffer::info().map(|f| (f.gop_owner, f.addr, f.pitch, f.width, f.height, f.bpp));
+    let old = adapters::exchange(Some(Box::new(Desktop(canvas.clone()))));
+    let last = CANVAS.lock().replace(canvas.clone());
+    framebuffer::update_of(Some(place), at, width * 4, width, height, 32);
+    for round in 0..300 {
+        if canvas.mapped.load(Ordering::Acquire) || !crate::syscall::handlers::has_compositor() {
+            keep(last);
+            return Ok(old);
+        }
+        // It may just be starting and not listen yet.
+        if round % 30 == 0 {
+            crate::syscall::handlers::display::notify_new_card(width, height);
+        }
+        super::super::context::pause(10);
+    }
+    crate::serial_println!("NT display: the compositor does not follow");
+    let unused = adapters::exchange(old);
+    *CANVAS.lock() = last;
+    if let Some((owner, addr, pitch, width, height, bpp)) = before {
+        framebuffer::update_of(owner, addr, pitch, width, height, bpp);
+        crate::syscall::handlers::display::notify_new_card(width, height);
+    }
+    // It may have mapped the memory after all.
+    core::mem::forget(canvas);
+    drop(unused);
+    Err("the desktop did not follow".into())
+}
+
+/// The driver has started and has a monitor: set a mode, move the desktop if
+/// the size differs, and show everything once. Runs on the control thread.
+pub(super) fn show(adapter: &Adapter, output: u32, size: (u32, u32)) -> Result<Screen, String> {
+    let screen = Screen::start(adapter, 0, output, size)?;
+    if (screen.width, screen.height) != size {
+        let at = adapter.at();
+        let canvas = Canvas::new(at, (screen.width, screen.height)).ok_or("not enough memory for the picture")?;
+        if !is(Phase::Starting) {
+            return Err("the picture came too late".into());
+        }
+        drop(move_to(canvas)?);
+    }
+    let Some(canvas) = CANVAS.lock().clone() else { return Err("the desktop has another card".into()) };
+    canvas.change(0, 0, canvas.width, canvas.height);
+    if draw(adapter, &screen)? {
+        crate::serial_println!("NT display: the desktop is on this card, {}x{}", screen.width, screen.height);
+        let (from, to) = (Phase::Starting as u32, Phase::Shown as u32);
+        if PHASE.compare_exchange(from, to, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return Err("the picture came too late".into());
+        }
+    }
+    Ok(screen)
+}
+
+/// Hand over what has changed. False if there was nothing.
+fn draw(adapter: &Adapter, screen: &Screen) -> Result<bool, String> {
+    let Some(canvas) = CANVAS.lock().clone().filter(|c| c.place == adapter.at()) else { return Ok(false) };
+    let mut changed = [[0i32; 4]; 8];
+    let mut count = 0;
+    for r in canvas.changed.lock().take() {
+        let rect: Rect = [r.x as i32, r.y as i32, (r.x + r.width()) as i32, (r.y + r.height()) as i32];
+        changed[count] = rect;
+        count += 1;
+    }
+    if count == 0 {
+        return Ok(false);
+    }
+    let points = canvas.width as usize * canvas.height as usize;
+    let points = unsafe { core::slice::from_raw_parts(canvas.memory.ptr as *const u32, points) };
+    let picture = Picture { points, width: canvas.width, height: canvas.height };
+    match screen.show(adapter, &picture, &changed[..count]) {
+        Ok(()) => canvas.refused.store(0, Ordering::Relaxed),
+        Err(why) => {
+            canvas.change(0, 0, canvas.width, canvas.height);
+            if canvas.refused.fetch_add(1, Ordering::Relaxed) + 1 >= REFUSALS {
+                return Err(why);
+            }
+        }
+    }
+    Ok(true)
+}
+/// One round of the control thread. False once the driver shows nothing more.
+pub(super) fn serve(adapter: &Adapter, screen: &Screen) -> bool {
+    match draw(adapter, screen) {
+        Ok(_) => true,
+        Err(why) => {
+            crate::serial_println!("NT display: {}", why);
+            false
+        }
+    }
+}
+
+/// Whether the desktop is on this card
+pub(in crate::drivers::nt) fn on(p: &PciDevice) -> bool {
+    adapters::shows(p) || CANVAS.lock().as_ref().is_some_and(|c| c.place == place(p))
+}
+/// Take the card with the desktop from its driver. False if that driver could
+/// not get it back: then nothing has changed.
+pub(in crate::drivers::nt) fn begin(p: &PciDevice) -> bool {
+    if !adapters::shows(p) || !pci_drivers::has_exact_driver(p) || hal::pci_driver_name(p).is_none() {
+        return false;
+    }
+    // A driver of anyOS that draws with the card is worth more than one that only
+    // shows. The firmware's picture cannot come back once a driver had the card,
+    // so only cards that anyOS sets up itself change: those of virtual machines.
+    let mode = crate::drivers::gpu::with_gpu(|g| {
+        (!g.has_3d() && !g.live_scanout()).then(|| g.get_mode())
+    })
+    .flatten();
+    let Some(size) = mode.map(|m| (m.0, m.1)) else { return false };
+    let Some(canvas) = Canvas::new(place(p), size) else { return false };
+    TURN.fetch_add(1, Ordering::AcqRel);
+    enter(Phase::Starting);
+    let Ok(old) = move_to(canvas) else {
+        enter(Phase::Own);
+        return false;
+    };
+    drop(hal::take_pci_driver(p));
+    // The old driver no longer reaches the memory that it may free.
+    pci::bus_master(p, false);
+    drop(old);
+    true
+}
+/// Wait for the first picture. True if it came.
+pub(in crate::drivers::nt) fn wait(p: &PciDevice) -> bool {
+    let mut gone = 0;
+    for _ in 0..PATIENCE_MS / 20 {
+        // For a moment a new thread has its work but is not in the list yet.
+        gone = if super::super::serves(p) { 0 } else { gone + 1 };
+        if !is(Phase::Starting) || gone > 5 {
+            break;
+        }
+        super::super::context::pause(20);
+    }
+    is(Phase::Shown)
+}
+/// Begin the way back. False if another thread is at it, or nothing is to do.
+pub(in crate::drivers::nt) fn leave() -> bool {
+    let next = |now| {
+        let away = now == Phase::Starting as u32 || now == Phase::Shown as u32;
+        away.then_some(Phase::Returning as u32)
+    };
+    PHASE.fetch_update(Ordering::AcqRel, Ordering::Acquire, next).is_ok()
+}
+/// The driver of anyOS takes the card again. The Windows driver is stopped and
+/// the device was reset. Nobody gets it if it is not `free`, because a
+/// thread of that driver may still write to it. The computer never restarts by
+/// itself: that would cost unsaved work.
+pub(in crate::drivers::nt) fn give_back(p: &PciDevice, free: bool) {
+    // Keeps the memory until the compositor has the new one.
+    let ours = adapters::exchange(None);
+    let driver = free.then(|| pci_drivers::probe_exact(p)).flatten();
+    let mode = crate::drivers::gpu::with_gpu(|g| g.get_mode());
+    let (Some(driver), Some((width, height, ..))) = (driver, mode) else {
+        // The screen stays dark, but programs and the power button work. The
+        // desktop goes on drawing into its memory.
+        crate::serial_println!("NT display: no driver can show a picture");
+        drop(adapters::exchange(ours));
+        enter(Phase::Failed);
+        // `libdevices` finds this at the next start and leaves the driver off.
+        if let Ok(fd) = crate::fs::vfs::open(FAILED, crate::fs::file::FileFlags::CREATE_WRITE) {
+            let _ = crate::fs::vfs::write(fd, b"x");
+            let _ = crate::fs::vfs::close(fd);
+        }
+        crate::fs::vfs::sync_all();
+        return;
+    };
+    crate::serial_println!("NT display: the desktop is back on {}", driver.name());
+    hal::register_pci_binding(driver, p.clone());
+    crate::syscall::handlers::display::notify_new_card(width, height);
+    super::super::context::pause(500);
+    // A compositor that was just starting did not listen the first time.
+    crate::syscall::handlers::display::notify_new_card(width, height);
+    super::super::context::pause(200);
+    let last = CANVAS.lock().take();
+    keep(last);
+    drop(ours);
+    enter(Phase::Failed);
+}
+/// Watches the driver as long as it has the desktop.
+pub(in crate::drivers::nt) fn guard() {
+    if scheduler::spawn_worker(watch, 60, "nt_desktop") == 0 {
+        crate::serial_println!("NT display: nobody watches the driver");
+    }
+}
+extern "C" fn watch() {
+    let device = || {
+        let at = CANVAS.lock().as_ref()?.place;
+        pci::devices().into_iter().find(|p| place(p) == at)
+    };
+    let turn = turn();
+    if let Some(p) = device() {
+        let (mut last, mut still) = (None, 0);
+        // The first beat comes a moment after the first picture.
+        while self::turn() == turn && super::super::serves(&p) && still < PATIENCE_MS / 250 {
+            super::super::context::pause(250);
+            let now = super::adapter::beat(place(&p));
+            still = if now == last { still + 1 } else { 0 };
+            last = now;
+        }
+        super::super::desktop_lost(&p, turn);
+    }
+    scheduler::exit_current(0);
+}

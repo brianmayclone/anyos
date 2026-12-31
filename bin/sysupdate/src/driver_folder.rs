@@ -13,7 +13,7 @@ use super::{
     Result,
 };
 use alloc::{format, string::String};
-use anyos_std::{println, process};
+use anyos_std::{println, process, sys};
 
 /// `driver-add KIND ADDRESS VVVV:DDDD DIGEST FOLDER`, `driver-remove ADDRESS VVVV:DDDD`
 pub fn run(line: &str) -> Result<()> {
@@ -74,14 +74,14 @@ fn add(kind: &str, d: &Device, pin: &str, folder: &str) -> Result<()> {
     };
     let package = find(folder, d, pin)?;
     if package.display() {
-        // It has gigabytes, so it is copied only once. It does not start.
+        // It has gigabytes, so it is copied only once.
         if wanted != Trust::Signed || package.trust != wanted {
             return Err("signature");
         }
         let result = package.install_chosen(d.id, pin);
         windows::clear(windows::DOWNLOAD);
         result.map_err(|why| if why == windows::changed() { "changed" } else { "storage" })?;
-        println!("GRAPHICS STORED");
+        println!("{}", display::activate(d.at, &d.board).answer());
         return Ok(());
     }
     // A download is already where only administrators can write.
@@ -121,7 +121,13 @@ fn remove(d: &Device) -> Result<()> {
         windows::remove(&d.board).map_err(|_| "storage")?;
         windows::decline(d.id);
         if shown {
-            println!("GRAPHICS REMOVED");
+            // -95: the card does not show the desktop, and its driver still runs.
+            if sys::start_windows_driver(d.at) == -95 {
+                println!("DRIVER REMOVED");
+            } else {
+                display::announce();
+                println!("GRAPHICS REMOVED");
+            }
             return Ok(());
         }
         println!("{}", windows::give_back(d.at));

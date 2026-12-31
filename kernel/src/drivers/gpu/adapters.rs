@@ -153,6 +153,16 @@ pub fn display_owner() -> Option<u16> {
         .map(|(b, d, f)| routing::bdf(b, d, f))
 }
 
+/// The desktop is on this card.
+pub(crate) fn shows(pci: &PciDevice) -> bool {
+    let devices = GPU.lock();
+    devices.display.is_some() && devices.display_id == Some(id(pci))
+}
+/// Another driver for the card with the desktop. Gives back the last one.
+pub(crate) fn exchange(driver: Option<Box<dyn GpuDriver>>) -> Option<Box<dyn GpuDriver>> {
+    core::mem::replace(&mut GPU.lock().display, driver)
+}
+
 pub fn render_only(pci: &PciDevice) -> bool {
     if super::is_available() {
         return true;

@@ -17,10 +17,14 @@ pub struct Monitor {
     known: Vec<String>,
     /// Devices whose installation was announced but did not finish yet
     begun: Vec<String>,
+    /// Graphics cards that went back to the driver of anyOS
+    returned: Vec<String>,
 }
+/// Start of the state that the kernel reports for them
+const RETURNED: &str = "stopped, the former driver shows the desktop";
 impl Monitor {
     pub fn new(known: &str) -> Self {
-        Self { known: known.lines().map(String::from).collect(), begun: Vec::new() }
+        Self { known: known.lines().map(String::from).collect(), ..Self::default() }
     }
     pub fn merge(&mut self, known: &str) {
         for line in known.lines() {
@@ -33,6 +37,23 @@ impl Monitor {
     pub fn next(&mut self, entries: &[Entry], german: bool) -> Option<(&'static str, String)> {
         let t = |en, de| if german { de } else { en };
         for e in entries {
+            // Also long after the installation, and each time it happens.
+            let seen = self.returned.iter().position(|k| *k == e.key);
+            if e.status.starts_with(RETURNED) {
+                if seen.is_some() {
+                    continue;
+                }
+                self.returned.push(e.key.clone());
+                self.begun.retain(|k| *k != e.key);
+                let text = t(
+                    "anyOS uses the previous display again.",
+                    "anyOS nutzt wieder die bisherige Anzeige.",
+                );
+                return Some((t("The graphics driver did not work", "Der Grafiktreiber hat nicht funktioniert"), text.into()));
+            }
+            if let Some(i) = seen {
+                self.returned.swap_remove(i);
+            }
             let known = self.known.contains(&e.key);
             let begun = self.begun.iter().position(|k| *k == e.key);
             let title = match (e.status.as_str(), begun) {
@@ -124,6 +145,16 @@ mod tests {
         m.merge("1:2 Card\n");
         assert_eq!(m.next(&entry("running"), false), None);
         assert_eq!(m.text(), "1:2 Card\n");
+    }
+    #[test]
+    fn tells_that_the_former_display_is_back() {
+        let mut m = Monitor::new("1:2 Card\n");
+        let back = "stopped, the former driver shows the desktop: no picture in time";
+        assert_eq!(m.next(&entry("running"), false), None);
+        assert_eq!(m.next(&entry(back), false).unwrap().1, "anyOS uses the previous display again.");
+        assert_eq!(m.next(&entry(back), false), None);
+        assert_eq!(m.next(&entry("starting"), false), None);
+        assert!(m.next(&entry(back), false).is_some());
     }
     #[test]
     fn reports_a_failure() {

@@ -47,7 +47,7 @@ def digest(folder, *parts):
 
 def run(args, work):
     base = args.base.resolve(strict=True)
-    built = programs(work, base / "buildsystem/anyelf", ("sysupdate", "driverctl"))
+    built = programs(work, base / "buildsystem/anyelf", ("sysupdate", "driverctl", "wxe"))
     flat = work / "kernel.bin"
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     files = [(flat, "/System/kernel.bin"), *((path, f"/System/bin/{name}") for name, path in built.items())]

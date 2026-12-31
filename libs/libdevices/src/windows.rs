@@ -396,7 +396,7 @@ impl Package {
     pub fn inf(&self) -> &str {
         &self.inf
     }
-    /// A graphics package. It never starts by itself.
+    /// A graphics package. `display::activate` starts it.
     pub fn display(&self) -> bool {
         self.setup.display
     }
@@ -636,7 +636,10 @@ pub fn message(answer: &str) -> Option<&'static str> {
                "Entfernt. Die Änderung wirkt nach einem Neustart."),
         "DRIVER STAYS" => t("Removed. The running driver stays until the next start.",
                "Entfernt. Der laufende Treiber bleibt bis zum nächsten Start aktiv."),
-        "GRAPHICS STORED" => display::stored(),
+        "GRAPHICS STARTED" => display::outcome(display::Live::Active),
+        "GRAPHICS STORED" => display::outcome(display::Live::Kept),
+        "GRAPHICS WAITS" => display::outcome(display::Live::Restart),
+        "GRAPHICS FAILED" => display::outcome(display::Live::Failed),
         "GRAPHICS REMOVED" => display::removed(),
         "DRIVER STARTED" => t("Installed and started.", "Installiert und gestartet."),
         "DRIVER WAITS" => t(

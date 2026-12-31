@@ -11,6 +11,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 const FILE: &str = "/System/Drivers/nt.display";
 static LOOK: AtomicBool = AtomicBool::new(false);
+/// The card that is tested in this start, by an order from before it
+static TESTED: Spinlock<Option<(u8, u8, u8)>> = Spinlock::new(None);
 static ORDER: Spinlock<Option<Order>> = Spinlock::new(None);
 
 /// Read the order and remove it. Without a safe removal nothing starts.
@@ -25,6 +27,19 @@ pub fn take() {
     }
     LOOK.store(order.as_ref().is_some_and(|o| o.look), Ordering::Relaxed);
     *ORDER.lock() = order;
+}
+
+/// The order was there when the computer started.
+pub fn testing() {
+    *TESTED.lock() = ORDER.lock().as_ref().map(|o| o.place);
+}
+pub fn tested(at: (u8, u8, u8)) -> bool {
+    *TESTED.lock() == Some(at)
+}
+
+/// The order is not carried out.
+pub fn forget() {
+    *ORDER.lock() = None;
 }
 
 /// This start only looks at the card, and names all calls of the driver.

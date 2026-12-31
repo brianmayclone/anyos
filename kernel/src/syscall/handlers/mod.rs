@@ -13,7 +13,7 @@ pub(crate) mod print;
 pub(crate) mod authorization;
 mod device;
 mod disk;
-mod display;
+pub(crate) mod display;
 pub(crate) mod driver_visit;
 mod filesystem;
 pub(crate) mod helpers;
@@ -103,6 +103,11 @@ pub(crate) fn release_screen(pd: u64) {
 pub(crate) fn is_compositor() -> bool {
     let comp_pd = COMPOSITOR_PD.load(Ordering::Relaxed);
     comp_pd != 0 && current_space() == comp_pd
+}
+
+/// Somebody draws the desktop.
+pub(crate) fn has_compositor() -> bool {
+    COMPOSITOR_PD.load(Ordering::Relaxed) != 0
 }
 
 /// The address space of the caller, without the scheduler's lock.

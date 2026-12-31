@@ -6,7 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Graphics drivers
 
-- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. They are only stored for now and not in use. (#3105)
+- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. In virtual machines the display changes to such a driver and back while anyOS runs, and your windows stay open. If the driver fails, the former display returns. On real graphics cards the driver is only stored for now and not in use. (#3105)
 
 ### anyPage
 

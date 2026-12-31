@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+//! `live_start ORDER`: hand an order to the kernel and start that driver in the
+//! running system. For test drivers without a signature, which `driverctl`
+//! refuses. `live_start alone ORDER` stops the compositor meanwhile, which then
+//! cannot follow.
+#![no_std]
+#![no_main]
+use anyos_std::{debug, fs, println, process, sys, Vec};
+
+anyos_std::entry!(main);
+
+/// Stop every process of the compositor. There is more than one.
+fn stop_compositor() -> Vec<u32> {
+    let all = sys::threads().unwrap_or_default();
+    let named = all.chunks_exact(sys::THREAD_RECORD).filter(|t| t[8..].starts_with(b"compositor\0"));
+    // Only the first thread of a process can be taken, the others are refused.
+    let taken: Vec<u32> =
+        named.filter_map(|t| debug::attach(u32::from_le_bytes([t[0], t[1], t[2], t[3]]))).collect();
+    for &tid in &taken {
+        // It stops at its next way out of the kernel.
+        let mut event = debug::DebugEvent::default();
+        let kind = debug::wait_event(tid, &mut event, 5000);
+        println!("stopped {}: event {}, {:?}", tid, kind, debug::threads(tid));
+    }
+    taken
+}
+
+fn main() {
+    let mut buf = [0u8; process::ARGS_MAX];
+    let line = process::args(&mut buf).trim();
+    let (path, alone) = line.strip_prefix("alone ").map_or((line, false), |rest| (rest, true));
+    let Ok(order) = fs::read_to_string(path) else { process::exit(2) };
+    // `bb:dd.f` in hexadecimal digits
+    let part = |r: core::ops::Range<usize>| order.get(r).and_then(|t| u8::from_str_radix(t, 16).ok());
+    let (Some(bus), Some(slot), Some(function)) = (part(0..2), part(3..5), part(6..7)) else { process::exit(2) };
+    if fs::write_bytes("/System/Drivers/nt.display", order.as_bytes()).is_err() {
+        process::exit(3);
+    }
+    let stopped = if alone { stop_compositor() } else { Vec::new() };
+    if alone && stopped.is_empty() {
+        process::exit(4);
+    }
+    let result = sys::start_windows_driver([bus, slot, function]);
+    for tid in stopped {
+        debug::detach(tid);
+    }
+    println!("live start: {}", result);
+    println!("status: {:?}", sys::windows_driver_status([bus, slot, function]));
+    process::exit((result != 0) as u32);
+}
