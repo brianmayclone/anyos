@@ -82,14 +82,16 @@ impl<B: Bus> Target for Registers<'_, B> {
     fn wait_ms(&mut self, ms: u16) {
         self.bus.wait_us(u64::from(ms) * 1000);
     }
+    fn failed(&self) -> bool {
+        self.failed
+    }
 }
 
 /// With the engines off. The chip must be started again afterwards, also if
 /// this fails: then the port is reset and works with what it has.
 pub fn apply<B: Bus>(bus: &mut B, patch: &Patch) -> Result<()> {
     let mut registers = Registers { bus, page: COMMON, failed: false };
-    let ended = patch.apply(&mut registers);
-    let failed = registers.failed || !ended;
+    let failed = !patch.apply(&mut registers);
     registers.page = COMMON;
     if failed {
         registers.write(Unit::Port, 0, 0x9200);

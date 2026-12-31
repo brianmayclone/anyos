@@ -15,6 +15,8 @@ pub trait Target {
     fn read(&mut self, unit: Unit, reg: u16) -> u16;
     fn write(&mut self, unit: Unit, reg: u16, value: u16);
     fn wait_ms(&mut self, ms: u16);
+    /// Nothing after this can reach the registers any more.
+    fn failed(&self) -> bool;
 }
 
 #[derive(Clone, Copy)]
@@ -40,6 +42,7 @@ pub struct Patch(Vec<Step>);
 const HEAD: usize = 45;
 /// Far more than any known file takes
 const MOST_STEPS: usize = 100_000;
+const MOST_WAIT_MS: u32 = 2000;
 
 fn word(file: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(file.get(at..at.checked_add(4)?)?.try_into().ok()?))
@@ -89,12 +92,15 @@ impl Patch {
         })
     }
 
-    /// False if the steps go round in circles, as with a port that does not
-    /// answer. It must be reset then.
+    /// False if the port does not answer, or the steps go round in circles or
+    /// wait for too long. The port must be reset then.
     pub fn apply(&self, target: &mut impl Target) -> bool {
         let (mut unit, mut result, mut reads) = (Unit::Port, 0, 0u16);
-        let mut next = 0;
+        let (mut next, mut waited) = (0, 0);
         for _ in 0..MOST_STEPS {
+            if target.failed() || waited > MOST_WAIT_MS {
+                return false;
+            }
             let Some(step) = self.0.get(next) else {
                 return true;
             };
@@ -110,7 +116,12 @@ impl Patch {
                 Step::ForgetReads => reads = 0,
                 Step::Write(reg, value) => target.write(unit, reg, value),
                 Step::WriteResult(reg) => target.write(unit, reg, result),
-                Step::Wait(ms) => target.wait_ms(ms),
+                Step::Wait(ms) => {
+                    waited += u32::from(ms);
+                    if waited <= MOST_WAIT_MS {
+                        target.wait_ms(ms);
+                    }
+                }
                 Step::Jump(to) => next = to,
                 Step::JumpAfterReads(count, to) if reads == count => next = to,
                 Step::JumpIfSame(value, to) if result == value => next = to,

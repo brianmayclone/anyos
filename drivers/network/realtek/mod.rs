@@ -287,10 +287,43 @@ pub(crate) fn correct(params: &str) {
         if let Some(d) = slot.device.lock().as_mut() {
             d.patch = Some(patch);
         }
-        super::NetworkDriver::restart(&mut Handle(slot));
-        let kept = slot.device.lock().as_ref().is_some_and(|d| d.patch.is_some());
-        crate::serial_println!("[OK] {}: {} {}", slot.name, name, if kept { "applied" } else { "not applied" });
+        let started = start_anew(slot);
+        let kept = slot.device.lock().as_mut().is_some_and(|d| match started {
+            true => d.patch.is_some(),
+            false => {
+                d.patch = None;
+                false
+            }
+        });
+        if kept {
+            crate::serial_println!("[OK] {}: {} applied", slot.name, name);
+            continue;
+        }
+        // It worked without them before.
+        let works = started || start_anew(slot);
+        crate::serial_println!("[WARN] {}: {} not applied, the adapter {}", slot.name, name, if works { "works without it" } else { "does not start" });
     }
+}
+
+/// False if there is no adapter or it does not start.
+fn start_anew(slot: &Slot) -> bool {
+    slot.away.store(true, Ordering::Release);
+    let taken = slot.device.lock().take();
+    let mut works = false;
+    if let Some(mut d) = taken {
+        // The handler of the interrupt uses the registers without the lock.
+        let base = slot.armed.swap(0, Ordering::SeqCst);
+        let result = d.restart();
+        slot.armed.store(base, Ordering::SeqCst);
+        works = result.is_ok();
+        if works {
+            d.listen();
+        }
+        crate::serial_println!("[WARN] {}: started anew: {:?}", slot.name, result);
+        *slot.device.lock() = Some(d);
+    }
+    slot.away.store(false, Ordering::Release);
+    works
 }
 
 struct Handle(&'static Slot);
@@ -347,21 +380,7 @@ impl super::NetworkDriver for Handle {
         due
     }
     fn restart(&mut self) {
-        let slot = self.0;
-        slot.away.store(true, Ordering::Release);
-        let taken = slot.device.lock().take();
-        if let Some(mut d) = taken {
-            // The handler of the interrupt uses the registers without the lock.
-            let base = slot.armed.swap(0, Ordering::SeqCst);
-            let result = d.restart();
-            slot.armed.store(base, Ordering::SeqCst);
-            if result.is_ok() {
-                d.listen();
-            }
-            crate::serial_println!("[WARN] {}: started anew: {:?}", slot.name, result);
-            *slot.device.lock() = Some(d);
-        }
-        slot.away.store(false, Ordering::Release);
+        start_anew(self.0);
     }
     fn place(&self) -> Option<(u8, u8, u8)> {
         self.0.device.lock().as_ref().map(|d| d.place)

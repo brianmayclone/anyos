@@ -1,5 +1,5 @@
 //! rustc --edition 2021 --test tests/drivers/realtek_patch.rs
-//! With PATCHES=FOLDER also every unpacked .fw file there.
+//! With PATCHES=FOLDER also the files of firmware.sha256 there.
 extern crate alloc;
 #[path = "../../drivers/network/realtek/patch.rs"]
 mod patch;
@@ -11,6 +11,8 @@ struct Log {
     reads: usize,
     writes: Vec<(Unit, u16, u16)>,
     waited: u32,
+    /// The port is gone after so many writes.
+    dead_after: Option<usize>,
 }
 impl Target for Log {
     fn read(&mut self, _: Unit, _: u16) -> u16 {
@@ -22,6 +24,9 @@ impl Target for Log {
     }
     fn wait_ms(&mut self, ms: u16) {
         self.waited += u32::from(ms);
+    }
+    fn failed(&self) -> bool {
+        self.dead_after.is_some_and(|writes| self.writes.len() >= writes)
     }
 }
 fn bytes(steps: &[u32]) -> Vec<u8> {
@@ -70,6 +75,17 @@ fn it_waits_for_an_answer_and_gives_up_after_enough_reads() {
 #[test]
 fn steps_without_an_end_are_given_up() {
     assert!(!run(&[0x0010_0000, 0x3001_0000], &[]).0);
+    // Wait and go back: over after two seconds
+    let (done, log) = run(&[0xe000_01f4, 0x3001_0000], &[]);
+    assert_eq!((done, log.waited), (false, 2000));
+    assert_eq!(run(&[0xe000_ffff], &[]).1.waited, 0);
+}
+#[test]
+fn nothing_follows_once_the_port_is_gone() {
+    let mut log = Log { dead_after: Some(1), ..Log::default() };
+    let steps = [0x8001_0001, 0xe000_0014, 0x0010_0000, 0x8001_0002];
+    assert!(!Patch::read(&bytes(&steps)).unwrap().apply(&mut log));
+    assert_eq!((log.writes.len(), log.reads, log.waited), (1, 0, 0));
 }
 #[test]
 fn a_damaged_file_is_not_used_at_all() {
@@ -93,16 +109,13 @@ fn every_known_file_can_be_read() {
     let Ok(folder) = std::env::var("PATCHES") else {
         return println!("PATCHES is not set");
     };
-    let mut count = 0;
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
+    for entry in include_str!("../../drivers/network/realtek/firmware.sha256").lines() {
+        let path = std::path::Path::new(&folder).join(entry.split_whitespace().nth(1).unwrap());
         let patch = Patch::read(&std::fs::read(&path).unwrap()).unwrap_or_else(|| panic!("{path:?}"));
         for answer in [0, 0xffff] {
             let mut log = Log { answers: vec![answer], ..Log::default() };
             let done = patch.apply(&mut log);
             println!("{:?} answer {answer:x}: done {done}, {} writes, {} ms", path.file_name().unwrap(), log.writes.len(), log.waited);
         }
-        count += 1;
     }
-    assert_eq!(count, 26);
 }
