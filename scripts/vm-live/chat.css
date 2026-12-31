@@ -78,18 +78,56 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
 #usage:hover{background:var(--panel)}
 #usage b{font-size:12.5px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 #usage svg{width:36px;height:36px;transform:rotate(-90deg);fill:none;stroke:#343743;stroke-width:3.2}
-#usage .used{stroke:#e08663;stroke-linecap:round;stroke-dasharray:0 100;transition:stroke-dasharray .4s}
-#limits{inset:62px max(16px,4vw) auto auto;width:min(330px,calc(100vw - 32px));margin:0;padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:#f5f6fb;box-shadow:0 14px 40px #000a}
-#usage [data-team=codex] .used,.bar i[data-team=codex]{stroke:#4cc3a0;background:#4cc3a0}
+#usage .used{stroke:#e08663;stroke-dasharray:0 100;transition:stroke-dasharray .4s,stroke-dashoffset .4s}
+#limits .together{margin:0 0 12px;color:var(--dim)}
+#limits .together b{color:var(--ink);font-size:17px}
+#usage .used[data-team=codex],.bar i[data-team=codex]{stroke:#4cc3a0;background:#4cc3a0}
 .bar i[data-team=claude]{background:#e08663}
-#limits h2{display:flex;align-items:center;gap:9px;font-size:16px;margin:0 0 12px}
-#limits h2 svg{display:block;width:19px;height:19px}
-#limits .asof{display:block;margin:-6px 0 20px}
-#limits .asof:last-child{margin-bottom:0}
-#limits section{margin-bottom:16px}
-#limits p{display:flex;justify-content:space-between;margin:0 0 7px;font-size:14px}
-#limits p b{font-weight:550}
-#limits small{color:var(--muted);font-size:12px}
+#limits{color-scheme:dark;--paper:var(--panel);--soft:#252831;--ink:#f5f6fb;--dim:#b8bbc8;--rule:#3a3d48;--focus:#333744;
+ inset:72px max(16px,4vw) auto auto;width:min(516px,calc(100vw - 32px));max-height:calc(100dvh - 94px);
+ margin:0;padding:0 22px 18px;border:1px solid var(--rule);border-radius:22px;background:var(--paper);
+ color:var(--ink);box-shadow:0 16px 54px #0005;font-size:14px;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+#limits::backdrop{background:#080b103d}
+#limits .balance-head{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--paper);padding:14px 0;z-index:1}
+#limits h2{margin:0;font-size:19px;letter-spacing:-.03em}
+#limits button{width:34px;height:34px;flex:none;border-radius:50%;background:var(--soft);font-size:23px;line-height:1}
+#limits button:hover{background:var(--focus)}
+#limits h3{display:flex;align-items:center;gap:7px;margin:18px 0 6px;font-size:15px;letter-spacing:-.01em}
+#limits p{margin:0}
+#limits .quotas{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+#limits .quota{padding:13px 15px;border-radius:14px;background:var(--soft);font-variant-numeric:tabular-nums}
+#limits .mark path[stroke="none"]{fill:currentColor}
+#limits .assignments{scroll-margin-top:78px}
+#limits section h3{font-size:14px;margin:0}
+#limits strong{display:block;font-size:26px;letter-spacing:-.04em;margin:4px 0}
+#limits .bar{background:var(--rule);height:6px;margin-bottom:8px}
+#limits small,#limits .goal,#limits li p{color:var(--dim);font-size:13px}
+#limits .lead{text-align:center;font-weight:600;padding:11px 0 15px;border-bottom:1px solid var(--rule)}
+#limits .now{line-height:1.55}
+#limits ol{list-style:none;padding:0;margin:10px 0 18px;counter-reset:stage}
+#limits li{position:relative;padding:10px 12px 10px 45px;border-radius:13px;counter-increment:stage}
+#limits li::before{content:counter(stage);position:absolute;left:10px;top:10px;border:1px solid var(--rule);border-radius:50%;width:23px;line-height:23px;text-align:center;font-size:12px}
+#limits li[aria-current]{background:var(--focus)}
+#limits li[aria-current]::before{background:var(--ink);color:var(--paper)}
+#limits li b{font-weight:600}
+#limits li span{display:inline-block;margin-left:7px;padding:1px 7px;border-radius:12px;font-size:11px;background:var(--paper);vertical-align:1px}
+#limits li p{margin-top:3px}
+#limits .assignments section{border-top:1px solid var(--rule);margin-top:12px;padding:14px 0 2px}
+#limits .assignments p,#limits details p{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin-top:8px}
+#limits .assignments small,#limits details small{margin-left:auto}
+#limits details{border-top:1px solid var(--rule);margin-top:16px;padding-top:12px}
+#limits summary{cursor:pointer;font-weight:600}
+#limits .asof{display:block;margin-top:16px;font-size:12px}
+@media(max-width:600px){
+ #limits{inset:auto 0 0;width:100%;max-width:none;max-height:90dvh;border-radius:22px 22px 0 0;
+  padding:0 max(16px,env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+ #limits .quota{padding:11px}
+ #limits .quota small{font-size:12px}
+ #limits .balance-head{padding:12px 0}
+ #limits .assignments p{display:grid}
+ #limits .assignments small{margin:0}
+ #limits button{width:40px;height:40px}
+}
 .bar{height:7px;border-radius:4px;background:#343743;overflow:hidden;margin-bottom:6px}
 .bar i{display:block;height:100%;border-radius:4px;background:var(--accent)}
 @media(min-width:1000px){
@@ -290,9 +328,18 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
 #lab .guide summary::after{order:1}
 #labbox+#labaccess{margin-top:28px}
 /* Messages to the managers */
-#say:not([hidden]){position:fixed;z-index:5;right:max(18px,env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#101116;box-shadow:0 6px 20px #000a}
-#say svg{width:25px;height:25px}
-body[data-view=chat] #lines{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+/* Both round buttons float side by side over the text, so the last line runs on beside them */
+#say:not([hidden]),#ask:not([hidden]){position:fixed;z-index:5;bottom:max(12px,env(safe-area-inset-bottom));width:46px;height:46px;border-radius:50%;display:grid;place-items:center;box-shadow:0 4px 16px #000a}
+#say:not([hidden]){right:max(12px,env(safe-area-inset-right));background:var(--accent);color:#101116}
+#ask:not([hidden]){right:calc(max(12px,env(safe-area-inset-right)) + 54px);background:#343743}
+#say svg,#ask svg{width:22px;height:22px}
+body[data-view=chat] #lines{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+.talk:last-child>.say:last-child:not(.long)>p:last-child::after,
+.talk:last-child>.say:last-child:not(.long)>:is(ul,ol):last-child>li:last-child::after{content:"";display:inline-block;width:92px;height:1px}
+/* pictures, code and tables cannot run on beside the buttons */
+body[data-view=chat] #lines:has(>.talk:last-child>:is(.shots:last-child,.say:last-child>:is(pre,.table,h3,blockquote):last-child)){padding-bottom:calc(66px + env(safe-area-inset-bottom))}
+#newest{bottom:max(14px,env(safe-area-inset-bottom))}
+@media(max-width:640px){#newest{left:12px;transform:none}}
 #talk-box{width:min(560px,calc(100vw - 24px));height:fit-content;max-height:calc(100dvh - 24px);border:1px solid var(--line);border-radius:20px;background:var(--panel);overflow:auto}
 #talk-box h2{margin:0}
 #talk-box .row{align-items:flex-start}
@@ -311,3 +358,110 @@ body[data-view=chat] #lines{padding-bottom:calc(88px + env(safe-area-inset-botto
  #talk-box{width:100vw;max-width:none;margin:auto 0 0;border-width:1px 0 0;border-radius:22px 22px 0 0}
  #talk-box .sheet{padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
 }
+
+/* The second Claude account shares the star, with a numbered badge. */
+.mark[data-team=claude2]{position:relative}
+.face .mark[data-team=claude2]{position:absolute;right:-2px}
+#usage .used[data-team=claude2],.bar i[data-team=claude2]{stroke:#ffc15e;background:#ffc15e}
+.mark[data-team=claude2] path{stroke:#ffc15e}
+.mark[data-team=claude2]::after{
+ content:"2";position:absolute;right:-3px;bottom:-2px;display:grid;place-items:center;
+ width:13px;height:13px;border-radius:50%;background:#ffc15e;color:#382003;
+ font:bold 10px/1 system-ui;box-shadow:0 0 0 1px var(--base)}
+.face .mark[data-team=claude2]::after{width:10px;height:10px;font-size:8px;right:-6px;bottom:-2px}
+#limits .mark{flex:none}
+#limits .mark[data-team=claude2]{margin-right:4px}
+#limits .mark[data-team=claude2]::after{right:-5px;bottom:-3px;box-shadow:0 0 0 1px var(--paper)}
+/* The third account has its own colour and number. */
+.mark[data-team=claude3]{position:relative}
+.face .mark[data-team=claude3]{position:absolute;right:-2px}
+#usage .used[data-team=claude3],.bar i[data-team=claude3]{stroke:#5fd6b4;background:#5fd6b4}
+.mark[data-team=claude3] path{stroke:#5fd6b4}
+.mark[data-team=claude3]::after{
+ content:"3";position:absolute;right:-3px;bottom:-2px;display:grid;place-items:center;
+ width:13px;height:13px;border-radius:50%;background:#5fd6b4;color:#04271d;
+ font:bold 10px/1 system-ui;box-shadow:0 0 0 1px var(--base)}
+.face .mark[data-team=claude3]::after{width:10px;height:10px;font-size:8px;right:-6px;bottom:-2px}
+#limits .mark[data-team=claude3]{margin-right:4px}
+#limits .mark[data-team=claude3]::after{right:-5px;bottom:-3px;box-shadow:0 0 0 1px var(--paper)}
+@media(prefers-color-scheme:light){
+ #limits{color-scheme:light;--paper:#fff;--soft:#f4f5f8;--ink:#21232e;--dim:#555b6d;--rule:#dfe2e9;--focus:#edf0fa}
+ #limits [data-team=claude2] path{stroke:#b26a00}
+ #limits .bar i[data-team=claude2]{background:#cf8108}
+ #limits [data-team=claude3] path{stroke:#0b7a5c}
+ #limits .bar i[data-team=claude3]{background:#0e9a74}
+}
+@media(max-width:480px){
+ #limits .quotas:has(>:nth-child(3)){grid-template-columns:1fr;gap:6px}
+ #limits .quotas:has(>:nth-child(3)) section{display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px 12px}
+ #limits .quotas:has(>:nth-child(3)) strong{font-size:18px;margin:0;text-align:right}
+ #limits .quotas:has(>:nth-child(3)) .bar{margin:0}
+}
+@media(max-width:960px){
+ body[data-view=chat] .tabs .label{display:none}
+ body[data-view=chat] .tabs button{justify-content:center;min-height:36px}
+ body[data-view=chat] #status{font-size:0;gap:0;width:10px}
+}
+@media(max-width:640px){
+ body[data-view=chat] .tabs button{position:relative;padding-inline:8px;min-width:40px}
+ body[data-view=chat] #asked{position:absolute;right:0;top:-4px}
+ body[data-view=chat] #usage:not([hidden]){gap:3px}
+}
+@media(max-width:450px){
+ body[data-view=chat] .logo{display:none}
+ body[data-view=chat] header .row{padding-inline:10px;gap:5px}
+}
+@media(max-width:374px){
+ body[data-view=chat] header .row{padding-inline:6px;gap:3px}
+ body[data-view=chat] .tabs button{padding-inline:5px;min-width:34px}
+}
+
+/* Orders with one tap and their reports */
+#ask:hover{background:#404453}
+#tasks{width:min(640px,calc(100vw - 24px));height:fit-content;max-height:calc(100dvh - 24px);border:1px solid var(--line);border-radius:20px;background:var(--panel);overflow:auto}
+#tasks h2{margin:0}
+.choices{display:grid;gap:10px}
+.choices button{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 16px;border:1px solid var(--line);border-radius:14px;background:#25262f;text-align:left}
+.choices button:first-child{border-color:var(--accent);background:#25273a}
+.choices button:not(:disabled):hover{background:#343743}
+.choices button:disabled{cursor:default;opacity:.75}
+.choices svg{flex:none;width:26px;height:26px}
+.choices b{display:block;font-size:16px}
+.choices small{display:block;margin-top:2px;font-size:13px;line-height:1.4;color:var(--muted);font-weight:400}
+.choices [aria-busy=true] svg{animation:ear2 1.6s ease-in-out infinite}
+@keyframes ear2{50%{opacity:.35}}
+#report{display:grid;gap:14px;padding-top:18px;border-top:1px solid var(--line);min-width:0}
+#report[hidden]{display:none}
+#report .kinds{display:flex;flex-wrap:wrap;gap:8px}
+#report .kinds button{min-height:36px;padding:0 14px;border-radius:18px;background:#343743;font-size:13.5px;font-weight:600}
+#report .kinds [aria-pressed=true]{background:#f5f6fb;color:#101116}
+#report .sum{display:flex;align-items:center;gap:16px}
+#report .sum:empty{display:none}
+#report .sum b{font-size:34px;letter-spacing:-.01em;font-variant-numeric:tabular-nums;white-space:nowrap}
+#report .bar{flex:1;height:10px;margin:0;border-radius:5px;background:#343743;overflow:hidden}
+#report .bar i{display:block;height:100%;border-radius:5px;background:var(--accent)}
+#report .when{margin:0;font-size:13px;color:var(--muted)}
+#report>ul{list-style:none;margin:0;padding:0}
+#report>ul li{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+#report>ul div{flex:1;min-width:0;overflow-wrap:anywhere}
+#report>ul b{display:block;font-size:15px;font-weight:600}
+#report>ul div span{display:block;margin-top:2px;font-size:13.5px;line-height:1.45;color:var(--muted)}
+#report .state svg{display:block;width:22px;height:22px}
+#report .share{font-variant-numeric:tabular-nums;white-space:nowrap}
+#report .text{line-height:1.55;overflow-wrap:anywhere;min-width:0}
+#report .text>*{margin:0 0 12px}
+#report .text h3{font-size:16px;margin-top:20px}
+#report .text ul,#report .text ol{padding-left:22px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(prefers-reduced-motion:reduce){.choices [aria-busy=true] svg{animation:none}}
+@media(max-width:640px){
+ #tasks{width:100vw;max-width:none;margin:auto 0 0;border-width:1px 0 0;border-radius:22px 22px 0 0}
+ #tasks .sheet{padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+}
+.placed{flex-wrap:wrap}
+.placed>div:first-child{flex:1 1 190px;min-width:0}
+.placed .can{display:flex;gap:8px;flex-wrap:wrap}
+.placed .move{flex-basis:100%;margin:0}
+#release .placed .move input{flex:1 1 200px;width:auto}
+/* Guests only look. The server refuses their orders as well. */
+[data-guest] :is(#say,#ask,#order,#newticket,#labaccess,#visits button,#visits form,#labbox button,#labbox form){display:none!important}

@@ -98,7 +98,7 @@ body:has(dialog[open]){overflow:hidden}
   <button type="button" role="tab" data-view="lab" aria-selected="false" aria-label="Hardware Lab" title="Hardware Lab"><svg aria-hidden="true"><use href="#flask"/></svg><span class="label">Lab</span></button>
  </div>
  <button id="awake" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300 7 7M17 17l1.700 1.700M18.700 5.300 17 7M7 17l-1.700 1.700"/></svg></button>
- <button id="usage" type="button" popovertarget="limits" hidden><span data-team="claude" hidden><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.500"/><circle class="used" cx="18" cy="18" r="15.500" pathLength="100"/></svg><b></b></span><span data-team="codex" hidden><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.500"/><circle class="used" cx="18" cy="18" r="15.500" pathLength="100"/></svg><b></b></span></button>
+ <button id="usage" type="button" popovertarget="limits" hidden><span><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.500"/><circle class="used" data-team="claude" cx="18" cy="18" r="15.500" pathLength="100"/><circle class="used" data-team="codex" cx="18" cy="18" r="15.500" pathLength="100"/><circle class="used" data-team="claude2" cx="18" cy="18" r="15.500" pathLength="100"/><circle class="used" data-team="claude3" cx="18" cy="18" r="15.500" pathLength="100"/></svg><b></b></span></button>
  <span class="row status" id="status" role="status">Connecting</span>
 </div></header>
 <main class="wrap">
@@ -166,6 +166,19 @@ body:has(dialog[open]){overflow:hidden}
    <button class="go">Order</button>
   </form>
   <p class="why" role="status"></p>
+ </div>
+</dialog>
+<button id="ask" type="button" aria-label="Ask the managers for a report" title="Ask the managers for a report" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg></button>
+<dialog id="tasks" aria-labelledby="tasksname">
+ <div class="sheet">
+  <div class="row"><h2 id="tasksname">Ask the managers</h2><button id="tasksshut" class="gone" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M7 17 17 7"/></svg></button></div>
+  <div class="choices">
+   <button type="button" data-task="status" data-what="What happened since the last release, how far we are, what is stuck"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg><span><b>Current status</b><small>What happened since the last release, how far we are, what is stuck</small></span></button>
+   <button type="button" data-task="stability" data-what="A technical view of tests, crashes and open risks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.500 3v5.500c0 4.500-3 8-7.500 9.500-4.500-1.500-7.500-5-7.500-9.500V6L12 3ZM8.500 12l2.500 2.500 4.500-5"/></svg><span><b>Stability</b><small>A technical view of tests, crashes and open risks</small></span></button>
+   <button type="button" data-task="wake" data-what="Everyone who rests gets the next task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 2h-15l1.500-2ZM10 21h4"/></svg><span><b>Wake the agents</b><small>Everyone who rests gets the next task</small></span></button>
+  </div>
+  <p class="why" role="status"></p>
+  <section id="report" aria-label="Report" hidden></section>
  </div>
 </dialog>
 <button id="say" type="button" aria-label="Write to the managers" title="Write to the managers" hidden><svg aria-hidden="true"><use href="#pen"/></svg></button>
@@ -592,5 +605,6 @@ poll();
 <script src="chat.js"></script>
 <script src="awake.js"></script>
 <script src="talk.js"></script>
+<script src="tasks.js"></script>
 </body>
 </html>

@@ -17,12 +17,28 @@ function drawReleases(state, may) {
   release.key = key;
   $('#ordered').replaceChildren(...state.orders.map(order => {
     const what = [kindName(order.kind),order.focus].filter(Boolean).join(' · ');
-    return make('div','placed',make('div','',make('b','',what),make('span','',(order.until*1000 < Date.now() ? 'Was due ' : 'Ready by ')+dayTime(order.until)),...(order.note ? [make('span','',order.note)] : [])),
-      act('plain','Withdraw',() => answer(release.card,'release/withdraw',{kind:order.kind},ordered)));
+    const card = make('div','placed',make('div','',make('b','',what),make('span','',(order.until*1000 < Date.now() ? 'Was due ' : 'Ready by ')+dayTime(order.until)),...(order.note ? [make('span','',order.note)] : [])),
+      make('div','can',act('plain','Change time',() => moveTime(card,order)),
+        act('plain','Withdraw',() => answer(release.card,'release/withdraw',{kind:order.kind},ordered))));
+    return card;
   }));
   $('#focus small').textContent = 'The release cycle suggests '+state.focus+'.';
   chooseKind();
 }
+function moveTime(card, order) {
+  if (card.querySelector('.move')) { card.querySelector('.move').remove(); return; }
+  const field = make('input');
+  // Not in the past, also if the old time is over.
+  Object.assign(field,{type:'datetime-local',required:true,min:local(0),ariaLabel:'New time',value:asField(Math.max(order.until*1000,Date.now()+3600000))});
+  const form = make('form','move reply',field,make('button','yes','Save'));
+  form.onsubmit = event => {
+    event.preventDefault();
+    answer(release.card,'release/move',{kind:order.kind,until:new Date(field.value).getTime()/1000},ordered);
+  };
+  card.append(form);
+  field.focus();
+}
+const asField = time => new Date(time-new Date(time).getTimezoneOffset()*60000).toISOString().slice(0,16);
 function chooseKind() {
   const kind = release.form.kind.value, taken = release.state?.orders.some(o => o.kind === kind);
   $('#focus').hidden = kind !== 'stable';
@@ -34,11 +50,11 @@ function chooseKind() {
 function local(hours) {
   const time = new Date(Date.now()+hours*3600000);
   if (hours) time.setMinutes(60,0,0);
-  return new Date(time-time.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  return asField(time.getTime());
 }
 function ordered(card, path) {
   card.inert = false;
-  card.querySelector('.why').textContent = path === 'release' ? 'Ordered. The Master agent plans it and tells the others.' : 'Withdrawn. The Master agent tells the others.';
+  card.querySelector('.why').textContent = path === 'release' ? 'Ordered. The Master agent plans it and tells the others.' : path === 'release/move' ? 'Time changed. The Master agent plans again and tells the others.' : 'Withdrawn. The Master agent tells the others.';
   release.form.note.value = '';
   release.key = '';
   pollChat();

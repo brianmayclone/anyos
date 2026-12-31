@@ -18,6 +18,7 @@ FIRST = 64 << 20  # bytes at the end of a transcript to begin with
 KEEP = 6000  # messages in memory
 RECENT = 4 * 86400  # seconds after which a session no longer appears
 WORKING = 90  # seconds without a new line after which a session counts as idle
+RESTING = 7200  # seconds of silence after which it moves to the end of the list
 # Said by the program, not by the agent
 EMPTY = {"", "No response requested."}
 SECRETS = re.compile(
@@ -45,8 +46,13 @@ class Session:
     def __init__(self, path, name, team="claude"):
         self.path, self.name, self.team = path, name, team
         # Sessions of one place have the same card among the machines.
-        self.place = path.parent.name if team == "claude" else codex_talk.thread(path)
-        self.id = hashlib.sha256(path.name.encode()).hexdigest()[:10]
+        self.place = codex_talk.thread(path) if team == "codex" else path.parent.name
+        # Preserve existing links when a second profile has the same transcript name.
+        identity = path.name
+        if team in OTHERS:
+            self.place = f"{team}/{self.place}"
+            identity = f"{self.place}/{path.name}"
+        self.id = hashlib.sha256(identity.encode()).hexdigest()[:10]
         self.offset = max(0, path.stat().st_size - FIRST)
         self.cut = self.offset > 0  # the first line is not complete
         self.last = 0
@@ -102,10 +108,12 @@ class Chat:
 
     def update(self, look=True):
         if look:
+            others = {projects(team): team for team in OTHERS}
             for folder in self.folders():
+                team = others.get(folder.parent, "claude")
                 for path in folder.glob("*.jsonl"):
                     if path not in self.sessions and not path.is_symlink() and time.time() - path.stat().st_mtime < RECENT:
-                        self.sessions[path] = Session(path, folder.name)
+                        self.sessions[path] = Session(path, folder.name, team)
             if self.codex:
                 names = codex_talk.names(self.codex)
                 for path in codex_talk.transcripts(self.codex):
@@ -117,7 +125,10 @@ class Chat:
         new = []
         for path, session in list(self.sessions.items()):
             try:
-                new += self._read(session)
+                rows = self._read(session)
+                for row in rows:
+                    row["team"] = session.team  # retained messages outlive deleted transcripts
+                new += rows
             except FileNotFoundError:
                 del self.sessions[path]
         new.sort(key=lambda message: message["time"])
@@ -199,7 +210,10 @@ class Chat:
                 for number, part in enumerate(block["content"]):
                     if part.get("type") != "image" or part["source"].get("type") != "base64":
                         continue
-                    key = hashlib.sha256(f"{entry['uuid']}/{block['tool_use_id']}/{number}".encode()).hexdigest()[:20]
+                    identity = f"{entry['uuid']}/{block['tool_use_id']}/{number}"
+                    if session.team in OTHERS:
+                        identity = f"{session.id}/{identity}"
+                    key = hashlib.sha256(identity.encode()).hexdigest()[:20]
                     shown = self.shows(key, session, at, block["tool_use_id"], number, part["source"]["data"], when,
                                        self.clean(session.titles.get(block["tool_use_id"], "")))
                     if shown:
@@ -240,8 +254,9 @@ class Chat:
                     continue
                 agents.append(dict(id=session.id, name=self.clean(session.name), team=session.team, last=session.last, said=session.said,
                                    working=now - changed < WORKING))
-        # Those who lead the others come first.
-        agents.sort(key=lambda a: (not re.search(r"\b(?:master|manager)$", a["name"], re.I), a["name"].lower()))
+        # Those who lead the others come first, then everybody who is busy these hours.
+        agents.sort(key=lambda a: (not re.search(r"\b(?:master|manager)$", a["name"], re.I),
+                                   now - a["last"] > RESTING, a["name"].lower()))
         return dict(run=self.run, ready=self.ready, latest=latest, more=more, agents=agents, messages=part)
 
     def looked_at(self):
@@ -311,8 +326,17 @@ def size_of(data):
         return None
 
 
+# Further Claude accounts and their folders
+OTHERS = dict(claude2="claude-zwei", claude3="claude-drei")
+
+
+def projects(team):
+    return Path.home() / "Development" / OTHERS[team] / "projects"
+
+
 def transcripts(project):
-    """The folders of a checkout and of its worktrees beside it."""
+    """The checkout and adjacent worktrees in both Claude profiles."""
     name = re.sub(r"[^A-Za-z0-9]", "-", str(project))
-    root = Path.home() / ".claude" / "projects"
-    return [folder for folder in (root / name, *root.glob(name + "-*")) if folder.is_dir()]
+    roots = (Path.home() / ".claude/projects", *map(projects, OTHERS))
+    return [folder for root in roots for folder in (root / name, *root.glob(name + "-*"))
+            if not folder.is_symlink() and folder.is_dir()]

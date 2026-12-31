@@ -24,6 +24,7 @@ import releases
 import lab
 import remote
 import resting
+import tasks
 import usage
 
 ROOT = runtime()
@@ -99,13 +100,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 payload, kind = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
-            elif path in ("/chat.js", "/icons.js", "/awake.js", "/asks.js", "/release.js", "/remote.js", "/lab.js", "/talk.js", "/chat.css"):
+                if self.guest():
+                    payload = payload.replace(b"<body", b'<body data-guest', 1)
+            elif path in ("/chat.js", "/icons.js", "/awake.js", "/asks.js", "/release.js", "/remote.js", "/lab.js", "/talk.js", "/tasks.js", "/chat.css"):
                 payload = (HERE / path[1:]).read_bytes()
                 kind = ("text/javascript" if path.endswith("js") else "text/css") + "; charset=utf-8"
             elif path == "/api/chat":
                 payload, kind = json.dumps(self.chat_page()).encode(), "application/json"
             elif path == "/api/managers":
                 payload, kind = json.dumps(self.managers()).encode(), "application/json"
+            elif path == "/api/tasks":
+                payload, kind = json.dumps(self.tasks_page()).encode(), "application/json"
             elif path == "/api/remote":
                 payload, kind = json.dumps(self.remote_page()).encode(), "application/json"
             elif path == "/api/lab":
@@ -187,15 +192,21 @@ class Handler(BaseHTTPRequestHandler):
         number = lambda name: int(query[name]) if query.get(name, "").isdecimal() else None
         return dict(talk.page(number("after"), number("before"), query.get("agent")), available=True,
                     usage=self.server.usage.now() if hasattr(self.server, "usage") else None,
-                    questions=self.open_questions(), answers=self.may_answer(),
+                    questions=[] if self.guest() else self.open_questions(), answers=self.may_answer(),
                     releases=self.server.releases.state() if hasattr(self.server, "releases") else None)
 
     def managers(self):
         """Who gets a message of the owner now."""
-        if not hasattr(self.server, "releases"):
+        if self.guest() or not hasattr(self.server, "releases"):
             return dict(available=False)
         name, away = answers.manager()
         return dict(available=True, name=name, away=away, answers=self.may_answer())
+
+    def tasks_page(self):
+        """The orders with one tap and the reports of the managers."""
+        if self.guest() or not hasattr(self.server, "tasks"):
+            return dict(available=False)
+        return dict(available=True, answers=self.may_answer(), tasks=self.server.tasks.state(self.server.chat.clean))
 
     def remote_page(self):
         desk, may = getattr(self.server, "desk", None), self.may_answer()
@@ -220,10 +231,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def may_answer(self):
         lock = getattr(self.server, "lock", None)
-        if not lock:
+        if not lock or self.guest():
             return None
         who = self.visitor()
         return dict(chosen=lock.chosen(), signed=bool(who) and lock.signed_in(self.token(), who))
+
+    def guest(self):
+        """Somebody else with whom the owner shares this computer: may look, and nothing more."""
+        lock = getattr(self.server, "lock", None)
+        return bool(lock) and not lock.owner(self.visitor())
 
     def visitor(self):
         """Tailscale sets this for its own visitors and removes it from requests of others."""
@@ -243,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
         proxy = self.server.proxy
         if not lock or not proxy or [h.lower() for h in hosts] != [proxy] or not self.visitor() \
                 or self.headers.get("Origin", "").lower() != "https://" + proxy \
-                or self.headers.get("Content-Type") != "application/json" or not size.isdecimal() or int(size) > 16384:
+                or self.headers.get("Content-Type") != "application/json" or not size.isdecimal() or int(size) > 16384 or self.guest():
             return self.send_error(403)
         cookie = text = None
         try:
@@ -258,12 +274,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.need_pin()
                 with self.server.answering:
                     text = answers.to_manager(self.server.release_terminal, str(data.get("text", "")))
-            elif self.path in ("/api/release", "/api/release/withdraw") and hasattr(self.server, "releases"):
+            elif self.path == "/api/task" and hasattr(self.server, "tasks"):
+                self.need_pin()
+                with self.server.answering:
+                    text = self.server.tasks.place(data.get("kind"), lambda order: answers.to_manager(self.server.release_terminal, order))
+            elif self.path in ("/api/release", "/api/release/move", "/api/release/withdraw") and hasattr(self.server, "releases"):
                 self.need_pin()
                 send = lambda text: answers.deliver(self.server.release_terminal, text)
                 with self.server.answering:
                     if self.path == "/api/release":
                         self.server.releases.place(data, send)
+                    elif self.path == "/api/release/move":
+                        self.server.releases.move(data.get("kind"), data.get("until"), send)
                     else:
                         self.server.releases.withdraw(data.get("kind"), send)
             elif self.path in ("/api/remote/ticket", "/api/remote/end", "/api/remote/drivers") and hasattr(self.server, "desk"):
@@ -310,6 +332,11 @@ class Handler(BaseHTTPRequestHandler):
                 answers.to_codex(codex_talk.thread(session.path),
                                  answers.reply(data.get("answer"), str(data.get("text", "")), question["text"]))
             else:
+                # The terminal list identifies a session by filename alone.
+                if any(other.team != "codex" and other.path != session.path
+                       and other.path.stem == session.path.stem
+                       for other in list(self.server.chat.sessions.values())):
+                    raise answers.Refused("More than one session has this ID. Please answer in the Claude app.")
                 name = answers.terminals(self.server.terminals).get(session.path.stem)
                 if not name:
                     raise answers.Refused("This session does not run in a terminal here. Please answer in the Claude app.")
@@ -372,6 +399,7 @@ def main():
             if args.releases:
                 server.releases = releases.Releases(Path(args.answers).expanduser().with_name("releases.json"), HERE.parents[1])
                 server.release_terminal = args.releases
+                server.tasks = tasks.Tasks()
             if args.desk:
                 server.desk = remote.Desk(args.desk)
                 server.desk_local = args.desk_local

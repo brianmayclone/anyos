@@ -6,6 +6,7 @@ import time
 import types
 import unittest
 
+import jobs
 import team
 
 
@@ -40,7 +41,7 @@ class Tests(unittest.TestCase):
         self.team = team.Team(root / "state", root / "list")
         self.team.change(team.SECOND, dict(thread="m", folder="/"))
         self.team.change("Codex Tests", dict(thread="t", folder="/"))
-        self.codex, self.time = Codex(), 1e9
+        self.codex, self.time = Codex(), time.time() + 1000
         self.carrier = team.Carrier(self.team, lambda: self.codex, lambda: self.time)
         self.carrier.quiet = 1e12
 
@@ -79,18 +80,69 @@ class Tests(unittest.TestCase):
         self.carrier.round(0)
         self.assertEqual(len(self.codex.told), 1)
 
-    def test_the_second_lead_hears_who_waits(self):
+    def turn(self, words, seconds=600):
+        self.codex.told.clear()
+        self.codex.events = [dict(method="turn/started", params=dict(threadId="t", turn=dict(id="1")))]
         self.carrier.round(0)
+        self.time += seconds
         self.codex.events = [
-            dict(method="turn/started", params=dict(threadId="t", turn=dict(id="1"))),
-            dict(method="item/completed", params=dict(threadId="t", item=dict(type="agentMessage", text="all green"))),
+            dict(method="item/completed", params=dict(threadId="t", item=dict(type="agentMessage", text=words))),
             dict(method="turn/completed", params=dict(threadId="t", turn=dict(id="1", status="completed")))]
         self.carrier.round(0)
-        self.assertEqual([(t, "all green" in x) for t, x, _ in self.codex.told], [("m", True)])
+        return [(t, text) for t, text, _ in self.codex.told]
+
+    def test_who_has_finished_goes_on_alone(self):
+        self.carrier.round(0)
+        ((to, text),) = self.turn("all green")
+        self.assertEqual(to, "t")
+        self.assertIn("Go on at once", text)
+        # A turn that ends at once has nothing to do: the lead hears it, and the next push comes later.
+        ((to, text),) = self.turn("nothing", 5)
+        self.assertEqual((to, "nothing" in text), ("m", True))
+        self.carrier.round(0)
+        self.assertEqual(len(self.codex.told), 1)
+        self.time += team.RETRY
+        self.carrier.round(0)
+        self.assertEqual(self.codex.told[-1][0], "t")
+
+    def test_who_rests_at_the_start_is_pushed(self):
+        self.carrier.round(0)
+        self.time += 31
+        self.carrier.round(0)
+        self.assertEqual([t for t, _, _ in self.codex.told], ["t"])
+
+    def test_the_second_lead_hears_who_waits(self):
+        self.carrier.round(0)
+        ((to, text),) = self.turn("**WARTET** auf anyOS Master: Nummer")
+        self.assertEqual((to, "Nummer" in text), ("m", True))
         # It does not hear about itself.
         self.codex.events = [dict(method="turn/completed", params=dict(threadId="m", turn=dict(id="2", status="completed")))]
         self.carrier.round(0)
         self.assertEqual(len(self.codex.told), 1)
+
+    def test_who_waits_for_a_place_is_told_to_start(self):
+        self.carrier.round(0)
+        ((to, text),) = self.turn("WARTET auf die VM-Zuteilung.")
+        self.assertEqual((to, "queue NAME" in text), ("t", True))
+
+    def test_who_has_a_job_rests_until_its_result(self):
+        self.carrier.round(0)
+        calls = []
+        run = lambda command: calls.append(command) or types.SimpleNamespace(returncode=0)
+        self.assertTrue(jobs.register(self.team.state, "Codex Tests", ["true"], run))
+        self.assertEqual(self.turn("registered"), [])
+        self.assertEqual(calls[0][0], "systemd-run")
+        file = calls[0][-1]
+        jobs.carry_out(file, lambda name, job: 3, self.team.send)
+        self.assertEqual(jobs.pending(self.team.state, "Codex Tests"), [])
+        self.carrier.round(0)
+        self.assertIn("exit code 3", self.codex.told[-1][1])
+
+    def test_a_job_without_its_program_is_forgotten(self):
+        run = lambda command: types.SimpleNamespace(returncode=0)
+        jobs.register(self.team.state, "Codex Tests", ["true"], run)
+        self.assertEqual(len(jobs.pending(self.team.state, "Codex Tests")), 1)
+        self.assertEqual(jobs.pending(self.team.state, "Codex Tests", lambda: time.time() + 99), [])
 
     def test_errors_reach_both_leads(self):
         self.carrier.round(0)
@@ -178,6 +230,21 @@ class Tests(unittest.TestCase):
     def test_what_the_owner_typed_is_not_marked(self):
         self.team.send("the page", "Codex Tests", "Ja.", owner=True)
         self.assertEqual(team.shown(self.team.take("Codex Tests")), "Ja.")
+
+
+class Waiting(unittest.TestCase):
+    def test_the_lead_is_not_kept_waiting(self):
+        import json, tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            def put(at, sender):
+                path = Path(folder) / f"{int(at * 1e9)}.json"
+                path.write_text(json.dumps(dict(sender=sender, text="x")))
+                return path
+            colleague, lead = put(1000, "Codex Tools"), put(1001, "anyOS Master")
+            self.assertFalse(team.due([], 15, 1002))
+            self.assertFalse(team.due([colleague], 15, 1002))
+            self.assertTrue(team.due([colleague], 15, 1900))
+            self.assertTrue(team.due([colleague, lead], 15, 1002))
 
 
 if __name__ == "__main__":

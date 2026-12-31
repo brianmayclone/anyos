@@ -66,8 +66,7 @@ class Releases:
         kind, until, focus = data.get("kind"), data.get("until"), data.get("focus")
         if kind not in KINDS:
             raise Refused("Choose Testing or Stable.")
-        if not isinstance(until, (int, float)) or not SOONEST <= until - time.time() <= LATEST:
-            raise Refused("Choose a time at least half an hour from now.")
+        in_time(until)
         if kind == "stable" and focus not in CYCLE:
             raise Refused("Choose a focus.")
         orders = self.orders()
@@ -84,6 +83,20 @@ class Releases:
         orders[kind] = dict(until=until, placed=time.time(), focus=focus if kind == "stable" else None, note=note)
         self._save(orders)
 
+    def move(self, kind, until, send):
+        """Only the time changes, everything else of the order stays."""
+        orders = self.orders()
+        if kind not in orders:
+            raise Refused("This release is no longer ordered.")
+        in_time(until)
+        old = orders[kind]["until"]
+        if abs(until - old) < 60:
+            raise Refused("That is the time it already has.")
+        send(f"Release-Auftrag verschoben: Das {KINDS[kind]}-Release soll nicht bis {when(old)}, sondern bis {when(until)} erscheinen. "
+             "Alles andere am Auftrag bleibt. Plane die Zeiten neu, gib den anderen Sitzungen Bescheid und melde dich sofort, falls die Zeit nicht reicht.")
+        orders[kind]["until"] = until
+        self._save(orders)
+
     def withdraw(self, kind, send):
         orders = self.orders()
         if kind not in orders:
@@ -95,6 +108,11 @@ class Releases:
         orders = self.orders()
         orders.pop(kind, None)
         self._save(orders)
+
+
+def in_time(until):
+    if not isinstance(until, (int, float)) or not SOONEST <= until - time.time() <= LATEST:
+        raise Refused("Choose a time at least half an hour from now.")
 
 
 def when(stamp):
