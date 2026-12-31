@@ -92,6 +92,11 @@ struct MouseState {
 /// many computers have one without a mouse.
 #[cfg(target_arch = "x86_64")]
 static PS2_USED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// It is a touchpad that tells where the fingers are.
+static PS2_PAD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub(crate) fn ps2_pad() -> bool {
+    PS2_PAD.load(core::sync::atomic::Ordering::Relaxed)
+}
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn ps2_in_use() -> bool {
     PS2_USED.load(core::sync::atomic::Ordering::Relaxed)
@@ -107,7 +112,9 @@ pub(crate) fn set_device_id(id: u8) {
 pub(crate) fn set_pad(pad: Option<Pad>) {
     MOUSE_STATE.lock().pad = pad.map(Decoder::new);
     if let Some(p) = pad {
-        crate::serial_println!("[OK] PS/2 touchpad: {:x?}", p);
+        PS2_PAD.store(true, core::sync::atomic::Ordering::Relaxed);
+        // The installer shows lines that begin like this on its input page.
+        crate::serial_println!("PS/2 port: touchpad {:x?}", p);
     }
 }
 

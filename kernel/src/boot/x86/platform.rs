@@ -309,7 +309,7 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
                 mouse = mouse_registered;
                 serial_println!("[BOOT] PS/2 mouse initialized (IRQ12 registered={})", mouse);
                 if cfg!(feature = "ps2-synaptics") {
-                    serial_println!("[BOOT] PS/2 mouse {} answers {:02x?}", id, devices.answers);
+                    serial_println!("PS/2 port: mouse {} answers {:02x?}", id, devices.answers);
                 }
             } else {
                 serial_println!("[BOOT] PS/2 mouse unavailable, leaving IRQ12 masked");
