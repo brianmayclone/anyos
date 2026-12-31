@@ -109,7 +109,7 @@ if(ANYOS_KEPT_DRIVERS)
 endif()
 # Asks every PS/2 mouse at the start. Not tested on a real notebook yet, so it
 # is only for Testing versions. Without it the start is as it was before.
-option(ANYOS_PS2_SYNAPTICS "Read the fingers of Synaptics and ELAN touchpads on PS/2" OFF)
+option(ANYOS_PS2_SYNAPTICS "Read the fingers of Synaptics, ELAN and ALPS touchpads on PS/2" OFF)
 if(ANYOS_PS2_SYNAPTICS)
   list(APPEND CARGO_FEATURES_LIST "ps2-synaptics")
 endif()

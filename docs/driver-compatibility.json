@@ -5544,6 +5544,34 @@
     "firmware": ""
   },
   {
+    "id": "input.ps2-alps",
+    "name": "ALPS PS/2 touchpad (optional)",
+    "category": "input",
+    "bus": "ps2",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "ALPS V7 (EC report 88 Bx or 88 Cx)",
+      "ALPS V8, SS4 (E7 report 73 03 14)",
+      "ALPS V8, SS4 Plus (E7 report 73 03 28)"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Testing builds with ANYOS_PS2_SYNAPTICS only, disabled by default. Absolute positions, one to three fingers, clickpads, separate buttons and the pointing stick, for touchpads of about 2013 to 2019. V1 to V6 and V9 stay a simple mouse, as do pointing sticks without a touchpad. A mouse on an external PS/2 port behind the touchpad is not read. No palm rejection. After a failed start a reset restores the mouse. Host model from the first question to pointer, wheel, taps and buttons, including lost bytes and a touchpad that falls silent. No ALPS device in a VM and none tested on a notebook (#3074).",
+    "source": "drivers/input/alps_ps2.rs",
+    "evidence": [
+      "tests/drivers/alps_ps2.rs",
+      "cmake/KernelBoot.cmake"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "input.i2c_hid",
     "name": "HID over I²C",
     "category": "input",
@@ -9777,18 +9805,18 @@
   },
   {
     "id": "free.pms",
-    "name": "PS/2 touchpads: ALPS",
+    "name": "PS/2 touchpads: older ALPS",
     "category": "input",
     "bus": "ps2",
     "devices": [],
     "classes": [],
     "models": [
-      "ALPS"
+      "ALPS V1 to V6"
     ],
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "Notebook input. Absolute positions, several fingers and scrolling. anyOS so far uses such touchpads as a mouse. The same source covers Synaptics and Elantech, for which anyOS has drivers of its own. Free source that may be ported. Not part of anyOS yet.",
+    "scope": "Notebook input. Absolute positions, several fingers and scrolling. anyOS so far uses such touchpads as a mouse. The same source covers Synaptics, Elantech and newer ALPS touchpads, for which anyOS has drivers of its own. Free source that may be ported. Not part of anyOS yet.",
     "source": "",
     "evidence": [],
     "basis": "anyos",

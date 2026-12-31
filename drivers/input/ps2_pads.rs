@@ -2,6 +2,8 @@
 //! Touchpads on the PS/2 port that tell where the fingers are. Each kind has a
 //! file of its own, the meaning of the fingers is in touch.rs.
 
+#[path = "alps_ps2.rs"]
+pub(crate) mod alps;
 #[path = "elan_ps2.rs"]
 pub(crate) mod elan;
 #[path = "synaptics.rs"]
@@ -29,6 +31,7 @@ pub(crate) type Answers = [Option<[u8; 3]>; 2];
 pub(crate) enum Pad {
     Synaptics(synaptics::Pad),
     Elan(elan::Pad),
+    Alps(alps::Pad),
 }
 
 /// Switches a touchpad over whose answers are known. After None the caller has
@@ -37,7 +40,15 @@ pub(crate) fn begin(port: &mut impl Port, answers: Answers, computer: Option<(&[
     if let Some(version) = answers[0].and_then(synaptics::version) {
         return synaptics::begin(port, version).map(Pad::Synaptics);
     }
-    if !answers[1].is_some_and(elan::knocked) {
+    let answer = answers[1]?;
+    if alps::possible(answer) {
+        let pad = alps::begin(port);
+        if pad.is_err() {
+            let _ = port.reset();
+        }
+        return pad.ok().flatten().map(Pad::Alps);
+    }
+    if !elan::knocked(answer) {
         return None;
     }
     let version = elan::version(port)?;
@@ -54,12 +65,14 @@ pub(crate) fn begin(port: &mut impl Port, answers: Answers, computer: Option<(&[
 pub(crate) enum Decoder {
     Synaptics(synaptics::Stream, synaptics::Fingers),
     Elan(elan::Decoder),
+    Alps(alps::Decoder),
 }
 impl Decoder {
     pub fn new(pad: Pad) -> Self {
         match pad {
             Pad::Synaptics(p) => Self::Synaptics(Default::default(), synaptics::Fingers::new(p)),
             Pad::Elan(p) => Self::Elan(elan::Decoder::new(p)),
+            Pad::Alps(p) => Self::Alps(alps::Decoder::new(p)),
         }
     }
     /// True after a whole packet
@@ -73,6 +86,7 @@ impl Decoder {
                 packet.is_some()
             }
             Self::Elan(decoder) => decoder.push(byte, now, screen, event),
+            Self::Alps(decoder) => decoder.push(byte, now, screen, event),
         }
     }
     /// It has left its mode and is a mouse again.
@@ -80,12 +94,14 @@ impl Decoder {
         match self {
             Self::Synaptics(stream, _) => stream.lost(),
             Self::Elan(decoder) => decoder.lost(),
+            Self::Alps(decoder) => decoder.lost(),
         }
     }
     pub fn drop_partial(&mut self) {
         match self {
             Self::Synaptics(stream, _) => stream.drop_partial(),
             Self::Elan(decoder) => decoder.drop_partial(),
+            Self::Alps(decoder) => decoder.drop_partial(),
         }
     }
 }
