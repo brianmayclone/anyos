@@ -94,6 +94,17 @@ pub(crate) fn begin(io: &mut impl Io) -> Option<Pad> {
     Some(Pad { product, chip, size, clickpad, length: if pattern <= 1 { 34 } else { REPORT } })
 }
 
+/// Leaves it as it was before the start, and awake. Some are wired to the
+/// keyboard controller as well and go on there as a simple mouse.
+pub(crate) fn release(io: &mut impl Io) {
+    if reset(io).is_some() {
+        io.wait(100);
+        let _ = io.transfer(&[], &mut [0; 2]);
+    }
+    let _ = write(io, CONTROL, WAKE);
+}
+
+/// Only for the time without power. The next start wakes it up.
 pub(crate) fn sleep(io: &mut impl Io) {
     let _ = write(io, CONTROL, SLEEP);
 }

@@ -20,10 +20,17 @@ pub(super) fn run(pad: &Pad, bus: &bus::Use) -> Option<()> {
         crate::serial_println!("I2C-ELAN: the interrupt cannot be used, polling the touchpad");
         InputLine::Poll(event::Interval::new())
     });
-    let result = start(&mut io, &mut line).and_then(|found| serve(pad, bus, &mut io, &mut line, found));
+    let found = start(&mut io, &mut line);
+    if let Some(found) = found {
+        serve(pad, bus, &mut io, &mut line, found);
+    }
     line.mask();
-    elan_i2c::sleep(&mut io);
-    result
+    if found.is_some() && on(&HOLD) {
+        elan_i2c::sleep(&mut io);
+    } else {
+        elan_i2c::release(&mut io);
+    }
+    None
 }
 
 fn start(io: &mut Io, line: &mut InputLine) -> Option<elan_i2c::Pad> {
@@ -50,7 +57,7 @@ fn start(io: &mut Io, line: &mut InputLine) -> Option<elan_i2c::Pad> {
     None
 }
 
-fn serve(pad: &Pad, bus: &bus::Use, io: &mut Io, line: &mut InputLine, found: elan_i2c::Pad) -> Option<()> {
+fn serve(pad: &Pad, bus: &bus::Use, io: &mut Io, line: &mut InputLine, found: elan_i2c::Pad) {
     pad.other.store(false, Ordering::Release);
     pad.online.store(true, Ordering::Release);
     pad.served.store(true, Ordering::Release);
@@ -112,5 +119,4 @@ fn serve(pad: &Pad, bus: &bus::Use, io: &mut Io, line: &mut InputLine, found: el
         line.arm();
     }
     mouse::inject_relative(0, 0, 0, 0, &mut buttons);
-    None
 }

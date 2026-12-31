@@ -7,7 +7,7 @@ mod elan_i2c;
 #[allow(dead_code)]
 mod touch;
 
-use elan_i2c::{begin, reset, sleep, Decoder, Io, Pad};
+use elan_i2c::{begin, release, reset, sleep, Decoder, Io, Pad};
 use std::collections::HashMap;
 use touch::Event;
 
@@ -92,6 +92,24 @@ fn starts_old_and_new_ones() {
         let mut m = Model::new(product, pattern, chip, false);
         assert!(!m.start().unwrap().clickpad);
         assert_eq!((&m.written[..], m.waited), (&[(5, 0x100), (5, 0x800), (0x300, 1)][..], 300));
+    }
+}
+
+/// Another driver may go on with it, so it must not stay asleep or in a mode
+/// that only this one understands.
+#[test]
+fn a_start_that_fails_leaves_it_awake_and_reset() {
+    let mut whole = Model::new(0x31, [0, 2], 0x13, true);
+    whole.start();
+    for after in 0..whole.transfers {
+        let mut m = Model::new(0x31, [0, 2], 0x13, true);
+        m.silent_after = Some(after);
+        assert!(m.start().is_none());
+        m.silent_after = None;
+        release(&mut m);
+        assert!(m.written.ends_with(&[(5, 0x100), (5, 0x800)]) && !m.answer, "{after}: {:x?}", m.written);
+        assert!(!m.written.contains(&(5, 0x801)));
+        assert!(m.start().is_some(), "{after}");
     }
 }
 
