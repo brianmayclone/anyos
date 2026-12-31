@@ -773,7 +773,7 @@ static uint32_t microsoft_message(Bytes signature, const uint8_t digest[32], con
 static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const AuthStore *store,
                                enum FileKind kind) {
     uint32_t status = microsoft_message(signature, digest, store, kind);
-    if (!status || !store || !store->legacy)
+    if (!status || !store || (!store->legacy && !store->revoked))
         return status;
     // A file of Microsoft keeps its own error, such as a missing list.
     uint32_t vendor = vendor_message(signature, digest, store, kind);
