@@ -139,7 +139,9 @@ fn only_settings(xml: &str) -> bool {
     const KNOWN: [&str; 4] = [
         "{7626C862-2A13-11E5-B345-FEFF819CDC9F}", "{140A7094-0E35-4892-8432-C4D2E57EDEB5}", "{B58B0392-4F1F-4190-BB64-5DF3571DCE5F}", "{79F54976-1DA5-4618-B147-4CDE4B953A38}",
     ];
-    xml.split("uri=\"").skip(1).all(|part| KNOWN.iter().any(|known| part.get(..known.len()).is_some_and(|uri| uri.eq_ignore_ascii_case(known))))
+    let mut extensions = xml.split("uri=").skip(1).peekable();
+    let is_known = |part: &str| KNOWN.iter().any(|known| part.get(1..=known.len()).is_some_and(|uri| uri.eq_ignore_ascii_case(known)));
+    extensions.peek().is_some() && extensions.all(is_known)
 }
 
 fn define(book: &mut Workbook, names: Vec<Defined>, sheets: &[(SheetId, Option<String>)]) {
@@ -184,5 +186,18 @@ fn paper(book: &mut Workbook, id: SheetId, name: &str, text: &str) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unknown_extensions_are_no_settings() {
+        let known = "{7626C862-2A13-11E5-B345-FEFF819CDC9F}";
+        let one = |quote: &str, uri: &str| alloc::format!("<ext uri={quote}{uri}{quote}/>");
+        assert!(super::only_settings(&one("\"", known)) && super::only_settings(&one("'", known)));
+        for other in [one("'", "{0}"), one("\"", "{0}"), one("'", known) + &one("'", "{0}"), "<ext uri = '{0}'/>".into(), "<ext/>".into()] {
+            assert!(!super::only_settings(&other), "{other}");
+        }
     }
 }
