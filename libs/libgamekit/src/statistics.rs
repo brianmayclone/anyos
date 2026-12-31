@@ -113,7 +113,7 @@ pub fn show(owner: &ui::Window, records: &[(String, Record)], now: usize, points
         for (n, (title, value)) in lines.into_iter().enumerate() {
             let label = ui::Label::new(&value);
             label.set_dock(ui::DOCK_FILL);
-            label.set_margin(170, 14, 0, 11);
+            label.set_margin(170, 13, 0, 12);
             label.set_font_size(13);
             label.set_text_align(ui::TEXT_ALIGN_RIGHT);
             label.set_text_color(ui::theme::colors().text);

@@ -59,6 +59,7 @@ struct App {
     notes_key: ui::Button,
     clear_key: ui::Button,
     hint_card: ui::Card,
+    hint_open: bool,
     hint_title: ui::Label,
     hint_text: ui::Label,
     hint_enter: ui::Button,
@@ -160,6 +161,7 @@ fn main() {
             notes_key,
             clear_key: clear,
             hint_card,
+            hint_open: false,
             hint_title,
             hint_text,
             hint_enter,
@@ -234,6 +236,7 @@ fn arrange() {
     a.clear_key.set_position(half as i32 + 8, below);
     for key in [&a.notes_key, &a.clear_key] {
         key.set_size(half, high.min(34) as u32);
+        key.set_visible(!(low && a.hint_open));
     }
     a.hint_card.set_position(0, if low { 4 } else { below + 50 });
 }
@@ -470,6 +473,8 @@ fn hide_hint() {
     a.view.hint = None;
     a.found = None;
     a.hint_card.set_visible(false);
+    a.hint_open = false;
+    arrange();
 }
 
 fn hint() {
@@ -506,6 +511,8 @@ fn hint() {
     a.hint_enter.set_size(width, 32);
     a.hint_card.set_size(width + 28, 38 + height + 12 + 32 + 14);
     a.hint_card.set_visible(true);
+    a.hint_open = true;
+    arrange();
     animate();
 }
 
