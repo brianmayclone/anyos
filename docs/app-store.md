@@ -98,7 +98,7 @@ Microsoft Store package delivery show **Not supported yet** when there is
 no installable alternative. They have no install button.
 
 The [catalog library](../libs/libmsstore/README.md) restricts downloads to
-HTTPS and 256 MiB. It reads the saved file back and verifies the entire SHA-256
+HTTPS and 512 MiB. It reads the saved file back and verifies the entire SHA-256
 digest before handing it to WXE. The percentage shows the fraction of
 installer bytes downloaded when the server provides the size. Verification
 and setup use a moving indicator because the installer reports no percentage.
@@ -134,7 +134,7 @@ installer do not establish that the Store can complete either setup.
 | Microsoft Store | Visual Studio Code - Insiders 1.84.0 | After the loader and networking fixes (#2950, #2955), the installer downloaded 1.152.0-insider in a direct WXE test. Setup created a shortcut, but the parent failed during cleanup. |
 | Microsoft Store | OBS Studio 33.0.1 | The Store matched the Start Menu shortcut to the registered executable. The setup wizard and main window opened. Recording and streaming were not tested. |
 | Microsoft Store | MuseScore 4.0.2.230651553 | On 31 December, all 32 x64 variants in the German catalog still specified the Inno Setup options `/VERYSILENT /SP-` for an MSI. The Store excluded this combination before download. No installation or launch was attempted. |
-| Microsoft Store | PowerToys 0.103.3622.0 | Download failed. Setup remains untested. |
+| Microsoft Store | PowerToys 0.103.3622.0 | The 315,682,184-byte x64 installer exceeded the previous 256 MiB limit. On 31 December, a direct test of the updated Store library on a clean `d2da02ab92c6` guest downloaded the complete file and verified its SHA-256 against the catalog (#3038). Setup and launch were not attempted. |
 | Microsoft Store | KiTTY++ 0.85.125 | The 64-bit MSI engine completed the initial actions but rejected the package plan with 1620 (#2938). The catalog digest still matched the tested MSI on 31 December. A host test rejected its nonempty `RemoveRegistry` table (#2976). The guest log did not identify a table. |
 | Microsoft Store | CrystalDiskInfo 9.9.6 | With system build 72189c53e8, setup created both Start Menu and desktop shortcuts. Earlier launches exited without a window. An experimental WXE theme build opened the window with an argument error. Help → About worked after dismissal, but the drive fields remained blank. Disk functionality is unverified (#2944). |
 | WinGet | 7-Zip 26.06 | Opened the file manager. After one removal prompt, the Store confirmed removal by rechecking the registration and launcher. |

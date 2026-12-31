@@ -4,7 +4,7 @@ The [mixed desktop run](everyday-80.md) keeps one personal installation across a
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**745 app and platform combinations** · 241 Linux · 117 Windows · 335 Android · 52 macOS
+**746 app and platform combinations** · 241 Linux · 118 Windows · 335 Android · 52 macOS
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -541,6 +541,7 @@ In separate fresh anyOS 0.6.8685 VMs, German x64 Office [installed from local me
 | [paint.net 5.2.1](wxe/everyday-apps.md) | Windows · WXE | ✗ | ✗ | On 0.6.9436 the x64 installer stopped twice with “Cannot secure output file” while extracting. An earlier portable build test stopped at the Windows version check. No canvas or PNG test. |
 | [PeaZip 11.5.0](https://github.com/brianmayclone/anyos/issues/2510) | Windows · WXE | ✓ | ✗ | The 64-bit setup ran to its end. The program ends with a stack overflow before its window appears. Checked on 28 December 2026. |
 | [PowerShell 7.6.11](wxe/microsoft-payloads.md#powershell) | Windows · WXE | ✓ | ✓ | `wxe install-powershell` downloaded, checked and unpacked the original archive. Ran the script of a setup package and returned its exit code. An interactive session is untested. |
+| [PowerToys 0.103.3622.0 (Microsoft Store)](https://github.com/brianmayclone/anyos/issues/3038) | Windows · WXE | ? | ? | The previous download limit blocked the x64 installer. Under a personal account the updated Store library downloaded all 315,682,184 bytes and verified the catalog checksum. The test stopped before setup. |
 | [PPSSPP 1.19.3, 32-bit](wxe/directx.md#direct3d-11-for-pe32-1) | Windows · WXE | ? | ✓ | Portable folder. Ran a small 3D demo for the PSP in a window with Direct3D 11, without a graphics card and with a virtual one. Commercial games, sound and controllers were not tried. |
 | [PuTTY 0.85](https://github.com/brianmayclone/anyos/issues/1955) | Windows · WXE | ✓ | ✓ | The portable program connected to a Telnet test server. Colors, frames and underlines were right, typed text arrived, and long output scrolled. A saved session appeared in the list. With SSH it reached a server and showed its key. The login with SSH and serial ports were not tested. On 2026-12-30 the 64-bit edition opened its settings; the 32-bit edition of 0.85 started but showed no window. The 64-bit MSI package installs and is removed again from an account without administrator rights, each time after an approval. A refusal leaves everything as it was. On the [upgraded personal desktop](everyday-10009.md), the same MSI that failed on 0.6.9436 installed on 0.6.10009. Both PuTTY and PuTTYgen appeared in the launcher (#2964). |
 | [Python Install Manager 26.5](wxe/office.md#python-install-manager-265) | Windows · WXE | ✗ | ? | On 0.6.9436 the first administrator downloaded the MSIX in Surf. Opening it from Downloads in Finder stopped at signature verification with `0x8009200D`. |

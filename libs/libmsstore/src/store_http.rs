@@ -13,10 +13,11 @@ use libhttpwire::{
 
 const BASE: &str = "https://storeedgefd.dsx.mp.microsoft.com/v9.0/";
 const MAX_HEAD: usize = 32 * 1024;
-pub(crate) const MAX_FILE: usize = 256 * 1024 * 1024;
+pub(crate) const MAX_FILE: usize = 512 * 1024 * 1024;
 const DOWNLOAD_BASE_MS: u32 = 300_000;
-// Allow one extra millisecond per 64 accepted bytes. The cap for a 256 MiB
-// file is just under 75 minutes. A trickle cannot reset the whole deadline.
+// Only the first 256 MiB earn extra time. Even larger installers must
+// finish in under 75 minutes, regardless of how often data arrives.
+const TIMED_BYTES: usize = 256 * 1024 * 1024;
 const BYTES_PER_MS: usize = 64;
 
 pub fn catalog(
@@ -144,7 +145,7 @@ impl Transfer {
         if self.catalog {
             return 0;
         }
-        let bytes = received.min(MAX_FILE);
+        let bytes = received.min(TIMED_BYTES);
         let extra = (bytes / BYTES_PER_MS).saturating_sub(self.accepted / BYTES_PER_MS) as u32;
         self.accepted = self.accepted.max(bytes);
         self.budget = self.budget.saturating_add(extra);
@@ -294,7 +295,9 @@ mod tests {
         assert_eq!(file.time_left(edge + 1), None);
         assert_eq!(file.accept(3_846_144), 60_095);
         assert_eq!(file.time_left(edge + 30_000), Some(30_096));
-        file.accept(usize::MAX);
+        file.accept(TIMED_BYTES);
+        assert_eq!(file.accept(MAX_FILE), 0);
+        assert_eq!(file.time_left(edge + 4_194_303), Some(1));
         assert_eq!(file.time_left(edge + 4_194_304), None);
         let mut catalog = Transfer::new(524288, 20_000, || true, true);
         catalog.start = 100;
