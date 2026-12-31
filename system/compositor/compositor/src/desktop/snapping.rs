@@ -77,10 +77,10 @@ impl Desktop {
     }
 
     /// True while the pane still grows. Also ends it when the drag was
-    /// cancelled, by whatever that happened.
+    /// cancelled, its window is gone or a question covers the screen.
     pub(super) fn step_preview(&mut self) -> bool {
         let Some(p) = &self.snap_preview else { return false };
-        if self.dragging.is_none() {
+        if self.approval.is_some() || self.drop_zone().is_none() {
             self.dismiss_preview();
             return true;
         }
@@ -113,7 +113,11 @@ impl Desktop {
         let zone = self.drop_zone();
         self.dismiss_preview();
         match zone {
-            Some(Zone::Full) => self.toggle_maximize(win_id),
+            Some(Zone::Full) => {
+                let Some(idx) = self.windows.iter().position(|w| w.id == win_id) else { return false };
+                // The screen of the preview, not the one with most of the window
+                self.maximize_in(idx, self.area_at(self.mouse_x, self.mouse_y));
+            }
             Some(zone) => self.snap_window(win_id, zone),
             None => return false,
         }

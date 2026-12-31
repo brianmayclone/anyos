@@ -82,35 +82,36 @@ impl Desktop {
                     self.push_event(win_id, [EVENT_WINDOW_MOVED, sx as u32, sy as u32, 0, 0]);
                 }
             } else {
-                let x = self.windows[idx].x;
-                let y = self.windows[idx].y;
-                let cw = self.windows[idx].content_width;
-                let ch = self.windows[idx].content_height;
-                // Half the screen is not the size to come back to.
-                if !self.windows[idx].snapped || self.windows[idx].saved_bounds.is_none() {
-                    self.windows[idx].saved_bounds = Some((x, y, cw, ch));
-                }
-                self.set_maximized(idx, true);
-
-                self.fit_maximized(idx);
-                // The corners change even if the size stays.
-                self.render_window(win_id);
+                let area = self.area_of(idx);
+                self.maximize_in(idx, area);
             }
         }
     }
 
+    /// Maximize a window that is not, on the screen with this work area.
+    pub(crate) fn maximize_in(&mut self, idx: usize, area: Rect) {
+        let win = &mut self.windows[idx];
+        let id = win.id;
+        // Half the screen is not the size to come back to.
+        if !win.snapped || win.saved_bounds.is_none() {
+            win.saved_bounds = Some((win.x, win.y, win.content_width, win.content_height));
+        }
+        self.set_maximized(idx, true);
+        self.fit_window_to_area(idx, area);
+        // The corners change even if the size stays.
+        self.render_window(id);
+    }
+
     /// Give a maximized window the work area of the output it is on.
     pub(crate) fn fit_maximized(&mut self, idx: usize) {
-        let (x, y, cw) = (self.windows[idx].x, self.windows[idx].y, self.windows[idx].content_width);
-        // Multi-monitor: maximize on the output under the window's
-        // titlebar centre (matching wlroots / Windows / macOS
-        // semantics). For pure single-output setups output_at()
-        // always returns the primary, so this collapses to the
-        // legacy 0,0,screen_width,screen_height path.
-        let titlebar_cx = x + (cw as i32 / 2);
-        let titlebar_cy = y;
-        let area = self.area_at(titlebar_cx, titlebar_cy);
+        let area = self.area_of(idx);
         self.fit_window_to_area(idx, area);
+    }
+
+    /// The work area of the output under the centre of the title bar.
+    fn area_of(&self, idx: usize) -> Rect {
+        let win = &self.windows[idx];
+        self.area_at(win.x + win.content_width as i32 / 2, win.y)
     }
 
     /// Room for windows on the screen that shows this point.
