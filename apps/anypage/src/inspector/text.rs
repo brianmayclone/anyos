@@ -119,7 +119,7 @@ impl Panel {
 
         let space_group = group(page, "Spacing");
         let own = row(&space_group);
-        caption(&own, "Lines");
+        caption(&own, "Line spacing");
         let line = choice(&own, &LINES.map(|l| l.0), CONTROL, CONTROL_W, |n| {
             if let Some((_, factor)) = LINES.get(n) {
                 arrange(Para { line: Some(LineHeight::Factor(*factor)), ..Default::default() });
@@ -219,12 +219,12 @@ fn style_name(name: &str) -> String {
     }
     let known = match lower.as_str() {
         "normal" | "standard" => "Body text",
-        "title" => "Title",
+        "title" => "Document title",
         "subtitle" => "Subtitle",
         "quote" => "Quote",
         "caption" => "Caption",
-        "header" => "Header",
-        "footer" => "Footer",
+        "header" => "Page header",
+        "footer" => "Page footer",
         "list paragraph" => "List paragraph",
         _ => return name.replace('|', " "),
     };

@@ -89,8 +89,8 @@ impl Panel {
             }
         };
         let texts = group(body, "Header and footer");
-        let header = switch(&texts, "Header", margin(false));
-        let footer = switch(&texts, "Footer", margin(true));
+        let header = switch(&texts, "Page header", margin(false));
+        let footer = switch(&texts, "Page footer", margin(true));
         let numbers = switch(&texts, "Page numbers", |on| {
             let section = commands::section();
             if on { app().text.editor.number_pages(section) } else { app().text.editor.unnumber_pages(section) }

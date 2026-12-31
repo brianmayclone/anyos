@@ -37,7 +37,7 @@ fn set_ground(colour: Colour) {
 
 impl Panel {
     pub fn new(page: &ui::View) -> Self {
-        let group = group(page, "Table");
+        let group = group(page, "Tables");
         let line = row(&group);
         caption(&line, "Rows");
         action(&line, CONTROL, "row-insert-top", "Insert Row Above", c::ROW_ABOVE);
@@ -49,7 +49,7 @@ impl Panel {
         action(&line, CONTROL + 35, "column-insert-right", "Insert Column Right", c::COLUMN_RIGHT);
         action(&line, CONTROL + 70, "column-remove", "Delete Column", c::DELETE_COLUMN);
         let header = switch(&group, "Repeat first row on each page", |on| change(|table, _, _| table.rows[0].header = on));
-        let lines = switch(&group, "Lines", |on| change(|table, _, _| {
+        let lines = switch(&group, "Borders", |on| change(|table, _, _| {
             let line = Border { width: if on { HALF_POINT } else { 0 }, ..Default::default() };
             table.format.borders = Borders { top: line, left: line, bottom: line, right: line };
             (table.format.between_rows, table.format.between_columns) = (line, line);

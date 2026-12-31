@@ -280,6 +280,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "anypage"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libdocument",
+ "libimage_client",
+ "libpages",
+ "libprint",
+ "libtypeset",
+]
+
+[[package]]
 name = "anypkg"
 version = "0.1.0"
 dependencies = [
@@ -2640,6 +2654,15 @@ dependencies = [
  "libfont_client",
  "libpixel",
  "librender_client",
+]
+
+[[package]]
+name = "libtypeset"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libfont_client",
+ "libpdfwrite",
 ]
 
 [[package]]

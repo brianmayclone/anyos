@@ -52,7 +52,7 @@ impl Bar {
         });
         bar.add(&zoom);
         bar.add_separator();
-        tool("table", "Table", c::TABLE);
+        tool("table", "Insert table", c::TABLE);
         tool("photo", "Image", c::PICTURE);
         tool("link", "Link", c::LINK);
         let mut extra = Vec::new();
