@@ -2236,6 +2236,11 @@ pub fn handle_cow_fault(cr2: u64, may_enable_irqs: bool) -> bool {
     let copy = read_pte(virt);
     unlock_page_table_mutation(saved);
 
+    // Another thread has just given the page back. The instruction runs again
+    // and then finds no page, for which it gets a new one.
+    if result.is_none() && copy & PAGE_PRESENT == 0 {
+        return true;
+    }
     let Some(old_pte) = result else { return false };
     if copy & (settling | PAGE_WRITABLE) != settling {
         if old_pte != 0 {
@@ -2881,6 +2886,8 @@ pub fn kunit_cow_fork_and_fault() -> bool {
             handle_cow_fault(DATA, false)
                 && read_pte(VirtAddr::new(DATA)) & ADDR_MASK == data.as_u64()
                 && !handle_cow_fault(TEXT, false)
+                // Given back since the fault: once more, without a page.
+                && handle_cow_fault(ANON + (1 << 30), false)
                 && !try_reclaim_exclusive_cow(VirtAddr::new(TEXT))
                 && try_reclaim_exclusive_cow(VirtAddr::new(ANON))
                 && read_pte(VirtAddr::new(ANON)) & (ADDR_MASK | PTE_COW | PAGE_WRITABLE | PAGE_NX)
