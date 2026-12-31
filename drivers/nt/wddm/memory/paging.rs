@@ -84,8 +84,10 @@ impl Pager {
         &self.tables
     }
 
-    /// All operations for these steps. `Gone` needs none. An error means that the
-    /// books do not fit together, and nothing may be done then.
+    /// All operations for these steps. `Gone` needs none. After an error nothing
+    /// may run, but `Memory` has moved the allocation already: the caller gives
+    /// all steps to `Memory::forget`, as after a reset. To keep the books together,
+    /// it also takes `Space::set` back when `Tables::cover` fails.
     pub fn operations(&self, steps: &[Step], book: &impl Book) -> Result<Vec<Operation>> {
         let mut list = Vec::new();
         for step in steps {
@@ -170,21 +172,31 @@ pub fn empty(tables: &Tables, space: Option<u32>, book: &impl Book) -> Result<Op
 
 /// The operations for tables that `tables` made or took away. New ones are
 /// all emptied first, because the lowest pointers come first and lie in new tables.
+/// After taking some away the card forgets the old pointers. Only when that has
+/// run may the memory of these tables serve anything else.
 pub fn pointers(
     tables: &Tables, updates: &[Update], space: Option<u32>, book: &impl Book,
 ) -> Result<Vec<Operation>> {
     let (mut list, mut points) = (Vec::new(), Vec::new());
+    let mut gone: Option<(u64, u64)> = None;
     for update in updates {
         let mut entry = Entry::INVALID;
+        let start = update.base + u64::from(update.first) * tables.entry(update.level);
+        if update.below.is_none() {
+            let end = start + u64::from(update.count) * tables.entry(update.level);
+            gone = Some(gone.map_or((start, end), |(a, b)| (a.min(start), b.max(end))));
+        }
         if let (Some(table), Some(level)) = (update.below, update.level.checked_sub(1)) {
-            let base = update.base + u64::from(update.first) * tables.entry(update.level);
-            let new = Update { level, table, base, first: 0, count: tables.entries(level), below: None };
+            let new = Update { level, table, base: start, first: 0, count: tables.entries(level), below: None };
             list.push(change(book, space, &new, Entries::Same(Entry::INVALID))?);
             entry = book.table(table).and_then(Entry::table).ok_or(Error::Invalid)?;
         }
         points.push(change(book, space, update, Entries::Same(entry))?);
     }
     list.append(&mut points);
+    if let Some((start, end)) = gone {
+        list.push(Operation::Flush { space, start, end });
+    }
     Ok(list)
 }
 
