@@ -37,6 +37,18 @@ fn shapes(e: &Editor, n: usize) -> usize {
 }
 
 #[test]
+fn values_without_a_drawing() {
+    let mut e = form();
+    assert_eq!(shapes(&e, 13), 0);
+    e.show_values();
+    assert!(shapes(&e, 13) > 0 && shapes(&e, 5) == 0);
+    assert!(!e.is_changed() && !e.can_undo());
+    // It stays when a later change is taken back, and in the file.
+    assert!(e.fill(5, "x") && e.undo());
+    assert!(shapes(&e, 13) > 0 && shapes(&open(e.save().unwrap()), 13) > 0);
+}
+
+#[test]
 fn text_and_choice() {
     let mut e = form();
     assert_eq!(e.field(5).unwrap().kind, FieldKind::Text { lines: false });
