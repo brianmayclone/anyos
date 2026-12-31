@@ -61,12 +61,7 @@ impl<G: Ground> Engine<G> {
             resource: 0,
             flags: if resource { RESOURCE } else { 0 },
         };
-        let own: Vec<(u64, u32)> = all.iter().map(|info| (info.private, info.private_bytes)).collect();
         self.open_call(Function::CreateAllocation, self.adapter, &raw mut create as u64)?;
-        // Some drivers clear these fields, and they are needed once more.
-        for (info, (private, private_bytes)) in all.iter_mut().zip(own) {
-            (info.private, info.private_bytes) = (private, private_bytes);
-        }
         let group = if resource { self.next } else { 0 };
         if resource {
             let Some(next) = group.checked_add(1) else { return Err(NO_SPACE) };

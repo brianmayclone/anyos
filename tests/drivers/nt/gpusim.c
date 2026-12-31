@@ -266,7 +266,6 @@ static API u32 open_allocation(void *device, void *o) {
 		u64 name = CB(name_t, 11)(ask);
 		if (AT(u32, info, 16) != 16 || !AT(u64, info, 8) || AT(u64, AT(u8 *, info, 8), 0) != AT(u64, name, 0)) return INVALID;
 		if (name < (u64)allocations || name >= (u64)(allocations + 256) || !AT(u32, name, 8)) return 0xc0000008;
-		if (!AT(u64, info, 8) || AT(u32, info, 16) != 16) return INVALID;
 		AT(u64, info, 24) = name ^ 1;
 	}
 	return OK;
@@ -369,8 +368,6 @@ static API u32 create_allocation(void *adapter, void *c) {
 		// Programs may look at it. Of what is only on the card, the card also uses its place.
 		AT(u32, info, 64) = AT(u32, wish, 8) == 1 ? 1 | 3 << 15 : 1;
 		told[slot] = 0;
-		// NVIDIA's driver clears these, and wants the data again when it opens the memory.
-		AT(u64, info, 0) = 0; AT(u32, info, 8) = 0;
 	}
 	return OK;
 }
@@ -394,17 +391,17 @@ static API u32 present(struct context *c, void *p) {
 	struct line *l = AT(struct line *, p, 0);
 	u32 room = AT(u32, p, 8) / sizeof *l, *done = &AT(u32, p, 52);
 	u8 *list = AT(u8 *, p, 32);
-	if (AT(u32, p, 24) != PRIVATE || AT(u32, p, 108) != 1 || AT(u64, list, 0) || AT(u32, list, 32) & 1 || !(AT(u32, list, 56) & 1)) return INVALID;
+	if (AT(u32, p, 24) != PRIVATE || AT(u32, p, 108) != 1 || AT(u64, list, 0) || !AT(u16, list, 56) || !AT(u16, list, 88)) return INVALID;
 	u32 notes = AT(u32, p, 48);
 	if (notes < 16) return INVALID;
 	for (u32 i = 0; i < notes * 24; i++) AT(u8 *, p, 40)[i] = 0xee;  // as many as it may write
 	AT(u8 *, p, 40) += notes * 24;
 	AT(u64, AT(u8 *, p, 16), 0) = PRESENT;
-	u64 from = allocations[((AT(u64, list, 24) ^ 1) - (u64)allocations) / 16].pitch, to = allocations[((AT(u64, list, 48) ^ 1) - (u64)allocations) / 16].pitch;
+	u64 from = allocations[((AT(u64, list, 32) ^ 1) - (u64)allocations) / 16].pitch, to = allocations[((AT(u64, list, 64) ^ 1) - (u64)allocations) / 16].pitch;
 	for (; *done < AT(u32, p, 92); ++*done) {
 		int *r = AT(int *, p, 96) + 4 * *done;
 		if (!room--) { AT(void *, p, 0) = l; return 0xc01e0001; }
-		*l++ = (struct line){PART, r[3] - r[1], AT(u64, list, 40) + r[1] * from + r[0] * 4, AT(u64, list, 64) + r[1] * to + r[0] * 4, (u64)(r[2] - r[0]) * 4 | from << 20 | to << 40};
+		*l++ = (struct line){PART, r[3] - r[1], AT(u64, list, 40) + r[1] * from + r[0] * 4, AT(u64, list, 72) + r[1] * to + r[0] * 4, (u64)(r[2] - r[0]) * 4 | from << 20 | to << 40};
 	}
 	AT(void *, p, 0) = l;
 	return OK;

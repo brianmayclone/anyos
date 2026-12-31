@@ -34,7 +34,7 @@ const MOST_COMMANDS: u32 = 1 << 20;
 /// commands, offset of the split
 type Patch = [u32; 6];
 // With DXGKARG_PRESENT and its list, as the documentation has them for x64
-const _: () = assert!(size_of::<Patch>() == 24 && size_of::<Present>() == 168 && size_of::<Listed>() == 24);
+const _: () = assert!(size_of::<Patch>() == 24 && size_of::<Present>() == 168 && size_of::<Listed>() == 32);
 /// How many of them a driver gets at most
 const MOST_PATCHES: u32 = 4096;
 /// More than any driver should need for one picture
@@ -69,14 +69,17 @@ struct Standard {
     common_bytes: u32,
     adapter: u32,
 }
-/// DXGK_ALLOCATIONLIST
+/// DXGK_PRESENTALLOCATIONINFO, which contexts with virtual addresses get in place
+/// of DXGK_ALLOCATIONLIST
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Listed {
     opened: u64,
-    /// Bit 0: it is written. Then the segment.
-    flags: u32,
     address: u64,
+    /// Where it is in its segment, as DXGKARG_SETVIDPNSOURCEADDRESS counts
+    physical: u64,
+    segment: u16,
+    adapter: u16,
 }
 /// DXGKARG_PRESENT
 #[repr(C)]
@@ -350,14 +353,19 @@ impl<G: Ground> Engine<G> {
     ) -> Result<()> {
         let context = *self.program(screen.program)?.contexts.get(&screen.context).ok_or(INVALID)?;
         let opened = |id: u32| self.books.allocations.get(&id).map_or(0, |a| a.opened);
-        let segment = |id: u32| self.memory.place(id).map_or(0, |p| p.segment + 1);
-        let listed = |(id, address): (u32, u64), write: bool| Listed {
-            opened: opened(id),
-            flags: u32::from(write) | segment(id) << 1,
-            address,
+        let listed = |(id, address): (u32, u64)| -> Result<Listed> {
+            let place = self.memory.place(id).ok_or(INVALID)?;
+            let base = self.books.card.segments.get(place.segment as usize).ok_or(INVALID)?.base;
+            Ok(Listed {
+                opened: opened(id),
+                address,
+                physical: base.checked_add(place.offset).ok_or(INVALID)?,
+                segment: u16::try_from(place.segment + 1).map_err(|_| INVALID)?,
+                adapter: 0,
+            })
         };
         // The source is the second, and the target the third. Both stay in place.
-        let all = [Listed::default(), listed(from, false), listed(to, true)];
+        let all = [Listed::default(), listed(from)?, listed(to)?];
         // With addresses in the list nothing is left to patch. But nobody says that a
         // driver writes no such notes, so it gets room for them, and nobody reads them.
         let mut patches = vec![Patch::default(); context.wants.patches.clamp(16, MOST_PATCHES) as usize];
