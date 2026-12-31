@@ -10,6 +10,7 @@
 //! | `adapter.rs` | Life of one card, and the only way into its driver |
 //! | `abi_full.rs` | Table of a driver with 3D |
 //! | `trial.rs` | The order for a single start |
+//! | `desktop.rs` | The desktop on such a card, switched while anyOS runs |
 //! | `vidpn.rs`, `present.rs` | Modes and pictures |
 //! | `user.rs`, `client.rs`, `programs.rs` | Calls of programs: checks, handles, way to the card |
 //! | `render.rs`, `rendering.rs` | The same for 3D: checks, way to the engine |
@@ -26,6 +27,7 @@ mod abi_full;
 mod adapter;
 mod callbacks;
 mod client;
+pub(super) mod desktop;
 #[allow(dead_code)] // for programs, #3105
 mod engine;
 mod ground;
@@ -53,7 +55,7 @@ mod work;
 
 pub(super) use adapter::control;
 pub(super) use port::find;
-pub(super) use trial::{allows, looks, take, verified};
+pub(super) use trial::{allows, forget, looks, take, verified};
 
 /// For the call of programs, see kernel/src/syscall/windows/display_driver.rs
 pub(crate) mod display {

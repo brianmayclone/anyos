@@ -773,6 +773,14 @@ impl Desktop {
     /// Re-read the active hardware mode while the compositor lock is held.
     /// Queued events can refer to an older resolution after several changes.
     pub fn handle_resolution_change(&mut self) {
+        self.follow_picture(false);
+    }
+    /// Another driver shows the desktop, so what was known of the last one does
+    /// not hold any more, even in the same size.
+    pub fn handle_new_card(&mut self) {
+        self.follow_picture(true);
+    }
+    fn follow_picture(&mut self, new_card: bool) {
         let Some(fb) = anyos_std::ipc::map_framebuffer() else {
             return;
         };
@@ -786,6 +794,11 @@ impl Desktop {
             && self.compositor.fb_pitch == fb.pitch
             && self.compositor.outputs[0].rotation == rotation
         {
+            if new_card {
+                self.compositor.resize_fb(new_w, new_h, fb.pitch, rotation);
+                self.compositor.damage_all();
+                anyos_std::println!("compositor: another driver shows the desktop");
+            }
             return;
         }
         self.compositor.resize_fb(new_w, new_h, fb.pitch, rotation);

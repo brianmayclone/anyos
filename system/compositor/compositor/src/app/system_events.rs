@@ -31,6 +31,11 @@ pub(crate) fn handle_system_events(_compositor_channel: u32, sys_sub: u32) -> (b
                 // persisted by displayd and remapped with their scale event.
                 let new_w = sys_buf[1];
                 let new_h = sys_buf[2];
+                if sys_buf[4] != 0 {
+                    desktop.handle_new_card();
+                    release_lock();
+                    return true;
+                }
                 desktop.handle_resolution_change();
                 release_lock();
                 config::save_resolution(new_w, new_h);

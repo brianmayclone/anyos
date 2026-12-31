@@ -229,6 +229,16 @@ pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn notify_resolution_changed(width: u32, height: u32, managed: bool) {
+    notify_mode(width, height, managed, false);
+}
+/// Another driver shows the desktop, perhaps in the same size. Every mapping of
+/// the picture is new. Called by a thread of the kernel.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn notify_new_card(width: u32, height: u32) {
+    notify_mode(width, height, false, true);
+}
+#[cfg(target_arch = "x86_64")]
+fn notify_mode(width: u32, height: u32, managed: bool, new_card: bool) {
     #[cfg(target_arch = "x86_64")]
     cover_new_mode();
     // Update kernel-side cursor bounds for the new resolution
@@ -243,7 +253,7 @@ pub(crate) fn notify_resolution_changed(width: u32, height: u32, managed: bool) 
         width,
         height,
         managed as u32, // LayoutApplied owns the compositor remap.
-        0,
+        new_card as u32,
     ));
 }
 

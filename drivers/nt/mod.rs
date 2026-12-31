@@ -34,7 +34,7 @@ mod wdm;
 mod wdinic;
 mod wdisae;
 
-pub(crate) use context::{intercept, uses_fpu};
+pub(crate) use context::{intercept, leave_loop, uses_fpu};
 pub(crate) use memory::tick;
 pub(crate) use storport::flush;
 
@@ -325,6 +325,23 @@ pub(crate) fn activate(at: Place) -> u32 {
     }
     let windows = RUNNING.lock().iter().any(|r| place(&r.device) == at);
     *PACKAGES.lock() = None;
+    if p.class_code == 3 && !usb::is(&p) {
+        return match windows {
+            false => start_display(&p),
+            // Its package was removed: the desktop moves back.
+            true if wddm::desktop::on(&p) && !packages().iter().any(|k| {
+                k.class == "display" && k.ids.contains(&(p.vendor_id, p.device_id))
+            }) => {
+                return_desktop(&p);
+                // Nothing went wrong.
+                REPORTS.lock().retain(|(other, _)| *other != at);
+                REVISION.fetch_add(1, core::sync::atomic::Ordering::Release);
+                0
+            }
+            // Another driver for the card waits for the next start.
+            true => LATER,
+        };
+    }
     let package = choose(&p);
     // Without a package only a Windows driver has to go.
     if package.is_none() && !windows {
@@ -374,6 +391,67 @@ pub(crate) fn activate(at: Place) -> u32 {
             0
         }
     }
+}
+/// Start the ordered driver of a graphics card now. If the card shows the
+/// desktop, that moves to it, and back if no picture comes.
+fn start_display(p: &PciDevice) -> u32 {
+    const NONE: u32 = (-19i32) as u32;
+    const FAILED: u32 = (-5i32) as u32;
+    const KEPT: u32 = (-38i32) as u32;
+    static ONE: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(());
+    let _one = ONE.lock();
+    wddm::take();
+    let Some(package) = choose(p).filter(|k| k.class == "display") else { return NONE };
+    if !wddm::desktop::on(p) {
+        // The firmware's picture cannot come back once a driver had the card.
+        let firmware = crate::drivers::framebuffer::info().is_some_and(|f| f.gop_owner == Some(place(p)));
+        if firmware || bound(p) {
+            wddm::forget();
+            return KEPT;
+        }
+        return if launch(package, p) { 0 } else { FAILED };
+    }
+    // Drivers with 3D bring libraries for programs. They need the picture in the
+    // memory of the card, which does not exist yet.
+    let folder = package.path.rsplit_once('/').map_or("", |(f, _)| f);
+    let notes = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
+    let full = notes.split(|b| *b == b'\n').any(|line| line.starts_with(b"user="));
+    if full || !wddm::desktop::begin(p) {
+        wddm::forget();
+        report(p, "stored, anyOS cannot show the desktop with this driver yet".into());
+        return KEPT;
+    }
+    if launch(package, p) && wddm::desktop::wait(p) {
+        wddm::desktop::guard();
+        return 0;
+    }
+    return_desktop(p);
+    FAILED
+}
+/// A Windows driver serves this device, or is about to.
+fn serves(p: &PciDevice) -> bool {
+    JOBS.lock().iter().any(|(_, d)| place(d) == place(p))
+        || RUNNING.lock().iter().any(|r| place(&r.device) == place(p))
+}
+/// The card with the desktop goes back to the driver of anyOS.
+fn return_desktop(p: &PciDevice) {
+    if !wddm::desktop::leave() {
+        return;
+    }
+    let why = REPORTS.lock().iter().find(|(at, _)| *at == place(p)).map(|(_, text)| text.clone());
+    let domain = RUNNING.lock().iter().find(|r| place(&r.device) == place(p)).and_then(|r| r.domain);
+    if unplugged(p) {
+        // Nobody may touch the card once the other driver has it.
+        if !domain.is_none_or(context::end) {
+            crate::serial_println!("NT driver: a thread of the stopped driver is still there");
+        }
+        if !pci::reset(p, context::pause) {
+            pci::bus_master(p, false);
+        }
+    }
+    wddm::desktop::give_back(p);
+    let why = why.filter(|w| w != "running" && w != "starting").unwrap_or_else(|| "no picture in time".into());
+    report(p, alloc::format!("stopped, the former driver shows the desktop: {}", why));
 }
 /// Devices whose Windows driver starts again after a sleep without power. For
 /// the driver that is the same as unplugging the device and plugging it in.

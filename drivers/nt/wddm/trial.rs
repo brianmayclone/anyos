@@ -27,6 +27,11 @@ pub fn take() {
     *ORDER.lock() = order;
 }
 
+/// The order is not carried out.
+pub fn forget() {
+    *ORDER.lock() = None;
+}
+
 /// This start only looks at the card, and names all calls of the driver.
 pub fn looks() -> bool {
     LOOK.load(Ordering::Relaxed)
