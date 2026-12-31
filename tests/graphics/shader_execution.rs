@@ -972,6 +972,36 @@ fn only_boughs_give_way_to_the_wind() {
     }
 }
 
+/// Land in the shade of trees is dark where no shadow map reaches, and only
+/// there. Boughs with the same normals keep their light.
+#[test]
+fn only_far_land_carries_its_own_shade() {
+    let p = compile(forger_gpu::VS_TERRAIN, GL_VERTEX_SHADER).unwrap();
+    let surface = p.varyings.iter().position(|v| v.name == "vSurface").unwrap();
+    let sunlit = |away: f32, size: f32, stuff: f32| {
+        let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| match u.name.as_str() {
+            "uMVP" | "uLightMVP" => vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]],
+            "uEye" => vec![[8.0 - away, 90.0, 2.0, 0.0]],
+            "uSunDir" => vec![[0.0, 1.0, 0.0, 0.0]],
+            _ => vec![[0.0; 4]],
+        }).collect();
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [8.0, 71.0, 2.0, 1.0],
+            "aTexCoord" => [-0.3, 0.2, 0.0, 1.0],
+            "aNormal" => [0.0, size, 0.0, 1.0],
+            "aLight" => [1.0; 4],
+            _ => [stuff; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.varyings[surface][3]
+    };
+    assert_eq!([sunlit(30.0, 0.8, 0.03), sunlit(200.0, 1.0, 0.03), sunlit(200.0, 0.8, 0.0)], [1.0; 3]);
+    assert!((sunlit(200.0, 0.8, 0.03) - 0.2).abs() < 0.01 && (sunlit(200.0, 0.9, 0.03) - 0.6).abs() < 0.01);
+    let between = sunlit(66.0, 0.8, 0.03);
+    assert!(between > 0.3 && between < 0.9, "{between}");
+}
+
 /// The dark middle of a sunflower swings as far as its bright petals do.
 #[test]
 fn the_head_of_a_sunflower_swings_as_one() {
