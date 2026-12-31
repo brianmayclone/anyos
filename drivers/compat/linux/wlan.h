@@ -581,9 +581,9 @@ void ieee80211_ready_on_channel(struct ieee80211_hw *);
 void ieee80211_remain_on_channel_expired(struct ieee80211_hw *);
 void ieee80211_stop_queues(struct ieee80211_hw *);
 void ieee80211_wake_queues(struct ieee80211_hw *);
-/* The system keeps fewer frames in flight than any ring holds. */
 /* One stream at the basic rates needs no agreement about antennas. */
 #define ieee80211_request_smps(v, l, m) ((void)(v), (void)(m))
+/* The system keeps fewer frames in flight than any ring holds. */
 #define ieee80211_stop_queue(h, q) ((void)(h), (void)(q))
 #define ieee80211_wake_queue(h, q) ((void)(h), (void)(q))
 struct ieee80211_sta *ieee80211_find_sta_by_ifaddr(struct ieee80211_hw *, const u8 *, const u8 *);

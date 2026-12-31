@@ -24,6 +24,14 @@ only while DMA remapping is off.
   reached, so the driver leaves the link power settings as the firmware set
   them.
 
+## DMA addresses
+
+The adapters form 32-bit DMA addresses unless their driver asks for more. The
+kernel looks for an area below 4 GiB, first anywhere and then in the low zone.
+The layer refuses every other address, so a start fails instead of writing to
+foreign memory. `tests/drivers/realtek/software_scan.c` checks the limit with a
+synthetic driver. No card has run with this change yet.
+
 ## Test with a physical card on Linux
 
 `tests/drivers/wlan` runs the same driver from a user process. The card has
