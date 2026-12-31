@@ -197,10 +197,10 @@ fn the_colour_of_a_lake_has_no_seam_between_chunks() {
 }
 
 #[test]
-fn the_hands_have_the_unused_place_of_water() {
+fn the_hands_have_a_place_that_nothing_else_shows() {
     use textures::*;
-    assert_eq!(slot(HAND), block::WATER as usize);
-    assert_ne!(slot(face_block_id(block::WATER, Face::Top)), slot(HAND));
+    assert_eq!(slot(HAND), block::AIR as usize);
+    assert!((0..1100).filter(|id| *id != HAND).all(|id| slot(id) != slot(HAND)));
     // Their skin is warm and no copy of the one that figures have.
     let mean = |id| {
         let [colors, _] = layer(slot(id), 64);
@@ -222,6 +222,21 @@ fn the_hands_have_the_unused_place_of_water() {
         }
     }
     assert!(wet > 1000, "{wet}");
+}
+
+#[test]
+fn a_running_fountain_shows_water() {
+    use textures::*;
+    let mut out = Vec::new();
+    mesh::machines::splash(&mut out, [0, 0, 0], 0.3);
+    assert!(!out.is_empty());
+    for v in out.chunks_exact(mesh::FLOATS_PER_VERTEX) {
+        let place = (v[4] * ATLAS_ROWS as f32) as usize * ATLAS_COLS + (v[3].abs() * ATLAS_COLS as f32) as usize;
+        assert_eq!(place, slot(block::WATER));
+    }
+    let [colors, _] = layer(slot(block::WATER), 64);
+    let [r, g, b] = [0, 1, 2].map(|k| colors.chunks_exact(4).map(|c| c[k] as f32).sum::<f32>() / 4096.0);
+    assert!(r < 60.0 && g > 120.0 && b > g, "{r} {g} {b}");
 }
 
 #[test]
