@@ -30,7 +30,8 @@ impl<G: Ground> Engine<G> {
     }
 
     /// One allocation on pages that are there already. The driver has to allow an
-    /// aperture for it. All pages must stay until the keeper is dropped.
+    /// aperture for it. All pages must stay until the keeper is dropped, and the
+    /// program must be allowed to write to them: not every card can prevent that.
     pub fn add_foreign(&mut self, program: u32, wish: Wish, foreign: Foreign) -> Result<(u32, Vec<u8>)> {
         self.create(program, vec![wish.private], wish.common, false, &mut Some(foreign))?.pop().ok_or(INVALID)
     }

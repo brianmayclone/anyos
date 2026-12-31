@@ -332,6 +332,9 @@ static API u32 present(struct context *c, void *p) {
 	u32 room = AT(u32, p, 8) / sizeof *l, *done = &AT(u32, p, 52);
 	u8 *list = AT(u8 *, p, 32);
 	if (AT(u32, p, 24) != PRIVATE || AT(u32, p, 108) != 1 || AT(u64, list, 0) || AT(u32, list, 32) & 1 || !(AT(u32, list, 56) & 1)) return INVALID;
+	if (AT(u32, p, 48) < 16) return INVALID;
+	AT(u32 *, p, 40)[16 * 5 - 1] = 1;          // it may write notes there
+	AT(u8 *, p, 40) += 16 * 20;
 	AT(u64, AT(u8 *, p, 16), 0) = PRESENT;
 	u64 from = allocations[((AT(u64, list, 24) ^ 1) - (u64)allocations) / 16].pitch, to = allocations[((AT(u64, list, 48) ^ 1) - (u64)allocations) / 16].pitch;
 	for (; *done < AT(u32, p, 92); ++*done) {
