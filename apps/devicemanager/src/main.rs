@@ -5,6 +5,7 @@ mod inventory;
 mod sensors;
 mod online;
 mod install;
+mod package;
 mod stayed;
 mod wireless;
 mod graphics;
@@ -459,6 +460,16 @@ impl Manager {
         });
     }
 
+    /// Select a device in the list.
+    fn show(&mut self, key: &str) {
+        let of = |node: &Node| matches!(node, Node::Item(i) if self.devices[*i].key == key);
+        let Some(at) = self.nodes.iter().position(of) else { return };
+        let group = self.nodes[..at].iter().rposition(|n| matches!(n, Node::Group(_)));
+        self.tree.set_expanded(group.unwrap_or(0) as u32, true);
+        self.tree.set_selected(at as u32);
+        self.update_button();
+        self.details();
+    }
     fn populate(&mut self, refresh: bool) {
         let selected = self
             .nodes
@@ -607,11 +618,10 @@ fn main() {
     }
     i18n::init();
     let mut args = [0u8; anyos_std::process::ARGS_MAX];
+    let line = anyos_std::process::args(&mut args).trim();
     // The setup-only manifest also covers launches without command-line flags.
     let read_only = anyos_std::fs::stat("/install/update.manifest", &mut [0; 7]) == 0
-        || anyos_std::process::args(&mut args)
-            .split_ascii_whitespace()
-            .any(|arg| arg == "--read-only");
+        || line.split_ascii_whitespace().any(|arg| arg == "--read-only");
     let mut m = Manager::new(read_only);
     m.layout();
 
@@ -633,6 +643,10 @@ fn main() {
         let (s, retry) = (state.clone(), state.borrow().retry);
         retry.on_click(move |_| stayed::retry(&s));
         install::connect(&state);
+        let file = line.trim_matches('"');
+        if file.starts_with('/') && file.to_ascii_lowercase().ends_with(".inf") {
+            install::open(&state, file);
+        }
         let s = state.clone();
         eject.on_click(move |_| remove_disk(&s));
     }

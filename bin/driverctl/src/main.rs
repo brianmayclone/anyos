@@ -5,6 +5,8 @@
 
 use anyos_std::{authorization::Action, driver_visit, format, fs, println, process, sys, String, Vec};
 
+mod packages;
+
 anyos_std::entry!(main);
 
 const STORE: &str = "/System/Drivers/modules";
@@ -20,6 +22,10 @@ Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl i915-test BUS SLOT FUNCTION   Test the supplied i915 module once
        driverctl i915-cancel BUS SLOT FUNCTION NUMBER   Cancel that request (decimal)
        driverctl i915-always on|off|status     Use it at every start, once a test shows the desktop
+       driverctl package-install BB:DD.F FILE.inf   Store the Windows driver package of a device
+       driverctl package-remove BB:DD.F   Remove that package
+       driverctl package-try BB:DD.F      Test a stored graphics package once, at the next start
+       driverctl package-cancel BB:DD.F   Call that test off
        driverctl list               Show the installed drivers
        driverctl log NAME           Show what a driver printed
 
@@ -44,6 +50,13 @@ fn main() {
         ["remove", name] => remove(name),
         ["retry", name] => retry(name),
         ["list"] => list(),
+        ["package-install", place, _, ..] => {
+            let path = file.trim_start_matches('"')[place.len()..].trim();
+            packages::install(line, place, path.trim_matches('"'))
+        }
+        ["package-remove", place] => packages::remove(line, place),
+        ["package-try", place] => packages::test(line, place, true),
+        ["package-cancel", place] => packages::test(line, place, false),
         ["i915-status"] => graphics_status(),
         ["i915-test", bus, slot, function] => graphics_change(bus, slot, function, None),
         ["i915-cancel", bus, slot, function, number] => {

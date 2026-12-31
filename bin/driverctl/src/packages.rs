@@ -1,0 +1,124 @@
+//! Windows driver packages. `libdevices` finds, checks and stores them. The
+//! work runs as root, so for other accounts this program starts itself again
+//! through the question for an administrator.
+use anyos_std::{authorization, format, println, process, sys, String};
+use libdevices::{
+    display,
+    model::Hardware,
+    windows::{self, Candidate},
+};
+
+struct Device {
+    at: [u8; 3],
+    id: [u16; 2],
+    hw: Hardware,
+    board: libinf::Hardware,
+}
+/// A device by its place, `bb:dd.f`
+fn device(place: &str) -> Option<Device> {
+    let found = sys::driver_targets().into_iter().find(|t| {
+        let [bus, slot, function] = t.place;
+        format!("{bus:02x}:{slot:02x}.{function}") == place
+    });
+    let Some(t) = found else {
+        println!("error: There is no such device: {place}");
+        return None;
+    };
+    let hw = if t.usb {
+        println!("error: This is no PCI device.");
+        return None;
+    } else {
+        Hardware::Pci { location: t.place, id: t.id, class: t.class }
+    };
+    let board = libinf::Hardware {
+        usb: false,
+        vendor: t.id[0],
+        device: t.id[1],
+        subsystem: t.subsystem,
+        revision: t.revision,
+    };
+    Some(Device { at: t.place, id: t.id, hw, board })
+}
+
+/// Run this command as root. `None` if this process has the rights already.
+fn as_admin(line: &str) -> Option<bool> {
+    if process::getuid() == 0 {
+        return None;
+    }
+    let (program, args) = authorization::as_admin("/System/bin/driverctl", &format!("driverctl {line}"));
+    let tid = process::spawn(&program, &args);
+    if tid == u32::MAX {
+        println!("error: Administrator rights are needed.");
+        return Some(false);
+    }
+    process::exit(process::waitpid(tid))
+}
+fn done(result: Result<&str, String>) -> bool {
+    match result {
+        Ok(text) => println!("{text}"),
+        Err(ref why) => println!("error: {why}"),
+    }
+    result.is_ok()
+}
+
+pub fn install(line: &str, place: &str, path: &str) -> bool {
+    if let Some(end) = as_admin(line) {
+        return end;
+    }
+    let Some(d) = device(place) else { return false };
+    let folder = match path.rsplit_once('/') {
+        Some(("", _)) | None => {
+            println!("error: The package needs a folder of its own, with its full path.");
+            return false;
+        }
+        Some((folder, _)) => folder,
+    };
+    let found = windows::search(folder, d.hw, &d.board).into_iter().find_map(|c| {
+        let allowed = c.allowed();
+        match c {
+            Candidate::Windows(p) if p.inf().eq_ignore_ascii_case(path) => Some((p, allowed)),
+            _ => None,
+        }
+    });
+    let Some((package, allowed)) = found else {
+        println!("error: This package has no driver for this device that anyOS can use.");
+        return false;
+    };
+    if !allowed {
+        println!("error: The package has no valid signature.");
+        return false;
+    }
+    let shown = package.display();
+    let stored = package.install(d.id);
+    done(stored.map(|_| if shown { display::stored() } else { windows::activate(d.at) }))
+}
+
+pub fn remove(line: &str, place: &str) -> bool {
+    if let Some(end) = as_admin(line) {
+        return end;
+    }
+    let Some(d) = device(place) else { return false };
+    if !windows::installed(d.at, &d.board) {
+        println!("error: No package is installed for this device.");
+        return false;
+    }
+    let shown = display::installed(d.id);
+    let removed = windows::remove(&d.board);
+    // System Update must not bring it back by itself.
+    done(removed.map(|_| {
+        windows::decline(d.id);
+        if shown { display::removed() } else { windows::give_back(d.at) }
+    }))
+}
+
+pub fn test(line: &str, place: &str, on: bool) -> bool {
+    if let Some(end) = as_admin(line) {
+        return end;
+    }
+    let Some(d) = device(place) else { return false };
+    if on {
+        done(display::request(d.at, &d.board).map(|_| "The driver is tested once, at the next start."))
+    } else {
+        done(display::cancel(d.id).map(|_| "No test is planned."))
+    }
+}

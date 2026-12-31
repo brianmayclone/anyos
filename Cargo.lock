@@ -1346,6 +1346,8 @@ name = "driverctl"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libdevices",
+ "libinf",
 ]
 
 [[package]]

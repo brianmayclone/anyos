@@ -201,6 +201,15 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
     let native = native.into_iter().map(Candidate::Native);
     native.chain(windows.into_iter().map(Candidate::Windows)).collect()
 }
+/// The first of these devices that an INF file is for
+pub fn fitting(path: &str, devices: &[libinf::Hardware]) -> Option<usize> {
+    let bytes = fs::read_to_vec(path).ok().filter(|b| b.len() <= libinf::LIMIT)?;
+    if !libinf::mentions(&bytes, devices) {
+        return None;
+    }
+    let inf = Inf::parse(&bytes)?;
+    devices.iter().position(|d| inf.find(d).is_some())
+}
 /// A file by its name, the one closest to the INF first
 pub(crate) fn locate<'a>(files: &'a [String], name: &str) -> Option<&'a String> {
     let same = files.iter().filter(|p| file_name(p).eq_ignore_ascii_case(name));
@@ -213,7 +222,7 @@ pub(crate) fn folder(id: [u16; 2]) -> String {
 pub(crate) fn exists(path: &str) -> bool {
     fs::lstat(path, &mut [0; 7]) == 0
 }
-fn choice(folder: &str) -> Vec<u8> {
+pub(crate) fn choice(folder: &str) -> Vec<u8> {
     fs::read_to_vec(&format!("{folder}/install.conf")).unwrap_or_default()
 }
 /// A package that nobody installed for this device but that serves it too. One
@@ -324,6 +333,10 @@ impl Package {
     pub fn version(&self) -> &str {
         &self.version
     }
+    /// Full path of the INF file
+    pub fn inf(&self) -> &str {
+        &self.inf
+    }
     /// A graphics package. It never starts by itself.
     pub fn display(&self) -> bool {
         self.setup.display
@@ -392,7 +405,10 @@ impl Package {
             };
             take(path, file_name(path))?;
         }
-        let choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
+        let mut choice = format!("device={:04X}:{:04X}\n", id[0], id[1]);
+        if self.display() {
+            choice.push_str(display::MARK);
+        }
         put("install.conf", choice.as_bytes())?;
         let folder = folder(id);
         let old = exists(&folder);
