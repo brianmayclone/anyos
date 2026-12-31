@@ -231,8 +231,8 @@ pub enum EditKind {
 #[derive(Clone, Debug)]
 pub enum Finish {
     Done,
-    /// The input stays open until there is an answer, and the command that
-    /// wanted to go on is given up.
+    /// The field closes, and the command that wanted to go on waits. After a
+    /// no the document can open the field again with [`Reaction::edit`].
     Ask(Question),
 }
 

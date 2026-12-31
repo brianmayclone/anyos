@@ -105,8 +105,13 @@ impl PdfPages {
         self.chosen = None;
         let b = from_page(self.view(page), line.area);
         let right = (b[2] + (b[2] - b[0]) * 0.4 + 40.).min(self.size(page).0).max(b[2]);
-        let (size, text) = (line.size, line.text.clone());
-        self.begin(Open { page, what: What::Line(line), area: [b[0], b[1], right, b[3]], text }, size, EditKind::Line)
+        let text = line.text.clone();
+        self.open_line(Open { page, what: What::Line(line), area: [b[0], b[1], right, b[3]], text })
+    }
+    pub(crate) fn open_line(&mut self, open: Open) -> Reaction {
+        let What::Line(line) = &open.what else { return Reaction::default() };
+        let size = line.size;
+        self.begin(open, size, EditKind::Line)
     }
 
     /// Fills in the field of a form that was clicked.

@@ -171,8 +171,9 @@ fn after(what: &Reaction) {
         changed();
     }
     if !a.view.is_asking() {
-        // The user agreed to a change of a signed file.
-        if let Some(id) = a.again.take().filter(|_| a.doc.as_ref().is_some_and(|d| !d.pdf.has_to_ask())) {
+        // After a no the file is still signed, or the field is open again.
+        let agreed = !a.view.has_field() && a.doc.as_ref().is_some_and(|d| !d.pdf.has_to_ask());
+        if let Some(id) = a.again.take().filter(|_| agreed) {
             commands::run(id);
         }
     }

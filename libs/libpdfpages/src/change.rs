@@ -12,6 +12,10 @@ pub(crate) enum Later {
     Remove(Vec<usize>),
     Fill { page: usize, object: usize },
     Tool(Tool),
+    Place { page: usize, object: usize, to: Rect },
+    Style { page: usize, object: usize, style: Style },
+    Mark(Kind),
+    Delete,
     /// The line of a page takes letters from another font.
     Line(crate::input::Open),
 }
@@ -65,7 +69,12 @@ impl PdfPages {
     }
 
     pub(crate) fn on_answer(&mut self, yes: bool) -> Reaction {
-        let Some(later) = self.later.take().filter(|_| yes) else { return Reaction::redraw() };
+        let later = match self.later.take() {
+            Some(later) if yes => later,
+            // What was written is not lost, the user can change it.
+            Some(Later::Line(open)) => return self.open_line(open),
+            _ => return Reaction::redraw(),
+        };
         // Only the question about the signature comes before the first change.
         if !matches!(later, Later::Remove(_) | Later::Line(_)) {
             self.agreed = true;
@@ -79,6 +88,14 @@ impl PdfPages {
             }
             Later::Fill { page, object } => self.fill(page, object),
             Later::Tool(tool) => self.set_tool(tool),
+            Later::Place { page, object, to } => self.place(page, object, to),
+            Later::Style { page, object, style } => {
+                self.editor.change_style(object, style);
+                self.touch(page);
+                Reaction::subject()
+            }
+            Later::Mark(kind) => self.mark(kind),
+            Later::Delete => self.delete(),
             Later::Line(open) => self.write_line(open, true),
         }
     }
@@ -226,26 +243,34 @@ impl PdfPages {
     /// Changes the look of what is chosen, and of what comes next.
     pub fn restyle(&mut self, change: impl Fn(&mut Style)) -> Reaction {
         let note = self.note().filter(|n| can_style(n.kind) && !n.locked);
-        if note.is_some() {
-            if let Some(ask) = self.ask_first(None) {
-                return ask;
-            }
-        }
         let index = self.style_index();
         change(&mut self.styles[index]);
         if let (Some(note), Some((page, object))) = (note, self.note) {
             let mut style = note.style;
             change(&mut style);
+            if let Some(ask) = self.ask_first(Some(Later::Style { page, object, style: style.clone() })) {
+                return ask;
+            }
             self.editor.change_style(object, style);
             self.touch(page);
         }
         Reaction::subject()
     }
 
+    /// Moves a note or gives it another size.
+    pub(crate) fn place(&mut self, page: usize, object: usize, to: Rect) -> Reaction {
+        if let Some(ask) = self.ask_first(Some(Later::Place { page, object, to })) {
+            return ask;
+        }
+        self.editor.place_note(object, to);
+        self.touch(page);
+        Reaction::subject()
+    }
+
     /// Marks the chosen text.
     pub fn mark(&mut self, kind: Kind) -> Reaction {
         let Some((page, range)) = self.chosen.take() else { return Reaction::redraw() };
-        if let Some(ask) = self.ask_first(None) {
+        if let Some(ask) = self.ask_first(Some(Later::Mark(kind))) {
             self.chosen = Some((page, range));
             return ask;
         }
@@ -261,7 +286,7 @@ impl PdfPages {
     /// Takes away the chosen note.
     pub fn delete(&mut self) -> Reaction {
         let Some((page, object)) = self.note.filter(|n| self.editor.note(n.1).is_some_and(|n| !n.locked)) else { return Reaction::default() };
-        if let Some(ask) = self.ask_first(None) {
+        if let Some(ask) = self.ask_first(Some(Later::Delete)) {
             return ask;
         }
         self.note = None;

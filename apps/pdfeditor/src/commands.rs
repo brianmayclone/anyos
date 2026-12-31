@@ -325,7 +325,12 @@ pub fn show_state() {
 pub fn run(id: u32) {
     let a = app();
     let written = a.view.has_field();
+    let asking = a.view.is_asking();
     if !matches!(id, COPY | SELECT_ALL) && !HOST.finish() {
+        // It goes on after a yes.
+        if !asking {
+            a.again = Some(id);
+        }
         return;
     }
     let Some(doc) = &mut a.doc else {
