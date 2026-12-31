@@ -9675,5 +9675,7 @@
   "{} words": "{} Wörter",
   "{} word": "{} Wort",
   "{} character": "{} Zeichen",
-  "{} characters": "{} Zeichen"
+  "{} characters": "{} Zeichen",
+  "The pages disappear. Their content stays in the file until you save the other pages as a new file.": "Die Seiten verschwinden. Ihr Inhalt bleibt in der Datei, bis du die übrigen Seiten als neue Datei speicherst.",
+  "The page disappears. Its content stays in the file until you save the other pages as a new file.": "Die Seite verschwindet. Ihr Inhalt bleibt in der Datei, bis du die übrigen Seiten als neue Datei speicherst."
 }

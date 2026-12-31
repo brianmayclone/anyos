@@ -79,7 +79,7 @@ fn sign() -> Option<&'static mut Sign> {
 
 pub fn signature() {
     let tc = ui::theme::colors();
-    let (win, panel) = window(t("Signature"), SIGN_W + 40, SIGN_H + 120);
+    let (win, panel) = window(t("Signature…").trim_end_matches(['…', ' ']), SIGN_W + 40, SIGN_H + 120);
     let id = win.id();
     label(&panel, t("Sign with the mouse or the touchpad."), 14, SIGN_W, 13, tc.text_secondary);
     let canvas = ui::Canvas::new(SIGN_W, SIGN_H);
