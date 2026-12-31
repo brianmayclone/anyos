@@ -159,7 +159,8 @@ fn main() {
         app().view.theme_changed();
         app().inspector.theme_changed();
     });
-    a.win.on_close_request(|_| files::unless_unsaved(ui::quit));
+    // The command also ends what is still being written in a PDF file.
+    a.win.on_close_request(|_| commands::run(commands::QUIT));
     fit();
     ui::set_timer(15, tick);
     a.focus();
