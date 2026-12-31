@@ -31,9 +31,9 @@ from overlay_files import inject_esp_kernel
 
 RECORDS = "/System/Drivers/nt.cards"
 LOADED = b": loaded at"
-LOCKED = b"NT display: drivers of real cards are only stored, order ignored"
 ON = b"NT display: the desktop is on this card"
 FIRST_WORK = b"NT display: the card has finished its first work"
+REFUSED = b"NT display: drivers of real cards are only stored, order ignored"
 DRAWS = b"NT display: the card draws, proven"
 VIOGPU, AMD = "1af4:1050 1100:1af4 01", "1002:5046 1100:1af4 00"
 PROGRAMS = ("driverctl", "svc", "compositor", "devicemanager", "notifyd", "wxe")
@@ -79,7 +79,7 @@ class Machine:
         command[at:at + 2] = self.cards
         trace = self.output / "disk.trace"
         trace.unlink(missing_ok=True)
-        return command + ["-machine", "q35", "-trace", "enable=ide_exec_cmd", "-D", str(trace)]
+        return command + ["-machine", "q35", "-trace", "enable=ide_bus_exec_cmd", "-D", str(trace)]
 
     def flushed(self):
         """anyOS says that the disk took the record before the driver was loaded, and
@@ -87,7 +87,7 @@ class Machine:
         before = self.log.read_bytes().split(LOADED)[0]
         said = re.search(rb"path=/System/Drivers/nt.cards/[0-9]\S+ [^\n]*durable=true", before)
         trace = (self.output / "disk.trace").read_text(errors="replace")
-        asked = len(re.findall(r"ide_exec_cmd.*cmd 0xe[7a]\b", trace))
+        asked = len(re.findall(r"IDE exec cmd: .*cmd 0xe[7a]\b", trace))
         print(f"   {self.name}: record durable: {bool(said)}, {asked} flushes at the disk", flush=True)
         return said and asked
 
@@ -189,8 +189,11 @@ def only_card(machine):
         out = guest.command("live_start yes /System/gfx/order-amd", 60)
         linux_gui.check(b"usable: false" in out and b"attempt: Kept" in out, f"the desktop card: {out!r}")
         # Also without the rule and the record in between
-        out = guest.command("live_start /System/gfx/order-amd", 60, expected_status=1)
-        linux_gui.check(b"live start: -38" in out and not machine.count(LOADED), f"the kernel started it: {out!r}")
+        out = guest.command("live_start /System/gfx/order-amd-live", 60, expected_status=1)
+        linux_gui.check(not machine.count(LOADED), f"the kernel started it: {out!r}")
+        # The lock for real cards comes first. Without it the card itself is the reason.
+        reason = b"live start: -38" in out if machine.args.real_cards else machine.count(REFUSED) == 1
+        linux_gui.check(reason, f"not for the expected reason: {out!r}")
         guest.screenshot("kept")
     print("PASS only: the driver of the only card is stored, not started", flush=True)
 
@@ -204,29 +207,37 @@ def install(guest, letter, card="1af4-1050"):
 
 def real(machine):
     """In this version no way starts the driver of a real card: not the rule, also with
-    a yes, not an order for the running system, not one for the next start."""
-    order = "/System/gfx/order-amd"
+    a yes, not an order for the running system, not one for the next start. With
+    --real-cards the same two orders have to load it, so nothing else stops them."""
+    order, allowed = "/System/gfx/order-amd", machine.args.real_cards
+
+    def look(way):
+        if allowed:
+            machine.until(LOADED, 30)
+        linux_gui.check(machine.count(REFUSED) == (not allowed), f"{way}: the lock for real cards")
+        linux_gui.check(bool(machine.count(LOADED)) == allowed, f"{way}: loaded or not")
+        print(f"PASS real: {way}: {'loaded' if allowed else 'refused'}", flush=True)
+
     with machine.start(fresh=True) as guest:
         install(guest, "g", "1002-5046")
         for word in ("card", "yes"):
             out = guest.command(f"live_start {word} {order}", 60)
-            linux_gui.check(b"attempt: Kept" in out, f"{word}: {out!r}")
-        linux_gui.check(not machine.count(LOCKED), "the lock spoke before there was an order")
-        guest.command(f"live_start {order}-live", 60, expected_status=1)
-        machine.until(LOCKED, 10)
-        linux_gui.check(not machine.count(LOADED), "the kernel started it in the running system")
-        print("PASS real: nothing starts in the running system", flush=True)
+            linux_gui.check(b"attempt: Kept" in out and not machine.count(LOADED), f"{word}: {out!r}")
+        guest.enter(f"live_start {order}-live")
+        time.sleep(5)
+        look("the running system")
         guest.command(f"cp {order} /System/Drivers/nt.display", 20, expected_status=0)
         guest.command("sync", 20)
-    for turn in (1, 2):
+    with machine.start() as guest:
+        time.sleep(20)
+        look("the next start")
+        guest.command("cat /System/Drivers/nt.display", 20, expected_status=1)
+        guest.screenshot("next")
+        guest.command("sync", 20)
+    if not allowed:
         with machine.start() as guest:
             time.sleep(20)
-            guest.command("cat /System/Drivers/nt.display", 20, expected_status=1)
-            linux_gui.check(not machine.count(LOADED), f"start {turn}: the order started it")
-            linux_gui.check(machine.count(LOCKED) == (turn == 1), f"start {turn}: not refused by the lock")
-            guest.screenshot(f"next-{turn}")
-            guest.command("sync", 20)
-    print("PASS real: nothing starts from an order for the next start", flush=True)
+            linux_gui.check(not machine.count(LOADED), "the start after that")
 
 
 def two(machine):
@@ -281,8 +292,9 @@ def run(args, work):
     order.write_text(f"00:08.0 {VIOGPU} {hashlib.sha256(model.read_bytes()).hexdigest()}\n")
     amd = work / "order-amd"
     amd.write_text(order.read_text().replace(VIOGPU, AMD))
-    live = work / "order-amd-live"
-    live.write_text(amd.read_text().rstrip() + " live\n")
+    # The kernel tells an order for the running system from one for the next start.
+    amd_live = work / "order-amd-live"
+    amd_live.write_text(amd.read_text().rstrip() + " live\n")
     other = work / "order9"
     other.write_text(order.read_text().replace("00:08.0", "00:09.0"))
     files = [(flat, "/System/kernel.bin"), (built["driverctl"], "/System/bin/driverctl"),
@@ -291,7 +303,7 @@ def run(args, work):
              (built["compositor"], args.compositor),
              (built["devicemanager"], "/Applications/Device Manager.app/Device Manager"),
              (order, "/System/gfx/order"), (other, "/System/gfx/order9"),
-             (amd, "/System/gfx/order-amd"), (live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys")]
+             (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys")]
     # The self test is cut while the card hangs, so that it surely runs.
     for letter, name in {"k": "Simh", "h": "Simh", "c": "Simc", "w": "Simw", "g": "Simg"}.items():
         about = work / f"{letter}.conf"
@@ -325,6 +337,8 @@ if __name__ == "__main__":
     cli.add_argument("--kernel", type=Path, required=True)
     cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
     cli.add_argument("--compositor", default="/System/compositor/compositor", help="its place in the image")
+    cli.add_argument("--real-cards", action="store_true",
+                     help="the kernel has the feature display-real-card-test (only for real and only)")
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("cases", nargs="*", default=list(CASES), metavar="CASE", help=", ".join(CASES))
     args = cli.parse_args()
