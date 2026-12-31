@@ -232,6 +232,7 @@ pub fn run_cli(raw: &str) {
                 process::exit(1);
             }
         }
+        Some("uninstall") => crate::uninstall::command(&config, raw, ensure_runtime, launch, show_error),
         Some("libreoffice") => {
             if !libreoffice(&config, &argv[1..]) {
                 process::exit(1);
@@ -269,6 +270,7 @@ fn usage() {
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
     println!("  wxe install-powershell    (PowerShell 7 from its project, for scripts of setup programs)");
     println!("  wxe apps     (show start menu programs in Applications again)");
+    println!("  wxe uninstall [--name] <shortcut below drive C>    (start the uninstaller of its program, or only say what it removes)");
     println!("  wxe msi /i|/x|/inspect|/verify <native-package-path>");
     println!("  wxe package info|add <native-package-path> | remove <full-name>    (MSIX)");
     println!("  wxe inspect <windows-pe>");
@@ -278,8 +280,7 @@ fn usage() {
     println!("  wxe run --status ...    (print the exit code of the program into a pipe or file, too)");
     println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (installed x64 Geekbench 7)");
     println!("  wxe gimp [--version]    (installed x64 GIMP)");
-    println!("  wxe shell");
-    println!("  wxe dlls");
+    println!("  wxe shell\n  wxe dlls");
     println!("  wxe import-ms <source>");
 }
 

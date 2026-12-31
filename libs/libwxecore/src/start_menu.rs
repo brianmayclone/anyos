@@ -43,7 +43,7 @@ fn taken(path: &str) -> bool {
 }
 
 /// A Windows path of drive C as a path of anyOS.
-fn native(config: &WxeConfig, path: &str) -> Option<String> {
+pub(crate) fn native(config: &WxeConfig, path: &str) -> Option<String> {
     let rest = path.strip_prefix("C:\\").or_else(|| path.strip_prefix("c:\\"))?;
     if rest.contains([':', '"', '\0', '\n', '\r']) || rest.split(['\\', '/']).any(|part| part == "..") {
         return None;

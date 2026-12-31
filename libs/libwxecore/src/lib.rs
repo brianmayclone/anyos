@@ -15,6 +15,8 @@ pub mod file_types;
 #[cfg(not(feature = "host"))]
 pub mod start_menu;
 #[cfg(not(feature = "host"))]
+mod uninstall;
+#[cfg(not(feature = "host"))]
 mod http;
 
 #[cfg(not(feature = "host"))]
