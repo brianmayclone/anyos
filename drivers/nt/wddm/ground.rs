@@ -117,6 +117,9 @@ impl Ground for Kernel {
         // Tables of a program take thousands of these calls.
         static PAGING: AtomicU32 = AtomicU32::new(0);
         let shown = !matches!(function, Place::BuildPagingBuffer) || PAGING.fetch_add(1, Ordering::Relaxed) < 160;
+        if trace::on() && matches!(function, Place::SubmitCommandVirtual) {
+            self.wait_before(unsafe { &*(argument as *const SubmitVirtual) });
+        }
         if shown {
             trace::entering(&function, handle, argument);
             if trace::on() && matches!(function, Place::SubmitCommandVirtual) {
@@ -173,6 +176,24 @@ impl Ground for Kernel {
     }
     fn now(&self) -> u64 {
         pit::elapsed_100ns() / 10_000
+    }
+}
+
+impl Kernel {
+    /// In a trace: a pause before the work at which cards failed so far. An error in it
+    /// belongs to something that was started earlier.
+    fn wait_before(&self, work: &SubmitVirtual) {
+        const FAILED: u32 = 6;
+        static ONCE: AtomicBool = AtomicBool::new(false);
+        if work.number != FAILED || ONCE.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        crate::serial_println!("NT display: pause before work {} begins", FAILED);
+        let start = self.now();
+        while self.now().saturating_sub(start) < 1_000 {
+            self.rest();
+        }
+        crate::serial_println!("NT display: pause before work {} ends", FAILED);
     }
 }
 
