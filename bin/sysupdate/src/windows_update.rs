@@ -137,7 +137,8 @@ fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
         }
         drop(bytes);
         let found = windows::search(FOLDER, device.hw, &device.board).into_iter().find_map(|c| match c {
-            Candidate::Windows(p) if p.trust == Trust::Signed => Some(p),
+            // Graphics packages are installed by hand only.
+            Candidate::Windows(p) if p.trust == Trust::Signed && !p.display() => Some(p),
             _ => None,
         });
         let newer = |p: &Package| above.is_none_or(|old| catalog::numbers(p.version()) > Some(old));

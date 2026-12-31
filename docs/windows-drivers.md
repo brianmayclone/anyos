@@ -23,7 +23,7 @@ Imports of the 14 amd64 drivers for Windows 11 in virtio-win 0.1.302:
 | vioscsi (disk) | 5 | storport 17 |
 | netkvm (network) | 31 | ndis 73 |
 | vioinput, vioser, balloon and others (KMDF) | 10 to 36 | wdfldr 5 |
-| viogpudo (display only, not planned) | 57 | tables passed at run time |
+| viogpudo (display only) | 57 | tables passed at run time |
 | All 14 together | 120 | |
 
 These counts describe small, clean drivers. Vendor drivers need more, and
@@ -156,8 +156,10 @@ Each one ends with a driver binary that Windows also loads, unchanged.
 | 5 | Wireless: WDI message interface, connected to anyOS Wi-Fi | The Windows driver of the RTL8922AE on the physical card |
 | 6 | Audio, I2C, GPIO and sensors, by need of real notebooks | Physical devices |
 
-Graphics is not part of this work. anyOS gets its own drivers for Intel, AMD
-and NVIDIA graphics.
+Graphics cards use the drivers of their makers as well
+([#3105](https://github.com/brianmayclone/anyos/issues/3105)). No graphics
+driver runs yet. See [Graphics packages](#graphics-packages) and
+[Display drivers](#display-drivers).
 
 ## Disk drivers (step 1)
 
@@ -404,6 +406,36 @@ rtw89 already runs through `drivers/compat`. Many Ethernet drivers of Linux are
 GPL only. For those chips anyOS keeps its own drivers. GPL only code and files
 from Microsoft or vendors without such a license stay out.
 
+## Graphics packages
+
+Device Manager stores a package of the class Display, but nothing starts it.
+
+- The INF must fit the card, and a list signed by Microsoft must cover the INF
+  and the driver. Packages without a valid signature are refused.
+- Every file that the INF names is stored, also the libraries for programs.
+  Each is checked against the list while it is copied. Files that the maker
+  packed as `name.dl_` are unpacked first. 1 GiB of the disk stays free.
+- Removal deletes the package and calls off a planned test.
+- System Update and Install Preparation skip these packages.
+
+`libdevices::display::request` writes `/System/Drivers/nt.display`, which asks
+for one test at the next start. The line names the place, the device, the board
+as `device:vendor`, the revision and the SHA-256 of the driver:
+
+```
+01:00.0 10de:2b85 4199:1458 a1 <sha256>
+```
+
+The kernel must delete the file before it loads the driver, so that a failed
+start is not repeated. The kernel does not read it yet, and Device Manager
+does not offer the test yet.
+
+Checked on the host with the unmodified packages NVIDIA 621.47 (RTX 5090) and
+Intel 31.0.101.2146 (8086:9b41): both INFs match, and the signatures of INF
+and driver are valid. `tests/drivers/nt/needs.py` lists the kernel functions
+that a driver imports and anyOS lacks: 142 of 336 for `nvlddmkm.sys`, 71 of 228
+for `igdkmd64.sys`. It compares names and says nothing about behaviour.
+
 ## Limits
 
 - PCI devices only. Windows drivers for USB devices need a USB interface in
@@ -412,7 +444,7 @@ from Microsoft or vendors without such a license stay out.
   support. A device that is plugged in gets its built-in network driver or its
   driver package. Bridges, such as those in docks, are not set up, and only one
   wired network adapter is in use at a time.
-- 64-bit x86 only. No 32-bit, no ARM and no graphics drivers.
+- 64-bit x86 only. No 32-bit, no ARM and no running graphics drivers yet.
 - Drivers that hook into Windows internals, such as anti-cheat and antivirus
   filters, are out of scope.
 - A driver that works on Windows 11 may still fail here. Support is recorded
@@ -505,3 +537,31 @@ so this is no proof for a physical notebook. Not done yet: Windows drivers for
 devices that exist only in ACPI, such as AMD controllers and special keys of
 notebooks, for GPIO controllers (GpioClx), and touchpads on SMBus, which work as
 a PS/2 mouse meanwhile.
+
+## Display drivers
+
+Work in progress ([#3105](https://github.com/brianmayclone/anyos/issues/3105)).
+The code in `drivers/nt/wddm` starts a display-only driver. It has shown no
+picture yet, and no driver of NVIDIA, AMD or Intel has run.
+
+A display driver does not import `dxgkrnl.sys`. It opens the device
+`\Device\DxgKrnl` and asks for the registration function with request 0x230043
+(measured in viogpudo.sys). Drivers with 3D register in another way, which is
+missing. anyOS offers the interface of WDDM 2.7, which belongs to the Windows
+build it reports.
+
+Such a driver never starts by itself. `/System/Drivers/nt.display` orders one
+start with one line: place, device, subsystem, revision, and the SHA-256 of the
+driver file.
+
+    01:00.0 1af4:1050 1100:1af4 01 <64 hexadecimal digits>
+
+The order is deleted before the driver is loaded. A card whose built-in driver
+is active keeps it. Other threads reach the driver only through
+`Adapter::request`, which runs their work on the thread of the card.
+
+| Test | What it covers |
+| --- | --- |
+| `tests/drivers/nt/wddm.rs` | Order, registration table and layouts, on the host |
+| `tests/drivers/nt/rtl.rs` | Runtime routines that the drivers of NVIDIA and Intel import, on the host |
+| `tests/drivers/nt/display.py` | An unmodified viogpudo.sys on a second card in a VM |

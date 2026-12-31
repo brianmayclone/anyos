@@ -341,7 +341,7 @@ unsafe extern "win64" fn work_run(p: *mut u8, _: u64) {
 
 // ---- memory for devices -------------------------------------------------------------------------------
 static RUNS: Spinlock<Vec<Run>> = Spinlock::new(Vec::new());
-unsafe extern "win64" fn contiguous(
+pub(super) unsafe extern "win64" fn contiguous(
     bytes: usize,
     _lowest: u64,
     highest: u64,
@@ -360,7 +360,7 @@ unsafe extern "win64" fn contiguous(
     RUNS.lock().push(run);
     address
 }
-unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
+pub(super) unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
     RUNS.lock().retain(|r| r.ptr as u64 != address);
 }
 pub(super) unsafe extern "win64" fn mdl_allocate(address: u64, bytes: u32, _: u8, _: u8, _irp: u64) -> *mut u8 {
@@ -379,6 +379,20 @@ pub(super) unsafe extern "win64" fn mdl_build(p: *mut u8) {
     describe(p, field::<u64>(p, 0x20) + u64::from(field::<u32>(p, 0x2c)), field(p, 0x28));
     set(p, 0, next);
 }
+/// Kernel memory stays where it is, so locking only names its pages.
+unsafe extern "win64" fn mdl_lock(p: *mut u8, _mode: u8, _operation: u32) {
+    mdl_build(p);
+}
+unsafe extern "win64" fn contiguous_simple(bytes: usize, highest: u64) -> u64 {
+    contiguous(bytes, 0, highest, 0, 1)
+}
+unsafe extern "win64" fn contiguous_simple_free(address: u64) {
+    contiguous_free(address, 0, 1);
+}
+/// No debugger listens.
+static DEBUGGER: u8 = 0;
+static NO_DEBUGGER: u8 = 1;
+
 pub(super) unsafe extern "win64" fn mdl_free(p: *mut u8) {
     memory::free(p);
 }
@@ -616,6 +630,11 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "NtBuildNumber" => &raw const BUILD as usize,
         "KeNumberProcessors" => &raw const PROCESSORS as usize,
         "Mm64BitPhysicalAddress" => &raw const WIDE as usize,
+        "KdDebuggerEnabled" => &raw const DEBUGGER as usize,
+        "KdDebuggerNotPresent" => &raw const NO_DEBUGGER as usize,
+        "MmAllocateContiguousMemory" => contiguous_simple as *const () as usize,
+        "MmFreeContiguousMemory" => contiguous_simple_free as *const () as usize,
+        "MmProbeAndLockPages" => mdl_lock as *const () as usize,
         "PsThreadType" | "ExEventObjectType" => &raw const KIND as usize,
         "ZwCreateFile" => create_file as *const () as usize,
         "ZwOpenFile" => open_file as *const () as usize,
@@ -712,7 +731,9 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "ObDereferenceObjectDeferDelete"
         | "ProbeForRead"
         | "ProbeForWrite" => zero as *const () as usize,
-        _ => return super::library::find(name).or_else(|| super::support::find(name)),
+        _ => return super::library::find(name)
+            .or_else(|| super::support::find(name))
+            .or_else(|| super::rtl::find(name)),
     };
     Some(f as u64)
 }

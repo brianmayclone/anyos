@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: MIT
+//! Lets the driver write operations into paging buffers.
+//!
+//! The driver fills a buffer until it is full, and may need several for one
+//! operation. What it reports is checked, because it moves the pointer itself.
+//! The driver, the buffers and all handles are behind traits, so that the same
+//! code runs in host tests.
+use super::memory::{
+    abi::{
+        mode, operation, Entry, Fill, Flush, MapAperture, Paging, Physical, SegmentId, Transfer, UnmapAperture,
+        UpdateTable, Work, REPEAT,
+    },
+    paging::{Entries, Operation},
+    PAGE,
+};
+use alloc::vec::Vec;
+
+const OK: u32 = 0;
+/// STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER
+const FULL: u32 = 0xc01e_0001;
+/// STATUS_GRAPHICS_ALLOCATION_BUSY
+const BUSY: u32 = 0xc01e_0102;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The books have no such allocation, process or table.
+    Unknown,
+    NoBuffer,
+    /// The driver left its buffer, or does not get on. It is not to be trusted.
+    Broken,
+    /// Any other status
+    Failed(u32),
+}
+
+/// A paging buffer that the card does not use
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Buffer {
+    pub memory: u64,
+    pub bytes: u32,
+    /// Where the card sees it
+    pub address: u64,
+    pub private: u64,
+    pub private_bytes: u32,
+}
+
+/// The driver's names for things
+pub trait Names {
+    fn allocation(&self, id: u32) -> Option<u64>;
+    /// None is the process of the system.
+    fn process(&self, space: Option<u32>) -> Option<u64>;
+    fn root(&self, space: Option<u32>) -> Option<Physical>;
+    /// DXGK_GPUMMUCAPS says how tables are changed.
+    fn mode(&self) -> u32;
+    /// How to reach a page table in this way, see `abi::mode`
+    fn table(&self, table: Physical, mode: u32) -> Option<Physical>;
+    /// The pages of the computer, as an MDL
+    fn list(&self, allocation: u32) -> Option<u64>;
+    /// A page that belongs to nobody, for the empty part of an aperture
+    fn dummy(&self) -> u64;
+    fn context(&self) -> u64;
+}
+
+pub trait Queue {
+    /// DxgkDdiBuildPagingBuffer
+    fn build(&mut self, paging: &mut Paging) -> u32;
+    fn buffer(&mut self) -> Option<Buffer>;
+    /// The first bytes of it are for the card, after everything before.
+    fn submit(&mut self, buffer: Buffer, bytes: u32, private_bytes: u32) -> Result<(), Error>;
+    /// Waits until the card has done all that was submitted.
+    fn idle(&mut self) -> Result<(), Error>;
+}
+
+/// Changes page tables at once, through the processor and without the card. The
+/// first tables of the system need this, as the card cannot work without them.
+pub fn now(operations: &[Operation], names: &impl Names, queue: &mut impl Queue) -> Result<(), Error> {
+    for wanted in operations {
+        if !matches!(wanted, Operation::Update { .. }) {
+            return Err(Error::Unknown);
+        }
+        let mut list = Vec::new();
+        let (operation, work) = fill(wanted, names, mode::PROCESSOR, &mut list)?;
+        let mut paging = empty(names, operation, work);
+        match queue.build(&mut paging) {
+            OK => {}
+            status => return Err(Error::Failed(status)),
+        }
+    }
+    Ok(())
+}
+
+/// Hands all operations to the card, in this order. After an error the steps
+/// behind them count as not done, see `Memory::forget`.
+pub fn run(operations: &[Operation], names: &impl Names, queue: &mut impl Queue) -> Result<(), Error> {
+    let mut open: Option<(Buffer, u32, u32)> = None;
+    for wanted in operations {
+        // The driver reads the list during the call only.
+        let mut list = Vec::new();
+        let (operation, work) = fill(wanted, names, names.mode(), &mut list)?;
+        let mut paging = empty(names, operation, work);
+        let mut waited = false;
+        loop {
+            let (buffer, used, private_used) = match open {
+                Some(open) => open,
+                None => (queue.buffer().ok_or(Error::NoBuffer)?, 0, 0),
+            };
+            let before = paging.progress;
+            paging.buffer = buffer.memory + u64::from(used);
+            paging.bytes = buffer.bytes - used;
+            paging.private = buffer.private + u64::from(private_used);
+            paging.private_bytes = buffer.private_bytes - private_used;
+            paging.buffer_address = buffer.address;
+            paging.written = used;
+            let status = queue.build(&mut paging);
+            let now = moved(buffer.memory, used, buffer.bytes, paging.buffer)?;
+            let private_now = moved(buffer.private, private_used, buffer.private_bytes, paging.private)?;
+            open = Some((buffer, now, private_now));
+            match status {
+                OK => break,
+                FULL => {
+                    // An empty buffer that is too small stays too small.
+                    if now == 0 || (used == 0 && now == used && before == paging.progress) {
+                        return Err(Error::Broken);
+                    }
+                    queue.submit(buffer, now, private_now)?;
+                    open = None;
+                    // It got on, so it may have to wait again.
+                    waited = false;
+                }
+                BUSY if !waited => {
+                    if now != 0 {
+                        queue.submit(buffer, now, private_now)?;
+                        open = None;
+                    }
+                    queue.idle()?;
+                    waited = true;
+                }
+                status => return Err(Error::Failed(status)),
+            }
+        }
+    }
+    match open {
+        Some((buffer, bytes, private_bytes)) if bytes != 0 => queue.submit(buffer, bytes, private_bytes),
+        _ => Ok(()),
+    }
+}
+
+/// How much of a buffer is used, if the driver's pointer is still inside
+fn moved(start: u64, used: u32, bytes: u32, pointer: u64) -> Result<u32, Error> {
+    let now = pointer.checked_sub(start).filter(|n| (u64::from(used)..=u64::from(bytes)).contains(n));
+    now.map(|n| n as u32).ok_or(Error::Broken)
+}
+
+fn empty(names: &impl Names, operation: u32, work: Work) -> Paging {
+    Paging {
+        buffer: 0, bytes: 0, private: 0, private_bytes: 0, operation, progress: 0, work, context: names.context(),
+        buffer_address: 0, written: 0,
+    }
+}
+
+/// `list` holds what the structure points to.
+fn fill(
+    wanted: &Operation, names: &impl Names, mode: u32, list: &mut Vec<Entry>,
+) -> Result<(u32, Work), Error> {
+    use Error::Unknown;
+    // Bytes that a smaller part leaves over are zero.
+    let mut work = Work { reserved: [0; 64] };
+    let name = |id: u32| names.allocation(id).ok_or(Unknown);
+    let kind = match *wanted {
+        Operation::Update { space, level, table, address, first, count, ref entries, of, protection } => {
+            let mut flags = 0;
+            match entries {
+                Entries::Same(entry) => {
+                    list.push(*entry);
+                    flags = REPEAT;
+                }
+                _ => {
+                    for i in 0..count {
+                        list.push(entries.get(i).ok_or(Unknown)?);
+                    }
+                }
+            }
+            work.update = UpdateTable {
+                level: level as u32,
+                allocation: of.map_or(Ok(0), |(id, _)| name(id))?,
+                table: names.table(table, mode).ok_or(Unknown)?,
+                entries: list.as_ptr() as u64,
+                first,
+                count,
+                reserved: 0,
+                flags,
+                protection,
+                offset: of.map_or(0, |(_, offset)| offset),
+                process: names.process(space).ok_or(Unknown)?,
+                mode,
+                entries_64k: 0,
+                first_address: address,
+            };
+            operation::UPDATE_TABLE
+        }
+        Operation::Flush { space, start, end } => {
+            let (root, process) = (names.root(space).ok_or(Unknown)?, names.process(space).ok_or(Unknown)?);
+            work.flush = Flush { root, process, start, end };
+            operation::FLUSH
+        }
+        Operation::Copy { allocation, offset, bytes, source, target, to_card } => {
+            // DXGK_MEMORY_TRANSFER_DIRECTION: 0 to the computer, 1 to the card
+            let direction = to_card.into();
+            let allocation = name(allocation)?;
+            work.transfer = Transfer { allocation, offset, bytes, source, target, direction, ..Default::default() };
+            operation::TRANSFER
+        }
+        Operation::Clear { allocation, offset, bytes, target } => {
+            work.fill = Fill { allocation: name(allocation)?, offset, bytes, pattern: 0, target };
+            operation::FILL
+        }
+        Operation::Attach { allocation, at, bytes } => {
+            work.map = MapAperture {
+                allocation: name(allocation)?,
+                segment: SegmentId::card(at.segment).ok_or(Unknown)?,
+                first_page: at.offset / PAGE,
+                pages: bytes / PAGE,
+                list: names.list(allocation).ok_or(Unknown)?,
+                ..Default::default()
+            };
+            operation::MAP_APERTURE
+        }
+        Operation::Detach { allocation, at, bytes } => {
+            work.unmap = UnmapAperture {
+                device: 0,
+                allocation: name(allocation)?,
+                segment: SegmentId::card(at.segment).ok_or(Unknown)?,
+                first_page: at.offset / PAGE,
+                pages: bytes / PAGE,
+                dummy: names.dummy(),
+            };
+            operation::UNMAP_APERTURE
+        }
+    };
+    Ok((kind, work))
+}

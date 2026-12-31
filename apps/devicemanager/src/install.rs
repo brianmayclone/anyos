@@ -1,7 +1,7 @@
 //! Drivers from a folder: search in the background, choice, installation and
 //! removal, for anyOS drivers and Windows packages alike.
 use super::{
-    drivers, message,
+    display, drivers, message,
     model::Hardware,
     place, question, t,
     windows::{self, Candidate},
@@ -172,7 +172,9 @@ fn choose(state: &State, search: Search) {
                         .unwrap_or("")
                 })
                 .map_err(String::from),
-            Some(Candidate::Windows(p)) => p.install(id).map(|_| windows::activate(location)),
+            Some(Candidate::Windows(p)) => p.install(id).map(|_| {
+                if p.display() { display::stored() } else { windows::activate(location) }
+            }),
             None => return,
         };
         finish(&state, &win, result);
@@ -211,9 +213,10 @@ fn remove(state: &State, owner: &ui::Window, target: Target) {
         let result = if !unchanged(&target) {
             Err(changed())
         } else if windows::installed(location, &target.board) {
+            let display = display::installed(id);
             windows::remove(&target.board).map(|_| {
                 windows::decline(id);
-                windows::give_back(location)
+                if display { display::removed() } else { windows::give_back(location) }
             })
         } else {
             drivers::path(target.hw)

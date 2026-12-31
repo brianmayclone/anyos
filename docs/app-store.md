@@ -198,6 +198,11 @@ The local Debian index covers desktop packages from Bookworm main on amd64.
 If a package is missing from this index, try its exact Debian package ID.
 For Code::Blocks IDE, the Store requests `codeblocks`. Debian installs
 `codeblocks-common` as a dependency for the desktop entry and shared files.
+When the Microsoft Store returns product `XPDM24HMT29WSS`, the same page
+offers its Windows edition. Each edition keeps its own test results.
+The publisher in the [Microsoft Store record for 25.03](https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/XPDM24HMT29WSS?Market=DE)
+is listed by Code::Blocks on the [project's license page](https://www.codeblocks.org/license/).
+This identifies the project. It does not imply identical installer files.
 The installer uses `lxe apt install -y` for ordinary Debian packages. The
 package must exist in the configured repository. LXE package removal and
 upgrades are outside the current Store controls.

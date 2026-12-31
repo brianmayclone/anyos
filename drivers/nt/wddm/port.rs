@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: MIT
+//! How a display driver registers. It does not import `dxgkrnl.sys`: a small
+//! part of the driver kit inside it opens the device `\Device\DxgKrnl` and
+//! asks for the registration function with a device control request.
+use super::abi::{self, DISPLAY_ONLY_ENTRIES};
+use super::super::{
+    context, executive, kernel, memory,
+    objects::unicode,
+    storport::{field, set},
+    wdf, wdm,
+};
+use crate::sync::spinlock::Spinlock;
+use alloc::vec::Vec;
+
+const OK: u32 = 0;
+const INVALID: u32 = 0xc000_000d;
+const NO_MEMORY: u32 = 0xc000_009a;
+const NOT_FOUND: u32 = 0xc000_0034;
+const LOADED: u32 = 0xc000_010e; // STATUS_IMAGE_ALREADY_LOADED
+const UNSUPPORTED: u32 = 0xc000_00bb;
+const REVISION: u32 = 0xc000_0059; // STATUS_REVISION_MISMATCH
+
+/// Size of an IRP and of its one stack location
+const HEAD: usize = 0xd0;
+const STACK: usize = 0x48;
+
+pub(super) type Table = [u64; DISPLAY_ONLY_ENTRIES];
+/// Tables of drivers whose device has not started yet, by their domain
+static TABLES: Spinlock<Vec<(usize, Table)>> = Spinlock::new(Vec::new());
+/// Device object of the display kernel, one for all drivers
+static DEVICE: Spinlock<u64> = Spinlock::new(0);
+
+fn domain() -> usize {
+    context::domain().map_or(0, |d| d as *const _ as usize)
+}
+pub(super) fn registered() -> Option<Table> {
+    let own = domain();
+    let mut all = TABLES.lock();
+    let i = all.iter().position(|(d, _)| *d == own)?;
+    Some(all.swap_remove(i).1)
+}
+
+fn device() -> u64 {
+    let mut device = DEVICE.lock();
+    if *device == 0 {
+        let p = memory::allocate(0x150);
+        if !p.is_null() {
+            unsafe {
+                set(p, 0x00, 3u16);
+                set(p, 0x4c, 1u8);
+            }
+        }
+        *device = p as u64;
+    }
+    *device
+}
+
+/// The display kernel is always there. The driver must not unload it.
+unsafe extern "win64" fn load(service: *const u8) -> u32 {
+    let name = unicode(service);
+    let known = name.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("DXGKrnl"));
+    if known { LOADED } else { NOT_FOUND }
+}
+unsafe extern "win64" fn open(name: *const u8, _access: u32, file: *mut u64, out: *mut u64) -> u32 {
+    if !unicode(name).eq_ignore_ascii_case("\\Device\\DxgKrnl") {
+        return NOT_FOUND;
+    }
+    let device = device();
+    if device == 0 {
+        return NO_MEMORY;
+    }
+    // Nothing reads the file object. Its references are not counted.
+    file.write(device);
+    out.write(device);
+    OK
+}
+#[allow(clippy::too_many_arguments)]
+unsafe extern "win64" fn build(
+    code: u32, device: u64, _input: u64, _input_len: u32, output: u64, output_len: u32, _internal: u8,
+    event: u64, block: u64,
+) -> *mut u8 {
+    let irp = memory::allocate(HEAD + STACK);
+    if irp.is_null() {
+        return irp;
+    }
+    let next = irp.add(HEAD);
+    set(irp, 0x00, 6u16);
+    set(irp, 0x02, (HEAD + STACK) as u16);
+    set(irp, 0x42, 1u8);
+    set(irp, 0x43, 2u8);
+    set(irp, 0x48, block);
+    set(irp, 0x50, event);
+    set(irp, 0x70, output);
+    set(irp, 0xb8, irp as u64 + (HEAD + STACK) as u64);
+    set(next, 0x08, output_len);
+    set(next, 0x18, code);
+    set(next, 0x28, device);
+    irp
+}
+/// Only requests from `build` come here. They end at once.
+unsafe extern "win64" fn send(device: u64, irp: *mut u8) -> u32 {
+    let next = irp.add(HEAD);
+    let (code, room): (u32, u32) = (field(next, 0x18), field(next, 0x08));
+    let output: *mut u64 = field(irp, 0x70);
+    let fits = device != 0 && device == self::device() && room as usize >= 8 && !output.is_null();
+    let status = match code {
+        abi::REGISTER_DISPLAY_ONLY if fits => {
+            output.write(register as *const () as u64);
+            OK
+        }
+        _ => {
+            let what = if code == abi::REGISTER_FULL { "a driver with 3D" } else { "the driver" };
+            crate::serial_println!("NT display: request {:#x} of {} is not supported yet", code, what);
+            UNSUPPORTED
+        }
+    };
+    let (block, event): (*mut u8, *mut u8) = (field(irp, 0x48), field(irp, 0x50));
+    if !block.is_null() {
+        set(block, 0, status);
+        set(block, 8, if status == OK { 8u64 } else { 0 });
+    }
+    if !event.is_null() {
+        kernel::set_event(event);
+    }
+    memory::free(irp);
+    status
+}
+
+/// The driver may give up its table when this returns, so it is copied.
+unsafe extern "win64" fn register(driver: u64, path: u64, data: *const u8) -> u32 {
+    if driver == 0 || path == 0 || data.is_null() {
+        return INVALID;
+    }
+    let version: u32 = field(data, 0);
+    let mut table = [0; DISPLAY_ONLY_ENTRIES];
+    for (i, entry) in table.iter_mut().enumerate() {
+        *entry = field(data, 8 + i * 8);
+    }
+    if let Err(why) = abi::display_only(version, &table, memory::in_image) {
+        crate::serial_println!("NT display: registration with version {:#x} refused, {}", version, why);
+        return REVISION;
+    }
+    let own = domain();
+    let mut all = TABLES.lock();
+    if own == 0 || all.iter().any(|(d, _)| *d == own) {
+        return INVALID;
+    }
+    all.push((own, table));
+    drop(all);
+    crate::serial_println!("NT display: driver registered with version {:#x}", version);
+    OK
+}
+
+/// Settings that a driver writes last until the computer stops.
+unsafe extern "win64" fn set_value(
+    _key: u64, name: *const u8, _index: u32, kind: u32, data: *const u8, bytes: u32,
+) -> u32 {
+    if bytes > 4096 || (bytes != 0 && data.is_null()) {
+        return INVALID;
+    }
+    let raw: &[u8] = if bytes == 0 { &[] } else { core::slice::from_raw_parts(data, bytes as usize) };
+    let text = match (kind, raw.len()) {
+        (4, 4) => alloc::format!("{}", u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]])),
+        (1 | 2, _) => {
+            let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let text = alloc::string::String::from_utf16_lossy(&units);
+            text.trim_end_matches('\0').into()
+        }
+        _ => raw.iter().fold(alloc::string::String::from("hex:"), |s, b| s + &alloc::format!("{:02x}", b)),
+    };
+    let name = unicode(name);
+    let values = &mut *wdf::host().values.get();
+    match values.iter().position(|(k, _)| k.eq_ignore_ascii_case(&name)) {
+        Some(i) => values[i].1 = text,
+        None if values.len() < 512 => values.push((name, text)),
+        None => return NO_MEMORY,
+    }
+    OK
+}
+extern "win64" fn done() -> u32 {
+    OK
+}
+
+pub fn find(name: &str) -> Option<u64> {
+    let f = match name {
+        "ZwLoadDriver" => load as *const () as usize,
+        "ZwUnloadDriver" => done as *const () as usize,
+        "IoGetDeviceObjectPointer" => open as *const () as usize,
+        "IoBuildDeviceIoControlRequest" => build as *const () as usize,
+        "IofCallDriver" => send as *const () as usize,
+        "ZwSetValueKey" => set_value as *const () as usize,
+        "IoOpenDeviceRegistryKey" | "ZwOpenKey" | "ZwQueryValueKey" | "RtlQueryRegistryValues"
+        | "IoCreateNotificationEvent" => return wdm::find(name),
+        _ => return kernel::find(name).or_else(|| executive::find(name)),
+    };
+    Some(f as u64)
+}

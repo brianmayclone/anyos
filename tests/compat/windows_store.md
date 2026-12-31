@@ -60,10 +60,27 @@ the toggle and Escape to restore the previous setting and search button.
 Open settings again and use Tab twice, then Enter on **Close**. Verify
 that the query and both search options are unchanged.
 
+## First launch without consent
+
+On a fresh English 1024×768 desktop, run the offline check with Pillow.
+The test opens Updates and Installed, returns to Discover, declines the
+terms and checks that the same page appears on the next launch. Compare
+`verify-terms.png` and `verify-reopened.png` to confirm the unchecked box
+and disabled Accept button. Inspect the two maintenance pages separately.
+
+```sh
+python3 tests/compat/store_decline.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-decline
+```
+
 ## Keyboard review of the selected edition
 
-Run the offline regression with Pillow on the host and a clean installed
-image with the bundled catalog. The test uses a temporary snapshot.
+The original offline regression in `store_keyboard.py` assumes that
+the catalog appears immediately after the launch permission prompt.
+On a fresh image with first-use terms, it stops before the search.
+Use `store_decline.py` for that first-launch flow. A failure to focus
+a result while the terms are visible does not establish a keyboard bug.
+
+For images that open directly to the catalog, run the keyboard test with Pillow.
 
 ```sh
 python3 tests/compat/store_keyboard.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-keyboard
