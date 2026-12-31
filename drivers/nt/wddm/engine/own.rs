@@ -132,7 +132,12 @@ impl<G: Ground> Engine<G> {
             if let Some(p) = self.books.programs.get_mut(&program) {
                 p.aside.push((at, at + bytes));
             }
-            self.place_at(program, id, what, size, (at, 0, 0))?;
+            if let Err(why) = self.place_at(program, id, what, size, (at, 0, 0)) {
+                if let Some(p) = self.books.programs.get_mut(&program) {
+                    p.aside.retain(|a| *a != (at, at + bytes));
+                }
+                return Err(why);
+            }
         }
         self.system_space.reserve(at, bytes)?;
         self.system_space.set(at, bytes, what, size)?;
