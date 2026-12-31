@@ -408,8 +408,11 @@ from Microsoft or vendors without such a license stay out.
 
 ## Graphics packages
 
-A package of the class Display is stored and then started in the running
-system, without a restart.
+A package of the class Display is stored. In a virtual machine it is then started
+in the running system, without a restart. On real cards it is only stored: the
+picture of the firmware cannot come back once a driver had the card. Second cards
+without a picture wait for the switch `SECOND_CARDS` in `drivers/nt/mod.rs`,
+drivers with 3D for `FULL_STARTS`.
 
 - The kernel gives the compositor a picture in memory, stops its own driver of
   the card and starts the new one. The desktop keeps its size if the driver

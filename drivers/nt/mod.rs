@@ -401,6 +401,9 @@ static DISPLAYS: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(
 /// Off until one of them has started and stayed on a real card. The order for
 /// one test at the next start works all the same.
 pub(super) const FULL_STARTS: bool = false;
+/// Whether drivers start by themselves on a card that shows nothing, such as a
+/// second one. Off for the same reason.
+const SECOND_CARDS: bool = false;
 const ONLY_STORED: &str = "stored, anyOS does not start drivers with 3D by itself yet";
 /// Start the ordered driver of a graphics card now. If the card shows the
 /// desktop, that moves to it, and back if no picture comes.
@@ -423,7 +426,7 @@ fn start_display(p: &PciDevice) -> u32 {
     if !wddm::desktop::on(p) {
         // The firmware's picture cannot come back once a driver had the card.
         let firmware = crate::drivers::framebuffer::info().is_some_and(|f| f.gop_owner == Some(place(p)));
-        if firmware || bound(p) {
+        if firmware || bound(p) || !SECOND_CARDS {
             wddm::forget();
             return KEPT;
         }

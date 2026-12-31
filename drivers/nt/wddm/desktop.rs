@@ -257,8 +257,13 @@ pub(in crate::drivers::nt) fn begin(p: &PciDevice) -> bool {
     if !adapters::shows(p) || !pci_drivers::has_exact_driver(p) || hal::pci_driver_name(p).is_none() {
         return false;
     }
-    // A driver of anyOS that draws with the card is worth more than one that only shows.
-    let mode = crate::drivers::gpu::with_gpu(|g| (!g.has_3d()).then(|| g.get_mode())).flatten();
+    // A driver of anyOS that draws with the card is worth more than one that only
+    // shows. The firmware's picture cannot come back once a driver had the card,
+    // so only cards that anyOS sets up itself change: those of virtual machines.
+    let mode = crate::drivers::gpu::with_gpu(|g| {
+        (!g.has_3d() && !g.live_scanout()).then(|| g.get_mode())
+    })
+    .flatten();
     let Some(size) = mode.map(|m| (m.0, m.1)) else { return false };
     let Some(canvas) = Canvas::new(place(p), size) else { return false };
     TURN.fetch_add(1, Ordering::AcqRel);
