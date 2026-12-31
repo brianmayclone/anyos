@@ -151,6 +151,16 @@ fn unmapped_products_merge_only_by_exact_id() {
 }
 
 #[test]
+fn failed_powertoys_setup_keeps_the_shortcut_and_skips_only_that_update() {
+    let id = "XP89DCGQ3K6VLD";
+    let saved = [receipt(id, "0.103.3621.0", "/Applications/PowerToys.app")];
+    let failed = choose(&[available(id, "0.103.3622.0")], &saved);
+    assert_eq!(failed[0].bundle, Some("/Applications/PowerToys.app"));
+    assert!(!failed[0].outdated);
+    assert!(choose(&[available(id, "0.103.3623.0")], &saved)[0].outdated);
+}
+
+#[test]
 fn blocked_snapshots_do_not_remove_existing_shortcuts() {
     assert!(!snapshot_available("VideoLAN.VLC", "3.0.24"));
     assert!(!snapshot_available("Inkscape.Inkscape", "1.4.4"));

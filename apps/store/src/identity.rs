@@ -112,6 +112,7 @@ pub fn evidence(platform: Platform, id: &str, version: &str) -> Option<u8> {
         // Failed setup, receipt or launch checks, documented in app-store.md.
         (Windows, "XP8K0J757HHRDW", "3.7.9")
         | (Windows, "XP9JK4RMGJZDF9", "4.0.2.263060742")
+        | (Windows, "XP89DCGQ3K6VLD", "0.103.3622.0")
         | (Windows, "XPDDTSC128HMRW", "0.85.125")
         | (Windows, "XP8K4RGX25G3GM", "9.9.6")
         | (Windows, "XP8LFCZM790F6B", "1.84.0")
