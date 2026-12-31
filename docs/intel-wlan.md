@@ -43,9 +43,11 @@ Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
    works as before and repeat `wifi status`.
 
 For each stage, report the anyOS version and only the lines beginning with
-`Intel AX201`, `Radio startup`, `Initial beacons`, `State:` or `wifi:` if
-present. Leave out SSID and BSSID. A completed first scan does not establish
-a connection. If the test boot stops, report the last visible error without
+`Intel WLAN:`, `Intel AX201`, `Radio startup`, `Initial beacons`, `State:` or `wifi:` if
+present. Leave out SSID and BSSID. A package marked “not verified” may
+mean the device failed its hardware checks before the file was read.
+Use the specific reason on the `Intel WLAN:` line when present.
+A completed first scan does not establish a connection. If the test boot stops, report the last visible error without
 personal details and whether the next normal boot restored Wi-Fi.
 
 The kernel checks the PCI location, revision, device and subsystem again.

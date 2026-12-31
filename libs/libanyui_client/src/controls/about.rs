@@ -29,7 +29,7 @@ fn conf_value(conf: &str, key: &str) -> Option<String> {
 }
 
 fn generic_text() -> String {
-    let mut cwd = [0u8; 256];
+    let mut cwd = [0u8; 512];
     let n = anyos_std::fs::getcwd(&mut cwd);
     let conf = if n != u32::MAX && n > 0 {
         let dir = core::str::from_utf8(&cwd[..n as usize]).unwrap_or("");

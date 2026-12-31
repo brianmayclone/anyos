@@ -60,6 +60,9 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
         }
     }
     if (p.vendor, p.class[0]) == (0x10de, 3) {
+        if products::gap(p) == Some(products::Gap::InventoryOnly) {
+            d.add(t("3D acceleration", "3D-Beschleunigung"), t("Not supported", "Nicht unterstützt"));
+        }
         let bdf = u16::from_be_bytes([p.bus, p.device << 3 | p.function]);
         if let Some(stats) = adapters::stats(bdf).filter(|s| s.vram_total != adapters::UNKNOWN) {
             d.add(t("Dedicated graphics memory", "Dedizierter Grafikspeicher"),

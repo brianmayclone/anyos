@@ -305,6 +305,10 @@ impl Player {
                 vy = (ground - y) / dt + pull;
             }
         }
+        // The head keeps away from rock that the body does not touch.
+        let [ex, ez] = [x + vx * dt, z + vz * dt];
+        let [ax, _, az] = relief::aside(world, [ex, y + vy * dt + EYE_HEIGHT, ez]);
+        [vx, vz] = [vx + (ax - ex) / dt, vz + (az - ez) / dt];
         physics::set_velocity(self.body_id, vx, vy, vz);
         physics::step(dt);
         if let Some(rise) = rise_after_step {

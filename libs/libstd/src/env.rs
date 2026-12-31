@@ -40,7 +40,7 @@ pub fn remove_var(key: &str) {
 
 /// Get the current working directory.
 pub fn current_dir() -> io::Result<PathBuf> {
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; 512];
     let len = anyos_std::fs::getcwd(&mut buf);
     if len == u32::MAX || len == 0 {
         Err(io::Error::from_kind(io::ErrorKind::Other))

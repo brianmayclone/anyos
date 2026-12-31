@@ -85,6 +85,18 @@ pub fn focus_by_keys() -> bool {
     FOCUS_BY_KEYS.load(core::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether Shift+Tab was the last key, so a control with several parts begins
+/// at its last one when it gets the focus.
+static FOCUS_FROM_END: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn set_focus_from_end(back: bool) {
+    FOCUS_FROM_END.store(back, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn focus_from_end() -> bool {
+    FOCUS_FROM_END.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Tab index of a row that Tab passes over, for programs that move a
 /// selection with the keys themselves.
 pub(crate) const NO_TAB_STOP: u32 = u32::MAX;

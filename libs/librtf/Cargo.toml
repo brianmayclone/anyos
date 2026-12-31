@@ -1,0 +1,8 @@
+[package]
+name = "librtf"
+version = "0.1.0"
+edition = "2021"
+description = "Reads and writes RTF documents without losing what it does not know"
+
+[lib]
+name = "librtf"

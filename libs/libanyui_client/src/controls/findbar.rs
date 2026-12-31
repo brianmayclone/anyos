@@ -1,4 +1,4 @@
-//! A bar to find and replace text in a `TextEditor`.
+//! A bar to find and replace text in a `TextEditor` or `RichTextEditor`.
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -6,7 +6,7 @@ use core::cell::{Cell, RefCell};
 
 use crate::icon::IconType;
 use crate::{
-    get_key_info, theme, FindStep, KeyEvent, Label, PlainButton, TextEditor, TextField, View, Widget,
+    get_key_info, theme, FindStep, KeyEvent, Label, PlainButton, RichTextEditor, TextEditor, TextField, View, Widget,
     DOCK_TOP, FIND_CASE, FIND_PATTERN, FIND_WORD, KEY_ESCAPE, KEY_F3,
 };
 use anyos_std::i18n::{t, tf};
@@ -22,6 +22,44 @@ pub struct FindBar {
     inner: Rc<Inner>,
 }
 
+/// The editor that the bar searches in.
+#[derive(Clone)]
+enum Searched {
+    Code(TextEditor),
+    /// Knows no whole words and no expressions.
+    Rich(RichTextEditor),
+}
+
+impl Searched {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Code(editor) => editor.id(),
+            Self::Rich(editor) => editor.id(),
+        }
+    }
+
+    fn focus(&self) {
+        match self {
+            Self::Code(editor) => editor.focus(),
+            Self::Rich(editor) => editor.focus(),
+        }
+    }
+
+    fn set_find(&self, text: &str, flags: u32) -> bool {
+        match self {
+            Self::Code(editor) => editor.set_find(text, flags),
+            Self::Rich(_) => true,
+        }
+    }
+
+    fn selected_text(&self) -> String {
+        match self {
+            Self::Code(editor) => editor.selected_text(),
+            Self::Rich(editor) => editor.selected_text(),
+        }
+    }
+}
+
 struct Inner {
     panel: View,
     /// Holds everything to replace text with.
@@ -33,7 +71,7 @@ struct Inner {
     case: PlainButton,
     word: PlainButton,
     pattern: PlainButton,
-    editor: RefCell<Option<TextEditor>>,
+    editor: RefCell<Option<Searched>>,
     flags: Cell<u32>,
     /// The pattern can be searched for.
     valid: Cell<bool>,
@@ -151,12 +189,29 @@ impl FindBar {
 
     /// Searches in this editor from now on. Without one the bar is hidden.
     pub fn attach(&self, editor: Option<&TextEditor>) {
-        let old = self.inner.editor.replace(editor.cloned());
-        let same = old.as_ref().map(|e| e.id()) == editor.map(|e| e.id());
+        self.search_in(editor.cloned().map(Searched::Code));
+    }
+
+    /// The same for formatted text.
+    pub fn attach_rich(&self, editor: &RichTextEditor) {
+        self.search_in(Some(Searched::Rich(*editor)));
+    }
+
+    fn search_in(&self, editor: Option<Searched>) {
+        let rich = matches!(editor, Some(Searched::Rich(_)));
+        self.inner.word.set_visible(!rich);
+        self.inner.pattern.set_visible(!rich);
+        if rich {
+            self.inner.flags.set(self.inner.flags.get() & FIND_CASE);
+        }
+        let there = editor.is_some();
+        let id = editor.as_ref().map(Searched::id);
+        let old = self.inner.editor.replace(editor);
+        let same = old.as_ref().map(Searched::id) == id;
         if let Some(old) = old.filter(|_| !same) {
             old.set_find("", 0);
         }
-        self.panel.set_visible(self.inner.open.get() && editor.is_some());
+        self.panel.set_visible(self.inner.open.get() && there);
         if self.inner.open.get() && !same {
             self.inner.search(FindStep::Stay);
         }
@@ -260,7 +315,19 @@ impl Inner {
 
     fn count(&self, step: FindStep) {
         let Some(editor) = self.editor.borrow().clone() else { return };
-        let (number, count) = editor.find(step);
+        let (number, count) = match &editor {
+            Searched::Code(editor) => editor.find(step),
+            Searched::Rich(editor) => {
+                let (text, case) = (text(&self.query), self.flags.get() & FIND_CASE != 0);
+                match step {
+                    FindStep::Here => editor.find_here(&text, case),
+                    FindStep::Next => editor.find(&text, case, false),
+                    FindStep::Previous => editor.find(&text, case, true),
+                    FindStep::Stay => false,
+                };
+                (0, editor.count_matches(&text, case))
+            }
+        };
         let label = match (number, count) {
             _ if text(&self.query).is_empty() => String::new(),
             _ if !self.valid.get() => String::from(t("Invalid expression")),
@@ -273,7 +340,14 @@ impl Inner {
 
     fn replace(&self, all: bool) {
         let Some(editor) = self.editor.borrow().clone() else { return };
-        let count = editor.replace_found(&text(&self.replacement), all);
+        let with = text(&self.replacement);
+        let count = match &editor {
+            Searched::Code(editor) => editor.replace_found(&with, all),
+            Searched::Rich(editor) => {
+                let (query, case) = (text(&self.query), self.flags.get() & FIND_CASE != 0);
+                if all { editor.replace_all(&query, &with, case) } else { editor.replace_current(&query, &with, case) }
+            }
+        };
         self.count(FindStep::Stay);
         if count > 0 {
             if let Some(changed) = &mut *self.changed.borrow_mut() {

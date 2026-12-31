@@ -4,12 +4,53 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Texts
+
+- Texts is a new, simple program for letters and notes. It opens and saves RTF files and plain text, with fonts, colours, lists, tables, pictures and links, finds and replaces text, and prints or saves as PDF. Parts of a file that it cannot keep are named before it saves, and it offers to save a copy. (#3094)
+
+### Kernel
+
+- A program that asks for the current folder with too little room gets an error instead of the beginning of the path, which could name another folder. `pwd`, `tar`, `ftp` and others now have room for the longest folder (#2441).
+
+### New games
+
+- Solitaire: Klondike with one or three cards to draw, only games that can be won if you like, undo without limit, hints and statistics. (#3091)
+- Sudoku: four levels, every puzzle with exactly one solution, notes, and hints that explain the reason. (#3092)
+
+### Event Viewer
+
+- The Event Viewer is new: it sorts the messages of the computer by source, shows crashes in a list of their own and says in plain words what a message means. The original text is one click away. (#3095)
+- New messages appear by themselves. You can pause the list, jump to the newest message, and choose a time, a level or one program. Equal messages in a row become one with their number. (#3095)
+- Copy a crash as a readable report, or export messages as text or JSON. Before the export, a note says that logs can contain personal details. (#3095)
+
+### Terminal
+
+- `open https://...` opens the page in the browser that you chose. (#3099)
+
+### Settings
+
+- The arrows on the Software Update page have smooth edges while they turn. (#3071)
+
+### Surf
+
+- Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
+
+### Android
+
+- Text that an Android app brings itself also shows a picture that it only uses as a background (#2901).
+
+### Graphics
+
+- GL Demo shows the right shadows with a 3D card, no bright spot in the shadow of the sphere and no fine rings. (#3097)
+
 ### Linux, Mac and Android programs
 
+- Linux programs that were installed without D-Bus have sound as well. Before, they started without it and nothing said why (#2493).
 - `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
 
 ### Desktop
 
+- In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
 - While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
 - A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
 - The button for another display shows the same number as the settings. (#2183)
@@ -21,18 +62,30 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### App Store
 
+- When you return to the Store after removing a Windows shortcut elsewhere, the Store updates the installed list and closes the removed shortcut’s details (#3078).
 - Ctrl+F keeps focus on the current page while search is disabled before acceptance of the Store terms (#3098).
 - Code::Blocks IDE now lists the Debian and Microsoft Store editions together when both are available (#3051).
 - The Store recognizes Windows installers delivered by Microsoft under a matching checksum instead of a file name ending in `.exe` or `.msi` (#3050).
 
 ### Windows programs
 
+- The 64-bit setups of Notepad++, VLC and others suggest and use `C:\Program Files` instead of `C:\Program Files (x86)`. (#3082)
 - A Windows program that asks a window of another program gets its early answer at once instead of waiting until the window has finished its work. (#2815)
 - SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field does not place the cursor there yet, Ctrl+F does (#3022).
 - Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
 
+### PDF Editor
+
+- New app: PDF Editor shows PDF files with a page overview, zoom and search, and you can select and copy text. (#3093)
+- Add text, highlights, underlines, drawings, shapes, pictures, notes and a signature. Everything can be moved, changed and deleted later, with undo. (#3093)
+- Move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. (#3093)
+- Fill in forms: text, tick boxes and choices. (#3093)
+- Correct a line of the page itself: choose a word and press Enter. If the font lacks a letter, the app offers another font. (#3093)
+- Saving appends your changes, so the rest of the file stays as it was. The app warns before you change a signed file. (#3093)
+
 ### Forger
 
+- Forger: whoever digs into a hillside no longer sees through the rock when standing close to it. The head now keeps its distance from sloping ground too. (#3079)
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
 - Without a 3D card, gravel, sand, grass and snow meet in smooth lines instead of a zigzag along the blocks. (#3080)
 - The middle of a sunflower stays with its petals in the wind, and its head is closed from behind. (#3081)

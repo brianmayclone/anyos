@@ -175,6 +175,9 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
     if has(opts, "--burrow") {
         s.demo = Some(demo::burrow::burrow(s));
     }
+    if has(opts, "--hillside") {
+        s.demo = Some(demo::burrow::hillside(s));
+    }
     if has(opts, "--peaks") {
         s.demo = Some(demo::peaks::peaks(s));
     }

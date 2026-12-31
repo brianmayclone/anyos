@@ -223,6 +223,78 @@ pub extern "C" fn anyui_richtext_replace(
     with_rich(id, |e| e.replace(&s, &w, flags, all != 0) as u32).unwrap_or(0)
 }
 
+fn bytes_out(bytes: &[u8], buf: *mut u8, cap: u32) -> u32 {
+    if !buf.is_null() && cap > 0 {
+        let n = bytes.len().min(cap as usize);
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, n) };
+    }
+    bytes.len() as u32
+}
+
+/// Replace the content with an RTF file. Returns the flags of what a later
+/// `anyui_richtext_get_rtf` would not contain, or -1 for a file that is no
+/// RTF and -2 for one that is too large. Both leave the content as it was.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_set_rtf(id: ControlId, data: *const u8, len: u32) -> i32 {
+    if data.is_null() {
+        return -1;
+    }
+    let data = unsafe { core::slice::from_raw_parts(data, len as usize) };
+    match with_rich(id, |e| e.set_rtf(data)) {
+        Some(Ok(losses)) => losses.0 as i32,
+        Some(Err(librtf::Error::TooLarge)) => -2,
+        _ => -1,
+    }
+}
+
+/// Copy the content as an RTF file into `buf`; returns the full length.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_get_rtf(id: ControlId, buf: *mut u8, cap: u32) -> u32 {
+    with_rich(id, |e| bytes_out(&e.to_rtf(), buf, cap)).unwrap_or(0)
+}
+
+/// Replace the content with exactly this text. 0 if it is too long.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_set_lines(id: ControlId, text: *const u8, len: u32) -> u32 {
+    let s = str_in(text, len);
+    with_rich(id, |e| e.set_lines(&s) as u32).unwrap_or(0)
+}
+
+/// Copy the text without additions such as list markers.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_get_lines(id: ControlId, buf: *mut u8, cap: u32) -> u32 {
+    with_rich(id, |e| copy_out(&e.lines(), buf, cap)).unwrap_or(0)
+}
+
+/// Copy the selected text.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_get_selected(id: ControlId, buf: *mut u8, cap: u32) -> u32 {
+    with_rich(id, |e| copy_out(&e.selected_text(), buf, cap)).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_richtext_set_font_name(id: ControlId, name: *const u8, len: u32) {
+    let s = str_in(name, len);
+    with_rich(id, |e| e.set_font_name(&s));
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_richtext_get_font_name(id: ControlId, buf: *mut u8, cap: u32) -> u32 {
+    with_rich(id, |e| copy_out(e.font_name(), buf, cap)).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_richtext_insert_table(id: ControlId, rows: u32, columns: u32) -> u32 {
+    with_rich(id, |e| e.insert_table(rows as usize, columns as usize) as u32).unwrap_or(0)
+}
+
+/// Lay the text out on pages of this size in logical pixels and copy what is
+/// on them, in the form that `libanyui_client::RichPages` reads.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_pages(id: ControlId, width: u32, height: u32, buf: *mut u8, cap: u32) -> u32 {
+    with_rich(id, |e| bytes_out(&e.pages(width, height), buf, cap)).unwrap_or(0)
+}
+
 /// Attach an HTML version to the text last set with `anyui_clipboard_set`
 /// (formatted paste in rich text editors). A later text set discards it.
 #[no_mangle]

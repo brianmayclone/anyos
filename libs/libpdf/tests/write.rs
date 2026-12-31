@@ -28,7 +28,7 @@ fn commands_come_back() {
         Command::Stroke(vec![Segment::Move([0., 0.]), Segment::Curve([[1., 2.], [3., 4.], [5., 6.]])]),
         Command::FillStroke { path: square(1., 3.), even_odd: false },
         Command::Clip { path: square(2., 4.), even_odd: false },
-        Command::Picture(Picture { width: 2, height: 1, pixels: vec![255, 0, 0, 255, 0, 0, 255, 128], stencil: false }),
+        Command::Picture(Picture { width: 2, height: 1, pixels: vec![255, 0, 0, 255, 0, 0, 255, 128].into(), stencil: false }),
         Command::Restore,
     ];
     let mut w = Writer::new();
@@ -74,7 +74,7 @@ fn odd_input() {
     w.draw(&Command::EndGroup);
     w.draw(&Command::LineWidth(f64::NAN));
     w.draw(&Command::Linear { points: [[0., 0.], [1., 0.]], extend: [false; 2], colours: vec![] });
-    w.draw(&Command::Picture(Picture { width: 9, height: 9, pixels: vec![0; 4], stencil: false }));
+    w.draw(&Command::Picture(Picture { width: 9, height: 9, pixels: vec![0; 4].into(), stencil: false }));
     w.draw(&Command::Fill { path: square(f64::INFINITY, 1.), even_odd: false });
     let d = Document::open(w.finish("")).unwrap();
     assert_eq!(d.pages().len(), 1);
@@ -87,7 +87,7 @@ fn stencil() {
     let mut w = Writer::new();
     w.begin_page([0., 0., 10., 10.]);
     w.draw(&Command::FillColour([0., 1., 0.]));
-    w.draw(&Command::Picture(Picture { width: 1, height: 1, pixels: vec![9, 9, 9, 100], stencil: true }));
+    w.draw(&Command::Picture(Picture { width: 1, height: 1, pixels: vec![9, 9, 9, 100].into(), stencil: true }));
     let all = inner(&Document::open(w.finish("")).unwrap(), 0);
-    assert!(all.iter().any(|c| matches!(c, Command::Picture(p) if p.pixels == [0, 255, 0, 100])), "{all:?}");
+    assert!(all.iter().any(|c| matches!(c, Command::Picture(p) if *p.pixels == [0, 255, 0, 100])), "{all:?}");
 }
