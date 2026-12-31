@@ -19,7 +19,7 @@ used, not a notebook.
 | `elantech` | ELAN PS/2, hardware 3 and 4 | `drivers/input/elan_ps2.rs` | Model, off by default. Hardware 1 and 2 are a simple mouse |
 | `alps` | ALPS PS/2, V7 and V8 | `drivers/input/alps_ps2.rs` | Model, off by default. V1 to V6 are a simple mouse, V9 is unsupported in Linux as well |
 | `trackpoint` | Pointing stick without a touchpad on the same port | PS/2 mouse | Moves. Sensitivity cannot be set |
-| `elan_i2c` | ELAN with its own protocol, mainly Chromebooks | None | Missing. Devices that also name PNP0C50 use the first row |
+| `elan_i2c` | ELAN with its own protocol on I²C, ELAN0000 to ELAN1000 | `drivers/input/elan_i2c.rs` | Model. Devices that also name PNP0C50 use the first row |
 | `psmouse-smbus`, `hid-rmi`, `rmi4` | Synaptics and ELAN over SMBus | None | Missing. These touchpads also speak PS/2 |
 | `cyapa`, `cypress_ps2` | Cypress, mainly Chromebooks and Dell XPS of 2012 | None | Missing |
 | `focaltech`, `byd`, `sentelic`, `lifebook` | Rare PS/2 touchpads | PS/2 mouse | Simple mouse. FocalTech may need its own mode to move at all |

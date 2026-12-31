@@ -27,8 +27,12 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "PADS", 1)
                 Method (_DSM, 4, Serialized) { Return (0x20) }
             }
             Device (TPAD) {
+#ifdef ELAN_OWN
+                Name (_HID, "ELAN0633")
+#else
                 Name (_HID, "TEST0001")
                 Name (_CID, EisaId ("PNP0C50"))
+#endif
                 Name (_CRS, ResourceTemplate () {
                     I2cSerialBusV2 (0x002C, ControllerInitiated, 400000, AddressingMode7Bit,
                         "\\_SB.PCI0.I2C8", 0, ResourceConsumer, , Exclusive)
@@ -55,8 +59,12 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "PADS", 1)
 #endif
 #endif
             Device (TPAD) {
+#ifdef ELAN_OWN
+                Name (_HID, "ELAN0634")
+#else
                 Name (_HID, "TEST0003")
                 Name (_CID, EisaId ("PNP0C50"))
+#endif
                 Name (_CRS, ResourceTemplate () {
                     I2cSerialBusV2 (0x002C, ControllerInitiated, 1000000, AddressingMode7Bit,
                         "\\_SB.PCI0.I2C9", 0, ResourceConsumer, , Exclusive)

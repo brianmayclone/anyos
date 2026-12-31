@@ -9,9 +9,15 @@ mod amd_pad;
 mod amd_platform;
 mod bus;
 mod designware;
+mod elan;
+#[path = "../../../../drivers/input/elan_i2c.rs"]
+mod elan_i2c;
 mod event;
 mod line;
 mod lpss;
+#[path = "../../../../drivers/input/touch.rs"]
+#[allow(dead_code)] // The PS/2 touchpads use the rest.
+mod touch;
 pub(crate) mod window;
 pub(crate) use bus::used_addresses;
 pub(crate) mod gpio;
@@ -237,6 +243,9 @@ fn run(pad: &Pad) -> Option<()> {
     }
     crate::serial_verbose_println!("I2C-HID: checking controller access");
     let bus = bus::Use::open(t, || on(&HOLD))?;
+    if t.elan {
+        return elan::run(pad, &bus);
+    }
     crate::serial_verbose_println!("I2C-HID: reading HID descriptor");
     let mut hid = [0u8; 30];
     event::waking(

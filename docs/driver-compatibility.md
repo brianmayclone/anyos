@@ -9,11 +9,11 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 11 · VM 56 · Host 82 · Unknown 165
+Hardware 11 · VM 57 · Host 82 · Unknown 164
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
-- anyOS based: 271 entries, 164 in the image, 88 free ones not yet present
+- anyOS based: 271 entries, 165 in the image, 87 free ones not yet present
 - Windows based: 43 entries, 3 in the image, 16 free ones not yet present
 
 ## Audio
@@ -1056,9 +1056,9 @@ DISPI display modes and HGSMI cursor and update notifications. Suspend to RAM: n
 | [Cypress I2C touchpads](#driver-win-touchpad-cypress) | Windows | ACPI | No | No | Yes | unknown | Unknown |
 | [DesignWare I2C controllers (Intel, AMD, ACPI)](#driver-free-dwiic-acpi) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
 | [DesignWare I2C controllers (Intel, PCI)](#driver-free-dwiic) | anyOS | PCI | No | No | Yes | unknown | Unknown |
+| [ELAN I2C touchpad with its own protocol](#driver-input-elan-i2c) | anyOS | ACPI | Yes | Yes | Yes | vm | Unknown |
 | [ELAN PS/2 touchpad (optional)](#driver-input-ps2-elan) | anyOS | PS2 | Yes | No | Yes | host | Unknown |
 | [Elan I2C touch screens](#driver-win-touchscreen-elan) | Windows | ACPI | No | No | Yes | unknown | Unknown |
-| [Elan I2C touchpads](#driver-free-ietp) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
 | [Elan I2C touchpads](#driver-win-touchpad-elan) | Windows | ACPI | No | No | Yes | unknown | Unknown |
 | [HID over I2C](#driver-free-ihidev) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
 | [HID over I²C](#driver-input-i2c_hid) | anyOS | ACPI | Yes | Yes | Yes | hardware | Unknown |
@@ -1186,6 +1186,16 @@ Notebook input. Carries touchpads and touch screens. anyOS has an own driver for
 - **License** ISC
 - **Origin** <https://github.com/openbsd/src/blob/78428be2acd1786c21b559b20c911d613d4b9131/sys/dev/pci/dwiic_pci.c>
 
+<a id="driver-input-elan-i2c"></a>
+### ELAN I2C touchpad with its own protocol
+
+Touchpads that the firmware names with one of these ACPI IDs and without PNP0C50. With PNP0C50 the HID driver serves them. ELAN061B is left out, as in Linux, because it does not work on a Legion Y7000. Old and new report format, up to five fingers, clickpads, separate buttons and the pointing stick, on the same I2C controllers as the HID touchpads, with an interrupt or asked at intervals. No palm rejection, no firmware update and no SMBus. In QEMU on 2026-12-31, two emulated touchpads with the old format moved the pointer, one with an interrupt and one asked at intervals, and went on after a failed transfer each. The new format, taps, scrolling and the stick have only been run on the host. Sleep has not been tested. No such notebook tested (#3074).
+
+- **Models** `ELAN0000`, `ELAN0100`, `ELAN0600`, `ELAN0601`, `ELAN0602`, `ELAN0603`, `ELAN0604`, `ELAN0605`, `ELAN0606`, `ELAN0607`, `ELAN0608`, `ELAN0609`, `ELAN060B`, `ELAN060C`, `ELAN060F`, `ELAN0610`, `ELAN0611`, `ELAN0612`, `ELAN0615`, `ELAN0616`, `ELAN0617`, `ELAN0618`, `ELAN0619`, `ELAN061A`, `ELAN061C`, `ELAN061D`, `ELAN061E`, `ELAN061F`, `ELAN0620`, `ELAN0621`, `ELAN0622`, `ELAN0623`, `ELAN0624`, `ELAN0625`, `ELAN0626`, `ELAN0627`, `ELAN0628`, `ELAN0629`, `ELAN062A`, `ELAN062B`, `ELAN062C`, `ELAN062D`, `ELAN062E`, `ELAN062F`, `ELAN0631`, `ELAN0632`, `ELAN0633`, `ELAN0634`, `ELAN0635`, `ELAN0636`, `ELAN0637`, `ELAN1000`
+- **License** MIT
+- **Source** [drivers/input/elan_i2c.rs](../drivers/input/elan_i2c.rs)
+- **Evidence** [tests/drivers/elan_i2c.rs](../tests/drivers/elan_i2c.rs), [tests/drivers/elan_i2c.asl](../tests/drivers/elan_i2c.asl), [tests/drivers/touchpad_aml.c](../tests/drivers/touchpad_aml.c), [tests/drivers/i2c_several.py](../tests/drivers/i2c_several.py), [tests/drivers/i2c_pad.py](../tests/drivers/i2c_pad.py)
+
 <a id="driver-input-ps2-elan"></a>
 ### ELAN PS/2 touchpad (optional)
 
@@ -1204,15 +1214,6 @@ Source for a Windows driver under a free license. There is no signed binary to t
 - **Models** `crostouchscreen2-elan`
 - **License** Apache-2.0
 - **Origin** <https://github.com/coolstar/crostouchscreen2-elan>
-
-<a id="driver-free-ietp"></a>
-### Elan I2C touchpads
-
-Notebook input. Touchpads that speak the Elan protocol instead of HID. Free source that may be ported. Not part of anyOS yet.
-
-- **Models** `ELAN0000`, `ELAN0100`, `ELAN0600`
-- **License** ISC
-- **Origin** <https://github.com/openbsd/src/blob/78428be2acd1786c21b559b20c911d613d4b9131/sys/dev/i2c/ietp.c>
 
 <a id="driver-win-touchpad-elan"></a>
 ### Elan I2C touchpads
