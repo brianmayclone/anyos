@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Win64 VCRUNTIME exception and type_info helpers. All allocations belong
+// VCRUNTIME exception and type_info helpers. All allocations belong
 // to the PE process. The caller passes the part after the vtable pointer.
 #include <stddef.h>
 #include <stdint.h>
@@ -7,6 +7,9 @@
 #ifdef WXE_HOST_TEST
 #define EXPORT
 #define IMPORT
+#elif defined(_M_IX86)
+#define EXPORT __declspec(dllexport)
+#define IMPORT __stdcall
 #else
 #define EXPORT __declspec(dllexport)
 #define IMPORT __declspec(dllimport)
@@ -16,6 +19,7 @@ IMPORT uintptr_t GetProcessHeap(void);
 IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
 IMPORT int HeapFree(uintptr_t, unsigned, void *);
 
+#ifndef _M_IX86
 // An MSVC catchable type describes its subobject with three signed byte
 // offsets. A nonvirtual base uses only the fixed member displacement.
 // Virtual-base entries are relative to the location of the vbptr itself.
@@ -37,6 +41,8 @@ EXPORT void *__AdjustPointer(void *object, const struct MemberDisplacement *wher
     }
     return base + where->member;
 }
+
+#endif
 
 // std::exception stores this pair immediately after the vfptr. A borrowed
 // string may be a static literal. An owned message needs its own lifetime
@@ -81,15 +87,22 @@ struct Name {
     char text[];
 };
 
-// MSVC Win64 uses FNV-1a on the decorated spelling after its leading
+// MSVC uses FNV-1a on the decorated spelling after its leading
 // marker. The cached display name and its allocation address are unrelated.
 EXPORT size_t __std_type_info_hash(const struct TypeData *type) {
     const unsigned char *p = (const unsigned char *)type->decorated;
-    uint64_t value = UINT64_C(14695981039346656037);
     if (*p) ++p;
+#if SIZE_MAX == UINT32_MAX
+    uint32_t value = UINT32_C(2166136261);
+    while (*p)
+        value = (value ^ *p++) * UINT32_C(16777619);
+    return value;
+#else
+    uint64_t value = UINT64_C(14695981039346656037);
     while (*p)
         value = (value ^ *p++) * UINT64_C(1099511628211);
     return value ^ (value >> 32);
+#endif
 }
 
 EXPORT int __std_type_info_compare(const struct TypeData *a, const struct TypeData *b) {

@@ -143,6 +143,7 @@ pub fn build() {
         "nt_information",
         "seh4_32",
         "msvcrt32",
+        "typeinfo",
         "msvcrt_names32",
         "crt_checked",
         "crt_checked32",
@@ -496,7 +497,7 @@ pub fn build() {
                 .arg(
                     if matches!(
                         unit,
-                        "com" | "threadpool" | "wic" | "wic_encode" | "apartment" | "once" | "rtl_bitmap" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
+                        "com" | "threadpool" | "wic" | "wic_encode" | "apartment" | "once" | "rtl_bitmap" | "strings" | "typeinfo" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
                     ) {
                         format!("{unit}.c")
                     } else {
@@ -541,6 +542,7 @@ pub fn build() {
                 "exception32.obj",
                 "seh4_3232.obj",
                 "msvcrt3232.obj",
+                "typeinfo32.obj",
                 "msvcrt_names3232.obj",
                 "crt_checked32.obj",
                 "crt_checked3232.obj",

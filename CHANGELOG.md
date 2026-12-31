@@ -72,6 +72,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- 32-bit Windows DLLs can release cached C++ type names when they unload without a separately installed Visual C++ runtime. The built-in runtime also copies and releases exception messages (#3040).
 - 32-bit .NET programs can wait for a program that they started (#3034).
 - Windows programs can start another program by its name when they say in which folder it is (#3032).
 - Enter confirms a Windows dialog even when a check box has the focus. Until now it changed the mark (#3011).
