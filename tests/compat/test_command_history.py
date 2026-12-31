@@ -30,7 +30,9 @@ class CommandHistory(unittest.TestCase):
         sleep.start()
         self.addCleanup(sleep.stop)
         self.guest = Guest.__new__(Guest)
-        self.guest.log = "guest.log"
+        self.guest.offset = 0
+        self.guest.log = Mock()
+        self.guest.log.stat.return_value.st_size = 0
         self.guest.done = rb"lxe exit: tid=\d+ parent=17873 code=0 "
         self.guest.history = 6732
         self.guest.enter = Mock()

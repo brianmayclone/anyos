@@ -20,8 +20,10 @@ import threading
 
 try:
     from .serial_log import serial_log, stage_log_control
+    from .serial_exit import check_prior_exit, interrupted_exit
 except ImportError:  # not imported as a part of the package
     from serial_log import serial_log, stage_log_control
+    from serial_exit import check_prior_exit, interrupted_exit
 
 HERE = Path(__file__).resolve().parent
 HELD_TIME = 1700000000  # Last change of the file in the test packages.
@@ -278,6 +280,10 @@ class Guest:
             import vm_preview
         vm_preview.start(self)
 
+    def _check_panic(self, data):
+        if re.search(rb"KERNEL PANIC|END PANIC|panicked at kernel/src/", data):
+            raise GuestLost(f"kernel panic in {self.log}")
+
     def wait(self, pattern, timeout=90):
         deadline = time.monotonic() + timeout
         # A full self-hosting run can generate hundreds of MiB of serial
@@ -291,8 +297,7 @@ class Guest:
                 buf = f.read()
                 match = re.search(pattern, buf)
                 end = match.end() if match else len(buf)
-                if re.search(rb"KERNEL PANIC|END PANIC|panicked at kernel/src/", buf[:end]):
-                    raise GuestLost(f"kernel panic in {self.log}")
+                self._check_panic(buf[:end])
                 if match:
                     start = self.offset
                     self.offset = scan + end
@@ -429,9 +434,44 @@ class Guest:
               f"the program or wxe run did not end with {expected}, see {self.log}")
         return out
 
+    def _command_exit(self, command, finished, timeout, repeated=None):
+        """Keep the original serial bytes and consume only through this exit."""
+        # A previous command may have left an unread exit in the log.
+        try:
+            start = self.log.stat().st_size
+        except FileNotFoundError:
+            if self.offset:
+                raise
+            start = 0  # Some serial writers create the file on the first write.
+        if start > self.offset:
+            with self.log.open("rb") as stream:
+                stream.seek(self.offset)
+                self._check_panic(stream.read(start - self.offset))
+            self.offset = start
+        self.enter(command)
+        try:
+            out = self.wait(finished + b"|" + repeated if repeated else finished, timeout)
+        except TimeoutError:
+            with self.log.open("rb") as stream:
+                stream.seek(start)
+                data = stream.read()
+            self._check_panic(data)
+            recovered = interrupted_exit(data, finished, self.log)
+            if recovered is None:
+                raise
+            status, end = recovered
+            self.offset = start + end
+            print("interrupted launcher exit, status", status, flush=True)
+            return data[:end], status, True
+        check_prior_exit(out, finished, self.log)
+        if repeated and re.search(repeated, out):
+            print("typed again:", command, flush=True)
+            time.sleep(1)
+            return self._command_exit(command, finished, timeout)
+        return out, int(re.search(finished, out)[1]), False
+
     def command(self, command, timeout=90, *, expected_status=None):
         print(command, flush=True)
-        self.enter(command)
         finished = self.done.replace(b"code=0 ", rb"code=(\d+) ")
         # On a busy host the release of a key can come so late that the guest
         # repeats it. Then there is no such command, or another path than the
@@ -440,32 +480,23 @@ class Guest:
         windows = command.rsplit("&& ")[-1].startswith("wxe run ")
         repeated = rf"sys_spawn: FAILED path='/System/bin/(?!{re.escape(name)}')".encode() \
             + b"".join(re.escape(char).encode() + b"+" for char in name) + b"'"
-        out = self.wait(finished + b"|" + repeated, timeout)
-        if re.search(repeated, out):
-            print("typed again:", command, flush=True)
-            time.sleep(1)
-            self.enter(command)
-            out = self.wait(finished, timeout)
-        status = int(re.search(finished, out)[1])
+        out, status, recovered = self._command_exit(command, finished, timeout, repeated)
         path = command.split()[2] if command.startswith("lxe run /") else None
         missing = re.search(rb"lxe run: cannot read '([^']*)'", out)
-        if path and missing and not missing[1].endswith(b"/rootfs" + path.encode()):
+        if not recovered and path and missing and not missing[1].endswith(b"/rootfs" + path.encode()):
             print("typed again:", command, flush=True)
             time.sleep(1)
-            self.enter(command)
-            out = self.wait(finished, timeout)
-            status = int(re.search(finished, out)[1])
+            out, status, recovered = self._command_exit(command, finished, timeout)
         # The shell saves what it was given. A longer history than expected
         # proves that a key arrived twice.
         sizes = history_sizes(out, self.done)
         before = sizes[-2] if len(sizes) > 1 else self.history
         extra = sizes[-1] - before - len(command.encode()) - 1 if sizes and before else 0
-        if status != (expected_status or 0) and extra > 0 and not (windows and b"exited with" in out):
+        if (not recovered and status != (expected_status or 0) and extra > 0
+                and not (windows and b"exited with" in out)):
             print(f"typed again ({extra} keys too many):", command, flush=True)
             time.sleep(1)
-            self.enter(command)
-            out = self.wait(finished, timeout)
-            status = int(re.search(finished, out)[1])
+            out, status, recovered = self._command_exit(command, finished, timeout)
             sizes = history_sizes(out, self.done) or sizes
         self.history = sizes[-1] if sizes else 0
         # A Windows program names its result, and the shell has to get the

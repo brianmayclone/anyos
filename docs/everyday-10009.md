@@ -100,7 +100,7 @@ zeigte keine weiteren Einträge (#2985).
 | M11 | Cyberduck | Cyberduck 9.7.0 | nein | – | Gleiches ZIP in 7-Zip, neun Fehler beim Entpacken, darunter symbolische Links. Finder verweigert das unvollständige Paket (#2958). Originalsignatur damit ungeklärt. |
 | M16 | LibreOffice | Store, macOS 26.8.4.1 laut Katalog | nein | – | Erneuter Store-Versuch auf unveränderter 10009. 301958954 Bytes, Abbruch beim Prüfen des Downloads (#3020). Neuer Katalog auf dieser Platte noch nicht vorhanden. |
 | M17 | OBS Studio | Store, OBS Studio 33.0.3 Apple Silicon | – | ja | Normal Mode → Continue → Hauptfenster und Einrichtungsassistent. Abgebrochen, regulär geschlossen, Status 0. Audio blieb gesperrt. Keine Aufnahme (#2979). |
-| M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ja | Nach zunächst dunklem Fenster erschienen Menü und Startseite. Das Protokoll enthält fünf SIGSEGV bei mxe-host. Beim ersten meldete der Gast 162 MiB freien Speicher, bei den vier späteren jeweils 0 MiB. Ursache offen. Bearbeiten ungeprüft (#2969). |
+| M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ja | Nach zunächst dunklem Fenster erschienen Menü und Startseite. Das Protokoll enthält fünf SIGSEGV bei mxe-host. Beim ersten meldete der Gast 162 MiB freien Speicher, bei den vier späteren jeweils 0 MiB. Ursache offen. Bearbeitung im späteren Nachtest (#2969, #3052). |
 | M19 | Thunderbird | Thunderbird 162.0 Universal | ja | – | Surf behält „macOS“ bei und liefert die DMG (#2978). Finder → Systemfreigabe → „Installed“, Status 0. Zwei Einträge „Thunderbird“ und zusätzlich „Thunderbird (Mac)“ im Appmenü (#2952). Die beiden gleichnamigen Einträge nennen keine Plattform (#3028). |
 | M20 | Zotero | Zotero 11.0 Universal | – | ja | „File → New Item → Book“ speichert „Buch M20 Datei“. Nach Kaltstart genau dieser eine Eintrag, Typ Book. „Quit Zotero“ endet mit Status 0 (#2977). Über die Werkzeugleiste erzeugten „Book“ und „Journal Article“ keinen sichtbaren Eintrag (#2985). |
 | R002 | Chrome | Chrome | ? | – | Surf, kein Download nach Klick. „Andere Plattformen“ zeigt zweimal „Default label“, die erste Liste enthält nur eine Leerzeile (#2867). |
@@ -234,6 +234,47 @@ das Appmenü und öffnete die letzte Datei `Nachtest.txt`. Über Strg+O
 sichtbar. Geany endete mit Status 0. Anschließend stellte ich die
 ursprüngliche Netzwerkeinstellung wieder her und prüfte beide Schalter.
 Der Startfehler von 0.6.9436 trat nicht mehr auf (#2903).
+
+**M01 und A05 · PDF über den Finder**
+Auf 0.6.10009 öffnete ein Doppelklick auf `dummy.pdf` in Downloads die
+Programmauswahl. Ich wählte Firefox für Mac 162.0.2 ohne Änderung der
+Standardauswahl. Der Dateipfad erschien in der Adressleiste. MXE meldete
+verweigerten Lesezugriff auf genau diese Datei (#2906). Hinter dem
+Willkommensdialog war „Seiten-Ladefehler“ zu sehen. Ich beendete Firefox
+ohne „Weiter“ zu bestätigen. Beim zweiten Doppelklick öffnete ich dieselbe
+Datei mit MuPDF viewer 1.28.5a für Android. Seite 1 von 1 zeigte
+„Dummy PDF file“. Die frühere Erstwertung bleibt unverändert.
+
+**M17 · OBS Studio 33.0.3 für Apple Silicon**
+Auf 0.6.10009 legte ich „Szene M17“ mit der Quelle „Color“ an.
+„Select color“ öffnete in den Eigenschaften ein Fenster mit nur
+220 × 60 Pixeln Inhalt. Über „Cancel“ und „OK“ blieb nur ein schmaler
+Streifen sichtbar, keine benutzbare Farbauswahl (#3049). Nach „Quit OBS“
+und erneutem Start war die Szene mit der grauen Fläche wieder sichtbar.
+Die Farbauswahl über die Werkzeugleiste zeigte denselben Fehler.
+Beide Hauptprozesse endeten mit Status 0. Nach dem Herunterfahren
+bestätigte die Szenendatei „Color“ als Quelle von „Szene M17“.
+Keine Aufnahme und kein Streaming.
+
+**L10 · FileZilla 3.63.0 für Linux**
+Auf 0.6.10009 öffnete ich über „Local site“ den Ordner Downloads und
+per Doppelklick den von 7-Zip für Windows angelegten Unterordner
+`pattern` (R011). FileZilla zeigte `pattern.mp4` mit 149 095 Bytes an.
+Nach Strg+Q und erneutem Start über das Appmenü erschien derselbe Ordner
+mit derselben Dateigröße. Beide Hauptprozesse endeten mit Status 0.
+Die Warteschlange blieb leer. Es wurde keine Serververbindung getestet.
+
+**M18 · Visual Studio Code 1.151.1 für Apple Silicon**
+Nach einem Kaltstart mit 0.6.10009 öffnete ich „New Untitled Text File“
+und gab zwei Zeilen ein. Nach „File“ → „Save“ blieb der Editor zunächst
+bei „Untitled-1“. Ich rief Strg+S erneut auf. Erst während des zweiten
+Versuchs erschien die erste Datei `M18Code.txt` mit beiden Zeilen.
+Nach Strg+W und Strg+O wählte ich „Open in Restricted Mode“.
+Der Dateiname erschien, der Text blieb aus und anyOS meldete einen
+Programmfehler. Der Hauptprozess meldete bei `mach_make_memory_entry_64`
+Fehler 5 (#3052). Die Ursache ist offen. Nach dem Herunterfahren
+stimmten alle 20 Bytes der ersten Datei mit der Eingabe überein.
+Für den zweiten Dateinamen ist kein Speichern belegt.
 
 ## Auswertung
 

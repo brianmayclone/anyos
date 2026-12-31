@@ -266,10 +266,10 @@ this round. The other seven apps ran from staged APKs.
 | mpv-android | 2026-09-17-release | x86-64 | ✓ | **✓** Played a film with sound that was opened from Finder. |
 | MPx Player | 2.8.24 | ARM64 | ✓ | **?** Opened and asked for the videos of the user. Nothing was played. |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ | **?** Opened the sign-in page and the settings. No connection was made. |
-| MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
+| MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Installed from [the Store on 0.6.9436](../everyday-80.md) and read a PDF chosen in the file dialog. After the [upgrade to 0.6.10009](../everyday-10009.md), Finder opened the same PDF in MuPDF and its text was visible. |
 | Myne | 5.2.0 | x86-64 | ✓ | **✓** Downloaded a book from its catalog and opened it in the built-in reader. |
 | Neo Store | 1.3.3 | x86-64 | ✓ | **?** Opened the setup. No app was installed. |
-| NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. The Store installed 0.29.1 from F-Droid on 0.6.9436 with a personal administrator account, network and sound off: its lists opened, and creating a channel group without a subscription was refused with a message. Playback was not tested in that run ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
+| NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. The Store installed 0.29.1 from F-Droid on 0.6.9436 in a personal administrator account with network and sound off. Its lists opened. Creating a channel group without a subscription showed an error message. On [0.6.10009](../everyday-10009.md), the same 0.29.1 installation kept the default resolution of 1080p across an app restart. The original 720p60 setting was restored. Playback was not tested in either 0.29.1 run ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
 | News Provider | 2.7.0 | x86-64 | ✓ | **✓** Added a news feed over the network and read an entry. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off. After access to videos and pictures was refused, the start page with **Log in** stayed open ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No sign-in. |
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
