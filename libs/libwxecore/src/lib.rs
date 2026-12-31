@@ -56,6 +56,8 @@ mod typelib_registry;
 #[cfg(not(feature = "host"))]
 mod keyboard_layouts;
 #[cfg(not(feature = "host"))]
+mod network_order;
+#[cfg(not(feature = "host"))]
 mod time_zones;
 #[cfg(not(feature = "host"))]
 mod vulkan_registry;

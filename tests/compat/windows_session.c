@@ -34,6 +34,9 @@ API(int) WTSEnumerateProcessesW(H, u32, u32, Listed **, u32 *);
 API(int) WTSEnumerateProcessesA(H, u32, u32, Listed **, u32 *);
 API(int) WTSEnumerateSessionsW(H, u32, u32, Session **, u32 *);
 API(int) WTSQuerySessionInformationW(H, u32, u32, void *, u32 *);
+typedef struct { u32 id; const char *station; u32 state; } SessionA;
+API(int) WTSEnumerateSessionsA(H, u32, u32, SessionA **, u32 *);
+API(int) WTSQuerySessionInformationA(H, u32, u32, void *, u32 *);
 API(int) WTSQueryUserToken(u32, H *);
 API(void) WTSFreeMemory(void *);
 
@@ -180,6 +183,19 @@ void start(void) {
     CHECK(!list[0].id && list[0].state == 4 && same(list[0].station, L"Services"));
     CHECK(list[1].id == mine && !list[1].state && same(list[1].station, L"Console"));
     WTSFreeMemory(list);
+
+    SessionA *ansi;
+    CHECK(!WTSEnumerateSessionsA(0, 0, 1, 0, &n) && GetLastError() == 87);
+    CHECK(WTSEnumerateSessionsA(0, 0, 1, &ansi, &n) && n == 2);
+    CHECK(!ansi[0].id && ansi[0].state == 4 && ansi[1].id == mine && !ansi[1].state);
+    CHECK(ansi[0].station[0] == 'S' && ansi[0].station[7] == 's' && !ansi[0].station[8]);
+    CHECK(ansi[1].station[0] == 'C' && ansi[1].station[6] == 'e' && !ansi[1].station[7]);
+    WTSFreeMemory(ansi);
+    char *letters;
+    CHECK(WTSQuerySessionInformationA(0, mine, 6, &letters, &size) && size == 8 && letters[6] == 'e' && !letters[7]);
+    WTSFreeMemory(letters);
+    CHECK(WTSQuerySessionInformationA(0, mine, 4, &state, &size) && size == 4 && *state == mine);
+    WTSFreeMemory(state);
 
     CHECK(WTSQuerySessionInformationW(0, mine, 8, &state, &size) && size == 4 && !*state);
     WTSFreeMemory(state);

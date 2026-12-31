@@ -4,7 +4,7 @@ set -eu
 out=${1:?output executable}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 GetLastError@0 Sleep@4 \
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 GetACP@0 GetLastError@0 Sleep@4 \
     GetCurrentThreadId@0 GetModuleFileNameW@12 >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS OpenSCManagerW@12 CreateServiceW@52 \
     StartServiceW@12 StartServiceCtrlDispatcherA@4 RegisterServiceCtrlHandlerA@8 \

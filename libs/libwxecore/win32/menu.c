@@ -581,14 +581,12 @@ int WIN(CheckMenuRadioItem, 20) CheckMenuRadioItem(uintptr_t h, u32 first, u32 l
     leave_tree();
     return found;
 }
-#ifdef _M_X64
 u32 wxe_menu_count(void) {
     u32 count = 0;
     for (unsigned i = 0; i < 256; ++i)
         count += __atomic_load_n(&menus[i].handle, __ATOMIC_RELAXED) != 0;
     return count;
 }
-#endif
 #include "menu_info64.h"
 
 // The desktop draws menus in its own colors and scrolls long ones itself.

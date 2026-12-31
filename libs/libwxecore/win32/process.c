@@ -29,11 +29,15 @@ u32 WIN(WaitForSingleObject, 8) WaitForSingleObject(u32 h, u32 ms) {
     return wait_child(h, ms);
 }
 void wxe_end_reads(uintptr_t file);
+void cancel_watches(uintptr_t handle);
 int WIN(CloseHandle, 4) CloseHandle(u32 h) {
     if ((h >> 24) == 0x54)
         return close_timer(h);
+    cancel_watches(h);
     if ((h >> 24) == 0x53)
         return close_port(h);
+    if ((h >> 24) == 0x5c)
+        return close_job(h);
     if ((h >> 24) == 0x52) {
         wxe_end_reads(h);
         if (wxe_call(3, h, 0, 0, 0) == 0)

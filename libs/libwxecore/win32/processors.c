@@ -304,13 +304,6 @@ GetVolumeInformationW(const u16 *root, u16 *name, u32 room, u32 *serial, u32 *lo
                       u32 system_room) {
     return (int)wxe_call8(0x2d4, U(root), U(name), room, U(serial), U(longest), U(flags), U(system), system_room);
 }
-// No job object can be opened from here, and this process is in none.
-int WIN(QueryInformationJobObject, 20)
-QueryInformationJobObject(u32 job, u32 kind, void *out, u32 bytes, u32 *used) {
-    (void)kind, (void)out, (void)bytes;
-    if (used) *used = 0;
-    return fail(job ? 6 : 5);
-}
 #endif
 
 // Besides programs for its own processor, WXE runs the ones for 32-bit x86.

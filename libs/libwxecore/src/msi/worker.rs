@@ -1,5 +1,6 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
+mod type_info;
 mod upgrade;
 mod snapshot;
 #[cfg(test)]
@@ -11,11 +12,11 @@ use anyos_std::fs;
 
 const MAX_PACKAGE: usize = super::compound::MAX_INPUT;
 // Digest, feature lists and caller-selected directories.
-const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384 + 65536 + 2 + super::class_receipt::MARK.len();
+const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384 + 65536 + 2 + super::class_receipt::MARK.len() + super::ini::MAX_MARK;
 const INVALID: u32 = 87;
-const FAILED: u32 = 1603;
+pub(super) const FAILED: u32 = 1603;
 const UNKNOWN: u32 = 1605;
-const BAD_PACKAGE: u32 = 1620;
+pub(super) const BAD_PACKAGE: u32 = 1620;
 
 // Packages can install assemblies below Framework[64] without providing
 // a runtime. Only a matching NGen executable constitutes a generator.
@@ -139,6 +140,44 @@ fn cached(drive: &str, code: &str, snapshot: bool) -> Result<Option<(String, Pac
     Ok(found)
 }
 
+/// The choices of the installation that wrote this receipt
+fn restore_options(options: &mut super::options::Options, selected: &str) -> Result<(), u32> {
+    options.values.clear();
+    let mut fields = selected.split(';');
+    let local = fields.next().unwrap_or("");
+    let advertised = fields.next().unwrap_or("");
+    for field in fields {
+        let (id, path) = field.split_once('=').ok_or(FAILED)?;
+        if id == "ALLUSERS" {
+            options.values.insert(id.into(), path.into());
+            continue;
+        }
+        if id == "SourceDir" {
+            options.source = Some(path.into());
+            continue;
+        }
+        if id.starts_with(super::session::KEPT) {
+            continue;
+        }
+        if id.starts_with(super::registry::Row::RECEIPT) || super::folders::is_receipt(field)
+            || field == super::class_receipt::MARK || field.starts_with(super::ini::MARK) {
+            continue;
+        }
+        options
+            .values
+            .insert(id.into(), format!("C:\\{}", path.replace('/', "\\")));
+    }
+    if !local.is_empty() {
+        options.values.insert("ADDLOCAL".into(), local.into());
+    }
+    if !advertised.is_empty() {
+        options.values.insert("ADVERTISE".into(), advertised.into());
+    }
+    options.rows = stored_rows(selected).ok_or(FAILED)?;
+    super::live::recall(options, selected).ok_or(FAILED)?;
+    Ok(())
+}
+
 // The rows that package actions added when the product was installed.
 fn stored_rows(selection: &str) -> Option<Vec<super::registry::Row>> {
     use super::registry::Row;
@@ -250,7 +289,7 @@ fn run_deferred(action: &super::deferred::Action) -> Result<u32, u32> {
 // Only a live execute session owns terminal actions. Keep just the validated
 // names across the transaction, never borrowed package data or DLL paths.
 #[derive(Default)]
-struct Terminal([Option<String>; 4], Vec<String>, Vec<u8>);
+pub(super) struct Terminal(pub [Option<String>; 4], pub Vec<String>, pub Vec<u8>);
 
 impl Terminal {
     fn select(&self, status: u32) -> Option<&str> {
@@ -262,17 +301,6 @@ impl Terminal {
         }]
         .as_deref()
     }
-}
-
-#[test]
-fn upgrade_rows_select_versions() {
-    let covers = |found, min, max, flags| upgrade_covers(found, min, max, flags);
-    assert_eq!(covers("8.0.50727.42", "8.0.50727", "", 0x100), Some(true));
-    assert_eq!(covers("8.0.50727.42", "8.0.50727", "", 0), Some(false));
-    assert_eq!(covers("1.2.3", "", "1.2.3", 0x200), Some(true));
-    assert_eq!(covers("1.2.3", "", "1.2.3", 0), Some(false));
-    assert_eq!(covers("2.0", "1.0", "3.0", 0), Some(true));
-    assert_eq!(covers("text", "1.0", "", 0), None);
 }
 
 #[test]
@@ -295,7 +323,7 @@ fn selects_one_terminal_action_by_outcome() {
     }
 }
 
-fn immediate_call(name: &str, initial: &[u8]) -> Result<super::options::Options, u32> {
+pub(super) fn immediate_call(name: &str, initial: &[u8]) -> Result<super::options::Options, u32> {
     let mut request = Vec::new();
     request.extend_from_slice(&0x52564735u32.to_le_bytes());
     request.extend_from_slice(&(name.len() as u32).to_le_bytes());
@@ -336,7 +364,7 @@ fn immediate_call(name: &str, initial: &[u8]) -> Result<super::options::Options,
 }
 
 /// The live session evaluates a condition with what its actions have set.
-fn live_condition(text: &str, initial: &[u8]) -> Result<bool, u32> {
+pub(super) fn live_condition(text: &str, initial: &[u8]) -> Result<bool, u32> {
     let mut request = Vec::new();
     request.extend_from_slice(&0x5256473eu32.to_le_bytes());
     request.extend_from_slice(&(text.encode_utf16().count() as u32).to_le_bytes());
@@ -350,6 +378,21 @@ fn live_condition(text: &str, initial: &[u8]) -> Result<bool, u32> {
         value @ 0..=1 => Ok(value == 1),
         _ => Err(BAD_PACKAGE),
     }
+}
+
+/// Whether no plan is possible before the actions of the package have run.
+fn decides_on_the_way(db: &super::Streams, pool: &[&str], options: &mut super::options::Options) -> bool {
+    if super::session::steps(db, pool).is_none() {
+        return false;
+    }
+    let mut trial = super::options::Options {
+        values: options.values.clone(),
+        source: options.source.clone(),
+        search: options.search.clone(),
+        unrelated: options.unrelated,
+        ..Default::default()
+    };
+    !super::session::foreseeable(db, &mut trial)
 }
 
 fn run_early(
@@ -371,6 +414,19 @@ fn run_early(
         options.rows = stored_rows(stored).ok_or(FAILED)?;
     }
     super::installshield::validate(db, &pool).ok_or(BAD_PACKAGE)?;
+    if let Some(stored) = &stored {
+        super::live::recall(options, stored).ok_or(FAILED)?;
+    }
+    if options.session || install && stored.is_none() && decides_on_the_way(db, &pool, options) {
+        options.session = true;
+        options.immediate = true;
+        if !install || stored.is_some() {
+            return Ok(());
+        }
+        super::live::supply(db, &pool, options).ok_or(FAILED)?;
+        let initial = options.session_input();
+        return super::live::run(terminal, db, &pool, options, initial);
+    }
     let (actions, stops) = super::schedule::early_plan(db, options, |_| Some(true)).ok_or(BAD_PACKAGE)?;
     let mut cost = Vec::new();
     if let Some(last) = actions.last() {
@@ -408,7 +464,8 @@ fn run_early(
     terminal.0 = names.map(|name| name.map(String::from));
     // Without InstallExecute the entire deferred script runs at
     // InstallFinalize. Both generation hooks precede its first file change.
-    for name in done.into_iter().chain(generate) {
+    let early = done.len();
+    for (index, name) in done.into_iter().chain(generate).enumerate() {
         if let Some(text) = stops.get(name) {
             if text.trim().is_empty() || live_condition(text, &initial)? {
                 fs::write(2, b"[wxe-msi] the package ends the installation with a message\n");
@@ -421,6 +478,10 @@ fn run_early(
         replies.push(name);
         options.launch_checked |= name == "LaunchConditions" && actions.contains(&name);
         initial.clear();
+        if index + 1 == early {
+            let values = changes.values.clone();
+            take_changes(options, super::options::Options { values, ..Default::default() }, false)?;
+        }
     }
     let scheduled = |changes: &super::options::Options|
         changes.values.keys().filter(|key| key.starts_with(Scheduled::MARK)).count();
@@ -454,10 +515,21 @@ fn run_early(
     terminal.1 = finish.into_iter().chain(after).map(String::from).collect();
     terminal.2 = initial; // The first action received the command line.
     if !replies.is_empty() { snapshot::guards(db, &pool, &changes, &replies, options)?; }
+    take_changes(options, changes, true)?;
+    fs::write(2, b"[wxe-msi] pre-cost actions completed\n");
+    Ok(())
+}
+
+/// Adopts what the actions of the live session have set.
+pub(super) fn take_changes(
+    options: &mut super::options::Options,
+    changes: super::options::Options,
+    costed: bool,
+) -> Result<(), u32> {
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
         use super::registry::{Row, MAX_ROWS};
-        if key.starts_with(Scheduled::MARK) {
+        if key.starts_with(super::deferred::Scheduled::MARK) {
             continue;
         }
         if let Some(id) = key.strip_prefix(Row::MARK) {
@@ -477,6 +549,16 @@ fn run_early(
         if options.get(&key).is_some_and(same) {
             continue;
         }
+        // Until the costing an action chooses like the command line does.
+        let choice = matches!(key.as_str(), "ADDLOCAL" | "INSTALLLEVEL" | "TARGETDIR" | "INSTALLDIR" | "ALLUSERS");
+        if choice && !costed {
+            // A property without text does not exist.
+            options.values.remove(&key);
+            if !value.is_empty() {
+                options.values.insert(key, value);
+            }
+            continue;
+        }
         if matches!(
             key.as_str(),
             "ADDLOCAL"
@@ -493,11 +575,15 @@ fn run_early(
                 | "Msix64"
                 | "MsiAMD64"
         ) {
+            fs::write(2, format!("[wxe-msi] an action changes {key} too late\n").as_bytes());
             return Err(50);
         }
         options.values.insert(key, value);
     }
-    fs::write(2, b"[wxe-msi] pre-cost actions completed\n");
+    if options.invalid_key(false).is_some() {
+        fs::write(2, b"[wxe-msi] an action made an unusable choice\n");
+        return Err(INVALID);
+    }
     Ok(())
 }
 
@@ -548,199 +634,6 @@ fn session_search(db: super::Streams, line: &str, drive: &str, response: &mut Ve
     Ok(())
 }
 
-// Resolve through the PE caller's registry view. Only the caller may open
-// the registered file. The server independently supplies its local type library.
-
-// Operation 12 consumes only the loaded PE's embedded SLTG resource. The
-// outer length is shared with operations 6/7/11. All sizes exclude framing.
-fn local_type_info(lib: &[u8], iid: &[u8; 16]) -> Option<Vec<u8>> {
-    let (id, major, minor, count) = crate::sltg::library_summary(lib)?;
-    let mut payload = id.to_vec();
-    payload.extend_from_slice(&major.to_le_bytes());
-    payload.extend_from_slice(&minor.to_le_bytes());
-    if *iid == [0; 16] {
-        payload.extend_from_slice(&count.to_le_bytes());
-    } else {
-        let abi = crate::automation_abi::encode_sltg_typeinfo(iid, lib)?;
-        let shape = crate::sltg::lookup_local(lib, iid)?;
-        payload.extend_from_slice(&(abi.len() as u32).to_le_bytes());
-        payload.extend_from_slice(&abi);
-        // lookup_local flattens inherited members and sorts them by slot.
-        // The ABI encoder has already verified a complete, contiguous table.
-        for (i, method) in shape.info.methods.iter().enumerate() {
-            if method.slot? as usize != shape.first as usize + i {
-                return None;
-            }
-            append_method_name(&mut payload, method.name)?;
-        }
-    }
-    Some(payload)
-}
-
-// For win32/typelib_own.h. Slot zero marks a method whose signature is not
-// supported there, which leaves the other methods usable.
-fn msft_type_info(lib: &[u8], iid: &[u8; 16]) -> Option<Vec<u8>> {
-    let (id, major, minor, count) = crate::msft::library_summary(lib)?;
-    let mut payload = id.to_vec();
-    payload.extend_from_slice(&major.to_le_bytes());
-    payload.extend_from_slice(&minor.to_le_bytes());
-    if *iid == [0; 16] {
-        payload.extend_from_slice(&count.to_le_bytes());
-        return Some(payload);
-    }
-    let (mut info, results) = crate::msft::lookup_local(lib, iid)?;
-    payload.extend_from_slice(&(info.methods.len() as u32).to_le_bytes());
-    for m in &mut info.methods {
-        // A typed result is an interface pointer that the caller releases.
-        if let Some(p) = m.arguments.last_mut() {
-            if (p.vt, p.pointers, p.flags) == (29, 2, 10) {
-                let target = results.iter().find(|r| Some(r.0) == m.slot)?.1;
-                let dispatch = crate::msft::lookup(lib, &target)
-                    .is_some_and(|i| i.kind == 4 || i.flags & 0x1040 != 0);
-                (p.vt, p.pointers) = (if dispatch { 9 } else { 13 }, 1);
-            }
-        }
-        let known = m.callconv == 4
-            && (m.result.vt, m.result.pointers) == (25, 0)
-            && m.arguments.len() <= 12
-            && m.arguments.iter().all(|p| match p.pointers {
-                0 | 1 if p.vt & 0x2000 != 0 => {
-                    matches!(p.vt & 0xfff, 2..=13 | 16..=23) && (p.pointers == 1 || p.flags & 2 == 0)
-                }
-                0 => matches!(p.vt, 2 | 3 | 6 | 8..=13 | 16..=23) && p.flags & 2 == 0,
-                1 => matches!(p.vt, 2..=13 | 16..=23),
-                _ => false,
-            });
-        let slot = m.slot.filter(|s| known && (7..=255).contains(s)).unwrap_or(0);
-        let arguments: &[_] = if known { &m.arguments } else { &[] };
-        payload.extend_from_slice(&m.dispid.to_le_bytes());
-        payload.extend_from_slice(&[slot as u8, m.invoke, arguments.len() as u8, 0]);
-        for p in arguments {
-            let words = p.stack_bytes.map_or(0, |b| b / 4) as u8;
-            let array = if p.vt & 0x2000 != 0 { 0x80 } else { 0 };
-            payload.extend_from_slice(&[p.vt as u8, p.flags as u8, p.pointers | array, words]);
-        }
-        append_method_name(&mut payload, m.name)?;
-    }
-    Some(payload)
-}
-
-fn append_method_name(payload: &mut Vec<u8>, name: &str) -> Option<()> {
-    if name.is_empty()
-        || !name.as_bytes().iter().all(u8::is_ascii_graphic)
-        || payload.len().checked_add(name.len())? >= 8192
-    {
-        return None;
-    }
-    payload.extend_from_slice(name.as_bytes());
-    payload.push(0);
-    Some(())
-}
-
-// Both endpoints derive the callback identity and layout independently.
-// Never accept a callback IID or a second type library from the peer.
-fn callback_info(lib: &[u8], iid: &[u8; 16], [slot, index]: [u8; 2]) -> Option<Vec<u8>> {
-    let target = crate::sltg::parameter_iid(lib, iid, slot, usize::from(index))?;
-    let shape = crate::sltg::lookup_local(lib, &target)?;
-    let abi = crate::automation_abi::encode(&target, &shape.info)?;
-    let mut payload = target.to_vec();
-    payload.extend_from_slice(&abi);
-    Some(payload)
-}
-
-fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
-    // Only 7 and 14 may request a registered client file. Callback operations
-    // 13 and 14 add a slot and parameter index after the parent IID.
-    let server = !matches!(op, 7 | 14);
-    let mut iid = [0u8; 16];
-    receive(&mut iid)?;
-    let mut selector = [0; 2];
-    let callback = matches!(op, 13 | 14);
-    if callback {
-        receive(&mut selector)?;
-    }
-    let len = if server {
-        if !(32..=1024 * 1024).contains(&size) {
-            return Err(INVALID);
-        }
-        size
-    } else {
-        if size != 0 {
-            return Err(INVALID);
-        }
-        let guid = crate::typelib::iid_text(&iid);
-        let path = crate::typelib::registered_path(&guid, |key, name| {
-            let full = format!(r"Software\Classes\{key}");
-            for (root, path) in [(1, full.as_str()), (0, key), (2, full.as_str())] {
-                let Some((kind, data)) = query_registry(root, path, name).ok()? else {
-                    continue;
-                };
-                if kind != 1 || data.len() % 2 != 0 {
-                    return None;
-                }
-                let units: Vec<_> = data
-                    .chunks_exact(2)
-                    .map(|w| u16::from_le_bytes([w[0], w[1]]))
-                    .collect();
-                return String::from_utf16(units.strip_suffix(&[0])?).ok();
-            }
-            None
-        })
-        .ok_or(FAILED)?;
-        let units: Vec<_> = path.encode_utf16().collect();
-        if units.len() >= 260 {
-            return Err(INVALID);
-        }
-        let mut query = 0x544c4201u32.to_le_bytes().to_vec();
-        query.extend_from_slice(&(units.len() as u32).to_le_bytes());
-        for u in units {
-            query.extend_from_slice(&u.to_le_bytes());
-        }
-        send(&query)?;
-        let mut n = [0; 4];
-        receive(&mut n)?;
-        let len = u32::from_le_bytes(n) as usize;
-        if !(32..=16 * 1024 * 1024).contains(&len) {
-            return Err(INVALID);
-        }
-        len
-    };
-    let mut data = vec![0; len];
-    receive(&mut data)?;
-    let lib = if server || data.starts_with(b"SLTG") || data.starts_with(b"MSFT") {
-        data.as_slice()
-    } else {
-        crate::typelib::resource(&data).ok_or(INVALID)?
-    };
-    let abi = if callback {
-        callback_info(lib, &iid, selector)
-    } else if op == 12 {
-        local_type_info(lib, &iid)
-    } else if op == 15 {
-        msft_type_info(lib, &iid)
-    } else if op == 16 {
-        crate::msft::lookup_apartment(lib, &iid)
-            .and_then(|(info, targets)| crate::apartment_abi::encode(&iid, &info, &targets))
-    } else if op == 11 && lib.starts_with(b"SLTG") {
-        crate::automation_abi::encode_sltg_local(&iid, lib)
-    } else if op == 11 && lib.starts_with(b"MSFT") {
-        crate::msft::lookup_local(lib, &iid)
-            .and_then(|(info, results)| crate::automation_abi::encode_local(&iid, &info, &results))
-    } else {
-        let info = if lib.starts_with(b"MSFT") {
-            crate::msft::lookup(lib, &iid)
-        } else {
-            crate::sltg::lookup(lib, &iid)
-        }
-        .ok_or(INVALID)?;
-        crate::automation_abi::encode(&iid, &info)
-    }
-    .ok_or(INVALID)?;
-    response.extend_from_slice(&(abi.len() as u32).to_le_bytes());
-    response.extend_from_slice(&abi);
-    Ok(())
-}
-
 fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     let mut header = [0; 8];
     receive(&mut header)?;
@@ -751,7 +644,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
     if matches!(op, 6 | 7 | 11..=16) && units == 0 {
-        return automation(response, size, op);
+        return type_info::automation(response, size, op);
     }
     let drive = crate::config::WxeConfig::defaults().drive_c;
     let mut large = None;
@@ -931,29 +824,6 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     })
 }
 
-// The first three fields of a product version take part in comparisons.
-fn version(text: &str) -> Option<[u32; 3]> {
-    let mut fields = [0; 3];
-    for (field, part) in fields.iter_mut().zip(text.split('.')) {
-        *field = part.parse().ok()?;
-    }
-    Some(fields)
-}
-
-/// Whether a row of the Upgrade table covers an installed version.
-fn upgrade_covers(found: &str, min: &str, max: &str, flags: usize) -> Option<bool> {
-    let found = version(found)?;
-    let above = min.is_empty() || {
-        let min = version(min)?;
-        found > min || (flags & 0x100 != 0 && found == min)
-    };
-    let below = max.is_empty() || {
-        let max = version(max)?;
-        found < max || (flags & 0x200 != 0 && found == max)
-    };
-    Some(above && below)
-}
-
 /// Visits the tables of every product with a cached package.
 fn each_product(
     drive: &str,
@@ -989,8 +859,8 @@ fn each_product(
     Ok(())
 }
 
-// Code, upgrade code and version of every product with a cached package.
-fn products(drive: &str) -> Result<Vec<[String; 3]>, u32> {
+// Every product with a cached package.
+fn products(drive: &str) -> Result<Vec<super::related::Product>, u32> {
     let mut result = Vec::new();
     each_product(drive, |db, pool| {
         result.push(
@@ -1002,23 +872,55 @@ fn products(drive: &str) -> Result<Vec<[String; 3]>, u32> {
     Ok(result)
 }
 
-/// Whether another product than `own` has this component.
-fn has_component(drive: &str, own: &str, id: &str) -> Result<bool, u32> {
-    let mut found = false;
+type Related = alloc::collections::BTreeMap<String, String>;
+
+/// Properties for the products that the Upgrade table names
+fn related(db: &super::Streams, drive: &str) -> Result<Related, u32> {
+    if db.get("!Upgrade").is_none_or(|table| table.is_empty()) {
+        return Ok(Related::new());
+    }
+    let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+    let own = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
+    super::related::detect(db, &pool, own, &products(drive)?).ok_or(BAD_PACKAGE)
+}
+
+/// The key path of a component of another product than `own`, or its folder.
+/// Without its receipt and tables the path stays empty.
+fn component_path(drive: &str, own: &str, id: &str, folder: bool) -> Result<Option<String>, u32> {
+    let mut product = None;
     each_product(drive, |db, pool| {
-        if installed_code(db, pool).is_some_and(|code| code.eq_ignore_ascii_case(own)) {
-            return Ok(());
-        }
         let table = db.get("!Component").map_or(&[][..], |t| &t[..]);
         let rows = table.len() / 12;
-        found |= (0..rows).any(|r| {
-            super::word(table, 2 * (rows + r))
-                .and_then(|i| pool.get(i))
-                .is_some_and(|other| other.eq_ignore_ascii_case(id))
-        });
+        let known = |code: &&str| {
+            !code.eq_ignore_ascii_case(own)
+                && (0..rows).any(|r| {
+                    super::word(table, 2 * (rows + r))
+                        .and_then(|i| pool.get(i))
+                        .is_some_and(|other| other.eq_ignore_ascii_case(id))
+                })
+        };
+        if let Some(code) = installed_code(db, pool).filter(known) {
+            product = Some(String::from(code));
+        }
         Ok(())
     })?;
-    Ok(found)
+    let Some(code) = product else { return Ok(None) };
+    let Some((_, data, selected)) = cached(drive, &code, false)? else { return Ok(None) };
+    let db = data.with_input(|source| super::query::tables(source, &code))?;
+    let mut options = super::options::Options::default();
+    restore_options(&mut options, &selected)?;
+    let Some(mut path) = super::component::key_path(&db, &options, id) else { return Ok(Some(String::new())) };
+    // A feature that was not chosen leaves no file.
+    let Some(host) = path.strip_prefix(r"C:\").map(|rel| format!("{drive}/{}", rel.replace('\\', "/"))) else {
+        return Ok(Some(String::new()));
+    };
+    if check(host.trim_end_matches('/'), path.ends_with('\\') as u32).is_none() {
+        return Ok(None);
+    }
+    if folder {
+        path.truncate(path.rfind('\\').map_or(0, |at| at + 1));
+    }
+    Ok(Some(path))
 }
 
 /// The searches of the AppSearch table. A repetition or a removal finds what
@@ -1032,45 +934,17 @@ fn search(
     let own = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
     super::appsearch::query(db, options, |root, key, name| {
         if root == super::appsearch::COMPONENT {
-            return Ok(has_component(drive, own, key)?.then(|| (0, Vec::new())));
+            let path = component_path(drive, own, key, !name.is_empty())?;
+            return Ok(path.map(|path| match path.as_str() {
+                "" => (0, Vec::new()),
+                path => (1, path.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()),
+            }));
+        }
+        if root == super::appsearch::TREE {
+            return Ok(super::live::find_file(drive, key, name).map(|path| (1, path)));
         }
         query_registry(root, key, name)
     })
-}
-
-fn restore_options(options: &mut super::options::Options, selected: &str) -> Result<(), u32> {
-    options.values.clear();
-    let mut fields = selected.split(';');
-    let local = fields.next().unwrap_or("");
-    let advertised = fields.next().unwrap_or("");
-    for field in fields {
-        let (id, path) = field.split_once('=').ok_or(FAILED)?;
-        if id == "ALLUSERS" {
-            options.values.insert(id.into(), path.into());
-            continue;
-        }
-        if id == "SourceDir" {
-            options.source = Some(path.into());
-            continue;
-        }
-        if id.starts_with(super::registry::Row::RECEIPT)
-            || super::folders::is_receipt(field)
-            || field == super::class_receipt::MARK
-        {
-            continue;
-        }
-        options
-            .values
-            .insert(id.into(), format!("C:\\{}", path.replace('/', "\\")));
-    }
-    if !local.is_empty() {
-        options.values.insert("ADDLOCAL".into(), local.into());
-    }
-    if !advertised.is_empty() {
-        options.values.insert("ADVERTISE".into(), advertised.into());
-    }
-    options.rows = stored_rows(selected).ok_or(FAILED)?;
-    Ok(())
 }
 
 /// A search may find the directory of an earlier installation. It counts like
@@ -1104,6 +978,28 @@ fn found_directories(
     Ok(())
 }
 
+/// An installed product stays where its records are.
+fn taken(
+    db: &super::Streams,
+    drive: &str,
+    previous: Option<&upgrade::Previous>,
+) -> Result<super::options::Taken, u32> {
+    use super::options::Taken;
+    let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+    let known = installed_code(db, &pool).map(|code| cached(drive, code, false)).transpose()?.flatten();
+    Ok(match known {
+        Some((dir, ..)) if dir.starts_with("MSI-") => Taken::Every,
+        Some(_) => Taken::Nothing,
+        None => {
+            let folders = fs::read_dir(&format!("{drive}/Program Files (x86)")).map_err(|_| FAILED)?;
+            // The product that this one replaces leaves its folder.
+            let left = previous.map(|old| cached(drive, old.code(), false)).transpose()?.flatten();
+            let left = left.map(|(dir, ..)| dir);
+            Taken::Folders(folders.map(|entry| entry.name).filter(|name| Some(name) != left.as_ref()).collect())
+        }
+    })
+}
+
 fn prepare(
     terminal: &mut Terminal,
     db: &super::Streams,
@@ -1132,6 +1028,7 @@ fn prepare(
         }
     }
     if op == 1 {
+        options.values.extend(related(db, drive)?);
         *previous = upgrade::related(db, drive, &mut options)?;
     }
     options.unrelated = true;
@@ -1178,6 +1075,7 @@ fn prepare(
     if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
         run_early(terminal, db, &mut options, op == 1, drive)?;
     }
+    options.taken = taken(db, drive, previous.as_ref())?;
     // A callback after publication can still fail outside both file journals.
     if previous.is_some() && !terminal.1.is_empty() {
         return Err(1638);
@@ -1248,6 +1146,8 @@ const READONLY: u32 = 0x5256473a;
 const LOCATION: u32 = 0x5256473b;
 const SIGNATURE: u32 = 0x5256473c;
 const STOP: u32 = 0x5256473d;
+const START: u32 = 0x5256473f;
+const CLEAR: u32 = 0x52564740;
 
 /// The directory of the package on the guest drive. Its cabinets are read
 /// with the identity of the caller, which already holds the package open.
@@ -1400,10 +1300,32 @@ fn font_values(fonts: &[super::font::Font], drive: &str) -> Result<Vec<super::re
         .collect()
 }
 
-/// Ask the caller to stop a service of the product and wait for its end.
-fn stop_service(name: &str) -> Result<(), u32> {
+/// Ask the caller to remove an older entry. It keeps the contents and puts
+/// them back when the installation fails.
+fn clear_registry(old: &super::cleanup::Obsolete) -> Result<(), u32> {
+    let name = old.name.as_deref().unwrap_or("");
+    let tree = if old.name.is_none() { 0x20 } else { 0 };
+    let mut request = Vec::new();
+    for field in [CLEAR, old.root | tree, old.key.len() as u32, name.len() as u32] {
+        request.extend_from_slice(&field.to_le_bytes());
+    }
+    for unit in old.key.encode_utf16().chain(name.encode_utf16()) {
+        request.extend_from_slice(&unit.to_le_bytes());
+    }
+    send(&request)?;
+    let mut reply = [0; 4];
+    receive(&mut reply)?;
+    if reply != [0; 4] {
+        fs::write(2, format!("[wxe-msi] the old key {} stays: {}\n", old.key, u32::from_le_bytes(reply)).as_bytes());
+        return Err(FAILED);
+    }
+    Ok(())
+}
+
+/// Ask the caller to start or stop a service of the product and wait for it.
+fn switch_service(name: &str, event: u32) -> Result<(), u32> {
     let units: Vec<u16> = name.encode_utf16().collect();
-    let mut request = STOP.to_le_bytes().to_vec();
+    let mut request = event.to_le_bytes().to_vec();
     request.extend_from_slice(&(units.len() as u32).to_le_bytes());
     for unit in units {
         request.extend_from_slice(&unit.to_le_bytes());
@@ -1497,6 +1419,7 @@ fn selection<T>(package: &super::Package<T>) -> Result<String, u32> {
         selected.push(';');
         selected.push_str(&row.receipt());
     }
+    selected.push_str(&super::live::receipt(&package.kept));
     if selected.len() - selection > 65536 {
         return Err(BAD_PACKAGE);
     }
@@ -1514,27 +1437,34 @@ fn complete<T: super::staged::Source>(
 ) -> Result<(), u32> {
     let mut selected = selection(&package)?;
     let mut verify = false;
-    if let Some((dir, code, stored)) = existing {
+    let mut undo = Vec::new();
+    if let Some((dir, code, whole)) = existing {
+        let (stored, digits) = super::ini::split(&whole);
+        undo = super::ini::undo(&package.ini, digits).ok_or(FAILED)?;
         if !package.code.eq_ignore_ascii_case(&code)
             || dir != package.directory
-            || !super::class_receipt::select(&mut selected, &mut package.registry, Some(&stored))
+            || !super::class_receipt::select(&mut selected, &mut package.registry, Some(stored))
         {
             return Err(FAILED);
         }
-    } else if let Some((dir, cached_source, stored)) = cached(drive, &package.code, false)? {
+        selected = whole;
+    } else if let Some((dir, cached_source, whole)) = cached(drive, &package.code, false)? {
         // ProductCode alone does not distinguish an identical repeat from a
         // different package. Keep conflicting versions and feature changes
         // out of the read-only maintenance path.
         if !cached_source.matches(source) || dir != package.directory {
             return Err(1638);
         }
-        if !super::class_receipt::select(&mut selected, &mut package.registry, Some(&stored)) {
+        let stored = super::ini::split(&whole).0;
+        if !super::class_receipt::select(&mut selected, &mut package.registry, Some(stored)) {
             fs::write(2, b"[wxe-msi] maintenance requires feature changes\n");
             return Err(1638);
         }
+        selected = whole;
         verify = true;
     } else {
         super::class_receipt::select(&mut selected, &mut package.registry, None);
+        super::ini::record(&mut selected, drive, &package.ini).ok_or(FAILED)?;
     }
     if op == 4 {
         if package.advertised.contains(&line) {
@@ -1547,6 +1477,10 @@ fn complete<T: super::staged::Source>(
         };
     }
     super::registry::shared_assignments(&mut package.registry);
+    if op == 2 {
+        let stays = |v: &super::registry::Value| package.lasting.iter().any(|l| l.same_place(v));
+        package.registry.retain(|v| !stays(v));
+    }
     if verify {
         super::staged::apply(&package, &drive, &selected, source, Mode::Verify, || false)
             .map_err(|_| FAILED)?;
@@ -1566,7 +1500,7 @@ fn complete<T: super::staged::Source>(
     let mut fonts = if op == 2 { font_values(&package.fonts, drive)? } else { Vec::new() };
     if op == 2 {
         for name in &package.services {
-            stop_service(name)?;
+            switch_service(name, STOP)?;
         }
     }
     let mut failure = FAILED;
@@ -1603,10 +1537,14 @@ fn complete<T: super::staged::Source>(
         }
         super::selfreg::apply(&package.selfreg, true, dispatch)?;
     }
+    let mut ini = super::ini::Originals::default();
     let result = (|| {
         if op == 2 {
             for path in &package.readonly {
                 file_request(path, READONLY, 2)?;
+            }
+            for change in &undo {
+                ini.change(drive, change).ok_or(FAILED)?;
             }
         }
         staged::apply_phased(
@@ -1649,6 +1587,18 @@ fn complete<T: super::staged::Source>(
                         Err(_) => return false,
                     }
                 }
+                let mut edits = super::ini::Pending::default();
+                if op == 1 {
+                    if package.obsolete.iter().any(|old| clear_registry(old).is_err()) {
+                        return false;
+                    }
+                    for change in &package.ini {
+                        if edits.0.change(drive, change).is_none() {
+                            fs::write(2, format!("[wxe-msi] could not change {}\n", change.path).as_bytes());
+                            return false;
+                        }
+                    }
+                }
                 let mut journal = super::registry::Journal::default();
                 if !journal.apply(&package.registry, op == 2, &mut update)
                     || !journal.apply(&fonts, op == 2, &mut update)
@@ -1656,11 +1606,23 @@ fn complete<T: super::staged::Source>(
                     return false;
                 }
                 if op == 1 {
+                    let mut started = 0;
                     let registered = super::selfreg::apply(&package.selfreg, false, dispatch);
                     let actions = registered.and_then(|_| {
-                        script.advance(deferred::Phase::Late, &mut run_deferred)
+                        script.advance(deferred::Phase::Late, &mut run_deferred)?;
+                        for (i, name) in package.started.iter().enumerate() {
+                            started = i + 1;
+                            switch_service(name, START).inspect_err(|_| {
+                                fs::write(2, format!("[wxe-msi] the service {name} does not start\n").as_bytes());
+                            })?;
+                        }
+                        script.finish(&mut run_deferred)
                     });
                     if let Err(status) = actions {
+                        // Its files are in use until it ends.
+                        for name in package.started[..started].iter().rev() {
+                            let _ = switch_service(name, STOP);
+                        }
                         if registered.is_ok() {
                             for path in package.selfreg.iter().rev() {
                                 let _ = dispatch(path, true);
@@ -1672,6 +1634,7 @@ fn complete<T: super::staged::Source>(
                     }
                 }
                 attributes.0 = &[];
+                edits.keep();
                 true
             },
         )
@@ -1681,6 +1644,7 @@ fn complete<T: super::staged::Source>(
         })
     })();
     if result.is_err() {
+        ini.restore();
         script.rollback(&mut run_deferred);
     }
     if op == 2 && result.is_err() {
@@ -1697,6 +1661,12 @@ fn complete<T: super::staged::Source>(
 }
 
 pub(crate) fn run() {
+    // This process starts without a place for its messages. A file of the
+    // package that got the free number would receive them.
+    let notes = fs::open("/dev/console", fs::O_WRITE);
+    if notes > 2 && notes != u32::MAX {
+        fs::close(notes);
+    }
     let mut response = Vec::new();
     let mut terminal = Terminal::default();
     let mut status = request(&mut terminal, &mut response).err().unwrap_or(0);
@@ -1723,19 +1693,6 @@ pub(crate) fn run() {
     if send(&status.to_le_bytes()).is_ok() && status == 0 {
         let _ = send(&response);
     }
-}
-
-#[cfg(test)]
-#[test]
-fn type_info_names_fit_payload_with_terminators() {
-    let mut payload = vec![0; 8187];
-    for bad in ["", "A\0B", "A B", "é", "ABCDE"] {
-        assert!(append_method_name(&mut payload, bad).is_none());
-        assert_eq!(payload.len(), 8187);
-    }
-    assert_eq!(append_method_name(&mut payload, "Read"), Some(()));
-    assert_eq!(&payload[8187..], b"Read\0");
-    assert!(append_method_name(&mut payload, "x").is_none());
 }
 
 #[cfg(test)]

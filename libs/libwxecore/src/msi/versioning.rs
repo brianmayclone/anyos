@@ -120,7 +120,7 @@ pub(super) fn image_version(data: &[u8]) -> Option<Version> {
 }
 
 #[cfg(not(feature = "host"))]
-fn file_version(path: &str) -> Option<Version> {
+pub(super) fn file_version(path: &str) -> Option<Version> {
     image_version(&read(path, MAX_IMAGE)?)
 }
 

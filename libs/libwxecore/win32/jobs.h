@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Win64 jobs for direct WXE children. A name leads to the same job again. The children lock protects
+// Jobs for direct WXE children. A name leads to the same job again. The children lock protects
 // membership and keeps process exit observation serialized with CloseHandle.
 // A job holds a child slot even after both public handles have been closed.
 enum { JOB_COUNT = 32, JOB_REF = 8, LIMIT_ACTIVE = 8, LIMIT_MEMORY = 0x100, LIMIT_DIE = 0x400,
@@ -15,13 +15,18 @@ typedef struct {
     uintptr_t self;    // this process, if it is a member
 } Job;
 // The kernel holds the limits of a member, see kernel/src/task/restriction.rs.
+#ifndef _M_IX86
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
+DISPATCH_IMPORT int WxeTerminateChild(uintptr_t, u32);
+#endif
+// JOBOBJECT_BASIC_LIMIT_INFORMATION and the extended one, in 32-bit words
+enum { WIDE = sizeof(void *) == 8, BASIC_BYTES = WIDE ? 64 : 48, EXTENDED_BYTES = WIDE ? 144 : 112,
+       FLAGS_AT = 4, MOST_AT = WIDE ? 10 : 7, MEMORY_AT = WIDE ? 28 : 24 };
 static Job jobs[JOB_COUNT];
 static u32 job_sequence;
 enum { JOIN_LIMITS = 6, LIMIT_COMMIT = 7, JOB_NEW = 9, JOB_JOIN, JOB_MOST, JOB_ACTIVE, JOB_END, JOB_CLOSE, JOB_RELEASE = 16, JOB_NAMED, JOB_END_OTHERS = 21 };
 
-DISPATCH_IMPORT int WxeTerminateChild(uintptr_t, u32);
-int PostQueuedCompletionStatus(uintptr_t, u32, uintptr_t, uintptr_t);
+int __stdcall PostQueuedCompletionStatus(uintptr_t, u32, uintptr_t, uintptr_t);
 
 static Job *job_lookup(uintptr_t handle) {
     Job *j = jobs + handle % JOB_COUNT;
@@ -101,10 +106,9 @@ int WIN(QueryInformationJobObject, 20)
 QueryInformationJobObject(uintptr_t handle, u32 cls, void *out, u32 size, u32 *written) {
     enter();
     Job *j = job_lookup(handle);
-    if (!j) return job_failure(6);
-    // Win64 JOBOBJECT_BASIC_LIMIT_INFORMATION and EXTENDED_LIMIT_INFORMATION,
-    // JOBOBJECT_BASIC_UI_RESTRICTIONS.
-    u32 need = cls == 2 ? 64 : cls == 9 ? 144 : cls == 4 ? 4 : 0;
+    if (!j) return job_failure(handle ? 6 : 5); // Zero asks for the job of this process.
+    // Class 4 is JOBOBJECT_BASIC_UI_RESTRICTIONS.
+    u32 need = cls == 2 ? BASIC_BYTES : cls == 9 ? EXTENDED_BYTES : cls == 4 ? 4 : 0;
     if (!need) return job_failure(50);
     if (!out || size < need) return job_failure(24);
     Job job = *j;
@@ -114,9 +118,9 @@ QueryInformationJobObject(uintptr_t handle, u32 cls, void *out, u32 size, u32 *w
     if (cls == 4) {
         fields[0] = job.ui;
     } else {
-        fields[4] = cls == 9 ? job.flags : job.flags & ~(u32)LIMIT_MEMORY;
-        fields[10] = job.most;
-        if (cls == 9) *(uint64_t *)(fields + 28) = job.memory;
+        fields[FLAGS_AT] = cls == 9 ? job.flags : job.flags & ~(u32)LIMIT_MEMORY;
+        fields[MOST_AT] = job.most;
+        if (cls == 9) *(uintptr_t *)(fields + MEMORY_AT) = (uintptr_t)job.memory;
     }
     if (written) *written = need;
     return 1;
@@ -138,16 +142,16 @@ SetInformationJobObject(uintptr_t handle, u32 cls, const void *input, u32 size) 
             if (children[i].job == handle)
                 PostQueuedCompletionStatus(j->port, 6, j->key, children[i].tid);
     } else if (cls == 2 || cls == 9) {
-        if (!input || size != (cls == 2 ? 64 : 144)) return job_failure(24);
+        if (!input || size != (cls == 2 ? BASIC_BYTES : EXTENDED_BYTES)) return job_failure(24);
         const u32 *fields = input;
-        u32 flags = fields[4];
+        u32 flags = fields[FLAGS_AT];
         // LIMIT_DIE asks for no error dialog after a crash. WXE never shows one.
         u32 known = LIMIT_ACTIVE | LIMIT_DIE | LIMIT_BREAKAWAY_OK | LIMIT_SILENT | KILL_ON_CLOSE | (cls == 9 ? LIMIT_MEMORY : 0);
         if (flags & ~known) return job_failure(50);
         Job next = *j;
         next.flags = flags;
-        next.most = flags & LIMIT_ACTIVE ? fields[10] : 0;
-        next.memory = flags & LIMIT_MEMORY ? *(const uint64_t *)(fields + 28) : 0;
+        next.most = flags & LIMIT_ACTIVE ? fields[MOST_AT] : 0;
+        next.memory = flags & LIMIT_MEMORY ? *(const uintptr_t *)(fields + MEMORY_AT) : 0;
         if (flags & LIMIT_MEMORY && !next.memory) return job_failure(87);
         // The kernel never loosens the limits of a running process.
         if (j->active && ((j->flags & ~flags & LIMIT_MEMORY) ||
@@ -175,7 +179,7 @@ SetInformationJobObject(uintptr_t handle, u32 cls, const void *input, u32 size) 
     return 1;
 }
 
-DISPATCH_IMPORT u32 NtTerminateProcess(uintptr_t, u32);
+DISPATCH_IMPORT u32 __stdcall NtTerminateProcess(uintptr_t, u32);
 // The record of a process. One whose thread handle is closed gets a new one.
 static Child *member_record(uintptr_t process) {
     u32 pid = WxeNativeProcessId(process);

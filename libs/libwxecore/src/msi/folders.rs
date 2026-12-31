@@ -51,7 +51,8 @@ pub(super) fn overrides<'a>(
     for row in 0..table.len() / 6 {
         let id = *pool.get(super::word(table, 2 * row)?)?;
         // Standard folders always follow the virtual shell namespace.
-        if canonical(id).is_some() {
+        // One of a merge module has its place from an action of the module.
+        if canonical(id) == Some(id) {
             continue;
         }
         if let Some(value) = values.get(id).filter(|v| !v.is_empty()) {

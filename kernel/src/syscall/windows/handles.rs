@@ -36,9 +36,10 @@ pub(super) fn is_object_handle(handle: u64) -> bool {
 }
 
 /// Place of a handle in a table. The two low bits are ignored, as in Windows.
-fn slot_index(tag: u64, handle: u64) -> Option<usize> {
-    let index = (handle.checked_sub(tag)? / STEP) as usize;
-    (index < MAX_SLOTS).then_some(index)
+/// The numbers of the other ABI mean the same places: a child knows a handle
+/// it inherits only by the number that its creator has for it.
+fn slot_index(handle: u64) -> Option<usize> {
+    is_object_handle(handle).then(|| ((handle - BASE32) / STEP) as usize % MAX_SLOTS)
 }
 
 fn slot_handle(tag: u64, index: usize) -> u64 {
@@ -215,7 +216,7 @@ pub(super) fn pipe_completion(end: &Arc<named_pipe::End>, bind: Option<[u64; 2]>
 }
 
 pub(super) fn open(obj: Object) -> u64 {
-    open_slot(obj, (base() == BASE64).then_some(false))
+    open_slot(obj, Some(false))
 }
 
 pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
@@ -228,7 +229,7 @@ pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
 // reports close-on-exec, the inverse of the Windows HANDLE_FLAG_INHERIT.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64> {
-    let index = slot_index(base(), handle)?;
+    let index = slot_index(handle)?;
     with_handles(|h| {
         let inherit = h.slots.get_mut(index)?.as_mut()?.inherit.as_mut()?;
         if op == 1 {
@@ -243,16 +244,7 @@ pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64>
 // A fresh process has an empty object table. Preserve handle values
 // (including gaps), sharing synchronization state and frames but no views.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u64]>) -> Result<(), &'static str> {
-    // The two ABIs encode object handles differently. A cross-ABI
-    // spawn still inherits native descriptors through InheritedFiles.
-    let tag = base();
-    if (tag == BASE32) != child_i386 {
-        if selected.is_some_and(|list| !list.is_empty()) {
-            return Err("wxe: incompatible handle list");
-        }
-        return Ok(());
-    }
+pub(crate) fn inherit_handles(child: u64, selected: Option<&[u64]>) -> Result<(), &'static str> {
     let parent = current_process_pd().ok_or("wxe: no parent address space")?;
     let uid = crate::task::scheduler::current_thread_uid();
     let mut processes = WXE_PROCESSES.lock();
@@ -264,14 +256,14 @@ pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u
     // must exist and still have HANDLE_FLAG_INHERIT at the point of copy.
     if let Some(list) = selected {
         for handle in list {
-            let idx = slot_index(tag, *handle).ok_or("wxe: invalid handle")?;
+            let idx = slot_index(*handle).ok_or("wxe: invalid handle")?;
             if !source.handles.slots.get(idx).is_some_and(eligible) {
                 return Err("wxe: non-inheritable handle");
             }
         }
     }
     let include = |(i, slot): (usize, &Option<Slot>)| {
-        eligible(slot) && selected.is_none_or(|list| list.iter().any(|h| slot_index(tag, *h) == Some(i)))
+        eligible(slot) && selected.is_none_or(|list| list.iter().any(|h| slot_index(*h) == Some(i)))
     };
     let Some(last) = source.handles.slots.iter().enumerate().rposition(include) else {
         return Ok(());
@@ -289,7 +281,7 @@ pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u
 }
 
 pub(super) fn lookup(handle: u64) -> Option<Object> {
-    let idx = slot_index(base(), handle)?;
+    let idx = slot_index(handle)?;
     let mut object = with_handles(|h| Some(h.slots.get(idx)?.as_ref()?.object.clone()))?;
     if let Object::Process { access, status, .. } = &mut object {
         if *access & DURING_CALL != 0 && !calls_now(status) {
@@ -328,8 +320,7 @@ pub(super) fn thread_id(handle: u64) -> Option<u32> {
 }
 
 pub(super) fn close(handle: u64) -> bool {
-    let tag = base();
-    with_handles(|h| h.slots.get_mut(slot_index(tag, handle)?)?.take()).is_some()
+    with_handles(|h| h.slots.get_mut(slot_index(handle)?)?.take()).is_some()
 }
 
 pub(super) const OPEN_PROCESS: u32 = 0x02dc;
@@ -654,9 +645,6 @@ impl Handles {
 /// and ask how it ended.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn open_child(pd: u64, foreign: bool) -> u64 {
-    if base() != BASE64 {
-        return 0;
-    }
     let found = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)
         .and_then(|p| Some((p.identity?.0, p.handles.status.clone())));
     let Some((pid, status)) = found else { return 0 };
@@ -711,10 +699,11 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
         }
         2 => {
             let state = status.load(Ordering::Acquire);
-            let code = if state & EXITED == 0 {
-                259 // STILL_ACTIVE
-            } else if state & EXIT_KNOWN != 0 {
+            // Whoever waits for the end of its output asks before it is gone.
+            let code = if state & EXIT_KNOWN != 0 {
                 state as u32
+            } else if state & EXITED == 0 {
+                259 // STILL_ACTIVE
             } else {
                 return fail(50); // No status available for an abnormal host exit.
             };
@@ -936,11 +925,7 @@ fn duplicate_between(
         NT_CURRENT_THREAD => return Err(50),
         _ => None,
     };
-    let tag = {
-        let table = WXE_PROCESSES.lock();
-        find(&table, &from.1).map(|i| tag_of(&table[i])).ok_or(5u32)?
-    };
-    let index = slot_index(tag, handle);
+    let index = slot_index(handle);
     if object.is_none() && index.is_none() {
         return Err(6);
     }
@@ -1108,12 +1093,8 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             return fail(87);
         }
         let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
-        if base() == BASE64 || matches!(kind, Kind::Thread | Kind::Section) {
-            // Same-ABI children retain the object and the reduced access mask.
-            inheritance = Some(inherit as u32 != 0);
-        } else if inherit as u32 != 0 {
-            return fail(50);
-        }
+        // Children retain the object and the reduced access mask.
+        inheritance = Some(inherit as u32 != 0);
         if flags & 2 == 0 { // DUPLICATE_SAME_ACCESS
             let Some(desired) = stack_arg(regs, 5).map(|n| kind.copied(n as u32)) else {
                 return fail(87);
@@ -1124,7 +1105,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             *access = desired;
         }
     }
-    if inheritance.is_none() && base() == BASE64 {
+    if inheritance.is_none() {
         inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v as u32 != 0));
     }
     let handle = open_slot(copy, inheritance);
@@ -1316,10 +1297,6 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         }
     };
     let ptr = if !opening && nameless(ptr, wide) { 0 } else { ptr };
-    let transferable = base() == BASE64 || ptr == 0 && matches!(kind, Kind::Mutex | Kind::Event);
-    if inherit && !transferable {
-        return fail(50);
-    }
     // The creator of an object holds every right. Otherwise its access list
     // decides, see named_object.
     let maximum = desired & security::MAXIMUM_ALLOWED;
@@ -1367,7 +1344,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         if let Err(error) = policy {
             return fail(error);
         }
-        let handle = open_slot(create().0, transferable.then_some(inherit));
+        let handle = open_slot(create().0, Some(inherit));
         return if handle == 0 { fail(8) } else { handle };
     }
     let name = match object_name(ptr, wide) {
@@ -1386,7 +1363,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         Err(error) => return fail(error),
     };
     let error = if existed && !opening { 183 } else { 0 };
-    let handle = open_slot(object, (base() == BASE64).then_some(inherit));
+    let handle = open_slot(object, Some(inherit));
     write_user_u32(
         last_error_address(),
         if handle == 0 { 8 } else { error },
