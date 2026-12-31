@@ -1576,6 +1576,7 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
             case 115: name = "OutputDebugStringW"; break;
             case 150: name = "wvsprintfW"; break;
             case 219: name = "QISearch"; break;
+            case 437: name = "IsOS"; break;
             default:
                 SetLastError(127);
                 return NULL;
