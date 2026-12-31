@@ -421,6 +421,10 @@ static API u32 build(void *adapter, u8 *p) {
 		if (AT(u32, w, 80)) return INVALID;
 		// The large one says nothing about it, and writes nothing.
 		if (gpusim_large && !AT(void *, p, 296)) return OK;
+		if (gpusim_large) {
+			if (AT(u32, p, 24) != 256) return INVALID;
+			for (u32 i = 0; i < 256; i++) AT(volatile u8 *, p, 16)[i] = 0;
+		}
 		for (u32 i = 0; i < AT(u32, w, 44); i++)
 			AT(u64 *, w, 16)[AT(u32, w, 40) + i] = own(entries[repeat ? 0 : i * 2], entries[repeat ? 1 : i * 2 + 1]);
 		return OK;
