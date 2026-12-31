@@ -10,6 +10,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Linux, Mac and Android programs
 
+- Linux programs that were installed without D-Bus have sound as well. Before, they started without it and nothing said why (#2493).
 - `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
 
 ### Desktop
