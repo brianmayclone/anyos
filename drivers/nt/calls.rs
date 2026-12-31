@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 const ENTRIES: usize = 1024;
 /// A driver that works calls thousands of times a second.
-const LINES: u32 = 3000;
+const LINES: u32 = 8000;
 
 struct Import {
     name: String,
@@ -75,6 +75,11 @@ unsafe extern "win64" fn show(number: u32, stack: *const u64) -> u64 {
             name, a(0), a(1), a(2), a(3), a(9), a(10), a(4)
         );
         // The text a driver writes for its developers often names the reason.
+        if name == "RtlInitUnicodeString" && a(1) != 0 {
+            let units = (0..80).map(|i| (a(1) as *const u16).add(i).read_unaligned()).take_while(|u| *u != 0);
+            let text: String = char::decode_utf16(units).map(|c| c.unwrap_or('?')).collect();
+            crate::serial_println!("NT call   name {}", text);
+        }
         if name == "EtwWrite" && a(3) <= 16 && a(9) != 0 {
             event(a(1) as *const u16, a(9) as *const [u64; 2], a(3) as usize);
         }
@@ -119,7 +124,12 @@ pub(super) fn follow(name: &str, target: u64) -> u64 {
     ON.store(true, Ordering::Relaxed);
     let end = &raw const __text_end as u64;
     let mut list = IMPORTS.lock();
-    if target >= end || list.len() == ENTRIES {
+    // These come between all others and say nothing.
+    const QUIET: [&str; 8] = [
+        "KeGetCurrentIrql", "KfRaiseIrql", "KeLowerIrql", "KeGetCurrentProcessorNumberEx", "PsGetCurrentProcessId",
+        "KeEnterCriticalRegion", "KeLeaveCriticalRegion", "KeQueryPerformanceCounter",
+    ];
+    if target >= end || list.len() == ENTRIES || QUIET.contains(&name) {
         return target;
     }
     list.push(Import { name: name.into(), target });

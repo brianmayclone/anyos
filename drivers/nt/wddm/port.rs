@@ -9,7 +9,7 @@ use super::{
 };
 use super::super::{
     context, executive, kernel, memory,
-    objects::unicode,
+    objects::{self, unicode},
     storport::{field, set},
     wdf::{self, call},
     wdm,
@@ -24,6 +24,7 @@ const NO_MEMORY: u32 = 0xc000_009a;
 const NOT_FOUND: u32 = 0xc000_0034;
 const LOADED: u32 = 0xc000_010e; // STATUS_IMAGE_ALREADY_LOADED
 const UNSUPPORTED: u32 = 0xc000_00bb;
+const DENIED: u32 = 0xc000_0022;
 const REVISION: u32 = 0xc000_0059; // STATUS_REVISION_MISMATCH
 
 /// Size of an IRP and of its one stack location
@@ -266,6 +267,25 @@ unsafe extern "win64" fn set_value(
     }
     OK
 }
+/// `IoCreateDeviceSecure`. Programs cannot open the device, so its access
+/// rules have no effect.
+#[allow(clippy::too_many_arguments)]
+unsafe extern "win64" fn new_device(
+    driver: u64, extra: u32, name: u64, kind: u32, characteristics: u32, exclusive: u8, _rules: u64,
+    _class: u64, out: *mut u64,
+) -> u32 {
+    if out.is_null() || extra > 1 << 20 {
+        return INVALID;
+    }
+    if name != 0 {
+        crate::serial_println!("NT display: driver made the device {}", unicode(name as *const u8));
+    }
+    objects::new_device(driver, extra, name, kind, characteristics, exclusive, out)
+}
+/// `IoValidateDeviceIoControlAccess`: no request comes from a program.
+extern "win64" fn no_access() -> u32 {
+    DENIED
+}
 unsafe extern "win64" fn routine_address(name: *const u8) -> u64 {
     kernel::routine(name, find)
 }
@@ -281,6 +301,8 @@ pub fn find(name: &str) -> Option<u64> {
         "IoBuildDeviceIoControlRequest" => build as *const () as usize,
         "IofCallDriver" => send as *const () as usize,
         "MmGetSystemRoutineAddress" => routine_address as *const () as usize,
+        "IoCreateDeviceSecure" => new_device as *const () as usize,
+        "IoValidateDeviceIoControlAccess" => no_access as *const () as usize,
         "IoEnumerateDeviceObjectList" => pcilist::all as *const () as usize,
         "IoGetDeviceProperty" => pcilist::property as *const () as usize,
         "ZwSetValueKey" => set_value as *const () as usize,

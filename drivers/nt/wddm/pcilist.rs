@@ -38,9 +38,18 @@ pub(super) fn open(name: &str) -> Option<u64> {
         return None;
     }
     let wanted = usize::from_str_radix(digits, 16).ok()?;
+    fill();
+    LIST.lock().get(wanted).map(|e| e.object)
+}
+/// The device object of this device
+pub(super) fn of(p: &PciDevice) -> Option<u64> {
+    fill();
+    LIST.lock().iter().find(|e| place(&e.device) == place(p)).map(|e| e.object)
+}
+fn fill() {
     let mut list = LIST.lock();
     if list.is_empty() {
-        let driver = unsafe { bus_driver() }?;
+        let Some(driver) = (unsafe { bus_driver() }) else { return };
         let mut last = driver;
         for device in pci::devices() {
             let object = memory::allocate(0x150);
@@ -62,7 +71,6 @@ pub(super) fn open(name: &str) -> Option<u64> {
             list.push(Box::new(Entry { object: object as u64, device }));
         }
     }
-    list.get(wanted).map(|e| e.object)
 }
 /// DRIVER_OBJECT of the PCI bus. All its entries lead to `dispatch`.
 unsafe fn bus_driver() -> Option<u64> {
