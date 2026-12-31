@@ -4,7 +4,7 @@ use crate::{app, commands, list, tr};
 use alloc::format;
 use anyos_std::{i18n, String};
 use libanyui_client as ui;
-use libsyslog::{crash, export, Level, Note, Origin, Record};
+use libsyslog::{crash, export, Key, Level, Note, Origin, Record};
 use ui::Widget;
 
 /// So many messages of one row are listed with their original text.
@@ -23,7 +23,7 @@ pub struct Details {
     original: ui::TextArea,
     open: bool,
     /// The row that is shown and its number of messages.
-    shown: Option<(u32, u32)>,
+    shown: Option<(Key, u32)>,
 }
 
 pub fn source_name(record: &Record) -> &'static str {
@@ -119,7 +119,8 @@ impl Details {
 pub fn show(row: Option<usize>) {
     let a = app();
     let group = row.and_then(|row| a.view.groups().get(row)).copied();
-    let shown = group.map(|g| (g.last, g.count));
+    let shown = group.map(|g| (a.store.records()[g.last as usize].key(), g.count));
+    a.list.chosen = shown.map(|(key, _)| key);
     a.details.empty.set_visible(group.is_none());
     a.details.page.set_visible(group.is_some());
     let Some(group) = group else {

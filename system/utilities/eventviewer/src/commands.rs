@@ -114,7 +114,8 @@ pub fn copy() {
 /// The program of the chosen row, in the box above the list.
 pub fn only_this_program() {
     let a = app();
-    let Some(record) = a.list.chosen(a).map(|i| a.store.records()[i as usize]) else { return };
+    let Some(group) = a.view.groups().get(a.list.grid.selected_row() as usize) else { return };
+    let record = &a.store.records()[group.last as usize];
     let Some(at) = a.programs.iter().position(|&p| p == record.program_id()) else { return };
     a.program.set_selected_index(at as u32 + 1);
     a.filter.program = Some(record.program_id());

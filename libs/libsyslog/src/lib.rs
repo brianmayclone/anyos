@@ -24,5 +24,5 @@ pub use explain::Note;
 pub use line::Level;
 pub use origin::Origin;
 pub use stamp::Stamp;
-pub use store::{Record, Store};
+pub use store::{Key, Record, Store};
 pub use view::{Filter, Group, Section, View};

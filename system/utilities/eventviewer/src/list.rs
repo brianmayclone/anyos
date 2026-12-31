@@ -1,11 +1,11 @@
 //! The list in the middle. It knows how many rows there are, but only the
 //! visible ones have texts, so a full log costs no more than a short one.
-use crate::{app, details, App};
+use crate::{app, details};
 use alloc::format;
 use anyos_std::{i18n, String, Vec};
 use core::ops::Range;
 use libanyui_client as ui;
-use libsyslog::{Level, Note, Record, Store};
+use libsyslog::{Key, Level, Note, Record, Store};
 use ui::Widget;
 
 const ROW_H: u32 = 26;
@@ -17,9 +17,9 @@ pub struct List {
     /// Rows that have texts now.
     filled: Range<usize>,
     /// Stay at the newest message when others arrive.
-    pub follow: bool,
-    /// Where the user has scrolled to.
-    pub place: u32,
+    follow: bool,
+    /// The chosen message.
+    pub chosen: Option<Key>,
     /// Height and rows at the last look, to tell scrolling from growing.
     size: (u32, usize),
     pub generation: u32,
@@ -86,12 +86,7 @@ impl List {
             _ => {}
         });
         grid.set_context_menu(&menu);
-        List { grid, filled: 0..0, follow: true, place: 0, size: (0, 0), generation: 0 }
-    }
-
-    /// Number of the newest message in the chosen row.
-    pub fn chosen(&self, a: &App) -> Option<u32> {
-        a.view.groups().get(self.grid.selected_row() as usize).map(|g| g.last)
+        List { grid, filled: 0..0, follow: true, chosen: None, size: (0, 0), generation: 0 }
     }
 
     fn visible_height(&self) -> u32 {
@@ -110,15 +105,14 @@ fn shown() {
     let size = (list.visible_height(), rows);
     if core::mem::replace(&mut list.size, size) == size {
         // Only the user can have scrolled. At the end the list follows again.
-        list.place = list.grid.scroll_offset();
-        list.follow = list.place + ROW_H / 2 >= list.bottom(rows);
+        list.follow = list.grid.scroll_offset() + ROW_H / 2 >= list.bottom(rows);
     } else if list.follow {
         list.grid.set_scroll_offset(list.bottom(rows));
     }
     fill(false);
 }
 
-pub fn fill(again: bool) {
+fn fill(again: bool) {
     let a = app();
     let rows = a.view.groups().len();
     let first = (a.list.grid.scroll_offset() / ROW_H) as usize;
@@ -167,21 +161,33 @@ pub fn grown() {
     }
 }
 
-/// All rows are new. `chosen` is the message that was selected before.
-pub fn rebuilt(chosen: Option<u32>) {
+/// All rows are new. The chosen message stays chosen if it is still there.
+/// With `stay` the visible part does not move, as the user has changed nothing.
+pub fn rebuilt(stay: bool) {
     let a = app();
+    let (key, follow, offset) = (a.list.chosen, a.list.follow, a.list.grid.scroll_offset());
+    let before = a.list.grid.selected_row();
     a.list.generation = a.store.generation();
     a.list.grid.set_selected_row(u32::MAX);
     // Texts of the former rows.
     a.list.grid.set_row_count(0);
     a.list.filled = 0..0;
-    let row = chosen.and_then(|record| a.view.groups().iter().position(|g| (g.first..=g.last).contains(&record) && g.last == record));
-    a.list.follow = row.is_none();
+    let row = key.and_then(|key| a.view.row_of(&a.store, key));
+    a.list.follow = if stay { follow } else { row.is_none() };
     set_rows();
     if let Some(row) = row {
         a.list.grid.set_selected_row(row as u32);
-        fill(true);
     }
+    if stay {
+        let bottom = a.list.bottom(a.view.groups().len());
+        let place = match row {
+            _ if follow => bottom,
+            Some(row) => (row as u32 * ROW_H + offset).saturating_sub(before * ROW_H),
+            None => offset,
+        };
+        a.list.grid.set_scroll_offset(place.min(bottom));
+    }
+    fill(true);
     details::show(row);
 }
 

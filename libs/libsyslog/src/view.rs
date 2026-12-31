@@ -148,6 +148,16 @@ impl View {
         changed
     }
 
+    /// The row that counts this message.
+    pub fn row_of(&self, store: &Store, key: crate::Key) -> Option<usize> {
+        let at = store.records().iter().rposition(|r| r.key() == key)?;
+        let record = &store.records()[at];
+        self.groups.iter().rposition(|g| {
+            let last = g.last as usize;
+            last == at || (g.count > 1 && (g.first as usize..last).contains(&at) && store.same(&store.records()[last], record))
+        })
+    }
+
     /// The messages of a row, the newest first.
     pub fn members<'a>(&self, store: &'a Store, filter: &'a Filter, group: Group) -> impl Iterator<Item = &'a Record> + 'a {
         let range = store.records().get(group.first as usize..=group.last as usize).unwrap_or(&[]);

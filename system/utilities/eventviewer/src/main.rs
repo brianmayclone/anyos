@@ -61,42 +61,52 @@ pub fn now() -> Stamp {
     Stamp::new(t.year as u32, t.month as u32, t.day as u32, t.hour as u32, t.minute as u32, t.second as u32).unwrap_or_default()
 }
 
-/// The chosen filter changed: look through all messages again.
-fn refilter() {
-    let a = app();
+/// The start of the chosen time, seen from now.
+fn since(period: u32) -> Option<Stamp> {
     let now = now();
-    a.filter.since = match a.period {
+    match period {
         1 => Some(now.minus(3600)),
         2 => Some(now.day_start()),
         3 => Some(now.minus(libsyslog::stamp::DAY)),
         4 => Some(now.minus(7 * libsyslog::stamp::DAY)),
         _ => None,
-    };
-    let chosen = a.list.chosen(a);
+    }
+}
+
+/// The chosen filter changed: look through all messages again.
+fn refilter() {
+    app().filter.since = since(app().period);
+    filtered(false);
+}
+
+fn filtered(stay: bool) {
+    let a = app();
     a.view.clear();
     a.view.update(&a.store, &a.filter);
-    list::rebuilt(chosen);
+    list::rebuilt(stay);
     refresh_status();
+}
+
+/// "Last hour" and "Today" move on while the window is open.
+fn time_passes() {
+    let a = app();
+    let since = since(a.period);
+    if let (Some(new), Some(old)) = (since, a.filter.since) {
+        if new.0.abs_diff(old.0) >= 60 {
+            a.filter.since = since;
+            filtered(true);
+        }
+    }
 }
 
 /// Shows what the store has got since the last call.
 fn show_new() {
     let a = app();
     // Messages have new numbers after the oldest were left out or a report was
-    // put between them. The former choice would then be another message.
+    // put between them. All rows are then others.
     let moved = a.store.generation() != a.list.generation;
-    let follow = a.list.follow;
     a.view.update(&a.store, &a.filter);
-    if moved {
-        list::rebuilt(None);
-        if !follow {
-            a.list.follow = false;
-            a.list.grid.set_scroll_offset(a.list.place);
-            list::fill(true);
-        }
-    } else {
-        list::grown();
-    }
+    if moved { list::rebuilt(true) } else { list::grown() }
     a.sidebar.update(&a.store);
     fill_programs();
     refresh_status();
@@ -156,6 +166,7 @@ fn look() {
         }
         libsyslog::follow::Outcome::Nothing | libsyslog::follow::Outcome::Missing => {}
     }
+    time_passes();
 }
 
 /// Reads everything anew.
