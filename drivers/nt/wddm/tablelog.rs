@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT
+//! In a trace: whether page tables that the driver writes through the processor hold
+//! afterwards what they shall. A driver that says yes and writes nothing leaves a card
+//! that fails at the first work, and says nothing about why.
+use super::{
+    abi_full::Place,
+    memory::abi::{mode, operation, Entry, MapWindow, Paging},
+};
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+const WORDS: usize = 512;
+const LINES: u32 = 60;
+
+/// The first page of a table that was to get a valid entry, looked at again later
+static LAST: AtomicU64 = AtomicU64::new(0);
+
+/// A page of a table before a call
+pub(super) struct Before {
+    table: u64,
+    words: Vec<u64>,
+}
+
+/// Only for addresses of the window that the engine keeps open for its tables.
+unsafe fn read(table: u64) -> Vec<u64> {
+    (0..WORDS).map(|i| (table as *const u64).add(i).read_volatile()).collect()
+}
+fn filled(words: &[u64]) -> usize {
+    words.iter().filter(|w| **w != 0).count()
+}
+
+/// Whether writes of the processor stay there at all. The first call empties this table,
+/// and the card does not know it yet.
+unsafe fn try_window(table: u64) {
+    const PATTERN: u64 = 0x5a5a_1234_a5a5_4320;
+    let word = (table as *mut u64).add(WORDS - 1);
+    let old = word.read_volatile();
+    word.write_volatile(PATTERN);
+    core::sync::atomic::fence(Ordering::SeqCst);
+    let seen = word.read_volatile();
+    word.write_volatile(old);
+    crate::serial_println!("NT display: window had {:#x}, took {:#x}: {}", old, seen, seen == PATTERN);
+}
+
+pub(super) unsafe fn before(function: &Place, argument: u64) -> Option<Before> {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    match function {
+        Place::MapCpuHostAperture => {
+            let wish = &*(argument as *const MapWindow);
+            let last = (wish.count as usize).checked_sub(1)?;
+            let (window, memory) = (wish.window as *const u32, wish.memory as *const u64);
+            crate::serial_println!(
+                "NT display: window pages {:#x} to {:#x} show pages {:#x} to {:#x} of segment {}",
+                *window, *window.add(last), *memory, *memory.add(last), wish.segment
+            );
+            None
+        }
+        Place::BuildPagingBuffer => {
+            let paging = &*(argument as *const Paging);
+            if paging.operation != operation::UPDATE_TABLE {
+                return None;
+            }
+            let update = &paging.work.update;
+            if update.mode != mode::PROCESSOR || TOLD.fetch_add(1, Ordering::Relaxed) >= LINES {
+                return None;
+            }
+            let table = (&raw const update.table).cast::<u64>().read_unaligned();
+            let entry = (update.entries as *const Entry).read();
+            crate::serial_println!(
+                "NT display: table {:#x} level {} from {:#x} count {:#x} flags {:#x} process {:#x} for {:#x}: {:x?}",
+                table, update.level, update.first, update.count, update.flags, update.process, update.first_address, entry
+            );
+            if entry.flags & 1 != 0 {
+                LAST.store(table, Ordering::Relaxed);
+            }
+            static TRIED: AtomicU32 = AtomicU32::new(0);
+            if TRIED.fetch_add(1, Ordering::Relaxed) == 0 {
+                try_window(table);
+            }
+            Some(Before { table, words: read(table) })
+        }
+        _ => None,
+    }
+}
+
+pub(super) unsafe fn after(function: &Place, before: Option<Before>) {
+    static AGAIN: AtomicU32 = AtomicU32::new(0);
+    if let Some(Before { table, words }) = before {
+        let now = read(table);
+        let changed = (0..WORDS).find(|i| words[*i] != now[*i]);
+        crate::serial_println!(
+            "NT display: table {:#x} had {} words, has {}, first change {:x?}",
+            table, filled(&words), filled(&now), changed.map(|i| (i, now[i]))
+        );
+    }
+    let table = LAST.load(Ordering::Relaxed);
+    // Only for the first engine: a later one has another window.
+    if matches!(function, Place::CreateContext | Place::SetRootPageTable) && table != 0 && AGAIN.fetch_add(1, Ordering::Relaxed) < 2 {
+        crate::serial_println!("NT display: after {:?} table {:#x} has {} words", function, table, filled(&read(table)));
+    }
+}
