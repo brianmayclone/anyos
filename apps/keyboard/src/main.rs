@@ -218,7 +218,7 @@ fn load_layout_chars(layout_id: u32) {
         2 => (CH_NORMAL, CH_SHIFT),
         3 => (FR_NORMAL, FR_SHIFT),
         4 => (PL_NORMAL, PL_SHIFT),
-        5 => (ES_NORMAL, ES_SHIFT),
+        5 => (ES.normal, ES.shift),
         _ => (US_NORMAL, US_SHIFT),
     };
     unsafe {
@@ -912,40 +912,4 @@ const FR_SHIFT: [char; 128] = layout_table(&[
 const PL_NORMAL: [char; 128] = US_NORMAL;
 const PL_SHIFT: [char; 128] = US_SHIFT;
 
-const ES_NORMAL: [char; 128] = {
-    let mut m = US_NORMAL;
-    m[0x0c] = '\'';
-    m[0x0d] = '¡';
-    m[0x1a] = '`';
-    m[0x1b] = '+';
-    m[0x27] = 'ñ';
-    m[0x28] = '´';
-    m[0x29] = 'º';
-    m[0x2b] = 'ç';
-    m[0x35] = '-';
-    m[0x56] = '<';
-    m
-};
-const ES_SHIFT: [char; 128] = {
-    let mut m = US_SHIFT;
-    m[0x03] = '"';
-    m[0x04] = '·';
-    m[0x07] = '&';
-    m[0x08] = '/';
-    m[0x09] = '(';
-    m[0x0a] = ')';
-    m[0x0b] = '=';
-    m[0x0c] = '?';
-    m[0x0d] = '¿';
-    m[0x1a] = '^';
-    m[0x1b] = '*';
-    m[0x27] = 'Ñ';
-    m[0x28] = '¨';
-    m[0x29] = 'ª';
-    m[0x2b] = 'Ç';
-    m[0x33] = ';';
-    m[0x34] = ':';
-    m[0x35] = '_';
-    m[0x56] = '>';
-    m
-};
+const ES: libkeymap::KeyboardLayout = libkeymap::spanish(US_NORMAL, US_SHIFT);

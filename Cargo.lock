@@ -257,6 +257,7 @@ dependencies = [
  "libgpu_abi",
  "libinf",
  "libiso",
+ "libkeymap",
  "libregstore",
  "libuserdirs",
  "libwifi",
@@ -1965,6 +1966,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libkeymap",
 ]
 
 [[package]]
@@ -2300,6 +2302,10 @@ dependencies = [
  "anyos_std",
  "libmachine",
 ]
+
+[[package]]
+name = "libkeymap"
+version = "0.1.0"
 
 [[package]]
 name = "libkeyring"
@@ -2728,6 +2734,7 @@ dependencies = [
  "libconf_schema",
  "libhttp_client",
  "libhttps",
+ "libkeymap",
  "libpeinfo",
  "libshelllink",
  "libtls",

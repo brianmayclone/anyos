@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Build a reverse index from anyOS's printable PS/2 layout layers for the
-// two Windows ABIs. The layout files only need this data type at build time.
-struct KeyboardLayout {
-    normal: [char; 128],
-    shift: [char; 128],
-    altgr: [char; 128],
-    shift_altgr: [char; 128],
-}
+// two Windows ABIs.
+use libkeymap::KeyboardLayout;
+
+static LAYOUT_ES: KeyboardLayout = libkeymap::spanish(us::LAYOUT_US.normal, us::LAYOUT_US.shift);
 #[path = "../../kernel/src/drivers/input/layout/ch.rs"]
 mod ch;
 #[path = "../../kernel/src/drivers/input/layout/de.rs"]
 mod de;
-#[path = "../../kernel/src/drivers/input/layout/es.rs"]
-mod es;
 #[path = "../../kernel/src/drivers/input/layout/fr.rs"]
 mod fr;
 #[path = "../../kernel/src/drivers/input/layout/pl.rs"]
@@ -40,7 +35,7 @@ pub fn generate() {
         (0x0807, &ch::LAYOUT_CH),
         (0x040c, &fr::LAYOUT_FR),
         (0x0415, &pl::LAYOUT_PL),
-        (0x040a, &es::LAYOUT_ES),
+        (0x040a, &LAYOUT_ES),
     ]
     .into_iter()
     .enumerate()

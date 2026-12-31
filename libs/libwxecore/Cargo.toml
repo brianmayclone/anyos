@@ -25,6 +25,7 @@ host = ["libanyui_client/host", "anyos_std/host", "libconf_schema/host", "libhtt
 name = "libwxecore"
 
 [build-dependencies]
+libkeymap = { path = "../libkeymap" }
 # Both lists belong together.
 webpki-roots = "=1.0.12"
 webpki-root-certs = "=1.0.12"

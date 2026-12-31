@@ -12,7 +12,6 @@
 
 mod ch;
 mod de;
-mod es;
 mod fr;
 mod pl;
 mod us;
@@ -76,13 +75,9 @@ pub static LAYOUT_INFOS: [LayoutInfo; LAYOUT_COUNT] = [
     },
 ];
 
-/// A keyboard layout: 4 layers of 128 chars each, indexed by PS/2 scancode.
-pub struct KeyboardLayout {
-    pub normal: [char; 128],
-    pub shift: [char; 128],
-    pub altgr: [char; 128],
-    pub shift_altgr: [char; 128],
-}
+pub use libkeymap::KeyboardLayout;
+
+static LAYOUT_ES: KeyboardLayout = libkeymap::spanish(us::LAYOUT_US.normal, us::LAYOUT_US.shift);
 
 /// Currently active keyboard layout.
 static ACTIVE_LAYOUT: Spinlock<LayoutId> = Spinlock::new(LayoutId::UsQwerty);
@@ -114,7 +109,7 @@ fn layout_from_id(id: LayoutId) -> &'static KeyboardLayout {
         LayoutId::DeCh => &ch::LAYOUT_CH,
         LayoutId::FrFr => &fr::LAYOUT_FR,
         LayoutId::PlPl => &pl::LAYOUT_PL,
-        LayoutId::EsEs => &es::LAYOUT_ES,
+        LayoutId::EsEs => &LAYOUT_ES,
     }
 }
 

@@ -386,6 +386,8 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.c" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.gradle" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.sed"
   "${CMAKE_SOURCE_DIR}/libs/libgl/src/rasterizer/terrain.glsl"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/build.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwxecore/keyboard_tables.rs"
+  "${CMAKE_SOURCE_DIR}/kernel/src/drivers/input/layout/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/msvcrt.asm"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/win32/*.asm"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/*.h"

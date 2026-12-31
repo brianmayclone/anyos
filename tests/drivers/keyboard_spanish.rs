@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! Host checks of the shared PS/2 and USB HID layout, without a device.
 #![allow(dead_code)]
+extern crate self as libkeymap;
+#[path = "../../libs/libkeymap/src/lib.rs"]
+mod tables;
+pub use tables::{spanish, KeyboardLayout};
+
 mod sync {
     pub mod spinlock {
         pub struct Spinlock<T>(std::sync::Mutex<T>);
