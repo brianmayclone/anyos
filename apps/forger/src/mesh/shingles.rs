@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 
 use super::vegetation::{hash, unit};
-use super::{push_vertex, CHUNK_X, CHUNK_Z};
+use super::{push_vertex, MaskCell, CHUNK_X, CHUNK_Z, FACE_LIGHT};
 use crate::block;
 use crate::math::*;
 use crate::textures;
@@ -89,6 +89,26 @@ fn ends(step: &impl Fn(usize, i32) -> Option<i32>, axis: usize, way: i32) -> boo
     n < REACH && behind == Some(n - 1)
 }
 
+/// What the wall below a roof is made of. Roofs are two blocks thick, and the
+/// lower one would show as a step in the gable.
+fn lining(world: &World, [x, z]: [i32; 2], p: &Pitch) -> Option<block::Id> {
+    let below = |down: i32| world.seen(x, p.y - down, z);
+    let id = if below(1) == p.id { below(2) } else { below(1) };
+    (id != block::AIR && !block::is_shaped(id) && !block::is_transparent(id)).then(|| textures::face_block_id(id, textures::Face::North))
+}
+
+/// A side of the lower block of a roof looks like the wall where it belongs to
+/// a gable.
+pub(super) fn clad(world: &World, slopes: &[([i32; 2], Pitch)], [x, y, z]: [i32; 3], mut cell: MaskCell) -> MaskCell {
+    if made_of(cell.block_id) {
+        // Sides that look along the ridge.
+        let ends = |p: &Pitch| (cell.face >= 4) == (p.axis == 0);
+        let own = slopes.iter().find(|(at, p)| *at == [x, z] && p.y == y + 1 && p.id == cell.block_id && ends(p));
+        cell.tex_id = own.and_then(|(_, p)| lining(world, [x, z], p)).unwrap_or(cell.tex_id);
+    }
+    cell
+}
+
 struct Roofer<'a> {
     out: &'a mut Vec<f32>,
     foot: V3,
@@ -148,11 +168,35 @@ impl Roofer<'_> {
         }
     }
 
+    /// The wall under the roof goes on up to the shingles.
+    fn wall(&mut self, p: &Pitch, r: f32, forward: bool, above: f32, tile: block::Id) {
+        let (u0, v0, u1, v1) = textures::block_uv(tile);
+        let normal = self.turn([0.0, 0.0, if forward { 1.0 } else { -1.0 }]);
+        let light = FACE_LIGHT[if self.axis == 0 { 4 } else { 2 }];
+        for [a, b] in [[0.0, 0.5], [0.5, 1.0]] {
+            let top = [p.at(a) + above, p.at(b) + above];
+            // A tile ends with its cell, the next one begins above it.
+            for floor in [0.0, 1.0] {
+                let [ha, hb] = top.map(|h| h.clamp(floor, floor + 1.0));
+                if ha.max(hb) - floor < 0.001 {
+                    continue;
+                }
+                let points = [[a, floor, r], [b, floor, r], [b, hb, r], [a, ha, r]].map(|q: V3| {
+                    (add(self.foot, self.turn(q)), (-(u0 + (u1 - u0) * q[0]), v1 + (v0 - v1) * (q[1] - floor)))
+                });
+                let front = dot(cross(sub(points[1].0, points[0].0), sub(points[2].0, points[0].0)), normal) > 0.0;
+                for k in if front { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] } {
+                    push_vertex(self.out, points[k].0, points[k].1, light, normal, 0.0);
+                }
+            }
+        }
+    }
+
     /// The outline of the roof between two heights, seen along the ridge.
-    fn gable(&mut self, p: &Pitch, r: f32, forward: bool, below: Option<f32>, above: f32, tile: block::Id) {
+    fn gable(&mut self, p: &Pitch, r: f32, forward: bool, above: f32, tile: block::Id) {
         let normal = [0.0, 0.0, if forward { 1.0 } else { -1.0 }];
         for [a, b] in [[0.0, 0.5], [0.5, 1.0]] {
-            let foot = |s: f32| below.unwrap_or(p.at(s) - THICK).min(p.at(s) + above);
+            let foot = |s: f32| p.at(s) - THICK;
             let points = [[a, foot(a), r], [b, foot(b), r], [b, p.at(b) + above, r], [a, p.at(a) + above, r]];
             self.piece(&points, normal, tile, 0.9, [0.0, 0.0], 0);
         }
@@ -193,20 +237,21 @@ pub fn build(world: &World, slopes: &[([i32; 2], Pitch)], layers: &mut [Vec<f32>
             }
         }
         let held = holds(0, 0, p.y);
+        let wall = lining(world, [x, z], &p).unwrap_or(p.id);
         for (r, n) in [(0.0, -1), (1.0, 1)] {
             let beside = next(0, n).filter(|b| b.y == p.y && b.axis == p.axis && b.high == p.high);
             if beside.is_none() {
                 // The gable: closed down to the wall, and a board before it.
                 if held {
-                    on.gable(&p, r, n > 0, Some(0.0), 0.0, p.id);
+                    on.wall(&p, r, n > 0, 0.0, wall);
                 }
-                on.gable(&p, r + n as f32 * 0.05, n > 0, None, 0.1, block::WOOD_LOG);
+                on.gable(&p, r + n as f32 * 0.05, n > 0, 0.1, block::WOOD_LOG);
                 for [a, b] in [[0.0, 0.5], [0.5, 1.0]] {
                     let edge = [r, r + n as f32 * 0.05];
                     on.piece(&[[a, p.at(a) + 0.1, edge[0]], [b, p.at(b) + 0.1, edge[0]], [b, p.at(b) + 0.1, edge[1]], [a, p.at(a) + 0.1, edge[1]]], [0.0, 1.0, 0.0], block::WOOD_LOG, 0.9, [0.0, 0.0], 0);
                 }
             } else if held && !holds(0, n, p.y) {
-                on.gable(&p, r, n > 0, Some(0.0), -THICK, p.id);
+                on.wall(&p, r, n > 0, -THICK, wall);
             }
         }
         for (s, n) in [(0.0, -1), (1.0, 1)] {

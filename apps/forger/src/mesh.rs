@@ -338,8 +338,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
@@ -394,8 +394,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
