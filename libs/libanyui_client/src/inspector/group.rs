@@ -21,7 +21,7 @@ pub struct Group {
 }
 
 impl Group {
-    pub(super) fn new(page: &View, title: &str, open: bool) -> Self {
+    pub(super) fn new(page: &View, title: &str, open: bool, first: bool) -> Self {
         let header = Expander::new(title);
         header.set_dock(DOCK_TOP);
         header.set_size(200, 32);
@@ -36,12 +36,13 @@ impl Group {
         body.set_visible(open);
         let rule = View::new();
         rule.set_dock(DOCK_TOP);
-        rule.set_size(200, 1);
-        rule.set_margin(16, 4, 16, 0);
+        rule.set_size(200, !first as u32);
+        rule.set_margin(16, if first { 0 } else { 4 }, 16, 0);
         rule.set_color(theme::colors().separator);
+        // It parts this group from the one before.
+        page.add(&rule);
         page.add(&header);
         page.add(&body);
-        page.add(&rule);
         let shown = Rc::new(Cell::new(true));
         let (own, still) = (body.clone(), shown.clone());
         header.on_toggled(move |event| own.set_visible(event.checked && still.get()));

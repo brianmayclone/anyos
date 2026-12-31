@@ -9930,5 +9930,7 @@
   "Show values": "Werte anzeigen",
   "Fewer decimals": "Weniger Nachkommastellen",
   "Formulas on other sheets lose what they take from it.": "Formeln auf anderen Blättern verlieren, was sie von dort holen.",
-  "Several values": "Mehrere Werte"
+  "Several values": "Mehrere Werte",
+  "Pictures that are not part of the copy": "Bilder, die nicht mitkopiert wurden",
+  "The end of a very long text": "Das Ende eines sehr langen Textes"
 }

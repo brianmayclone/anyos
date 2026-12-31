@@ -53,7 +53,15 @@ from the network.
 | `libs/libpages` | Scrolled view with pages and thumbnails, shared with the PDF Editor |
 | `libs/libpdfpages`, `libs/libpdfdesk` | PDF files in that view, their bar and menus |
 | `libs/libdocx`, `libs/libmsdoc`, `libs/libodt`, `libs/librtfdoc` | Files from and to the model |
+| `libs/libhtmldoc` | HTML of the clipboard from and to blocks of the model |
 | `apps/anypage` | Window, menus, inspector, dialogs |
+
+`libhtmldoc::read(html, &mut document)` gives the blocks for `Editor::paste_from` and what is
+missing, `write(blocks, &document)` the HTML for `clipboard_set_html`. It knows headings,
+letters, lists (also those of Word), tables, links and pictures inside of the HTML. It
+never loads anything, links lead only to the web, mail and telephone numbers, and size,
+depth and number of parts are limited. Notes, comments and hidden text are not written.
+`HTML_ROUNDS=1000000 cargo test -p libhtmldoc --release` tries more random input.
 
 A new format is one entry in `apps/anypage/src/formats.rs`.
 

@@ -12,6 +12,7 @@ members = [
   "libs/librtf",
   "libs/libdocument",
   "libs/libdocx",
+  "libs/libhtmldoc",
   "libs/librtfdoc",
   "libs/libodt",
     "libs/libiwork",
