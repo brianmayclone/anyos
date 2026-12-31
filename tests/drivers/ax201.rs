@@ -871,6 +871,7 @@ impl Bus for Gen3Device {
             0x44c if self.read(0x444) == 0x03d05c44 => {
                 self.csr.insert(INTA, 1);
             }
+            0x44c if self.read(0x444) == 0x03d05c00 => assert_eq!(val, 1 << 24),
             0x44c | 0x1c80 | 0x460 => {
                 self.rings.push(reg);
                 // The second command is answered by its reply and, without

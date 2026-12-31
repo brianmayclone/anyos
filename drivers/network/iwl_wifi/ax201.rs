@@ -102,6 +102,14 @@ pub(super) fn power(bus: &mut impl Bus) -> Result<()> {
     reset(bus)
 }
 
+/// Report causes in CSR_INT, whatever used MSI-X before. From AX210 on the
+/// block sits higher and the aperture is wider.
+pub(super) fn interrupts(bus: &mut impl Bus, gen3: bool) {
+    let block = if gen3 { 0x03000000 | INTERRUPTS + 0x300000 } else { selector(INTERRUPTS) };
+    bus.write(PRPH_WRITE, block);
+    bus.write(PRPH_VALUE, 1 << 24);
+}
+
 pub(super) fn configure(bus: &mut impl Bus, revision: u32) -> Result<()> {
     let cfg = bus.read(0);
     if cfg == u32::MAX || cfg & OWN == 0 || bus.read(0x28) != revision {
@@ -112,8 +120,6 @@ pub(super) fn configure(bus: &mut impl Bus, revision: u32) -> Result<()> {
     // revision. Clear ADC sampling, serial and D3 debug fields.
     let sku = 0x9000 | (revision & 15);
     bus.write(0, (cfg & !0xff8f) | sku);
-    // Report causes in CSR_INT, whatever used MSI-X before.
-    write(bus, INTERRUPTS, 1 << 24);
     // Request 250 us for snoop and no-snoop. The discrete adapter has a
     // CSR for it, the integrated one uses the HPM block.
     let timing = 0x88fa88fa;
