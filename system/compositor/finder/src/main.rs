@@ -188,6 +188,10 @@ fn load_locations() -> Vec<Location> {
                 locations.insert(0, Location { name: String::from(i18n::t("Desktop")), path });
             }
         }
+        let path = start_folder();
+        if path != "/" && locations.len() < MAX_LOCATIONS && !locations.iter().any(|loc| loc.path == path) {
+            locations.insert(0, Location { name: String::from(i18n::t("Home")), path });
+        }
     }
     // Display the current user's launchers without granting access to the
     // system Applications directory or modifying the default sidebar.
@@ -201,6 +205,14 @@ fn load_locations() -> Vec<Location> {
         }
     }
     locations
+}
+
+/// Where a window without a wish begins: with the files of the user.
+fn start_folder() -> String {
+    let mut stat = [0; 7];
+    anyos_std::user_dirs::home()
+        .filter(|home| fs::stat(home, &mut stat) == 0 && stat[0] == 1)
+        .unwrap_or_else(|| String::from("/"))
 }
 
 fn personal_applications() -> Option<String> {
@@ -1114,6 +1126,7 @@ fn rebuild_sidebar() {
             "/Libraries" => "books",
             "/System/bin" => "terminal",
             "/" => "device-desktop",
+            path if path == start_folder() => "home",
             path if path.ends_with("/Desktop") => "device-desktop",
             path if path.ends_with("/Documents") => "files",
             path if path.ends_with("/Downloads") => "download",
@@ -2591,7 +2604,7 @@ fn fit_icon_rows() {
 fn selection_text(entry: &FileEntry, folder: &str) -> String {
     let name = entry.shown_name(folder);
     if entry.entry_type == TYPE_DIR {
-        anyos_std::format!("{} {}", name, i18n::t("selected"))
+        i18n::tf("Selected: {}", &[&name])
     } else {
         anyos_std::format!("{}    ·    {}", name, fmt_size(entry.size))
     }
@@ -2615,7 +2628,7 @@ fn update_grid_selection() {
     } else if sel_count == 1 {
         update_selection_status(last_sel);
     } else {
-        let text = anyos_std::format!("{} {}", sel_count, i18n::t("items selected"));
+        let text = i18n::tf("{} items selected", &[&sel_count]);
         s.sb_sel_label.set_text(&text);
     }
 }
@@ -2633,7 +2646,7 @@ fn update_selection_status_multi() {
             }
         }
     } else {
-        let text = anyos_std::format!("{} {}", sel_count, i18n::t("items selected"));
+        let text = i18n::tf("{} items selected", &[&sel_count]);
         s.sb_sel_label.set_text(&text);
     }
 }
@@ -3085,11 +3098,7 @@ fn main() {
     rebuild_sidebar();
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw_args = process::args(&mut args_buf);
-    let initial_path = if !raw_args.is_empty() && raw_args.starts_with('/') {
-        raw_args
-    } else {
-        "/"
-    };
+    let initial_path = if raw_args.starts_with('/') { String::from(raw_args) } else { start_folder() };
     let saved_view = finder_schema().read_i64("config/view_mode").unwrap_or(0);
     set_view_mode(if (0..=2).contains(&saved_view) { saved_view as u32 } else { VIEW_LIST });
     match raw_args.strip_prefix("--choose ") {
@@ -3105,7 +3114,7 @@ fn main() {
             });
             TIMER.store(timer, Ordering::Relaxed);
         }
-        None => navigate(initial_path),
+        None => navigate(&initial_path),
     }
 
     // ── Event handlers ───────────────────────────────────────────────────

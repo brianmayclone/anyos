@@ -48,6 +48,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Files and folders
 
+- The Videos folder and the line about selected files in Finder are translated completely (#2813).
+- Finder opens with your own folder instead of the whole disk. Your folder is the first entry of the sidebar, and the disk stays under Drives and on the desktop (#2813).
 - On local exFAT drives, replacing a file no longer forces an extra drive flush when both names fit in the same sector (#2888).
 - Finder asks for approval when copying to the shared Applications or Library folder, regardless of capitalization. It reports when the copy was cancelled (#2813).
 - Finder and the desktop keep file permissions when copying between locations on exFAT, subject to stricter destination permissions (#3024).
