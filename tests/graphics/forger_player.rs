@@ -54,8 +54,8 @@ use survival::{STEP, Vitals};
 use world::{World, SEA_LEVEL};
 
 mod state {
-    pub extern "C" fn world_query(_: i32, y: i32, _: i32) -> bool {
-        y < super::SEA_LEVEL - 3
+    pub extern "C" fn world_query(x: i32, y: i32, z: i32) -> bool {
+        super::DUG.with(|w| w.get().map_or(y < super::SEA_LEVEL - 3, |w| super::relief::blocks(w, x, y, z)))
     }
 }
 
@@ -147,4 +147,49 @@ fn stepping_onto_ice_and_jumping_from_a_platform() {
         assert!(!life.step(p.position().1, p.on_ground(), false, false));
     }
     assert!(p.on_ground() && life.health < 100.0);
+    digging_into_a_slope();
+}
+
+// The physics library keeps the first world it was told about.
+thread_local!(static DUG: std::cell::OnceCell<&'static World> = const { std::cell::OnceCell::new() });
+
+/// Walk and jump against every wall of holes in hills. The head stays away
+/// from the rock, and the way back to the middle is always open.
+fn digging_into_a_slope() {
+    let mut w = World::with_land(7, land::NEWEST);
+    let mut holes = Vec::new();
+    for i in 0..24 {
+        let (x, z) = (i * 37 % 200 - 100, i * 53 % 200 - 100);
+        w.ensure_chunks_around(x, z, 2);
+        let y = w.natural(x, z);
+        let around = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(|[a, b]| w.natural(x + a, z + b));
+        if y > SEA_LEVEL && w.get_block(x, y + 1, z) == block::AIR && around.iter().any(|&n| n > y) {
+            (y - 1..=y).for_each(|y| _ = w.set_block(x, y, z, block::AIR));
+            holes.push([x as f32 + 0.5, y as f32 - 1.0, z as f32 + 0.5]);
+        }
+    }
+    assert!(holes.len() > 5, "only {} holes", holes.len());
+    let w = DUG.with(|dug| *dug.get_or_init(|| Box::leak(Box::new(w))));
+    let mut p = Player::new(0.0, 200.0, 0.0);
+    let mut close = Vec::new();
+    for [x, y, z] in holes {
+        for way in 0..16 {
+            p.move_to(x, y, z);
+            p.yaw = way as f32 * core::f32::consts::TAU / 16.0;
+            p.forward = true;
+            for tick in 0..90 {
+                p.jump = tick >= 45;
+                p.update(w, STEP, false, false);
+                let (ex, ey, ez) = p.eye_position();
+                let eye = [ex, ey, ez];
+                let free = relief::aside(w, eye);
+                if math::length(math::sub(free, eye)) > 0.01 || relief::buried(w, eye).is_some() {
+                    close.push((eye, free, way, tick));
+                }
+            }
+            p.jump = false;
+            p.forward = false;
+        }
+    }
+    assert!(close.is_empty(), "{} times too close, such as {:?}", close.len(), &close[..close.len().min(6)]);
 }
