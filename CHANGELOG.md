@@ -4,6 +4,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Windows programs
+
+- SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field does not place the cursor there yet, Ctrl+F does (#3022).
+- Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
+
 ### Forger
 
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
