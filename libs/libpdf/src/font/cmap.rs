@@ -112,14 +112,19 @@ impl CodeMap {
             }
             // The last character counts up.
             Value::Text(t) => {
+                // A range may begin at 0, which stands for no character.
                 let first = text(t);
-                let Some(last) = first.chars().last() else { return };
-                let before = &first[..first.len() - last.len_utf8()];
+                let zero = t.len() >= 2 && t.ends_with(&[0, 0]);
+                let (before, last) = match first.chars().last().filter(|_| !zero) {
+                    Some(last) => (&first[..first.len() - last.len_utf8()], last),
+                    None if zero => (&first[..], '\0'),
+                    None => return,
+                };
                 for i in 0..count as u32 {
                     if self.texts.len() >= MOST {
                         return;
                     }
-                    if let Some(c) = char::from_u32(last as u32 + i) {
+                    if let Some(c) = char::from_u32(last as u32 + i).filter(|c| *c != '\0') {
                         let mut text = String::from(before);
                         text.push(c);
                         self.assign(low + i, text);

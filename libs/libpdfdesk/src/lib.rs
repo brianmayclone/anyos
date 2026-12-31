@@ -77,8 +77,11 @@ impl Bar {
             desk.restyle(|style| style.colour = colour);
         });
         bar.add(&colour);
+        // The toolbar makes it as narrow as needed: the field stands at the right.
+        let space = ui::Label::new("");
+        space.set_size(4000, ui::bars::FIELD_H);
+        bar.add(&space);
         let find = ui::SearchField::new();
-        find.set_dock(ui::DOCK_RIGHT);
         find.set_size(170, ui::bars::FIELD_H);
         find.set_placeholder(t("Search"));
         find.on_text_changed(move |e| desk.search(e.text()));
