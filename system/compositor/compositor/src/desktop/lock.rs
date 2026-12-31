@@ -42,7 +42,7 @@ impl Desktop {
         // containing window goes away.
         let visible = |w: &super::window::WindowInfo| {
             w.minimized_at.is_none() && !self.hidden_apps.quiet(w.owner_tid)
-                && w.embedded.is_none_or(|e| e.parent != 0)
+                && w.embedded.is_none_or(|e| !e.orphaned())
         };
         let Some(win) = self.windows.iter().find(|w| w.id == id) else { return false };
         self.window_allowed(win.owner_tid) && visible(win) && (win.embedded.is_none()
