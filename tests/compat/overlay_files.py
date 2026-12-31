@@ -311,7 +311,9 @@ def _replace_esp_file(root, path: str, name: str, source: Path):
         with source.open("rb") as binary:
             while chunk := binary.read(1024 * 1024):
                 target.write(chunk)
-        target.ftruncate(source.stat().st_size, free=1)
+        # FATtools counts -1 clusters to free if the file grew and ends with one.
+        size = source.stat().st_size
+        target.ftruncate(size, free=int(target.File.size > size))
         target.seek(0)
         if target.read(source.stat().st_size) != source.read_bytes():
             raise ValueError(f"ESP verification of {name} failed")
