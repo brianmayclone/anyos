@@ -203,7 +203,7 @@ fn programs_always_see_their_own_memory() {
         let root = make(PAGE).unwrap();
         card.roots.insert(None, page(Physical::card(root).unwrap()));
         // A small window, so that most copies need several rounds.
-        let (pager, made) = Pager::new(&levels(), BITS, root, 5 * PAGE, 0, make, undo).unwrap();
+        let (pager, made) = Pager::new(&levels(), BITS, root, 1 << 30, (5 * PAGE, 0), make, undo).unwrap();
         card.run(&[empty(pager.tables(), None, &books).unwrap()], &books.pages);
         card.run(&pointers(pager.tables(), &made, None, &books).unwrap(), &books.pages);
 
@@ -347,9 +347,9 @@ fn books_that_do_not_fit_are_refused() {
         Ok(Place { segment: 0, offset: next })
     };
     for window in [0, 5, 1 << 31] {
-        assert!(Pager::new(&levels(), BITS, root, window, 0, &mut make, |_, _| ()).is_err());
+        assert!(Pager::new(&levels(), BITS, root, 1 << 30, (window, 0), &mut make, |_, _| ()).is_err());
     }
-    let (pager, _) = Pager::new(&levels(), BITS, root, PAGE, 0, &mut make, |_, _| ()).unwrap();
+    let (pager, _) = Pager::new(&levels(), BITS, root, 1 << 30, (PAGE, 0), &mut make, |_, _| ()).unwrap();
     let steps = [residency::Step::Clear { allocation: 1, to: root }];
     assert_eq!(pager.operations(&steps, &books), Err(Error::Invalid), "no such allocation");
     assert_eq!(pager.operations(&[residency::Step::Gone { allocation: 1 }], &books), Ok(vec![]));

@@ -7,7 +7,7 @@ use super::{
             self,
             abi::{AllocationInfo, HandleList},
             paging::{self, Book},
-            space::{Range, What},
+            space::{Range, What, STEP},
             tables::Place,
             PAGE,
         },
@@ -148,6 +148,7 @@ impl<G: Ground> Engine<G> {
         if self.books.allocations[&id].inner {
             return Err(INVALID);
         }
+        lowest(at.0)?;
         let Protect { write, execute, driver } = protect;
         let what = What::Memory { allocation: id, offset, write, execute, protection: driver };
         self.place_at(program, id, what, bytes, at)
@@ -156,6 +157,7 @@ impl<G: Ground> Engine<G> {
     /// Addresses for later. `unmap` gives them back, with all that is mapped there.
     pub fn reserve(&mut self, program: u32, bytes: u64, (at, low, high): (u64, u64, u64)) -> Result<u64> {
         self.program(program)?;
+        lowest(at)?;
         let p = self.books.programs.get_mut(&program).ok_or(INVALID)?;
         let at = if at == 0 { p.space.find(bytes, PAGE, low, high)? } else { at };
         let bytes = memory::up(bytes, PAGE).ok_or(INVALID)?;
@@ -321,6 +323,12 @@ impl<G: Ground> Engine<G> {
         self.owned(program, id)?;
         Ok(self.memory.release(id)?)
     }
+}
+
+/// The first addresses stay empty for programs, to catch their mistakes. Only the
+/// driver may use them. 0 is no wish.
+fn lowest(at: u64) -> Result<()> {
+    if at != 0 && at < STEP { Err(INVALID) } else { Ok(()) }
 }
 
 /// An MDL of these pages

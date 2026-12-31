@@ -44,7 +44,7 @@ use super::{
         heap::Heap,
         paging::{self, Operation, Pager},
         residency::{Memory, Step},
-        space::{Space, STEP},
+        space::Space,
         tables::{Level, Place, Tables},
         up, Error as MemoryError, Result as MemoryResult, PAGE,
     },
@@ -219,9 +219,7 @@ impl<G: Ground> Engine<G> {
         };
         let dummy = ground.pages(PAGE).ok_or(NO_SPACE)?;
         let nodes = card.nodes.into();
-        let mut system_space = Space::new(card.mmu.address_bits)?;
-        // The windows of the system lie below that.
-        system_space.reserve(STEP, (1 << 32) - STEP)?;
+        let system_space = Space::new(card.mmu.address_bits)?;
         // Last, because from here on the engine gives it back.
         // The first tables are written by the processor.
         let mut windows = Windows::new(&card);
@@ -275,7 +273,11 @@ impl<G: Ground> Engine<G> {
         let root = self.table(levels.last().ok_or(INVALID)?.bytes)?;
         let buffers = up(self.line.bytes.into(), PAGE).ok_or(INVALID)?;
         let bits = self.books.card.mmu.address_bits;
-        let (pager, _) = Pager::new(levels, bits, root, copy, buffers, |b| self.table(b), |p, b| self.give(p, b))?;
+        // The driver chose first, and may insist on certain addresses.
+        let room = Pager::room(copy, buffers);
+        let start = self.system_space.find(room, 1 << 21, 1 << 30, 0).or_else(|_| self.system_space.find(room, PAGE, 0, 0))?;
+        self.system_space.reserve(start, room)?;
+        let (pager, _) = Pager::new(levels, bits, root, start, (copy, buffers), |b| self.table(b), |p, b| self.give(p, b))?;
         self.books.pager = Some(pager);
         self.write_system()?;
         self.books.context = self.create_context(driver::SYSTEM, self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?.handle;

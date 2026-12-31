@@ -169,7 +169,7 @@ impl Space {
     fn check(&self, at: u64, size: u64) -> Result<u64> {
         let size = up(size, PAGE).filter(|&s| s != 0).ok_or(Error::Invalid)?;
         let end = at.checked_add(size).ok_or(Error::Invalid)?;
-        if at % PAGE != 0 || at < STEP || end > self.end {
+        if at % PAGE != 0 || at == 0 || end > self.end {
             return Err(Error::Invalid);
         }
         Ok(end)
