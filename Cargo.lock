@@ -1458,6 +1458,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libsyslog",
 ]
 
 [[package]]
@@ -2557,6 +2558,10 @@ version = "0.1.0"
 dependencies = [
  "libgpu_abi",
 ]
+
+[[package]]
+name = "libsyslog"
+version = "0.1.0"
 
 [[package]]
 name = "libterminal"

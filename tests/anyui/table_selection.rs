@@ -333,3 +333,19 @@ fn a_click_below_the_last_row_removes_the_selection() {
     right_click(&mut table, 5);
     assert!(selected(&table).is_empty());
 }
+
+#[test]
+fn a_long_list_tells_when_other_rows_are_visible() {
+    let mut table = table(1000);
+    assert!(table.shows_other_rows());
+    assert!(!table.shows_other_rows());
+    table.handle_scroll(-3);
+    assert!(table.shows_other_rows() && !table.shows_other_rows());
+    table.set_row_count(1001);
+    assert!(table.shows_other_rows());
+    table.set_size(300, 500);
+    assert!(table.shows_other_rows());
+    // Neither the pointer nor a selection changes which rows are there.
+    click(&mut table, 1, 0);
+    assert!(!table.shows_other_rows());
+}
