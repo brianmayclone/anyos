@@ -16,6 +16,16 @@ pub struct CreateProcess {
     pub name: u64,
 }
 
+/// Where a list for the driver begins. An empty one is a null pointer there, but an
+/// odd small number in Rust.
+pub fn list<T>(list: &[T]) -> u64 {
+    if list.is_empty() { 0 } else { list.as_ptr() as u64 }
+}
+/// The same for one that the driver may change
+pub fn list_mut<T>(list: &mut [T]) -> u64 {
+    if list.is_empty() { 0 } else { list.as_mut_ptr() as u64 }
+}
+
 /// DXGK_CREATEPROCESSFLAGS and DXGK_CREATEDEVICEFLAGS: the one that moves memory
 pub const PROCESS_SYSTEM: u32 = 1 << 0;
 pub const DEVICE_SYSTEM: u64 = 1 << 0;

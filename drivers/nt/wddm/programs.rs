@@ -7,6 +7,7 @@ use super::{
     adapter::{self, find, Adapter as Running},
     client::{self, Card, Handles},
     rendering,
+    schedule::abi::{list, list_mut},
     user::{self, Adapter, Adapters, Escape, Luid, Status, INVALID_PARAMETER, NOT_SUPPORTED, SUCCESS},
 };
 use super::super::{storport::set, wdf::call};
@@ -86,9 +87,9 @@ fn ask(card: &Running, data: &mut [u8]) -> Status {
         let q = question.as_mut_ptr().cast::<u8>();
         let status = unsafe {
             set(q, 0, client::PRIVATE);
-            set(q, 8, input.as_ptr() as u64);
+            set(q, 8, list(&input));
             set(q, 16, input.len() as u32);
-            set(q, 24, output.as_mut_ptr() as u64);
+            set(q, 24, list_mut(&mut output));
             set(q, 32, output.len() as u32);
             call!(table.at(ddi::ADAPTER_INFO), device, q as u64) as u32
         };
