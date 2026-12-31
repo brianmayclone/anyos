@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Texts
+
+- Texts is a new, simple program for letters and notes. It opens and saves RTF files and plain text, with fonts, colours, lists, tables, pictures and links, finds and replaces text, and prints or saves as PDF. Parts of a file that it cannot keep are named before it saves, and it offers to save a copy. (#3094)
+
 ### Kernel
 
 - A program that asks for the current folder with too little room gets an error instead of the beginning of the path, which could name another folder. `pwd`, `tar`, `ftp` and others now have room for the longest folder (#2441).

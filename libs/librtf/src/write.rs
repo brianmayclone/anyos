@@ -69,7 +69,14 @@ impl Out<'_> {
         }
         for font in &document.fonts {
             if font.raw.is_empty() {
-                self.put(&format!("{{\\f{}\\fnil\\fcharset{} ", font.number, font.charset));
+                // Tells programs without the font what comes close to it.
+                let family = match font.name.as_str() {
+                    "Inter" => "swiss",
+                    "EB Garamond" => "roman",
+                    "JetBrains Mono" => "modern",
+                    _ => "nil",
+                };
+                self.put(&format!("{{\\f{}\\f{family}\\fcharset{} ", font.number, font.charset));
                 let name: String = font.name.chars().filter(|c| !matches!(c, ';' | '\\' | '{' | '}')).collect();
                 self.text(&name);
                 self.put(";}");

@@ -266,6 +266,10 @@
     "apps/notepad/Icon.ico",
     "sysroot/System/media/icons/apps/notepad.ico"
   ],
+  "apps/texts": [
+    "apps/texts/Icon.ico",
+    "sysroot/System/media/icons/apps/texts.ico"
+  ],
   "apps/notifications": [
     "apps/notifications/Icon.ico"
   ],

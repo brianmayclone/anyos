@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 use super::rich_text_doc::*;
+use super::rich_text_layout::CellBox;
 use super::rich_text_img::decode_image;
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 
@@ -25,6 +26,24 @@ pub const PROP_LIST: u32 = 9;
 pub const PROP_QUOTE: u32 = 10;
 pub const PROP_INDENT: u32 = 11;
 pub const PROP_HEIGHT: u32 = 12;
+/// 0 a message, 1 a formatted document, 2 a text file.
+pub const PROP_DOCUMENT: u32 = 13;
+pub const PROP_BACKGROUND: u32 = 14;
+pub const PROP_HALF_POINTS: u32 = 15;
+pub const PROP_SUPER: u32 = 16;
+pub const PROP_SUB: u32 = 17;
+/// Height of the lines in 240ths, 0 = usual.
+pub const PROP_LINE: u32 = 18;
+/// Space around paragraphs in twips.
+pub const PROP_BEFORE: u32 = 19;
+pub const PROP_AFTER: u32 = 20;
+/// 1 with the caret in a table.
+pub const PROP_IN_TABLE: u32 = 21;
+/// Words of the text or, with a selection, of that.
+pub const PROP_WORDS: u32 = 22;
+pub const PROP_LETTERS: u32 = 23;
+/// Another number after each change.
+pub const PROP_VERSION: u32 = 24;
 
 // Edit operations for `edit_op`.
 pub const OP_UNDO: u32 = 1;
@@ -37,18 +56,28 @@ pub const OP_SELECT_ALL: u32 = 7;
 pub const OP_CAN_UNDO: u32 = 8;
 pub const OP_CAN_REDO: u32 = 9;
 pub const OP_HAS_SELECTION: u32 = 10;
+pub const OP_ADD_ROW: u32 = 11;
+pub const OP_DELETE_ROW: u32 = 12;
+pub const OP_DELETE_TABLE: u32 = 13;
+pub const OP_PASTE_PLAIN: u32 = 14;
+pub const OP_PAGE_BREAK: u32 = 15;
 
+/// Characters that the undo steps of a document hold together, at least one.
+const UNDO_CHARS: usize = 6_000_000;
 const MAX_UNDO: usize = 60;
-const MAX_CHARS: usize = 2_000_000;
+pub(super) const MAX_CHARS: usize = 2_000_000;
+
+/// Pictures in documents become no wider than this.
+const PAGE_WIDTH: u32 = 600;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum EditKind {
+pub(super) enum EditKind {
     None,
     Typing,
     Deleting,
 }
 
-struct Snap {
+pub(super) struct Snap {
     doc: Doc,
     cursor: usize,
     anchor: usize,
@@ -63,8 +92,14 @@ pub(super) struct Line {
     pub(super) y: i32,
     pub(super) h: i32,
     pub(super) x: i32,
+    /// Where the lines of the paragraph begin without its first indent.
+    pub(super) left: i32,
     pub(super) first: bool,
-    pub(super) num: u32,
+    /// What a list puts in front of the text.
+    pub(super) marker: String,
+    /// Space to share between the first gaps of a line with straight edges.
+    pub(super) stretch: i32,
+    pub(super) gaps: i32,
 }
 
 pub(super) struct Layout {
@@ -72,6 +107,7 @@ pub(super) struct Layout {
     pub(super) width: i32,
     pub(super) scale_key: u32,
     pub(super) lines: Vec<Line>,
+    pub(super) boxes: Vec<CellBox>,
     pub(super) content_h: i32,
 }
 
@@ -91,6 +127,14 @@ pub struct RichTextEditor {
     pub(super) undo: Vec<Snap>,
     pub(super) redo: Vec<Snap>,
     pub(super) last_kind: EditKind,
+    /// Edits a file and no message, with its tabs and measures.
+    pub(super) document: bool,
+    /// Edits a text file, so nothing can be formatted.
+    pub(super) plain: bool,
+    /// What this editor copied last, as the clipboard has it and in full.
+    copied: RefCell<Option<(Vec<u8>, Doc)>>,
+    /// The pages between the two calls that ask for size and content.
+    pub(super) printed: Option<Vec<u8>>,
 }
 
 /// True if clipboard text is clearly an HTML document or fragment.
@@ -141,11 +185,16 @@ impl RichTextEditor {
                 width: 0,
                 scale_key: 0,
                 lines: Vec::new(),
+                boxes: Vec::new(),
                 content_h: 0,
             }),
             undo: Vec::new(),
             redo: Vec::new(),
             last_kind: EditKind::None,
+            document: false,
+            plain: false,
+            copied: RefCell::new(None),
+            printed: None,
         };
         if !initial.is_empty() {
             ed.doc.set_plain(&String::from_utf8_lossy(&initial));
@@ -158,18 +207,18 @@ impl RichTextEditor {
         self.text_base.text_style.font_size.max(8)
     }
 
-    fn touch(&mut self) {
+    pub(super) fn touch(&mut self) {
         self.ver.set(self.ver.get().wrapping_add(1));
         self.text_base.base.mark_dirty();
     }
 
     // ── Selection helpers ────────────────────────────────────────────
 
-    fn has_selection(&self) -> bool {
+    pub(super) fn has_selection(&self) -> bool {
         self.cursor != self.anchor
     }
 
-    fn sel_range(&self) -> (usize, usize) {
+    pub(super) fn sel_range(&self) -> (usize, usize) {
         if self.cursor <= self.anchor {
             (self.cursor, self.anchor)
         } else {
@@ -177,12 +226,12 @@ impl RichTextEditor {
         }
     }
 
-    fn selected_text(&self) -> String {
+    pub(crate) fn selected_text(&self) -> String {
         let (a, b) = self.sel_range();
         self.doc.chars[a..b].iter().filter(|&&c| c != OBJ_CHAR).collect()
     }
 
-    fn move_cursor(&mut self, pos: usize, extend: bool) {
+    pub(super) fn move_cursor(&mut self, pos: usize, extend: bool) {
         self.cursor = pos.min(self.doc.chars.len());
         if !extend {
             self.anchor = self.cursor;
@@ -194,9 +243,10 @@ impl RichTextEditor {
     }
 
     /// The insertion style follows the character before the caret.
-    fn sync_cur_style(&mut self) {
+    pub(super) fn sync_cur_style(&mut self) {
         self.sync_cur_style_inner();
         self.cur_style.image = 0;
+        self.cur_style.object = 0;
     }
 
     fn sync_cur_style_inner(&mut self) {
@@ -225,12 +275,12 @@ impl RichTextEditor {
 
     // ── Undo / redo ──────────────────────────────────────────────────
 
-    fn snapshot(&mut self, kind: EditKind) {
+    pub(super) fn snapshot(&mut self, kind: EditKind) {
         if kind != EditKind::None && self.last_kind == kind {
             return;
         }
         self.last_kind = kind;
-        if self.doc.chars.len() > 250_000 {
+        if self.doc.chars.len() > 250_000 && !self.document {
             return;
         }
         self.undo.push(Snap {
@@ -238,8 +288,9 @@ impl RichTextEditor {
             cursor: self.cursor,
             anchor: self.anchor,
         });
-        if self.undo.len() > MAX_UNDO {
-            self.undo.remove(0);
+        let mut held: usize = self.undo.iter().map(|s| s.doc.chars.len()).sum();
+        while self.undo.len() > MAX_UNDO || self.undo.len() > 1 && held > UNDO_CHARS {
+            held -= self.undo.remove(0).doc.chars.len();
         }
         self.redo.clear();
     }
@@ -278,7 +329,7 @@ impl RichTextEditor {
         false
     }
 
-    fn after_edit(&mut self) {
+    pub(super) fn after_edit(&mut self) {
         self.touch();
         self.sync_cur_style();
         self.ensure_cursor_visible();
@@ -286,26 +337,7 @@ impl RichTextEditor {
 
     // ── Editing primitives ───────────────────────────────────────────
 
-    fn delete_range(&mut self, a: usize, b: usize) {
-        let b = b.min(self.doc.chars.len());
-        if a >= b {
-            return;
-        }
-        let nl = self.doc.chars[a..b].iter().filter(|&&c| c == '\n').count();
-        let pa = self.doc.para_index(a);
-        self.doc.chars.drain(a..b);
-        self.doc.styles.drain(a..b);
-        if nl > 0 {
-            let from = (pa + 1).min(self.doc.paras.len());
-            let to = (pa + 1 + nl).min(self.doc.paras.len());
-            self.doc.paras.drain(from..to);
-        }
-        if self.doc.paras.is_empty() {
-            self.doc.paras.push(Para::DEFAULT);
-        }
-    }
-
-    fn delete_selection(&mut self) -> bool {
+    pub(super) fn delete_selection(&mut self) -> bool {
         if !self.has_selection() {
             return false;
         }
@@ -316,7 +348,7 @@ impl RichTextEditor {
         true
     }
 
-    fn insert_at_cursor(&mut self, ch: char) {
+    pub(super) fn insert_at_cursor(&mut self, ch: char) {
         if self.doc.chars.len() >= MAX_CHARS {
             return;
         }
@@ -345,7 +377,7 @@ impl RichTextEditor {
         for ch in text.chars() {
             match ch {
                 '\r' => {}
-                '\t' => {
+                '\t' if !self.document => {
                     for _ in 0..4 {
                         self.insert_at_cursor(' ');
                     }
@@ -378,7 +410,13 @@ impl RichTextEditor {
             return false;
         }
         let img = match decode_image(data.to_vec(), None) {
-            Some(i) => Rc::new(i),
+            Some(mut i) => {
+                if self.document && i.dw > PAGE_WIDTH {
+                    i.dh = (i.dh * PAGE_WIDTH / i.dw).max(1);
+                    i.dw = PAGE_WIDTH;
+                }
+                Rc::new(i)
+            }
             None => return false,
         };
         self.snapshot(EditKind::None);
@@ -440,8 +478,7 @@ impl RichTextEditor {
             self.snapshot(EditKind::None);
             let p = &mut self.doc.paras[pi];
             if p.list != 0 {
-                p.list = 0;
-                p.indent = 0;
+                p.leave_list();
             } else {
                 p.quote -= 1;
             }
@@ -468,12 +505,13 @@ impl RichTextEditor {
             self.snapshot(EditKind::None);
             let p = &mut self.doc.paras[pi];
             if p.list != 0 {
-                p.list = 0;
-                p.indent = 0;
+                p.leave_list();
             } else if p.quote > 0 {
                 p.quote -= 1;
             } else if p.indent > 0 {
                 p.indent -= 1;
+            } else if p.left > 0 {
+                p.left = (p.left - super::rich_text_format::STEP).max(0);
             } else {
                 p.align = 0;
             }
@@ -531,126 +569,6 @@ impl RichTextEditor {
             i += 1;
         }
         i
-    }
-
-    // ── Formatting ───────────────────────────────────────────────────
-
-    fn para_span(&self) -> (usize, usize) {
-        let (a, b) = self.sel_range();
-        let pa = self.doc.para_index(a);
-        let mut pb = self.doc.para_index(b);
-        if b > a && b > 0 && self.doc.chars[b - 1] == '\n' && pb > pa {
-            pb -= 1;
-        }
-        (pa, pb)
-    }
-
-    pub(crate) fn set_prop(&mut self, prop: u32, val: u32) {
-        match prop {
-            PROP_BOLD | PROP_ITALIC | PROP_UNDERLINE | PROP_STRIKE | PROP_COLOR | PROP_SIZE
-            | PROP_FONT => {
-                self.snapshot(EditKind::None);
-                let apply = |st: &mut Style| match prop {
-                    PROP_BOLD => set_flag(st, F_BOLD, val != 0),
-                    PROP_ITALIC => set_flag(st, F_ITALIC, val != 0),
-                    PROP_UNDERLINE => set_flag(st, F_UNDER, val != 0),
-                    PROP_STRIKE => set_flag(st, F_STRIKE, val != 0),
-                    PROP_COLOR => st.color = val,
-                    PROP_SIZE => st.size = val.min(200) as u8,
-                    _ => st.font = if val == 1 { FONT_MONO } else { FONT_SANS },
-                };
-                if self.has_selection() {
-                    let (a, b) = self.sel_range();
-                    for st in &mut self.doc.styles[a..b] {
-                        apply(st);
-                    }
-                }
-                apply(&mut self.cur_style);
-                // Newline styles define the height of empty paragraphs.
-                self.touch();
-                self.ensure_cursor_visible();
-            }
-            PROP_ALIGN | PROP_LIST | PROP_QUOTE | PROP_INDENT => {
-                self.snapshot(EditKind::None);
-                let (pa, pb) = self.para_span();
-                for pi in pa..=pb.min(self.doc.paras.len() - 1) {
-                    let p = &mut self.doc.paras[pi];
-                    match prop {
-                        PROP_ALIGN => p.align = val.min(2) as u8,
-                        PROP_LIST => {
-                            p.list = val.min(2) as u8;
-                            if val == 0 {
-                                p.indent = 0;
-                            }
-                        }
-                        PROP_QUOTE => p.quote = val.min(6) as u8,
-                        _ => p.indent = val.min(6) as u8,
-                    }
-                }
-                self.touch();
-                self.ensure_cursor_visible();
-            }
-            _ => {}
-        }
-    }
-
-    pub(crate) fn get_prop(&self, prop: u32) -> i32 {
-        match prop {
-            PROP_BOLD | PROP_ITALIC | PROP_UNDERLINE | PROP_STRIKE => {
-                let flag = match prop {
-                    PROP_BOLD => F_BOLD,
-                    PROP_ITALIC => F_ITALIC,
-                    PROP_UNDERLINE => F_UNDER,
-                    _ => F_STRIKE,
-                };
-                if self.has_selection() {
-                    let (a, b) = self.sel_range();
-                    let all = self.doc.styles[a..b]
-                        .iter()
-                        .zip(self.doc.chars[a..b].iter())
-                        .filter(|(_, c)| **c != '\n')
-                        .all(|(s, _)| s.flags & flag != 0);
-                    all as i32
-                } else {
-                    (self.cur_style.flags & flag != 0) as i32
-                }
-            }
-            PROP_COLOR => self.probe_style().color as i32,
-            PROP_SIZE => {
-                let s = self.probe_style().size;
-                if s == 0 {
-                    self.base_size() as i32
-                } else {
-                    s as i32
-                }
-            }
-            PROP_FONT => self.probe_style().font as i32,
-            PROP_ALIGN | PROP_LIST | PROP_QUOTE | PROP_INDENT => {
-                let (pa, _) = self.para_span();
-                let p = self.doc.paras[pa.min(self.doc.paras.len() - 1)];
-                (match prop {
-                    PROP_ALIGN => p.align,
-                    PROP_LIST => p.list,
-                    PROP_QUOTE => p.quote,
-                    _ => p.indent,
-                }) as i32
-            }
-            PROP_HEIGHT => {
-                self.ensure_layout();
-                let scale = crate::theme::scale_i32(100).max(1);
-                (self.layout.borrow().content_h * 100 + scale - 1) / scale
-            }
-            _ => 0,
-        }
-    }
-
-    fn probe_style(&self) -> Style {
-        if self.has_selection() {
-            let (a, _) = self.sel_range();
-            self.doc.styles[a]
-        } else {
-            self.cur_style
-        }
     }
 
     /// Link URL at the caret / selection start.
@@ -714,28 +632,6 @@ impl RichTextEditor {
         self.touch();
     }
 
-    pub(crate) fn clear_format(&mut self) {
-        self.snapshot(EditKind::None);
-        if self.has_selection() {
-            let (a, b) = self.sel_range();
-            for st in &mut self.doc.styles[a..b] {
-                *st = Style {
-                    image: st.image,
-                    ..Style::DEFAULT
-                };
-            }
-        }
-        self.cur_style = Style::DEFAULT;
-        let (pa, pb) = self.para_span();
-        if self.has_selection() {
-            for pi in pa..=pb.min(self.doc.paras.len() - 1) {
-                let sig = self.doc.paras[pi].sig;
-                self.doc.paras[pi] = Para { sig, ..Para::DEFAULT };
-            }
-        }
-        self.touch();
-    }
-
     // ── Clipboard ────────────────────────────────────────────────────
 
     fn copy(&self) -> bool {
@@ -751,9 +647,13 @@ impl RichTextEditor {
         crate::compositor::clipboard_set(plain.as_bytes());
         // The formatted version (images as data: URIs) travels as the HTML
         // companion of the text, so other editors can paste it formatted.
-        let html = self.doc.slice(a, b).to_html_ex(self.base_size(), true);
+        let part = self.doc.slice(a, b);
+        let html = part.to_html_ex(self.base_size(), true);
         if html.len() <= 16 * 1024 * 1024 {
             crate::compositor::clipboard_set_html(html.as_bytes());
+        }
+        if self.document {
+            *self.copied.borrow_mut() = Some((plain.into_bytes(), part));
         }
         true
     }
@@ -776,7 +676,14 @@ impl RichTextEditor {
         if self.read_only {
             return false;
         }
+        let plain_only = plain_only || self.plain;
         if !plain_only {
+            let clip = crate::compositor::clipboard_get();
+            let own = self.copied.borrow().as_ref().filter(|(text, _)| clip.as_deref() == Some(text)).map(|(_, part)| part.clone());
+            if let Some(own) = own {
+                self.insert_doc(&own);
+                return true;
+            }
             if let Some(h) = crate::compositor::clipboard_get_html() {
                 let mut frag = Doc::new();
                 frag.set_html(&String::from_utf8_lossy(&h));
@@ -866,12 +773,13 @@ impl RichTextEditor {
         None
     }
 
-    /// Select the next/previous occurrence. `flags`: 1 = match case, 2 = backwards.
+    /// Select the next/previous occurrence. `flags`: 1 = match case,
+    /// 2 = backwards, 4 = the selection itself counts too.
     pub(crate) fn find(&mut self, text: &str, flags: u32) -> bool {
         let nd = Self::needle(text);
         let (sa, sb) = self.sel_range();
         let back = flags & 2 != 0;
-        let from = if back { sa } else { sb };
+        let from = if back || flags & 4 != 0 { sa } else { sb };
         match self.find_pos(&nd, from, back, flags & 1 != 0) {
             Some(p) => {
                 self.anchor = p;
@@ -910,6 +818,7 @@ impl RichTextEditor {
     fn replace_range(&mut self, a: usize, b: usize, repl: &[char]) {
         let mut st = self.doc.styles[a];
         st.image = 0;
+        st.object = 0;
         self.doc.chars.splice(a..b, repl.iter().copied());
         self.doc.styles.splice(a..b, core::iter::repeat(st).take(repl.len()));
     }
@@ -977,6 +886,30 @@ impl RichTextEditor {
         self.reset_after_load();
     }
 
+    /// Text of a file with its tabs and all of its lines.
+    pub(crate) fn set_lines(&mut self, text: &str) -> bool {
+        if text.chars().take(MAX_CHARS + 1).count() > MAX_CHARS {
+            return false;
+        }
+        self.doc.set_lines(text);
+        self.reset_after_load();
+        true
+    }
+
+    pub(crate) fn lines(&self) -> String {
+        self.doc.lines()
+    }
+
+    pub(crate) fn set_rtf(&mut self, data: &[u8]) -> Result<librtf::Losses, librtf::Error> {
+        let losses = self.doc.set_rtf(data)?;
+        self.reset_after_load();
+        Ok(losses)
+    }
+
+    pub(crate) fn to_rtf(&self) -> Vec<u8> {
+        self.doc.to_rtf(self.base_size())
+    }
+
     fn reset_after_load(&mut self) {
         self.cursor = 0;
         self.anchor = 0;
@@ -1022,6 +955,11 @@ impl RichTextEditor {
             OP_CUT => self.cut() as i32,
             OP_COPY => self.copy() as i32,
             OP_PASTE => self.paste() as i32,
+            OP_PASTE_PLAIN => self.paste_ex(true) as i32,
+            OP_ADD_ROW => self.add_row() as i32,
+            OP_DELETE_ROW => self.delete_rows(false) as i32,
+            OP_DELETE_TABLE => self.delete_rows(true) as i32,
+            OP_PAGE_BREAK => self.insert_page_break() as i32,
             OP_SELECT_ALL => {
                 self.anchor = 0;
                 self.cursor = self.doc.chars.len();
@@ -1063,46 +1001,6 @@ impl RichTextEditor {
         self.doc.chars.len()
     }
 
-    fn vertical_move(&mut self, dir: i32, extend: bool) {
-        self.ensure_layout();
-        let idx = self.line_index_of(self.cursor);
-        let (cur_line, target) = {
-            let l = self.layout.borrow();
-            let t = idx as i32 + dir;
-            if t < 0 || t as usize >= l.lines.len() {
-                (l.lines.get(idx).cloned(), None)
-            } else {
-                (l.lines.get(idx).cloned(), Some(l.lines[t as usize].clone()))
-            }
-        };
-        let cur_line = match cur_line {
-            Some(l) => l,
-            None => return,
-        };
-        let px = match self.pref_x {
-            Some(x) => x,
-            None => self.x_in_line(&cur_line, self.cursor),
-        };
-        match target {
-            Some(t) => {
-                let pos = self.pos_in_line(&t, px);
-                self.move_cursor(pos, extend);
-                self.pref_x = Some(px);
-            }
-            None => {
-                let pos = if dir < 0 { 0 } else { self.doc.chars.len() };
-                self.move_cursor(pos, extend);
-            }
-        }
-    }
-}
-
-fn set_flag(st: &mut Style, flag: u8, on: bool) {
-    if on {
-        st.flags |= flag;
-    } else {
-        st.flags &= !flag;
-    }
 }
 
 impl Control for RichTextEditor {
@@ -1133,192 +1031,7 @@ impl Control for RichTextEditor {
     }
 
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
-        let b = &self.text_base.base;
-        let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
-        let (x, y, w, h) = (p.x, p.y, p.w, p.h);
-        let tc = crate::theme::colors();
-        let bg = if b.color != 0 { b.color } else { tc.input_bg };
-        let corner = crate::theme::input_corner();
-        let palette =
-            crate::controls::chrome::flat_field_palette(bg, b.hovered, self.focused, b.disabled);
-        // A colour without substance leaves only the text.
-        if !(b.color_set && b.color >> 24 == 0) {
-            if self.focused && !b.disabled {
-                crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
-            }
-            crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
-        }
-
-        self.ensure_layout();
-        let clipped = surface.with_clip(x + 2, y + 2, w.saturating_sub(4), h.saturating_sub(4));
-        let default_color = if self.text_base.text_style.text_color != 0 {
-            self.text_base.text_style.text_color
-        } else {
-            tc.text
-        };
-        let sc = self.scroll_y.get().clamp(0, self.max_scroll());
-        self.scroll_y.set(sc);
-        let layout = self.layout.borrow();
-        let sel = if self.has_selection() {
-            Some(self.sel_range())
-        } else {
-            None
-        };
-        let s = crate::theme::scale_i32;
-        let view_h = h as i32;
-
-        for line in layout.lines.iter() {
-            let ly = y + line.y - sc;
-            if ly + line.h < y || ly > y + view_h {
-                continue;
-            }
-            let attr = self.doc.paras[line.para.min(self.doc.paras.len() - 1)];
-
-            // Quote bars.
-            for q in 0..attr.quote as i32 {
-                crate::draw::fill_rect(
-                    &clipped,
-                    x + s(8) + attr.indent as i32 * s(24) + q * s(14),
-                    ly,
-                    s(2).max(1) as u32,
-                    line.h as u32,
-                    tc.separator,
-                );
-            }
-
-            // Selection background.
-            if let Some((sa, sb)) = sel {
-                let a = sa.max(line.start);
-                let bnd = sb.min(line.end);
-                let covers_nl = sb > line.end && sa <= line.end;
-                if a < bnd || (covers_nl && sa <= line.end) {
-                    let x1 = self.x_in_line(line, a.min(line.end));
-                    let mut x2 = self.x_in_line(line, bnd.max(a));
-                    if covers_nl {
-                        x2 += s(5);
-                    }
-                    if x2 > x1 {
-                        crate::draw::fill_rect(
-                            &clipped,
-                            x + x1,
-                            ly,
-                            (x2 - x1) as u32,
-                            line.h as u32,
-                            tc.accent & 0x60FFFFFF,
-                        );
-                    }
-                }
-            }
-
-            // List marker.
-            if line.first && attr.list != 0 {
-                let marker: String = if attr.list == 1 {
-                    String::from("\u{2022}")
-                } else {
-                    alloc::format!("{}.", line.num)
-                };
-                let px = crate::draw::scale_font(self.base_size());
-                let (mw, _) = crate::draw::measure_text_ex(marker.as_bytes(), 0, px);
-                crate::draw::draw_text_ex(
-                    &clipped,
-                    x + line.x - s(8) - mw as i32 - if attr.align != 0 { 0 } else { 0 },
-                    ly + (line.h - Self::line_height_px(px)).max(0),
-                    default_color,
-                    marker.as_bytes(),
-                    0,
-                    px,
-                );
-            }
-
-            // Runs.
-            let mut cx = line.x;
-            let mut i = line.start;
-            let mut buf = String::new();
-            while i < line.end {
-                let st = self.doc.styles[i];
-                let mut j = i + 1;
-                while j < line.end && self.doc.styles[j] == st {
-                    j += 1;
-                }
-                if st.image != 0 {
-                    if let Some(img) = self.doc.image(st.image) {
-                        let (iw, ih) = self.img_dims(st.image);
-                        for _ in i..j {
-                            let iy = ly + line.h - ih - s(1);
-                            img.with_scaled(iw as u32, ih as u32, |px| {
-                                crate::draw::blit_argb(&clipped, x + cx, iy, iw as u32, ih as u32, px);
-                            });
-                            cx += iw;
-                        }
-                    }
-                    i = j;
-                    continue;
-                }
-                buf.clear();
-                for c in &self.doc.chars[i..j] {
-                    if *c != OBJ_CHAR {
-                        buf.push(*c);
-                    }
-                }
-                let px = self.style_px(&st);
-                let fid = Self::style_font(&st);
-                let (rw, _) = crate::draw::measure_text_ex(buf.as_bytes(), fid, px);
-                let ry = ly + (line.h - Self::line_height_px(px));
-                let color = if st.color != 0 && Self::legible_on(st.color, bg) {
-                    st.color
-                } else if st.link != 0 {
-                    tc.accent
-                } else {
-                    default_color
-                };
-                crate::draw::draw_text_ex(&clipped, x + cx, ry, color, buf.as_bytes(), fid, px);
-                let thick = (px as i32 / 14).max(1) as u32;
-                if st.flags & F_UNDER != 0 || st.link != 0 {
-                    crate::draw::fill_rect(&clipped, x + cx, ry + px as i32 + 1, rw, thick, color);
-                }
-                if st.flags & F_STRIKE != 0 {
-                    crate::draw::fill_rect(
-                        &clipped,
-                        x + cx,
-                        ry + px as i32 * 11 / 20,
-                        rw,
-                        thick,
-                        color,
-                    );
-                }
-                cx += rw as i32;
-                i = j;
-            }
-        }
-
-        // Caret.
-        if self.focused && !self.read_only && !self.has_selection() {
-            let idx = self.line_index_of(self.cursor);
-            if let Some(line) = layout.lines.get(idx) {
-                let cx = self.x_in_line(line, self.cursor);
-                let st = self.cur_style;
-                let px = self.style_px(&st);
-                let ch = Self::line_height_px(px).min(line.h);
-                let cy = y + line.y - sc + (line.h - ch);
-                crate::caret::draw(&clipped, x + cx, cy, crate::theme::scale(2), ch as u32, tc.accent);
-            }
-        }
-
-        // Scrollbar.
-        let content_h = layout.content_h;
-        if b.hovered && content_h > view_h && view_h > 8 {
-            let bar_w = crate::theme::scale(6);
-            let bar_x = x + w as i32 - bar_w as i32 - s(2);
-            let track_y = y + s(2);
-            let track_h = view_h - s(4);
-            let thumb_h = ((view_h as i64 * track_h as i64) / content_h as i64)
-                .max(s(20) as i64) as i32;
-            let max_scroll = (content_h - view_h).max(1);
-            let thumb_y = track_y + ((sc as i64 * (track_h - thumb_h) as i64) / max_scroll as i64) as i32;
-            crate::draw::fill_rounded_rect(
-                &clipped, bar_x, thumb_y, bar_w, thumb_h as u32, bar_w / 2, tc.scrollbar,
-            );
-        }
+        self.draw(surface, ax, ay);
     }
 
     fn is_interactive(&self) -> bool {
@@ -1440,7 +1153,7 @@ impl Control for RichTextEditor {
                     return if ok { EventResponse::CHANGED } else { EventResponse::CONSUMED };
                 }
                 x if x == b'b' as u32 || x == b'i' as u32 || x == b'u' as u32 => {
-                    if self.read_only {
+                    if self.read_only || self.plain {
                         return EventResponse::CONSUMED;
                     }
                     let prop = if x == b'b' as u32 {
@@ -1550,7 +1263,11 @@ impl Control for RichTextEditor {
             if modifiers == MOD_CTRL && self.get_event_callback(EVENT_SUBMIT).is_some() {
                 return EventResponse::SUBMIT;
             }
-            self.enter();
+            if self.document && !self.plain && shift {
+                self.type_char(LINE_BREAK);
+            } else {
+                self.enter();
+            }
             return EventResponse::CHANGED;
         }
         if keycode == KEY_BACKSPACE {
@@ -1562,7 +1279,12 @@ impl Control for RichTextEditor {
             return EventResponse::CHANGED;
         }
         if keycode == KEY_TAB {
-            // Tab indents list items; elsewhere it moves focus.
+            // Tab goes to the next cell of a table and indents list items.
+            // Elsewhere it writes a tab or moves the focus.
+            if self.in_table() {
+                self.next_cell(shift);
+                return EventResponse::CHANGED;
+            }
             let (pa, _) = self.para_span();
             let p = self.doc.paras[pa.min(self.doc.paras.len() - 1)];
             if p.list != 0 {
@@ -1572,6 +1294,10 @@ impl Control for RichTextEditor {
                     (p.indent + 1).min(6)
                 };
                 self.set_prop(PROP_INDENT, ind as u32);
+                return EventResponse::CHANGED;
+            }
+            if self.document && !shift && !ctrl {
+                self.type_char('\t');
                 return EventResponse::CHANGED;
             }
             return EventResponse::IGNORED;

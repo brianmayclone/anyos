@@ -45,6 +45,8 @@ mod treeview;
 // ── Container controls (can have children) ──
 mod alert;
 mod antialiasfiltercontainer;
+mod questionbox;
+mod richpages;
 mod richtexteditor;
 mod card;
 mod contextmenu;
@@ -101,7 +103,9 @@ pub use spinner::Spinner;
 pub use statusindicator::StatusIndicator;
 pub use stepper::Stepper;
 pub use tag::Tag;
-pub use richtexteditor::{RichTextEditor, RichProp};
+pub use questionbox::QuestionBox;
+pub use richpages::{PageItem, RichPages};
+pub use richtexteditor::{RichTextEditor, RichProp, RtfError};
 pub use textarea::{
     TextArea, TEXT_CENTER, TEXT_DIGITS, TEXT_LOWER, TEXT_PASSWORD, TEXT_RIGHT, TEXT_SINGLE, TEXT_UPPER,
 };

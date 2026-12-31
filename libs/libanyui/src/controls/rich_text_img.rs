@@ -24,6 +24,8 @@ pub struct ImageData {
     /// Display size in logical pixels (also exported as width/height).
     pub dw: u32,
     pub dh: u32,
+    /// The exact size in a document in twips, 0 = `dw` and `dh` count.
+    pub twips: (u32, u32),
     /// Decoded pixel buffer size.
     pub pw: u32,
     pub ph: u32,
@@ -142,6 +144,7 @@ pub fn decode_image(data: Vec<u8>, cid: Option<&str>) -> Option<ImageData> {
         data,
         dw,
         dh,
+        twips: (0, 0),
         pw,
         ph,
         pixels: px,
@@ -152,6 +155,53 @@ pub fn decode_image(data: Vec<u8>, cid: Option<&str>) -> Option<ImageData> {
 #[cfg(any(test, host_test))]
 pub fn decode_image(_data: Vec<u8>, _cid: Option<&str>) -> Option<ImageData> {
     None
+}
+
+/// A PNG file of ARGB pixels, without compression.
+pub fn png(pixels: &[u32], width: u32, height: u32) -> Vec<u8> {
+    let mut rows = Vec::with_capacity(pixels.len() * 4 + height as usize);
+    for row in pixels.chunks(width.max(1) as usize) {
+        rows.push(0);
+        rows.extend(row.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]));
+    }
+    let mut stream = vec![0x78, 0x01];
+    let mut blocks = rows.chunks(65535).peekable();
+    while let Some(block) = blocks.next() {
+        stream.push(blocks.peek().is_none() as u8);
+        let length = block.len() as u16;
+        stream.extend_from_slice(&length.to_le_bytes());
+        stream.extend_from_slice(&(!length).to_le_bytes());
+        stream.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in &rows {
+        a = (a + *byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    stream.extend_from_slice(&(b << 16 | a).to_be_bytes());
+
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut part = |name: &[u8; 4], data: &[u8]| {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let mut sum = !0u32;
+        for byte in name.iter().chain(data) {
+            sum ^= *byte as u32;
+            for _ in 0..8 {
+                sum = sum >> 1 ^ if sum & 1 != 0 { 0xEDB8_8320 } else { 0 };
+            }
+        }
+        out.extend_from_slice(name);
+        out.extend_from_slice(data);
+        out.extend_from_slice(&(!sum).to_be_bytes());
+    };
+    let mut head = Vec::new();
+    head.extend_from_slice(&width.to_be_bytes());
+    head.extend_from_slice(&height.to_be_bytes());
+    head.extend_from_slice(&[8, 6, 0, 0, 0]);
+    part(b"IHDR", &head);
+    part(b"IDAT", &stream);
+    part(b"IEND", &[]);
+    out
 }
 
 // ── Base64 ───────────────────────────────────────────────────────────

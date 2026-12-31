@@ -89,21 +89,46 @@ impl Page {
 
     /// Place a previously checked outline at the caller's baseline.
     pub fn letter(&mut self, font: u32, letter: char, size: f64, x: f64, baseline: f64, rgb: u32) -> Option<()> {
+        self.sloped_letter(font, letter, size, 0., x, baseline, rgb)
+    }
+
+    /// `slope` is how far the top leans to the right, in parts of the height.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sloped_letter(&mut self, font: u32, letter: char, size: f64, slope: f64, x: f64, baseline: f64, rgb: u32) -> Option<()> {
         let shape = self.glyphs.get(&(font, letter)).copied()?;
         self.charge(128)?;
         self.writer.draw(&Command::FillColour([16, 8, 0].map(|shift| ((rgb >> shift) & 255u32) as f64 / 255.)));
-        self.writer.place(shape, [size, 0., 0., -size, x, baseline]);
+        self.writer.place(shape, [size, 0., slope * size, -size, x, baseline]);
         Some(())
     }
 
     /// An opaque rectangle in page coordinates.
     pub fn rectangle(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32) -> Option<()> {
+        self.area(x.into(), y.into(), w.into(), h.into(), rgb)
+    }
+
+    /// The same with fractions of a pixel.
+    pub fn area(&mut self, x: f64, y: f64, w: f64, h: f64, rgb: u32) -> Option<()> {
         self.charge(160)?;
-        let (x, y) = (f64::from(x), f64::from(y));
-        let (r, b) = (x + f64::from(w), y + f64::from(h));
+        let (r, b) = (x + w, y + h);
         self.writer.draw(&Command::FillColour([16, 8, 0].map(|shift| ((rgb >> shift) & 255u32) as f64 / 255.)));
         let path = vec![Segment::Move([x,y]), Segment::Line([r,y]), Segment::Line([r,b]), Segment::Line([x,b]), Segment::Close];
         self.writer.draw(&Command::Fill { path, even_odd: false });
+        Some(())
+    }
+
+    /// A picture of `0xAARRGGBB` pixels in little endian, first row on top.
+    #[allow(clippy::too_many_arguments)]
+    pub fn picture(&mut self, x: f64, y: f64, w: f64, h: f64, pixels: &[u8], width: usize, height: usize) -> Option<()> {
+        if width == 0 || height == 0 || width.checked_mul(height)?.checked_mul(4)? != pixels.len() {
+            return None;
+        }
+        self.charge(pixels.len())?;
+        let pixels = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        self.writer.draw(&Command::Save);
+        self.writer.draw(&Command::Transform([w, 0., 0., -h, x, y + h]));
+        self.writer.draw(&Command::Picture(Picture { width, height, pixels, stencil: false }));
+        self.writer.draw(&Command::Restore);
         Some(())
     }
 
