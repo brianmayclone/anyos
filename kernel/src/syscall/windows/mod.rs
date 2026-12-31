@@ -872,6 +872,15 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             let uid = super::handlers::sys_getuid() as u16;
             return (security::authenticated(uid) || crate::task::users::windows_setup::installer(uid)) as u64;
         }
+        // Whether an account manages this computer, for what its token tells.
+        // Installers may ask for others, everybody else for the own account.
+        0x02ab if a2 as u32 == 0x80000103 => {
+            let own = super::handlers::sys_getuid() as u16;
+            return (a1 >= 1000 && a1 <= u16::MAX as u64
+                && (a1 == own as u64 || crate::task::users::windows_setup::installer(own))
+                && crate::task::users::lookup_uid(a1 as u16)
+                    .is_some_and(|user| super::handlers::authorization::administrator(user.uid, user.gid))) as u64;
+        }
         // The interactive session for the WTS functions: its number, the
         // user's primary identity, then name, NUL and directory domain.
         0x02ab if a2 as u32 == 0x80000102 => {

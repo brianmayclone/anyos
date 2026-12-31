@@ -92,6 +92,7 @@ typedef struct {
     u32 borrowed; // from a thread, which would not see changes
     u32 live; // stands for the token of this process, not for a copy
     u32 inherit; // HANDLE_FLAG_INHERIT, see wxe_duplicate_token
+    u32 elevated; // the linked token of an administrator, see split_token.h
     uint64_t limits;
     uintptr_t object; // shared by the handles DuplicateHandle made of one token
     u32 *acl; // set as default access list, never freed while a copy may read it
@@ -164,7 +165,7 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, u32 session, 
         tokens[idx].type = type;
         tokens[idx].level = level;
         tokens[idx].session = session;
-        tokens[idx].live = tokens[idx].inherit = tokens[idx].borrowed = 0;
+        tokens[idx].live = tokens[idx].inherit = tokens[idx].borrowed = tokens[idx].elevated = 0;
         tokens[idx].traverse = BY_DEFAULT | ENABLED;
         tokens[idx].limits = 0x4000ull << 32; // none
         tokens[idx].acl = NULL;
@@ -191,6 +192,7 @@ static void set_traverse(uintptr_t handle, u32 state) {
     leave();
 }
 #include "restricted.h"
+#include "split_token.h"
 // The new handle stands for the token of this process.
 static void own_token(uintptr_t handle) {
     enter();
@@ -283,6 +285,7 @@ int wxe_duplicate_token(uintptr_t source, uintptr_t handle, uintptr_t target, ui
     if (copy->handle == *out) {
         copy->live = token.live;
         copy->borrowed = token.borrowed;
+        copy->elevated = token.elevated;
         copy->inherit = !!inherit;
         copy->traverse = token.traverse;
         copy->limits = token.limits;
@@ -392,7 +395,7 @@ static void identity_sid(u32 *out, u32 bit, u32 principal, u32 session) {
 }
 // The groups of a principal. Services are in session 0 and not at a desktop.
 static u32 group_set(u32 principal, u32 session) {
-    u32 set = TOKEN_GROUP_ID | TOKEN_EVERYONE | (administrator(principal & 65535) ? TOKEN_ADMINS : 0);
+    u32 set = TOKEN_GROUP_ID | TOKEN_EVERYONE | (administrator(principal & 65535) || split_administrator(principal) ? TOKEN_ADMINS : 0);
     if (!desktop_member(principal)) return set;
     set |= TOKEN_MEMBERS;
     if (session) set |= TOKEN_INTERACTIVE;
@@ -469,6 +472,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         set = group_set(value, token.session);
         if (kind == 28) set &= TOKEN_LOGON;
         if (!set) return error(1168); // ERROR_NOT_FOUND, not part of a logon session
+        if (!administrator(uid) && !token.elevated) disabled |= TOKEN_ADMINS;
     }
     switch (kind) {
     case 1:
@@ -499,8 +503,10 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     case 10: // TokenStatistics
         *length = 56;
         break;
-    case 19: // TokenLinkedToken, there is no second token of a split logon
-        return error(1312);
+    case 19: // TokenLinkedToken
+        if (elevation_type(&token) != ELEVATION_LIMITED) return error(1312); // ERROR_NO_SUCH_LOGON_SESSION
+        *length = sizeof(uintptr_t);
+        break;
     case 30: // TokenCapabilities
     case 31: // TokenAppContainerSid
         *length = sizeof(uintptr_t);
@@ -588,8 +594,10 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         out[0] = token.session;
         break;
     case 18:
-        out[0] = 1;
-        break; // TokenElevationTypeDefault
+        out[0] = elevation_type(&token);
+        break;
+    case 19:
+        return linked_token(&token, (uintptr_t *)out);
     case 25:
         // Report the level of the existing principal. Never claim the
         // Windows service identity or change any underlying permissions.
@@ -597,11 +605,11 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         entry->attributes = 0x60; // SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED
         single[0] = 0x101;
         single[1] = 16u << 24;
-        single[2] = administrator(uid) ? 0x3000 : 0x2000;
+        single[2] = administrator(uid) || token.elevated ? 0x3000 : 0x2000;
         if (single[2] > token.limits >> 32) single[2] = token.limits >> 32;
         break;
     case 20:
-        out[0] = administrator(uid) && !(disabled & TOKEN_ADMINS);
+        out[0] = (administrator(uid) || token.elevated) && !(disabled & TOKEN_ADMINS);
         break;
     case 21:
         out[0] = token.limits != 0x4000ull << 32;
@@ -756,7 +764,7 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
     *member = 0;
     if (!IsValidSid(group))
         return error(1337);
-    u32 identity, session;
+    u32 identity, session, elevated = 0;
     uint64_t limits = 0;
     if (!h) {
         // Who this thread acts for, in the session of that token
@@ -775,6 +783,7 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
         identity = token.principal;
         session = token.session;
         limits = token.limits;
+        elevated = token.elevated;
     }
     u32 tmp[4];
     sid(tmp, 22, 2, identity >> 16);
@@ -784,7 +793,7 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
     if (EqualSid(group, (const u8 *)tmp))
         *member = 1;
     sid(tmp, 5, 32, 544);
-    if (administrator(identity) && EqualSid(group, (const u8 *)tmp))
+    if ((administrator(identity) || elevated) && EqualSid(group, (const u8 *)tmp))
         *member = 1;
     sid(tmp, 5, 11, 0);
     tmp[0] = 0x101;
