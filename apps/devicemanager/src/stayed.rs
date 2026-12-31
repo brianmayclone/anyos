@@ -75,28 +75,38 @@ pub(super) fn confirm(state: &Rc<RefCell<Manager>>, owner: ui::Window, device: &
     let (win, info, ok) = question(&owner, title, device, about, action, 158);
     let state = state.clone();
     ok.on_click(move |_| {
-        ok.set_enabled(false);
-        let tool = process::spawn(TOOL, &command);
-        if tool == u32::MAX {
-            info.set_text(t("Nothing was changed.", "Es wurde nichts geändert."));
+        let waiting = t("Waiting for permission…", "Warten auf die Erlaubnis…");
+        run(&state, (win, info, ok), &command, [waiting, ""]);
+    });
+}
+/// Run driverctl for an open question, which closes when that worked. The
+/// texts are shown meanwhile and at the end.
+pub(super) fn run(state: &Rc<RefCell<Manager>>, (win, info, ok): (ui::Window, ui::Label, ui::Button),
+                  command: &str, [waiting, end]: [&'static str; 2]) {
+    ok.set_enabled(false);
+    let tool = process::spawn(TOOL, command);
+    if tool == u32::MAX {
+        info.set_text(t("Nothing was changed.", "Es wurde nichts geändert."));
+        return;
+    }
+    info.set_text(waiting);
+    let (state, timer) = (state.clone(), Rc::new(Cell::new(0)));
+    let own = timer.clone();
+    timer.set(ui::set_timer(200, move || {
+        let code = process::try_waitpid(tool);
+        if code == process::STILL_RUNNING {
             return;
         }
-        info.set_text(t("Waiting for permission…", "Warten auf die Erlaubnis…"));
-        let (state, timer) = (state.clone(), Rc::new(Cell::new(0)));
-        let own = timer.clone();
-        timer.set(ui::set_timer(200, move || {
-            let code = process::try_waitpid(tool);
-            if code == process::STILL_RUNNING {
-                return;
+        ui::kill_timer(own.get());
+        if code == 0 {
+            win.destroy();
+            state.borrow_mut().populate(true);
+            if !end.is_empty() {
+                ui::MessageBox::show(ui::MessageBoxType::Info, end, None);
             }
-            ui::kill_timer(own.get());
-            if code == 0 {
-                win.destroy();
-                state.borrow_mut().populate(true);
-            } else {
-                info.set_text(t("Could not confirm the change. Refresh and check.", "Änderung nicht bestätigt. Bitte aktualisieren und prüfen."));
-                ok.set_enabled(true);
-            }
-        }));
-    });
+        } else {
+            info.set_text(t("Could not confirm the change. Refresh and check.", "Änderung nicht bestätigt. Bitte aktualisieren und prüfen."));
+            ok.set_enabled(true);
+        }
+    }));
 }

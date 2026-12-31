@@ -152,6 +152,10 @@ impl Adapter {
     pub(super) fn sources(&self) -> u32 {
         self.pictures.load(Ordering::Acquire)
     }
+    /// Bus and device
+    pub(super) fn place(&self) -> (u8, u8) {
+        (self.host.device.bus, self.host.device.device)
+    }
     fn device(&self) -> u64 {
         self.context.load(Ordering::Acquire)
     }

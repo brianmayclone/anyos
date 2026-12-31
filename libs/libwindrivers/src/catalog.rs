@@ -59,6 +59,29 @@ pub fn search(usb: bool, vendor: u16, device: u16) -> String {
     }
     format!("{SEARCH}PCI%5CVEN_{vendor:04X}%26DEV_{device:04X}")
 }
+/// Address of the search for a board, as `[vendor, board]`. Makers of computers
+/// have drivers for their boards alone.
+pub fn search_board(vendor: u16, device: u16, board: [u16; 2]) -> String {
+    format!("{}%26SUBSYS_{:04X}{:04X}", search(false, vendor, device), board[1], board[0])
+}
+/// Address of the page about an entry
+pub fn details(id: &str) -> String {
+    format!("https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid={id}")
+}
+/// What the page about an entry has where it lists the devices
+pub const DEVICES: &str = "id=\"driverhwIDs\"";
+/// Whether the page about an entry names this PCI device, either every board of
+/// it or this one
+pub fn names(page: &str, vendor: u16, device: u16, board: Option<[u16; 2]>) -> bool {
+    let Some((_, list)) = page.split_once(DEVICES) else { return false };
+    let list = list.to_ascii_lowercase().replace("&amp;", "&");
+    let device = format!("pci\\ven_{vendor:04x}&dev_{device:04x}");
+    let board = board.map(|[vendor, board]| format!("&subsys_{board:04x}{vendor:04x}"));
+    list.match_indices(&device).any(|(at, _)| {
+        let rest = list[at + device.len()..].split(|c: char| c.is_whitespace() || c == '<').next().unwrap_or("");
+        !rest.contains("&subsys_") || board.as_ref().is_some_and(|b| rest.starts_with(b))
+    })
+}
 /// Rows of the result, the most suitable first
 pub fn entries(page: &str) -> Vec<Entry> {
     let mut found = Vec::new();
@@ -199,5 +222,17 @@ mod tests {
             std::println!("{} {} {} {}", e.system, e.date, e.bytes, e.title);
         }
         std::println!("{:?}", archive(&read("d.html")).unwrap().url);
+    }
+    #[test]
+    fn details_name_the_boards() {
+        let page = |id: &str| format!("<p>pci\\ven_10de&amp;dev_2b85</p><div id=\"driverhwIDs\"><div>\n {id}\n</div>");
+        let gigabyte = Some([0x1458, 0x4199]);
+        let acer = page("pci\\ven_10de&amp;dev_2b85&amp;subsys_a7611025");
+        assert!(names(&acer, 0x10de, 0x2b85, Some([0x1025, 0xa761])));
+        assert!(!names(&acer, 0x10de, 0x2b85, gigabyte));
+        assert!(!names(&acer, 0x10de, 0x2b85, None));
+        assert!(names(&page("PCI\\VEN_10DE&amp;DEV_2B85"), 0x10de, 0x2b85, gigabyte));
+        assert!(!names(&page("pci\\ven_10de&amp;dev_2b8"), 0x10de, 0x2b85, gigabyte));
+        assert!(search_board(0x10de, 0x2b85, [0x1458, 0x4199]).ends_with("DEV_2B85%26SUBSYS_41991458"));
     }
 }

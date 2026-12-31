@@ -14,6 +14,7 @@ use alloc::string::String;
 const PLAIN_KINDS: &[&str] = &[
     "txt", "log", "md", "csv", "ini", "json", "xml", "pdf", "rtf", //
     "png", "jpg", "jpeg", "gif", "bmp", "webp", "ico", "tif", "tiff", //
+    "inf", // Device Manager checks the package and asks
     "mp3", "wav", "flac", "ogg", "m4a", "mp4", "mkv", "avi", "mov", "webm",
 ];
 

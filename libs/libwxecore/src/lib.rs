@@ -63,6 +63,9 @@ mod network_order;
 mod time_zones;
 #[cfg(not(feature = "host"))]
 mod vulkan_registry;
+mod graphics_notes;
+#[cfg(not(feature = "host"))]
+mod graphics_package;
 pub mod native_images;
 #[cfg(not(feature = "host"))]
 pub mod rootfs;

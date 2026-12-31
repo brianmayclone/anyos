@@ -90,3 +90,39 @@ fn unpacks_vendor_archives() {
     }
     println!("{archives} archives, {files} files");
 }
+
+/// All files of an archive, unpacked piece by piece
+fn pieces(b: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    let mut all: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut read = |at: u64, to: &mut [u8]| {
+        to.copy_from_slice(b.get(at as usize..at as usize + to.len())?);
+        Some(())
+    };
+    stream::unpack(b.len() as u64, &mut read, &mut |f, data| {
+        if data.is_empty() {
+            all.push((f.name.clone(), Vec::new()));
+        }
+        all.last_mut()?.1.extend(data);
+        Some(())
+    })?;
+    Some(all)
+}
+#[test]
+fn pieces_are_the_same_files() {
+    let good = stored("a\\b.sys", b"hello");
+    assert_eq!(pieces(&good).unwrap(), [("a/b.sys".into(), b"hello".to_vec())]);
+    for n in 0..good.len() {
+        assert!(pieces(&good[..n]).is_none(), "{n}");
+    }
+    assert!(pieces(&stored("..\\x", b"x")).is_none());
+    // A real archive, if one is named
+    let Ok(path) = std::env::var("CAB") else { return };
+    let b = fs::read(path).unwrap();
+    let whole = Cabinet::open(&b).unwrap();
+    let mut parts = pieces(&b).unwrap();
+    assert_eq!(parts.len(), whole.files.len());
+    for f in &whole.files {
+        let at = parts.iter().position(|(name, _)| *name == f.name).unwrap();
+        assert!(parts.swap_remove(at).1 == whole.data(f), "{}", f.name);
+    }
+}

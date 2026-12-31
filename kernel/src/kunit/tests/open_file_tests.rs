@@ -9,6 +9,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "callers", run: callers },
         TestCase { name: "kinds", run: kinds },
         TestCase { name: "names", run: names },
+        TestCase { name: "driver packages", run: crate::syscall::windows::driver_setup::test },
         TestCase { name: "console events", run: console_events },
     ],
 };
@@ -35,7 +36,7 @@ fn callers(ctx: &mut TestContext) {
 }
 
 fn kinds(ctx: &mut TestContext) {
-    for name in ["/c/a.txt", "/c/a.PDF", "/c/a.b.png"] {
+    for name in ["/c/a.txt", "/c/a.PDF", "/c/a.b.png", "/c/a.inf"] {
         ctx.expect_true(command(name, false, false).is_some(), "a document");
     }
     for name in [

@@ -14,6 +14,7 @@
 //! | `user.rs`, `client.rs`, `programs.rs` | Calls of programs: checks, handles, way to the card |
 //! | `render.rs`, `rendering.rs` | The same for 3D: checks, way to the engine |
 //! | `memory`, `schedule` | Bookkeeping for drivers with 3D |
+//! | `services.rs` | Time limits, reports, power, memory in one piece |
 //! | `setup.rs`, `work.rs` | Questions to such a driver, and work for its paging buffers |
 //! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
 //! | `requests.rs` | What a driver with 3D asks for |
@@ -38,6 +39,7 @@ mod rendering;
 mod requests;
 #[allow(dead_code)] // for programs, #3105
 mod schedule;
+mod services;
 mod setup;
 mod trial;
 #[cfg(feature = "display-engine-guest-test")]

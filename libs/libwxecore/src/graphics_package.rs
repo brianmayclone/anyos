@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+//! What Windows programs find of a graphics card whose Windows driver runs: the
+//! device, the key of its driver with the libraries for Vulkan and Direct3D,
+//! and the package in the driver store. The kernel starts such a driver only
+//! while the computer starts, so this is written once then. Without a running
+//! driver all of it is taken away again, and programs use the parts of anyOS.
+use crate::graphics_notes::{notes, stored, Notes, Value};
+use crate::registry_names::part;
+use crate::registry_store as store;
+use crate::rootfs::ensure_dir;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use anyos_std::{fs, log_warn, sys};
+
+const PACKAGES: &str = "/System/Drivers/nt";
+const REPOSITORY: &str = "Windows/System32/DriverStore/FileRepository";
+const CONTROL: &str = "800000026/KSYSTEM/KCurrentControlSet";
+const DISPLAY: &str = "{4d36e968-e325-11ce-bfc1-08002be10318}";
+/// Name of a value that marks the entries of this module
+const MARK: &str = "WxeGraphicsPackage";
+
+fn write(drive: &str, key: &str, values: &[(&str, Value)]) -> bool {
+    // The mark comes first, so that an interrupted run is cleaned up.
+    store::create(drive, key)
+        && [(MARK, Value::Number(1))]
+            .iter()
+            .chain(values)
+            .all(|(name, value)| store::write(drive, &format!("{key}/{}", part('V', name)), &value.record()))
+}
+/// Remove a key of this module with its values.
+fn clear(drive: &str, key: &str) {
+    if store::exists(drive, &format!("{key}/V{MARK}")) {
+        for value in store::values(drive, key) {
+            store::remove(drive, &format!("{key}/{value}"));
+        }
+        store::remove(drive, key);
+    }
+}
+fn clear_all(drive: &str) {
+    let class = format!("{CONTROL}/KControl/KClass/{}", part('K', DISPLAY));
+    for key in store::keys(drive, &class) {
+        clear(drive, &format!("{class}/{key}"));
+    }
+    let bus = format!("{CONTROL}/KEnum/KPCI");
+    for device in store::keys(drive, &bus) {
+        let device = format!("{bus}/{device}");
+        for instance in store::keys(drive, &device) {
+            clear(drive, &format!("{device}/{instance}"));
+        }
+        // Succeeds only for a key without entries.
+        store::remove(drive, &device);
+    }
+    let folder = format!("{drive}/{REPOSITORY}");
+    for entry in fs::read_dir(&folder).into_iter().flatten().filter(|e| e.is_symlink) {
+        let path = format!("{folder}/{}", entry.name);
+        let mut to = [0; 256];
+        let length = fs::readlink(&path, &mut to) as usize;
+        if to.get(..length).is_some_and(|t| t.starts_with(PACKAGES.as_bytes())) {
+            fs::unlink(&path);
+        }
+    }
+}
+
+fn show(drive: &str, number: usize, device: &sys::PciDeviceInfo, folder: &str, text: &str, notes: &Notes) -> bool {
+    let name = stored(text, &notes.inf);
+    let repository = format!("{drive}/{REPOSITORY}");
+    let mut path = String::from(drive);
+    for part in REPOSITORY.split('/') {
+        path = format!("{path}/{part}");
+        if !ensure_dir(&path) {
+            return false;
+        }
+    }
+    if fs::symlink(folder, &format!("{repository}/{name}")) != 0 {
+        return false;
+    }
+    let local = format!("C:\\{}\\{name}\\", REPOSITORY.replace('/', "\\"));
+    let [vendor, board] = device.subsystem.unwrap_or([0; 2]);
+    let id = format!(
+        "VEN_{:04X}&DEV_{:04X}&SUBSYS_{board:04X}{vendor:04X}&REV_{:02X}",
+        device.vendor, device.product, device.revision
+    );
+    let ids = [format!("PCI\\{id}"), format!("PCI\\VEN_{:04X}&DEV_{:04X}", device.vendor, device.product)];
+    let driver = format!("{DISPLAY}\\{number:04}");
+    let place = format!("PCI bus {}, device {}, function {}", device.bus, device.device, device.function);
+    let libraries: Vec<(&str, Vec<String>)> = notes
+        .user
+        .iter()
+        .map(|(key, paths)| {
+            // One text may name several, with commas.
+            let one = |p: &str| format!("{local}{}", p.rsplit('\\').next().unwrap_or(p));
+            let file = |p: &String| p.split(',').map(one).collect::<Vec<_>>().join(",");
+            (key.as_str(), paths.iter().map(file).collect())
+        })
+        .collect();
+    let mut values = Vec::from([
+        ("DriverDesc", Value::Text(&notes.name)),
+        ("ProviderName", Value::Text(&notes.provider)),
+        ("DriverVersion", Value::Text(&notes.version)),
+        ("DriverDate", Value::Text(&notes.date)),
+        ("InfPath", Value::Text(&notes.inf)),
+        ("MatchingDeviceId", Value::Text(&ids[1])),
+    ]);
+    values.extend(libraries.iter().map(|(key, paths)| (*key, Value::List(paths))));
+    let instance = format!("4&{:x}&0&{:04X}", device.bus, u32::from(device.device) << 3 | u32::from(device.function));
+    let class = format!("{CONTROL}/KControl/KClass/{}/K{number:04}", part('K', DISPLAY));
+    let node = format!("{CONTROL}/KEnum/KPCI/{}/{}", part('K', &id), part('K', &instance));
+    write(drive, &class, &values)
+        && write(
+            drive,
+            &node,
+            &[
+                ("Class", Value::Text("Display")),
+                ("ClassGUID", Value::Text(DISPLAY)),
+                ("DeviceDesc", Value::Text(&notes.name)),
+                ("Mfg", Value::Text(&notes.provider)),
+                ("HardwareID", Value::List(&ids)),
+                ("LocationInformation", Value::Text(&place)),
+                ("Address", Value::Number(u32::from(device.device) << 16 | u32::from(device.function))),
+                ("Driver", Value::Text(&driver)),
+            ],
+        )
+}
+
+/// Runs once at every start of the computer, as the system.
+pub(crate) fn refresh(drive: &str) {
+    clear_all(drive);
+    if fs::stat(PACKAGES, &mut [0; 7]) != 0 {
+        return;
+    }
+    let mut number = 0;
+    for device in sys::pci_devices().unwrap_or_default().iter().filter(|d| d.class[0] == 3) {
+        let folder = format!("{PACKAGES}/{:04x}-{:04x}", device.vendor, device.product);
+        let Ok(text) = fs::read_to_string(&format!("{folder}/install.conf")) else { continue };
+        let Some(notes) = notes(&text) else { continue };
+        let status = sys::windows_driver_status([device.bus, device.device, device.function]);
+        if status.is_none_or(|[_, status]| status != "running") {
+            continue;
+        }
+        if !show(drive, number, device, &folder, &text, &notes) {
+            log_warn!("wxe: Windows programs cannot use the driver of the graphics card");
+            return clear_all(drive);
+        }
+        number += 1;
+    }
+}
