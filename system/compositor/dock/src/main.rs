@@ -774,10 +774,9 @@ fn tick() {
         app().needs_redraw = true;
     }
     // Scale changes arrive on the UI event channel, separate from the
-    // resolution events we receive through the process subscription.
-    if anyui::theme::get_scale_factor() != app().scale_factor {
-        refresh_display_geometry();
-    }
+    // resolution events. One of those can be missing or early when the mode
+    // changes twice in a row, so compare instead of waiting for it.
+    refresh_display_geometry();
     let a = app();
     let now = anyos_std::sys::uptime();
     let hz = anyos_std::sys::tick_hz().max(1);
