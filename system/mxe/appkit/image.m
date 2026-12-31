@@ -53,7 +53,7 @@ static NSArray *data_reps(NSData *d) { if ([d length] > 8 && !memcmp([d bytes], 
 }
 - (id)copyWithZone:(NSZone *)z { NSBitmapImageRep *r = [super copyWithZone:z]; r->_image = CGImageRetain(_image); r->_row = _row; r->_depth = _depth; r->_samples = _samples; r->_format = _format; if (_data) { size_t n = (size_t)_row * (size_t)[self pixelsHigh]; r->_data = malloc(n); memcpy(r->_data, _data, n); r->_own = YES; } return r; }
 - (NSInteger)bytesPerRow { return _row; } - (NSInteger)bitsPerPixel { return _depth; } - (NSInteger)samplesPerPixel { return _samples; } - (NSBitmapFormat)bitmapFormat { return _format; }
-- (CGBitmapInfo)_layout { BOOL first = _format & NSBitmapFormatAlphaFirst; return [self hasAlpha] ? (_format & NSBitmapFormatAlphaNonpremultiplied ? (first ? kCGImageAlphaFirst : kCGImageAlphaLast) : first ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaPremultipliedLast) : _depth > [self bitsPerSample] * _samples ? kCGImageAlphaNoneSkipLast : kCGImageAlphaNone; }
+- (CGBitmapInfo)_layout { BOOL first = _format & NSBitmapFormatAlphaFirst; return [self hasAlpha] ? (_format & NSBitmapFormatAlphaNonpremultiplied ? (first ? kCGImageAlphaFirst : kCGImageAlphaLast) : first ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaPremultipliedLast) : _depth > [self bitsPerSample] * _samples ? (first ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaNoneSkipLast) : kCGImageAlphaNone; }
 // The program can change its memory at any time, so each picture is a copy.
 - (CGImageRef)CGImage {
   if (!_data) return _image; CFDataRef d = CFDataCreate(NULL, _data, _row * [self pixelsHigh]); CGDataProviderRef p = CGDataProviderCreateWithCFData(d); CFRelease(d); CGColorSpaceRef s = _samples < 3 ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB();
@@ -91,12 +91,12 @@ static NSArray *data_reps(NSData *d) { if ([d length] > 8 && !memcmp([d bytes], 
 }
 @end
 
-@implementation NSImage { NSMutableArray *_reps; NSString *_name; NSSize _size; NSBitmapImageRep *_canvas; }
+@implementation NSImage { NSMutableArray *_reps; NSString *_name; NSSize _size; NSBitmapImageRep *_canvas; BOOL _first; }
 @synthesize template = _template, flipped = _flipped, accessibilityDescription = _words, backgroundColor = _back, capInsets = _caps, resizingMode = _mode;
 static NSMutableDictionary *names(void) { static NSMutableDictionary *n; static dispatch_once_t once; dispatch_once(&once, ^{ n = [[NSMutableDictionary alloc] init]; }); return n; }
 - (id)init { return [self initWithSize:NSZeroSize]; } - (id)initWithSize:(NSSize)s { if ((self = [super init])) { _reps = [[NSMutableArray alloc] init]; _size = s; } return self; }
 - (void)dealloc { [_reps release]; [_name release]; [_canvas release]; [_words release]; [_back release]; [super dealloc]; }
-- (id)copyWithZone:(NSZone *)z { NSImage *i = [[[self class] alloc] initWithSize:_size]; for (NSImageRep *r in _reps) { NSImageRep *k = [r copy]; [i->_reps addObject:k]; [k release]; } i->_cachedSeparately = _cachedSeparately; i->_template = _template; i->_flipped = _flipped; i->_caps = _caps; i->_mode = _mode; i->_words = [_words copy]; i->_back = [_back copy]; return i; }
+- (id)copyWithZone:(NSZone *)z { NSImage *i = [[[self class] alloc] initWithSize:_size]; for (NSImageRep *r in _reps) { NSImageRep *k = [r copy]; [i->_reps addObject:k]; [k release]; } i->_cachedSeparately = _cachedSeparately; i->_template = _template; i->_flipped = _flipped; i->_first = _first; i->_caps = _caps; i->_mode = _mode; i->_words = [_words copy]; i->_back = [_back copy]; return i; }
 - (id)_with:(NSArray *)r { if (![r count]) { [self release]; return nil; } if ((self = [self initWithSize:NSZeroSize])) [_reps addObjectsFromArray:r]; return self; }
 - (id)initWithData:(NSData *)d { return [self _with:data_reps(d)]; }
 - (id)initWithContentsOfURL:(NSURL *)u { return [u isFileURL] ? [self initWithContentsOfFile:[u path]] : [self initWithData:[NSData dataWithContentsOfURL:u]]; }
@@ -162,9 +162,10 @@ extern const unsigned char mxe_symbols[];
 
 // ---- Representations
 // Without a size of its own an image is as large as its largest picture.
-- (NSSize)size { if (_size.width > 0 && _size.height > 0) return _size; NSSize s = NSZeroSize; for (NSImageRep *r in _reps) if ([r size].width > s.width) s = [r size]; return s; }
+- (NSSize)size { if (_size.width > 0 && _size.height > 0) return _size; if (_first && [_reps count]) return [[_reps objectAtIndex:0] size]; NSSize s = NSZeroSize; for (NSImageRep *r in _reps) if ([r size].width > s.width) s = [r size]; return s; }
 - (void)setSize:(NSSize)s { _size = s; } - (BOOL)isValid { return [_reps count] > 0; } - (void)recache { }
-- (NSArray *)representations { return [[_reps copy] autorelease]; } - (void)addRepresentation:(NSImageRep *)r { if (r) [_reps addObject:r]; } - (void)addRepresentations:(NSArray *)r { [_reps addObjectsFromArray:r]; } - (void)removeRepresentation:(NSImageRep *)r { [_reps removeObjectIdenticalTo:r]; }
+- (NSArray *)representations { return [[_reps copy] autorelease]; } // Without a size of its own an image has that of the first picture it gets. The others show the same with more pixels.
+- (void)addRepresentation:(NSImageRep *)r { if (!r) return; if (![_reps count] && !(_size.width > 0 && _size.height > 0)) _first = YES; [_reps addObject:r]; } - (void)addRepresentations:(NSArray *)r { [_reps addObjectsFromArray:r]; } - (void)removeRepresentation:(NSImageRep *)r { [_reps removeObjectIdenticalTo:r]; }
 // The smallest picture with enough pixels, or else the largest.
 - (NSImageRep *)_best:(CGFloat)w { NSImageRep *b = nil; for (NSImageRep *r in _reps) { if ([r isKindOfClass:[MXEBlockRep class]] || [r isKindOfClass:[NSPDFImageRep class]]) return r; if (!b) { b = r; continue; } NSInteger p = [r pixelsWide], q = [b pixelsWide]; if (q + .5 < w ? p > q : p + .5 >= w && p < q) b = r; } return b; }
 static CGFloat pixels(NSRect r, NSGraphicsContext *g) { CGContextRef c = [g CGContext]; if (!c) return r.size.width; CGSize s = CGContextConvertSizeToDeviceSpace(c, CGSizeMake(r.size.width, 0)); return hypot(s.width, s.height); }
