@@ -21,6 +21,7 @@ pub enum Origin {
     #[default]
     New,
     Docx(Box<libdocx::Origin>),
+    Odt(Box<libodt::Origin>),
     Rtf(Box<librtfdoc::Origin>),
     Text(librtfdoc::plain::Origin),
 }
@@ -57,6 +58,26 @@ pub static FORMATS: &[Format] = &[
             libdocx::write(document, own).ok()
         },
         losses: libdocx::losses,
+        plain: false,
+    },
+    Format {
+        endings: &["odt"],
+        saved: Some("odt"),
+        name: "OpenDocument text",
+        looks_like: |data| data.starts_with(b"PK\x03\x04"),
+        read: |data| match libodt::read(data) {
+            Ok((document, origin)) => Ok((document, Origin::Odt(Box::new(origin)))),
+            Err(libodt::Error::NotADocument) => Err(Refused::Foreign),
+            Err(libodt::Error::Package(error)) => Err(package(error)),
+        },
+        write: |document, origin| {
+            let own = match origin {
+                Origin::Odt(own) => Some(&**own),
+                _ => None,
+            };
+            libodt::write(document, own).ok()
+        },
+        losses: libodt::losses,
         plain: false,
     },
     Format {
@@ -139,11 +160,15 @@ fn read_docx(data: &[u8]) -> Result<(Document, Origin), Refused> {
     match libdocx::read(data) {
         Ok((document, origin)) => Ok((document, Origin::Docx(Box::new(origin)))),
         Err(libdocx::Error::NotADocument) => Err(Refused::Foreign),
-        Err(libdocx::Error::Package(error)) => Err(match error {
-            libopc::Error::NotAPackage => Refused::Foreign,
-            libopc::Error::Encrypted => Refused::Locked,
-            libopc::Error::TooLarge => Refused::TooLarge,
-            libopc::Error::Missing | libopc::Error::Damaged => Refused::Damaged,
-        }),
+        Err(libdocx::Error::Package(error)) => Err(package(error)),
+    }
+}
+
+fn package(error: libopc::Error) -> Refused {
+    match error {
+        libopc::Error::NotAPackage => Refused::Foreign,
+        libopc::Error::Encrypted => Refused::Locked,
+        libopc::Error::TooLarge => Refused::TooLarge,
+        libopc::Error::Missing | libopc::Error::Damaged => Refused::Damaged,
     }
 }

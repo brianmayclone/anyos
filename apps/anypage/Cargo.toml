@@ -10,6 +10,7 @@ libanyui_client = { path = "../../libs/libanyui_client" }
 libdocument = { path = "../../libs/libdocument" }
 libdocx = { path = "../../libs/libdocx" }
 libimage_client = { path = "../../libs/libimage_client" }
+libodt = { path = "../../libs/libodt" }
 libopc = { path = "../../libs/libopc" }
 libpages = { path = "../../libs/libpages" }
 libpdfdesk = { path = "../../libs/libpdfdesk" }

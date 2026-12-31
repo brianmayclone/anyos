@@ -591,7 +591,7 @@ Browse the system icon pack (`ico.pak`):
 | ID | `com.anyos.anypage` |
 | Category | Productivity |
 
-Opens and saves DOCX, RTF and text files, opens and changes PDF files. Formats,
+Opens and saves DOCX, ODT, RTF and text files, opens and changes PDF files. Formats,
 features and limits: [anypage.md](anypage.md).
 
 ---

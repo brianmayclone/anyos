@@ -8,12 +8,13 @@ the spreadsheet anyCal. The plan is in [roadmaps/anypage.md](roadmaps/anypage.md
 | Format | Open | Save | Notes |
 | --- | --- | --- | --- |
 | DOCX, DOCM, DOTX, DOTM | yes | DOCX; DOCM if the file has macros | Macros stay in the file and never run |
+| ODT | yes | yes | Macros stay in the file and never run |
 | RTF | yes | yes | |
 | Plain text | yes | yes | Asks before formatting is lost |
 | PDF | yes | yes | Own bar and menus from `libpdfdesk` |
 | PDF from a document | – | **File > Export as PDF** | The text can be searched and copied |
 
-Unknown parts of a DOCX or RTF file stay in it when it is saved in the same
+Unknown parts of a DOCX, ODT or RTF file stay in it when it is saved in the same
 format. Parts that would be lost are named before the file is overwritten, and
 anyPage offers to save a copy. Files over 256 MB are refused. Nothing is loaded
 from the network.
@@ -50,7 +51,7 @@ from the network.
 | `libs/libtypeset` | Measures letters, draws the pages for the screen and as PDF |
 | `libs/libpages` | Scrolled view with pages and thumbnails, shared with the PDF Editor |
 | `libs/libpdfpages`, `libs/libpdfdesk` | PDF files in that view, their bar and menus |
-| `libs/libdocx`, `libs/librtfdoc` | Files from and to the model |
+| `libs/libdocx`, `libs/libodt`, `libs/librtfdoc` | Files from and to the model |
 | `apps/anypage` | Window, menus, inspector, dialogs |
 
 A new format is one entry in `apps/anypage/src/formats.rs`.
