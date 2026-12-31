@@ -130,7 +130,8 @@ static Hr swap_show(Swap *s, unsigned sync, unsigned flags, const PresentInfo *i
                 if (old) com_release(&old->base);
             }
             __atomic_add_fetch(&s->frames,1,__ATOMIC_RELEASE);
-            // The frame is on the screen already, the next one may begin.
+            // The work on this frame has ended, also when the window refused it.
+            // The next one may begin.
             if (s->waitable) ReleaseSemaphore(s->waitable,1,NULL);
         }
     }
