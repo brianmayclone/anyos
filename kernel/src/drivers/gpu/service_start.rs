@@ -60,8 +60,23 @@ pub fn room() -> bool {
     heap::heap_stats().0 <= heap::HEAP_MAX_SIZE / 2 && physical::free_frame_count() >= FREE / FRAME_SIZE
 }
 
+/// Whether the calling program is the service for a card or one that it has
+/// started. Its driver may look for a card, and would wait for itself.
+fn is_part_of_it() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return match STARTED.load(Ordering::Acquire) {
+        0 => false,
+        first => crate::syscall::windows::is_or_was_started_by(first),
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 /// Whether the service works, after starting it if necessary.
 pub fn ready() -> bool {
+    if is_part_of_it() {
+        return false;
+    }
     let start = hal::timer_current_ticks();
     loop {
         if service::caps().is_some() {

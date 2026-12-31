@@ -146,7 +146,7 @@ def main():
                      f"{ids['subsystem_device']:04x}:{ids['subsystem_vendor']:04x} {ids['revision']:02x} "
                      f"{hashlib.sha256(args.driver.read_bytes()).hexdigest()}{' look' if args.look else ''}\n")
     folder = f"/System/Drivers/nt/{ids['vendor']:04x}-{ids['device']:04x}/"
-    base, disk = args.base.resolve(strict=True), work / "vm.qcow2"
+    disk = work / "vm.qcow2"
     files = [(order, "/System/Drivers/nt.display"), (flat, "/System/kernel.bin")]
     settings = [package]
     if args.package:
@@ -169,6 +169,7 @@ def main():
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", image, disk], check=True)
         inject(image, disk, files)
     else:
+        base = args.base.resolve(strict=True)
         image = base / DISK
         overlay(base, disk, files)
     inject_esp_kernel(image, disk, flat)

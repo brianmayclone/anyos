@@ -399,6 +399,13 @@ fn creator() -> Option<u32> {
     WXE_PROCESSES.lock().iter().find(|p| p.pd == own)?.creator
 }
 
+/// Whether the calling program is the one with this first thread, or was started by it.
+pub(crate) fn is_or_was_started_by(first: u32) -> bool {
+    let own = current_process_pd();
+    WXE_PROCESSES.lock().iter().find(|p| Some(p.pd) == own)
+        .is_some_and(|p| p.creator == Some(first) || p.identity.is_some_and(|i| i.0 == first))
+}
+
 pub fn register_process(init: WxeProcessInit) {
     let mut modules = Vec::new();
     for module in init.modules.into_iter().take(MAX_WXE_MODULES_PER_PROCESS) {
