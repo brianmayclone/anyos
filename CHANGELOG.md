@@ -41,6 +41,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Desktop
 
 - Windows, Linux, macOS and Android programs are called by these names. LXE Manager and LXE Shell are now Linux Manager and Linux Shell (#3070).
+- In a virtual machine with two displays, the second one no longer stays black when you switch from mirroring to extending, and it follows a new resolution (#2183).
 - Two displays reporting the same monitor ID can keep separate scale and layout settings (#3069).
 - In the installer and in the setup of a new computer, Enter keeps working after a click beside the window (#2813).
 - Programs that draw 3D without a graphics card show highlights and reflections at the right strength. Powers of numbers just below one came out as almost zero (#2677).

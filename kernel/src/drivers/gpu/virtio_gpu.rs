@@ -388,9 +388,6 @@ struct ScanoutState {
     /// Guest-physical base of this scanout's framebuffer. `0` when the
     /// scanout is currently a mirror (no own backing store).
     fb_phys: u64,
-    /// Number of pages backing `fb_phys`. `0` when this scanout mirrors
-    /// another output.
-    fb_pages: usize,
     /// virtio-gpu resource_id used for `SET_SCANOUT(id, resource_id, …)`.
     /// For mirror entries this is the *source* output's resource_id.
     /// `0` when this scanout is disabled.
@@ -398,6 +395,12 @@ struct ScanoutState {
     /// `Some(source_id)` when this scanout mirrors another output's
     /// framebuffer; `None` for own-framebuffer scanouts.
     mirror_of: Option<u32>,
+    /// Image memory of this output, see `own_image`. It stays while the
+    /// output is a mirror or off.
+    own_phys: u64,
+    own_pages: usize,
+    /// Pages of smaller images that the compositor may still have mapped.
+    outgrown_pages: usize,
 }
 
 impl ScanoutState {
@@ -407,9 +410,11 @@ impl ScanoutState {
             height: 0,
             pitch: 0,
             fb_phys: 0,
-            fb_pages: 0,
             resource_id: 0,
             mirror_of: None,
+            own_phys: 0,
+            own_pages: 0,
+            outgrown_pages: 0,
         }
     }
 }
@@ -1546,9 +1551,9 @@ impl GpuDriver for VirtioGpu {
         stats.transfer_bytes = self.transferred;
         // The two command/response pages, four cursor pages, 3D staging
         // area and each distinct scanout backing are guest allocations.
-        // Mirrored outputs own no pages. Host texture residency is unknown.
+        // Mirrored outputs keep their own image. Host texture residency is unknown.
         let pages = 6 + self.staging_pages + self.fb_pages + self.retired_frames.len()
-            + self.extra_scanouts.iter().map(|output| output.fb_pages).sum::<usize>();
+            + self.extra_scanouts.iter().map(|output| output.own_pages + output.outgrown_pages).sum::<usize>();
         stats.shared_buffers = pages as u64 * 4096;
         stats
     }
@@ -2579,62 +2584,44 @@ impl GpuDriver for VirtioGpu {
         // Tear down whatever was on this scanout previously (mirror or own).
         self.disable_extra_scanout(output_id);
 
-        // Allocate framebuffer pages + resource for this output.
+        // Take the image memory this output already owns, or a larger one.
         let pitch = width * 4;
         let fb_size = (width as usize) * (height as usize) * 4;
         let num_pages = (fb_size + 4095) / 4096;
-        let fb_phys = match physical::alloc_contiguous(num_pages) {
-            Some(p) => p.as_u64(),
-            None => {
-                crate::serial_verbose_println!(
-                    "  VirtIO GPU: scanout {} fb alloc failed ({} pages)",
-                    output_id,
-                    num_pages
-                );
-                return None;
-            }
+        let Some(fb_phys) = self.own_image(idx, num_pages) else {
+            crate::serial_verbose_println!(
+                "  VirtIO GPU: scanout {} fb alloc failed ({} pages)",
+                output_id,
+                num_pages
+            );
+            return None;
         };
         unsafe {
             core::ptr::write_bytes(Self::dma_ptr(fb_phys), 0, num_pages * 4096);
         }
+        // The memory stays with the output when one of these steps fails.
         let res_id = self.next_resource_id;
         self.next_resource_id += 1;
         if !self.cmd_resource_create_2d(res_id, VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM, width, height) {
-            for i in 0..num_pages {
-                physical::free_frame(crate::memory::address::PhysAddr::new(
-                    fb_phys + (i as u64) * 4096,
-                ));
-            }
             return None;
         }
         if !self.cmd_attach_backing(res_id, fb_phys, num_pages) {
             self.cmd_resource_unref(res_id);
-            for i in 0..num_pages {
-                physical::free_frame(crate::memory::address::PhysAddr::new(
-                    fb_phys + (i as u64) * 4096,
-                ));
-            }
             return None;
         }
         if !self.cmd_set_scanout(output_id, res_id, width, height) {
             self.cmd_detach_backing(res_id);
             self.cmd_resource_unref(res_id);
-            for i in 0..num_pages {
-                physical::free_frame(crate::memory::address::PhysAddr::new(
-                    fb_phys + (i as u64) * 4096,
-                ));
-            }
             return None;
         }
-        let idx = (output_id - 1) as usize;
         self.extra_scanouts[idx] = ScanoutState {
             width,
             height,
             pitch,
             fb_phys,
-            fb_pages: num_pages,
             resource_id: res_id,
             mirror_of: None,
+            ..self.extra_scanouts[idx]
         };
         crate::serial_verbose_println!(
             "  VirtIO GPU: scanout {} active {}x{} resource={} fb={:#x}",
@@ -2793,9 +2780,9 @@ impl GpuDriver for VirtioGpu {
             height: src_h,
             pitch: src_pitch,
             fb_phys: src_fb,
-            fb_pages: 0, // mirror owns no pages
             resource_id: src_res,
             mirror_of: Some(source_output_id),
+            ..self.extra_scanouts[idx]
         };
         true
     }
@@ -2939,13 +2926,30 @@ impl VirtioGpu {
         if prev.mirror_of.is_none() {
             self.cmd_detach_backing(prev.resource_id);
             self.cmd_resource_unref(prev.resource_id);
-            for i in 0..prev.fb_pages {
-                physical::free_frame(crate::memory::address::PhysAddr::new(
-                    prev.fb_phys + (i as u64) * 4096,
-                ));
-            }
         }
-        self.extra_scanouts[idx] = ScanoutState::empty();
+        self.extra_scanouts[idx] = ScanoutState {
+            own_phys: prev.own_phys,
+            own_pages: prev.own_pages,
+            outgrown_pages: prev.outgrown_pages,
+            ..ScanoutState::empty()
+        };
+    }
+
+    /// Image memory of an extra scanout with room for `pages`.
+    ///
+    /// The compositor keeps its mapping while the output is a mirror, is off
+    /// or changes its mode, so these pages are never given back. A larger
+    /// mode gets new memory. Each one is larger than all before it, so only
+    /// a few can come together.
+    fn own_image(&mut self, idx: usize, pages: usize) -> Option<u64> {
+        let state = self.extra_scanouts.get_mut(idx)?;
+        if pages > state.own_pages {
+            let phys = physical::alloc_contiguous(pages)?.as_u64();
+            state.outgrown_pages += state.own_pages;
+            state.own_phys = phys;
+            state.own_pages = pages;
+        }
+        Some(state.own_phys)
     }
 }
 
