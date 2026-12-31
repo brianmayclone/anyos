@@ -1,10 +1,12 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
+#[cfg(not(any(feature = "host", test)))]
 mod owner;
 mod receipt;
 mod type_info;
 mod upgrade;
 mod snapshot;
+#[cfg(not(any(feature = "host", test)))]
 pub(crate) use owner::owner_of_file;
 #[cfg(test)]
 pub(crate) use snapshot::compare_order;
