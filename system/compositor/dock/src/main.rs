@@ -32,6 +32,7 @@ mod raster;
 use libpixel::sampling;
 mod render;
 mod replaced;
+mod slots;
 use libconf_schema::dock as settings;
 mod starting;
 mod starts;
@@ -89,32 +90,12 @@ const EVT_CURSOR_POS: u32 = 0x0066;
 /// Compositor command: request current global cursor position.
 const CMD_GET_CURSOR_POS: u32 = 0x1035;
 const CMD_SET_DOCK_AREA: u32 = 0x1038;
-const CMD_SET_DOCK_SLOT: u32 = 0x104D;
 
 fn announce_work_area(settings: &DockSettings) {
     let inset = if settings.auto_hide { 0 } else { geometry().dock_height + EDGE_GAP as u32 };
     anyos_std::ipc::evt_chan_emit(anyui::get_compositor_channel(), &[
         CMD_SET_DOCK_AREA, process::getpid(), settings.position, inset, 0,
     ]);
-}
-
-/// Tell the compositor where the icons of the running programs are, so that
-/// their windows go there. Only after a change.
-fn announce_slots(a: &mut DockApp) {
-    let count = a.items.len();
-    let mut slots = Vec::new();
-    for (index, item) in a.items.iter().enumerate() {
-        let (along, _) = render::slot_centre(index, count, a.screen_width, a.screen_height);
-        slots.extend(item.owners().map(|tid| (tid, along.max(0) as u32)));
-    }
-    if slots == a.slots {
-        return;
-    }
-    let pid = process::getpid();
-    for (tid, along) in core::iter::once(&(0, 0)).chain(&slots) {
-        anyos_std::ipc::evt_chan_emit(a.compositor_chan, &[CMD_SET_DOCK_SLOT, pid, *tid, *along, 0]);
-    }
-    a.slots = slots;
 }
 
 /// Timer intervals for adaptive tick rate.
@@ -156,7 +137,7 @@ struct DockApp {
     sys_sub: u32,
     tid_names: BTreeMap<u32, String>,
     needs_redraw: bool,
-    /// Programs and places the compositor knows, see `announce_slots`
+    /// Programs and places the compositor knows, see `slots`
     slots: Vec<(u32, u32)>,
     last_theme: bool,
     // Context menu
@@ -966,7 +947,7 @@ fn tick() {
         render_dock(&mut a.fb, &a.items, a.screen_width, a.screen_height, &rs);
         a.canvas.copy_pixels_from(&a.fb.pixels);
         a.needs_redraw = false;
-        announce_slots(a);
+        slots::announce(a);
     }
 
     // Adaptive timer: switch between 16ms (active) and 200ms (idle)
