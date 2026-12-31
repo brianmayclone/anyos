@@ -425,7 +425,7 @@ pub fn layered() -> [alloc::string::String; 2] {
         .replace("uniform sampler2D uNormalMap;", "uniform sampler2DArray uNormalMap;")
         .replace("vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y))", "vec2(mix(vLocal.x, vLocal.z, side.x), mix(-vLocal.y, vLocal.z, side.y))")
         .replace(&alloc::format!("uv = (face + fract(flat) * 0.8 + 0.1){CELL}"), "uv = flat;")
-        .replace(&alloc::format!("uv = (floor(uv) + fract(uv) * 0.8 + 0.1){CELL}"), "face = floor(uv);\n        uv = fract(uv);")
+        .replace(&alloc::format!("uv = (face + fract(inner) * 0.8 + 0.1){CELL}"), "uv = fract(inner);")
         .replace(&alloc::format!("uv = (face + fract(mix(flat, large, rock)) * 0.8 + 0.1){CELL}"), "uv = mix(flat, large, rock);")
         .replace(&alloc::format!("beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1){CELL}"), "beside = mix(flat, large, stone);\n            layers.y = next.x + next.y * 16.0;")
         .replace("    vec2 beside = uv;\n", "    vec2 beside = uv;\n    vec2 layers = vec2(0.0);\n")

@@ -178,7 +178,7 @@ fn rich_programs_translate_and_fit_one_submission() {
         let full = rich::furnished(fs);
         assert!(full.contains(rich::CLOTH) && full.contains(rich::ARMOUR) && traced::shader(&full).is_some());
     }
-    assert!(!layered_fs.contains("texture2D(uTexture") && !layered_fs.contains("0.0625, 0.2") && layered_vs.contains("vLocal = "));
+    assert!(!layered_fs.contains("texture2D(uTexture") && !layered_fs.contains("0.16666667") && layered_vs.contains("vLocal = "));
     assert_eq!(layered_fs.matches("texture2DArray(").count(), 5);
     assert_eq!(layered_fs.matches("vLocal.x").count(), 3);
     // Layers of sandstone are level, so they never depend on the side of a face.
