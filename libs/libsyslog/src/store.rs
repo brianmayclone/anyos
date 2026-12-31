@@ -360,4 +360,14 @@ mod tests {
         assert_eq!(found, [2]);
         assert_eq!(store.text(&store.records()[2]), "message 11");
     }
+
+    #[test]
+    fn a_false_alarm_is_known_also_with_the_line_end_of_the_console() {
+        for end in ["\n", "\r\n", " \n", "\r \n"] {
+            let mut store = Store::default();
+            let text = "PERM: ensure_perm_dir: mkdir('/System/users') failed: PermissionDenied";
+            store.feed(alloc::format!("[2026-12-31 20:21:30] KERN  [539316] {text}{end}").as_bytes());
+            assert_eq!(store.records()[0].level(), Level::Technical, "{end:?}");
+        }
+    }
 }
