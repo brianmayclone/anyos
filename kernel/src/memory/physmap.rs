@@ -77,7 +77,10 @@ const JOIN_PML4_INDEX: usize = 400;
 #[cfg(target_arch = "x86_64")]
 const JOIN_BASE: u64 = 0xFFFF_C800_0000_0000;
 #[cfg(target_arch = "x86_64")]
-const JOIN_BYTES: u64 = 512 << 30;
+const JOIN_BYTES: u64 = 256 << 30;
+/// The other half of the same entry is for `map_device`, as offsets from JOIN_BASE.
+#[cfg(target_arch = "x86_64")]
+const DEVICES: core::ops::Range<u64> = JOIN_BYTES..512 << 30;
 #[cfg(target_arch = "x86_64")]
 static JOIN_PDPT: AtomicU64 = AtomicU64::new(0);
 /// Bytes of the window already handed out.
@@ -108,6 +111,8 @@ pub fn join(blocks: &[PhysAddr]) -> Option<*mut u8> {
     if end > JOIN_BYTES {
         return None;
     }
+    // Also if this fails on the way: some entries are there by then.
+    *next = end;
     for (i, block) in blocks.iter().enumerate() {
         let index = start / HUGE_PAGE_SIZE + i as u64;
         // SAFETY: the lock serializes changes to these tables, which are
@@ -129,8 +134,139 @@ pub fn join(blocks: &[PhysAddr]) -> Option<*mut u8> {
                 .write_volatile(block.as_u64() | PAGE_PRESENT | PAGE_WRITABLE | PAGE_HUGE);
         }
     }
-    *next = end;
     Some((JOIN_BASE + start) as *mut u8)
+}
+
+/// A table below `slot`, made if there is none yet. None if a large page is there.
+#[cfg(target_arch = "x86_64")]
+unsafe fn table_below(slot: *mut u64) -> Option<*mut u64> {
+    use crate::memory::physical;
+    if slot.read_volatile() & PAGE_PRESENT == 0 {
+        let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+        let Some(table) = phys_to_virt(frame) else {
+            physical::free_frame(frame);
+            return None;
+        };
+        core::ptr::write_bytes(table, 0, 4096);
+        slot.write_volatile(frame.as_u64() | PAGE_PRESENT | PAGE_WRITABLE);
+    }
+    let entry = slot.read_volatile();
+    if entry & PAGE_HUGE != 0 {
+        return None;
+    }
+    phys_to_virt(PhysAddr::new(entry & 0x000F_FFFF_FFFF_F000)).map(|t| t.cast())
+}
+
+/// Free addresses for devices: start and end of each part
+#[cfg(target_arch = "x86_64")]
+static DEVICES_FREE: crate::sync::spinlock::Spinlock<alloc::vec::Vec<(u64, u64)>> =
+    crate::sync::spinlock::Spinlock::new(alloc::vec::Vec::new());
+/// Whether the list above was filled
+#[cfg(target_arch = "x86_64")]
+static DEVICES_READY: AtomicBool = AtomicBool::new(false);
+
+/// What a range takes: whole large pages, and an empty one behind them
+#[cfg(target_arch = "x86_64")]
+fn device_room(inset: u64, bytes: u64) -> Option<u64> {
+    inset.checked_add(bytes)?.checked_next_multiple_of(HUGE_PAGE_SIZE)?.checked_add(HUGE_PAGE_SIZE)
+}
+
+/// Map registers or memory of a device, for ranges that are too large for the
+/// window of `DeviceMapping`. Both numbers are whole pages. `flags` go into each
+/// entry, such as those for caching. The caller knows that no RAM lies there.
+/// Nothing is mapped right behind it.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn map_device(phys: u64, bytes: u64, flags: u64) -> Option<u64> {
+    let table = JOIN_PDPT.load(Ordering::Acquire);
+    let end = phys.checked_add(bytes)?;
+    if table == 0 || bytes == 0 || (phys | bytes) % 4096 != 0 || end > 1 << 52 {
+        return None;
+    }
+    let pdpt = phys_to_virt(PhysAddr::new(table))? as *mut u64;
+    // The same place within 2 MiB, so that most of it takes large pages.
+    let inset = phys % HUGE_PAGE_SIZE;
+    let room = device_room(inset, bytes)?;
+    let start = {
+        let mut free = DEVICES_FREE.lock();
+        if !DEVICES_READY.swap(true, Ordering::AcqRel) {
+            free.push((DEVICES.start, DEVICES.end));
+        }
+        let part = free.iter_mut().find(|(start, end)| end - start >= room)?;
+        let start = part.0;
+        part.0 += room;
+        free.retain(|(start, end)| start < end);
+        let mut done = 0;
+        while done < bytes {
+            let (at, from) = (start + inset + done, phys + done);
+            let index = at / HUGE_PAGE_SIZE;
+            // SAFETY: the lock serializes changes to these tables, which are
+            // shared by all address spaces. Nobody knows these addresses yet.
+            let step = unsafe {
+                table_below(pdpt.add((index / 512) as usize)).and_then(|pd| {
+                    let slot = pd.add((index % 512) as usize);
+                    let entry = from | flags | PAGE_PRESENT;
+                    if from % HUGE_PAGE_SIZE == 0 && bytes - done >= HUGE_PAGE_SIZE {
+                        slot.write_volatile(entry | PAGE_HUGE);
+                        return Some(HUGE_PAGE_SIZE);
+                    }
+                    table_below(slot)?.add((at / 4096 % 512) as usize).write_volatile(entry);
+                    Some(4096)
+                })
+            };
+            let Some(step) = step else { break };
+            done += step;
+        }
+        if done >= bytes {
+            return Some(JOIN_BASE + start + inset);
+        }
+        start
+    };
+    unmap_device(JOIN_BASE + start + inset, bytes);
+    None
+}
+
+/// Takes back what `map_device` has returned, with the same size.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn unmap_device(address: u64, bytes: u64) {
+    use crate::memory::physical;
+    let Some(start) = address.checked_sub(JOIN_BASE).filter(|s| DEVICES.contains(s)) else { return };
+    let Some(pdpt) = phys_to_virt(PhysAddr::new(JOIN_PDPT.load(Ordering::Acquire))) else { return };
+    let mut tables = alloc::vec::Vec::new();
+    {
+        let _lock = DEVICES_FREE.lock();
+        for index in start / HUGE_PAGE_SIZE..(start + bytes).div_ceil(HUGE_PAGE_SIZE) {
+            // SAFETY: only this mapping uses these entries.
+            unsafe {
+                let below = pdpt.cast::<u64>().add((index / 512) as usize).read_volatile();
+                if below & PAGE_PRESENT == 0 {
+                    continue;
+                }
+                let Some(pd) = phys_to_virt(PhysAddr::new(below & 0x000F_FFFF_FFFF_F000)) else { continue };
+                let slot = pd.cast::<u64>().add((index % 512) as usize);
+                let entry = slot.read_volatile();
+                slot.write_volatile(0);
+                if entry & PAGE_PRESENT != 0 && entry & PAGE_HUGE == 0 {
+                    tables.push(PhysAddr::new(entry & 0x000F_FFFF_FFFF_F000));
+                }
+            }
+        }
+    }
+    // Processors may still walk these tables until they have forgotten them.
+    crate::arch::x86::smp::flush_shared_kernel_mappings();
+    tables.into_iter().for_each(physical::free_frame);
+    // Only now may somebody else get the addresses.
+    let inset = start % HUGE_PAGE_SIZE;
+    let Some(room) = device_room(inset, bytes) else { return };
+    let (mut low, mut high) = (start - inset, start - inset + room);
+    let mut free = DEVICES_FREE.lock();
+    free.retain(|&(from, to)| {
+        let beside = to == low || from == high;
+        if beside {
+            (low, high) = (low.min(from), high.max(to));
+        }
+        !beside
+    });
+    free.push((low, high));
 }
 
 /// Page-table entry flags. Defined locally so this module is

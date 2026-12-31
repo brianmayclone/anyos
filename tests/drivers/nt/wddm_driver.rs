@@ -23,7 +23,7 @@ mod setup;
 mod work;
 
 use abi_full::{Place as Function, Table};
-use engine::{Engine, Error, Ground, Outcome, Pages, Protect, Seen, Wish};
+use engine::{Mode, Rect, Engine, Error, Foreign, Ground, Outcome, Pages, Protect, Seen, Wish};
 use memory::{abi::*, PAGE};
 use schedule::{abi::Notice, Item};
 use std::{
@@ -371,8 +371,11 @@ fn programs_draw_through_a_driver() {
     fences_in_memory(&mut test);
     reserved_addresses(&mut test);
     groups(&mut test);
+    pages_of_a_program(&mut test);
+    screens(&mut test);
     locked_memory(&mut test);
     long_work_makes_room(&mut test);
+    a_lost_screen(&mut test);
     a_dead_card_keeps_its_memory(test);
 }
 
@@ -423,6 +426,126 @@ fn fences_in_memory(test: &mut Test) {
     assert_eq!(test.draw(1, raise(99)), Outcome::Fault(at), "a foreign fence");
     test.engine.remove_fence(fence);
     assert_eq!(test.draw(0, raise(13)), Outcome::Fault(at), "it still sees this");
+}
+
+fn pages_of_a_program(test: &mut Test) {
+    let id = test.programs[0].id;
+    let wish = |pages: u64, segments: u64| Wish {
+        private: [pages * PAGE, segments].iter().flat_map(|w| w.to_le_bytes()).collect(),
+        common: Vec::new(),
+    };
+    let own = Rc::new([Page([3; 4096]), Page([4; 4096]), Page([5; 4096])]);
+    let at = |i: usize| own[i].0.as_ptr() as u64;
+    let lend = |pages: Vec<u64>| Foreign { pages, keeper: Box::new(own.clone()) };
+    // They cannot be copied to the card, and their number has to fit.
+    assert!(test.engine.add_foreign(id, wish(2, 1), lend(vec![at(2), at(0)])).is_err());
+    assert!(test.engine.add_foreign(id, wish(3, 3), lend(vec![at(2), at(0)])).is_err());
+    assert!(test.engine.add_foreign(id, wish(2, 3), lend(vec![at(2), at(0) + 8])).is_err());
+    assert_eq!(Rc::strong_count(&own), 1);
+    let (new, _) = test.engine.add_foreign(id, wish(2, 3), lend(vec![at(2), at(0)])).unwrap();
+    test.engine.want(id, new).unwrap();
+    assert_eq!(test.engine.place(new).unwrap().segment, 1);
+    assert_eq!(test.engine.lock(id, new), Ok(Seen::Pages(vec![at(2), at(0)])));
+    test.engine.unlock(id, new).unwrap();
+    let seen = test.engine.map(id, new, 0, 2 * PAGE, 0, true).unwrap();
+    let copy = Line { kind: COPY, count: 1, a: seen, b: seen + PAGE, c: 0 };
+    assert_eq!(test.draw(0, copy), Outcome::Done);
+    let first = |i: usize| unsafe { (at(i) as *const u8).read_volatile() };
+    assert_eq!((first(0), first(1), first(2)), (5, 4, 5));
+    test.engine.remove_allocation(id, new).unwrap();
+    assert_eq!(Rc::strong_count(&own), 1, "the card is done with it");
+    assert_eq!(test.draw(0, copy), Outcome::Fault(seen + PAGE));
+}
+
+fn screens(test: &mut Test) {
+    let bad = Error::Memory(memory::Error::Invalid);
+    let mapped = MAPPED.get();
+    // Make room.
+    for (id, known) in &mut test.all {
+        let program = test.programs[known.program].id;
+        (0..core::mem::take(&mut known.wanted)).for_each(|_| test.engine.release(program, *id).unwrap());
+    }
+    // The second picture lies in an aperture, and on the card
+    for (width, height) in [(301u32, 40u32), (77, 33)] {
+        let mode = Mode { width, height, refresh: (60, 1), source: 0, node: 0 };
+        assert_eq!(test.engine.add_screen(Mode { width: 0, ..mode }).err(), Some(bad));
+        assert_eq!(test.engine.add_screen(Mode { node: 9, ..mode }).err(), Some(bad));
+        let mut screen = test.engine.add_screen(mode).unwrap();
+        let out = test.engine.scanout(&screen).unwrap();
+        assert_eq!((out.segment.index(), out.address % PAGE), (Some(0), 0));
+        let base = test.engine.card().segments[0].cpu + out.address;
+        let row = u64::from(width * 4).next_multiple_of(256) + 256;
+        let shown = |x: u32, y: u32| unsafe { ((base + u64::from(y) * row + u64::from(x) * 4) as *const u32).read_volatile() };
+        let settle = |test: &mut Test| while test.engine.poll().is_empty() {};
+        let mut want = vec![0u32; (width * height) as usize];
+        let check = |want: &[u32]| {
+            for y in 0..height {
+                (0..width).for_each(|x| assert_eq!(shown(x, y), want[(y * width + x) as usize], "{x} {y}"));
+            }
+        };
+        let new: Vec<u32> = (0..width * height).map(|i| i * 77 + 1).collect();
+        let (w, h) = (width as i32, height as i32);
+        for wrong in [[-1, 0, 2, 2], [0, 0, w + 1, 2], [0, 5, 3, 5], [0, 0, 1, h + 1]] {
+            assert_eq!(test.engine.draw_screen(&mut screen, &new, &[wrong]), Err(bad));
+        }
+        assert_eq!(test.engine.draw_screen(&mut screen, &new[1..], &[[0, 0, 1, 1]]), Err(bad));
+        assert_eq!(test.engine.draw_screen(&mut screen, &new, &[]), Ok(true));
+        assert_eq!(test.engine.draw_screen(&mut screen, &new, &[[0, 0, w, h]]), Ok(true));
+        settle(test);
+        want.copy_from_slice(&new);
+        check(&want);
+        // More parts than fit into one buffer. All else stays as it is.
+        let new: Vec<u32> = new.iter().map(|p| !p).collect();
+        let parts: Vec<Rect> = (0..11).map(|i| [i * 5 + 1, i * 2, i * 5 + 4, i * 2 + 3]).collect();
+        assert_eq!(test.engine.draw_screen(&mut screen, &new, &parts), Ok(true));
+        settle(test);
+        for r in &parts {
+            for y in r[1]..r[3] {
+                (r[0]..r[2]).for_each(|x| want[(y * w + x) as usize] = new[(y * w + x) as usize]);
+            }
+        }
+        check(&want);
+        // While the card is busy with something else, nothing gets lost.
+        let long = test.begin(0, SLOW);
+        assert_eq!(test.engine.draw_screen(&mut screen, &new, &[[0, 0, w, h]]), Ok(true));
+        assert_eq!(test.engine.draw_screen(&mut screen, &want, &[[0, 0, w, h]]), Ok(false));
+        let mut ended = Vec::new();
+        while ended.len() < 2 {
+            ended.extend(test.engine.poll());
+            CLOCK.set(CLOCK.get() + 10);
+        }
+        assert!(ended.contains(&(long, Outcome::Done)) && ended.iter().all(|e| e.1 == Outcome::Done), "{ended:?}");
+        check(&new);
+        test.engine.remove_screen(screen);
+        assert_eq!(MAPPED.get(), mapped);
+    }
+}
+
+/// After a reset the screen is lost, and a new one works.
+fn a_lost_screen(test: &mut Test) {
+    let mapped = MAPPED.get();
+    let mode = Mode { width: 33, height: 11, refresh: (60, 1), source: 0, node: 0 };
+    let mut screen = test.engine.add_screen(mode).unwrap();
+    test.begin(0, HANG);
+    let engine = &mut test.engine;
+    while !engine.lost(test.programs[0].id) {
+        engine.poll();
+        CLOCK.set(CLOCK.get() + 10);
+    }
+    let points = vec![7; 33 * 11];
+    let all = [[0, 0, 33, 11]];
+    assert_eq!(engine.draw_screen(&mut screen, &points, &all), Err(Error::Lost));
+    assert_eq!(engine.scanout(&screen), Err(Error::Lost));
+    engine.remove_screen(screen);
+    let mut screen = engine.add_screen(mode).unwrap();
+    assert_eq!(engine.draw_screen(&mut screen, &points, &all), Ok(true));
+    while engine.poll().is_empty() {}
+    let base = engine.card().segments[0].cpu + engine.scanout(&screen).unwrap().address;
+    assert_eq!(unsafe { ((base + 10 * 512 + 32 * 4) as *const u32).read_volatile() }, 7);
+    engine.remove_screen(screen);
+    assert_eq!(MAPPED.get(), mapped);
+    std::mem::take(&mut test.programs).iter().for_each(|p| test.engine.remove_program(p.id));
+    (0..2).for_each(|_| test.add_program());
 }
 
 fn groups(test: &mut Test) {

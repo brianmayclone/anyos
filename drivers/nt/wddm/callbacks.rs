@@ -53,7 +53,7 @@ unsafe extern "win64" fn child_status(handle: u64, status: *const u8) -> u32 {
 }
 #[allow(clippy::too_many_arguments)]
 unsafe extern "win64" fn map(
-    handle: u64, address: u64, bytes: u32, port: u8, user: u8, _cache: u32, out: *mut u64,
+    handle: u64, address: u64, bytes: u32, port: u8, user: u8, caching: u32, out: *mut u64,
 ) -> u32 {
     let a = adapter(handle);
     let end = address.checked_add(bytes.into());
@@ -63,7 +63,7 @@ unsafe extern "win64" fn map(
     if out.is_null() || bytes == 0 || user != 0 || !inside {
         return INVALID;
     }
-    let mapped = if port != 0 { address } else { objects::map_io(address, bytes as usize, 0) };
+    let mapped = if port != 0 { address } else { objects::map_io(address, bytes as usize, caching) };
     out.write(mapped);
     if mapped == 0 { 0xc000_009a } else { OK }
 }

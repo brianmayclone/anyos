@@ -32,6 +32,8 @@ pub struct CreateDevice {
 }
 
 pub const CONTEXT_SYSTEM: u32 = 1 << 0;
+/// Made by the system, without the vendor's library
+pub const CONTEXT_GDI: u32 = 1 << 1;
 pub const CONTEXT_VIRTUAL: u32 = 1 << 2;
 
 /// DXGKARG_CREATECONTEXT with DXGK_CONTEXTINFO at its end

@@ -613,6 +613,15 @@ its own, map it into the program's addresses, fill it, and keep addresses for
 itself. Only calls on the thread of the card get an answer. One such allocation can
 have 8 MiB at most if the driver has to fill it, and none can belong to the system.
 
+A program can also give pages that it already has. They only appear in an aperture
+and are never copied, and they stay taken until the card cannot reach them.
+
+An output shows a picture from memory of the card (`engine/screen.rs`). The driver
+describes it and keeps its layout to itself. So the system writes to a second picture
+with known rows, and the driver makes the commands that copy the changed parts. After
+a reset the screen is lost like any program and has to be made again. So far this ran
+with the model card of the tests only, never on a real card.
+
 A program can look at the values of its fences and at locked memory without asking.
 Locked memory stays where it is, and after a reset its room is given to nobody else
 until it is unlocked. The part for programs has to take its pages out of the program

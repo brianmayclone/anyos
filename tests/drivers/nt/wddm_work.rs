@@ -25,6 +25,9 @@ impl Names for Books {
     fn mode(&self) -> u32 {
         self.0
     }
+    fn can(&self) -> u32 {
+        !0
+    }
     fn table(&self, table: Physical, mode: u32) -> Option<Physical> {
         Some(if mode == mode::CARD_PHYSICAL { table } else { Physical::address(0xffff_9000_0000_0000 + table.offset()) })
     }

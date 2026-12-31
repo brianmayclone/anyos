@@ -72,6 +72,16 @@ pub struct MmuCaps {
     pub legacy: u32,
 }
 
+/// Bits of `MmuCaps::flags`
+pub mod can {
+    pub const READ_ONLY: u32 = 1 << 0;
+    pub const NO_EXECUTE: u32 = 1 << 1;
+    pub const ZERO: u32 = 1 << 2;
+    pub const COHERENT: u32 = 1 << 4;
+    /// Tables of a program change only while nothing of it runs.
+    pub const ONLY_IDLE: u32 = 1 << 5;
+}
+
 /// DXGK_PAGE_TABLE_LEVEL_DESC
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -323,6 +333,22 @@ impl Entry {
             entry.flags |= Self::NO_EXECUTE;
         }
         Some(entry)
+    }
+
+    /// Without the bits that the card does not know. Where it cannot answer with
+    /// zero, it finds nothing.
+    pub fn fit(mut self, flags: u32) -> Self {
+        for (known, bit) in [
+            (can::READ_ONLY, Self::READ_ONLY),
+            (can::NO_EXECUTE, Self::NO_EXECUTE),
+            (can::ZERO, Self::ZERO),
+            (can::COHERENT, Self::COHERENT),
+        ] {
+            if flags & known == 0 {
+                self.flags &= !bit;
+            }
+        }
+        self
     }
 
     /// The table below, for the higher levels

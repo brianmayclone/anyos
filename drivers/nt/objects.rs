@@ -125,17 +125,26 @@ static MAPS: Spinlock<Vec<DeviceMapping>> = Spinlock::new(Vec::new());
 static LARGE: Spinlock<Vec<memory::Registers>> = Spinlock::new(Vec::new());
 /// The window of the kernel has 16 MiB for all devices.
 const SMALL: usize = 1 << 20;
-pub(super) extern "win64" fn map_io(address: u64, bytes: usize, _protection: u32) -> u64 {
+/// MmWriteCombined. Everything else is not cached.
+const COMBINED: u32 = 2;
+/// The same for MmMapIoSpaceEx, whose third number is the protection
+const PAGE_COMBINED: u32 = 0x400;
+extern "win64" fn map_io_ex(address: u64, bytes: usize, protection: u32) -> u64 {
+    map_io(address, bytes, if protection & PAGE_COMBINED != 0 { COMBINED } else { 0 })
+}
+pub(super) extern "win64" fn map_io(address: u64, bytes: usize, caching: u32) -> u64 {
     let page = address & !4095;
-    let span = ((address - page) as usize + bytes).next_multiple_of(4096);
-    let base = if span <= SMALL {
+    let combine = caching == COMBINED;
+    let end = bytes.checked_add((address - page) as usize).and_then(|end| end.checked_next_multiple_of(4096));
+    let Some(span) = end else { return 0 };
+    let base = if span <= SMALL && !combine {
         DeviceMapping::new(page, span).map(|map| {
             let base = map.base();
             MAPS.lock().push(map);
             base
         })
     } else {
-        memory::Registers::new(page, span).map(|map| {
+        memory::Registers::new(page, span, combine).map(|map| {
             let base = map.base;
             LARGE.lock().push(map);
             base
@@ -635,7 +644,8 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlRaiseException" => raise_exception as *const () as usize,
         "__C_specific_handler" => handler as *const () as usize,
         "__chkstk" => nt_check_stack as *const () as usize,
-        "MmMapIoSpaceEx" | "MmMapIoSpace" => map_io as *const () as usize,
+        "MmMapIoSpace" => map_io as *const () as usize,
+        "MmMapIoSpaceEx" => map_io_ex as *const () as usize,
         "MmUnmapIoSpace" => unmap_io as *const () as usize,
         "IoGetAttachedDeviceReference" | "IoGetAttachedDevice" => attached as *const () as usize,
         "IoBuildSynchronousFsdRequest" => build_request as *const () as usize,

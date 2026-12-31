@@ -9,12 +9,14 @@ use super::{
             space::{Range, Space},
             tables::{Place, Tables, Update},
         },
+        schedule::abi::ContextInfo,
         setup::Card,
         work,
     },
     Pages,
 };
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
+use core::any::Any;
 
 pub(super) struct Allocation<P> {
     pub(super) owner: u32,
@@ -33,8 +35,33 @@ pub(super) struct Allocation<P> {
     /// Memory of the card that somebody looks at while it is locked
     pub(super) seen: Option<u64>,
     pub(super) pages: Vec<P>,
+    /// Instead of `pages`: those of somebody else, and what keeps them there
+    pub(super) foreign: Option<Foreign>,
     /// The pages as an MDL
     pub(super) list: Vec<u64>,
+}
+
+/// Pages that belong to a program or somebody else. `keeper` is dropped once the
+/// card cannot reach them any more, and never if that is not certain.
+pub struct Foreign {
+    pub pages: Vec<u64>,
+    pub keeper: Box<dyn Any>,
+}
+
+impl<P: Pages> Allocation<P> {
+    pub(super) fn page(&self, index: usize) -> Option<u64> {
+        match &self.foreign {
+            Some(foreign) => foreign.pages.get(index).copied(),
+            None => self.pages.get(index).map(|p| p.physical()),
+        }
+    }
+}
+
+/// The driver's name of a context, and the buffers it wants for its work
+#[derive(Clone, Copy)]
+pub(super) struct Context {
+    pub(super) handle: u64,
+    pub(super) wants: ContextInfo,
 }
 
 pub(super) struct Program {
@@ -43,7 +70,7 @@ pub(super) struct Program {
     pub(super) process: u64,
     pub(super) device: u64,
     /// Our number, and the driver's name
-    pub(super) contexts: BTreeMap<u32, u64>,
+    pub(super) contexts: BTreeMap<u32, Context>,
     /// Addresses that the driver keeps for its own memory: start and end
     pub(super) aside: Vec<(u64, u64)>,
     /// Those that the program has reserved. They stay when an allocation goes.
@@ -95,7 +122,9 @@ pub(super) struct Job {
     pub(super) context: u64,
     pub(super) address: u64,
     pub(super) bytes: u32,
+    /// As long as the driver wants it, and how much of it came from the program
     pub(super) private: Vec<u8>,
+    pub(super) from_program: u32,
     /// It was stopped half-way before.
     pub(super) again: bool,
 }
@@ -121,7 +150,7 @@ impl<P: Pages> Book for Books<P> {
         Some(self.allocations.get(&allocation)?.bytes)
     }
     fn page(&self, allocation: u32, index: u64) -> Option<u64> {
-        Some(self.allocations.get(&allocation)?.pages.get(index as usize)?.physical())
+        self.allocations.get(&allocation)?.page(index as usize)
     }
     fn uses(&self, allocation: u32) -> Vec<(u32, Range)> {
         // Nobody else sees it: sharing is not there yet.
@@ -156,6 +185,9 @@ impl<P: Pages> work::Names for Books<P> {
     }
     fn mode(&self) -> u32 {
         self.card.mmu.update_mode
+    }
+    fn can(&self) -> u32 {
+        self.card.mmu.flags
     }
     fn table(&self, table: Physical, wanted: u32) -> Option<Physical> {
         if wanted != mode::PROCESSOR {
