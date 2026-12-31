@@ -261,7 +261,12 @@ pub fn find(data: &[u8], what: &[u8]) -> Option<usize> {
     data.windows(what.len()).position(|w| w == what)
 }
 
+/// Reads a JPEG picture of this width and height: `0xAARRGGBB` for each point.
+pub type Jpeg = fn(&[u8], usize, usize) -> Option<Vec<u32>>;
+
 pub struct File {
+    /// Set it before drawing. Without it these pictures are missing.
+    pub jpeg: Option<Jpeg>,
     pub data: Vec<u8>,
     objects: Vec<Option<Value>>,
     /// Where each object begins in the file, and its generation. A later one wins.
@@ -277,7 +282,7 @@ impl File {
     /// The table of the file is not used: all objects are searched, the last
     /// one of each number counts. That also reads files whose table is damaged.
     pub fn open(data: Vec<u8>) -> Self {
-        let mut file = File { data: Vec::new(), objects: Vec::new(), places: Vec::new(), root: Value::Null, trailer: Vec::new(), locked: false, spent: Cell::new(0) };
+        let mut file = File { jpeg: None, data: Vec::new(), objects: Vec::new(), places: Vec::new(), root: Value::Null, trailer: Vec::new(), locked: false, spent: Cell::new(0) };
         let mut packed = Vec::new();
         let mut l = Lexer::new(&data, 0);
         while let Some(c) = l.peek(0) {

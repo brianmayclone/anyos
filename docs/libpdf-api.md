@@ -51,6 +51,9 @@ TrueType, CFF and Type 1 fonts, drawn fonts (Type 3) and fonts of several bytes 
 read. A font that is not in the file is replaced by one of `document.substitutes`,
 which the program loads, with the widths of the file. `Lack::Font` names it.
 
+JPEG pictures are read by the program: set `document.file_mut().jpeg` to a function, or they
+are missing with a `Lack::Picture`.
+
 `annotations(page)` and `show_annotation(object)` give the notes above a page.
 
 ## Limits

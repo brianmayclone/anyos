@@ -10,9 +10,9 @@ use libpdfwrite::{Mask, BLEND};
 
 const STEPS: usize = 4_000_000;
 /// Pixels of all pictures of a page together.
+const PIXELS: usize = 64 << 20;
 /// Letters and tiles repeat a path without more bytes in the file.
 const PARTS: usize = 2_000_000;
-const PIXELS: usize = 64 << 20;
 
 pub const SAME: [f64; 6] = [1., 0., 0., 1., 0., 0.];
 
@@ -498,14 +498,7 @@ impl<'a> Artist<'a> {
             if !(rest.is("DCTDecode") || rest.is("DCT")) {
                 return None;
             }
-            let found = libimage::jpeg::probe(&data)?;
-            if (found.width as usize, found.height as usize) != (width, height) {
-                return None;
-            }
-            let mut colours = vec![0u32; width * height];
-            if libimage::jpeg::decode(&data, &mut colours, &mut vec![0; found.scratch_needed as usize]) != 0 {
-                return None;
-            }
+            let colours = file.jpeg?(&data, width, height).filter(|c| c.len() == width * height)?;
             for (to, from) in pixels.chunks_exact_mut(4).zip(colours) {
                 to[..3].copy_from_slice(&from.to_be_bytes()[1..]);
             }
