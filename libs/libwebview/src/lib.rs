@@ -1894,15 +1894,16 @@ impl WebView {
     }
 
     fn invalidate_image_paint_ranges(&mut self, src: &str) {
-        let Some(entry) = self.image_usage_cache.get(src) else {
-            return;
-        };
-        for &node_id in &entry.node_ids {
-            if let Some((_, y, _, h)) = self.node_bounds(node_id) {
-                self.renderer.invalidate_y_range(y, h.max(1));
-                if self.y_range_intersects_viewport(y, h.max(1)) {
-                    self.pending_tiles = true;
-                }
+        // An element may not have any commands yet, and a background belongs to
+        // no image element.
+        let mut ranges = self.renderer.image_ranges(src);
+        if let Some(entry) = self.image_usage_cache.get(src) {
+            ranges.extend(entry.node_ids.iter().filter_map(|&id| self.node_bounds(id)).map(|(_, y, _, h)| (y, h)));
+        }
+        for (y, h) in ranges {
+            self.renderer.invalidate_y_range(y, h.max(1));
+            if self.y_range_intersects_viewport(y, h.max(1)) {
+                self.pending_tiles = true;
             }
         }
     }

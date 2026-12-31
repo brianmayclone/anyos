@@ -316,6 +316,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Snow does not stay on trees for good: in the thaw it slides off the boughs in lumps and drips, a strong wind blows it away as powder, and the first blow at a trunk shakes all of it down. (#2303)
 - With a 3D card, snow also lies on the inner twigs of trees. Before, smooth green diamonds showed there. (#2303)
 
+### Surf
+
+- Background images that arrive late now also show on parts of a page that were drawn before. (#2170)
+
 ## 0.7.10701 (2026-12-31)
 
 Focus: Stabilize.
