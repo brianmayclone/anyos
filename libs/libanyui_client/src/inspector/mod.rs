@@ -63,6 +63,8 @@ struct Entry {
 pub struct Page {
     scroll: ScrollView,
     body: View,
+    /// No group is there yet.
+    first: Rc<Cell<bool>>,
 }
 
 impl Page {
@@ -78,17 +80,17 @@ impl Page {
         body.set_padding(0, 4, 0, 16);
         scroll.add(&body);
         panel.add(&scroll);
-        Self { scroll, body }
+        Self { scroll, body, first: Rc::new(Cell::new(true)) }
     }
 
     /// An open group. The user can fold it.
     pub fn group(&self, title: &str) -> Group {
-        Group::new(&self.body, title, true)
+        Group::new(&self.body, title, true, self.first.replace(false))
     }
 
     /// For what is rarely needed.
     pub fn folded_group(&self, title: &str) -> Group {
-        Group::new(&self.body, title, false)
+        Group::new(&self.body, title, false, self.first.replace(false))
     }
 
     /// Something of the program's own between the groups. Give it a height.
