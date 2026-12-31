@@ -138,11 +138,6 @@ fn main() {
     a.win.on_resize(|_| fit());
     a.win.on_close_request(|_| files::unless_unsaved(ui::quit));
     fit();
-    // As large as on paper, or smaller in a small window.
-    commands::zoom_to(Zoom::Width);
-    if a.view.percent() > 100 {
-        commands::zoom_to(Zoom::Percent(100));
-    }
     ui::set_timer(15, tick);
     a.focus();
     ui::run();
@@ -174,6 +169,13 @@ pub fn moved() {
 }
 
 fn tick() {
+    if app().counted.is_none() {
+        // As large as on paper, or smaller in a small window.
+        commands::zoom_to(Zoom::Width);
+        if app().view.percent() > 100 {
+            commands::zoom_to(Zoom::Percent(100));
+        }
+    }
     HOST.tick();
     let a = app();
     if core::mem::take(&mut a.inspector.stale) {

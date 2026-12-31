@@ -69,7 +69,7 @@ pub fn caption(row: &ui::View, text: &str) {
     row.add(&label);
 }
 
-pub const CONTROL: i32 = 108;
+pub const CONTROL: i32 = 122;
 pub const CONTROL_W: u32 = ROOM - CONTROL as u32;
 
 pub fn choice(row: &ui::View, items: &[&str], x: i32, width: u32, chosen: impl Fn(usize) + 'static) -> Choice {

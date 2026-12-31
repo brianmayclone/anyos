@@ -53,6 +53,10 @@ impl Panel {
             let line = Border { width: if on { HALF_POINT } else { 0 }, ..Default::default() };
             table.format.borders = Borders { top: line, left: line, bottom: line, right: line };
             (table.format.between_rows, table.format.between_columns) = (line, line);
+            // What single cells have of their own would still be seen.
+            for cell in table.rows.iter_mut().flat_map(|r| &mut r.cells) {
+                (cell.top, cell.left, cell.bottom, cell.right) = (None, None, None, None);
+            }
         }));
         let line = row(&group);
         caption(&line, "Cell color");
@@ -72,8 +76,9 @@ impl Panel {
         let Some(at) = editor.in_table().filter(|_| on) else { return };
         let Some(table) = editor.table_at(&at.table) else { return };
         self.header.show(table.rows.first().is_some_and(|r| r.header));
-        self.lines.show(table.format.between_rows.width > 0 || !table.format.borders.is_none());
         let cell = table.rows.get(at.row).and_then(|r| r.cells.get(at.cell));
+        let own = cell.is_some_and(|c| [c.top, c.left, c.bottom, c.right].iter().flatten().any(|line| line.width > 0));
+        self.lines.show(own || table.format.between_rows.width > 0 || !table.format.borders.is_none());
         self.ground.show(match cell.map(|c| c.ground) {
             Some(Colour::Rgb(rgb)) => rgb,
             _ => 0xFF_FFFF,

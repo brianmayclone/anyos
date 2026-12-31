@@ -218,7 +218,7 @@ fn style_name(name: &str) -> String {
         return anyos_std::i18n::tf("Heading {}", &[&level]);
     }
     let known = match lower.as_str() {
-        "normal" | "standard" => "Body text",
+        "normal" | "standard" | "body text" | "text body" => "Body text",
         "title" => "Document title",
         "subtitle" => "Subtitle",
         "quote" => "Quote",
