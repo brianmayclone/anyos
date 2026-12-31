@@ -76,6 +76,10 @@ pub(super) fn registered() -> Option<Table> {
     let i = all.iter().position(|(d, _)| *d == own)?;
     Some(all.swap_remove(i).1)
 }
+/// The driver registered and failed after it. Its table must not reach another.
+pub fn forget() {
+    drop(registered());
+}
 
 fn device() -> u64 {
     let mut device = DEVICE.lock();
