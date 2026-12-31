@@ -72,6 +72,7 @@ pub(crate) mod text_pattern;
 pub mod text_editor;
 pub mod rich_text_doc;
 pub mod rich_text_img;
+mod rich_text_layout;
 pub mod ring;
 pub mod rich_text_editor;
 pub mod textarea;

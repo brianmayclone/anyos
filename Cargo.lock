@@ -2489,6 +2489,10 @@ name = "librender_client"
 version = "0.1.0"
 
 [[package]]
+name = "librtf"
+version = "0.1.0"
+
+[[package]]
 name = "libsearch"
 version = "0.1.0"
 

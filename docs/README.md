@@ -86,7 +86,7 @@ command-line tools and [libs](../libs/) for shared libraries.
 - [Kernel Configuration](kernel-config.md) · [LXE](lxe/README.md) ([architecture](lxe/architecture.md)) · [WXE](wxe/README.md) ([architecture](wxe/architecture.md))
 - [libimage API](libimage-api.md) · [libfont API](libfont-api.md) · [librender API](librender-api.md)
 - [libcompositor API](libcompositor-api.md) · [libgl API](libgl-api.md) · [libm API](libm-api.md)
-- [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libpdf API](libpdf-api.md) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md)
+- [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libpdf API](libpdf-api.md) · [librtf](librtf.md) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md)
 - [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md) · [Recording](capture.md)
 - [CPU scheduling and power profiles](scheduler-power-management.md)
 - [Folders and documents](project-structure.md) · [Program templates and common patterns](app-templates.md) · [Terminal features](terminal-features.md) · [Rendering tests on the host](surf-host.md)

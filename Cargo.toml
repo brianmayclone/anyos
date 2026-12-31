@@ -4,6 +4,8 @@ members = [
   # All user-space programs (built together via cargo build --workspace)
   "bin/*",
   "apps/*",
+  # Has tests of its own
+  "libs/librtf",
   "system/init",
   "system/svc",
   "system/webview",

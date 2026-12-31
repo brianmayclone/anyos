@@ -89,6 +89,8 @@ mod rich_text_img;
 mod rich_text_doc;
 #[path = "../libs/libanyui/src/controls/rich_text_editor.rs"]
 mod rich_text_editor;
+#[path = "../libs/libanyui/src/controls/rich_text_layout.rs"]
+mod rich_text_layout;
 #[path = "anyui/carets.rs"]
 mod caret_tests;
 #[path = "anyui/long_text.rs"]
