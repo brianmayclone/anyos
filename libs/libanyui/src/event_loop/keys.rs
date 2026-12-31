@@ -40,8 +40,7 @@ fn tab_boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) -> bool {
         && matches!(e[0], compositor::EVT_MOUSE_DOWN | compositor::EVT_KEY_DOWN));
     st.controls.iter().any(|c| {
         (may_move || st.focused == Some(c.id()))
-            && control::cast_ref::<crate::controls::textfield::TextField>(c, ControlKind::TextField)
-                .is_some_and(|field| field.captures_tab())
+            && super::deferred::captures_tab(c)
             && accepts_input(&st.controls, window, c.id())
     })
 }
@@ -106,15 +105,17 @@ pub(crate) fn key_pressed(
     }
     if let Some(focus_id) = focused {
         if let Some(idx) = control::find_idx(&st.controls, focus_id) {
+            let tab = keycode == control::KEY_TAB && modifiers & !control::MOD_SHIFT == 0;
+            let tab_stays = tab && super::deferred::tab_stays(&st.controls[idx], modifiers);
             let resp =
                 st.controls[idx].handle_key_down(keycode, char_code, modifiers);
             st.controls[idx].base_mut().mark_dirty();
 
             handled = resp.consumed;
-            if handled && keycode == control::KEY_TAB && modifiers & !control::MOD_SHIFT == 0 {
+            if handled && tab && !tab_stays {
                 super::deferred::arm(st, win_id, focus_id);
             }
-            if resp.consumed || st.controls[idx].kind() == ControlKind::Canvas {
+            if resp.consumed && !tab_stays || st.controls[idx].kind() == ControlKind::Canvas {
                 fire_key_callback(
                     &st.controls,
                     focus_id,

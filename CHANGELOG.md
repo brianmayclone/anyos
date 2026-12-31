@@ -23,6 +23,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Surf
 
 - Tab moves from field to field in forms on pages without scripts. The first press stayed in the same field, so the next text landed there (#2170).
+- Date and time fields can be typed in one go, such as 31122026, in web pages and in apps such as Calendar. Tab goes through day, month and year and then to the next field, and Shift+Tab goes back (#2170).
+- Date and time fields of a page use its colors instead of those of the system (#2170).
 - A date field that nobody filled in is sent empty and shows dashes instead of zeros, and scripts can read and set dates. A radio button without a value is sent as `on` (#2170).
 - DevTools appear in the language and the light or dark design of the system. They were always in German and mostly dark (#2170).
 - The selected line of a list keeps readable text when the line has a colour of its own (#2170).

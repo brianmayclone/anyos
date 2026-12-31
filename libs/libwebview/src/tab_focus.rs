@@ -502,6 +502,11 @@ impl WebView {
                         | FormFieldKind::Password
                         | FormFieldKind::Number
                         | FormFieldKind::Textarea
+                        | FormFieldKind::Date
+                        | FormFieldKind::Month
+                        | FormFieldKind::Week
+                        | FormFieldKind::Time
+                        | FormFieldKind::DatetimeLocal
                 )
         });
         if let Some(field) = native {

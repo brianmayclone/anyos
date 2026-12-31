@@ -133,15 +133,23 @@ pub(crate) fn cycle_focus(
     move_focus(st, ids[next_idx], pending);
 }
 
+/// Take the focus from a control. A date field may correct its day then.
+pub(super) fn blur(st: &mut crate::AnyuiState, id: ControlId, pending: &mut Vec<PendingCallback>) {
+    let Some(idx) = control::find_idx(&st.controls, id) else { return };
+    let before = st.controls[idx].state_val();
+    st.controls[idx].handle_blur();
+    st.controls[idx].base_mut().mark_dirty();
+    if st.controls[idx].kind() == ControlKind::DateTimePicker && st.controls[idx].state_val() != before {
+        fire_event_callback(&st.controls, id, control::EVENT_CHANGE, pending);
+    }
+    fire_event_callback(&st.controls, id, control::EVENT_BLUR, pending);
+}
+
 /// The keys give the focus to another control.
 pub(crate) fn move_focus(st: &mut crate::AnyuiState, next_id: ControlId, pending: &mut Vec<PendingCallback>) {
     // Blur old
     if let Some(old_id) = st.focused {
-        if let Some(idx) = control::find_idx(&st.controls, old_id) {
-            st.controls[idx].handle_blur();
-            st.controls[idx].base_mut().mark_dirty();
-            fire_event_callback(&st.controls, old_id, control::EVENT_BLUR, pending);
-        }
+        blur(st, old_id, pending);
     }
 
     // Focus new

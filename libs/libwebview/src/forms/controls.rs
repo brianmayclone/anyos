@@ -591,7 +591,8 @@ impl WebView {
                     self.announce_change(node);
                 }
             }
-            ControlInput::Text if matches!(kind, FormFieldKind::Range | FormFieldKind::Color) => {
+            ControlInput::Text if matches!(kind, FormFieldKind::Range | FormFieldKind::Color | FormFieldKind::Date
+                | FormFieldKind::Month | FormFieldKind::Week | FormFieldKind::Time | FormFieldKind::DatetimeLocal) => {
                 // The widget also reports the release, with the same value.
                 let Some(mut dom) = self.dom_val.take() else { return };
                 let before = dom.attr(node, "value").map(String::from);

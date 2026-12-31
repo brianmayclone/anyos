@@ -219,15 +219,7 @@ pub(crate) fn button_pressed(
         let old_focus = st.focused;
         if old_focus != Some(new_focus) {
             if let Some(old_id) = old_focus {
-                if let Some(idx) = control::find_idx(&st.controls, old_id) {
-                    st.controls[idx].handle_blur();
-                    fire_event_callback(
-                        &st.controls,
-                        old_id,
-                        control::EVENT_BLUR,
-                        pending_cbs,
-                    );
-                }
+                super::focus::blur(st, old_id, pending_cbs);
             }
             if let Some(idx) = control::find_idx(&st.controls, new_focus) {
                 if st.controls[idx].accepts_focus() {
@@ -247,15 +239,7 @@ pub(crate) fn button_pressed(
         }
     } else {
         if let Some(old_id) = st.focused {
-            if let Some(idx) = control::find_idx(&st.controls, old_id) {
-                st.controls[idx].handle_blur();
-                fire_event_callback(
-                    &st.controls,
-                    old_id,
-                    control::EVENT_BLUR,
-                    pending_cbs,
-                );
-            }
+            super::focus::blur(st, old_id, pending_cbs);
         }
         st.focused = None;
     }
