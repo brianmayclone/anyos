@@ -19,6 +19,8 @@ impl World {
             if !(0..CHUNK_Y as i32).contains(&y) || self.modifications.contains_key(&(x, y, z)) {
                 continue;
             }
+            let crown = block::is_leaves(id) || block::is_leaves(self.get_block(x, y, z));
+            let high = self.top(x, z);
             if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x), chunk_coord(z))) {
                 chunk.set(local_coord(x), y as usize, local_coord(z), id);
                 chunk.heap(local_coord(x), local_coord(z));
@@ -30,6 +32,9 @@ impl World {
                 self.journal.push((at, id));
             }
             self.mark_neighbor_chunks_dirty(x, z);
+            if crown || self.top(x, z) != high {
+                self.shade(x, z);
+            }
         }
     }
 }

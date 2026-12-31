@@ -161,6 +161,67 @@ fn cinders_are_partly_black() {
     }
 }
 
+/// Without a card for 3D nothing blends two tiles: cinders are basalt then, and
+/// the rock around them is darker, without a step.
+#[test]
+fn cinders_are_light_basalt_without_a_card() {
+    let scene = meadow(|w| {
+        let chunk = w.chunks.get_mut(&(0, 0)).unwrap();
+        for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            chunk.set(x, 19, z, block::BASALT);
+            chunk.set(x, 20, z, if (5..10).contains(&x) { block::GRAVEL } else { block::BASALT });
+        }
+    });
+    let gravel = textures::block_uv(block::GRAVEL);
+    for bare in [false, true] {
+        let out = mesh::chunk_mesh(&scene, 0, 0, bare);
+        let mut pale = 0;
+        for v in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] == 21.0 && v[7] > 0.9 && (1.0..=15.0).contains(&v[0]) && (1.0..=15.0).contains(&v[2])) {
+            pale += (v[3] < 0.0 && (gravel.0..=gravel.2).contains(&-v[3]) && (gravel.1..=gravel.3).contains(&v[4])) as u32;
+            let light = match v[0] as i32 {
+                5 | 10 if bare => 0.8,
+                1..=4 | 11..=15 if bare => 0.6,
+                _ => 1.0,
+            };
+            assert!((v[5] % 8.0 - light).abs() < 1e-4, "{bare} {v:?}");
+        }
+        assert_eq!(pale == 0, bare, "{pale}");
+    }
+}
+
+/// A step of basalt in a lane between low walls, where no corners are shared, keeps
+/// its sides without a card for 3D too.
+#[test]
+fn a_step_of_basalt_between_walls_has_no_hole() {
+    for down in 1..=3 {
+        let scene = meadow(|w| {
+            for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+                let chunk = w.chunks.get_mut(&(0, 0)).unwrap();
+                for y in 14..=20 {
+                    chunk.set(x, y, z, if y <= 20 - if z < 8 { 0 } else { down } { block::BASALT } else { block::AIR });
+                }
+                if x != 7 {
+                    (14..=20).for_each(|y| put(w, x as i32, y, z as i32, block::BRICK));
+                }
+            }
+            w.chunks.get_mut(&(0, 0)).unwrap().survey();
+        });
+        let sides = |bare| {
+            let out = mesh::chunk_mesh(&scene, 0, 0, bare);
+            let mut area = 0.0;
+            for t in out.vertices[..out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX].chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
+                let [a, b, c] = [0, 1, 2].map(|k| [0, 1, 2].map(|i| t[k * mesh::FLOATS_PER_VERTEX + i]));
+                if [a, b, c].iter().all(|p| (p[2] - 8.0).abs() < 1e-4 && (7.0..=8.0).contains(&p[0])) {
+                    area += math::length(math::cross(math::sub(b, a), math::sub(c, a))) * 0.5;
+                }
+            }
+            area
+        };
+        assert!(sides(false) > down as f32 - 0.01, "{down}: {}", sides(false));
+        assert!((sides(true) - sides(false)).abs() < 0.01, "{down}: {} {}", sides(true), sides(false));
+    }
+}
+
 /// Cinders run into other gravel, with grass beside both. Wherever two columns
 /// share an edge they have the same share of basalt or of grass at its ends.
 #[test]
