@@ -162,6 +162,7 @@ api-ms-win-shcore-stream-winrt-l1-1-0.dll
 psapi.dll
 hid.dll
 newdev.dll
+sfc.dll
 ncrypt.dll
 wsock32.dll
 cabinet.dll
@@ -406,6 +407,7 @@ const BASE_DLLS: &[&str] = &[
     "psapi.dll",
     "hid.dll",
     "newdev.dll",
+    "sfc.dll",
     "ncrypt.dll",
     "wsock32.dll",
     "cabinet.dll",

@@ -347,6 +347,27 @@ CertGetNameStringW(ContextPointer context, u32 type, u32 flags, const void *extr
     }
     return text.count;
 }
+u32 WIN(CertGetNameStringA, 24)
+CertGetNameStringA(ContextPointer context, u32 type, u32 flags, const void *extra, char *buffer, u32 capacity) {
+    u32 count = CertGetNameStringW(context, type, flags, extra, NULL, 0);
+    u16 *wide = malloc(count * sizeof *wide);
+    if (!wide) {
+        SetLastError(8);
+        if (buffer && capacity) *buffer = 0;
+        return 1;
+    }
+    CertGetNameStringW(context, type, flags, extra, wide, count);
+    int need = WideCharToMultiByte(0, 0, wide, -1, NULL, 0, NULL, NULL);
+    if (buffer && capacity) {
+        if ((u32)need > capacity) {
+            wide[capacity - 1] = 0; // a name in ASCII fits now
+            need = capacity;
+        }
+        if (!WideCharToMultiByte(0, 0, wide, -1, buffer, capacity, NULL, NULL)) *buffer = 0;
+    }
+    free(wide);
+    return need;
+}
 
 // ---- Search
 static int contains(const u16 *text, const u16 *part) {

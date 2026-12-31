@@ -965,6 +965,9 @@ int WIN(CryptHashPublicKeyInfo, 28)
     return 1;
 }
 
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+void *__stdcall LocalAlloc(u32, size_t);
+void *__stdcall LocalFree(void *);
 #include "cert_query.h"
 #include "cert_name.h"
 #include "cms_verify.h"
@@ -1015,5 +1018,25 @@ int WIN(CryptDecodeObject, 28)
         put_opus(&output, fields);
     }
     *size = probe.used;
+    return 1;
+}
+typedef struct { u32 size; void *(__stdcall *alloc)(size_t); void(__stdcall *free)(void *); } DecodeMemory;
+int WIN(CryptDecodeObjectEx, 32)
+    CryptDecodeObjectEx(u32 encoding, const char *type, const u8 *data, u32 count, u32 flags,
+                        const DecodeMemory *memory, void *buffer, u32 *size) {
+    const u32 own = flags & 0x8000; // CRYPT_DECODE_ALLOC_FLAG
+    if (!own) return CryptDecodeObject(encoding, type, data, count, flags, buffer, size);
+    if (!buffer || !size) return error(BAD_ARGUMENT);
+    void **out = buffer;
+    *out = NULL;
+    if (!CryptDecodeObject(encoding, type, data, count, flags & ~own, NULL, size)) return 0;
+    void *room = memory && memory->alloc ? memory->alloc(*size) : LocalAlloc(0, *size);
+    if (!room) return error(8);
+    if (!CryptDecodeObject(encoding, type, data, count, flags & ~own, room, size)) {
+        if (memory && memory->free) memory->free(room);
+        else LocalFree(room);
+        return 0;
+    }
+    *out = room;
     return 1;
 }
