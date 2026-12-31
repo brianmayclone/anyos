@@ -27,7 +27,7 @@ fn main() {
     e.add_note(0, Shape::Box { kind: Kind::Circle, area: [300., 200., 380., 260.] }, &Style { fill: Some([0.7, 0.9, 1.]), ..red.clone() });
     let square = e.add_note(0, Shape::Box { kind: Kind::Square, area: [400., 200., 480., 260.] }, &red).unwrap();
     e.add_note(0, Shape::Line { from: [300., 180.], to: [480., 150.], arrow: true }, &red);
-    let pixels = (0..64 * 64).flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 4) as u8, 128, if (i / 8 + i / 512) % 2 == 0 { 255 } else { 60 }]).collect();
+    let pixels = (0..64 * 64).flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 4) as u8, 128, if (i / 8 + i / 512) % 2 == 0 { 255 } else { 60 }]).collect::<Vec<u8>>().into();
     e.add_note(0, Shape::Picture { area: [200., 200., 280., 280.], picture: &Picture { width: 64, height: 64, pixels, stencil: false } }, &red);
     e.add_note(0, Shape::Note { at: [200., 180.], text: "Eine Notiz mit Umlauten: äöü" }, &Style { colour: [1., 0.85, 0.3], ..red.clone() });
     e.place_note(square, [420., 210., 520., 250.]);

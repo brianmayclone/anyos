@@ -15,7 +15,9 @@ mod notes;
 mod pages;
 mod save;
 pub mod value;
+pub mod words;
 
+pub use looks::shape;
 pub use notes::{Kind, Note, Shape, Style};
 pub use save::Problem;
 
@@ -29,7 +31,7 @@ const STEPS: usize = 200;
 /// Values from before a change, or from after it.
 #[derive(Default)]
 struct Step {
-    objects: Vec<(usize, Option<Value>)>,
+    objects: BTreeMap<usize, Option<Value>>,
     number: u64,
 }
 
@@ -58,8 +60,9 @@ impl Editor {
     pub fn document(&self) -> &Document {
         &self.document
     }
+    /// Not with a password, and not if a page has no object of its own.
     pub fn can_change(&self) -> bool {
-        !self.document.is_locked() && !self.document.pages().is_empty()
+        !self.document.is_locked() && !self.document.pages().is_empty() && self.document.pages().iter().all(|p| p.object != 0)
     }
     pub fn object(&self, number: usize) -> &Value {
         self.document.file().object(number).unwrap_or(&Value::Null)
@@ -68,9 +71,7 @@ impl Editor {
     /// Changes an object as a part of the current step.
     fn set(&mut self, number: usize, value: Option<Value>) {
         let old = self.document.file_mut().put(number, value);
-        if !self.now.objects.iter().any(|o| o.0 == number) {
-            self.now.objects.push((number, old.clone()));
-        }
+        self.now.objects.entry(number).or_insert_with(|| old.clone());
         self.first.entry(number).or_insert(old);
     }
     fn add(&mut self, value: Value) -> usize {

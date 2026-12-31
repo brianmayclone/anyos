@@ -171,3 +171,11 @@ fn damaged_files_can_be_changed_or_not() {
     }
     assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
+
+#[test]
+fn pages_without_an_object_are_left_alone() {
+    let mut e = open(b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [<< /Type /Page /MediaBox [0 0 9 9] >>] /Count 1 >> endobj\ntrailer << /Root 1 0 R >>".to_vec());
+    e.turn_pages(&[0], 90);
+    e.insert_page(0, 9., 9.);
+    assert!(!e.can_change() && !e.is_changed() && e.document().pages().len() == 1);
+}
