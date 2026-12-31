@@ -64,17 +64,31 @@ impl Drop for Secret {
     }
 }
 
+const WPA2_HELPS: &str = "Not supported yet. Set the router to WPA2 or WPA2/WPA3.";
+
+/// Why this adapter cannot join such a network, and what helps
+pub fn unsupported(security: WifiSecurity) -> &'static str {
+    match security {
+        s if s.personal() => WPA2_HELPS,
+        WifiSecurity::WpaEnterprise | WifiSecurity::Wpa2Enterprise | WifiSecurity::Wpa3Enterprise => {
+            "Networks that ask for a user name are not supported yet."
+        }
+        _ => "The protection of this network is not supported yet.",
+    }
+}
+
 /// Why the last attempt failed and what helps, for the user
 fn refusal() -> &'static str {
     match radio::wifi_refusal() {
         Some(WifiRefusal::Password) => "The password does not fit this network.",
         Some(WifiRefusal::Handshake) => "Not connected. Check the password.",
         Some(WifiRefusal::Interrupted) => "The sign-in did not finish. Try again.",
-        Some(WifiRefusal::Association) => "No answer. Move closer to the router.",
+        // Also a list of allowed devices, or too many of them
+        Some(WifiRefusal::Association) => "No answer or refused. Move closer or check the router.",
         Some(WifiRefusal::Name | WifiRefusal::Protection) => {
             "The network has changed. Search again."
         }
-        Some(WifiRefusal::Unsupported) => "The encryption of this network is not supported yet.",
+        Some(WifiRefusal::Unsupported) => WPA2_HELPS,
         None => "Unable to join this network",
     }
 }
