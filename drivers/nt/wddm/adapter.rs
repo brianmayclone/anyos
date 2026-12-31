@@ -167,7 +167,7 @@ impl Adapter {
 
     unsafe fn start(&'static self) -> Result<(), String> {
         let mut device = 0u64;
-        failed("adding the device", call!(self.table[ddi::ADD], self.object, &raw mut device))?;
+        failed("adding the device", call!(self.table.at(ddi::ADD), self.object, &raw mut device))?;
         if device == 0 {
             return Err("driver created no device".into());
         }
@@ -188,7 +188,7 @@ impl Adapter {
         set(information, 0x14, 0x1_0000 + number);
         callbacks::fill(interface, self as *const Self as u64);
         let started = call!(
-            self.table[ddi::START], device, information as u64, interface as u64, sources as u64, children as u64
+            self.table.at(ddi::START), device, information as u64, interface as u64, sources as u64, children as u64
         );
         if let Err(why) = failed("starting the device", started) {
             self.remove();
@@ -200,8 +200,9 @@ impl Adapter {
             Err("driver reported too many outputs".into())
         } else {
             self.outputs(children).and_then(|output| match output {
-                Some(output) => self.test_picture(output),
-                None => Ok(()),
+                // A driver with 3D shows memory of its card, which is to come.
+                Some(output) if !self.table.full() => self.test_picture(output),
+                _ => Ok(()),
             })
         };
         if result.is_err() {
@@ -216,7 +217,7 @@ impl Adapter {
         let list = Run::new(bytes).ok_or("not enough memory")?;
         failed(
             "listing the outputs",
-            call!(self.table[ddi::CHILD_RELATIONS], self.device(), list.ptr as u64, bytes as u32),
+            call!(self.table.at(ddi::CHILD_RELATIONS), self.device(), list.ptr as u64, bytes as u32),
         )?;
         let mut first = None;
         let status = Run::new(4096).ok_or("not enough memory")?;
@@ -229,7 +230,7 @@ impl Adapter {
             set(status.ptr, 0, abi::STATUS_CONNECTION);
             set(status.ptr, 4, number);
             set(status.ptr, 8, 0u32);
-            let answer = call!(self.table[ddi::CHILD_STATUS], self.device(), status.ptr as u64, 1u8) as u32;
+            let answer = call!(self.table.at(ddi::CHILD_STATUS), self.device(), status.ptr as u64, 1u8) as u32;
             let connected = (answer as i32) >= 0 && field::<u8>(status.ptr, 8) != 0;
             if connected && first.is_none() {
                 first = Some(number);
@@ -261,16 +262,16 @@ impl Adapter {
     unsafe fn remove(&self) {
         let device = self.context.swap(0, Ordering::AcqRel);
         if device != 0 {
-            call!(self.table[ddi::REMOVE], device);
+            call!(self.table.at(ddi::REMOVE), device);
         }
-        call!(self.table[ddi::UNLOAD]);
+        call!(self.table.at(ddi::UNLOAD));
     }
     unsafe fn stop(&self) {
         let screen = self.screen.lock().take();
         if let Some(screen) = &screen {
             let _ = screen.hide(self);
         }
-        let status = call!(self.table[ddi::STOP], self.device()) as u32;
+        let status = call!(self.table.at(ddi::STOP), self.device()) as u32;
         crate::serial_println!("NT display: stopped with {:#x}", status);
         self.remove();
     }
@@ -283,11 +284,11 @@ impl Adapter {
         let pending = domain.line.pending.swap(0, Ordering::AcqRel);
         if device != 0 {
             for i in (0..32u32).filter(|i| pending & 1 << i != 0) {
-                context.at(DEVICE, || call!(self.table[ddi::INTERRUPT], device, i));
+                context.at(DEVICE, || call!(self.table.at(ddi::INTERRUPT), device, i));
                 busy = true;
             }
             if self.dpc.swap(false, Ordering::AcqRel) {
-                context.at(DISPATCH, || call!(self.table[ddi::DPC], device));
+                context.at(DISPATCH, || call!(self.table.at(ddi::DPC), device));
                 busy = true;
             }
         }
@@ -301,7 +302,7 @@ impl Adapter {
 
 impl present::Driver for Adapter {
     unsafe fn call(&self, function: usize, argument: *mut u64) -> Option<u32> {
-        let run = self.table[function];
+        let run = self.table.at(function);
         (run != 0).then(|| call!(run, self.device(), argument as u64) as u32)
     }
 }

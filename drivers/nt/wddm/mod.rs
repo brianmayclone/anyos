@@ -8,10 +8,13 @@
 //! | `port.rs` | How a driver registers |
 //! | `callbacks.rs` | Functions the driver calls |
 //! | `adapter.rs` | Life of one card, and the only way into its driver |
+//! | `abi_full.rs` | Table of a driver with 3D |
 //! | `trial.rs` | The order for a single start |
 //! | `vidpn.rs`, `present.rs` | Modes and pictures |
 //! | `memory`, `schedule` | Bookkeeping for drivers with 3D, not connected yet |
 mod abi;
+#[allow(dead_code)] // most places wait for programs, #3105
+mod abi_full;
 mod adapter;
 mod callbacks;
 #[allow(dead_code)] // until drivers with 3D start
@@ -22,6 +25,8 @@ mod present;
 mod schedule;
 mod trial;
 mod vidpn;
+#[allow(dead_code)] // until drivers with 3D start
+mod work;
 
 pub(super) use adapter::control;
 pub(super) use port::find;
