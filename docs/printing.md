@@ -148,7 +148,7 @@ and tells the user how it went.
 
 ```rust
 libprint::print(Some(&win), "Notes.txt", |options| {
-    libprint::text("Notes.txt", &text, 4, options)   // or libprint::picture, or an own PDF
+    libprint::text("Notes.txt", &text, 4, options)   // or libprint::picture, libprint::formatted for a RichTextEditor, or an own PDF
 });
 ```
 

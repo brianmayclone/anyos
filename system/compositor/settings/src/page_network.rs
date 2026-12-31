@@ -13,8 +13,7 @@ use ui::Widget;
 use crate::{layout, types::BuiltinId};
 mod wireless;
 
-/// What the page shows. It is built again only when this changes.
-#[derive(PartialEq)]
+/// What the page shows
 struct State {
     adapters: Vec<net::Adapter>,
     /// There is a wireless card, with or without a driver
@@ -71,9 +70,44 @@ impl Wireless {
 /// Keeps the open page up to date.
 pub struct Watch {
     timer: u32,
-    panel: u32,
-    content: u32,
+    wireless: Part,
+    adapters: Part,
     state: State,
+}
+
+/// A part of the page that is built again on its own. The place stays, so the
+/// page keeps its order and its scroll position.
+struct Part {
+    place: u32,
+    content: u32,
+}
+
+impl Part {
+    fn new(panel: &ui::View, fill: impl FnOnce(&ui::View)) -> Self {
+        let place = section();
+        panel.add(&place);
+        let mut part = Part { place: place.id(), content: 0 };
+        part.build(fill);
+        part
+    }
+
+    fn build(&mut self, fill: impl FnOnce(&ui::View)) {
+        if self.content != 0 {
+            ui::Control::from_id(self.content).remove();
+        }
+        let content = section();
+        fill(&content);
+        ui::View::from_id(self.place).add(&content);
+        self.content = content.id();
+    }
+}
+
+fn section() -> ui::View {
+    let view = ui::View::new();
+    view.set_dock(ui::DOCK_TOP);
+    view.set_auto_size(true);
+    view.set_color(layout::bg());
+    view
 }
 
 impl Drop for Watch {
@@ -85,12 +119,16 @@ impl Drop for Watch {
 extern "C" fn refresh(_: u32, _: u32, _: u64) {
     if let Some(watch) = crate::app().network_watch.as_mut() {
         let state = State::read();
-        if state != watch.state {
-            // The panel stays, so the page keeps its scroll position.
-            ui::Control::from_id(watch.content).remove();
-            watch.content = fill(watch.panel, &state);
-            watch.state = state;
+        let old = &watch.state;
+        if (state.detected, &state.wireless) != (old.detected, &old.wireless) {
+            watch.wireless.build(|view| wireless_part(view, &state));
         }
+        // Apart from the signal strength, which changes all the time: a button
+        // that is built again loses the keyboard.
+        if (state.detected, &state.adapters) != (old.detected, &old.adapters) {
+            watch.adapters.build(|view| adapters_part(view, &state));
+        }
+        watch.state = state;
     }
 }
 
@@ -131,11 +169,7 @@ fn wireless_card(panel: &ui::View, state: Option<&Wireless>) {
 
 /// Build the Network settings panel. Returns the panel View ID.
 pub fn build(parent: &ui::ScrollView, watch: &mut Option<Watch>) -> u32 {
-    let panel = ui::View::new();
-    panel.set_dock(ui::DOCK_TOP);
-    panel.set_auto_size(true);
-    panel.set_color(layout::bg());
-
+    let panel = section();
     layout::build_page_header(
         &panel,
         i18n::t("Network"),
@@ -143,36 +177,32 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<Watch>) -> u32 {
     );
 
     let state = State::read();
-    let content = fill(panel.id(), &state);
+    let wireless = Part::new(&panel, |view| wireless_part(view, &state));
+    let adapters = Part::new(&panel, |view| adapters_part(view, &state));
     let timer = ui::set_timer_raw(1000, refresh, 0);
-    *watch = Some(Watch { timer, panel: panel.id(), content, state });
+    *watch = Some(Watch { timer, wireless, adapters, state });
 
     parent.add(&panel);
     panel.id()
 }
 
-/// Everything below the heading. Returns its View ID.
-fn fill(panel: u32, state: &State) -> u32 {
-    let content = ui::View::new();
-    content.set_dock(ui::DOCK_TOP);
-    content.set_auto_size(true);
-    content.set_color(layout::bg());
-
+fn wireless_part(view: &ui::View, state: &State) {
     if state.detected {
-        wireless_card(&content, state.wireless.as_ref());
+        wireless_card(view, state.wireless.as_ref());
     }
+}
+
+fn adapters_part(view: &ui::View, state: &State) {
     let mut table = [0u8; 1024];
     let entries = net::get_interfaces(&mut table) as usize;
     for a in &state.adapters {
-        adapter_card(&content, a, find_entry(&table, entries, &a.name));
+        adapter_card(view, a, find_entry(&table, entries, &a.name));
     }
     if state.adapters.is_empty() && !state.detected {
-        let card = layout::build_auto_card(&content);
+        let card = layout::build_auto_card(view);
         let text = i18n::t("No network adapter detected");
         layout::build_info_row(&card, i18n::t("Interfaces"), text, true);
     }
-    ui::View::from_id(panel).add(&content);
-    content.id()
 }
 
 const ENTRY: usize = net::INTERFACE_ENTRY;

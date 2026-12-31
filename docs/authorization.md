@@ -87,7 +87,7 @@ and starts one command per change, so that the question says exactly what change
 
 | Change | Command |
 | --- | --- |
-| Default printer, remote access, addresses of an adapter | `settingsctl`, from Settings |
+| Name of the computer, default printer, remote access, addresses of an adapter | `settingsctl`, from Settings |
 | Configuration of a service, websites, web server on or off | `settingsctl`, from the service and web managers |
 | Start, stop, restart or remove a service | `svc` |
 | Partitions and formatting | `fdisk ... --expect ID --apply`, from Disk Utility |

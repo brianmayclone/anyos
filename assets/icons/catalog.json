@@ -253,6 +253,12 @@
   "apps/mdview": [
     "apps/mdview/Icon.ico"
   ],
+  "apps/solitaire": [
+    "apps/solitaire/Icon.ico"
+  ],
+  "apps/sudoku": [
+    "apps/sudoku/Icon.ico"
+  ],
   "apps/minesweeper": [
     "apps/minesweeper/Icon.ico"
   ],
@@ -262,6 +268,10 @@
   "apps/notepad": [
     "apps/notepad/Icon.ico",
     "sysroot/System/media/icons/apps/notepad.ico"
+  ],
+  "apps/texts": [
+    "apps/texts/Icon.ico",
+    "sysroot/System/media/icons/apps/texts.ico"
   ],
   "apps/notifications": [
     "apps/notifications/Icon.ico"
@@ -274,6 +284,9 @@
   ],
   "apps/vnc-settings": [
     "apps/vnc-settings/Icon.ico"
+  ],
+  "apps/pdfeditor": [
+    "apps/pdfeditor/Icon.ico"
   ],
   "apps/screenshot": [
     "apps/screenshot/Icon.ico",

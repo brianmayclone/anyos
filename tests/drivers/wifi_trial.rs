@@ -2,6 +2,8 @@
 //! Model the persistent choice separately from radio or disk hardware.
 #[path = "../../drivers/network/wifi/trial.rs"]
 mod trial;
+#[path = "../../bin/wifi/src/status.rs"]
+mod status;
 use trial::{take, Adapter};
 
 const CARD: Adapter = Adapter {

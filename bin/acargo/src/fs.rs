@@ -155,7 +155,7 @@ pub fn resolve_path(base: &str, relative: &str) -> String {
 
 /// Return the current working directory as an absolute path.
 pub fn current_dir() -> String {
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; 512];
     let len = anyos_std::fs::getcwd(&mut buf);
     if len != u32::MAX && (len as usize) < buf.len() {
         if let Ok(s) = core::str::from_utf8(&buf[..len as usize]) {

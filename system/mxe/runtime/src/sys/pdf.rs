@@ -9,7 +9,16 @@ pub unsafe extern "C" fn mxe_pdf_open(data: *const u8, len: usize) -> *mut Docum
         return std::ptr::null_mut();
     }
     let document = Document::open(std::slice::from_raw_parts(data, len).to_vec());
-    document.map_or(std::ptr::null_mut(), |d| Box::into_raw(Box::new(d)))
+    document.map_or(std::ptr::null_mut(), |mut d| {
+        d.file_mut().jpeg = Some(jpeg);
+        Box::into_raw(Box::new(d))
+    })
+}
+fn jpeg(data: &[u8], width: usize, height: usize) -> Option<Vec<u32>> {
+    let found = libimage::jpeg::probe(data).filter(|f| (f.width as usize, f.height as usize) == (width, height))?;
+    let mut colours = vec![0; width * height];
+    let done = libimage::jpeg::decode(data, &mut colours, &mut vec![0; found.scratch_needed as usize]) == 0;
+    done.then_some(colours)
 }
 pub unsafe extern "C" fn mxe_pdf_close(document: *mut Document) {
     if !document.is_null() {
@@ -77,6 +86,8 @@ pub unsafe extern "C" fn mxe_pdf_draw(document: *const Document, page: usize, wo
             }
             Command::BeginGroup => (20, vec![]),
             Command::EndGroup => (21, vec![]),
+            // The other side has no soft masks: everything is seen.
+            Command::Mask(_) => continue,
         };
         d.words.extend([code as f64, values.len() as f64]);
         d.words.extend(values);
@@ -172,7 +183,7 @@ pub unsafe extern "C" fn mxe_pdf_put_picture(out: *mut Output, width: usize, hei
         let part = |by: u32| if a == 0 { 0 } else { (((p >> by & 255) * 255 + a / 2) / a).min(255) as u8 };
         [part(16), part(8), part(0), a as u8]
     });
-    (*out).writer.draw(&Command::Picture(Picture { width, height, pixels: pixels.collect(), stencil: stencil != 0 }));
+    (*out).writer.draw(&Command::Picture(Picture { width, height, pixels: pixels.collect::<Vec<u8>>().into(), stencil: stencil != 0 }));
 }
 /// 0 if the letter is not there yet.
 pub unsafe extern "C" fn mxe_pdf_letter(out: *mut Output, font: usize, glyph: u32) -> usize {

@@ -371,7 +371,6 @@ version = "0.1.0"
 name = "libpdf"
 version = "0.1.0"
 dependencies = [
- "libimage",
  "libpdfwrite",
  "libzip",
 ]

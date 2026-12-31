@@ -336,6 +336,13 @@ impl DataGrid {
         (lib().datagrid_set_scroll_offset)(self.ctrl.id, offset);
     }
 
+    /// Runs before other rows become visible, also after the size or the number
+    /// of rows changed. A program with a very long list then only fills in
+    /// these: [`Self::set_row_count`] for all, [`Self::set_cell`] for them.
+    pub fn on_rows_shown(&self, mut f: impl FnMut() + 'static) {
+        self.ctrl.on_event(crate::EVENT_SCROLL, move |_| f());
+    }
+
     /// Set per-row minimap colors (displayed in the scrollbar track).
     /// One color per row, 0 means no marker.
     pub fn set_minimap_colors(&self, colors: &[u32]) {

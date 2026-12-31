@@ -30,6 +30,7 @@ attribute vec2 aTexCoord;
 uniform mat4 uMVP;
 uniform mat4 uModel;
 uniform mat4 uLightMVP;
+uniform float uShadowOffset;
 uniform vec3 uLightPos0;
 uniform vec3 uLightColor0;
 uniform vec3 uEyePos;
@@ -52,7 +53,7 @@ void main() {
     vec3 c0 = uLightColor0 * diff0 + uLightColor0 * spec0;
     vLighting = ambient + c0;
     vTexCoord = aTexCoord;
-    vShadowCoord = uLightMVP * worldPos;
+    vShadowCoord = uLightMVP * vec4(wp + N * uShadowOffset, 1.0);
     vWorldNormal = N;
     vWorldPos = wp;
     gl_Position = uMVP * vec4(aPosition, 1.0);
@@ -71,7 +72,6 @@ uniform vec4 uMatColor;
 uniform vec3 uLightPos0;
 uniform vec3 uEyePos;
 uniform vec2 uShadowTexelSize;
-uniform float uShadowFlipY;
 uniform float uRaytraceMode;
 uniform float uRaytraceReflective;
 uniform vec3 uRtSpherePos;
@@ -84,28 +84,19 @@ uniform float uRtBoingActive;
 void main() {
     vec4 texColor = texture2D(uTexture, vTexCoord);
     vec3 shadowNdc = vShadowCoord.xyz / max(vShadowCoord.w, 0.0001);
-    // The software shadow buffer uses a top-left convention, while the virgl
-    // hardware path samples the shadow texture in the usual GL orientation.
-    float shadowY = mix(
-        shadowNdc.y * 0.5 + 0.5,
-        0.5 - shadowNdc.y * 0.5,
-        clamp(uShadowFlipY, 0.0, 1.0)
-    );
+    // The first row of the shadow map is its top, with and without a 3D card.
     vec2 shadowUv = vec2(
         shadowNdc.x * 0.5 + 0.5,
-        shadowY
+        0.5 - shadowNdc.y * 0.5
     );
     float shadowDepth = shadowNdc.z * 0.5 + 0.5;
     float visibility = 1.0;
     vec3 N = normalize(vWorldNormal);
-    vec3 L = normalize(uLightPos0 - vWorldPos);
-    float ndotl = max(dot(N, L), 0.0);
-    float shadowBias = 0.0007 + (1.0 - ndotl) * 0.0035;
     if (uShadowTexelSize.x > 0.0 && shadowUv.x >= 0.0 && shadowUv.x <= 1.0 &&
         shadowUv.y >= 0.0 && shadowUv.y <= 1.0 &&
         shadowDepth >= 0.0 && shadowDepth <= 1.0) {
         float lit = 0.0;
-        float cmpDepth = shadowDepth - shadowBias;
+        float cmpDepth = shadowDepth - 0.0007;
         vec2 sx = vec2(uShadowTexelSize.x * 1.5, 0.0);
         vec2 sy = vec2(0.0, uShadowTexelSize.y * 1.5);
         lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sy).r ? 1.0 : 0.0) * 0.16;
@@ -461,7 +452,7 @@ fn generate_sphere(rings: u32, sectors: u32) -> (Vec<f32>, Vec<u16>) {
     // North pole triangle fan: pole(0) → ring 1
     for s in 0..sectors {
         let next = (s + 1) % sectors;
-        indices.extend_from_slice(&[0, 1 + s as u16, 1 + next as u16]);
+        indices.extend_from_slice(&[0, 1 + next as u16, 1 + s as u16]);
     }
 
     // Middle quad strips: ring r → ring r+1
@@ -492,6 +483,14 @@ fn generate_sphere(rings: u32, sectors: u32) -> (Vec<f32>, Vec<u16>) {
     }
 
     (verts, indices)
+}
+
+/// How far a surface looks up its shadow above itself, so that it casts none on
+/// itself: as far as the samples in the shadow map lie apart, 1.5 texels and the
+/// rounding to a whole one.
+fn shadow_offset(light: &Mat4, map_size: f32) -> f32 {
+    let scale = |row: usize| light[row] * light[row] + light[row + 4] * light[row + 4] + light[row + 8] * light[row + 8];
+    2.2 * 2.0 / (gl::sqrt(scale(0).min(scale(1))) * map_size)
 }
 
 /// Generate a cube with per-face normals.
@@ -858,7 +857,7 @@ struct RenderState {
     loc_main_mat_color: i32,
     loc_main_shadow_map: i32,
     loc_main_shadow_texel_size: i32,
-    loc_main_shadow_flip_y: i32,
+    loc_main_shadow_offset: i32,
     loc_main_raytrace_mode: i32,
     loc_main_raytrace_reflective: i32,
     loc_main_rt_sphere_pos: i32,
@@ -1050,8 +1049,8 @@ fn render_frame() {
         if shadows_ready { 1.0 / shadow_map_size } else { 0.0 },
     );
     gl::uniform1f(
-        s.loc_main_shadow_flip_y,
-        if gl::get_hw_backend() { 0.0 } else { 1.0 },
+        s.loc_main_shadow_offset,
+        if shadows_ready { shadow_offset(&light_mvp, shadow_map_size) } else { 0.0 },
     );
     gl::active_texture(gl::GL_TEXTURE0 + gl::shadow_get_unit());
     gl::bind_texture(
@@ -1445,7 +1444,7 @@ fn main() {
     let loc_main_mat_color = gl::get_uniform_location(main_program, "uMatColor");
     let loc_main_shadow_map = gl::get_uniform_location(main_program, "uShadowMap");
     let loc_main_shadow_texel_size = gl::get_uniform_location(main_program, "uShadowTexelSize");
-    let loc_main_shadow_flip_y = gl::get_uniform_location(main_program, "uShadowFlipY");
+    let loc_main_shadow_offset = gl::get_uniform_location(main_program, "uShadowOffset");
     let loc_main_raytrace_mode = gl::get_uniform_location(main_program, "uRaytraceMode");
     let loc_main_raytrace_reflective =
         gl::get_uniform_location(main_program, "uRaytraceReflective");
@@ -1798,7 +1797,7 @@ fn main() {
             loc_main_mat_color,
             loc_main_shadow_map,
             loc_main_shadow_texel_size,
-            loc_main_shadow_flip_y,
+            loc_main_shadow_offset,
             loc_main_raytrace_mode,
             loc_main_raytrace_reflective,
             loc_main_rt_sphere_pos,

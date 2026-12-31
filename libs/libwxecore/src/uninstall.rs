@@ -11,6 +11,8 @@ use matching::{Answer, Uninstaller};
 
 /// Uninstallers of NSIS go on as a copy of themselves and end at once.
 const PATIENCE: u32 = 10 * 60_000;
+/// Many delete the shortcuts well after the program, some never do.
+const LINKS: u32 = 60_000;
 
 struct Store<'a>(&'a str);
 
@@ -75,6 +77,10 @@ fn run(config: &WxeConfig, link: &str, launch: impl FnOnce(&str, &str) -> Option
     }
     let started = anyos_std::sys::uptime_ms();
     while size(&program).is_some() && anyos_std::sys::uptime_ms().wrapping_sub(started) < PATIENCE {
+        process::sleep(500);
+    }
+    let gone = anyos_std::sys::uptime_ms();
+    while start_menu::leads_to(config, &program) && anyos_std::sys::uptime_ms().wrapping_sub(gone) < LINKS {
         process::sleep(500);
     }
     start_menu::sync(config, false);

@@ -1315,7 +1315,8 @@ several programs share:
 | [`libwindrivers`](../libs/libwindrivers) | Reads the pages of the Microsoft driver catalog and checks the signature lists of Windows drivers. Without network and files, so it also builds for other systems | System Update, `libdevices`, `libprep` |
 | [`libupdate`](../libs/libupdate) | Replaces the files of an installed anyOS, and finishes that after a power failure, see [System updates](system-updates.md) | System Update, installer, `init` |
 | [`libinstall`](../libs/libinstall) | Installs an archive of `apkg` completely or not at all. After a power failure it puts the old files back | `apkg`, `init` |
-| [`libpixel`](../libs/libpixel) | Arithmetic for drawing: coverage of round edges, colours, scaling of images and coordinates. No windows, files or allocation | libanyui, compositor, Dock, libwebview, notifications and others |
+| [`libgamekit`](../libs/libgamekit) | What small board games share: drawing area, clock, saved game, statistics, menu state. No rules | Solitaire, Sudoku |
+| [`libpixel`](../libs/libpixel) | Arithmetic for drawing: coverage of round edges, filled shapes, colours, scaling of images and coordinates. No windows, files or allocation | libanyui, compositor, Dock, libwebview, notifications and others |
 | [`libfiles`](../libs/libfiles) | List of drives with their names, copying and moving files | Finder, desktop, file dialog |
 | [`libdesktop`](../libs/libdesktop) | Messages between programs, the Dock and the compositor | Dock, compositor, session host, App Store |
 | [`libwebview`](../libs/libwebview), [`libjs`](../libs/libjs) | Web pages and JavaScript | Surf, anyMail, anyOS Studio |

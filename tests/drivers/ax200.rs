@@ -64,6 +64,8 @@ struct Mock {
     no_clock: bool,
     gen3_status: Option<*mut u8>,
     pnvm_requested: bool,
+    resets: usize,
+    routed: bool,
 }
 impl Bus for Mock {
     fn read(&self, reg: u32) -> u32 {
@@ -74,8 +76,13 @@ impl Bus for Mock {
         match reg {
             GP if !self.no_clock => v |= CLOCK,
             INTA => v = self.read(INTA) & !value,
+            0x44c if matches!(self.read(0x444), 0x03005c00 | 0x03d05c00) => {
+                assert_eq!(self.read(0x444) == 0x03d05c00, self.gen3_status.is_some());
+                assert_eq!(v, 1 << 24);
+                self.routed = true;
+            }
             0x44c => {
-                assert!(self.master);
+                assert!(self.master && self.routed);
                 if let Some(ptr) = self.gen3_status {
                     if self.read(0x444) == 0x03d05c04 {
                         assert_eq!(v, 1 << 20);
@@ -106,6 +113,14 @@ impl Bus for Mock {
                 assert_eq!(v, POSTED as u32);
                 self.published = true;
             }
+            RESET if v & 0x80 != 0 => {
+                // The software reset ends whatever used the card before.
+                self.resets += 1;
+                self.regs.insert(0, 0);
+                self.regs.insert(GP, RF_ON);
+                self.regs.insert(MASK, 0);
+                v = 0;
+            }
             RESET if !self.stuck && v & 0x200 != 0 => v |= 0x100,
             _ => {}
         }
@@ -113,6 +128,7 @@ impl Bus for Mock {
     }
     fn delay(&self, _: u64) {}
     fn master(&mut self, on: bool) -> bool {
+        assert!(!on || self.resets > 0, "memory access before the reset");
         self.master = on;
         true
     }
@@ -120,7 +136,7 @@ impl Bus for Mock {
 
 #[test]
 fn init_and_shutdown_paths() {
-    for scenario in 0..9 {
+    for scenario in 0..10 {
         let live = Cell::new(0);
         let mut c = image(&live);
         let addr = c.address();
@@ -138,10 +154,12 @@ fn init_and_shutdown_paths() {
             }
             7 => c.pins[DATA].data[0] = 4,
             8 => c.pins[DATA].data[10] = 1,
+            // The firmware of the computer used the card before.
+            9 => bus.regs.extend([(0, OWN), (GP, RF_ON | CLOCK | 4 | 8), (MASK, 0x80000001)]),
             _ => {}
         }
         let result = diagnose(&mut bus, c);
-        assert_eq!(result.is_ok(), scenario == 0);
+        assert_eq!(result.is_ok(), matches!(scenario, 0 | 9));
         assert!(!bus.master);
         assert_eq!(live.get(), 0);
         assert_eq!(bus.published, !matches!(scenario, 1 | 2 | 6));

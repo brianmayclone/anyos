@@ -37,8 +37,21 @@ def exercise(guest, mouse):
     initial = page("terms")
     title, body, buttons = terms(initial)
     check(sum(body.convert("L").histogram()[150:]) > 1200, "missing text")
-    updates = terms(page("updates", 184))
-    installed = terms(page("installed", 222))
+
+    def maintenance(name, tab_y):
+        before = page(name, tab_y)
+        search = (42, 88, 212, 123)
+        guest.key("ctrl-f")
+        focused = page(name + "-shortcut")
+        check(focused.crop(search) == before.crop(search), f"disabled search focused on {name}")
+        guest.text("putty")
+        typed = page(name + "-typed")
+        check(typed.crop(search) == before.crop(search), f"disabled search changed on {name}")
+        check(terms(typed)[0] == terms(before)[0], f"typing left {name}")
+        return terms(before)
+
+    updates = maintenance("updates", 184)
+    installed = maintenance("installed", 222)
     check(updates[0] != title and installed[0] != title and updates[0] != installed[0],
           "expected separate Updates and Installed headings")
     check(updates[1] != body and installed[1] != body, "terms still cover maintenance")

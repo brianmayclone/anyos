@@ -664,7 +664,7 @@ test.
 the browser of the desktop, for PE32 and PE32+ programs. A small native helper
 asks the session host to start it, so the program needs no right of its own and
 may end at once. Addresses with spaces, quotes or characters outside ASCII and
-those longer than 235 characters are refused with `ERROR_NO_ASSOCIATION`, like
+those longer than 2083 characters are refused with `ERROR_NO_ASSOCIATION`, like
 all other schemes and documents. The
 [page test](../../tests/compat/windows_open_page.c) covers both.
 

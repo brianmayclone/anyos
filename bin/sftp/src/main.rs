@@ -171,7 +171,7 @@ impl Shell {
                 return self.copy.check(from, result);
             }
             ("lpwd", []) => {
-                let mut buf = [0; 256];
+                let mut buf = [0; 512];
                 let count = (fs::getcwd(&mut buf) as usize).min(buf.len());
                 let end = buf[..count].iter().position(|byte| *byte == 0).unwrap_or(count);
                 anyos_std::println!("{}", core::str::from_utf8(&buf[..end]).unwrap_or("?"));

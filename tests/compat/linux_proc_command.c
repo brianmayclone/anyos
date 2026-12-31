@@ -1,9 +1,11 @@
 // What a process sees of another one: all its arguments and its owner.
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -56,6 +58,9 @@ int main(int argc, char **argv) {
     char cwd[64];
     snprintf(path, sizeof path, "/proc/%d", getpid());
     CHECK(!chdir("/proc/self") && getcwd(cwd, sizeof cwd) && !strcmp(cwd, path));
+    // Without room for the null byte the beginning would name another folder.
+    CHECK(syscall(SYS_getcwd, cwd, strlen(path)) == -1 && errno == ERANGE);
+    CHECK(syscall(SYS_getcwd, cwd, strlen(path) + 1) == (long)strlen(path) + 1);
     CHECK(!access("status", R_OK) && !access("../self", F_OK) && chdir("status"));
     CHECK((fd = open("/proc/self/task", O_RDONLY | O_DIRECTORY)) >= 0 && !chdir("/") && !fchdir(fd) && !close(fd));
     CHECK(!access(path + sizeof "/proc", F_OK) && !chdir("/"));

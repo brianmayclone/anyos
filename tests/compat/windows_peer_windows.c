@@ -52,6 +52,9 @@ I P CALL SendMessageW(P, u32, P, P);
 I int CALL SendNotifyMessageW(P, u32, P, P);
 I P CALL SendMessageTimeoutW(P, u32, P, P, u32, u32, P *);
 I int CALL InSendMessage(void);
+I int CALL ReplyMessage(P);
+I u32 CALL GetTickCount(void);
+I void CALL ExitThread(u32);
 I P CALL GetParent(P);
 I int CALL GetKeyboardState(unsigned char *);
 I int CALL SetKeyboardState(const unsigned char *);
@@ -72,6 +75,29 @@ typedef struct { P tag; u32 bytes; const void *data; } Copy;
 
 static P peer;       // window of the other side
 static u32 posted, notified, nested;
+static P job, extra; // a thread of the other side and its window
+static P CALL proc(P, u32, P, P);
+static P open(const W *, const W *, u32, P);
+// Sends to the main thread, which calls another process meanwhile.
+static P target[2];
+static u32 CALL asker(void *unused) {
+    (void)unused;
+    return (u32)SendMessageW(target[0], APP + 12, target[1], 0);
+}
+static u32 CALL leaver(void *unused) {
+    Msg m;
+    (void)unused;
+    extra = open(L"PeerExtra", L"", 0x80000000, 0);
+    while (GetMessageW(&m, 0, 0, 0) > 0) DispatchMessageW(&m);
+    return 0;
+}
+// A new thread handles no message, whatever the one before it did.
+static u32 CALL newcomer(void *unused) {
+    Msg m;
+    (void)unused;
+    PeekMessageW(&m, 0, 0, 0, 0);
+    return 40 + InSendMessage() + 2 * ReplyMessage(5);
+}
 static P CALL proc(P h, u32 m, P w, P l) {
     switch (m) {
     case 15: {
@@ -89,6 +115,23 @@ static P CALL proc(P h, u32 m, P w, P l) {
     case APP + 3: ++nested; return w * 10;
     case APP + 4: Sleep(1500); return 1;
     case APP + 5: ++notified; return 0;
+    case APP + 11: // The caller goes on with this answer, not with the later one.
+        notified = 0;
+        if (ReplyMessage(w + 1) && !ReplyMessage(w + 2)) Sleep(1500), notified = 9;
+        return 0;
+    case APP + 12: SendMessageW(w, APP + 13, h, 0); return 5;
+    case APP + 13: return SendMessageW(w, APP + 11, 100, 0);
+    case APP + 14:
+        target[0] = h, target[1] = w;
+        job = CreateThread(0, 0, l == 0 ? asker : l == 1 ? leaver : newcomer, 0, 0, 0);
+        return job != 0;
+    case APP + 15: {
+        u32 code = 0;
+        GetExitCodeThread(job, &code);
+        return code; // 259 while it runs
+    }
+    case APP + 16: ExitThread(7);
+    case APP + 17: return extra;
     case APP + 10: return SetParent(w, h);
     case APP + 6: return posted + (notified << 16);
     case APP + 8: return GetParent(h) == w && GetAncestor(h, 1) == (w ? w : 1);
@@ -111,6 +154,11 @@ static P open(const W *name, const W *title, u32 style, P parent) {
 static void pump(void) {
     Msg m;
     while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m);
+}
+static u32 outcome(void) {
+    u32 code = 259;
+    for (int i = 0; i < 1000 && code == 259; ++i, Sleep(10)) code = (u32)SendMessageW(peer, APP + 15, 0, 0);
+    return code;
 }
 static P number(const W *s) {
     P v = 0;
@@ -287,6 +335,20 @@ void mainCRTStartup(void) {
     for (int i = 0; i < 500 && WaitForSingleObject(thread, 10); ++i) pump();
     CHECK(GetExitCodeThread(thread, &code) && code == 1);
     CloseHandle(thread);                                                            // 51
+    // An early answer, as the setups of Inno Setup give it to the program that
+    // starts others for them.
+    u32 began = GetTickCount();
+    CHECK(SendMessageW(peer, APP + 11, 0x6c830000, 0) == 0x6c830001);
+    CHECK(GetTickCount() - began < 1200 && SendMessageW(peer, APP + 6, 0, 0) >> 16 == 9);
+    // An answer inside a nested call belongs to that call alone.
+    CHECK(SendMessageW(peer, APP + 14, me, 0) == 1);
+    CHECK(outcome() == 5);                                                          // 55
+    // A thread that ends inside a call leaves nothing to the next one.
+    CHECK(SendMessageW(peer, APP + 14, me, 1) == 1);
+    P window = 0;
+    for (int i = 0; i < 500 && !window; ++i, Sleep(10)) window = SendMessageW(peer, APP + 17, 0, 0);
+    CHECK(window && SendMessageW(window, APP + 16, 0, 0) == 0 && outcome() == 7);
+    CHECK(SendMessageW(peer, APP + 14, me, 2) == 1 && outcome() == 40);             // 58
     // The owner ends inside a call. The sender must not wait forever.
     CHECK(SendMessageW(peer, APP + 7, 0, 0) == 0);
     CHECK(!WaitForSingleObject(p.process, 5000) && GetExitCodeProcess(p.process, &code) && code == 77);

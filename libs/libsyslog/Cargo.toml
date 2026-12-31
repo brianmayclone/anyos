@@ -1,0 +1,15 @@
+[package]
+name = "libsyslog"
+version = "0.1.0"
+edition = "2021"
+description = "Reads, sorts, explains and exports the messages that logd writes"
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
