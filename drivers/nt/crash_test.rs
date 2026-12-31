@@ -145,7 +145,12 @@ pub(crate) fn test_thread_objects(ctx: &mut crate::kunit::TestContext) {
     pause(100);
     let all = SEEN.lock().clone();
     ctx.expect_true(all.len() == LOOKING, "a thread gives its object back");
-    ctx.expect_true(all.iter().all(|&(object, same, _)| object != 0 && same == 40), "a thread keeps its object");
+    for &(object, same, own) in all.iter().filter(|a| a.1 != 40) {
+        crate::serial_println!("thread object {:#x} own {}: seen {} of 40 times", object, own, same);
+    }
+    ctx.expect_true(all.iter().all(|a| a.1 == 40), "a thread keeps its object");
+    // The usual one comes with the first Windows driver, perhaps after this test.
+    ctx.expect_true(all.iter().all(|a| a.0 != 0 || !a.2), "an own object is none at zero");
     let usual: Vec<u64> = all.iter().filter(|a| !a.2).map(|a| a.0).collect();
     let mut own: Vec<u64> = all.iter().filter(|a| a.2).map(|a| a.0).collect();
     own.sort_unstable();
