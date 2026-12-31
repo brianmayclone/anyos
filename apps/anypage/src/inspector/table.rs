@@ -60,7 +60,7 @@ impl Panel {
         }));
         let line = row(&group);
         caption(&line, "Cell color");
-        let ground = well(&line, |rgb| set_ground(Colour::Rgb(rgb)));
+        let ground = well(&line, "Cell color", ui::Palette::Light, |rgb| set_ground(Colour::Rgb(rgb)));
         let none = ui::IconButton::new("");
         none.set_flat_style(true);
         paint(&none, Role::Cross);

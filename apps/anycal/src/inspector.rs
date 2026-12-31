@@ -140,8 +140,8 @@ impl Inspector {
         page.label(t("Text color"), false, (LEFT, page.y + 7), INNER - 52);
         let ink = ui::ColorWell::new();
         page.put(&ink, LEFT + INNER as i32 - 44, page.y, 44);
-        ink.on_color_selected(|e| {
-            let colour = e.color & 0xff_ffff;
+        ink.on_color_chosen(t("Text color"), ui::Palette::Strong, |colour| {
+            let colour = colour & 0xff_ffff;
             look(|s| s.font.colour = Some(Colour::rgb(colour)));
         });
         page.y += 36;
@@ -149,8 +149,8 @@ impl Inspector {
         let fill = ui::ColorWell::new();
         page.put(&button("x", "No background", || commands::restyle(|s| s.fill = None)), LEFT + INNER as i32 - 80, page.y, 32);
         page.put(&fill, LEFT + INNER as i32 - 44, page.y, 44);
-        fill.on_color_selected(|e| {
-            let colour = e.color & 0xff_ffff;
+        fill.on_color_chosen(t("Fill colour"), ui::Palette::Light, |colour| {
+            let colour = colour & 0xff_ffff;
             look(|s| s.fill = Some(Colour::rgb(colour)));
         });
 
