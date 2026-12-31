@@ -49,6 +49,20 @@ fn pixel(p: &ir::Program, uniforms: &[[f32; 4]]) -> [f32; 4] {
     exec.frag_color
 }
 
+/// `v.xz = pair` puts the second part into z, whatever stands in between.
+#[test]
+fn assigned_lanes_take_their_own_part_of_the_value() {
+    let run = |body: &str| pixel(&compile(&format!("uniform vec4 a; uniform float on; void main(){{ vec4 v = vec4(1.0, 2.0, 3.0, 4.0); {body} gl_FragColor = v; }}"), GL_FRAGMENT_SHADER).unwrap(), &[[10., 20., 30., 40.], [1.; 4]]);
+    assert_eq!(run("v.xz = a.xy;"), [10., 2., 20., 4.]);
+    assert_eq!(run("v.xz += a.xy * 2.0;"), [21., 2., 43., 4.]);
+    assert_eq!(run("v.zx = a.xy;"), [20., 2., 10., 4.]);
+    assert_eq!(run("v.yzw = a.xyz;"), [1., 10., 20., 30.]);
+    assert_eq!(run("v.xy = a.zw;"), [30., 40., 3., 4.]);
+    assert_eq!(run("v.w = a.y;"), [1., 2., 3., 20.]);
+    assert_eq!(run("v.yw += 1.0;"), [1., 3., 3., 5.]);
+    assert_eq!(run("if (on > 0.5) { v.xz -= a.xy; }"), [-9., 2., -17., 4.]);
+}
+
 /// Two components have to stay two, whatever the rest of the register holds.
 #[test]
 fn products_and_lengths_use_as_many_components_as_the_value_has() {

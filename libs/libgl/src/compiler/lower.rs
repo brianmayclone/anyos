@@ -395,6 +395,14 @@ fn lower_assign(ctx: &mut LowerCtx, lhs: &Expr, src: u32) -> Result<(), String> 
                 if let Some((reg, _)) = ctx.find_var(&name) {
                     // Write-masked swizzle assignment
                     let mask = swizzle_write_mask(swiz);
+                    let src = match lane_order(swiz) {
+                        Some(order) => {
+                            let placed = ctx.alloc_reg();
+                            ctx.insts.push(Inst::Swizzle(placed, src, order, 4));
+                            placed
+                        }
+                        None => src,
+                    };
                     let tmp = ctx.alloc_reg();
                     ctx.insts.push(Inst::Mov(tmp, reg));
                     ctx.insts.push(Inst::WriteMask(tmp, src, mask));
@@ -985,6 +993,26 @@ fn parse_swizzle(s: &str) -> ([u8; 4], u8) {
 }
 
 /// Compute a write mask from a swizzle string.
+/// Where each lane of `v.xz = value` comes from. `None` if every part of the
+/// value already stands in the lane it is written to.
+fn lane_order(s: &str) -> Option<[u8; 4]> {
+    let lane = |c| match c {
+        b'x' | b'r' | b's' => 0,
+        b'y' | b'g' | b't' => 1,
+        b'z' | b'b' | b'p' => 2,
+        _ => 3,
+    };
+    // One value is the same in all lanes.
+    if s.len() < 2 || s.bytes().enumerate().all(|(i, c)| lane(c) == i) {
+        return None;
+    }
+    let mut order = [0; 4];
+    for (i, c) in s.bytes().enumerate().take(4) {
+        order[lane(c)] = i as u8;
+    }
+    Some(order)
+}
+
 fn swizzle_write_mask(s: &str) -> u8 {
     let mut mask = 0u8;
     for c in s.bytes() {
