@@ -209,7 +209,7 @@ pub struct Export {
 /// Writes the values of one sheet. Numbers keep all their digits, whatever the cell shows.
 pub fn save(book: &Workbook, id: SheetId, charset: Charset, dialect: Dialect, locale: &Locale) -> Option<Export> {
     let sheet = book.sheet(id)?;
-    let mut losses: Vec<Loss> = book.sheets().iter().filter(|other| other.id() != id && other.used().is_some()).map(|other| Loss { key: "sheet", sheet: Some(other.id()) }).collect();
+    let mut losses = Vec::new();
     let mut out = Writer::new(dialect);
     let (mut formulas, mut styles) = (false, false);
     let columns = sheet.used().map_or(0, |used| used.last.column + 1);
@@ -235,10 +235,13 @@ pub fn save(book: &Workbook, id: SheetId, charset: Charset, dialect: Dialect, lo
             next += 1;
         }
     }
-    for (lost, key) in [(formulas, "formula"), (styles, "style")] {
+    for (lost, key) in [(formulas, "formula"), (styles, "style"), (!sheet.charts.is_empty(), "chart"), (!sheet.notes.is_empty(), "comment")] {
         if lost {
             losses.push(Loss { key, sheet: Some(id) });
         }
+    }
+    if book.sheets().iter().any(|other| other.id() != id && other.used().is_some()) {
+        losses.push(Loss { key: "sheets", sheet: None });
     }
     let encoded = encode(&out.finish(), charset);
     Some(Export { bytes: encoded.bytes, replaced: encoded.replaced, losses })

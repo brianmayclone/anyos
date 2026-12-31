@@ -68,7 +68,7 @@ fn out_and_in_again() {
     book.load_value(id, At::new(20, 0), Value::text("a;\"b\"\nc"), StyleId(0));
     for (language, dialect) in [("de", Dialect::SEMICOLON), ("en", Dialect::COMMA), ("de", Dialect::TAB)] {
         let export = save(&book, id, Charset::Utf8Mark, dialect, Locale::of(language)).unwrap();
-        assert_eq!(export.losses, [Loss { key: "sheet", sheet: Some(other) }, Loss { key: "style", sheet: Some(id) }]);
+        assert_eq!(export.losses, [Loss { key: "style", sheet: Some(id) }, Loss { key: "sheets", sheet: None }]);
         let text = String::from_utf8(export.bytes.clone()).unwrap();
         let again = load(&export.bytes, "A", &Options { charset: None, dialect: None, decimal: None, locale: Locale::of(language), text_only: false });
         let sheet = &again.book.sheets()[0];
