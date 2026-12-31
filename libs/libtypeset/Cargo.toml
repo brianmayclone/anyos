@@ -1,0 +1,22 @@
+[package]
+name = "libtypeset"
+version = "0.1.0"
+edition = "2021"
+description = "Draws the pages of libdocument with the fonts of the system, on the screen and into PDF files"
+
+[dependencies]
+libdocument = { path = "../libdocument" }
+libfont_client = { path = "../libfont_client" }
+libpdfwrite = { path = "../libpdfwrite" }
+
+[features]
+host = ["libfont_client/host"]
+
+[dev-dependencies]
+libfont = { path = "../libfont", features = ["host"] }
+
+[[example]]
+name = "sample"
+required-features = ["host"]
+
+[workspace]
