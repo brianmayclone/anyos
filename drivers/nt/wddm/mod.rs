@@ -11,6 +11,8 @@
 //! | `abi_full.rs` | Table of a driver with 3D |
 //! | `trial.rs` | The order for a single start |
 //! | `vidpn.rs`, `present.rs` | Modes and pictures |
+//! | `user.rs`, `client.rs`, `programs.rs` | Calls of programs: checks, handles, way to the card |
+//! | `render.rs`, `rendering.rs` | The same for 3D: checks, way to the engine |
 //! | `memory`, `schedule` | Bookkeeping for drivers with 3D |
 //! | `setup.rs`, `work.rs` | Questions to such a driver, and work for its paging buffers |
 //! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
@@ -21,6 +23,7 @@ mod abi;
 mod abi_full;
 mod adapter;
 mod callbacks;
+mod client;
 #[allow(dead_code)] // for programs, #3105
 mod engine;
 mod ground;
@@ -29,6 +32,9 @@ mod memory;
 mod pcilist;
 mod port;
 mod present;
+mod programs;
+mod render;
+mod rendering;
 mod requests;
 #[allow(dead_code)] // for programs, #3105
 mod schedule;
@@ -36,6 +42,7 @@ mod setup;
 mod trial;
 #[cfg(feature = "display-engine-guest-test")]
 mod trial_engine;
+mod user;
 mod vidpn;
 #[allow(dead_code)] // for programs, #3105
 mod work;
@@ -43,3 +50,10 @@ mod work;
 pub(super) use adapter::control;
 pub(super) use port::find;
 pub(super) use trial::{allows, take, verified};
+
+/// For the call of programs, see kernel/src/syscall/windows/display_driver.rs
+pub(crate) mod display {
+    pub(crate) use super::programs::{ended, serve};
+    pub(crate) use super::user::{User, CALLS, PRIVATE_LIMIT};
+    pub(crate) use super::programs::Memory;
+}

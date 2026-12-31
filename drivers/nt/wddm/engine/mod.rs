@@ -350,6 +350,10 @@ impl<G: Ground> Engine<G> {
         let program = self.books.programs.get(&id).ok_or(INVALID)?;
         if program.lost { Err(Error::Lost) } else { Ok(program) }
     }
+    /// The program has to start anew, or it is gone.
+    pub fn lost(&self, program: u32) -> bool {
+        self.program(program).is_err()
+    }
     fn owned(&self, program: u32, allocation: u32) -> Result<()> {
         self.program(program)?;
         let found = self.books.allocations.get(&allocation).filter(|a| a.owner == program);

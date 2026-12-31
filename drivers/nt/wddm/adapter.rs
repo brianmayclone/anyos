@@ -10,6 +10,7 @@ use super::{
     pcilist,
     port::{self, Table},
     present::{self, Picture, Screen},
+    rendering,
 };
 use super::super::{
     context::{self, Context},
@@ -54,6 +55,8 @@ pub(super) struct Adapter {
     ready: AtomicBool,
     /// A monitor came or went.
     pub(super) changed: AtomicBool,
+    /// Pictures that the card can show at the same time
+    pictures: AtomicU32,
     /// Interrupts that the driver reported to the system
     pub(super) notices: AtomicU32,
     pub(super) reports: Reports,
@@ -95,23 +98,29 @@ fn failed(what: &str, status: u64) -> Result<(), String> {
 }
 
 /// Cards whose driver runs
-#[allow(dead_code)] // for programs, #3105
 pub(super) fn running() -> Vec<&'static Adapter> {
     ALL.lock().iter().copied().filter(|a| a.ready.load(Ordering::Acquire) && !a.host.domain.dead()).collect()
 }
 
+/// The running card with this number
+pub(super) fn find(luid: [u32; 2]) -> Option<&'static Adapter> {
+    running().into_iter().find(|a| a.luid() == luid)
+}
+
 impl Adapter {
+    /// Work for the control thread that nobody waits for
+    pub(super) fn later(&self, work: impl FnOnce(&Adapter) + Send + 'static) {
+        self.jobs.lock().push_back(Box::new(work));
+    }
     /// The only way into the driver for threads that are not its own. The work
     /// runs on the control thread, inside the gate, because a fault there ends
     /// the thread. `None` if the card is gone before the work is done.
-    #[allow(dead_code)] // for programs, #3105
     pub(super) fn request<T: Send + 'static>(
         &self, work: impl FnOnce(&Table, u64) -> T + Send + 'static,
     ) -> Option<T> {
         self.on_control(move |a| work(&a.table, a.device()))
     }
     /// The same for memory and work of a card with 3D. `None` also if it has none.
-    #[allow(dead_code)] // for programs, #3105
     pub(super) fn graphics<T: Send + 'static>(
         &self, work: impl FnOnce(&mut Engine<Kernel>) -> T + Send + 'static,
     ) -> Option<T> {
@@ -133,6 +142,15 @@ impl Adapter {
             }
             context::pause(1);
         }
+    }
+    /// The number of the adapter for the driver and for programs, unique since
+    /// the start, low part first
+    pub(super) fn luid(&self) -> [u32; 2] {
+        let p = &self.host.device;
+        [0x1_0000 + (u32::from(p.bus) << 8 | u32::from(p.device) << 3 | u32::from(p.function)), 0]
+    }
+    pub(super) fn sources(&self) -> u32 {
+        self.pictures.load(Ordering::Acquire)
     }
     fn device(&self) -> u64 {
         self.context.load(Ordering::Acquire)
@@ -175,6 +193,7 @@ impl Adapter {
             dpc: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             changed: AtomicBool::new(false),
+            pictures: AtomicU32::new(0),
             notices: AtomicU32::new(0),
             reports: Reports::new(),
             engine: Own::new(),
@@ -202,10 +221,8 @@ impl Adapter {
         let page = Run::new(4096).ok_or("not enough memory")?;
         let (information, interface) = (page.ptr, page.ptr.add(0x100));
         let (sources, children) = (page.ptr.add(0x400).cast::<u32>(), page.ptr.add(0x404).cast::<u32>());
-        // DXGK_START_INFO: the number of the adapter is unique since the start.
-        let place = &self.host.device;
-        let number = u32::from(place.bus) << 8 | u32::from(place.device) << 3 | u32::from(place.function);
-        set(information, 0x14, 0x1_0000 + number);
+        // DXGK_START_INFO
+        set(information, 0x14, self.luid());
         callbacks::fill(interface, self as *const Self as u64);
         let started = call!(
             self.table.at(ddi::START), device, information as u64, interface as u64, sources as u64, children as u64
@@ -215,6 +232,7 @@ impl Adapter {
             return Err(why);
         }
         let (sources, children) = (sources.read(), children.read());
+        self.pictures.store(sources, Ordering::Release);
         crate::serial_println!("NT display: started, {} pictures, {} outputs", sources, children);
         let result = if children > MOST_CHILDREN {
             Err("driver reported too many outputs".into())
@@ -379,14 +397,19 @@ pub(in crate::drivers::nt) fn control(host: &'static Host) -> String {
         // The lock ends before the driver is called.
         let job = a.jobs.lock().pop_front();
         match job {
-            Some(job) => job(a),
+            Some(job) => {
+                job(a);
+                rendering::publish(a);
+            }
             None => {
-                // Nobody waits for work yet, #3105.
+                // Programs see the end of their work in their fences.
                 a.engine.poll();
+                rendering::publish(a);
                 context::outside(|| context::pause(1));
             }
         }
     }
     ALL.lock().retain(|other| !core::ptr::eq(*other, a));
+    rendering::gone(a.luid());
     "device stopped".into()
 }
