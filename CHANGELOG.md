@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Linux, Mac and Android programs
+
+- `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
+
 ### Desktop
 
 - The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
