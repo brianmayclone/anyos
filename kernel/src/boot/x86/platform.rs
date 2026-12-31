@@ -432,6 +432,11 @@ impl drivers::input::ps2::Io for Ps2Io {
         arch::x86::smbios::computer()
     }
 
+    #[cfg(feature = "smbus-touchpad")]
+    fn start_on_smbus(&mut self, clickpad: bool, stick_buttons: bool) -> bool {
+        drivers::input::smbus_pad::start(clickpad, stick_buttons)
+    }
+
     fn config_read_delay(&mut self) {
         // A stalled PIT before IRQ setup cannot time a per-sample wait.
         if arch::x86::pit::tsc_hz() == 0 { return; }

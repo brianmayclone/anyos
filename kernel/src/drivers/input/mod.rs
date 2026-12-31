@@ -12,6 +12,8 @@ pub(crate) mod pointer;
 pub(crate) mod ps2;
 #[cfg(target_arch = "x86_64")]
 mod ps2_led;
+#[cfg(all(target_arch = "x86_64", feature = "smbus-touchpad"))]
+pub(crate) mod smbus_pad;
 #[cfg(target_arch = "x86_64")]
 pub mod vmmouse;
 

@@ -5668,6 +5668,35 @@
     "firmware": ""
   },
   {
+    "id": "input.smbus-synaptics",
+    "name": "Synaptics touchpad on SMBus (optional)",
+    "category": "input",
+    "bus": "ps2",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "Synaptics RMI4 function 11",
+      "Synaptics RMI4 function 12"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Testing builds with ANYOS_PS2_SYNAPTICS and ANYOS_SMBUS_TOUCHPAD only, both disabled by default. Takes a Synaptics touchpad that says it can do so from the PS/2 port to the SMBus. Up to five fingers, clickpads, separate buttons and the pointing stick. If it does not start there or fails three times, a reset takes it back to PS/2. Asked every 8 ms, without interrupt. No palm rejection beyond what the touchpad reports, no firmware update. Host models of the SMBus controller, the touchpad and the change between both ports. The kernel part has only been compiled. No such touchpad in a VM and none tested on a notebook (#3074).",
+    "source": "drivers/input/rmi4.rs",
+    "evidence": [
+      "tests/drivers/rmi4.rs",
+      "tests/drivers/smbus.rs",
+      "tests/drivers/ps2.rs",
+      "cmake/KernelBoot.cmake"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "input.ps2-elan",
     "name": "ELAN PS/2 touchpad (optional)",
     "category": "input",
@@ -6410,10 +6439,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "I/O port access on selected Intel and AMD layouts. Guest result covers the Q35 controller. Suspend to RAM: repeated cycles in a VM.",
+    "scope": "I/O port access on selected Intel and AMD layouts. Guest result covers the Q35 controller. Blocks of up to 32 bytes have only been checked with a model of the controller. Suspend to RAM: repeated cycles in a VM.",
     "source": "kernel/src/drivers/smbus.rs",
     "evidence": [
       "docs/device-manager.md",
+      "tests/drivers/smbus.rs",
       "tests/power/README.md"
     ],
     "basis": "anyos",

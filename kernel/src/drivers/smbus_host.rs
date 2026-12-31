@@ -10,6 +10,9 @@ const DATA0: u16 = 5;
 const DATA1: u16 = 6;
 const BLOCK: u16 = 7;
 /// Intel only
+#[allow(dead_code)]
+const NOTICE: u16 = 16;
+/// Intel only
 const EXTRA: u16 = 13;
 
 // STATUS. Writing a one clears a bit.
@@ -96,6 +99,15 @@ impl<T: Io> Host<'_, T> {
         let result = self.run(address << 1, Some(command), KIND_BLOCK, fill, |_| Some(()));
         self.unbuffer();
         result
+    }
+
+    /// Takes a device's notice that it has something to say. Until then the
+    /// controller refuses the next one, and the device keeps trying.
+    #[allow(dead_code)]
+    pub fn take_notice(&mut self) {
+        if self.intel && self.io.read(NOTICE) & 1 != 0 {
+            self.io.write(NOTICE, 1);
+        }
     }
 
     /// Firmware does not expect the buffer.

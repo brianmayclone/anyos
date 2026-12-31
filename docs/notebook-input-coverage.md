@@ -20,7 +20,8 @@ used, not a notebook.
 | `alps` | ALPS PS/2, V7 and V8 | `drivers/input/alps_ps2.rs` | Model, off by default. V1 to V6 are a simple mouse, V9 is unsupported in Linux as well |
 | `trackpoint` | Pointing stick without a touchpad on the same port | PS/2 mouse | Moves. Sensitivity cannot be set |
 | `elan_i2c` | ELAN with its own protocol on I²C, ELAN0000 to ELAN1000 | `drivers/input/elan_i2c.rs` | Model. Devices that also name PNP0C50 use the first row |
-| `psmouse-smbus`, `hid-rmi`, `rmi4` | Synaptics and ELAN over SMBus | None | Missing. These touchpads also speak PS/2 |
+| `psmouse-smbus`, `rmi4` | Synaptics over SMBus, functions 01, 03, 11, 12, 30 and 3A | `drivers/input/rmi4.rs` | Model, an attempt with a switch of its own, off by default. If it fails, the touchpad stays on PS/2 |
+| `elan_i2c` over SMBus, `hid-rmi` | ELAN over SMBus, Synaptics with RMI4 inside HID | None | Missing. The ELAN ones also speak PS/2 |
 | `cyapa`, `cypress_ps2` | Cypress, mainly Chromebooks and Dell XPS of 2012 | None | Missing |
 | `focaltech`, `byd`, `sentelic`, `lifebook` | Rare PS/2 touchpads | PS/2 mouse | Simple mouse. FocalTech may need its own mode to move at all |
 | `bcm5974`, `applespi`, `hid-magicmouse` | Apple | None | Missing |
@@ -29,6 +30,13 @@ used, not a notebook.
 The three PS/2 drivers need `ANYOS_PS2_SYNAPTICS`. It stays off until one of
 them has run on a notebook, because a mistake there takes away the pointer that
 works as a simple mouse today.
+
+`ANYOS_SMBUS_TOUCHPAD` needs that switch as well. Linux goes to the SMBus only
+for touchpads whose ACPI name is on a list. anyOS does not know that name yet
+and tries every Synaptics touchpad that says it can do so. It asks every 8 ms
+instead of waiting for the notice of the touchpad. The buttons above the
+touchpad of ThinkPads from 2013 and 2014, which are part of its surface, are
+not told apart.
 
 ## Keyboards and special keys
 

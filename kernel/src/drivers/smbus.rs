@@ -12,13 +12,17 @@ use crate::drivers::pci::PciDevice;
 use crate::sync::spinlock::Spinlock;
 
 #[path = "smbus_host.rs"]
-mod host;
+pub(crate) mod host;
+use core::sync::atomic::{AtomicBool, Ordering};
 use host::{Host, Io};
 
 // Looks at the status before a transfer is given up. A look takes about a
 // microsecond, the longest block four milliseconds. Keep it short: in VMs the
 // SMBus may be missing, and every probe at boot waits that long.
 const PATIENCE: u32 = 10_000;
+/// The same for a thread that sleeps a millisecond between two looks
+#[cfg(feature = "smbus-touchpad")]
+const PATIENCE_ASLEEP: u32 = 60;
 
 // ── Public Types ─────────────────────────────────────────────────────────────
 
@@ -118,9 +122,10 @@ pub fn init(pci_devices: &[PciDevice]) {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-struct Ports {
+pub(crate) struct Ports {
     base: u16,
     left: u32,
+    rest: fn(),
 }
 impl Io for Ports {
     fn read(&mut self, register: u16) -> u8 {
@@ -130,18 +135,44 @@ impl Io for Ports {
         unsafe { outb(self.base + register, value) }
     }
     fn wait(&mut self) -> bool {
-        core::hint::spin_loop();
+        (self.rest)();
         self.left = self.left.saturating_sub(1);
         self.left != 0
     }
 }
 
-/// One transfer at a time. None if there is no controller, too.
-fn with<R>(transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>) -> Option<R> {
-    let guard = SMBUS.lock();
-    let bus = guard.as_ref()?;
-    let mut ports = Ports { base: bus.base_port, left: PATIENCE };
-    transfer(&mut Host { io: &mut ports, intel: bus.vendor == SmBusVendor::Intel })
+/// One transfer at a time, with interrupts on: a block takes milliseconds.
+static TAKEN: AtomicBool = AtomicBool::new(false);
+struct Turn;
+impl Drop for Turn {
+    fn drop(&mut self) {
+        TAKEN.store(false, Ordering::Release);
+    }
+}
+fn turn(rest: fn(), tries: u32) -> Option<Turn> {
+    for _ in 0..tries {
+        if !TAKEN.swap(true, Ordering::Acquire) {
+            return Some(Turn);
+        }
+        rest();
+    }
+    // Its owner may wait for the very processor that asks here.
+    None
+}
+
+fn on<R>(rest: fn(), looks: u32, tries: u32, transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>) -> Option<R> {
+    let (base, intel) = SMBUS.lock().as_ref().map(|bus| (bus.base_port, bus.vendor == SmBusVendor::Intel))?;
+    let _turn = turn(rest, tries)?;
+    transfer(&mut Host { io: &mut Ports { base, left: looks, rest }, intel })
+}
+/// None if there is no controller, too.
+pub(crate) fn with<R>(transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>) -> Option<R> {
+    on(core::hint::spin_loop, PATIENCE, 200_000, transfer)
+}
+/// For threads. `rest` sleeps for a millisecond.
+#[cfg(feature = "smbus-touchpad")]
+pub(crate) fn with_rest<R>(rest: fn(), transfer: impl FnOnce(&mut Host<Ports>) -> Option<R>) -> Option<R> {
+    on(rest, PATIENCE_ASLEEP, PATIENCE_ASLEEP, transfer)
 }
 
 /// Sends `cmd` to the device at `addr` and reads one byte back.

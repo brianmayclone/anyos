@@ -118,6 +118,13 @@ pub(crate) fn set_pad(pad: Option<Pad>) {
     }
 }
 
+/// The same for one that is on the SMBus.
+#[cfg(feature = "smbus-touchpad")]
+pub(crate) fn note_smbus(used: bool) {
+    PS2_PAD.store(true, core::sync::atomic::Ordering::Relaxed);
+    PS2_USED.fetch_or(used, core::sync::atomic::Ordering::Relaxed);
+}
+
 /// The next byte starts a new packet.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn drop_partial_packet() {
