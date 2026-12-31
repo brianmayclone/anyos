@@ -458,6 +458,11 @@ impl Ground {
         self.ashes[(z + 1) * WIDE + x + 1]
     }
 
+    /// How many of the four columns around a point are under water.
+    pub fn wet(&self, x: usize, z: usize) -> usize {
+        [0, 1, WIDE, WIDE + 1].into_iter().filter(|k| matches!(self.columns[z * WIDE + x + k], Column::Wet(_))).count()
+    }
+
     /// Height of the point at the low end of a column. `None` where the
     /// columns around it do not run together.
     pub fn point(&self, x: usize, z: usize) -> Option<Corner> {

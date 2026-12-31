@@ -964,6 +964,57 @@ fn only_boughs_give_way_to_the_wind() {
     }
 }
 
+/// The dark middle of a sunflower swings as far as its bright petals do.
+#[test]
+fn the_head_of_a_sunflower_swings_as_one() {
+    let p = compile(forger_gpu::VS_TERRAIN, GL_VERTEX_SHADER).unwrap();
+    let at = |light: f32, stuff: f32| {
+        let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| match u.name.as_str() {
+            "uMVP" | "uLightMVP" => vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]],
+            "uWind" => vec![[1.0, 2.0, 1.0, 0.0]],
+            "uSunDir" => vec![[0.0, 1.0, 0.0, 0.0]],
+            _ => vec![[0.0; 4]],
+        }).collect();
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [8.0, 71.0, 2.0, 1.0],
+            "aTexCoord" => [-0.3, 0.2, 0.0, 1.0],
+            "aNormal" => [0.0, 0.0, 1.0, 1.0],
+            "aLight" => [light; 4],
+            _ => [stuff; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.position
+    };
+    let petal = at(0.8, 0.22);
+    assert!((petal[0] - 8.0).abs() > 0.01, "{petal:?}");
+    assert_eq!(petal, at(0.3, 0.22));
+    // It stays on its stalk, and other plants bend as before.
+    assert!((petal[0] - at(0.88, 0.2)[0]).abs() < 0.0001);
+    assert!((at(0.8, 0.2)[0] - at(0.5, 0.2)[0]).abs() > 0.01);
+}
+
+/// Nothing is left of the water where it ends, though it mirrors the sky.
+#[test]
+fn water_fades_out_at_its_edge() {
+    let p = compile(forger::VS_WATER, GL_VERTEX_SHADER).unwrap();
+    let rim = p.varyings.iter().position(|v| v.name == "vRim").unwrap();
+    let at = |light: f32, basin: f32| {
+        let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| if u.name == "uMVP" { vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]] } else { vec![[0.0; 4]] }).collect();
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [8.0, 65.0, 2.0, 1.0],
+            "aTexCoord" => [0.0, basin, 0.0, 1.0],
+            _ => [light; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.varyings[rim][0]
+    };
+    assert!(at(-0.8, 0.0) < 0.01 && at(-1.1, 0.0) < 0.0);
+    assert!(at(-0.6, 0.0) > 0.2 && at(-0.6, 0.0) < 0.8);
+    assert!(at(0.1, 0.0) >= 1.0 && at(-0.8, 2.5) >= 1.0, "a basin has walls");
+}
+
 /// Foam lies where the water ends, also while a river rises.
 #[test]
 fn foam_follows_high_water_onto_the_land() {
