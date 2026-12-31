@@ -1,11 +1,11 @@
-//! Sunflowers turn with the sun all day, and to the lake at night. So they are not part of the land they
-//! stand on: each chunk has a buffer with nothing else in it, which is made
-//! again every now and then, one after the other.
+//! Sunflowers turn with the sun all day, and to the lake at night. So they are
+//! not part of the land they stand on: each chunk has a buffer with nothing
+//! else in it, which is made again every now and then, one after the other.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use super::beckon::{between, night, Beckon, CLOSE};
+use super::beckon::{around, between, night, Beckon, CLOSE};
 use super::foliage::far;
 use super::ChunkBuffer;
 use crate::math::{self, V3};
@@ -33,6 +33,8 @@ struct Stand {
     look: V3,
     /// The way to the lake.
     lake: Option<V3>,
+    /// How far around it is there from the sun, while they are between both.
+    way: Option<f32>,
     level: u8,
     blooming: bool,
     /// The chunk was built again since.
@@ -81,7 +83,12 @@ impl Field {
         }
         let sun = sunflower::facing(sunflower::step(hour));
         let dark = night(hour);
-        let look = |key: &Key, lake: Option<V3>| lake.map_or(sun, |lake| between(sun, lake, if far(*key, feet) < AROUND { turned } else { dark }));
+        let part = |key: &Key| if far(*key, feet) < AROUND { turned } else { dark };
+        for (key, s) in &mut self.stands {
+            let between = part(key) > 0.0 && part(key) < 1.0;
+            s.way = s.lake.filter(|_| between).map(|lake| around(sun, lake, s.way));
+        }
+        let look = |key: &Key, lake: Option<V3>, way: Option<f32>| lake.map_or(sun, |lake| between(sun, lake, way.unwrap_or_else(|| around(sun, lake, None)), part(key)));
         let quick = turned > 0.0 && turned < 1.0;
         let level = |key: &Key, old: Option<u8>| {
             let far = far(*key, eye);
@@ -93,7 +100,7 @@ impl Field {
         let turns = now.wrapping_sub(self.last) >= if quick { self.pause } else { PAUSE };
         let next = drawn.keys().filter(|key| world.chunks.get(key).is_some_and(|c| c.sunflowers)).filter_map(|key| {
             let wants = level(key, self.stands.get(key).map(|s| s.level));
-            let aside = self.stands.get(key).map_or(0.0, |s| math::length(math::sub(s.look, look(key, s.lake))) / ASIDE[s.level as usize]);
+            let aside = self.stands.get(key).map_or(0.0, |s| math::length(math::sub(s.look, look(key, s.lake, s.way))) / ASIDE[s.level as usize]);
             let first = match self.stands.get(key) {
                 None => 0,
                 Some(s) if s.stale || s.blooming != world.blooming => 0,
@@ -107,14 +114,16 @@ impl Field {
         });
         let Some((first, _, key, level)) = next.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))) else { return };
         self.last = now;
-        let (plants, lake) = match self.stands.remove(&key) {
+        let old = self.stands.remove(&key);
+        let way = old.as_ref().and_then(|s| s.way);
+        let (plants, lake) = match old {
             Some(old) if first > 0 => (old.plants, old.lake),
             _ => (sunflower::find(world, key.0, key.1), world.lines.lakeward([key.0 * 16 + 8, key.1 * 16 + 8]).map(|[x, z]| math::normalize([x, 0.22, z]))),
         };
-        let look = look(&key, lake);
+        let look = look(&key, lake, way);
         let mut mesh = sunflower::draw(&plants, look, level);
         self.pause = (mesh.len() / SHARE) as u32;
-        self.stands.insert(key, Stand { plants, look, lake, level, blooming: world.blooming, stale: false });
+        self.stands.insert(key, Stand { plants, look, lake, way, level, blooming: world.blooming, stale: false });
         if mesh.is_empty() {
             if let Some(old) = self.buffers.remove(&key) {
                 traced.gone(old.vbo);

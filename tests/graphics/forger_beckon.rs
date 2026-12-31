@@ -38,7 +38,7 @@ mod tokamak;
 #[path = "../../libs/libforger/src/world.rs"]
 mod world;
 
-use beckon::{between, night, Beckon, POINT, TURN, WAIT};
+use beckon::{around, between, night, Beckon, POINT, TURN, WAIT};
 use math::V3;
 use mesh::sunflower;
 
@@ -139,14 +139,16 @@ fn heads_take_the_short_way_and_stay_one_long() {
         for turn in 0..16 {
             let (s, c) = math::sin_cos(turn as f32 * 0.3927);
             let lake = math::normalize([s, 0.22, c]);
+            let way = around(sun, lake, None);
+            assert!(way.abs() < 3.1417);
             let mut last = sun;
             for k in 0..=100 {
-                let look = between(sun, lake, k as f32 * 0.01);
+                let look = between(sun, lake, way, k as f32 * 0.01);
                 assert!((math::length(look) - 1.0).abs() < 0.01, "{look:?}");
                 assert!(math::length(math::sub(look, last)) < 0.05, "{last:?} {look:?}");
                 last = look;
             }
-            assert!(math::length(math::sub(between(sun, lake, 0.0), sun)) < 0.02);
+            assert!(math::length(math::sub(between(sun, lake, way, 0.0), sun)) < 0.02);
             assert!(math::length(math::sub(last, lake)) < 0.02);
         }
     }
@@ -212,5 +214,54 @@ fn time_of_a_dense_chunk() {
         let began = std::time::Instant::now();
         let n: usize = (0..20).map(|_| sunflower::draw(&plants, sunflower::facing(50), level).len()).sum();
         println!("level {level}: {} plants, {} numbers, {:?}", plants.len(), n / 20, began.elapsed() / 20);
+    }
+}
+
+/// The sun goes on while they turn, and the short way may change its side.
+#[test]
+fn heads_keep_their_side_at_dawn_and_dusk() {
+    for (from, degrees) in [5.95f32, 17.55].into_iter().flat_map(|h| (0..360).map(move |d| (h, d))) {
+        let (s, c) = math::sin_cos(degrees as f32 * 0.0174533);
+        let lake = math::normalize([s, 0.22, c]);
+        let (mut way, mut last) = (None, None::<V3>);
+        for i in 0..1000 {
+            let hour = from + i as f32 * 0.0005;
+            let (sun, k) = (sunflower::facing(sunflower::step(hour)), night(hour));
+            way = (k > 0.0 && k < 1.0).then(|| around(sun, lake, way));
+            let look = between(sun, lake, way.unwrap_or_else(|| around(sun, lake, None)), k);
+            let jump = last.map_or(0.0, |last| math::length(math::sub(look, last)));
+            assert!(jump < 0.12, "lake at {degrees}, {hour}: {jump}");
+            last = Some(look);
+        }
+    }
+}
+
+/// In the wind a head moves as one, however dark its middle is, and no part of
+/// the middle floats above the petals.
+#[test]
+fn the_middle_stays_with_the_petals() {
+    const F: usize = mesh::FLOATS_PER_VERTEX;
+    let of = land::for_story(42);
+    let lake = land::cove::find(&land::Lines::new(of), &Default::default()).map(|c| c.pos);
+    let mut w = world::World::with_land(of.seed, of.land);
+    w.settle(lake, Default::default(), Default::default());
+    let [x, z] = w.lines.cove().unwrap().field();
+    w.ensure_chunks_around(x, z, 1);
+    let plants = sunflower::find(&w, x >> 4, z >> 4);
+    let inside = |v: &[f32], tile: block::Id| {
+        let (u0, v0, u1, v1) = textures::block_uv(tile);
+        (u0..=u1).contains(&-v[3]) && (v0..=v1).contains(&v[4])
+    };
+    for level in 0..3 {
+        let look = math::normalize([0.0, 0.22, 1.0]);
+        let one: Vec<f32> = sunflower::draw(&plants[..1], look, level);
+        let part = |tile| one.chunks_exact(F).filter(|v| inside(v, tile)).collect::<Vec<_>>();
+        let (seeds, petals) = (part(textures::HAIR), part(textures::PETAL));
+        assert!(!seeds.is_empty() && !petals.is_empty(), "{level}");
+        assert!(seeds.iter().chain(&petals).all(|v| (v[F - 1] - 0.22).abs() < 0.001), "{level}");
+        // The rim of the middle lies behind where the petals pass it.
+        let back = seeds.iter().map(|v| v[2]).fold(f32::MAX, f32::min);
+        let front = petals.iter().map(|v| v[2]).fold(f32::MIN, f32::max);
+        assert!(back < front, "{level}: {back} {front}");
     }
 }

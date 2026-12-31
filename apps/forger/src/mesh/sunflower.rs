@@ -29,6 +29,9 @@ const SEEDS: block::Id = textures::HAIR;
 /// How far something moves in the wind, below the value where the shader makes
 /// a blade of grass of it.
 const SWAYS: f32 = 0.2;
+/// The same for a whole head: it moves as the end of its stalk does, however
+/// dark its parts are. `VS_TERRAIN` knows this.
+const HEAD: f32 = 0.22;
 
 /// A cut one with a short stalk, in a room without wind.
 pub(super) fn cut(out: &mut Vec<f32>, foot: V3, look: V3) {
@@ -90,7 +93,7 @@ fn shine(out: &mut Vec<f32>, points: &[(V3, f32)], n: V3, spot: [f32; 2]) {
     for (to, (p, light)) in back.iter_mut().zip(points) {
         *to = (*p, light * 0.84);
     }
-    face(out, &back[..points.len()], n, textures::PETAL, spot, SWAYS);
+    face(out, &back[..points.len()], n, textures::PETAL, spot, HEAD);
 }
 
 /// A plant with its foot at a place. `ripe` is 1 for a grown one.
@@ -163,7 +166,7 @@ pub fn plant(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3, ripe: f32) {
             let half = 0.2;
             let petal = [(on(turn, 0.09, 0.0), bright(0.05)), (on(turn - half, 0.16, rise * 0.7), bright(0.15)), (on(turn, long, rise), bright(0.26)), (on(turn + half, 0.16, rise * 0.7), bright(0.15))];
             let (n, spot) = (normalize(add(up, scale(sub(on(turn, 1.0, 0.0), middle), 0.2))), [0.1 + 0.7 * unit(own, 4), 0.1 + 0.7 * unit(own, 12)]);
-            face(out, &petal, n, textures::PETAL, spot, SWAYS);
+            face(out, &petal, n, textures::PETAL, spot, HEAD);
             let [a, b, c, d] = petal;
             // From behind and from the side they show around the green.
             shine(out, &[a, d, c, b], n, spot);
@@ -176,12 +179,12 @@ pub fn plant(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3, ripe: f32) {
         let n = |t: f32, k: f32| normalize(add(up, scale(sub(on(t, 1.0, 0.0), middle), k)));
         let l = light(1.0);
         let k = l * 0.62;
-        face(out, &[(on(a, 0.112, 0.008), k * 0.55), (on(b, 0.112, 0.008), k * 0.55), (on(b, 0.085, 0.045), k), (on(a, 0.085, 0.045), k)], n(a, 2.4), SEEDS, [0.4, 0.4], SWAYS);
-        face(out, &[(on(a, 0.085, 0.045), k), (on(b, 0.085, 0.045), k), (on(b, 0.04, 0.062), k * 0.85), (on(a, 0.04, 0.062), k * 0.85)], n(a, 1.9), SEEDS, [0.4, 0.4], SWAYS);
-        face(out, &[(on(a, 0.04, 0.062), k * 0.85), (on(b, 0.04, 0.062), k * 0.85), (on(0.0, 0.0, 0.056), k * 0.6)], n(a, 1.6), SEEDS, [0.4, 0.4], SWAYS);
+        face(out, &[(on(a, 0.114, -0.012), k * 0.55), (on(b, 0.114, -0.012), k * 0.55), (on(b, 0.085, 0.045), k), (on(a, 0.085, 0.045), k)], n(a, 2.4), SEEDS, [0.4, 0.4], HEAD);
+        face(out, &[(on(a, 0.085, 0.045), k), (on(b, 0.085, 0.045), k), (on(b, 0.04, 0.062), k * 0.85), (on(a, 0.04, 0.062), k * 0.85)], n(a, 1.9), SEEDS, [0.4, 0.4], HEAD);
+        face(out, &[(on(a, 0.04, 0.062), k * 0.85), (on(b, 0.04, 0.062), k * 0.85), (on(0.0, 0.0, 0.056), k * 0.6)], n(a, 1.6), SEEDS, [0.4, 0.4], HEAD);
         // Green behind, seen from the other side of the field.
-        face(out, &[(on(b, 0.12, -0.006), l), (on(a, 0.12, -0.006), l), (on(a, 0.05, -0.05), l), (on(b, 0.05, -0.05), l)], scale(n(a, -0.8), -1.0), block::LEAVES, [0.5, 0.5], SWAYS);
-        face(out, &[(on(b, 0.05, -0.05), l), (on(a, 0.05, -0.05), l), (on(0.0, 0.0, -0.06), l)], scale(up, -1.0), block::LEAVES, [0.5, 0.5], SWAYS);
+        face(out, &[(on(b, 0.12, -0.006), l), (on(a, 0.12, -0.006), l), (on(a, 0.05, -0.05), l), (on(b, 0.05, -0.05), l)], scale(n(a, -0.8), -1.0), block::LEAVES, [0.5, 0.5], HEAD);
+        face(out, &[(on(b, 0.05, -0.05), l), (on(a, 0.05, -0.05), l), (on(0.0, 0.0, -0.06), l)], scale(up, -1.0), block::LEAVES, [0.5, 0.5], HEAD);
     }
 }
 
@@ -211,15 +214,15 @@ fn medium(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3) {
     for i in 0..PETALS {
         let [a, m, b] = [-0.35, 0.5, 1.35].map(|k| (i as f32 + k) / PETALS as f32);
         let tip = on(m, 0.29, if i % 2 == 0 { 0.015 } else { 0.12 });
-        face(out, &[on(a, 0.11, 0.045), tip, on(b, 0.11, 0.045)], up, textures::PETAL, [0.4, 0.4], SWAYS);
+        face(out, &[on(a, 0.11, 0.045), tip, on(b, 0.11, 0.045)], up, textures::PETAL, [0.4, 0.4], HEAD);
         shine(out, &[on(b, 0.11, 0.045), tip, on(a, 0.11, 0.045)], up, [0.4, 0.4]);
     }
     let dim = |(p, l): (V3, f32), k: f32| (p, l * k);
     for i in 0..7 {
         let [a, b] = [i, i + 1].map(|k| k as f32 / 7.0);
         let n = normalize(add(up, scale(sub(on(a, 1.0, 0.0).0, top), 0.5)));
-        face(out, &[dim(on(a, 0.115, 0.05), 0.4), dim(on(b, 0.115, 0.05), 0.4), dim(on(0.0, 0.0, 0.11), 0.6)], n, SEEDS, [0.4, 0.4], SWAYS);
-        face(out, &[on(b, 0.13, 0.04), on(a, 0.13, 0.04), on(0.0, 0.0, -0.03)], scale(up, -1.0), block::LEAVES, [0.4, 0.4], SWAYS);
+        face(out, &[dim(on(a, 0.12, 0.03), 0.4), dim(on(b, 0.12, 0.03), 0.4), dim(on(0.0, 0.0, 0.11), 0.6)], n, SEEDS, [0.4, 0.4], HEAD);
+        face(out, &[on(b, 0.13, 0.04), on(a, 0.13, 0.04), on(0.0, 0.0, -0.03)], scale(up, -1.0), block::LEAVES, [0.4, 0.4], HEAD);
     }
 }
 
@@ -258,11 +261,15 @@ fn small(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3) {
         let tip = if i % 2 == 0 { 0.13 } else { 0.02 };
         let petal = [at(0.0, 0.0, 0.04, 0.88), at(a, 0.2, 0.075, 0.88), at(m, 0.29, tip, 0.9), at(b, 0.2, 0.075, 0.88)];
         let [p, q, r, t] = petal;
-        face(out, &petal, look, textures::PETAL, [0.4, 0.4], SWAYS);
+        face(out, &petal, look, textures::PETAL, [0.4, 0.4], HEAD);
         shine(out, &[p, t, r, q], look, [0.4, 0.4]);
     }
-    let dome: [(V3, f32); 6] = core::array::from_fn(|i| at(i as f32 / 6.0, 0.1, 0.1, 0.45));
-    face(out, &dome, look, SEEDS, [0.4, 0.4], SWAYS);
+    // It begins below the petals, or it would float above them.
+    for i in 0..6 {
+        let [a, b] = [i, i + 1].map(|k| k as f32 / 6.0);
+        let n = normalize(add(look, scale(sub(at(a, 1.0, 0.0, 0.0).0, top), 0.5)));
+        face(out, &[at(a, 0.11, 0.025, 0.35), at(b, 0.11, 0.025, 0.35), at(0.0, 0.0, 0.11, 0.5)], n, SEEDS, [0.4, 0.4], HEAD);
+    }
 }
 
 /// The plants of a cell far away, as they stand in the evening.

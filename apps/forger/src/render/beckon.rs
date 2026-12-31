@@ -58,13 +58,25 @@ impl Beckon {
     }
 }
 
-/// Where a head looks between two directions, the short way around.
-pub fn between(from: V3, to: V3, k: f32) -> V3 {
+/// How far around it is from one direction to another. The short way at first,
+/// after that the same side again, though the sun goes on meanwhile.
+pub fn around(from: V3, to: V3, last: Option<f32>) -> f32 {
     use core::f32::consts::{PI, TAU};
     let angle = |v: V3| math::atan2(v[0], v[2]);
-    let mut way = angle(to) - angle(from);
-    way += if way > PI { -TAU } else if way < -PI { TAU } else { 0.0 };
-    let (s, c) = math::sin_cos((angle(from) + way * k + TAU) % TAU);
+    let (mut way, near) = (angle(to) - angle(from), last.unwrap_or(0.0));
+    while way - near > PI {
+        way -= TAU;
+    }
+    while way - near < -PI {
+        way += TAU;
+    }
+    way
+}
+
+/// Where a head looks between two directions, `way` around.
+pub fn between(from: V3, to: V3, way: f32, k: f32) -> V3 {
+    use core::f32::consts::TAU;
+    let (s, c) = math::sin_cos((math::atan2(from[0], from[2]) + way * k + 2.0 * TAU) % TAU);
     let rise = from[1] + (to[1] - from[1]) * k;
     let flat = math::sqrt((1.0 - rise * rise).max(0.0));
     [s * flat, rise, c * flat]

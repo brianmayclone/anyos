@@ -65,7 +65,9 @@ void main() {
     // Plants have their own texture coordinates, marked by a negative U.
     // Blades bend at the tip, where the light is highest. Crowns sway a bit.
     if (aTexCoord.x < 0.0 && aTranslucency > 0.1) {
-        float bend = aTranslucency < 0.5 ? (light - 0.44) * 0.16 : 0.035;
+        // The head of a sunflower moves as one, see mesh::sunflower.
+        float tip = abs(aTranslucency - 0.22) < 0.005 ? 0.88 : light;
+        float bend = aTranslucency < 0.5 ? (tip - 0.44) * 0.16 : 0.035;
         float slow = sin(uWind.x + place.x * 0.35 + place.z * 0.22);
         float fast = sin(uWind.y + place.x * 1.7 - place.z * 1.3 + place.y * 0.9);
         place += vec3(0.8 * slow + 0.35 * fast, 0.0, 0.5 * slow - 0.4 * fast) * bend * uWind.z;
