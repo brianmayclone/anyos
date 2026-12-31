@@ -15,6 +15,9 @@ use super::memory::{
 };
 use alloc::vec::Vec;
 
+/// More buffers than this for one operation, and the driver goes in circles.
+const MOST_BUFFERS: u32 = 4_096;
+
 const OK: u32 = 0;
 /// STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER
 const FULL: u32 = 0xc01e_0001;
@@ -66,6 +69,8 @@ pub trait Queue {
     fn buffer(&mut self) -> Option<Buffer>;
     /// The first bytes of it are for the card, after everything before.
     fn submit(&mut self, buffer: Buffer, bytes: u32, private_bytes: u32) -> Result<(), Error>;
+    /// It was not submitted and never will be. The driver may have written to it.
+    fn give_back(&mut self, buffer: Buffer);
     /// Waits until the card has done all that was submitted.
     fn idle(&mut self) -> Result<(), Error>;
 }
@@ -88,21 +93,37 @@ pub fn now(operations: &[Operation], names: &impl Names, queue: &mut impl Queue)
     Ok(())
 }
 
-/// Hands all operations to the card, in this order. After an error the steps
-/// behind them count as not done, see `Memory::forget`.
+/// Hands all operations to the card, in this order.
+///
+/// After an error nobody knows which of them the card has got: earlier ones may
+/// sit in a buffer that is never submitted, such as the order to hide memory. So
+/// all steps of this call count as open. The card has to be reset, and
+/// `Memory::forget` gets all of them, before any memory serves something else.
 pub fn run(operations: &[Operation], names: &impl Names, queue: &mut impl Queue) -> Result<(), Error> {
-    let mut open: Option<(Buffer, u32, u32)> = None;
+    let mut open = None;
+    let result = write(operations, names, queue, &mut open);
+    if let Some((buffer, ..)) = open {
+        queue.give_back(buffer);
+    }
+    result
+}
+
+/// `open` is the buffer that is not submitted yet, and how much of it is used.
+fn write(
+    operations: &[Operation], names: &impl Names, queue: &mut impl Queue, open: &mut Option<(Buffer, u32, u32)>,
+) -> Result<(), Error> {
     for wanted in operations {
         // The driver reads the list during the call only.
         let mut list = Vec::new();
         let (operation, work) = fill(wanted, names, names.mode(), &mut list)?;
         let mut paging = empty(names, operation, work);
-        let mut waited = false;
+        let (mut waited, mut buffers) = (false, 0);
         loop {
-            let (buffer, used, private_used) = match open {
+            let (buffer, used, private_used) = match *open {
                 Some(open) => open,
                 None => (queue.buffer().ok_or(Error::NoBuffer)?, 0, 0),
             };
+            *open = Some((buffer, used, private_used));
             let before = paging.progress;
             paging.buffer = buffer.memory + u64::from(used);
             paging.bytes = buffer.bytes - used;
@@ -113,23 +134,24 @@ pub fn run(operations: &[Operation], names: &impl Names, queue: &mut impl Queue)
             let status = queue.build(&mut paging);
             let now = moved(buffer.memory, used, buffer.bytes, paging.buffer)?;
             let private_now = moved(buffer.private, private_used, buffer.private_bytes, paging.private)?;
-            open = Some((buffer, now, private_now));
+            *open = Some((buffer, now, private_now));
             match status {
                 OK => break,
                 FULL => {
-                    // An empty buffer that is too small stays too small.
-                    if now == 0 || (used == 0 && now == used && before == paging.progress) {
+                    // With a whole buffer it has to get on, or it never will.
+                    buffers += 1;
+                    if now == 0 || (used == 0 && before == paging.progress) || buffers > MOST_BUFFERS {
                         return Err(Error::Broken);
                     }
+                    *open = None;
                     queue.submit(buffer, now, private_now)?;
-                    open = None;
                     // It got on, so it may have to wait again.
                     waited = false;
                 }
                 BUSY if !waited => {
                     if now != 0 {
+                        *open = None;
                         queue.submit(buffer, now, private_now)?;
-                        open = None;
                     }
                     queue.idle()?;
                     waited = true;
@@ -138,9 +160,9 @@ pub fn run(operations: &[Operation], names: &impl Names, queue: &mut impl Queue)
             }
         }
     }
-    match open {
-        Some((buffer, bytes, private_bytes)) if bytes != 0 => queue.submit(buffer, bytes, private_bytes),
-        _ => Ok(()),
+    match open.take_if(|(_, bytes, _)| *bytes != 0) {
+        Some((buffer, bytes, private_bytes)) => queue.submit(buffer, bytes, private_bytes),
+        None => Ok(()),
     }
 }
 

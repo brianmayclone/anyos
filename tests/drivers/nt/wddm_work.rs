@@ -51,6 +51,12 @@ enum Mood {
     Stuck,
     Asleep,
     Angry,
+    /// Writes a head each time, and never more
+    Heads,
+    /// Its progress jumps to and fro.
+    Circles,
+    /// Refuses the first copy
+    NoCopy,
 }
 
 struct Driver {
@@ -62,11 +68,12 @@ struct Driver {
     submits: usize,
     idles: usize,
     calls: usize,
+    back: usize,
 }
 
 impl Driver {
     fn new(lines: usize, mood: Mood) -> Self {
-        Self { lines, mood, card: vec![], memory: vec![], submits: 0, idles: 0, calls: 0 }
+        Self { lines, mood, card: vec![], memory: vec![], submits: 0, idles: 0, calls: 0, back: 0 }
     }
 
     fn lines(p: &Paging) -> Vec<Line> {
@@ -111,6 +118,12 @@ impl Queue for Driver {
             Mood::Back => p.buffer -= 1,
             Mood::Stuck => return 0xc01e_0001,
             Mood::Asleep => return 0xc01e_0102,
+            Mood::Heads | Mood::Circles => {
+                (p.buffer, p.private) = (p.buffer + 16, p.private + 1);
+                p.progress ^= u32::from(self.mood == Mood::Circles);
+                return 0xc01e_0001;
+            }
+            Mood::NoCopy if p.operation == operation::TRANSFER => return 0xc000_000d,
             Mood::Angry => return 0xc000_000d,
             _ => {}
         }
@@ -142,6 +155,10 @@ impl Queue for Driver {
         self.card.extend_from_slice(&lines[..bytes as usize / 16]);
         self.submits += 1;
         Ok(())
+    }
+    fn give_back(&mut self, buffer: Buffer) {
+        assert_eq!(buffer.memory, self.memory.last().unwrap().as_ptr() as u64);
+        self.back += 1;
     }
     fn idle(&mut self) -> Result<(), Error> {
         self.idles += 1;
@@ -191,6 +208,7 @@ fn drivers_that_misbehave_are_stopped() {
         let mut driver = Driver::new(8, mood);
         let result = run(&operations(), &books, &mut driver);
         assert!(driver.card.is_empty(), "nothing of it gets to the card");
+        assert_eq!(driver.back, 1, "the open buffer comes back");
         result
     };
     assert_eq!(run(Mood::Outside), Err(Error::Broken));
@@ -198,6 +216,29 @@ fn drivers_that_misbehave_are_stopped() {
     assert_eq!(run(Mood::Stuck), Err(Error::Broken));
     assert_eq!(run(Mood::Asleep), Err(Error::Failed(0xc01e_0102)), "busy, although the card rests");
     assert_eq!(run(Mood::Angry), Err(Error::Failed(0xc000_000d)));
+}
+
+#[test]
+fn drivers_that_never_finish_are_stopped() {
+    let books = Books(mode::CARD_PHYSICAL);
+    let mut driver = Driver::new(8, Mood::Heads);
+    assert_eq!(run(&operations(), &books, &mut driver), Err(Error::Broken));
+    assert_eq!((driver.submits, driver.back), (0, 1));
+    let mut driver = Driver::new(8, Mood::Circles);
+    assert_eq!(run(&operations(), &books, &mut driver), Err(Error::Broken));
+    assert!(driver.submits <= 5_000);
+    assert_eq!(driver.memory.len(), driver.submits + driver.back, "every buffer has one end");
+}
+
+/// The order to hide memory may be lost with the open buffer. Whoever calls it
+/// has to treat all of its steps as open.
+#[test]
+fn an_error_in_the_middle_leaves_earlier_work_undone() {
+    let books = Books(mode::CARD_PHYSICAL);
+    let mut driver = Driver::new(1_000, Mood::NoCopy);
+    assert_eq!(run(&operations(), &books, &mut driver), Err(Error::Failed(0xc000_000d)));
+    assert!(driver.card.is_empty(), "the first two operations did not get to the card");
+    assert_eq!((driver.submits, driver.back), (0, 1));
 }
 
 #[test]
@@ -217,6 +258,7 @@ fn structures_say_what_was_meant() {
         fn submit(&mut self, _: Buffer, _: u32, _: u32) -> Result<(), Error> {
             Ok(())
         }
+        fn give_back(&mut self, _: Buffer) {}
         fn idle(&mut self) -> Result<(), Error> {
             Ok(())
         }
