@@ -16,8 +16,11 @@ type Machine = Engine<Kernel>;
 /// So many lines about these functions. Programs can cause them as well.
 const MOST: u32 = 64;
 static TOLD: AtomicU32 = AtomicU32::new(0);
+fn may_tell() -> bool {
+    TOLD.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < MOST).then_some(n + 1)).is_ok()
+}
 fn tell(what: &str, status: u32, values: [u64; 4]) {
-    if status != 0 && TOLD.fetch_add(1, Ordering::Relaxed) < MOST {
+    if status != 0 && may_tell() {
         crate::serial_println!("NT display: {} refused to the driver with {:#x}, {:x?}", what, status, values);
     }
 }
@@ -35,12 +38,15 @@ unsafe fn copy<T: Copy>(from: *const T) -> Option<T> {
 unsafe extern "win64" fn new(wish: *mut DriverAllocation) -> u32 {
     let Some(mut own) = copy(wish) else { return INVALID };
     let status = engine(|e| Machine::status(&e.driver_allocation(&mut own))).unwrap_or(INVALID);
-    let (context, bytes, kind, segments, flags) = (own.context, own.size, own.kind, own.segments, own.flags);
-    crate::serial_println!("NT display: memory for context {:#x}: {:#x} bytes, kind {:#x}, segments {:#x}, flags {:#x}", context, bytes, kind, segments, flags);
+    if may_tell() {
+        let (bytes, kind, segments, flags) = (own.size, own.kind, own.segments, own.flags);
+        crate::serial_println!(
+            "NT display: memory for the driver: {:#x} bytes, kind {:#x}, segments {:#x}, flags {:#x}, status {:#x}",
+            bytes, kind, segments, flags, status
+        );
+    }
     if status == 0 {
         wish.write_unaligned(own);
-    } else {
-        crate::serial_println!("NT display: {} bytes for the driver refused with {:#x}", own.size, status);
     }
     status
 }
@@ -72,10 +78,10 @@ unsafe extern "win64" fn range(_adapter: u64, wish: *mut DriverRange) -> u32 {
     if status == 0 {
         wish.write_unaligned(own);
     }
-    if TOLD.fetch_add(1, Ordering::Relaxed) < MOST {
+    if may_tell() {
         crate::serial_println!(
-            "NT display: driver keeps {:#x} addresses for process {:#x}, step {:#x}, wish {:#x}, flags {:#x}: {:#x}, status {:#x}",
-            own.bytes, own.process, own.align, own.base, own.flags, own.start, status
+            "NT display: driver keeps {:#x} addresses, step {:#x}, wish {:#x}, flags {:#x}: {:#x}, status {:#x}",
+            own.bytes, own.align, own.base, own.flags, own.start, status
         );
     }
     status
@@ -89,12 +95,9 @@ unsafe extern "win64" fn name(wish: *const [u32; 3]) -> u64 {
 unsafe extern "win64" fn keep(wish: *const [u32; 3], out: *mut u64) -> u64 {
     let Some([ours, kind, flags]) = copy(wish).filter(|_| !out.is_null()) else { return 0 };
     let name = engine(|e| e.keep_name(ours, flags & 1 != 0)).flatten().unwrap_or(0);
-    if super::super::trace::on() && TOLD.fetch_add(1, Ordering::Relaxed) < MOST {
-        crate::serial_println!("NT display: driver asks for {:#x} of kind {} with flags {:#x}: {:#x}", ours, kind, flags, name);
-    }
     out.write_unaligned(if name == 0 { 0 } else { ours.into() });
-    if TOLD.fetch_add(1, Ordering::Relaxed) < MOST {
-        crate::serial_println!("NT display: driver asks for {:#x} of kind {}, flags {:#x}: {:#x}", ours, kind, flags, name);
+    if may_tell() {
+        crate::serial_println!("NT display: driver asks for {:#x} of kind {}, flags {:#x}, known {}", ours, kind, flags, name != 0);
     }
     name
 }
