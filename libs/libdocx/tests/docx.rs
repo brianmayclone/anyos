@@ -24,7 +24,7 @@ fn text_and_formats_are_read() {
     let (doc, origin) = read(&sample::file(&sample::body(), true)).unwrap();
     assert!(origin.has_macros());
     assert_eq!(doc.losses, []);
-    assert_eq!((doc.ground, doc.tab), (Colour::Rgb(0xFFFFEE), 708 * TWIP));
+    assert_eq!((doc.ground, doc.tab, doc.gaps_collapse), (Colour::Rgb(0xFFFFEE), 708 * TWIP, true));
     assert_eq!((doc.about.title.as_str(), doc.about.created.as_str()), ("Probe & Test", "2026-12-31T18:35:00Z"));
     let p = paragraphs(&doc.body);
     assert_eq!(p[0].text(), "\u{FFFC}Titel\u{FFFC}");
@@ -189,7 +189,7 @@ fn a_new_document_can_be_written() {
     doc.body = vec![Block::Paragraph(Paragraph::styled("Titel", heading).into()), Block::Paragraph(second.into()), Block::Table(table.into())];
     let written = write(&doc, None).unwrap();
     let (again, origin) = read(&written).unwrap();
-    assert_eq!((again.even_differs, again.tab), (true, 500 * TWIP));
+    assert_eq!((again.even_differs, again.tab, again.gaps_collapse), (true, 500 * TWIP, false));
     assert_eq!(again.styles.list, doc.styles.list);
     assert_eq!(again.lists, doc.lists);
     let p = paragraphs(&again.body);

@@ -152,8 +152,14 @@ impl State<'_> {
         let text = decode(bytes)?;
         let mut reader = Reader::new(&text, NAMES);
         reader.root()?;
-        reader.children(|_, tag| {
+        reader.children(|reader, tag| {
             match tag.key() {
+                ("w", "compat") => reader.children(|_, tag| {
+                    if tag.key() == ("w", "doNotUseHTMLParagraphAutoSpacing") {
+                        self.doc.gaps_collapse = !on(&tag);
+                    }
+                    Ok::<(), Error>(())
+                })?,
                 ("w", "evenAndOddHeaders") => self.doc.even_differs = on(&tag),
                 ("w", "defaultTabStop") => self.doc.tab = attr_twips(&tag, "val").unwrap_or(0).max(0),
                 _ => {}
@@ -196,7 +202,8 @@ pub fn read(bytes: &[u8]) -> Result<(Document, Origin), Error> {
     }
     let mut state = State {
         package: &package,
-        doc: Document::default(),
+        // As HTML does it, unless the settings say otherwise.
+        doc: Document { gaps_collapse: true, ..Default::default() },
         links: BTreeMap::new(),
         theme: Default::default(),
         styles: BTreeMap::new(),

@@ -25,8 +25,8 @@ const BEFORE_EVEN: &[&str] = &[
     "clickAndTypeStyle", "defaultTableStyle",
 ];
 /// Word would otherwise lay the text out as Word 2007 did.
-const COMPATIBLE: &str = "<w:compat><w:compatSetting w:name=\"compatibilityMode\" \
-    w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat>";
+const COMPATIBLE: &str = "<w:compatSetting w:name=\"compatibilityMode\" \
+    w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/>";
 
 pub fn write(out: &mut Out) -> Result<(), Error> {
     let old = match out.origin {
@@ -52,7 +52,12 @@ pub fn write(out: &mut Out) -> Result<(), Error> {
     }
     tab(&mut xml, out);
     even(&mut xml, out);
+    xml.start("w:compat");
+    if !out.doc.gaps_collapse {
+        xml.empty("w:doNotUseHTMLParagraphAutoSpacing", &[]);
+    }
     xml.raw(COMPATIBLE);
+    xml.end();
     out.package.add(PART, &format!("{TYPE}settings+xml"), xml.finish());
     out.link("settings", PART, false);
     Ok(())
