@@ -1158,6 +1158,9 @@ fn build_places(window: ControlId, width: u32) {
             crate::anyui_set_font_size(heading, 12);
             recent_heading = recent;
         }
+        // The working folder is often one of the known places. Then it has the
+        // name and the symbol of that place.
+        let known = (1..STATIC_PLACE_COUNT).find(|&i| place_path(i) == path).unwrap_or(index);
         let label = if let Some(drive) = drive {
             drive.name.as_bytes()
         } else if recent {
@@ -1165,10 +1168,7 @@ fn build_places(window: ControlId, width: u32) {
                 .find(|s| !s.is_empty())
                 .unwrap_or(path)
         } else {
-            let canonical = (1..STATIC_PLACE_COUNT)
-                .find(|&i| place_path(i) == path)
-                .unwrap_or(index);
-            tr(PLACE_LABELS[canonical])
+            tr(PLACE_LABELS[known])
         };
         *id = child(list, ControlKind::LinkLabel, DockStyle::Top, 31, label);
         anyui_set_margin(*id, 8, 0, 8, 2);
@@ -1191,7 +1191,7 @@ fn build_places(window: ControlId, width: u32) {
                         Some(drive) if drive.transport == 3 => "device-usb",
                         Some(drive) if drive.fs_type.eq_ignore_ascii_case("iso9660") => "disc",
                         Some(_) => "server",
-                        None => icons.get(index).copied().unwrap_or("history"),
+                        None => icons.get(known).copied().unwrap_or("history"),
                     },
                     tc.accent,
                     18,
