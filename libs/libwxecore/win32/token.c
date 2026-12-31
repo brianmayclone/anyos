@@ -1886,14 +1886,6 @@ int WIN(IsUserAnAdmin, 0) IsUserAnAdmin(void) {
 #include "user_environment.h"
 
 #ifdef _M_IX86
-// WXE keeps one registry view per key and never copies between them.
-u32 WIN(RegDisableReflectionKey, 4) RegDisableReflectionKey(u32 key) { return key ? 0 : 6; }
-u32 WIN(RegQueryReflectionKey, 8) RegQueryReflectionKey(u32 key, int *disabled) {
-    if (!key) return 6;
-    if (!disabled) return 87;
-    *disabled = 1;
-    return 0;
-}
 u32 WIN(GetExplicitEntriesFromAclA, 12) GetExplicitEntriesFromAclA(const WxeAcl *acl, u32 *count, void **entries) {
     (void)acl;
     if (!count || !entries) return 87;
