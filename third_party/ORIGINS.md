@@ -127,7 +127,7 @@ Every file carries `GPL-2.0 OR BSD-3-Clause`. anyOS uses them under the
 beacons report their signal level. `acpi.c` is left out.
 
 The image build downloads `rtw8922a_fw-1.bin`, `rtw8852c_fw-1.bin`,
-`rtw8852a_fw.bin` and `rtw8851b_fw.bin` from the linux-firmware release
+`rtw8852a_fw.bin`, `rtw8852bt_fw.bin` and `rtw8851b_fw.bin` from the linux-firmware release
 above and verifies their [checksums](../drivers/network/wlan/firmware.sha256).
 
 ## rtw88

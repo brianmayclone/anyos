@@ -52,7 +52,7 @@ int main(void)
         { 0xb822, "RTL8822BE", "rtw88/rtw8822b" }, { 0xc822, "RTL8822CE", "rtw88/rtw8822c" },
         { 0xc82f, "RTL8822CE", "rtw88/rtw8822c" }, { 0xd723, "RTL8723DE", "rtw88/rtw8723d" },
         { 0x8852, "RTL8852AE", "rtw89/rtw8852a" }, { 0xa85a, "RTL8852AE", "rtw89/rtw8852a" },
-        { 0xb851, "RTL8851BE", "rtw89/rtw8851b" },
+        { 0xb851, "RTL8851BE", "rtw89/rtw8851b" }, { 0xb520, "RTL8852BTE", "rtw89/rtw8852bt" },
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         struct wlan_device dev = { .vendor = 0x10ec, .device = cases[i].id };
@@ -66,7 +66,9 @@ int main(void)
         for (int attempt = 0; attempt < 2; attempt++) {
             firmware = cases[i].firmware;
             bars = requests = 0;
-            numbered = !strstr("rtw88/rtw8821c rtw88/rtw8822b rtw88/rtw8822c rtw88/rtw8723d rtw89/rtw8852a rtw89/rtw8851b", firmware);
+            char word[32];
+            snprintf(word, sizeof word, "%s ", firmware);
+            numbered = !strstr("rtw88/rtw8821c rtw88/rtw8822b rtw88/rtw8822c rtw88/rtw8723d rtw89/rtw8852a rtw89/rtw8851b rtw89/rtw8852bt ", word);
             int rc = wlan_open(&dev, NULL, mac);
             printf("%04x rc=%d BAR2=%d allocations=%d\n", dev.device, rc, bars, allocations);
             bool newer = firmware[4] == '9';

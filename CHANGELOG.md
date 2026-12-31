@@ -100,7 +100,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Drivers
 
-- Realtek RTL8723DE, RTL8851BE and RTL8852AE Wi-Fi cards have a built-in driver that you can try for one start in Device Manager. It has only been tested on models, never with a card (#1898).
+- Realtek RTL8723DE, RTL8851BE, RTL8852AE and RTL8852BTE Wi-Fi cards have a built-in driver that you can try for one start in Device Manager. It has only been tested on models, never with a card (#1898).
 - The built-in Intel Wi-Fi driver can be tried on the AX201 and AX203 of notebooks with Alder Lake and Raptor Lake. No such adapter was tested yet (#2555).
 - The built-in Intel Wi-Fi driver can be tried on Killer AX1650s and AX1650i adapters. They are built like the AX201. No such adapter was tested yet (#2555).
 - Realtek RTL8821CE, RTL8822BE and RTL8822CE Wi-Fi cards have a built-in driver that you can try for one start in Device Manager. It has only been tested on models, never with a card (#1898).

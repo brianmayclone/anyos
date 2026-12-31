@@ -28,7 +28,7 @@ void host_link_lost(bool restart) { abort(); }
 
 int main(void)
 {
-    static const uint16_t ids[] = { 0xc821, 0xb822, 0xc822, 0xd723, 0x8852, 0xb851 };
+    static const uint16_t ids[] = { 0xc821, 0xb822, 0xc822, 0xd723, 0x8852, 0xb851, 0xb520 };
     enum { COUNT = sizeof ids / sizeof ids[0] };
     uint8_t *area = aligned_alloc(4096, AREA);
     registers = aligned_alloc(4096, 1 << 16);

@@ -7,6 +7,7 @@
 	X(rtw89_8852be_driver, "RTL8852BE") \
 	X(rtw89_8852ce_driver, "RTL8852CE") \
 	X(rtw89_8852ae_driver, "RTL8852AE") \
+	X(rtw89_8852bte_driver, "RTL8852BTE") \
 	X(rtw89_8851be_driver, "RTL8851BE") \
 	X(rtw_8723de_driver, "RTL8723DE") \
 	X(rtw_8821ce_driver, "RTL8821CE") \

@@ -7127,6 +7127,36 @@
     "firmware": "Realtek redistributable binary license"
   },
   {
+    "id": "net.rtw89-8852bte",
+    "name": "Realtek RTL8852BTE",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:B520"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8852BTE"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Linux v6.12 driver on the shared station layer. Only for one explicitly selected start, never on its own. No radio operation, VM or card tested. The image build adds the firmware from linux-firmware 20250917. Host tests run the real driver up to the missing BAR and, with registers that read as zero or as all ones, up to the failed power-on. With its firmware file it reads the version and gives up within one second, and leaves no memory behind. 802.11a/b/g rates in 20 MHz.",
+    "source": "third_party/rtw89/rtw8852bte.c",
+    "evidence": [
+      "tests/drivers/realtek/no_bar.c",
+      "tests/drivers/realtek/dead_card.c",
+      "tests/drivers/wifi_trial.rs",
+      "docs/realtek-wlan.md"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "BSD-3-Clause",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89",
+    "firmware": "Realtek redistributable binary license"
+  },
+  {
     "id": "net.rtw89-8851be",
     "name": "Realtek RTL8851BE",
     "category": "network",
@@ -7298,29 +7328,6 @@
       "tests/drivers/realtek/reports.c",
       "tests/drivers/realtek/software_scan.c"
     ],
-    "basis": "anyos",
-    "shipped": false,
-    "license": "BSD-3-Clause",
-    "redistributable": true,
-    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89",
-    "firmware": "Realtek redistributable binary license"
-  },
-  {
-    "id": "free.rtw89",
-    "name": "Realtek RTL8852BT",
-    "category": "network",
-    "bus": "pci",
-    "devices": [
-      "10EC:B520"
-    ],
-    "classes": [],
-    "models": [],
-    "present": false,
-    "tested": "unknown",
-    "stable": null,
-    "scope": "Additional rtw89 devices outside the included PCI sources.",
-    "source": "",
-    "evidence": [],
     "basis": "anyos",
     "shipped": false,
     "license": "BSD-3-Clause",

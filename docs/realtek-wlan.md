@@ -69,6 +69,7 @@ has been selected for a trial.
 | RTL8852BE | 10EC:B852, 10EC:B85B | rtw8852be.c | rtw8852b_fw-1.bin |
 | RTL8852CE | 10EC:C852 | rtw8852ce.c | rtw8852c_fw-1.bin |
 | RTL8852AE | 10EC:8852, 10EC:A85A | rtw8852ae.c | rtw8852a_fw.bin |
+| RTL8852BTE | 10EC:B520 | rtw8852bte.c | rtw8852bt_fw.bin |
 | RTL8851BE | 10EC:B851 | rtw8851be.c | rtw8851b_fw.bin |
 | RTL8723DE (rtw88) | 10EC:D723 | rtw8723de.c | rtw8723d_fw.bin |
 | RTL8922AE | 10EC:8922 | rtw8922ae.c | rtw8922a_fw-1.bin |
