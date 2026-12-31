@@ -342,8 +342,19 @@ fn decode_storage(
         None,
         Some(&mut read),
     )?;
-    if (sector == 4096 && long(b, 40)? != dir.len() / sector)
-        || long(&dir, 124)? != 0
+    if sector == 4096 {
+        let header = long(b, 40)?;
+        let chain = dir.len() / sector;
+        if header != chain {
+            #[cfg(feature = "msi-snapshot-trace")]
+            {
+                let line = alloc::format!("[wxe-msi] CFB v4 directory sectors: header={header} chain={chain}\n");
+                anyos_std::fs::write(2, line.as_bytes());
+            }
+            return None;
+        }
+    }
+    if long(&dir, 124)? != 0
         || *dir.get(66)? != 5
         || dir.get(80..96)?
             != [
@@ -581,6 +592,20 @@ mod tests {
         assert!(decode(&b).unwrap().is_empty());
         b[40] = 2;
         assert!(decode(&b).is_none());
+
+        // A second directory sector must be part of the FAT chain, not
+        // merely present in the file. Check both directions of mismatch.
+        b.resize(4096 * 4, 0);
+        b[4100..4104].copy_from_slice(&2u32.to_le_bytes());
+        b[4104..4108].copy_from_slice(&(END as u32).to_le_bytes());
+        for declared in [1, 2, 3] {
+            b[40] = declared;
+            let db = decode_metadata(b.len(), |at, out| {
+                out.copy_from_slice(b.get(at..at + out.len())?);
+                Some(())
+            });
+            assert_eq!(db.is_some(), declared == 2);
+        }
     }
 
     #[test]
