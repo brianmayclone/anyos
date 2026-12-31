@@ -13,24 +13,62 @@ use crate::token::{Token, Tokens};
 const MOST_STYLES: usize = 4096;
 /// This number stands for a style without a parent.
 const NONE: i32 = 222;
+/// Parents that wait for their own parents.
+const DEPTH: usize = 24;
 
 impl Reader<'_> {
     pub(crate) fn sheet(&mut self, open: usize) {
         let before: State = self.state;
-        for (start, end) in prolog::children(self.data, self.groups, open) {
-            if self.document.sheet.len() >= MOST_STYLES {
-                self.document.losses.add(Losses::OTHER);
-                break;
-            }
-            self.state = before;
-            self.state.format = ParaFormat::default();
-            self.reset_style();
-            if let Some(style) = self.sheet_style(start, end) {
-                self.document.sheet.push(style);
-            }
+        let settings = self.document.settings.len();
+        let mut waiting = prolog::children(self.data, self.groups, open);
+        if waiting.len() > MOST_STYLES {
+            self.document.losses.add(Losses::OTHER);
+            waiting.truncate(MOST_STYLES);
         }
+        // Parents first, as a style may take its values from them.
+        for round in 0..DEPTH {
+            waiting.retain(|(start, end)| {
+                let ready = !self.by_style || round + 1 == DEPTH || self.parent_is_known(*start, *end);
+                if ready {
+                    self.state = before;
+                    self.state.format = ParaFormat::default();
+                    self.reset_style();
+                    let style = self.sheet_style(*start, *end);
+                    self.document.sheet.extend(style);
+                }
+                !ready
+            });
+        }
+        // Words that only concern styles.
+        self.document.settings.truncate(settings);
         self.state = before;
         self.reset_style();
+    }
+
+    fn parent_is_known(&self, open: usize, end: usize) -> bool {
+        let based = Tokens::new(self.data, open + 1, end).find_map(|t| match t {
+            Token::Word("sbasedon", value) => value,
+            _ => None,
+        });
+        based.map_or(true, |n| n == NONE || self.document.sheet.iter().any(|s| s.number == n))
+    }
+
+    /// Begins with the formatting of a style.
+    pub(crate) fn take_style(&mut self, number: i32) {
+        if let Some(style) = self.document.sheet.iter().find(|s| s.number == number && s.kind == SheetKind::Paragraph) {
+            let (format, letters) = (style.format, style.style);
+            let link = self.state.style.link;
+            self.state.style = Style { link, ..letters };
+            self.state.format = ParaFormat { item: None, ..format };
+            self.state.list = format.item.map(|i| i.list);
+            self.state.level = format.item.map_or(0, |i| i.level);
+            self.state.has_indent = format.left != 0 || format.first != 0;
+            let font = letters.font as usize;
+            if let Some(page) = font.checked_sub(1).and_then(|n| self.fonts.get(&self.document.fonts.get(n)?.number)) {
+                self.state.page = page.1;
+            }
+        }
+        self.keep_paragraph(Control::new("s", Some(number)));
     }
 
     fn sheet_style(&mut self, open: usize, end: usize) -> Option<SheetStyle> {
@@ -47,7 +85,12 @@ impl Reader<'_> {
                 Token::Word("cs", value) => (number, kind) = (value.unwrap_or(0), SheetKind::Letters),
                 // Styles of tables and sections.
                 Token::Word("ts" | "tsrowd" | "ds", _) => return None,
-                Token::Word("sbasedon", value) => based = value.filter(|n| *n != NONE),
+                Token::Word("sbasedon", value) => {
+                    based = value.filter(|n| *n != NONE && *n != number);
+                    if let Some(parent) = based.filter(|_| self.by_style && kind == SheetKind::Paragraph) {
+                        self.take_style(parent);
+                    }
+                }
                 Token::Word("snext", value) => next = value,
                 Token::Word("u", Some(value)) => {
                     name.extend(char::from_u32(value as u16 as u32));

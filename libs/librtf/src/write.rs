@@ -26,14 +26,12 @@ pub fn write(document: &Document) -> Vec<u8> {
 }
 
 /// Only the paragraphs, as the content of a header or a note. All colours have
-/// to be in `Document::colors`. The last paragraph stays open.
-pub fn write_part(document: &Document) -> Vec<u8> {
+/// to be in `Document::colors`. The last paragraph of a note stays open.
+pub fn write_part(document: &Document, open: bool) -> Vec<u8> {
     let mut out = Out::new(document);
     out.know_colors(&document.colors);
+    out.open_end = open;
     out.body();
-    if out.data.ends_with(b"\\par\n") {
-        out.data.truncate(out.data.len() - 5);
-    }
     out.data
 }
 
@@ -58,11 +56,13 @@ struct Out<'a> {
     data: Vec<u8>,
     colors: BTreeMap<u32, usize>,
     lists: OwnLists,
+    /// The last paragraph has no end.
+    open_end: bool,
 }
 
 impl<'a> Out<'a> {
     fn new(document: &'a Document) -> Self {
-        Self { document, data: Vec::new(), colors: BTreeMap::new(), lists: OwnLists::new(document) }
+        Self { document, data: Vec::new(), colors: BTreeMap::new(), lists: OwnLists::new(document), open_end: false }
     }
 
     fn put(&mut self, text: &str) {
@@ -231,7 +231,11 @@ impl<'a> Out<'a> {
             let row = paragraph.cell.and_then(|c| Some((c.row, document.rows.get(c.row)?)));
             let Some((number, row)) = row else {
                 let next = if paragraph.ends_section { sections.next() } else { None };
-                self.paragraph(at, &mut counter, false, if next.is_some() { "\\sect\n" } else { "\\par\n" });
+                let last = self.open_end && at + 1 == document.paragraphs.len();
+                // Readers do not count an empty paragraph that only the section ends.
+                let empty = paragraph.runs.is_empty();
+                let end = if next.is_some() { if empty { "\\par\\sect\n" } else { "\\sect\n" } } else if last { "" } else { "\\par\n" };
+                self.paragraph(at, &mut counter, false, end);
                 if let Some(section) = next {
                     self.put("\\sectd");
                     self.controls(&section.controls);
@@ -288,7 +292,10 @@ impl<'a> Out<'a> {
         }
         self.runs(&paragraph.runs);
         let mark = self.style(&paragraph.mark);
-        if mark.is_empty() || in_table {
+        if end.is_empty() {
+            // Nothing follows that it could apply to by mistake.
+            self.put(&mark);
+        } else if mark.is_empty() || in_table {
             self.put(end);
         } else {
             self.put(&format!("{{{mark}{}}}\n", end.trim_end()));

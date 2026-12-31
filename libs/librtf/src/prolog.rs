@@ -215,6 +215,7 @@ fn level(data: &[u8], groups: &Groups, open: usize) -> Level {
         text,
         left: get("li").or(get("lin")).unwrap_or(0),
         first: get("fi").unwrap_or(0),
+        follow: get("levelfollow").unwrap_or(0).clamp(0, 2) as u8,
     }
 }
 

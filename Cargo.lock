@@ -2497,6 +2497,14 @@ name = "librtf"
 version = "0.1.0"
 
 [[package]]
+name = "librtfdoc"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "librtf",
+]
+
+[[package]]
 name = "libsearch"
 version = "0.1.0"
 

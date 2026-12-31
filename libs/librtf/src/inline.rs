@@ -173,7 +173,7 @@ impl Reader<'_> {
 
     fn label(&self, open: usize, end: usize) -> String {
         let text = self.plain(open, end, LONGEST_LABEL);
-        String::from(text.trim())
+        text.trim().chars().filter(|c| !c.is_control()).collect()
     }
 
     /// The visible text of a group, at most `most` characters.

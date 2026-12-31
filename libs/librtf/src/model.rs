@@ -209,6 +209,8 @@ pub struct Level {
     pub text: String,
     pub left: i32,
     pub first: i32,
+    /// After the number comes 0 a tab, 1 a space, 2 nothing.
+    pub follow: u8,
 }
 
 /// The pages of a part of the document, as `read_whole` gives them.
@@ -288,6 +290,8 @@ pub struct Document {
     pub sections: Vec<Section>,
     /// Styles from `read_whole`. Otherwise they are one of the `groups`.
     pub sheet: Vec<SheetStyle>,
+    /// Paragraphs of the file only say how they differ from their style.
+    pub by_style: bool,
     pub losses: Losses,
 }
 
@@ -309,6 +313,7 @@ impl Default for Document {
             settings: Vec::new(),
             sections: Vec::new(),
             sheet: Vec::new(),
+            by_style: false,
             losses: Losses::default(),
         }
     }

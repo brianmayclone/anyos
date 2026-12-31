@@ -54,6 +54,9 @@ pub fn read_part(document: &Document, group: &[u8]) -> Result<Document, Error> {
     reader.document.fonts = document.fonts.clone();
     reader.document.colors = document.colors.clone();
     reader.document.lists = document.lists.clone();
+    reader.document.sheet = document.sheet.clone();
+    reader.document.extras = document.extras.clone();
+    reader.by_style = document.by_style;
     reader.know_fonts();
     reader.prolog = false;
     reader.run();
@@ -69,6 +72,10 @@ fn read_as(data: &[u8], whole: bool) -> Result<Document, Error> {
     }
     let groups = Groups::new(data).ok_or(Error::TooLarge)?;
     let mut reader = Reader::new(data, &groups, whole);
+    // Its name comes only after the styles.
+    let head = &data[..data.len().min(4 << 20)];
+    let name = b"\\generator LibreOffice";
+    reader.by_style = whole && head.windows(name.len()).any(|w| w == name);
     if !groups.sound {
         reader.document.losses.add(Losses::DAMAGED);
     }
@@ -88,16 +95,16 @@ pub(crate) enum Target {
 #[derive(Clone, Copy)]
 pub(crate) struct State {
     pub style: Style,
-    page: u16,
+    pub page: u16,
     pub format: ParaFormat,
     pub in_table: bool,
     pub target: Target,
     /// Number and level of a list, `None` without one.
-    list: Option<i32>,
-    level: u8,
+    pub list: Option<i32>,
+    pub level: u8,
     /// Marker of a list in the notation before Word 97.
     pub old_list: Option<Marker>,
-    has_indent: bool,
+    pub has_indent: bool,
     /// Characters that follow `\u` for old programs.
     fallback: usize,
 }
@@ -116,7 +123,7 @@ pub(crate) struct Reader<'a> {
     run_count: usize,
     extras: BTreeMap<Vec<Control>, u32>,
     links: BTreeMap<String, u32>,
-    fonts: BTreeMap<i32, (u16, u16)>,
+    pub fonts: BTreeMap<i32, (u16, u16)>,
     /// The words before the first paragraph describe the document.
     prolog: bool,
     skip: usize,
@@ -127,6 +134,8 @@ pub(crate) struct Reader<'a> {
     pub note: Vec<u8>,
     /// Applies to the group that opens next.
     pub pending_link: Option<u32>,
+    /// The program that wrote the file names styles instead of repeating them.
+    pub by_style: bool,
     sections: usize,
     new_page: bool,
     pub too_large: bool,
@@ -173,6 +182,7 @@ impl<'a> Reader<'a> {
             table: Default::default(),
             note: Vec::new(),
             pending_link: None,
+            by_style: false,
             sections: 0,
             new_page: false,
             too_large: false,
@@ -220,6 +230,7 @@ impl<'a> Reader<'a> {
             }
         }
         self.finish();
+        self.document.by_style = self.by_style;
         if list_tables.1.is_some() {
             self.document.lists = prolog::lists(self.data, self.groups, list_tables.0, list_tables.1);
         }
@@ -457,7 +468,7 @@ impl<'a> Reader<'a> {
         }
         self.finish_row();
         // A table needs a paragraph behind it, and so does an empty file.
-        if self.document.paragraphs.last().map_or(true, |p| p.cell.is_some()) {
+        if self.document.paragraphs.last().map_or(true, |p| p.cell.is_some() || p.ends_section) {
             self.document.paragraphs.push(Paragraph::default());
         }
     }
@@ -498,10 +509,12 @@ impl<'a> Reader<'a> {
         if let Some(letter) = words::character(word) {
             return self.letter(letter);
         }
-        if self.table_word(word, value) || self.style_word(word, value) || self.paragraph_word(word, value) {
+        let named = word == "s" && self.by_style;
+        if !named && (self.table_word(word, value) || self.style_word(word, value) || self.paragraph_word(word, value)) {
             return;
         }
         match word {
+            "s" if self.by_style => self.take_style(number),
             "u" => self.unicode(number),
             "uc" => self.state.fallback = number.clamp(0, 64) as usize,
             "par" => self.end_paragraph(),
@@ -693,7 +706,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn keep_paragraph(&mut self, control: Control) {
+    pub fn keep_paragraph(&mut self, control: Control) {
         let step = (self.state.format.extra, Target::Paragraph, control.clone());
         self.state.format.extra = self.step(step, |list| {
             if !words::repeats(&control.word) {
