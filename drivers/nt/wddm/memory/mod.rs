@@ -7,6 +7,7 @@
 extern crate alloc;
 
 pub mod heap;
+pub mod residency;
 pub mod space;
 pub mod tables;
 

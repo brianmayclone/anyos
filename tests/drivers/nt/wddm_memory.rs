@@ -5,7 +5,7 @@ extern crate alloc;
 #[path = "../../../drivers/nt/wddm/memory/mod.rs"]
 mod memory;
 
-use memory::{heap::Heap, space::*, tables::*, Error, PAGE};
+use memory::{heap::Heap, residency::{Memory, Segment, Step}, space::*, tables::*, Error, PAGE};
 use std::collections::{HashMap, HashSet};
 
 struct Random(u64);
@@ -264,4 +264,147 @@ fn tables_refuse_what_a_driver_must_not_say() {
     assert_eq!(tables.leaves(0, PAGE), Err(Error::Conflict), "no table yet");
     assert_eq!(tables.leaves(0, 1 << 31), Err(Error::Invalid));
     assert_eq!(tables.leaves(PAGE, PAGE), Err(Error::Invalid));
+}
+
+/// Carries out the steps as a card would, with one letter per page.
+struct Machine {
+    card: Vec<u32>,
+    system: HashMap<u32, u32>,
+    shown: HashMap<u32, Place>,
+    pages: HashMap<u32, u64>,
+}
+
+impl Machine {
+    fn fill(&mut self, id: u32, at: Place, letter: u32) {
+        let first = (at.offset / PAGE) as usize;
+        self.card[first..first + self.pages[&id] as usize].fill(letter);
+    }
+
+    fn read(&self, id: u32, at: Place) -> u32 {
+        let first = (at.offset / PAGE) as usize;
+        let all = &self.card[first..first + self.pages[&id] as usize];
+        assert!(all.iter().all(|l| *l == all[0]), "a part belongs to somebody else");
+        all[0]
+    }
+
+    fn run(&mut self, steps: &[Step]) {
+        for step in steps {
+            match *step {
+                Step::Hide { allocation } => assert!(self.shown.remove(&allocation).is_some()),
+                Step::Save { allocation, from } => {
+                    assert!(!self.shown.contains_key(&allocation), "still visible");
+                    let letter = self.read(allocation, from);
+                    self.system.insert(allocation, letter);
+                }
+                Step::Clear { allocation, to } => self.fill(allocation, to, 0),
+                Step::Load { allocation, to } => self.fill(allocation, to, self.system[&allocation]),
+                Step::Attach { allocation, .. } => {
+                    self.system.entry(allocation).or_insert(0);
+                }
+                Step::Detach { allocation, .. } => assert!(!self.shown.contains_key(&allocation)),
+                Step::Show { allocation, at } => assert!(self.shown.insert(allocation, at).is_none()),
+                Step::Gone { allocation } => {
+                    assert!(!self.shown.contains_key(&allocation));
+                    self.system.remove(&allocation);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn no_content_is_lost_or_seen_by_others() {
+    for seed in 1..40 {
+        let mut random = Random(seed * 7919);
+        let segment = |pages, aperture| Segment { heap: Heap::new(pages * PAGE), aperture };
+        let mut memory = Memory::new(vec![segment(64, false), segment(24, true)]);
+        let mut machine =
+            Machine { card: vec![999; 64], system: HashMap::new(), shown: HashMap::new(), pages: HashMap::new() };
+        // Letter, wanted, held, ended
+        let mut model: HashMap<u32, (u32, u32, u32, bool)> = HashMap::new();
+        let mut letter = 1000;
+        for _ in 0..3_000 {
+            let mut ids: Vec<u32> = model.keys().copied().collect();
+            ids.sort();
+            let id = if ids.is_empty() { 0 } else { ids[random.below(ids.len() as u64) as usize] };
+            match random.below(12) {
+                0 | 1 if model.len() < 24 => {
+                    let pages = 1 + random.below(20);
+                    let id = memory.create(pages * PAGE, PAGE, [&[0u32][..], &[0, 1], &[1]][random.below(3) as usize]).unwrap();
+                    machine.pages.insert(id, pages);
+                    model.insert(id, (0, 0, 0, false));
+                }
+                2..=5 if id != 0 => match memory.want(id) {
+                    Ok(steps) => {
+                        assert!(!model[&id].3);
+                        machine.run(&steps);
+                        model.get_mut(&id).unwrap().1 += 1;
+                    }
+                    Err(e) => assert!(model[&id].3 || e == Error::NoSpace),
+                },
+                6 | 7 if id != 0 => {
+                    let m = model.get_mut(&id).unwrap();
+                    assert_eq!(memory.release(id).is_ok(), m.1 > 0 && !m.3);
+                    m.1 = m.1.saturating_sub(1);
+                }
+                8 if id != 0 => {
+                    let m = model.get_mut(&id).unwrap();
+                    assert_eq!(memory.hold(id).is_ok(), !m.3);
+                    m.2 += !m.3 as u32;
+                }
+                9 if id != 0 => match memory.unhold(id) {
+                    Ok(steps) => {
+                        let m = model.get_mut(&id).unwrap();
+                        m.2 -= 1;
+                        let gone = m.3 && m.2 == 0;
+                        assert_eq!(steps.contains(&Step::Gone { allocation: id }), gone);
+                        machine.run(&steps);
+                        if gone {
+                            model.remove(&id);
+                        }
+                    }
+                    Err(_) => assert_eq!(model[&id].2, 0),
+                },
+                10 if id != 0 && !model[&id].3 => {
+                    let steps = memory.end(id).unwrap();
+                    machine.run(&steps);
+                    let m = model.get_mut(&id).unwrap();
+                    (m.1, m.3) = (0, true);
+                    if m.2 == 0 {
+                        model.remove(&id);
+                    }
+                }
+                11 if random.below(30) == 0 => {
+                    let lost = memory.forget();
+                    machine.card.fill(888);
+                    machine.shown.clear();
+                    for (id, m) in &mut model {
+                        m.1 = 0;
+                        if lost.contains(id) {
+                            m.0 = 0;
+                            machine.system.remove(id);
+                        }
+                    }
+                }
+                // The card draws into something it sees.
+                _ => {
+                    let Some(&at) = machine.shown.get(&id) else { continue };
+                    letter += 1;
+                    if at.segment == 0 { machine.fill(id, at, letter) } else { machine.system.insert(id, letter); }
+                    model.get_mut(&id).unwrap().0 = letter;
+                }
+            }
+            for (&id, m) in &model {
+                assert_eq!(memory.place(id), machine.shown.get(&id).copied());
+                match memory.place(id) {
+                    Some(at) if at.segment == 0 => assert_eq!(machine.read(id, at), m.0),
+                    Some(_) => assert_eq!(machine.system[&id], m.0),
+                    None => {
+                        assert_eq!(m.1, 0, "wanted, but not there");
+                        assert_eq!(machine.system.get(&id).copied().unwrap_or(0), m.0);
+                    }
+                }
+            }
+        }
+    }
 }
