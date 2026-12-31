@@ -2,6 +2,7 @@
 mod cells;
 mod copy;
 mod filter;
+pub(crate) use filter::fits;
 mod sort;
 mod structure;
 

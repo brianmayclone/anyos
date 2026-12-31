@@ -204,7 +204,8 @@ pub(super) fn median(m: &mut Machine, args: &[Arg]) -> Answer<Arg> {
 }
 
 /// The number at a part of the way through a sorted list.
-fn part(list: &[f64], at: f64) -> f64 {
+/// The value at a part from 0 to 1 of a sorted list that is not empty.
+pub(crate) fn part(list: &[f64], at: f64) -> f64 {
     between(list, at * (list.len() - 1) as f64)
 }
 

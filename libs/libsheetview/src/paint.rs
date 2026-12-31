@@ -1,7 +1,7 @@
 //! Paints a sheet: cells, then the selection, then the headings around them.
 use crate::{borders, frame::{brightness, mix, Box2, Face, Frame}, select::Selection, text, view::{Part, View}};
 use alloc::{borrow::ToOwned, format, string::String, sync::Arc, vec::Vec};
-use libsheet::{place::column_name, sheet::Look, style::{Across, Borders, Down, Styles, Underline}, Area, At, Sheet, Style, Value};
+use libsheet::{place::column_name, rules::Found, style::{Across, Borders, Down, Styles, Underline}, Area, At, Sheet, Style, Value};
 
 /// What a cell says.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -17,7 +17,7 @@ pub struct Shown {
 /// The program puts values into words and knows the formats that follow them.
 pub trait Source {
     fn shown(&self, at: At) -> Shown;
-    fn look(&self, _at: At) -> Option<Look> {
+    fn look(&self, _at: At) -> Option<Found> {
         None
     }
 }
@@ -78,13 +78,13 @@ pub fn paint(frame: &mut Frame, view: &View, sheet: &Sheet, styles: &Styles, sou
 struct Place<'a> {
     at: At,
     style: &'a Style,
-    look: Option<Look>,
+    look: Option<Found>,
     area: Box2,
 }
 
 impl Place<'_> {
     fn fill(&self) -> Option<u32> {
-        self.look.as_ref().and_then(|l| l.fill).or(self.style.fill).map(|c| c.rgb)
+        self.look.as_ref().and_then(|l| l.look.fill).or(self.style.fill).map(|c| c.rgb)
     }
 }
 
@@ -130,6 +130,13 @@ fn cells(frame: &mut Frame, view: &View, sheet: &Sheet, styles: &Styles, source:
             let area = if filled.is_some() { Box2::new(b.left - one, b.top - one, b.right, b.bottom) } else { Box2::new(b.left, b.top, b.right - one, b.bottom - one) };
             frame.fill(area.common(&clip), filled.unwrap_or(colours.paper));
         }
+        if let Some(bar) = place.look.as_ref().and_then(|l| l.bar) {
+            let b = place.area;
+            let length = ((b.width() - 3 * one) as f64 * bar.length) as i32;
+            // Not so strong that the number is lost on it
+            let colour = mix(filled.unwrap_or(colours.paper), bar.colour.rgb, 150);
+            frame.fill(Box2::new(b.left + one, b.top + one, b.left + one + length, b.bottom - 2 * one).common(&clip), colour);
+        }
     }
     // Texts that begin beside the window and reach into it
     let mut beside: Vec<Place> = Vec::new();
@@ -147,7 +154,7 @@ fn cells(frame: &mut Frame, view: &View, sheet: &Sheet, styles: &Styles, source:
     }
     let usual = |fill: Option<u32>| fill.map_or(colours.ink, |f| readable(f, colours));
     for place in &places {
-        let own = place.look.as_ref().and_then(|l| l.borders);
+        let own = place.look.as_ref().and_then(|l| l.look.borders);
         let borders = place.style.borders;
         if borders != Borders::default() {
             borders::draw(frame, view, place.area, clip, &borders, usual(None));
@@ -175,7 +182,7 @@ fn words(frame: &mut Frame, view: &View, sheet: &Sheet, source: &dyn Source, col
         return;
     }
     let mut style = place.style.to_owned();
-    if let Some(look) = &place.look {
+    if let Some(Found { look, .. }) = &place.look {
         style.font.bold = look.bold.unwrap_or(style.font.bold);
         style.font.italic = look.italic.unwrap_or(style.font.italic);
         style.font.strike = look.strike.unwrap_or(style.font.strike);

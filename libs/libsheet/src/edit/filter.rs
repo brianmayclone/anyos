@@ -75,7 +75,7 @@ fn hidden(book: &Workbook, sheet: &Sheet, filter: &Filter) -> Vec<u32> {
     hidden
 }
 
-fn fits(value: &Value, text: &str, how: Compare, wanted: &Value) -> bool {
+pub(crate) fn fits(value: &Value, text: &str, how: Compare, wanted: &Value) -> bool {
     use core::mem::discriminant;
     let same_kind = discriminant(value) == discriminant(wanted);
     let word = |v: &Value| if let Value::Text(t) = v { t.to_lowercase() } else { libnumfmt::exact(if let Value::Number(n) = v { *n } else { 0.0 }) };

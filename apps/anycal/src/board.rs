@@ -1,7 +1,7 @@
 //! The cells: a scrolled area with one canvas that always covers just what is seen.
 use crate::{app, fonts::Fonts, ui, writing};
 use alloc::{collections::BTreeMap, vec::Vec};
-use libsheet::{place::{COLUMNS, ROWS}, Area, At, Sheet, Workbook};
+use libsheet::{place::{COLUMNS, ROWS}, rules::{Facts, Found}, Area, At, Sheet, Workbook};
 use libsheetview::{paint::{Shown, Source}, Colours, Extras, Frame, Letters, Selection, View};
 
 /// Width of the scroll bars. Both are always there.
@@ -36,6 +36,8 @@ pub struct Board {
     pub stale: bool,
     left: BTreeMap<u32, Left>,
     frame: Vec<u32>,
+    /// For the formats that follow the values
+    facts: Facts,
     /// Points of the window
     seen: (u32, u32),
     all: (u32, u32),
@@ -48,11 +50,19 @@ struct Cells<'a> {
     book: &'a Workbook,
     sheet: &'a Sheet,
     language: &'a str,
+    facts: &'a Facts,
 }
 impl Source for Cells<'_> {
     fn shown(&self, at: At) -> Shown {
-        let s = libsheet::show::cell(self.book, self.sheet, at, self.language);
+        let mut s = libsheet::show::cell(self.book, self.sheet, at, self.language);
+        // A rule can also ask for another format of the number
+        if let Some(format) = self.look(at).and_then(|f| f.look.format) {
+            s = libsheet::show::Shown { frozen: s.frozen, ..libsheet::show::value(self.book, self.sheet.value(at), &format, self.language) };
+        }
         Shown { text: s.text, colour: s.colour, number: s.number, frozen: s.frozen }
+    }
+    fn look(&self, at: At) -> Option<Found> {
+        self.facts.look(self.book, self.sheet, at)
     }
 }
 
@@ -94,6 +104,7 @@ impl Board {
             stale: true,
             left: BTreeMap::new(),
             frame: Vec::new(),
+            facts: Facts::default(),
             seen: (0, 0),
             all: (0, 0),
             place: (-1, -1),
@@ -135,6 +146,7 @@ impl Board {
         let (scroll, book) = (self.view.scroll, a.doc.book());
         self.view = View::new(a.sheet(), &book.styles, self.zoom as u32 * self.scale / 100, true, &Fonts);
         self.view.size = (self.canvas.get_stride() as i32, self.canvas.get_height() as i32);
+        self.facts = Facts::new(book, a.sheet());
         self.stale = false;
         self.scroll_to(scroll);
     }
@@ -264,7 +276,7 @@ pub fn paint() {
     pixels.resize(width as usize * height as usize, 0);
     let book = a.doc.book();
     let Some(sheet) = book.sheet(a.sheet) else { return };
-    let cells = Cells { book, sheet, language: a.language };
+    let cells = Cells { book, sheet, language: a.language, facts: &board.facts };
     libsheetview::paint(&mut Frame::new(&mut pixels, width, height, &Fonts), &board.view, sheet, &book.styles, &cells, &colours(), &extras);
     board.canvas.copy_pixels_from(&pixels);
     board.frame = pixels;
