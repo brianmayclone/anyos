@@ -303,7 +303,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // child is published. An ordinary launch never receives these slots.
     let loaded = loaded.and_then(|result| {
         if let Some((_, filter)) = &inherited {
-            crate::syscall::windows::inherit_handles(pd_phys.as_u64(), info.i386, *filter)?;
+            crate::syscall::windows::inherit_handles(pd_phys.as_u64(), *filter)?;
         }
         Ok(result)
     });

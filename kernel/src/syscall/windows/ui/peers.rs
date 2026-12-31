@@ -445,7 +445,6 @@ fn query(pd: u64, hwnd: u64, out: u64) -> Result<(), u32> {
 /// the regular path, which also reports invalid handles.
 pub(super) fn geometry(pd: u64, nr: u32, hwnd: u64, ptr: u64) -> Option<u64> {
     if hwnd == 0 || hwnd >= HELPER_BASE
-        || scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386
         || desktop(pd, |d| root(d, hwnd).is_some())?
     {
         return None;

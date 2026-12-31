@@ -1007,13 +1007,14 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             return crate::task::scheduler::terminate_windows_child(a1 as u32, a2 as u32) as u64;
         }
         #[cfg(target_arch = "x86_64")]
-        priority::CLASS if a3 != 0 => return priority::throttling(a1, a2, a3 == 2),
-        #[cfg(target_arch = "x86_64")]
         priority::CLASS => {
             // 32-bit programs hand over the pseudo handle without its upper half.
             let narrow = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
             let handle = if narrow && a1 == 0xffff_ffff { NT_CURRENT_PROCESS } else { a1 };
-            return priority::class(handle, a2 as u32);
+            return match a3 {
+                0 => priority::class(handle, a2 as u32),
+                _ => priority::throttling(handle, a2, a3 == 2),
+            };
         }
         // WxePollIdle(0, NULL) reports the caller's first empty message
         // wait. Windowless GUI threads never poll a native surface.
@@ -1533,7 +1534,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             const HANDLE_TABLE: u64 = 58;
             let (status, size) = match a2 {
                 #[cfg(target_arch = "x86_64")]
-                HANDLE_TABLE if a1 == NT_CURRENT_PROCESS => write_handle_table(a3, a4),
+                HANDLE_TABLE if matches!(a1, NT_CURRENT_PROCESS | 0xffff_ffff) => write_handle_table(a3, a4),
                 _ => (nt_query_information_process(a1, a2, a3, a4), 48),
             };
             // The other known class is PROCESS_BASIC_INFORMATION.
