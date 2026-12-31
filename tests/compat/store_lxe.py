@@ -39,6 +39,7 @@ DETAIL_ACTION = (896, 167)
 def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
     """Use the file picker. Only the generated mismatch fixture may be approved."""
     check(not mismatch or install_dependencies, "mismatch requires the local file step")
+    start = guest.log.stat().st_size
     click(125, 105)
     guest.text(query)
     # First-run catalog and icon downloads can redraw the results.
@@ -85,8 +86,6 @@ def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
         guest.wait(rb"first_present tid=\d+ win=\d+ size=500x\d+", 10)
     else:
         time.sleep(2)
-        check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+",
-                            guest.log.read_bytes()), "unexpected alert after cancellation")
     outcome_image = "mismatch" if mismatch else "denied"
     guest.screenshot(outcome_image)
     from PIL import Image
@@ -105,7 +104,12 @@ def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
     guest.screenshot("retry")
     guest.key("esc")
     expected = 2 if install_dependencies else 1
-    check(len(re.findall(launch, guest.log.read_bytes())) == expected, "unexpected LXE invocation count")
+    log = guest.log.read_bytes()[start:]
+    check(len(re.findall(launch, log)) == expected, "unexpected LXE invocation count")
+    if not mismatch:
+        check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+", log),
+              "unexpected alert after cancellation")
+        check(b"lxe pkg: installed " not in log, "local package installed despite cancellation")
     outcome = "mismatched file rejected" if mismatch else "cancelled"
     print(f"PASS {query} {outcome} after {expected} LXE invocation(s), file picker reopened")
 
@@ -331,7 +335,7 @@ def main():
                 time.sleep(.3)
                 guest.enter("app store")
                 guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
-                time.sleep(1)
+                guest.wait(rb"first_present tid=\d+ win=\d+ size=400x\d+")
                 guest.allow()
                 guest.wait(rb"first_present tid=.*size=964x\d+")
                 time.sleep(1)
