@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use anyos_std::process::Thread;
 
-use crate::launcher_layout::{bundle_parts, fold};
+use crate::launcher_layout::{bundle_parts, fold, tell_apart};
 use crate::types::Icon;
 
 pub struct Program {
@@ -16,6 +16,8 @@ pub struct Program {
     /// Folder below /Applications, empty for most programs.
     pub folder: String,
     pub title: String,
+    /// The system that a program from elsewhere was made for, else empty.
+    pub made_for: &'static str,
     /// Translated and original name, folded for the search.
     pub names: [String; 2],
     pub keywords: String,
@@ -86,6 +88,9 @@ fn read() {
             .chain(anyos_std::icons::collect_personal_app_bundles())
             .map(describe).collect();
         found.sort_by(|a, b| a.names[0].cmp(&b.names[0]));
+        let names: Vec<_> = found.iter().map(|p| (p.title.as_str(), p.made_for)).collect();
+        let titles = tell_apart(&names);
+        for (program, title) in found.iter_mut().zip(titles) { program.title = title; }
         // Icons at the top of the panel come first.
         let mut wanted: Vec<(bool, String)> = found.iter().filter(|p| !known.contains(&p.path))
             .map(|p| (!p.folder.is_empty(), p.path.clone())).collect();
@@ -103,15 +108,19 @@ fn describe(path: String) -> Program {
     let (folder, file) = bundle_parts(&path);
     let folder = String::from(folder);
     let mut name = String::from(file.strip_suffix(".app").unwrap_or(file));
-    let mut keywords = String::new();
+    let (mut keywords, mut made_for) = (String::new(), "");
     let info = anyos_std::fs::read_to_vec(&alloc::format!("{}/Info.conf", path)).unwrap_or_default();
     for (key, value) in core::str::from_utf8(&info).unwrap_or("").lines().filter_map(|l| l.trim().split_once('=')) {
         match key.trim() {
             "name" if !value.trim().is_empty() => name = value.trim().into(),
             "keywords" => keywords = fold(value),
+            "lxe_desktop" => made_for = "Linux",
+            "wxe_link" => made_for = "Windows",
+            "axe_package" => made_for = "Android",
+            "mxe_exec" => made_for = "Mac",
             _ => {}
         }
     }
     let title = String::from(anyos_std::i18n::t(&name));
-    Program { names: [fold(&title), fold(&name)], path, folder, title, keywords }
+    Program { names: [fold(&title), fold(&name)], path, folder, title, made_for, keywords }
 }
