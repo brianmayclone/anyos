@@ -87,9 +87,12 @@ unsafe extern "win64" fn name(wish: *const [u32; 3]) -> u64 {
     engine(|e| e.driver_name(ours, flags & 1 != 0)).flatten().unwrap_or(0)
 }
 unsafe extern "win64" fn keep(wish: *const [u32; 3], out: *mut u64) -> u64 {
-    let Some([ours, _, flags]) = copy(wish).filter(|_| !out.is_null()) else { return 0 };
+    let Some([ours, kind, flags]) = copy(wish).filter(|_| !out.is_null()) else { return 0 };
     let name = engine(|e| e.keep_name(ours, flags & 1 != 0)).flatten().unwrap_or(0);
     out.write_unaligned(if name == 0 { 0 } else { ours.into() });
+    if TOLD.fetch_add(1, Ordering::Relaxed) < MOST {
+        crate::serial_println!("NT display: driver asks for {:#x} of kind {}, flags {:#x}: {:#x}", ours, kind, flags, name);
+    }
     name
 }
 /// The argument is larger than a register, so its address comes.

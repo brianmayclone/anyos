@@ -131,6 +131,18 @@ impl Ground for Kernel {
         let status = all.get(function).map_or(UNSUPPORTED, |run| unsafe { call!(run, handle, argument) as u32 });
         if trace::on() {
             unsafe { tablelog::after(&function, argument, table) };
+            // The first element of the list of memory, which both have at another place
+            let list = match function {
+                Place::CreateAllocation => 2,
+                Place::OpenAllocation => 1,
+                _ => 0,
+            };
+            if list != 0 {
+                let list = unsafe { *(argument as *const u64).add(list) } as *const [u64; 11];
+                let words = if list.is_null() { 0 } else if matches!(function, Place::CreateAllocation) { 11 } else { 4 };
+                let all = unsafe { core::slice::from_raw_parts(if words == 0 { core::ptr::NonNull::dangling().as_ptr() } else { list.cast::<u64>() }, words) };
+                crate::serial_println!("NT display: {:?} of {:x?}", function, all);
+            }
         }
         if shown {
             trace::left(&function, status);
