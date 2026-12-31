@@ -211,9 +211,11 @@ pub(super) unsafe fn request(object: u64, stack: *const u8) -> Option<u32> {
             let (at, bytes): (u32, u32) = (field(stack, 0x18), field(stack, 0x20));
             if space != 0 || out.is_null() { INVALID } else { get(entry, 0, out, at, bytes); OK }
         }
+        // IRP_MN_QUERY_CAPABILITIES
+        0x091b => capabilities(entry, field(stack, 0x08)),
         0x000e => control(field(stack, 0x18)),
         _ => {
-            crate::serial_verbose_println!("NT display: request {:#x} to a PCI device is not supported", kind);
+            crate::serial_println!("NT display: request {:#x} to a PCI device is not supported", kind);
             UNSUPPORTED
         }
     })
@@ -223,6 +225,19 @@ pub(super) unsafe fn request(object: u64, stack: *const u8) -> Option<u32> {
 pub(super) fn control(code: u32) -> u32 {
     crate::serial_println!("NT display: request {:#x} to a device is not supported", code);
     if code >> 16 == 0x32 { NO_REQUEST } else { UNSUPPORTED }
+}
+/// DEVICE_CAPABILITIES: on while the system runs, off in every other state.
+unsafe fn capabilities(entry: u64, out: *mut u8) -> u32 {
+    if out.is_null() || field::<u16>(out, 0) < 0x40 {
+        return INVALID;
+    }
+    let p = &(*(entry as *const Entry)).device;
+    set(out, 0x08, u32::from(p.device) << 16 | u32::from(p.function));
+    for state in 0..7 {
+        // Working is the state 1 of the system and of the device.
+        set(out, 0x10 + state * 4, [0u32, 1, 4, 4, 4, 4, 4][state]);
+    }
+    OK
 }
 /// BUS_INTERFACE_STANDARD of the PCI bus
 unsafe fn interface(entry: u64, guid: *const u8, out: *mut u8, size: u16, version: u16) -> u32 {
@@ -235,6 +250,9 @@ unsafe fn interface(entry: u64, guid: *const u8, out: *mut u8, size: u16, versio
         set(out, 0x08, entry);
         set(out, 0x30, put as *const () as usize);
         set(out, 0x38, get as *const () as usize);
+    } else {
+        let id: [u8; 16] = field(guid, 0);
+        crate::serial_println!("NT display: interface {:02x?} is not there ({:#x})", id, status);
     }
     status
 }

@@ -6,7 +6,7 @@ use super::{
     adapter::{self, Adapter},
     requests, vidpn,
 };
-use super::super::{context, objects, storport::set, wdf::call};
+use super::super::{calls, context, objects, storport::set, wdf::call};
 use crate::drivers::pci;
 use core::sync::atomic::Ordering;
 
@@ -162,7 +162,12 @@ pub(super) unsafe fn fill(p: *mut u8, handle: u64) {
     set(p, 0, at::BYTES as u32);
     set(p, 4, abi::INTERFACE);
     set(p, at::HANDLE, handle);
-    let place = |i: usize, f: *const ()| set(p, at::FUNCTIONS + i * 8, f as u64);
+    let place = |i: usize, f: *const ()| {
+        // Notices of interrupts come too often to be listed.
+        let quiet = matches!(i, at::NOTIFY_INTERRUPT | at::NOTIFY_DPC | at::QUEUE_DPC | at::SYNCHRONIZE);
+        let name = alloc::format!("DxgkCb {}", i);
+        set(p, at::FUNCTIONS + i * 8, if quiet { f as u64 } else { calls::follow_found(&name, f as u64) });
+    };
     macro_rules! missing { ($($i:literal,)*) => { [$(unsupported::<$i> as *const ()),*] } }
     #[rustfmt::skip]
     let missing: [*const (); at::ENTRIES] = missing![

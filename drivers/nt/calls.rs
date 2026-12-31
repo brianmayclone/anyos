@@ -48,18 +48,31 @@ core::arch::global_asm!(
     "popq %r8",
     "popq %r9",
     "jmpq *%rax",
+    // Back from a function. Its result stays in rax.
+    ".balign 16",
+    "nt_call_return:",
+    "pushq %rax",
+    "subq $40, %rsp",
+    "movq %rax, %rcx",
+    "call {answer}",
+    "addq $40, %rsp",
+    "movq %rax, %r11",
+    "popq %rax",
+    "jmpq *%r11",
     entries = const ENTRIES,
     show = sym show,
+    answer = sym answer,
     options(att_syntax)
 );
 extern "C" {
     static nt_call_entries: u8;
+    static nt_call_return: u8;
     static __text_end: u8;
 }
 
 /// Name the call and return where it goes. `stack` holds the four arguments
 /// in registers, the return address, their room and the further arguments.
-unsafe extern "win64" fn show(number: u32, stack: *const u64) -> u64 {
+unsafe extern "win64" fn show(number: u32, stack: *mut u64) -> u64 {
     let (name, target) = {
         let list = IMPORTS.lock();
         let import = &list[number as usize];
@@ -75,41 +88,51 @@ unsafe extern "win64" fn show(number: u32, stack: *const u64) -> u64 {
             name, a(0), a(1), a(2), a(3), a(9), a(10), a(4)
         );
         // The text a driver writes for its developers often names the reason.
-        if name == "RtlInitUnicodeString" && a(1) != 0 {
-            let units = (0..80).map(|i| (a(1) as *const u16).add(i).read_unaligned()).take_while(|u| *u != 0);
-            let text: String = char::decode_utf16(units).map(|c| c.unwrap_or('?')).collect();
-            crate::serial_println!("NT call   name {}", text);
-        }
-        if name == "EtwWrite" && a(3) <= 16 && a(9) != 0 {
-            event(a(1) as *const u16, a(9) as *const [u64; 2], a(3) as usize);
-        }
         if name == "_vsnprintf_s" {
             let format = core::ffi::CStr::from_ptr(a(3) as *const core::ffi::c_char);
             crate::serial_println!("NT call   text {}", String::from_utf8_lossy(format.to_bytes()).trim_end());
         }
     }
+    // Functions with an underscore may leave the code of their caller.
+    if !name.starts_with('_') && ANSWERS.load(Ordering::Relaxed) < LINES {
+        let tid = crate::task::scheduler::current_tid();
+        OPEN.lock().push(Open { tid, number, back: stack.add(4).read() });
+        stack.add(4).write(&raw const nt_call_return as u64);
+    }
     target
 }
 
-/// What a driver reports to the event log: its number and the start of its data
-unsafe fn event(descriptor: *const u16, data: *const [u64; 2], count: usize) {
-    let mut line = alloc::format!("NT call   event {}", if descriptor.is_null() { 0 } else { descriptor.read() });
-    for i in 0..count {
-        let [at, bytes] = data.add(i).read();
-        let bytes = (bytes as u32).min(96) as usize;
-        if at == 0 || bytes == 0 {
-            continue;
-        }
-        let raw = core::slice::from_raw_parts(at as *const u8, bytes);
-        let text = raw.iter().take_while(|b| **b != 0).count();
-        if text > 3 && raw[..text].iter().all(|b| (32..127).contains(b)) {
-            line += &alloc::format!(" \"{}\"", String::from_utf8_lossy(&raw[..text]));
-        } else {
-            line.push(' ');
-            raw.iter().for_each(|b| line += &alloc::format!("{:02x}", b));
+/// A call whose answer is not there yet
+struct Open {
+    tid: u32,
+    number: u32,
+    back: u64,
+}
+static OPEN: Spinlock<Vec<Open>> = Spinlock::new(Vec::new());
+static ANSWERS: AtomicU32 = AtomicU32::new(0);
+
+/// A function returns: name it if it failed, and say where the driver goes on.
+unsafe extern "win64" fn answer(value: u64) -> u64 {
+    let tid = crate::task::scheduler::current_tid();
+    let call = {
+        let mut open = OPEN.lock();
+        // Calls of one thread end in reverse order.
+        let last = open.iter().rposition(|c| c.tid == tid);
+        last.map(|i| open.remove(i))
+    };
+    let Some(call) = call else { super::context::finish() };
+    let high = value >> 32;
+    let failed = (high == 0 || high == 0xffff_ffff) && (0xc000_0000..0xc100_0000).contains(&(value as u32));
+    // An address that is missing
+    const GIVES: [&str; 8] =
+        ["ExAllocate", "MmAllocate", "MmMap", "IoAllocate", "IoBuild", "IoGetAttached", "MmGetSystem", "MmGetPhysical"];
+    if failed || value == 0 {
+        let name = IMPORTS.lock()[call.number as usize].name.clone();
+        if (failed || GIVES.iter().any(|g| name.starts_with(g))) && ANSWERS.fetch_add(1, Ordering::Relaxed) < LINES {
+            crate::serial_println!("NT answer {} {:#x} to {:#x}", name, value, call.back);
         }
     }
-    crate::serial_println!("{}", line);
+    call.back
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -126,7 +149,14 @@ pub(super) fn follow(name: &str, target: u64) -> u64 {
     let mut list = IMPORTS.lock();
     // The first gets its argument in a register that a call may change. The
     // others come between all calls and say nothing.
-    const QUIET: [&str; 9] = [
+    // Reading its hundreds of settings slows down the start of a card.
+    const QUIET: [&str; 33] = [
+        "ZwClose", "ZwOpenKey", "ZwQueryValueKey", "IoOpenDeviceRegistryKey", "IoOpenDriverRegistryKey",
+        "RtlCopyUnicodeString", "RtlAppendUnicodeToString", "RtlAppendUnicodeStringToString", "EtwWrite",
+        "KeSetPriorityThread", "KeQueryPriorityThread", "ExReleaseResourceLite", "ExAcquireResourceExclusiveLite",
+        "ExAcquireResourceSharedLite", "KeReleaseSpinLock", "KeAcquireSpinLockRaiseToDpc", "RtlCompareMemory",
+        "RtlCaptureStackBackTrace", "KeAcquireSpinLockAtDpcLevel", "KeReleaseSpinLockFromDpcLevel",
+        "ExAllocatePool2", "ExFreePoolWithTag", "KeQueryTimeIncrement", "RtlInitUnicodeString",
         "__chkstk",
         "KeGetCurrentIrql", "KfRaiseIrql", "KeLowerIrql", "KeGetCurrentProcessorNumberEx", "PsGetCurrentProcessId",
         "KeEnterCriticalRegion", "KeLeaveCriticalRegion", "KeQueryPerformanceCounter",
