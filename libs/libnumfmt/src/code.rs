@@ -2,7 +2,7 @@
 use alloc::{string::String, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Part {
+pub enum Part {
     /// A letter that is shown as it is
     Letter(char),
     /// `0`, `#` or `?`
@@ -37,7 +37,7 @@ pub(crate) enum Part {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Test {
+pub enum Test {
     Less(f64),
     LessEqual(f64),
     Equal(f64),
@@ -47,6 +47,7 @@ pub(crate) enum Test {
 }
 
 impl Test {
+    /// Whether a number meets the condition.
     pub fn fits(self, number: f64) -> bool {
         match self {
             Test::Less(n) => number < n,
@@ -60,7 +61,7 @@ impl Test {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Section {
+pub struct Section {
     pub parts: Vec<Part>,
     pub colour: Option<u32>,
     pub test: Option<Test>,
@@ -94,7 +95,8 @@ pub fn decimals(code: &str) -> Option<usize> {
     Some(point.map_or(0, |at| parts[at..].iter().take_while(|p| !matches!(p, Part::Exponent(_))).filter(|p| matches!(p, Part::Digit(_))).count()))
 }
 
-pub(crate) fn parse(code: &str) -> Vec<Section> {
+/// The parts of a format, one section for each `;`, at most four.
+pub fn parse(code: &str) -> Vec<Section> {
     let code: String = code.chars().take(LONGEST).collect();
     let mut sections = Vec::new();
     let mut section = Section::default();
