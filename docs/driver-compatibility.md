@@ -2415,7 +2415,7 @@ Requires modern PCI capabilities including on transitional devices. Guest networ
 - **Device IDs** `1AF4:1000`, `1AF4:1041`
 - **License** MIT
 - **Source** [kernel/src/drivers/network/virtio_net.rs](../kernel/src/drivers/network/virtio_net.rs)
-- **Evidence** [tests/network/replug.py](../tests/network/replug.py), [tests/network/download.py](../tests/network/download.py), [tests/power/README.md](../tests/power/README.md)
+- **Evidence** [tests/network/replug.py](../tests/network/replug.py), [tests/network/download.py](../tests/network/download.py), [tests/drivers/virtio_link.rs](../tests/drivers/virtio_link.rs), [tests/power/README.md](../tests/power/README.md)
 
 <a id="driver-net-windows-ndis"></a>
 ### Windows NDIS 6 drivers
