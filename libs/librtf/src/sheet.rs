@@ -104,7 +104,7 @@ impl Reader<'_> {
             }
             skip = 0;
         }
-        let name: String = name.split(';').next().unwrap_or("").trim().chars().take(200).collect();
+        let name: String = name.split(';').next().unwrap_or("").trim().chars().filter(|c| !c.is_control()).take(200).collect();
         let format = self.listed_format();
         Some(SheetStyle { number, kind, name, based, next, format, style: self.state.style })
     }

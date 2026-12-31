@@ -209,8 +209,13 @@ fn join_rows(table: &mut Table) {
         let starts: Vec<usize> = table.starts(number).map(|s| s.0).collect();
         let mut open = Vec::new();
         for (start, cell) in starts.into_iter().zip(&mut table.rows[number].cells) {
-            if cell.merge == Merge::Above && !above.contains(&(start, cell.span)) {
+            // Text in such a cell would not be seen, so it stays a cell of its own.
+            let silent = cell.blocks.iter().all(|b| matches!(b, Block::Paragraph(p) if p.is_empty()));
+            if cell.merge == Merge::Above && !(silent && above.contains(&(start, cell.span))) {
                 cell.merge = Merge::None;
+            }
+            if cell.merge == Merge::Above {
+                cell.blocks = alloc::vec![empty_paragraph()];
             }
             if cell.merge != Merge::None {
                 open.push((start, cell.span));
