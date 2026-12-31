@@ -1,0 +1,22 @@
+//! The core of anyCal: workbooks with cells, formulas and their results. It knows no
+//! file format and no window. Readers fill a [`Workbook`] with its `load_…`
+//! functions, programs change it with [`edit`], and `calc` keeps the results right.
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+extern crate alloc;
+
+pub mod calc;
+pub mod chart;
+pub mod formula;
+pub mod place;
+pub mod sheet;
+pub mod style;
+pub mod value;
+pub mod workbook;
+
+pub use formula::{Formula, Grammar};
+pub use place::{Area, At};
+pub use sheet::{Cell, Sheet, SheetId};
+pub use style::{Style, StyleId};
+pub use value::{Error, Value};
+pub use workbook::Workbook;
