@@ -218,6 +218,9 @@ pub fn fill(page: usize, object: usize) {
             });
             a.field = Some(Field { page, note: Some(object), covers: true, area: note.area, text: field.value, control: Control::List(list), form: Some(false), line: None });
             follow();
+            if let Some(field) = &a.field {
+                field.control.any().focus();
+            }
         }
         FieldKind::Other => {}
     }

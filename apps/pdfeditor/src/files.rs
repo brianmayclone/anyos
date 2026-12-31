@@ -49,8 +49,10 @@ pub fn open(path: &str) {
     }
     document.substitutes = substitutes();
     document.file_mut().jpeg = Some(jpeg);
+    let mut editor = Editor::new(document);
+    editor.show_values();
     let a = app();
-    a.doc = Some(Doc { editor: Editor::new(document), path: path.into(), name: name_of(path).into(), agreed: false });
+    a.doc = Some(Doc { editor, path: path.into(), name: name_of(path).into(), agreed: false });
     a.paint.forget(true);
     a.thumbs.choose(Vec::new());
     a.thumbs.pages_changed();

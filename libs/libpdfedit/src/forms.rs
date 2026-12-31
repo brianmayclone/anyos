@@ -141,6 +141,33 @@ impl Editor {
         true
     }
 
+    /// Some files only name the values and leave the drawing to the reader.
+    /// Call it once after opening. It is no step to undo.
+    pub fn show_values(&mut self) {
+        if !self.can_change() {
+            return;
+        }
+        let all: Vec<usize> = (0..self.document.pages().len()).flat_map(|p| self.document.annotations(p)).take(5000).collect();
+        for w in all {
+            let looks = self.document.file();
+            if *looks.entry(looks.entry(self.object(w), "AP"), "N") != Value::Null {
+                continue;
+            }
+            let Some(field) = self.field(w).filter(|f| !f.value.is_empty()) else { continue };
+            let shown = match &field.kind {
+                FieldKind::Text { .. } => field.value.clone(),
+                FieldKind::Choice(options) => options.iter().find(|o| o.0 == field.value).map_or(field.value.clone(), |o| o.1.clone()),
+                _ => continue,
+            };
+            let Some(look) = self.field_look(w, &shown, field.kind == FieldKind::Text { lines: true }) else { continue };
+            let form = self.write_look(look, 1., false);
+            let mut value = self.object(w).clone();
+            put(&mut value, "AP", dictionary([("N", link(form))]));
+            self.set(w, Some(value));
+        }
+        self.now = Default::default();
+    }
+
     /// Ticks a box or takes the tick away. Of several round ones only one is on.
     pub fn tick(&mut self, widget: usize) -> bool {
         let Some(field) = self.field(widget).filter(|f| self.can_change() && !f.read_only) else { return false };
