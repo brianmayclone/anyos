@@ -1,0 +1,25 @@
+[package]
+name = "libpdfedit"
+version = "0.1.0"
+edition = "2021"
+description = "Changes PDF files: notes, pages, forms and text, with undo and saving behind the original"
+
+[features]
+# Tests and tools on the development machine.
+host = ["libpdf/host"]
+
+[dependencies]
+libpdf = { path = "../libpdf" }
+libzip = { path = "../libzip", features = ["embedded"] }
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
+
+[workspace]
