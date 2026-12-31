@@ -6,8 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Graphics drivers
 
-- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. In virtual machines the display changes to such a driver and back while anyOS runs, and your windows stay open. If the driver fails, the former display returns. On a real graphics card that shows the picture while the computer starts, the driver is only stored for now and not in use. (#3105)
-- For an additional graphics card anyOS asks once before it uses the maker's driver for the first time. If the screen stays dark, turn the computer off and on again: the previous display comes back, and anyOS says so. Device Manager shows the state and switches the driver on and off. A GeForce RTX 5090 starts without the question. (#3105)
+- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. In virtual machines the display changes to such a driver and back while anyOS runs, and your windows stay open. If the driver fails, the former display returns. On real graphics cards the driver is only stored for now and not in use. (#3105)
 
 ### anyPage
 

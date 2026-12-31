@@ -22,9 +22,16 @@ pub enum Rule {
 pub fn virtual_card(vendor: u16) -> bool {
     matches!(vendor, 0x1234 | 0x1414 | 0x15ad | 0x1af4 | 0x1b36 | 0x80ee)
 }
-/// The one place that decides which cards start by themselves. A real card is
-/// in the list only after its driver has run on it.
-pub fn rule([vendor, device]: [u16; 2]) -> Rule {
+/// Whether drivers of real cards start at all. Off until the way back to the former
+/// display is proven for them. Until then their drivers are only stored.
+const REAL_CARDS: bool = false;
+/// The one place that decides which cards start by themselves
+pub fn rule(card: [u16; 2]) -> Rule {
+    if REAL_CARDS || virtual_card(card[0]) { rule_for(card) } else { Rule::Never }
+}
+/// What holds for each card once real ones may start. A real card starts by itself
+/// only after its driver has run on it.
+fn rule_for([vendor, device]: [u16; 2]) -> Rule {
     match (vendor, device) {
         _ if virtual_card(vendor) => Rule::Itself,
         // GeForce RTX 5090
@@ -245,7 +252,7 @@ mod tests {
     const TWO: [u8; 32] = [2; 32];
 
     fn step(kept: &Kept, card: [u16; 2], sum: &[u8; 32]) -> Step {
-        next(rule(card), kept, card, sum)
+        next(rule_for(card), kept, card, sum)
     }
     fn started(kept: &Kept, card: [u16; 2], sum: &[u8; 32]) -> Record {
         match step(kept, card, sum) {
@@ -262,12 +269,21 @@ mod tests {
 
     #[test]
     fn each_maker_has_its_rule() {
-        assert_eq!(rule(RTX), Rule::Itself);
+        assert_eq!(rule_for(RTX), Rule::Itself);
         for card in [[0x10de, 0x2684], [0x1002, 0x744c], INTEL, [0x8086, 0x56a0]] {
-            assert_eq!(rule(card), Rule::Asked, "{card:x?}");
+            assert_eq!(rule_for(card), Rule::Asked, "{card:x?}");
         }
         assert!([0x1af4, 0x1b36, 0x1234, 0x15ad, 0x80ee].iter().all(|v| rule([*v, 1]) == Rule::Itself));
-        assert!([0x102b, 0x1022, 0xffff, 0].iter().all(|v| rule([*v, 0x2b85]) == Rule::Never));
+        assert!([0x102b, 0x1022, 0xffff, 0].iter().all(|v| rule_for([*v, 0x2b85]) == Rule::Never));
+    }
+    #[test]
+    fn no_answer_starts_a_real_card_while_they_are_off() {
+        for card in [RTX, INTEL, [0x1002, 0x744c], [0x102b, 1]] {
+            assert_eq!(rule(card), Rule::Never);
+            for kept in [Kept::Nothing, Kept::Broken, yes(card)] {
+                assert_eq!(next(rule(card), &kept, card, &ONE), Step::Never);
+            }
+        }
     }
     #[test]
     fn only_an_answer_starts_cards_that_ask() {

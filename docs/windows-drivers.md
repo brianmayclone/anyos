@@ -439,7 +439,10 @@ drivers with 3D for `FULL_STARTS`.
   asked.
 - `attempts::rule` is the one place that says which cards start by themselves:
   those of virtual machines and the GeForce RTX 5090. Other cards of NVIDIA,
-  AMD and Intel need a yes once, all others only store a driver. `driverctl
+  AMD and Intel need a yes once, all others only store a driver. At present
+  `REAL_CARDS` switches this off: drivers of real cards are only stored,
+  and nobody is asked. Only the test `driverctl package-try`, which an
+  administrator starts by hand, does not look at the rule. `driverctl
   graphics-use on|off|later BB:DD.F` gives the answer.
 - A driver has passed once it has drawn and answered for 30 seconds. If the
   computer stops before that, this version does not start by itself again. If it
