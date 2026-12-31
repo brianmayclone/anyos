@@ -168,7 +168,7 @@ fn search_goes_on_in_steps() {
 fn form(signed: bool) -> PdfPages {
     let code = "BT /F1 12 Tf 20 150 Td (Stadt am Fluss) Tj 0 -20 Td (Stadtplan der stadt) Tj ET";
     let objects = [
-        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R] /DA (0 g /Helv 0 Tf) >> >>".into(),
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R] /DA (0 g /Helv 0 Tf) >> /Perms << /DocMDP 8 0 R >> >>".into(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> >> >>".into(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Contents 4 0 R /Annots [5 0 R 6 0 R 7 0 R] >>".into(),
         format!("<< /Length {} >>\nstream\n{code}\nendstream", code.len()),
@@ -229,8 +229,11 @@ fn a_line_changes_and_asks_for_another_font() {
         assert!(q.detail.contains('Ł'));
     };
     again(&mut p);
-    p.answer(false);
+    // What was written comes back.
+    assert_eq!(p.answer(false).edit.unwrap().text, "Łódź am Fluss");
     assert_eq!(text(&p), "Köln am Fluss\nStadtplan der stadt");
+    p.edited("Köln am Fluss");
+    assert!(matches!(p.finish(), Finish::Done));
     again(&mut p);
     p.answer(true);
     assert_eq!(text(&p), "Łódź am Fluss\nStadtplan der stadt");
@@ -283,4 +286,40 @@ fn text_is_marked() {
     let v = p.editor().note(note.object).unwrap().area;
     drag(&mut p, 0, [40., 66.], [90., 120.]);
     assert_eq!(p.editor().note(note.object).unwrap().area, v);
+}
+
+#[test]
+fn a_yes_does_what_was_asked_for() {
+    let mut e = Editor::new(load(form(true).save().unwrap()));
+    let n = e.add_note(0, Shape::Box { kind: Kind::Square, area: [150., 100., 200., 140.] }, &Style::default()).unwrap();
+    let data = e.save().unwrap();
+    let new = || {
+        let mut p = PdfPages::new(load(data.clone()), same);
+        click(&mut p, [175., 80.]);
+        assert_eq!(p.note().unwrap().object, n);
+        p
+    };
+    let mut p = new();
+    assert!(drag(&mut p, 0, [175., 80.], [205., 80.]).ask.is_some() && !p.is_changed());
+    p.answer(true);
+    assert!((p.note().unwrap().area[0] - new().note().unwrap().area[0] - 30.).abs() < 1.);
+    let mut p = new();
+    assert!(p.restyle(|s| s.width = 7.).ask.is_some());
+    p.answer(true);
+    assert_eq!(p.note().unwrap().style.width, 7.);
+    let mut p = new();
+    assert!(p.delete().ask.is_some());
+    p.answer(true);
+    assert!(p.editor().note(n).is_none() || p.editor().notes(0).iter().all(|m| m.object != n));
+    let mut p = new();
+    p.pointer(mouse(PointerKind::Double, 0, [25., 46.]));
+    assert!(p.mark(Kind::Underline).ask.is_some());
+    p.answer(false);
+    assert!(!p.is_changed() && p.mark(Kind::Underline).ask.is_some());
+    p.answer(true);
+    assert_eq!(p.note().unwrap().kind, Kind::Underline);
+    let mut p = new();
+    p.pointer(mouse(PointerKind::Double, 0, [25., 46.]));
+    assert!(p.edit().ask.is_some());
+    assert_eq!(p.answer(true).edit.unwrap().text, "Stadt am Fluss");
 }

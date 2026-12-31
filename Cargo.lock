@@ -2476,6 +2476,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpdfdesk"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libimage_client",
+ "libpages",
+ "libpdf",
+ "libpdfpages",
+ "libpdfraster",
+]
+
+[[package]]
 name = "libpdfedit"
 version = "0.1.0"
 dependencies = [
@@ -3364,11 +3377,8 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
- "libimage_client",
  "libpages",
- "libpdf",
- "libpdfpages",
- "libpdfraster",
+ "libpdfdesk",
  "libprint",
 ]
 

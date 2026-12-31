@@ -7,11 +7,8 @@ edition = "2021"
 anyos_std = { path = "../../libs/stdlib" }
 dynlink = { path = "../../libs/dynlink" }
 libanyui_client = { path = "../../libs/libanyui_client" }
-libimage_client = { path = "../../libs/libimage_client" }
 libpages = { path = "../../libs/libpages" }
-libpdfpages = { path = "../../libs/libpdfpages" }
-libpdf = { path = "../../libs/libpdf" }
-libpdfraster = { path = "../../libs/libpdfraster" }
+libpdfdesk = { path = "../../libs/libpdfdesk" }
 libprint = { path = "../../libs/libprint" }
 
 [profile.dev]

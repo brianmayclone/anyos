@@ -243,11 +243,7 @@ impl PdfPages {
                 if from == to {
                     return Reaction::redraw();
                 }
-                if let Some(ask) = self.ask_first(None) {
-                    return ask;
-                }
-                self.editor.place_note(object, to);
-                Reaction::subject()
+                self.place(page, object, to)
             }
             Drag::Shape { page, kind, from, to } => {
                 if (to[0] - from[0]).abs().max((to[1] - from[1]).abs()) < 4. * self.reach {
@@ -297,17 +293,12 @@ impl PdfPages {
         };
         let Some((page, object)) = self.note else { return Reaction::default() };
         let Some(note) = self.editor.note(object).filter(|n| !n.locked && !matches!(n.kind, Kind::Highlight | Kind::Underline | Kind::Strike)) else { return Reaction::redraw() };
-        if let Some(ask) = self.ask_first(None) {
-            return ask;
-        }
         let step = if key.shift { 10. } else { 1. };
         let m = self.view(page);
         let b = from_page(m, note.area);
         let b = [b[0] + x * step, b[1] + y * step, b[2] + x * step, b[3] + y * step];
         let to = self.box_to_file(page, b);
-        self.editor.place_note(object, to);
-        self.touch(page);
-        Reaction { reveal: Some((page, b)), ..Reaction::subject() }
+        self.place(page, object, to).and(Reaction { reveal: Some((page, b)), ..Default::default() })
     }
     /// Puts the tool down and chooses nothing.
     pub fn put_down(&mut self) {

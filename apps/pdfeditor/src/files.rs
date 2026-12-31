@@ -1,10 +1,9 @@
 //! Opening, saving and printing.
-use crate::{app, changed, dialogs, ui, Doc, HOST};
-use anyos_std::i18n::{t, tf};
+use crate::{app, changed, dialogs, ui, Doc};
+use anyos_std::i18n::t;
 use anyos_std::{fs, String, Vec};
-use libpdf::{font, Document, Substitutes};
 use libpages::Paged;
-use libpdfpages::PdfPages;
+use libpdfdesk::Desk;
 use ui::Widget;
 
 fn name_of(path: &str) -> &str {
@@ -14,20 +13,9 @@ fn warn(text: &str) {
     ui::MessageBox::show(ui::MessageBoxType::Warning, text, None);
 }
 
-/// Fonts of the system for files that do not bring their own.
-fn substitutes() -> Substitutes {
-    let load = |name: &str| fs::read_to_vec(&anyos_std::format!("/System/fonts/{name}.ttf")).ok().and_then(font::load);
-    let (serif, mono) = (load("eb-garamond"), load("jetbrains-mono"));
-    Substitutes {
-        sans: [load("inter-regular"), load("inter-bold"), load("inter-italic"), load("inter-bold")],
-        serif: core::array::from_fn(|_| serif.clone()),
-        mono: core::array::from_fn(|_| mono.clone()),
-        symbols: load("dejavu-sans"),
-    }
-}
-
 pub fn open_dialog() {
-    if let Some(path) = choose(t("Open PDF file"), "pdf") {
+    let panel = ui::FilePanel { owner: app().win.id(), files: true, folder: folder(), title: t("Open PDF file"), kinds: "pdf", ..Default::default() };
+    if let Some(path) = panel.run().into_iter().next() {
         open(&path);
     }
 }
@@ -35,25 +23,15 @@ pub fn open_dialog() {
 fn folder() -> &'static str {
     app().doc.as_ref().and_then(|d| d.path.rsplit_once('/')).map_or("", |p| p.0)
 }
-fn choose(title: &str, kinds: &str) -> Option<String> {
-    ui::FilePanel { owner: app().win.id(), files: true, folder: folder(), title, kinds, ..Default::default() }.run().into_iter().next()
-}
-
 pub fn open(path: &str) {
     let Ok(data) = fs::read_to_vec(path) else { return warn(t("This file could not be read.")) };
-    let Some(mut document) = Document::open(data) else { return warn(t("This is not a PDF file.")) };
-    if document.is_locked() {
-        return warn(t("This PDF file is protected with a password. It cannot be opened yet."));
-    }
-    if document.pages().is_empty() {
-        return warn(t("This PDF file is damaged and has no pages."));
-    }
-    document.substitutes = substitutes();
-    document.file_mut().jpeg = Some(jpeg);
+    let pdf = match Desk::read(data) {
+        Ok(pdf) => pdf,
+        Err(refused) => return warn(refused.text()),
+    };
     let a = app();
-    let doc = a.doc.insert(Doc { pdf: PdfPages::new(document, t), path: path.into(), name: name_of(path).into() });
-    a.find.set_text("");
-    a.again = None;
+    let doc = a.doc.insert(Doc { pdf, path: path.into(), name: name_of(path).into() });
+    a.bar.opened();
     a.view.opened(&doc.pdf);
     a.view.thumbs.show(a.view.thumbs.is_visible());
     changed();
@@ -118,40 +96,6 @@ pub fn leave(then: fn()) {
     }
 }
 
-pub fn add_pages() {
-    let Some(path) = choose(t("Add pages from a file…"), "pdf") else { return };
-    let Ok(data) = fs::read_to_vec(&path) else { return warn(t("This file could not be read.")) };
-    let a = app();
-    let at = a.view.chosen().last().map_or(0, |p| p + 1);
-    let Some(doc) = &mut a.doc else { return };
-    match doc.pdf.insert_file(at, data) {
-        Some((count, done)) => {
-            HOST.react(done);
-            a.view.thumbs.choose((at..at + count).collect());
-            changed();
-        }
-        None => warn(t("The pages of this file cannot be added.")),
-    }
-}
-
-pub fn extract() {
-    let a = app();
-    let Some(doc) = &a.doc else { return };
-    let pages = a.view.chosen();
-    let stem = doc.name.rsplit_once('.').map_or(doc.name.as_str(), |n| n.0);
-    let name = tf("{} – page {}.pdf", &[&stem, &(pages[0] + 1)]);
-    let Some(path) = ask_place(&name) else { return };
-    if path == doc.path {
-        return warn(t("Choose another name, or the open file would be replaced."));
-    }
-    match doc.pdf.extract(&pages) {
-        Some(data) => {
-            write(&path, &data);
-        }
-        None => warn(t("The changes could not be written. The file was not changed.")),
-    }
-}
-
 pub fn print() {
     let a = app();
     let Some(doc) = &a.doc else { return };
@@ -166,47 +110,4 @@ pub fn print() {
             }
         }
     });
-}
-
-pub fn insert_picture() {
-    let Some(path) = choose(t("Insert picture"), "png,jpg,jpeg,gif,bmp,webp,tif,tiff") else { return };
-    let Some(picture) = read_picture(&path) else { return warn(t("This file is not a supported picture.")) };
-    let a = app();
-    let page = a.view.page();
-    let Some(doc) = &mut a.doc else { return };
-    HOST.react(doc.pdf.add_picture(page, a.view.seen_part(page), &picture));
-}
-
-fn jpeg(data: &[u8], width: usize, height: usize) -> Option<Vec<u32>> {
-    let info = libimage_client::probe(data).filter(|i| (i.width as usize, i.height as usize) == (width, height))?;
-    let mut points = anyos_std::vec![0u32; width * height];
-    let mut scratch = anyos_std::vec![0u8; info.scratch_needed as usize];
-    libimage_client::decode(data, &mut points, &mut scratch).ok().map(|_| points)
-}
-fn read_picture(path: &str) -> Option<libpdf::Picture> {
-    let data = fs::read_to_vec(path).ok()?;
-    let info = libimage_client::probe(&data)?;
-    let (width, height) = (info.width as usize, info.height as usize);
-    let count = width.checked_mul(height).filter(|n| *n > 0 && *n < 100_000_000 && width.max(height) < 100_000)?;
-    let mut points = anyos_std::vec![0u32; count];
-    let mut scratch = anyos_std::vec![0u8; info.scratch_needed as usize];
-    libimage_client::decode(&data, &mut points, &mut scratch).ok()?;
-    // More than print needs only makes the file large.
-    let step = width.max(height).div_ceil(3000);
-    let (w, h) = ((width / step).max(1), (height / step).max(1));
-    let mut pixels = Vec::with_capacity(w * h * 4);
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = [0u32; 4];
-            for p in (0..step * step).map(|i| points[(y * step + i / step).min(height - 1) * width + (x * step + i % step).min(width - 1)]) {
-                let alpha = p >> 24;
-                for (s, v) in sum.iter_mut().zip([(p >> 16 & 255) * alpha, (p >> 8 & 255) * alpha, (p & 255) * alpha, alpha]) {
-                    *s += v;
-                }
-            }
-            let all = sum[3].max(1);
-            pixels.extend([sum[0] / all, sum[1] / all, sum[2] / all, sum[3] / (step * step) as u32].map(|v| v as u8));
-        }
-    }
-    Some(libpdf::Picture { width: w, height: h, pixels: pixels.into(), stencil: false })
 }

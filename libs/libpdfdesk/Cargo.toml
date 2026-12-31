@@ -1,0 +1,24 @@
+[package]
+name = "libpdfdesk"
+version = "0.1.0"
+edition = "2021"
+description = "Toolbar, menus, keys and dialogs for a PDF file, for every program that shows one"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+libanyui_client = { path = "../libanyui_client" }
+libimage_client = { path = "../libimage_client" }
+libpages = { path = "../libpages" }
+libpdf = { path = "../libpdf" }
+libpdfpages = { path = "../libpdfpages" }
+libpdfraster = { path = "../libpdfraster" }
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
