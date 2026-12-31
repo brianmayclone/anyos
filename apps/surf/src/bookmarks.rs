@@ -7,8 +7,10 @@
 //! Each entry in `BookmarkStore.roots` is either a folder (with children)
 //! or a bookmark (with a URL).
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use anyos_std::i18n::t;
 use libanyui_client as ui_lib;
 use ui_lib::Widget;
 
@@ -103,8 +105,8 @@ fn refresh_tree() {
     let map = node_map();
     map.clear();
 
-    // Dummy root entry (index 0 in map = "All Bookmarks" root node).
-    let root_id = tree.add_root("All Bookmarks");
+    // Dummy root entry (index 0 in map = root node of all bookmarks).
+    let root_id = tree.add_root(t("Bookmarks"));
     map.push(NodeMapping {
         path: Vec::new(),
         is_folder: true,
@@ -166,96 +168,86 @@ fn resolve_folder<'a>(
 // Add / Edit / Delete operations
 // ═══════════════════════════════════════════════════════════
 
-fn open_add_dialog(is_folder: bool) {
-    let st = state();
-
-    let title_text = if is_folder {
-        "New Folder"
-    } else {
-        "Add Bookmark"
-    };
-    let win = ui_lib::Window::new(title_text, -1, -1, 440, if is_folder { 130 } else { 170 });
-
+/// The window for the name and, except for a folder, the address of an entry.
+/// `done` gets both once a name is there, and the address if there is one.
+fn open_dialog(title: &str, action: &str, name: &str, url: Option<&str>, done: impl Fn(String, String) + 'static) {
+    let win = ui_lib::Window::new(title, -1, -1, 440, if url.is_some() { 172 } else { 134 });
+    let bar = ui_lib::View::new();
+    bar.set_dock(ui_lib::DOCK_BOTTOM);
+    bar.set_size(440, 50);
+    win.add(&bar);
     let panel = ui_lib::View::new();
     panel.set_dock(ui_lib::DOCK_FILL);
-
-    let lbl_name = ui_lib::Label::new("Name:");
-    lbl_name.set_position(16, 22);
-    lbl_name.set_size(60, 22);
-    panel.add(&lbl_name);
-
-    let name_field = ui_lib::TextField::new();
-    name_field.set_position(84, 16);
-    name_field.set_size(340, 28);
-    if !is_folder {
-        // Pre-fill with current page title.
-        let tab = &st.tabs[st.active_tab];
-        name_field.set_text(&tab.page_title);
-    }
-    panel.add(&name_field);
-
-    let url_field = if !is_folder {
-        let lbl_url = ui_lib::Label::new("URL:");
-        lbl_url.set_position(16, 60);
-        lbl_url.set_size(60, 22);
-        panel.add(&lbl_url);
-
-        let uf = ui_lib::TextField::new();
-        uf.set_position(84, 54);
-        uf.set_size(340, 28);
-        // Pre-fill with current page URL.
-        uf.set_text(&st.tabs[st.active_tab].url_text);
-        panel.add(&uf);
-        Some(uf)
-    } else {
-        None
-    };
-
-    let btn_bar = ui_lib::View::new();
-    btn_bar.set_dock(ui_lib::DOCK_BOTTOM);
-    btn_bar.set_size(0, 44);
-    win.add(&btn_bar);
     win.add(&panel);
 
-    let btn_ok = ui_lib::Button::new("Add");
-    btn_ok.set_position(344, 8);
-    btn_ok.set_size(80, 28);
-    btn_bar.add(&btn_ok);
+    let line = |text: &str, value: &str, y: i32| {
+        let label = ui_lib::Label::new(text);
+        label.set_position(16, y + 6);
+        label.set_size(88, 20);
+        panel.add(&label);
+        let field = ui_lib::TextField::new();
+        field.set_position(108, y);
+        field.set_size(316, 28);
+        field.set_text(value);
+        panel.add(&field);
+        field
+    };
+    let name = Rc::new(line(t("Name:"), name, 16));
+    let url = url.map(|url| Rc::new(line(t("Address:"), url, 54)));
 
-    let btn_cancel = ui_lib::Button::new("Cancel");
-    btn_cancel.set_position(256, 8);
-    btn_cancel.set_size(80, 28);
-    btn_bar.add(&btn_cancel);
+    let ok = ui_lib::Button::new(action);
+    ok.set_position(314, 8);
+    ok.set_size(110, 32);
+    ui_lib::form::primary(&ok);
+    bar.add(&ok);
+    let cancel = ui_lib::Button::new(t("Cancel"));
+    cancel.set_position(194, 8);
+    cancel.set_size(110, 32);
+    bar.add(&cancel);
 
-    let win_id = win.id();
-
-    btn_ok.on_click(move |_| {
-        let name = config::get_field_text(&name_field);
-        if name.is_empty() {
-            return;
+    let window = win.id();
+    let fields = [Some(name.clone()), url.clone()];
+    let first = name.id();
+    let finish = Rc::new(move || {
+        for field in [Some(&name), url.as_ref()].into_iter().flatten() {
+            if config::get_field_text(field).trim().is_empty() {
+                field.focus();
+                return;
+            }
         }
-        let url = if let Some(ref uf) = url_field {
-            config::get_field_text(uf)
-        } else {
-            String::new()
-        };
+        done(config::get_field_text(&name), url.as_ref().map_or(String::new(), |field| config::get_field_text(field)));
+        let st = state();
+        config::save(&st.config, &st.bookmarks);
+        refresh_tree();
+        ui_lib::Window::from_id(window).destroy();
+    });
+    for field in fields.into_iter().flatten() {
+        let finish = finish.clone();
+        field.on_submit(move |_| finish());
+    }
+    ok.on_click(move |_| finish());
+    cancel.on_click(move |_| ui_lib::Window::from_id(window).destroy());
+    win.on_key_down(move |e| {
+        if e.keycode == ui_lib::KEY_ESCAPE {
+            ui_lib::Window::from_id(window).destroy();
+        }
+    });
+    ui_lib::Control::from_id(first).focus();
+}
 
+fn open_add_dialog(is_folder: bool) {
+    let st = state();
+    let tab = &st.tabs[st.active_tab];
+    let (heading, name, url) = if is_folder {
+        (t("New Folder"), "", None)
+    } else {
+        (t("Add Bookmark"), tab.page_title.as_str(), Some(tab.url_text.as_str()))
+    };
+    open_dialog(heading, t("Add"), name, url, move |title, url| {
         // Fetch favicon for bookmarks (not folders).
-        let (icon, icon_w, icon_h) = if !is_folder && !url.is_empty() {
-            config::fetch_favicon(&url).unwrap_or((Vec::new(), 0, 0))
-        } else {
-            (Vec::new(), 0, 0)
-        };
-
-        let item = BookmarkItem {
-            title: name,
-            url,
-            is_folder,
-            children: Vec::new(),
-            icon,
-            icon_w,
-            icon_h,
-        };
+        let (icon, icon_w, icon_h) =
+            if is_folder { None } else { config::fetch_favicon(&url) }.unwrap_or((Vec::new(), 0, 0));
+        let item = BookmarkItem { title, url, is_folder, children: Vec::new(), icon, icon_w, icon_h };
 
         // Insert into selected folder, or at root level.
         let st = state();
@@ -263,22 +255,11 @@ fn open_add_dialog(is_folder: bool) {
         let map = node_map();
         if sel > 0 && (sel as usize) < map.len() && map[sel as usize].is_folder {
             let path = map[sel as usize].path.clone();
-            let folder = resolve_folder(&mut st.bookmarks.roots, &path);
-            folder.push(item);
+            resolve_folder(&mut st.bookmarks.roots, &path).push(item);
         } else {
             st.bookmarks.roots.push(item);
         }
-
-        config::save(&st.config, &st.bookmarks);
-        refresh_tree();
-        ui_lib::Window::from_id(win_id).destroy();
     });
-
-    btn_cancel.on_click(move |_| {
-        ui_lib::Window::from_id(win_id).destroy();
-    });
-
-    win.on_close(|_| {});
 }
 
 fn open_edit_dialog() {
@@ -291,104 +272,17 @@ fn open_edit_dialog() {
         return;
     }
     let path = map[sel as usize].path.clone();
-    let is_folder = map[sel as usize].is_folder;
+    let Some((parent, idx)) = resolve_parent_and_index(&mut state().bookmarks.roots, &path) else { return };
+    let (title, url) = (parent[idx].title.clone(), (!parent[idx].is_folder).then(|| parent[idx].url.clone()));
 
-    let st = state();
-    let (title, url) = {
-        if let Some((parent, idx)) = resolve_parent_and_index(&mut st.bookmarks.roots, &path) {
-            (parent[idx].title.clone(), parent[idx].url.clone())
-        } else {
-            return;
-        }
-    };
-
-    let win = ui_lib::Window::new(
-        "Edit Bookmark",
-        -1,
-        -1,
-        440,
-        if is_folder { 130 } else { 170 },
-    );
-
-    let panel = ui_lib::View::new();
-    panel.set_dock(ui_lib::DOCK_FILL);
-
-    let lbl_name = ui_lib::Label::new("Name:");
-    lbl_name.set_position(16, 22);
-    lbl_name.set_size(60, 22);
-    panel.add(&lbl_name);
-
-    let name_field = ui_lib::TextField::new();
-    name_field.set_position(84, 16);
-    name_field.set_size(340, 28);
-    name_field.set_text(&title);
-    panel.add(&name_field);
-
-    let url_field = if !is_folder {
-        let lbl_url = ui_lib::Label::new("URL:");
-        lbl_url.set_position(16, 60);
-        lbl_url.set_size(60, 22);
-        panel.add(&lbl_url);
-
-        let uf = ui_lib::TextField::new();
-        uf.set_position(84, 54);
-        uf.set_size(340, 28);
-        uf.set_text(&url);
-        panel.add(&uf);
-        Some(uf)
-    } else {
-        None
-    };
-
-    let btn_bar = ui_lib::View::new();
-    btn_bar.set_dock(ui_lib::DOCK_BOTTOM);
-    btn_bar.set_size(0, 44);
-    win.add(&btn_bar);
-    win.add(&panel);
-
-    let btn_ok = ui_lib::Button::new("Save");
-    btn_ok.set_position(344, 8);
-    btn_ok.set_size(80, 28);
-    btn_bar.add(&btn_ok);
-
-    let btn_cancel = ui_lib::Button::new("Cancel");
-    btn_cancel.set_position(256, 8);
-    btn_cancel.set_size(80, 28);
-    btn_bar.add(&btn_cancel);
-
-    let win_id = win.id();
-    let path_clone = path.clone();
-
-    btn_ok.on_click(move |_| {
-        let new_name = config::get_field_text(&name_field);
-        if new_name.is_empty() {
-            return;
-        }
-        let new_url = if let Some(ref uf) = url_field {
-            config::get_field_text(uf)
-        } else {
-            String::new()
-        };
-
-        let st = state();
-        if let Some((parent, idx)) = resolve_parent_and_index(&mut st.bookmarks.roots, &path_clone)
-        {
-            parent[idx].title = new_name;
+    open_dialog(t("Edit"), t("Save"), &title, url.as_deref(), move |title, url| {
+        if let Some((parent, idx)) = resolve_parent_and_index(&mut state().bookmarks.roots, &path) {
+            parent[idx].title = title;
             if !parent[idx].is_folder {
-                parent[idx].url = new_url;
+                parent[idx].url = url;
             }
         }
-
-        config::save(&st.config, &st.bookmarks);
-        refresh_tree();
-        ui_lib::Window::from_id(win_id).destroy();
     });
-
-    btn_cancel.on_click(move |_| {
-        ui_lib::Window::from_id(win_id).destroy();
-    });
-
-    win.on_close(|_| {});
 }
 
 fn delete_selected() {
@@ -505,7 +399,7 @@ pub fn open_bookmark_manager() {
         return;
     }
 
-    let win = ui_lib::Window::new("Bookmarks", -1, -1, 650, 480);
+    let win = ui_lib::Window::new(t("Bookmarks"), -1, -1, 650, 480);
 
     // ── Toolbar ──
     let toolbar = ui_lib::View::new();
@@ -513,32 +407,30 @@ pub fn open_bookmark_manager() {
     toolbar.set_size(0, 36);
     win.add(&toolbar);
 
-    let btn_add = ui_lib::Button::new("Add Bookmark");
-    btn_add.set_position(8, 4);
-    btn_add.set_size(110, 28);
-    toolbar.add(&btn_add);
-
-    let btn_folder = ui_lib::Button::new("New Folder");
-    btn_folder.set_position(124, 4);
-    btn_folder.set_size(90, 28);
-    toolbar.add(&btn_folder);
-
-    let btn_edit = ui_lib::Button::new("Edit");
-    btn_edit.set_position(220, 4);
-    btn_edit.set_size(60, 28);
-    toolbar.add(&btn_edit);
-
-    let btn_delete = ui_lib::Button::new("Delete");
-    btn_delete.set_position(286, 4);
-    btn_delete.set_size(60, 28);
-    toolbar.add(&btn_delete);
+    let mut x = 8;
+    let mut button = |text: &str| {
+        let button = ui_lib::Button::new(text);
+        let width = ui_lib::measure_text(text, 0, 13).0 + 28;
+        button.set_position(x, 4);
+        button.set_size(width, 28);
+        toolbar.add(&button);
+        x += width as i32 + 6;
+        button
+    };
+    let btn_add = button(t("Add Bookmark"));
+    let btn_folder = button(t("New Folder"));
+    let btn_edit = button(t("Edit"));
+    let btn_delete = button(t("Delete"));
 
     // ── TreeView ──
     let tree = ui_lib::TreeView::new(650, 400);
     tree.set_dock(ui_lib::DOCK_FILL);
 
     // ── Context menu ──
-    let ctx = ui_lib::ContextMenu::new("Open|Open in New Tab|-|Edit|Delete|-|New Folder");
+    let ctx = ui_lib::ContextMenu::new(&anyos_std::format!(
+        "{}|{}|-|{}|{}|-|{}",
+        t("Open"), t("Open in New Tab"), t("Edit"), t("Delete"), t("New Folder")
+    ));
     tree.set_context_menu(&ctx);
 
     // ── Status bar ──
@@ -612,9 +504,19 @@ pub fn open_bookmark_manager() {
         delete_selected();
     });
 
-    win.on_close(move |_| unsafe {
+    win.on_key_down(move |e| {
+        if e.keycode == ui_lib::KEY_ESCAPE {
+            closed();
+            ui_lib::Window::from_id(win_id).destroy();
+        }
+    });
+    win.on_close(|_| closed());
+}
+
+fn closed() {
+    unsafe {
         BM_WIN_ID = 0;
         BM_TREE_ID = 0;
         BM_SELECTION_BUTTONS = [0; 2];
-    });
+    }
 }

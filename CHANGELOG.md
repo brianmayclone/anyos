@@ -22,6 +22,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Surf
 
+- The window with the bookmarks appears in the language of the system. Escape closes it and its dialogs, and Return confirms a new name (#2170).
 - Address suggestions disappear completely when the last match drops out as you type (#3017).
 - The address bar starts a new progress indicator when another page starts loading while the previous indicator fades (#2792).
 - Scripts can write into an empty frame of a page. A script on samsung.com stopped with an error there.
