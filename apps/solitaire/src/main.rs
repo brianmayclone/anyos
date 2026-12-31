@@ -14,7 +14,7 @@ mod view;
 use anyos_std::{format, i18n, i18n::t, vec, String, Vec};
 use game::{Card, Game, Move, Pile, DRAW, TURN_OVER};
 use libanyui_client as ui;
-use libgamekit::{board::Board, clock, clock::Clock, commands::Commands, panel::Panel, statistics, statistics::Record, store::Store};
+use libgamekit::{board::Board, clock, clock::Clock, commands, commands::Commands, panel::Panel, statistics, statistics::Record, store::Store};
 use ui::Widget;
 use view::View;
 
@@ -150,6 +150,7 @@ fn main() {
     canvas.focus();
     ui::set_timer(100, tick);
     ui::run();
+    app().store.finish();
     ui::shutdown();
 }
 
@@ -157,7 +158,7 @@ fn menu() -> ui::MenuBarBuilder {
     let checked = ui::MENU_FLAG_CHECKED;
     ui::MenuBarBuilder::new()
         .menu(t("Game"))
-        .item_with_icon(NEW, &format!("{}\tCtrl+N", t("New Game")), 0, "plus")
+        .item_with_icon(NEW, &commands::with_ctrl(t("New Game"), "N"), 0, "plus")
         .item(RESTART, t("Start This Game Again"), 0)
         .separator()
         .item(DRAW_ONE, t("Draw One Card"), checked)
@@ -166,11 +167,11 @@ fn menu() -> ui::MenuBarBuilder {
         .separator()
         .item(STATISTICS, t("Statistics..."), 0)
         .separator()
-        .item_with_keys(QUIT, t("Quit"), "Ctrl+Q", 0)
+        .item(QUIT, &commands::with_ctrl(t("Quit"), "Q"), 0)
         .end_menu()
         .menu(t("Edit"))
-        .item_with_icon(UNDO, &format!("{}\tCtrl+Z", t("Undo")), 0, "arrow-back-up")
-        .item_with_icon(REDO, &format!("{}\tCtrl+Y", t("Redo")), 0, "arrow-forward-up")
+        .item_with_icon(UNDO, &commands::with_ctrl(t("Undo"), "Z"), 0, "arrow-back-up")
+        .item_with_icon(REDO, &commands::with_ctrl(t("Redo"), "Y"), 0, "arrow-forward-up")
         .separator()
         .item_with_icon(HINT, &format!("{}\tH", t("Show a Hint")), 0, "bulb")
         .item(FINISH, t("Finish"), 0)
@@ -217,7 +218,7 @@ fn run(command: u32) {
             } else {
                 let count = a.game.table().draw_count;
                 if (count == 3) != (command == DRAW_THREE) {
-                    ui::MessageBox::confirm(t("Start a new game?"), t("The number of cards to draw changes with the next game."), t("New Game"), new_game);
+                    ui::MessageBox::offer(t("Start a new game?"), t("The number of cards to draw changes with the next game."), t("New Game"), new_game);
                 }
             }
         }
@@ -250,7 +251,7 @@ fn ask_for_new() {
     if a.game.move_count() == 0 || a.game.table().won() {
         return new_game();
     }
-    ui::MessageBox::confirm(t("Start a new game?"), t("The game you are playing counts as lost."), t("New Game"), new_game);
+    ui::MessageBox::offer(t("Start a new game?"), t("The game you are playing counts as lost."), t("New Game"), new_game);
 }
 
 fn new_game() {
@@ -309,7 +310,7 @@ fn count_loss() {
 fn show_statistics() {
     let [one, three] = records();
     let shown = [(String::from(t("Draw One Card")), one), (String::from(t("Draw Three Cards")), three)];
-    statistics::show(&app().win, &shown, true, || keep_records([Record::default(); 2]));
+    statistics::show(&app().win, &shown, (options().0 == 3) as usize, true, || keep_records([Record::default(); 2]));
 }
 
 fn play(m: Move) -> bool {

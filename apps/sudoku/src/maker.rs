@@ -1,6 +1,8 @@
 //! Makes the next puzzle in a thread of its own, so that the window never waits.
 
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+
+use libgamekit::worker::Worker;
 
 use crate::logic::{Grid, CELLS};
 use crate::puzzle::{make, Random, LEVELS};
@@ -9,7 +11,7 @@ use crate::puzzle::{make, Random, LEVELS};
 static WANTED: AtomicU32 = AtomicU32::new(0);
 /// The level of the finished puzzle plus one.
 static READY: AtomicU32 = AtomicU32::new(0);
-static STARTED: AtomicBool = AtomicBool::new(false);
+static WORKER: Worker = Worker::new("puzzles", work);
 static PUZZLE: [AtomicU8; CELLS] = [const { AtomicU8::new(0) }; CELLS];
 
 fn random() -> u64 {
@@ -18,13 +20,14 @@ fn random() -> u64 {
     u64::from_le_bytes(bytes) ^ anyos_std::sys::uptime_ms() as u64
 }
 
+fn is_open() -> bool {
+    let wanted = WANTED.load(Ordering::Acquire);
+    wanted != 0 && READY.load(Ordering::Acquire) != wanted
+}
+
 fn work() {
-    loop {
+    WORKER.run(is_open, || {
         let wanted = WANTED.load(Ordering::Acquire);
-        if wanted == 0 || READY.load(Ordering::Acquire) == wanted {
-            anyos_std::process::sleep(20);
-            continue;
-        }
         let level = LEVELS[(wanted as usize - 1).min(3)];
         let changed = || WANTED.load(Ordering::Acquire) != wanted;
         if let Some((puzzle, _)) = make(level, &mut Random(random()), changed) {
@@ -33,25 +36,18 @@ fn work() {
             }
             READY.store(wanted, Ordering::Release);
         }
-    }
+    });
 }
 
-/// Have a puzzle of this level ready.
-pub fn prepare(level: usize) {
+/// Have a puzzle of this level ready. False if there is no thread for it.
+pub fn prepare(level: usize) -> bool {
     WANTED.store(level as u32 + 1, Ordering::Release);
-    if !STARTED.swap(true, Ordering::AcqRel) {
-        match anyos_std::process::Thread::spawn_with_stack(work, 256 * 1024, "puzzles") {
-            // It lives as long as the program.
-            Ok(thread) => core::mem::forget(thread),
-            Err(_) => STARTED.store(false, Ordering::Release),
-        }
-    }
+    !is_open() || WORKER.wake()
 }
 
 /// The prepared puzzle. None if it is not ready yet.
 pub fn take(level: usize) -> Option<Grid> {
-    prepare(level);
-    if !STARTED.load(Ordering::Acquire) {
+    if !prepare(level) {
         return make(LEVELS[level], &mut Random(random()), || false).map(|(puzzle, _)| puzzle);
     }
     (READY.load(Ordering::Acquire) == level as u32 + 1).then(|| {

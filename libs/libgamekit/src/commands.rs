@@ -1,7 +1,13 @@
 //! Keeps the menu in step with what is possible: grey or not, checked or not.
 
 use alloc::vec::Vec;
+use anyos_std::{format, i18n::t, String};
 use libanyui_client as ui;
+
+/// Text of a menu item with its keys, such as Ctrl+N, or Strg+N in German.
+pub fn with_ctrl(text: &str, key: &str) -> String {
+    format!("{text}\t{}+{key}", t("Ctrl"))
+}
 
 pub struct Commands {
     menu: ui::MenuBar,

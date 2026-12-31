@@ -63,9 +63,9 @@ impl Record {
     }
 }
 
-/// `points` adds the most points. `on_clear` runs after the user has agreed.
-pub fn show(owner: &ui::Window, records: &[(String, Record)], points: bool, on_clear: impl Fn() + 'static) {
-    let height = (120 + records.len() as u32 * (if points { 5 } else { 4 } * 45 + 44)).min(560);
+/// `now` is the kind that shows first. `points` adds the most points. `on_clear` runs after the user has agreed.
+pub fn show(owner: &ui::Window, records: &[(String, Record)], now: usize, points: bool, on_clear: impl Fn() + 'static) {
+    let height = 146 + if points { 5 } else { 4 } * 45;
     let win = ui::Window::new_with_flags(t("Statistics"), -1, -1, 420, height, ui::WIN_FLAG_NO_MAXIMIZE | ui::WIN_FLAG_NO_MINIMIZE);
     win.set_modal(owner);
     let footer = form::footer(&win);
@@ -83,9 +83,21 @@ pub fn show(owner: &ui::Window, records: &[(String, Record)], points: bool, on_c
             close();
         });
     });
+    let names: Vec<&str> = records.iter().map(|(name, _)| name.as_str()).collect();
+    let kinds = ui::SegmentedControl::new(&names.join("|"));
+    kinds.set_dock(ui::DOCK_TOP);
+    kinds.set_margin(24, 18, 24, 6);
+    kinds.set_size(372, 30);
+    win.add(&kinds);
     let page = form::page(&win);
-    for (name, record) in records {
-        let (_, card) = form::section(&page, name);
+    let mut cards = Vec::new();
+    for (_, record) in records {
+        let card = ui::Card::new();
+        card.set_dock(ui::DOCK_TOP);
+        card.set_size(372, 0);
+        card.set_margin(24, 8, 24, 8);
+        card.set_auto_size(true);
+        page.add(&card);
         let share = if record.played == 0 { 0 } else { record.won * 100 / record.played };
         let time = |seconds: u64| if seconds == 0 { String::from("–") } else { clock::shown(seconds) };
         let mut lines: Vec<(&str, String)> = anyos_std::vec![
@@ -107,7 +119,12 @@ pub fn show(owner: &ui::Window, records: &[(String, Record)], points: bool, on_c
             label.set_text_color(ui::theme::colors().text);
             form::line(&card, title, n + 1 == count).add(&label);
         }
+        cards.push(card);
     }
+    let show = move |shown: usize| cards.iter().enumerate().for_each(|(n, card)| card.set_visible(n == shown));
+    show(now);
+    kinds.set_state(now as u32);
+    kinds.on_active_changed(move |event| show(event.index as usize));
     win.on_key_down(move |key| {
         if key.keycode == ui::KEY_ESCAPE {
             close();

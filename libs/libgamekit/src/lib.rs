@@ -12,5 +12,6 @@ pub mod commands;
 pub mod panel;
 pub mod statistics;
 pub mod store;
+pub mod worker;
 
 pub use libpixel::shape::Surface;

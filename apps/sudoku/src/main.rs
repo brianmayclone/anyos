@@ -15,7 +15,7 @@ mod words;
 use anyos_std::{format, i18n, i18n::t, String, Vec};
 use game::{Act, Game, Hint};
 use libanyui_client as ui;
-use libgamekit::{board::Board, clock, clock::Clock, commands::Commands, panel::Panel, statistics, statistics::Record, store::Store};
+use libgamekit::{board::Board, clock, clock::Clock, commands, commands::Commands, panel::Panel, statistics, statistics::Record, store::Store};
 use ui::Widget;
 use view::{Look, Shown, View};
 
@@ -220,6 +220,7 @@ fn main() {
     canvas.focus();
     ui::set_timer(100, tick);
     ui::run();
+    app().store.finish();
     ui::shutdown();
 }
 
@@ -232,7 +233,7 @@ const FIRST: logic::Grid = [
 fn menu() -> ui::MenuBarBuilder {
     let mut game = ui::MenuBarBuilder::new()
         .menu(t("Game"))
-        .item_with_icon(NEW, &format!("{}\tCtrl+N", t("New Game")), 0, "plus")
+        .item_with_icon(NEW, &commands::with_ctrl(t("New Game"), "N"), 0, "plus")
         .item(RESTART, t("Start This Game Again"), 0)
         .item_with_icon(PAUSE, &format!("{}\tP", t("Pause")), 0, "player-pause")
         .separator();
@@ -242,11 +243,11 @@ fn menu() -> ui::MenuBarBuilder {
     game.separator()
         .item(STATISTICS, t("Statistics..."), 0)
         .separator()
-        .item_with_keys(QUIT, t("Quit"), "Ctrl+Q", 0)
+        .item(QUIT, &commands::with_ctrl(t("Quit"), "Q"), 0)
         .end_menu()
         .menu(t("Edit"))
-        .item_with_icon(UNDO, &format!("{}\tCtrl+Z", t("Undo")), 0, "arrow-back-up")
-        .item_with_icon(REDO, &format!("{}\tCtrl+Y", t("Redo")), 0, "arrow-forward-up")
+        .item_with_icon(UNDO, &commands::with_ctrl(t("Undo"), "Z"), 0, "arrow-back-up")
+        .item_with_icon(REDO, &commands::with_ctrl(t("Redo"), "Y"), 0, "arrow-forward-up")
         .separator()
         .item(NOTES, &format!("{}\tN", t("Notes")), 0)
         .item(ALL_NOTES, t("Write All Notes"), 0)
@@ -334,7 +335,7 @@ fn ask_for_new(level: usize) {
     if a.game.act_count() == 0 || a.game.solved() {
         return new_game(level);
     }
-    ui::MessageBox::confirm(t("Start a new game?"), t("The game you are playing counts as lost."), t("New Game"), move || new_game(level));
+    ui::MessageBox::offer(t("Start a new game?"), t("The game you are playing counts as lost."), t("New Game"), move || new_game(level));
 }
 
 fn new_game(level: usize) {
@@ -396,7 +397,7 @@ fn count_loss() {
 
 fn show_statistics() {
     let shown: Vec<(String, Record)> = LEVEL_NAMES.iter().zip(records()).map(|(name, record)| (String::from(t(name)), record)).collect();
-    statistics::show(&app().win, &shown, false, || keep_records([Record::default(); 4]));
+    statistics::show(&app().win, &shown, app().level, false, || keep_records([Record::default(); 4]));
 }
 
 fn choose(cell: usize) {

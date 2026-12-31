@@ -7,7 +7,7 @@ const WIDTH: u32 = 320;
 const LINE: u32 = 20;
 
 pub struct Panel {
-    card: ui::Card,
+    card: ui::GroupBox,
     title: ui::Label,
     text: ui::Label,
     button: ui::Button,
@@ -17,7 +17,7 @@ pub struct Panel {
 impl Panel {
     /// Add it after the board, so that it lies above.
     pub fn new(parent: &ui::Container, run: impl FnMut() + 'static) -> Self {
-        let card = ui::Card::new();
+        let card = ui::GroupBox::new("");
         let title = ui::Label::new("");
         title.set_font(1);
         title.set_font_size(20);
@@ -43,6 +43,9 @@ impl Panel {
 
     pub fn recolor(&self) {
         let colors = theme::colors();
+        // The board has the colour of a card too, so this one stands out from it.
+        let share = if theme::is_light() { 0 } else { 24 };
+        self.card.set_color(crate::board::mix(colors.card_bg, colors.text, share));
         self.title.set_text_color(colors.text);
         self.text.set_text_color(colors.text_secondary);
         ui::form::primary(&self.button);

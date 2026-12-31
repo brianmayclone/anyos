@@ -1,7 +1,9 @@
 //! Looks for the next deal in a thread of its own, so that the window never
 //! waits. With the option on, only a deal that the solver has won counts.
 
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+use libgamekit::worker::Worker;
 
 use crate::game::{shuffled, Card, Table, CARDS};
 use crate::solver;
@@ -10,7 +12,7 @@ use crate::solver;
 static WANTED: AtomicU32 = AtomicU32::new(0);
 static SEED: AtomicU64 = AtomicU64::new(0);
 static READY: AtomicU32 = AtomicU32::new(0);
-static STARTED: AtomicBool = AtomicBool::new(false);
+static WORKER: Worker = Worker::new("deals", work);
 
 fn random() -> u64 {
     let mut bytes = [0u8; 8];
@@ -18,13 +20,14 @@ fn random() -> u64 {
     u64::from_le_bytes(bytes) ^ anyos_std::sys::uptime_ms() as u64
 }
 
+fn is_open() -> bool {
+    let wanted = WANTED.load(Ordering::Acquire);
+    wanted != 0 && READY.load(Ordering::Acquire) != wanted
+}
+
 fn work() {
-    loop {
+    WORKER.run(is_open, || {
         let wanted = WANTED.load(Ordering::Acquire);
-        if wanted == 0 || READY.load(Ordering::Acquire) == wanted {
-            anyos_std::process::sleep(20);
-            continue;
-        }
         let mut seed = random();
         let changed = || WANTED.load(Ordering::Acquire) != wanted;
         while wanted < 10 && !changed() {
@@ -38,26 +41,18 @@ fn work() {
             SEED.store(seed, Ordering::Release);
             READY.store(wanted, Ordering::Release);
         }
-    }
+    });
 }
 
-/// Have a deal ready for these options.
-pub fn prepare(draw_count: u8, solvable: bool) {
-    let wanted = draw_count as u32 + if solvable { 0 } else { 10 };
-    WANTED.store(wanted, Ordering::Release);
-    if !STARTED.swap(true, Ordering::AcqRel) {
-        match anyos_std::process::Thread::spawn_with_stack(work, 256 * 1024, "deals") {
-            // It lives as long as the program.
-            Ok(thread) => core::mem::forget(thread),
-            Err(_) => STARTED.store(false, Ordering::Release),
-        }
-    }
+/// Have a deal ready for these options. False if there is no thread for it.
+pub fn prepare(draw_count: u8, solvable: bool) -> bool {
+    WANTED.store(draw_count as u32 + if solvable { 0 } else { 10 }, Ordering::Release);
+    !is_open() || WORKER.wake()
 }
 
 /// The prepared deal. None if it is not ready yet.
 pub fn take(draw_count: u8, solvable: bool) -> Option<[Card; CARDS]> {
-    prepare(draw_count, solvable);
-    if !STARTED.load(Ordering::Acquire) {
+    if !prepare(draw_count, solvable) {
         return Some(shuffled(random()));
     }
     let wanted = WANTED.load(Ordering::Acquire);

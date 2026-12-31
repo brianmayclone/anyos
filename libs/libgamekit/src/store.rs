@@ -2,7 +2,29 @@
 //! that is not finished, the options and the statistics.
 
 use anyos_std::json::Value;
+use anyos_std::lock::Lock;
 use anyos_std::{env, format, fs, String};
+
+use crate::worker::Worker;
+
+/// Path and text of the file that is to be written next. A slow drive must not
+/// hold up the window.
+static NEXT: Lock<Option<(String, String)>> = Lock::new(None);
+static WRITER: Worker = Worker::new("saved game", write_all);
+
+fn write_all() {
+    WRITER.run(|| NEXT.with(|next| next.is_some()), write_next);
+}
+
+/// The old file stays until the new one is complete.
+fn write_next() {
+    let Some((path, text)) = NEXT.with(Option::take) else { return };
+    let new = format!("{path}.new");
+    if fs::write_bytes(&new, text.as_bytes()).is_ok() && fs::rename(&new, &path) != 0 {
+        fs::unlink(&path);
+        fs::rename(&new, &path);
+    }
+}
 
 /// A larger file is not from us.
 const LARGEST: usize = 1 << 20;
@@ -37,15 +59,22 @@ impl Store {
         Self { path, data }
     }
 
-    /// The old file stays until the new one is complete.
+    /// Returns at once. A newer save replaces one that still waits.
     pub fn save(&self) {
         if self.path.is_empty() {
             return;
         }
-        let new = format!("{}.new", self.path);
-        if fs::write_bytes(&new, self.data.to_json_string().as_bytes()).is_ok() && fs::rename(&new, &self.path) != 0 {
-            fs::unlink(&self.path);
-            fs::rename(&new, &self.path);
+        let file = (self.path.clone(), self.data.to_json_string());
+        NEXT.with(|next| *next = Some(file));
+        if !WRITER.wake() {
+            write_next();
+        }
+    }
+
+    /// Before the program ends: wait until everything is on the drive.
+    pub fn finish(&self) {
+        while WRITER.runs() {
+            anyos_std::process::sleep(5);
         }
     }
 
