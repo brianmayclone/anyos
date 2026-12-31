@@ -311,6 +311,15 @@ impl PageView {
         }
     }
 
+    /// The part of a page that is seen, or all of it.
+    pub fn seen_part(&self, page: usize) -> [f64; 4] {
+        let Some(p) = self.layout.pages.get(page) else { return [0., 0., 595., 842.] };
+        let (o, s) = (self.main.offset(), self.layout.scale);
+        let (x, y) = (o.0 as f64 - p.x, o.1 as f64 - p.y);
+        let part = [x.max(0.), y.max(0.), (x + self.main.seen.0 as f64).min(p.w), (y + self.main.seen.1 as f64).min(p.h)];
+        if part[2] > part[0] && part[3] > part[1] { part.map(|v| v / s) } else { [0., 0., p.w / s, p.h / s] }
+    }
+
     /// The page and the place on it for a point of the canvas.
     pub fn place(&self, x: i32, y: i32) -> Option<(usize, [f64; 2])> {
         let page = self.layout.page_at((y + self.main.offset().1) as f64);

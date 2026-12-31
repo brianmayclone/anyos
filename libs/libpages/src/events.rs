@@ -57,8 +57,14 @@ impl Host {
         if let Some(question) = what.ask.clone() {
             self.ask(question);
         }
+        self.tell();
         if what.used {
             (self.after)(&what);
+        }
+    }
+    fn tell(self) {
+        if let Some(text) = (self.get)().and_then(|(_, of)| of.notice()) {
+            ui::MessageBox::show(ui::MessageBoxType::Warning, &text, None);
         }
     }
     fn ask(self, q: Question) {
@@ -79,6 +85,7 @@ impl Host {
         let open = view.has_field();
         match view.finish(of) {
             Ok(()) => {
+                self.tell();
                 if open {
                     self.react(Reaction::subject());
                 }
