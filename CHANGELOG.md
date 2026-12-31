@@ -43,6 +43,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows, Linux, macOS and Android programs are called by these names. LXE Manager and LXE Shell are now Linux Manager and Linux Shell (#3070).
 - Two displays reporting the same monitor ID can keep separate scale and layout settings (#3069).
 - In the installer and in the setup of a new computer, Enter keeps working after a click beside the window (#2813).
+- Programs that draw 3D without a graphics card show highlights and reflections at the right strength. Powers of numbers just below one came out as almost zero (#2677).
+- The app menu tells programs with the same name apart, for example Firefox (Linux) and Firefox (Android) (#3028).
+- Applications started in the Terminal find files of the current folder by their name (#2431).
+- `nvi` fits its window and follows when you resize it. Its status line no longer wraps into the next line (#2856).
+- The shells can remove a part of a variable, as in `${name%.txt}` and `${path##*/}` (#2290).
+- Loops and conditions typed on one line work directly in the Terminal, for example `for f in *.txt; do cp $f old-$f; done` (#2290).
 - The dialogs for opening and saving mark an error with a symbol and readable text instead of red letters (#2813).
 - Settings lists your programs and their categories in your language, and the button that resets the permissions of a program is visible again. German messages now address you the same way everywhere (#2813).
 - **Settings > Display** starts with pictures of the light and dark design, followed by the resolution and scaling. Several displays appear as a picture in which you drag them into place, and a display you plug in shows up by itself. With one display, the page can look for others. Rarely used options are under **Advanced** (#3068).
@@ -68,6 +74,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A context menu that depends on the clicked place opens with its symbols and in the right size (#2813).
 - The name of a selected folder stays readable in the icon view of Finder (#2813).
 - Finder opens with your own folder instead of the whole disk. Your folder is the first entry of the sidebar, and the disk stays under Drives and on the desktop (#2813).
+- The dialogs for opening and saving, and `cp`, `mv`, `rm` and `mkdir`, work with paths of up to 1023 bytes. The dialogs cut a path after 256 bytes (#2441).
 - On local exFAT drives, replacing a file no longer forces an extra drive flush when both names fit in the same sector (#2888).
 - Finder asks for approval when copying to the shared Applications or Library folder, regardless of capitalization. It reports when the copy was cancelled (#2813).
 - Finder and the desktop keep file permissions when copying between locations on exFAT, subject to stricter destination permissions (#3024).

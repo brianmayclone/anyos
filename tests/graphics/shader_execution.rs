@@ -345,7 +345,7 @@ fn real_demo_shadows_and_reflections_change_the_pixel() {
             let col = exec.frag_color;
             let base = if shadows { 0.30 } else { 1.0 };
             if rays {
-                assert!(col[0] < base, "{col:?}");
+                assert!((col[0] - base).abs() > 0.02, "{col:?}");
             } else {
                 assert!((col[0] - base).abs() < 0.001, "{col:?}");
             }

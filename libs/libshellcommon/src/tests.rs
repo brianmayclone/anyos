@@ -124,3 +124,23 @@ fn a_part_of_a_variable_can_be_removed() {
         assert_eq!(shell::expand_args(words, "/"), [result], "{words}");
     }
 }
+
+#[test]
+fn typed_blocks_go_to_sh_as_one_command() {
+    let typed = |line: &str| -> Vec<String> {
+        crate::keep_blocks_whole(shell::split_logical_operators(line).unwrap()).into_iter().map(|part| part.1).collect()
+    };
+    assert_eq!(typed("for f in a b; do echo $f; done"), ["sh -c 'for f in a b;do echo $f;done'"]);
+    assert_eq!(typed("cd /tmp && if true; then echo 'a b'; fi"),
+               ["cd /tmp", "sh -c 'if true;then echo '\"'\"'a b'\"'\"';fi'"]);
+    assert_eq!(typed("echo for; echo if"), ["echo for", "echo if"]);
+    // The words that sh gets are the line again, and it runs.
+    for (line, output) in [
+        ("for f in a b; do echo $f && echo -; done; echo end", &["echo a&&echo -", "echo b&&echo -", "echo end"][..]),
+        ("case x in x) echo 'one two';; *) echo no;; esac", &["echo 'one two'"][..]),
+    ] {
+        let words = shell::expand_args(&typed(line)[0], "/");
+        assert_eq!(words[..2], ["sh", "-c"]);
+        assert_eq!(run(&words[2]), output, "{line}");
+    }
+}
