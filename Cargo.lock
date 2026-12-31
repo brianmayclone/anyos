@@ -189,6 +189,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "anycal"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libcsv",
+ "libfont_client",
+ "libnumfmt",
+ "libsheet",
+ "libsheetview",
+ "libxlsx",
+]
+
+[[package]]
 name = "anycode"
 version = "0.1.0"
 dependencies = [
@@ -2119,6 +2133,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libcsv"
+version = "0.1.0"
+
+[[package]]
 name = "libdb_client"
 version = "0.1.0"
 dependencies = [
@@ -2410,6 +2428,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "libnumfmt"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "libods"
+version = "0.1.0"
+
+[[package]]
 name = "libole"
 version = "0.1.0"
 
@@ -2502,6 +2531,21 @@ version = "0.1.0"
 [[package]]
 name = "libsearch"
 version = "0.1.0"
+
+[[package]]
+name = "libsheet"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "libnumfmt",
+]
+
+[[package]]
+name = "libsheetview"
+version = "0.1.0"
+dependencies = [
+ "libsheet",
+]
 
 [[package]]
 name = "libshellcommon"
@@ -2768,6 +2812,14 @@ dependencies = [
 [[package]]
 name = "libwxeui"
 version = "0.1.0"
+
+[[package]]
+name = "libxlsx"
+version = "0.1.0"
+dependencies = [
+ "libopc",
+ "libsheet",
+]
 
 [[package]]
 name = "libzip"
