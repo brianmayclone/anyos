@@ -80,3 +80,24 @@ fn hidden_text_and_forms_are_left_alone() {
     let d = e.document().show(0);
     assert!(e.line_at(&d, 0).is_none());
 }
+
+#[test]
+fn pages_that_share_their_commands_change_alone() {
+    let code = "BT /F1 12 Tf 20 150 Td (Same text) Tj ET";
+    let two = String::from_utf8(page(code).document().file().data.clone()).unwrap()
+        .replace("/Kids [3 0 R] /Count 1", "/Kids [3 0 R 5 0 R] /Count 2")
+        .replace("trailer", "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Contents 4 0 R >>\nendobj\ntrailer");
+    let mut e = page(code);
+    assert!(e.insert_file(1, two.into_bytes()).is_some());
+    let text = |e: &Editor, page: usize| {
+        let d = e.document().show(page);
+        words::text(&d.letters, 0..d.letters.len())
+    };
+    for new in ["Name", "Name"] {
+        let d = e.document().show(1);
+        let line = e.line_at(&d, 0).unwrap();
+        assert!(e.rewrite(1, &d, &line, &format!("{new} {}", line.text), false));
+        assert_eq!([text(&e, 0), text(&e, 2)], ["Same text", "Same text"]);
+    }
+    assert_eq!(text(&open(e.save().unwrap()), 1), "Name Name Same text");
+}
