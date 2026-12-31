@@ -460,7 +460,7 @@ impl Desktop {
                     FONT_ID, label_fs, pixels, stride, overlay_h, ltx, lty, 0xFFFFFFFF, lbl_str,
                 );
 
-                // Multi-monitor: per-card "M{output_id}" badge directly
+                // Multi-monitor: per-card "M1" badge directly
                 // after the F-key badge, with an output-specific colour
                 // so users can tell at a glance which monitor a window
                 // currently lives on. Right-click on the card cycles
@@ -481,11 +481,8 @@ impl Desktop {
                     fill_rounded_rect(pixels, stride, overlay_h, mb_x, by, mb_w, badge_h, 4, mb_bg);
                     let mut mlbl = [0u8; 4];
                     mlbl[0] = b'M';
-                    if oid < 10 {
-                        mlbl[1] = b'0' + oid;
-                    } else {
-                        mlbl[1] = b'0' + (oid % 10);
-                    }
+                    // Counted as in the settings, from 1
+                    mlbl[1] = b'0' + (oid + 1) % 10;
                     let mlbl_str = core::str::from_utf8(&mlbl[..2]).unwrap_or("");
                     let (mlw, mlh) =
                         anyos_std::ui::window::font_measure(FONT_ID, label_fs, mlbl_str);
