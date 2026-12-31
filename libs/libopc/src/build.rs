@@ -56,6 +56,12 @@ impl Builder {
         self.parts.insert(name.into(), Part { kind: content_type.into(), content: Content::New(bytes) });
     }
 
+    /// Changes the content of a kept part. Its type and its relationships stay.
+    /// Returns false if there is no such part.
+    pub fn replace(&mut self, name: &str, bytes: Vec<u8>) -> bool {
+        self.parts.get_mut(name).map(|part| part.content = Content::New(bytes)).is_some()
+    }
+
     /// Links `part` ("" for the package) to another part and returns the new id.
     /// `kind` is the last word of the type, such as "styles", or a full address.
     pub fn relate(&mut self, part: &str, kind: &str, target: &str) -> String {

@@ -356,6 +356,39 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    /// Calls `each` for every child of the element that was just started, and moves
+    /// behind its end. What `each` leaves unread of a child is passed over.
+    pub fn children<E: From<Error>>(
+        &mut self,
+        mut each: impl FnMut(&mut Self, Tag<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let inside = self.open.len();
+        while self.open.len() >= inside {
+            match self.next()? {
+                Event::Start(tag) => {
+                    each(self, tag)?;
+                    while self.open.len() > inside {
+                        self.next()?;
+                    }
+                }
+                Event::Eof => return Err(Error::Damaged.into()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves into the first element of the file and returns it.
+    pub fn root(&mut self) -> Result<Tag<'a>, Error> {
+        loop {
+            match self.next()? {
+                Event::Start(tag) => return Ok(tag),
+                Event::Eof => return Err(Error::Damaged),
+                _ => {}
+            }
+        }
+    }
+
     /// All text in the element that was just started, and moves behind its end.
     pub fn text(&mut self) -> Result<String, Error> {
         let inside = self.open.len();
@@ -389,7 +422,11 @@ impl<'a> Reader<'a> {
         let mut out = super::Writer::fragment();
         out.start(raw);
         // A prefix may also stand in a value, as in Requires="wps".
-        for (prefix, uri) in needed.iter().filter(|(prefix, _)| source.contains(prefix)) {
+        let uses = |prefix: &str| {
+            let words = ["\"#\"", "\"# ", " #\"", " # "];
+            prefix.is_empty() || source.contains(&alloc::format!("{prefix}:")) || words.iter().any(|w| source.contains(&w.replace('#', prefix)))
+        };
+        for (prefix, uri) in needed.iter().filter(|(prefix, _)| uses(prefix)) {
             if prefix.is_empty() {
                 out.attr("xmlns", uri);
             } else {
