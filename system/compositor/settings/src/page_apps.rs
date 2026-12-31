@@ -109,6 +109,10 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         i18n::t("Manage installed applications and permissions"),
     );
 
+    // Above the list, which is long.
+    store_terms(&panel);
+    layout::section_title(&panel, i18n::t("Installed"));
+
     // ── Scan apps ───────────────────────────────────────────────────────
     let apps = scan_apps();
 
@@ -128,7 +132,6 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     }
 
     commands::build(&panel);
-    store_terms(&panel);
 
     parent.add(&panel);
     panel.id()
