@@ -2184,6 +2184,14 @@ name = "libdocument"
 version = "0.1.0"
 
 [[package]]
+name = "libdocx"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libopc",
+]
+
+[[package]]
 name = "libentra"
 version = "0.1.0"
 dependencies = [
@@ -2425,6 +2433,17 @@ version = "0.1.0"
 dependencies = [
  "libtls",
  "snow",
+]
+
+[[package]]
+name = "libole"
+version = "0.1.0"
+
+[[package]]
+name = "libopc"
+version = "0.1.0"
+dependencies = [
+ "libzip",
 ]
 
 [[package]]

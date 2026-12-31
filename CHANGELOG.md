@@ -44,6 +44,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Correct a line of the page itself: choose a word and press Enter. If the font lacks a letter, the app offers another font. (#3093)
 - Saving appends your changes, so the rest of the file stays as it was. The app warns before you change a signed file. (#3093)
 
+### Texts
+
+- Texts is a new, simple program for letters and notes. It opens and saves RTF files and plain text, with fonts, colours, lists, tables, pictures and links, finds and replaces text, and prints or saves as PDF. Parts of a file that it cannot keep are named before it saves, and it offers to save a copy. (#3094)
+
 ### Forger
 
 - Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)

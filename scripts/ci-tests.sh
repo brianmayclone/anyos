@@ -103,6 +103,7 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libwxeui --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libpdf -p libpdfedit --features libpdf/host,libpdfedit/host
 cargo test --locked --target x86_64-unknown-linux-gnu -p libpages --no-default-features --features host
 cargo test --locked --target x86_64-unknown-linux-gnu -p libpdfpages --features host
+cargo test --locked --target x86_64-unknown-linux-gnu -p libopc -p libole -p libdocx
 tests/studio.sh
 python3 tests/anycode_git_sign_in.py
 python3 -B tests/anycode_app_sources.py
