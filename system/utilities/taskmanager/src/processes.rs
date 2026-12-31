@@ -197,7 +197,7 @@ impl Table {
                             6 => u.write,
                             _ => u.network(),
                         };
-                        let _ = write!(self.data, "{}.{}", n / 1024, n % 1024 * 10 / 1024);
+                        self.data.push_str(&decimal(n * 10 / 1024));
                     }
                 }
             }
