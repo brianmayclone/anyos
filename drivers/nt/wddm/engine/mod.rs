@@ -24,7 +24,7 @@ mod line;
 mod memory;
 
 use self::{
-    books::{Books, Fence, Job, Kept, Program},
+    books::{Books, Context, Fence, Job, Kept, Program},
     jobs::Wait,
     line::{Line, Paper},
 };
@@ -253,7 +253,7 @@ impl<G: Ground> Engine<G> {
         let (pager, _) = Pager::new(levels, bits, root, copy, buffers, |b| self.table(b), |p, b| self.give(p, b))?;
         self.books.pager = Some(pager);
         self.write_system()?;
-        self.books.context = self.create_context(driver::SYSTEM, self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?;
+        self.books.context = self.create_context(driver::SYSTEM, self.device, self.line.node, CONTEXT_SYSTEM | CONTEXT_VIRTUAL, &[])?.handle;
         self.line.context = self.books.context;
         self.set_root(self.books.context, root);
         Ok(())
@@ -308,12 +308,12 @@ impl<G: Ground> Engine<G> {
         self.open_call(Function::CreateDevice, self.adapter, &raw mut d as u64)?;
         Ok(d.handle)
     }
-    fn create_context(&mut self, ours: u64, device: u64, node: u32, flags: u32, private: &[u8]) -> Result<u64> {
+    fn create_context(&mut self, ours: u64, device: u64, node: u32, flags: u32, private: &[u8]) -> Result<Context> {
         let (at, private_bytes) = (private.as_ptr() as u64, private.len() as u32);
         let handle = ours;
         let mut c = CreateContext { handle, node, engines: 1, flags, private: at, private_bytes, ..Default::default() };
         self.open_call(Function::CreateContext, device, &raw mut c as u64)?;
-        Ok(c.handle)
+        Ok(Context { handle: c.handle, wants: c.info })
     }
     fn set_root(&self, context: u64, root: Place) {
         let levels = &self.books.card.levels;
@@ -425,6 +425,9 @@ impl<G: Ground> Engine<G> {
 
     /// `private`: from the vendor's library
     pub fn add_context(&mut self, program: u32, node: u32, private: &[u8]) -> Result<u32> {
+        self.new_context(program, node, CONTEXT_VIRTUAL, private)
+    }
+    fn new_context(&mut self, program: u32, node: u32, flags: u32, private: &[u8]) -> Result<u32> {
         let p = self.program(program)?;
         if node >= self.books.card.nodes.into() || private.len() > MOST_PRIVATE {
             return Err(INVALID);
@@ -432,14 +435,14 @@ impl<G: Ground> Engine<G> {
         let (device, root) = (p.device, p.tables.root());
         let id = self.next;
         self.next = id.checked_add(1).ok_or(NO_SPACE)?;
-        let context = self.create_context(id.into(), device, node, CONTEXT_VIRTUAL, private)?;
+        let context = self.create_context(id.into(), device, node, flags, private)?;
         // The card may have been reset meanwhile.
         let ready = self.program(program).map(|_| ()).and_then(|_| self.fill_new(program));
         if let Err(why) = ready.and_then(|_| Ok(self.scheduler.add_context(id, node as usize, 0)?)) {
-            let _ = self.open_call(Function::DestroyContext, context, 0);
+            let _ = self.open_call(Function::DestroyContext, context.handle, 0);
             return Err(why);
         }
-        self.set_root(context, root);
+        self.set_root(context.handle, root);
         if let Some(p) = self.books.programs.get_mut(&program) {
             p.contexts.insert(id, context);
         }
@@ -447,7 +450,7 @@ impl<G: Ground> Engine<G> {
     }
 
     pub fn remove_context(&mut self, program: u32, id: u32) {
-        let Some(&context) = self.books.programs.get(&program).and_then(|p| p.contexts.get(&id)) else { return };
+        let Some(&Context { handle: context, .. }) = self.books.programs.get(&program).and_then(|p| p.contexts.get(&id)) else { return };
         for job in self.scheduler.remove_context(id) {
             self.finish(job, Outcome::Lost);
         }

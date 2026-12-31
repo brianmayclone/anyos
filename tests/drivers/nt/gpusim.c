@@ -27,6 +27,7 @@ enum { direct = 0 };
 static u64 window[WINDOW];                 // pages of the computer, 0 is none
 static struct { u64 root, page, entry; } cache[CACHE];
 static struct context { u64 root; u32 system, used, slot; u64 state, saved; } contexts[16];
+enum { PRIVATE = 24 };                     // bytes that go with each work of a program
 enum { SAVED = 3 };                       // pages for the state of a context
 #define STATE(c) (0x5a5a000000000000ull + ((c) - contexts))
 static struct { u64 bytes; u32 used; } allocations[256];
@@ -263,7 +264,8 @@ static API u32 create_context(void *device, void *c) {
 			}
 		}
 		AT(void *, c, 0) = contexts + i;
-		AT(u32, c, 36) = 8192;
+		AT(u32, c, 36) = contexts[i].system ? 8192 : 4 * sizeof(struct line);
+		AT(u32, c, 44) = contexts[i].system ? 0 : PRIVATE;
 		return OK;
 	}
 	return NO_MEMORY;
@@ -377,7 +379,7 @@ static API u32 submit_virtual(void *adapter, void *s) {
 	struct context *c = AT(struct context *, s, 0);
 	u64 at = AT(u64, s, 8);
 	u32 number = AT(u32, s, 40);
-	if (hung) return INVALID;
+	if (hung || AT(u32, s, 32) != PRIVATE || AT(u32, s, 36) > PRIVATE) return INVALID;
 	again = AT(u32, s, 52) >> 7 & 1;
 	struct line *l = (struct line *)look(c->root, at, 0);
 	if (!l || (at & 4095) + AT(u32, s, 16) > PAGE) { report(9, number, at); return OK; }

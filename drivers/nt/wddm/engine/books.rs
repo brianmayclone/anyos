@@ -9,6 +9,7 @@ use super::{
             space::{Range, Space},
             tables::{Place, Tables, Update},
         },
+        schedule::abi::ContextInfo,
         setup::Card,
         work,
     },
@@ -56,13 +57,20 @@ impl<P: Pages> Allocation<P> {
     }
 }
 
+/// The driver's name of a context, and the buffers it wants for its work
+#[derive(Clone, Copy)]
+pub(super) struct Context {
+    pub(super) handle: u64,
+    pub(super) wants: ContextInfo,
+}
+
 pub(super) struct Program {
     pub(super) space: Space,
     pub(super) tables: Tables,
     pub(super) process: u64,
     pub(super) device: u64,
     /// Our number, and the driver's name
-    pub(super) contexts: BTreeMap<u32, u64>,
+    pub(super) contexts: BTreeMap<u32, Context>,
     /// Addresses that the driver keeps for its own memory: start and end
     pub(super) aside: Vec<(u64, u64)>,
     /// Those that the program has reserved. They stay when an allocation goes.
@@ -114,7 +122,9 @@ pub(super) struct Job {
     pub(super) context: u64,
     pub(super) address: u64,
     pub(super) bytes: u32,
+    /// As long as the driver wants it, and how much of it came from the program
     pub(super) private: Vec<u8>,
+    pub(super) from_program: u32,
     /// It was stopped half-way before.
     pub(super) again: bool,
 }
