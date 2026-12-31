@@ -1,5 +1,6 @@
 //! Intel 82577, 82579, I217, I218 and I219, single-queue polled Ethernet.
 mod controller;
+mod desktop;
 mod pch;
 use super::{dma::Ring, watch::{self, Sign}, NetworkDriver};
 use crate::{
@@ -117,6 +118,7 @@ impl NetworkDriver for Controller<Mmio> {
         self.stats
     }
     fn tend(&mut self, now: u32) -> bool {
+        self.settle();
         let sign = self.sign();
         let due = self.watch.look(sign, now);
         if due {

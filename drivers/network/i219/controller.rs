@@ -1,4 +1,4 @@
-use super::{pch::*, watch::{Sign, Watch}, Ring};
+use super::{desktop, pch::*, watch::{Sign, Watch}, Ring};
 use alloc::vec::Vec;
 use core::{
     mem::ManuallyDrop,
@@ -34,6 +34,8 @@ pub struct Controller<B: Bus> {
     pub announces: bool,
     /// Link the timing was set for, and failed attempts
     tuned: (u32, u8),
+    /// Looks until the receiver is emptied, 0 if that is not needed
+    settles: u8,
     pub(super) watch: Watch,
 }
 
@@ -81,6 +83,7 @@ impl<B: Bus> Controller<B> {
             fragment: false,
             announces: false,
             tuned: (0, 0),
+            settles: 0,
             watch: Watch::default(),
         })
     }
@@ -118,6 +121,7 @@ impl<B: Bus> Controller<B> {
         arm(&mut self.bus, &self.rx, &self.tx)?;
         (self.received, self.sent, self.completed, self.fragment) = (0, 0, 0, false);
         self.tuned = (0, 0);
+        self.settles = 0;
         self.start()
     }
     pub fn enable(&mut self, on: bool) {
@@ -216,6 +220,16 @@ impl<B: Bus> Controller<B> {
         true
     }
 
+    /// About ten times a second. The 82578 needs more than 200 ms between a
+    /// new link and this step.
+    pub fn settle(&mut self) {
+        self.settles = match self.settles {
+            0 => 0,
+            1 if desktop::empty_receiver(&mut self.bus) == Ok(false) => 1,
+            left => left - 1,
+        };
+    }
+
     fn follow_link(&mut self) {
         let status = self.bus.read(STATUS);
         let (link, failed) = self.tuned;
@@ -224,6 +238,7 @@ impl<B: Bus> Controller<B> {
                 || status == u32::MAX
                 || self.bus.family() != Family::Ibex
                 || tune(&mut self.bus, 0) != Ok(false);
+            self.settles = 0;
             if told {
                 self.tuned = (0, 0);
             }
@@ -238,6 +253,9 @@ impl<B: Bus> Controller<B> {
             Ok(false) => (link, failed),
             Err(_) => (link, failed + 1),
         };
+        if self.bus.family() == Family::Ibex && self.tuned.0 & 0x82 == 0x82 {
+            self.settles = 4;
+        }
     }
 
     pub fn poll(&mut self, out: &mut Vec<Vec<u8>>) {

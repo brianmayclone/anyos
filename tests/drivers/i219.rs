@@ -4,6 +4,8 @@ extern crate alloc;
 use std::cell::{Cell, UnsafeCell};
 #[path = "../../drivers/network/i219/controller.rs"]
 mod controller;
+#[path = "../../drivers/network/i219/desktop.rs"]
+mod desktop;
 #[path = "../../drivers/network/i219/pch.rs"]
 mod pch;
 #[path = "../../drivers/network/watch.rs"]
@@ -65,6 +67,8 @@ struct Model {
     keeps_queues: bool,
     /// A reset never ends.
     stuck: bool,
+    port_hangs: bool,
+    port_resets: u32,
 }
 impl Model {
     fn new() -> Self {
@@ -90,6 +94,8 @@ impl Model {
             keeps_address: true,
             keeps_queues: false,
             stuck: false,
+            port_hangs: false,
+            port_resets: 0,
         };
         m.write(0x5400, 0x44332202);
         m.write(0x5404, 0x80006655);
@@ -182,7 +188,10 @@ impl Bus for Model {
             _ => self.upper.entry((page, r)).or_default(),
         };
         if value & (1 << 26) != 0 {
-            *slot = value as u16
+            // A reset of the port ends by itself, or never.
+            let ends = r == 0 && !self.port_hangs;
+            *slot = value as u16 & if ends { !0x8000 } else { !0 };
+            self.port_resets += u32::from(r == 0 && value & 0x8000 != 0);
         }
         let result = u32::from(*slot);
         self.words[(reg / 4) as usize] = value | 1 << 28 | result;
@@ -671,7 +680,7 @@ fn stays_off_while_firmware_holds_the_phy_after_waking() {
 #[test]
 fn every_generation_is_known_once() {
     use Family::*;
-    for (family, count) in [(Ibex, 2), (Cougar, 2), (Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
+    for (family, count) in [(Ibex, 4), (Cougar, 2), (Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
         let ids = (0..=u16::MAX).filter(|&id| crate::family(id) == Some(family));
         assert_eq!(ids.count(), count, "{family:?}");
     }
@@ -936,6 +945,81 @@ fn chips_of_2010_follow_the_link() {
     }
     assert!(!nic.bus.upper.contains_key(&(772, 28)));
     assert!(!nic.bus.upper.contains_key(&(776, 20)));
+}
+fn desktop(revision: u16) -> Model {
+    let mut m = ibex(0);
+    (m.phy[2], m.phy[3]) = (0x004d, 0xd040 | revision);
+    (m.phy[16], m.phy[20]) = (0x0002, 0x001c);
+    m
+}
+#[test]
+fn desktop_chips_of_2010_have_another_port() {
+    for id in [0x10ef, 0x10f0] {
+        assert_eq!((family(id), name(id)), (Some(Family::Ibex), Some("Intel 82578 Gigabit Ethernet")));
+    }
+    for revision in 0..4 {
+        let nic = setup(desktop(revision)).unwrap();
+        let m = &nic.bus;
+        assert_eq!((m.phy[16], m.phy[20]), (0x0860, 0x0020));
+        // What the port of the 82577 has in these places stays as it is.
+        assert_eq!((m.phy[17], m.phy[18], m.phy[22]), (0, 0, 0));
+        assert!(!m.upper.contains_key(&(769, 16)));
+        assert_eq!(m.upper.get(&(769, 25)).is_some(), revision == 1);
+        assert_eq!((m.phy[0], m.phy[4], m.phy[9]), (0x1200, 0x1e1, 0x200));
+        assert_eq!(m.port_resets, if revision < 2 { 2 } else { 1 });
+        assert_eq!((m.between, m.read(EXTCNF) & 32), (0x0700, 0));
+        assert!(m.wait.get() < 200_000);
+    }
+    // The first port is not looked for in other generations.
+    let mut wrong = desktop(2);
+    wrong.family = Family::Cougar;
+    assert!(setup(wrong).is_err());
+    let mut hangs = desktop(2);
+    hangs.port_hangs = true;
+    assert!(setup(hangs).is_err());
+}
+#[test]
+fn a_link_of_the_firmware_stays_unless_waking_blocks_reception() {
+    for (before, resets) in [(0x5a24, 0), (0x5a34, 1)] {
+        let mut m = desktop(2);
+        m.phy[0] = 0x1140;
+        m.write(STATUS, 2);
+        m.upper.insert((769, 17), before);
+        let nic = setup(m).unwrap();
+        assert_eq!((nic.bus.port_resets, nic.bus.upper[&(769, 17)]), (resets, 0x24));
+    }
+}
+#[test]
+fn the_receiver_of_the_82578_is_emptied_after_a_new_link() {
+    for (model, status, needed) in [(desktop(2), 0x83, true), (desktop(2), 0x43, false), (ibex(3), 0x83, false)] {
+        let mut nic = setup(model).unwrap();
+        nic.start().unwrap();
+        nic.bus.write(STATUS, status);
+        nic.poll(&mut Vec::new());
+        for look in 1..8 {
+            // The firmware uses the port at first.
+            nic.bus.write(EXTCNF, if look == 4 { 32 } else { 0 });
+            nic.settle();
+            let done = nic.bus.upper.contains_key(&(776, 16));
+            assert_eq!(done, needed && look > 4, "{status:x} {look}");
+        }
+        if needed {
+            assert_eq!(nic.bus.upper[&(776, 16)], 0x0400);
+            assert!(nic.bus.commands.iter().any(|c| *c as u16 == 0x0404));
+            // Once for each link, and not after it is gone
+            nic.bus.upper.remove(&(776, 16));
+            (0..9).for_each(|_| nic.settle());
+            nic.bus.write(STATUS, 0);
+            nic.poll(&mut Vec::new());
+            nic.bus.write(STATUS, status);
+            nic.poll(&mut Vec::new());
+            nic.settle();
+            nic.bus.write(STATUS, 0);
+            nic.poll(&mut Vec::new());
+            (0..9).for_each(|_| nic.settle());
+            assert!(!nic.bus.upper.contains_key(&(776, 16)));
+        }
+    }
 }
 #[test]
 fn a_silent_phy_of_2010_is_switched_only_without_firmware() {
