@@ -9,8 +9,8 @@ computer starts twice, with the former display and without another try. Killing
 QEMU only proves that the record has left anyOS: what was written without a flush
 stays in the memory of the host. So the case "marker" also reads what
 anyOS says about the record and counts the flushes that the disk has received.
-The cases with a card beside the desktop use gpusim.c, whose card is only a model,
-under the numbers of an AMD card. None of this proves anything about a real card.
+The cases with a card beside the desktop use gpusim.c, whose card is only a model, in
+the place of a second VirtIO GPU. "asks" and "only" have a card with the numbers of AMD. None of this proves anything about a real card.
 """
 import argparse
 import hashlib
@@ -29,7 +29,6 @@ import linux_gui
 from common_base import DISK, overlay
 from overlay_files import inject_esp_kernel
 
-STORE = "/System/Drivers/nt"
 RECORDS = "/System/Drivers/nt.cards"
 LOADED = b": loaded at"
 ON = b"NT display: the desktop is on this card"
@@ -37,8 +36,8 @@ FIRST_WORK = b"NT display: the card has finished its first work"
 DRAWS = b"NT display: the card draws, proven"
 VIOGPU, AMD = "1af4:1050 1100:1af4 01", "1002:5046 1100:1af4 00"
 PROGRAMS = ("driverctl", "svc", "compositor", "devicemanager", "notifyd", "wxe")
-DESKTOP = ["-device", "virtio-vga,xres=1024,yres=768,addr=8"]
-SECOND = ["-device", "virtio-vga,xres=1024,yres=768,addr=7", "-device", "ati-vga,addr=8"]
+DESKTOP = ["-vga", "none", "-device", "virtio-vga,xres=1024,yres=768,addr=8"]
+SECOND = ["-vga", "std", "-device", "virtio-gpu-pci,addr=8"]
 
 
 class Asked(Guest):
@@ -76,7 +75,7 @@ class Machine:
         command = [w.replace("cache=unsafe", "cache=writeback") for w in command]
         at = command.index("-vga")
         # The cards of the case instead of the usual one
-        command[at:at + 2] = ["-vga", "none", *self.cards]
+        command[at:at + 2] = self.cards
         trace = self.output / "disk.trace"
         trace.unlink(missing_ok=True)
         return command + ["-machine", "q35", "-trace", "enable=ide_exec_cmd", "-D", str(trace)]
@@ -94,7 +93,7 @@ class Machine:
     def start(self, fresh=False):
         os.environ["ANYOS_VM_PREVIEW_LABEL"] = f"AMD-Intel/{self.name}"
         os.environ.pop("GUEST_SCREEN", None)
-        linux_gui.Guest = Asked if "ati-vga" in " ".join(self.cards) else Guest
+        linux_gui.Guest = Asked if "std" in self.cards else Guest
         boot = argparse.Namespace(output=self.output, qemu="qemu-system-x86_64", ovmf=self.args.ovmf,
                                   host_gpu=None, persistent_overlay=True, adjust_qemu=self.qemu)
         return linux_gui.boot(boot, self.disk, fresh=fresh, cpus=2)
@@ -162,11 +161,6 @@ def beside(machine, letter):
     order = "/System/gfx/order"
     with machine.start(fresh=True) as guest:
         install(guest, letter)
-        out = guest.command(f"live_start card {order}", 60)
-        linux_gui.check(b"usable: true" in out and b"attempt: Asks" in out and not machine.count(LOADED),
-                        f"started without a yes: {out!r}")
-        guest.command(f"cat {RECORDS}/00-08-0", 20, expected_status=1)
-        print(f"PASS {machine.name}: nothing starts and nothing is noted without a yes", flush=True)
         if letter == "k":
             guest.enter(f"live_start yes {order}")
             machine.until(FIRST_WORK, 60)
@@ -190,20 +184,37 @@ def beside(machine, letter):
 def only_card(machine):
     """A card of a maker that shows the desktop keeps the driver of anyOS."""
     with machine.start(fresh=True) as guest:
-        install(guest, "g")
-        out = guest.command("live_start yes /System/gfx/order", 60)
+        install(guest, "g", "1002-5046")
+        out = guest.command("live_start yes /System/gfx/order-amd", 60)
         linux_gui.check(b"usable: false" in out and b"attempt: Kept" in out, f"the desktop card: {out!r}")
         # Also without the rule and the record in between
-        out = guest.command("live_start /System/gfx/order", 60, expected_status=1)
+        out = guest.command("live_start /System/gfx/order-amd", 60, expected_status=1)
         linux_gui.check(b"live start: -38" in out and not machine.count(LOADED), f"the kernel started it: {out!r}")
         guest.screenshot("kept")
     print("PASS only: the driver of the only card is stored, not started", flush=True)
 
 
-def install(guest, letter):
-    guest.command(f"mkdir {STORE}/1002-5046", 20)
-    guest.command(f"cp /System/gfx/gpusim.sys {STORE}/1002-5046/gpusim.sys", 20, expected_status=0)
-    guest.command(f"cp /System/gfx/{letter}.conf {STORE}/1002-5046/driver.conf", 20, expected_status=0)
+def install(guest, letter, card="1af4-1050"):
+    folder = f"/System/Drivers/nt/{card}"
+    guest.command(f"mkdir {folder}", 20)
+    guest.command(f"cp /System/gfx/gpusim.sys {folder}/gpusim.sys", 20, expected_status=0)
+    guest.command(f"cp /System/gfx/{letter}.conf {folder}/driver.conf", 20, expected_status=0)
+
+
+def asks(machine):
+    """A card of AMD beside the desktop starts nothing before somebody agrees."""
+    with machine.start(fresh=True) as guest:
+        install(guest, "g", "1002-5046")
+        out = guest.command("live_start card /System/gfx/order-amd", 60)
+        linux_gui.check(b"usable: true" in out and b"attempt: Asks" in out and not machine.count(LOADED),
+                        f"started without a yes: {out!r}")
+        guest.command(f"cat {RECORDS}/00-08-0", 20, expected_status=1)
+        print("PASS asks: nothing starts and nothing is noted without a yes", flush=True)
+        # QEMU's card of AMD has no message interrupts, so the start ends early.
+        out = guest.command("live_start yes /System/gfx/order-amd", 60)
+        linux_gui.check(b"attempt: Failed" in out and machine.count(LOADED) == 1, f"after the yes: {out!r}")
+        guest.command("sync", 20)
+    machine.quiet_starts(b" yes failed", "live_start card /System/gfx/order-amd")
 
 
 def two(machine):
@@ -240,8 +251,9 @@ def many(machine):
 CASES = {
     "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
-    "runs": (SECOND, "g"), "only": (["-device", "ati-vga,addr=8"], None),
-    "two": ([*SECOND, "-device", "ati-vga,addr=9"], None), "many": (SECOND, None),
+    "runs": (SECOND, "g"), "only": (["-vga", "none", "-device", "ati-vga,addr=8"], None),
+    "asks": (["-vga", "std", "-device", "ati-vga,addr=8"], None),
+    "two": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None), "many": (SECOND, None),
 }
 
 
@@ -254,7 +266,9 @@ def run(args, work):
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     model = work / "own/gpusim.sys"
     order = work / "order"
-    order.write_text(f"00:08.0 {AMD} {hashlib.sha256(model.read_bytes()).hexdigest()}\n")
+    order.write_text(f"00:08.0 {VIOGPU} {hashlib.sha256(model.read_bytes()).hexdigest()}\n")
+    amd = work / "order-amd"
+    amd.write_text(order.read_text().replace(VIOGPU, AMD))
     other = work / "order9"
     other.write_text(order.read_text().replace("00:08.0", "00:09.0"))
     files = [(flat, "/System/kernel.bin"), (built["driverctl"], "/System/bin/driverctl"),
@@ -262,11 +276,12 @@ def run(args, work):
              (built["wxe"], "/System/bin/wxe"), (tool, "/System/bin/live_start"),
              (built["compositor"], args.compositor),
              (built["devicemanager"], "/Applications/Device Manager.app/Device Manager"),
-             (order, "/System/gfx/order"), (other, "/System/gfx/order9"), (model, "/System/gfx/gpusim.sys")]
+             (order, "/System/gfx/order"), (other, "/System/gfx/order9"),
+             (amd, "/System/gfx/order-amd"), (model, "/System/gfx/gpusim.sys")]
     # The self test is cut while the card hangs, so that it surely runs.
     for letter, name in {"k": "Simh", "h": "Simh", "c": "Simc", "w": "Simw", "g": "Simg"}.items():
         about = work / f"{letter}.conf"
-        about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1002:5046\n")
+        about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1AF4:1050\nmatch=1002:5046\n")
         files.append((about, f"/System/gfx/{letter}.conf"))
     package = sorted(p for p in args.package.iterdir() if p.suffix != ".pdb")
     files += [(p, f"/System/gfx/good/{p.name}") for p in package]
@@ -279,8 +294,8 @@ def run(args, work):
         try:
             if letter:
                 beside(machine, letter)
-            elif case in ("only", "two", "many"):
-                {"only": only_card, "two": two, "many": many}[case](machine)
+            elif case in ("only", "asks", "two", "many"):
+                {"only": only_card, "asks": asks, "two": two, "many": many}[case](machine)
             else:
                 desktop(machine, inf, case)
         finally:
