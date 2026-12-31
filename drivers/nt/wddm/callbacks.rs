@@ -130,8 +130,12 @@ unsafe extern "win64" fn synchronize(handle: u64, routine: u64, argument: u64, _
     }
     OK
 }
-extern "win64" fn notify_interrupt(handle: u64, _data: u64) {
-    adapter(handle).notices.fetch_add(1, Ordering::Relaxed);
+unsafe extern "win64" fn notify_interrupt(handle: u64, data: *const u8) {
+    let a = adapter(handle);
+    a.notices.fetch_add(1, Ordering::Relaxed);
+    if !data.is_null() {
+        a.reports.add(data);
+    }
 }
 extern "win64" fn notify_dpc(handle: u64) {
     adapter(handle);

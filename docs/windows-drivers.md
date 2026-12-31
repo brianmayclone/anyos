@@ -560,8 +560,24 @@ The order is deleted before the driver is loaded. A card whose built-in driver
 is active keeps it. Other threads reach the driver only through
 `Adapter::request`, which runs their work on the thread of the card.
 
+### Memory and work of drivers with 3D
+
+`engine` holds the programs, addresses, allocations and queues of one card. It
+runs on the thread of the card only. After a hang the card is reset and every
+program has to start anew. No program can reach it yet.
+
+These cards are refused for now: page tables or paging buffers outside the
+memory that the interface names for them here (page tables on the card and seen
+by the processor, paging buffers in memory of the computer), page tables changed
+through addresses of the card, and segments with holes or protected parts.
+Hardware scheduling is not offered. Whether cards of NVIDIA, AMD or Intel fall
+under this is not known.
+
 | Test | What it covers |
 | --- | --- |
 | `tests/drivers/nt/wddm.rs` | Order, registration table and layouts, on the host |
 | `tests/drivers/nt/rtl.rs` | Runtime routines that the drivers of NVIDIA and Intel import, on the host |
 | `tests/drivers/nt/display.py` | An unmodified viogpudo.sys on a second card in a VM |
+| `tests/drivers/nt/wddm_memory.rs`, `wddm_paging.rs`, `wddm_schedule.rs`, `wddm_work.rs`, `wddm_full.rs` | The parts of the engine, on the host |
+| `tests/drivers/nt/wddm_driver.rs` | The engine with the test driver `gpusim.c`, whose card exists only in memory, on the host |
+| `tests/drivers/nt/engine.py` | The same driver as a `.sys` file in a VM, with a kernel built for this test |

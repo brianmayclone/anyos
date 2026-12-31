@@ -11,21 +11,30 @@
 //! | `abi_full.rs` | Table of a driver with 3D |
 //! | `trial.rs` | The order for a single start |
 //! | `vidpn.rs`, `present.rs` | Modes and pictures |
-//! | `memory`, `schedule` | Bookkeeping for drivers with 3D, not connected yet |
+//! | `memory`, `schedule` | Bookkeeping for drivers with 3D |
+//! | `setup.rs`, `work.rs` | Questions to such a driver, and work for its paging buffers |
+//! | `engine`, `ground.rs` | All of that for one card, and what the kernel gives to it |
+//! | `trial_engine.rs` | For guests with a test driver only |
 mod abi;
 #[allow(dead_code)] // most places wait for programs, #3105
 mod abi_full;
 mod adapter;
 mod callbacks;
-#[allow(dead_code)] // until drivers with 3D start
+#[allow(dead_code)] // for programs, #3105
+mod engine;
+mod ground;
+#[allow(dead_code)] // for programs, #3105
 mod memory;
 mod port;
 mod present;
-#[allow(dead_code)] // until drivers with 3D start
+#[allow(dead_code)] // for programs, #3105
 mod schedule;
+mod setup;
 mod trial;
+#[cfg(feature = "display-engine-guest-test")]
+mod trial_engine;
 mod vidpn;
-#[allow(dead_code)] // until drivers with 3D start
+#[allow(dead_code)] // for programs, #3105
 mod work;
 
 pub(super) use adapter::control;
