@@ -30,7 +30,7 @@ typedef struct {
     uintptr_t caption_point;
     int owner_button, drawing, reparented, edit;
     u32 ending; // see ending.h
-    int modal_state, dialog_unit, text_kind; // TEXT_ANSI, TEXT_WIDE
+    int modal_state, dialog_unit, dialog_unit_y, text_kind; // TEXT_ANSI, TEXT_WIDE
     uintptr_t modal_result;
     unsigned char *extra;
     struct WindowProperty *properties;

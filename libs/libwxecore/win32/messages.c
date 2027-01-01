@@ -2622,3 +2622,13 @@ int WIN(ExitWindowsEx, 8) ExitWindowsEx(u32 flags, u32 reason) {
 }
 #include "window_misc32.h"
 #endif
+
+#ifdef _M_IX86
+u32 __stdcall GetDpiForSystem(void);
+#endif
+// Default 8-by-16 system cell. Templates with DS_SETFONT use MapDialogRect.
+int WIN(GetDialogBaseUnits, 0) GetDialogBaseUnits(void) {
+    u32 dpi = GetDpiForSystem();
+    if (!dpi) dpi = 96;
+    return (int)(((16 * dpi + 48) / 96 << 16) | ((8 * dpi + 48) / 96));
+}

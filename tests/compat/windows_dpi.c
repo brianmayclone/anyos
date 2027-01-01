@@ -43,6 +43,70 @@ IMPORT Handle CreateWindowExA(UINT, const char *, const char *, UINT, int, int,
 IMPORT int SetDIBitsToDevice(Handle, int, int, UINT, UINT, int, int, UINT, UINT,
                              const void *, const void *, UINT);
 IMPORT void PostQuitMessage(int);
+IMPORT Handle CreateDialogIndirectParamW(Handle, const void *, Handle, Handle (*)(Handle, UINT, Handle, Handle), Handle);
+IMPORT Handle GetDlgItem(Handle, int);
+IMPORT Handle SendMessageW(Handle, UINT, Handle, Handle);
+IMPORT int GetDialogBaseUnits(void);
+IMPORT int MapDialogRect(Handle, int *);
+IMPORT int DestroyWindow(Handle);
+IMPORT int GetObjectW(Handle, int, void *);
+IMPORT Handle CreateCompatibleDC(Handle);
+IMPORT Handle SelectObject(Handle, Handle);
+IMPORT int GetTextExtentPoint32W(Handle, const unsigned short *, int, int *);
+IMPORT int DeleteDC(Handle);
+
+// A native widget stores whole logical pixels. GetClientRect returns the
+// physical extent from origin zero, independently of dialog-unit rounding.
+static int widget_extent(int pixels) {
+  const int logical = (pixels * 96 + DPI / 2) / DPI;
+  return (logical * DPI + 48) / 96;
+}
+
+// A classic DLGTEMPLATE with DS_SETFONT and one push button.
+static void check_dialog(int points) {
+  static _Alignas(4) unsigned short dialog[] = {
+    0x40, 0x80c8, 0, 0, 1, 0, 0, 120, 80, 0, 0, 0, 8,
+    'M','S',' ','S','a','n','s',' ','S','e','r','i','f',0, 0,
+    0, 0x5001, 0, 0, 8, 8, 40, 16, 42,
+    0xffff, 0x80, 'O', 'K', 0, 0,
+  };
+  dialog[12] = points;
+  Handle h = CreateDialogIndirectParamW(0, dialog, 0, 0, 0);
+  Handle button = GetDlgItem(h, 42);
+  if (!h || !button || GetDpiForWindow(h) != DPI || GetDpiForWindow(button) != DPI)
+    ExitProcess(37);
+  Handle font = SendMessageW(h, 0x31, 0, 0); // WM_GETFONT
+  struct { int height, rest[6]; unsigned short face[32]; } lf;
+  if (!font || SendMessageW(button, 0x31, 0, 0) != font ||
+      GetObjectW(font, sizeof lf, &lf) != sizeof lf || lf.height != -(points * DPI + 36) / 72)
+    ExitProcess(38);
+  for (UINT i = 0; i < 14; ++i)
+    if (lf.face[i] != dialog[13 + i]) ExitProcess(39);
+
+  // The legacy 8 pt raster font has a 6 x 13 base at 96 DPI.
+  int x = (6 * DPI + 48) / 96, y = (13 * DPI + 48) / 96;
+  if (points != 8) {
+    // For outline fonts measure the average width and full line independently.
+    Handle dc = CreateCompatibleDC(0);
+    int size[2];
+    if (!dc || !SelectObject(dc, font) ||
+        !GetTextExtentPoint32W(dc, L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 52, size) ||
+        !DeleteDC(dc) || size[0] < 26 || size[1] < 1)
+      ExitProcess(40);
+    x = (size[0] / 26 + 1) / 2;
+    y = size[1];
+  }
+  int units[4] = {-6, -12, 6, 12};
+  int dx = (3 * x + 1) / 2, dy = (3 * y + 1) / 2;
+  if (!MapDialogRect(h, units) || units[0] != -dx || units[1] != -dy ||
+      units[2] != dx || units[3] != dy)
+    ExitProcess(41);
+  int rect[4];
+  if (!GetClientRect(h, rect) || rect[2] != 30 * x || rect[3] != 10 * y ||
+      !GetClientRect(button, rect) || rect[2] != widget_extent(10 * x) || rect[3] != widget_extent(2 * y))
+    ExitProcess(42);
+  if (!DestroyWindow(h)) ExitProcess(43);
+}
 
 static Handle window_proc(Handle window, UINT msg, Handle wp, Handle lp) {
   return msg == 0x81; // Accept WM_NCCREATE.
@@ -163,6 +227,9 @@ void mainCRTStartup(void) {
   if (!window || GetDpiForWindow(window) != DPI ||
       !GetClientRect(window, rect) || rect[2] != 480 || rect[3] != 240)
     ExitProcess(16);
+  if (GetDialogBaseUnits() != (((16 * DPI + 48) / 96 << 16) | ((8 * DPI + 48) / 96))) ExitProcess(44);
+  check_dialog(8);
+  check_dialog(12);
   Handle process = OpenProcess(0x1000, 0, GetCurrentProcessId());
   if (!process || query(process, &level) || level != 1 || !CloseHandle(process) ||
       GetProcessDpiAwareness((Handle)-1, &level) || level != 1)

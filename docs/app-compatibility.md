@@ -329,6 +329,12 @@ wrapped onto two lines and retained its underlined keyboard cue. In the
 SumatraPDF 3.6.1 x64 installer, Options and Install SumatraPDF stayed on
 one line. The test stopped before installing SumatraPDF. (#3145)
 
+7-Zip 25.01 x64 File Manager now scales list, column heading and toolbar
+text at 100%, 150% and 200% in a light Windows compatibility guest.
+At 200% the initial 160-pixel Name column shortens Computer and Documents.
+Dragging its divider to the right reveals both names in full. The first
+status field stays 220 pixels wide and shortens the selection count. (#3146)
+
 The [200-program browser test](wxe/popular-programs.md) tracks download,
 installation from Finder, launch, use and removal separately (#2863, #2412).
 On 9436-LXE with root and VGA, Surf reached a sign-in requirement before

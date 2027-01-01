@@ -34,16 +34,14 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/key_target.h");
     println!("cargo:rerun-if-changed=win32/brought_along.h");
     println!("cargo:rerun-if-changed=win32/radio_click.h");
-    println!("cargo:rerun-if-changed=win32/control_kit.h");
-    println!("cargo:rerun-if-changed=win32/control_measure.h");
-    println!("cargo:rerun-if-changed=win32/header_control.h");
-    println!("cargo:rerun-if-changed=win32/combo_ex.h");
-    println!("cargo:rerun-if-changed=win32/rebar.h");
-    println!("cargo:rerun-if-changed=win32/load_colors.h");
-    println!("cargo:rerun-if-changed=win32/print_window.h");
-    println!("cargo:rerun-if-changed=win32/status_bar.h");
-    println!("cargo:rerun-if-changed=win32/scroll_control.h");
-    println!("cargo:rerun-if-changed=win32/placement.h");
+    for header in [
+        "control_kit", "list_toolbar_metrics", "dialog_units", "dialog_template",
+        "modeless64", "control_measure", "header_control", "combo_ex",
+        "rebar", "load_colors", "print_window", "status_bar",
+        "scroll_control", "placement",
+    ] {
+        println!("cargo:rerun-if-changed=win32/{header}.h");
+    }
     println!("cargo:rerun-if-changed=win32/core_audio_session.h");
     println!("cargo:rerun-if-changed=win32/static_box.h");
     println!("cargo:rerun-if-changed=win32/std_images.h");
@@ -398,6 +396,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/resource_cursor.h");
     println!("cargo:rerun-if-changed=win32/stock_icons.h");
     println!("cargo:rerun-if-changed=win32/window_info64.h");
+    println!("cargo:rerun-if-changed=win32/window_misc32.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
     println!("cargo:rerun-if-changed=win32/power_caps.h");
     println!("cargo:rerun-if-changed=win32/web_document.h");
