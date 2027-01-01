@@ -486,8 +486,8 @@ thread stops a driver that hangs.
 A driver stays stored if the card shows the desktop and
 
 - anyOS draws with the card itself (VirGL), or
-- anyOS has no driver that names the card, or
-- nobody knows which card shows the picture of the firmware.
+- it shows the picture of the firmware, there are more cards, and nobody knows which one
+  that picture belongs to.
 
 A driver that replaces a running Windows driver starts with the next start.
 

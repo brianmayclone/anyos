@@ -295,14 +295,24 @@ pub(in crate::drivers::nt) fn on(p: &PciDevice) -> bool {
 /// Take the card with the desktop from its driver. False if that driver could
 /// not get it back: then nothing has changed.
 pub(in crate::drivers::nt) fn begin(p: &PciDevice) -> bool {
-    if !adapters::shows(p) || !pci_drivers::has_exact_driver(p) || hal::pci_driver_name(p).is_none() {
+    if !adapters::shows(p) || hal::pci_driver_name(p).is_none() {
         return false;
     }
     // A driver of anyOS that draws with the card is worth more than one that only shows.
     let mode = crate::drivers::gpu::with_gpu(|g| (!g.has_3d()).then(|| (g.get_mode(), g.live_scanout()))).flatten();
     let Some((size, firmware)) = mode.map(|(m, live)| ((m.0, m.1), live)) else { return false };
-    let Some(canvas) = Canvas::new(place(p), size) else { return false };
     let picture = framebuffer::info().map(|f| (f.gop_owner, f.addr, f.pitch, f.width, f.height, f.bpp));
+    // Cards of AMD, Intel and NVIDIA are known by their kind only. What shows the picture of
+    // the firmware on them is kept and comes back, so no driver has to name the card. But
+    // it must be the picture of this card.
+    let alone = || pci::devices().iter().filter(|q| q.class_code == 3).count() == 1;
+    let its = firmware && picture.is_some_and(|f| f.0.map_or_else(alone, |owner| owner == place(p)));
+    // The card of that test takes the place of one that no driver names.
+    let named = !cfg!(feature = "display-firmware-picture-test") && pci_drivers::has_exact_driver(p);
+    if !its && !named {
+        return false;
+    }
+    let Some(canvas) = Canvas::new(place(p), size) else { return false };
     TURN.fetch_add(1, Ordering::AcqRel);
     FIRMWARE.store(firmware, Ordering::Release);
     enter(Phase::Starting);
